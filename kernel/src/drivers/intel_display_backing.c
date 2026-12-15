@@ -1,4 +1,5 @@
-#include <srvros/intel_display_backing.h>
+#include <stddef.h>
+#include "pro121_backing.h"
 /* BDW PRM Memory Views pp7,15,44-45; Linux 028ef9c96e96 i915 fence/PTE
  * definitions. GGTT is read through BAR0+8MiB, never through stolen RAM. */
 /* Exact FNV-1a over one little-endian64-bit word. Four zero upper bytes
@@ -26,7 +27,7 @@ static bool endpoint_equal(const struct intel_backing_endpoint *a,const struct i
     for(unsigned i=0;i<8;i++)if(a->config[i]!=b->config[i])return false;
     return true;
 }
-struct reader {const struct intel_backing_io *io;struct intel_backing_result *r;uint32_t page;bool mapped;};
+struct reader {const struct intel_backing_io *io;struct intel_backing_result *r;uint32_t page;bool mapped;unsigned limit;};
 static bool retire(struct reader *a) {
     if(!a->mapped)return true;
     if(!a->io->unmap(a->io->ctx)){a->r->retained=1;a->r->status=6;return false;}
@@ -37,7 +38,7 @@ static bool word(struct reader *a,struct intel_backing_sample *s,uint32_t offset
     bool allowed=offset>=0x100000 && offset<0x100100;
     allowed|=offset>=0x45400 && offset<=0x4540c;
     allowed|=offset==0x6001c || offset==0x70180 || offset==0x70188 || offset==0x7019c || offset==0x701a4 || offset==0x701ac;
-    allowed|=offset>=0x800000+(a->r->offset/4096)*8 && offset<0x800000+(a->r->offset/4096+a->r->count)*8;
+    allowed|=offset>=0x800000+(a->r->offset/4096)*8 && offset<0x800000+(a->r->offset/4096+a->limit)*8;
     if(!allowed || (offset&3))return false;
     if(!a->mapped || a->page!=page) {
         if(!retire(a))return false;
@@ -66,7 +67,29 @@ static bool expired(struct reader *a,uint64_t start) {
     uint64_t now=a->io->now(a->io->ctx);
     return now<start || now-start>100000;
 }
-bool intel_display_backing_batched(struct intel_backing_result *r,const struct intel_capture_result *c,const struct intel_backing_io *io,intel_backing_pairs pairs) {
+/* Require the captured Retina route, including programmed and live surface
+ * equality, before admitting the first backing mapping. */
+static bool pro121_route(const struct intel_capture_result *c) {
+    if(!c || c->mapped!=INTEL_CAPTURE_PAGES || !identity_equal(&c->before,&c->after) ||
+       c->after.bar[0]!=0xc0000004 || c->after.bar[2]!=0xb000000c ||
+       c->fb.physical!=0xb0000000 || c->fb.width!=2560 || c->fb.height!=1600 ||
+       c->fb.pitch!=10240 || c->mmio_base!=0xc0000000) return false;
+    const uint32_t edp[]={0x0a9f09ff,0x066d063f,0x066d063f,0x82010006,0xc0000000};
+    for(unsigned n=0;n<2;n++) {
+        const struct intel_capture_sample *s=&c->sample[n];
+        const uint32_t *p=s->pipe[0];
+        if(s->source[0]!=0x09ff063f || p[2]!=0x98000400 || p[3]!=10240 ||
+           p[4] || p[5] || p[6] || s->pipe[1][2] || s->pipe[2][2]) return false;
+        for(unsigned i=0;i<3;i++)
+            if(s->pipe[i][7] || s->pipe[i][8] || ((s->trans[i][3]|s->trans[i][4])>>31)) return false;
+        for(unsigned i=0;i<5;i++) if(s->trans[3][i]!=edp[i]) return false;
+    }
+    return true;
+}
+
+static bool observe_backing(struct intel_backing_result *r,const struct intel_capture_result *c,
+                            const struct intel_backing_io *io,intel_backing_pairs pairs,
+                            struct pro121_backing *pro) {
     if(!r)return false;
     *r=(struct intel_backing_result){.status=2};
     if(!c || !io || !io->endpoint || !io->map || !io->unmap || !io->read || !io->now ||
@@ -74,7 +97,9 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
     const struct intel_capture_identity *id=&c->after;
     /* Repeat exact admission; the caller cannot turn a synthetic result into
      * authority on another GPU. Full range safety is supplied by the adapter. */
-    if(id->id!=0x16268086 || id->class_rev!=0x03000009 || id->subsystem!=0x011b106b || id->pch!=0x9cc38086 ||
+    if(pro && !pro121_route(c))return false;
+    if(id->id!=(pro?0x162b8086:0x16268086) || id->class_rev!=0x03000009 ||
+       id->subsystem!=(pro?0x013f106b:0x011b106b) || id->pch!=0x9cc38086 ||
        !id->firmware_match || !id->power_valid || !id->mmio_safe || (id->pm&3) || !(id->command&2) ||
        (id->bar[0]&0xffffff)!=4 || id->bar[1] || !(id->bar[0]&~15u) ||
        (id->bar[2]&0xfffffff)!=12 || id->bar[3] || !((id->bar[2]&~15u)))return false;
@@ -89,7 +114,9 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
     if((r->tiled && f->pitch%512) || (!r->tiled && f->pitch%64))return false;
     r->bytes=rows*f->pitch;r->count=(uint32_t)((r->bytes+4095)/4096);
     uint64_t aperture=id->bar[2]&~15u;
-    if(!r->count || r->count>INTEL_BACKING_PTES || r->offset>0x10000000-r->bytes || f->physical!=aperture+r->offset)return false;
+    if(!r->count || (pro ? r->count!=PRO121_IMAGE : r->count>INTEL_BACKING_PTES) || r->offset>0x10000000-r->bytes || f->physical!=aperture+r->offset)return false;
+    const unsigned limit=pro ? PRO121_TOTAL : r->count;
+    uint64_t *words=pro ? pro->words : r->pte;
     struct intel_backing_endpoint initial={0};
     if(!io->endpoint(io->ctx,&initial) || !identity_equal(&initial.identity,id) || initial.config[0]!=0x16048086 || !initial.config[7])return false;
     uint32_t gc=initial.config[1]&65535,ggms=(gc>>6)&3,gms=gc>>8;
@@ -102,10 +129,11 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
      * TOLUD. Do not assume an ordering from misleading mirror prose. */
     if(!r->stolen_base || r->stolen_end>tolud || !bgsm || bgsm+r->ggtt_bytes>tolud ||
        (bgsm<r->stolen_end && r->stolen_base<bgsm+r->ggtt_bytes) ||
-       (r->offset/4096+r->count)*8>r->ggtt_bytes || !initial.fb_pages ||
+       (r->offset/4096+limit)*8>r->ggtt_bytes || !initial.fb_pages ||
+       (pro && initial.fb_pages!=PRO121_IMAGE) ||
        (initial.fb_entry_type!=1 && initial.fb_entry_type!=7) || initial.fb_entry_base>UINT64_MAX-initial.fb_entry_length || initial.fb_entry_base>f->physical ||
        initial.fb_entry_length< f->physical-initial.fb_entry_base+f->pitch*f->height)return false;
-    struct reader a={io,r,0,false};
+    struct reader a={io,r,0,false,limit};
     r->status=4;
     for(unsigned n=0;n<2;n++) {
         struct intel_backing_sample *s=&r->sample[n];s->begin_us=io->now(io->ctx);
@@ -117,11 +145,11 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
         }
         s->hash=14695981039346656037ull;s->contiguous=1;
         uint64_t values[INTEL_BACKING_BATCH];unsigned available=0,cursor=0;
-        for(unsigned i=0;i<r->count;i++) {
+        for(unsigned i=0;i<limit;i++) {
             uint64_t v;uint32_t offset=0x800000+(uint32_t)(r->offset/4096+i)*8;
             if(pairs) {
                 if(!available) {
-                    unsigned count=r->count-i,page_left=(4096-(offset&4095))/8,reads=0;
+                    unsigned count=limit-i,page_left=(4096-(offset&4095))/8,reads=0;
                     if(count>INTEL_BACKING_BATCH)count=INTEL_BACKING_BATCH;
                     if(count>page_left)count=page_left;
                     if(expired(&a,s->begin_us)){r->status=5;goto done;}
@@ -143,8 +171,15 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
                 --available;
                 if(v==UINT64_MAX)goto done;
             } else if(!pair(&a,s,offset,&v))goto done;
-            if(n && v!=r->pte[i]){r->status=7;goto done;}
-            if(!n)r->pte[i]=v;
+            if(n && v!=words[i]){r->status=7;goto done;}
+            if(!n)words[i]=v;
+            if(pro && i>=PRO121_IMAGE) {
+                uint64_t pa=v&0x0000007ffffff000ull;
+                pro->tail_present[n]+=!!(v&1);
+                pro->tail_stolen[n]+=!!((v&1) && pa>=r->stolen_base && pa<r->stolen_end);
+                if(!(i&63) && expired(&a,s->begin_us)){r->status=5;goto done;}
+                continue;
+            }
             s->hash=backing_hash_word(s->hash,v);
             uint64_t physical=v&0x0000007ffffff000ull;
             s->ptes++;s->present+=!!(v&1);
@@ -171,6 +206,20 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
 done:
     if(!retire(&a))r->status=6;
     return r->status==1;
+}
+bool intel_display_backing_batched(struct intel_backing_result *r,const struct intel_capture_result *c,const struct intel_backing_io *io,intel_backing_pairs pairs) {
+    return observe_backing(r,c,io,pairs,NULL);
+}
+
+bool pro121_read_backing(struct pro121_backing *pro,const struct intel_capture_result *c,
+                         const struct intel_backing_io *io) {
+    if(!pro)return false;
+    for(unsigned n=0;n<2;n++)pro->tail_present[n]=pro->tail_stolen[n]=0;
+    bool ok=observe_backing(&pro->audit,c,io,NULL,pro);
+    /* Physical addresses are needed only for exact two-pass comparison. */
+    volatile uint64_t *scratch=pro->words;
+    for(unsigned i=0;i<PRO121_TOTAL;i++)scratch[i]=0;
+    return ok;
 }
 bool intel_display_backing(struct intel_backing_result *r,const struct intel_capture_result *c,const struct intel_backing_io *io) {
     return intel_display_backing_batched(r,c,io,0);

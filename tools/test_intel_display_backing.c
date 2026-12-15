@@ -1,8 +1,9 @@
+#include "../kernel/src/drivers/pro121_backing.h"
 #include <srvros/intel_display_backing.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-struct fake {struct intel_capture_result c;struct intel_backing_endpoint e;unsigned endpoints,maps,unmaps,words,ptes,clocks,batches,fail_word,batch_fault;uint32_t page;bool mapped,fail_map,fail_unmap,change,change_fence,change_endpoint,freeze,reverse;uint64_t time;};
+struct fake {struct intel_capture_result c;struct intel_backing_endpoint e;unsigned drift,limit,endpoints,maps,unmaps,words,ptes,clocks,batches,fail_word,batch_fault;uint32_t page;bool mapped,fail_map,fail_unmap,change,change_fence,change_endpoint,freeze,reverse;uint64_t time;};
 static bool batched;
 static struct intel_backing_result result;
 static bool endpoint(void *ctx,struct intel_backing_endpoint *e){struct fake *f=ctx;*e=f->e;if(f->change_endpoint && ++f->endpoints>2)e->config[2]^=0x100000;return true;}
@@ -14,7 +15,7 @@ static bool read(void *ctx,uint32_t off,uint32_t *v){
  if(off>=0x45400 && off<=0x4540c)*v=0xc0000000;
  else if(off==0x6001c)*v=f->c.sample[1].source[0];
  else if(off==0x70180)*v=f->c.sample[1].pipe[0][2];
- else if(off==0x70188)*v=6144;
+ else if(off==0x70188)*v=f->c.fb.pitch;
  else if(off==0x7019c || off==0x701ac)*v=f->c.sample[1].pipe[0][4];
  else if(off>=0x100000 && off<0x100100){
   unsigned i=(off-0x100000)/8;uint64_t base=f->c.sample[1].pipe[0][4];uint64_t fence=i?0:((uint64_t)(5554176+base-4096+47)<<32)|base|1;
@@ -22,6 +23,11 @@ static bool read(void *ctx,uint32_t off,uint32_t *v){
   *v=(uint32_t)(fence>>((off&4)?32:0));
  } else if(off>=0x800000 && off<0x1000000){
   unsigned i=(off-0x800000)/8;uint64_t pte=0x90000001ull+4096ull*i;
+  if(f->limit){
+   assert(i<f->limit && i==(f->ptes/3)%f->limit);
+   if(i>=4000)pte=0;
+   if(f->ptes>=3*f->limit && i+1==f->drift)pte^=1;
+  }
   if(f->change && f->ptes>=1356*3)pte+=4096;
   *v=(uint32_t)(pte>>((off&4)?32:0));f->ptes++;
  }
@@ -54,7 +60,54 @@ static bool pairs(void *ctx,uint32_t offset,unsigned count,uint64_t *out,unsigne
  return true;
 }
 static bool run(struct fake *f){const struct intel_backing_io io={f,endpoint,map,unmap,read,now};return batched?intel_display_backing_batched(&result,&f->c,&io,pairs):intel_display_backing(&result,&f->c,&io);}
+static void pro121_tests(void) {
+ static struct pro121_backing b;
+ struct fake base=fresh();
+ base.c.after.id=0x162b8086;base.c.after.subsystem=0x013f106b;
+ base.e.identity=base.c.before=base.c.after;
+ base.c.mapped=9;base.c.mmio_base=0xc0000000;
+ base.c.fb.width=2560;base.c.fb.height=1600;base.c.fb.pitch=10240;
+ base.e.fb_pages=4000;base.limit=4128;
+ base.c.sample[1].source[0]=0x09ff063f;
+ base.c.sample[1].pipe[0][2]=0x98000400;base.c.sample[1].pipe[0][3]=10240;
+ const uint32_t edp[]={0x0a9f09ff,0x066d063f,0x066d063f,0x82010006,0xc0000000};
+ memcpy(base.c.sample[1].trans[3],edp,sizeof(edp));
+ base.c.sample[0]=base.c.sample[1];
+ assert(!run(&base) && !base.maps);
+ for(unsigned fault=0;fault<=14;fault++) {
+  struct fake f=base;
+  const struct intel_backing_io io={&f,endpoint,map,unmap,read,now};
+  switch(fault){
+  case 1:f.c.after.subsystem=0x011b106b;break;
+  case 2:f.c.sample[0].pipe[0][2]^=1024;break;
+  case 3:f.c.sample[1].trans[3][1]++;break;
+  case 4:f.e.fb_pages--;break;
+  case 5:f.e.config[7]=0;break;
+  case 6:f.drift=4000;break;
+  case 7:f.drift=4001;break;
+  case 8:f.drift=4128;break;
+  case 9:f.fail_unmap=true;break;
+  case 10:f.fail_word=106+4128*3;break;
+  case 11:f.change_fence=true;break;
+  case 12:f.change_endpoint=true;break;
+  case 13:f.reverse=true;break;
+  case 14:f.fail_map=true;break;
+  }
+  bool ok=pro121_read_backing(&b,&f.c,&io);
+  assert(ok==(fault==0));
+  if(!fault) {
+   assert(f.maps==34 && f.ptes==2*3*4128 && f.words==2*(3*4128+212));
+   assert(b.audit.sample[1].present==4000 && b.audit.sample[1].stolen==4000 && !b.tail_present[1]);
+  }
+  if(fault>=1 && fault<=5)assert(!f.maps && !f.words);
+  if(fault>=6 && fault<=8)assert(b.audit.status==7);
+  if(fault==9)assert(b.audit.status==6 && b.audit.retained);
+  else assert(f.maps==f.unmaps && !f.mapped);
+  for(unsigned i=0;i<4128;i++)assert(!b.words[i]);
+ }
+}
 int main(void){
+ pro121_tests();
  for(unsigned offset=0;offset<3;offset++) {
   struct intel_backing_result scalar;struct fake f=fresh();
   unsigned pages=(unsigned[]){0,3,511}[offset];f.c.sample[1].pipe[0][4]=f.c.sample[1].pipe[0][6]=4096*pages;f.c.fb.physical+=4096*pages;

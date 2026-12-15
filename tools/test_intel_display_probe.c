@@ -533,7 +533,7 @@ static struct limine_memmap_entry *entries[]={&ram,&aperture,&stolen_region,&fir
 static struct limine_memmap_response memory;
 volatile struct limine_memmap_request memmap_request;
 static struct limine_framebuffer frame;
-static bool pro121_fixture;
+static bool pro121_fixture,pro121_tables;
 static bool pro121_check(void) {return pro121_fixture;}
 static const uint64_t fb_virtual=0xffff8000b0000000ull;
 static bool intel_display_test_uc(uint64_t p){assert(p==0xc0811000);return !window_cache_fail;}
@@ -771,7 +771,7 @@ static unsigned index_of(uint64_t v){
  assert(v>=CAPTURE_VA && v<CAPTURE_VA+4096*INTEL_CAPTURE_PAGES && !(v&4095));
  return (unsigned)((v-CAPTURE_VA)/4096);
 }
-bool vmm_virt_to_phys_in_space(uint64_t space,uint64_t v,uint64_t *p){assert(space==0x1000);if(backing_mode && v>=fb_virtual && v<fb_virtual+6144*900){if(translation_gap && v==fb_virtual+4096)return false;*p=0xb0000000+v-fb_virtual;return true;}unsigned n=index_of(v);*p=pa[n];return pa[n]!=0;}
+bool vmm_virt_to_phys_in_space(uint64_t space,uint64_t v,uint64_t *p){assert(space==0x1000);if(backing_mode && v>=fb_virtual && v<fb_virtual+(pro121_tables?16384000:6144*900)){if(translation_gap && v==fb_virtual+4096)return false;*p=0xb0000000+v-fb_virtual;return true;}unsigned n=index_of(v);*p=pa[n];return pa[n]!=0;}
 bool vmm_diagnostic_contiguous_kernel_range(uint64_t space,uint64_t va,uint64_t physical,uint64_t pages) {
  assert(space==0x1000 && wake_irq && !(va&4095) && !(physical&4095) && pages && pages<=4096);
 #if defined(SRVROS_INTEL_PREPARE_RESET) || defined(SRVROS_INTEL_SOURCE_AUDIT)
@@ -952,6 +952,16 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
         if(handoff_drift && i==15)entry^=4096;
         *value=(uint32_t)(entry>>((off&4)?32:0));mmio_reads++;return true;
     }
+    if(pro121_tables && off>=0x100000) {
+        uint64_t raw;
+        if(off<0x100100)raw=off<0x100008?((uint64_t)(16384000-4096+79)<<32)|1:0;
+        else {
+            assert(off>=0x800000 && off<0x800000+4128*8);
+            unsigned i=(off-0x800000)/8;
+            raw=i<4000?0x90000001ull+4096ull*i:0;
+        }
+        *value=(uint32_t)(raw>>((off&4)?32:0));mmio_reads++;return true;
+    }
     if(backing_mode && (off>=0x100000 || !intel_capture_offset_allowed(off))) {
         *value=0;
         if(off>=0x100000 && off<0x100100){unsigned i=(off-0x100000)/8;uint64_t f=i?0:cache_mode?0x021ff02f00000001ull:((uint64_t)(5554176-4096+47)<<32)|1;*value=(uint32_t)(f>>((off&4)?32:0));}
@@ -986,7 +996,13 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
     /* Air7,2 ring receipt 4937c3ffd2f86a0b. Only the first well has bit 31. */
     if(ring_fixture_air && off>=0x45404 && off<=0x4540c)*value=0x40000000;
 #endif
-    if(off==0x70180)*value=backing_mode?0xd8000400:0x98000000;
+    if(pro121_tables) {
+        if(off==0x6f000)*value=0x0a9f09ff;
+        if(off==0x6f00c || off==0x6f010)*value=0x066d063f;
+        if(off==0x6f400)*value=0x82010006;
+        if(off==0x7f008)*value=0xc0000000;
+    }
+    if(off==0x70180)*value=pro121_tables?0x98000400:backing_mode?0xd8000400:0x98000000;
     if(off==0x70188)*value=pro121_fixture?10240:6144;
     if(off==0x6001c)*value=pro121_fixture?((2559u<<16)|1599):((1439u<<16)|899);
 #ifdef SRVROS_INTEL_GT_AUX
@@ -1034,10 +1050,19 @@ static void reset(void) {
         .memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,.green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
 }
 int main(int argc,char **argv) {
+    if(argc==2 && !strcmp(argv[1],"--pro121-ggtt")) {
+        reset();pro121_fixture=pro121_tables=backing_mode=reporting=true;
+        devices[0].device_id=0x162b;memory.entry_count=3;
+        frame.width=2560;frame.height=1600;frame.pitch=10240;
+        pro121_display_observe(&frame,pro121_check,pro121_check);
+        assert(!attempted && !backing_attempted && !intel_display_probe_report());
+        assert(mmio_reads==116+2*(3*4128+212) && map_calls==43 && unmap_calls==43);
+        return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"--pro121-report")) {
         reset();pro121_fixture=true;reporting=true;devices[0].device_id=0x162b;
         frame.width=2560;frame.height=1600;frame.pitch=10240;
-        pro121_display_observe(&frame,pro121_check);
+        pro121_display_observe(&frame,pro121_check,NULL);
         assert(!attempted && !intel_display_probe_report());
         assert(mmio_reads==116 && map_calls==9 && unmap_calls==9);
         return 0;

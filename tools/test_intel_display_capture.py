@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout
+from intel_display_capture import capture_result, pro121_layout, pro121_backing
 
 
 class CaptureTests(unittest.TestCase):
@@ -26,6 +26,25 @@ class CaptureTests(unittest.TestCase):
         for bad in (self.text,text.replace('linear_relation=1','linear_relation=0'),text.replace('pitch=10240','pitch=6144'),text.replace('maps=9','maps=8')):
             with self.assertRaises(ValueError):
                 capture_result(bad,pro121=True)
+
+    def test_pro121_ggtt(self):
+        root=Path(__file__).resolve().parents[1]
+        exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
+        text=subprocess.check_output([str(exe),'--pro121-ggtt'],text=True)
+        layout=capture_result(text,pro121=True)['inherited_layout']
+        report=pro121_backing(text,layout)
+        self.assertEqual(report['matching_fences'],1)
+        self.assertFalse(report['flip_allowed'] or report['ownership_verified'])
+        self.assertEqual(report['samples'][0]['present'],4000)
+        self.assertEqual(report['samples'][1]['tail_present'],0)
+        for before,after in [('maps=34','maps=33'),('retained=0 fences','retained=1 fences'),
+                             ('pass=1','pass=0'),('reads=12596','reads=12595'),
+                             ('tail_present=0','tail_present=1'),('stolen=4000','stolen=4001'),
+                             ('fenced=1','fenced=0'),('status=1 maps','status=7 maps')]:
+            with self.subTest(before=before),self.assertRaises(ValueError):
+                pro121_backing(text.replace(before,after,1),layout)
+        with self.assertRaises(ValueError):
+            pro121_backing(text,None)
 
     def test_pro121_tiled_span(self):
         # Synthetic addresses and unobserved hardware state grant no ownership.

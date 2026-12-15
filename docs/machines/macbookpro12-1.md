@@ -906,3 +906,38 @@ At the observed zero offset, 4128 eight-byte entries span 33,024
 bytes. A subsequent bounded observer would need eight full GGTT pages
 and only 32 entries in the ninth. Do not read the rest of the ninth
 page or assume the tail maps 128 unique physical pages.
+
+### Read-only GPU backing trial · 2026-12-15
+
+On the tearfree branch at base `29fb6d9a8`, stage `--pro121-ggtt` with
+the attended desktop volume. This opt-in extends the inherited panel
+observation with `srvros.pro121-ggtt=read-only`. The earlier display
+profile remains available. This uses the same matched apps, widgets
+and ports revisions as the panel capture.
+
+The probe requires the observed Pro route, PCI and DSDT identity,
+stable power, framebuffer aperture and full MMIO resource checks.
+It verifies the CPU translations of all 4000 framebuffer pages
+without accessing their contents. The Wi-Fi fence, SSD pins and
+untranslated state remain prerequisites. The normal SSD driver stays
+out of this RAM boot. No page flip, GGTT write, GPU submission,
+VT-d change, SSD command or live wireless request is part of the audit.
+
+Two bounded passes compare raw GGTT entries, using high/low/high reads,
+and bracket each pass with route, fence and endpoint checks. The last
+GGTT page stops after 32 entries. The image and the 128-entry
+translation tail have separate counts. The Pro's scratch array does
+not enlarge the Air's 1536-entry limit. The observer clears its raw
+comparison array and reports counts only. A stable sample may contain
+holes, aliases, noncontiguous pages, or no matching tiling fence.
+Inspect those results independently of collection success.
+
+On Ubuntu decode both logs from the matching release with
+`python3 tools/intel_display_capture.py --pro121 --require-ggtt --release RELEASE --log LOG`.
+Require nine temporary panel mappings and 34 backing mappings retired,
+zero observer writes, two passes of 12596 reads and a verified fence
+on the BCM43602. Check the 32 tiling fences for the reported number of
+matches and compare the image and tail counts with the expected span.
+Any refusal or missing receipt leaves backing unresolved. Even a complete
+sample does not establish exclusive ownership, safe reuse or permission
+to flip. The host fixture with an absent tail is synthetic.

@@ -164,7 +164,36 @@ def pro121_layout(rows):
                 backing_verified=False, flip_allowed=False)
 
 
-def pro121_session(text, release):
+def pro121_backing(text, layout):
+    """Decode both passes independently of any ownership or flip decision."""
+    lines = [line for line in text.splitlines() if line.startswith('pro121-ggtt:')]
+    if not layout or len(lines)!=4 or lines[0]!='pro121-ggtt: begin read-only':
+        raise ValueError('missing or unexpected Pro12,1 backing observation')
+    # Per pass: three route pages, one fence page, nine table pages,
+    # followed by the fence page and the same three route pages.
+    summary = re.fullmatch(r'pro121-ggtt: status=1 maps=34 retained=0 fences=(\d+) fenced=1 writes=0 ownership=none',lines[1])
+    if not summary or int(summary[1])>32:
+        raise ValueError('incomplete Pro12,1 read or mapping retirement')
+    samples=[]
+    for n,line in enumerate(lines[2:]):
+        match=re.fullmatch(rf'pro121-ggtt: pass={n} us=(\d+) reads=(\d+) fb_pages=4000 image=4000 '
+                           r'present=(\d+) stolen=(\d+) contiguous=([01]) tail=128 '
+                           r'tail_present=(\d+) tail_stolen=(\d+)',line)
+        if not match:
+            raise ValueError('invalid Pro12,1 backing pass')
+        duration,reads,present,stolen,contiguous,tail,tail_stolen=map(int,match.groups())
+        if not (0<duration<=100000 and reads==3*layout['required_translations']+212
+                and stolen<=present<=4000 and tail_stolen<=tail<=128):
+            raise ValueError('invalid Pro12,1 translation counts or time')
+        samples.append(dict(duration_us=duration,present=present,stolen=stolen,
+                            contiguous=bool(contiguous),tail_present=tail,tail_stolen=tail_stolen))
+    if any(samples[0][k]!=samples[1][k] for k in samples[0] if k!='duration_us'):
+        raise ValueError('inconsistent Pro12,1 backing passes')
+    return dict(stable_reads=True,matching_fences=int(summary[1]),samples=samples,
+                ownership_verified=False,flip_allowed=False)
+
+
+def pro121_session(text, release, require_ggtt=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -178,6 +207,11 @@ def pro121_session(text, release):
     result = capture_result(text,pro121=True)
     if not result or not result['observation_complete']:
         raise ValueError('incomplete Pro12,1 observation')
+    mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
+    if mode or require_ggtt or 'pro121-ggtt:' in text:
+        if mode!=['srvros.pro121-ggtt=read-only']:
+            raise ValueError('expected read-only Pro12,1 GGTT profile')
+        result['backing_observation']=pro121_backing(text,result['inherited_layout'])
     return result
 
 
@@ -187,12 +221,13 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release):
+    if args.pro121 != bool(args.release) or (args.require_ggtt and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

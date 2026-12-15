@@ -2630,7 +2630,8 @@ void kmain(void) {
            bcm43602_engine_fenced() && laptop_pro121_identity() &&
            r && r->framebuffer_count==1 && r->framebuffers && r->framebuffers[0]) {
             console_write("pro121-display: observing inherited scanout\n");
-            pro121_display_observe(r->framebuffers[0],laptop_pro121_identity);
+            pro121_display_observe(r->framebuffers[0],laptop_pro121_identity,
+                cmdline_has_token(cmdline,"srvros.pro121-ggtt=read-only")?bcm43602_engine_fenced:NULL);
         } else console_write("pro121-display: refused prerequisites\n");
     }
     if(intel_display_capture_requested) {
