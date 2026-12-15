@@ -3868,6 +3868,19 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError): boot.stage(desktop_scale=2)
         with self.assertRaises(ValueError): boot.stage(desktop_scale=3,desktop_volume="37d8c5d0")
 
+    def test_pro112_display_private_kernel(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-display/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.dict(boot.os.environ, {"SRVROS_PRO112_DISPLAY": "1"}), patch.object(
+                boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                boot.stage(workspace_volume="0e535900")
+            release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+        self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-display/srvros.elf")
+        self.assertEqual(boot.verify(self.stage / release)["release"], release)
+
     def test_retina_trial_uses_firmware_default(self):
         version = "ram-usb-v1-retina-desktop-0e535900"
         release = self.payload("retina", version)

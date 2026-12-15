@@ -1101,6 +1101,15 @@ build/air71-cpu-wake/%.c.o: kernel/src/%.c kernel/src/air71_cpu_wake.h $(ZIG) $(
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_CPU_WAKE -c $< -o $@
 -include $(AIR71_WAKE_OBJ:.o=.d)
 build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(addsuffix .o,$(AIR71_WAKE_SRC))),$(KERNEL_OBJ)) $(AIR71_WAKE_OBJ) kernel/linker.ld
+# Private read-only Pro11,2 kernel. Ordinary images never link this probe.
+PRO112_OBJ := build/pro112-display/main.o build/pro112-display/display.o
+build/pro112-display/main.o: kernel/src/main.c
+build/pro112-display/display.o: kernel/diagnostics/pro112_display.c
+$(PRO112_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_DISPLAY -c $(filter %.c,$^) -o $@
+-include $(PRO112_OBJ:.o=.d)
+build/pro112-display/srvros.elf: $(PRO112_OBJ) $(filter-out build/kernel/src/main.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
@@ -2654,6 +2663,14 @@ test-pro81-profile: build/tests/pro81-profile$(HOST_EXE)
 build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/srvros/pro81_desktop.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+.PHONY: test-pro112-display
+test-core: test-pro112-display
+test-pro112-display: build/tests/pro112-display$(HOST_EXE)
+	$<
+build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
 .PHONY: test-pro112-surface
 test-core: test-pro112-surface
 test-pro112-surface: build/tests/pro112-surface$(HOST_EXE)

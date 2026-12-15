@@ -76,6 +76,24 @@ translation table, tiling, a spare buffer or flip safety. Next, capture
 active pipe, plane, stride, fence and frame progression read-only and
 compare the live surface offset with the CPU aperture observation.
 
+#### Read-only scanout inspection
+
+Base `530224701`. The next Pro11,2 trial uses a private Retina kernel
+to observe the eDP route, pipe source, primary plane, fence table and
+frame counter before starting the desktop. Compare two endpoints with
+the verified aperture range above. Require the boot observer claim,
+exact hardware identity, powered display and complete mapping retirement.
+No display programming, forcewake, GGTT writes or buffer allocation.
+The existing Air6,1 and Air7,2 probes keep their own hardware checks.
+
+Build with `make build/pro112-display/srvros.elf all`. Set
+`SRVROS_PRO112_DISPLAY=1` only for `tools/trial qualify retina` with
+the workspace UUID. Require `pro112-display: v=1 status=observed`, two
+matching snapshots, ten mappings retired and five consecutive frame
+edges. Bound four periods using the first and last timestamp brackets.
+Decode all 32 fence pairs and compare the enabled plane's tiling, stride,
+offset and live address against the CPU view before considering flips.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

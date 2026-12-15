@@ -3028,6 +3028,12 @@ void kmain(void) {
     bool regular_display = (regular_test && display_profile_is_pro81_board()) || pro81_profile.kind;
     if (regular_display) intel_client = INTEL_BOOT_PRO81;
 #endif
+#ifdef SRVROS_PRO112_DISPLAY
+    bool pro112_observe=display_profile_is_pro112_board() && intel_client==INTEL_BOOT_LEGACY &&
+        cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") && !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+    if (pro112_observe) intel_client=INTEL_BOOT_OBSERVER;
+#endif
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
     if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
@@ -3042,6 +3048,17 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.pro121-private=ram"));
         } else console_write("pro121-display: refused prerequisites\n");
     }
+#ifdef SRVROS_PRO112_DISPLAY
+    if (pro112_observe) {
+        extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
+        if (!pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
+            boot_set_framebuffer_quiet(false);
+            console_write("Pro11,2: display window retirement failed. Halted before USB.\n");
+            console_sync();
+            halt_forever();
+        }
+    }
+#endif
     if(intel_display_capture_requested) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
         intel_display_probe_cmdline(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL,cmdline);
