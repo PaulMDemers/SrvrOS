@@ -10136,3 +10136,12 @@ test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+# Pro12,1: simulated hardware only. Fresh process per case isolates retained faults.
+.PHONY: test-pro121-mapping
+test-core: test-pro121-mapping
+test-pro121-mapping: build/tests/pro121-mapping$(HOST_EXE)
+	@set -e; for mode in roundtrip wrong-restore no-post guard-drift no-reader stale-loan peer-pending plane-moved uncertain lost-epoch foreign stale-forward stale-restore lost-post middle-corrupt; do $< $$mode; done
+build/tests/pro121-mapping$(HOST_EXE): tools/test_pro121_mapping.c kernel/src/scanout_memory.c kernel/src/scanout_publish.c kernel/src/scanout_space.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_boot_scanout.c kernel/diagnostics/intel_bdw_ggtt.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_SERVICE_WINDOW_HOST_TEST -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@

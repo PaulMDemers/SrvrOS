@@ -1423,3 +1423,85 @@ and all three bands returned. AHCI command and receive engines remained
 running with two reserved pages. BCM43602 command stayed at 2 with no live
 request. Four USB log hashes matched, and prior payloads were unchanged
 apart from filesystem metadata. EFI release and recovery verified.
+
+### Proposed single-page GPU mapping protocol
+
+Scope is the Pro12,1 host model in `tools/test_pro121_mapping.c` and the
+existing Broadwell page transaction. Run `make -j1 test-pro121-mapping`.
+The test links the actual memory, display, interval, publication and boot
+page cores to process-local arrays. No native provider or boot option is
+added. The reference addresses and marker data are synthetic. The model
+preserves the observed alias boundaries only. Physical acceptance remains
+blocked at the ownership gate.
+
+**Default decision.** Keep the immutable observer. All GPU slots remain
+unavailable. The captured page is live scanout backing, including its
+aliases beyond the aperture. A driver may never write through those aliases,
+clear the shared page, remap the primary, or use the last slot as temporary
+storage. A temporary loan would change a single translation while keeping
+its old target pinned. The owner must prevent all access to that address
+other than a separately authorized readback for the entire transaction.
+
+**Required sequence before a first native store**
+
+1. Obtain an independent same-boot GPU handoff. Bind the device identity,
+   BARs, page-table root, reset epoch, display token, full inherited fence,
+   frozen front buffer and exact original PTE to one owner. Hold exclusion
+   against other writers, queued display fetches, engines, proxies and
+   firmware. Retire prior GPU work and verify peer exclusion and completion
+   of older posted writes. PCI pending clear and a stable table cannot
+   provide these guarantees. If exclusion would require stopping AHCI,
+   refuse. Keep the SSD pins, controller state and BCM43602 fence unchanged.
+2. Require a one-page hardware grant outside BAR2 and below the final
+   guard. The model uses index 65,536 only as a fixture. Register exactly
+   that granted GPU-only interval, then borrow a single child. Check the
+   original objects, parent and child serials, root and epoch on every
+   access. Retain the parent until the child returns. No permanent seed.
+3. Allocate a separate aligned 4 KiB driver page with a verifiable allocator
+   token. The existing Broadwell entry planner requires an address below
+   4 GiB. The earlier allocations above 4 GiB cannot be truncated or used
+   here. Require a normal RAM frame outside reserved, MMIO, framebuffer,
+   table and DMA spans. Prove CPU cache compatibility, unique CPU access,
+   full-table absence of physical aliases and DMA visibility. Initialize
+   every byte of private RAM with a distinct pattern, finish CPU access,
+   establish visibility and hold the original allocation through rollback.
+4. Require a separately qualified GPU reader and an independently tested
+   restoration path before exposing a writer. An aperture read cannot
+   sample a GPU-only address. Establish an immutable baseline for the
+   front tile and the selected translation. Check the exact live word and
+   the complete authority chain again immediately before each exchange.
+   No live stores are permitted by this model or by a passing host test.
+
+**Future transaction and release rules.** Use a conditional exchange of
+the exact saved word for the private translation. Order, invalidate, post
+and verify the PTE and device-visible data. Restore only from that exact
+replacement to the original 64-bit word. Repeat the invalidation, posting
+and independent GPU data checks. Compare the complete saved table and
+front tile, reconfirm the same display and retire readers before returning
+the child, owner, memory hold, allocation and display exclusion. A correct
+PTE with a stale translation is a failure. A foreign PTE must never be
+overwritten. On uncertainty keep both targets, loan and display protection
+pinned through recovery. Do not retry, free the page, resume a writer or
+attempt an unconditional rollback.
+
+The device reader is a separate dependency. It must already be able to
+sample the selected slot without needing the very mapping under test.
+Neither Ubuntu's private i915 round trip nor the mock reader supplies
+this native capability. No page flip is part of this protocol.
+
+**Host acceptance criteria.** The successful case must observe the original
+translation, the private translation and the original again through a
+separate cached-translation model, matching all 512 words each time. It
+must compare all 1,048,576 restored entries, issue exactly two simulated
+stores and two posted invalidations, then release private RAM exactly once.
+A bad reverse word, missing posting callback or reader, stale loan, pending
+peer or moved plane must produce zero stores. An uncertain store, epoch
+loss, foreign entry, stale forward or reverse translation, failed posting,
+changed guard or interior data corruption must retain the loan, display pin
+and private allocation. The injected faults affect only process memory.
+
+The next native design dependency is a read-only inventory of the GT
+submission and firmware ownership paths under a valid access guard.
+Document which paths cannot be inspected without forcewake or other
+writes. Leave them unresolved until a separate takeover design is tested.
+A quiet snapshot is insufficient to grant an interval.
