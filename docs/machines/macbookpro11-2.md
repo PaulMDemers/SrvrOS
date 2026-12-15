@@ -55,12 +55,26 @@ mappings. A diagnostic refusal leaves the ordinary Retina workflow intact.
 
 Run `make test-display-profile test-pro112-surface` and the
 [Retina rehearsal](../ubuntu-device-agent-setup.md#qualify-a-retina-candidate).
-On the next physical return inspect the matched boot log for
-`pro112-surface: v=1 cpu_view=contiguous pages=5175` and record the
-aperture offset. Missing or partial output leaves the view unverified.
-This observation cannot establish tiling, graphics translation table
-backing, a spare buffer or display ownership. Capture active pipe, plane,
-stride, fence and frame progression next, before any flip attempt.
+
+#### Native framebuffer mapping verified
+
+On December 15, source `1487b220e`, release `b87a7e68eb649b92`, session
+`session-000662b3c7990a0b-00` passed the CPU aperture check. The boot,
+both rolling snapshots and the verified exit snapshot preserved the same
+report from the single page walk. BAR2 was `0x9000000c`. The 5,175 CPU
+pages were contiguous from aperture offset zero. At pitch 11,776 the
+21,196,800-byte range is `[0x90000000, 0x91437000)`. The probe took no
+display ownership.
+
+The desktop started at 2× and finished at 1.5×. The physical mode remained
+2880 × 1800. All seven prior workspace files matched, offline replay and
+exFAT checks passed, and Ubuntu returned with both one-shot selectors
+clear. Recovery `b9104e58fb899f42` matched its archive.
+
+The CPU view does not establish physical contiguity behind the graphics
+translation table, tiling, a spare buffer or flip safety. Next, capture
+active pipe, plane, stride, fence and frame progression read-only and
+compare the live surface offset with the CPU aperture observation.
 
 ### December 1 Wi-Fi handoff
 
