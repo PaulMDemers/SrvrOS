@@ -2534,6 +2534,27 @@ class InstallTests(unittest.TestCase):
             path.write_text(json.dumps(manifest))
             with self.assertRaises(ValueError):boot.verify(directory)
 
+    def test_smoke_resolves_release_before_verification(self):
+        import hardware_boot_smoke as smoke
+        selected = self.payload("selected")
+        latest = self.payload("latest")
+        for options, expected in ((["--console-check"], latest),
+                                  (["--console-check", "--release", selected], selected),
+                                  (["--ehci-probe", "--release", selected], selected)):
+            argv = ["smoke", "--output-dir", str(self.root / "logs"), *options]
+            with self.subTest(options=options), patch.object(smoke.sys, "argv", argv), \
+                    patch.object(boot, "verify", side_effect=RuntimeError("reached verification")) as verify:
+                with self.assertRaisesRegex(RuntimeError, "reached verification"):
+                    smoke.main()
+                verify.assert_called_once_with(self.stage / expected, expected)
+                self.assertEqual((self.stage / "latest").read_text(), latest)
+        argv = ["smoke", "--output-dir", str(self.root / "logs"), "--release", "../bad"]
+        with patch.object(smoke.sys, "argv", argv), patch.object(boot, "verify") as verify, \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            smoke.main()
+        self.assertEqual(error.exception.code, 2)
+        verify.assert_not_called()
+
     def test_install_checks_selected_release_identity(self):
         release = self.payload("requested")
         different = self.payload("different")
