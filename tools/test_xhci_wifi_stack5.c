@@ -102,7 +102,7 @@ static struct {
  uint8_t response[8][1600];size_t length[8];unsigned head,count;
  uint64_t tx_pn,rx_pn,ack_release;unsigned ack_noise;unsigned arp,tcp,udp,icmp,dhcp,dns,case_id;
  uint32_t server_seq,client_ack,dhcp_xid;unsigned response_offset;
- bool quiet,bad_mic,wrong_event,drop_tx,closed;
+ bool quiet,bad_mic,wrong_event,drop_tx,closed,native_dhcp_clock;
  bool frozen,provider_loss,wrong_payload;unsigned arp_replies,arp_noise_left,background_left,m1_repeats;uint64_t held_ticket;
  uint8_t deferred_dns[1514];size_t deferred_dns_size;
 } ap;
@@ -910,7 +910,12 @@ static void stack_test_progress(void){
   struct xhci_trb e={.parameter_low=l->trb,.parameter_high=l->trb>>32,.status=1u<<24,.control=(32u<<10)|(8u<<16)|((uint32_t)wifi_stream5.slot<<24)};if(ap.wrong_event)e.parameter_low+=16;stream_enqueue(&e,0);if(ap.case_id==9)stream_enqueue(&e,1);return;
  }
  if(wifi_stream5.pending[1]){
-  if(ap.case_id>=10 && !ap.frozen && !ap.count)test_time+=1000;
+  if(ap.case_id>=10 && !ap.frozen && !ap.count){
+   /* Native DHCP checks its deadline once per poll. The provider services
+    * the ring both before and after RX. Keep both simulated idle advances
+    * plus clock reads inside the fixture's 1 ms observation tolerance. */
+   test_time+=ap.native_dhcp_clock?400:1000;
+  }
   unsigned bytes=0;
   if(ap.ack_noise && (ap.dhcp==2 || (ap.case_id>=62 && ap.case_id<=64))){uint8_t beacon[64]={0x80};bytes=stream_wrap(beacon,sizeof beacon);ap.ack_noise--;}
   else if(ap.ack_release && test_time<ap.ack_release){test_time+=1000;}
@@ -2014,7 +2019,9 @@ static bool native_dhcp_exercise(void *context,struct mt76_net5 *p){
  }
  struct net_bounded_probe_io io={&wifi_stream5,wifi_stack5_probe_current,wifi_stack5_probe_retry};
  assert(net_bounded_probe_init(&native_dhcp,&io,p->epoch,wifi_stack5.start+WIFI_STACK5_TOTAL_US));
+ ap.native_dhcp_clock=true;
  int64_t result=net_dhcp_request_bounded(&native_dhcp);
+ ap.native_dhcp_clock=false;
  const struct net_dhcp_observation *o=&native_dhcp.dhcp_observation;
  assert(o->version==1 && o->started && o->finished && o->discovers==1 && o->discover_queued==1 &&
   o->requests==1 && o->request_queued==1 && o->accepted_offer==1 && o->have_offer && o->request_sent &&
@@ -2024,7 +2031,8 @@ static bool native_dhcp_exercise(void *context,struct mt76_net5 *p){
    o->frames==2 && o->ipv4==2 && o->udp==2 && o->dhcp==2 && o->offers==1 && o->acks==1 &&
    o->accepted_ack==1 && !o->rejected && !o->reject_mask && o->last_options==63);
  }else{
-  assert(result<0 && !o->success && !o->configured && !o->accepted_ack && o->end_reason==NET_DHCP_TIME_LIMIT);
+  assert(result<0 && !o->success && !o->configured && !o->accepted_ack &&
+   o->end_reason==NET_DHCP_TIME_LIMIT && o->elapsed_us>=2000000);
   unsigned reason=0;
   switch(ap.case_id){
    case 42:case 53:assert(o->frames==1 && o->dhcp==1 && o->acks==0);break;
