@@ -1138,3 +1138,36 @@ If there is no firmware transfer, use the
 [OS-allocated backing route](../intel-tearfree-roadmap.md#boot-ownership-decision)
 and preserve the entire inherited fence. Keep the CPU guard experiment
 separate from any binding, visibility, retirement or flip operation.
+
+### Native temporary CPU exclusion · 2026-12-15
+
+Two boots of release `26cf8c0c0134b448` on `3fd1de3c8` produced the same
+CPU, PSR, fence and DMA results. Each exit snapshot matched its own early
+observation. The graphics range remained GPU pages [8704, 12864) backed
+by graphics-reserved pages [8705, 12865). The sole-root walks found no
+aliases through either view. All 4160 backing pages were tagged reserved.
+Both guards entered, rechecked and closed with zero errors. The CPU test
+neither mapped nor accessed the proposed surface.
+
+The cache snapshots were stable. Both views, including the 160 pages
+beyond the image, produced identical hypothetical 4 KiB leaf policies.
+
+| Selector | MTRR | PAT | Effective |
+| --- | --- | --- | --- |
+| 0 | UC | WB | UC |
+| 1 | UC | WT | UC |
+| 2 | UC | UC-minus | UC |
+| 3 | UC | UC | UC |
+
+Only selector 3 met the strict all-UC condition. No leaf was installed.
+The test establishes temporary CPU exclusion and a uniform prospective
+cache policy. It leaves device visibility, firmware release, GPU and DMA
+exclusion and continuous ownership unverified. The private Ubuntu tiling
+test remains separate. Keep both writes and flips disabled. Preserve the
+inherited mappings and fence while pursuing driver-owned backing.
+
+On both boots, the original link-on PSR warning persisted with self-refresh
+disabled and idle. All observer mappings retired. Both SSD buffers stayed
+pinned on separate pages, AHCI kept running and Wi-Fi stayed fenced.
+The desktops exited after 1063 and 840 frames with no launch-owner errors.
+The final package sample was 59 °C on each boot. No visual pass is implied.
