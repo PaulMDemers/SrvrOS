@@ -1,6 +1,6 @@
 # MacBookAir6,2 bring-up
 
-2026-12-15. First native console boot and USB file persistence verified.
+2026-12-15. Native console boot, USB persistence and raw trackpad capture verified.
 
 ## Scope and coordination
 
@@ -99,14 +99,6 @@ reboot and Ubuntu return. The v7 profile has no automatic session log. Exact
 framebuffer mode, individual keys, repeat and the final unmount message were
 not separately recorded. Trackpad, desktop and PWM were outside this trial.
 
-## Next native checkpoint
-
-Preserve the installed console release as recovery for the next candidate.
-Ubuntu remains the default. No one-shot is armed. Follow the
-[Ubuntu guide](../ubuntu-device-agent-setup.md) for the next exact-stage VM
-rehearsal. Capture live 05ac:0291 trackpad reports before accepting pointer
-ranges or gestures. Keep audio, battery and brightness trials separate.
-
 ## Trackpad capture preparation
 
 Base `5a01f909c` on the bring-up branch. Scope covers raw Type 3 capture,
@@ -130,3 +122,29 @@ The kernel halts for manual restart. After returning to Ubuntu, mount the
 same workspace and use `python3 tools/hardware_trackpad.py collect --run <run>`.
 For a detected device the collector checks 05ac:0291, revision 0171 and
 Type 3 before accepting the capture.
+
+## Physical trackpad return (2026-12-15)
+
+Release `f298da7976204662` from `0031b351d`, run `33d79e6f6e83728f`,
+returned a CRC-verified report and matching completion marker. The Apple
+05ac:0291 rev 0171 Type 3 device produced 250 reports in 13.1 seconds.
+There were 244 contact reports, up to two simultaneous contacts, three
+lifts and 51 reports with the mechanical button down. Multiple reports can
+cover one press. No malformed frames or transport errors were recorded.
+The built-in keyboard delivered `AaZz09` with 17 reports and zero drops.
+
+Host replay through `apple_trackpad_decode` confirmed one contact in the
+66-byte touch sample, two in the 94-byte sample and a pressed button in
+the 66-byte click sample. The operator confirmed USB unmount and the
+expected halt before manually restarting. Ubuntu returned with the
+one-shot consumed. Eight workspace files were unchanged. Only the request
+and metadata changed, and the report and completion marker were added.
+Both installed releases matched their durable backups.
+
+## Next native checkpoint
+
+Test pointer motion, click targeting and dragging in an attended desktop
+trial before testing gestures. The compact v10 image supports raw capture
+only. Preserve console recovery release `f70946c32098ef3f`, verify ESP space
+and rehearse the exact pointer image using the
+[Ubuntu guide](../ubuntu-device-agent-setup.md). Keep Ubuntu as default.
