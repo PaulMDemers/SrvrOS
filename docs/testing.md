@@ -1661,6 +1661,22 @@ Check lengths against buffer space after the receive offset. A nonzero
 with a matching checksum. DMA completion alone does not establish
 beacon reception or association.
 
+For the discovery check, verify that only FCS-valid beacons reach the
+common decoder. Count distinct access points by BSSID. Preserve hidden
+names and flag conflicting observations, including changed RSN elements.
+The `psk_ccmp` count covers visible, nonconflicting advertisements that
+meet the existing WPA2 PSK/CCMP policy. It does not confirm a connection.
+No SSIDs, BSSIDs, raw information elements or credentials enter the logs.
+
+After fencing, record whether the polled Broadcom interrupt routine
+claimed the pending event and requested deferred work. The hardware
+interrupt remains masked at PCI and this trial never runs that work.
+After detach and PCI restoration require a nonempty cache,
+`decoded + rejected == beacon_fcs`, `networks <= decoded` and
+`service=1 snapshot=1 removed=1`. Verify the read-only snapshot through
+the same service as Settings, then require a stale owner after removal.
+This profile returns automatically without launching Home.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

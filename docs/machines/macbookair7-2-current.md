@@ -94,11 +94,22 @@ and the PCI owner fenced the card and reserved the exposed pool. All
 beacons while unassociated and checks for valid frame checksums after
 the fence. Filtering as the cause of the quiet window is unconfirmed.
 
-The separate receive profile checks the full address and current
-descriptor, allows at most one validated RX batch and reserves the
-exposed pool until reboot. PCI INTx stays masked. No credentials or
-network identifiers are needed. Physical receive, association, IP and
-Home integration remain open.
+Release `c020631f6ca233f0` (source `d1374cebe`, session
+`session-000662b4469c3319-00`) received eight broadcast infrastructure
+beacons on channel 161. All eight passed independent FCS checks.
+MAC control went from 0x40020403 to 0x40120403 and back. RX advanced
+to 0x8080 in 2065 polls, MAC interrupt status was 0x8000 and RX interrupt
+status was 0x10000. RX stopped without errors, PCI was fenced, the
+exposed pool was retained and all 256 mappings retired. Ubuntu returned
+with wl connected. This confirms the first physical packet reception.
+
+The next receive trial checks the Broadcom interrupt entry after the
+fence and builds a private list from verified beacons. After detach it
+publishes a read-only snapshot to the Wi-Fi service that Settings uses,
+checks the counts and withdraws the provider before reboot. It logs no
+names or addresses. The diagnostic still uses a single tuned channel
+and one batch. It does not start Home or run deferred receive processing.
+Continuous service, association, IP and Home operation remain open.
 
 ## USB hot-plug and removable media
 

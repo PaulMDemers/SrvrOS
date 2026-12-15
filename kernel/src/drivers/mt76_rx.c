@@ -140,7 +140,7 @@ enum mt76_rx_status wifi_rx_beacon_frame(const uint8_t *frame, size_t size,
     if ((fc&0xc7ff)!=0x80 || (sequence&15)) return MT76_RX_UNSUPPORTED;
     const struct mt76_rx_view view={.header=frame,.body=frame+24,.body_size=size-24,
         .frame_control=fc,.sequence=sequence>>4};
-    return beacon_view_decode(&view,channel,false,NULL,out);
+    return beacon_view_decode(&view,channel,channel==161,NULL,out);
 }
 
 enum mt76_rx_status mt76_rx_beacon(const uint8_t *p, size_t size,

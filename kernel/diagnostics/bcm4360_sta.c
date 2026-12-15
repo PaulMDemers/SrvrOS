@@ -10,6 +10,7 @@ extern int wlc_up(void *);
 extern unsigned wlc_down(void *);
 extern void wlc_reset(void *);
 extern void wlc_init(void *);
+extern bool wlc_isr(void *,bool *);
 extern void wlc_intrson(void *);
 extern unsigned wlc_intrsoff(void *);
 extern void wlc_intrsrestore(void *,unsigned);
@@ -700,7 +701,10 @@ static void check_beacon(const uint8_t *frame,unsigned n) {
         crc^=frame[i];
         for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0);
     }
-    if(crc==0xdebb20e3u)result->beacon_fcs++;
+    if(crc==0xdebb20e3u) {
+        result->beacon_fcs++;
+        if(bus->beacon)bus->beacon(frame,n-4,result->channel);
+    }
 }
 
 /* One finite receive batch, no refills, TX submissions, scan probes or
@@ -797,6 +801,18 @@ static void receive_batch(void) {
     unsigned expected=r->completed<SAMPLE_LIMIT?r->completed:SAMPLE_LIMIT;
     r->received=r->published && r->stopped && r->nonempty && r->checked_frames==expected;
     step(22,"Receive window closed");
+    /* Poll the native interrupt entry once after PCI fencing. No interrupt
+     * delivery or deferred processing against the stopped ring. The STA
+     * owner immediately goes down and discards outstanding work. */
+    if(r->received && (r->mac_irq&0x8000) && (r->rx_irq&0x10000) &&
+       r->mac_irq!=UINT32_MAX && r->rx_irq!=UINT32_MAX &&
+       bus->read(0x80)==0x18001000 && (bus->read(4)&0x406)==0x402) {
+        step(23,"Checking the receive interrupt");
+        r->irq_mask=d[0x12c/4];
+        r->stopped_reader=d[0x230/4];
+        r->irq_polled=true;
+        r->irq_claimed=wlc_isr(controller,&r->irq_deferred);
+    }
 }
 
 static void prepare_radio(void *wl,void *core,void *iface) {

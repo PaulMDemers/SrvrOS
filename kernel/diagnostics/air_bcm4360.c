@@ -201,6 +201,8 @@ static void progress(unsigned step,const char *name) {
     console_flush();
 }
 
+#include "bcm4360_discovery.inc"
+
 static void attach(void) {
     uint64_t pool=pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
     phase="pool";
@@ -211,7 +213,7 @@ static void attach(void) {
             .base=REG,.ram_base=RAM,.pool=pmm_phys_to_virt(pool),.physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
-            .master=receiving?receive_master:NULL
+            .master=receiving?receive_master:NULL,.beacon=receiving?observe_beacon:NULL
         };
         if(preparing) {
             passed=sta_prepare(&ops,&radio_result);
@@ -308,6 +310,7 @@ void air_bcm4360_prepare(bool receive) {
     if(!probe_passed || preparing)return;
     preparing=true;receiving=receive;
     run_stage();
+    if(receiving)discovery_trial();
 }
 
 bool air_bcm4360_retired(void) { return retired; }
@@ -361,6 +364,11 @@ void air_bcm4360_result(void) {
                 U(x->polls),U(x->tsf_delta),U(x->mac_irq),U(x->rx_irq));
             console_printf("air-bcm4360: checked_frames=%u beacons=%u beacon_fcs=%u\n",
                 U(x->checked_frames),U(x->beacons),U(x->beacon_fcs));
+            console_printf("air-bcm4360: irq_polled=%u claimed=%u deferred=%u mask=%x stopped_reader=%x\n",
+                U(x->irq_polled),U(x->irq_claimed),U(x->irq_deferred),U(x->irq_mask),U(x->stopped_reader));
+            console_printf("air-bcm4360: decoded=%u rejected=%u networks=%u visible=%u conflicts=%u rsn=%u psk_ccmp=%u service=%u snapshot=%u removed=%u\n",
+                U(networks.decoded),U(networks.rejected),U(networks.count),U(networks.visible),U(networks.conflicts),
+                U(networks.rsn),U(networks.psk),U(networks.published),U(networks.verified),U(networks.removed));
             console_printf("air-bcm4360: mastered=%u published=%u tail=%x after=%x error=%x completed=%u nonempty=%u stopped=%u fenced=%u reserved=%u\n",
                 U(x->mastered),U(x->published),U(x->rx_tail),U(x->rx_after),U(x->rx_error),U(x->completed),
                 U(x->nonempty),U(x->stopped),U(x->fenced),U(exposed));

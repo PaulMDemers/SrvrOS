@@ -13,6 +13,16 @@ struct wifi_service_provider {
 };
 /* Register only after complete native cleanup/ownership proof. An owner ID is
  * never reused during this boot, including after remove/re-register. */
+/* A stopped native receiver can publish a copied, read-only list. The
+ * transport groups observations by AP and validates channel and frame
+ * integrity. No hardware identifiers or frame pointers enter this API. */
+struct wifi_observation {
+    uint8_t ssid[32],size,channel;
+    unsigned observations;
+    bool hidden,conflict,privacy,rsn,wpa;
+};
+uint64_t wifi_service_publish_observations(const struct wifi_service_provider *,
+    const struct wifi_observation *,unsigned count);
 uint64_t wifi_service_publish(const struct wifi_service_provider *,
     const struct mt76_scan_batch *,const struct mt76_selection_io *);
 bool wifi_service_refresh(uint64_t,const struct mt76_scan_batch *,const struct mt76_selection_io *);

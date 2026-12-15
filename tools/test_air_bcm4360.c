@@ -55,6 +55,30 @@ bool timer_reference_ready(void) { return true; }
 uint64_t timer_monotonic_us(void) {
     return IS("deadline") && controller ? 3000001 : 0;
 }
+/* Construct a separate, FCS-correct MPDU with rates and HT operation. */
+static void test_advertisement(uint8_t *p,unsigned prefix,unsigned slot) {
+    uint8_t *f=p+40+prefix;
+    f[0]=128;memset(f+4,255,6);
+    f[10]=f[16]=2;
+    f[15]=f[21]=(IS("rxlist") || IS("rxchannel"))?slot%2:1;
+    f[32]=100;f[34]=17;
+    f[36]=0;f[37]=3;f[38]='a';f[39]=0;f[40]='b';
+    if(IS("rxhidden"))memset(f+38,0,3);
+    f[41]=1;f[42]=1;f[43]=12;
+    f[44]=61;f[45]=22;f[46]=IS("rxchannel") && slot%2?36:161;
+    assert(mt76_rsn_station_ie(f+68,22)==22);
+    if(IS("rxconflict") && slot%2)f[85]=1;
+    uint32_t crc=UINT32_MAX;
+    for(unsigned i=0;i<90;i++) {
+        crc^=f[i];
+        for(unsigned j=0;j<8;j++)crc=crc&1?(crc>>1)^0xedb88320u:crc>>1;
+    }
+    for(unsigned i=0;i<4;i++)f[90+i]=(uint8_t)(~crc>>(8*i));
+    *(uint16_t *)p=prefix+94;
+}
+static bool discovery_case(void) {
+    return IS("rxlist") || IS("rxchannel") || IS("rxconflict") || IS("rxhidden") || IS("rxunclaimed");
+}
 bool timer_delay_us(uint64_t n) {
     if(rx_mode && (cfg[1]&MASTER)) {
         uint32_t *regs=(void *)(bars+(REG-RAM));
@@ -71,12 +95,15 @@ bool timer_delay_us(uint64_t n) {
             regs[0x230/4]=IS("rxbadindex")?0x20008001:0x20008010;
             if(IS("rxerror"))regs[0x234/4]=0x10000000;
             uint32_t *desc=(void *)(memory+(regs[0x228/4]-0x1000000));
-            unsigned count=IS("rxburst") || IS("rxlatebad")?8:1;
+            regs[MAC_IRQ]=0x8000;
+            regs[RX_IRQ]=0x10000;
+            unsigned count=IS("rxburst") || IS("rxlatebad") || discovery_case()?8:1;
             if(count>1)regs[0x230/4]=0x20008080;
             for(unsigned i=0;i<count;i++) {
                 uint8_t *p=memory+(desc[4*i+2]-0x1000000);
                 if(IS("rxempty") || (i==7 && IS("rxlatebad")))continue;
                 unsigned prefix=(IS("rxpad") || (i&1))?8:6;
+                if(discovery_case()){test_advertisement(p,prefix,i);continue;}
                 *(uint16_t *)p=IS("rxlength")?2009:prefix+42;
                 uint8_t *f=p+40+prefix;
                 f[0]=128;memset(f+4,255,6);f[32]=100;f[34]=1;
@@ -173,6 +200,12 @@ static unsigned long ring_pa;
 static uint32_t *descriptors;
 int wlc_iovar_setint(void *core,const char *name,int value) {
     assert(!strcmp(name,"mpc") && !value);return 0;
+}
+bool wlc_isr(void *core,bool *deferred) {
+    assert(core==controller && !(cfg[1]&MASTER) && radio_result.stopped &&
+           radio_result.filter_restored && radio_result.fenced && !*deferred);
+    *deferred=!IS("rxunclaimed");
+    return *deferred;
 }
 unsigned wlc_intrsoff(void *core) { return 0; }
 void wlc_intrson(void *core) {}
@@ -330,7 +363,7 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(rx_mode);
     }
     assert(!air_bcm4360_probe());
-    bool rx_success=IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
+    bool rx_success=discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
         IS("rxfcs") || IS("rxtruncated");
     assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || rx_success));
     assert(!watching);
@@ -351,11 +384,21 @@ int main(int argc,char **argv) {
         if(IS("rxlatebad"))assert(radio_result.checked_frames==7 && !radio_result.received);
         if(IS("rxquiet"))assert(radio_result.polls==4000 && radio_result.tsf_delta==400000);
         if(rx_success) {
-            unsigned count=IS("rxburst")?8:1;
+            unsigned count=IS("rxburst") || discovery_case()?8:1;
+            assert(radio_result.irq_polled && radio_result.irq_claimed==!IS("rxunclaimed") &&
+                   radio_result.irq_deferred==radio_result.irq_claimed);
             assert(radio_result.completed==count && radio_result.checked_frames==count);
             assert(radio_result.beacons==(IS("rxtruncated")?0:count));
             assert(radio_result.beacon_fcs==(IS("rxtruncated") || IS("rxfcs")?0:count));
         }
+        for(unsigned i=0;i<sizeof discovery;i++)assert(!((uint8_t *)&discovery)[i]);
+        if(discovery_case()) {
+            assert(networks.published && networks.verified && networks.removed);
+            assert(networks.count==(IS("rxlist")?2:1) && networks.rsn==networks.count);
+            assert(networks.decoded==(IS("rxchannel")?4:8) && networks.rejected==8-networks.decoded);
+            assert(networks.visible==(IS("rxhidden")?0:networks.count));
+            assert(networks.conflicts==IS("rxconflict") && networks.psk==networks.visible-networks.conflicts);
+        } else assert(!networks.published && !networks.decoded);
         if(rx_success)assert(radio_result.nonempty && radio_result.stopped &&
             radio_result.received && radio_result.unmaps==256 && !radio_result.allocated);
         printf("PASS BCM4360 %s\n",scenario);

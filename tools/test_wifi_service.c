@@ -125,6 +125,28 @@ int main(void){
     q.generation=2;
     assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_OK);
     wifi_service_remove(station);
+    struct wifi_observation rows[2]={
+        {.ssid={'a',0,'b'},.size=3,.channel=161,.observations=4,.privacy=true,.rsn=true},
+        {.channel=161,.observations=2,.hidden=true,.conflict=true}};
+    const struct wifi_service_provider passive={&live[0],"Broadcom BCM4360",present};
+    assert(!wifi_service_publish_observations(&passive,rows,0));
+    assert(!wifi_service_publish_observations(&passive,rows,SRV_WIFI_ROWS+1));
+    rows[1].size=1;
+    assert(!wifi_service_publish_observations(&passive,rows,2));
+    rows[1].size=0;
+    uint64_t survey=wifi_service_publish_observations(&passive,rows,2);
+    assert(survey && !wifi_service_publish_observations(&passive,rows,2));
+    memset(rows,0,sizeof rows);
+    assert(wifi_service_snapshot(survey,&out)==SRV_WIFI_OK && out.flags==SRV_WIFI_READY && out.count==2);
+    assert(out.row[0].channel==161 && out.row[0].observations==4 && !strcmp(out.row[0].name,"a\\x00b"));
+    assert(out.row[0].flags==(SRV_WIFI_ROW_PRIVACY|SRV_WIFI_ROW_RSN));
+    assert(out.row[1].flags==(SRV_WIFI_ROW_HIDDEN|SRV_WIFI_ROW_CONFLICT) && !out.row[1].name[0]);
+    q=request(survey,1);
+    assert(wifi_service_select(&q)==SRV_WIFI_UNAVAILABLE && !wifi_service_refresh(survey,&b,&io));
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_UNAVAILABLE && !wifi_service_take(survey,&live[0],&wifi));
+    live[0]=false;
+    assert(wifi_service_snapshot(survey,&out)==SRV_WIFI_STALE && !out.count);
+    live[0]=true;
     counts.selected=UINT64_MAX;increment(&counts.selected);assert(counts.selected==UINT64_MAX);
     serial=UINT64_MAX;assert(!publish(0,&b));
     puts("wifi-service: PASS four adapters,exact owner/generation selection,disconnected identity retirement,refresh proof failures,hidden/conflict/ABI refusals and owner exhaustion");

@@ -24,6 +24,7 @@ struct sta_bus {
     bool (*watch)(int (*fn)(void *),void *,int *,struct sta_result *);
     void (*watch_stop)(void);
     bool (*master)(bool);
+    void (*beacon)(const uint8_t *,unsigned,unsigned);
 };
 struct sta_result {
     unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending, reclaimed;
@@ -39,7 +40,8 @@ struct sta_result {
     unsigned aux[5][6],aux_writes,aux_changed,aux_ones,aux_holes,pcie_status;
     unsigned mac_before,mac_listen,mac_after,tsf_delta,mac_irq,rx_irq,polls;
     unsigned checked_frames,beacons,beacon_fcs;
-    bool filter_restored;
+    unsigned irq_mask,stopped_reader;
+    bool filter_restored,irq_polled,irq_claimed,irq_deferred;
     unsigned tx_idle,other_rx,tx_fault,tx_index,tx_status;
     bool attempted,mastered,published,stopped,fenced,received;
     bool attached, queried, activation, up, powered, io_checked;
