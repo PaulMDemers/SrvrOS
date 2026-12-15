@@ -159,7 +159,8 @@ class AirEdimaxReport(unittest.TestCase):
 
     def test_auto_discovery(self):
         text = f"""desktop-home: options=srvros.storage=ram srvros.desktop-release={RELEASE} srvros.usb-network=edimax5-auto
-{PULSE}air-edimax-start: mode=resident step=8 mcu=1
+{PULSE}air-edimax-mac-reset: sampled=1 before=0x7003 attempted=1 disabled=0x20 mcu_sampled=1
+air-edimax-start: mode=resident step=8 mcu=1
 wifi-firmware-progress: prepared=0 reset=0 upload=0
 wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
 {CLOCK}{MAC}{RF}wifi-eapol5: complete=1 eapol_tx=0 keys=0 authenticated=0
@@ -169,7 +170,17 @@ wifi-desktop5-final: started=1 connected=0 requested_disconnect=0 retired=0 retu
 air-edimax-auto-result: available=1 parked=1 prepared=1 published=1 visible=1 return_safe=1
 """
         self.assertEqual(analyze_auto(text, RELEASE), "resident")
-        for token in (RELEASE, "-auto", "published=1", "visible=1", "available=1", "return_safe=1",
+        for mac in ("0", "0x20"):
+            unchanged = text.replace("before=0x7003 attempted=1 disabled=0x20",
+                                     f"before={mac} attempted=0 disabled={mac}")
+            self.assertEqual(analyze_auto(unchanged, RELEASE), "resident")
+        refused = text.replace("mode=resident step=8", "mode=refused step=55").replace(
+            "wifi-firmware-progress:", "wifi-firmware-progress: last_register=0x1004 last_value=0x7003").replace(
+            "parked=1 prepared=1", "parked=1 prepared=0")
+        with self.assertRaisesRegex(ValueError, "step 55.*0x1004=0x7003.*MCU not sampled"):
+            analyze_auto(refused, RELEASE)
+        for token in ("before=0x7003", "attempted=1 disabled", "disabled=0x20", "mcu_sampled=1",
+                      "air-edimax-mac-reset:", RELEASE, "-auto", "published=1", "visible=1", "available=1", "return_safe=1",
                       "eapol_tx=0", "connections=0", "keys=0", "leave=1", "pulsed=1"):
             with self.subTest(token=token), self.assertRaises(ValueError):
                 analyze_auto(text.replace(token, "invalid"), RELEASE)

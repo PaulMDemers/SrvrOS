@@ -418,14 +418,31 @@ static bool home_restart(const struct mt76_register_io *r,struct mt76_home_state
         if(s->mac_after || i==99 || !r->delay(r->context,20))return false;
     }
     s->step=55;
-    uint32_t mac,again;
-    if(!r->read(r->context,0x1004,&mac) || (mac&~0x20u) || !home_idle(r,s) ||
-       !r->read(r->context,0x730,&s->mcu_after) || s->mcu_after>1)return false;
+    uint32_t again;
+    if(!r->read(r->context,0x1004,&s->post_mac))return false;
+    s->mac_sampled=true;
+    if(s->post_mac==0x7003) {
+        /* The measured Air reset default holds both CSR and BBP in reset
+         * with TX/RX off. Release them into the same disabled MAC state
+         * used by firmware preparation. Never accept this before the pulse. */
+        s->step=MT76_HOME_MAC_RELEASE;
+        if(!home_idle(r,s) || !r->read(r->context,0x1004,&again) || again!=s->post_mac ||
+           !r->write(r->context,0x1004,0x20) ||
+           !r->read(r->context,0x1004,&s->disabled_mac) || s->disabled_mac!=0x20)return false;
+    } else {
+        if(s->post_mac&~0x20u)return false;
+        s->disabled_mac=s->post_mac;
+    }
+    s->step=57;
+    if(!home_idle(r,s) || !r->read(r->context,0x730,&s->mcu_after))return false;
+    s->mcu_sampled=true;
+    if(s->mcu_after>1)return false;
     /* A stopped MCU gets a settling interval and two independent startup
      * checks before the normal pinned firmware loader may run. */
     if(!s->mcu_after && !r->delay(r->context,5000))return false;
+    s->step=58;
     return r->read(r->context,0x730,&again) && again==s->mcu_after &&
-        r->read(r->context,0x1004,&again) && again==mac && home_idle(r,s);
+        r->read(r->context,0x1004,&again) && again==s->disabled_mac && home_idle(r,s);
 }
 
 enum mt76_home_start mt76_home_startup(struct mt76_home_state *s,

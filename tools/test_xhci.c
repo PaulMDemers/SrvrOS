@@ -1761,6 +1761,35 @@ static void test_wifi_firmware_control_guards(void) {
         assert(!wifi_home_write(&d,address,value) && f->control_count==(!fault || fault==18));
     }
     puts("xhci WLAN pulse: PASS exact one-shot edges, idle ownership and uncertain completion quarantine");
+    for(unsigned fault=0;fault<=14;fault++) {
+        reset_test();struct xhci_trb ring[64]={0},events[64]={0};uint8_t buffer[4096]={0};
+        struct xhci_device d={.slot_id=1,.ep0_max_packet=64,.wifi_probe_ok=true,.wifi_identity={0x76100002,0x76502000},
+            .ep0_ring=ring,.ep0_ring_phys=0x9000,.ep0_cycle=true,.descriptor_buffer=buffer,.descriptor_buffer_phys=(uintptr_t)buffer};
+        struct xhci_wifi_firmware *f=&d.firmware;
+        *f=(struct xhci_wifi_firmware){.attempted=true,.configured=true,.active=true,
+            .last_read_address=0x1004,.last_read_value=0x7003,.home_edges=2,
+            .home={.step=MT76_HOME_MAC_RELEASE,.mcu=1,.pulsed=true,.wlan=0xff000013,.released=0xff000013,
+                   .asic_after=0x76100002,.mac_after=0x76502000,.post_mac=0x7003,.mac_sampled=true}};
+        xhci.db_base=0x1000;xhci.rt_base=0x2000;xhci.event_ring=events;xhci.event_cycle=true;
+        events[0]=control_event(0x9020,fault==14?6:1,0);
+        if(fault==1)f->home_edges--;
+        if(fault==2)f->home.pulsed=false;
+        if(fault==3)f->last_read_value^=4;
+        if(fault==4)f->last_read_address=0x730;
+        if(fault==5)f->home.mcu_sampled=true;
+        if(fault==6)f->home.usb|=1u<<31;
+        if(fault==7)f->home.wpdma=2;
+        if(fault==8)f->home.status=1;
+        if(fault==9)f->home.mac_after++;
+        if(fault==10)f->home.released++;
+        if(fault==11)f->upload.attempted=true;
+        assert(wifi_home_write(&d,fault==12?0x80:0x1004,fault==13?0x2c:0x20)==!fault);
+        if(!fault)assert(f->control_idt && ring[1].parameter_low==0x20 && f->control_index==0x1004 && f->control_request==6);
+        if(fault==14)assert(d.ep0_quarantined && f->failed);
+        if(!fault || fault==14)assert(!wifi_home_write(&d,0x1004,0x20));
+        assert(f->control_count==(!fault || fault==14));
+    }
+    puts("xhci MAC reset release PASS exact disabled value, fresh observation, idle guards and no replay");
     for(unsigned fault=0;fault<7;fault++) {
         reset_test();struct xhci_trb ring[64]={0},events[64]={0};uint8_t buffer[4096]={0};
         struct xhci_device d={.slot_id=1,.wifi_probe_ok=true,.wifi_identity={0x76100002,0x76502000},

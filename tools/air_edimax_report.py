@@ -82,7 +82,7 @@ def _analyze(text, release, auto):
 
     if auto:
         result = one("air-edimax-auto-result")
-        require(result, available=1, parked=1, prepared=1)
+        require(result, available=1, parked=1)
         if any(rows(tag) for tag in ("wifi-ui-command", "wifi-stream5-keys", "air-edimax-data",
                                      "wifi-encrypted5", "wifi-desktop5-connection", "air-edimax-rejected")):
             raise ValueError("unexpected network command or key exchange")
@@ -92,11 +92,32 @@ def _analyze(text, release, auto):
         mode = startup.get("mode")
         steps = {"cold": 1, "resident": 8, "reload": 9}
         if mode not in steps:
-            raise ValueError(f"Edimax startup refused at step {startup.get('step')}")
+            detail = ""
+            if rows("wifi-firmware-progress"):
+                progress = one("wifi-firmware-progress")
+                register = int(progress.get("last_register", "-1"), 0)
+                value = int(progress.get("last_value", "-1"), 0)
+                if register >= 0 and value >= 0:
+                    detail = f", last read {register:#x}={value:#x}"
+                    if startup.get("step") == "55" and (register, value) == (0x1004, 0x7003):
+                        detail += ", CSR and BBP still in reset, MCU not sampled after pulse"
+            raise ValueError(f"Edimax startup refused at step {startup.get('step')}{detail}")
         require(startup, step=steps[mode])
         if int(startup.get("mcu", "-1"), 0) != int(mode != "cold"):
             raise ValueError("unexpected MCU state")
+    if auto:
+        require(result, prepared=1)
     warm = mode == "resident"
+    if rows("air-edimax-mac-reset") or (auto and mode != "cold"):
+        mac = one("air-edimax-mac-reset")
+        require(mac, sampled=1, mcu_sampled=1)
+        control = int(mac.get("before", "-1"), 0)
+        released = control == 0x7003
+        require(mac, attempted=int(released))
+        if (control not in (0, 0x20, 0x7003) or
+                int(mac.get("disabled", "-1"), 0) != (0x20 if released else control) or
+                not rows("air-edimax-wlan")):
+            raise ValueError("invalid post-pulse MAC reset or disabled readback")
     if rows("air-edimax-wlan") or mode == "reload":
         pulse = one("air-edimax-wlan")
         require(pulse, edges=2, pulsed=1)

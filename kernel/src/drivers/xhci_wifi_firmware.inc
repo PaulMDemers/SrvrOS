@@ -228,6 +228,19 @@ static bool wifi_home_write(void *context,uint32_t address,uint32_t value) {
     struct xhci_device *d=context;
     struct xhci_wifi_firmware *f=&d->firmware;
     const struct mt76_home_state *s=&f->home;
+    if(s->step==MT76_HOME_MAC_RELEASE) {
+        if(!wifi_firmware_owned(d) || !f->attempted || f->ready || f->reset_seen ||
+           f->preparation.attempted || f->upload.attempted || f->chunk || f->phase ||
+           f->home_mac_release_attempted || f->home_edges!=2 || !s->pulsed ||
+           s->released!=s->wlan || (s->wlan&~0x10u)!=0xff000003u ||
+           s->asic_after!=d->wifi_identity.asic || s->mac_after!=d->wifi_identity.mac ||
+           s->mcu!=1 || s->mcu_sampled || !s->mac_sampled || s->post_mac!=0x7003 ||
+           (s->usb&0xc0000000u) || (s->wpdma&0xau) || (s->status&3u) ||
+           f->last_read_address!=0x1004 || f->last_read_value!=s->post_mac ||
+           address!=0x1004 || value!=0x20)return false;
+        f->home_mac_release_attempted=true;
+        return wifi_fw_write(context,address,value);
+    }
     if(s->step!=MT76_HOME_ASSERT && s->step!=MT76_HOME_RELEASE)
         return wifi_fw_write(context,address,value);
     bool assert_reset=s->step==MT76_HOME_ASSERT;
@@ -332,6 +345,10 @@ static bool wifi_firmware_start(const uint8_t *image,uint64_t size,bool home) {
                 console_printf("air-edimax-wlan: edges=%u pulsed=%u before=%x released=%x clocks=%x asic=%x mac_id=%x mcu_after=%x\n",
                     (uint64_t)f->home_edges,(uint64_t)state.pulsed,(uint64_t)state.wlan,(uint64_t)state.released,
                     (uint64_t)state.clocks,(uint64_t)state.asic_after,(uint64_t)state.mac_after,(uint64_t)state.mcu_after);
+            if(state.pulsed)
+                console_printf("air-edimax-mac-reset: sampled=%u before=%x attempted=%u disabled=%x mcu_sampled=%u\n",
+                    (uint64_t)state.mac_sampled,(uint64_t)state.post_mac,(uint64_t)f->home_mac_release_attempted,
+                    (uint64_t)state.disabled_mac,(uint64_t)state.mcu_sampled);
             if(mode==MT76_HOME_COLD && state.step==MT76_HOME_RELOAD){
                 /* Cold preparation owns a new WLAN read/write pair. */
                 f->wlan_valid=f->wlan_written=false;

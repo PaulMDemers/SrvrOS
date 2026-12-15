@@ -157,13 +157,30 @@ No connection request reached the driver. Offline Home handed back
 after 669 frames. Ubuntu recovered with no pending one-shot and
 `ae7b5048c0683033` intact.
 
-The [warm startup sequence](../usb-wifi.md) now resets the idle WLAN
-and RF blocks before deciding whether to reuse or reload the firmware.
-The effect of this reset on the Air is unmeasured. For physical acceptance
-keep both USB devices attached and verify the two reset edges, stable
-identity and MCU state, both Settings cycles and normal handback in one
-warm session. Save the exit even if Home opens offline. The earlier cold
-result stands.
+### Warm reset and Ubuntu return
+
+Release `3b985facb5f2a7fe` from `6b6a7d01d` completed the automatic
+log save and return on session `000662a1e2e35285-00`. Both WLAN reset
+edges completed. The clock, ASIC and MAC identity checks passed. Step
+55 stopped on `MAC_SYS_CTRL=0x7003` before the first post-reset MCU read.
+The old log's `mcu_after=0` was an unfilled field. No firmware upload,
+discovery, Connect or desktop session followed. Recovery
+`ae7b5048c0683033` remained installed and the one-shot was consumed.
+
+On that first Ubuntu return, USB found the Edimax and read both chip IDs.
+The driver then logged 682 vendor request timeouts and failed to probe
+with error -110. After a USB disconnect and reattachment Ubuntu created
+the wireless interface. The next Ubuntu boot also bound normally. Count
+this as a failed handback even though SrvrOS saved both snapshots.
+Whether the unfinished reset caused the Linux timeouts remains unproven.
+
+The next [warm startup check](../usb-wifi.md) handles the observed
+post-pulse MAC state and logs whether the MCU was sampled. Verify both
+the SrvrOS network row and Ubuntu's first driver binding with no replug.
+If Ubuntu has no Wi-Fi after collection, unplug only the Edimax for five
+seconds and reconnect it. Keep the workspace drive attached.
+The earlier cold result stands. Full warm acceptance still requires both
+Settings cycles and normal handback in the same attended session.
 
 Build and check with `make air72-desktop test-mt76-prepare test-mt76-rf-table test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
 For a focused replay during development, run

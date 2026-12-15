@@ -46,9 +46,21 @@ bit changes. Each edge gets one USB transfer. An uncertain completion
 quarantines the endpoint. This leaves the USB controller, other devices
 and firmware loader alone.
 
-The `air-edimax-wlan` record reports the two edges, clock and identity
-readbacks and post-reset MCU state. Check it alongside `air-edimax-start`.
-After checking idle state again, Home distinguishes two warm outcomes.
+After both edges and the identity checks, Home reads MAC system
+control at `0x1004`. The Air returned `0x7003`. The [MT76 register
+definitions](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x02_regs.h#L248-L252)
+identify bits 0 and 1 as CSR and baseband reset. Bits 2 and 3 control
+transmit and receive. For this exact post-pulse value, Home checks USB,
+DMA and MAC idle, confirms the same live word, then writes the driver's
+disabled MAC value `0x20` once. Readback must match before sampling the
+MCU. The pre-pulse gate still accepts only zero or `0x20`. No uncertain
+release is retried.
+
+Read `air-edimax-wlan` alongside `air-edimax-mac-reset` and
+`air-edimax-start`. A zero in `mcu_after` means stopped only with a
+successful sample. Step 55 checks the first MAC word, 56 checks release,
+57 samples the MCU and 58 checks stability. Home distinguishes two warm
+outcomes after verifying the MAC and idle state again.
 
 - `resident` at step 8 means the MCU remained running. As in the
   [Linux firmware check](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb_mcu.c#L79-L91),
