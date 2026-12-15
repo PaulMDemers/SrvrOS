@@ -10145,3 +10145,11 @@ test-pro121-mapping: build/tests/pro121-mapping$(HOST_EXE)
 build/tests/pro121-mapping$(HOST_EXE): tools/test_pro121_mapping.c kernel/src/scanout_memory.c kernel/src/scanout_publish.c kernel/src/scanout_space.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_boot_scanout.c kernel/diagnostics/intel_bdw_ggtt.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_SERVICE_WINDOW_HOST_TEST -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-gt
+test-core: test-pro121-gt
+test-pro121-gt: build/tests/pro121-gt$(HOST_EXE)
+	$<
+build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro121_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@

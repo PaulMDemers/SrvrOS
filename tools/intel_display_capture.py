@@ -430,8 +430,36 @@ def pro121_shared(text,census,scan,psr):
                 total_references=interior+total+guard,reuse_allowed=False)
 
 
+def pro121_gt(text,page):
+    lines=[line for line in text.splitlines() if line.startswith(('pro121-gt:', 'pro121-private: phase='))]
+    if len(lines)!=3 or not lines[0].startswith('pro121-private: phase=6 '):
+        raise ValueError('missing or misplaced passive GT audit')
+    gt=re.fullmatch(r'pro121-gt: status=1 maps=4 request=([0-9]+) ack=([0-9]+) swsci=([0-9]+) nvs=([01])',lines[1])
+    fw=re.fullmatch(r'pro121-gt: fw=([0-5]) maps=([012]) major=([012]) boxes=([0-9]+) nonzero=([0-9]+) '
+                    r'retired=([456]) fenced=1 engine_reads=0 writes=0 grant=0',lines[2])
+    if not gt or not fw:
+        raise ValueError('GT preflight incomplete, unstable, retained or outside observer scope')
+    request,ack,swsci,nvs=map(int,gt.groups())
+    status,maps,major,boxes,mask,retired=map(int,fw.groups())
+    if (max(request,ack)>=0xffffffff or swsci>65535 or (swsci and not page['swsci_nonzero'])
+            or (nvs and not page['asls_nonzero']) or retired!=4+maps or (maps and not nvs)
+            or (status==1 and (maps!=2 or not major or boxes>31))
+            or (status!=1 and (major or boxes or mask))):
+        raise ValueError('inconsistent GT or firmware observation')
+    names=('DRDY','CSTS','CEVT','SCIC','ARDY','ASLC')
+    fields=[name for i,name in enumerate(names) if boxes & (1 if i<3 else 2 if i==3 else 4)]
+    nonzero=[name for i,name in enumerate(names) if mask & (1<<i)]
+    if mask>63 or not set(nonzero).issubset(fields):
+        raise ValueError('unadvertised firmware mailbox')
+    return dict(request=request,ack=ack,swsci_low16=swsci,opregion_nvs=bool(nvs),
+                firmware_status=('refused','observed','access','read','clock','changed')[status],
+                major=major or None,mailboxes=boxes if status==1 else None,
+                sampled_fields=fields,nonzero_fields=nonzero,retired=retired,
+                queue_state='unobserved',firmware_excluded=False,exclusive_owner=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -448,7 +476,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
-    shared=require_shared or "pro121-shared:" in text
+    gt=require_gt or "pro121-gt:" in text
+    shared=gt or require_shared or "pro121-shared:" in text
     classify=shared or require_classification or "pro121-class:" in text
     page=classify or require_page or "pro121-page:" in text
     private=page or memory or require_private or 'pro121-private:' in text
@@ -477,6 +506,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['classification']=pro121_classification(text,result['page_observation'],result['fence_observation'])
     if shared:
         result['shared_page']=pro121_shared(text,result['classification'],result['fence_observation'],result['psr_observation'])
+    if gt:
+        result['gt_observation']=pro121_gt(text,result['page_observation'])
     return result
 
 
@@ -486,6 +517,7 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
     parser.add_argument('--require-page',action='store_true')
@@ -495,11 +527,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

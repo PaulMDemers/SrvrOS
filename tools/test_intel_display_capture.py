@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private, pro121_page, pro121_classification, pro121_shared
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private, pro121_page, pro121_classification, pro121_shared, pro121_gt
 
 
 class CaptureTests(unittest.TestCase):
@@ -117,6 +117,24 @@ class CaptureTests(unittest.TestCase):
                 pro121_cpu(text.replace(old,new),scan,psr)
         with self.assertRaises(ValueError):
             pro121_cpu(text,scan,dict(psr,span_gpu_pages=[8704,12863]))
+
+    def test_passive_gt(self):
+        text="""pro121-private: phase=6 reason=0
+pro121-gt: status=1 maps=4 request=0 ack=0 swsci=32768 nvs=1
+pro121-gt: fw=1 maps=2 major=2 boxes=31 nonzero=33 retired=6 fenced=1 engine_reads=0 writes=0 grant=0"""
+        page=dict(asls_nonzero=1,swsci_nonzero=1)
+        result=pro121_gt(text,page)
+        self.assertFalse(result['exclusive_owner'])
+        self.assertEqual(result['nonzero_fields'],['DRDY','ASLC'])
+        refused=text.replace('fw=1 maps=2 major=2 boxes=31 nonzero=33 retired=6',
+                             'fw=0 maps=0 major=0 boxes=0 nonzero=0 retired=4').replace('nvs=1','nvs=0')
+        self.assertEqual(pro121_gt(refused,page)['firmware_status'],'refused')
+        for old,new in [('status=1','status=5'),('fw=1','fw=6'),('retired=6','retired=5'),
+                        ('boxes=31','boxes=1'),('fenced=1','fenced=0'),('grant=0','grant=1'),
+                        ('engine_reads=0','engine_reads=1'),('nvs=1','nvs=0'),('writes=0','writes=1'),
+                        ('ack=0','ack=4294967295')]:
+            with self.assertRaises(ValueError):
+                pro121_gt(text.replace(old,new),page)
 
     def test_shared_ranges(self):
         census=dict(repeated_pages=1,uniform_aliases=983039,stolen_references=983039,

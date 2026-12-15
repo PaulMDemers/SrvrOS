@@ -1505,3 +1505,66 @@ submission and firmware ownership paths under a valid access guard.
 Document which paths cannot be inspected without forcewake or other
 writes. Leave them unresolved until a separate takeover design is tested.
 A quiet snapshot is insufficient to grant an interval.
+
+### Passive GT and firmware ownership audit
+
+Scope is the Pro12,1 private RAM profile, its capture decoder and this
+unit record. The previous native release `03db0ddfdb8328f9` had four stable
+PCI samples, BME set, AF pending clear and nonzero ASLS and SWSCI. The
+observer owns no GT or GPU addresses. The new check runs after the shared
+page census and RAM release. It adds no SSD, Wi-Fi or VT-d operations.
+
+Ubuntu i915 at 00:02.0 (8086:162b, revision 09, subsystem 106b:013f)
+reported these engine names, classes, instances and BAR-relative register
+bases under the card's `engine/` sysfs directory. This identifies the
+paths to cover. Linux has already taken over by this point.
+
+| Engine | Class | Instance | Register base |
+| --- | ---: | ---: | --- |
+| Render rcs0 | 0 | 0 | 0x02000 |
+| Copy bcs0 | 1 | 0 | 0x22000 |
+| Video vcs0 | 2 | 0 | 0x12000 |
+| Video vcs1 | 2 | 1 | 0x1c000 |
+| Video enhancement vecs0 | 3 | 0 | 0x1a000 |
+
+The five bases agree with `intel_engine_pages`. SrvrOS's engine census
+reads ring tail, head, start and control plus two execution-list status
+words per engine. Its guard requires an awake, pinned GT lease. Acquiring
+one can write the forcewake request register. The immutable Pro observer
+cannot supply that lease. Keep all five queues unobserved, including
+prefetch and pending contexts. A foreign wake request grants no rights.
+See [GT register prerequisites](../intel-gt-access.md) and the
+[Broadwell domain in i915](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/intel_uncore.c.html#2228).
+
+**Firmware paths on this unit.** Ubuntu associates the device with
+`\_SB_.PCI0.IGPU`. The saved Apple DSDT (35,326 bytes) defines IGDP in
+PCI configuration space starting at 0x40. GSSE and GSES are in the
+SWSCI word at 0xe8. ASLS is at 0xfc. GPE method `_L66` can invoke
+`IGPU.GSCI`, which dispatches GBDA or SBCB and changes status and event
+fields. AINT can update panel fitting, brightness or ambient-light fields
+and signal ASLE. The 8 KiB IGDM operation region is based on GNVS.ASLB.
+Equality with PCI ASLS is unproven. The DSDT disassembly has unresolved
+external methods. These paths demonstrate possible participation, not
+activity during boot or a complete SMM/firmware inventory. No AML method
+is invoked by the check.
+
+**Native capture.** Use `--require-gt` with the Pro release validator.
+The adapter pins participating CPU display access by exclusion, checks the
+observer, identity, PCI state, root, cache, physical alias absence and
+Wi-Fi fence, and admits only two passive GT offsets (0xa188 and 0x130044).
+The existing preflight compares two request/ACK pairs and verifies stable
+ASLS/SWSCI. No engine, thread, reset or submission register is sampled.
+The optional firmware pass requires a single ACPI NVS extent containing
+the whole OpRegion and a cache-compatible read-only header page. It checks
+the signature, size, version, advertised mailboxes and two equal samples.
+Only aggregate metadata leaves the observer. A rejected firmware read is
+incomplete evidence. Uncertain mapping retirement stops the trial.
+
+**Decision.** Request/ACK and mailbox values, even if all zero, cannot
+exclude future firmware calls, seal submission ports or demonstrate
+completion of previous work. The missing prerequisites are an exclusive
+same-boot handoff, a qualified wake lease, engine and peer retirement,
+independent display and proxy exclusion, and a GPU translation reader.
+Keep the mapping protocol host-only. Leave the SSD running and the BCM43602
+fenced. Do not use a global reset, peer shutdown or a write-based wake
+trial to fill gaps in a read-only audit.

@@ -388,6 +388,7 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
 }
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
 #include "pro121_owner.inc"
+#include "pro121_gt.inc"
 #include "pro121_private.inc"
 #endif
 /* Private comparison storage, never the Air backing or handoff object.
