@@ -1,6 +1,6 @@
 # MacBookAir6,2 bring-up
 
-2026-12-15. Native console boot, USB persistence and raw trackpad capture verified.
+2026-12-15. Native console boot, USB persistence, raw trackpad capture and desktop pointer event delivery verified.
 
 ## Scope and coordination
 
@@ -141,14 +141,6 @@ one-shot consumed. Eight workspace files were unchanged. Only the request
 and metadata changed, and the report and completion marker were added.
 Both installed releases matched their durable backups.
 
-## Next native checkpoint
-
-Test pointer motion, click targeting and dragging in an attended desktop
-trial before testing gestures. The compact v10 image supports raw capture
-only. Preserve console recovery release `f70946c32098ef3f`, verify ESP space
-and rehearse the exact pointer image using the
-[Ubuntu guide](../ubuntu-device-agent-setup.md). Keep Ubuntu as default.
-
 ## Desktop pointer trial preparation
 
 Base `83a0adc59` retains the physically tested Type 3 path. Main at
@@ -171,3 +163,28 @@ raw capture prompts above. The v11 report freezes motion and button counts
 at desktop exit. It requires movement while pressed and at least two
 complete press/release pairs in addition to the raw checks. Operator
 observations establish whether the window actually followed and released.
+
+## Physical desktop pointer return (2026-12-15)
+
+Release `cc8f3d0ef4e3c2c2` from `d34769019`, run `8cc65ecadc3c1e6c`,
+returned a matching v11 report and completion marker. CRC and USB identity
+checks passed. The desktop recorded 1,675 motion events, including 370
+with the primary button held, and eight button transitions. There were no
+pointer cancellations or queue overflows. The compositor exited cleanly.
+
+Across the desktop and console checks the driver recorded 2,252 reports,
+2,180 with contact, up to two simultaneous contacts and 36 lifts. No
+malformed reports, transport errors or keyboard drops were recorded.
+The keyboard check matched `AaZz09`. Host replay decoded the single-contact,
+two-contact and pressed-button samples. The collector reported `EXERCISED`.
+
+Ubuntu returned with the one-shot consumed. The installed release and
+console recovery `f70946c32098ef3f` matched their backups. Eleven workspace
+files were unchanged. The request and metadata changed, and the report
+and completion marker were added.
+
+Operator confirmation of direction, speed, click targeting, window movement
+and release, and the final USB unmount and halt messages is pending.
+The trial did not enable gesture recognition. Keep Ubuntu as default and
+preserve the console recovery entry. Check free EFI space before staging
+another release.
