@@ -3957,7 +3957,7 @@ void kmain(void) {
             sampled=platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"),
                 cmdline_has_token(cmdline,"srvros.hsw-slots=observe"),
                 cmdline_has_token(cmdline,"srvros.hsw-table=observe"),cmdline_has_token(cmdline,"srvros.hsw-route=observe"),
-                cmdline_has_token(cmdline,"srvros.hsw-physical=observe"));
+                cmdline_has_token(cmdline,"srvros.hsw-physical=observe"),cmdline_has_token(cmdline,"srvros.hsw-ram=observe"));
 #else
             console_write("hsw-backing: ordinary-kernel refused\n");sampled=false;
 #endif

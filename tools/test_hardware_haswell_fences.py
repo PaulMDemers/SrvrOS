@@ -88,6 +88,31 @@ class SlotSurveyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
 
+    def test_ram(self):
+        import subprocess
+        from hardware_haswell_backing import ram_observation
+        version = "ram-usb-v8-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-ram=observe",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-ram",boot.limine_config("a"*16,version.replace("v8-", "v7-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_ram=True)
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"ram"],text=True)
+        result = ram_observation(text)
+        self.assertEqual(result["free_candidates"],[0x11000000,0x12000000])
+        self.assertEqual(result["tags"]["dma"],1)
+        self.assertEqual(result["tags"]["free"],1025)
+        self.assertFalse(result["allocated"])
+        for before,after in (("free=1025","free=1026"),("allocated=0","allocated=1"),
+                             ("external=272891904","external=272896000"),
+                             ("a=285212672","a=268435456"),("a=285212672","a=276824064"),
+                             ("b=301989888","b=285212672")):
+            self.assertIn(before,text)
+            with self.assertRaises(ValueError):
+                ram_observation(text.replace(before,after))
+
     def test_physical(self):
         import subprocess
         from hardware_haswell_backing import physical_observation

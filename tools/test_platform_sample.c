@@ -123,6 +123,14 @@ bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
     if(hsw_vmm_unmap_fail)return false;
     *pa=hsw_vmm_pa;hsw_vmm_live=false;return true;
 }
+bool pmm_frame_has_tag(uint64_t pa,enum pmm_frame_tag tag) {
+    assert(route_fixture==5 && pa>=0x10440000 && pa<0x10842000);
+    return tag==(pa==0x10440000 ? PMM_FRAME_DMA : PMM_FRAME_FREE);
+}
+bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
+    assert(route_fixture==5 && pa>=0x11000000 && count==1184 && tag==PMM_FRAME_FREE);
+    return pa!=0x11800000;
+}
 void platform_test_hsw_endpoint_start(void) {backing_reads=0;map_walks=0;}
 uint32_t platform_test_hsw_read(unsigned off) {
     if(slot_fixture==2) {
@@ -134,6 +142,11 @@ uint32_t platform_test_hsw_read(unsigned off) {
         if(table_fault==4 && table_reads==HSW_ENTRIES)backing_bad=1;
         if(table_fault==5 && i==81920)return 0;
         if(table_fault==6 && i==1055)return 1;
+        if(route_fixture==5) {
+            if(i<8192)return 0x8da00001u+i*4096u;
+            if(i>=8193 && i<9219)return 0x10440001u+(i-8193)*4096u;
+            return 0x8da00001;
+        }
         if(i<1056)return 0x8da00001u+i*4096u;
         if(route_fixture==4 && i>=2048 && i<2200)return i&1?0:2;
         if(i==1056)return 0x8de20801u; /* Haswell cache bit, same linear run. */
@@ -149,6 +162,7 @@ uint32_t platform_test_hsw_read(unsigned off) {
         if(slot_fault==2 && slot_reads==1)return UINT32_MAX;
         if(slot_fault==3 && slot_reads==1)test_ticks+=HWB_LIMIT_US;
         if(slot_fault==4 && slot_reads==4736)backing_bad=1;
+        if(route_fixture==5)return 0x8da00001;
         return n==0?2:n==HSW_SLOT_PAGES?1:0;
     }
     if(off==0x101000){hsw_tile_reads++;return hsw_tile_value^(hsw_tile_change && hsw_tile_reads==2?1u:0u);}

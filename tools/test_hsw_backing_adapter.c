@@ -59,13 +59,21 @@ static void test_slots(void) {
 }
 int main(int argc,char **argv) {
  bool fragmented=argc==2 && !strcmp(argv[1],"fragmented");
- bool physical=fragmented || (argc==2 && !strcmp(argv[1],"physical"));
+ bool inspect=argc==2 && !strcmp(argv[1],"ram");
+ bool physical=inspect || fragmented || (argc==2 && !strcmp(argv[1],"physical"));
  if(argc==2 && (physical || !strcmp(argv[1],"table") || !strcmp(argv[1],"route"))) {
-  route_fixture=fragmented?4:(physical || !strcmp(argv[1],"route"));
+  route_fixture=inspect?5:fragmented?4:(physical || !strcmp(argv[1],"route"));
   setup_adapter();slot_fixture=hsw_emit=1;hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
   assert(hsw_capture_bound() && hsw_slot_survey());
   slot_fixture=2;assert(route_fixture?hsw_route_survey():hsw_table_survey());
   if(physical)hsw_physical_report();
+  if(inspect) {
+   assert(hsw_ram_report());
+   hsw_snapshot[HSW_ENTRIES-1]^=4096;
+   assert(!hsw_ram_report());
+   ram.length=0x10341000;
+   assert(hsw_memory_kind(0x10440000,1026)==9);
+  } else if(physical)assert(!hsw_ram_report());
   puts("laptop-capture: completed=yes");
   return 0;
  }

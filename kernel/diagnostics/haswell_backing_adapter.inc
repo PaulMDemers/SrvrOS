@@ -338,10 +338,66 @@ static void hsw_physical_report(void) {
  console_printf("hsw-physical: v=1 runs=%u absent=%u outside=%u first=%u linear=%u writes=0 ownership=0\n",
                 (uint64_t)runs,(uint64_t)absent,(uint64_t)outside,(uint64_t)first,(uint64_t)linear);
 }
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical) {
+#include <srvros/pmm.h>
+
+/* A single covering descriptor is required. Report split/ambiguous as 9. */
+static unsigned hsw_memory_kind(uint64_t pa,unsigned count) {
+ const struct limine_memmap_response *m=memmap_request.response;
+ uint64_t end=pa+4096ull*count;
+ unsigned kind=9;
+ if(!m || !m->entries || !m->entry_count || m->entry_count>4096)return 9;
+ for(unsigned i=0;i<m->entry_count;i++) {
+  const struct limine_memmap_entry *e=m->entries[i];
+  if(!e || !e->length || e->base>UINT64_MAX-e->length)return 9;
+  if(e->base>=end || e->base+e->length<=pa)continue;
+  if(kind!=9 || e->base>pa || e->base+e->length<end || e->type>8)return 9;
+  kind=e->type;
+ }
+ return kind;
+}
+
+static bool hsw_ram_report(void) {
+ /* Require the four observed runs, allowing the outside physical base to move. */
+ const unsigned first=8193,count=1026;
+ uint64_t lo=hsw_result.stolen_base,hi=hsw_result.stolen_end;
+ uint32_t raw=hsw_snapshot[first];
+ uint64_t external=(raw&0xfffff000u)|((uint64_t)(raw&0x7f0)<<28);
+ uint64_t end=external+4096ull*count;
+ if(hi-lo!=8192ull*4096 || lo<0x80000000ull || !external ||
+    (external<hi && lo<end) || (raw&0x80f)!=1)return false;
+ for(unsigned i=0;i<HSW_ENTRIES;i++) {
+  uint64_t expected=lo+1;
+  if(i<8192)expected+=4096ull*i;
+  else if(i>=first && i<first+count)expected=raw+4096ull*(i-first);
+  if(hsw_snapshot[i]!=expected)return false;
+ }
+ unsigned tags[PMM_FRAME_DMA+2]={0};
+ for(unsigned i=0;i<count;i++) {
+  unsigned tag=0;
+  while(tag<=PMM_FRAME_DMA && !pmm_frame_has_tag(external+4096ull*i,(enum pmm_frame_tag)tag))tag++;
+  tags[tag]++;
+ }
+ /* 8 MiB spacing exceeds the padded surface plus 128 guard pages.
+  * The only references below 2 GiB can belong to the external interval. */
+ uint64_t candidate[2]={0};
+ unsigned found=0;
+ for(uint64_t pa=0x10000000;pa<0x80000000 && found<2;pa+=0x800000) {
+  if(pa<end && external<pa+4096ull*HSW_SLOT_PAGES)continue;
+  if(hsw_memory_kind(pa,HSW_SLOT_PAGES)==LIMINE_MEMMAP_USABLE &&
+     pmm_frames_have_tag(pa,HSW_SLOT_PAGES,PMM_FRAME_FREE))candidate[found++]=pa;
+ }
+ console_printf("hsw-ram: v=1 external=%u pages=1026 kind=%u free=%u reserved=%u general=%u heap=%u pt=%u user=%u stack=%u dma=%u unknown=%u\n",
+  external,(uint64_t)hsw_memory_kind(external,count),(uint64_t)tags[0],(uint64_t)tags[1],
+  (uint64_t)tags[2],(uint64_t)tags[3],(uint64_t)tags[4],(uint64_t)tags[5],
+  (uint64_t)tags[6],(uint64_t)tags[7],(uint64_t)tags[8]);
+ console_printf("hsw-free: pages=1184 a=%u b=%u allocated=0 writes=0 ownership=0\n",candidate[0],candidate[1]);
+ return true;
+}
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(ram && !physical)return false;
  if(physical && !route)return false;
  if(route && !(table && slots && linux_fences && cpu_control))return false;
  if(!display_profile_is_air61_board()) {
@@ -368,6 +424,7 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
  if(hsw_slot_survey()) {
   if(!table || (route ? hsw_route_survey() : hsw_table_survey())) {
    if(physical)hsw_physical_report();
+   if(ram && !hsw_ram_report())return false;
    return true;
   }
   console_printf("hsw-table: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));

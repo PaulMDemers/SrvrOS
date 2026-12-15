@@ -1,5 +1,22 @@
 # MacBookAir6,1 — local bring-up
 
+## Physical references and allocator inspection (2026-12-15)
+
+Release `640002b4cf91a6f9` on `38be80414` returned to Ubuntu. Both
+table reads matched. The four runs reconstructed all 524,288 entries.
+The first 8,192 cover 32 MiB of stolen memory linearly. Entry 8,192
+repeats page zero. Entries [8193,9219) map [0x801b6000,0x805b8000),
+1,026 pages outside stolen memory. The remainder repeats page zero.
+Linux firmware map calls the external range System RAM. This does not
+identify the SrvrOS allocator state or a live graphics client. Pipe A
+advanced 13 frames in 223,690 µs. Original files and recovery verified.
+
+For v8 classify that contiguous external run on the same boot using Limine
+and PMM tags. Check for two disjoint free runs in the low physical range
+used by the Pro8,1 driver. Read only metadata and exclude every referenced
+page, including the guard extent. No allocation, RAM content reads, GPU
+writes or authority. Keep these observations local to the isolated profile.
+
 ## Pipe A return and private surface preparation (2026-12-15)
 
 Release `9473c38dd4eae50d` on `71ab0b693` returned to Ubuntu. The frame

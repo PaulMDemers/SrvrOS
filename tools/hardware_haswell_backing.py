@@ -253,3 +253,39 @@ def physical_observation(text):
     return dict(runs=runs, spans=spans, reconstructed=complete, absent=absent, outside_stolen=outside,
                 first_outside=None if first == n else first, linear_pages=linear,
                 fence_zero_linear=linear >= 4096, ownership=False, hardware_authority=False)
+
+
+def ram_observation(text):
+    """PMM tags and free candidates at observation time, never a reservation."""
+    physical = physical_observation(text)
+    lo, hi = backing_result(text)["stolen_bounds"]
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith(("hsw-ram", "hsw-free"))]
+    start = next(i for i, line in enumerate(lines) if line.startswith("hsw-physical:")) + 1
+    if len(rows) != 2 or lines[start:start+2] != rows or start+2 > lines.index("laptop-capture: completed=yes"):
+        raise ValueError("missing or misplaced allocator report")
+    tags = ("free","reserved","general","heap","pt","user","stack","dma","unknown")
+    match = re.fullmatch(r"hsw-ram: v=1 external=([0-9]{1,12}) pages=1026 kind=([0-9])" +
+                         "".join(" "+tag+r"=([0-9]{1,4})" for tag in tags), rows[0])
+    pair = re.fullmatch(r"hsw-free: pages=1184 a=([0-9]{1,10}) b=([0-9]{1,10}) allocated=0 writes=0 ownership=0", rows[1])
+    if not match or not pair:
+        raise ValueError("bad allocator report")
+    external, kind, *counts = map(int,match.groups())
+    end = external+1026*4096
+    if (sum(counts) != 1026 or not 0 < external < 1 << 39 or external % 4096
+            or lo < 1 << 31 or hi-lo != 8192*4096 or (external < hi and lo < end)):
+        raise ValueError("allocator geometry mismatch")
+    raw = (external & 0xfffff000) | ((external >> 28) & 0x7f0) | 1
+    if physical["spans"] != [[0,8192,lo+1,4096], [8192,8193,lo+1,0],
+                              [8193,9219,raw,4096], [9219,524288,lo+1,0]]:
+        raise ValueError("allocator report disagrees with inherited references")
+    a,b = map(int,pair.groups())
+    if b and (not a or b <= a):
+        raise ValueError("duplicate or unordered candidates")
+    candidates = [pa for pa in (a,b) if pa]
+    for pa in candidates:
+        if (pa % 0x800000 or pa < 0x10000000 or pa+1184*4096 > 0x80000000
+                or (pa < end and external < pa+1184*4096)):
+            raise ValueError("candidate outside envelope or already referenced")
+    return dict(external_range=[external,end], limine_type=kind, tags=dict(zip(tags,counts)),
+                free_candidates=candidates, allocated=False, hardware_authority=False, ownership=False)
