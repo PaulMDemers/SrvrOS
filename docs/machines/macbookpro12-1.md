@@ -1214,3 +1214,32 @@ change the active plane or enable flipping. No GPU ownership or display
 visibility follows from the CPU pattern test. Future binding requires a
 live graphics owner, firmware and requester exclusion, engine retirement,
 translation invalidation, visibility and rollback evidence.
+
+### Native private graphics RAM result · 2026-12-15
+
+Release `24eeec4cca37bb81` on `12164aa27` completed phase 6 with
+reason 0. The driver created three bands totaling 4160 pages above 4 GiB,
+verified unique supervisor write-back views, checked all 4096000 tiled
+pixels and the zeroed 160-page tail and padding, then released all three
+allocations. Both private checkpoints completed two full GGTT walks,
+each checkpoint retiring 4136 temporary mappings with zero hits on the
+private pages. The driver never bound those pages or wrote GPU registers.
+
+Pipe A retained the inherited 2560 × 1600 X-tiled layout and 10240-byte
+pitch. The 34 MiB fence and idle, link-on PSR sample matched the previous
+boot. Both SSD pins held, AHCI remained running and Wi-Fi stayed fenced.
+The desktop exited after 1717 frames with three launches and three reaps.
+Package temperature was 66 °C early and 62 °C at exit.
+
+The capped exit log omitted the first 1100 bytes including the command
+line. The boot and both periodic logs were exact successive prefixes.
+The final periodic log and exit tail overlapped by 52330 identical bytes.
+Restoring the missing prefix in a separate copy reproduced the recorded
+exit marker offset. The boot, periodic and reconstructed exit decodes
+agreed on the same startup experiment. No visual acceptance is inferred.
+
+This verifies unbound RAM allocation through retirement on this unit.
+Before a device-visible test, qualify the live graphics owner and a
+disjoint GGTT interval with firmware, engine and requester exclusion.
+Keep the inherited surface pinned. A single-page bind and verified
+restore must precede any full-surface binding or hardware page flip.
