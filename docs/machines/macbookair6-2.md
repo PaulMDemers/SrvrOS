@@ -420,3 +420,24 @@ or Ctrl+Alt+Escape. Discard trial edits if prompted. Complete the console
 checks and wait for USB unmount and halt. After restarting Ubuntu, use
 `python3 tools/hardware_trackpad.py collect --run <run>`. Compare native
 counts and operator feedback before accepting the regular desktop.
+
+## Regular desktop return (2026-12-15)
+
+Run `4ac4c074d07a648a`, release `090cc94e1de8f18b`, source `3cef7f108`.
+The operator reported that the regular desktop trackpad worked and
+identified leaving the desktop for the console as the unsuccessful step.
+Preference persistence was not tested. The operator is ready to move on.
+
+The USB request was marked STARTED. Neither a report nor a completion
+marker was present. The collector returned “No complete capture report”.
+The launcher receipt was absent. Only the request and workspace metadata
+changed among 28 files. Archived the incomplete return, checked the changed
+Ubuntu boot ID, installed and recovery images, Ubuntu EFI hashes, default
+boot order and empty one-shot selection. The console checks, USB unmount
+and halt remain unverified. Retain the previous study as the last measured
+gesture result. Do not reuse the consumed request.
+
+For a subsequent regular desktop trial, check the exit flow after editing
+Text and opening Settings and Files. Capture the exact prompt or last
+visible screen if the console fails to appear. The successful clean VM
+exit does not establish the cause of this physical exit problem.
