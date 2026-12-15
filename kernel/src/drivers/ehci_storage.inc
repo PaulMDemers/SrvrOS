@@ -90,6 +90,11 @@ static bool flash_bulk(void *context, bool in, void *data, uint32_t length, uint
             uint32_t token = live->setup_td.token;
             if ((op[EHCI_USBSTS] & (EHCI_STS_HALTED | EHCI_STS_HOST_ERROR)) || (token & EHCI_TD_ERROR)) break;
             if (!(token & EHCI_TD_ACTIVE)) { completed = true; break; }
+            /* A flash write or cache flush can wait on a single status
+             * transfer for many ticks. Keep the storage gate and DMA pages
+             * owned while the scheduler services input and eligible UI work.
+             * The scheduler applies its per-owner budget across transfers. */
+            scheduler_io_checkpoint();
         } while (timer_delay_us(EHCI_BULK_POLL_US) && timer_monotonic_us() - start < EHCI_BULK_WAIT_US);
     }
     op[EHCI_USBCMD] &= ~EHCI_CMD_ASYNC;

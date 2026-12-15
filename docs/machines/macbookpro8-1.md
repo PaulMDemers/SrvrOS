@@ -1,8 +1,8 @@
 # MacBookPro8,1 bring-up record
 
-Updated November 29, 2026. State **Native console output, EHCI enumeration
-of the built-in topcase and workspace flash drive, and return to Ubuntu
-verified. Both controllers completed their scans and released DMA in the
+Updated December 14, 2026. **Earlier native trials verified console output,
+EHCI enumeration of the built-in topcase and workspace flash drive, and
+return to Ubuntu. Both controllers completed their scans and released DMA in the
 enumeration trial. The operator verified built-in keyboard input, command
 execution and readable mixed-case text in the regular monitor. The isolated
 trackpad trial verified Wellspring mode recovery, one-finger motion, two
@@ -42,6 +42,109 @@ one session with networking inactive.**
   tool check, baseline build and QEMU xHCI UEFI USB smoke passed on `61111819`.
 
 ## Active scope
+
+### December 13 architecture recheck
+
+`device/macbookpro8-1/architecture-recheck` starts at `f5ddb4e9a` with
+SrvrApps `c2cc1dcbc`, SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`.
+The initial host and VM checks preceded the December 14 native runs below.
+
+Ubuntu still reports the board, firmware version, Sandy Bridge GPU, LVDS
+panel, EHCI topcase, audio codec and Broadcom devices listed above.
+The camera remains absent from USB and V4L2, consistent with the archived
+`NO_VIDEO_SEEN` report for `67be4f3400e94750`. The firmware resource test
+used this unit's November 23 ACPI capture.
+
+The Air7,2 presenter is specific to Broadwell. Both Pro8,1 desktop stages
+used the generic kernel without the Air EFI helper. The host test for
+`8086:0126` checks the legacy Intel claim and no accelerated backend.
+Expect the firmware framebuffer on the internal panel. Verify motion
+and redraw on hardware before drawing conclusions about tearing.
+
+The kernel, initramfs and loader built successfully. Host checks passed
+for display ownership and transfer, EHCI, trackpad, storage, Broadcom
+networking, backlight, HDA, thermals, power and lid display restoration.
+All 364 boot and Pro8,1 RTC unit tests passed. The graphics fixtures now
+model desktop ownership, the VM clicks the current Return to console row,
+and the Q35 fixture supplies the manifest required by the disk builder.
+
+| VM check | Result |
+| --- | --- |
+| Gestures `7abfa00d1fee762b` | Typed checklist, zoom, scroll both ways, drag twice and exit by pointer passed. |
+| USB workspace `b2e45e14341b1719` | Text saved and reopened the edited file. Both reports verified on the disposable exFAT disk. |
+| Q35 S3 | Suspended and resumed in the same boot. Wake state restoration and USB report checks passed. |
+
+Both desktop rehearsals verified the exact staged payload and the default
+Ubuntu boot fixture. The guest correctly reported `INCOMPLETE` without the
+Apple topcase. Neither stage was installed. Logs are under `build/review/`.
+
+### December 14 saved-file return and retry
+
+Installed RAM desktop `e7d4da44b9e20973` targeted `37D8-C5D0` and retained
+console recovery `c1a8e397a41363dc`. Ubuntu returned with the one-shot
+selection cleared. The first attempt was **incomplete**. Text opened the
+542-byte checklist. The 90-second timer expired with no keyboard reports,
+trackpad motion, zoom clicks or pointer exit. Input retired safely. The
+reports alone cannot distinguish inactivity from an input problem.
+
+The startup report matches the beginning of the final report. The document
+still matches the unedited checklist. Of 1,117 pre-existing files only
+`.srvros/meta` changed, and the trial added just the three expected files.
+The first return is in `../recovery/macbookpro8-1/e7d4da44b9e20973/host-evidence`.
+
+Attempt two passed on the same installed image. The preflight allocation
+check covered 1,120 files with zero errors. Both reports returned, the
+startup bytes match the final prefix, and Ubuntu consumed the one-shot
+selection. The desktop recorded both zoom clicks, pointer exit, 1,568
+motion events, zero malformed frames and 33 valid keyboard reports.
+The 549-byte document exactly matches the checklist plus `Ehci-42`.
+The operator reported that the steps worked. The log shows a successful
+save and the picker opening, but no second file-read receipt. The previous
+three outputs match their archived bytes. All other pre-existing files
+except `.srvros/meta` were unchanged. See `retry-02/host-evidence/return.json`.
+The next preflight verified all 1,123 files offline with zero allocation
+errors, leaked clusters or FAT/bitmap mismatches.
+
+### December 14 save latency follow-up
+
+The operator observed a system-wide pause during the save. The first
+release did not time the save. USB storage already offers service between
+commands and data chunks, but one EHCI bulk transfer could poll with
+interrupts masked until completion or its five-second deadline. The
+actual duration and cause of the observed pause remain unknown.
+
+Candidate `517967e2acb70d08` calls the scheduler's existing I/O checkpoint
+while a transfer remains active. The owner keeps its gate, DMA pages and
+original deadline. Host tests covered immediate completion, a delayed
+response and a timeout including service time. The USB storage, storage,
+I/O scheduler, workspace and latency checks passed. Exact-stage QEMU
+verified save, reopen, both reports and the Ubuntu default fixture. Its
+virtual USB controller and PS/2 input cannot qualify native EHCI latency.
+
+Native release `517967e2acb70d08` passed on `37D8-C5D0`. The operator
+reported success. Text opened 542 bytes, saved successfully and reopened
+549 bytes. The returned document matches the checklist plus `Ehci-42`.
+Both zoom clicks and pointer exit passed with zero malformed trackpad
+frames and zero invalid keyboard reports. The startup report matches
+the beginning of the final report. Of 1,123 pre-existing files, only
+`.srvros/meta` changed. The three expected trial files were added.
+
+Text's file worker (PID 5) held the only I/O interval over 100 ms,
+lasting 2.503 s. During the interactive session, the longest of 2,753
+input polling gaps was 16.881 ms and the longest timer tick gap was
+13.114 ms. Input polling continued through the long operation. These
+measurements do not give end-to-end save time or frame presentation time.
+
+Ubuntu returned with the one-shot selection cleared. The installed
+release, console fallback `c1a8e397a41363dc` and archived cursor image
+verified. The post-run offline allocation check remains pending.
+See `../recovery/macbookpro8-1/517967e2acb70d08/host-evidence/return.json`.
+
+Lid wake and SDXC rechecks on the current architecture are deferred.
+Ordinary Pro8,1 lid and SDXC startup require the RAM desktop path, so the
+installed account image cannot qualify them.
+
+### Earlier work
 
 The shared `codex/desktop-cursor` branch starts at `origin/main` (`e2a0b4a8a`)
 and covers cursor rendering, desktop preferences, and Settings in SrvrOS
