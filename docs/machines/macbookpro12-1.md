@@ -1340,3 +1340,28 @@ A large uniform group is a possible scratch mapping. A single reference is
 occupied for planning purposes. A nonpresent entry could still be reserved.
 These observations establish neither intent nor permission to reuse memory.
 No GPU stores, SSD commands, Wi-Fi firmware or display changes are added.
+
+### Native population result, release `aca80ce5487e8178`
+
+Boot, one periodic snapshot and exit contained the same validated census.
+Four full walks of 1,048,576 entries found no word changes. Every one of
+the 983,039 interior off-aperture slots (indices 65,536 through 1,048,574)
+was present and pointed to the same page in graphics-reserved memory with
+low flags 0x001. The identical run spanned the entire interior. Zero,
+nonzero nonpresent, unknown, single-reference and mixed counts were all
+zero. No entry was changed and no ownership was granted.
+
+This is a strong scratch-page candidate. The cross count of 983,039 counts
+interior references, not additional copies. At least one matching reference
+exists in the aperture or the final guard slot. The combined count cannot
+identify which. A useful next read-only check is to count those separately,
+splitting the aperture by active image, translation tail, remaining fence
+coverage and unfenced space. Preserve the original page and all translations
+until independent ownership and rollback requirements are met.
+
+Both private checkpoints reported zero hits and 4,136 mapping retirements
+each. All 4,160 private pages returned. Both inherited AHCI engines were
+running in both samples with two pages pinned. BCM43602 command stayed at
+2 and no live request was permitted. The three saved log hashes matched USB.
+All prior USB file payloads except filesystem metadata matched. Ubuntu
+returned with brcmfmac loaded, recovery verified and no next boot selected.
