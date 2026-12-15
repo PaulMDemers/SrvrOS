@@ -3966,9 +3966,17 @@ void kmain(void) {
 #ifdef SRVROS_AIR61_PARK_ONCE
 #ifdef SRVROS_AIR61_REHEARSE
 #ifdef SRVROS_AIR61_FLIP_ONCE
+#ifdef SRVROS_AIR61_MOTION
+                cmdline_has_token(cmdline,"srvros.hsw-flip=motion-and-return") &&
+#else
                 cmdline_has_token(cmdline,"srvros.hsw-flip=pattern-and-return") &&
 #endif
+#endif
+#ifdef SRVROS_AIR61_MOTION
+                cmdline_has_token(cmdline,"srvros.hsw-bind=two-private") &&
+#else
                 cmdline_has_token(cmdline,"srvros.hsw-bind=rehearse-one") &&
+#endif
 #endif
                 cmdline_has_token(cmdline,"srvros.hsw-bcs=disable-idle-once") &&
 #endif

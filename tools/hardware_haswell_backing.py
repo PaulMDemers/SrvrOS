@@ -304,7 +304,7 @@ def copy_observation(text):
     if len(rows) != 1 or lines[start:start+1] != rows or start >= lines.index("laptop-capture: completed=yes"):
         raise ValueError("missing or misplaced CPU copy result")
     retained = any(line.startswith(("hsw-power: v=4 ", "hsw-power: v=5 ")) for line in lines)
-    release_count = 2 if retained else 3
+    release_count = 0 if any(line.startswith("hsw-power: v=6 ") for line in lines) else 2 if retained else 3
     match = re.fullmatch(r"hsw-copy: v=1 a=([0-9]{1,10}) b=([0-9]{1,10}) src=([0-9]{1,10}) full_us=([0-9]{1,12}) "
                          f"tiles=1056,1056,4,5,1 guards=3 matched=2 released={release_count} gpu_writes=0 ownership=0",rows[0])
     if not match:
@@ -442,7 +442,8 @@ def wake_observation(text):
         if not m or int(m[1]) >= 0xffffffff or (phase and (sample != rings or int(m[1]) != arb)):
             raise ValueError("unstable wake sample")
         rings,arb = sample,int(m[1])
-    visible = rows[-1].startswith("hsw-power: v=5 ")
+    motion = rows[-1].startswith("hsw-power: v=6 ")
+    visible = motion or rows[-1].startswith("hsw-power: v=5 ")
     rehearsal = visible or rows[-1].startswith("hsw-power: v=4 ")
     parked = rehearsal or rows[-1].startswith("hsw-power: v=3 ")
     profile = "v=3 stage=observed maps=8 retired=8" if parked else "v=[12] stage=observed maps=7 retired=7"
@@ -450,15 +451,17 @@ def wake_observation(text):
         profile = "v=4 stage=observed maps=11 retired=11"
     if visible:
         profile = "v=5 stage=observed maps=14 retired=14"
-    arms = 2 if visible else 0
-    writes = 2112 if rehearsal else 0
+    if motion:
+        profile = "v=6 stage=observed maps=16 retired=16"
+    arms = 181 if motion else 2 if visible else 0
+    writes = 4224 if motion else 2112 if rehearsal else 0
     m = re.fullmatch("hsw-power: " + profile + r" uncertain=0 writes=2 acked=1 "
                      r"samples=2 stable=1 released=1 restored=1 req=0 ack=0 thread=([0-9]{1,10}) "
                      r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,7}) display_writes=" + str(arms) + " ggtt_writes=" + str(writes) + " ownership=0",rows[-1])
     if not m:
         raise ValueError("wake handback")
     thread,on,off,elapsed = map(int,m.groups())
-    if thread >= 0xffffffff or thread & 7 or not (1 <= on <= 4096 and 1 <= off <= 4096 and (900000 <= elapsed <= 1505000 if visible else 1 <= elapsed <= 15000)):
+    if thread >= 0xffffffff or thread & 7 or not (1 <= on <= 4096 and 1 <= off <= 4096 and (2800000 <= elapsed <= 8005000 if motion else 900000 <= elapsed <= 1505000 if visible else 1 <= elapsed <= 15000)):
         raise ValueError("invalid wake state or timing")
     acquisition = [line for line in lines if line.startswith("hsw-acquire")]
     if len(acquisition) != 1 or not lines.index(rows[0]) < lines.index(acquisition[0]) < lines.index(rows[1]):
@@ -506,6 +509,10 @@ def wake_observation(text):
             raise ValueError("unverified BCS disable")
         parking = dict(position=pos,control=0xf000,verified=2,fifo=int(m[1]),command_submission=False,dma_retired=False)
     binding = None
+    sequence = None
+    motion_rows = [line for line in lines if line.startswith("hsw-motion")]
+    if len(motion_rows) != int(motion):
+        raise ValueError("motion profile mismatch")
     bind_rows = [row for row in lines if row.startswith("hsw-bind")]
     if bool(bind_rows) != rehearsal:
         raise ValueError("mapping profile mismatch")
@@ -514,13 +521,23 @@ def wake_observation(text):
         pa = copy["buffers"][0]
         progress = ("hsw-bind-progress: watch for teal, white border and orange square, then return"
                     if visible else "hsw-bind-progress: one off-screen mapping and restore, no flip")
-        if (copy["released"] != 2 or pa & 0x7fffff or not 0x10000000 <= pa <= 0x80000000 - 1184*4096
+        pages, retained = (2112, 3) if motion else (1056, 1)
+        if motion:
+            progress = "hsw-bind-progress: watch the orange bar for horizontal breaks or stutter"
+            metric = re.fullmatch(r"hsw-motion: v=1 second=343932928 pa=([0-9]{1,10}) frames=180 "
+                                  r"tiles=35904 max_us=([1-9][0-9]{0,6}) guards=1", motion_rows[0])
+            if (not metric or int(metric[1]) != pa+0x800000 or copy["buffers"][1] != int(metric[1])
+                    or int(metric[2]) > elapsed or lines.index(motion_rows[0])+1 != lines.index(bind_rows[1])):
+                raise ValueError("invalid second slot or motion summary")
+            sequence = dict(second_offset=328<<20, second_physical=int(metric[1]), frames=180,
+                            tiles=35904, max_draw_flush_us=int(metric[2]))
+        if (copy["released"] != 3-retained or pa & 0x7fffff or not 0x10000000 <= pa <= 0x80000000 - 1184*4096
                 or bind_rows != [progress,
-                                 f"hsw-bind: v=1 base=335544320 pa={pa} bound=1056 restored=1056 "
-                                 f"invalidations=2 checked=1 retained=1 display_writes={arms}"]
+                                 f"hsw-bind: v=1 base=335544320 pa={pa} bound={pages} restored={pages} "
+                                 f"invalidations=2 checked=1 retained={retained} display_writes={arms}"]
                 or not lines.index(park_rows[0]) < lines.index(bind_rows[0]) < lines.index(bind_rows[1]) < lines.index(park_rows[1])):
             raise ValueError("incomplete mapping restoration")
-        binding = dict(offset=320<<20,physical=pa,pages=1056,restored=True,invalidations=2,
+        binding = dict(offset=320<<20,physical=pa,pages=pages,restored=True,invalidations=2,
                        retained_until_reset=True,translation_retirement_proven=False)
     flip_rows = [row for row in lines if row.startswith("hsw-flip")]
     if len(flip_rows) != arms:
@@ -529,15 +546,19 @@ def wake_observation(text):
     for n,row in enumerate(flip_rows):
         m = re.fullmatch(f"hsw-flip: n={n} " + r"first=([0-9]{1,10}) latch=([0-9]{1,10}) last=([0-9]{1,10}) "
                          r"before=([0-9]{1,10}) after=([0-9]{1,10})", row)
-        if not m or lines.index(row) != lines.index(bind_rows[1])-2+n:
+        if not m or lines.index(row) != lines.index(bind_rows[1])-arms-int(motion)+n:
             raise ValueError("malformed flip record")
         first,latch,last,before,after = map(int,m.groups())
-        hold = 3 if n else 60
+        hold = 3 if n == arms-1 else 0 if motion else 60
         if (max(last,after) >= 0xffffffff or not 1 <= latch-first <= 4 or last-latch < hold
                 or last-first > hold+6 or after != before+1
-                or (n and (first < flips[0]["last"] or before != flips[0]["after"]))):
+                or (n and (first < flips[-1]["last"] or before != flips[-1]["after"]))):
             raise ValueError("invalid flip or restoration")
         flips.append(dict(first=first,latch=latch,last=last,before=before,after=after))
-    return dict(flips=flips,binding=binding,parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
+    if motion:
+        gaps = [b["latch"]-a["latch"] for a,b in zip(flips,flips[1:])]
+        sequence.update(max_gap=max(gaps), missed_refreshes=sum(g-1 for g in gaps),
+                        consecutive=all(g == 1 for g in gaps))
+    return dict(motion=sequence,flips=flips,binding=binding,parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
                 released=True,restored=True,wake_writes=2,display_writes=arms,ggtt_writes=writes,
                 ownership=False,hardware_authority=False)

@@ -79,29 +79,34 @@ static uint32_t hsw_wake_read(unsigned off) {
 #endif
 }
 #ifdef SRVROS_AIR61_REHEARSE
-static uint32_t rh_mock[RH_PAGES];
+static uint32_t rh_mock[RH_SLOTS*RH_STEP];
 static unsigned rh_fault,rh_calls;
 static uint32_t rh_read(unsigned i) {
 #ifdef SRVROS_AIR61_FLIP_ONCE
- if(i>=RH_PAGES) {assert(i<HSW_SLOT_PAGES);return hsw_snapshot[RH_FIRST+i];}
+ if(i%RH_STEP>=RH_PAGES) {assert(i%RH_STEP<HSW_SLOT_PAGES);return hsw_snapshot[RH_FIRST+i];}
 #endif
- assert(i<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
+ assert(i<RH_STEP*RH_SLOTS && i%RH_STEP<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
  if((rh_fault==1 && !rh_calls && i==5) ||
     (rh_fault==2 && rh_calls==1025) || (rh_fault==4 && rh_calls==RH_PAGES+1) ||
     (rh_fault==6 && rh_flushes==1 && i==10))return UINT32_MAX;
  return rh_mock[i];
 }
 static void rh_store(unsigned i,uint32_t word) {
- assert(i<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
+ assert(i<RH_STEP*RH_SLOTS && i%RH_STEP<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
  assert(rh_pin_ok() && park_verified==2);
- if(rh_calls<RH_PAGES)assert(i==rh_calls && word==0x10000001+4096*i && !rh_flushes);
- else assert(i==2*RH_PAGES-1-rh_calls && word==0x8da00001 && rh_flushes==1);
+ unsigned k=rh_calls<RH_TOTAL?rh_calls:2*RH_TOTAL-1-rh_calls;
+ assert(i==k/1056*2048+k%1056);
+ if(rh_calls<RH_TOTAL)assert(word==0x10000001+4096*i && !rh_flushes);
+ else assert(word==0x8da00001 && rh_flushes==1);
  rh_calls++;
  rh_mock[i]=word;
 }
 static bool rh_invalidate(void) {
- assert(rh_calls==RH_PAGES*(rh_flushes+1) && rh_flushes<2);
- for(unsigned i=0;i<RH_PAGES;i++)assert(rh_mock[i]==(rh_flushes?0x8da00001:0x10000001+4096*i));
+ assert(rh_calls==RH_TOTAL*(rh_flushes+1) && rh_flushes<2);
+ for(unsigned k=0;k<RH_TOTAL;k++) {
+  unsigned i=k/1056*2048+k%1056;
+  assert(rh_mock[i]==(rh_flushes?0x8da00001:0x10000001+4096*i));
+ }
  return rh_fault!=(rh_flushes?5u:3u);
 }
 #endif
@@ -117,10 +122,27 @@ static uint32_t flip_read(unsigned off) {
  assert(0);return 0;
 }
 static void flip_store(uint32_t to) {
- assert(rh_bound==1056 && !rh_restored && rh_flushes==1 && wake_stores==1);
- assert(flip_arms==flip_latches+1 && flip_arms<=2 && sim_surf==sim_live);
+ assert(rh_bound==RH_TOTAL && !rh_restored && rh_flushes==1 && wake_stores==1);
+ assert(flip_arms==flip_latches+1 && flip_arms<=FLIP_N && sim_surf==sim_live);
+#ifdef SRVROS_AIR61_MOTION
+ assert(to==(flip_arms==FLIP_N?0:FLIP_PRIVATE+((flip_arms-1)&1)*0x800000));
+ assert(to!=sim_live);
+ if(to) {
+  unsigned x=motion_x(flip_arms-1);
+  uint32_t *pixels=motion_cpu[(flip_arms-1)&1];
+  for(unsigned y=0;y<768;y+=71)for(unsigned j=0;j<1366;j++) {
+   unsigned pos=(y/8*11+j/128)*1024+(y%8)*128+j%128;
+   unsigned expected=j<x || j>=x+84?0x00383e:j<x+8 || j>=x+76?0xffffff:0xff8018;
+   assert(pixels[pos]==expected);
+  }
+ }
+#else
  assert(to==(flip_arms==1?FLIP_PRIVATE:0));
+#endif
  sim_surf=to;
+#ifdef SRVROS_AIR61_MOTION
+ if(flip_fault==8 && flip_arms==4)rh_mock[RH_STEP+1040]^=4096;
+#endif
 }
 static bool flip_pause(void) {
  if(flip_fault==5)return false;
@@ -138,7 +160,10 @@ static bool flip_pause(void) {
 static uint32_t flip_original(unsigned i) {
  assert(i<HSW_SLOT_PAGES);
  if(i==HSW_SLOT_PAGES-1 && flip_fault==9)return 0;
- if(i==1000 && (flip_fault==1 || (flip_fault==8 && flip_arms)))return 0;
+ if(i==1000 && flip_fault==1)return 0;
+#ifndef SRVROS_AIR61_MOTION
+ if(i==1000 && flip_fault==8 && flip_arms)return 0;
+#endif
  return hsw_snapshot[i];
 }
 #endif

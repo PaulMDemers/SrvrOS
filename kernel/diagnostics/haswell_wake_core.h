@@ -57,7 +57,9 @@ static bool hsw_wake_wait(struct hsw_wake_result *r,const struct hsw_wake_io *io
  }
  return false;
 }
-#ifdef SRVROS_AIR61_FLIP_ONCE
+#ifdef SRVROS_AIR61_MOTION
+enum { HSW_HELD_US=8000000 };
+#elif defined(SRVROS_AIR61_FLIP_ONCE)
 enum { HSW_HELD_US=1500000 }; /* Includes 60 private and 3 restored frames. */
 #else
 enum { HSW_HELD_US=10000 };

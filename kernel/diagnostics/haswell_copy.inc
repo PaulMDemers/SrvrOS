@@ -58,6 +58,9 @@ static bool hsw_copy_pixels(uint32_t *p[3],uint64_t *full_us) {
 #include "haswell_flush.inc"
 #ifdef SRVROS_AIR61_REHEARSE
 static uint64_t rh_pa;
+#ifdef SRVROS_AIR61_MOTION
+#include "haswell_motion.inc"
+#endif
 #endif
 static bool hsw_copy_trial(const uint64_t candidate[2],bool flush) {
  uint64_t pa[3]={candidate[0],candidate[1],candidate[1]+0x800000},us=0;
@@ -95,6 +98,9 @@ static bool hsw_copy_trial(const uint64_t candidate[2],bool flush) {
   if(!pmm_frames_have_tag(pa[k],HSW_SLOT_PAGES,PMM_FRAME_DMA))goto refuse;
 #ifdef SRVROS_AIR61_REHEARSE
  if(!flush || rh_pa || !hsw_writeback(pa,p))goto refuse;
+#ifdef SRVROS_AIR61_MOTION
+ if(!motion_prepare(pa,p))goto refuse;
+#else
 #ifdef SRVROS_AIR61_FLIP_ONCE
  struct air61_tiles tiles={0};
  for(unsigned y=0;y<AIR_HEIGHT;y++)for(unsigned x=0;x<AIR_WIDTH;x++)
@@ -105,10 +111,13 @@ static bool hsw_copy_trial(const uint64_t candidate[2],bool flush) {
     !hsw_check_pixels(p[0],p[2]))goto refuse;
 #endif
  hsw_flush_surface(p[0]);
+#endif
  rh_pa=pa[0];
 #endif
  for(unsigned k=0;k<3;k++) {
-#ifdef SRVROS_AIR61_REHEARSE
+#ifdef SRVROS_AIR61_MOTION
+  continue;
+#elif defined(SRVROS_AIR61_REHEARSE)
   if(!k)continue; /* The first allocation stays pinned through reset. */
 #endif
   pmm_free_frame_range(pa[k],HSW_SLOT_PAGES);

@@ -114,7 +114,7 @@ int main(int argc,char **argv) {
      assert(!hsw_gt_map(NULL,0x2000));
      assert(hsw_gt_trial(runs,op)==((!gt_fault || gt_fault==5) && (!fw_fault || fw_fault==6)));
 #ifdef SRVROS_AIR61_REHEARSE
-     assert(allocated_mask==1 && !hsw_window_poison);
+     assert(allocated_mask==((1u<<RH_RETAINED)-1) && !hsw_window_poison);
 #else
      assert(!allocated_mask && hsw_window_poison==(gt_fault==4 || fw_fault==4));
 #endif
@@ -128,7 +128,7 @@ int main(int argc,char **argv) {
     } else assert(hsw_copy_trial(runs,flush)==(!flush_fault && (!copy_fault || copy_fault==8)));
     if(flush_fault){assert(allocated_mask==7);return 0;}
 #ifdef SRVROS_AIR61_REHEARSE
-    assert(flush_calls==13 && cache_checks==3 && allocated_mask==1);
+    assert(flush_calls==(RH_SLOTS==2?12u:13u) && cache_checks==3 && allocated_mask==((1u<<RH_RETAINED)-1));
 #else
     if(flush)assert(flush_calls==12 && cache_checks==2);
     assert(allocated_mask==(copy_fault==1?1u:(copy_fault==2 || copy_fault==3)?7u:0u));
@@ -152,9 +152,20 @@ int main(int argc,char **argv) {
    assert(!hsw_park_pages());
    hsw_snapshot[0]=old;
 #ifdef SRVROS_AIR61_REHEARSE
-   for(unsigned i=0;i<RH_PAGES;i++)rh_mock[i]=hsw_snapshot[RH_FIRST+i];
+   for(unsigned i=0;i<RH_STEP*RH_SLOTS;i++)rh_mock[i]=hsw_snapshot[RH_FIRST+i];
    if(rh_fault==7)hsw_slots[0][0]^=4096;
 #ifdef SRVROS_AIR61_FLIP_ONCE
+#ifdef SRVROS_AIR61_MOTION
+   assert(air61_wake_once()==!flip_fault && !air61_wake_once());
+   if(flip_fault) {
+    assert(rh_bound==2112 && !rh_restored && rh_flushes==1 && allocated_mask==7);
+    assert(wake_stores==1 && wake_mapped==65535);
+    if(flip_fault==8)assert(flip_arms==4 && motion_copies==4);
+    return 0;
+   }
+   assert(sim_surf==0 && sim_live==0 && flip_latches==181 && sim_count==188);
+   assert(motion_copies==180 && flush_calls==192 && motion_guards());
+#else
    assert(copy_ram[0][0]==0xffffff && copy_ram[0][32*AIR_STRIDE+8*128]==0x008888);
    assert(copy_ram[0][384*AIR_STRIDE+5*1024+43]==0xff8018);
    assert(air61_wake_once()==!flip_fault && !air61_wake_once());
@@ -165,6 +176,7 @@ int main(int argc,char **argv) {
     return 0;
    }
    assert(sim_surf==0 && sim_live==0 && flip_latches==2 && sim_count==9);
+#endif
 #else
    assert(air61_wake_once()==!rh_fault);
    assert(!air61_wake_once() && allocated_mask==1);
@@ -175,7 +187,7 @@ int main(int argc,char **argv) {
     return 0;
    }
 #endif
-   assert(rh_done && rh_calls==2*RH_PAGES && rh_flushes==2 && !wake_mapped && wake_stores==2);
+   assert(rh_done && rh_calls==2*RH_TOTAL && rh_flushes==2 && !wake_mapped && wake_stores==2);
 #else
    assert(air61_wake_once()==!wake_fault);
    assert(!air61_wake_once());

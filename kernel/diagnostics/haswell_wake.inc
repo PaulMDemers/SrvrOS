@@ -9,6 +9,9 @@ static const unsigned hsw_wake_pages[]={0xa000,0x130000,0x2000,0x12000,0x1a000,0
  ,HSW_SLOT0,HSW_SLOT0+4096,0x101000
 #ifdef SRVROS_AIR61_FLIP_ONCE
  ,0x70000,0x200000,0x201000
+#ifdef SRVROS_AIR61_MOTION
+ ,HSW_SLOT1,HSW_SLOT1+4096
+#endif
 #endif
 #endif
 #endif
@@ -20,6 +23,9 @@ static bool hsw_writable(unsigned i) {
  if(i>=8 && i<=10)return true;
 #ifdef SRVROS_AIR61_FLIP_ONCE
  if(i==11)return true;
+#ifdef SRVROS_AIR61_MOTION
+ if(i==14 || i==15)return true;
+#endif
 #endif
 #endif
 #endif
@@ -90,7 +96,11 @@ static bool hsw_wake_route(void) {
 #include "haswell_park.inc"
 #ifdef SRVROS_AIR61_REHEARSE
 #ifdef SRVROS_AIR61_FLIP_ONCE
+#ifdef SRVROS_AIR61_MOTION
+#define HSW_VERSION "6"
+#else
 #define HSW_VERSION "5"
+#endif
 #else
 #define HSW_VERSION "4"
 #endif
@@ -124,7 +134,9 @@ bool air61_wake_once(void) {
 #ifdef SRVROS_AIR61_REHEARSE
  stage="rehearsal";
  if(!rh_ready())goto report;
-#ifdef SRVROS_AIR61_FLIP_ONCE
+#ifdef SRVROS_AIR61_MOTION
+ console_write("hsw-bind-progress: watch the orange bar for horizontal breaks or stutter\n");
+#elif defined(SRVROS_AIR61_FLIP_ONCE)
  console_write("hsw-bind-progress: watch for teal, white border and orange square, then return\n");
 #else
  console_write("hsw-bind-progress: one off-screen mapping and restore, no flip\n");
@@ -188,6 +200,9 @@ cleanup:
  }
 #ifdef SRVROS_AIR61_REHEARSE
  restored=restored && rh_pin_ok();
+#ifdef SRVROS_AIR61_MOTION
+ restored=restored && motion_guards();
+#endif
 #endif
  if(ok && restored && !uncertain)stage="observed";
 report: ;
@@ -201,8 +216,12 @@ report: ;
  unsigned display_writes=0;
 #endif
 #ifdef SRVROS_AIR61_REHEARSE
- console_printf("hsw-bind: v=1 base=335544320 pa=%u bound=%u restored=%u invalidations=%u checked=%u retained=1 display_writes=%u\n",
-  rh_pa,(uint64_t)rh_bound,(uint64_t)rh_restored,(uint64_t)rh_flushes,(uint64_t)(rh_done && restored),(uint64_t)display_writes);
+#ifdef SRVROS_AIR61_MOTION
+ console_printf("hsw-motion: v=1 second=343932928 pa=%u frames=%u tiles=%u max_us=%u guards=%u\n",
+  motion_pa[1],(uint64_t)motion_copies,(uint64_t)motion_tiles,motion_slowest,(uint64_t)restored);
+#endif
+ console_printf("hsw-bind: v=1 base=335544320 pa=%u bound=%u restored=%u invalidations=%u checked=%u retained=%u display_writes=%u\n",
+  rh_pa,(uint64_t)rh_bound,(uint64_t)rh_restored,(uint64_t)rh_flushes,(uint64_t)(rh_done && restored),(uint64_t)RH_RETAINED,(uint64_t)display_writes);
  unsigned ggtt_writes=rh_bound+rh_restored;
 #else
  unsigned ggtt_writes=0;

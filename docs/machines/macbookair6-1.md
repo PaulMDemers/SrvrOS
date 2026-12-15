@@ -1,5 +1,37 @@
 # MacBookAir6,1 — local bring-up
 
+## First visible flip verified and motion scope (2026-12-15)
+
+Release `ea5e457c46e3cad1` on `4f00dbd2b` completed on this Air,
+session `session-000662b45298f95f-00`. The operator saw an intact
+pattern. Both switches latched one refresh after arming.
+
+| Primary surface | Armed | Live | Last observed | Flip counter |
+| --- | ---: | ---: | ---: | ---: |
+| Private 320 MiB | 1044 | 1045 | 1105 | 3 → 4 |
+| Original 0 | 1105 | 1106 | 1109 | 4 → 5 |
+
+The original address was live again before unbinding. The operator
+did not separately report seeing the console return. Both invalidations,
+restoration of 1,056 entries, full table comparison, 14 temporary mapping
+retirements and wake release passed. Transaction 1,082,997 µs. BCS
+position 0x868, disabled with one write and verified twice. Maximum of
+12 CPU copies and flushes 4,675 µs. Ubuntu returned with no one-shot
+selection. Prior workspace files and both recovery copies verified.
+
+Operator approved a separate two-buffer motion trial. The v17 image
+binds 1,056 pages each at 320 and 328 MiB. Keep both 128-page trailing
+ranges intact. Retain both surfaces and the linear staging allocation
+until reset. Before drawing, verify the programmed and live front,
+both private ranges, the original PTEs and all trailing entries.
+Use the Air tile packer with accumulated damage on each buffer.
+Alternate 180 images of a full-height orange bar with white edges
+over dark teal. Count each latch and measure refresh gaps. Restore
+surface zero for three refreshes before reversing all 2,112 writes.
+The motion build alone permits up to eight seconds of held wake.
+No retry or unbind on uncertain scanout. Evaluate motion visually
+and from the timing evidence separately. No desktop enablement.
+
 ## First visible trial scope (2026-12-15)
 
 Operator approved one primary A flip and return. The dedicated v16

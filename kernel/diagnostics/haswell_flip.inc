@@ -1,12 +1,17 @@
-/* One synchronous surface change each way. Never unbind on an uncertain
+/* Synchronous primary surface changes. Never unbind on an uncertain
  * latch. Page 11 is the only display page mapped writable in this build. */
 enum { FLIP_SURF=0x7019c, FLIP_LIVE=0x701ac, FLIP_COUNT=0x70044,
        FLIP_FRAME=0x70040, FLIP_PRIVATE=0x14000000 };
-_Static_assert(HSW_WAKE_MAPS==14 && FLIP_PRIVATE==RH_FIRST*4096,"flip mappings");
+_Static_assert(HSW_WAKE_MAPS==12+2*RH_SLOTS && FLIP_PRIVATE==RH_FIRST*4096,"flip mappings");
 _Static_assert(!(FLIP_PRIVATE & 0x3ffff) && HSW_SLOT_PAGES==RH_PAGES+128 &&
                HSW_SLOT_PAGES<=2048,"Haswell primary prefetch coverage");
 static unsigned flip_arms,flip_latches;
-static uint32_t flip_counts[3],flip_first[2],flip_latch[2],flip_last[2];
+#ifdef SRVROS_AIR61_MOTION
+enum { FLIP_N=MOTION_N+1 };
+#else
+enum { FLIP_N=2 };
+#endif
+static uint32_t flip_counts[FLIP_N+1],flip_first[FLIP_N],flip_latch[FLIP_N],flip_last[FLIP_N];
 #ifdef SRVROS_PLATFORM_HOST_TEST
 static uint32_t flip_read(unsigned off);
 static void flip_store(uint32_t to);
@@ -37,18 +42,29 @@ static bool flip_state(struct hsw_wake_result *r,const struct hsw_wake_io *io,
  return flip_read(FLIP_COUNT)==count && hsw_wake_held(r,io);
 }
 static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
+#ifdef SRVROS_AIR61_MOTION
+ const uint32_t from=n?FLIP_PRIVATE+((n-1)&1)*0x800000:0;
+ const uint32_t to=n==MOTION_N?0:FLIP_PRIVATE+(n&1)*0x800000,hold=n==MOTION_N?3:0;
+#else
  const uint32_t from=n?FLIP_PRIVATE:0,to=n?0:FLIP_PRIVATE,hold=n?3:60;
+#endif
  uint32_t count=flip_counts[n];
  if(flip_arms!=n || flip_latches!=n || count>=UINT32_MAX-1 ||
     !flip_state(r,io,from,count))return false;
  /* Intel HSW PRI_SURF: include 128 trailing valid PTEs. Read only
   * the inherited guard entries. No additional mappings or stores. */
  for(unsigned i=0;i<HSW_SLOT_PAGES;i++) {
-  uint32_t pte=i<RH_PAGES?(uint32_t)rh_pa+4096*i+1:hsw_snapshot[RH_FIRST+i];
-  if(!(pte&1) || !(hsw_snapshot[i]&1) || rh_read(i)!=pte ||
-     flip_original(i)!=hsw_snapshot[i])return false;
+  if(!(hsw_snapshot[i]&1) || flip_original(i)!=hsw_snapshot[i])return false;
+  for(unsigned slot=0;slot<RH_SLOTS;slot++) {
+   unsigned index=slot*RH_STEP+i;
+   uint32_t pte=i<RH_PAGES?rh_expected(slot*RH_PAGES+i):hsw_snapshot[RH_FIRST+index];
+   if(!(pte&1) || rh_read(index)!=pte)return false;
+  }
  }
  if(!flip_state(r,io,from,count))return false;
+#ifdef SRVROS_AIR61_MOTION
+ if(to && (to==from || !motion_draw(n) || !flip_state(r,io,from,count)))return false;
+#endif
  uint32_t first=flip_read(FLIP_FRAME);
  if(first>=UINT32_MAX-100)return false;
  flip_first[n]=first;
@@ -81,7 +97,9 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsi
  return false;
 }
 static bool flip_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
- if(rh_bound!=RH_PAGES || rh_restored || rh_flushes!=1 || flip_arms)return false;
+ if(rh_bound!=RH_TOTAL || rh_restored || rh_flushes!=1 || flip_arms)return false;
  flip_counts[0]=flip_read(FLIP_COUNT);
- return flip_counts[0]<UINT32_MAX-2 && flip_one(r,io,0) && flip_one(r,io,1);
+ if(flip_counts[0]>=UINT32_MAX-FLIP_N)return false;
+ for(unsigned n=0;n<FLIP_N;n++)if(!flip_one(r,io,n))return false;
+ return true;
 }
