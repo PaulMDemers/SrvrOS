@@ -16,6 +16,33 @@ from unittest.mock import patch
 import hardware_boot as boot
 
 
+class SmokeReleaseTests(unittest.TestCase):
+    def test_release_selection_before_vm_start(self):
+        import hardware_boot_smoke as smoke
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(boot, "STAGE", Path(directory)):
+            latest = boot.STAGE / "latest"
+            explicit = "0123456789abcdef"
+            for mode in ([], ["--ehci-probe"]):
+                for options, expected in [(["--release", explicit], explicit), ([], "fedcba9876543210")]:
+                    with self.subTest(mode=mode, options=options):
+                        latest.unlink(missing_ok=True)
+                        if not options:
+                            latest.write_text(expected + "\n")
+                        args = ["smoke", "--output-dir", directory + "/logs", *mode, *options]
+                        with patch("sys.argv", args), patch.object(boot, "verify", side_effect=StopIteration) as verify:
+                            with self.assertRaises(StopIteration):
+                                smoke.main()
+                            verify.assert_called_once_with(boot.STAGE / expected, expected)
+
+            args = ["smoke", "--output-dir", directory + "/logs", "--release", "../invalid"]
+            with patch("sys.argv", args), patch.object(boot, "verify") as verify, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                verify.assert_not_called()
+
+
 class InstallTests(unittest.TestCase):
     def test_wake_check_stage(self):
         self.check_census_stage("wake-check", 1)
