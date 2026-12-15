@@ -10184,3 +10184,22 @@ build/tests/air61-rehearse-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c 
 test-air61-rehearse: build/tests/air61-rehearse-adapter$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_air61_rehearse.py
 test-core: test-air61-rehearse
+
+# One visible pattern and return.
+AIR61_FLIP_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-flip/main.o build/air61-flip/platform.o
+.PHONY: air61-flip-probe test-air61-flip
+air61-flip-probe: build/air61-flip/srvros.elf build/air61-slots/initramfs.tar
+build/air61-flip/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -c $< -o $@
+build/air61-flip/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -c $< -o $@
+build/air61-flip/srvros.elf: $(AIR61_FLIP_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_FLIP_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-flip-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+test-air61-flip: build/tests/air61-flip-adapter$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_air61_flip.py
+test-core: test-air61-flip

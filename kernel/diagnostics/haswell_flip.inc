@@ -1,0 +1,87 @@
+/* One synchronous surface change each way. Never unbind on an uncertain
+ * latch. Page 11 is the only display page mapped writable in this build. */
+enum { FLIP_SURF=0x7019c, FLIP_LIVE=0x701ac, FLIP_COUNT=0x70044,
+       FLIP_FRAME=0x70040, FLIP_PRIVATE=0x14000000 };
+_Static_assert(HSW_WAKE_MAPS==14 && FLIP_PRIVATE==RH_FIRST*4096,"flip mappings");
+_Static_assert(!(FLIP_PRIVATE & 0x3ffff) && HSW_SLOT_PAGES==RH_PAGES+128 &&
+               HSW_SLOT_PAGES<=2048,"Haswell primary prefetch coverage");
+static unsigned flip_arms,flip_latches;
+static uint32_t flip_counts[3],flip_first[2],flip_latch[2],flip_last[2];
+#ifdef SRVROS_PLATFORM_HOST_TEST
+static uint32_t flip_read(unsigned off);
+static void flip_store(uint32_t to);
+static bool flip_pause(void);
+static uint32_t flip_original(unsigned i);
+#else
+static uint32_t flip_read(unsigned off) {return resource_read(off);}
+static void flip_store(uint32_t to) {
+ *(volatile uint32_t *)(HSW_WAKE_VA+11*4096+0x19c)=to;
+}
+static bool flip_pause(void) {return timer_delay_us(100);}
+static uint32_t flip_original(unsigned i) {
+ return ((volatile const uint32_t *)(HSW_WAKE_VA+12*4096))[i];
+}
+#endif
+
+static bool flip_state(struct hsw_wake_result *r,const struct hsw_wake_io *io,
+                       uint32_t surface,uint32_t count) {
+ if(!hsw_park_check(r,io,true) || !rh_pin_ok() ||
+    hsw_wake_pages[11]!=0x70000 || hsw_wake_pages[12]!=0x200000 ||
+    hsw_wake_pages[13]!=0x201000 || flip_read(FLIP_COUNT)!=count)return false;
+ for(unsigned i=0;i<9;i++) {
+  unsigned off=backing_offsets[i];
+  uint32_t expected=(off==FLIP_SURF || off==FLIP_LIVE)?surface:
+                    (uint32_t)hsw_result.sample[0].endpoint.v[HW_CONTROL+i];
+  if(flip_read(off)!=expected)return false;
+ }
+ return flip_read(FLIP_COUNT)==count && hsw_wake_held(r,io);
+}
+static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
+ const uint32_t from=n?FLIP_PRIVATE:0,to=n?0:FLIP_PRIVATE,hold=n?3:60;
+ uint32_t count=flip_counts[n];
+ if(flip_arms!=n || flip_latches!=n || count>=UINT32_MAX-1 ||
+    !flip_state(r,io,from,count))return false;
+ /* Intel HSW PRI_SURF: include 128 trailing valid PTEs. Read only
+  * the inherited guard entries. No additional mappings or stores. */
+ for(unsigned i=0;i<HSW_SLOT_PAGES;i++) {
+  uint32_t pte=i<RH_PAGES?(uint32_t)rh_pa+4096*i+1:hsw_snapshot[RH_FIRST+i];
+  if(!(pte&1) || !(hsw_snapshot[i]&1) || rh_read(i)!=pte ||
+     flip_original(i)!=hsw_snapshot[i])return false;
+ }
+ if(!flip_state(r,io,from,count))return false;
+ uint32_t first=flip_read(FLIP_FRAME);
+ if(first>=UINT32_MAX-100)return false;
+ flip_first[n]=first;
+ flip_arms++;
+ flip_store(to);
+ if(flip_read(FLIP_SURF)!=to)return false;
+ bool latched=false;
+ for(unsigned poll=0;poll<16000;poll++) {
+  if(!flip_pause() || !hsw_wake_held(r,io) || !hsw_wake_mapping(11))return false;
+  uint32_t live=flip_read(FLIP_LIVE),delta=flip_read(FLIP_COUNT)-count;
+  uint32_t frame=flip_read(FLIP_FRAME);
+  if(delta>1 || frame-first>hold+6 || flip_read(FLIP_SURF)!=to ||
+     (live!=from && live!=to))return false;
+  if(!latched && live==to && delta==1 && frame!=first) {
+   if(frame-first>4)return false;
+   latched=true;
+   flip_latch[n]=frame;
+   flip_latches++;
+  }
+  if(!latched && frame-first>4)return false;
+  if(latched) {
+   if(live!=to || delta!=1 || frame<flip_latch[n])return false;
+   if(frame-flip_latch[n]>=hold) {
+    flip_last[n]=frame;
+    flip_counts[n+1]=count+1;
+    return flip_state(r,io,to,count+1);
+   }
+  }
+ }
+ return false;
+}
+static bool flip_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
+ if(rh_bound!=RH_PAGES || rh_restored || rh_flushes!=1 || flip_arms)return false;
+ flip_counts[0]=flip_read(FLIP_COUNT);
+ return flip_counts[0]<UINT32_MAX-2 && flip_one(r,io,0) && flip_one(r,io,1);
+}

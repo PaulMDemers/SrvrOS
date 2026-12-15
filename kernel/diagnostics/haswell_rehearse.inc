@@ -1,8 +1,8 @@
-/* Single Air6,1 boot, cooperative handoff. No plane store. The original
+/* Single Air6,1 boot, cooperative handoff. Plane stores only in the separate flip build. The original
  * table is the journal. Never retry or unpin after possible publication. */
 enum { RH_FIRST=0x14000000/4096, RH_PAGES=1056, RH_PTE_MAP=8, RH_FLUSH_MAP=10 };
 _Static_assert(HSW_SLOT0==0x200000+RH_FIRST*4 && RH_PAGES*4<=8192 &&
-               RH_PAGES*1024==AIR_PADDED && HSW_WAKE_MAPS==11,"Air slot geometry");
+               RH_PAGES*1024==AIR_PADDED,"Air slot geometry");
 static unsigned rh_bound,rh_restored,rh_flushes;
 static bool rh_done;
 #ifdef SRVROS_PLATFORM_HOST_TEST
@@ -48,12 +48,20 @@ static bool rh_guard(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
   if(resource_read(backing_offsets[i])!=hsw_result.sample[0].endpoint.v[HW_CONTROL+i])return false;
  return hsw_wake_held(r,io);
 }
+#ifdef SRVROS_AIR61_FLIP_ONCE
+#include "haswell_flip.inc"
+#else
+_Static_assert(HSW_WAKE_MAPS==11,"rehearsal mappings");
+#endif
 static bool rh_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  if(park_verified!=2 || rh_bound || rh_flushes || !rh_pin_ok() ||
     hsw_wake_pages[RH_PTE_MAP]!=HSW_SLOT0 || hsw_wake_pages[RH_PTE_MAP+1]!=HSW_SLOT0+4096 ||
     hsw_wake_pages[RH_FLUSH_MAP]!=0x101000 || !rh_guard(r,io))return false;
  for(unsigned i=0;i<RH_PAGES;i++)if(rh_read(i)!=hsw_snapshot[RH_FIRST+i])return false;
  for(unsigned pass=0;pass<2;pass++) {
+#ifdef SRVROS_AIR61_FLIP_ONCE
+  if(pass && !flip_pair(r,io))return false;
+#endif
   for(unsigned j=0;j<RH_PAGES;j++) {
    if(!(j%128) && !rh_guard(r,io))return false;
    unsigned i=pass?RH_PAGES-1-j:j;

@@ -95,6 +95,15 @@ static bool hsw_copy_trial(const uint64_t candidate[2],bool flush) {
   if(!pmm_frames_have_tag(pa[k],HSW_SLOT_PAGES,PMM_FRAME_DMA))goto refuse;
 #ifdef SRVROS_AIR61_REHEARSE
  if(!flush || rh_pa || !hsw_writeback(pa,p))goto refuse;
+#ifdef SRVROS_AIR61_FLIP_ONCE
+ struct air61_tiles tiles={0};
+ for(unsigned y=0;y<AIR_HEIGHT;y++)for(unsigned x=0;x<AIR_WIDTH;x++)
+  p[2][y*AIR_WIDTH+x]=(x<20 || y<20 || x>=AIR_WIDTH-20 || y>=AIR_HEIGHT-20)?0xffffff:
+                       (x>=555 && x<811 && y>=256 && y<512)?0xff8018:0x008888;
+ if(!air61_damage(&tiles,0,0,AIR_WIDTH,AIR_HEIGHT) ||
+    air61_pack(&tiles,0,p[0],AIR_PADDED,p[2],AIR_PIXELS)!=1056 ||
+    !hsw_check_pixels(p[0],p[2]))goto refuse;
+#endif
  hsw_flush_surface(p[0]);
  rh_pa=pa[0];
 #endif

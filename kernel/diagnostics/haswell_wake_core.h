@@ -57,9 +57,14 @@ static bool hsw_wake_wait(struct hsw_wake_result *r,const struct hsw_wake_io *io
  }
  return false;
 }
+#ifdef SRVROS_AIR61_FLIP_ONCE
+enum { HSW_HELD_US=1500000 }; /* Includes 60 private and 3 restored frames. */
+#else
+enum { HSW_HELD_US=10000 };
+#endif
 static bool hsw_wake_held(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  uint64_t t=io->now();
- if(t<r->last || t-r->start>10000)return false;
+ if(t<r->last || t-r->start>HSW_HELD_US)return false;
  r->last=t;
  if(!hsw_wake_pair(r,io) || r->req!=1 || r->ack!=1)return false;
  r->thread=io->read(HSW_THREAD);
@@ -106,5 +111,5 @@ release:
  r->writes++;
  r->released=hsw_wake_wait(r,io,false);
  return r->released && r->stable && r->samples==2 && r->last>r->start &&
-        r->last-r->start<=15000;
+        r->last-r->start<=HSW_HELD_US+HSW_WAIT_US;
 }

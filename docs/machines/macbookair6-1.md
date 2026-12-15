@@ -1,5 +1,30 @@
 # MacBookAir6,1 — local bring-up
 
+## First visible trial scope (2026-12-15)
+
+Operator approved one primary A flip and return. The dedicated v16
+image builds the pattern in private RAM before wake. A white border
+surrounds a teal field and a 256-pixel orange square. Bind one surface
+as in the v15 rehearsal. Before each switch compare both sets of 1,056
+entries and their 128 trailing valid entries. Leave the trailing entries
+untouched. Require the exact previous controls, including synchronous
+updates, unchanged parked engines and wake, and the expected live and
+programmed addresses. Write only PRI_SURF_A, first 0x14000000 then zero.
+
+Require one flip start per store, the new live address and frame
+progress within four frames. Hold for 60 additional refreshes and
+three more after restoring zero. The wake transaction has a dedicated
+1.5 s held bound for this image. Preserve the v15 limits elsewhere.
+Keep all exposed backing pinned until reset. No unbind on an uncertain
+latch. Halt for power cycle if an attempted transition is uncertain.
+Check actual appearance separately from register evidence. This trial
+does not enable desktop presentation.
+
+See Intel [Haswell register PRM](https://cdrdv2-public.intel.com/690873/intel-gfx-prm-osrc-hsw-commandreference-registers_0.pdf#page=702),
+PIPE_FLIPCOUNT, PLANE_SURFLIVE, PRI_CTL bit 9 and PRI_SURF (pp. 702,
+717–728), [i915 plane offsets](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/display/i9xx_plane_regs.h#L66-L79)
+and [Pro8,1 synchronous presentation](../../kernel/src/drivers/pro81_flip.inc).
+
 ## Off-screen mapping restored (2026-12-15)
 
 Release `e7754d95759a654b` on `040bdb8a0`, session

@@ -1,5 +1,4 @@
-/* Dedicated Air6,1 boot only. Only the separate park build can also write
- * the BCS page. No display store, reset, or all-bit clear. */
+/* Dedicated Air6,1 profiles. Only the flip build has a writable plane page. */
 #include <srvros/intel_boot_claim.h>
 #include "haswell_wake_core.h"
 #define HSW_WAKE_VA 0xffffc001f3260000ull
@@ -8,6 +7,9 @@ static const unsigned hsw_wake_pages[]={0xa000,0x130000,0x2000,0x12000,0x1a000,0
  ,0x120000
 #ifdef SRVROS_AIR61_REHEARSE
  ,HSW_SLOT0,HSW_SLOT0+4096,0x101000
+#ifdef SRVROS_AIR61_FLIP_ONCE
+ ,0x70000,0x200000,0x201000
+#endif
 #endif
 #endif
 };
@@ -16,6 +18,9 @@ static bool hsw_writable(unsigned i) {
  if(i==5)return true;
 #ifdef SRVROS_AIR61_REHEARSE
  if(i>=8 && i<=10)return true;
+#ifdef SRVROS_AIR61_FLIP_ONCE
+ if(i==11)return true;
+#endif
 #endif
 #endif
  return i==0;
@@ -84,7 +89,11 @@ static bool hsw_wake_route(void) {
 #ifdef SRVROS_AIR61_PARK_ONCE
 #include "haswell_park.inc"
 #ifdef SRVROS_AIR61_REHEARSE
+#ifdef SRVROS_AIR61_FLIP_ONCE
+#define HSW_VERSION "5"
+#else
 #define HSW_VERSION "4"
+#endif
 #else
 #define HSW_VERSION "3"
 #endif
@@ -115,7 +124,11 @@ bool air61_wake_once(void) {
 #ifdef SRVROS_AIR61_REHEARSE
  stage="rehearsal";
  if(!rh_ready())goto report;
+#ifdef SRVROS_AIR61_FLIP_ONCE
+ console_write("hsw-bind-progress: watch for teal, white border and orange square, then return\n");
+#else
  console_write("hsw-bind-progress: one off-screen mapping and restore, no flip\n");
+#endif
 #endif
  stage="cache";
  if(!hsw_wake_cache(&cache))goto report;
@@ -178,9 +191,18 @@ cleanup:
 #endif
  if(ok && restored && !uncertain)stage="observed";
 report: ;
+#ifdef SRVROS_AIR61_FLIP_ONCE
+ unsigned display_writes=flip_arms;
+ for(unsigned n=0;n<flip_arms;n++)
+  console_printf("hsw-flip: n=%u first=%u latch=%u last=%u before=%u after=%u\n",
+   (uint64_t)n,(uint64_t)flip_first[n],(uint64_t)flip_latch[n],(uint64_t)flip_last[n],
+   (uint64_t)flip_counts[n],(uint64_t)flip_counts[n+1]);
+#else
+ unsigned display_writes=0;
+#endif
 #ifdef SRVROS_AIR61_REHEARSE
- console_printf("hsw-bind: v=1 base=335544320 pa=%u bound=%u restored=%u invalidations=%u checked=%u retained=1 display_writes=0\n",
-  rh_pa,(uint64_t)rh_bound,(uint64_t)rh_restored,(uint64_t)rh_flushes,(uint64_t)(rh_done && restored));
+ console_printf("hsw-bind: v=1 base=335544320 pa=%u bound=%u restored=%u invalidations=%u checked=%u retained=1 display_writes=%u\n",
+  rh_pa,(uint64_t)rh_bound,(uint64_t)rh_restored,(uint64_t)rh_flushes,(uint64_t)(rh_done && restored),(uint64_t)display_writes);
  unsigned ggtt_writes=rh_bound+rh_restored;
 #else
  unsigned ggtt_writes=0;
@@ -211,10 +233,10 @@ report: ;
    (uint64_t)p,(uint64_t)w[17],(uint64_t)w[18],(uint64_t)w[19],(uint64_t)w[20],(uint64_t)w[21]);
   console_printf("hsw-arb: pass=%u raw=%u\n",(uint64_t)p,(uint64_t)w[16]);
  }
- console_printf("hsw-power: v=" HSW_VERSION " stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=%u ownership=0\n",
+ console_printf("hsw-power: v=" HSW_VERSION " stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=%u ggtt_writes=%u ownership=0\n",
   stage,(uint64_t)maps,(uint64_t)retired,(uint64_t)uncertain,(uint64_t)r.writes,
   (uint64_t)r.acknowledged,(uint64_t)r.samples,(uint64_t)r.stable,(uint64_t)r.released,
   (uint64_t)restored,(uint64_t)r.req,(uint64_t)r.ack,(uint64_t)r.thread,
-  (uint64_t)r.polls[0],(uint64_t)r.polls[1],r.last-r.start,(uint64_t)ggtt_writes);
+  (uint64_t)r.polls[0],(uint64_t)r.polls[1],r.last-r.start,(uint64_t)display_writes,(uint64_t)ggtt_writes);
  return ok && restored && !uncertain;
 }

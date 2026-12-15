@@ -156,7 +156,7 @@ def review_wake(text):
     if not physical['reconstructed']:
         raise ValueError('incomplete GGTT')
     pre = result['preflight']
-    pre.update(engine_state_observed=True, wake=wake)
+    pre.update(engine_state_observed=True, live_flip_observed=bool(wake["flips"]), wake=wake)
     result['gt_swizzle'] = dict(arb_mode=wake['arb_mode'], bit5=wake['arb_bit5'])
     pre['enabled_ranges'] = []
     pre['parser_retired'] = False

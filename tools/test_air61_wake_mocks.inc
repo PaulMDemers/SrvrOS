@@ -82,14 +82,17 @@ static uint32_t hsw_wake_read(unsigned off) {
 static uint32_t rh_mock[RH_PAGES];
 static unsigned rh_fault,rh_calls;
 static uint32_t rh_read(unsigned i) {
- assert(i<RH_PAGES && wake_stores==1 && wake_mapped==2047 && mock_disables==1);
+#ifdef SRVROS_AIR61_FLIP_ONCE
+ if(i>=RH_PAGES) {assert(i<HSW_SLOT_PAGES);return hsw_snapshot[RH_FIRST+i];}
+#endif
+ assert(i<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
  if((rh_fault==1 && !rh_calls && i==5) ||
     (rh_fault==2 && rh_calls==1025) || (rh_fault==4 && rh_calls==RH_PAGES+1) ||
     (rh_fault==6 && rh_flushes==1 && i==10))return UINT32_MAX;
  return rh_mock[i];
 }
 static void rh_store(unsigned i,uint32_t word) {
- assert(i<RH_PAGES && wake_stores==1 && wake_mapped==2047 && mock_disables==1);
+ assert(i<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
  assert(rh_pin_ok() && park_verified==2);
  if(rh_calls<RH_PAGES)assert(i==rh_calls && word==0x10000001+4096*i && !rh_flushes);
  else assert(i==2*RH_PAGES-1-rh_calls && word==0x8da00001 && rh_flushes==1);
@@ -100,5 +103,42 @@ static bool rh_invalidate(void) {
  assert(rh_calls==RH_PAGES*(rh_flushes+1) && rh_flushes<2);
  for(unsigned i=0;i<RH_PAGES;i++)assert(rh_mock[i]==(rh_flushes?0x8da00001:0x10000001+4096*i));
  return rh_fault!=(rh_flushes?5u:3u);
+}
+#endif
+#ifdef SRVROS_AIR61_FLIP_ONCE
+static unsigned flip_fault,sim_frame=100,sim_count=7,sim_surf,sim_live,sim_ticks;
+static uint32_t flip_read(unsigned off) {
+ if(off==FLIP_SURF)return flip_fault==6 && flip_arms?1:sim_surf;
+ if(off==FLIP_LIVE)return sim_live;
+ if(off==FLIP_COUNT)return sim_count;
+ if(off==FLIP_FRAME)return sim_frame;
+ for(unsigned i=0;i<9;i++)if(backing_offsets[i]==off)
+  return hsw_result.sample[0].endpoint.v[HW_CONTROL+i];
+ assert(0);return 0;
+}
+static void flip_store(uint32_t to) {
+ assert(rh_bound==1056 && !rh_restored && rh_flushes==1 && wake_stores==1);
+ assert(flip_arms==flip_latches+1 && flip_arms<=2 && sim_surf==sim_live);
+ assert(to==(flip_arms==1?FLIP_PRIVATE:0));
+ sim_surf=to;
+}
+static bool flip_pause(void) {
+ if(flip_fault==5)return false;
+ test_ticks+=100;
+ if(++sim_ticks%164==0) {
+  sim_frame++;
+  if(sim_surf!=sim_live && flip_fault!=2 && !(flip_fault==4 && flip_arms==2)) {
+   sim_live=sim_surf;
+   sim_count+=flip_fault==3?2:1;
+  }
+  if(flip_fault==7 && sim_frame==105)sim_live=0;
+ }
+ return true;
+}
+static uint32_t flip_original(unsigned i) {
+ assert(i<HSW_SLOT_PAGES);
+ if(i==HSW_SLOT_PAGES-1 && flip_fault==9)return 0;
+ if(i==1000 && (flip_fault==1 || (flip_fault==8 && flip_arms)))return 0;
+ return hsw_snapshot[i];
 }
 #endif

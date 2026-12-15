@@ -3965,6 +3965,9 @@ void kmain(void) {
             sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
 #ifdef SRVROS_AIR61_PARK_ONCE
 #ifdef SRVROS_AIR61_REHEARSE
+#ifdef SRVROS_AIR61_FLIP_ONCE
+                cmdline_has_token(cmdline,"srvros.hsw-flip=pattern-and-return") &&
+#endif
                 cmdline_has_token(cmdline,"srvros.hsw-bind=rehearse-one") &&
 #endif
                 cmdline_has_token(cmdline,"srvros.hsw-bcs=disable-idle-once") &&
