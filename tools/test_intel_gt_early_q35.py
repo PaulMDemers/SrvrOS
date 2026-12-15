@@ -85,12 +85,12 @@ def verify_saved(root, expected, desktop):
     fixture = ExfatFixture(volume.read_bytes())
     base = "srvros-work/Logs"
     sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
-    if expected == AUTO:
+    if expected in (AUTO, BCM):
         assert len(sessions) == 1, sessions
         start = fixture.read(f"{base}/{sessions[0]}/boot.log")
         final = fixture.read(f"{base}/{sessions[0]}/exit.log")
         assert RELEASE.encode() in start and RELEASE.encode() in final
-        assert AUTO.encode() in final and b"deskd: exited" not in final
+        assert expected.encode() in final and b"deskd: exited" not in final
         return
     if expected == HOME:
         assert len(sessions) == 2, sessions
@@ -109,6 +109,7 @@ def verify_saved(root, expected, desktop):
     assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
 
 
+BCM = "air-bcm4360-result: match=1 phase=profile retired=1 ready=0"
 AUTO = "air-edimax-auto-result: available=0 parked=1 prepared=0 published=0 visible=0 return_safe=0"
 HOME = "desktop-home: display=framebuffer early=efi-seed"
 
@@ -172,9 +173,10 @@ def exercise_home(root, serial, vm, usb_hotplug=False):
 
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
-    auto = home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
+    bcm = home and "srvros.bcm4360=attach" in recipe.split()
+    auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
-        expected = AUTO
+        expected = BCM if bcm else AUTO
     present = home or expected == PRESENT
     observe = present or expected == OBSERVER
     progress = trace.seed(RELEASE) if observe else {}
@@ -241,7 +243,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             if observe:
                 terminal = "laptop-capture: returning to Ubuntu" if helper else "laptop-capture: HALTED"
             if auto:
-                terminal = "air-edimax-auto: saved=1 unmounted=1"
+                terminal = "air-bcm4360: saved=1 unmounted=1" if bcm else "air-edimax-auto: saved=1 unmounted=1"
                 assert vm.wait(timeout=90) == 0
             elif home:
                 exercise_home(root, serial, vm, usb_hotplug)
@@ -334,7 +336,7 @@ if __name__ == "__main__":
         present = manifest["config_version"].startswith((boot.AIR_PROGRESS, boot.AIR_PRESENT))
         observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
         home = manifest["config_version"].startswith(boot.AIR_HOME)
-        if check_usb and (not home or "srvros.usb-network=edimax5" in RECIPE):
+        if check_usb and (not home or "srvros.bcm4360=" in RECIPE or "srvros.usb-network=edimax5" in RECIPE):
             raise ValueError("Use an ordinary offline Home release for USB testing")
         if home and "srvros.battery=on" in RECIPE:
             raise ValueError("The physical battery provider needs a supported ACPI machine")

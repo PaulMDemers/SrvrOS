@@ -9593,7 +9593,8 @@ build/intel-gt-handoff/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_HANDOFF_FLAG
 INTEL_GT_ENTRY_CHECK_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_INTEL_GT_ENTRY_CHECK
 INTEL_GT_RING_CHECK_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS) -DSRVROS_INTEL_GT_RING_CHECK
 build/tests/air72-desktop-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP
-build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air72-bcm4360-boot$(HOST_EXE): private HOME_FLAGS := -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360
+build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP $(HOME_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/air72-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP
@@ -9623,8 +9624,31 @@ ifeq ($(strip $(shell cat /sys/class/dmi/id/product_name 2>/dev/null)),MacBookAi
 all hardware-stage: air72-desktop
 endif
 air72-desktop: build/air72-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
-build/air72-desktop/srvros.elf: $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
+AIR72_DESKTOP_OBJECTS := $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
+build/air72-desktop/srvros.elf: $(AIR72_DESKTOP_OBJECTS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+# Explicit local-only Broadcom trial. Keep the distribution and ordinary
+# Home link independent of any installed vendor object.
+BCM4360_STA ?= /usr/src/broadcom-sta-6.30.223.271/lib/wlc_hybrid.o_amd64
+BCM4360_DIR := build/air72-bcm4360
+.PHONY: air72-bcm4360 test-air72-bcm4360
+air72-bcm4360: $(BCM4360_DIR)/srvros.elf build/intel-gt-early/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+$(BCM4360_DIR)/sta.o: $(BCM4360_STA) Makefile
+	@mkdir -p $(@D)
+	@echo "352a6e349f74c69b78e76f68c63752c99b8f6b22dc942af531b754211d7f4743  $<" | sha256sum -c -
+	cp "$<" $@
+$(BCM4360_DIR)/boot.o: kernel/src/drivers/intel_gt_boot.c
+$(BCM4360_DIR)/main.o: kernel/src/main.c kernel/src/air_home_wifi.inc kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc
+$(BCM4360_DIR)/main.o $(BCM4360_DIR)/boot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR_BCM4360 -Wframe-larger-than=2048 -c $(filter %.c,$^) -o $@
+$(BCM4360_DIR)/%.o: kernel/diagnostics/%.c kernel/diagnostics/bcm4360_sta.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
+-include $(addprefix $(BCM4360_DIR)/,main.d boot.d bcm4360_sta.d air_bcm4360.d)
+$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o,$(AIR72_DESKTOP_OBJECTS)) $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o sta.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
 build/intel-gt-desktop/srvros.elf: $(subst intel-gt-scanout/,intel-gt-desktop/,$(INTEL_GT_SCANOUT_DEPS))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-ring-check/srvros.elf: $(subst intel-gt-scanout/,intel-gt-ring-check/,$(INTEL_GT_SCANOUT_DEPS))
@@ -10122,3 +10146,15 @@ test-air72-recovery:
 AIR72_FLASHROM ?= $(if $(wildcard build/air72/flashrom/usr/sbin/flashrom),$(abspath build/air72/flashrom/usr/sbin/flashrom),flashrom)
 test-air72-rehearsal: test-air72-recovery
 	$(PYTHON) tools/test_air72_recovery.py --dummy "$(AIR72_FLASHROM)"
+
+test-air72-bcm4360: build/tests/air72-bcm4360$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
+	$(PYTHON) tools/test_air_bcm4360_boot.py $(word 2,$^) $(word 3,$^)
+	@set -e; for t in ok profile board cycle busy partial silicon failure master overflow leak wrong pending restore; do $< $$t; done
+build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+
+.PHONY: test-air72-bcm4360-local
+test-air72-bcm4360-local: $(BCM4360_DIR)/sta.o tools/test_air_bcm4360_local.c kernel/diagnostics/bcm4360_sta.c
+	$(HOST_CC) -no-pie -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter $^ -o $(BCM4360_DIR)/test-sta
+	timeout 5 $(BCM4360_DIR)/test-sta

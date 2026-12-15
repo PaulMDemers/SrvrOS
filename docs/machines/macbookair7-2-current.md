@@ -18,7 +18,16 @@ vendor bytes from Git and default builds, and verify bus mastering stays
 off before proceeding to DMA. Reuse Pro8,1's PCI retirement checks and
 Pro12,1's inventory experience. Their BCM4331 and BCM43602 radios have
 different programming interfaces. PR #590 covers USB adapter selection.
-No internal radio or connectivity result is accepted yet.
+The local AMD64 object matched this PCI ID through its public
+`wlc_chipmatch` entry point. Its attach routine returned error 1 and
+released all 2,024 allocated bytes on a simulated absent device. The
+separate [BCM4360 test](../testing.md#air-bcm4360-attach) passed the
+host model, including partial mappings, command filtering, pending
+transactions, outstanding callbacks, failed cleanup and mismatched
+silicon. The boot installer suite passed 363 cases after preserving old
+manifest verification. The initial VM stopped at the early recipe gate.
+Both VM paths subsequently refused the missing Air board, saved one log
+and returned. Physical attach, radio operation and connectivity are open.
 
 ## USB hot-plug and removable media
 

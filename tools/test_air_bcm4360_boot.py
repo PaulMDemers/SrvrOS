@@ -1,0 +1,29 @@
+"""The internal-radio boot token is valid only in the separate Air kernel."""
+import subprocess
+import sys
+
+import hardware_boot as boot
+
+
+def recipe(prefix):
+    config = boot.limine_config("a"*16, prefix+"v22-desktop-37d8c5d0")
+    return config.split("cmdline: ", 1)[1].splitlines()[0]
+
+
+def check(program, args, accept):
+    result = subprocess.run([program, "gt-bootstrap", args], timeout=5)
+    assert result.returncode == (0 if accept else 1), (program, args, result)
+
+
+trial, normal = sys.argv[1:]
+attach = recipe(boot.AIR_BCM4360)
+home = recipe(boot.AIR_HOME)
+check(normal, home, True)
+check(normal, attach, False)
+check(trial, attach, True)
+for invalid in (home, recipe(boot.AIR_EDIMAX), attach+" srvros.usb-network=ecm",
+                attach+" srvros.battery=on", attach+" srvros.bcm4360=attach",
+                attach.replace("bcm4360=attach", "bcm4360=start"),
+                attach.replace("srvros.desktop=session", "")):
+    check(trial, invalid, False)
+print("PASS BCM4360 isolated recipe, ordinary Home and mixed-profile refusal")

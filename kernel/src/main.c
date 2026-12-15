@@ -1,3 +1,6 @@
+#ifdef SRVROS_AIR_BCM4360
+#include "../diagnostics/bcm4360_sta.h"
+#endif
 #include "drivers/bcm43602_probe.h"
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
@@ -2533,6 +2536,25 @@ void kmain(void) {
     boot_set_framebuffer_quiet(!boot_verbose);
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
+#ifdef SRVROS_AIR_BCM4360
+    bool bcm_trial=cmdline_has_token(cmdline,"srvros.bcm4360=attach");
+    if(!bcm_trial)halt_forever();
+    bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
+    console_set_framebuffer_muted(false);
+    console_clear();
+    console_write("SrvrOS   |   Internal Wi-Fi test\n\nChecking card identity and PCI ownership.\n");
+    console_sync();
+    air_bcm4360_probe();
+    air_bcm4360_result();
+    if(!air_bcm4360_retired()) {
+        console_write("Wi-Fi controller cleanup failed. Photograph this screen and restart manually.\n");
+        console_sync();
+        halt_forever();
+    }
+    console_write("Starting the workspace to save the result.\n");
+    console_sync();
+    console_set_framebuffer_muted(true);
+#endif
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
@@ -4237,6 +4259,27 @@ void kmain(void) {
             else desktop_battery_session_run();
         }
 #ifdef SRVROS_AIR_DESKTOP
+#ifdef SRVROS_AIR_BCM4360
+        else if(bcm_trial) {
+            console_set_framebuffer_muted(false);
+            console_write("BCM4360   Saving results. Leave the workspace attached.\n");
+            console_sync();
+            bool logging=workspace_active() && workspace_log_start_cal5_capture();
+            air_bcm4360_result();
+            bool saved=logging && workspace_log_stop();
+            bool unmounted=saved && workspace_unmount();
+            console_printf("air-bcm4360: saved=%u unmounted=%u\n",(uint64_t)saved,(uint64_t)unmounted);
+            if(unmounted) {
+                console_write("Returning to Ubuntu.\n");
+                console_sync();
+                arch_reboot_unattended();
+            }
+            console_write("Wi-Fi test stopped. Photograph this screen and restart manually.\n");
+            console_sync();
+            __asm__ volatile("cli":::"memory");
+            halt_forever();
+        }
+#endif
         else if(air_auto) {
             bool available=air_wifi && timer_running && init_ready;
             bool done=air_replug && available && xhci_keyboard_count()?air_http_trial(surprise):

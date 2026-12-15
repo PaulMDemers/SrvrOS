@@ -1537,6 +1537,42 @@ backing, refusal to enumerate an occupied root, and unchanged control rings on
 retry after timeout/error. Failed enumeration records must remain distinct even
 when no device has yet been successfully addressed.
 
+### Air BCM4360 attach
+
+Run `make test-air72-bcm4360 test-display-profile` for the synthetic
+controller, platform callbacks, board identity and boot option checks.
+These run without Broadcom software. The separate local target uses the
+exact unmodified AMD64 object installed by Broadcom STA 6.30.223.271.
+Review its package terms locally. The repository contains neither the
+object nor the linked image. Keep both private. Ordinary Home and other
+machines do not link this driver.
+
+On the reference Air with the Ubuntu workspace environment loaded, run
+the following in order.
+
+```sh
+make -j3 test-air72-bcm4360-local air72-bcm4360
+python3 -B tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-bcm4360
+python3 -B tools/test_intel_gt_early_q35.py --release "$RELEASE"
+```
+
+Set `RELEASE` to the ID printed by the stage command. The local check
+calls the actual chip matcher and attaches to a synthetic absent card.
+Both Q35 boots must refuse at `phase=profile`, save one session, unmount
+and return without opening Home. Use the Air observer return workflow
+only after those checks. The physical trial is unattended and uses no
+network credentials. It does not call `wlc_up`, publish packet DMA or
+enable radio interrupts. The adapter retains ownership of both BAR
+mappings and a bounded pool through the synchronous attach and detach.
+PCI bus mastering remains disabled after the card is claimed.
+
+Check the exact release, recovery, saved exit log and Ubuntu driver on
+return. Require `air-bcm4360-result: match=1 phase=detached retired=1 ready=1`
+and the revision receipt with zero error, denied operations, live allocations
+and pending callbacks. This only accepts attach and release. If the screen
+stops, photograph the last message before restarting into Ubuntu.
+A chip match alone cannot establish D11 revision, DMA, association or IP.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

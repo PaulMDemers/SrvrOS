@@ -96,6 +96,36 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refusal"):
             decode()
 
+    def test_air_bcm4360(self):
+        opts = dict(desktop_volume="37d8c5d0", air_bcm4360=True)
+        for other in (dict(air_edimax_package=self.root), dict(air_edimax_auto=True),
+                      dict(repeat=2), dict(desktop_scale=2), dict(workspace_volume="37d8c5d0")):
+            with self.assertRaisesRegex(ValueError, "BCM4360"):
+                boot.stage(**opts, **other)
+        with self.assertRaisesRegex(ValueError, "BCM4360"):
+            boot.limine_config("a"*16, boot.AIR_BCM4360 + "v55-desktop-37d8c5d0")
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
+                     "air72-bcm4360/srvros.elf", "air72-desktop/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
+            pass
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*4):
+            with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
+                boot.stage(**opts)
+            self.air_host.return_value = True
+            trial = self.stage / boot.stage(**opts)
+            home = self.stage / boot.stage(desktop_volume="37d8c5d0")
+        self.assertEqual(boot.verify(trial)["config_version"], boot.AIR_BCM4360+"v22-desktop-37d8c5d0")
+        self.assertEqual((trial / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
+        self.assertEqual((home / "srvros.elf").read_text(), "air72-desktop/srvros.elf")
+        self.assertNotIn("srvros.bcm4360=", (home / "limine.conf").read_text())
+        recipe = (trial / "limine.conf").read_text()
+        self.assertEqual(recipe.count("srvros.bcm4360=attach"), 1)
+        self.assertNotIn("srvros.usb-network=", recipe)
+
     def test_edimax_home(self):
         import wifi_firmware_package as package
         import wifi_wpa5_credentials as private
