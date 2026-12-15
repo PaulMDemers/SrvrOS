@@ -1003,4 +1003,34 @@ or prerequisites (1), inconsistent observations (2), clock or budget (3),
 read failure (4) and mapping retirement failure (8). Keep the raw log on
 any refusal. All outcomes leave ownership unverified. Firmware use, CPU
 aliases, DMA exclusion, cache policy and tiled access still need separate
-proof before any reservation, write or flip. No native acceptance yet.
+proof before any reservation, write or flip. The survey alone cannot authorize scanout.
+
+### Native fence survey · 2026-12-15
+
+Release `349a099632b71372` on `ace259e1f` completed the survey. Boot
+and exit copies agree on the same early capture. Only fence 0 was
+enabled. Its X-tiled, 10240-byte pitch window covers GPU pages
+[0, 8704), or [0, 34 MiB). Protect all of it. Both walks of 1048576
+entries completed in approximately 420 ms each, with 3146026 reads per
+pass and all 4136 temporary scan mappings retired. No observer writes.
+
+The upper reservation begins 16128 pages into graphics memory. The
+longest aligned, contiguous, singly mapped run outside the fence was
+7423 pages. That exceeds the 4160-page requirement. The scan reported
+`reason=6 readers=0 aux=4 first=0`. Zero is a refusal sentinel. No start
+address was established. Compression and panel self-refresh enable bits
+were clear, but the panel self-refresh status word was nonzero. The
+observer retained only a Boolean for that word. The
+[i915 status definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr_regs.h#L97-L116)
+distinguish state, link, counters and auxiliary activity. This receipt
+cannot distinguish idle link status from a busy or error condition.
+
+Next capture the stable control and status fields and the prospective
+run bounds separately, read-only. Preserve refusal on unknown state.
+No second surface has been reserved, mapped for use or written. Hardware
+page flipping remains disabled.
+
+The desktop exited after 813 frames. Package temperature was 67 °C at
+the first sample and 63 °C at exit. Both SSD pages remained reserved.
+AHCI command list and receive engines stayed running in both samples.
+Wi-Fi stayed fenced, translation off, with no live request.
