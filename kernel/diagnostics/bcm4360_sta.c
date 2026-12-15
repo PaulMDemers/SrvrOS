@@ -660,6 +660,36 @@ static void sample_secondary(volatile uint32_t *d,bool first) {
     }
 }
 
+static bool live_queue(volatile uint32_t *d) {
+    struct sta_result *r=result;
+    return window==0x18001000 && bus->read(0x80)==window && (bus->read(4)&0x406)==0x406 &&
+        d[0x220/4]==r->rx_ctl && d[0x228/4]==r->initial_base && d[0x22c/4]==r->rx_high &&
+        d[0x224/4]==r->live_tail && !(d[0x234/4]>>28);
+}
+
+/* A watchdog may ask for a fill when all buffers are already posted.
+ * Suppress even an exact repeat. Neither the hardware nor the deferred
+ * service's proposed producer may be changed by a timer. */
+static bool timer_repeat(unsigned value) {
+    struct sta_result *r=result;
+    volatile uint32_t *d=(void *)bus->regs;
+    unsigned slot=r->staged+r->refilled,done;
+    if(r->ring_slots)slot%=r->ring_slots;
+    r->timer_requests++;
+    r->timer_value=value;
+    r->timer_refilled=r->refilled;
+    r->timer_expected=r->initial_base+16*slot;
+    r->timer_readback=UINT32_MAX;
+    if(r->refused || r->rounds<2 || r->staged!=POSTED || r->active!=POSTED ||
+       r->refilled!=r->consumed || r->refill_target!=r->timer_expected || !live_queue(d))return false;
+    r->timer_readback=d[0x224/4];
+    if(r->timer_readback!=r->live_tail ||
+       (r->live_tail!=r->timer_expected && r->live_tail!=(r->timer_expected&0xffff)) ||
+       (value!=r->timer_expected && value!=r->live_tail) || !reader_count(d[0x230/4],&done))return false;
+    r->timer_repeats++;
+    return true;
+}
+
 /* The packet mapping is a CPU bookkeeping operation. A producer write
  * makes descriptors visible to the engine. Never issue that write
  * through STA. Only the independent receive owner can release a checked fill.
@@ -667,7 +697,10 @@ static void sample_secondary(volatile uint32_t *d,bool first) {
 static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
     uintptr_t off=address-(uintptr_t)bus->regs;
     if(servicing && off==0x224) {
-        if(firing) { refuse(BAD_QUEUE,0x224);return true; }
+        if(firing) {
+            if(!timer_repeat(value))refuse(BAD_QUEUE,0x224);
+            return true;
+        }
         result->refill_requests++;
         result->refill_target=value;
         return true;
@@ -839,9 +872,12 @@ static bool service_timers(volatile uint32_t *d) {
         servicing=firing=true;
         if(!bus->watch(bcm4360_timer_service,&call,&rc,result))timeout(POLL_TIMEOUT,24);
         servicing=firing=false;
-        if(rc || result->refused || bus->read(0x80)!=0x18001000 ||
-           (bus->read(4)&0x406)!=0x406 || d[0x220/4]!=result->rx_ctl ||
-           d[0x224/4]!=result->live_tail || d[MAC_CTL]!=result->mac_listen) {
+        unsigned done;
+        if(!live_queue(d)) { refuse(BAD_QUEUE,0x224);return false; }
+        result->timer_mac=d[MAC_CTL];
+        if(rc || result->refused || result->timer_mac!=result->mac_listen ||
+           !reader_count(d[0x230/4],&done) ||
+           !valid_span(result->initial_base,result->refill_target,result->refilled)) {
             refuse(BAD_TIMER,6);return false;
         }
     }
@@ -898,9 +934,7 @@ static bool replenish(volatile uint32_t *d) {
     r->service_gate=3;
     if(!valid_span(r->initial_base,r->refill_target,r->consumed))return false;
     r->service_gate=4;
-    if(bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x406 ||
-       d[0x220/4]!=r->rx_ctl || d[0x224/4]!=r->live_tail || d[0x228/4]!=r->initial_base ||
-       d[0x22c/4]!=r->rx_high || (d[0x234/4]>>28) || d[MAC_CTL]!=r->mac_listen)return false;
+    if(!live_queue(d) || d[MAC_CTL]!=r->mac_listen)return false;
     unsigned status=d[0x230/4];
     if(!reader_count(status,&r->completed))return false;
     r->rx_after=status;

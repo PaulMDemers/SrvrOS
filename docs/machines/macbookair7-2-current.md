@@ -122,11 +122,19 @@ with zero transmit mappings and no pending callbacks. Eight of eight
 sampled beacons passed FCS and three access points reached the read-only
 service snapshot. Ubuntu reconnected after the automatic return.
 
-The next bounded trial follows the receive producer and reader through
-the end of the ring. It reuses only completed, unmapped and released
-packets from earlier rounds, and dispatches due STA timers under the
-watchdog. It remains receive-only. Physical ring wrap, long-running
-service, association, IP and Home integration remain open.
+Release `df18bd916d3f760d` (source `ec026e94e`, session
+`session-000662b4bebee50f-00`) completed three live rounds, replenished
+24 packets and reused 16. The reader reached 27 completions and the
+producer read back 0xb180. At 0.97 seconds the first timer requested
+a write to the RX producer at 0x224. The owner blocked the write and
+withheld the service snapshot. All 280 mappings retired and Ubuntu
+reconnected. This build did not record the requested value.
+
+The next receive-only trial records the requested producer. The owner
+suppresses exact repeats after checking the posted packet count and
+hardware position. A different position still stops the trial. It must
+also verify the live descriptors after each callback. Physical ring wrap,
+long-running service, association, IP and Home integration remain open.
 
 ## USB hot-plug and removable media
 

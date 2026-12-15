@@ -1659,6 +1659,15 @@ Only completed, unmapped and released receive packets from earlier
 rounds qualify for reuse. Clear each packet before reuse. After two
 rounds service due timers on the same guarded owner, with at most
 eight callbacks per pass. Never advance queues from timer callbacks.
+Suppress a 32-bit RX producer repeat only when the count of posted
+packets, last published address and hardware readback agree. Require
+the full address or the exact register value. Reject aliases with
+different high bits. Recheck the queue, reader, MAC and live span when
+the callback returns. Check that `timer_requests` equals `repeats`.
+For a nonzero count verify the last `expected` address using
+`at_refill` in place of `refilled` in the producer calculation below.
+The `readback` must match that address or its low 16 bits and `value`
+must match the address or the readback.
 No transmit or PCI configuration changes by STA are permitted during
 live service. Stop after at least 16 replacements beyond a complete
 reader circuit, or on timeout, refusal or incomplete evidence.

@@ -44,6 +44,7 @@ struct sta_result {
     unsigned rounds,dpc_calls,processed,consumed,refill_requests,refill_target,refilled,live_tail;
     unsigned first_count,first_refill,service_gate,service_ticks;
     unsigned ring_slots,ring_bytes,recycled,cached_peak,timer_calls,elapsed_us;
+    unsigned timer_requests,timer_repeats,timer_value,timer_expected,timer_readback,timer_refilled,timer_mac;
     bool service_more;
     bool filter_restored,irq_polled,irq_claimed,irq_deferred;
     unsigned tx_idle,other_rx,tx_fault,tx_index,tx_status;
