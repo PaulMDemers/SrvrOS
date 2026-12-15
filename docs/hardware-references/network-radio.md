@@ -107,7 +107,9 @@ specifies 5 GHz for the assembled product. Linux's
 identifies this device. This is MT7610, distinct from MT7612U. Air7,2 passed
 [direct USB reconnect after cold and warm startup](../machines/macbookair7-2-current.md#warm-wpa2-and-reconnect)
 on channel 161, including WPA2, DHCP, gateway ping, DNS and explicit
-disconnects. Air replug and active removal still need physical tests.
+disconnects. The Air also passed [orderly replug with HTTP and file I/O](../machines/macbookair7-2-current.md#http-workspace-files-and-same-port-replug)
+and [automatic recovery after active removal](../machines/macbookair7-2-current.md#live-edimax-removal-and-automatic-recovery).
+Ordinary Home supports one replacement per session on the same direct port.
 Pro11,2 has accepted bounded
 Demers5 WPA/DHCP/DNS traffic, orderly disconnect and same-boot replug, and
 terminal active-removal handling; see [unit evidence](../machines/macbookpro11-2.md)
