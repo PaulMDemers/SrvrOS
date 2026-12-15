@@ -246,3 +246,31 @@ acceleration only, and desktop vertical input in both directions for an
 exercised gesture result. The counts exclude the console swipes after
 Escape. The operator must still verify direction, smoothness, cursor
 stability and click/drag behavior. Tap-to-click is disabled.
+
+## Physical two-finger scrolling return (2026-12-15)
+
+Release `40431bfbb6d5adc8` from `9beef3eb8`, run `d6ef3c0e6002c867`.
+The first restart returned directly to Ubuntu with no launch record and
+all 19 workspace files unchanged. The retry recorded the one-shot launch,
+consumed the request and saved a matching report and completion marker.
+Both CRC checks passed.
+
+The v12 desktop started at speed 4 with acceleration. Before Escape the
+driver recorded 454 vertical scroll events (218 positive and 236 negative),
+818 pointer movements including 133 while pressed, and six button transitions.
+Both pointer and gesture checks reported `EXERCISED`. The desktop exited
+cleanly with no pointer cancellations or queue overflows. Across both phases
+the driver recorded 1,777 reports, no malformed frames or transport errors,
+and no keyboard drops. The keyboard check passed. Host replay decoded the
+single-contact, dual-contact and pressed-button samples.
+
+Ubuntu returned with the one-shot consumed. The installed trial and console
+recovery matched their backups. Seventeen existing workspace files were
+unchanged. The request and metadata changed, and the report and completion
+marker were added.
+
+The operator reported good overall behavior. Accept bidirectional
+two-finger scrolling for this Air6,2 study with speed 4 and acceleration.
+Cursor stability, click targeting and drag release were not individually
+rated. The operator did not check the final USB unmount or halt messages.
+This result covers the opt-in desktop study only.
