@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private, pro121_page, pro121_classification
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private, pro121_page, pro121_classification, pro121_shared
 
 
 class CaptureTests(unittest.TestCase):
@@ -117,6 +117,33 @@ class CaptureTests(unittest.TestCase):
                 pro121_cpu(text.replace(old,new),scan,psr)
         with self.assertRaises(ValueError):
             pro121_cpu(text,scan,dict(psr,span_gpu_pages=[8704,12863]))
+
+    def test_shared_ranges(self):
+        census=dict(repeated_pages=1,uniform_aliases=983039,stolen_references=983039,
+                    longest_identical_run=983039,aperture_or_guard_aliases=983039)
+        scan=dict(primary=0,windows={0:dict(first=0,end=8704)})
+        def parse(text):
+            return pro121_shared(text,census,scan,dict(run_gpu_pages=[8704,16127]))
+        rows=['pro121-class: passes=4','pro121-class: groups=1',
+              'pro121-shared: valid=1 runs=3 aperture=6 guard_present=1 guard_match=1 writes=0 grant=0',
+              'pro121-shared: run=0 first=3999 end=4001',
+              'pro121-shared: run=1 first=4127 end=4129',
+              'pro121-shared: run=2 first=65534 end=65536','pro121-private: phase=6 reason=0']
+        text='\n'.join(rows)
+        result=parse(text)
+        self.assertEqual([result[k] for k in ('image','translation_tail','remaining_fence','unfenced')],[1,2,1,2])
+        self.assertEqual(result['total_references'],983046)
+        guard='\n'.join(rows[:3]+rows[-1:]).replace('runs=3 aperture=6','runs=0 aperture=0')
+        self.assertTrue(parse(guard)['guard_match'])
+        self.assertFalse(parse(text.replace('guard_match=1','guard_match=0'))['guard_match'])
+        for old,new in [('guard_present=1','guard_present=0'),('valid=1','valid=0'),('runs=3','runs=33'),
+                        ('aperture=6','aperture=5'),('run=2','run=1'),('grant=0','grant=1'),
+                        ('65534 end=65536','8704 end=8706'),('65534 end=65536','4129 end=4131'),
+                        ('65534 end=65536','65535 end=65537'),('3999 end=4001','0 end=2')]:
+            with self.assertRaises(ValueError):
+                parse(text.replace(old,new))
+        with self.assertRaises(ValueError):
+            parse(guard.replace('guard_match=1','guard_match=0'))
 
     def test_page_observer(self):
         def sample(i):

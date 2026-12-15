@@ -390,8 +390,48 @@ def pro121_classification(text,page,scan):
                 stolen_references=stolen,longest_identical_run=longest,reuse_allowed=False)
 
 
+def pro121_shared(text,census,scan,psr):
+    lines=[line for line in text.splitlines() if line.startswith(('pro121-class:', 'pro121-shared:', 'pro121-private: phase='))]
+    if (len(lines)<4 or not lines[1].startswith('pro121-class: groups=') or
+            not lines[-1].startswith('pro121-private: phase=6 ')):
+        raise ValueError('missing or misplaced shared page inspection')
+    summary=re.fullmatch(r'pro121-shared: valid=1 runs=([0-9]+) aperture=([0-9]+) '
+                         r'guard_present=([01]) guard_match=([01]) writes=0 grant=0',lines[2])
+    if not summary:
+        raise ValueError('incomplete shared page inspection')
+    count,total,present,guard=map(int,summary.groups())
+    interior=1048576-65536-1
+    if (count>32 or count!=len(lines)-4 or guard>present or
+            census['repeated_pages']!=1 or census['uniform_aliases']!=interior or
+            census['stolen_references']!=interior or census['longest_identical_run']!=interior or
+            census['aperture_or_guard_aliases']!=(interior if total or guard else 0)):
+        raise ValueError('inconsistent shared page and interior census')
+    ranges=[]
+    for i,line in enumerate(lines[3:-1]):
+        row=re.fullmatch(rf'pro121-shared: run={i} first=([0-9]+) end=([0-9]+)',line)
+        if not row:
+            raise ValueError('invalid shared page range')
+        start,end=map(int,row.groups())
+        if not (start<end<=65536) or (ranges and start<=ranges[-1][1]):
+            raise ValueError('shared page ranges overlap, touch or exceed aperture')
+        ranges.append([start,end])
+    window=scan['windows'][scan['primary']]
+    boundary=window['end']
+    if (len(scan['windows'])!=1 or window['first'] or not 4128<=boundary<=65536 or
+            total!=sum(end-start for start,end in ranges)):
+        raise ValueError('inconsistent aperture geometry or total')
+    def hits(lo,hi):
+        return sum(max(0,min(end,hi)-max(start,lo)) for start,end in ranges)
+    if hits(0,4000)>1 or hits(*psr['run_gpu_pages']):
+        raise ValueError('shared page contradicts contiguous primary or single-reference run')
+    return dict(aperture_ranges=ranges,aperture_matches=total,image=hits(0,4000),
+                translation_tail=hits(4000,4128),remaining_fence=hits(4128,boundary),
+                unfenced=hits(boundary,65536),guard_present=bool(present),guard_match=bool(guard),
+                total_references=interior+total+guard,reuse_allowed=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -408,7 +448,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
-    classify=require_classification or "pro121-class:" in text
+    shared=require_shared or "pro121-shared:" in text
+    classify=shared or require_classification or "pro121-class:" in text
     page=classify or require_page or "pro121-page:" in text
     private=page or memory or require_private or 'pro121-private:' in text
     if private and memory!=['srvros.pro121-private=ram']:
@@ -434,6 +475,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['page_observation']=pro121_page(text)
     if classify:
         result['classification']=pro121_classification(text,result['page_observation'],result['fence_observation'])
+    if shared:
+        result['shared_page']=pro121_shared(text,result['classification'],result['fence_observation'],result['psr_observation'])
     return result
 
 
@@ -443,6 +486,7 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
     parser.add_argument('--require-page',action='store_true')
     parser.add_argument('--require-private',action='store_true')
@@ -451,11 +495,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

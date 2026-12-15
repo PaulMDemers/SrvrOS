@@ -1365,3 +1365,32 @@ running in both samples with two pages pinned. BCM43602 command stayed at
 2 and no live request was permitted. The three saved log hashes matched USB.
 All prior USB file payloads except filesystem metadata matched. Ubuntu
 returned with brcmfmac loaded, recovery verified and no next boot selected.
+
+### Locating the shared page in the aperture and guard
+
+The private RAM trial uses the four-walk snapshot before the in-place
+classification. Require identical present words in all 983,039 interior
+slots and a target inside the graphics reservation. The observer checks
+present aperture and guard entries against that backing page and rejects
+conflicting flags. It never follows a target or publishes the physical
+address. The final slot (1,048,575) has separate present and match bits.
+A present guard can refer to a different page.
+
+Use `--require-shared` with the Pro12,1 release and log validator. The
+report gives sorted half-open GPU page ranges within the aperture and
+splits their intersections with the verified layout as follows.
+
+| GPU pages, end excluded | Interpretation |
+| --- | --- |
+| 0–4,000 | Active image |
+| 4,000–4,128 | Primary translation tail |
+| 4,128–8,704 | Remaining coverage of fence 0 |
+| 8,704–65,536 | Unfenced aperture |
+
+The validator checks the aggregate cross count against the union of the
+aperture and guard matches. It rejects overlap with the independently
+observed single-reference run [8704,16127), multiple hits in the contiguous
+image, and inconsistent, missing or truncated ranges. More than 32 runs
+invalidates the location report. Total references include the interior,
+each matching aperture slot and the guard if matched. A match gives no
+permission to borrow either a slot or the page.

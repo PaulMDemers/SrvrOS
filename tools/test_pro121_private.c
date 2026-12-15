@@ -37,6 +37,37 @@ static void reset(void) {
 static void classify(void) {
     static uint64_t words[P121_MAX_TABLE];
     const uint64_t hi=1ull<<38;
+    const uint64_t ref=hi|1;
+    for(unsigned i=P121_APERTURE;i<P121_MAX_TABLE;i++)words[i]=ref;
+    struct private_shared m=private_locate(words,hi,hi+4096);
+    assert(m.valid && m.guard && m.guard_present && !m.total && !m.runs);
+    words[P121_MAX_TABLE-1]=0;
+    words[0]=words[3999]=words[4000]=words[4127]=words[4128]=words[65535]=ref;
+    words[1]=hi; /* absent even with matching address bits */
+    m=private_locate(words,hi,hi+4096);
+    assert(m.valid && !m.guard_present && !m.guard && m.total==6 && m.runs==4);
+    assert(!m.ranges[0].first && m.ranges[0].end==1);
+    assert(m.ranges[1].first==3999 && m.ranges[1].end==4001);
+    assert(m.ranges[2].first==4127 && m.ranges[2].end==4129);
+    assert(m.ranges[3].first==65535 && m.ranges[3].end==65536);
+    words[P121_MAX_TABLE-1]=ref+4096;
+    m=private_locate(words,hi,hi+4096);
+    assert(m.valid && !m.guard && m.guard_present);
+    words[P121_MAX_TABLE-1]=ref|2;
+    assert(!private_locate(words,hi,hi+4096).valid);
+    words[P121_MAX_TABLE-1]=ref;
+    words[0]=ref|2;
+    assert(!private_locate(words,hi,hi+4096).valid);
+    memset(words,0,P121_APERTURE*sizeof(*words));
+    assert(!private_locate(words,0,hi).valid);
+    words[P121_MAX_TABLE-2]=ref+4096;
+    assert(!private_locate(words,hi,hi+4096).valid);
+    words[P121_MAX_TABLE-2]=ref;
+    for(unsigned i=0;i<32;i++)words[2*i]=ref;
+    assert(private_locate(words,hi,hi+4096).valid);
+    words[64]=ref;
+    assert(!private_locate(words,hi,hi+4096).valid);
+    memset(words,0,sizeof(words));
     const uint64_t sample[]={0,0x12345000,0x3001,hi|1,hi|1,0x1001,0x3003,0x4001,
                              hi|1,0x5001,0x5001};
     words[1]=0x1001; /* aperture alias */

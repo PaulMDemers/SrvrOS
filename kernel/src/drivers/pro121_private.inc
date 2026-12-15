@@ -103,6 +103,41 @@ static bool private_return(struct private_trial *t) {
     return true;
 }
 
+/* Preserve aperture positions before private_classify groups the saved
+ * words in place. Only a uniform, present interior in the stolen range
+ * identifies a candidate. No target dereference or physical address log. */
+enum { P121_SHARED_RANGES=32 };
+struct private_shared {
+    struct { unsigned first,end; } ranges[P121_SHARED_RANGES];
+    unsigned runs,total,guard,guard_present;
+    bool valid;
+};
+static struct private_shared private_locate(const uint64_t *words,uint64_t base,uint64_t end) {
+    struct private_shared s={0};
+    const uint64_t mask=0x0000007ffffff000ull;
+    uint64_t ref=words[P121_APERTURE],pa=ref&mask;
+    if(!(ref&1) || ref>>39 || pa<base || pa>=end)return s;
+    for(unsigned i=P121_APERTURE+1;i<P121_MAX_TABLE-1;i++)
+        if(words[i]!=ref)return s;
+    for(unsigned i=0;i<P121_APERTURE;i++) {
+        uint64_t v=words[i];
+        if(!(v&1) || (v&mask)!=pa)continue;
+        if(v!=ref)return s;
+        if(!s.runs || s.ranges[s.runs-1].end!=i) {
+            if(s.runs==P121_SHARED_RANGES)return s;
+            s.ranges[s.runs++].first=i;
+        }
+        s.ranges[s.runs-1].end=i+1;
+        s.total++;
+    }
+    uint64_t guard=words[P121_MAX_TABLE-1];
+    s.guard_present=guard&1;
+    s.guard=guard==ref;
+    if(s.guard_present && (guard&mask)==pa && !s.guard)return s;
+    s.valid=true;
+    return s;
+}
+
 /* Only operate on the saved words, after all MMIO views have retired.
  * Keep aperture and guard references in the grouping, but count only the
  * interior off-aperture slots in the five mutually exclusive classes. */
@@ -269,8 +304,12 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
         (uint64_t)w->zeros[1],(uint64_t)w->zeros[2],(uint64_t)w->zeros[3],
         (uint64_t)intel_boot_claimed_client());
     struct private_classes c={0};
-    if(t.phase==6 && !t.reason && w->passes==4 && w->entries==P121_MAX_TABLE && !w->drift)
+    struct private_shared shared={0};
+    if(t.phase==6 && !t.reason && w->passes==4 && w->entries==P121_MAX_TABLE && !w->drift) {
+        shared=private_locate(baseline,pro->audit.stolen_base,pro->audit.stolen_end);
         c=private_classify(baseline,w->entries,pro->audit.stolen_base,pro->audit.stolen_end);
+        if(c.unknown)shared.valid=false;
+    }
     volatile uint64_t *erase=baseline;
     for(unsigned i=0;i<P121_MAX_TABLE;i++)erase[i]=0;
     console_printf("pro121-class: passes=%u entries=%u drift=%u zero=%u invalid=%u unknown=%u single=%u uniform=%u mixed=%u\n",
@@ -279,6 +318,12 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     console_printf("pro121-class: groups=%u largest=%u flags=%u cross=%u stolen=%u longest=%u writes=0 grant=0\n",
         (uint64_t)c.groups,(uint64_t)c.largest,(uint64_t)c.flags,(uint64_t)c.cross,
         (uint64_t)c.stolen,(uint64_t)c.longest);
+    console_printf("pro121-shared: valid=%u runs=%u aperture=%u guard_present=%u guard_match=%u writes=0 grant=0\n",
+        (uint64_t)shared.valid,(uint64_t)shared.runs,(uint64_t)shared.total,
+        (uint64_t)shared.guard_present,(uint64_t)shared.guard);
+    if(shared.valid)for(unsigned i=0;i<shared.runs;i++)
+        console_printf("pro121-shared: run=%u first=%u end=%u\n",(uint64_t)i,
+            (uint64_t)shared.ranges[i].first,(uint64_t)shared.ranges[i].end);
     /* No speculative free on incomplete evidence. Keep uncertain allocations
      * pinned until reset, with no GPU address or hardware access granted. */
     console_printf("pro121-private: phase=%u reason=%u created=%u scans=%u verified=%u released=%u fenced=%u bound=0 gpu_writes=0 ownership=ram-only\n",
