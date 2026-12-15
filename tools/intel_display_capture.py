@@ -275,7 +275,53 @@ def pro121_psr(text, scan):
                 ownership_verified=False,flip_allowed=False)
 
 
-def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False):
+def pro121_cpu(text, scan, psr):
+    """Validate the short CPU exclusion attempt, including legitimate refusals."""
+    rows=[line for line in text.splitlines() if line.startswith('pro121-cpu:')]
+    if (len(rows)!=10 or rows[0]!='pro121-cpu: begin temporary exclusion'
+            or scan['reason']!=6 or scan['aux']!=4 or scan['reader_mismatches']
+            or scan['entries']!=1048576 or scan['usable_limit_pages']!=16128
+            or scan['windows']!={0:dict(first=0,end=8704,pitch=10240,y=0)}
+            or (psr['control'],psr['status'])!=(0x100001,0x4000000)
+            or psr['run_gpu_pages']!=[8704,16127] or psr['run_stolen_pages']!=[8705,16128]
+            or psr['span_gpu_pages']!=[8704,12864] or psr['span_stolen_pages']!=[8705,12865]):
+        raise ValueError('incomplete CPU observation or changed layout')
+    summary=re.fullmatch(r'pro121-cpu: result=([0567]) stable=1 tagged=(\d+) data=(\d+) aperture=(\d+) '
+                         r'data_pat=(\d+) aperture_pat=(\d+) guard_error=(\d+) entered=([01]) '
+                         r'checked=([01]) closed=([01]) fenced=1 writes=0 ownership=none',rows[-1])
+    if not summary:
+        raise ValueError('unstable CPU context, missing fence or uncertain guard')
+    code,tagged,data,aperture,dp,ap,err,entered,checked,closed=map(int,summary.groups())
+    if (tagged>4160 or max(data,aperture,err)>15
+            or any((idx>7 if why==12 else idx!=255) for idx,why in ((dp,data),(ap,aperture)))
+            or code!=(5 if tagged<4160 else 6 if data or aperture else 7 if err else 0)
+            or bool(err)!=(code==7) or not entered==checked==closed==int(code==0)):
+        raise ValueError('inconsistent CPU exclusion result')
+    policies=[[],[]]
+    # Same architectural combinations as x86_cache_page. All-255 is unknown.
+    types={0:[0,1,0,0,0,0],1:[0,1,0,0,1,1],4:[0,1,4,5,4,0],
+           5:[0,1,4,5,5,1],6:[0,1,4,5,6,0]}
+    for n,line in enumerate(rows[1:-1]):
+        view,index=divmod(n,4)
+        row=re.fullmatch(rf'pro121-cpu: view={view} index={index} mtrr=(\d+) pat=(\d+) effective=(\d+)',line)
+        if not row:
+            raise ValueError('missing cache policy')
+        mt,pat,eff=map(int,row.groups())
+        if (mt,pat,eff)!=(255,255,255):
+            if mt not in types or pat not in (0,1,4,5,6,7) or eff!=types[mt][(0,1,4,5,6,7).index(pat)]:
+                raise ValueError('invalid cache combination')
+            if any(p[0] not in (mt,255) for p in policies[view]) or (
+                    view and policies[0][index][1] not in (pat,255)):
+                raise ValueError('inconsistent cache observations')
+        policies[view].append([mt,pat,eff])
+    return dict(result=code,reserved_pages=tagged,walk_results=[data,aperture],
+                first_alias_indices=[dp,ap],guard_error=err,temporary_exclusion_closed=bool(closed),
+                cache_policies=policies,strict_uc_indices=[i for i in range(4)
+                    if all(view[i]==[0,0,0] for view in policies)],
+                ownership_verified=False,flip_allowed=False)
+
+
+def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False, require_cpu=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -291,7 +337,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         raise ValueError('incomplete Pro12,1 observation')
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
-    psr=require_psr or 'pro121-psr:' in text
+    cpu=require_cpu or 'pro121-cpu:' in text
+    psr=cpu or require_psr or 'pro121-psr:' in text
     scan=psr or fences or require_fences or 'pro121-fences:' in text
     if scan or mode or require_ggtt or 'pro121-ggtt:' in text:
         if mode!=['srvros.pro121-ggtt=read-only']:
@@ -303,6 +350,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['fence_observation']=pro121_fences(text,result['backing_observation'])
         if psr:
             result['psr_observation']=pro121_psr(text,result['fence_observation'])
+    if cpu:
+        result['cpu_observation']=pro121_cpu(text,result['fence_observation'],result['psr_observation'])
     return result
 
 
@@ -312,15 +361,16 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-cpu',action='store_true')
     parser.add_argument('--require-psr',action='store_true')
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

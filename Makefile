@@ -10122,3 +10122,10 @@ test-air72-recovery:
 AIR72_FLASHROM ?= $(if $(wildcard build/air72/flashrom/usr/sbin/flashrom),$(abspath build/air72/flashrom/usr/sbin/flashrom),flashrom)
 test-air72-rehearsal: test-air72-recovery
 	$(PYTHON) tools/test_air72_recovery.py --dummy "$(AIR72_FLASHROM)"
+
+# Linux-only non-PIE fixture uses host addresses as synthetic 39-bit table frames.
+.PHONY: test-pro121-owner
+test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O0 -fno-pie -no-pie -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_pro121_owner.c kernel/src/x86_cache.c -Wl,--gc-sections -o build/tests/pro121-owner
+	build/tests/pro121-owner

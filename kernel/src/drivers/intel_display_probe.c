@@ -386,6 +386,9 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
     *value=*(volatile const uint32_t *)(BACKING_VA+(off&4095));return true;
 #endif
 }
+#ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
+#include "pro121_owner.inc"
+#endif
 /* Private comparison storage, never the Air backing or handoff object.
  * Only aggregate counts leave this observer. No pixel or target reads. */
 static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capture_result *c,
@@ -445,6 +448,9 @@ static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capt
         (uint64_t)complete,(uint64_t)l.reason,(uint64_t)l.enabled,(uint64_t)l.primary,(uint64_t)l.entries,
         (uint64_t)l.usable,(uint64_t)l.longest,(uint64_t)l.readers,(uint64_t)l.aux,(uint64_t)l.maps,(uint64_t)l.retained,
         (uint64_t)l.first,(uint64_t)P121_SPAN,(uint64_t)fenced());
+#ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
+    if(complete && fenced())pro121_observe_cpu(&l,b,&a);
+#endif
 }
 
 void intel_display_backing_probe_boot(struct limine_framebuffer *fb) {

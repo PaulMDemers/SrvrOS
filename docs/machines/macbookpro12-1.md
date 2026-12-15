@@ -1088,3 +1088,53 @@ Before any writes, revalidate the live layout and establish exclusive
 use, CPU alias and cache safety, DMA exclusion and correct tiled access.
 The measured offsets must never be treated as a persistent allocation.
 Page flipping remains disabled.
+
+### Temporary CPU exclusion and X tiling · 2026-12-15
+
+The updated `--pro121-fences` profile tests a **temporary CPU exclusion**
+only on the exact returned 162b layout. The whole-word PSR veto remains
+intact. The test recognizes the prior disabled, idle, link-on sample for
+a mapping denial only. It never promotes that sample to a reader grant.
+Use `--require-cpu` on both boot and exit logs. This also requires the
+earlier display, backing, fence, panel and SSD pin evidence.
+
+With interrupts excluded on the sole kernel root, check every reserved
+frame tag and walk the root separately for direct graphics RAM and the
+CPU aperture. Evaluate hypothetical PAT selectors 0 through 3 over
+both 4000-page images and their 160-page tails including alignment.
+A nonuniform, undefined or incomplete tuple is reported as 255 throughout.
+Each row gives MTRR, PAT and effective type, in that order. Stable CPU
+snapshots and matching policy across the split are required for a usable
+tuple. A matching UC tuple does not prove GPU visibility or permission
+to create an alias. On a conflict the reported selector describes only
+the first conflicting leaf, including the different PAT bit on large pages.
+
+With no aliases, the VMM guard covers all 4160 backing pages, both
+pieces of the 4160-page aperture, the nine GGTT entry pages, the fence
+register page and the primary control page in one epoch. Check and
+close repeat the real tag and mapping checks. A failed live close halts.
+Result 0 means the temporary guard closed. Results 5, 6 and 7 record
+tag, page-table walk and guard admission refusals. Treat all other
+results as incomplete. No target loads, writable mappings, persistent
+allocation, cache changes or display writes are authorized. The guard
+is gone before the desktop starts. It cannot exclude firmware or DMA.
+
+Run `make test-pro121-owner` on Linux for the synthetic layout, actual
+VMM guard, cache boundary and exhaustive tile-index checks. For a separate
+Ubuntu hardware check, build `tools/pro121_i915_tile.c` with GCC and run
+as the desktop user on this laptop. The tool uses the i915 render node
+and a new private GEM object. It never imports the firmware surface.
+On this unit the write-back view received a unique pattern in X tiles
+of 128 pixels by 8 rows. All 4096000 pixels matched through the fenced
+GTT view, all 655360 guard bytes remained intact in the raw view and
+the object closed. i915 reported no swizzle, consistent with its
+[Gen8 policy](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt_fencing.c#L544-L554).
+This test establishes address ordering under i915 using its domain
+transitions. The prospective SrvrOS span has no such fence or owner.
+
+The missing hardware step is to establish a continuous graphics-driver
+lifetime that owns the backing and protects it from other requesters.
+If there is no firmware transfer, use the
+[OS-allocated backing route](../intel-tearfree-roadmap.md#boot-ownership-decision)
+and preserve the entire inherited fence. Keep the CPU guard experiment
+separate from any binding, visibility, retirement or flip operation.

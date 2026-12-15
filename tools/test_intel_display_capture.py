@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu
 
 
 class CaptureTests(unittest.TestCase):
@@ -89,6 +89,34 @@ class CaptureTests(unittest.TestCase):
         drift=subprocess.check_output([str(exe),'--pro121-fence-psr-drift'],text=True)
         self.assertIn('complete=0 reason=2',drift)
         self.assertNotIn('pro121-psr:',drift)
+
+    def test_pro121_cpu(self):
+        scan=dict(reason=6,aux=4,reader_mismatches=0,entries=1048576,usable_limit_pages=16128,
+                  windows={0:dict(first=0,end=8704,pitch=10240,y=0)})
+        psr=dict(control=0x100001,status=0x4000000,run_gpu_pages=[8704,16127],
+                 run_stolen_pages=[8705,16128],span_gpu_pages=[8704,12864],span_stolen_pages=[8705,12865])
+        rows=['pro121-cpu: begin temporary exclusion']
+        for view in range(2):
+            for i,pat in enumerate((6,4,7,0)):
+                rows.append(f'pro121-cpu: view={view} index={i} mtrr=0 pat={pat} effective=0')
+        rows.append('pro121-cpu: result=0 stable=1 tagged=4160 data=0 aperture=0 data_pat=255 aperture_pat=255 '
+                    'guard_error=0 entered=1 checked=1 closed=1 fenced=1 writes=0 ownership=none')
+        text='\n'.join(rows)
+        result=pro121_cpu(text,scan,psr)
+        self.assertTrue(result['temporary_exclusion_closed'])
+        self.assertEqual(result['strict_uc_indices'],[3])
+        self.assertFalse(result['ownership_verified'] or result['flip_allowed'])
+        refused=text.replace('entered=1 checked=1 closed=1','entered=0 checked=0 closed=0')
+        for code,old,new in ((5,'tagged=4160','tagged=4159'),(6,'data=0 aperture=0 data_pat=255',
+                               'data=12 aperture=0 data_pat=3'),(7,'guard_error=0','guard_error=12')):
+            record=pro121_cpu(refused.replace('result=0',f'result={code}').replace(old,new),scan,psr)
+            self.assertFalse(record['temporary_exclusion_closed'])
+        for old,new in [('effective=0','effective=6'),('closed=1','closed=0'),('tagged=4160','tagged=4159'),
+                        ('fenced=1','fenced=0'),('writes=0','writes=1'),('index=3','index=2')]:
+            with self.assertRaises(ValueError):
+                pro121_cpu(text.replace(old,new),scan,psr)
+        with self.assertRaises(ValueError):
+            pro121_cpu(text,scan,dict(psr,span_gpu_pages=[8704,12863]))
 
     def test_pro121_ggtt(self):
         root=Path(__file__).resolve().parents[1]

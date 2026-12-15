@@ -126,4 +126,5 @@ int main(void) {
     setup();raw.def_type=6;capture();span(0x1000000,1356,0);
     setup();raw.cpu.physical_bits=52;capture();span((1ull<<52)-4096,1,0);
     puts("x86-cache: PASS architectural matrix, UC-/WC trap, overlap/boundary/width refusal, 33 read faults, stable endpoints and bounded no-write snapshots");
+    return 0;
 }
