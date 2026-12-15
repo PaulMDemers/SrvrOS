@@ -54,8 +54,20 @@ the operator's observations. The captured mouse fixture passed signed
 wheel and stationary input tests. QEMU passed both wheel directions over
 three direct and two downstream connections. Help scrolled 0, 48, 96,
 48 and 0 pixels before and after mouse replacement. The two final screen
-captures matched the initial capture byte for byte. Physical wheel
-acceptance is pending.
+captures matched the initial capture byte for byte.
+
+Release `c7f76189dea11e04` (source `d78e24ddb`) passed two Home sessions
+on each Q35 boot path. On the Air, all five archived hashes matched and
+Home exited cleanly. The mouse on port 1 reported both directions on its
+8-bit wheel. The operator confirmed comfortable scrolling both ways in
+Settings with the pointer stationary. This accepts vertical wheel input
+on the Air with the YSPRINGTECH mouse. The automated Help check remains
+incomplete for this boot because the session did not record the Keyboard
+shortcuts page or its offsets.
+
+Separate QEMU checks used the Devices page in Settings and a 200-line
+document in Text. One notch moved each viewport 48 pixels. Reversing
+the wheel restored the original pixels in both sampled content areas.
 
 Use the ordinary desktop release without
 an Edimax package and the additional `--usb-hotplug` release check. Leave
