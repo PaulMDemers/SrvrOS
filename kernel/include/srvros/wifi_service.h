@@ -26,7 +26,10 @@ int wifi_service_select(const struct srv_wifi_select *);
  * finish it after its actual RF/IP lifecycle reaches the corresponding state. */
 struct mt76_peer5;
 struct wifi_service_command { uint64_t serial; unsigned operation; };
-uint64_t wifi_service_publish_connection(const struct wifi_service_provider *,const struct mt76_peer5 *);
+/* Optional operator intent belongs to the provider and lives until removal.
+ * Accepted requests update it before a concurrent unplug can prune the queue. */
+uint64_t wifi_service_publish_connection(const struct wifi_service_provider *,const struct mt76_peer5 *,
+                                         bool *connect_requested);
 /* Fixed-channel WPA2 network discovered and validated by a native owner. */
 uint64_t wifi_service_publish_fixed(const struct wifi_service_provider *,uint64_t generation,
     unsigned channel,const uint8_t *ssid,unsigned size,unsigned observations);

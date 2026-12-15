@@ -11,7 +11,7 @@
 
 static unsigned fault,attempts,connects,disconnects,owner,state,requests;
 static long now;
-static bool live,sent,received,wrote,reopened;
+static bool surprise,live,sent,received,wrote,reopened;
 static unsigned char file[4096];
 
 static int test_open(const char *name,int flags,...) {
@@ -48,8 +48,8 @@ static int test_close(int fd){assert(fd==22);return fault==5?-1:0;}
 long srv_monotonic_us(void){return now;}
 long srv_sleep_ticks(uint64_t ticks){assert(ticks==1);now+=10000;return 0;}
 long srv_wifi_snapshot(uint64_t id,struct srv_wifi_snapshot *s){
-    if(!id && state==SRV_WIFI_CLOSED && owner==1 && fault!=6 && ++attempts>2){
-        owner=2;state=0;
+    if(!id && state==(surprise?SRV_WIFI_CONNECTED:SRV_WIFI_CLOSED) && owner==1 && fault!=6 && ++attempts>2){
+        owner=2;state=surprise?SRV_WIFI_CONNECTED:0;
     }
     *s=(struct srv_wifi_snapshot){.owner=owner,.adapter_count=1,.generation=owner,.count=1,
         .flags=state|SRV_WIFI_CONTROL|SRV_WIFI_READY,.adapter="Edimax USB Wi-Fi",
@@ -91,13 +91,16 @@ long srv_net_status_info(struct srv_net_status_info *info){
     *info=(struct srv_net_status_info){.worker_started=1,.pending_count=fault==10};return 0;
 }
 int main(void){
-    assert(air_edimax_replug_main("/work/srvros-work/Logs/session-../../x")==1);
+    assert(air_edimax_replug_main("/work/srvros-work/Logs/session-../../x",false)==1);
     for(fault=0;fault<=10;fault++){
         owner=1;state=attempts=connects=disconnects=requests=0;now=1;
-        int status=air_edimax_replug_main("/work/srvros-work/Logs/session-0123456789abcdef-00");
+        int status=air_edimax_replug_main("/work/srvros-work/Logs/session-0123456789abcdef-00",false);
         assert(!live && status==(fault!=0));
         if(!fault)assert(connects==2 && disconnects==2 && requests==8 && now>=30000001);
         else assert(connects==1 && disconnects==(fault==6 || fault==7));
     }
+    surprise=true;owner=1;requests=7;now=1;fault=state=attempts=connects=disconnects=0;
+    assert(!air_edimax_replug_main("/work/srvros-work/Logs/session-0123456789abcdef-00",true));
+    assert(connects==1 && disconnects==1 && requests==8 && !live);
     puts("PASS Air HTTP pacing, in-flight file verification, replacement, stale owner, HTTP, file and TCP failure paths");
 }

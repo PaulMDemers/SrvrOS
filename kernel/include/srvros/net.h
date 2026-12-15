@@ -264,6 +264,8 @@ bool net_bounded_connection_abort_bootstrap(struct net_bounded_probe *probe);
  * that is also safe to call with interrupts disabled. */
 bool net_bounded_connection_start_worker(struct net_bounded_probe *probe,bool (*io_safe)(void));
 bool net_bounded_connection_stop_worker(struct net_bounded_probe *probe);
+/* Only after the physical owner confirms loss of the pinned device. */
+bool net_bounded_connection_lost(struct net_bounded_probe *probe);
 bool net_bounded_probe_current(struct net_bounded_probe *probe);
 bool net_bounded_probe_poll(struct net_bounded_probe *probe);
 /* Prewarm exact target's next-hop MAC inside the same bounded owner/window.

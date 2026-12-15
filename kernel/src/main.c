@@ -799,7 +799,7 @@ static bool idle_capture_due(void *arg) { return timer_ticks()>=*(uint64_t *)arg
 struct wifi_desktop_capture {
     int64_t pid;
     bool reconnect,reattach,replug,active_remove,realtek,netgear,netgear_auto,netgear_replug,netgear_replug_check;
-    bool edimax_auto_http;
+    bool edimax_auto_http,surprise;
 };
 static bool wifi_desktop_check_replug(void) {
     int64_t pid=process_spawn_background_elf_args_quiet("/init","--netgear-replug-check");
@@ -2702,7 +2702,8 @@ void kmain(void) {
     xhci_set_network_enabled(cmdline_has_token(cmdline,"srvros.usb-network=ecm"));
     bool air_wifi=false;
 #ifdef SRVROS_AIR_DESKTOP
-    bool air_replug=cmdline_has_token(cmdline,"srvros.usb-network=edimax5-replug");
+    bool surprise=cmdline_has_token(cmdline,"srvros.usb-network=edimax5-surprise");
+    bool air_replug=surprise || cmdline_has_token(cmdline,"srvros.usb-network=edimax5-replug");
     bool air_auto=air_replug || cmdline_has_token(cmdline,"srvros.usb-network=edimax5-auto");
     air_wifi=(air_auto || cmdline_has_token(cmdline,"srvros.usb-network=edimax5")) &&
         intel_gt_boot_gt_bootstrap_recipe(cmdline) && initramfs_find("/firmware/mt7610e.bin") &&
@@ -3958,7 +3959,7 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
         else if(air_auto) {
             bool available=air_wifi && timer_running && init_ready;
-            bool done=air_replug && available && xhci_keyboard_count()?air_http_trial():
+            bool done=air_replug && available && xhci_keyboard_count()?air_http_trial(surprise):
                 air_wifi_auto(available && !air_replug);
             if(done) {
                 console_sync();

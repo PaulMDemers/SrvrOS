@@ -6793,6 +6793,11 @@ test-xhci-wifi-desktop: build/tests/xhci-stack5-host$(HOST_EXE)
 	$< --desktop-reattach
 	$< --desktop-replug
 	$< --desktop-air-replug
+	$< --desktop-surprise
+	$< --desktop-hotplug
+	$< --desktop-idle
+	$< --desktop-idle-after
+	$< --desktop-disconnect-unplug
 	$< --desktop-active-remove 0
 	$< --desktop-active-remove 1
 	$< --desktop-active-remove 2

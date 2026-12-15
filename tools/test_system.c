@@ -130,7 +130,7 @@ static void test_settings_reconnect(int width,int height) {
     bool managed=true;
     const struct wifi_service_provider provider={&managed,"Edimax",wifi_present};
     const struct mt76_peer5 peer={.complete=true,.generation=1,.observations=2,.peer={.channel=161,.ssid="Test",.ssid_size=4}};
-    uint64_t owner=wifi_service_publish_connection(&provider,&peer);
+    uint64_t owner=wifi_service_publish_connection(&provider,&peer,NULL);
     assert(owner);
     desk_ui_init(&w.ui);tool_wifi_init(&w);desk_ui_layout_changed(&w.ui);
     desk_ui_window_focus(&w.ui,1);
@@ -163,7 +163,7 @@ static void test_managed_wifi(bool realtek) {
     const struct wifi_service_provider provider={&managed,realtek?"Realtek USB Wi-Fi":"Edimax",wifi_present};
     const struct mt76_peer5 peer={.complete=true,.generation=9,.observations=2,.peer={.channel=161,.ssid="Test",.ssid_size=4}};
     uint64_t owner=realtek?wifi_service_publish_fixed(&provider,9,10,demers24,sizeof demers24-1,2):
-        wifi_service_publish_connection(&provider,&peer);
+        wifi_service_publish_connection(&provider,&peer,NULL);
     assert(owner);
     tool_system_refresh(&t,1);
     assert(t.wifi_valid && t.wifi.owner==owner && t.wifi.count==1);

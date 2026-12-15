@@ -12,7 +12,7 @@
 #include <srvros/wpa2_crypto.h>
 #include <srvros/edimax_home.h>
 
-struct wifi_desktop_capture { int64_t pid; };
+struct wifi_desktop_capture { int64_t pid; bool surprise; };
 static const char *input;
 static bool available;
 static unsigned offline,started,waited;
@@ -30,7 +30,7 @@ static void console_set_framebuffer_muted(bool muted) {quiet=muted;}
 static unsigned prompts, replug_prompts, invites, checkpoints;
 static void console_write(const char *text) {
     assert(!strstr(text,"fixture"));
-    if(strstr(text,"Edimax HTTP and USB test")) {
+    if(strstr(text,"Edimax HTTP and USB test") || strstr(text,"Edimax live unplug test")) {
         assert(!quiet && strstr(text,"five seconds") && strstr(text,"Empty Return") && strstr(text,"Input is hidden"));
         replug_prompts++;
     }
@@ -38,7 +38,7 @@ static void console_write(const char *text) {
     if(strstr(text,"SrvrOS Home")) {
         assert(!quiet && strstr(text,"Input is hidden") && strstr(text,"US keyboard"));
         assert(strstr(text,"select " EDIMAX_HOME_SSID) && strstr(text,"Wait for Connected"));
-        assert(strstr(text,"Wait for Disconnected") && strstr(text,"Repeat steps 1 and 2 once"));
+        assert(strstr(text,"Wait for Disconnected") && strstr(text,"reconnects automatically"));
         assert(strstr(text,"Ctrl+Option+Esc") && strstr(text,"type reboot") && strstr(text,"Password: "));
         prompts++;
     }
@@ -104,7 +104,7 @@ static bool process_run_elf_args(const char *path,const char *args) {
 }
 static int64_t process_spawn_background_elf_args_quiet(const char *path,const char *args) {
     if(!strcmp(path,"/init")){
-        assert(!strcmp(args,"--air-edimax-replug /work/srvros-work/Logs/session-0123456789abcdef-00"));
+        assert(!strcmp(args,"--air-edimax-surprise /work/srvros-work/Logs/session-0123456789abcdef-00") || !strcmp(args,"--air-edimax-replug /work/srvros-work/Logs/session-0123456789abcdef-00"));
         return 41;
     }
     assert(!strcmp(path,"/fat/bin/deskd") && !strcmp(args,"--home-wifi"));
@@ -118,7 +118,7 @@ static int64_t process_wait(uint64_t pid,uint64_t *status,bool nohang) {
     *status=0;
     return 41;
 }
-static bool xhci_wifi_home_run(void *ctx,bool (*start)(void *),bool (*running)(void *),const uint8_t key[32]) {
+static bool mock_home(void *ctx,bool (*start)(void *),bool (*running)(void *),const uint8_t key[32]) {
     assert(key==borrowed && !memcmp(key,expected,32));
     return start(ctx) && running(ctx);
 }
@@ -140,6 +140,12 @@ static bool xhci_wifi_home_replug(void *ctx,bool (*start)(void *),bool (*running
     if(fault==7)return false;
     prompt();
     return checkpoint();
+}
+static bool xhci_wifi_home_run(void *ctx,bool (*start)(void *),bool (*running)(void *),
+                               bool (*checkpoint)(void),void (*prompt)(void),const uint8_t key[32]) {
+    if(prompt)return xhci_wifi_home_replug(ctx,start,running,checkpoint,prompt,key);
+    assert(checkpoint==workspace_log_wifi_replug_checkpoint);
+    return mock_home(ctx,start,running,key);
 }
 static unsigned irq_stops;
 static void air_wifi_disable_interrupts(void) {irq_stops++;}
@@ -179,12 +185,12 @@ int main(void) {
         assert(!quiet && started==1 && offline==2 && prompts==3);
     }
     stop_step=0;home_attached=presenter_busy=display_blocked=false;
-    for(unsigned n=0;n<4;n++){
+    for(unsigned n=0;n<5;n++){
         fault=n==1?7:n==2?9:0;
         input=n==3?"\n":"fixture1\n";
         saves=unmounts=waited=invites=checkpoints=0;
-        assert(air_http_trial()==(n!=1));
-        assert(!quiet && saves==(n!=1) && unmounts==saves && waited==(n==0 || n==2));
+        assert(air_http_trial(n==4)==(n!=1));
+        assert(!quiet && saves==(n!=1) && unmounts==saves && waited==(n==0 || n==2 || n==4));
         assert(invites==waited && checkpoints==waited && replug_prompts==n+1);
         borrowed=NULL;
     }

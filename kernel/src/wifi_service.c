@@ -9,6 +9,7 @@ static struct provider {
     uint64_t commands,failed_connect;
     unsigned connection_state;
     bool controlled, processing;
+    bool *connect_requested;
     bool selected;
 } providers[SRV_WIFI_ADAPTERS];
 static uint64_t serial;
@@ -50,9 +51,14 @@ uint64_t wifi_service_publish_fixed(const struct wifi_service_provider *ops,uint
     increment(&counts.published);
     return available->id;
 }
-uint64_t wifi_service_publish_connection(const struct wifi_service_provider *ops,const struct mt76_peer5 *peer){
+uint64_t wifi_service_publish_connection(const struct wifi_service_provider *ops,const struct mt76_peer5 *peer,bool *connect_requested){
     if(!peer || !peer->complete || peer->peer.channel!=161)return 0;
-    return wifi_service_publish_fixed(ops,peer->generation,161,peer->peer.ssid,peer->peer.ssid_size,peer->observations);
+    uint64_t id=wifi_service_publish_fixed(ops,peer->generation,161,peer->peer.ssid,peer->peer.ssid_size,peer->observations);
+    if(id && connect_requested){
+        *connect_requested=false;
+        find(id)->connect_requested=connect_requested;
+    }
+    return id;
 }
 uint64_t wifi_service_publish(const struct wifi_service_provider *ops,
     const struct mt76_scan_batch *b,const struct mt76_selection_io *io){
@@ -153,6 +159,7 @@ int wifi_service_request(unsigned operation,const struct srv_wifi_select *r){
         if(r->index!=SRV_WIFI_NONE || p->connection_state!=SRV_WIFI_CONNECTED)return SRV_WIFI_INVALID;
         p->connection_state=SRV_WIFI_DISCONNECTING;
     }
+    if(p->connect_requested)*p->connect_requested=operation==SRV_WIFI_CONNECT;
     p->command=(struct wifi_service_command){.serial=++p->commands,.operation=operation};
     return SRV_WIFI_OK;
 }

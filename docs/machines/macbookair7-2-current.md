@@ -283,6 +283,36 @@ The [workload and acceptance checks](../usb-wifi.md#air-http-and-file-test)
 cover one orderly adapter replacement. Removal during an active connection
 requires a separate test.
 
+### Live Edimax removal and automatic recovery
+
+Physical verification is pending. The change covers the first active
+connection in an Edimax-enabled Home session on this Air. It uses the
+same direct port, firmware package and session key as the warm test.
+It changes the xHCI Wi-Fi owner and the network worker. The existing
+Settings client already refreshes the provider when an owner goes stale.
+
+Add `--air-edimax-surprise` to the firmware staging command below and
+check both Q35 paths. On hardware keep AC and the workspace USB attached.
+Enter the password at the local prompt. On **UNPLUG EDIMAX NOW**, remove
+only the Edimax while gateway pings continue. Wait five seconds and
+reinsert it in the same port within two minutes. Do not click Disconnect.
+The trial checks automatic recovery, HTTP and workspace readback, then
+disconnects, saves the evidence, unmounts and restarts. Photograph any
+stop screen. After Ubuntu returns, replay the collected session with
+`python3 tools/air_http_report.py SESSION RELEASE --surprise`.
+
+For the ordinary Home check omit both test selectors. Connect once in
+Settings. Remove the active adapter without clicking Disconnect. Check
+that Home remains responsive, the network disappears and returning the
+adapter to the same port restores the connection without a second Connect.
+Click Disconnect once, wait for Disconnected, exit Home and collect
+the evidence. Run `python3 tools/air_http_report.py SESSION RELEASE --home`.
+The report requires both log segments, a changed provider owner, a single
+Settings Connect, an automatic reconnect and a clean display handback.
+If removal happens before the first Connect or after the first Disconnect,
+reinsertion makes the network available for manual selection. See the
+[driver limits](../usb-wifi.md#air-live-removal-and-recovery).
+
 ### Repeating the Air Home Wi-Fi checks
 
 If Ubuntu has no Wi-Fi after collection, unplug only the Edimax for five
@@ -307,6 +337,8 @@ leave AC, workspace and adapter attached from Ubuntu through the return.
 This [automatic check](../usb-wifi.md) examines the provider that feeds
 Settings and exits before Connect.
 Use the attended release for the complete two-cycle acceptance run.
+To repeat that original test instead of the live removal checklist, leave
+the adapter plugged in throughout both cycles.
 
 For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
 Keep the adapter powered. The checklist appears on the local password

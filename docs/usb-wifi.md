@@ -189,6 +189,38 @@ live reattach,authentication/network TX or IP. Ordinary startup leaves diagnosti
 radio operations disabled. Dated milestones below must not reinstate withdrawn
 2.4GHz model assumptions or transfer acceptance between sources.
 
+## Air live removal and recovery
+
+The [Air live test](machines/macbookair7-2-current.md#live-edimax-removal-and-automatic-recovery)
+uses `srvros.usb-network=edimax5-surprise`. Ten successful gateway pings
+precede the invitation. The guest keeps sending pings during removal.
+Only a confirmed loss of the pinned high-speed USB device authorizes
+the driver to stop the worker and disable the slot. A missing reply
+alone cannot trigger recovery.
+
+The ordinary Edimax Home profile uses the same recovery path without the
+traffic generator, test prompts or automatic reboot. The network stack
+resets interrupted TCP connections and invalidates old UDP sockets while
+preserving application references for close. The driver erases software
+keys and retains the old DMA pages. After confirmed slot disable and
+detachment, the registered station stays down. The next transport uses
+fresh rings, a new generation and a fresh provider owner. It keeps the
+monotonic transmit token. A verified replacement on the same port may
+resume the interrupted connection using the original session key. The
+application does not issue a second Connect request. A user-requested
+disconnect cancels automatic reconnect even if USB removal clears the
+command queue before the driver processes the request.
+
+The two reserved transport contexts support one replacement before or
+during the first connection, or while waiting after its explicit disconnect.
+An idle replacement waits for manual selection. A connected replacement
+runs a new WPA2 handshake and obtains a new lease. Applications must reopen
+their sockets. Startup without the adapter, multiple successive
+removals and attachment through a hub are outside this test. A controller
+failure or uncertain DMA shutdown still stops the trial before storage
+access. The post-recovery check uses a new HTTP connection and verifies
+`edimax-8.bin` both in SrvrOS and on return to Ubuntu.
+
 ## Air HTTP and file test
 
 Release `017c01a05774664c` passed this test on the Air7,2. The adapter

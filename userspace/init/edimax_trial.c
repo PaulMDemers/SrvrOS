@@ -202,7 +202,7 @@ static bool wait_replacement(struct srv_wifi_snapshot *s, uint64_t old) {
     return false;
 }
 
-int air_edimax_replug_main(const char *directory) {
+int air_edimax_replug_main(const char *directory, bool surprise) {
     struct srv_wifi_snapshot s;
     if (!session_directory(directory) || !wait_wifi(&s,0,0,SRV_WIFI_READY|SRV_WIFI_CONTROL)) return 1;
     for (unsigned cycle=1; cycle<=2; cycle++) {
@@ -213,8 +213,13 @@ int air_edimax_replug_main(const char *directory) {
             .owner=s.owner, .generation=s.generation, .index=s.row[0].index};
         printf("air-http-connect: cycle=%u owner=%llu generation=%llu\n", cycle,
                (unsigned long long)req.owner,(unsigned long long)req.generation);
-        if (srv_wifi_connect(&req)!=SRV_WIFI_OK || !wait_wifi(&s,req.owner,req.generation,SRV_WIFI_CONNECTED))
-            return 1;
+        /* Recovery must reconnect without help from this client. */
+        if ((!surprise || cycle==1) && srv_wifi_connect(&req)!=SRV_WIFI_OK) return 1;
+        if (!wait_wifi(&s,req.owner,req.generation,SRV_WIFI_CONNECTED)) return 1;
+        if (surprise && cycle==1) {
+            if (!wait_replacement(&s,req.owner)) return 1;
+            continue;
+        }
         bool passed = air_http_series(directory,cycle);
         /* A failed first workload closes through process exit. Only a
          * completed series may request the interactive replacement. */

@@ -8,10 +8,18 @@ static void air_wifi_erase(void *bytes,size_t n) {
     while(n--) *p++=0;
 }
 
-static bool air_wifi_prompt(uint8_t pmk[32],bool replug) {
+static bool air_wifi_prompt(uint8_t pmk[32],bool replug,bool surprise) {
     console_set_framebuffer_muted(false);
     console_clear();
-    if(replug)console_write(
+    if(surprise)console_write(
+        "SrvrOS   |   Edimax live unplug test\n\n"
+        "Enter the Wi-Fi password for " EDIMAX_HOME_SSID " using the US keyboard. Input is hidden.\n"
+        "Empty Return skips the test. The password is not saved.\n\n"
+        "1. Wait for the full-screen unplug prompt during gateway pings.\n"
+        "2. Remove only the Edimax. Wait five seconds and reinsert in the same port.\n"
+        "3. Leave the workspace drive attached. Recovery and HTTP verification are automatic.\n"
+        "4. Sign in to Ubuntu for results. Photograph any stop screen.\n\nPassword: ");
+    else if(replug)console_write(
         "SrvrOS   |   Edimax HTTP and USB test\n\n"
         "Enter the Wi-Fi password for " EDIMAX_HOME_SSID " using the US keyboard. Input is hidden.\n"
         "Empty Return skips the test. The password is not saved.\n\n"
@@ -26,9 +34,10 @@ static bool air_wifi_prompt(uint8_t pmk[32],bool replug) {
                   "Use the US keyboard layout. The password is not saved.\n"
                   "Press Return on an empty line for offline Home.\n\n"
                   "1. In Settings, select " EDIMAX_HOME_SSID " and click Connect. Wait for Connected.\n"
-                  "2. Click Disconnect. Wait for Disconnected. Repeat steps 1 and 2 once.\n"
-                  "   Still connected after 5 seconds? Photograph Settings and retry once.\n"
-                  "3. After both cycles, or if offline or a step fails, press Ctrl+Option+Esc.\n"
+                  "2. Remove only the Edimax while connected. Leave the workspace drive attached.\n"
+                  "   Wait five seconds and reinsert in the same port. It reconnects automatically.\n"
+                  "3. When Connected returns, click Disconnect. Wait for Disconnected.\n"
+                  "   To exit Home, or if a step fails, press Ctrl+Option+Esc.\n"
                   "   Wait for the log to save, then type reboot and press Return.\n"
                   "   If the driver stops, photograph the screen before powering off.\n"
                   "4. Leave both USB devices connected. Sign in to Ubuntu to collect logs.\n\n"
@@ -157,7 +166,8 @@ static bool air_wifi_run(void *context) {
     uint8_t *pmk=context;
     struct wifi_desktop_capture desktop={0};
     bool prepared=air_wifi_prepare();
-    bool complete=prepared && xhci_wifi_home_run(&desktop,air_wifi_launch,wifi_desktop_running,pmk);
+    bool complete=prepared && xhci_wifi_home_run(&desktop,air_wifi_launch,wifi_desktop_running,
+                                                 workspace_log_wifi_replug_checkpoint,NULL,pmk);
     air_wifi_erase(pmk,32);
     bool safe=xhci_wifi_desktop5_return_safe();
     console_printf("air-edimax: prepared=%u launched=%u two_cycles=%u return_safe=%u\n",
@@ -179,7 +189,7 @@ static bool air_wifi_run(void *context) {
 
 static void air_wifi_session(void) {
     uint8_t pmk[32]={0};
-    if(air_wifi_prompt(pmk,false))
+    if(air_wifi_prompt(pmk,false,false))
         desktop_home_session_managed(air_wifi_run,pmk);
     else
         desktop_home_session_run();
@@ -189,8 +199,10 @@ static void air_wifi_session(void) {
 static bool air_http_launch(void *context) {
     struct wifi_desktop_capture *desktop=context;
     const char *dir=workspace_log_directory();
-    char args[128]="--air-edimax-replug ";
-    unsigned used=sizeof("--air-edimax-replug ")-1;
+    char args[128];
+    const char *mode=desktop->surprise?"--air-edimax-surprise ":"--air-edimax-replug ";
+    unsigned used=0;
+    while(*mode)args[used++]=*mode++;
     if(!dir || !*dir)return false;
     while(*dir && used<sizeof args-1)args[used++]=*dir++;
     if(*dir)return false;
@@ -222,17 +234,19 @@ static bool air_http_checkpoint(void) {
 
 /* One desktop provider, two physical USB lifetimes. Do not write to
  * the workspace while Wi-Fi owns an uncertain transfer. */
-static bool air_http_trial(void) {
-    struct wifi_desktop_capture desktop={0};
+static bool air_http_trial(bool surprise) {
+    struct wifi_desktop_capture desktop={.surprise=surprise};
     uint8_t pmk[32]={0};
     bool logging=workspace_active() && workspace_log_start_cal5_capture();
     bool parked=logging && workspace_log_quiesce(5000);
-    bool entered=parked && air_wifi_prompt(pmk,true);
-    if(entered)air_http_progress("Connecting and checking HTTP and files for at least 30 seconds.\n"
+    bool entered=parked && air_wifi_prompt(pmk,true,surprise);
+    if(entered)air_http_progress(surprise?
+        "Connecting and starting continuous gateway traffic. Wait for the unplug prompt.\n":
+        "Connecting and checking HTTP and files for at least 30 seconds.\n"
                                  "Keep both devices connected until the unplug prompt.\n");
     bool prepared=entered && air_wifi_prepare();
-    bool radio=prepared && xhci_wifi_home_replug(&desktop,air_http_launch,wifi_desktop_running,
-                                                 air_http_checkpoint,air_http_unplug,pmk);
+    bool radio=prepared && (surprise?xhci_wifi_home_run:xhci_wifi_home_replug)(
+        &desktop,air_http_launch,wifi_desktop_running,air_http_checkpoint,air_http_unplug,pmk);
     air_wifi_erase(pmk,sizeof pmk);
     console_set_framebuffer_muted(false);
     if((desktop.pid>0 && !xhci_wifi_desktop5_return_safe()) || scheduler_io_active()){

@@ -144,6 +144,13 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(boot.verify(replug)["config_version"], boot.AIR_EDIMAX_REPLUG+"v22-desktop-37d8c5d0")
             self.assertIn("srvros.usb-network=edimax5-replug", (replug / "limine.conf").read_text())
             private.verify_initramfs(replug / "initramfs.tar", False)
+            with self.assertRaisesRegex(ValueError, "Choose one"):
+                boot.stage(**opts, air_edimax_replug=True, air_edimax_surprise=True)
+            live = self.stage / boot.stage(**opts, air_edimax_surprise=True)
+            self.assertNotIn(live, (staged, auto, replug))
+            self.assertEqual(boot.verify(live)["config_version"], boot.AIR_EDIMAX_SURPRISE+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-surprise", (live / "limine.conf").read_text())
+            private.verify_initramfs(live / "initramfs.tar", False)
             private.verify_initramfs(auto / "initramfs.tar", False)
             with tarfile.open(archive, "a") as tar:
                 tar.addfile(tarfile.TarInfo(private.NAME))

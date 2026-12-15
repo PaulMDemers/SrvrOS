@@ -13,8 +13,9 @@ static struct {
  uint64_t epochs[2],tokens[2];
  unsigned connections,disconnects;
  bool requested,reconnect,replug,gate,started,connected,return_safe;
- bool data_verified[2],driver_bound,handshake_rejected;
- bool active_remove,endurance_passed,removed;
+ bool data_verified[2],driver_bound,handshake_rejected,connect_requested,resume;
+ bool active_remove,endurance_passed,removed,hotplug,recovering,idle_loss;
+ void (*traffic_prompt)(void);
 } wifi_desktop5;
 
 static bool wifi_desktop5_unattempted(void){
@@ -103,16 +104,43 @@ done:
 }
 /* A wedged provider or corrupt event does not authorize disabling a device.
  * Require direct evidence that this exact, pinned high-speed root slot left. */
-static bool wifi_desktop5_root_absent(void){
- struct xhci_device *d=wifi_stream5.d;
+static bool wifi_desktop5_port_absent(struct xhci_device *d){
  if(!d || d!=wifi_desktop5.device || !d->present || !d->addressed || d->slot_disabled ||
-    !d->slot_id || d->slot_id!=wifi_stream5.slot || device_by_slot(d->slot_id)!=d ||
+    !d->slot_id || device_by_slot(d->slot_id)!=d ||
     !d->port_id || d->port_id>xhci.port_count || d->parent_slot_id || d->hub_port_id ||
     d->route_string || d->hub_ports || d->speed!=3 || !d->wifi_probe_ok ||
     !xhci.operational || !xhci.controller_owned || xhci.stopping)return false;
  uint32_t state=op_read32(port_offset(d->port_id-1));
  return state!=UINT32_MAX && !(state&XHCI_PORTSC_CCS);
 }
+static bool wifi_desktop5_root_absent(void){
+ return wifi_stream5.d && wifi_stream5.d->slot_id==wifi_stream5.slot &&
+  wifi_desktop5_port_absent(wifi_stream5.d);
+}
+/* Traffic continues through the invitation. The port status, never a
+ * missed ICMP reply, is the authority to disable the slot. */
+static void wifi_desktop5_surprise_traffic(void){
+ struct srv_net_status_info status;
+ if(net_status_info(&status)!=0 || !status.router_ip)return;
+ unsigned sent=0,replies=0,invited=0;
+ uint64_t start=timer_ticks(),next=start;
+ while(timer_ticks()-start<12500 && wifi_desktop5.running(wifi_desktop5.context)){
+  if(wifi_desktop5_root_absent() || !wifi_desktop5_present(&wifi_desktop5) ||
+     wifi_stack5_net.state!=MT76_NET5_UP)break;
+  if(timer_ticks()<next){wifi_desktop5_turn();continue;}
+  if(!invited && replies>=10){
+   invited=sent;
+   wifi_desktop5.traffic_prompt();
+  }
+  next=timer_ticks()+20;
+  if(!net_ping(status.router_ip,(uint16_t)(0x5800u+sent),30,NULL))replies++;
+  sent++;
+ }
+ wifi_desktop5.endurance_passed=invited && sent>invited;
+ console_printf("air-loss-traffic: sent=%u replies=%u invited=%u elapsed_ticks=%u\n",
+  (uint64_t)sent,(uint64_t)replies,(uint64_t)invited,timer_ticks()-start);
+}
+
 static bool wifi_desktop5_dhcp_idle(void *context,uint64_t epoch){
  return wifi_stack5_probe_retry(context,epoch) && !wifi_stream5.ready_rx &&
   !wifi_stream5.loan.ticket && !wifi_stream5.cached_present && !wifi_stack5.boundary &&
@@ -149,9 +177,12 @@ static bool wifi_desktop5_data(void *context,struct mt76_net5 *provider){
  bool published=wifi_service_finish(wifi_desktop5.owner,&wifi_desktop5,&wifi_desktop5.connect,live);
  wifi_desktop5.connected=live && published;
  event_irq_restore(flags);
+ if(wifi_desktop5.connected && !slot && wifi_desktop5.traffic_prompt && wifi_desktop5.data_verified[0])
+  wifi_desktop5_surprise_traffic();
+ bool watch=wifi_desktop5.active_remove || wifi_desktop5.hotplug;
  for(;;){
   flags=event_irq_save();
-  bool physically_absent=wifi_desktop5.active_remove && wifi_desktop5_root_absent();
+  bool physically_absent=watch && wifi_desktop5_root_absent();
   event_irq_restore(flags);
   bool lost=live && (provider->state!=MT76_NET5_UP || !wifi_desktop5_present(&wifi_desktop5) ||
                      wifi_stream5.failed || physically_absent);
@@ -169,8 +200,8 @@ static bool wifi_desktop5_data(void *context,struct mt76_net5 *provider){
    /* A lost controller/provider cannot establish quiet retirement. Retain
     * the worker scope and all native ownership, and leave the gate held. */
    if(lost){
-    if(wifi_desktop5.active_remove && wifi_desktop5_root_absent() &&
-       net_bounded_connection_stop_worker(scope) && device_removed(wifi_stream5.d)){
+    if(watch && wifi_desktop5_root_absent() &&
+       net_bounded_connection_lost(scope) && device_removed(wifi_stream5.d)){
      wifi_desktop5.removed=true;
      console_printf("wifi-desktop-active-remove5-loss: version=1 slot=%u pending_tx=%u pending_rx=%u worker_stopped=1\n",
       (uint64_t)wifi_stream5.slot,(uint64_t)wifi_stream5.pending[0],(uint64_t)wifi_stream5.pending[1]);
@@ -336,14 +367,27 @@ static bool wifi_desktop5_window(void){
  if(!wifi_desktop5_present(&wifi_desktop5))return false;
  const struct wifi_service_provider ops={&wifi_desktop5,"Edimax USB Wi-Fi",wifi_desktop5_present};
  uint64_t flags=event_irq_save();
- wifi_desktop5.owner=wifi_service_publish_connection(&ops,&wifi_join5.peer);
+ wifi_desktop5.owner=wifi_service_publish_connection(&ops,&wifi_join5.peer,&wifi_desktop5.connect_requested);
  wifi_desktop5.driver_bound=wifi_desktop5.owner!=0;
+ if(wifi_desktop5.resume && wifi_desktop5.owner){
+  /* Only the same credential-bound network can inherit the interrupted
+   * Connect intent. Queue under the publication lock before Settings polls. */
+  const struct mt76_peer5 *peer=&wifi_join5.peer;
+  struct srv_wifi_select request={SRV_WIFI_VERSION,sizeof request,wifi_desktop5.owner,peer->generation,0,0};
+  bool queued=peer->peer.ssid_size==EDIMAX_HOME_SSID_SIZE &&
+   wifi_handoff5_equal(peer->peer.ssid,(const uint8_t *)EDIMAX_HOME_SSID,EDIMAX_HOME_SSID_SIZE) &&
+   wifi_service_request(SRV_WIFI_CONNECT,&request)==SRV_WIFI_OK;
+  console_printf("air-loss-resume: owner=%u generation=%u queued=%u\n",
+   request.owner,request.generation,(uint64_t)queued);
+  if(!queued){event_irq_restore(flags);return false;}
+ }
  event_irq_restore(flags);
  if(!wifi_desktop5.owner)return false;
  if(wifi_radio5_bank)wifi_desktop5_gate_end();
  else wifi_desktop5.started=wifi_desktop5.begin(wifi_desktop5.context);
  if(!wifi_desktop5.started)return false;
  while(wifi_desktop5.running(wifi_desktop5.context) && wifi_desktop5_present(&wifi_desktop5)){
+  if(wifi_desktop5.hotplug && wifi_desktop5_port_absent(wifi_desktop5.device))break;
   if(!wifi_desktop5.connect.serial)(void)wifi_desktop5_take(&wifi_desktop5.connect);
   if(wifi_desktop5.connect.serial && wifi_desktop5_gate_begin()){
    if(wifi_desktop5.replug){
@@ -373,7 +417,38 @@ static bool wifi_desktop5_window(void){
  }
  /* Finish the original RF parent even when the user closes before Connect. */
  while(!wifi_desktop5_gate_begin())wifi_desktop5_turn();
+ if(wifi_desktop5.hotplug && !wifi_desktop5.connected && !wifi_desktop5.connect.serial &&
+    wifi_desktop5_port_absent(wifi_desktop5.device) && device_removed(wifi_desktop5.device)){
+  wifi_desktop5.idle_loss=true;
+  wifi_desktop5.removed=true;
+  return false;
+ }
  return true;
+}
+
+/* No data worker owns the station before Connect or after an explicit
+ * disconnect. The old survey can still own DMA, so disable its exact slot
+ * after the radio parent returns and before exposing the replacement. */
+static bool wifi_desktop5_finish_idle(void){
+ struct xhci_device *d=wifi_desktop5.device;
+ uint64_t flags=event_irq_save();
+ bool unused=!wifi_stream5.attempted && !wifi_stack5_net.identity;
+ bool closed=wifi_stream5.connection_closed && wifi_stack5.detached &&
+  wifi_stack5_net.state==MT76_NET5_DOWN && wifi_desktop5.scopes[0].disconnected;
+ bool ok=wifi_desktop5.gate && (unused || closed) && !wifi_stack5.running &&
+  !wifi_stream5.active && !wifi_stack5_net.attached && !xhci.command_failed &&
+  !firmware_command_failed && !strict_control.device && !xhci.command_pending &&
+  wifi_desktop5_port_absent(d) && d->removed && xhci.dcbaa &&
+  xhci_retire_slot(d->slot_id) && d->slot_disabled && !xhci.dcbaa[d->slot_id];
+ if(ok){
+  wifi_service_remove(wifi_desktop5.owner);
+  d->wifi_replaced=true;
+  wifi_desktop5.recovering=!wifi_radio5_bank;
+ }
+ event_irq_restore(flags);
+ console_printf("air-loss-idle: port=%u slot=%u unused=%u disabled=%u\n",
+  (uint64_t)d->port_id,(uint64_t)d->slot_id,(uint64_t)unused,(uint64_t)ok);
+ return ok;
 }
 
 static bool wifi_desktop5_finish_removed(void){
@@ -382,8 +457,9 @@ static bool wifi_desktop5_finish_removed(void){
  bool erased=wifi_stream5.exchange.keys_erased &&
   wpa2_ccmp_erased(&wifi_stream5.exchange.keys,wifi_stream5.epoch) &&
   !wifi_stream5.exchange.session_active && !wifi_stream5.exchange.handshake.keys_may_live;
+ unsigned slot=wifi_stream5_current==&wifi_stream5_slots[1];
  bool disabled=erased && wifi_desktop5.gate && wifi_desktop5_root_absent() &&
-  wifi_desktop5.scopes[0].disconnected && !wifi_stack5.running && !wifi_stream5.data_active &&
+  wifi_desktop5.scopes[slot].disconnected && !wifi_stack5.running && !wifi_stream5.data_active &&
   !xhci.command_failed && !firmware_command_failed && !strict_control.device &&
   xhci.dcbaa && xhci_retire_slot(d->slot_id) && d->slot_disabled && !xhci.dcbaa[d->slot_id];
  if(disabled){
@@ -391,6 +467,22 @@ static bool wifi_desktop5_finish_removed(void){
   /* Retain all old DMA and callback context. The confirmed Disable Slot
    * makes it safe to drop only the network registry's reference. */
   wifi_stack5.removed_slot_disabled=true;
+  if(wifi_desktop5.hotplug && !slot && wifi_desktop5.connected && !wifi_radio5_bank){
+   wifi_stack5.detached=mt76_net5_finish_detach(&wifi_stack5_net,wifi_stream5.epoch);
+   if(wifi_stack5.detached){
+    d->wifi_replaced=true;
+    wifi_service_remove(wifi_desktop5.owner);
+    /* A Disconnect already accepted by Settings cancels reconnect even
+     * if removal pruned the command before the worker could take it. */
+    wifi_desktop5.resume=wifi_desktop5.connect_requested && !wifi_desktop5.disconnect.serial;
+    wifi_desktop5.recovering=true;
+   }
+   console_printf("air-loss-detach: port=%u slot=%u disabled=1 erased=1 detached=%u owner=%u token=%u completed=%u dropped=%u faults=%u\n",
+    (uint64_t)d->port_id,(uint64_t)d->slot_id,(uint64_t)wifi_stack5.detached,wifi_desktop5.owner,wifi_stack5_net.next_token,
+    wifi_stack5_net.completed,wifi_stack5_net.dropped,wifi_stack5_net.faults);
+   event_irq_restore(flags);
+   return wifi_stack5.detached;
+  }
   wifi_stack5.retired=mt76_net5_retire(&wifi_stack5_net);
  }
  event_irq_restore(flags);
@@ -411,9 +503,11 @@ static bool wifi_desktop5_run(void *context,bool (*begin)(void *),bool (*running
  wifi_join5_after=NULL;
  bool good=false;
  if(wifi_desktop5.removed){
-  wifi_desktop5.return_safe=wifi_desktop5_finish_removed();
+  wifi_desktop5.return_safe=wifi_desktop5.idle_loss && !wifi_desktop5.connected?
+   wifi_desktop5_finish_idle():wifi_desktop5_finish_removed();
   good=wifi_desktop5.return_safe && wifi_desktop5.connected &&
-   wifi_desktop5.data_verified[0] && wifi_desktop5.endurance_passed;
+   wifi_desktop5.data_verified[0] && (wifi_desktop5.endurance_passed ||
+   (wifi_desktop5.recovering && !wifi_desktop5.traffic_prompt));
  }else if(wifi_desktop5.replug){
   wifi_desktop5.return_safe=parent && (!wifi_stream5.attempted ||
    (wifi_stream5.connection_closed && wifi_stack5.detached));
@@ -481,15 +575,6 @@ bool xhci_wifi_capture_desktop_reconnect5(void *context,bool (*begin)(void *),bo
  return wifi_desktop5_capture(context,begin,running,true,false,false);
 }
 
-bool xhci_wifi_home_run(void *context,bool (*begin)(void *),bool (*running)(void *),
-                        const uint8_t pmk[32]){
- if(!pmk || wifi_home_pmk || wifi_desktop5.requested)return false;
- wifi_home_pmk=pmk;
- bool complete=xhci_wifi_capture_desktop_reconnect5(context,begin,running);
- wifi_home_pmk=NULL;
- return complete;
-}
-
 /* Only a closed, retired connection can invite physical replacement. */
 static void (*wifi_home_replug_prompt)(void);
 static bool wifi_desktop5_wait_replacement(struct wifi_root_reattach *trial,void *context,
@@ -525,15 +610,19 @@ static bool wifi_desktop5_select_replacement(const struct wifi_root_reattach *tr
  uint64_t flags=event_irq_save();
  const struct xhci_device *old=trial->previous;
  struct xhci_device *replacement=trial->replacement;
+ bool unused=wifi_desktop5.idle_loss && !wifi_stream5.attempted && !wifi_stack5_net.identity;
+ bool quiet=wifi_desktop5.scopes[0].disconnected && wifi_stack5.detached &&
+  wifi_stack5_net.state==MT76_NET5_DOWN && (wifi_desktop5.recovering && !wifi_desktop5.idle_loss?
+  wifi_stack5.removed_slot_disabled && wifi_stream5.closed && !wifi_stream5.active &&
+  wifi_stream5.exchange.keys_erased : wifi_stream5.connection_closed);
  bool ready=wifi_desktop5.gate && !wifi_radio5_bank && wifi_stream5_current==&wifi_stream5_slots[0] &&
   wifi_stack5_current==&wifi_stack5_slots[0] && trial->phase==WIFI_ROOT_READY && old && old==wifi_cal5.d &&
   old->removed && old->slot_disabled && old->wifi_replaced && replacement && replacement!=old &&
   !device_removed(replacement) && replacement->wifi_probe_ok && replacement->firmware.configured &&
   !replacement->firmware.attempted &&
   old->port_id==replacement->port_id && device_by_slot(replacement->slot_id)==replacement &&
-  wifi_desktop5.scopes[0].disconnected && wifi_stream5.connection_closed && wifi_stack5.detached &&
-  !wifi_stack5.running && !wifi_stack5_net.attached && !wifi_stack5_net.io.context &&
-  wifi_stack5_net.state==MT76_NET5_DOWN && !wifi_stack5_net.retire_requested &&
+  (unused || quiet) && !wifi_stack5.running && !wifi_stack5_net.attached &&
+  !wifi_stack5_net.io.context && !wifi_stack5_net.retire_requested &&
   !wifi_stack5_net.pending && !wifi_stack5_net.count && !wifi_stack5_net.callbacks &&
   !wifi_stack5_net.io_busy && !wifi_stack5_net.polling && !wifi_stack5_net.delivering &&
   !old->firmware.active && !old->firmware.pending && !old->firmware.mcu.pending &&
@@ -544,14 +633,18 @@ static bool wifi_desktop5_select_replacement(const struct wifi_root_reattach *tr
   const struct xhci_device *d=&xhci.devices[i];
   if(d!=replacement && d->present && !d->slot_disabled && d->wifi_probe_attempted)ready=false;
  }
+ if(ready && wifi_desktop5.recovering && !wifi_desktop5.idle_loss)
+  ready=mt76_net5_new_transport(&wifi_stack5_net,wifi_stream5.epoch);
  if(ready){
   wifi_service_remove(wifi_desktop5.owner);
   wifi_desktop5.owner=0;wifi_desktop5.device=NULL;wifi_desktop5.connected=false;
   wifi_desktop5.connect=(struct wifi_service_command){0};
   wifi_desktop5.disconnect=(struct wifi_service_command){0};
   wifi_radio5_bank=1;
-  wifi_stream5_current=&wifi_stream5_slots[1];
-  wifi_stack5_current=&wifi_stack5_slots[1];
+  if(!unused){
+   wifi_stream5_current=&wifi_stream5_slots[1];
+   wifi_stack5_current=&wifi_stack5_slots[1];
+  }
  }
  event_irq_restore(flags);
  return ready;
@@ -575,20 +668,16 @@ static bool wifi_desktop5_reload(const struct wifi_root_reattach *trial){
   xhci_wifi_cal5_survey_enable() && xhci_wifi_join5_radio_enable();
 }
 
-bool xhci_wifi_capture_desktop_replug5(void *context,bool (*begin)(void *),bool (*running)(void *),
-                                      bool (*checkpoint)(void)){
- if(!checkpoint)return false;
- bool connected=wifi_desktop5_capture(context,begin,running,false,true,false);
- struct wifi_root_reattach trial={0};
- bool replaced=wifi_desktop5_wait_replacement(&trial,context,running,connected);
+static bool wifi_desktop5_replace(void *context,bool (*begin)(void *),bool (*running)(void *),
+                                  bool (*checkpoint)(void),struct wifi_root_reattach *trial,bool replaced){
  bool good=false;
- if(replaced && checkpoint()){
+ if(replaced && (!checkpoint || checkpoint())){
   while(running(context) && !wifi_desktop5_gate_begin())wifi_desktop5_turn();
   if(wifi_desktop5.gate){
-   if(wifi_desktop5_reload(&trial))good=wifi_desktop5_run(context,begin,running);
+   if(wifi_desktop5_reload(trial))good=wifi_desktop5_run(context,begin,running);
    if(!good && !wifi_stream5.attempted && !wifi_stack5_net.attached){
     if(wifi_desktop5.gate || wifi_desktop5_gate_begin())
-     wifi_desktop5.return_safe=xhci_retire_slot(trial.replacement->slot_id);
+     wifi_desktop5.return_safe=xhci_retire_slot(trial->replacement->slot_id);
     else wifi_desktop5.return_safe=false;
    }
   }
@@ -598,6 +687,22 @@ bool xhci_wifi_capture_desktop_replug5(void *context,bool (*begin)(void *),bool 
  wifi_stack5.retired=retired;
  wifi_desktop5.return_safe=wifi_desktop5.return_safe && (!registered || retired);
  if(wifi_desktop5.return_safe)wifi_desktop5_gate_end();
+ if(wifi_desktop5.recovering && !wifi_desktop5.resume){
+  bool connected=good && retired && wifi_desktop5.connections==wifi_desktop5.disconnects &&
+   wifi_desktop5.data_verified[wifi_stream5_current==&wifi_stream5_slots[1]];
+  console_printf("air-loss-idle-final: replaced=%u connected=%u safe=%u\n",
+   (uint64_t)replaced,(uint64_t)connected,(uint64_t)wifi_desktop5.return_safe);
+  return connected;
+ }
+ if(wifi_desktop5.recovering){
+  bool recovered=good && retired && wifi_desktop5.connections==1 && wifi_desktop5.disconnects==1 &&
+   wifi_desktop5.data_verified[1] && (!wifi_desktop5.traffic_prompt ||
+   (wifi_desktop5.endurance_passed && wifi_desktop5.data_verified[0]));
+  console_printf("air-loss-final: replaced=%u connected=%u data=%u disconnected=%u retired=%u safe=%u complete=%u\n",
+   (uint64_t)replaced,(uint64_t)wifi_desktop5.connected,(uint64_t)wifi_desktop5.data_verified[1],
+   (uint64_t)wifi_desktop5.disconnects,(uint64_t)retired,(uint64_t)wifi_desktop5.return_safe,(uint64_t)recovered);
+  return recovered;
+ }
  good=good && retired && wifi_desktop5.connections==2 && wifi_desktop5.disconnects==2 &&
   wifi_desktop5.data_verified[0] && wifi_desktop5.data_verified[1];
  console_printf("wifi-desktop-replug5-final: version=1 complete=%u replaced=%u connections=%u disconnects=%u data_after=%u provider_retired=%u return_safe=%u\n",
@@ -605,6 +710,37 @@ bool xhci_wifi_capture_desktop_replug5(void *context,bool (*begin)(void *),bool 
   (uint64_t)wifi_desktop5.data_verified[1],(uint64_t)retired,(uint64_t)wifi_desktop5.return_safe);
  return good;
 }
+bool xhci_wifi_capture_desktop_replug5(void *context,bool (*begin)(void *),bool (*running)(void *),
+                                      bool (*checkpoint)(void)){
+ if(!checkpoint)return false;
+ bool connected=wifi_desktop5_capture(context,begin,running,false,true,false);
+ struct wifi_root_reattach trial={0};
+ bool replaced=wifi_desktop5_wait_replacement(&trial,context,running,connected);
+ return wifi_desktop5_replace(context,begin,running,checkpoint,&trial,replaced);
+}
+
+bool xhci_wifi_home_run(void *context,bool (*begin)(void *),bool (*running)(void *),
+                        bool (*checkpoint)(void),void (*prompt)(void),const uint8_t pmk[32]){
+ if(!pmk || (prompt && !checkpoint) || wifi_home_pmk || wifi_desktop5.requested)return false;
+ wifi_home_pmk=pmk;
+ wifi_desktop5.traffic_prompt=prompt;
+ wifi_desktop5.hotplug=true;
+ bool complete=xhci_wifi_capture_desktop_reconnect5(context,begin,running);
+ if(wifi_desktop5.recovering && wifi_desktop5.return_safe && !wifi_radio5_bank){
+  /* Disable Slot is already complete. Keep the retired DMA pages pinned
+   * while the desktop remains usable offline and the port is absent. */
+  struct wifi_root_reattach trial={.previous=wifi_desktop5.device,.phase=WIFI_ROOT_WAIT_INSERTION};
+  wifi_desktop5.reconnect=false;wifi_desktop5.replug=true;
+  wifi_desktop5.removed=false;
+  while(running(context) && wifi_root_reattach_step(&trial)<WIFI_ROOT_READY)wifi_desktop5_turn();
+  complete=wifi_desktop5_replace(context,begin,running,checkpoint,&trial,
+                                 trial.phase==WIFI_ROOT_READY);
+ }
+ wifi_desktop5.traffic_prompt=NULL;
+ wifi_home_pmk=NULL;
+ return complete;
+}
+
 bool xhci_wifi_home_replug(void *context,bool (*begin)(void *),bool (*running)(void *),
                            bool (*checkpoint)(void),void (*prompt)(void),const uint8_t pmk[32]){
  if(!pmk || !prompt || !checkpoint || wifi_home_pmk || wifi_desktop5.requested)return false;

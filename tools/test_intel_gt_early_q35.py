@@ -145,7 +145,7 @@ def exercise_home(root, serial, vm):
 
 def run(root, recipe, expected, helper=True, stage=None):
     home = expected == HOME
-    auto = home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug"}.intersection(recipe.split()))
+    auto = home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = AUTO
     present = home or expected == PRESENT

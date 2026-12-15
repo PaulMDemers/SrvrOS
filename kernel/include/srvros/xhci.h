@@ -42,7 +42,7 @@ bool xhci_wifi_home_firmware(const uint8_t *image,uint64_t size);
 bool xhci_wifi_home_replug(void *context,bool (*begin)(void *),bool (*running)(void *),
                            bool (*checkpoint)(void),void (*prompt)(void),const uint8_t pmk[32]);
 bool xhci_wifi_home_run(void *context,bool (*begin)(void *),bool (*running)(void *),
-                        const uint8_t pmk[32]);
+                        bool (*checkpoint)(void),void (*prompt)(void),const uint8_t pmk[32]);
 bool xhci_rtl8188cu_capture_identity(void);
 bool xhci_rtl8822bu_capture_identity(void);
 bool xhci_rtl8822bu_capture_firmware(const uint8_t *image,uint64_t size,bool *return_safe);

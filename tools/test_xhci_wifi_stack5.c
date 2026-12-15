@@ -128,7 +128,8 @@ static void stack_test_connection(unsigned generation){
  if(!generation){
   assert(!wifi_stack5_net.identity && !wifi_stream5.attempted);
  }else{
-  assert(wifi_stream5_current==&wifi_stream5_slots[1] && wifi_stream5_slots[0].connection_closed);
+  assert(wifi_stream5_current==&wifi_stream5_slots[1] && (wifi_stream5_slots[0].connection_closed ||
+         (wifi_desktop5.recovering && wifi_stack5_slots[0].removed_slot_disabled)));
   assert(wifi_stack5_net.state==MT76_NET5_DOWN && !wifi_stack5_net.attached && !wifi_stack5_net.io.context);
   if(wifi_desktop5.reconnect || wifi_desktop5.replug)assert(wifi_desktop5.scopes[0].disconnected);
   else if(http_reconnect_peer)assert(wifi_http_reconnect5.probe[0].result.complete && wifi_http_reconnect5.probe[0].result.disconnected);
@@ -1201,7 +1202,7 @@ static void desktop_home_dhcp_failure(unsigned which){
  else connection_dhcp_fault=parent_failed?42:which;
  sim.parent_after_fail=parent_failed;
  memset(sim.credential,0,sizeof sim.credential);
- assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,hs_pmk));
+ assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,NULL,NULL,hs_pmk));
  const struct net_bounded_probe *p=&wifi_desktop5.scopes[slot];
  const struct mt76_wpa5 *e=&wifi_stream5.exchange;
  if(which==58){
@@ -1233,7 +1234,7 @@ static void desktop_home_reject(unsigned which){
  sim.parent_after_fail=parent_failed;
  desktop_replug_wait_service=true;
  memset(sim.credential,0,sizeof sim.credential);
- assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,hs_pmk));
+ assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,NULL,NULL,hs_pmk));
  const struct mt76_wpa5 *e=&wifi_stream5.exchange;
  assert(e->attempted && e->auth_sent && !e->complete && e->keys_erased && !e->unsafe);
  assert(e->m2_sent==(which>=66 || second) && !e->keys_installed && !e->keys_activated && !e->leave_sent);
@@ -1275,12 +1276,12 @@ static void desktop_reconnect_case(bool home){
  probe_setup(0);test_io_gate_allowed=desktop_timer_running=true;
  if(home){
   desktop_replug_wait_service=true;
-  assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,NULL));
+  assert(!xhci_wifi_home_run(&ap,desktop_begin,desktop_running,NULL,NULL,NULL));
   wifi_home_pmk=hs_pmk;
   assert(!wifi_stream5_credentials());
   wifi_home_pmk=NULL;
   memset(sim.credential,0,sizeof sim.credential);
-  assert(xhci_wifi_home_run(&ap,desktop_begin,desktop_running,hs_pmk));
+  assert(xhci_wifi_home_run(&ap,desktop_begin,desktop_running,NULL,NULL,hs_pmk));
   assert(!wifi_home_pmk && wifi_desktop5.data_verified[0] && wifi_desktop5.data_verified[1]);
   for(unsigned i=0;i<2;i++)for(unsigned j=0;j<32;j++)assert(!wifi_stream5_slots[i].pmk[j]);
  }else assert(xhci_wifi_capture_desktop_reconnect5(&ap,desktop_begin,desktop_running));
@@ -1358,7 +1359,7 @@ static bool desktop_replug_began,desktop_replug_queued;
 static bool stack_test_reload_firmware(struct xhci_device *replacement,const uint8_t *image,uint64_t size){
  struct xhci_device *old=&xhci.devices[0];
  assert(wifi_desktop5.replug && wifi_radio5_bank==1 && wifi_desktop5.gate);
- assert(desktop_checkpoint_count==1 && desktop_reload_count++==0);
+ assert(desktop_checkpoint_count==(wifi_desktop5.idle_loss?0u:1u) && desktop_reload_count++==0);
  assert(old->slot_disabled && replacement==&xhci.devices[2] && device_by_slot(1)==replacement);
  assert(replacement->firmware.configured && !replacement->firmware.attempted);
  assert(image==desktop_test_firmware && size==sizeof desktop_test_firmware);
@@ -1403,6 +1404,12 @@ static bool desktop_replug_parent(void){
         wifi_prime5.enabled && wifi_cal5.cleanup_enabled && wifi_survey5.enabled && wifi_join5.radio_enabled);
  native_boundary_mmio_hook=desktop_replug_command_model;
  xhci.command_enqueue=61;
+ /* The replacement is a powered-up adapter. Its MAC registers cannot
+  * retain the disconnected chip's enabled TX/RX state. */
+ if(wifi_desktop5.recovering && !wifi_desktop5.idle_loss){
+  assert(sim.mac==12);
+  sim.mac=0;sim.filter=0x17f97;sim.txop=0x583f;
+ }
  stream_fixture_parent(fresh);
  /* The modeled calibration parent is stopped and its inverse RX pages
   * remain frozen, as required by the real pre-stream ownership checks. */
@@ -1503,6 +1510,136 @@ static void desktop_replug_case(bool home){
  assert(xhci.devices[0].slot_disabled && xhci.devices[2].firmware.ready);
  desktop_assert_wifi_binding(&xhci.devices[2],false);
  puts("xhci desktop Wi-Fi: PASS native disconnect, same-slot re-enumeration, fresh radio ownership and WPA, DHCP, ping, DNS, UDP and shared USB storage on both lifetimes, with exact driver inventory binding");
+}
+
+static bool surprise_invited,surprise_pulled,surprise_resumed,surprise_home;
+static int64_t lost_tcp,lost_udp;
+static void surprise_prompt(void){
+ assert(!surprise_invited && wifi_desktop5.connected && !wifi_desktop5.disconnect.serial);
+ surprise_invited=true;
+}
+static bool surprise_running(void *context){
+ if(wifi_radio5_bank){
+  struct srv_wifi_snapshot snapshot;
+  assert(wifi_service_snapshot(desktop_old_owner,&snapshot)==SRV_WIFI_STALE);
+  assert(!wifi_service_snapshot(0,&snapshot) && snapshot.owner!=desktop_old_owner &&
+         snapshot.generation==2 && (snapshot.flags&(SRV_WIFI_CONNECTING|SRV_WIFI_CONNECTED|SRV_WIFI_DISCONNECTING)));
+  if(wifi_desktop5.connected && !surprise_resumed){
+   if(surprise_home){
+    uint8_t byte=0;
+    assert(net_error(lost_tcp)==SRV_NETERR_RESET && net_respond(lost_tcp,"x",1,true)<0);
+    assert(net_udp_sendto_mode(lost_udp,ap_ip,9000,&byte,1,true)<0);
+    assert(!net_close(lost_tcp) && !net_close(lost_udp));
+   }
+   assert(wifi_desktop5.data_verified[1] && wifi_stack5_net.epoch==2);
+   assert(!mt76_net5_tx_complete(&wifi_stack5_net,1,reconnect_old_token,true));
+   surprise_resumed=true;
+   return desktop_running(context);
+  }
+  return true;
+ }
+ if(wifi_desktop5.recovering){
+  assert(xhci.devices[0].slot_disabled && !test_io_active);
+  if(xhci.devices[2].present)return true;
+  assert(!xhci.dcbaa[1]);
+  assert(wifi_stack5.detached && !wifi_stack5_net.attached && !wifi_stack5_net.io.context);
+  if(!(port_model.state&XHCI_PORTSC_CCS))port_model.state|=XHCI_PORTSC_CCS|XHCI_PORTSC_CSC;
+  stream_test_before_connection=desktop_replug_parent;
+ }else if(!surprise_pulled && ((surprise_invited && ap.icmp>=13) || (surprise_home && wifi_desktop5.connected))){
+  if(surprise_home){
+   lost_udp=net_udp_open();
+   lost_tcp=net_connect(ap_ip,80,true);
+   assert(lost_udp>0 && lost_tcp>0);
+  }
+  assert(wifi_stream5.pending[1] && wifi_desktop5.connected && !wifi_desktop5.disconnect.serial);
+  surprise_pulled=true;
+  native_boundary_mmio_hook=root_reattach_model;
+  port_model.state&=~(XHCI_PORTSC_CCS|XHCI_PORTSC_PED);
+  port_model.state|=XHCI_PORTSC_CSC;
+ }
+ return true;
+}
+static void surprise_setup(void){
+ desktop_reattach_setup();
+ struct xhci_device *disk=&xhci.devices[1];
+ *disk=(struct xhci_device){.present=true,.slot_id=2};
+ void *ring,*bounce;
+ assert(alloc_frame_zero(&disk->bulk_ep[1].ring_phys,&ring) && alloc_frame_zero(&disk->bulk_buffer_phys,&bounce));
+ disk->bulk_ep[1].ring=ring;disk->bulk_ep[1].dci=3;disk->bulk_ep[1].cycle=true;
+ disk->bulk_buffer=bounce;
+ desktop_timer_running=desktop_replug_wait_service=true;
+ stream_test_outer_capture=desktop_replug_complete_parent;
+ xhci.devices[0].firmware.image=desktop_test_firmware;
+ xhci.devices[0].firmware.image_size=sizeof desktop_test_firmware;
+ memset(sim.credential,0,sizeof sim.credential);
+}
+static void desktop_surprise_case(void){
+ surprise_setup();
+ if(surprise_home)assert(xhci_wifi_home_run(&ap,desktop_replug_begin,surprise_running,desktop_replug_checkpoint,NULL,hs_pmk));
+ else assert(xhci_wifi_home_run(&ap,desktop_replug_begin,surprise_running,desktop_replug_checkpoint,
+                                surprise_prompt,hs_pmk));
+ assert(surprise_invited!=surprise_home && surprise_pulled && surprise_resumed && desktop_reload_count==1);
+ assert(wifi_desktop5.return_safe && !test_io_active && !wifi_home_pmk);
+ assert(wifi_stream5_slots[0].exchange.keys_erased && !wifi_stream5_slots[0].exchange.leave_sent &&
+        wifi_stream5_slots[1].exchange.keys_erased && wifi_stream5_slots[1].exchange.leave_sent);
+ assert(wifi_stack5_net.registry_drained && wifi_desktop5.disconnects==1 && !freed);
+ puts("PASS Edimax live gateway traffic, surprise unplug, verified slot disable, same-port auto-reconnect and final disconnect");
+}
+
+static bool idle_after_disconnect, idle_selected, simultaneous_disconnect;
+static bool idle_begin(void *context){
+ if(idle_after_disconnect || simultaneous_disconnect)return desktop_replug_begin(context);
+ assert(context==&ap && wifi_desktop5.owner);
+ desktop_old_owner=wifi_desktop5.owner;
+ return true;
+}
+static bool idle_running(void *context){
+ assert(context==&ap);
+ if(wifi_desktop5.recovering && !wifi_radio5_bank){
+  assert(!wifi_desktop5.resume && wifi_desktop5.idle_loss==!simultaneous_disconnect &&
+         xhci.devices[0].slot_disabled && !test_io_active);
+  if(!xhci.devices[2].present){
+   if(!(port_model.state&XHCI_PORTSC_CCS))port_model.state|=XHCI_PORTSC_CCS|XHCI_PORTSC_CSC;
+   stream_test_before_connection=desktop_replug_parent;
+  }
+  return true;
+ }
+ if(wifi_desktop5.connected){
+  if(!wifi_desktop5.disconnect.serial){
+   struct srv_wifi_select req={SRV_WIFI_VERSION,sizeof req,wifi_desktop5.owner,wifi_stream5.epoch,SRV_WIFI_NONE,0};
+   assert(wifi_service_request(SRV_WIFI_DISCONNECT,&req)==SRV_WIFI_OK);
+   if(simultaneous_disconnect && !wifi_radio5_bank){
+    assert(!wifi_desktop5.connect_requested && !wifi_desktop5.disconnect.serial);
+    native_boundary_mmio_hook=root_reattach_model;
+    port_model.state&=~(XHCI_PORTSC_CCS|XHCI_PORTSC_PED);
+    port_model.state|=XHCI_PORTSC_CSC;
+    assert(device_removed(wifi_desktop5.device));
+    struct srv_wifi_snapshot view;
+    assert(wifi_service_snapshot(desktop_old_owner,&view)==SRV_WIFI_STALE);
+   }
+  }
+ }else if(wifi_radio5_bank && !idle_selected){
+  struct srv_wifi_snapshot view;
+  assert(wifi_service_snapshot(desktop_old_owner,&view)==SRV_WIFI_STALE);
+  assert(!wifi_service_snapshot(0,&view) && view.flags==(SRV_WIFI_READY|SRV_WIFI_CONTROL));
+  assert(view.generation==2 && view.owner && view.owner!=desktop_old_owner);
+  struct srv_wifi_select req={SRV_WIFI_VERSION,sizeof req,view.owner,view.generation,0,0};
+  assert(!wifi_service_request(SRV_WIFI_CONNECT,&req));
+  idle_selected=true;
+ }else if(!wifi_radio5_bank && ((!idle_after_disconnect && !simultaneous_disconnect) || wifi_desktop5.connections)){
+  assert(!wifi_desktop5.connect.serial && !wifi_desktop5.gate);
+  native_boundary_mmio_hook=root_reattach_model;
+  port_model.state&=~(XHCI_PORTSC_CCS|XHCI_PORTSC_PED);
+  port_model.state|=XHCI_PORTSC_CSC;
+ }
+ return true;
+}
+static void desktop_idle_case(void){
+ surprise_setup();
+ assert(xhci_wifi_home_run(&ap,idle_begin,idle_running,simultaneous_disconnect?desktop_replug_checkpoint:NULL,NULL,hs_pmk));
+ assert(idle_selected && wifi_desktop5.return_safe && !test_io_active && !wifi_home_pmk);
+ assert(wifi_stack5_net.registry_drained && wifi_desktop5.disconnects==(idle_after_disconnect?2u:1u));
+ puts("PASS Edimax idle reattachment waits for manual selection and fresh credentials exchange");
 }
 
 static unsigned desktop_active_remove_fault;
@@ -2250,6 +2387,11 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   unsigned fault=(unsigned)strtoul(argv[2],NULL,0);assert(fault<=3);
   desktop_active_remove_case(fault);return 0;
  }
+ if(argc==2 && !strcmp(argv[1],"--desktop-disconnect-unplug")){simultaneous_disconnect=true;desktop_idle_case();return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-idle")){desktop_idle_case();return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-idle-after")){idle_after_disconnect=true;desktop_idle_case();return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-hotplug")){surprise_home=true;desktop_surprise_case();return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-surprise")){desktop_surprise_case();return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-replug")){desktop_replug_case(false);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-air-replug")){desktop_replug_case(true);return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-reattach")){desktop_reattach_case();return 0;}
