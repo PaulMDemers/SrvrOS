@@ -1,5 +1,21 @@
 # MacBookAir6,1 — local bring-up
 
+## Haswell presentation restart (2026-12-15)
+
+The local mba61 checkout starts from main `ef378a198` on
+`device/macbookair6-1/haswell-presentation`. PR #567 is deprecated and retained
+for reference only. This effort follows the shared fixed-mode presenter and
+the Pro8,1 driver integrated in #610. The first change covers SMBIOS identity
+in `display_profile.c`, its header and host fixtures. Require the Apple system
+and board in the same table before considering this unit for a display probe.
+Keep existing model-only storage checks independent.
+
+The Ubuntu inventory shows board `Mac-35C1E88140C3E6CF`, Intel `8086:0a26`
+and a 1366×768 eDP panel. Next compare the inherited framebuffer, pipe, tile
+layout, fences and backing against fresh read-only evidence before selecting
+buffers. Neither Sandy Bridge nor Broadwell register sequences are qualified
+by that match. No new native presentation or recovery result is claimed.
+
 Updated: 2026-11-13. State: **Native desktop/input, bounded concurrent USB file work, duplicate-ID repair, completed-workload rerun refusal and speed/acceleration persistence physically accepted. Native brightness adjustment across 5–100%, bounded speaker/headphone audio playback and basic read-only CPU/fan telemetry physically accepted. Bounded parked battery sampling, attended AC transitions and observed alarm refresh/retirement and bounded battery/Text USB-image coexistence accepted. Short battery sampling and the bounded Home desktop session with five Text saves and three battery lifetimes, plus a three-minute continuous Home desktop capture and attended desktop AC unplug/reconnect with indicator updates, are physically accepted.**
 
 The [read-only internal SSD discovery trial](#native-cold-and-warm-discovery-return)
