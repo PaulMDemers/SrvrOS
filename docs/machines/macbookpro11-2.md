@@ -108,15 +108,31 @@ All 12 prior workspace files matched. Offline exFAT was clean, Ubuntu
 remained default with both selectors clear and recovery
 `b9104e58fb899f42` verified. Visual smoothness remains unassessed.
 
-Next, audit the GGTT entries behind the live range and the ownership
-of any candidate second surface read-only. Fence coverage alone cannot
-authorize reusing backing pages or programming a flip.
+#### Read-only GGTT audit
+
+Base `051567060`. Extend only the private Pro11,2 display diagnostic.
+Compare two reads of the CPU-visible GGTT against the live plane,
+fence 0 and host bridge memory reservations. Check aliases, aperture
+gaps and the capacity for a second 5,175-page surface. The observer
+maps only register and GGTT windows. It never maps stolen RAM, changes
+GPU translations, allocates a second buffer or flips.
+Neither a gap nor an unused fence conveys memory ownership.
 
 Build with `make build/pro112-display/srvros.elf all`. Set
 `SRVROS_PRO112_DISPLAY=1` only for `tools/trial qualify retina` with
 the workspace UUID. Require `pro112-display: v=1 status=observed`, two
-matching snapshots, ten mappings retired and five consecutive frame
-edges. Bound four periods using the first and last timestamp brackets.
+matching display snapshots and five consecutive frame edges. The GGTT
+build must retire all 74 mappings (10 display and 64 table pages).
+Require `pro112-ggtt: v=1 status=observed`, 131,072 reads and two passes.
+The Ubuntu PCI values agree on GGC `0x211`, a 2 MiB table starting at
+`0x7b800000` and 64 MiB stolen memory at `[0x7ba00000, 0x7fa00000)`.
+The three range summaries use aperture page intervals [0, 5175),
+[5175, 8704) and [8704, 65536). Duplicate and alias counts cover only
+stolen pages within this aperture. The remaining GGTT is unobserved.
+The longest invalid run starts outside fence 0, with no ownership
+inferred. Check the firmware map coverage flags independently.
+
+Bound four periods using the first and last timestamp brackets.
 Decode all 32 fence pairs and compare the enabled plane's tiling, stride,
 offset and live address against the CPU view before considering flips.
 

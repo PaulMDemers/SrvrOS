@@ -1104,7 +1104,7 @@ build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(ad
 # Private read-only Pro11,2 kernel. Ordinary images never link this probe.
 PRO112_OBJ := build/pro112-display/main.o build/pro112-display/display.o
 build/pro112-display/main.o: kernel/src/main.c
-build/pro112-display/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-display/display.o: kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc
 $(PRO112_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_DISPLAY -c $(filter %.c,$^) -o $@
@@ -2667,7 +2667,7 @@ build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/
 test-core: test-pro112-display
 test-pro112-display: build/tests/pro112-display$(HOST_EXE)
 	$<
-build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 

@@ -26,6 +26,7 @@ struct edge { uint64_t lo, hi; uint32_t frame, line; };
 struct observation {
     const struct pci_device *gpu;
     uint64_t cr3;
+    bool complete;
     unsigned mapped, retired, samples, edges;
     struct snapshot s[2];
     struct edge edge[5];
@@ -134,6 +135,23 @@ static const char *measure(struct observation *o) {
     return "poll-limit";
 }
 
+static uint64_t page_pa(unsigned i) {
+    return BASE+(i<COUNT(pages) ? pages[i] : 0x200000+4096*(i-COUNT(pages)));
+}
+static const char *map_until(struct observation *o,unsigned limit) {
+    for (unsigned i=o->mapped;i<limit;i++) {
+        uint64_t va=WINDOW+4096*i,pa=page_pa(i),actual;
+        if (vmm_virt_to_phys_in_space(o->cr3,va,&actual)) return "occupied";
+        bool ok=vmm_map_page_in_space(o->cr3,va,pa,VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE);
+        bool present=vmm_virt_to_phys_in_space(o->cr3,va,&actual);
+        if (present || ok) o->mapped++;
+        if (!ok || !present || actual!=pa) return "mapping";
+    }
+    return NULL;
+}
+
+#include "pro112_ggtt.inc"
+
 static const char *observe(struct observation *o,const struct limine_framebuffer *fb,
                            const struct limine_memmap_response *mem) {
     if (!display_profile_is_pro112_board() || !o->cr3 || !timer_reference_ready() ||
@@ -144,14 +162,8 @@ static const char *observe(struct observation *o,const struct limine_framebuffer
     if (surface.pages!=5175 || surface.offset) return surface.offset ? "offset" : view;
     if (g->bar[0]!=0xa0000004 || g->bar[1] || !intel_boot_claim(INTEL_BOOT_OBSERVER,g) ||
         !identity(o)) return "identity";
-    for (unsigned i=0;i<COUNT(pages);i++) {
-        uint64_t va=WINDOW+4096*i,pa=BASE+pages[i],actual;
-        if (vmm_virt_to_phys_in_space(o->cr3,va,&actual)) return "occupied";
-        bool ok=vmm_map_page_in_space(o->cr3,va,pa,VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE);
-        bool present=vmm_virt_to_phys_in_space(o->cr3,va,&actual);
-        if (present || ok) o->mapped++;
-        if (!ok || !present || actual!=pa) return "mapping";
-    }
+    const char *error=map_until(o,COUNT(pages));
+    if (error) return error;
     if (!identity(o)) return "pci-change";
     const char *status=sample(&o->s[0]);
     if (status) return status;
@@ -162,13 +174,14 @@ static const char *observe(struct observation *o,const struct limine_framebuffer
     if (status) return status;
     o->samples++;
     if (!identity(o) || !same(&o->s[0],&o->s[1])) return "unstable";
+    o->complete=!timing;
     return timing ? timing : "observed";
 }
 
 static bool retire(struct observation *o) {
     if (vmm_current_address_space()!=o->cr3) return false;
     for (unsigned n=o->mapped;n;n--) {
-        uint64_t va=WINDOW+4096*(n-1),pa=BASE+pages[n-1],actual;
+        uint64_t va=WINDOW+4096*(n-1),pa=page_pa(n-1),actual;
         if (!vmm_virt_to_phys_in_space(o->cr3,va,&actual) || actual!=pa ||
             !vmm_unmap_page_in_space(o->cr3,va,&actual) || actual!=pa ||
             vmm_virt_to_phys_in_space(o->cr3,va,&actual)) continue;
@@ -205,7 +218,10 @@ bool pro112_display_boot(const struct limine_framebuffer_response *r,const struc
     struct observation o={.gpu=pci_find_by_class(3,0),.cr3=vmm_kernel_address_space()};
     const struct limine_framebuffer *fb=r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
     const char *status=observe(&o,fb,mem);
+    struct ggtt_audit audit={0};
+    const char *result=o.complete ? audit_ggtt(&o,mem,&audit) : "display";
     bool clean=!o.mapped || retire(&o);
     report(&o,clean ? status : "retirement");
+    report_ggtt(&audit,clean ? result : "retirement");
     return clean;
 }

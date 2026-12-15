@@ -11,17 +11,32 @@ static struct limine_framebuffer fb={.address=(void *)0x90000000,.width=2880,.he
 static struct limine_memmap_entry region={.base=BASE,.length=0x400000,.type=LIMINE_MEMMAP_RESERVED};
 static struct limine_memmap_entry *entries[]={&region};
 static struct limine_memmap_response map={.entries=entries,.entry_count=1};
-static uint64_t slot[10],clock_us;
+static uint64_t slot[74],clock_us;
 static unsigned reads,fail_map,fail_unmap,bad_reg,route,drift,fence_reads;
+static struct pci_device host;
+static unsigned mode,ptes;
 static bool board=true,off,wrong,stopped,frozen,skip;
 bool display_profile_is_pro112_board(void){return board;}
 bool timer_reference_ready(void){return true;}
 uint64_t timer_monotonic_us(void){return clock_us+=frozen ? 0 : 5;}
 uint64_t vmm_kernel_address_space(void){return 0x1000;}
 uint64_t vmm_current_address_space(void){return 0x1000;}
-const struct pci_device *pci_find_by_class(uint8_t c,uint8_t s){assert(c==3 && !s);return &gpu;}
+const struct pci_device *pci_find_by_class(uint8_t c,uint8_t s){if(c==6 && !s)return &host;assert(c==3 && !s);return &gpu;}
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
+    if(p==&host) {
+        switch(reg) {
+        case 0:return 0x0d048086;
+        case 8:return 0x06000008;
+        case 0x50:return mode==1 ? 0 : 0x211;
+        case 0xb0:return STOLEN|1;
+        case 0xb4:return TABLE|1;
+        case 0xbc:return TOP|1;
+        default:assert(0);
+        }
+    }
     assert(p==&gpu);
+    if(reg==0x50)return 0x211;
+    if(reg==0x5c)return STOLEN|1;
     switch(reg) {
     case 0:return 0x0d268086;
     case 4:return 0x100002;
@@ -44,7 +59,7 @@ bool vmm_virt_to_phys_in_space(uint64_t cr3,uint64_t va,uint64_t *pa) {
 }
 bool vmm_map_page_in_space(uint64_t cr3,uint64_t va,uint64_t pa,uint64_t flags) {
     unsigned i=index_of(cr3,va);
-    assert(!slot[i] && pa==BASE+pages[i] && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
+    assert(!slot[i] && pa==page_pa(i) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
     if (i+1==fail_map) return false;
     slot[i]=pa;return true;
 }
@@ -62,8 +77,8 @@ uint32_t pro112_test_read(unsigned reg) {
     for(unsigned i=0;i<10;i++) assert(slot[i]==BASE+pages[i]);
     if (bad_reg==reg) return UINT32_MAX;
     if (reg>=0x45400 && reg<=0x4540c) return 1u<<30;
-    if (reg==0x6f400) return ENABLE|(route<<12);
-    if (reg==0x7f008) return 0xc0000018;
+    if (reg==0x6f400) return 0x82010006|(route<<12);
+    if (reg==0x7f008) return 0xc0000008;
     if (reg==0x6f000) return (3039u<<16)|2879;
     if (reg==0x6f00c || reg==0x6f010) return (1851u<<16)|1799;
     if (reg==0x6001c+4096*pipe) return (2879u<<16)|1799;
@@ -72,11 +87,11 @@ uint32_t pro112_test_read(unsigned reg) {
     if (reg>=0x100000 && reg<0x100100 && !(reg&3)) {
         fence_reads++;
         if (reg==0x100000) return 1;
-        if (reg==0x100004) return 0x01fff05b;
+        if (reg==0x100004) return 0x021ff05b;
         return reg==drift && fence_reads>64 ? 1 : 0;
     }
     for(unsigned i=0;i<8;i++) if(reg==base+plane_regs[i])
-        return i==0 ? 0x98004400 : i==2 ? 11776 : 0;
+        return i==0 ? 0x98000400 : i==2 ? 11776 : 0;
     assert(0);return 0;
 }
 static void run(const char *expected,unsigned mapped) {
@@ -91,6 +106,39 @@ static void run(const char *expected,unsigned mapped) {
     if (mapped<10) assert(!reads);
     assert(retire(&o)==!fail_unmap);
     for(unsigned i=0;i<10;i++)assert(!!slot[i]==(fail_unmap==i+1));
+}
+uint32_t pro112_test_pte(unsigned i) {
+    assert(i==ptes%APERTURE && slot[10+i/1024]==BASE+0x200000+4096*(i/1024));
+    ptes++;
+    if (mode==2 && i==19) return UINT32_MAX;
+    if (mode==3 && ptes==2*APERTURE) return 1;
+    if (mode==4) clock_us+=4;
+    if (i<LIVE) return (STOLEN+4096*i)|0x801;
+    if (i==LIVE || i==FENCED) return STOLEN|1;
+    if (i==FENCED+1) return STOLEN|0x11;
+    return 0;
+}
+static void audit_test(unsigned scenario,const char *expected) {
+    struct observation o={.gpu=&gpu,.cr3=0x1000};
+    struct ggtt_audit a={0};
+    mode=scenario;clock_us=ptes=fence_reads=0;
+    assert(!strcmp(observe(&o,&fb,&map),"observed"));
+    if (mode==5) o.s[1].plane[3]=4096;
+    if (mode==6) fail_map=74;
+    if (mode==7) drift=0x1000fc;
+    assert(!strcmp(audit_ggtt(&o,&map,&a),expected));
+    if (!mode) {
+        assert(a.reads==131072 && a.passes==2 && a.unique==LIVE);
+        assert(a.part[0].stolen==LIVE && !a.part[0].breaks && a.part[0].cache_mask==256);
+        assert(a.part[1].live_alias==1 && a.part[2].live_alias==1 && a.part[2].stolen==1);
+        assert(a.start==FENCED+2 && a.longest==APERTURE-a.start);
+        assert(!a.reserved_ram && !a.reserved_table);
+    }
+    if (mode==1 || mode==5 || mode==6) assert(!ptes);
+    if (mode==8) fail_unmap=74;
+    assert(retire(&o)==(mode!=8));
+    for(unsigned i=0;i<74;i++)assert(!!slot[i]==(fail_unmap==i+1));
+    fail_map=drift=0;
 }
 int main(void) {
     assert(intel_boot_select(INTEL_BOOT_OBSERVER));
@@ -110,6 +158,13 @@ int main(void) {
     route=7;run("edp",10);
     for(route=4;route<=6;route++)run("observed",10);
     route=0;run("observed",10);
-    fail_unmap=4;run("observed",10);
+    struct limine_memmap_entry memory={.base=TABLE,.length=TOP-TABLE,.type=LIMINE_MEMMAP_RESERVED};
+    entries[0]=&memory;
+    assert(covered(&map,TABLE,STOLEN) && covered(&map,STOLEN,TOP));
+    memory.type=LIMINE_MEMMAP_USABLE;assert(!covered(&map,TABLE,STOLEN));
+    entries[0]=&region;
+    audit_test(0,"observed");audit_test(1,"bridge");audit_test(2,"ambiguous");
+    audit_test(3,"unstable");audit_test(4,"timeout");audit_test(5,"plane");
+    audit_test(6,"mapping");audit_test(7,"changed");audit_test(8,"observed");
     puts("Pro11,2 display: identity, RO mappings, eDP A/B/C, fences, clock, wrap and cleanup passed");
 }
