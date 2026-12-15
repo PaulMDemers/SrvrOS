@@ -1577,11 +1577,14 @@ For the radio preparation trial, replace `--air-bcm4360` with
 `--air-bcm4360-prepare` when staging and repeat both VM boots. On the
 Air, require the first attach and detach to pass before the driver
 rechecks PCI ownership and attaches again. This profile calls `wlc_up`
-with bus mastering still disabled. It checks radio power and matches
-each posted D11 receive descriptor to a distinct live packet in the
-private pool. Check for `clean_attach=1`, `powered=1`, a nonzero posted
-count, `valid=1` and no surviving mappings, packets, timers or callbacks
-after shutdown. Require the final result
+with bus mastering still disabled. It holds the D11 receive producer
+write while the queue has live buffers. Register reads always return
+physical values. Each staged receive descriptor must match a distinct
+live packet in the private pool at the attempted write and again after
+startup. Require `rx_publish=deferred`, `clean_attach=1`, `powered=1`,
+a nonzero held count, `unchanged=1` and `valid=1`. The nonzero verified,
+staged, mapped RX and unmap counts must agree. No mappings, packets,
+timers or callbacks may survive shutdown. Require the final result
 `air-bcm4360-result: match=1 phase=prepared retired=1 ready=1`.
 This does not test packet transfers, scanning or association.
 
@@ -1610,7 +1613,10 @@ timekeeping and interrupt acknowledgement continue. The periodic timer
 does not switch tasks during this call. The card still cannot bus master
 or signal INTx. Steps 291 through 298 report the first observed core
 operations, including packet setup and return from `wlc_init`. Those
-markers can appear out of order. A blocked bus access or a stall with
+markers can appear out of order. Within step 297, steps 2971 to 2974
+mark 2, 16, 32 and 64 mapped packets. Step 2975 holds a queue update,
+2976 reports a rejection and 2977 reports a verified fill. A verified
+fill does not establish device consumption. A blocked bus access or a stall with
 interrupts disabled may still require a manual restart.
 
 ### USB hot-plug and Files

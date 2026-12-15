@@ -267,6 +267,7 @@ bool air_bcm4360_probe(void) {
     if(probed)return false;
     probed=true;
     phase="watchdog";
+    console_write("air-bcm4360: rx_publish=deferred\n");
     bool tested=bcm4360_watch_test();
     console_printf("air-bcm4360: timer_escape=%u\n",(uint64_t)tested);
     if(!tested)return false;
@@ -316,9 +317,12 @@ void air_bcm4360_result(void) {
         console_printf("air-bcm4360: clean_attach=%u reattached=%u queried=%u error=%u activate=%u up=%u powered=%u radio=%x up_error=%x mpc_error=%x init=%u resets=%u bands=%u channels=%u\n",
             U(probe_passed),U(x->attached),U(x->queried),U(x->error),U(x->activation),U(x->up),U(x->powered),
             U(x->radio),U(x->up_error),U(x->mpc_error),U(x->init_calls),U(x->reset_calls),U(x->bands),U(x->channels));
-        console_printf("air-bcm4360: rings=%u checked=%u rx_ctl=%x rx_index=%x high=%x status=%x tx_enabled=%x posted=%u valid=%u\n",
+        console_printf("air-bcm4360: held=%u requested=%x original=%x verified=%u unchanged=%u\n",
+            U(x->held),U(x->requested),U(x->initial_index),U(x->verified),
+            U(x->held && x->io_checked && x->initial_index==x->rx_index));
+        console_printf("air-bcm4360: rings=%u checked=%u rx_ctl=%x rx_index=%x high=%x status=%x tx_enabled=%x staged=%u valid=%u\n",
             U(x->ring_count),U(x->io_checked),U(x->rx_ctl),U(x->rx_index),U(x->rx_high),U(x->rx_status),
-            U(x->tx_enabled),U(x->posted),U(x->ring_valid));
+            U(x->tx_enabled),U(x->staged),U(x->ring_valid));
         console_printf("air-bcm4360: mapped_rx=%u mapped_tx=%u unmaps=%u active=%u packets=%u allocated=%u peak=%u timers=%u down_pending=%u pending=%u refused=%u detail=%x\n",
             U(x->rx_maps),U(x->tx_maps),U(x->unmaps),U(x->active),U(x->packets),U(x->allocated),
             U(x->peak),U(x->timers),U(x->down_pending),U(x->pending),U(x->refused),U(x->detail));

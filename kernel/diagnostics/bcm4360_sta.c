@@ -29,7 +29,7 @@ struct region { unsigned pa,length; };
 static struct region rings[MAX_RINGS];
 uint32_t g_assert_type;
 enum { PCI=1, GET_REVINFO=98, BAD_CFG=1, BAD_REG, BAD_MAP, NO_SPACE, BAD_FREE,
-       BAD_TIMER, UNEXPECTED_IO, BAD_FORMAT, DELAY_FAILED, BAD_PACKET, POLL_TIMEOUT };
+       BAD_TIMER, UNEXPECTED_IO, BAD_FORMAT, DELAY_FAILED, BAD_PACKET, POLL_TIMEOUT, BAD_QUEUE };
 static void refuse(unsigned code,unsigned detail) {
     if(!result->refused) { result->refused=code; result->detail=detail; }
 }
@@ -61,7 +61,7 @@ static void step(unsigned id,const char *name) {
 static void milestone(unsigned n,const char *name) {
     if(result->step!=9 || (result->milestones&(1u<<n)))return;
     result->milestones|=1u<<n;
-    if(bus->progress)bus->progress(270+n,name);
+    if(bus->progress)bus->progress(n<9?270+n:2942+n,name);
 }
 
 void *osl_memset(void *d,int c,size_t n) {
@@ -260,13 +260,16 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     }
     return true;
 }
+static bool hold_producer(uintptr_t address,unsigned width,unsigned value);
 #define ACCESS(suffix,type) \
 type osl_read##suffix(volatile type *p) { \
     if(!reg_ok((uintptr_t)p,sizeof(type),false))return (type)-1; \
     result->reads++;return *p; \
 } \
 void osl_write##suffix(type v,volatile type *p) { \
-    if(reg_ok((uintptr_t)p,sizeof(type),true)) { result->writes++;*p=v; } \
+    if(reg_ok((uintptr_t)p,sizeof(type),true) && !hold_producer((uintptr_t)p,sizeof(type),v)) { \
+        result->writes++;*p=v; \
+    } \
 }
 ACCESS(b,uint8_t)
 ACCESS(w,uint16_t)
@@ -303,6 +306,10 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     b->mapping=(struct region){pa,n};b->direction=dir;
     milestone(7,"Mapping the first packet");
     result->map_count++;result->active++;
+    if(result->active==2)milestone(9,"Second packet mapped");
+    if(result->active==16)milestone(10,"16 packets mapped");
+    if(result->active==32)milestone(11,"32 packets mapped");
+    if(result->active==64)milestone(12,"64 packets mapped");
     if(dir==2)result->rx_maps++;else result->tx_maps++;
     __atomic_thread_fence(__ATOMIC_RELEASE);
     return pa;
@@ -483,8 +490,74 @@ static bool matched_air(const struct sta_revision *r) {
         r->board==0x117 && r->boardrev==0x2205;
 }
 
-/* Check what D11 was actually programmed to fetch. No enablement of PCI
- * bus mastering is part of this check. Use only arena-relative pointers. */
+/* For the first receive fill there has been no consumption or wrap.
+ * Count from the independent live mapping ledger, then compare the
+ * requested producer, which can be ring-relative or base-adjusted.
+ * A masked subtraction alone would accept unrelated high bits. */
+static bool valid_fill(unsigned low,unsigned tail) {
+    unsigned count=result->active;
+    if(!count || count>=MAX_BUFFERS || result->tx_maps || count!=result->rx_maps ||
+       result->unmaps || (low&15))return false;
+    unsigned length=count*16;
+    if(tail!=length && tail!=low+length && tail!=((low+length)&0x1fff))return false;
+    unsigned i=0;
+    while(i<MAX_RINGS && !inside(low,rings[i].pa,rings[i].length,length))i++;
+    if(i==MAX_RINGS)return false;
+    const uint32_t *desc=(const void *)(bus->pool+(low-bus->physical));
+    bool found[MAX_BUFFERS]={0};
+    for(unsigned at=0;at<count;at++,desc+=4) {
+        unsigned bytes=desc[1]&0x7fff;
+        /* No early table wrap or PCI address extension. */
+        if((desc[0]&(1u<<28)) || (desc[1]&0x30000) || desc[3]!=0x80000000 || !bytes)return false;
+        unsigned j=0;
+        for(;j<MAX_BUFFERS;j++) {
+            const struct buffer *b=&buffers[j];
+            if(b->direction==2 && b->pkt && b->mapping.pa==desc[2] &&
+               b->mapping.length>=bytes && !found[j])break;
+        }
+        if(j==MAX_BUFFERS)return false;
+        found[j]=true;
+    }
+    return true;
+}
+
+/* The packet mapping is a CPU bookkeeping operation. A producer write
+ * makes descriptors visible to the engine. Never issue that write with
+ * live packets in this no-bus-master profile, even for a rejected fill.
+ * All reads (including STA reads of the producer) still hit hardware. */
+static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
+    uintptr_t off=address-(uintptr_t)bus->regs;
+    if(!result->active || off<0x200 || off>=0x380 || (off&0x1c)!=4)return false;
+    unsigned selected=bus->read(0x80);
+    if(selected==window && selected!=0x18001000 && selected!=UINT32_MAX)return false;
+    if(selected!=0x18001000 || selected!=window || off!=0x224 || width!=4 || !starting || result->step!=9 ||
+       (bus->read(4)&0x406)!=0x402) {
+        refuse(BAD_QUEUE,(unsigned)off);
+        return true;
+    }
+    milestone(13,"Holding the receive queue update");
+    volatile uint32_t *d=(void *)bus->regs;
+    unsigned low=d[0x228/4],index=d[0x224/4];
+    if(!result->held) {
+        result->initial_base=low;
+        result->initial_index=index;
+    }
+    result->held++;
+    result->requested=value;
+    bool empty=index==0 || index==low || index==(low&0x1fff) || index==(low&0xfff);
+    if(!empty || low!=result->initial_base || index!=result->initial_index ||
+       d[0x22c/4]!=0x80000000 || !valid_fill(low,value)) {
+        refuse(BAD_QUEUE,value);
+        milestone(14,"Receive queue rejected before publication");
+        return true;
+    }
+    result->verified=result->active;
+    milestone(15,"Receive buffers verified without publishing");
+    return true;
+}
+
+/* Recheck the live ring after startup. Never substitute the held value
+ * for the device register or count staged buffers as transferred. */
 static void inspect_rings(void) {
     if(bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x402)return;
     volatile uint32_t *d=(void *)bus->regs;
@@ -496,30 +569,12 @@ static void inspect_rings(void) {
     result->rx_ctl=d[0x220/4];result->rx_index=d[0x224/4];
     unsigned low=d[0x228/4];
     result->rx_high=d[0x22c/4];result->rx_status=d[0x230/4];
-    if(result->rx_ctl==UINT32_MAX || !(result->rx_ctl&1) || result->rx_high!=0x80000000 ||
-       (low&15) || (result->rx_index&15))return;
-    unsigned length=(result->rx_index-low)&0x1fff;
-    if(!length || length/16>MAX_BUFFERS)return;
-    for(unsigned i=0;i<MAX_RINGS;i++) {
-        if(!inside(low,rings[i].pa,rings[i].length,length))continue;
-        const uint32_t *desc=(const void *)(bus->pool+(low-bus->physical));
-        bool found[MAX_BUFFERS]={0};
-        for(unsigned at=0;at<length/16;at++,desc+=4) {
-            unsigned bytes=desc[1]&0x7fff;
-            if(desc[3]!=0x80000000 || !bytes)return;
-            unsigned j=0;
-            for(;j<MAX_BUFFERS;j++) {
-                const struct buffer *b=&buffers[j];
-                if(b->direction==2 && b->pkt && b->mapping.pa==desc[2] &&
-                    b->mapping.length>=bytes && !found[j])break;
-            }
-            if(j==MAX_BUFFERS)return;
-            found[j]=true;
-            result->posted++;
-        }
-        result->ring_valid=result->posted==result->active && !result->tx_maps;
-        return;
-    }
+    if(!result->held || result->verified!=result->active || !result->verified ||
+       result->rx_ctl==UINT32_MAX || !(result->rx_ctl&1) || result->rx_high!=0x80000000 ||
+       result->rx_status==UINT32_MAX || result->rx_index!=result->initial_index ||
+       low!=result->initial_base || !valid_fill(low,result->requested))return;
+    result->staged=result->active;
+    result->ring_valid=true;
 }
 
 static void prepare_radio(void *wl,void *core,void *iface) {

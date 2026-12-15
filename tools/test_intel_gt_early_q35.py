@@ -95,6 +95,7 @@ def verify_saved(root, expected, desktop):
             assert b"Saving the startup log before checking the card" in start
             assert b"air-bcm4360-checkpoint:" not in start
             assert final.count(b"air-bcm4360: timer_escape=1") == 1
+            assert final.count(b"air-bcm4360: rx_publish=deferred") == 1
             assert b"air-bcm4360-checkpoint: phase=profile clean=0 retired=1" in final
             assert b"init: started pid=" not in final and b"Attaching the driver" not in final
         return

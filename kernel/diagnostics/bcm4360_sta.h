@@ -31,7 +31,8 @@ struct sta_result {
     bool timed_out;
     unsigned bands,channels,radio,init_calls,reset_calls,up_error,mpc_error,down_pending;
     unsigned ring_count,map_count,unmaps,active,rx_maps,tx_maps,packets;
-    unsigned rx_ctl,rx_index,rx_high,rx_status,tx_enabled,ring_valid,posted;
+    unsigned rx_ctl,rx_index,rx_high,rx_status,tx_enabled,ring_valid,staged;
+    unsigned held,requested,initial_index,initial_base,verified;
     bool attached, queried, activation, up, powered, io_checked;
     struct sta_revision rev;
 };

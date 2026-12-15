@@ -116,7 +116,8 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
 }
 unsigned wlc_detach(void *core) { detaches++;return IS("pending"); }
 
-static struct packet *receive;
+static struct packet *receive, *extra[63];
+static unsigned extra_pa[63], extra_count;
 static unsigned rx_pa,ring_length,starts,stops;
 static unsigned long ring_pa;
 static uint32_t *descriptors;
@@ -162,12 +163,39 @@ void wlc_init(void *core) {
     descriptors[1]=IS("length")?2049:2048;
     descriptors[2]=IS("address")?rx_pa+1:rx_pa;
     descriptors[3]=0x80000000;
-    if(IS("repeat"))memcpy(descriptors+4,descriptors,16);
+    if(IS("eot"))descriptors[0]=1u<<28;
+    if(IS("extension"))descriptors[1]|=1u<<16;
+    if(IS("batch") || IS("repeat") || IS("split")) {
+        extra_count=IS("repeat")?1:63;
+        for(unsigned i=0;i<extra_count;i++) {
+            struct packet *pkt=extra[i]=osl_pktget(core,2048);
+            assert(pkt);
+            extra_pa[i]=osl_dma_map(core,osl_pktdata(core,pkt),2048,2,pkt,NULL);
+            assert(extra_pa[i]);
+            uint32_t *entry=descriptors+4*(i+1);
+            memcpy(entry,descriptors,16);
+            if(!IS("repeat"))entry[2]=extra_pa[i];
+        }
+    }
     uint32_t *regs=(void *)(bars+(REG-RAM));
     regs[0x220/4]=1;
-    regs[0x224/4]=IS("repeat")?32:16;
+    unsigned initial=IS("stalequeue")?16:0;
+    regs[0x224/4]=initial;
     regs[0x228/4]=IS("outside")?ring_pa-8192:ring_pa;
     regs[0x22c/4]=IS("high")?0:0x80000000;
+    unsigned ptr=16*(1+extra_count);
+    if(IS("batch"))ptr+=ring_pa;
+    if(IS("forged"))ptr+=0x4000;
+    if(IS("split"))ptr=32;
+    if(IS("partialptr"))osl_writew(ptr,(void *)(regs+0x224/4));
+    else if(IS("otherqueue"))osl_writel(ptr,regs+0x264/4);
+    else if(IS("txqueue"))osl_writel(ptr,regs+0x204/4);
+    else if(!IS("missing"))osl_writel(ptr,regs+0x224/4);
+    /* A hardware-visible update before BME is the failure being modeled. */
+    assert(osl_readl(regs+0x224/4)==initial && !regs[0x264/4] && !regs[0x204/4]);
+    if(IS("drift"))regs[0x224/4]=ptr;
+    if(IS("corrupt"))descriptors[2]++;
+    if(IS("moved"))regs[0x228/4]+=16;
 }
 int wlc_up(void *core) {
     assert(detaches==1 && calls==2 && controller==core);
@@ -179,6 +207,10 @@ int wlc_up(void *core) {
 unsigned wlc_down(void *core) {
     stops++;
     if(receive) {
+        for(unsigned i=0;i<extra_count;i++) {
+            osl_dma_unmap(core,extra_pa[i],2048,2);
+            osl_pktfree(core,extra[i],false);
+        }
         if(IS("mismatch"))osl_dma_unmap(core,rx_pa,2048,1);
         osl_dma_unmap(core,rx_pa,2048,2);
         osl_pktfree(core,receive,false);
@@ -214,7 +246,7 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare();
     }
     assert(!air_bcm4360_probe());
-    assert(!maps && (passed && retired)==(IS("ok") || IS("attach")));
+    assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach")));
     assert(!watching);
     if(IS("noirq") || IS("board") || IS("profile") || IS("cycle"))assert(!calls && !writes);
     else {
@@ -232,11 +264,13 @@ int main(int argc,char **argv) {
                 if(IS("poll"))assert(radio_result.callbacks==4000000);
                 if(IS("deadline"))assert(radio_result.callbacks==256);
             }
-            if(IS("ok")) {
+            if(IS("ok") || IS("batch")) {
+                unsigned count=IS("batch")?64:1;
+                assert(radio_result.held==1 && radio_result.verified==count && radio_result.rx_index==0);
                 assert(radio_result.powered && radio_result.up && radio_result.init_calls==1);
-                assert(radio_result.rx_maps==1 && radio_result.unmaps==1 && radio_result.posted==1);
+                assert(radio_result.rx_maps==count && radio_result.unmaps==count && radio_result.staged==count);
                 assert(!radio_result.packets && !radio_result.allocated && !radio_result.timers);
-                assert(radio_result.milestones==0x1f6 && radio_result.object_writes==1);
+                assert(radio_result.milestones==(IS("batch")?0xbff6:0xa1f6) && radio_result.object_writes==1);
                 assert(radio_result.ring_valid && radio_result.reclaimed==1 && radio_result.channels==34);
             }
             assert(retired!=IS("restore"));

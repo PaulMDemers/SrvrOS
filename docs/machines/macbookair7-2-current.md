@@ -55,7 +55,16 @@ left allocated. The operator saw step 29 after the second attach and
 reset. No final log was saved. That step preceded `wlc_init` but had no
 matching return marker. Ubuntu reconnected. The next trial checks a
 timer escape before probing the card and reports operations within step
-29. Radio startup, packet transfers, association and IP remain open.
+29.
+
+Release `0050ef712602d074` passed the timer self-test and saved another
+clean attach. The operator saw step 297 on the Air. That marker follows
+validation of the first packet mapping, before the rest of the receive
+queue is built. No exit log was saved. Ubuntu recovered with wl connected.
+The next trial holds the receive producer update inside the adapter,
+checks the queue twice and leaves PCI bus mastering disabled. Whether
+the controller stalled on queue publication remains unconfirmed. Radio
+startup, packet transfers, association and IP remain open.
 
 ## USB hot-plug and removable media
 
