@@ -3,6 +3,23 @@
 Updated 2026-12-15 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Internal Wi-Fi on the 2017 Air
+
+Branch `device/macbookair7-2/bcm4360` starts at `a00f1e526` with the
+Batch 2 app pin. Ubuntu reports Broadcom BCM4360 at 03:00.0, PCI
+`14e4:43a0` revision 03, subsystem `106b:0117`. BAR0 spans 32 KiB at
+`c1200000` and BAR2 spans 2 MiB at `c1000000`. Ubuntu uses wl
+6.30.223.271 (r587334). Its private revision ioctl returned EOPNOTSUPP.
+
+The first checkpoint is an opt-in Air kernel and automated return with
+device identity, PCI ownership, a local Broadcom STA platform adapter
+and a bounded attach test. Keep the live Ubuntu interface up, exclude
+vendor bytes from Git and default builds, and verify bus mastering stays
+off before proceeding to DMA. Reuse Pro8,1's PCI retirement checks and
+Pro12,1's inventory experience. Their BCM4331 and BCM43602 radios have
+different programming interfaces. PR #590 covers USB adapter selection.
+No internal radio or connectivity result is accepted yet.
+
 ## USB hot-plug and removable media
 
 Branch `device/macbookair7-2/usb-hotplug` starts from `c8f4ee4d8` and pairs
