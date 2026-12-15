@@ -193,7 +193,51 @@ def pro121_backing(text, layout):
                 ownership_verified=False,flip_allowed=False)
 
 
-def pro121_session(text, release, require_ggtt=False):
+def pro121_fences(text, backing):
+    lines=[line for line in text.splitlines() if line.startswith('pro121-fences:')]
+    if (backing['matching_fences']!=1 or any(
+            row['stolen']!=4000 or row['tail_stolen']!=128 or not row['contiguous']
+            for row in backing['samples']) or not 5<=len(lines)<=36
+            or lines[0]!='pro121-fences: begin read-only'):
+        raise ValueError('missing Pro12,1 fence evidence')
+    summary=re.fullmatch(r'pro121-fences: complete=1 reason=([0567]) enabled=(\d+) primary=(\d+) '
+                         r'entries=(\d+) usable=(\d+) longest=(\d+) readers=(\d+) aux=(\d+) maps=(\d+) retained=0 '
+                         r'first=(\d+) span=4160 fenced=1 writes=0 ownership=none',lines[-1])
+    if not summary:
+        raise ValueError('incomplete fence audit')
+    reason,count,primary,entries,usable,longest,readers,aux,maps,first=map(int,summary.groups())
+    if (count!=len(lines)-4 or entries not in (262144,524288,1048576) or maps!=40+2*entries//512
+            or readers>39 or aux>7 or usable>=131072 or (usable and usable%256)):
+        raise ValueError('invalid fence totals')
+    windows={}
+    for line in lines[1:-3]:
+        row=re.fullmatch(r'pro121-fences: index=(\d+) first=(\d+) end=(\d+) pitch=(\d+) y=([01])',line)
+        if not row:
+            raise ValueError('invalid fence record')
+        index,start,end,pitch,y=map(int,row.groups())
+        if (not max(windows,default=-1)<index<32 or not start<end<=entries or not 0<pitch<=262144
+                or pitch%128 or any(start<w['end'] and w['first']<end for w in windows.values())):
+            raise ValueError('invalid fence boundary')
+        windows[index]=dict(first=start,end=end,pitch=pitch,y=y)
+    w=windows.get(primary)
+    if not w or w['first'] or w['end']<4128 or w['pitch']!=10240 or w['y']:
+        raise ValueError('primary fence mismatch')
+    for n,line in enumerate(lines[-3:-1]):
+        row=re.fullmatch(rf'pro121-fences: pass={n} us=(\d+) reads=(\d+)',line)
+        if not row or not 0<int(row[1])<=1500000 or int(row[2])!=3*entries+298:
+            raise ValueError('invalid table pass')
+    if (reason!=(5 if not usable else 6 if readers or aux else 0 if first else 7)
+            or longest>min(65536-w['end'] if w['end']<=65536 else 0,max(0,usable-1))
+            or (reason==7 and longest>=4160)
+            or first and (longest<4160 or first%64 or first+4160>65536 or usable<4161 or
+                          any(first<v['end'] and v['first']<first+4160 for v in windows.values()))):
+        raise ValueError('invalid prospective span')
+    return dict(windows=windows,primary=primary,entries=entries,reason=reason,usable_limit_pages=usable,
+                longest_run_pages=longest,reader_mismatches=readers,aux=aux,candidate_page=first or None,span_pages=4160,
+                ownership_verified=False,flip_allowed=False)
+
+
+def pro121_session(text, release, require_ggtt=False, require_fences=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -208,10 +252,16 @@ def pro121_session(text, release, require_ggtt=False):
     if not result or not result['observation_complete']:
         raise ValueError('incomplete Pro12,1 observation')
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
-    if mode or require_ggtt or 'pro121-ggtt:' in text:
+    fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
+    scan=fences or require_fences or 'pro121-fences:' in text
+    if scan or mode or require_ggtt or 'pro121-ggtt:' in text:
         if mode!=['srvros.pro121-ggtt=read-only']:
             raise ValueError('expected read-only Pro12,1 GGTT profile')
         result['backing_observation']=pro121_backing(text,result['inherited_layout'])
+    if scan:
+        if fences!=['srvros.pro121-fences=read-only']:
+            raise ValueError('expected read-only Pro12,1 fence profile')
+        result['fence_observation']=pro121_fences(text,result['backing_observation'])
     return result
 
 
@@ -221,13 +271,14 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or (args.require_ggtt and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

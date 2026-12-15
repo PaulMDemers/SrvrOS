@@ -523,6 +523,7 @@ static void census_fault(unsigned e,unsigned i) {
 }
 #endif
 
+static bool fence_mode,fence_alias,fence_drift,fence_short,fence_reserved;
 static bool firmware_ok,clock_ok,alias,malformed,reporting,backing_mode,translation_gap,dma_unmap_fail;
 static struct pci_device devices[4];
 static struct acpi_table_info dsdt,extra_dmar;
@@ -577,7 +578,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
 #ifdef SRVROS_INTEL_BLITTER_TRIAL
     if(d==&devices[3]){switch(off){case 0:return 0x160c8086;case 4:return 0x00100006;case 8:return 0x04030001;case 0x34:return 0x40;case 0x40:return 0x00030001;case 0x44:return reader_calls>27 && (!strcmp(engine_mode,"blit-audio-change") || !strcmp(engine_mode,"blit-off-audio-change"))?0:3;default:return 0;}}
 #endif
-    if(d==&devices[2]){switch(off){case 0:return 0x16048086;case 0x50:return window_mode?0x2c0:0x140;case 0xb0:return window_mode?0x8c000001:0x90000001;case 0xb4:return window_mode?0x8b800001:0x8fe00001;case 0xbc:return window_mode?0x90000001:0x92000001;default:return 0;}}
+    if(d==&devices[2]){switch(off){case 0:return 0x16048086;case 0x50:return window_mode?0x2c0:fence_mode?0x241:0x140;case 0xb0:return window_mode?0x8c000001:0x90000001;case 0xb4:return window_mode?0x8b800001:0x8fe00001;case 0xbc:return window_mode?0x90000001:fence_mode?0x94000001:0x92000001;default:return 0;}}
     if(d==&devices[1])return off==0?0x9cc38086:0;
     switch(off) {
     case 0:return pro121_fixture?0x162b8086:0x16268086;case 4:return 0x00100006;case 8:return 0x03000009;
@@ -599,7 +600,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
 #endif
         return gt_bad_pci?UINT32_MAX:gt_mode?0x12345000:0;case 0xe8:return gt_mode?0x8000:0;
     case 0x10:return 0xc0000004;case 0x18:return 0xb000000c;case 0x2c:return pro121_fixture?0x013f106b:0x011b106b;
-    case 0x50:return window_mode?0x2c0:0x140;case 0x5c:return window_mode?0x8c000001:0x90000001;
+    case 0x50:return window_mode?0x2c0:fence_mode?0x241:0x140;case 0x5c:return window_mode?0x8c000001:0x90000001;
 #if defined(SRVROS_INTEL_REQUESTER_AUDIT) || defined(SRVROS_INTEL_HELD_REQUESTER) || defined(SRVROS_INTEL_SOURCE_REQUESTER)
     case 0x34:return 0x90;case 0x90:return 0x0000d005;case 0xd0:return 0x0002a401;
     case 0xa4:return 0x03060013;
@@ -952,13 +953,19 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
         if(handoff_drift && i==15)entry^=4096;
         *value=(uint32_t)(entry>>((off&4)?32:0));mmio_reads++;return true;
     }
+    if(fence_mode && (off==0x1082c0 || (off<0x100000 && !intel_capture_offset_allowed(off)))) {
+        *value=off==0x1082c0 && !fence_reserved?0x93f00007:0;
+        mmio_reads++;return true;
+    }
     if(pro121_tables && off>=0x100000) {
         uint64_t raw;
-        if(off<0x100100)raw=off<0x100008?((uint64_t)(16384000-4096+79)<<32)|1:0;
+        if(off<0x100100)raw=off<0x100008?((uint64_t)((fence_mode && !fence_short?33554432:16384000)-4096+79)<<32)|1:0;
         else {
-            assert(off>=0x800000 && off<0x800000+4128*8);
+            assert(off>=0x800000 && off<0x800000+(fence_mode?262144:4128)*8);
             unsigned i=(off-0x800000)/8;
-            raw=i<4000?0x90000001ull+4096ull*i:0;
+            if(fence_alias && i==200000)i=8192;
+            if(fence_drift && i==8192 && mmio_reads>800000)i++;
+            raw=fence_mode?(i<8192+4160?0x90001001ull+4096ull*i:0):i<4000?0x90000001ull+4096ull*i:0;
         }
         *value=(uint32_t)(raw>>((off&4)?32:0));mmio_reads++;return true;
     }
@@ -1050,19 +1057,31 @@ static void reset(void) {
         .memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,.green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
 }
 int main(int argc,char **argv) {
-    if(argc==2 && !strcmp(argv[1],"--pro121-ggtt")) {
+    if(argc==2 && (!strcmp(argv[1],"--pro121-ggtt") || !strncmp(argv[1],"--pro121-fence",14))) {
+        fence_mode=strcmp(argv[1],"--pro121-ggtt")!=0;
+        fence_alias=!strcmp(argv[1],"--pro121-fence-alias");
+        fence_drift=!strcmp(argv[1],"--pro121-fence-drift");
+        fence_short=!strcmp(argv[1],"--pro121-fence-short");
+        fence_reserved=!strcmp(argv[1],"--pro121-fence-reserved");
         reset();pro121_fixture=pro121_tables=backing_mode=reporting=true;
+        if(fence_mode)stolen_region.length=0x4000000;
         devices[0].device_id=0x162b;memory.entry_count=3;
         frame.width=2560;frame.height=1600;frame.pitch=10240;
-        pro121_display_observe(&frame,pro121_check,pro121_check);
+        pro121_display_observe(&frame,pro121_check,pro121_check,fence_mode);
         assert(!attempted && !backing_attempted && !intel_display_probe_report());
-        assert(mmio_reads==116+2*(3*4128+212) && map_calls==43 && unmap_calls==43);
+        if(fence_mode) {
+            assert(map_calls==unmap_calls);
+            if(!fence_drift && !fence_short) {
+                assert(mmio_reads==116+2*(3*4128+212)+2*(3*262144+298));
+                assert(map_calls==43+40+1024);
+            }
+        } else assert(mmio_reads==116+2*(3*4128+212) && map_calls==43 && unmap_calls==43);
         return 0;
     }
     if(argc==2 && !strcmp(argv[1],"--pro121-report")) {
         reset();pro121_fixture=true;reporting=true;devices[0].device_id=0x162b;
         frame.width=2560;frame.height=1600;frame.pitch=10240;
-        pro121_display_observe(&frame,pro121_check,NULL);
+        pro121_display_observe(&frame,pro121_check,NULL,false);
         assert(!attempted && !intel_display_probe_report());
         assert(mmio_reads==116 && map_calls==9 && unmap_calls==9);
         return 0;

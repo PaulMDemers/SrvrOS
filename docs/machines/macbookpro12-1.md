@@ -964,3 +964,43 @@ second surface, determine the full active fence boundaries and exclude
 aliasing with the image, tail and other display readers. This capture
 establishes neither exclusive ownership nor space for a second frame.
 Page flipping remains disabled.
+
+### Read-only fence and second surface survey
+
+Stage with `--pro121-fences` and the desktop volume. Check the returned
+boot log with `tools/intel_display_capture.py --pro121 --require-fences`,
+the expected `--release` and `--log`. This profile retains the RAM desktop,
+AHCI pin checks and fenced BCM43602 engine inventory. It requires the
+previous display and GGTT observations on the same boot.
+
+Fence windows use 4 KiB GPU pages, first inclusive and end exclusive.
+The encoded last page is inclusive, following the
+[Linux i915 Gen6+ fence encoding](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt_fencing.c#L58-L88).
+Check all 32 slots and reject overlapping or malformed windows. Require
+one X-tiled window at zero covering the image and translation tail at
+a 10240-byte pitch. Protect its full extent, including any padding.
+
+Two bounded passes read every GGTT entry through one temporary read-only
+BAR mapping at a time. Each pass checks the original 4128 entries exactly,
+brackets the walk with endpoint, route, reader, reservation and fence
+checks and counts all present mappings of each graphics-reserved page.
+The first 65536 entries must also agree exactly between passes. Other
+entries contribute to duplicate detection only. The scan never follows a
+translation to read pixels. The time limit is 1.5 seconds per pass.
+
+A prospective range needs 4000 image pages plus 128 translations rounded
+up to 4160 pages (16.25 MiB), aligned to 64 pages. Require contiguous
+present-only mappings outside every enabled fence with exactly one
+reference per page in each pass. Exclude the first graphics page and
+the upper firmware reservation. `longest` measures an aligned run under
+these mapping constraints. A reader or auxiliary conflict suppresses
+the candidate even if such a run exists.
+
+For a complete scan, reason 0 reports a numerical candidate, 5 means
+reservation evidence was insufficient, 6 indicates reader or auxiliary
+state and 7 means no qualifying run fit. Incomplete scans include bounds
+or prerequisites (1), inconsistent observations (2), clock or budget (3),
+read failure (4) and mapping retirement failure (8). Keep the raw log on
+any refusal. All outcomes leave ownership unverified. Firmware use, CPU
+aliases, DMA exclusion, cache policy and tiled access still need separate
+proof before any reservation, write or flip. No native acceptance yet.

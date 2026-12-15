@@ -1,5 +1,5 @@
 #include <stddef.h>
-#include "pro121_backing.h"
+#include "pro121_fences.h"
 /* BDW PRM Memory Views pp7,15,44-45; Linux 028ef9c96e96 i915 fence/PTE
  * definitions. GGTT is read through BAR0+8MiB, never through stolen RAM. */
 /* Exact FNV-1a over one little-endian64-bit word. Four zero upper bytes
@@ -27,18 +27,25 @@ static bool endpoint_equal(const struct intel_backing_endpoint *a,const struct i
     for(unsigned i=0;i<8;i++)if(a->config[i]!=b->config[i])return false;
     return true;
 }
-struct reader {const struct intel_backing_io *io;struct intel_backing_result *r;uint32_t page;bool mapped;unsigned limit;};
+struct reader {const struct intel_backing_io *io;struct intel_backing_result *r;uint32_t page;bool mapped;unsigned limit;bool extended;};
 static bool retire(struct reader *a) {
     if(!a->mapped)return true;
     if(!a->io->unmap(a->io->ctx)){a->r->retained=1;a->r->status=6;return false;}
     a->mapped=false;return true;
 }
+static const uint32_t offsets[]={0x180,0x19c,0x1ac,0x1b0,0x1bc,0x080,0x084,0x0ac,0x280,0x29c,0x2ac,0x2b0,0x2bc};
+static const uint32_t extra[]={0x1082c0,0x43208,0x6f800,0x6f840};
 static bool word(struct reader *a,struct intel_backing_sample *s,uint32_t offset,uint32_t *v) {
     uint32_t page=offset&~4095u;
     bool allowed=offset>=0x100000 && offset<0x100100;
     allowed|=offset>=0x45400 && offset<=0x4540c;
     allowed|=offset==0x6001c || offset==0x70180 || offset==0x70188 || offset==0x7019c || offset==0x701a4 || offset==0x701ac;
     allowed|=offset>=0x800000+(a->r->offset/4096)*8 && offset<0x800000+(a->r->offset/4096+a->limit)*8;
+    if(a->extended && !allowed) {
+        for(unsigned i=0;i<4;i++)allowed|=offset==extra[i];
+        if(offset>=0x70000 && offset<0x73000)
+            for(unsigned i=0;i<13;i++)allowed|=(offset&4095)==offsets[i];
+    }
     if(!allowed || (offset&3))return false;
     if(!a->mapped || a->page!=page) {
         if(!retire(a))return false;
@@ -133,7 +140,7 @@ static bool observe_backing(struct intel_backing_result *r,const struct intel_ca
        (pro && initial.fb_pages!=PRO121_IMAGE) ||
        (initial.fb_entry_type!=1 && initial.fb_entry_type!=7) || initial.fb_entry_base>UINT64_MAX-initial.fb_entry_length || initial.fb_entry_base>f->physical ||
        initial.fb_entry_length< f->physical-initial.fb_entry_base+f->pitch*f->height)return false;
-    struct reader a={io,r,0,false,limit};
+    struct reader a={io,r,0,false,limit,false};
     r->status=4;
     for(unsigned n=0;n<2;n++) {
         struct intel_backing_sample *s=&r->sample[n];s->begin_us=io->now(io->ctx);
@@ -211,16 +218,25 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
     return observe_backing(r,c,io,pairs,NULL);
 }
 
-bool pro121_read_backing(struct pro121_backing *pro,const struct intel_capture_result *c,
+bool pro121_read_for_scan(struct pro121_backing *pro,const struct intel_capture_result *c,
                          const struct intel_backing_io *io) {
     if(!pro)return false;
     for(unsigned n=0;n<2;n++)pro->tail_present[n]=pro->tail_stolen[n]=0;
-    bool ok=observe_backing(&pro->audit,c,io,NULL,pro);
+    return observe_backing(&pro->audit,c,io,NULL,pro);
+}
+void pro121_clear_words(struct pro121_backing *pro) {
     /* Physical addresses are needed only for exact two-pass comparison. */
     volatile uint64_t *scratch=pro->words;
     for(unsigned i=0;i<PRO121_TOTAL;i++)scratch[i]=0;
+}
+bool pro121_read_backing(struct pro121_backing *pro,const struct intel_capture_result *c,const struct intel_backing_io *io) {
+    if(!pro)return false;
+    bool ok=pro121_read_for_scan(pro,c,io);
+    pro121_clear_words(pro);
     return ok;
 }
 bool intel_display_backing(struct intel_backing_result *r,const struct intel_capture_result *c,const struct intel_backing_io *io) {
     return intel_display_backing_batched(r,c,io,0);
 }
+
+#include "pro121_fences.inc"

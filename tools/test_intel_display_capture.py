@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences
 
 
 class CaptureTests(unittest.TestCase):
@@ -26,6 +26,31 @@ class CaptureTests(unittest.TestCase):
         for bad in (self.text,text.replace('linear_relation=1','linear_relation=0'),text.replace('pitch=10240','pitch=6144'),text.replace('maps=9','maps=8')):
             with self.assertRaises(ValueError):
                 capture_result(bad,pro121=True)
+
+    def test_pro121_fence_scan(self):
+        root=Path(__file__).resolve().parents[1]
+        exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
+        def fixture(suffix):
+            text=subprocess.check_output([str(exe),'--pro121-fence'+suffix],text=True)
+            return text,pro121_backing(text,capture_result(text,pro121=True)['inherited_layout'])
+        text,b=fixture('s')
+        report=pro121_fences(text,b)
+        self.assertEqual(report['windows'],{0:dict(first=0,end=8192,pitch=10240,y=0)})
+        self.assertEqual(report['candidate_page'],8192)
+        self.assertFalse(report['flip_allowed'] or report['ownership_verified'])
+        for old,new in [('end=8192','end=8193'),('first=8192','first=8193'),('maps=1064','maps=1063'),
+                        ('pass=1 us=', 'pass=0 us='),('writes=0','writes=1'),('fenced=1','fenced=0')]:
+            with self.assertRaises(ValueError):
+                pro121_fences(text.replace(old,new),b)
+        for mode,reason in [('-alias',7),('-reserved',5)]:
+            report=pro121_fences(*fixture(mode))
+            self.assertIsNone(report['candidate_page'])
+            self.assertEqual(report['reason'],reason)
+        for mode in ('-short','-drift'):
+            bad,b=fixture(mode)
+            self.assertIn('complete=0',bad)
+            with self.assertRaises(ValueError):
+                pro121_fences(bad,b)
 
     def test_pro121_ggtt(self):
         root=Path(__file__).resolve().parents[1]
