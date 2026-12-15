@@ -18,6 +18,10 @@ def check(program, args, accept):
 trial, normal = sys.argv[1:]
 attach = recipe(boot.AIR_BCM4360)
 home = recipe(boot.AIR_HOME)
+prepare = recipe(boot.AIR_BCM4360_PREPARE)
+check(normal, prepare, False)
+check(trial, prepare, True)
+check(trial, prepare+" srvros.bcm4360=attach", False)
 check(normal, home, True)
 check(normal, attach, False)
 check(trial, attach, True)

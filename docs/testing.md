@@ -1561,7 +1561,7 @@ calls the actual chip matcher and attaches to a synthetic absent card.
 Both Q35 boots must refuse at `phase=profile`, save one session, unmount
 and return without opening Home. Use the Air observer return workflow
 only after those checks. The physical trial is unattended and uses no
-network credentials. It does not call `wlc_up`, publish packet DMA or
+network credentials. The attach-only profile does not call `wlc_up`, publish packet DMA or
 enable radio interrupts. The adapter retains ownership of both BAR
 mappings and a bounded pool through the synchronous attach and detach.
 PCI bus mastering remains disabled after the card is claimed.
@@ -1572,6 +1572,18 @@ and the revision receipt with zero error, denied operations, live allocations
 and pending callbacks. This only accepts attach and release. If the screen
 stops, photograph the last message before restarting into Ubuntu.
 A chip match alone cannot establish D11 revision, DMA, association or IP.
+
+For the radio preparation trial, replace `--air-bcm4360` with
+`--air-bcm4360-prepare` when staging and repeat both VM boots. On the
+Air, require the first attach and detach to pass before the driver
+rechecks PCI ownership and attaches again. This profile calls `wlc_up`
+with bus mastering still disabled. It checks radio power and matches
+each posted D11 receive descriptor to a distinct live packet in the
+private pool. Check for `clean_attach=1`, `powered=1`, a nonzero posted
+count, `valid=1` and no surviving mappings, packets, timers or callbacks
+after shutdown. Require the final result
+`air-bcm4360-result: match=1 phase=prepared retired=1 ready=1`.
+This does not test packet transfers, scanning or association.
 
 ### USB hot-plug and Files
 

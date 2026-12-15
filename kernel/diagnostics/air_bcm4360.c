@@ -16,10 +16,13 @@ static uint64_t aperture;
 static const uint64_t aperture=0xffffc001f0000000ull;
 #endif
 static const struct pci_device *card;
-static struct sta_result air_result;
+static struct sta_result air_result,radio_result;
+static bool preparing, probe_passed;
 static const char *phase="not-run";
 static unsigned chip, erom, command, cap_pm, cap_pcie, power, config_refused, refused_value;
 static bool matched, retired=true, passed;
+static unsigned pcie2, wrapper_pages, translated, rom_words, rejected, cap_header;
+static unsigned rom_component, rom_descriptor, rom_revision;
 static uint64_t elapsed;
 
 /* Only the BAR window registers can change. Never forward a write to PCI
@@ -29,7 +32,74 @@ static uint32_t original[sizeof windows/sizeof *windows];
 static bool changed[sizeof windows/sizeof *windows];
 
 static unsigned cfg_read(unsigned offset) { return pci_read_config32(card,offset); }
+/* Decode the BCMA interconnect ROM before trusting a wrapper address.
+ * Each optional 64-bit address and size word belongs to the descriptor
+ * before it, even when it happens to resemble a core or a terminator. */
+static bool read_layout(const volatile uint32_t *rom,unsigned count) {
+    unsigned id=0, cores=0, pages=0, gen2=0;
+    bool common=false, d11=false;
+    rom_words=0;
+    while(rom_words<count) {
+        unsigned w=rom[rom_words++];
+        rom_descriptor=w;
+        if(w==15) {
+            if(!common || !d11 || !gen2 || (pages&3)!=3)return false;
+            pcie2=gen2;
+            wrapper_pages=pages;
+            return true;
+        }
+        if(!(w&1))return false;
+        if((w&15)==1) {
+            if(rom_words>=count)return false;
+            unsigned b=rom[rom_words++];
+            rom_component=w;rom_revision=b;
+            if((b&15)!=1 || ++cores>32)return false;
+            id=(w>>20)==0x4bf?(w>>8)&0xfff:0;
+            if(id==0x83c) {
+                if(gen2)return false;
+                gen2=b>>24;
+            }
+            if(id==0x812 && b>>24!=42)return false;
+            continue;
+        }
+        if(!cores)return false;
+        if((w&15)==3)continue;
+        if((w&7)!=5)return false;
+        bool page=!(w&0x30);
+        if(w&8) {
+            if(rom_words>=count)return false;
+            if(rom[rom_words++])page=false;
+        }
+        if((w&0x30)==0x30) {
+            if(rom_words>=count)return false;
+            unsigned size=rom[rom_words++];
+            if(size&8) {
+                if(rom_words>=count)return false;
+                rom_words++;
+            }
+        }
+        if(!page)continue;
+        unsigned addr=w&~4095u;
+        if(!(w&0xfc0)) {
+            if(id==0x800 && addr==COMMON)common=true;
+            if(id==0x812 && addr==COMMON+4096)d11=true;
+        }
+        if((w&0x80) && addr>=0x18100000 && addr<0x18120000)
+            pages|=1u<<((addr-0x18100000)/4096);
+    }
+    return false;
+}
+
 static bool cfg_write(unsigned offset,unsigned value) {
+    /* STA can request the legacy WIN2 during enumeration. On the Air
+     * PCIe capability space starts there. Only translate actual BCMA
+     * wrapper selections to the verified Gen2 WIN2 at 0x70. Capability
+     * reads still see the real header. */
+    if(offset==0xac && cap_pcie==0xac && pcie2 && value>=0x18100000 &&
+       value<0x18120000 && !(value&4095) && (wrapper_pages&(1u<<((value-0x18100000)/4096)))) {
+        offset=0x70;
+        translated++;
+    }
     if(cfg_read(offset)==value)return true;
     for(unsigned i=0;i<sizeof windows/sizeof *windows;i++) {
         if(offset!=windows[i] || original[i]==UINT32_MAX)continue;
@@ -38,7 +108,7 @@ static bool cfg_write(unsigned offset,unsigned value) {
         pci_write_config32(card,offset,value);
         return cfg_read(offset)==value;
     }
-    if(!config_refused) { config_refused=offset;refused_value=value; }
+    if(!rejected++) { config_refused=offset;refused_value=value; }
     return false;
 }
 
@@ -71,7 +141,8 @@ static bool capabilities(void) {
         }
         pos=pci_read_config8(card,pos+1);
     }
-    if(!cap_pm || !cap_pcie)return false;
+    if(cap_pm!=0x48 || cap_pcie!=0xac)return false;
+    cap_header=cfg_read(cap_pcie);
     /* WIN2 has a different location on PCIe Gen2 chips. Reject any
      * layout in which an allowed selector overlaps a standard capability. */
     for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)
@@ -94,6 +165,12 @@ static bool fence(unsigned target) {
     return pci_read_config16(card,4)==target && drained();
 }
 
+static bool restore_windows(void) {
+    bool ok=true;
+    for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)
+        if(changed[i] && !cfg_write(windows[i],original[i]))ok=false;
+    return ok;
+}
 static void attach(void) {
     uint64_t pool=pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
     phase="pool";
@@ -107,15 +184,28 @@ static void attach(void) {
         console_write("BCM4360  Checking the driver and board revision with DMA disabled.\n");
         console_sync();
         uint64_t start=timer_monotonic_us();
-        passed=sta_attach(&ops,&air_result);
+        probe_passed=sta_attach(&ops,&air_result);
+        passed=probe_passed;
         elapsed=timer_monotonic_us()-start;
         phase=passed?"detached":"attach";
+        if(preparing && probe_passed) {
+            passed=false;
+            phase="recheck";
+            if(restore_windows() && identity(card) && (cfg_read(4)&0x406)==0x402 &&
+               cfg_read(cap_pcie)==cap_header && drained()) {
+                console_write("BCM4360  Attach passed. Checking radio startup with PCI DMA disabled.\n");
+                console_sync();
+                passed=sta_prepare(&ops,&radio_result);
+                phase=passed?"prepared":"radio";
+            }
+        }
     }
     if(!(pci_read_config16(card,4)&MASTER) && drained())pmm_free_frame_range(pool,ARENA);
     else retired=false; /* quarantine until reset */
 }
 
-void air_bcm4360_probe(void) {
+void air_bcm4360_probe(bool prepare) {
+    preparing=prepare;
     phase="profile";
     matched=sta_matches(0x14e4,0x43a0);
     if(!matched || !display_profile_is_air72_board())return;
@@ -153,12 +243,12 @@ void air_bcm4360_probe(void) {
             volatile uint32_t *cc=(void *)(aperture+REG-RAM);
             chip=cc[0];erom=cc[0xfc/4];
             phase="silicon";
-            if((chip&0xffff)==0x4360 && erom>=0x18100000 && erom<0x18200000 && !(erom&4095) &&
+            if(chip==0x15034360 && erom==0x1810a000 && cfg_write(WINDOW,erom) &&
+               read_layout(cc,256) &&
                cfg_write(WINDOW,original[0]) && identity(card) &&
                pci_read_config16(card,4)==(leave|INTX_OFF|MEM) && drained())attach();
         }
-        for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)
-            if(changed[i] && !cfg_write(windows[i],original[i]))retired=false;
+        if(!restore_windows())retired=false;
     }
     while(count) {
         uint64_t pa=0;
@@ -167,21 +257,40 @@ void air_bcm4360_probe(void) {
     }
     /* Retain INTx masking after touching the core. No SrvrOS interrupt
      * handler is registered for this card. Do not restore inherited BME. */
-    if(!fence(leave|INTX_OFF) || !identity(card))retired=false;
+    if(!fence(leave|INTX_OFF) || !identity(card) || cfg_read(cap_pcie)!=cap_header)retired=false;
 }
 
 bool air_bcm4360_retired(void) { return retired; }
 
 #define U(x) ((uint64_t)(x))
 void air_bcm4360_result(void) {
+    console_printf("air-bcm4360: rom_words=%u gen2_rev=%u wrappers=%x translated=%u rejected=%u\n",
+        U(rom_words),U(pcie2),U(wrapper_pages),U(translated),U(rejected));
+    if(rom_words && !pcie2)
+        console_printf("air-bcm4360: last_component=%x component_info=%x last_descriptor=%x\n",
+            U(rom_component),U(rom_revision),U(rom_descriptor));
     console_printf("air-bcm4360: cmd=%x pm_cap=%x pcie_cap=%x power=%x chip=%x erom=%x denied=%x value=%x\n",
         U(command),U(cap_pm),U(cap_pcie),U(power),U(chip),U(erom),U(config_refused),U(refused_value));
     console_printf("air-bcm4360: attach=%u error=%u queried=%u pending=%u refused=%u detail=%x allocated=%u peak=%u timers=%u reads=%u writes=%u us=%u\n",
         U(air_result.attached),U(air_result.error),U(air_result.queried),U(air_result.pending),U(air_result.refused),U(air_result.detail),
         U(air_result.allocated),U(air_result.peak),U(air_result.timers),U(air_result.reads),U(air_result.writes),elapsed);
     const struct sta_revision *r=&air_result.rev;
+    console_printf("air-bcm4360: vendor=%x device=%x bus=%u board_vendor=%x reclaimed_timers=%u\n",
+        U(r->vendor),U(r->device),U(r->bus),U(r->board_vendor),U(air_result.reclaimed));
     console_printf("air-bcm4360: chip=%x rev=%u d11=%u phy=%u phyrev=%u radio=%x board=%x boardrev=%x nvram=%u\n",
         U(r->chip),U(r->chiprev),U(r->core),U(r->phy),U(r->phyrev),U(r->radio),U(r->board),U(r->boardrev),U(r->nvram));
+    if(preparing) {
+        const struct sta_result *x=&radio_result;
+        console_printf("air-bcm4360: clean_attach=%u reattached=%u queried=%u error=%u activate=%u up=%u powered=%u radio=%x up_error=%x mpc_error=%x init=%u resets=%u bands=%u channels=%u\n",
+            U(probe_passed),U(x->attached),U(x->queried),U(x->error),U(x->activation),U(x->up),U(x->powered),
+            U(x->radio),U(x->up_error),U(x->mpc_error),U(x->init_calls),U(x->reset_calls),U(x->bands),U(x->channels));
+        console_printf("air-bcm4360: rings=%u checked=%u rx_ctl=%x rx_index=%x high=%x status=%x tx_enabled=%x posted=%u valid=%u\n",
+            U(x->ring_count),U(x->io_checked),U(x->rx_ctl),U(x->rx_index),U(x->rx_high),U(x->rx_status),
+            U(x->tx_enabled),U(x->posted),U(x->ring_valid));
+        console_printf("air-bcm4360: mapped_rx=%u mapped_tx=%u unmaps=%u active=%u packets=%u allocated=%u peak=%u timers=%u down_pending=%u pending=%u refused=%u detail=%x\n",
+            U(x->rx_maps),U(x->tx_maps),U(x->unmaps),U(x->active),U(x->packets),U(x->allocated),
+            U(x->peak),U(x->timers),U(x->down_pending),U(x->pending),U(x->refused),U(x->detail));
+    }
     console_printf("air-bcm4360-result: match=%u phase=%s retired=%u ready=%u\n",
         U(matched),phase,U(retired),U(passed && retired));
 }

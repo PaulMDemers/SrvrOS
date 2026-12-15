@@ -173,7 +173,7 @@ def exercise_home(root, serial, vm, usb_hotplug=False):
 
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
-    bcm = home and "srvros.bcm4360=attach" in recipe.split()
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO

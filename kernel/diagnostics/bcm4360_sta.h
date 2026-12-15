@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 /* Local 6.30.223.271 amd64 STA interface, per wlc_pub.h and wlioctl.h.
- * This is a single attach / revision query / detach, never wlc_up(). */
+ * Boot-only sessions keep PCI bus mastering disabled throughout. */
 struct sta_revision {
     uint32_t vendor, device, radio, chiprev, core, board, board_vendor, boardrev;
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
@@ -21,13 +21,17 @@ struct sta_bus {
     bool (*delay)(uint64_t);
 };
 struct sta_result {
-    unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending;
-    bool attached, queried;
+    unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending, reclaimed;
+    unsigned bands,channels,radio,init_calls,reset_calls,up_error,mpc_error,down_pending;
+    unsigned ring_count,map_count,unmaps,active,rx_maps,tx_maps,packets;
+    unsigned rx_ctl,rx_index,rx_high,rx_status,tx_enabled,ring_valid,posted;
+    bool attached, queried, activation, up, powered, io_checked;
     struct sta_revision rev;
 };
 bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
-void air_bcm4360_probe(void);
+bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
+void air_bcm4360_probe(bool prepare);
 void air_bcm4360_result(void);
 bool air_bcm4360_retired(void);
 #endif

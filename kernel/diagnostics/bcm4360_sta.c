@@ -1,11 +1,19 @@
 /* Native SrvrOS services for the locally supplied Broadcom hybrid object.
- * No Linux module, runtime or wireless stack. The attach-only client cannot
- * start a radio, publish DMA descriptors or schedule callbacks after detach. */
+ * This client stages descriptors with bus mastering off. Its timers never
+ * leave this synchronous owner. No Linux module or Linux runtime is loaded. */
 #include "bcm4360_sta.h"
 #include <stdarg.h>
 
 extern bool wlc_chipmatch(uint16_t,uint16_t);
 extern void *wlc_attach(void *,uint16_t,uint16_t,unsigned,bool,void *,void *,unsigned,void *,unsigned *);
+extern int wlc_up(void *);
+extern unsigned wlc_down(void *);
+extern void wlc_reset(void *);
+extern void wlc_init(void *);
+extern void wlc_intrson(void *);
+extern unsigned wlc_intrsoff(void *);
+extern void wlc_intrsrestore(void *,unsigned);
+extern int wlc_iovar_setint(void *,const char *,int);
 extern unsigned wlc_detach(void *);
 extern int wlc_ioctl(void *,int,void *,int,void *);
 extern void *wlc_wlcif_get_by_index(void *,unsigned);
@@ -14,6 +22,11 @@ _Static_assert(sizeof(struct sta_revision)==68,"WLC_GET_REVINFO ABI");
 static const struct sta_bus *bus;
 static struct sta_result *result;
 static unsigned used;
+static void *controller;
+static bool starting,stopping;
+enum { MAX_RINGS=32, MAX_BUFFERS=512 };
+struct region { unsigned pa,length; };
+static struct region rings[MAX_RINGS];
 uint32_t g_assert_type;
 enum { PCI=1, GET_REVINFO=98, BAD_CFG=1, BAD_REG, BAD_MAP, NO_SPACE, BAD_FREE,
        BAD_TIMER, UNEXPECTED_IO, BAD_FORMAT, DELAY_FAILED, BAD_PACKET };
@@ -142,19 +155,27 @@ unsigned osl_malloced(void *os) { (void)os;return result->allocated; }
 void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
     (void)os;
     if(bits>20) { refuse(NO_SPACE,bits);return NULL; }
+    unsigned slot=0;
+    while(slot<MAX_RINGS && rings[slot].length)slot++;
+    if(slot==MAX_RINGS) { refuse(NO_SPACE,n);return NULL; }
     void *p=allocate(n,bits<12?4096:1u<<bits);
-    if(p) { *total=n;*pa=bus->physical+((uint8_t *)p-bus->pool); }
+    if(p) {
+        *total=n;*pa=bus->physical+((uint8_t *)p-bus->pool);
+        rings[slot]=(struct region){*pa,n};
+        result->ring_count++;
+    }
     return p;
 }
 void osl_dma_free_consistent(void *os,void *va,unsigned n,unsigned long pa) {
-    if(pa!=bus->physical+((uintptr_t)va-(uintptr_t)bus->pool))refuse(BAD_FREE,n);
-    else osl_mfree(os,va,n);
-}
-unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
-    (void)os;(void)va;(void)n;(void)dir;(void)pkt;(void)map;refuse(UNEXPECTED_IO,1);return 0;
-}
-void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
-    (void)os;(void)pa;(void)n;(void)dir;refuse(UNEXPECTED_IO,2);
+    for(unsigned i=0;i<MAX_RINGS;i++) {
+        if(rings[i].pa==pa && rings[i].length==n &&
+           pa==bus->physical+((uintptr_t)va-(uintptr_t)bus->pool)) {
+            rings[i]=(struct region){0};
+            osl_mfree(os,va,n);
+            return;
+        }
+    }
+    refuse(BAD_FREE,n);
 }
 void *osl_cached(void *p) { return p; }
 void *osl_uncached(void *p) { return p; }
@@ -203,15 +224,62 @@ struct packet {
     uint8_t tag[32],data[];
 };
 static unsigned packets;
+struct buffer {
+    struct packet *pkt;
+    struct region mapping;
+    unsigned direction;
+};
+static struct buffer buffers[MAX_BUFFERS];
+
+static struct buffer *owner(struct packet *p) {
+    for(unsigned i=0;i<MAX_BUFFERS;i++)
+        if(buffers[i].pkt==p)return &buffers[i];
+    return NULL;
+}
+
+/* No DMA address may point outside a live packet's own data area. The
+ * direction and exact size must come back on unmap before packet release. */
+unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
+    struct buffer *b=owner(pkt);
+    if(!controller || !pkt || !b || b->mapping.length || (dir!=1 && dir!=2) ||
+       !inside((uintptr_t)va,(uintptr_t)b->pkt->data,b->pkt->capacity,n)) {
+        refuse(BAD_MAP,n);return 0;
+    }
+    unsigned pa=bus->physical+((uint8_t *)va-bus->pool);
+    b->mapping=(struct region){pa,n};b->direction=dir;
+    result->map_count++;result->active++;
+    if(dir==2)result->rx_maps++;else result->tx_maps++;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    return pa;
+}
+void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
+    for(unsigned i=0;i<MAX_BUFFERS;i++) {
+        struct buffer *b=&buffers[i];
+        if(b->pkt && n && b->mapping.pa==pa && b->mapping.length==n && b->direction==(unsigned)dir) {
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            b->mapping=(struct region){0};b->direction=0;
+            result->active--;result->unmaps++;
+            return;
+        }
+    }
+    refuse(BAD_MAP,n);
+}
+
 struct packet *osl_pktget(void *os,unsigned n) {
     if(n>65536) { refuse(BAD_PACKET,n);return NULL; }
+    struct buffer *b=owner(NULL);
+    if(!b) { refuse(NO_SPACE,n);return NULL; }
     struct packet *p=osl_malloc(os,sizeof(*p)+n+256);
+    b->pkt=p;
     if(p) { p->length=n;p->start=128;p->capacity=n+256;packets++; }
     return p;
 }
 void osl_pktfree(void *os,struct packet *p,bool send) {
     if(send)refuse(UNEXPECTED_IO,3);
     while(p && packets) {
+        struct buffer *b=owner(p);
+        if(!b || b->mapping.length) { refuse(BAD_PACKET,1);return; }
+        b->pkt=NULL;
         struct packet *next=p->next;
         packets--;osl_mfree(os,p,sizeof(*p)+p->capacity);p=next;
     }
@@ -252,19 +320,45 @@ unsigned osl_pktprio(struct packet *p) { return p->pri; }
 void osl_pktsetprio(struct packet *p,unsigned x) { p->pri=x; }
 bool osl_pktshared(void *p) { (void)p;return false; }
 
-/* There is no event loop during synchronous attach. Keep timer ownership
- * explicit, check cancellation and reject a request to bring up the link. */
-struct sta_timer { void (*fn)(void *);void *arg;bool armed; };
+/* Timers belong to the platform. The core releases some individually
+ * and leaves others for its caller after wlc_detach (wl_linux.c). */
+struct sta_timer {
+    struct sta_timer *next;
+    void (*fn)(void *);
+    void *arg;
+    uint64_t deadline,period;
+    bool armed;
+};
+static struct sta_timer *timers;
+static struct sta_timer **find_timer(struct sta_timer *t) {
+    struct sta_timer **link=&timers;
+    while(*link && *link!=t)link=&(*link)->next;
+    return link;
+}
 void *wl_init_timer(void *wl,void (*fn)(void *),void *arg,const char *name) {
+    if(result->timers>=256) { refuse(BAD_TIMER,1);return NULL; }
     struct sta_timer *t=osl_malloc(wl,sizeof(*t));
-    if(t) { t->fn=fn;t->arg=arg;result->timers++; }
+    if(t) { t->next=timers;timers=t;t->fn=fn;t->arg=arg;result->timers++; }
     return t;
 }
-void wl_add_timer(void *wl,struct sta_timer *t,unsigned ms,int periodic) { t->armed=true; }
-bool wl_del_timer(void *wl,struct sta_timer *t) { t->armed=false;return true; }
+void wl_add_timer(void *wl,struct sta_timer *t,unsigned ms,int periodic) {
+    if(!*find_timer(t)) { refuse(BAD_TIMER,2);return; }
+    uint64_t delta=(uint64_t)ms*1000;
+    t->period=periodic?(delta?delta:1):0;
+    t->deadline=bus->now()+delta;
+    t->armed=true;
+}
+bool wl_del_timer(void *wl,struct sta_timer *t) {
+    if(!*find_timer(t)) { refuse(BAD_TIMER,3);return false; }
+    t->armed=false;return true;
+}
 void wl_free_timer(void *wl,struct sta_timer *t) {
-    if(!t || !result->timers) { refuse(BAD_TIMER,0);return; }
-    wl_del_timer(wl,t);result->timers--;osl_mfree(wl,t,sizeof(*t));
+    struct sta_timer **link=find_timer(t);
+    if(!*link) { refuse(BAD_TIMER,4);return; }
+    *link=t->next;
+    t->armed=false;
+    result->timers--;
+    osl_mfree(wl,t,sizeof(*t));
 }
 unsigned wl_pcie_bar1(void *wl,uint8_t **addr) { *addr=(uint8_t *)bus->ram;return 2097152; }
 int wl_osl_pcie_rc(void *wl,unsigned op,int param) { return 0; }
@@ -277,13 +371,41 @@ void wl_txflowcontrol(void *wl,void *iface,bool active,int pri) {}
 void wl_set_monitor(void *wl,int enabled) { if(enabled)refuse(UNEXPECTED_IO,4); }
 void wl_monitor(void *wl,void *rx,void *pkt) { refuse(UNEXPECTED_IO,5); }
 void wl_sendup(void *wl,void *iface,void *p,int count) { refuse(UNEXPECTED_IO,6); }
-int wl_up(void *wl) { refuse(UNEXPECTED_IO,7);return -1; }
-void wl_down(void *wl) { refuse(UNEXPECTED_IO,8); }
-unsigned wl_reset(void *wl) { refuse(UNEXPECTED_IO,9);return 0; }
-void wl_init(void *wl) { refuse(UNEXPECTED_IO,10); }
-void wl_intrson(void *wl) { refuse(UNEXPECTED_IO,11); }
-unsigned wl_intrsoff(void *wl) { return 0; }
-void wl_intrsrestore(void *wl,unsigned mask) { if(mask)refuse(UNEXPECTED_IO,12); }
+int wl_up(void *wl) {
+    if(!controller || starting || stopping) { refuse(UNEXPECTED_IO,7);return -1; }
+    starting=true;
+    int rc=wlc_up(controller);
+    starting=false;
+    return rc;
+}
+void wl_down(void *wl) {
+    if(!controller || stopping) { refuse(UNEXPECTED_IO,8);return; }
+    stopping=true;
+    result->down_pending+=wlc_down(controller);
+    stopping=false;
+}
+void wl_intrson(void *wl) {
+    if(controller)wlc_intrson(controller);
+    else refuse(UNEXPECTED_IO,11);
+}
+unsigned wl_intrsoff(void *wl) { return controller?wlc_intrsoff(controller):0; }
+void wl_intrsrestore(void *wl,unsigned mask) {
+    if(controller)wlc_intrsrestore(controller,mask);
+    else if(mask)refuse(UNEXPECTED_IO,12);
+}
+unsigned wl_reset(void *wl) {
+    if(!controller) { refuse(UNEXPECTED_IO,9);return 1; }
+    unsigned mask=wl_intrsoff(wl);
+    result->reset_calls++;
+    wlc_reset(controller);
+    wl_intrsrestore(wl,mask);
+    return 0;
+}
+void wl_init(void *wl) {
+    if(wl_reset(wl))return;
+    result->init_calls++;
+    wlc_init(controller);
+}
 void osl_pcmcia_read_attr(void *os,unsigned off,char *buf,int n) { refuse(UNEXPECTED_IO,13); }
 void osl_pcmcia_write_attr(void *os,unsigned off,char *buf,int n) { refuse(UNEXPECTED_IO,14); }
 void *osl_os_open_image(char *name) { return NULL; }
@@ -293,13 +415,82 @@ void osl_os_close_image(void *image) {}
 bool sta_matches(uint16_t vendor,uint16_t device) {
     return vendor==0x14e4 && device==0x43a0 && wlc_chipmatch(vendor,device);
 }
-bool sta_attach(const struct sta_bus *ops,struct sta_result *out) {
+static bool matched_air(const struct sta_revision *r) {
+    return r->vendor==0x14e4 && r->device==0x43a0 && r->chip==0x4360 && r->bus==PCI &&
+        r->chiprev==3 && r->core==42 && r->phy==11 && r->phyrev==1 && r->radio==0x42069000 &&
+        r->board==0x117 && r->boardrev==0x2205;
+}
+
+/* Check what D11 was actually programmed to fetch. No enablement of PCI
+ * bus mastering is part of this check. Use only arena-relative pointers. */
+static void inspect_rings(void) {
+    if(bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x402)return;
+    volatile uint32_t *d=(void *)bus->regs;
+    for(unsigned i=0;i<6;i++) {
+        unsigned control=d[(0x200+64*i)/4];
+        if(control!=UINT32_MAX && (control&1))result->tx_enabled|=1u<<i;
+    }
+    result->io_checked=true;
+    result->rx_ctl=d[0x220/4];result->rx_index=d[0x224/4];
+    unsigned low=d[0x228/4];
+    result->rx_high=d[0x22c/4];result->rx_status=d[0x230/4];
+    if(result->rx_ctl==UINT32_MAX || !(result->rx_ctl&1) || result->rx_high!=0x80000000 ||
+       (low&15) || (result->rx_index&15))return;
+    unsigned length=(result->rx_index-low)&0x1fff;
+    if(!length || length/16>MAX_BUFFERS)return;
+    for(unsigned i=0;i<MAX_RINGS;i++) {
+        if(!inside(low,rings[i].pa,rings[i].length,length))continue;
+        const uint32_t *desc=(const void *)(bus->pool+(low-bus->physical));
+        bool found[MAX_BUFFERS]={0};
+        for(unsigned at=0;at<length/16;at++,desc+=4) {
+            unsigned bytes=desc[1]&0x7fff;
+            if(desc[3]!=0x80000000 || !bytes)return;
+            unsigned j=0;
+            for(;j<MAX_BUFFERS;j++) {
+                const struct buffer *b=&buffers[j];
+                if(b->direction==2 && b->pkt && b->mapping.pa==desc[2] &&
+                    b->mapping.length>=bytes && !found[j])break;
+            }
+            if(j==MAX_BUFFERS)return;
+            found[j]=true;
+            result->posted++;
+        }
+        result->ring_valid=result->posted==result->active && !result->tx_maps;
+        return;
+    }
+}
+
+static void prepare_radio(void *wl,void *core,void *iface) {
+    enum { GET_BANDS=140, GET_CHANNELS=217, GET_RADIO=37 };
+    unsigned bands[3]={0},channels[257]={256},radio=UINT32_MAX;
+    if(!wlc_ioctl(core,GET_BANDS,bands,sizeof bands,iface) && bands[0]<=2)
+        result->bands=bands[0];
+    if(!wlc_ioctl(core,GET_CHANNELS,channels,sizeof channels,iface) && channels[0]<=256)
+        result->channels=channels[0];
+    if(result->refused || (bus->read(4)&0x406)!=0x402)return;
+    result->activation=true;
+    controller=core;
+    result->mpc_error=wlc_iovar_setint(core,"mpc",0);
+    result->up_error=wl_up(wl);
+    if(!result->up_error) {
+        result->up=true;
+        if(!wlc_ioctl(core,GET_RADIO,&radio,sizeof radio,iface))result->powered=!radio;
+        result->radio=radio;
+        inspect_rings();
+    }
+    wl_intrsoff(wl);
+    wl_down(wl);
+    controller=NULL;
+}
+static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepare) {
     if(bus || !ops || !out || !ops->regs || !ops->ram || !ops->pool || !ops->physical ||
        !ops->capacity || ops->capacity>UINT32_MAX-ops->physical ||
        ((ops->physical|(uintptr_t)ops->pool)&4095) || !ops->read || !ops->write ||
        !ops->now || !ops->delay || !sta_matches(0x14e4,0x43a0))return false;
     *out=(struct sta_result){0};
     bus=ops;result=out;packets=used=0;
+    osl_memset(rings,0,sizeof rings);
+    osl_memset(buffers,0,sizeof buffers);
     struct {
         bool tags,mmio;
         void *tx_fn,*tx_ctx,*reserved[3];
@@ -310,10 +501,19 @@ bool sta_attach(const struct sta_bus *ops,struct sta_result *out) {
         out->attached=true;
         void *iface=wlc_wlcif_get_by_index(core,0);
         out->queried=iface && !wlc_ioctl(core,GET_REVINFO,&out->rev,sizeof(out->rev),iface);
+        if(prepare && out->queried && !out->error && !out->refused && matched_air(&out->rev))
+            prepare_radio(&unit,core,iface);
         out->pending=wlc_detach(core);
     }
+    while(timers) {
+        wl_free_timer(&unit,timers);
+        out->reclaimed++;
+    }
+    out->packets=packets;
     bus=NULL;result=NULL;
     return out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
-        !packets && !out->error && out->rev.vendor==0x14e4 && out->rev.device==0x43a0 &&
-        out->rev.chip==0x4360 && out->rev.bus==PCI;
+        !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&
+        (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));
 }
+bool sta_attach(const struct sta_bus *ops,struct sta_result *out) { return session(ops,out,false); }
+bool sta_prepare(const struct sta_bus *ops,struct sta_result *out) { return session(ops,out,true); }

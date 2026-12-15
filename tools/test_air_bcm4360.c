@@ -10,6 +10,12 @@ static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 static struct pci_device dev={.bus=3,.vendor_id=0x14e4,.device_id=0x43a0,.revision=3,
     .class_code=2,.subclass=0x80,.bar={REG|4,0,RAM|4,0}};
 static uint32_t cfg[64];
+static uint32_t rom[]={
+    0x4bf80001,0x2a004211,3,0x18000005,0x181000c5,
+    0x4bf81201,0x2a004211,0x103,0x18001005,0x181010c5,
+    0x4bf83c01,0x01084411,0x203,0x18002005,0x08000135,0x08000000,
+    0x13d,0x80000000,8,0x80000000,0x181020c5,15
+};
 static unsigned maps, frees, calls, detaches, writes, delays;
 static const char *scenario;
 #define IS(name) (!strcmp(scenario,name))
@@ -24,7 +30,12 @@ void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
     cfg[1]=(cfg[1]&0xffff0000)|v;writes++;
 }
 void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
-    assert(p==&dev && off==WINDOW && !(cfg[1]&MASTER));
+    assert(p==&dev && (off==WINDOW || off==0x70) && !(cfg[1]&MASTER));
+    if(off==WINDOW) {
+        uint32_t *cc=(void *)(bars+(REG-RAM));
+        if(v==0x1810a000)memcpy(cc,rom,sizeof rom);
+        else { cc[0]=IS("silicon")?0x4331:0x15034360;cc[0xfc/4]=0x1810a000; }
+    }
     if(IS("restore") && calls && v==COMMON+4096)return;
     cfg[off/4]=v;writes++;
 }
@@ -59,7 +70,13 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned u,bool pio,void *
     calls++;
     assert(vendor==0x14e4 && id==0x43a0 && !pio && type==1 && !(cfg[1]&MASTER));
     assert(regs==bars+(REG-RAM) && maps==PAGES);
-    assert(osl_readl(regs)==0x13934360);
+    assert(osl_readl(regs)==0x15034360);
+    osl_pci_write_config(os,0xac,4,0x18100000);
+    assert(cfg[0x70/4]==0x18100000 && osl_pci_read_config(os,0xac,4)==0x10);
+    if(IS("unlisted"))osl_pci_write_config(os,0xac,4,0x18103000);
+    if(IS("unaligned"))osl_pci_write_config(os,0xac,4,0x18100001);
+    if(IS("capability"))osl_pci_write_config(os,0xac,4,0x12340010);
+    assert(cfg[0x70/4]==0x18100000 && cfg[0xac/4]==0x10);
     osl_pci_write_config(os,WINDOW,4,COMMON);
     assert(cfg[WINDOW/4]==COMMON);
     unsigned n;
@@ -71,7 +88,10 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned u,bool pio,void *
     assert(p && osl_pktpull(os,p,16) && osl_pktpush(os,p,16) && osl_pktlen(os,p)==256);
     osl_pktfree(os,p,false);
     struct sta_timer *t=wl_init_timer(wl,NULL,NULL,"model");
-    wl_add_timer(wl,t,1,0);wl_free_timer(wl,t);
+    wl_add_timer(wl,t,1,0);
+    wl_init_timer(wl,NULL,NULL,"left for detach");
+    wl_free_timer(wl,t);
+    if(IS("stale"))wl_free_timer(wl,t);
     char name[12];
     assert(osl_snprintf(name,sizeof name,"pci/%d/%02x",3,1)==8 && !strcmp(name,"pci/3/01"));
     if(IS("master"))osl_pci_write_config(os,4,4,6);
@@ -82,12 +102,66 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned u,bool pio,void *
 }
 void *wlc_wlcif_get_by_index(void *core,unsigned i) { return core; }
 int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
-    assert(cmd==98 && n==68 && iface==core);
+    assert(iface==core);
+    if(cmd==140) { *(unsigned *)data=2;return 0; }
+    if(cmd==217) { *(unsigned *)data=34;return 0; }
+    if(cmd==37) { *(unsigned *)data=IS("blocked")?1:0;return 0; }
+    assert(cmd==98 && n==68);
     *(struct sta_revision *)data=(struct sta_revision){.vendor=0x14e4,.device=0x43a0,
-        .chip=IS("wrong")?0x4331:0x4360,.bus=1};
+        .chip=IS("wrong")?0x4331:0x4360,.bus=1,.core=42,.chiprev=3,.phy=11,.phyrev=1,
+        .radio=0x42069000,.board=0x117,.boardrev=0x2205};
     return 0;
 }
 unsigned wlc_detach(void *core) { detaches++;return IS("pending"); }
+
+static struct packet *receive;
+static unsigned rx_pa,ring_length,starts,stops;
+static unsigned long ring_pa;
+static uint32_t *descriptors;
+int wlc_iovar_setint(void *core,const char *name,int value) {
+    assert(!strcmp(name,"mpc") && !value);return 0;
+}
+unsigned wlc_intrsoff(void *core) { return 0; }
+void wlc_intrson(void *core) {}
+void wlc_intrsrestore(void *core,unsigned mask) { assert(!mask); }
+void wlc_reset(void *core) {}
+void wlc_init(void *core) {
+    assert(!(cfg[1]&MASTER));
+    osl_pci_write_config(core,WINDOW,4,0x18001000);
+    descriptors=osl_dma_alloc_consistent(core,8192,13,&ring_length,&ring_pa);
+    assert(descriptors && !(ring_pa&8191));
+    receive=osl_pktget(core,2048);
+    assert(receive);
+    rx_pa=osl_dma_map(core,osl_pktdata(core,receive),2048,2,receive,NULL);
+    assert(rx_pa);
+    if(IS("duplicate"))assert(!osl_dma_map(core,osl_pktdata(core,receive),2048,2,receive,NULL));
+    descriptors[1]=IS("length")?2049:2048;
+    descriptors[2]=IS("address")?rx_pa+1:rx_pa;
+    descriptors[3]=0x80000000;
+    if(IS("repeat"))memcpy(descriptors+4,descriptors,16);
+    uint32_t *regs=(void *)(bars+(REG-RAM));
+    regs[0x220/4]=1;
+    regs[0x224/4]=IS("repeat")?32:16;
+    regs[0x228/4]=IS("outside")?ring_pa-8192:ring_pa;
+    regs[0x22c/4]=IS("high")?0:0x80000000;
+}
+int wlc_up(void *core) {
+    assert(detaches==1 && calls==2 && controller==core);
+    starts++;
+    if(IS("upfail"))return -5;
+    wl_init(core);
+    return 0;
+}
+unsigned wlc_down(void *core) {
+    stops++;
+    if(receive) {
+        if(IS("mismatch"))osl_dma_unmap(core,rx_pa,2048,1);
+        osl_dma_unmap(core,rx_pa,2048,2);
+        osl_pktfree(core,receive,false);
+        osl_dma_free_consistent(core,descriptors,ring_length,ring_pa);
+    }
+    return IS("downpending");
+}
 
 int main(int argc,char **argv) {
     assert(argc==2);scenario=argv[1];
@@ -97,21 +171,35 @@ int main(int argc,char **argv) {
     cfg[0x34/4]=0x48;cfg[0x48/4]=0xac01;cfg[0xac/4]=0x10;
     cfg[WINDOW/4]=COMMON+4096;
     uint32_t *cc=(void *)(bars+(REG-RAM));
-    cc[0]=0x13934360;cc[0xfc/4]=0x18107000;
+    cc[0]=0x15034360;cc[0xfc/4]=0x1810a000;
+    if(IS("legacy"))rom[10]=0x4bf82001;
+    if(IS("truncated"))rom[21]=0x13d;
+    if(IS("oldcore"))rom[6]=0x1d004211;
     if(IS("board"))cfg[11]++;
     if(IS("cycle"))cfg[0xac/4]=0x4810;
     if(IS("busy"))cfg[0xb4/4]=32<<16;
     if(IS("silicon"))cc[0]=0x4331;
-    air_bcm4360_probe();
-    assert(!maps && (passed && retired)==IS("ok"));
+    air_bcm4360_probe(!IS("attach"));
+    assert(!maps && (passed && retired)==(IS("ok") || IS("attach")));
     if(IS("board") || IS("profile") || IS("cycle"))assert(!calls && !writes);
     else {
         assert(!(cfg[1]&MASTER));
         if(IS("busy"))assert(!retired && !calls && delays==2000);
-        else if(IS("partial") || IS("silicon"))assert(!calls && retired);
+        else if(IS("partial") || IS("silicon") || IS("legacy") || IS("truncated") || IS("oldcore"))assert(!calls && retired);
         else {
-            assert(calls==1 && detaches==!IS("failure") && frees==1);
+            unsigned expected=1+(probe_passed && !IS("attach") && !IS("restore"));
+            assert(calls==expected && detaches==expected-IS("failure") && frees==1);
+            assert(starts==expected-1 && stops==starts);
+            if(IS("ok")) {
+                assert(radio_result.powered && radio_result.up && radio_result.init_calls==1);
+                assert(radio_result.rx_maps==1 && radio_result.unmaps==1 && radio_result.posted==1);
+                assert(!radio_result.packets && !radio_result.allocated && !radio_result.timers);
+                assert(radio_result.ring_valid && radio_result.reclaimed==1 && radio_result.channels==34);
+            }
             assert(retired!=IS("restore"));
+            assert(air_result.reclaimed==1 && air_result.timers==0 && timers==NULL);
+            assert(cfg[0x70/4]==0 && cfg[0xac/4]==0x10 && translated==expected);
+            if(IS("capability") || IS("unlisted") || IS("unaligned"))assert(rejected==1);
             if(IS("master"))assert(air_result.refused==BAD_CFG && config_refused==4);
         }
         if(!IS("restore"))assert(cfg[WINDOW/4]==COMMON+4096);

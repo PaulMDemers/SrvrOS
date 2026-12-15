@@ -2537,14 +2537,15 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
 #ifdef SRVROS_AIR_BCM4360
-    bool bcm_trial=cmdline_has_token(cmdline,"srvros.bcm4360=attach");
+    bool bcm_prepare=cmdline_has_token(cmdline,"srvros.bcm4360=prepare");
+    bool bcm_trial=bcm_prepare || cmdline_has_token(cmdline,"srvros.bcm4360=attach");
     if(!bcm_trial)halt_forever();
     bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
     console_set_framebuffer_muted(false);
     console_clear();
     console_write("SrvrOS   |   Internal Wi-Fi test\n\nChecking card identity and PCI ownership.\n");
     console_sync();
-    air_bcm4360_probe();
+    air_bcm4360_probe(bcm_prepare);
     air_bcm4360_result();
     if(!air_bcm4360_retired()) {
         console_write("Wi-Fi controller cleanup failed. Photograph this screen and restart manually.\n");

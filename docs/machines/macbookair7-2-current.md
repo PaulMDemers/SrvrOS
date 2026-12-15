@@ -27,7 +27,18 @@ transactions, outstanding callbacks, failed cleanup and mismatched
 silicon. The boot installer suite passed 363 cases after preserving old
 manifest verification. The initial VM stopped at the early recipe gate.
 Both VM paths subsequently refused the missing Air board, saved one log
-and returned. Physical attach, radio operation and connectivity are open.
+and returned.
+
+On the Air, release `c9178d43d19d4967` attached in the first test and
+read chip 4360 rev 3, D11 rev 42, PHY 11 rev 1, radio 0x42069000 and
+board 0x117 rev 0x2205. The PCI owner retired and Ubuntu reconnected.
+Acceptance failed because STA left a 24-byte timer and requested a
+wrapper selector at 0xac, the PCIe capability header. SrvrOS refused
+that write. The next test frees platform timers after detach and checks
+the interconnect ROM before using the Gen2 selector at 0x70. A clean
+first detach gates the second attach, radio startup and receive descriptor
+checks. Bus mastering stays off. Physical verification of this second
+test, packet transfers, association and IP connectivity are open.
 
 ## USB hot-plug and removable media
 

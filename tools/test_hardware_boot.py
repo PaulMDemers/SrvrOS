@@ -117,7 +117,10 @@ class InstallTests(unittest.TestCase):
                 boot.stage(**opts)
             self.air_host.return_value = True
             trial = self.stage / boot.stage(**opts)
+            prepare = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="prepare")
             home = self.stage / boot.stage(desktop_volume="37d8c5d0")
+        self.assertEqual(boot.verify(prepare)["config_version"], boot.AIR_BCM4360_PREPARE+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=prepare", (prepare / "limine.conf").read_text())
         self.assertEqual(boot.verify(trial)["config_version"], boot.AIR_BCM4360+"v22-desktop-37d8c5d0")
         self.assertEqual((trial / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
         self.assertEqual((home / "srvros.elf").read_text(), "air72-desktop/srvros.elf")

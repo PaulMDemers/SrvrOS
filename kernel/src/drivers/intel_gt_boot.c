@@ -220,7 +220,7 @@ bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
 #ifdef SRVROS_AIR_BCM4360
-        if (equal(start,n,"srvros.bcm4360=attach")) bit=1u<<12;
+        if (equal(start,n,"srvros.bcm4360=attach") || equal(start,n,"srvros.bcm4360=prepare")) bit=1u<<12;
 #endif
         if (equal(start,n,"srvros.usb-network=edimax5") || equal(start,n,"srvros.usb-network=edimax5-auto") ||
             equal(start,n,"srvros.usb-network=edimax5-replug") || equal(start,n,"srvros.usb-network=edimax5-surprise")) bit=1u<<11;
