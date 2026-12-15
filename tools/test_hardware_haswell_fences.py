@@ -100,6 +100,21 @@ class SlotSurveyTests(unittest.TestCase):
         if not adapter.is_file():
             self.skipTest("make test-haswell-backing builds the adapter")
         text = subprocess.check_output([adapter,"copy"],text=True)
+        from hardware_haswell_backing import ram_observation
+        retry = subprocess.check_output([adapter,"retry"],text=True)
+        self.assertEqual(ram_observation(retry)["external_range"],[0x801b1000,0x805b2000])
+        self.assertEqual(copy_observation(retry)["released"],3)
+        limit = subprocess.check_output([adapter,"retry","8"],text=True)
+        self.assertEqual(ram_observation(limit)["external_pages"],4096)
+        self.assertEqual(copy_observation(limit)["released"],3)
+        for fault in ("5","6","7"):
+            rejected = subprocess.check_output([adapter,"retry",fault],text=True)
+            self.assertNotIn("hsw-ram:",rejected)
+            self.assertNotIn("hsw-copy:",rejected)
+        for bad in (retry.replace("pages=1025 kind=", "pages=1026 kind="),
+                    retry.replace("reserved=1025 general=0", "reserved=1024 general=1")):
+            with self.assertRaises(ValueError):
+                copy_observation(bad)
         result = copy_observation(text)
         self.assertEqual(result["buffers"],[0x10000000,0x10800000])
         self.assertEqual(result["source"],0x11000000)

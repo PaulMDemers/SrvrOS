@@ -265,19 +265,20 @@ def ram_observation(text):
     if len(rows) != 2 or lines[start:start+2] != rows or start+2 > lines.index("laptop-capture: completed=yes"):
         raise ValueError("missing or misplaced allocator report")
     tags = ("free","reserved","general","heap","pt","user","stack","dma","unknown")
-    match = re.fullmatch(r"hsw-ram: v=1 external=([0-9]{1,12}) pages=1026 kind=([0-9])" +
+    match = re.fullmatch(r"hsw-ram: v=1 external=([0-9]{1,12}) pages=([0-9]{1,4}) kind=([0-9])" +
                          "".join(" "+tag+r"=([0-9]{1,4})" for tag in tags), rows[0])
     pair = re.fullmatch(r"hsw-free: pages=1184 a=([0-9]{1,10}) b=([0-9]{1,10}) allocated=0 writes=0 ownership=0", rows[1])
     if not match or not pair:
         raise ValueError("bad allocator report")
-    external, kind, *counts = map(int,match.groups())
-    end = external+1026*4096
-    if (sum(counts) != 1026 or not 0 < external < 1 << 39 or external % 4096
+    external, pages, kind, *counts = map(int,match.groups())
+    end = external+pages*4096
+    suffix = 8193+pages
+    if (not 2 <= pages <= 4096 or sum(counts) != pages or not 0 < external < 1 << 39 or external % 4096
             or lo < 1 << 31 or hi-lo != 8192*4096 or (external < hi and lo < end)):
         raise ValueError("allocator geometry mismatch")
     raw = (external & 0xfffff000) | ((external >> 28) & 0x7f0) | 1
     if physical["spans"] != [[0,8192,lo+1,4096], [8192,8193,lo+1,0],
-                              [8193,9219,raw,4096], [9219,524288,lo+1,0]]:
+                              [8193,suffix,raw,4096], [suffix,524288,lo+1,0]]:
         raise ValueError("allocator report disagrees with inherited references")
     a,b = map(int,pair.groups())
     if b and (not a or b <= a):
@@ -287,7 +288,7 @@ def ram_observation(text):
         if (pa % 0x800000 or pa < 0x10000000 or pa+1184*4096 > 0x80000000
                 or (pa < end and external < pa+1184*4096)):
             raise ValueError("candidate outside envelope or already referenced")
-    return dict(external_range=[external,end], limine_type=kind, tags=dict(zip(tags,counts)),
+    return dict(external_range=[external,end], external_pages=pages, limine_type=kind, tags=dict(zip(tags,counts)),
                 free_candidates=candidates, allocated=False, hardware_authority=False, ownership=False)
 
 
@@ -305,7 +306,7 @@ def copy_observation(text):
         raise ValueError("invalid CPU copy result")
     a,b,src,elapsed = map(int,match.groups())
     if ([a,b] != ram["free_candidates"] or src != b+0x800000 or src+1184*4096 > 0x80000000
-            or ram["tags"]["reserved"] != 1026 or not 0x80000000 <= ram["external_range"][0] < 1 << 32):
+            or ram["tags"]["reserved"] != ram["external_pages"] or not 0x80000000 <= ram["external_range"][0] < 1 << 32):
         raise ValueError("CPU buffers disagree with allocator evidence")
     return dict(buffers=[a,b], source=src, two_full_copies_us=elapsed, tile_counts=[1056,1056,4,5,1],
                 released=3, gpu_writes=0, hardware_authority=False, ownership=False)

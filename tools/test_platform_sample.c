@@ -125,6 +125,8 @@ bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
 }
 static uint32_t copy_ram[3][HSW_WORDS_PER_RUN];
 static unsigned allocated_mask,copy_fault;
+static unsigned copy_pages=1026;
+static uint32_t copy_external=0x801b6000;
 static unsigned copy_index(uint64_t pa) {
     assert(pa>=0x10000000 && pa<=0x11000000 && !(pa%0x800000));
     return (pa-0x10000000)/0x800000;
@@ -147,13 +149,19 @@ void pmm_free_frame_range(uint64_t pa,uint64_t count) {
     allocated_mask&=~bit;
 }
 bool pmm_frame_has_tag(uint64_t pa,enum pmm_frame_tag tag) {
-    if(route_fixture==6)return tag==PMM_FRAME_RESERVED;
+    if(route_fixture==6) {
+        assert(pa>=copy_external && pa<copy_external+copy_pages*4096ull);
+        return tag==PMM_FRAME_RESERVED;
+    }
     assert(route_fixture==5 && pa>=0x10440000 && pa<0x10842000);
     return tag==(pa==0x10440000 ? PMM_FRAME_DMA : PMM_FRAME_FREE);
 }
 bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
     if(route_fixture==6) {
-        if(count==1026)return copy_fault!=4 && tag==PMM_FRAME_RESERVED && pa==0x801b6000;
+        if(tag==PMM_FRAME_RESERVED) {
+            assert(count==copy_pages && pa==copy_external);
+            return copy_fault!=4;
+        }
         assert(count==1184);
         return tag==((allocated_mask&(1u<<copy_index(pa)))?PMM_FRAME_DMA:PMM_FRAME_FREE);
     }
@@ -174,7 +182,11 @@ uint32_t platform_test_hsw_read(unsigned off) {
         if(route_fixture==6 && i==HSW_ENTRIES-1 && table_reads==(copy_fault==2?3u:4u)*HSW_ENTRIES &&
            (copy_fault==2 || copy_fault==3))return 0;
         if(route_fixture>=5) {
-            if(route_fixture==6 && i>=8193 && i<9219)return 0x801b6001u+(i-8193)*4096u;
+            if(route_fixture==6 && i>=8193) {
+                if(i==8500 && copy_fault==5)return 0x8da00001;
+                if(i==9000 && copy_fault==6)return copy_external+1;
+                return i<8193+copy_pages?copy_external+1+(i-8193)*4096u:0x8da00001;
+            }
             if(i<8192)return 0x8da00001u+i*4096u;
             if(i>=8193 && i<9219)return 0x10440001u+(i-8193)*4096u;
             return 0x8da00001;

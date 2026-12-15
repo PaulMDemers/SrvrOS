@@ -59,8 +59,12 @@ static void test_slots(void) {
 }
 int main(int argc,char **argv) {
  bool fragmented=argc==2 && !strcmp(argv[1],"fragmented");
- bool copy=argc>=2 && !strcmp(argv[1],"copy");
+ bool retry=argc>=2 && !strcmp(argv[1],"retry");
+ bool copy=retry || (argc>=2 && !strcmp(argv[1],"copy"));
+ if(retry){copy_pages=1025;copy_external=0x801b1000;}
  if(copy && argc==3)copy_fault=argv[2][0]-'0';
+ if(copy_fault==7)copy_pages=4097;
+ if(copy_fault==8)copy_pages=4096;
  bool inspect=copy || (argc==2 && !strcmp(argv[1],"ram"));
  bool physical=inspect || fragmented || (argc==2 && !strcmp(argv[1],"physical"));
  if(copy || (argc==2 && (physical || !strcmp(argv[1],"table") || !strcmp(argv[1],"route")))) {
@@ -71,11 +75,15 @@ int main(int argc,char **argv) {
   if(physical)hsw_physical_report();
   if(inspect) {
    uint64_t runs[2];
+   if(copy_fault>=5 && copy_fault<=7) {
+    assert(!hsw_ram_report(runs) && !allocated_mask);
+    return 0;
+   }
    assert(hsw_ram_report(runs));
    if(copy) {
-    assert(hsw_copy_trial(runs)==!copy_fault);
+    assert(hsw_copy_trial(runs)==(!copy_fault || copy_fault==8));
     assert(allocated_mask==(copy_fault==1?1u:(copy_fault==2 || copy_fault==3)?7u:0u));
-    if(copy_fault)return 0;
+    if(copy_fault && copy_fault!=8)return 0;
     assert(table_reads==4*HSW_ENTRIES && hsw_vmm_maps==hsw_vmm_unmaps);
    }
    hsw_snapshot[HSW_ENTRIES-1]^=4096;

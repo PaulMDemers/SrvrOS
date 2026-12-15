@@ -63,9 +63,10 @@ static bool hsw_copy_trial(const uint64_t candidate[2]) {
  bool ok=false;
  /* v8 established exactly four runs. Keep every allocation strictly
   * below stolen memory and the external bootloader mapping. */
- if(!pa[0] || pa[1]<pa[0]+HSW_COPY_BYTES || pa[2]+HSW_COPY_BYTES>0x80000000 ||
-    (hsw_snapshot[8193]&0x7f0) || hsw_snapshot[8193]<0x80000000 ||
-    !pmm_frames_have_tag(hsw_snapshot[8193]&0xfffff000u,1026,PMM_FRAME_RESERVED))goto refuse;
+ const unsigned count=hsw_external_pages();
+ if(count<2 || !pa[0] || pa[1]<pa[0]+HSW_COPY_BYTES || pa[2]+HSW_COPY_BYTES>0x80000000 ||
+    (hsw_snapshot[HSW_EXTERNAL_FIRST]&0x7f0) || hsw_snapshot[HSW_EXTERNAL_FIRST]<0x80000000 ||
+    !pmm_frames_have_tag(hsw_snapshot[HSW_EXTERNAL_FIRST]&0xfffff000u,count,PMM_FRAME_RESERVED))goto refuse;
  for(unsigned k=0;k<3;k++) {
   if(hsw_memory_kind(pa[k],HSW_SLOT_PAGES)!=LIMINE_MEMMAP_USABLE ||
      !pmm_frames_have_tag(pa[k],HSW_SLOT_PAGES,PMM_FRAME_FREE))goto refuse;

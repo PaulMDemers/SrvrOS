@@ -1,5 +1,20 @@
 # MacBookAir6,1 — local bring-up
 
+## CPU copy refused before allocation (2026-12-15)
+
+Release `40503b7902659cf0` on `607ff7e6a` returned with
+`completed=NO`. The two matching table reads reported 1,025 external
+pages at [0x801b1000,0x805b2000), starting at index 8193. The suffix
+began at 9218. The fixed 1,026-page predicate stopped the probe before
+the RAM report, allocation or copy. No physical copy acceptance.
+Prior workspace hashes and both archived releases verified.
+
+For the v9 retry derive the length from the matching snapshot. Bound it
+by the 4,096-page PMM tag check, verify every entry in the four runs,
+and check the full external reservation before allocating. Exercise both
+native geometries, malformed runs and reservation loss in host tests.
+Keep the CPU-only scope and the last completed v8 recovery archive.
+
 ## Allocator return and isolated CPU copy (2026-12-15)
 
 Release `7cb7ba17495fdbb2` on `d6dd44e4f` returned to Ubuntu. The external

@@ -356,9 +356,18 @@ static unsigned hsw_memory_kind(uint64_t pa,unsigned count) {
  return kind;
 }
 
+enum { HSW_EXTERNAL_FIRST=8193, HSW_EXTERNAL_LIMIT=4096 };
+/* Locate the first repeated page after the external run. The PMM tag
+ * query accepts at most 4096 pages. Validate the entire suffix below. */
+static unsigned hsw_external_pages(void) {
+ for(unsigned n=0;n<=HSW_EXTERNAL_LIMIT;n++)
+  if(hsw_snapshot[HSW_EXTERNAL_FIRST+n]==hsw_snapshot[0])return n;
+ return 0;
+}
+
 static bool hsw_ram_report(uint64_t candidate[2]) {
- /* Require the four observed runs, allowing the outside physical base to move. */
- const unsigned first=8193,count=1026;
+ const unsigned first=HSW_EXTERNAL_FIRST,count=hsw_external_pages();
+ if(count<2)return false; /* Require a demonstrable 4 KiB stride. */
  uint64_t lo=hsw_result.stolen_base,hi=hsw_result.stolen_end;
  uint32_t raw=hsw_snapshot[first];
  uint64_t external=(raw&0xfffff000u)|((uint64_t)(raw&0x7f0)<<28);
@@ -386,8 +395,8 @@ static bool hsw_ram_report(uint64_t candidate[2]) {
   if(hsw_memory_kind(pa,HSW_SLOT_PAGES)==LIMINE_MEMMAP_USABLE &&
      pmm_frames_have_tag(pa,HSW_SLOT_PAGES,PMM_FRAME_FREE))candidate[found++]=pa;
  }
- console_printf("hsw-ram: v=1 external=%u pages=1026 kind=%u free=%u reserved=%u general=%u heap=%u pt=%u user=%u stack=%u dma=%u unknown=%u\n",
-  external,(uint64_t)hsw_memory_kind(external,count),(uint64_t)tags[0],(uint64_t)tags[1],
+ console_printf("hsw-ram: v=1 external=%u pages=%u kind=%u free=%u reserved=%u general=%u heap=%u pt=%u user=%u stack=%u dma=%u unknown=%u\n",
+  external,(uint64_t)count,(uint64_t)hsw_memory_kind(external,count),(uint64_t)tags[0],(uint64_t)tags[1],
   (uint64_t)tags[2],(uint64_t)tags[3],(uint64_t)tags[4],(uint64_t)tags[5],
   (uint64_t)tags[6],(uint64_t)tags[7],(uint64_t)tags[8]);
  console_printf("hsw-free: pages=1184 a=%u b=%u allocated=0 writes=0 ownership=0\n",candidate[0],candidate[1]);
@@ -427,7 +436,11 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
   if(!table || (route ? hsw_route_survey() : hsw_table_survey())) {
    if(physical)hsw_physical_report();
    uint64_t runs[2];
-   if(ram && !hsw_ram_report(runs))return false;
+   if(ram && !hsw_ram_report(runs)) {
+    console_printf("hsw-ram: REFUSED layout first=%u pages=%u allocated=0 writes=0 ownership=0\n",
+                   (uint64_t)HSW_EXTERNAL_FIRST,(uint64_t)hsw_external_pages());
+    return false;
+   }
    if(copy)return hsw_copy_trial(runs);
    return true;
   }
