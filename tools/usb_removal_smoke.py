@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Verify boot-enumerated USB identities stay quarantined across QMP replug.
+"""Verify runtime replacement and explicit slot/controller retirement.
 
 Uses a disposable disk copy; accepts an already built ISO without staging it.
-This checks removal containment, not successful runtime re-enumeration.
 """
 import argparse
 from pathlib import Path
@@ -64,12 +63,13 @@ def main():
                 expected=f"configured={count} hid_keyboards=1 hid_mice=1".encode()
                 assert b"srv> " in boot and expected in boot
 
-                def status(configured):
+                def status(configured,expected_count=count):
                     serial.sendall(b"xhci\n")
                     part = read_until(serial, b"srv> ", 8)
                     output.extend(part)
                     devices = re.findall(rb"xhci: device slot=(\d+) [^\r\n]*configured=(\d+)", part)
-                    assert sorted(devices) == [(str(i).encode(),configured) for i in range(1,count+1)],part
+                    assert len(devices)==expected_count and len({slot for slot,_ in devices})==expected_count,part
+                    assert all(state==configured for _,state in devices),part
                     rings = re.search(rb"cmd_events=(\d+).*mismatches=(\d+)", part)
                     assert rings and rings[2] == b"0", part
                     return rings[1]
@@ -110,13 +110,21 @@ def main():
                 qmp.call("device_del", {"id": "keyboard"})
                 qmp.call("device_del", {"id": "tablet"})
                 output.extend(read_for(serial, 1))
-                assert status(b"0") == initial_commands
+                retained=args.retire_slots or args.terminal_stop or args.reclaim
+                if retained:
+                    assert status(b"0") == initial_commands
+                else:
+                    assert int(status(b"1",count-2))==int(initial_commands)+2
                 qmp.call("device_add", {"driver": "usb-kbd", "id": "replacement_keyboard",
                                         "bus": "usbtest.0", "port": "1"})
                 qmp.call("device_add", {"driver": "usb-tablet", "id": "replacement_tablet",
                                         "bus": "usbtest.0", "port": "2"})
-                output.extend(read_for(serial, 1))
-                assert status(b"0") == initial_commands
+                output.extend(read_for(serial, 2))
+                if retained:
+                    assert status(b"0") == initial_commands
+                else:
+                    assert int(status(b"1"))>int(initial_commands)+2
+                    assert b"hid_keyboards=1 hid_mice=1" in output[output.rfind(b"xhci: usb "):]
                 serial.sendall(b"run /fat/bin/sh\n")
                 output.extend(read_until(serial, b" $ ", 8))
                 serial.sendall(b"sysabi\n")
@@ -137,7 +145,7 @@ def main():
                     qmp.stream.close()
                     qmp.sock.close()
                 (out / "serial.log").write_bytes(output)
-    print("usb-removal: PASS two devices removed/replaced, retained slots quarantined, no new commands, sysabi" + (", terminal halt" if args.terminal_stop or args.reclaim else "") + (", per-slot disable" if args.retire_slots else "") + (", DMA reclaimed" if args.reclaim else ""))
+    print("usb-removal: PASS two devices removed/replaced, sysabi" + (", explicit retirement preserved" if retained else ", both interfaces rebound") + (", terminal halt" if args.terminal_stop or args.reclaim else "") + (", per-slot disable" if args.retire_slots else "") + (", DMA reclaimed" if args.reclaim else ""))
 
 
 if __name__ == "__main__":

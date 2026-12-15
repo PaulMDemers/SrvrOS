@@ -43,6 +43,7 @@
 #include <srvros/workqueue.h>
 #include <srvros/workspace.h>
 #include <srvros/xhci.h>
+#include <srvros/usb_media.h>
 #include <srvros/virtio_input.h>
 #include <srvros/virtio_rng.h>
 #include <srvros/virtio_block.h>
@@ -591,7 +592,7 @@ static void render_stress(void) {
 }
 
 static void print_help(void) {
-    console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block mount unmount workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
+    console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block mount unmount usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
     console_write("desktop home: open the desktop on mounted Home; Ctrl+Alt+Esc exits\n");
     console_write("desktop battery: ordinary Home session with opt-in battery monitoring; Ctrl+Alt+Esc exits\n");
@@ -944,6 +945,10 @@ static void command_unmount(const char *mountpoint) {
         return;
     }
 
+    if (usb_media_managed(mountpoint)) {
+        console_write(usb_media_eject(mountpoint)?"eject: queued\n":"eject: device unavailable\n");
+        return;
+    }
     if (streq(mountpoint, "/work") && workspace_active()) {
         workspace_unmount();
         return;
@@ -1380,6 +1385,10 @@ static void run_command(char *line) {
             sdhci_qemu_read(lba);
     } else if (streq(command, "camera")) {
         command_camera(args);
+    } else if (streq(command,"usbmedia")) {
+        usb_media_print();
+    } else if (streq(command,"eject")) {
+        console_write(args && usb_media_eject(args)?"eject: queued\n":"eject: unknown USB volume\n");
     } else if (streq(command, "mount")) {
         command_mount(args);
     } else if (streq(command, "unmount")) {

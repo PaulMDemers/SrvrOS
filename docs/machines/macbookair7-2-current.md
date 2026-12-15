@@ -3,6 +3,32 @@
 Updated 2026-12-15 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## USB hot-plug and removable media
+
+Branch `device/macbookair7-2/usb-hotplug` starts from `c8f4ee4d8` and pairs
+SrvrApps `aaa09fe7f700710c5e982d4b8186644086b97d5c` with unchanged SrvrUI
+`4c05fc09c` and SrvrPorts `6c30b9a75`. The scope includes xHCI ownership,
+block retirement, exFAT, the volume syscall and Files. The Edimax radio
+keeps its own port and replacement policy. PR #590 remains independent.
+
+[QEMU checks](../testing.md#usb-hot-plug-and-files) passed 35 direct-port
+cycles with 105 attachments, 421 command completions and zero mismatches.
+Two downstream cycles and nested-hub keyboard replacement passed. Files
+created a folder, ejected the drive, reopened the folder listing on a new
+insertion and returned Home on unexpected removal. The disk checked clean.
+Interrupting a read returned an error. Interrupting a separate write left
+the scratch disk read-only at the next mount. Unformatted media was unchanged.
+Host checks passed xHCI, keyboard, Files, file service, USB storage, claims,
+exFAT retirement, failed flush, stale eject and 128 descriptor reuse cycles.
+
+Physical acceptance is pending. Use the ordinary desktop release without
+an Edimax package and the additional `--usb-hotplug` release check. Leave
+the workspace attached. In the other port browse a backed-up exFAT spare,
+eject and wait for **Safe to remove**. Repeat. Next test an external keyboard
+by typing in Text, and a mouse by dragging a window. Unplug each and repeat.
+The removal receipts count accepted reports without logging keys or motion.
+Save the session with Control + Option + Escape and reboot after the log saves.
+
 ## Edimax USB Wi-Fi on Air Home
 
 Branch `device/macbookair7-2/edimax-home` starts at `f5ddb4e9a`. On the

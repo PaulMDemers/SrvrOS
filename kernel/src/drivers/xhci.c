@@ -592,7 +592,11 @@ enum rtl8188cu_power_phase {
     RTL8188CU_POWER_PHASE_COUNT,
 };
 
+static bool hotplug_enabled,hotplug_enumerating;
 struct xhci_device {
+    bool hotplug_managed,media_pending,hid_counted,configuration_counted;
+    uint16_t hub_insertions;
+    uint64_t hub_insert_after;
     bool present;
     bool ep0_quarantined;
     bool wifi_probe_attempted, wifi_probe_ok;
@@ -2813,6 +2817,11 @@ static void quarantine_subtree(struct xhci_device *root) {
 static void apply_hub_port_status(struct xhci_device *hub,uint8_t port,uint32_t status) {
     /* Replacement can already have CCS set again. Any change, reset, suspend,
      * overcurrent or lost enable quarantines that port's old descendants. */
+    if(hotplug_enabled && port && port<=XHCI_MAX_HUB_PORTS &&
+       (status & USB_HUB_PORT_CONNECTION) && (status & (1u<<USB_FEATURE_C_PORT_CONNECTION))) {
+        if(!hub->hub_insertions)hub->hub_insert_after=timer_monotonic_us()+100000;
+        hub->hub_insertions|=1u<<port;
+    }
     bool unchanged=(status&3)==3 && !(status&(0xffff0000u|0x1cu));
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
@@ -3332,7 +3341,8 @@ static void service_hub_changes(void) {
         unsigned i=xhci.hub_poll_cursor++%XHCI_MAX_DEVICES;
         struct xhci_device *d=&xhci.devices[i];
         if(!d->present || !d->configured || !d->hub_ports || device_removed(d) ||
-           d->control_failed || d->control_pending || d->tt_cleanup_owner)continue;
+           d->control_failed || d->control_pending || d->tt_cleanup_owner ||
+           (d->hub_insertions && now>=d->hub_insert_after))continue;
         if(!d->hub_poll_port)d->hub_poll_port=1;
         struct usb_setup_packet setup={.request_type=0xa3,.request=USB_REQ_GET_STATUS,
             .index=d->hub_poll_port,.length=4};
@@ -3637,6 +3647,30 @@ static bool reclaim_page(uint64_t *physical,unsigned *budget) {
     }
     return *physical!=0;
 }
+/* Only after terminal controller shutdown or a proven Disable Slot with
+ * no class owners left. Keep one inventory for both retirement paths. */
+static bool reclaim_device_pages(struct xhci_device *d,unsigned *budget) {
+    bool pending=false;
+#define RELEASE(field,pointer) do {pending|=reclaim_page(&d->field,budget);if(!d->field)d->pointer=NULL;} while(0)
+    RELEASE(input_context_phys,input_context);RELEASE(output_context_phys,output_context);
+    RELEASE(ep0_ring_phys,ep0_ring);RELEASE(descriptor_buffer_phys,descriptor_buffer);
+    pending|=reclaim_page(&d->retired_ep0_ring_phys,budget);
+    pending|=reclaim_page(&d->retired_interrupt_ring_phys,budget);
+    RELEASE(interrupt_ring_phys,interrupt_ring);RELEASE(interrupt_buffer_phys,interrupt_buffer);
+    RELEASE(bulk_buffer_phys,bulk_buffer);
+#undef RELEASE
+    for(unsigned ep=0;ep<2;ep++) {
+        pending|=reclaim_page(&d->bulk_ep[ep].ring_phys,budget);
+        if(!d->bulk_ep[ep].ring_phys)d->bulk_ep[ep].ring=NULL;
+    }
+    pending|=reclaim_page(&d->trackpad.ring_phys,budget);
+    pending|=reclaim_page(&d->trackpad.buffer_phys,budget);
+    if(!d->trackpad.ring_phys)d->trackpad.ring=NULL;
+    if(!d->trackpad.buffer_phys)d->trackpad.buffer=NULL;
+    d->interrupt_pending=d->trackpad.pending=d->bulk_pending=false;
+    return pending;
+}
+
 bool xhci_reclaim(void) {
     uint64_t flags=event_irq_save();
     if(!xhci_stop()) {event_irq_restore(flags);return false;}
@@ -3668,23 +3702,7 @@ bool xhci_reclaim(void) {
     unsigned budget=16;bool pending=false;
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
-#define RELEASE(field,pointer) do {pending|=reclaim_page(&d->field,&budget);if(!d->field)d->pointer=NULL;} while(0)
-        RELEASE(input_context_phys,input_context);RELEASE(output_context_phys,output_context);
-        RELEASE(ep0_ring_phys,ep0_ring);RELEASE(descriptor_buffer_phys,descriptor_buffer);
-        pending|=reclaim_page(&d->retired_ep0_ring_phys,&budget);
-        pending|=reclaim_page(&d->retired_interrupt_ring_phys,&budget);
-        RELEASE(interrupt_ring_phys,interrupt_ring);RELEASE(interrupt_buffer_phys,interrupt_buffer);
-        RELEASE(bulk_buffer_phys,bulk_buffer);
-#undef RELEASE
-        for(unsigned ep=0;ep<2;ep++) {
-            pending|=reclaim_page(&d->bulk_ep[ep].ring_phys,&budget);
-            if(!d->bulk_ep[ep].ring_phys)d->bulk_ep[ep].ring=NULL;
-        }
-        pending|=reclaim_page(&d->trackpad.ring_phys,&budget);
-        pending|=reclaim_page(&d->trackpad.buffer_phys,&budget);
-        if(!d->trackpad.ring_phys)d->trackpad.ring=NULL;
-        if(!d->trackpad.buffer_phys)d->trackpad.buffer=NULL;
-        d->interrupt_pending=d->trackpad.pending=d->bulk_pending=false;
+        pending|=reclaim_device_pages(d,&budget);
         if(d->network)for(unsigned ep=0;ep<3;ep++) {
             struct xhci_network_endpoint *e=&d->network->ep[ep];
             pending|=reclaim_page(&e->hw.ring_phys,&budget);
@@ -3887,7 +3905,7 @@ static void xhci_poll_worker(void *arg) {
     struct scheduler_wait_queue wake={0};
     for (;;) {
         if(retire_poll_worker())return;
-        if (xhci.operational && !xhci_input_probe_active && (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen)) {
+        if (xhci.operational && !xhci_input_probe_active && (hotplug_enabled || xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen)) {
             poll_hid_events_once();
             uint64_t now = timer_monotonic_us();
             latency_input_poll(now);
@@ -3990,7 +4008,7 @@ static bool enumerate_hub(struct xhci_device *hub, uint8_t configuration) {
     if (!set_configuration(hub, configuration)) {
         return false;
     }
-    hub->configured = true;
+    hub->configuration_counted=hub->configured=true;
     xhci.configured_devices++;
 
     if (!get_hub_descriptor(hub, 8)) {
@@ -4238,7 +4256,9 @@ static bool enumerate_storage(struct xhci_device *d) {
     d->stage="storage-probe";
     d->storage.diagnose=storage_bulk_diagnostics;
     d->storage.transfer_timing=storage_bulk_timing;
-    bool ready=usb_storage_attach(&d->storage,d,storage_bulk_transfer,storage_writable);
+    bool ready=usb_storage_attach(&d->storage,d,storage_bulk_transfer,!hotplug_enumerating && storage_writable);
+    d->media_pending=ready && hotplug_enumerating;
+    d->configuration_counted=true;
     d->stage=ready?"storage-ready":(d->bulk_failed?"storage-quarantined":"storage-no-media-or-unsupported");
     console_printf("xhci: storage slot=%u vendor=%x product=%x stage=%s\n",(uint64_t)d->slot_id,
         (uint64_t)d->vendor_id,(uint64_t)d->product_id,d->stage);
@@ -4338,15 +4358,20 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
 
 static bool enumerate_device(struct xhci_device *device) {
     uint16_t total_length=0;
+    device->hotplug_managed=true;
     if(!read_device_descriptors(device,&total_length))return false;
     device->stage = "select-interface";
-    if(xhci_uvc_admit(device,total_length))return true;
+    if(!hotplug_enumerating && xhci_uvc_admit(device,total_length))return true;
     uint8_t configuration = 0;
     if (!parse_hid_input_config(device, total_length, &configuration)) {
         if (parse_storage_config(device, total_length)) return enumerate_storage(device);
         bool hub_like =
             device->device_class == USB_CLASS_HUB ||
             device->first_interface_class == USB_CLASS_HUB;
+        if(hotplug_enumerating && !hub_like) {
+            device->stage="unsupported-runtime-interface";
+            return false;
+        }
         if (!hub_like && probe_wifi(device,total_length,NULL)) return true;
         if (!hub_like && network_enabled && enumerate_network(device,total_length)) return true;
         if (hub_like) {
@@ -4375,7 +4400,7 @@ static bool enumerate_device(struct xhci_device *device) {
     if (!set_configuration(device, configuration)) {
         return false;
     }
-    device->configured = true;
+    device->configuration_counted=device->configured=true;
     xhci.configured_devices++;
     if (device->hid_boot_keyboard || device->hid_boot_mouse) {
         device->stage = "boot-protocol";
@@ -4397,6 +4422,7 @@ static bool enumerate_device(struct xhci_device *device) {
             (uint64_t)device->slot_id,(uint64_t)device->trackpad.dci,ready?"yes":"no",(uint64_t)APPLE_TRACKPAD_REPORT_MAX,trackpad_pointer_enabled?"yes":"no");
     }
     device->stage = "ready";
+    device->hid_counted=true;
     if (device->hid_keyboard) {
         xhci.hid_keyboards++;
     } else if (device->hid_mouse) {
@@ -4493,6 +4519,17 @@ static const char *wifi_root_reattach_enumerate(struct wifi_root_reattach *trial
     return NULL;
 }
 
+/* Drain the common interrupter before an Enable Slot can reuse an ID.
+ * A continuously busy event ring defers admission to another service turn. */
+static bool drain_replacement_events(void) {
+    struct xhci_trb event;
+    for(unsigned i=0;i<XHCI_EVENT_TRB_COUNT;i++) {
+        if(!poll_event(&event))return true;
+        dispatch_transfer_event(&event);
+    }
+    return false;
+}
+
 static enum wifi_root_reattach_phase wifi_root_reattach_step(struct wifi_root_reattach *trial) {
     uint64_t flags=event_irq_save();
     struct xhci_device *old=trial->previous;
@@ -4543,15 +4580,7 @@ static enum wifi_root_reattach_phase wifi_root_reattach_step(struct wifi_root_re
     if(now<trial->stable_at)goto failed;
     if(now-trial->stable_at<100000)goto done;
     if(!scheduler_io_begin())goto done;
-    /* Drain completions published before Disable Slot before admitting any
-     * command that can bring the slot ID back into use. */
-    struct xhci_trb event;
-    unsigned drained=0;
-    while(drained<XHCI_EVENT_TRB_COUNT && poll_event(&event)) {
-        dispatch_transfer_event(&event);
-        drained++;
-    }
-    if(drained==XHCI_EVENT_TRB_COUNT) {scheduler_io_end();goto done;}
+    if(!drain_replacement_events()) {scheduler_io_end();goto done;}
     state=op_read32(offset);
     if((state&(XHCI_PORTSC_CCS|XHCI_PORTSC_CSC|XHCI_PORTSC_PR))!=XHCI_PORTSC_CCS) {
         scheduler_io_end();trial->stable=false;goto done;
@@ -5076,3 +5105,5 @@ static bool wifi_scan_diagnosis_requested;
 #include "xhci_wifi_nop5.inc"
 
 #include "xhci_wifi_stream5.inc"
+
+#include "xhci_hotplug.inc"
