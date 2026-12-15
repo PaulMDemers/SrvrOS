@@ -37,9 +37,11 @@ static bool hsw_gt_observe(unsigned phase,struct intel_gt_preflight_result *r) {
   (uint64_t)r->endpoint.asls,(uint64_t)r->endpoint.swsci,(uint64_t)r->maps);
  return true;
 }
-static bool hsw_gt_trial(const uint64_t runs[2]) {
+#include "haswell_opregion.inc"
+static bool hsw_gt_trial(const uint64_t runs[2],bool opregion) {
  struct intel_gt_preflight_result a,b;
  if(!hsw_gt_observe(0,&a) || !hsw_copy_trial(runs,true) || !hsw_gt_observe(1,&b))return false;
  return a.endpoint.asls==b.endpoint.asls && a.endpoint.swsci==b.endpoint.swsci &&
-        a.sample[0].requests==b.sample[0].requests && a.sample[0].ack==b.sample[0].ack;
+        a.sample[0].requests==b.sample[0].requests && a.sample[0].ack==b.sample[0].ack &&
+        (!opregion || hsw_opregion(&b.endpoint));
 }

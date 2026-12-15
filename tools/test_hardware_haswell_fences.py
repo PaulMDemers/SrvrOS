@@ -88,6 +88,36 @@ class SlotSurveyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
 
+    def test_opregion(self):
+        import subprocess
+        from hardware_haswell_backing import opregion_observation
+        version = "ram-usb-v12-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-opregion=observe",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-opregion",boot.limine_config("a"*16,version.replace("v12-", "v11-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_opregion=True)
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"opregion"],text=True)
+        result = opregion_observation(text)
+        self.assertEqual(result["fields"]["drdy"],1)
+        self.assertFalse(result["hardware_authority"])
+        absent = opregion_observation(subprocess.check_output([adapter,"opregion","6"],text=True))
+        self.assertEqual(absent["reads_per_pass"],7)
+        self.assertTrue(all(v is None for v in absent["fields"].values()))
+        for before,after in (("boxes=7 reads=13","boxes=0 reads=7"),("checks=3","checks=2"),
+                             ("length=258048","length=4096"),("swsci=32768","swsci=0")):
+            self.assertIn(before,text)
+            with self.assertRaises(ValueError):
+                opregion_observation(text.replace(before,after))
+        for fault in ("1","2","3","4","5"):
+            refused = subprocess.check_output([adapter,"opregion",fault],text=True)
+            self.assertIn("hsw-opregion: REFUSED",refused)
+            self.assertNotIn("completed=yes",refused)
+            if fault=="4":
+                self.assertIn("retained=1 checks=",refused)
+
     def test_gt(self):
         import subprocess
         from hardware_haswell_backing import gt_observation

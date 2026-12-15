@@ -405,10 +405,11 @@ static bool hsw_ram_report(uint64_t candidate[2]) {
 }
 #include "haswell_copy.inc"
 #include "haswell_gt.inc"
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram,bool copy,bool flush,bool gt) {
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram,bool copy,bool flush,bool gt,bool opregion) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(opregion && !gt)return false;
  if(gt && !flush)return false;
  if(flush && !copy)return false;
  if(copy && !ram)return false;
@@ -445,7 +446,7 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
                    (uint64_t)HSW_EXTERNAL_FIRST,(uint64_t)hsw_external_pages());
     return false;
    }
-   if(gt)return hsw_gt_trial(runs);
+   if(gt)return hsw_gt_trial(runs,opregion);
    if(copy)return hsw_copy_trial(runs,flush);
    return true;
   }

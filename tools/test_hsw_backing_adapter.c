@@ -10,7 +10,8 @@ static struct limine_framebuffer_response frames={.framebuffer_count=1,.framebuf
 static struct limine_memmap_entry framebuffer={.base=0xa0000000,.length=4325376,.type=LIMINE_MEMMAP_FRAMEBUFFER};
 static struct limine_memmap_entry stolen={.base=0x8d800000,.length=0x2200000,.type=LIMINE_MEMMAP_RESERVED};
 static struct limine_memmap_entry ram={.base=0x100000,.length=0x7ff00000,.type=LIMINE_MEMMAP_USABLE};
-static struct limine_memmap_entry *entries[]={&framebuffer,&stolen,&ram};
+static struct limine_memmap_entry nvs={.base=0x8cd14000,.length=0x3f000,.type=LIMINE_MEMMAP_ACPI_NVS};
+static struct limine_memmap_entry *entries[]={&framebuffer,&stolen,&ram,&nvs,&nvs};
 static struct limine_memmap_response memory={.entry_count=3,.entries=entries};
 static void setup_adapter(void) {
  memset(pci_config,0,sizeof(pci_config));memset(pch_config,0,sizeof(pch_config));memset(hsw_host_config,0,sizeof(hsw_host_config));
@@ -59,12 +60,14 @@ static void test_slots(void) {
 }
 int main(int argc,char **argv) {
  bool fragmented=argc==2 && !strcmp(argv[1],"fragmented");
- bool gt=argc>=2 && !strcmp(argv[1],"gt");
+ bool op=argc>=2 && !strcmp(argv[1],"opregion");
+ bool gt=op || (argc>=2 && !strcmp(argv[1],"gt"));
  bool flush=gt || (argc>=2 && !strcmp(argv[1],"flush"));
  bool retry=argc>=2 && !strcmp(argv[1],"retry");
  bool copy=flush || retry || (argc>=2 && !strcmp(argv[1],"copy"));
  if(retry){copy_pages=1025;copy_external=0x801b1000;}
- if(gt && argc==3)gt_fault=argv[2][0]-'0';
+ if(op && argc==3)fw_fault=argv[2][0]-'0';
+ else if(gt && argc==3)gt_fault=argv[2][0]-'0';
  else if(flush && argc==3)flush_fault=argv[2][0]-'0';
  else if(copy && argc==3)copy_fault=argv[2][0]-'0';
  if(copy_fault==7)copy_pages=4097;
@@ -73,7 +76,13 @@ int main(int argc,char **argv) {
  bool physical=inspect || fragmented || (argc==2 && !strcmp(argv[1],"physical"));
  if(copy || (argc==2 && (physical || !strcmp(argv[1],"table") || !strcmp(argv[1],"route")))) {
   route_fixture=copy?6:inspect?5:fragmented?4:(physical || !strcmp(argv[1],"route"));
-  setup_adapter();slot_fixture=hsw_emit=1;hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
+  setup_adapter();
+  if(op) {
+   pci_config[0xfc/4]=HSW_ASLS;pci_config[0xe8/4]=0x8000;
+   memory.entry_count=fw_fault==5?5:4;
+   if(fw_fault==1)nvs.type=LIMINE_MEMMAP_USABLE;
+  }
+  slot_fixture=hsw_emit=1;hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
   assert(hsw_capture_bound() && hsw_slot_survey());
   slot_fixture=2;assert(route_fixture?hsw_route_survey():hsw_table_survey());
   if(physical)hsw_physical_report();
@@ -87,9 +96,14 @@ int main(int argc,char **argv) {
    if(copy) {
     if(gt) {
      assert(!hsw_gt_map(NULL,0x2000));
-     assert(hsw_gt_trial(runs)==(!gt_fault || gt_fault==5));
-     assert(!allocated_mask && hsw_window_poison==(gt_fault==4));
+     assert(hsw_gt_trial(runs,op)==((!gt_fault || gt_fault==5) && (!fw_fault || fw_fault==6)));
+     assert(!allocated_mask && hsw_window_poison==(gt_fault==4 || fw_fault==4));
      if(gt_fault && gt_fault!=5)return 0;
+     if(fw_fault && fw_fault!=6) {
+      if(fw_fault==1 || fw_fault==2 || fw_fault==5)assert(!fw_reads);
+      return 0;
+     }
+     if(op)assert(fw_checks==3 && fw_reads==(fw_fault==6?14u:26u));
      assert(gt_reads==8 && !hsw_gt_reg);
     } else assert(hsw_copy_trial(runs,flush)==(!flush_fault && (!copy_fault || copy_fault==8)));
     if(flush_fault){assert(allocated_mask==7);return 0;}

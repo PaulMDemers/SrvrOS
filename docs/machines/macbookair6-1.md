@@ -1,5 +1,19 @@
 # MacBookAir6,1 — local bring-up
 
+## Read-only GT return and firmware observation (2026-12-15)
+
+Release `12949040d614c39d` on `30818390d` completed. All four request
+and ACK pairs were zero. ASLS was 0x8cd18190 and SWSCI 0x8000 throughout.
+All eight temporary mappings retired. Twelve full copies and flushes
+averaged 4,606 µs, maximum 4,658 µs, with zero frame crossings. Recovery
+and prior workspace files verified. There is no exclusion or wake grant.
+
+For v12 reuse the Intel firmware observer after the matching GT samples.
+Require the captured ASLS/SWSCI, one containing ACPI NVS descriptor and
+write-back cache checks. Read only the header and advertised public status
+words twice through a read-only NX window. Never call a mailbox, request
+wake, access an engine, write the GGTT or change the plane.
+
 ## Private cache timing and read-only GT preflight (2026-12-15)
 
 Release `b047c930431453b8` on `892778a37` completed. All 12 alternating

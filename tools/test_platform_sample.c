@@ -116,7 +116,7 @@ uint64_t pci_device_count(void) {return 0;}
 const struct pci_device *pci_device_at(uint64_t i) {(void)i;return NULL;}
 uint64_t vmm_current_address_space(void) {return hsw_test_space;}
 bool vmm_map_page_in_space(uint64_t space,uint64_t va,uint64_t pa,uint64_t flags) {
-    assert(space==0x1000 && va==HWB_VA && flags==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));
+    assert(space==0x1000 && va==HWB_VA && flags==(VMM_PAGE_NO_EXECUTE|(pa==HSW_FW_PAGE?0:VMM_PAGE_CACHE_DISABLE)));
     hsw_vmm_maps++;if(hsw_vmm_map_fail)return false;
     assert(!hsw_vmm_live);hsw_vmm_live=true;hsw_vmm_pa=pa;return true;
 }
@@ -183,6 +183,17 @@ bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
     return pa!=0x11800000;
 }
 void platform_test_hsw_endpoint_start(void) {backing_reads=0;map_walks=0;}
+static unsigned fw_fault,fw_reads,fw_checks;
+bool platform_test_fw_wb(void) {fw_checks++;return fw_fault!=2;}
+uint32_t platform_test_fw_word(unsigned i) {
+    static const uint32_t words[]={0x65746e49,0x6172476c,0x63696870,0x6d654d73,8,0x02000000,7,1,0,0,0,0,0};
+    assert(hsw_vmm_live && hsw_vmm_pa==HSW_FW_PAGE && i==fw_reads%(fw_fault==6?7:13));
+    fw_reads++;
+    if(fw_fault==3 && fw_reads==20)return 3;
+    if(fw_fault==4)hsw_vmm_unmap_fail=1;
+    if(fw_fault==6 && i==6)return 0;
+    return words[i];
+}
 static unsigned gt_reads,gt_fault;
 uint32_t platform_test_hsw_read(unsigned off) {
     if(hsw_gt_reg) {

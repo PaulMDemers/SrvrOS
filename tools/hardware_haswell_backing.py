@@ -381,3 +381,31 @@ def gt_observation(text):
         raise ValueError("wrong Air GT BAR")
     return dict(request=request, ack=ack, asls=asls, swsci=swsci, maps=8,
                 both_zero=not (request or ack), writes=0, ownership=False, hardware_authority=False)
+
+
+def opregion_observation(text):
+    """Retain only advertised fields. Missing mailboxes have no observed value."""
+    gt = gt_observation(text)
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith("hsw-opregion")]
+    start = next(i for i,line in enumerate(lines) if line.startswith("hsw-gt: v=1 phase=1"))+1
+    if (gt["asls"] != 0x8cd18190 or gt["swsci"] != 0x8000 or len(rows) != 1
+            or lines[start:start+1] != rows or start >= lines.index("laptop-capture: completed=yes")):
+        raise ValueError("missing or mismatched firmware observation")
+    match = re.fullmatch(r"hsw-opregion: v=1 base=([0-9]{1,20}) length=([0-9]{1,20}) "
+                         r"version=([0-9]{1,10}) boxes=([0-9]{1,2}) reads=([0-9]{1,2}) "
+                         r"fields=([0-9]{1,10}(?:,[0-9]{1,10}){5}) maps=2 checks=3 retained=0 writes=0 ownership=0",rows[0])
+    if not match:
+        raise ValueError("invalid firmware observation")
+    base,length,version,boxes,reads = map(int,match.groups()[:5])
+    values = list(map(int,match[6].split(",")))
+    bits = (1,1,1,2,4,4)
+    names = ("drdy","csts","cevt","scic","ardy","aslc")
+    if (base > 0x8cd18000 or not gt["asls"]+8192 <= base+length < 1 << 64
+            or version >> 24 not in (1,2) or boxes > 31 or max(values) >= 0xffffffff
+            or reads != 7+sum(bool(boxes & b) for b in bits)
+            or any(value and not boxes & bit for value,bit in zip(values,bits))):
+        raise ValueError("inconsistent firmware header or mailbox coverage")
+    fields = {name:value if boxes & bit else None for name,value,bit in zip(names,values,bits)}
+    return dict(nvs=[base,base+length], version=version, mailboxes=boxes, fields=fields,
+                reads_per_pass=reads, writes=0, ownership=False, hardware_authority=False)
