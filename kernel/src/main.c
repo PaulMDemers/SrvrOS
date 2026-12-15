@@ -83,6 +83,7 @@
 #include <srvros/virtio_block.h>
 #include <srvros/display_present.h>
 #include <srvros/display_profile.h>
+#include <srvros/pro112_surface.h>
 #include <srvros/pro81_s3_display.h>
 #include <srvros/pro81_display_probe.h>
 #include <srvros/s3_interrupts.h>
@@ -1222,6 +1223,17 @@ static void retina_desktop_trial(const char *cmdline) {
     struct console_display_info display;
     if (console_display_info(&display)) {
         console_printf("retina-trial: firmware scale=%u\n", (uint64_t)display_profile_scale(display.width, display.height));
+    }
+    if (!sound_trial && display_profile_is_pro112_board()) {
+        const struct limine_framebuffer_response *r = framebuffer_request.response;
+        const struct limine_framebuffer *fb = r && r->framebuffer_count == 1 && r->framebuffers ?
+            r->framebuffers[0] : NULL;
+        const struct pci_device *gpu = pci_find_by_class(3, 0);
+        struct pro112_surface surface;
+        const char *status = pro112_surface_check(gpu, fb, vmm_virt_to_phys, &surface);
+        console_printf("pro112-surface: v=1 cpu_view=%s pages=%u offset=%x bar2=%x pitch=%u ownership=0\n",
+            status, (uint64_t)surface.pages, surface.offset, gpu ? (uint64_t)gpu->bar[2] : 0,
+            fb ? fb->pitch : 0);
     }
     /* An untimed trial needs rolling snapshots after the boot log wraps. */
     if (!workspace_active()) {

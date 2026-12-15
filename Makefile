@@ -2654,6 +2654,13 @@ test-pro81-profile: build/tests/pro81-profile$(HOST_EXE)
 build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/srvros/pro81_desktop.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+.PHONY: test-pro112-surface
+test-core: test-pro112-surface
+test-pro112-surface: build/tests/pro112-surface$(HOST_EXE)
+	$<
+build/tests/pro112-surface$(HOST_EXE): tools/test_pro112_surface.c kernel/src/drivers/pro112_surface.c kernel/include/srvros/pro112_surface.h kernel/include/srvros/pci.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
 .PHONY: test-pro81-private
 test-desktop: test-pro81-private

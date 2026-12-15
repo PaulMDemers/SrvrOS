@@ -30,11 +30,37 @@ selectors clear. The operator deliberately limited this run to a boot check.
 It recorded no keyboard input, fractional scale changes, proof file or
 screenshot. The VM exercised those desktop workflows separately.
 
-Next, establish the Pro11,2 Haswell display layout from this unit's boot
-evidence. Compare the firmware surface with the PCI aperture and panel
-timing before attempting any presentation changes. Coordinate with the
-Air6,1 Haswell work in PR #567. Keep the firmware framebuffer active and
-leave other models' display ownership and register gates unchanged.
+### First tear-free display check
+
+Base `cf3f14639`. The Pro11,2 Retina trial now checks the inherited CPU
+framebuffer mapping. This is the prerequisite for comparing the firmware
+surface with the active Haswell plane. The Air6,1 work in PR #567 has a
+different GPU and panel. Its register and backing observations do not
+establish our layout.
+
+On this board, Ubuntu reports Intel `8086:0d26` revision 08 at 00:02.0,
+subsystem `106b:012e`, a 4 MiB MMIO BAR at 0xa0000000 and a 256 MiB
+prefetchable aperture at 0x90000000. The internal eDP panel's preferred
+2880 × 1800 mode has a 337.75 MHz pixel clock and totals of 3040 × 1852
+(59.99 Hz). Its 52 blank lines correspond to about 468 µs. These are
+Linux reference timings. Measure the live SrvrOS pipe before using a
+blanking interval for presentation.
+
+Linux fb0 reports a pitch of 11,520 bytes. The native SrvrOS capture
+has 256 additional bytes per row. The full stride spans 21,196,800 bytes
+or 5,175 4 KiB pages. The probe checks the exact SMBIOS product and board,
+cached PCI identity and BAR2, pixel layout, alignment, aperture bounds and
+each CPU page translation. It neither reads GPU registers nor alters
+mappings. A diagnostic refusal leaves the ordinary Retina workflow intact.
+
+Run `make test-display-profile test-pro112-surface` and the
+[Retina rehearsal](../ubuntu-device-agent-setup.md#qualify-a-retina-candidate).
+On the next physical return inspect the matched boot log for
+`pro112-surface: v=1 cpu_view=contiguous pages=5175` and record the
+aperture offset. Missing or partial output leaves the view unverified.
+This observation cannot establish tiling, graphics translation table
+backing, a spare buffer or display ownership. Capture active pipe, plane,
+stride, fence and frame progression next, before any flip attempt.
 
 ### December 1 Wi-Fi handoff
 
