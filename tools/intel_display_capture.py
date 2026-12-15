@@ -362,8 +362,36 @@ def pro121_page(text):
                 asls_nonzero=asls,swsci_nonzero=swsci,hardware_owner=False,ggtt_writes=0)
 
 
+def pro121_classification(text,page,scan):
+    lines=[line for line in text.splitlines() if line.startswith(('pro121-page:', 'pro121-private:', 'pro121-class:'))]
+    if len(lines)!=11 or not lines[7].startswith('pro121-page: slot='):
+        raise ValueError('missing or misplaced GGTT classification')
+    counts=re.fullmatch(r'pro121-class: passes=4 entries=1048576 drift=0 zero=(\d+) invalid=(\d+) unknown=0 '
+                        r'single=(\d+) uniform=(\d+) mixed=(\d+)',lines[8])
+    groups=re.fullmatch(r'pro121-class: groups=(\d+) largest=(\d+) flags=(\d+) cross=(\d+) '
+                        r'stolen=(\d+) longest=(\d+) writes=0 grant=0',lines[9])
+    if not counts or not groups:
+        raise ValueError('unstable table, unknown encoding or invalid GGTT classification')
+    zero,invalid,single,uniform,mixed=map(int,counts.groups())
+    number,largest,flags,cross,stolen,longest=map(int,groups.groups())
+    repeated=uniform+mixed
+    present=single+repeated
+    if (scan['entries']!=1048576 or any(w['end']>65536 for w in scan['windows'].values())
+            or zero!=page['zero_entries'] or zero+invalid+present!=983039
+            or not bool(number)==bool(repeated) or number>repeated or 2*number>repeated+cross
+            or cross>repeated or stolen>present or longest>present or bool(longest)!=bool(present)
+            or bool(largest)!=bool(uniform) or largest>uniform or largest*number<uniform
+            or (not uniform and flags) or (uniform and (flags>4095 or not flags&1))
+            or (longest>1 and longest>max(largest,mixed))):
+        raise ValueError('inconsistent GGTT population')
+    return dict(zero=zero,nonzero_nonpresent=invalid,present=present,single_reference=single,
+                uniform_aliases=uniform,mixed_aliases=mixed,repeated_pages=number,
+                largest_uniform_group=largest,group_flags=flags,aperture_or_guard_aliases=cross,
+                stolen_references=stolen,longest_identical_run=longest,reuse_allowed=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -380,7 +408,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
-    page=require_page or "pro121-page:" in text
+    classify=require_classification or "pro121-class:" in text
+    page=classify or require_page or "pro121-page:" in text
     private=page or memory or require_private or 'pro121-private:' in text
     if private and memory!=['srvros.pro121-private=ram']:
         raise ValueError('expected private graphics RAM profile')
@@ -403,6 +432,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['private_ram']=pro121_private(text,result['cpu_observation'])
     if page:
         result['page_observation']=pro121_page(text)
+    if classify:
+        result['classification']=pro121_classification(text,result['page_observation'],result['fence_observation'])
     return result
 
 
@@ -412,6 +443,7 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-classification',action='store_true')
     parser.add_argument('--require-page',action='store_true')
     parser.add_argument('--require-private',action='store_true')
     parser.add_argument('--require-cpu',action='store_true')
@@ -419,11 +451,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

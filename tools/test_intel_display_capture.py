@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private, pro121_page
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private, pro121_page, pro121_classification
 
 
 class CaptureTests(unittest.TestCase):
@@ -129,6 +129,19 @@ class CaptureTests(unittest.TestCase):
         self.assertFalse(pro121_page(text)['hardware_owner'])
         empty=text.replace('65536 samples=4','0 samples=0').replace('9,9,9,9','0,0,0,0')
         self.assertIsNone(pro121_page(empty)['slot'])
+        scan=dict(entries=1048576,windows={0:dict(end=8704)})
+        report=empty.replace('pro121-private: phase=',(
+            'pro121-class: passes=4 entries=1048576 drift=0 zero=0 invalid=10 unknown=0 single=9 uniform=983018 mixed=2\n'
+            'pro121-class: groups=2 largest=983018 flags=1 cross=0 stolen=9 longest=983018 writes=0 grant=0\n'
+            'pro121-private: phase='))
+        def parse(log):
+            return pro121_classification(log,pro121_page(log),scan)
+        self.assertEqual(parse(report)['present'],983029)
+        for old,new in [('drift=0 zero','drift=1 zero'),('flags=1','flags=2'),('zero=0 invalid','zero=1 invalid'),
+                        ('mixed=2','mixed=1'),('cross=0','cross=983021'),('unknown=0','unknown=1'),
+                        ('grant=0','grant=1'),('groups=2','groups=0'),('largest=983018','largest=1')]:
+            with self.assertRaises(ValueError):
+                parse(report.replace(old,new))
         for old,new in [('65536','65535'),('65536','1048575'),('changed=0','changed=1'),
                         ('drift=0','drift=1'),('9,9,9,9','9,9,9,8'),('writes=0','writes=1'),
                         ('valid=11','valid=8'),(sample(2),sample(1)),(sample(3),'')]:

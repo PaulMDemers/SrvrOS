@@ -118,6 +118,10 @@ bool pro121_scan_watched(struct pro121_layout *out,struct pro121_scan *scratch,
        b->stolen_end<=b->stolen_base || b->stolen_end-b->stolen_base>4096ull*P121_MAX_STOLEN)return false;
     out->entries=(unsigned)(b->ggtt_bytes/8);
     if(!decode_windows(out,b) || (watch && watch->passes!=0 && watch->passes!=2))return false;
+    if(watch && watch->baseline) {
+        if(!watch->passes)watch->entries=out->entries;
+        if(watch->entries!=out->entries)return false;
+    }
     static struct intel_backing_result counters;
     counters=(struct intel_backing_result){0};
     struct reader a={io,&counters,0,false,out->entries,true};
@@ -138,6 +142,10 @@ bool pro121_scan_watched(struct pro121_layout *out,struct pro121_scan *scratch,
             }
             uint64_t v;
             if(!pair(&a,s,0x800000+8*i,&v)){out->reason=4;goto done;}
+            if(watch && watch->baseline) {
+                if(!watch->passes)watch->baseline[i]=v;
+                else if(watch->baseline[i]!=v)watch->drift++;
+            }
             if(i<PRO121_TOTAL && v!=pro->words[i])goto done;
             if(i<PRO121_IMAGE)hash=backing_hash_word(hash,v);
             if(i<P121_APERTURE) {

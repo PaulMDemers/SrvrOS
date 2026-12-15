@@ -84,14 +84,17 @@ static void pro121_tests(void) {
   struct fake f=base;f.limit=0;watch_trial=true;
   static struct pro121_scan scratch;
   struct pro121_layout layout;
-  struct pro121_watch watch={.base={0x100000000ull},.end={0x100002000ull}};
+  static uint64_t baseline[P121_MAX_TABLE];
+  struct pro121_watch watch={.baseline=baseline,.base={0x100000000ull},.end={0x100002000ull}};
   const struct intel_backing_io io={&f,endpoint,map,unmap,read,now};
   assert(pro121_read_for_scan(&b,&f.c,&io));
   assert(pro121_scan_watched(&layout,&scratch,&b,&f.c,&io,&watch));
   assert(watch.hits==2 && f.maps==f.unmaps && !f.mapped);
   assert(watch.slot==P121_APERTURE && watch.samples==2 && !watch.changed && watch.zeros[1]==2);
+  assert(!watch.drift && watch.entries==layout.entries);
   f.drift=1;
   assert(pro121_scan_watched(&layout,&scratch,&b,&f.c,&io,&watch));
+  assert(watch.drift==2);
   assert(watch.slot==P121_APERTURE && watch.samples==4 && watch.changed==2 && watch.zeros[3]==1);
   assert(!pro121_scan_watched(&layout,&scratch,&b,&f.c,&io,&watch));
   assert(f.maps==f.unmaps && !f.mapped);

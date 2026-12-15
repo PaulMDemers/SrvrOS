@@ -34,7 +34,28 @@ void pmm_free_frame_range(uint64_t pa,uint64_t count) {
 static void reset(void) {
     memset(&t,0,sizeof(t));memset(active,0,sizeof(active));allocations=frees=fail_at=0;
 }
+static void classify(void) {
+    static uint64_t words[P121_MAX_TABLE];
+    const uint64_t hi=1ull<<38;
+    const uint64_t sample[]={0,0x12345000,0x3001,hi|1,hi|1,0x1001,0x3003,0x4001,
+                             hi|1,0x5001,0x5001};
+    words[1]=0x1001; /* aperture alias */
+    memcpy(words+P121_APERTURE,sample,sizeof(sample));
+    struct private_classes c=private_classify(words,P121_APERTURE+11,0x3000,0x5000);
+    assert(c.zero==1 && c.invalid==1 && c.single==1 && !c.unknown);
+    assert(c.uniform==5 && c.mixed==2 && c.groups==4 && c.largest==3 && c.flags==1);
+    assert(c.cross==2 && c.stolen==3 && c.longest==2);
+    for(unsigned i=0;i<P121_MAX_TABLE;i++)words[i]=hi|0x11;
+    c=private_classify(words,P121_MAX_TABLE,0,4096);
+    assert(c.groups==1 && c.uniform==983039 && c.cross==983039 && c.largest==983039);
+    assert(c.longest==983039 && c.flags==0x11 && !c.mixed && !c.stolen);
+    memset(words,0,sizeof(words));
+    words[P121_APERTURE]=1ull<<39|1;
+    c=private_classify(words,P121_MAX_TABLE,0,4096);
+    assert(c.unknown==1 && c.zero==983038 && !c.groups);
+}
 int main(void) {
+    classify();
     for(unsigned i=1;i<=3;i++) {
         reset();fail_at=i;assert(!private_create(&t) && t.created==i-1);
         assert(!private_fill(&t,0) && !private_return(&t) && !frees);

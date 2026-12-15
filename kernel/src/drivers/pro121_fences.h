@@ -33,6 +33,9 @@ struct pro121_watch {
     /* Compare exact PTEs, never publish physical addresses. */
     unsigned passes,slot,samples,changed,zeros[4];
     uint64_t original;
+    /* Optional boot-only full-table baseline, wiped by the trial. */
+    uint64_t *baseline;
+    unsigned entries,drift;
 };
 bool pro121_scan_watched(struct pro121_layout *,struct pro121_scan *,
                          const struct pro121_backing *,const struct intel_capture_result *,

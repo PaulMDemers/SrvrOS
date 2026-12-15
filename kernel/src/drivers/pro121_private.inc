@@ -103,6 +103,76 @@ static bool private_return(struct private_trial *t) {
     return true;
 }
 
+/* Only operate on the saved words, after all MMIO views have retired.
+ * Keep aperture and guard references in the grouping, but count only the
+ * interior off-aperture slots in the five mutually exclusive classes. */
+struct private_classes {
+    unsigned zero,invalid,unknown,single,uniform,mixed;
+    unsigned groups,largest,cross,stolen,longest,flags;
+};
+static struct private_classes private_classify(uint64_t *words,unsigned count,
+                                              uint64_t base,uint64_t end) {
+    const uint64_t mask=0x0000007ffffff000ull,outside=1ull<<63;
+    struct private_classes c={0};
+    unsigned used=0,run=0;
+    uint64_t last=0;
+    for(unsigned i=0;i<count;i++) {
+        uint64_t v=words[i],pa=v&mask;
+        bool interior=i>=P121_APERTURE && i+1<count;
+        if(interior) {
+            if(!v)c.zero++;
+            else if(!(v&1))c.invalid++;
+            else if(v>>39)c.unknown++;
+            else {
+                if(pa>=base && pa<end)c.stolen++;
+                run=v==last?run+1:1;
+                if(run>c.longest)c.longest=run;
+                last=v;
+            }
+            if(!(v&1) || v>>39)run=0;
+        }
+        if((v&1) && !(v>>39))words[used++]=v|(interior?0:outside);
+        else if(v>>39 && (v&1) && !interior)c.unknown++;
+    }
+    /* In-place binary radix grouping by physical page only. The high
+     * software tag and low flag bits never participate in the key. */
+    for(uint64_t bit=1ull<<38;bit>=4096;bit>>=1) {
+        uint64_t prefix=mask&~(2*bit-1);
+        for(unsigned first=0;first<used;) {
+            unsigned split=first;
+            uint64_t key=words[first]&prefix;
+            do {
+                if(!(words[first]&bit)) {
+                    uint64_t tmp=words[split];
+                    words[split++]=words[first];
+                    words[first]=tmp;
+                }
+                first++;
+            } while(first<used && (words[first]&prefix)==key);
+        }
+    }
+    for(unsigned i=0;i<used;) {
+        unsigned start=i,n=0;
+        uint64_t v=words[i];
+        bool mixed=false;
+        do {
+            if(!(words[i]&outside))n++;
+            if((words[i]^v)&4095)mixed=true;
+            i++;
+        } while(i<used && !((words[i]^v)&mask));
+        if(!n)continue;
+        if(i-start==1){c.single++;continue;}
+        c.groups++;
+        if(i-start!=n)c.cross+=n;
+        if(mixed)c.mixed+=n;
+        else {
+            c.uniform+=n;
+            if(n>c.largest){c.largest=n;c.flags=v&4095;}
+        }
+    }
+    return c;
+}
+
 #ifndef PRO121_PRIVATE_TEST
 static bool private_cpu_views(const struct private_trial *t,const struct pro121_cpu *cpu,uint64_t root) {
     struct x86_cache_snapshot fresh;
@@ -187,6 +257,8 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
                                  const struct pro121_backing *pro,struct pro121_scan *work,
                                  const struct intel_backing_io *io) {
     static struct private_trial t;
+    static uint64_t baseline[P121_MAX_TABLE];
+    t.watch.baseline=baseline;
     console_write("pro121-private: begin unbound RAM\n");
     if(!private_create(&t))t.reason=1;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=2;
@@ -196,6 +268,17 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
         (uint64_t)w->slot,(uint64_t)w->samples,(uint64_t)w->changed,(uint64_t)w->zeros[0],
         (uint64_t)w->zeros[1],(uint64_t)w->zeros[2],(uint64_t)w->zeros[3],
         (uint64_t)intel_boot_claimed_client());
+    struct private_classes c={0};
+    if(t.phase==6 && !t.reason && w->passes==4 && w->entries==P121_MAX_TABLE && !w->drift)
+        c=private_classify(baseline,w->entries,pro->audit.stolen_base,pro->audit.stolen_end);
+    volatile uint64_t *erase=baseline;
+    for(unsigned i=0;i<P121_MAX_TABLE;i++)erase[i]=0;
+    console_printf("pro121-class: passes=%u entries=%u drift=%u zero=%u invalid=%u unknown=%u single=%u uniform=%u mixed=%u\n",
+        (uint64_t)w->passes,(uint64_t)w->entries,(uint64_t)w->drift,(uint64_t)c.zero,
+        (uint64_t)c.invalid,(uint64_t)c.unknown,(uint64_t)c.single,(uint64_t)c.uniform,(uint64_t)c.mixed);
+    console_printf("pro121-class: groups=%u largest=%u flags=%u cross=%u stolen=%u longest=%u writes=0 grant=0\n",
+        (uint64_t)c.groups,(uint64_t)c.largest,(uint64_t)c.flags,(uint64_t)c.cross,
+        (uint64_t)c.stolen,(uint64_t)c.longest);
     /* No speculative free on incomplete evidence. Keep uncertain allocations
      * pinned until reset, with no GPU address or hardware access granted. */
     console_printf("pro121-private: phase=%u reason=%u created=%u scans=%u verified=%u released=%u fenced=%u bound=0 gpu_writes=0 ownership=ram-only\n",

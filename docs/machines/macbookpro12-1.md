@@ -1304,3 +1304,39 @@ copies and all prior file payloads apart from filesystem metadata matched.
 Next, classify off-aperture entries by presence, flags and repeated backing
 without dereferencing or modifying targets. Repetition alone grants no
 right to replace a mapping. Retain the ownership and rollback gates above.
+
+### Read-only GGTT population census
+
+Use the existing private RAM trial and add `--require-classification` to
+the Pro12,1 capture validator. The first watched walk saves 1,048,576 raw
+64-bit entries in 8 MiB of boot kernel BSS. Three further walks compare
+each word exactly. Sampling cannot detect a transient change between walks.
+The census adds no MMIO reads. After mapping retirement and the RAM trial,
+group the saved present entries by physical page in place and wipe the
+snapshot, including on trial failure. Never follow a PTE as a pointer.
+The capture contains aggregate counts and low flags only.
+
+For the observed single aperture fence, the following buckets must cover
+983,039 slots from index 65,536 through 1,048,574 inclusive.
+
+| Bucket | Meaning |
+| --- | --- |
+| zero | All bits clear |
+| invalid | Nonzero with the present bit clear |
+| single | Present page referenced once across the entire table |
+| uniform | Multiple references to one page with identical flag bits |
+| mixed | Multiple references to one page with differing flag bits |
+
+An unsupported present encoding above bit 38 anywhere or any observed drift
+invalidates the report. Aperture and final guard references participate in
+grouping but do not contribute to bucket totals. Cross counts interior slots
+whose backing also appears in either excluded region. Stolen counts interior
+references into the graphics reservation. Largest and flags describe the
+uniform group with the most interior slots. Longest is the longest adjacent
+run of identical present entries in the interior, even if the page has a
+different flag tuple elsewhere.
+
+A large uniform group is a possible scratch mapping. A single reference is
+occupied for planning purposes. A nonpresent entry could still be reserved.
+These observations establish neither intent nor permission to reuse memory.
+No GPU stores, SSD commands, Wi-Fi firmware or display changes are added.
