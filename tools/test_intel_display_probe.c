@@ -1076,7 +1076,7 @@ int main(int argc,char **argv) {
         if(fence_mode)stolen_region.length=0x4000000;
         devices[0].device_id=0x162b;memory.entry_count=3;
         frame.width=2560;frame.height=1600;frame.pitch=10240;
-        pro121_display_observe(&frame,pro121_check,pro121_check,fence_mode);
+        pro121_display_observe(&frame,pro121_check,pro121_check,fence_mode,false);
         assert(!attempted && !backing_attempted && !intel_display_probe_report());
         if(fence_mode) {
             assert(map_calls==unmap_calls);
@@ -1090,7 +1090,7 @@ int main(int argc,char **argv) {
     if(argc==2 && !strcmp(argv[1],"--pro121-report")) {
         reset();pro121_fixture=true;reporting=true;devices[0].device_id=0x162b;
         frame.width=2560;frame.height=1600;frame.pitch=10240;
-        pro121_display_observe(&frame,pro121_check,NULL,false);
+        pro121_display_observe(&frame,pro121_check,NULL,false,false);
         assert(!attempted && !intel_display_probe_report());
         assert(mmio_reads==116 && map_calls==9 && unmap_calls==9);
         return 0;

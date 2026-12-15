@@ -1171,3 +1171,46 @@ disabled and idle. All observer mappings retired. Both SSD buffers stayed
 pinned on separate pages, AHCI kept running and Wi-Fi stayed fenced.
 The desktops exited after 1063 and 840 frames with no launch-owner errors.
 The final package sample was 59 °C on each boot. No visual pass is implied.
+
+### Driver-owned graphics RAM trial
+
+Stage with `--pro121-private` and the desktop volume. This is the only
+profile that adds `srvros.pro121-private=ram`. Keep the RAM desktop, SSD
+pins, fenced Wi-Fi and immutable Intel observer claim. On return use
+`tools/intel_display_capture.py --pro121 --require-private` with the
+expected release and each new boot and exit log. This requires the full
+previous display, fence, PSR, temporary guard and inventory checks.
+
+The private surface occupies 4160 new pages of general system RAM above
+4 GiB. No DMA tag or device address is assigned. The existing scanout
+memory API caps each allocation at 1536 pages. Three full-width X-tiled
+bands start at rows 0, 560 and 1120. The first two use 1400 pages each.
+The last uses 1200 image pages plus 128 translation pages and 32 padding
+pages. All boundaries fall between complete eight-row tiles. Separate
+physical allocations require a future contiguous GPU address range.
+
+The boot-only driver acquires three epoch-checked tokens and takes
+exclusive holds across two additional full GGTT passes. It rejects any
+present entry referencing any of those three ranges, including addresses
+beyond the CPU aperture. It rechecks the inherited display, live Wi-Fi
+fence, PMM tags, CPU cache snapshot and sole-root mappings. It requires
+a unique writable supervisor alias and WB MTRR, PAT and effective type
+for each complete allocation. The inherited UC graphics span stays
+untouched. A CPU borrow writes a deterministic pattern to private RAM,
+zeros the tail and padding and reads back all 4096000 pixels in physical
+tile order. A second pair of walks under fresh holds repeats the checks
+before reverse-order release. The allocator verifies the free tags.
+
+Phase 6 and reason 0 require both checkpoints, zero hits, three verified
+bands and three clean releases. Reason 1 covers allocation, 2 covers
+admission or pattern verification and 3 covers final checks or release.
+Preserve refusal evidence. Uncertain allocations stay pinned until reset.
+The host tests exercise the RAM lifecycle and mapping conflicts. Run
+`make test-pro121-private test-intel-display-backing` for those checks.
+
+This establishes the unbound RAM portion of driver startup and teardown.
+The observer cannot reset engines, claim a GGTT interval, publish pages,
+change the active plane or enable flipping. No GPU ownership or display
+visibility follows from the CPU pattern test. Future binding requires a
+live graphics owner, firmware and requester exclusion, engine retirement,
+translation invalidation, visibility and rollback evidence.

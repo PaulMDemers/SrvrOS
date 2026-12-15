@@ -215,16 +215,16 @@ bool intel_display_probe_report(void) {
 }
 
 static void pro121_inspect(struct limine_framebuffer *,const struct intel_capture_result *,
-                           bool (*)(void),bool (*)(void),bool);
+                           bool (*)(void),bool (*)(void),bool,bool);
 void pro121_display_observe(struct limine_framebuffer *fb,bool (*verify)(void),
-                            bool (*backing_fenced)(void),bool fences) {
+                            bool (*backing_fenced)(void),bool fences,bool private_ram) {
     static bool observed;
     if(!verify || attempted || observed) return;
     observed=true;
     struct intel_capture_result local={0};
     capture_inherited(fb,&local,verify);
     if(report_inherited(&local) && backing_fenced)
-        pro121_inspect(fb,&local,verify,backing_fenced,fences);
+        pro121_inspect(fb,&local,verify,backing_fenced,fences,private_ram);
 }
 
 /* Optional extension of the same exact boot-only observation. This cannot be
@@ -388,11 +388,12 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
 }
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
 #include "pro121_owner.inc"
+#include "pro121_private.inc"
 #endif
 /* Private comparison storage, never the Air backing or handoff object.
  * Only aggregate counts leave this observer. No pixel or target reads. */
 static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capture_result *c,
-                           bool (*verify)(void),bool (*fenced)(void),bool fences) {
+                           bool (*verify)(void),bool (*fenced)(void),bool fences,bool private_ram) {
     static struct pro121_backing scratch;
     struct backing_adapter a={.common={.cr3=vmm_kernel_address_space(),.verify_pro121=verify},
                               .fb=fb,.panel=c,.fenced=fenced};
@@ -424,7 +425,6 @@ static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capt
     console_write("pro121-fences: begin read-only\n");
     a.fence_entries=b->ggtt_bytes/8;
     bool complete=pro121_scan_fences(&l,&work,&scratch,c,&io);
-    pro121_clear_words(&scratch);
     a.fence_entries=0;
     for(unsigned i=0;i<INTEL_BACKING_FENCES;i++) {
         const struct pro121_window *w=&l.windows[i];
@@ -449,8 +449,14 @@ static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capt
         (uint64_t)l.usable,(uint64_t)l.longest,(uint64_t)l.readers,(uint64_t)l.aux,(uint64_t)l.maps,(uint64_t)l.retained,
         (uint64_t)l.first,(uint64_t)P121_SPAN,(uint64_t)fenced());
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
-    if(complete && fenced())pro121_observe_cpu(&l,b,&a);
+    if(complete && fenced()) {
+        const struct pro121_cpu *cpu=pro121_observe_cpu(&l,b,&a);
+        if(private_ram && cpu && fenced())pro121_private_trial(cpu,&a,&scratch,&work,&io);
+    }
+#else
+    (void)private_ram;
 #endif
+    pro121_clear_words(&scratch);
 }
 
 void intel_display_backing_probe_boot(struct limine_framebuffer *fb) {

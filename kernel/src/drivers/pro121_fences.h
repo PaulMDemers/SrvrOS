@@ -27,6 +27,13 @@ struct pro121_scan {
 };
 void pro121_clear_words(struct pro121_backing *);
 bool pro121_read_for_scan(struct pro121_backing *,const struct intel_capture_result *,const struct intel_backing_io *);
+struct pro121_watch {
+    uint64_t base[3],end[3];
+    unsigned hits;
+};
+bool pro121_scan_watched(struct pro121_layout *,struct pro121_scan *,
+                         const struct pro121_backing *,const struct intel_capture_result *,
+                         const struct intel_backing_io *,struct pro121_watch *);
 bool pro121_scan_fences(struct pro121_layout *,struct pro121_scan *,
                         const struct pro121_backing *,const struct intel_capture_result *,
                         const struct intel_backing_io *);

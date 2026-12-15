@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private
 
 
 class CaptureTests(unittest.TestCase):
@@ -117,6 +117,24 @@ class CaptureTests(unittest.TestCase):
                 pro121_cpu(text.replace(old,new),scan,psr)
         with self.assertRaises(ValueError):
             pro121_cpu(text,scan,dict(psr,span_gpu_pages=[8704,12863]))
+
+    def test_private_lifecycle(self):
+        text="""pro121-cpu: result=0 stable=1
+pro121-private: begin unbound RAM
+pro121-private: checkpoint=0 passes=2 maps=4136 retained=0 hits=0
+pro121-private: checkpoint=1 passes=2 maps=4136 retained=0 hits=0
+pro121-private: phase=6 reason=0 created=3 scans=2 verified=3 released=3 fenced=1 bound=0 gpu_writes=0 ownership=ram-only
+"""
+        cpu=dict(temporary_exclusion_closed=True)
+        result=pro121_private(text,cpu)
+        self.assertFalse(result['gpu_bound'] or result['ownership_verified'] or result['flip_allowed'])
+        for before,after in [('hits=0','hits=1'),('released=3','released=2'),('fenced=1','fenced=0'),
+                             ('checkpoint=1','checkpoint=0'),('bound=0','bound=1'),('passes=2','passes=1'),
+                             ('retained=0','retained=1'),('gpu_writes=0','gpu_writes=1')]:
+            with self.assertRaises(ValueError):
+                pro121_private(text.replace(before,after),cpu)
+        with self.assertRaises(ValueError):
+            pro121_private(text,dict(temporary_exclusion_closed=False))
 
     def test_pro121_ggtt(self):
         root=Path(__file__).resolve().parents[1]

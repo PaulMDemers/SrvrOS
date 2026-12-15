@@ -321,7 +321,23 @@ def pro121_cpu(text, scan, psr):
                 ownership_verified=False,flip_allowed=False)
 
 
-def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False, require_cpu=False):
+def pro121_private(text, cpu):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-private:')]
+    expected=['pro121-private: begin unbound RAM',
+              'pro121-private: checkpoint=0 passes=2 maps=4136 retained=0 hits=0',
+              'pro121-private: checkpoint=1 passes=2 maps=4136 retained=0 hits=0',
+              'pro121-private: phase=6 reason=0 created=3 scans=2 verified=3 released=3 '
+              'fenced=1 bound=0 gpu_writes=0 ownership=ram-only']
+    if (rows!=expected or not cpu['temporary_exclusion_closed'] or
+            not 0<=text.find('pro121-cpu: result=0 ')<text.find(expected[0])):
+        raise ValueError('incomplete private RAM lifecycle, alias conflict or uncertain teardown')
+    return dict(driver_pages=4160,pixels_checked=4096000,translation_and_padding_pages=160,
+                bands_released=3,ggtt_passes=4,private_cache='WB',gpu_bound=False,
+                ownership_verified=False,flip_allowed=False)
+
+
+def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
+                   require_cpu=False, require_private=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -337,7 +353,11 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         raise ValueError('incomplete Pro12,1 observation')
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
-    cpu=require_cpu or 'pro121-cpu:' in text
+    memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
+    private=memory or require_private or 'pro121-private:' in text
+    if private and memory!=['srvros.pro121-private=ram']:
+        raise ValueError('expected private graphics RAM profile')
+    cpu=private or require_cpu or 'pro121-cpu:' in text
     psr=cpu or require_psr or 'pro121-psr:' in text
     scan=psr or fences or require_fences or 'pro121-fences:' in text
     if scan or mode or require_ggtt or 'pro121-ggtt:' in text:
@@ -352,6 +372,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
             result['psr_observation']=pro121_psr(text,result['fence_observation'])
     if cpu:
         result['cpu_observation']=pro121_cpu(text,result['fence_observation'],result['psr_observation'])
+    if private:
+        result['private_ram']=pro121_private(text,result['cpu_observation'])
     return result
 
 
@@ -361,16 +383,17 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-private',action='store_true')
     parser.add_argument('--require-cpu',action='store_true')
     parser.add_argument('--require-psr',action='store_true')
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

@@ -1,10 +1,10 @@
-#include "../kernel/src/drivers/pro121_backing.h"
+#include "../kernel/src/drivers/pro121_fences.h"
 #include <srvros/intel_display_backing.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 struct fake {struct intel_capture_result c;struct intel_backing_endpoint e;unsigned drift,limit,endpoints,maps,unmaps,words,ptes,clocks,batches,fail_word,batch_fault;uint32_t page;bool mapped,fail_map,fail_unmap,change,change_fence,change_endpoint,freeze,reverse;uint64_t time;};
-static bool batched;
+static bool batched,watch_trial;
 static struct intel_backing_result result;
 static bool endpoint(void *ctx,struct intel_backing_endpoint *e){struct fake *f=ctx;*e=f->e;if(f->change_endpoint && ++f->endpoints>2)e->config[2]^=0x100000;return true;}
 static bool map(void *ctx,uint32_t off){struct fake *f=ctx;assert(!f->mapped && !(off&4095));if(f->fail_map)return false;f->mapped=true;f->page=off;f->maps++;return true;}
@@ -19,10 +19,14 @@ static bool read(void *ctx,uint32_t off,uint32_t *v){
  else if(off==0x7019c || off==0x701ac)*v=f->c.sample[1].pipe[0][4];
  else if(off>=0x100000 && off<0x100100){
   unsigned i=(off-0x100000)/8;uint64_t base=f->c.sample[1].pipe[0][4];uint64_t fence=i?0:((uint64_t)(5554176+base-4096+47)<<32)|base|1;
+  if(watch_trial && !i)fence=((uint64_t)(8704*4096-4096+79)<<32)|1;
   if(f->change_fence && f->ptes)fence^=1;
   *v=(uint32_t)(fence>>((off&4)?32:0));
  } else if(off>=0x800000 && off<0x1000000){
   unsigned i=(off-0x800000)/8;uint64_t pte=0x90000001ull+4096ull*i;
+  if(watch_trial && i==262143)pte=0x100001001ull;
+  if(watch_trial && i==262142)pte=0x100002001ull;
+  if(watch_trial && i==262141)pte=0x100000000ull;
   if(f->limit){
    assert(i<f->limit && i==(f->ptes/3)%f->limit);
    if(i>=4000)pte=0;
@@ -74,6 +78,17 @@ static void pro121_tests(void) {
  memcpy(base.c.sample[1].trans[3],edp,sizeof(edp));
  base.c.sample[0]=base.c.sample[1];
  assert(!run(&base) && !base.maps);
+ {
+  struct fake f=base;f.limit=0;watch_trial=true;
+  static struct pro121_scan scratch;
+  struct pro121_layout layout;
+  struct pro121_watch watch={.base={0x100000000ull},.end={0x100002000ull}};
+  const struct intel_backing_io io={&f,endpoint,map,unmap,read,now};
+  assert(pro121_read_for_scan(&b,&f.c,&io));
+  assert(pro121_scan_watched(&layout,&scratch,&b,&f.c,&io,&watch));
+  assert(watch.hits==2 && f.maps==f.unmaps && !f.mapped);
+  pro121_clear_words(&b);watch_trial=false;
+ }
  for(unsigned fault=0;fault<=14;fault++) {
   struct fake f=base;
   const struct intel_backing_io io={&f,endpoint,map,unmap,read,now};

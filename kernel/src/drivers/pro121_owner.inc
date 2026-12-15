@@ -112,7 +112,7 @@ static unsigned pro121_cpu_check(struct pro121_cpu *s,uint64_t root,uint64_t dat
 }
 
 #ifndef PRO121_OWNER_TEST
-static void pro121_observe_cpu(const struct pro121_layout *l,const struct intel_backing_result *b,
+static const struct pro121_cpu *pro121_observe_cpu(const struct pro121_layout *l,const struct intel_backing_result *b,
                                struct backing_adapter *a) {
     static struct pro121_cpu s;
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
@@ -140,5 +140,6 @@ static void pro121_observe_cpu(const struct pro121_layout *l,const struct intel_
         (uint64_t)reason,(uint64_t)s.stable,(uint64_t)s.tagged,(uint64_t)s.alias[0],(uint64_t)s.alias[1],
         (uint64_t)s.pat[0],(uint64_t)s.pat[1],(uint64_t)s.guard_error,(uint64_t)s.entered,
         (uint64_t)s.checked,(uint64_t)s.closed,(uint64_t)a->fenced());
+    return !reason && s.stable && s.closed ? &s : NULL;
 }
 #endif

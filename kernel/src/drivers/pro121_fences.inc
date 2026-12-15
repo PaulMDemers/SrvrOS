@@ -102,9 +102,9 @@ static void find_span(struct pro121_layout *out,const struct pro121_scan *scratc
     }
 }
 
-bool pro121_scan_fences(struct pro121_layout *out,struct pro121_scan *scratch,
+bool pro121_scan_watched(struct pro121_layout *out,struct pro121_scan *scratch,
                         const struct pro121_backing *pro,const struct intel_capture_result *c,
-                        const struct intel_backing_io *io) {
+                        const struct intel_backing_io *io,struct pro121_watch *watch) {
     if(!out || !scratch || !pro || !io || !io->endpoint || !io->map || !io->unmap ||
        !io->read || !io->now)return false;
     *out=(struct pro121_layout){.reason=1};
@@ -145,6 +145,8 @@ bool pro121_scan_fences(struct pro121_layout *out,struct pro121_scan *scratch,
                 else if(v!=scratch->aperture[i])goto done;
             }
             uint64_t pa=v&0x0000007ffffff000ull;
+            if(watch && (v&1))for(unsigned j=0;j<3;j++)
+                if(watch->base[j]<=pa && pa<watch->end[j])watch->hits++;
             if((v&1) && pa>=b->stolen_base && pa<b->stolen_end) {
                 unsigned k=(unsigned)((pa-b->stolen_base)/4096);
                 if(scratch->uses[pass][k]<2)scratch->uses[pass][k]++;
@@ -164,4 +166,10 @@ done:
     volatile uint8_t *p=(volatile uint8_t *)scratch;
     for(unsigned i=0;i<sizeof(*scratch);i++)p[i]=0;
     return out->passes==2 && !out->retained && (!out->reason || (out->reason>=5 && out->reason<=7));
+}
+
+bool pro121_scan_fences(struct pro121_layout *out,struct pro121_scan *scratch,
+                        const struct pro121_backing *pro,const struct intel_capture_result *c,
+                        const struct intel_backing_io *io) {
+    return pro121_scan_watched(out,scratch,pro,c,io,NULL);
 }
