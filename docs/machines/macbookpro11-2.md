@@ -168,20 +168,57 @@ Bound four periods using the first and last timestamp brackets.
 Decode all 32 fence pairs and compare the enabled plane's tiling, stride,
 offset and live address against the CPU view before considering flips.
 
-#### Full-table and memory ownership audit
+#### Native full-table and memory ownership audit · December 15
 
-Base `74b7ce81c`. The private Pro11,2 build now checks the full 2 MiB
-GGTT and observes PMM availability. The same private build and Retina
-qualification commands apply. Require 522 retired windows, two identical
-524,288-entry reads and stable display and bridge checks. Distinguish
-the upper 458,752 entries from the CPU-visible aperture. Inventory runs
-of repeated or consecutive entries and flag truncated output.
+**A boot-long RAM reservation looks feasible. GPU use remains unproved.**
+Private kernel `35c64042b`, release `dc78eb625b96146e`, session
+`session-000662b4984d660f-00`. Both exact-image VM cases passed. On
+hardware, two reads of the 2 MiB GGTT matched across all 524,288
+entries. All 522 temporary mappings retired. The decoder reconstructed
+all five runs and reproduced both hashes (full `892f97d9cbd22101`,
+aperture `5ad4cba1e5b22101`). Each interval below excludes its end.
 
-Search for 5,175 contiguous free pages aligned to 2 MiB within one
-usable Limine region below the table. Exclude all decoded present GGTT
-addresses and repeat the PMM check. This is a snapshot, subject to
-allocation races and DMA remapping. No reservation, framebuffer mapping,
-GGTT update, or flip. The common allocator and other Macs are unchanged.
+| GGTT pages | Decoded mapping |
+| --- | --- |
+| [0, 16384) | Consecutive from `0x7ba00000`, including live pages [0, 5175) |
+| [16384, 16385) | First live page |
+| [16385, 21449) | Consecutive from `0x6bb3e000` to `0x6cf06000`, owner unknown |
+| [21449, 65536) | First live page repeated 44,087 times |
+| [65536, 524288) | First live page repeated 458,752 times |
+
+All entries were present. These represent 21,448 distinct addresses.
+The long repeated runs cannot establish that their slots are unused.
+The aperture hash changed since the prior boot despite matching counts.
+Revalidate the actual entries on every boot.
+
+The probe searched 2 MiB-aligned bases in usable Limine RAM below
+`0x7b800000`. It excluded every decoded present GGTT address. The PMM
+reported all 5,175 pages in `[0x00800000, 0x01c37000)` free on both
+checks. This is a snapshot in two chunks per check (4,096 + 1,079),
+subject to races and DMA remapping. Never hardcode that base. No pages
+were claimed or pinned and no GPU state changed.
+
+The host PMM test with a synthetic free range confirmed that
+`pmm_alloc_frames_above_tagged` with `PMM_FRAME_RESERVED` can hold this
+size, skip it on a later DMA allocation and reject a free within it.
+That allocator takes a lower bound and can return a different base.
+The existing `pmm_pin_boot_dma` protects a specific inherited pair of
+pages. Neither API supplies an exact, reversible display reservation.
+
+Next, test an atomic exact-range reservation with an owner and explicit
+release on the host, including conflict, partial free and rollback cases.
+Validate the RAM-only reservation on this unit before any translation
+changes. GPU use also needs DMA reachability, control of the selected
+GGTT slots, cache coherency and a tested restoration path.
+
+All four archived logs agreed. The desktop returned after Help scrolling
+with 1,482 trackpad reports and zero malformed reports or errors. The
+same hub port 1 and 2 descriptor failures occurred on the previous
+three boots. Collector attention lines were application scheduling
+records with zero invalid samples. Live and offline exit checks passed.
+All 20 prior files were unchanged and both EFI payloads matched their
+archives. Ubuntu booted with both one-shot selectors clear. The
+privileged GRUB and offline exFAT return checks remain pending.
 
 ### December 1 Wi-Fi handoff
 
