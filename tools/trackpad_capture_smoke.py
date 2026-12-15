@@ -31,8 +31,8 @@ def staged_capture(release):
     source=staged_boot.STAGE/release
     manifest=staged_boot.verify(source)
     match=staged_boot.TRACKPAD_RE.fullmatch(manifest['config_version'])
-    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-', 'ram-usb-v150-', 'ram-usb-v151-')):
-        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing or v150/v151 apps stage')
+    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-', 'ram-usb-v150-', 'ram-usb-v151-','ram-usb-v152-')):
+        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing or v150/v151/v152 apps stage')
     return source,manifest,match[1],match[2]
 
 
@@ -71,12 +71,13 @@ def main():
     args.pointer |= args.gestures
     root=Path(__file__).resolve().parents[1]
     logs=root/((f'build/review/desktop-io-trial-{args.io_rounds}' if args.io_rounds>16 else 'build/review/desktop-io-trial') if args.desktop_io else 'build/review/gesture-trial' if args.gestures else 'build/review/pointer-trial' if args.pointer else 'build/review'); logs.mkdir(parents=True,exist_ok=True)
-    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=regular=brightness=False
+    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=regular=brightness=power=False
     if args.release:
         if args.pointer or args.gestures or args.desktop_io:
             parser.error('--release infers its profile; omit pointer/gesture/desktop options')
         stage,manifest,stage_uuid,run=staged_capture(args.release);release=args.release
-        brightness=manifest['config_version'].startswith('ram-usb-v151-')
+        power=manifest['config_version'].startswith('ram-usb-v152-')
+        brightness=power or manifest['config_version'].startswith('ram-usb-v151-')
         regular=brightness or manifest['config_version'].startswith('ram-usb-v150-')
         if regular: args.air62_scroll=True
         tap_typing=regular or manifest['config_version'].startswith('ram-usb-v50-')
@@ -166,7 +167,7 @@ def main():
                             if regular:
                                 wait(b'deskd: opened')
                                 wait(b'desktools: starting role=text')
-                                wait(b'file-result role=text op=1 status=0 bytes='+str((root/('tools/air62-brightness.txt' if brightness else 'tools/air62-desktop.txt')).stat().st_size).encode())
+                                wait(b'file-result role=text op=1 status=0 bytes='+str((root/('tools/air62-power.txt' if power else 'tools/air62-brightness.txt' if brightness else 'tools/air62-desktop.txt')).stat().st_size).encode())
                                 wait(b'pointer_speed=4 acceleration=1 disable_while_typing=1 tap_to_click=1 two_finger_tap=1')
                                 assert b'display-profile: MacBookAir6,2 board=matched' in data
                                 assert b'deskclient:' not in data
@@ -319,7 +320,7 @@ def main():
         saved=ExfatFixture(volume.read_bytes())
         report=saved.read(f'srvros-work/trackpad-{run}.txt')
         complete=saved.read(f'srvros-work/trackpad-{run}.done')
-        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,'regular_desktop':regular,'vertical_study':regular,'brightness':brightness},report,complete)
+        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,'regular_desktop':regular,'vertical_study':regular,'brightness':brightness,'power':power},report,complete)
         if args.air62_scroll:
             assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']==('15' if tap_typing else '1')
             if tap_typing and 'desktop_vertical_commits' in fields:
@@ -354,6 +355,9 @@ def main():
         if brightness:
             assert fields['key_dim']==fields['key_raise']=='1'
             assert fields['pwm_bound']==fields['pwm_sampled']==fields['brightness_writes']=='0'
+            if power:
+                assert fields['power_started']==fields['power_attempts']==fields['power_fresh']=='0'
+                assert fields['power_state']=='5' and fields['power_trial']=='INCOMPLETE'
             assert fields['brightness_trial']=='INCOMPLETE' and fields['pwm_released']=='1'
             assert b'trackpad-test: ready for gestures' not in output and b'session: phase=released' in output
         assert saved.read(f'srvros-work/trackpad-{run}.req')==f'STARTED {run}\n'.encode()
@@ -375,6 +379,7 @@ def main():
         'emulated_click_drag_release':args.pointer and (not args.gestures or args.air62_scroll),
         'air62_scrollbar_roundtrip':args.air62_scroll and not regular,
         'regular_desktop':regular,'text_context_and_settings':regular,
+        'power_profile':power,
         'brightness_keys_and_auto_save':brightness,
         'emulated_secondary':args.air62_scroll and tap_typing,
         'tap_typing_trial':fields.get('tap_typing_trial'),

@@ -37,6 +37,7 @@
 #include <srvros/intel_display_backing.h>
 #include <srvros/intel_scanout_trial.h>
 #include <srvros/backlight.h>
+#include <srvros/gui.h>
 #include <srvros/bcm4331_probe.h>
 #include <srvros/bcm57765_probe.h>
 #include <srvros/pro81_sdxc.h>
@@ -4143,6 +4144,10 @@ void kmain(void) {
     }
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
+    /* The ordinary Air desktop keeps its verified brightness until shutdown.
+     * Capture sessions own their mappings and finish before reaching here. */
+    if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe") &&
+       laptop_air62_brightness_start().bound) gui_light_desktop(false);
     if (ehci_s3_regular) {
         const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :
             ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";

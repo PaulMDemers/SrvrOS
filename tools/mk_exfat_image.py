@@ -640,6 +640,7 @@ def main():
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
     if air62_checklist:
         help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))
+        help_files.append(("power62.txt",Path(__file__).with_name("air62-power.txt").read_bytes()))
         help_files.append(("light62.txt",Path(__file__).with_name("air62-brightness.txt").read_bytes()))
     help_entries_data = []
     for name, data in help_files:

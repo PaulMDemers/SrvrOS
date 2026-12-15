@@ -26,7 +26,8 @@ static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
     {"B0RM","ui16",2},{"B0FC","ui16",2},{"BRSC","ui16",2},{"ACIN","flag",1},
 };
 static struct battery_cache battery;
-static bool battery_metadata;
+static bool battery_metadata,air62_power;
+static struct smc_power_trace power_trace;
 static unsigned battery_key;
 static uint16_t battery_words[AC_END+1];
 static uint64_t battery_began,battery_generation;
@@ -83,6 +84,28 @@ static uint8_t status(void *ctx) { (void)ctx;return read_port(0x304); }
 static uint8_t data(void *ctx) { (void)ctx;return read_port(0x300); }
 static void command(void *ctx,uint8_t b) { (void)ctx;write_port(0x304,b); }
 static void argument(void *ctx,uint8_t b) { (void)ctx;write_port(0x300,b); }
+/* This Air's DSDT identifies APP0001 at 0x300. Do not admit the fan
+ * worker or any other model via this battery-only match. */
+static bool air62_battery_target(void) {
+    if(!display_profile_is_air62_board()) return false;
+    const struct pci_device *gpu=NULL;
+    uint16_t pch=0;
+    for(uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *d=pci_device_at(i);
+        if(d->vendor_id!=0x8086 || d->bus || d->function) continue;
+        if(d->device==2 && d->class_code==3) gpu=d;
+        if(d->device==31 && d->class_code==6 && d->subclass==1) pch=d->device_id;
+    }
+    if(!gpu) return false;
+    for(uint64_t i=0;i<acpi_table_count();i++) {
+        const struct acpi_table_info *t=acpi_table_at(i);
+        const char *s=t->signature;
+        if(s[0]=='D' && s[1]=='S' && s[2]=='D' && s[3]=='T')
+            return laptop_air62_probe_match(gpu->device_id,pch,pci_read_config32(gpu,0x2c),
+                                            pmm_phys_to_virt(t->physical_address),t->length);
+    }
+    return false;
+}
 static bool target(void) {
     uint16_t gpu=0,pch=0;
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -152,6 +175,8 @@ static bool transaction_boundary(void) { return transport.phase==SMC_IDLE || tra
 static void fault(unsigned error) {
     if(battery_mode) {
         uint64_t f=lock();
+        power_trace.fault_key=battery_key+1;
+        power_trace.fault_code=error;
         battery.value.state=BATTERY_SERVICE_FAULTED;
         battery.value.error=BATTERY_SERVICE_CONTAINMENT;
         working=false;unlock(f);
@@ -208,7 +233,12 @@ static void battery_reply(void) {
     }
     uint64_t f=lock();
     battery.value.state=BATTERY_SERVICE_ACTIVE;
-    battery_cache_publish(&battery,&sample,words[AC_BEGIN]!=0,words[AC_BEGIN]==words[AC_END],battery_began,now);
+    bool on_ac=words[AC_BEGIN]!=0;
+    if(battery_cache_publish(&battery,&sample,on_ac,words[AC_BEGIN]==words[AC_END],battery_began,now)) {
+        if(on_ac) power_trace.ac_samples++; else power_trace.battery_samples++;
+        /* Observe an ordered AC -> battery -> AC cycle, ignoring torn reads. */
+        if(power_trace.phase<3 && on_ac==(power_trace.phase!=1)) power_trace.phase++;
+    }
     unlock(f);
     due=timer_ticks()+150;
 }
@@ -509,7 +539,7 @@ static void smc_start(bool read_battery) {
     initialized=true;battery_mode=read_battery;
 #ifndef SRVROS_SMC_VM_FIXTURE
     struct smc_io io={0,status,data,command,argument};
-    bool admitted=timer_reference_ready() && target();
+    bool admitted=timer_reference_ready() && (air62_power?air62_battery_target():target());
 #else
     struct smc_io io={0};
     bool admitted=!read_battery && timer_reference_ready() && smc_vm_fixture_io(&io,&expected_fans) &&
@@ -517,7 +547,7 @@ static void smc_start(bool read_battery) {
 #endif
     if(battery_mode) {
         battery_cache_begin(&battery,1);battery_metadata=true;
-        if(!admitted || !pro81) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;return; }
+        if(!admitted || (!pro81 && !air62_power)) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;return; }
     } else {
         snapshot.state=SRV_SMC_UNAVAILABLE;
         if(!admitted) { smc_print_status();return; }
@@ -534,6 +564,17 @@ static void smc_start(bool read_battery) {
 }
 void smc_init(void) { smc_start(false); }
 void smc_battery_init(void) { smc_start(true); }
+bool smc_air62_battery_init(void) {
+    if(initialized) return false;
+    air62_power=true;
+    smc_start(true);
+    return working;
+}
+void smc_power_trace_read(struct smc_power_trace *out) {
+    uint64_t f=lock();
+    *out=power_trace;
+    unlock(f);
+}
 void smc_battery_status(struct battery_service_status *out) {
     if(out) { uint64_t f=lock();battery_cache_read(&battery,timer_monotonic_us(),out);unlock(f); }
 }

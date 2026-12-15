@@ -198,7 +198,7 @@ bool laptop_air62_brightness_release(void) {
     bool pch=vmm_unmap_page(AIR6_PWM_WINDOW+4096,NULL);
     return vmm_unmap_page(AIR6_PWM_WINDOW,NULL) && pch;
 }
-/* Entry only from the attended Air6,2 trial. First perform the complete
+/* For the regular desktop and attended trials, perform the complete
  * read-only probe and release its mappings. Refuse unknown PWM routes. */
 struct air62_pwm_sample laptop_air62_brightness_start(void) {
     air62_sample=(struct air62_pwm_sample){.released=true};

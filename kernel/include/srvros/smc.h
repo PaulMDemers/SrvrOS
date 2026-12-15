@@ -29,6 +29,11 @@ bool smc_probe_request(enum smc_probe_kind kind, unsigned fan);
 void smc_probe_status(struct smc_probe_result *out);
 void smc_init(void);
 void smc_battery_init(void);
+struct smc_power_trace {
+    unsigned ac_samples, battery_samples, phase, fault_key, fault_code;
+};
+bool smc_air62_battery_init(void);
+void smc_power_trace_read(struct smc_power_trace *out);
 /* Exclusive, read-only MSLD probe for the isolated Pro8,1 lid trial. */
 bool smc_lid_probe_start(void);
 bool smc_lid_probe_read(uint8_t *closed);

@@ -11,6 +11,14 @@ static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_reference_ready(void) { return true; }
+static bool air_board;
+bool display_profile_is_air62_board(void) { return air_board; }
+uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
+    assert(p==devices && reg==0x2c);return 0x011b106b;
+}
+bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8_t *d,size_t n) {
+    return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
+}
 bool display_profile_is_pro81(void) { return false; }
 bool timer_delay_us(uint64_t us) { assert(us==8);clock_us+=us;return delay_ok; }
 uint64_t pci_device_count(void) { return chipset?2:0; }
@@ -133,7 +141,28 @@ int main(void) {
     assert(!working && transaction_boundary());
     initialized=stopping=false;devices[1].device_id=0x9c43;smc_battery_init();
     assert(!working && battery.value.state==BATTERY_SERVICE_UNAVAILABLE);
-    initialized=false;
+    devices[0].device=2;devices[0].device_id=0x0a26;
+    devices[1].device=31;devices[1].subclass=1;
+    initialized=false;assert(!smc_air62_battery_init());
+    initialized=false;air_board=true;firmware=false;assert(!smc_air62_battery_init());
+    initialized=false;firmware=true;power_trace=(struct smc_power_trace){0};
+    assert(smc_air62_battery_init() && !smc_air62_battery_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4); reply(info,6);
+        assert(m.command==0x13);
+    }
+    uint16_t air[AC_END+1]={1,1,0,8450,5425,5425,100,1};
+    battery_sample(air);
+    smc_battery_status(&power);
+    assert(power.sample.relative_soc==100 && power.sample.voltage_uv==8450000);
+    air[AC_END]=0;battery_sample(air);assert(power_trace.phase==1 && battery.value.rejected==1);
+    air[AC_BEGIN]=0;air[CURRENT]=(uint16_t)-740;battery_sample(air);
+    assert(power_trace.phase==2 && battery.value.sample.current_ua==-740000);
+    air[AC_BEGIN]=air[AC_END]=1;air[CURRENT]=0;battery_sample(air);
+    assert(power_trace.phase==3 && power_trace.ac_samples==2 && power_trace.battery_samples==1);
+    stopping=true;step();assert(!working);
+    initialized=stopping=air62_power=false;
     assert(!smc_lid_probe_start());
     lid_probe=true;
     smc_transport_init(&transport,(struct smc_io){&m,model_status,model_read,model_command,model_argument});

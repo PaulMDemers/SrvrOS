@@ -488,3 +488,36 @@ was not a full gesture retest.
 Archived the return and verified the changed Ubuntu boot ID, default
 boot order, empty one-shot selection, Ubuntu EFI hashes and installed,
 previous desktop and recovery payloads. The request is consumed.
+
+## Regular brightness and battery work
+
+Starting at `8b001dd5d`, integration `cf3f14639`, unchanged companion pins.
+PR 616 covers separate Pro11,2 work. Scope is Air6,2 regular brightness,
+read-only SMC battery telemetry, AC transitions and the existing desktop
+battery view. Keep AML, EC, charging controls, fan control and sleep out
+of scope. Retain the verified brightness boot and console recovery.
+
+On this unit Ubuntu applesmc returned ACIN and BBIN as one-byte flags,
+B0AC as si16 and B0AV, B0RM, B0FC and BRSC as ui16. With ADP1 online,
+both flags were 1, voltage 8450 mV, current zero and remaining and full
+charge both 5425 mAh. BRSC read 100%, while Linux reported capacity 76%
+and design capacity 7150 mAh. Display the live gauge reading, keep the
+capacity measurements separate and verify the result on the laptop.
+
+The regular desktop now uses the guarded brightness provider, F1/F2 and
+the Settings slider. It leaves the selected duty in effect for the boot.
+F12, automatic reporting and exit restoration remain trial-specific.
+The opt-in v152 trial uses the regular apps desktop and the same key path.
+Prepare with `tools/hardware_trackpad.py prepare --air62 --power --uuid 2E52-FFE0`
+and rehearse the exact release on a disposable GPT workspace as above.
+The SMC worker verifies key metadata, brackets each sample with ACIN,
+and publishes coherent readings to the menu bar through the battery cache.
+A stale or unavailable reading must not show an old percentage as current.
+
+Start with the charger attached. Only when AC and a charge above 30% are
+visible, disconnect the charger for 15 seconds and reconnect for 15 seconds.
+Leave USB connected throughout. Check the AC marker disappears and returns,
+try both brightness keys and the slider, then finish via the top menu or F12.
+If unavailable, leave power connected and finish to save diagnostics.
+Acceptance requires the visible readings, ordered AC/battery/AC samples,
+fresh AC at exit, a stopped worker and a matching saved report.

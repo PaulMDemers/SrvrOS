@@ -226,6 +226,13 @@ static void protocol_tests(void) {
     struct gui_light_stats stats=gui_light_stop();
     assert(stats.dim==3 && stats.raise==2 && stats.lowered==1 && stats.raised==1);
     assert(gui_brightness(SRV_LIGHT_RAISE)==-1 && gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    gui_light_desktop(false);test_light=50;
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_DESKTOP);
+    assert(gui_brightness(SRV_LIGHT_RAISE)==55);test_light=55;
+    assert(gui_brightness(SRV_LIGHT_DIM)==50);
+    gui_light_desktop(true);
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_POWER_TRIAL);
+    gui_light_stop();
     test_light=14;brightness_calls=2;
     assert(gui_pointer_config(0,0)==SRV_POINTER_AIR62_DEFAULTS);
     unsigned first_speed,first_options;

@@ -51,7 +51,12 @@ int main(int argc,char **argv) {
     s.tap_primary=2; s.tap_secondary=1; s.typing_suppressed=3;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"tap_typing_trial=INCOMPLETE\n"));
-    if(argc>1 && !strcmp(argv[1],"--dump-light")) {
+    if(argc>1 && (!strcmp(argv[1],"--dump-light") || !strcmp(argv[1],"--dump-power"))) {
+        power_trial=power_started=power_stopped=!strcmp(argv[1],"--dump-power");
+        trace=(struct smc_power_trace){.ac_samples=2,.battery_samples=1,.phase=3};
+        power=(struct battery_service_status){.state=BATTERY_SERVICE_ACTIVE,.attempts=3,
+            .flags=BATTERY_CACHE_FRESH|BATTERY_CACHE_VALID|BATTERY_CACHE_AC_PRESENT,
+            .sample={.relative_soc=100,.voltage_uv=8450000,.remaining_capacity=5425000,.full_capacity=5425000}};
         regular_apps=light_trial=true;
         panel=(struct air62_pwm_sample){0,0,0xc0000000u,(2777u<<16)|1400,true,true,true};
         light=(struct backlight_trial){.initial_duty=1400,.final_duty=1389,.writes=2,.restored=true};

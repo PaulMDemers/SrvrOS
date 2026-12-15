@@ -222,11 +222,17 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
         result=audio_request((unsigned)operation,(unsigned)value);
     irq_restore(flags);return result;
 }
-static bool light_active;
+static unsigned light_active;
 static struct gui_light_stats light_stats;
 void gui_light_start(void) {
     light_stats=(struct gui_light_stats){0};
     light_active=display_profile_is_air62_board();
+}
+void gui_light_desktop(bool power_trial) {
+    light_stats=(struct gui_light_stats){0};
+    if(display_profile_is_air62_board())
+        light_active=power_trial?SRV_LIGHT_POWER_TRIAL:SRV_LIGHT_DESKTOP;
+    else light_active=0;
 }
 struct gui_light_stats gui_light_stop(void) {
     light_active=false;

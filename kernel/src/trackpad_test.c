@@ -22,7 +22,11 @@ static char report[8192];
 static unsigned used;
 static bool overflow;
 static bool measure_io,measure_policy,measure_scroll,regular_apps;
-static bool light_trial;
+#include <srvros/smc.h>
+#include <srvros/battery_service.h>
+static bool light_trial,power_trial,power_started,power_stopped;
+static struct smc_power_trace trace;
+static struct battery_service_status power;
 static struct air62_pwm_sample panel;
 static struct backlight_trial light;
 static struct gui_light_stats keys;
@@ -184,6 +188,23 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         number("io_usb_bytes",io_stats.usb_bytes);
         number("io_usb_flushes",io_stats.usb_flushes);
     }
+    if(power_trial) {
+        bool fresh=(power.flags&BATTERY_CACHE_FRESH)!=0;
+        bool ac=(power.flags&BATTERY_CACHE_AC_PRESENT)!=0;
+        number("power_started",power_started);number("power_stopped",power_stopped);
+        number("power_state",power.state);number("power_error",power.error);
+        number("power_fault_key",trace.fault_key);number("power_fault_code",trace.fault_code);
+        number("power_attempts",power.attempts);number("power_rejected",power.rejected);
+        number("power_fresh",fresh);number("power_ac",ac);
+        number("power_ac_samples",trace.ac_samples);number("power_dc_samples",trace.battery_samples);
+        number("power_phase",trace.phase);number("power_soc",power.sample.relative_soc);
+        number("power_mv",power.sample.voltage_uv/1000);
+        number("power_remaining_mah",power.sample.remaining_capacity/1000);
+        number("power_full_mah",power.sample.full_capacity/1000);
+        bool cycle=power_started && power_stopped && desktop_exit==0 && fresh && ac &&
+                   power.state==BATTERY_SERVICE_ACTIVE && trace.phase==3;
+        field("power_trial",cycle?"EXERCISED":"INCOMPLETE");
+    }
     if(light_trial) {
         number("pwm_sampled",panel.sampled);number("pwm_bound",panel.bound);
         number("pwm_cpu",panel.cpu);number("pwm_cpu_duty",panel.cpu_duty);
@@ -282,10 +303,18 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         if (measure_scroll && policy && !regular_apps) xhci_set_vertical_study(true);
         if(light_trial) {
             panel=laptop_air62_brightness_start();
-            gui_light_start();
+            if(power_trial) {
+                gui_light_desktop(true);
+                power_started=smc_air62_battery_init();
+            } else gui_light_start();
         }
         desktop_exit=process_run_elf_args("/fat/bin/deskd",args)?0:-1;
         if(light_trial) {
+            if(power_trial) {
+                power_stopped=power_started && smc_quiesce();
+                smc_battery_status(&power);
+                smc_power_trace_read(&trace);
+            }
             keys=gui_light_stop();
             if(panel.bound) {
                 light=backlight_air62_finish();
@@ -416,7 +445,11 @@ void trackpad_test_boot(const char *cmdline) {
             regular_apps=apps==1;
             char light_run[17]; int brightness=option(cmdline,"srvros.trackpad-light=",light_run);
             light_trial=brightness==1;
-            if(brightness<0 || (brightness && (apps!=1 || !equal(run,light_run))))
+            char power_run[17]; int battery=option(cmdline,"srvros.trackpad-power=",power_run);
+            power_trial=battery==1;
+            if(battery<0 || (battery && (brightness!=1 || !equal(run,power_run))))
+                console_write("trackpad-test: invalid battery trial identity\n");
+            else if(brightness<0 || (brightness && (apps!=1 || !equal(run,light_run))))
                 console_write("trackpad-test: invalid brightness trial identity\n");
             else if(apps<0 || (apps && (policy!=1 || !equal(run,apps_run) || !display_profile_is_air62_board())))
                 console_write("trackpad-test: invalid regular desktop identity or board\n");
