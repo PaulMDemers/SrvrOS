@@ -190,10 +190,29 @@ The trial did not enable gesture recognition. Keep Ubuntu as default and
 preserve the console recovery entry. Check free EFI space before staging
 another release.
 
-## Pointer speed follow-up
+## Accelerated pointer return (2026-12-15)
 
-The v11 study used fixed speed 3 without acceleration. On the Air6,2 board
-only, repeat the same study at speed 4 with acceleration. Compare the number
-of swipes for a full crossing, fine aiming on Text size and title-bar drags.
-The trial records the initial settings and restores the previous settings
-on exit. Ordinary desktop settings and gesture trials are unchanged.
+Release `c0bb80e804b8fe85` from `fec20c7da`, run `fc849a747aff034c`,
+started the Air6,2 v11 desktop study at speed 4 with acceleration as the
+only enabled option. The prior trial used fixed speed 3. The study restores
+the previous settings on exit. Ordinary desktop and gesture settings remain
+unchanged.
+
+The CRC-verified report recorded 1,108 desktop motion events including
+263 with the primary button held and 10 button transitions. The compositor
+exited cleanly with no cancellations or queue overflows. Across both phases
+there were 1,832 reports, no malformed frames or transport errors and no
+keyboard drops. The keyboard check passed. Host replay confirmed one and
+two contacts and the physical button. Event counts do not measure travel
+per swipe.
+
+Ubuntu returned with the one-shot consumed. The installed trial and
+console recovery matched their backups. Fourteen existing workspace files
+were unchanged. Only the request and metadata changed, and the report
+and completion marker were added.
+
+The operator reported good movement after the speed change. Accept cursor
+movement at speed 4 with acceleration for this study. The exact swipe count,
+click targeting and drag release were not separately reported. The operator
+did not check the final USB unmount and halt messages. Keep speed 4 with
+acceleration as the comparison setting for subsequent pointer work.
