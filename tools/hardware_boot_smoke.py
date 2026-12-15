@@ -372,6 +372,8 @@ def main():
     else:
         (logs/"hardware-grub-result.json").unlink(missing_ok=True)
         (logs/"hardware-grub-pcm.json").unlink(missing_ok=True)
+    release = args.release if args.release is not None else (boot.STAGE / "latest").read_text().strip()
+    if not boot.RELEASE_RE.fullmatch(release):
         parser.error("Invalid staged release")
     source = boot.STAGE / release
     manifest=boot.verify(source, release)

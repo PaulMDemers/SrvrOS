@@ -90,14 +90,16 @@ static void build_report(const char *run,const char *release,const struct xhci_t
     number("reports",s->reports); number("contact_reports",s->contact_reports);
     number("button_reports",s->button_reports); number("lifts",s->lifts);
     number("max_contacts",s->max_contacts); number("malformed",s->malformed); number("errors",s->errors);
-    number("request_bytes",APPLE_TRACKPAD_REPORT_MAX); number("last_bytes",s->last_length);
+    unsigned request_bytes=apple_trackpad_request_bytes(s->report_type);
+    if (s->report_type==4) number("report_type",4);
+    number("request_bytes",request_bytes); number("last_bytes",s->last_length);
     number("last_completion",s->completion); number("keyboard_reports_before",keyboard_before);
     number("keyboard_reports_after",s->keyboard_reports); number("keyboard_dropped",dropped);
     number("elapsed_us",elapsed); field("typed",input); field("keyboard",keyboard?"PASS":"INCOMPLETE");
     const char *names[]={"sample_first","sample_touch","sample_multi","sample_button","sample_malformed"};
     for (unsigned i=0;i<XHCI_TRACKPAD_SAMPLES;i++) {
-        char hex[APPLE_TRACKPAD_REPORT_MAX*2+1]; unsigned n=s->samples[i].length;
-        if (n>APPLE_TRACKPAD_REPORT_MAX) { overflow=true; return; }
+        char hex[APPLE_TRACKPAD_TYPE4_MAX*2+1]; unsigned n=s->samples[i].length;
+        if (n>request_bytes) { overflow=true; return; }
         for (unsigned j=0;j<n;j++) {
             hex[2*j]="0123456789abcdef"[s->samples[i].data[j]>>4];
             hex[2*j+1]="0123456789abcdef"[s->samples[i].data[j]&15];

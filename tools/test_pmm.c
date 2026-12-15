@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +13,12 @@ static void pmm_test_irq_restore(uint64_t f) { irq_enabled = f; }
 #include "../kernel/src/memory/pmm.c"
 void console_write(const char *s) { (void)s; }
 void console_printf(const char *s, ...) { (void)s; }
-void halt_forever(void) { abort(); }
+static jmp_buf trap;
+static bool expect_halt;
+void halt_forever(void) {
+    if (expect_halt) longjmp(trap, 1);
+    abort();
+}
 void latency_enter(enum latency_site site) { assert(site == LATENCY_PMM); latency_depth++; }
 void latency_leave(enum latency_site site) { assert(site == LATENCY_PMM && latency_depth); latency_depth--; }
 #define FRAMES 32771 /* Exercise a partial final bitmap byte. */
@@ -200,6 +206,39 @@ int main(void) {
     hhdm = (uint64_t)high_page - high;
     pmm_free_frame(high);
     assert(pmm_tagged_frames(PMM_FRAME_USER) == 0 && frame_tags[high_frame] == PMM_FRAME_FREE);
+    /* Simulate an eventual bulk release around inherited DMA pages. */
+    low.length = 0x100000;
+    high_ram = (struct limine_memmap_entry){.base=0x200000, .length=6*4096,
+        .type=LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE};
+    pmm_init(&high_map, (uint64_t)low_memory - low.base);
+    irq_enabled = true;
+    const uint64_t a=0x202000, b=0x203000, before=free_count;
+    memset(low_memory+0x100000, 0x59, high_ram.length);
+    assert(!pmm_boot_dma_held(a,b) && !pmm_pin_boot_dma(0,b));
+    assert(!pmm_pin_boot_dma(a,a) && !pmm_pin_boot_dma(a,b+1));
+    assert(!pmm_pin_boot_dma(a,0x206000) && !pmm_pin_boot_dma(a,0x180000));
+    assert(!boot_dma_intersects(a/4096,2));
+    assert(pmm_pin_boot_dma(a,b) && pmm_pin_boot_dma(a,b));
+    assert(!pmm_pin_boot_dma(b,a) && !pmm_pin_boot_dma(a,b+4096));
+    assert(free_count==before && irq_enabled && !latency_depth);
+    mark_range(high_ram.base, high_ram.length, false);
+    assert(free_count==before+4 && pmm_boot_dma_held(a,b));
+    assert(!pmm_alloc_frames_above(3,0x200000));
+    assert(pmm_alloc_frames_above(2,0x200000)==0x200000);
+    assert(pmm_alloc_frames_above(2,0x200000)==0x204000);
+    assert(!pmm_alloc_frames_above(1,0x200000));
+    frame_tags[b/4096]=PMM_FRAME_DMA;
+    assert(!pmm_boot_dma_held(a,b));
+    frame_tags[b/4096]=PMM_FRAME_RESERVED;
+    expect_halt=true;
+    if (!setjmp(trap)) {
+        pmm_free_frame_range(0x200000,3);
+        abort();
+    }
+    expect_halt=false;
+    irq_restore(1);
+    assert(free_count==before && pmm_boot_dma_held(a,b));
+    for (unsigned i=0;i<4*4096;i++) assert(low_memory[0x100000+i]==0x59);
     free(high_page); free(low_memory);
     free(memory);
     puts("pmm-host: PASS (first-fit oracle, fragmentation, minimum bounds, reuse, poison, tags, IRQ restoration)");

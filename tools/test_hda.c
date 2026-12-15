@@ -12,7 +12,7 @@ struct model {
     uint8_t pin_control[32], stream[32], coefficient_index;
     unsigned writes, mutations, gpio_writes, pauses, completed, power_delay;
     bool reset_stuck, command_stuck, stop_stuck, frozen_clock, wrong_response, bad_connection;
-    bool bad_bass, bad_pin, bad_revision, firmware_pins, mixed_pins;
+    bool bad_bass, bad_pin, bad_revision, no_detect, firmware_pins, mixed_pins;
     bool stale_cleared, run_tagged, no_pcm, no_stereo, unplugged;
 };
 static uint32_t get(struct model *m,unsigned off,unsigned n) { uint32_t v=0;memcpy(&v,m->reg+off,n);return v; }
@@ -36,6 +36,7 @@ static uint32_t response(struct model *m,uint32_t cmd) {
             if(apple) return node==0x10?0x40058d:(node==0x12||node==0x13)?0x400501:0xd043d&~(m->no_stereo?1u:0);
             return node==3?0x40010d:0x1d;
         }
+        if(value==12 && node==0x10 && m->no_detect) return 0x18;
         if(value==12) return pro81 && node==0x0b?0x50:pro81 && node==0x0a?0x54:apple&&(node==0x12||node==0x13)?0x50:0x1c;
         if(value==14) return 1;
         if(value==10) return apple?0x001e07f0:(1<<17)|(1<<6);
@@ -171,18 +172,34 @@ int main(void) {
     assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7_2)&&m.mutations==0);
     init(&m);m.bad_connection=true;
     assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_GENERIC)&&m.mutations==0);
-    init(&m);m.vendor=0x10134208;m.subsystem=0x106b5e00;
-    assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,HDA_PRO11_2));
-    assert(c.routes==3 && m.pin_control[0x12]==0x40 && m.pin_control[0x13]==0x40);
-    assert(m.stream[3]==0x10 && m.stream[4]==0x10 && m.stream[2]==0);
-    assert(m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
-    assert(hda_codec_mute(&c,false) && m.amp[3]==0xb07f && m.amp[4]==0xb07f);
-    assert(hda_codec_mute(&c,true) && m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
-    assert(hda_codec_route(&c,HDA_HEADPHONES));
-    assert(m.pin_control[0x12]==0 && m.pin_control[0x13]==0 && m.pin_control[0x10]==0xc0);
-    assert(m.stream[3]==0 && m.stream[4]==0 && m.stream[2]==0x10 && m.gpio_data==0x20);
-    assert(hda_codec_mute(&c,false) && m.amp[2]==0xb07f && m.amp[4]==0xb0ff);
-    assert(hda_codec_route(&c,HDA_SPEAKERS) && m.gpio_data==0x21 && m.stream[4]==0x10);
+    for(unsigned i=0;i<2;i++) {
+        init(&m);m.vendor=0x10134208;m.subsystem=i?0x106b7b00:0x106b5e00;
+        assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,i?HDA_PRO12_1:HDA_PRO11_2));
+        assert(c.routes==3 && m.pin_control[0x12]==0x40 && m.pin_control[0x13]==0x40);
+        assert(m.stream[3]==0x10 && m.stream[4]==0x10 && m.stream[2]==0);
+        assert(m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
+        assert(hda_codec_mute(&c,false) && m.amp[3]==0xb07f && m.amp[4]==0xb07f);
+        assert(hda_codec_mute(&c,true) && m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
+        assert(hda_codec_route(&c,HDA_HEADPHONES));
+        assert(m.pin_control[0x12]==0 && m.pin_control[0x13]==0 && m.pin_control[0x10]==0xc0);
+        assert(m.stream[3]==0 && m.stream[4]==0 && m.stream[2]==0x10 && m.gpio_data==0x20);
+        assert(hda_codec_mute(&c,false) && m.amp[2]==0xb07f && m.amp[4]==0xb0ff);
+        assert(hda_codec_route(&c,HDA_SPEAKERS) && m.gpio_data==0x21 && m.stream[4]==0x10);
+        bool sensed=false;
+        assert(hda_codec_headphones(&c,&sensed) && sensed);
+        m.unplugged=true;
+        assert(hda_codec_headphones(&c,&sensed) && !sensed);
+    }
+    for(unsigned fault=0;fault<10;fault++) {
+        init(&m);m.vendor=0x10134208;m.subsystem=0x106b7b00;
+        m.bad_bass=fault==0;m.bad_pin=fault==1;m.bad_revision=fault==2;
+        m.no_detect=fault==3;m.no_pcm=fault==4;m.no_stereo=fault==5;
+        if(fault==6)m.subsystem=0x106b5e00;
+        if(fault==7)m.subsystem=0x106b7e00;
+        enum hda_profile p=fault==8?HDA_AIR7_2:fault==9?HDA_PRO11_2:HDA_PRO12_1;
+        assert(hda_core_reset(&h,io(&m)));
+        assert(!hda_codec_discover(&c,&h,p) && m.mutations==0);
+    }
     for(unsigned fault=0;fault<6;fault++) {
         init(&m);m.vendor=0x10134208;m.subsystem=0x106b5e00;
         if(fault==0)m.bad_bass=true;

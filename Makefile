@@ -2046,6 +2046,16 @@ hardware-smoke: hardware-stage test-core
 test-core: test-ehci
 .PHONY: test-bcm4331-probe
 test-core: test-bcm4331-probe
+.PHONY: test-bcm43602-probe
+test-core: test-bcm43602-probe
+test-bcm43602-probe: build/tests/bcm43602-probe-host$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_bcm43602_inventory.py
+
+build/tests/bcm43602-probe-host$(HOST_EXE): tools/test_bcm43602_probe.c kernel/src/drivers/bcm43602_probe.c kernel/src/drivers/bcm43602_probe.h kernel/src/drivers/bcm43602_start.inc kernel/src/drivers/bcm43602_rings.inc kernel/src/drivers/bcm43602_control.inc kernel/src/drivers/bcm43602_isolation.inc kernel/src/drivers/bcm43602_engines.inc kernel/src/drivers/intel_dma_observe.c kernel/src/sha256.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_dma_observe.c kernel/src/sha256.c -o $@
+
 test-bcm4331-probe: build/tests/bcm4331-probe-host$(HOST_EXE)
 	$<
 

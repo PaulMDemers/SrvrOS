@@ -66,7 +66,7 @@ def load(run):
     return metadata
 
 
-def launch(run):
+def launch(run, keep_previous=False):
     if os.geteuid() != 0: raise RuntimeError('Run this action with sudo')
     metadata = load(run)
     release = metadata['release']; run = metadata['run']
@@ -82,7 +82,7 @@ def launch(run):
         raise ValueError('Request absent/consumed or result already exists')
     defaults = Path('/etc/default/grub').read_text()
     host.check_ubuntu_default(defaults,boot.GRUB_CFG.read_text())
-    boot.install(release)
+    boot.install(release, keep_previous=keep_previous)
     host.check_ubuntu_default(defaults,boot.GRUB_CFG.read_text())
     state = {'boot_id_before':Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
     host.sync_file(RUNS/run/'launch.json',(json.dumps(state)+'\n').encode())
@@ -117,11 +117,14 @@ def validate_result(metadata,data,completion):
     for key in NUMBERS:
         if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')): raise ValueError(f'Invalid measurement: {key}')
     n = {key:int(fields[key]) for key in NUMBERS}
-    if any(n[key]>1 for key in ('found','ready')) or n['max_contacts']>16 or n['request_bytes']!=486 or n['last_bytes']>486:
+    if 'report_type' in fields and fields['report_type'] != '4':
+        raise ValueError('Unknown report type')
+    limit = 526 if fields.get('report_type') == '4' else 486
+    if any(n[key]>1 for key in ('found','ready')) or n['max_contacts']>16 or n['request_bytes']!=limit or n['last_bytes']>limit:
         raise ValueError('Measurement out of range')
     for key in SAMPLES:
         value = fields.get(key)
-        if value is None or len(value)>972 or len(value)%2 or not re.fullmatch('[0-9a-f]*',value):
+        if value is None or len(value)>2*limit or len(value)%2 or not re.fullmatch('[0-9a-f]*',value):
             raise ValueError('Malformed packet sample')
     keyboard = fields.get('typed')=='AaZz09' and n['keyboard_reports_after']>n['keyboard_reports_before'] and not n['keyboard_dropped']
     covered = keyboard and all(n[k] for k in ('found','ready','reports','contact_reports','button_reports','lifts')) and \
@@ -227,13 +230,14 @@ if __name__=='__main__':
     parser.add_argument('--tap-typing',action='store_true',help='Explicit desktop tap-to-click and typing suppression trial')
     parser.add_argument('--gestures',action='store_true',help='Prepare scrolling and accidental-touch trial')
     parser.add_argument('--pointer',action='store_true',help='Prepare an interactive desktop pointer trial')
+    parser.add_argument('--keep-previous',action='store_true',help='Retain the previous installed recovery release during launch')
     parser.add_argument('--uuid'); parser.add_argument('--run')
     args=parser.parse_args()
     try:
         if args.action=='prepare':
             if not args.uuid: parser.error('prepare requires --uuid')
             prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing)
-        elif args.action=='run': launch(args.run)
+        elif args.action=='run': launch(args.run,keep_previous=args.keep_previous)
         elif not collect(args.run): raise SystemExit(2)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.CalledProcessError) as error:
         parser.exit(1,f'trackpad-test: {error}\n')

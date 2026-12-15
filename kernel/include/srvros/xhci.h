@@ -20,14 +20,14 @@ int64_t xhci_device_snapshot(uint64_t index,struct srv_device_info *out);
 #define XHCI_TRACKPAD_SAMPLES 5
 struct xhci_trackpad_sample {
     uint32_t length;
-    uint8_t data[APPLE_TRACKPAD_REPORT_MAX];
+    uint8_t data[APPLE_TRACKPAD_TYPE4_MAX];
 };
 struct xhci_trackpad_capture {
     bool found, ready, pending, pointer_enabled, gestures_enabled;
     uint64_t scroll_events, typing_suppressed, palm_suppressed;
     uint64_t drag_frames, drag_rebases, drag_handoffs, tap_primary, tap_secondary;
     uint64_t pointer_queue_overflows, pointer_motion, pointer_events, pointer_buttons, pointer_cancels;
-    uint8_t slot;
+    uint8_t slot, report_type;
     uint32_t last_length, completion, max_contacts, max_touch_major, max_touch_minor;
     uint64_t reports, contact_reports, button_reports, lifts, malformed, errors, keyboard_reports;
     /* First frame, first touch, first multiple-touch, first button, first malformed. */

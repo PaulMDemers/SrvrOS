@@ -1,3 +1,4 @@
+#include "drivers/bcm43602_probe.h"
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
@@ -2593,6 +2594,21 @@ void kmain(void) {
     bool intel_display_capture_requested=true;
 #else
     pci_init();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
+        bool copy=cmdline_has_token(cmdline,"srvros.bcm43602-fw=copy");
+        bool start=cmdline_has_token(cmdline,"srvros.bcm43602-fw=start");
+        bool rings=cmdline_has_token(cmdline,"srvros.bcm43602-fw=rings");
+        bool control=cmdline_has_token(cmdline,"srvros.bcm43602-fw=control");
+        bool isolation=cmdline_has_token(cmdline,"srvros.bcm43602-dma=observe");
+        bool requesters=cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters");
+        bool engines=cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines");
+        if((unsigned)copy+start+rings+control+isolation+requesters+engines>1) console_write("bcm43602: refused conflicting profiles\n");
+        else bcm43602_inventory(cmdline_has_token(cmdline,"srvros.bcm43602-layout=trial"),
+                           cmdline_has_token(cmdline,"srvros.bcm43602-layout=halted"),
+                           copy?BCM43602_COPY:start?BCM43602_START:rings?BCM43602_RINGS:
+                           control?BCM43602_CONTROL:isolation?BCM43602_ISOLATION:
+                           requesters?BCM43602_REQUESTERS:engines?BCM43602_ENGINES:BCM43602_NONE);
+    }
     bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
     unsigned intel_client=(intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
@@ -3413,9 +3429,19 @@ void kmain(void) {
     if(automatic_probe && cmdline_has_token(cmdline,"srvros.battery-preflight=air61")) laptop_battery_preflight();
     else if(automatic_probe || cmdline_has_token(cmdline,"srvros.laptop-services=probe")) laptop_probe();
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
-    if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
+    if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
+        audio_init_pro121();
+    else if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
+       cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
-    if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
+    bool pro121_power=cmdline_has_token(cmdline,"srvros.smc=read-only") &&
+        cmdline_has_token(cmdline,"srvros.desktop=trial") && cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
+    bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
+        !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
+    if(pro121_brightness) laptop_pro121_brightness_init();
+    if(pro121_power) smc_pro121_power_init();
+    else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
     if(cmdline_has_token(cmdline,"srvros.capture-write-timing=on")) {
         console_printf("capture-write-timing: enabled=%s capacity=8\n",process_capture_write_timing_enable()?"yes":"NO");
         console_printf("launch-trace: enabled=%s\n",scheduler_launch_trace_enable()?"yes":"NO");
@@ -4253,6 +4279,13 @@ void kmain(void) {
                     (scaled?"--hardware-trial --scale=2":"--hardware-trial"));
                 audio_print_status();
                 thermal_print_status();
+                if(pro121_brightness) {
+                    struct backlight_trial light=backlight_pro121_finish();
+                    console_printf("pro121-backlight: initial_duty=%u last_duty=%u writes=%u low=%u high=%u restored=%u\n",
+                        (uint64_t)light.initial_duty,(uint64_t)light.final_duty,(uint64_t)light.writes,
+                        (uint64_t)light.low,(uint64_t)light.high,(uint64_t)light.restored);
+                }
+                if(pro121_power) console_printf("pro121-power: quiesced=%u\n",(uint64_t)smc_quiesce());
                 smc_print_status();
                 xhci_print_input_summary(); /* Include gesture counters in the saved exit snapshot. */
                 bool logs_saved=workspace_log_stop();

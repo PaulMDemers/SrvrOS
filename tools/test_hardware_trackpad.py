@@ -14,6 +14,22 @@ class CaptureTests(unittest.TestCase):
         fields=capture.validate_result(self.metadata,self.data,self.completion(self.data))
         self.assertEqual(fields['status'],'CAPTURED')
         self.assertEqual(len(fields['sample_multi']),972)
+    def test_type4_capacity(self):
+        data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-type4'])
+        fields=capture.validate_result(self.metadata,data,self.completion(data))
+        self.assertEqual(fields['request_bytes'],'526')
+        self.assertEqual(len(fields['sample_multi']),1052)
+        payload=data[:data.index(b'crc32=')].replace(b'report_type=4',b'report_type=3')
+        altered=payload+f"crc32={binascii.crc32(payload)&0xffffffff}\ncomplete={self.metadata['run']}\n".encode()
+        with self.assertRaises(ValueError):
+            capture.validate_result(self.metadata,altered,self.completion(altered))
+    def test_pro121_capture(self):
+        fixtures=capture.boot.ROOT/'tools/fixtures'
+        fields=capture.validate_result(
+            {'run':'921394b7727d2164','release':'2836b541caeff77e'},
+            (fixtures/'apple-05ac-0273-capture.txt').read_bytes(),
+            (fixtures/'apple-05ac-0273-capture.done').read_bytes())
+        self.assertEqual((fields['status'],fields['report_type'],fields['keyboard']),('CAPTURED','4','PASS'))
     def test_physical_capture(self):
         fixtures=capture.boot.ROOT/'tools/fixtures'
         fields=capture.validate_result(
