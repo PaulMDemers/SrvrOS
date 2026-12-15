@@ -28,52 +28,27 @@ stops for manual recovery.
 
 Check the archived log with
 `python3 tools/air_edimax_report.py EXIT_LOG --release RELEASE`.
-A warm discovery pass requires a verified reset, resident or reload
-startup, one selectable channel-161 network and safe return with zero
-connections. It leaves desktop rendering, WPA2, IP service and reconnect
-for the attended test. A cold start cannot qualify as a warm pass.
+A warm discovery pass requires verified firmware reuse, one selectable
+channel-161 network and safe return with zero connections. Desktop
+rendering, WPA2, IP service and reconnect need the attended test.
+A cold start cannot qualify as a warm pass.
 
-Air Home checks MCU status before loading firmware. An initial zero
-selects cold startup, with an independent check before upload. For an
-initial one, Home follows the [Linux MT7610 USB startup order](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c#L141-L155)
-and [WLAN and RF reset sequence](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/init.c#L40-L64).
-It requires the matched ASIC and MAC, ready clocks, disabled transmit and
-receive, idle DMA and MAC, and the same live control word immediately
-before reset. Only the observed Air GPIO configuration is eligible.
-Home asserts bits 2 and 3 of `0x80` together for 20 microseconds, releases
-both, waits another 20 microseconds and verifies the full word. No other
-bit changes. Each edge gets one USB transfer. An uncertain completion
-quarantines the endpoint. This leaves the USB controller, other devices
-and firmware loader alone.
+Air Home checks MCU status before loading firmware. Zero selects cold
+startup with an independent check before upload. One selects the
+resident path. Other values stop startup. The two Air trials with a
+WLAN and RF reset both had trouble on return to Ubuntu. In the second
+trial, MCU status remained one but the first command got no response.
+The report reader retains the old reset records for archived trials.
 
-After both edges and the identity checks, Home reads MAC system
-control at `0x1004`. The Air returned `0x7003`. The [MT76 register
-definitions](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x02_regs.h#L248-L252)
-identify bits 0 and 1 as CSR and baseband reset. Bits 2 and 3 control
-transmit and receive. For this exact post-pulse value, Home checks USB,
-DMA and MAC idle, confirms the same live word, then writes the driver's
-disabled MAC value `0x20` once. Readback must match before sampling the
-MCU. The pre-pulse gate still accepts only zero or `0x20`. No uncertain
-release is retried.
-
-Read `air-edimax-wlan` alongside `air-edimax-mac-reset` and
-`air-edimax-start`. A zero in `mcu_after` means stopped only with a
-successful sample. Step 55 checks the first MAC word, 56 checks release,
-57 samples the MCU and 58 checks stability. Home distinguishes two warm
-outcomes after verifying the MAC and idle state again.
-
-- `resident` at step 8 means the MCU remained running. As in the
-  [Linux firmware check](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb_mcu.c#L79-L91),
-  Home skips the download. It still requires the normal MCU response,
-  calibration and network checks. Status 1 cannot authenticate the
-  running bytes. The package pin authenticates only the local file.
-- `reload` at step 9 means the MCU read zero twice, five milliseconds
-  apart, after the pulse. The independent cold preparation rechecks
-  the stopped MCU before loading the pinned image in six chunks.
-
-Any unstable or unrecognized state stops startup. Diagnostic uploads
-keep their cold-only gate. The firmware log's `reset` flag refers to
-the firmware loader. Only the WLAN record describes the block reset.
+For resident firmware, Home preserves the WLAN control word except for
+enabling the block and clock where required. It checks the board routing,
+clocks, disabled MAC, DMA idle state and stable MCU status. As in the
+[Linux firmware check](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb_mcu.c#L79-L91),
+it skips the download. The package pin authenticates only the local
+file. The `air-edimax-reuse` and `air-edimax-start` records describe the
+decision. The separate MAC and baseband reset and the first validated
+MCU exchange must still succeed before the clock setup. Home never
+switches to a download after a failed resident command.
 
 The packet-buffer clock can survive that restart too. Before the Air
 baseband table, resident firmware allows either the usual transition from
@@ -121,13 +96,25 @@ zero. Cold and diagnostic starts keep the zero prerequisite.
 
 The [central RF initialization table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L11-L59)
 is sent unchanged. All 44 acknowledgments and independent reads must
-match the exact packet sequence. The measured cold readback for RF bank
-0 registers 5 through 7 is `00 00 00`. A second observed triplet,
-`47 39 01`, is eligible only after the WLAN pulse with resident firmware,
-trim `0x44`, transmit level control `0x2f2f1b1b` and all eight per-rate
-power words at zero. These observations never supply a write value.
-No other differences are accepted. The later channel, power, calibration
-and handback checks still apply.
+match the fixed packet sequence. The measured cold readback for RF bank
+0 registers 5 through 7 is `00 00 00`. The resident path requires
+`47 39 01` with trim `0x44` and the complete measured Air register set.
+
+Before RF bank 5, the resident path checks all eleven live words against
+the captured DMA, USB, rate and transmit level settings. It writes the
+known cold idle values while MAC transmit and receive remain disabled.
+Both [DMA configuration words](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x02_regs.h#L71-L124)
+must match the current step. Each write requires a fresh idle check,
+an exact source read and immediate readback. A final sweep must verify
+all eleven words and idle state. An error ends the attempt without
+retry. The original MAC snapshot is preserved. The `air-edimax-idle`
+record reports writes and final verifications separately.
+
+The later USB timer check admits an initial 30 only for this verified
+resident path. The channel snapshot, pre-write read and readback must
+agree. The other channel fields, calibration and per-rate power checks
+still apply. Transmit settings come from the normal channel-specific
+EFUSE plan.
 
 A failed Air Home handshake before key installation ends that Wi-Fi
 session. The driver can let the desktop continue offline only after it

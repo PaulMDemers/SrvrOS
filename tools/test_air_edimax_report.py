@@ -170,6 +170,30 @@ wifi-desktop5-final: started=1 connected=0 requested_disconnect=0 retired=0 retu
 air-edimax-auto-result: available=1 parked=1 prepared=1 published=1 visible=1 return_safe=1
 """
         self.assertEqual(analyze_auto(text, RELEASE), "resident")
+        with self.assertRaisesRegex(ValueError, "MCU reply failed before clock setup.*received -1"):
+            analyze_auto(text + "wifi-mcu-capture: sent=16 received=-1 cc=0 validated=0\n", RELEASE)
+        reuse = """air-edimax-reuse: version=1 wlan_reset=0 rf_reset=0 loader_reset=0
+air-edimax-start: mode=resident step=8 mcu=1 mac=0 usb=0xc00000 wpdma=0x30 status=0
+wifi-radio-reset: result=0 released=1 prepared=1
+wifi-mcu-capture: sent=16 received=16 decoded=1 sequence=1 event=0 reported_length=8 mac_disabled=1 failed=0 validated=1
+wifi-mac-tail-value: address=0x208 value=0x30
+"""
+        power = (0x2f2f0505, 0x3d3d3f3f, 0x3d3d3c3f, 0x3f3f3c3f, 0x3d3d3f3f, 0x3c3f, 0x3c003c, 0x3c3c003f, 0x3c3c003c)
+        addresses = (0x13b0, 0x1314, 0x1318, 0x131c, 0x1320, 0x1324, 0x13d4, 0x13d8, 0x13dc)
+        reuse += "".join(f"wifi-mac-tail-value: address={a:#x} value={v:#x}\n" for a,v in zip(addresses,power))
+        rf = RF.replace("equal=43 mismatch_mask=0x20", "equal=41 mismatch_mask=0x70")
+        for i, v in enumerate((71, 57, 1), 5):
+            tag = f"address={0x80000000+i:#x} expected={65 if i==6 else 0} observed="
+            rf = rf.replace(tag+"0", tag+str(v))
+        rf = rf.replace("wifi-rf-bank5:", "air-edimax-idle: attempted=1 writes=11 verified=11 complete=1\nwifi-rf-bank5:")
+        live = text[:text.index(PULSE)] + reuse + text[text.index("wifi-firmware-progress:"):].replace(RF, rf)
+        self.assertEqual(analyze_auto(live, RELEASE), "resident")
+        for token in ("air-edimax-reuse:", "rf_reset=0", "validated=1", "received=16", "0x2f2f0505",
+                      "wpdma=0x30", "0x3c3c003c", "verified=11", "writes=11", "air-edimax-idle:"):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                analyze_auto(live.replace(token, "invalid"), RELEASE)
+        with self.assertRaises(ValueError):
+            analyze_auto(live + PULSE, RELEASE)
         for mac in ("0", "0x20"):
             unchanged = text.replace("before=0x7003 attempted=1 disabled=0x20",
                                      f"before={mac} attempted=0 disabled={mac}")

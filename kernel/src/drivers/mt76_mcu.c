@@ -2473,15 +2473,24 @@ enum mt76_mcu_timing_status mt76_usb_cycle_apply(struct mt76_usb_cycle *s,const 
     s->complete=true;return MT76_TIMING_OK;
 }
 
-bool mt76_usb_cycle_exact_profile_valid(const struct mt76_usb_cycle *s){
-    return s && s->complete && usb_cycle_state_valid(s,9) && s->before[0]==0 && s->after[0]==30;
+bool mt76_usb_cycle_profile(const struct mt76_usb_cycle *s,uint32_t initial){
+    return (initial==0 || initial==30) && s && s->complete && usb_cycle_state_valid(s,9) &&
+        s->before[0]==initial && s->after[0]==30;
 }
-bool mt76_channel_observe_exact_profile_valid(const struct mt76_channel_state *s){
-    static const uint32_t values[12]={0,0x583f,2,0x21400,0,4,0xffe4,0x601,0xffffffff,0x2f2f1b1b,0x640,0xc00020};
+bool mt76_usb_cycle_exact_profile_valid(const struct mt76_usb_cycle *s){
+    return mt76_usb_cycle_profile(s,0);
+}
+bool mt76_channel_observe_profile(const struct mt76_channel_state *s,uint32_t initial){
+    if(initial!=0 && initial!=30)return false;
+    const uint32_t values[12]={initial,0x583f,2,0x21400,0,4,0xffe4,0x601,0xffffffff,0x2f2f1b1b,0x640,0xc00020};
     if(!s || !s->attempted || !s->complete || !s->raw_ibi9 || s->reads!=18)return false;
     for(unsigned i=0;i<12;i++)if(s->values[i]!=values[i])return false;
     for(unsigned e=0;e<2;e++)for(unsigned j=0;j<3;j++)if(s->guards[e][j]!=(j==1?0xf000f200u:j==2?0x40000050u:0))return false;
     return true;
+}
+
+bool mt76_channel_observe_exact_profile_valid(const struct mt76_channel_state *s){
+    return mt76_channel_observe_profile(s,0);
 }
 
 uint32_t mt76_bw_observe_guard_address(unsigned op){return op<7 && op!=3?mt76_rf_probe_read_address(op<3?op:op-4):UINT32_MAX;}

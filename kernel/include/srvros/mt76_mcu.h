@@ -652,6 +652,8 @@ uint32_t mt76_usb_cycle_value(unsigned index,uint32_t before);
 bool mt76_usb_cycle_request(unsigned operation,bool *write,uint32_t *address);
 bool mt76_usb_cycle_transfer_valid(const struct mt76_usb_cycle *s,unsigned operation,bool write,uint32_t address,const uint8_t *data,unsigned length);
 enum mt76_mcu_timing_status mt76_usb_cycle_apply(struct mt76_usb_cycle *s,const struct mt76_usb_cycle_io *io);
+bool mt76_channel_observe_profile(const struct mt76_channel_state *s,uint32_t initial);
+bool mt76_usb_cycle_profile(const struct mt76_usb_cycle *s,uint32_t initial);
 bool mt76_usb_cycle_exact_profile_valid(const struct mt76_usb_cycle *s);
 bool mt76_channel_observe_exact_profile_valid(const struct mt76_channel_state *s);
 uint32_t mt76_channel_state_address(unsigned index);

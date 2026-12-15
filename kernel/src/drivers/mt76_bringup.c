@@ -369,8 +369,9 @@ enum mt76_upload_status mt76_upload_firmware(struct mt76_firmware_session *sessi
     return MT76_UPLOAD_TIMEOUT;
 }
 
-/* Home can pulse the matched adapter's WLAN and RF blocks. This is
- * separate from resetting the firmware loader or the USB controller. */
+/* A resident MCU is a distinct startup path. No callback here can upload
+ * code, reset the MCU, enable MAC TX/RX, or issue RF commands. The matched
+ * MCU queue response and the existing radio checks still have to follow. */
 static bool home_idle(const struct mt76_register_io *r,struct mt76_home_state *s) {
     for(unsigned i=0;i<100;i++) {
         if(!r->read(r->context,0x238,&s->usb) || s->usb==UINT32_MAX ||
@@ -383,68 +384,6 @@ static bool home_idle(const struct mt76_register_io *r,struct mt76_home_state *s
     return false;
 }
 
-static bool home_clocks(const struct mt76_register_io *r,struct mt76_home_state *s) {
-    for(unsigned i=0;i<100;i++) {
-        if(!r->read(r->context,0x20,&s->clocks) || s->clocks==UINT32_MAX)return false;
-        if((s->clocks&0xc00000u)==0xc00000u)return true;
-        if(i==99 || !r->delay(r->context,20))return false;
-    }
-    return false;
-}
-
-/* Match mt76x0_chip_onoff's two reset edges. The Air already has GPIO
- * outputs enabled and force-antenna clear. Preserve the entire live word.
- * Always try to release an acknowledged assertion, even on timer failure.
- * A lost USB completion is terminal and must never be retried. */
-static bool home_restart(const struct mt76_register_io *r,struct mt76_home_state *s,
-                         const struct mt76_identity *id,uint32_t enabled) {
-    if(!r->read(r->context,0x80,&s->wlan) || s->wlan!=enabled ||
-       (s->wlan&~0x10u)!=0xff000003u)return false;
-    s->step=MT76_HOME_ASSERT;
-    if(!r->write(r->context,0x80,s->wlan|0xcu))return false;
-    bool held=r->delay(r->context,20);
-    s->step=MT76_HOME_RELEASE;
-    if(!r->write(r->context,0x80,s->wlan))return false;
-    s->step=53;
-    if(!r->delay(r->context,20) || !held)return false;
-    s->pulsed=true;
-    if(!r->read(r->context,0x80,&s->released) || s->released!=s->wlan ||
-       !home_clocks(r,s))return false;
-    s->step=54;
-    if(!r->read(r->context,0,&s->asic_after) || s->asic_after!=id->asic)return false;
-    for(unsigned i=0;;i++){
-        if(!r->read(r->context,0x1000,&s->mac_after))return false;
-        if(s->mac_after==id->mac)break;
-        if(s->mac_after || i==99 || !r->delay(r->context,20))return false;
-    }
-    s->step=55;
-    uint32_t again;
-    if(!r->read(r->context,0x1004,&s->post_mac))return false;
-    s->mac_sampled=true;
-    if(s->post_mac==0x7003) {
-        /* The measured Air reset default holds both CSR and BBP in reset
-         * with TX/RX off. Release them into the same disabled MAC state
-         * used by firmware preparation. Never accept this before the pulse. */
-        s->step=MT76_HOME_MAC_RELEASE;
-        if(!home_idle(r,s) || !r->read(r->context,0x1004,&again) || again!=s->post_mac ||
-           !r->write(r->context,0x1004,0x20) ||
-           !r->read(r->context,0x1004,&s->disabled_mac) || s->disabled_mac!=0x20)return false;
-    } else {
-        if(s->post_mac&~0x20u)return false;
-        s->disabled_mac=s->post_mac;
-    }
-    s->step=57;
-    if(!home_idle(r,s) || !r->read(r->context,0x730,&s->mcu_after))return false;
-    s->mcu_sampled=true;
-    if(s->mcu_after>1)return false;
-    /* A stopped MCU gets a settling interval and two independent startup
-     * checks before the normal pinned firmware loader may run. */
-    if(!s->mcu_after && !r->delay(r->context,5000))return false;
-    s->step=58;
-    return r->read(r->context,0x730,&again) && again==s->mcu_after &&
-        r->read(r->context,0x1004,&again) && again==s->disabled_mac && home_idle(r,s);
-}
-
 enum mt76_home_start mt76_home_startup(struct mt76_home_state *s,
     const struct mt76_register_io *r,const struct mt76_identity *id) {
     if(!s || s->step || !r || !r->read || !r->write || !r->delay || !id ||
@@ -454,16 +393,21 @@ enum mt76_home_start mt76_home_startup(struct mt76_home_state *s,
     if(!s->mcu)return MT76_HOME_COLD;
     if(s->mcu!=1)return MT76_HOME_REFUSED;
 
-    /* Enable clocks before checking whether inherited traffic is idle. */
+    /* mt76x0_set_wlan_state, without the optional GPIO and RF reset.
+     * Preserve board routing and tolerate changes only to input pins. */
     s->step=2;
     uint32_t wlan,value;
-    if(!r->read(r->context,0x80,&wlan) || (wlan&0xcu))return MT76_HOME_REFUSED;
+    if(!r->read(r->context,0x80,&wlan) || (wlan&~0xff11u)!=0xff000002u)return MT76_HOME_REFUSED;
     if((wlan&3u)!=3u && (!r->write(r->context,0x80,wlan|3u) ||
        !r->delay(r->context,20)))return MT76_HOME_REFUSED;
     if(!r->read(r->context,0x80,&value) || ((value^(wlan|3u))&~0xff00u))
         return MT76_HOME_REFUSED;
     s->step=3;
-    if(!home_clocks(r,s))return MT76_HOME_REFUSED;
+    for(unsigned i=0;;i++) {
+        if(!r->read(r->context,0x20,&value) || value==UINT32_MAX)return MT76_HOME_REFUSED;
+        if((value&0xc00000u)==0xc00000u)break;
+        if(i==99 || !r->delay(r->context,20))return MT76_HOME_REFUSED;
+    }
     s->step=4;
     if(!r->read(r->context,0x1004,&s->mac) || (s->mac&~0x20u) ||
        !home_idle(r,s))return MT76_HOME_REFUSED;
@@ -471,11 +415,8 @@ enum mt76_home_start mt76_home_startup(struct mt76_home_state *s,
     if(!r->read(r->context,0x730,&value) || value!=1 ||
        !r->read(r->context,0x1004,&value) || value!=s->mac)return MT76_HOME_REFUSED;
 
-    if(!home_restart(r,s,id,wlan|3u))return MT76_HOME_REFUSED;
-    if(!s->mcu_after){
-        s->step=MT76_HOME_RELOAD;
-        return MT76_HOME_COLD;
-    }
+    if((s->wpdma!=0x30 && s->wpdma!=0x40000050) ||
+       (s->usb!=0xc00000 && s->usb!=0xc00020))return MT76_HOME_REFUSED;
     /* Match the disabled MAC and single-frame USB bulk setup that the
      * native radio reset consumes. Never replay the cold FCE sequence. */
     s->step=6;

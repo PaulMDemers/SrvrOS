@@ -67,7 +67,7 @@ def _analyze(text, release, auto):
         raise ValueError("wrong release or network profile")
 
     def rows(tag):
-        return [dict(re.findall(r"(\w+)=(\w+)", line)) for line in lines if line.startswith(tag + ": ")]
+        return [dict(re.findall(r"(\w+)=(-?\w+)", line)) for line in lines if line.startswith(tag + ": ")]
 
     def require(row, **expected):
         for field, value in expected.items():
@@ -108,7 +108,17 @@ def _analyze(text, release, auto):
     if auto:
         require(result, prepared=1)
     warm = mode == "resident"
-    if rows("air-edimax-mac-reset") or (auto and mode != "cold"):
+    reuse = bool(rows("air-edimax-reuse"))
+    if reuse:
+        if not warm or rows("air-edimax-wlan") or rows("air-edimax-mac-reset"):
+            raise ValueError("conflicting WLAN reset and firmware reuse evidence")
+        require(one("air-edimax-reuse"), version=1, wlan_reset=0, rf_reset=0, loader_reset=0)
+        if (int(startup.get("mac", "-1"), 0) not in (0, 0x20) or
+                int(startup.get("wpdma", "-1"), 0) != 0x30 or
+                int(startup.get("usb", "-1"), 0) != 0xc00000 or
+                int(startup.get("status", "-1"), 0) & 3):
+            raise ValueError("unexpected MAC or DMA state on firmware reuse")
+    if rows("air-edimax-mac-reset") or (auto and mode != "cold" and not reuse):
         mac = one("air-edimax-mac-reset")
         require(mac, sampled=1, mcu_sampled=1)
         control = int(mac.get("before", "-1"), 0)
@@ -131,6 +141,14 @@ def _analyze(text, release, auto):
     require(one("wifi-firmware-progress"), prepared=int(not warm), reset=int(not warm), upload=int(not warm))
     require(one("wifi-firmware"), result=0, chunks=0 if warm else 6, mac_disabled=1, quarantined=0)
 
+    if reuse or rows("wifi-mcu-capture"):
+        capture = one("wifi-mcu-capture")
+        if capture.get("validated") != "1":
+            raise ValueError(f"MCU reply failed before clock setup (sent {capture.get('sent')}, "
+                             f"received {capture.get('received')}, completion {capture.get('cc')})")
+        require(capture, sent=16, received=16, decoded=1, sequence=1, event=0,
+                reported_length=8, mac_disabled=1, failed=0)
+        require(one("wifi-radio-reset"), result=0, released=1, prepared=1)
     clock = one("wifi-clock")
     before = int(clock.get("pbf_before", "-1"), 0)
     if clock.get("complete") != "1":
@@ -213,18 +231,32 @@ def _analyze(text, release, auto):
         if len(values) != 44:
             raise ValueError("missing central RF readbacks")
         triplet = tuple(int(r["observed"], 0) for r in values[4:7])
+        if reuse:
+            baseline = one("air-edimax-idle")
+            if baseline.get("complete") != "1":
+                raise ValueError(f"warm idle setup stopped after {baseline.get('writes')} writes and "
+                                 f"{baseline.get('verified')} final readbacks")
+            require(baseline, attempted=1, writes=11, verified=11)
+            if triplet != (0x47, 0x39, 1):
+                raise ValueError("unexpected RF profile on resident takeover")
         bank = one("wifi-rf-bank5")
         if bank.get("complete") != "1":
             raise ValueError(f"RF bank 5 stopped after {bank.get('submitted')} transfers, "
                              f"RF0:5..7={','.join(map(hex, triplet))}, trim={trim:#x}")
-        if not rows("air-edimax-wlan"):
+        if not reuse and not rows("air-edimax-wlan"):
             raise ValueError("missing resident WLAN reset evidence")
         retained_rf = triplet == (0x47, 0x39, 1)
         if retained_rf:
             tail = rows("wifi-mac-tail-value")
             addresses = (0x13b0, 0x1314, 0x1318, 0x131c, 0x1320, 0x1324, 0x13d4, 0x13d8, 0x13dc)
             power = [(int(r["address"], 0), int(r["value"], 0)) for r in tail if int(r["address"], 0) in addresses]
-            if trim != 0x44 or power != list(zip(addresses, (0x2f2f1b1b,) + (0,)*8)):
+            expected_power = (0x2f2f1b1b,) + (0,)*8
+            if reuse:
+                expected_power = (0x2f2f0505, 0x3d3d3f3f, 0x3d3d3c3f, 0x3f3f3c3f, 0x3d3d3f3f,
+                                  0x3c3f, 0x3c003c, 0x3c3c003f, 0x3c3c003c)
+                if [int(r["value"], 0) for r in tail if int(r["address"], 0) == 0x208] != [0x30]:
+                    raise ValueError("missing inherited DMA snapshot")
+            if trim != 0x44 or power != list(zip(addresses, expected_power)):
                 raise ValueError("retained RF without verified trim and transmit-power baseline")
         elif triplet != (0, 0, 0):
             raise ValueError("unknown central RF readback")

@@ -174,9 +174,23 @@ the wireless interface. The next Ubuntu boot also bound normally. Count
 this as a failed handback even though SrvrOS saved both snapshots.
 Whether the unfinished reset caused the Linux timeouts remains unproven.
 
-The next [warm startup check](../usb-wifi.md) handles the observed
-post-pulse MAC state and logs whether the MCU was sampled. Verify both
-the SrvrOS network row and Ubuntu's first driver binding with no replug.
+Release `fdc864f068a3d954` from `6ead2c25e` saved both snapshots for
+automatic session `000662a2cd67a94d-00`. It verified the transition from
+`0x7003` to `0x20` and measured MCU status 1. The radio reset completed
+but the first MCU exchange sent 16 bytes and got no completion. No clock
+record, provider or connection followed. On return Ubuntu had five
+timeouts, one disconnect and a failed probe. It registered Wi-Fi after
+reattachment. The login checker correctly rejected this run. Recovery
+`ae7b5048c0683033` remained installed.
+
+The [warm startup path](../usb-wifi.md) now preserves the running MCU
+without pulsing WLAN or RF. Earlier runs `26c23880490c1c1a` and
+`89f91f8c5824528b` reached the same DMA and transmit register snapshot
+with this approach. The latter received all 44 central RF acknowledgments.
+The next check requires that snapshot, a validated MCU response, verified
+idle settings, a selectable network and a clean Ubuntu return without
+replugging. Physical verification is pending.
+
 If Ubuntu has no Wi-Fi after collection, unplug only the Edimax for five
 seconds and reconnect it. Keep the workspace drive attached.
 The earlier cold result stands. Full warm acceptance still requires both
@@ -204,8 +218,8 @@ Use the attended release for the complete two-cycle acceptance run.
 
 For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
 Keep the adapter powered. Check the returned `air-edimax-start` mode.
-Initial mode `cold` establishes only the cold path. Mode `reload` with
-verified reset evidence is a warm start that needed fresh firmware.
+Initial mode `cold` establishes only the cold path. For warm startup,
+check `air-edimax-reuse`, `wifi-mcu-capture` and `air-edimax-idle` in order.
 The supported target is the existing single WPA2 network on channel 161.
 The local prompt takes a hidden US-layout passphrase of 8–63 printable
 ASCII characters. Empty Return opens offline Home. The key only serves

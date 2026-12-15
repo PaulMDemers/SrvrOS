@@ -461,6 +461,8 @@ struct xhci_wifi_mcu {
     bool rf_table_mode,rf_table_active;
     unsigned rf_table_submitted;
     struct mt76_rf_table rf_table;
+    bool home_baseline_attempted,home_baseline_complete;
+    unsigned home_baseline_writes,home_baseline_verified;
     bool rf_state_mode,rf_state_active;
     unsigned rf_state_submitted;
     struct mt76_rf_state rf_state;
@@ -541,8 +543,6 @@ struct xhci_wifi_mcu {
 struct xhci_wifi_firmware {
     bool ready, radio_reset_active, home_resident;
     struct mt76_home_state home;
-    unsigned home_edges;
-    bool home_mac_release_attempted;
     unsigned radio_reset_writes;
     struct mt76_radio_prepare radio_reset;
     struct xhci_wifi_mcu mcu;

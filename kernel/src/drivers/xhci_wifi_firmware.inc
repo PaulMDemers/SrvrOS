@@ -179,7 +179,7 @@ static bool wifi_fw_control(struct xhci_device *d,const struct usb_setup_packet 
 static bool wifi_fw_read_mode(void *context,uint32_t address,uint32_t *value,bool home) {
     struct xhci_device *d=context;*value=0;
     if(!wifi_firmware_owned(d) || (address!=0x80 && address!=0x20 && address!=0x730 && address!=0x238 && address!=0x1004 && address!=0x9a8 &&
-        !(home && (address==0x208 || address==0x1200 || address==0 || address==0x1000))))return false;
+        !(home && (address==0x208 || address==0x1200))))return false;
     struct usb_setup_packet setup={.request_type=0xc0,.request=7,.index=(uint16_t)address,.length=4};int actual;
     if(!wifi_fw_control(d,&setup,d->descriptor_buffer_phys,4,true,&actual) || actual!=4)return wifi_firmware_fail(d);
     for(unsigned i=0;i<4;i++)*value|=(uint32_t)d->descriptor_buffer[i]<<(8*i);
@@ -220,45 +220,6 @@ static bool wifi_fw_write(void *context,uint32_t address,uint32_t value) {
     if(address==0x80)f->wlan_written=true;
     if(address==0x1004 && value==0x2c)f->mac_startup_written=true;
     if(address==0x9a8){f->phase=0;f->chunk++;f->descriptor_valid=false;}
-    return true;
-}
-/* Home-only, one-shot vendor writes. Neither the diagnostic register
- * callback nor the firmware reset command can issue these two edges. */
-static bool wifi_home_write(void *context,uint32_t address,uint32_t value) {
-    struct xhci_device *d=context;
-    struct xhci_wifi_firmware *f=&d->firmware;
-    const struct mt76_home_state *s=&f->home;
-    if(s->step==MT76_HOME_MAC_RELEASE) {
-        if(!wifi_firmware_owned(d) || !f->attempted || f->ready || f->reset_seen ||
-           f->preparation.attempted || f->upload.attempted || f->chunk || f->phase ||
-           f->home_mac_release_attempted || f->home_edges!=2 || !s->pulsed ||
-           s->released!=s->wlan || (s->wlan&~0x10u)!=0xff000003u ||
-           s->asic_after!=d->wifi_identity.asic || s->mac_after!=d->wifi_identity.mac ||
-           s->mcu!=1 || s->mcu_sampled || !s->mac_sampled || s->post_mac!=0x7003 ||
-           (s->usb&0xc0000000u) || (s->wpdma&0xau) || (s->status&3u) ||
-           f->last_read_address!=0x1004 || f->last_read_value!=s->post_mac ||
-           address!=0x1004 || value!=0x20)return false;
-        f->home_mac_release_attempted=true;
-        return wifi_fw_write(context,address,value);
-    }
-    if(s->step!=MT76_HOME_ASSERT && s->step!=MT76_HOME_RELEASE)
-        return wifi_fw_write(context,address,value);
-    bool assert_reset=s->step==MT76_HOME_ASSERT;
-    if(!wifi_firmware_owned(d) || !f->attempted || f->ready || f->reset_seen ||
-       f->preparation.attempted || f->upload.attempted || f->chunk || f->phase ||
-       s->mcu!=1 || (s->mac&~0x20u) || (s->usb&0xc0000000u) || (s->wpdma&0xau) ||
-       (s->status&3u) || (s->clocks&0xc00000u)!=0xc00000u || s->clocks==UINT32_MAX ||
-       (s->wlan&~0x10u)!=0xff000003u || s->pulsed || !f->wlan_valid ||
-       f->last_read_address!=0x80 || f->last_read_value!=s->wlan ||
-       f->home_edges!=(assert_reset?0u:1u) || address!=0x80 ||
-       value!=(assert_reset?s->wlan|0xcu:s->wlan))return false;
-    for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=(uint8_t)(value>>(8*i));
-    struct usb_setup_packet setup={.request_type=0x40,.request=6,.index=0x80,.length=4};
-    int actual=0;
-    f->home_edges++;
-    f->stop_attempted=f->stop_ok=false;f->stop_event_cc=0;
-    if(!wifi_fw_control_once(d,&setup,d->descriptor_buffer_phys,4,false,&actual) || actual!=4)
-        return wifi_firmware_fail(d);
     return true;
 }
 static bool wifi_fw_reset(void *context) {
@@ -338,23 +299,14 @@ static bool wifi_firmware_start(const uint8_t *image,uint64_t size,bool home) {
         struct mt76_prepare_io prep={{d,wifi_fw_read,wifi_fw_write,wifi_fw_delay},wifi_fw_reset};
         enum mt76_home_start mode=MT76_HOME_COLD;
         if(home) {
-            const struct mt76_register_io regs={d,wifi_home_read,wifi_home_write,wifi_fw_delay};
-            mode=mt76_home_startup(&f->home,&regs,&d->wifi_identity);
-            const struct mt76_home_state state=f->home;
-            if(state.mcu==1)
-                console_printf("air-edimax-wlan: edges=%u pulsed=%u before=%x released=%x clocks=%x asic=%x mac_id=%x mcu_after=%x\n",
-                    (uint64_t)f->home_edges,(uint64_t)state.pulsed,(uint64_t)state.wlan,(uint64_t)state.released,
-                    (uint64_t)state.clocks,(uint64_t)state.asic_after,(uint64_t)state.mac_after,(uint64_t)state.mcu_after);
-            if(state.pulsed)
-                console_printf("air-edimax-mac-reset: sampled=%u before=%x attempted=%u disabled=%x mcu_sampled=%u\n",
-                    (uint64_t)state.mac_sampled,(uint64_t)state.post_mac,(uint64_t)f->home_mac_release_attempted,
-                    (uint64_t)state.disabled_mac,(uint64_t)state.mcu_sampled);
-            if(mode==MT76_HOME_COLD && state.step==MT76_HOME_RELOAD){
-                /* Cold preparation owns a new WLAN read/write pair. */
-                f->wlan_valid=f->wlan_written=false;
-            }
+            struct mt76_home_state state={0};
+            const struct mt76_register_io regs={d,wifi_home_read,wifi_fw_write,wifi_fw_delay};
+            mode=mt76_home_startup(&state,&regs,&d->wifi_identity);
+            f->home=state;
+            if(mode==MT76_HOME_RESIDENT)
+                console_write("air-edimax-reuse: version=1 wlan_reset=0 rf_reset=0 loader_reset=0\n");
             console_printf("air-edimax-start: mode=%s step=%u mcu=%x mac=%x usb=%x wpdma=%x status=%x\n",
-                mode==MT76_HOME_COLD?(state.pulsed?"reload":"cold"):mode==MT76_HOME_RESIDENT?"resident":"refused",
+                mode==MT76_HOME_COLD?"cold":mode==MT76_HOME_RESIDENT?"resident":"refused",
                 (uint64_t)state.step,(uint64_t)state.mcu,(uint64_t)state.mac,
                 (uint64_t)state.usb,(uint64_t)state.wpdma,(uint64_t)state.status);
         }
