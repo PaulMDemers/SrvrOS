@@ -56,9 +56,6 @@ class LinuxFenceReceiptTests(unittest.TestCase):
         for token in ('srvros.power=','srvros.aml=','srvros.battery=','srvros.ap=','srvros.idle='):self.assertNotIn(token,conf)
 
 
-if __name__=='__main__':unittest.main()
-
-
 class SlotSurveyTests(unittest.TestCase):
     def test_slot_receipt(self):
         from hardware_haswell_backing import slot_observation
@@ -81,3 +78,39 @@ class SlotSurveyTests(unittest.TestCase):
         self.assertNotIn("srvros.hsw-slots=", boot.limine_config("a"*16, version.replace("v4-", "v3-")))
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_slots=True)
+
+    def test_table_profile(self):
+        version = "ram-usb-v5-hsw-laptop-probe-1234abcd-auto-return"
+        config = boot.limine_config("a"*16, version)
+        for token in ("srvros.hsw-table=observe", "srvros.hsw-slots=observe", "srvros.hsw-fences=linux-model-32"):
+            self.assertIn(token, config)
+        self.assertNotIn("srvros.hsw-table=", boot.limine_config("a"*16, version.replace("v5-", "v4-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
+
+    def test_full_table_adapter(self):
+        import subprocess
+        from hardware_haswell_backing import table_observation
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"table"],text=True)
+        result = table_observation(text)
+        self.assertEqual(result["suffix_start"],85152)
+        self.assertEqual(result["first_pte"],result["last_pte"])
+        self.assertEqual(result["ranges"][0]["zero"],2366)
+        self.assertEqual(result["ranges"][1]["same_as_first"],262144)
+        self.assertEqual(result["ranges"][2]["invalid"],1)
+        self.assertEqual(result["ranges"][3]["invalid"],0)
+        self.assertFalse(result["hardware_authority"])
+        for before, after in (("maps=1024", "maps=1023"),("suffix=85152","suffix=85151"),
+                              ("start=81920","start=81921"),("zero=2366","zero=236600"),
+                              ("longest=1183","longest=1184 fit0=1"),("passes=2","passes=1"),
+                              ("pass=2/2 read-only GGTT","pass=1/2 read-only GGTT")):
+            self.assertIn(before,text)
+            with self.assertRaises(ValueError):
+                table_observation(text.replace(before,after))
+
+
+if __name__ == "__main__":
+    unittest.main()

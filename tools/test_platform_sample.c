@@ -6,7 +6,7 @@
 static uint64_t test_ticks=100;
 static unsigned reads;
 static uint32_t rc=50;
-static unsigned slot_fixture,slot_reads,slot_fault;
+static unsigned slot_fixture,slot_reads,slot_fault,table_reads,table_fault;
 static unsigned well_reads,map_calls,map_failure;
 static uint64_t occupied;
 static uint32_t well_value;
@@ -112,6 +112,20 @@ bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
 }
 void platform_test_hsw_endpoint_start(void) {backing_reads=0;map_walks=0;}
 uint32_t platform_test_hsw_read(unsigned off) {
+    if(slot_fixture==2) {
+        unsigned i=table_reads++ % HSW_ENTRIES;
+        assert(off==0x200000+4*i);
+        if(table_fault==1 && table_reads==2*HSW_ENTRIES)return 1;
+        if(table_fault==2 && i==4096)return UINT32_MAX;
+        if(table_fault==3 && !i)test_ticks+=2000001;
+        if(table_fault==4 && table_reads==HSW_ENTRIES)backing_bad=1;
+        if(table_fault==5 && i==81920)return 0;
+        if(table_fault==6 && i==1055)return 1;
+        if(i<1056)return 0x8da00001u+i*4096u;
+        if(i>=81920 && i<81920+1184)return i==81920?2:0;
+        if(i>=83968 && i<83968+1184)return i==83968?1:0;
+        return i<65536?0:0x8da00001;
+    }
     if(slot_fixture && off>=HSW_SLOT0) {
         unsigned n=slot_reads++ % (2*HSW_SLOT_PAGES);
         assert(off==(n<HSW_SLOT_PAGES?HSW_SLOT0:HSW_SLOT1)+4*(n%HSW_SLOT_PAGES));
@@ -129,7 +143,7 @@ uint32_t platform_test_hsw_read(unsigned off) {
 }
 static unsigned dependency_reports,hda_reports,dry_reports;
 void console_printf(const char *fmt,...) {
-    if(!strncmp(fmt,"hsw-backing",11) || !strncmp(fmt,"hsw-slots",9)) {
+    if(!strncmp(fmt,"hsw-",4)) {
         if(!hsw_emit)return;
         va_list ap;va_start(ap,fmt);
         for(const char *p=fmt;*p;p++) {

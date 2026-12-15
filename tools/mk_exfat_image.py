@@ -154,13 +154,14 @@ def bundle_files(root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
-    compact = sys.argv[2:3] == ["--compact-desktop"]
-    total_sectors = 6144 if capture_only else 81920 if compact else TOTAL_SECTORS
+    probe = sys.argv[2:3] == ["--probe-userspace"]
+    compact = probe or sys.argv[2:3] == ["--compact-desktop"]
+    total_sectors = 6144 if capture_only else 57344 if probe else 81920 if compact else TOTAL_SECTORS
     cluster_count = (total_sectors - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
     image = bytearray(total_sectors * SECTOR_SIZE)
 

@@ -68,7 +68,7 @@ static bool hsw_endpoint(void *ctx,struct hwb_endpoint *e) {
  for(unsigned i=0;i<4;i++)if(v[HW_WELL0+i]!=well_read(0x400+4*i))return false;
  return hsw_config_valid();
 }
-/* v4 only. Each Haswell GGTT entry is four bytes. The page window
+/* v4 slots and v5 table only. Each Haswell GGTT entry is four bytes. The page window
  * covers just the current batch. Never read padding in its last page. */
 enum { HSW_SLOT_PAGES = 1056 + 128, HSW_SLOT0 = 0x250000, HSW_SLOT1 = 0x252000 };
 static unsigned hsw_slot_page, hsw_slot_words;
@@ -146,8 +146,8 @@ static bool hsw_capture_bound(void) {
 }
 /* Compare raw words while the display and PCI endpoints remain stable.
  * No PTE is followed. A nonzero invalid entry is still occupied. */
+static uint32_t hsw_slots[2][HSW_SLOT_PAGES];
 static bool hsw_slot_survey(void) {
- static uint32_t first[2][HSW_SLOT_PAGES];
  const struct hwb_sample *s=&hsw_result.sample[0];
  const uint64_t *v=s->endpoint.v;
  if(hsw_result.status!=1 || hsw_result.version!=3 || hsw_result.retained ||
@@ -176,9 +176,9 @@ static bool hsw_slot_survey(void) {
      for(unsigned i=0;i<hsw_slot_words;i++) {
       uint32_t word;
       if(!hsw_read(NULL,hsw_slot_page+4*i,&word) || word==UINT32_MAX ||
-         (pass && first[slot][start+i]!=word)){ok=false;break;}
+         (pass && hsw_slots[slot][start+i]!=word)){ok=false;break;}
       if(!pass) {
-       first[slot][start+i]=word;
+       hsw_slots[slot][start+i]=word;
        occupied[slot]+=word!=0;
        present[slot]+=word&1;
       }
@@ -200,7 +200,89 @@ static bool hsw_slot_survey(void) {
     elapsed,(uint64_t)occupied[0],(uint64_t)present[0],(uint64_t)occupied[1],(uint64_t)present[1]);
  return true;
 }
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots) {
+/* Survey only. Gen7.5 uses four-byte entries, but the shared interval
+ * registry deliberately caps its managed address range at table_bytes/8.
+ * Keep the full snapshot off the boot stack and compare words, not hashes. */
+enum { HSW_ENTRIES=524288, HSW_BAR_PAGES=65536, HSW_REGISTRY_END=262144 };
+static uint32_t hsw_snapshot[HSW_ENTRIES];
+
+static bool hsw_table_page(unsigned pass,unsigned start) {
+ hsw_slot_page=0x200000+4*start;
+ hsw_slot_words=1024;
+ bool ok=hsw_map(NULL,hsw_slot_page);
+ if(ok) {
+  for(unsigned i=0;i<1024;i++) {
+   uint32_t word;
+   unsigned index=start+i;
+   unsigned a=index-(HSW_SLOT0-0x200000)/4,b=index-(HSW_SLOT1-0x200000)/4;
+   if(!hsw_read(NULL,hsw_slot_page+4*i,&word) || word==UINT32_MAX ||
+      (index<1056 && word!=hsw_result.sample[0].pte[index]) ||
+      (a<HSW_SLOT_PAGES && word!=hsw_slots[0][a]) ||
+      (b<HSW_SLOT_PAGES && word!=hsw_slots[1][b]) ||
+      (pass && word!=hsw_snapshot[index])){ok=false;break;}
+   if(!pass)hsw_snapshot[index]=word;
+  }
+  if(!hsw_unmap(NULL))ok=false;
+ }
+ hsw_slot_page=hsw_slot_words=0;
+ return ok;
+}
+
+static void hsw_describe_range(unsigned start,unsigned end) {
+ unsigned zero=0,invalid=0,same=0,run=0,longest=0,next=start,fit[2]={0},found=0;
+ for(unsigned i=start;i<end;i++) {
+  uint32_t word=hsw_snapshot[i];
+  if(word) {
+   invalid+=!(word&1);
+   same+=word==hsw_snapshot[0];
+   run=0;
+   next=(i+64)&~63u;
+  } else {
+   zero++;
+   if(++run>longest)longest=run;
+   if(found<2 && i+1==next+HSW_SLOT_PAGES) {
+    fit[found++]=next;
+    next=(i+64)&~63u;
+   }
+  }
+ }
+ console_printf("hsw-range: start=%u end=%u zero=%u invalid=%u page0=%u longest=%u fit0=%u fit1=%u\n",
+   (uint64_t)start,(uint64_t)end,(uint64_t)zero,(uint64_t)invalid,(uint64_t)same,
+   (uint64_t)longest,(uint64_t)fit[0],(uint64_t)fit[1]);
+}
+
+static bool hsw_table_survey(void) {
+ if(hsw_result.table_bytes!=sizeof hsw_snapshot || hsw_window_live || hsw_window_poison)return false;
+ uint64_t elapsed[2];
+ for(unsigned pass=0;pass<2;pass++) {
+  console_printf("hsw-table-progress: pass=%u/2 read-only GGTT; no input required\n",(uint64_t)pass+1);
+  uint64_t begin=hsw_now(NULL);
+  for(unsigned start=0;start<=HSW_ENTRIES;start+=1024) {
+   if(!(start%32768)) {
+    struct hwb_endpoint e;
+    if(!hsw_endpoint(NULL,&e))return false;
+    for(unsigned i=0;i<HWB_WORDS;i++)if(e.v[i]!=hsw_result.sample[0].endpoint.v[i])return false;
+   }
+   if(start<HSW_ENTRIES && !hsw_table_page(pass,start))return false;
+   elapsed[pass]=hsw_now(NULL)-begin;
+   if(elapsed[pass]>2000000)return false;
+  }
+  if(!elapsed[pass] || hsw_window_live || hsw_window_poison)return false;
+ }
+ unsigned suffix=HSW_ENTRIES-1;
+ while(suffix && hsw_snapshot[suffix-1]==hsw_snapshot[HSW_ENTRIES-1])suffix--;
+ hsw_describe_range(HSW_BAR_PAGES,HSW_REGISTRY_END);
+ hsw_describe_range(HSW_REGISTRY_END,HSW_ENTRIES);
+ for(unsigned i=0;i<2;i++) {
+  unsigned start=((i?HSW_SLOT1:HSW_SLOT0)-0x200000)/4;
+  hsw_describe_range(start,start+HSW_SLOT_PAGES);
+ }
+ console_printf("hsw-table: v=1 entries=524288 passes=2 maps=1024 retained=0 us0=%u us1=%u suffix=%u last=%u writes=0 ownership=0\n",
+                elapsed[0],elapsed[1],(uint64_t)suffix,(uint64_t)hsw_snapshot[HSW_ENTRIES-1]);
+ return true;
+}
+
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
@@ -224,8 +306,12 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots)
  mapped=graphics_bind();hsw_firmware=mapped;
  if(!mapped){hsw_report();return false;}
  if(!hsw_capture_bound())return false;
- if(!slots)return true;
- if(hsw_slot_survey())return true;
+ if(!slots)return !table;
+ if(hsw_slot_survey()) {
+  if(!table || hsw_table_survey())return true;
+  console_printf("hsw-table: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));
+  return false;
+ }
  console_printf("hsw-slots: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));
  return false;
 }

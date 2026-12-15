@@ -1,5 +1,21 @@
 # MacBookAir6,1 — local bring-up
 
+## Private range return and full GGTT survey (2026-12-15)
+
+The v4 release `80894c4b5a3c1fee` on `df0c896d7` returned to Ubuntu.
+The inherited layout matched again. The two passes over 320 and 328 MiB
+completed 4,736 reads in 1,163 µs and retired all eight temporary windows.
+**Both ranges were fully populated** (1,184 present entries each). No mapping
+was replaced. All pre-existing workspace files matched their original hashes.
+
+The v5 opt-in survey in the Haswell adapter, stage tooling and return decoder
+will compare all 524,288 raw entries twice. Determine whether these ranges
+repeat the first visible page, identify the constant suffix and look for
+256 KiB-aligned zero runs above BAR2 within the common registry's conservative
+limit. Keep the upper half separate. The survey follows no GPU address and
+grants no ranges. Empty or repeated entries still require independent proof
+of hardware ownership and exclusion before any writer.
+
 ## Native inherited layout and private range survey (2026-12-15)
 
 Release `9d2c0b6c7839b7e5` on source `466413c87` returned to Ubuntu

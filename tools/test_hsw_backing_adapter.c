@@ -26,6 +26,20 @@ static void setup_adapter(void) {
  hsw_window_live=hsw_window_poison=hsw_vmm_live=false;hsw_vmm_maps=hsw_vmm_unmaps=hsw_vmm_map_fail=hsw_vmm_unmap_fail=0;hsw_test_space=0x1000;
  well_value=0x40000000;well_reads=well_drop_at=0;ram.base=0x100000;ram.length=0x7ff00000;stolen.type=LIMINE_MEMMAP_RESERVED;
 }
+static void test_table(void) {
+ for(table_fault=0;table_fault<=7;table_fault++) {
+  setup_adapter();hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
+  slot_fixture=1;slot_reads=0;
+  assert(hsw_capture_bound() && hsw_slot_survey());
+  slot_fixture=2;table_reads=0;
+  if(table_fault==7)hsw_vmm_unmap_fail=1;
+  assert(hsw_table_survey()==(table_fault==0));
+  if(!table_fault)assert(table_reads==2*HSW_ENTRIES && hsw_vmm_maps==1042 && hsw_vmm_unmaps==1042);
+  assert(!hsw_slot_page && !hsw_slot_words);
+  assert(hsw_window_poison==(table_fault==7) && hsw_window_live==(table_fault==7));
+ }
+ slot_fixture=table_fault=0;
+}
 static void test_slots(void) {
  slot_fixture=1;
  for(slot_fault=0;slot_fault<=6;slot_fault++) {
@@ -44,6 +58,13 @@ static void test_slots(void) {
  slot_fixture=slot_fault=0;
 }
 int main(int argc,char **argv) {
+ if(argc==2 && !strcmp(argv[1],"table")) {
+  setup_adapter();slot_fixture=hsw_emit=1;hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
+  assert(hsw_capture_bound() && hsw_slot_survey());
+  slot_fixture=2;assert(hsw_table_survey());puts("laptop-capture: completed=yes");
+  return 0;
+ }
+ test_table();
  test_slots();
 
  setup_adapter();unsigned oldmaps=map_calls;assert(hsw_capture_bound());assert(hsw_result.status==1 && hsw_result.count==1056 && hsw_result.sample[0].stolen==1056);

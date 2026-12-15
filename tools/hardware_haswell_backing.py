@@ -110,3 +110,51 @@ def slot_observation(text):
         raise ValueError("slot timing or occupancy outside bounds")
     return dict(elapsed_us=elapsed, occupied=[a, b], present=[pa, pb],
                 both_zero=(a == b == 0), ownership=False, hardware_authority=False)
+
+
+def table_observation(text):
+    """Require the v4 slot counts and both matching v5 full-table reads."""
+    slots = slot_observation(text)
+    lines = text.splitlines()
+    records = [line for line in lines if line.startswith(("hsw-table", "hsw-range"))]
+    if len(records) != 7 or records[:2] != [
+        f"hsw-table-progress: pass={i}/2 read-only GGTT; no input required" for i in (1, 2)
+    ] or not (next(i for i, line in enumerate(lines) if line.startswith("hsw-slots:"))
+              < lines.index(records[0]) < lines.index(records[-1]) < lines.index("laptop-capture: completed=yes")):
+        raise ValueError("incomplete or out-of-order GGTT observation")
+    match = re.fullmatch(
+        r"hsw-table: v=1 entries=524288 passes=2 maps=1024 retained=0 us0=([0-9]{1,7}) us1=([0-9]{1,7}) "
+        r"suffix=([0-9]{1,6}) last=([0-9]{1,10}) writes=0 ownership=0", records[-1])
+    if not match:
+        raise ValueError("invalid GGTT summary")
+    t0, t1, suffix, last = map(int, match.groups())
+    if not (0 < t0 <= 2000000 and 0 < t1 <= 2000000 and 1055 <= suffix < 524288 and last < 0xffffffff):
+        raise ValueError("GGTT timing or suffix out of bounds")
+    ranges = []
+    first = backing_result(text)["samples"][0]["ptes"][0]
+    for index, (start, end) in enumerate(((65536, 262144), (262144, 524288), (81920, 83104), (83968, 85152))):
+        match = re.fullmatch(
+            f"hsw-range: start={start} end={end} " +
+            r"zero=([0-9]{1,6}) invalid=([0-9]{1,6}) page0=([0-9]{1,6}) longest=([0-9]{1,6}) "
+            r"fit0=([0-9]{1,6}) fit1=([0-9]{1,6})", records[2+index])
+        if not match:
+            raise ValueError("invalid GGTT range")
+        zero, invalid, page0, longest, a, b = map(int, match.groups())
+        count = end-start
+        fits = [x for x in (a,b) if x]
+        if (zero+invalid+page0 > count or longest > zero or bool(longest) != bool(zero)
+                or (b and (not a or b < a+1184)) or len(fits)*1184 > zero
+                or any(x % 64 or x < start or x+1184 > end for x in fits)
+                or (fits and longest < 1184) or (longest >= 1247 and not fits)):
+            raise ValueError("inconsistent GGTT counts")
+        if index >= 2 and (count-zero != slots["occupied"][index-2]
+                           or count-zero-invalid != slots["present"][index-2]):
+            raise ValueError("slot census mismatch")
+        tail = max(0, end-max(start,suffix))
+        if tail and (longest if not last else invalid if not last & 1 else page0 if last == first
+                     else count-zero-invalid-page0) < tail:
+            raise ValueError("suffix conflicts with GGTT range")
+        ranges.append(dict(start=start, end=end, zero=zero, invalid=invalid,
+                           same_as_first=page0, longest_zero=longest, aligned_fits=fits))
+    return dict(pass_us=[t0,t1], suffix_start=suffix, last_pte=last, first_pte=first,
+                ranges=ranges, ownership=False, hardware_authority=False)
