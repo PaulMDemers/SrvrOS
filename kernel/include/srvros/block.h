@@ -61,6 +61,9 @@ bool block_raw_range(struct block_device *device, uint64_t offset, uint64_t leng
 /* Terminal failure invalidation; descriptors/claims stay pinned until reboot or
  * ordinary owner teardown. Online checks include every declared backing view. */
 void block_invalidate(struct block_device *device);
+/* Only after transport retirement, outside any file operation. */
+bool block_release_removable(struct block_device *root);
+bool block_claims_retired(struct block_device *root);
 bool block_device_online(struct block_device *device);
 /* Exclusive physical-range admission. A raw transport lease may delegate one
  * contained view to a filesystem mount. Release the child before the lease.

@@ -179,6 +179,7 @@
 #define SYS_PRO81_SDXC 176 /* Operation argument; returns the SD slot state. */
 #define SYS_POWEROFF 177
 #define SYS_PRO81_LID_STATE 178 /* Signed-in desktop owner. 0 open, 1 closed, negative unavailable. */
+#define SYS_USB_VOLUME 179 /* Slot index, expected generation (0 to query). */
 #define SRV_POWEROFF_QUERY 0
 #define SRV_POWEROFF_REQUEST 1
 

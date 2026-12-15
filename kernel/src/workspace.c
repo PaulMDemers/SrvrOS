@@ -95,6 +95,10 @@ static bool marker_valid(const char uuid[9]) {
     vfs_release_data(node, data);
     return ok;
 }
+bool workspace_references_disk(struct block_device *root) {
+    return root && (block_parent(active)==root || block_parent(parked)==root);
+}
+
 bool workspace_active(void) { return active != NULL; }
 /* Metadata only, CPU0. Unlike begin(), these never enter a storage scope or
  * yield: a file worker may use the pinned mount concurrently with its owner. */

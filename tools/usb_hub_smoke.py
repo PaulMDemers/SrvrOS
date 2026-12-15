@@ -65,7 +65,7 @@ def main():
                     assert b"srv> " in part,part
                     return part
 
-                def status():
+                def status(expected=count):
                     part=command("xhci")
                     records={}
                     for line in part.splitlines():
@@ -73,7 +73,7 @@ def main():
                             record={key.decode():int(value) for key,value in
                                     re.findall(rb"(slot|parent|hub_port|configured|keyboard|mouse|mouse_reports)=(\d+)",line)}
                             records[record["slot"]]=record
-                    assert len(records)==count,part
+                    assert len(records)==expected,part
                     rings=re.search(rb"cmd_events=(\d+).*mismatches=(\d+)",part)
                     assert rings and rings[2]==b"0",part
                     return records,int(rings[1])
@@ -106,14 +106,17 @@ def main():
                     after=current
                 qmp.call("device_del", {"id":"keyboard"})
                 output.extend(read_for(serial,2))
-                records,current=status()
-                assert current==after and not records[keyboard]["configured"]
+                records,current=status(count-1)
+                assert current==after+1 and keyboard not in records
                 assert records[hub]["configured"] and records[tablet]["configured"]
                 qmp.call("device_add", {"driver":"usb-kbd","id":"replacement_keyboard",
                                         "bus":"usbtest.0","port":"1.1.1" if args.nested else "1.1"})
-                output.extend(read_for(serial,1))
+                output.extend(read_for(serial,2))
                 records,current=status()
-                assert current==after and not records[keyboard]["configured"]
+                keyboard=next(v["slot"] for v in records.values() if v["keyboard"])
+                assert current>after+1 and records[keyboard]["configured"]
+                assert records[keyboard]["parent"]==hub and records[keyboard]["hub_port"]==1
+                after=current
                 assert records[hub]["configured"] and records[tablet]["configured"]
                 # Parent request makes one child-first command of progress per call.
                 first=command(f"xhcislot {hub}")
@@ -149,7 +152,7 @@ def main():
                     qmp.stream.close()
                     qmp.sock.close()
                 (out / "serial.log").write_bytes(output)
-    print("usb-hub: PASS downstream removal/replacement containment, sibling survival, EP0 fresh-dequeue recovery, child-first disable, terminal reclaim and sysabi" + (", nested hubs" if args.nested else "") + (", routed EP0 recovery" if args.routed_recovery else "") + (", interrupt stopped/dequeue recovery and input" if args.interrupt_recovery else ""))
+    print("usb-hub: PASS downstream keyboard replacement, sibling survival, EP0 fresh-dequeue recovery, child-first disable, terminal reclaim and sysabi" + (", nested hubs" if args.nested else "") + (", routed EP0 recovery" if args.routed_recovery else "") + (", interrupt stopped/dequeue recovery and input" if args.interrupt_recovery else ""))
 
 
 if __name__ == "__main__":

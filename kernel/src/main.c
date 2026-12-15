@@ -3423,6 +3423,9 @@ void kmain(void) {
     }
     if(startup_journal_requested)startup_checkpoint(3,(init_ready?4u:0u)|(timer_running?8u:0u));
     workspace_boot(cmdline);
+    if(timer_running && !automatic_probe && !automatic_wifi && !usb_radio_capture &&
+       !automatic_storage_only && !automatic_storage_wait &&
+       !cmdline_has_token(cmdline,"srvros.usb-hotplug=off"))xhci_hotplug_start();
 #ifdef SRVROS_INTEL_EDP_BASELINE
     bool edp_retained = false;
 #endif

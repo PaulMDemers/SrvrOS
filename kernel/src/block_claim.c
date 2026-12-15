@@ -111,3 +111,12 @@ bool block_claim_release(uint64_t token) {
 out:
     claim_unlock(flags);return ok;
 }
+
+bool block_claims_retired(struct block_device *root) {
+    uint64_t flags=claim_lock();
+    bool empty=true;
+    for(unsigned i=0;i<BLOCK_MAX_CLAIMS;i++)
+        if(claims[i].token && claims[i].root==root) empty=false;
+    claim_unlock(flags);
+    return empty;
+}
