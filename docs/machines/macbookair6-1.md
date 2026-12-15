@@ -1,5 +1,22 @@
 # MacBookAir6,1 — local bring-up
 
+## Incomplete first wake (2026-12-15)
+
+Release `61f3f47bce0b5700` on `10d3e0893` stopped during acquisition
+after one poll. No engine or ARB_MODE sample. Two masked stores, one
+release poll, six µs total. Request and ACK were both zero on release.
+All seven mappings retired, restoration checks passed, zero display and
+GGTT writes. The workspace hashes and both installed payloads verified
+against local copies. Ubuntu returned with no queued GRUB selection.
+Keep `3b00f1936008f4d4` as the last completed observation.
+
+The release pair overwrote the failed acquisition pair. The cause is
+unknown. Record the first and last acquisition pairs separately. Allow
+bit zero of either register to lag within the existing poll/time limits.
+Reject foreign bits immediately, require both bits set before sampling
+and both clear on release. Same one-shot write scope. No engine or
+display ownership inferred.
+
 ## Temporary wake scope (2026-12-15)
 
 Operator approved preparing a separate one-shot temporary wake probe.

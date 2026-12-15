@@ -448,6 +448,15 @@ def wake_observation(text):
     thread,on,off,elapsed = map(int,m.groups())
     if thread >= 0xffffffff or thread & 7 or not (1 <= on <= 4096 and 1 <= off <= 4096 and 1 <= elapsed <= 15000):
         raise ValueError("invalid wake state or timing")
-    return dict(rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
+    acquisition = [line for line in lines if line.startswith("hsw-acquire")]
+    if len(acquisition) != 1 or not lines.index(rows[0]) < lines.index(acquisition[0]) < lines.index(rows[1]):
+        raise ValueError("missing or misplaced acquisition")
+    match = re.fullmatch(r"hsw-acquire: first=([01]),([01]) last=1,1 thread=([0-9]{1,10}) ready=1", acquisition[0])
+    if not match or int(match[3]) >= 0xffffffff or int(match[3]) & 7:
+        raise ValueError("invalid acquisition")
+    first = [int(match[1]), int(match[2])]
+    if on == 1 and first != [1, 1]:
+        raise ValueError("inconsistent acquisition polls")
+    return dict(first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
                 released=True,restored=True,wake_writes=2,display_writes=0,ggtt_writes=0,
                 ownership=False,hardware_authority=False)

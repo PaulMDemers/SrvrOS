@@ -27,7 +27,10 @@ class WakeTests(unittest.TestCase):
         result = wake_observation(text)
         self.assertTrue(result["released"] and result["restored"])
         self.assertFalse(result["hardware_authority"])
-        for before,after in (("released=1","released=0"),("restored=1","restored=0"),
+        self.assertEqual(result["first_request_ack"], [1, 1])
+        for before,after in (("last=1,1","last=0,1"),("first=1,1","first=0,1"),
+                             ("thread=0 ready=1","thread=7 ready=1"),
+                             ("released=1","released=0"),("restored=1","restored=0"),
                              ("retired=7","retired=6"),("thread=0 polls","thread=1 polls"),
                              ("pass=1 raw=0","pass=1 raw=32"),("writes=2 acked","writes=3 acked"),
                              ("fields=0,0,","fields=1,0,")):

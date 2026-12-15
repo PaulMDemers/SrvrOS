@@ -15,6 +15,7 @@ struct hsw_wake_io {
 };
 struct hsw_wake_result {
  uint32_t words[2][17],req,ack,thread;
+ uint32_t first_req,first_ack,on_req,on_ack,on_thread;
  unsigned writes,samples,polls[2];
  bool acknowledged,released,stable;
  uint64_t start,last;
@@ -31,10 +32,17 @@ static bool hsw_wake_wait(struct hsw_wake_result *r,const struct hsw_wake_io *io
  unsigned *poll=&r->polls[!on];
  while(*poll<HSW_POLL_LIMIT) {
   (*poll)++;
-  if(!hsw_wake_pair(r,io) || r->req!=(unsigned)on || (r->ack&~1u))return false;
-  bool ready=r->ack==(unsigned)on;
+  bool valid=hsw_wake_pair(r,io);
+  if(on) {
+   if(*poll==1) {r->first_req=r->req;r->first_ack=r->ack;}
+   r->on_req=r->req;r->on_ack=r->ack;
+  }
+  /* Allow either kernel bit to lag within the existing deadline. Never
+   * proceed on a foreign bit or sample engines without both bits set. */
+  if(!valid || ((r->req|r->ack)&~1u))return false;
+  bool ready=r->req==(unsigned)on && r->ack==(unsigned)on;
   if(ready && on) {
-   r->thread=io->read(HSW_THREAD);
+   r->on_thread=r->thread=io->read(HSW_THREAD);
    if(r->thread==UINT32_MAX)return false;
    ready=!(r->thread&7);
   }

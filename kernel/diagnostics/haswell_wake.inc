@@ -124,6 +124,10 @@ cleanup:
  }
  if(ok && restored && !uncertain)stage="observed";
 report:
+ if(r.polls[0])
+  console_printf("hsw-acquire: first=%u,%u last=%u,%u thread=%u ready=%u\n",
+   (uint64_t)r.first_req,(uint64_t)r.first_ack,(uint64_t)r.on_req,(uint64_t)r.on_ack,
+   (uint64_t)r.on_thread,(uint64_t)r.acknowledged);
  for(unsigned p=0;p<r.samples;p++) {
   const uint32_t *w=r.words[p];
   for(unsigned i=0;i<4;i++)
