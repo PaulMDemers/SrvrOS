@@ -1,5 +1,20 @@
 # MacBookAir6,1 — local bring-up
 
+## Pipe A return and private surface preparation (2026-12-15)
+
+Release `9473c38dd4eae50d` on `71ab0b693` returned to Ubuntu. The frame
+counter advanced 993 → 1006 in 224,098 µs. This short window is consistent
+with 60 Hz. All 26 controls matched at both endpoints, with only primary A,
+eDP from A and DDI A active among sampled paths. The table repeated the
+prior suffix and both candidate aliases. Existing workspace files and the
+independent backup verified. No boot is queued.
+
+For v7 classify the complete matched snapshot against the stolen interval,
+including the rest of fence zero. Bound the raw run report and never follow
+a PTE. In parallel test the Pro8,1 X-tile copy geometry on ordinary host RAM
+with the Air's partial right tile. No GPU writes, owner grant or live flip.
+Keep the tested USB base isolated from the unrelated hotplug update.
+
 ## Full survey return and read-only refresh check (2026-12-15)
 
 Release `7c8205424c852049` on `dc65ca016` returned to Ubuntu. Both

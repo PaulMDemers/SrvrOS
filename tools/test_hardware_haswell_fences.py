@@ -88,6 +88,33 @@ class SlotSurveyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
 
+    def test_physical(self):
+        import subprocess
+        from hardware_haswell_backing import physical_observation
+        version = "ram-usb-v7-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-physical=observe",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-physical",boot.limine_config("a"*16,version.replace("v7-", "v6-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_physical=True)
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"physical"],text=True)
+        bounded = physical_observation(subprocess.check_output([adapter,"fragmented"],text=True))
+        self.assertFalse(bounded["reconstructed"])
+        self.assertEqual(len(bounded["spans"]),48)
+        self.assertGreater(bounded["runs"],48)
+        result = physical_observation(text)
+        self.assertTrue(result["reconstructed"])
+        self.assertEqual(result["linear_pages"],1057)
+        self.assertEqual(result["first_outside"],1057)
+        self.assertEqual(result["outside_stolen"],2)
+        self.assertFalse(result["hardware_authority"])
+        for before,after in (("linear=1057","linear=1056"),("outside=2","outside=1"),
+                             ("start=0 end=1056","start=1 end=1056"),("end=524288 raw","end=524287 raw")):
+            with self.assertRaises(ValueError):
+                physical_observation(text.replace(before,after))
+
     def test_route(self):
         import subprocess
         from hardware_haswell_backing import route_observation
@@ -102,6 +129,7 @@ class SlotSurveyTests(unittest.TestCase):
         text = subprocess.check_output([adapter,"route"],text=True)
         result = route_observation(text)
         self.assertEqual(result["delta"],13)
+        self.assertAlmostEqual(result["estimated_hz"],60,delta=1)
         self.assertTrue(result["sole_sampled_path"])
         self.assertFalse(result["hardware_authority"])
         self.assertFalse(route_observation(text.replace("i=14 a=0","i=14 a=1"))["sole_sampled_path"])

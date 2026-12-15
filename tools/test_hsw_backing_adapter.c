@@ -58,11 +58,15 @@ static void test_slots(void) {
  slot_fixture=slot_fault=0;
 }
 int main(int argc,char **argv) {
- if(argc==2 && (!strcmp(argv[1],"table") || !strcmp(argv[1],"route"))) {
-  route_fixture=!strcmp(argv[1],"route");
+ bool fragmented=argc==2 && !strcmp(argv[1],"fragmented");
+ bool physical=fragmented || (argc==2 && !strcmp(argv[1],"physical"));
+ if(argc==2 && (physical || !strcmp(argv[1],"table") || !strcmp(argv[1],"route"))) {
+  route_fixture=fragmented?4:(physical || !strcmp(argv[1],"route"));
   setup_adapter();slot_fixture=hsw_emit=1;hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
   assert(hsw_capture_bound() && hsw_slot_survey());
-  slot_fixture=2;assert(route_fixture?hsw_route_survey():hsw_table_survey());puts("laptop-capture: completed=yes");
+  slot_fixture=2;assert(route_fixture?hsw_route_survey():hsw_table_survey());
+  if(physical)hsw_physical_report();
+  puts("laptop-capture: completed=yes");
   return 0;
  }
  for(route_fixture=1;route_fixture<=3;route_fixture++) {

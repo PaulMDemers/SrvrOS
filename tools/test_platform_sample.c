@@ -28,7 +28,7 @@ static uint32_t platform_test_well_read(unsigned off) {
 static uint32_t platform_test_resource_read(unsigned off) {
     if(route_fixture && backing_reads==9) {
         if(off==0x70040) {
-            if(route_frames++)test_ticks+=215000;
+            if(!route_frames++)test_ticks+=215000;
             return route_frames==1?0xffffffffu:12;
         }
         resource_reads++;
@@ -135,6 +135,9 @@ uint32_t platform_test_hsw_read(unsigned off) {
         if(table_fault==5 && i==81920)return 0;
         if(table_fault==6 && i==1055)return 1;
         if(i<1056)return 0x8da00001u+i*4096u;
+        if(route_fixture==4 && i>=2048 && i<2200)return i&1?0:2;
+        if(i==1056)return 0x8de20801u; /* Haswell cache bit, same linear run. */
+        if(i==1057)return 0x8de21011u; /* PA above 4 GiB. */
         if(i>=81920 && i<81920+1184)return i==81920?2:0;
         if(i>=83968 && i<83968+1184)return i==83968?1:0;
         return i<65536?0:0x8da00001;

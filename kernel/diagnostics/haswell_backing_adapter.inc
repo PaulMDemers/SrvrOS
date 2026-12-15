@@ -312,10 +312,37 @@ static bool hsw_route_survey(void) {
   (uint64_t)frame[0],(uint64_t)frame[1],time[1]-time[0]);
  return true;
 }
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route) {
+/* Describe the already compared snapshot. No address is dereferenced.
+ * Haswell CC[3] occupies bit 11, leaving only bits 10:4 for PA[38:32]. */
+static void hsw_physical_report(void) {
+ unsigned runs=0,absent=0,outside=0,first=HSW_ENTRIES,linear=0;
+ for(unsigned i=0;i<HSW_ENTRIES;) {
+  uint32_t base=hsw_snapshot[i];
+  unsigned start=i;
+  unsigned step=i+1<HSW_ENTRIES && (uint64_t)base+4096==hsw_snapshot[i+1]?4096:0;
+  do {
+   uint32_t word=hsw_snapshot[i];
+   uint64_t pa=(word&0xfffff000u)|((uint64_t)(word&0x7f0)<<28);
+   if(!(word&1))absent++;
+   else if(pa<hsw_result.stolen_base || pa>=hsw_result.stolen_end) {
+    if(!outside)first=i;
+    outside++;
+   }
+   if(i==linear && (word&1) && pa==hsw_result.stolen_base+4096ull*i)linear++;
+   i++;
+  } while(i<HSW_ENTRIES && hsw_snapshot[i]==base+(uint64_t)(i-start)*step);
+  if(runs++<48)
+   console_printf("hsw-span: start=%u end=%u raw=%u step=%u\n",
+                  (uint64_t)start,(uint64_t)i,(uint64_t)base,(uint64_t)step);
+ }
+ console_printf("hsw-physical: v=1 runs=%u absent=%u outside=%u first=%u linear=%u writes=0 ownership=0\n",
+                (uint64_t)runs,(uint64_t)absent,(uint64_t)outside,(uint64_t)first,(uint64_t)linear);
+}
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(physical && !route)return false;
  if(route && !(table && slots && linux_fences && cpu_control))return false;
  if(!display_profile_is_air61_board()) {
   console_write("hsw-backing-progress: system/board mismatch; skipping display probe\n");
@@ -339,7 +366,10 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
  if(!hsw_capture_bound())return false;
  if(!slots)return !table;
  if(hsw_slot_survey()) {
-  if(!table || (route ? hsw_route_survey() : hsw_table_survey()))return true;
+  if(!table || (route ? hsw_route_survey() : hsw_table_survey())) {
+   if(physical)hsw_physical_report();
+   return true;
+  }
   console_printf("hsw-table: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));
   return false;
  }

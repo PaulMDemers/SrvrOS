@@ -5777,7 +5777,12 @@ build/tests/guest-profile-host$(HOST_EXE): $(USER_PROFILE_C) userspace/lib/src/d
 
 .PHONY: test-haswell-backing
 test-core: test-haswell-backing
-test-haswell-backing: build/tests/hsw-backing$(HOST_EXE) build/tests/hsw-backing-adapter$(HOST_EXE)
+build/tests/air61-tiles$(HOST_EXE): tools/test_air61_tiles.c kernel/src/drivers/air61_tiles.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+test-haswell-backing: build/tests/hsw-backing$(HOST_EXE) build/tests/hsw-backing-adapter$(HOST_EXE) build/tests/air61-tiles$(HOST_EXE)
+	build/tests/air61-tiles$(HOST_EXE)
 	build/tests/hsw-backing$(HOST_EXE)
 	build/tests/hsw-backing-adapter$(HOST_EXE) > build/tests/hsw-backing-producer.log
 	build/tests/hsw-backing-adapter$(HOST_EXE) tilectl > build/tests/hsw-backing-producer-v2.log

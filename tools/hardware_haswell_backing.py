@@ -189,3 +189,67 @@ def route_observation(text):
             and not any(x & 0x27 for x in raw[14:17]) and bool(raw[25] >> 31))
     return dict(controls=raw, sole_sampled_path=sole, frames=[first,last], delta=delta,
                 elapsed_us=us, estimated_hz=delta*1000000/us, ownership=False, hardware_authority=False)
+
+
+def physical_observation(text):
+    """Reconstruct the matched GGTT when it fits the bounded span log."""
+    route_observation(text)
+    backing = backing_result(text)
+    table = table_observation(text)
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith(("hsw-span", "hsw-physical"))]
+    start = next(i for i, line in enumerate(lines) if line.startswith("hsw-route:")) + 1
+    if not rows or lines[start:start+len(rows)] != rows or start+len(rows) > lines.index("laptop-capture: completed=yes"):
+        raise ValueError("missing or misplaced physical report")
+    summary = re.fullmatch(r"hsw-physical: v=1 runs=([0-9]{1,6}) absent=([0-9]{1,6}) outside=([0-9]{1,6}) "
+                           r"first=([0-9]{1,6}) linear=([0-9]{1,6}) writes=0 ownership=0", rows[-1])
+    if not summary:
+        raise ValueError("bad physical summary")
+    runs, absent, outside, first, linear = map(int, summary.groups())
+    n = 524288
+    if (not 1 <= runs <= n or len(rows)-1 != min(runs,48) or absent+outside+linear > n
+            or not linear <= first <= n-outside or (not outside and first != n)):
+        raise ValueError("inconsistent physical bounds")
+    words, spans = [], []
+    for row in rows[:-1]:
+        m = re.fullmatch(r"hsw-span: start=([0-9]{1,6}) end=([0-9]{1,6}) raw=([0-9]{1,10}) step=(0|4096)", row)
+        if not m:
+            raise ValueError("bad physical span")
+        i, end, raw, step = map(int,m.groups())
+        if i != len(words) or not i < end <= n or raw+(end-i-1)*step >= 0xffffffff:
+            raise ValueError("bad physical span bounds")
+        spans.append([i,end,raw,step])
+        words.extend(raw+j*step for j in range(end-i))
+    if (len(words) == n) != (runs <= 48) or n-len(words) < runs-len(spans):
+        raise ValueError("physical coverage mismatch")
+    visible = backing["samples"][0]["ptes"]
+    if words[:len(visible)] != visible[:len(words)]:
+        raise ValueError("physical spans disagree with visible surface")
+    lo, hi = backing["stolen_bounds"]
+    a = b = prefix = 0
+    index = n
+    for i, word in enumerate(words):
+        pa = (word & 0xfffff000) | ((word & 0x7f0) << 28)
+        if not word & 1:
+            a += 1
+        elif not lo <= pa < hi:
+            b += 1
+            index = min(index,i)
+        elif i == prefix and pa == lo+4096*i:
+            prefix += 1
+    if (not a <= absent <= a+n-len(words) or not b <= outside <= b+n-len(words)
+            or min(first,len(words)) != min(index,len(words)) or min(linear,len(words)) != prefix):
+        raise ValueError("physical counts disagree with spans")
+    complete = len(words) == n
+    if complete:
+        suffix = table["suffix_start"]
+        if words[suffix-1] == table["last_pte"] or any(w != table["last_pte"] for w in words[suffix:]):
+            raise ValueError("physical suffix mismatch")
+        for r in table["ranges"]:
+            part = words[r["start"]:r["end"]]
+            if (part.count(0) != r["zero"] or part.count(words[0]) != r["same_as_first"]
+                    or sum(1 for w in part if w and not w & 1) != r["invalid"]):
+                raise ValueError("physical range mismatch")
+    return dict(runs=runs, spans=spans, reconstructed=complete, absent=absent, outside_stolen=outside,
+                first_outside=None if first == n else first, linear_pages=linear,
+                fence_zero_linear=linear >= 4096, ownership=False, hardware_authority=False)
