@@ -51,9 +51,13 @@ void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     if(IS("restore") && calls && v==COMMON+4096)return;
     cfg[off/4]=v;writes++;
 }
+static bool wrap_case(void) { return !strncmp(scenario,"rxwrap",6); }
+static unsigned burst_size(void) {return IS("rxwrapcross")?9:8;}
+static unsigned model_slots(void) {return IS("rxwraplarge")?1024:512;}
+static uint64_t simulated_us;
 bool timer_reference_ready(void) { return true; }
 uint64_t timer_monotonic_us(void) {
-    return IS("deadline") && controller ? 3000001 : 0;
+    return IS("deadline") && controller ? 3000001 : simulated_us;
 }
 /* Construct a separate, FCS-correct MPDU with rates and HT operation. */
 static void test_advertisement(uint8_t *p,unsigned prefix,unsigned slot) {
@@ -84,10 +88,15 @@ bool timer_delay_us(uint64_t n) {
     if(rx_mode && (cfg[1]&MASTER)) {
         uint32_t *regs=(void *)(bars+(REG-RAM));
         if(n==100) {
-            assert(regs[0x224/4]==radio_result.requested+16*radio_result.refilled && regs[0x220/4]&1);
+            unsigned slots=model_slots();
+            unsigned tail=radio_result.initial_base+16*((256+radio_result.refilled)%slots);
+            assert(regs[0x224/4]==tail && regs[0x220/4]&1);
             assert(regs[MAC_CTL]==(3|BEACON_FILTER) || IS("rxmacdrift"));
             regs[TSF_LOW]+=100;
-            if(IS("rxquiet") || (radio_result.rounds && !live_case()))return true;
+            if(wrap_case()) {
+                simulated_us+=100;
+                if(radio_result.polls%8)return true;
+            } else if(IS("rxquiet") || (radio_result.rounds && !live_case()) || radio_result.rounds>=2)return true;
             if(IS("rxmacdrift"))regs[MAC_CTL]|=0x100;
             if(IS("rxrewind") && radio_result.polls>1) {
                 regs[0x230/4]=0x20008000;
@@ -98,15 +107,15 @@ bool timer_delay_us(uint64_t n) {
             uint32_t *desc=(void *)(memory+(regs[0x228/4]-0x1000000));
             regs[MAC_IRQ]=0x8000;
             regs[RX_IRQ]=0x10000;
-            unsigned count=IS("rxburst") || IS("rxlatebad") || discovery_case() || live_case()?8:1;
+            unsigned count=IS("rxburst") || IS("rxlatebad") || discovery_case() || live_case() || wrap_case()?burst_size():1;
             unsigned begin=radio_result.refilled;
-            if(count>1)regs[0x230/4]=0x20008080+16*begin;
-            desc+=4*begin;
+            if(count>1)regs[0x230/4]=0x20008000+16*((begin+count)%slots);
+            if(IS("rxwraprewind") && begin==512)regs[0x230/4]=0x20009ff0;
             for(unsigned i=0;i<count;i++) {
-                uint8_t *p=memory+(desc[4*i+2]-0x1000000);
+                uint8_t *p=memory+(desc[4*((begin+i)%slots)+2]-0x1000000);
                 if(IS("rxempty") || (i==7 && IS("rxlatebad")))continue;
                 unsigned prefix=(IS("rxpad") || (i&1))?8:6;
-                if(discovery_case() || live_case()){test_advertisement(p,prefix,i);continue;}
+                if(discovery_case() || live_case() || wrap_case()){test_advertisement(p,prefix,i);continue;}
                 *(uint16_t *)p=IS("rxlength")?2009:prefix+42;
                 uint8_t *f=p+40+prefix;
                 f[0]=128;memset(f+4,255,6);f[32]=100;f[34]=1;
@@ -222,24 +231,30 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
     if(IS("rxlivecfg")) { osl_pci_write_config(core,WINDOW,4,COMMON);return false; }
     if(IS("rxlivectl")) { osl_writel(0,regs+0x220/4);assert(regs[0x220/4]);return false; }
     unsigned old=regs[0x224/4];
-    for(unsigned i=0;i<8;i++) {
-        unsigned slot=radio_result.consumed;
-        struct packet **pkt=slot?&extra[slot-1]:&receive;
-        unsigned *pa=slot?&extra_pa[slot-1]:&rx_pa;
+    for(unsigned i=0;i<burst_size();i++) {
+        unsigned slot=radio_result.consumed,owner_index=slot%256;
+        struct packet **pkt=owner_index?&extra[owner_index-1]:&receive;
+        unsigned *pa=owner_index?&extra_pa[owner_index-1]:&rx_pa;
         osl_dma_unmap(core,*pa,2048,2);
         assert(radio_result.consumed==slot+1);
-        memset(osl_pktdata(core,*pkt),0,2048);
+        memset(osl_pktdata(core,*pkt),0xa5,2048);
         osl_pktfree(core,*pkt,false);
         *pkt=osl_pktget(core,2048);
+        assert(*pkt && !osl_pktdata(core,*pkt)[0] && !osl_pktdata(core,*pkt)[2047]);
         *pa=osl_dma_map(core,osl_pktdata(core,*pkt),2048,2,*pkt,NULL);
         assert(*pa);
-        uint32_t *next=descriptors+(256+slot)*4;
+        unsigned pos=(256+slot)%model_slots();
+        uint32_t *next=descriptors+pos*4;
+        next[0]=pos+1==model_slots() && !IS("rxwrapnoend")?1u<<28:0;
+        if(IS("rxwrapearly") && pos==431)next[0]=1u<<28;
         next[1]=2048;next[2]=*pa;next[3]=0x80000000;
         if(IS("rxlivealias") && slot==1)next[2]=rx_pa;
+        if(IS("rxwrapalias") && slot==256)next[2]=extra_pa[0];
         info->processed++;
     }
     if(!IS("rxlivemissing"))
-        osl_writel(old+128+IS("rxlivewrong"),regs+0x224/4);
+        osl_writel(ring_pa+16*((256+radio_result.consumed)%model_slots())+
+            IS("rxlivewrong")+(IS("rxwrapwrong") && radio_result.consumed==256?16:0),regs+0x224/4);
     assert(regs[0x224/4]==old);
     return false;
 }
@@ -251,8 +266,11 @@ static bool watching;
 bool bcm4360_watch_test(void) { return !IS("noirq"); }
 void bcm4360_watch_stop(void) { watching=false; }
 bool bcm4360_watch_run(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r) {
-    assert(!watching && ctx==controller);
-    if(fn==bcm4360_rx_service) {
+    assert(!watching && (fn==bcm4360_timer_service || ctx==controller));
+    if(fn==bcm4360_timer_service) {
+        assert(servicing && firing && (cfg[1]&MASTER));
+        if(IS("rxwrapstall"))return false;
+    } else if(fn==bcm4360_rx_service) {
         assert(servicing && (cfg[1]&MASTER));
         if(IS("rxlivewatch"))return false;
     } else assert(fn==wlc_up && !(cfg[1]&MASTER));
@@ -265,6 +283,18 @@ bool bcm4360_watch_run(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r)
     }
     return true;
 }
+static unsigned periodic_calls,one_shots;
+static struct sta_timer *once;
+static void periodic_timer(void *ctx) {
+    assert(controller==ctx && firing && servicing && watching);
+    periodic_calls++;
+    if(IS("rxwrapqueue"))osl_writel(1,(void *)(bars+(REG-RAM)+0x224));
+}
+static void self_free_timer(void *ctx) {
+    assert(controller==ctx && firing && servicing && watching);
+    one_shots++;
+    wl_free_timer(ctx,once);
+}
 void wlc_init(void *core) {
     assert(!(cfg[1]&MASTER));
     assert(watching);
@@ -274,7 +304,7 @@ void wlc_init(void *core) {
     osl_writel(0,base+0x200/4);
     osl_writew(0,(void *)(base+0x3fc/4));
     if(rx_mode || IS("airbase"))used=0x7000;
-    descriptors=osl_dma_alloc_consistent(core,8192,13,&ring_length,&ring_pa);
+    descriptors=osl_dma_alloc_consistent(core,model_slots()*16,13,&ring_length,&ring_pa);
     assert(descriptors && !(ring_pa&8191));
     receive=osl_pktget(core,2048);
     assert(receive);
@@ -346,7 +376,7 @@ void wlc_init(void *core) {
     else if(IS("txqueue"))osl_writel(ptr,regs+0x204/4);
     else if(!IS("missing"))osl_writel(ptr,regs+0x224/4);
     /* A hardware-visible update before BME is the failure being modeled. */
-    assert(osl_readl(regs+0x224/4)==initial && !regs[0x264/4] && !regs[0x204/4]);
+    assert(osl_readl(regs+0x224/4)==initial && !regs[0x264/4] && regs[0x204/4]==(tx_pa[0]&0xffff));
     if(IS("rxholedrift"))regs[0x2e8/4]=0;
     if(IS("drift"))regs[0x224/4]=ptr;
     if(IS("corrupt") || IS("rxcorrupt"))descriptors[2]++;
@@ -357,6 +387,11 @@ int wlc_up(void *core) {
     starts++;
     if(IS("upfail"))return -5;
     wl_init(core);
+    if(wrap_case()) {
+        once=wl_init_timer(core,self_free_timer,core,"oneshot");
+        wl_add_timer(core,once,1,0);
+        wl_add_timer(core,wl_init_timer(core,periodic_timer,core,"periodic"),1,1);
+    }
     return 0;
 }
 unsigned wlc_down(void *core) {
@@ -404,12 +439,14 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     bool twice=IS("rxlive") || IS("rxlivemore");
-    bool rx_success=twice || discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
+    bool wrapped=IS("rxwrap") || IS("rxwraplarge") || IS("rxwrapcross");
+    unsigned finish=(model_slots()+16+burst_size()-1)/burst_size()*burst_size();
+    bool rx_success=wrapped || twice || discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
         IS("rxfcs") || IS("rxtruncated");
     assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || rx_success));
     assert(!watching);
     if(rx_mode) {
-        bool expected=rx_success || live_case() || IS("rxquiet") || IS("rxempty") || IS("rxbadindex") ||
+        bool expected=rx_success || wrap_case() || live_case() || IS("rxquiet") || IS("rxempty") || IS("rxbadindex") ||
             IS("rxerror") || IS("rxstuck") || IS("rxdenied") || IS("rxlength") ||
             IS("rxrewind") || IS("rxmacdrift") || IS("rxlatebad");
         assert(grants==expected && exposed==expected && frees==2-grants && !(cfg[1]&MASTER));
@@ -425,15 +462,29 @@ int main(int argc,char **argv) {
         if(IS("rxlatebad"))assert(radio_result.checked_frames==7 && !radio_result.received);
         if(IS("rxquiet"))assert(radio_result.polls==8000 && radio_result.tsf_delta==800000);
         if(rx_success) {
-            unsigned count=IS("rxburst") || discovery_case() || twice?8:1;
+            unsigned count=IS("rxburst") || discovery_case() || twice || wrapped?8:1;
             if(count==8)assert(radio_result.irq_polled && radio_result.irq_claimed==!IS("rxunclaimed") &&
                    radio_result.irq_deferred==radio_result.irq_claimed);
-            assert(radio_result.completed==(twice?16:count) && radio_result.checked_frames==count);
+            assert(radio_result.completed==(wrapped?finish:twice?16:count) && radio_result.checked_frames==count);
             assert(radio_result.beacons==(IS("rxtruncated")?0:count));
             assert(radio_result.beacon_fcs==(IS("rxtruncated") || IS("rxfcs")?0:count));
         }
         for(unsigned i=0;i<sizeof discovery;i++)assert(!((uint8_t *)&discovery)[i]);
         for(unsigned i=0;i<sizeof saved_rx;i++)assert(!((uint8_t *)&saved_rx)[i]);
+        assert(!cached && !servicing && !firing);
+        if(wrapped) {
+            assert(radio_result.ring_slots==model_slots() && radio_result.refilled==finish);
+            assert(radio_result.consumed==radio_result.completed && radio_result.live_tail==ring_pa+16*((256+finish)%model_slots()));
+            assert(radio_result.recycled==radio_result.consumed-burst_size() && radio_result.cached_peak<=2*burst_size());
+            assert(one_shots==1 && periodic_calls>1 && radio_result.timer_calls==1+periodic_calls);
+        } else if(wrap_case()) {
+            assert(radio_result.stopped && radio_result.fenced && !networks.published);
+            if(IS("rxwrapstall"))assert(radio_result.timed_out && !stops && detaches==1);
+            if(IS("rxwrapqueue"))assert(radio_result.refused && radio_result.refilled<256);
+            if(IS("rxwrapnoend") || IS("rxwrapwrong"))assert(radio_result.refilled==248);
+            if(IS("rxwrapalias"))assert(radio_result.refilled==256);
+            if(IS("rxwraprewind"))assert(radio_result.refilled==512 && !radio_result.completed);
+        }
         if(twice) {
             assert(radio_result.rounds==2 && radio_result.consumed==16 && radio_result.refilled==16);
             assert(radio_result.first_refill==8 && radio_result.first_count==8 && radio_result.processed==16);
@@ -443,13 +494,13 @@ int main(int argc,char **argv) {
             assert(!radio_result.refilled && !radio_result.rounds && radio_result.stopped && radio_result.refused);
             if(IS("rxlivetimeout") || IS("rxlivewatch"))assert(!stops && radio_result.timed_out && detaches==1);
         }
-        if(discovery_case() || twice) {
+        if(discovery_case() || twice || wrapped) {
             assert(networks.published && networks.verified && networks.removed);
             assert(networks.count==(IS("rxlist")?2:1) && networks.rsn==networks.count);
             assert(networks.decoded==(IS("rxchannel")?4:8) && networks.rejected==8-networks.decoded);
             assert(networks.visible==(IS("rxhidden")?0:networks.count));
             assert(networks.conflicts==IS("rxconflict") && networks.psk==networks.visible-networks.conflicts);
-        } else assert(!networks.published && (live_case() || !networks.decoded));
+        } else assert(!networks.published && (live_case() || wrap_case() || !networks.decoded));
         if(rx_success)assert(radio_result.nonempty && radio_result.stopped &&
             radio_result.received && radio_result.unmaps==256+radio_result.refilled && !radio_result.allocated);
         printf("PASS BCM4360 %s\n",scenario);

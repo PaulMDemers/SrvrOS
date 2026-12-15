@@ -27,9 +27,9 @@ static const struct sta_bus *bus;
 static struct sta_result *result;
 static unsigned used,window;
 static void *controller;
-static bool starting,stopping,servicing;
-enum { MAX_CONSUMED=32 };
-static unsigned original_rx[MAX_CONSUMED];
+static bool starting,stopping,servicing,firing;
+enum { POSTED=256, MAX_SLOTS=2048, MAX_CONSUMED=MAX_SLOTS+POSTED };
+static unsigned posted_rx[POSTED];
 enum { MAX_RINGS=32, MAX_BUFFERS=512 };
 struct region { unsigned pa,length; };
 static struct region rings[MAX_RINGS];
@@ -166,7 +166,7 @@ int osl_sprintf(char *s,const char *f,...) {
 }
 
 /* The whole contiguous allocation is retired together with the fenced
- * client. Freed addresses cannot be reused during this attempt. */
+ * client. Only completed, unmapped RX packets have a separate reuse path. */
 static void *allocate(unsigned n,unsigned alignment) {
     uint64_t p=(uint64_t)bus->physical+used+16;
     p=(p+alignment-1)&~(uint64_t)(alignment-1);
@@ -307,8 +307,51 @@ struct buffer {
     struct packet *pkt;
     struct region mapping;
     unsigned direction;
+    bool completed;
 };
 static struct buffer buffers[MAX_BUFFERS];
+
+/* A returned packet cannot be republished during the same refill. Keep
+ * these allocations charged until handed back to STA or finally drained. */
+static struct { struct packet *pkt; unsigned round; } cache[64];
+static unsigned cached;
+static struct packet *take_packet(unsigned n) {
+    for(unsigned i=0;i<cached;i++) {
+        struct packet *p=cache[i].pkt;
+        if(cache[i].round==result->rounds || p->capacity!=n+256)continue;
+        cache[i]=cache[--cached];
+        cache[cached].pkt=NULL;
+        result->recycled++;
+        return osl_memset(p,0,sizeof(*p)+n+256);
+    }
+    return NULL;
+}
+static void drain_packets(void) {
+    while(cached) {
+        struct packet *p=cache[--cached].pkt;
+        cache[cached].pkt=NULL;
+        osl_mfree(NULL,p,sizeof(*p)+p->capacity);
+    }
+}
+
+/* Translate a 16-bit device position to a monotone completion count.
+ * Less than one ring can be outstanding. A rewind cannot masquerade as
+ * a wrap because the unique candidate must lie inside the posted span. */
+static bool reader_count(unsigned status,unsigned *out) {
+    struct sta_result *r=result;
+    unsigned bytes=(status-r->initial_index)&0xffff;
+    if((status>>28)>2 || (bytes&15))return false;
+    unsigned pos=bytes/16;
+    unsigned floor=r->consumed>r->completed?r->consumed:r->completed;
+    if(r->ring_slots) {
+        if(pos>=r->ring_slots)return false;
+        pos+=floor/r->ring_slots*r->ring_slots;
+        if(pos<floor)pos+=r->ring_slots;
+    }
+    if(pos<floor || pos>r->staged+r->refilled)return false;
+    *out=pos;
+    return true;
+}
 
 static struct buffer *owner(struct packet *p) {
     for(unsigned i=0;i<MAX_BUFFERS;i++)
@@ -320,7 +363,7 @@ static struct buffer *owner(struct packet *p) {
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     struct buffer *b=owner(pkt);
-    if(servicing && (dir!=2 || n!=2048 || result->rx_maps>=result->staged+result->consumed)) {
+    if(servicing && (firing || dir!=2 || n!=2048 || result->rx_maps>=result->staged+result->consumed)) {
         refuse(BAD_MAP,n);return 0;
     }
     if(!controller || !pkt || !b || b->mapping.length || (dir!=1 && dir!=2) ||
@@ -328,7 +371,8 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
         refuse(BAD_MAP,n);return 0;
     }
     unsigned pa=bus->physical+((uint8_t *)va-bus->pool);
-    b->mapping=(struct region){pa,n};b->direction=dir;
+    if(servicing)posted_rx[result->rx_maps%POSTED]=pa;
+    b->mapping=(struct region){pa,n};b->direction=dir;b->completed=false;
     milestone(7,"Mapping the first packet");
     result->map_count++;result->active++;
     if(result->active==2)milestone(9,"Second packet mapped");
@@ -342,10 +386,10 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
 void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
     if(servicing) {
         volatile uint32_t *d=(void *)bus->regs;
-        unsigned status=d[0x230/4],bytes=(status-result->initial_index)&0xffff;
-        if((status>>28)>2 || (bytes&15) || bytes>result->staged*16 ||
-           result->consumed>=MAX_CONSUMED || result->consumed>=bytes/16 ||
-           dir!=2 || n!=2048 || pa!=original_rx[result->consumed]) {
+        unsigned done=0;
+        if(firing || !reader_count(d[0x230/4],&done) || result->consumed>=MAX_CONSUMED ||
+           result->consumed>=done || dir!=2 || n!=2048 ||
+           pa!=posted_rx[result->consumed%POSTED]) {
             refuse(BAD_QUEUE,pa);return;
         }
     }
@@ -354,6 +398,7 @@ void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
         if(b->pkt && n && b->mapping.pa==pa && b->mapping.length==n && b->direction==(unsigned)dir) {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             b->mapping=(struct region){0};b->direction=0;
+            b->completed=servicing;
             if(servicing)result->consumed++;
             result->active--;result->unmaps++;
             return;
@@ -367,8 +412,9 @@ struct packet *osl_pktget(void *os,unsigned n) {
     if(n>65536) { refuse(BAD_PACKET,n);return NULL; }
     struct buffer *b=owner(NULL);
     if(!b) { refuse(NO_SPACE,n);return NULL; }
-    struct packet *p=osl_malloc(os,sizeof(*p)+n+256);
-    b->pkt=p;
+    struct packet *p=servicing?take_packet(n):NULL;
+    if(!p)p=osl_malloc(os,sizeof(*p)+n+256);
+    b->pkt=p;b->completed=false;
     if(p) { p->length=n;p->start=128;p->capacity=n+256;packets++; }
     return p;
 }
@@ -379,7 +425,13 @@ void osl_pktfree(void *os,struct packet *p,bool send) {
         if(!b || b->mapping.length) { refuse(BAD_PACKET,1);return; }
         b->pkt=NULL;
         struct packet *next=p->next;
-        packets--;osl_mfree(os,p,sizeof(*p)+p->capacity);p=next;
+        packets--;
+        if(servicing && b->completed && cached<sizeof cache/sizeof cache[0]) {
+            cache[cached].pkt=p;
+            cache[cached++].round=result->rounds;
+            if(cached>result->cached_peak)result->cached_peak=cached;
+        } else osl_mfree(os,p,sizeof(*p)+p->capacity);
+        b->completed=false;p=next;
     }
     if(p)refuse(BAD_PACKET,0);
 }
@@ -525,34 +577,49 @@ static bool matched_air(const struct sta_revision *r) {
         r->board==0x117 && r->boardrev==0x2205;
 }
 
-/* Verify an unwrapped ring from the independent live mapping ledger.
- * Skip only the consumed prefix. Each remaining descriptor must still
- * name a distinct currently mapped packet in the original allocation. */
+/* The first producer wrap proposes a power-of-two ring size. Accept it
+ * only if the full address, allocation bounds, end-of-table marker and
+ * every live mapping agree. Thereafter the size is immutable. */
 static bool valid_span(unsigned low,unsigned tail,unsigned skipped) {
     result->fill_check=1;
     unsigned count=result->active;
     if(!count || count>=MAX_BUFFERS || result->tx_maps || count+skipped!=result->rx_maps ||
        result->unmaps!=skipped || (low&15))return false;
     result->fill_check=2;
-    unsigned length=(count+skipped)*16;
-    if(tail!=length && tail!=low+length && tail!=((low+length)&0x1fff))return false;
+    unsigned total=count+skipped,slots=result->ring_slots;
+    if(!skipped) {
+        unsigned length=count*16;
+        if(tail!=length && tail!=low+length && tail!=((low+length)&0x1fff))return false;
+    } else {
+        if(count!=POSTED || total>MAX_CONSUMED+POSTED || tail<low || (tail&15))return false;
+        unsigned next=(tail-low)/16;
+        if(!slots && next!=total) {
+            if(next>=total)return false;
+            slots=total-next;
+            if(slots<=POSTED || slots>MAX_SLOTS || (slots&(slots-1)) ||
+               slots<=POSTED+result->refilled || slots<=skipped)return false;
+        }
+        if(next!=(slots?total%slots:total))return false;
+    }
     result->fill_check=3;
+    unsigned length=(slots?slots:total)*16;
     unsigned i=0;
     while(i<MAX_RINGS && !inside(low,rings[i].pa,rings[i].length,length))i++;
     if(i==MAX_RINGS)return false;
-    const uint32_t *desc=(const void *)(bus->pool+(low-bus->physical));
-    desc+=4*skipped;
+    result->ring_bytes=rings[i].length-(low-rings[i].pa);
+    const uint32_t *base=(const void *)(bus->pool+(low-bus->physical));
     bool found[MAX_BUFFERS]={0};
-    for(unsigned at=0;at<count;at++,desc+=4) {
+    for(unsigned at=0;at<count;at++) {
+        unsigned seq=skipped+at,slot=slots?seq%slots:seq;
+        const uint32_t *desc=base+4*slot;
         result->fill_check=4;
-        result->fill_slot=at;
+        result->fill_slot=slot;
         result->fill_flags=desc[1]&0xffff8000;
         result->fill_high=desc[3];
         unsigned bytes=desc[1]&0x7fff;
         result->fill_bytes=bytes;
-        /* No early table wrap or PCI address extension. */
-        if(skipped && bytes!=2048)return false;
-        if((desc[0]&(1u<<28)) || (desc[1]&0x30000) || desc[3]!=0x80000000 || !bytes)return false;
+        if(skipped && (bytes!=2048 || desc[2]!=posted_rx[seq%POSTED]))return false;
+        if(!!(desc[0]&(1u<<28))!=(slots && slot+1==slots) || (desc[1]&0x30000) || desc[3]!=0x80000000 || !bytes)return false;
         result->fill_check=5;
         unsigned j=0;
         for(;j<MAX_BUFFERS;j++) {
@@ -563,6 +630,7 @@ static bool valid_span(unsigned low,unsigned tail,unsigned skipped) {
         if(j==MAX_BUFFERS)return false;
         found[j]=true;
     }
+    result->ring_slots=slots;
     result->fill_check=6;
     return true;
 }
@@ -599,6 +667,7 @@ static void sample_secondary(volatile uint32_t *d,bool first) {
 static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
     uintptr_t off=address-(uintptr_t)bus->regs;
     if(servicing && off==0x224) {
+        if(firing) { refuse(BAD_QUEUE,0x224);return true; }
         result->refill_requests++;
         result->refill_target=value;
         return true;
@@ -744,6 +813,41 @@ static void check_beacon(const uint8_t *frame,unsigned n) {
     }
 }
 
+/* Dispatch only on the polling owner. A callback can cancel, rearm or
+ * free its timer, so advance the deadline first and never use t after it. */
+int bcm4360_timer_service(void *context) {
+    struct sta_timer_call *call=context;
+    if(!servicing || !firing || !call || !call->fn)return -1;
+    call->fn(call->arg);
+    return 0;
+}
+static bool service_timers(volatile uint32_t *d) {
+    for(unsigned i=0;i<8;i++) {
+        uint64_t now=bus->now();
+        struct sta_timer *t=timers;
+        while(t && (!t->armed || t->deadline>now))t=t->next;
+        if(!t)return true;
+        if(!t->fn || result->timer_calls>=4096) {
+            refuse(BAD_TIMER,5);return false;
+        }
+        struct sta_timer_call call={t->fn,t->arg};
+        t->armed=t->period!=0;
+        t->deadline=now+t->period;
+        result->timer_calls++;
+        int rc=-1;
+        began=now;
+        servicing=firing=true;
+        if(!bus->watch(bcm4360_timer_service,&call,&rc,result))timeout(POLL_TIMEOUT,24);
+        servicing=firing=false;
+        if(rc || result->refused || bus->read(0x80)!=0x18001000 ||
+           (bus->read(4)&0x406)!=0x406 || d[0x220/4]!=result->rx_ctl ||
+           d[0x224/4]!=result->live_tail || d[MAC_CTL]!=result->mac_listen) {
+            refuse(BAD_TIMER,6);return false;
+        }
+    }
+    return true;
+}
+
 /* The wrapper runs under the same timer guard as wlc_up. Device INTx
  * stays masked. Only the CPU owner invokes these callbacks. */
 int bcm4360_rx_service(void *core) {
@@ -768,8 +872,7 @@ int bcm4360_rx_service(void *core) {
     return -1;
 }
 
-/* Never wrap the ring in this trial. STA can request a tail but the
- * owner verifies the full remaining span and every fresh mapping first. */
+/* Only the owner can publish a verified replacement span. */
 static bool replenish(volatile uint32_t *d) {
     struct sta_result *r=result;
     unsigned previous=r->refill_requests;
@@ -777,30 +880,29 @@ static bool replenish(volatile uint32_t *d) {
        (bus->read(4)&0x406)!=0x406)return false;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     for(unsigned i=r->consumed;i<r->completed;i++) {
-        const volatile uint16_t *length=(const void *)(bus->pool+(original_rx[i]-bus->physical));
+        const volatile uint16_t *length=(const void *)(bus->pool+(posted_rx[i%POSTED]-bus->physical));
         unsigned n=*length;
         if(!n || n>2048-((r->rx_ctl&0xfe)>>1))return false;
     }
     r->service_gate=1;
     r->irq_mask=d[0x12c/4];
     int rc=-1;
+    began=bus->now();
     servicing=true;
     if(!bus->watch(bcm4360_rx_service,controller,&rc,r))timeout(POLL_TIMEOUT,23);
     servicing=false;
     if(rc!=1 || r->refused || r->service_more)return false;
     r->service_gate=2;
     if(r->consumed<r->completed || r->consumed<=r->refilled || r->consumed>MAX_CONSUMED || r->active!=r->staged ||
-       r->refill_requests==previous || r->refill_target!=r->requested+16*r->consumed)return false;
+       r->refill_requests==previous)return false;
     r->service_gate=3;
     if(!valid_span(r->initial_base,r->refill_target,r->consumed))return false;
     r->service_gate=4;
     if(bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x406 ||
        d[0x220/4]!=r->rx_ctl || d[0x224/4]!=r->live_tail || d[0x228/4]!=r->initial_base ||
        d[0x22c/4]!=r->rx_high || (d[0x234/4]>>28) || d[MAC_CTL]!=r->mac_listen)return false;
-    unsigned status=d[0x230/4],bytes=(status-r->initial_index)&0xffff;
-    if((status>>28)>2 || (bytes&15) || bytes<16*r->consumed || bytes<16*r->completed ||
-       bytes>16*r->staged)return false;
-    r->completed=bytes/16;
+    unsigned status=d[0x230/4];
+    if(!reader_count(status,&r->completed))return false;
     r->rx_after=status;
     r->service_gate=5;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -850,9 +952,9 @@ static void receive_batch(void) {
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
     const uint8_t *samples[SAMPLE_LIMIT];
     unsigned offset=(r->rx_ctl&0xfe)>>1;
-    for(unsigned i=0;i<MAX_CONSUMED;i++,desc+=4) {
+    for(unsigned i=0;i<POSTED;i++,desc+=4) {
         if((desc[2]&1) || (desc[1]&0x7fff)!=2048)return;
-        original_rx[i]=desc[2];
+        posted_rx[i]=desc[2];
         if(i>=SAMPLE_LIMIT)continue;
         samples[i]=bus->pool+(desc[2]-bus->physical);
         if(*(const volatile uint16_t *)samples[i])return;
@@ -874,6 +976,7 @@ static void receive_batch(void) {
         return;
     }
     unsigned tsf=d[TSF_LOW];
+    uint64_t live_start=bus->now();
     r->attempted=true;
     r->mastered=bus->master(true);
     if(r->mastered) {
@@ -882,17 +985,21 @@ static void receive_batch(void) {
         r->rx_tail=d[0x224/4];
         r->published=r->rx_tail==(r->requested&0xffff) || r->rx_tail==r->requested;
         r->live_tail=r->rx_tail;
-        for(unsigned i=0;r->published && i<8000;i++) {
+        unsigned idle_polls=0;
+        for(unsigned i=0;r->published && i<360000 && idle_polls<8000;i++) {
+            if(!(i&63)) {
+                if(bus->now()-live_start>=45000000)break;
+                if(r->rounds>=2 && !service_timers(d))break;
+            }
+            idle_polls++;
             r->polls++;
             r->rx_after=d[0x230/4];
             r->rx_error=d[0x234/4]&0xf0000000;
             if(r->rx_error || r->rx_after==UINT32_MAX || (r->rx_after>>28)>2)break;
-            unsigned bytes=(r->rx_after-r->initial_index)&0xffff;
-            if((bytes&15) || bytes>r->staged*16 || bytes/16<r->completed) {
+            if(!reader_count(r->rx_after,&r->completed)) {
                 r->completed=0;
                 break;
             }
-            r->completed=bytes/16;
             if(r->completed>=r->refilled+SAMPLE_LIMIT) {
                 r->mac_irq=d[MAC_IRQ];
                 r->rx_irq=d[RX_IRQ];
@@ -911,7 +1018,8 @@ static void receive_batch(void) {
                     break;
                 }
                 if(r->rounds==1)r->first_refill=r->refilled;
-                if(r->rounds==2)break;
+                idle_polls=0;
+                if(r->ring_slots && r->refilled>=r->ring_slots+16)break;
             }
             if(!bus->delay(100)) {
                 r->completed=0;
@@ -919,11 +1027,13 @@ static void receive_batch(void) {
             }
         }
         r->tsf_delta=d[TSF_LOW]-tsf;
+        r->elapsed_us=bus->now()-live_start;
         if(!r->irq_polled) {
             r->mac_irq=d[MAC_IRQ];
             r->rx_irq=d[RX_IRQ];
         }
     }
+    began=bus->now();
     if(!close_receive()) {
         /* No vendor teardown on an unconfirmed stop or lost MAC window. */
         refuse(BAD_QUEUE,r->fenced && r->stopped?0x120:0x220);
@@ -947,6 +1057,7 @@ static void receive_batch(void) {
     r->received=r->published && r->stopped && r->nonempty && r->checked_frames==expected;
     step(22,"Receive window closed");
     clear_sample();
+    drain_packets();
 }
 
 static void prepare_radio(void *wl,void *core,void *iface) {
@@ -1007,10 +1118,11 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         /* No calls back into an interrupted core, including detach. Leave
          * counts intact for the failure receipt and drop all references. */
         if(servicing) {
-            servicing=false;
+            servicing=firing=false;
             (void)close_receive();
         }
         clear_sample();
+        cached=0;osl_memset(cache,0,sizeof cache);
         result->packets=packets;
         timers=NULL;controller=NULL;starting=stopping=false;
         osl_memset(rings,0,sizeof rings);

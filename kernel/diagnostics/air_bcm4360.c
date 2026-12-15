@@ -371,6 +371,8 @@ void air_bcm4360_result(void) {
                 U(x->refill_target),U(x->refilled),U(x->live_tail));
             console_printf("air-bcm4360: first_count=%u first_refill=%u service_gate=%u more=%u service_ticks=%u\n",
                 U(x->first_count),U(x->first_refill),U(x->service_gate),U(x->service_more),U(x->service_ticks));
+            console_printf("air-bcm4360: ring_slots=%u available_bytes=%u recycled=%u cache_peak=%u timer_calls=%u elapsed_us=%u\n",
+                U(x->ring_slots),U(x->ring_bytes),U(x->recycled),U(x->cached_peak),U(x->timer_calls),U(x->elapsed_us));
             console_printf("air-bcm4360: decoded=%u rejected=%u networks=%u visible=%u conflicts=%u rsn=%u psk_ccmp=%u service=%u snapshot=%u removed=%u\n",
                 U(networks.decoded),U(networks.rejected),U(networks.count),U(networks.visible),U(networks.conflicts),
                 U(networks.rsn),U(networks.psk),U(networks.published),U(networks.verified),U(networks.removed));

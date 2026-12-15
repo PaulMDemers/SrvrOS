@@ -113,11 +113,20 @@ the event and requested deferred work. Stopping RX reset the hardware
 reader from 0xa080 to 0xa000, so processing after stop would lose the
 live completion position.
 
-The next receive trial calls Broadcom's bounded deferred handler while
-the ring is active. The PCI owner checks each replacement buffer and
-releases at most two replenishments in one receive-only window. The
-test preserves the first eight completions for independent verification.
-Continuous operation, association, IP and Home integration remain open.
+Release `8d81ad8b4f4a19b4` (source `34d00315c`, session
+`session-000662b4958ef91f-00`) completed two live interrupt and deferred
+processing rounds on channel 161. The card advanced from 0xa000 to
+0xa100. The owner verified both eight-packet replenishments and the
+producer advanced from 0xb000 to 0xb100. All 272 mappings retired,
+with zero transmit mappings and no pending callbacks. Eight of eight
+sampled beacons passed FCS and three access points reached the read-only
+service snapshot. Ubuntu reconnected after the automatic return.
+
+The next bounded trial follows the receive producer and reader through
+the end of the ring. It reuses only completed, unmapped and released
+packets from earlier rounds, and dispatches due STA timers under the
+watchdog. It remains receive-only. Physical ring wrap, long-running
+service, association, IP and Home integration remain open.
 
 ## USB hot-plug and removable media
 

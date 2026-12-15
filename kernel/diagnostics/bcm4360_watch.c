@@ -82,9 +82,16 @@ bool bcm4360_watch_test(void) {
 }
 
 bool bcm4360_watch_run(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r) {
-    if(fn!=bcm4360_rx_service && ((uintptr_t)fn<(uintptr_t)__bcm4360_start || (uintptr_t)fn>=(uintptr_t)__bcm4360_end))return false;
+    uintptr_t target=(uintptr_t)fn;
+    if(fn==bcm4360_timer_service) {
+        const struct sta_timer_call *call=ctx;
+        if(!call)return false;
+        target=(uintptr_t)call->fn;
+    }
+    if(fn!=bcm4360_rx_service &&
+       (target<(uintptr_t)__bcm4360_start || target>=(uintptr_t)__bcm4360_end))return false;
     bool ok=guarded(fn,ctx,rc,false);
-    if(fn==bcm4360_rx_service)r->service_ticks+=ticks;
+    if(fn==bcm4360_rx_service || fn==bcm4360_timer_service)r->service_ticks+=ticks;
     else r->irq_ticks=ticks;
     if(!ok && stopped_at!=UINTPTR_MAX)r->irq_offset=stopped_at;
     return ok;

@@ -1644,14 +1644,24 @@ status before mastering. Review the five `secondary=` records on failure.
 Require a running station MAC without general promiscuous capture. Set
 only the beacon filter bit (bit 20 in D11 MAC control), verify readback
 and enable PCI bus mastering with 256 verified packets. Poll at most
-8000 times with 100 microsecond delays. After eight new completions,
+360000 times with 100 microsecond delays, with a 45-second time limit
+and an 8000-poll idle limit between rounds. After eight new completions,
 poll the interrupt routine and run at most four deferred calls under
 the startup watchdog. PCI INTx stays masked. Require in-order unmaps
-of completed packets. Hold refill requests until the entire remaining
-ring span matches distinct live receive mappings and the hardware still
-shows the prior producer. Stop after two rounds, at most 32 replacement
-packets total, without ring wrap. No transmit or PCI configuration
-changes by the vendor driver are permitted during live service.
+of completed packets. Hold refill requests until the entire live span
+matches distinct mappings in posting order and the card still shows
+the prior producer. A wrap requires a consistent full producer address,
+power-of-two ring size, sufficient allocation and the end marker on
+the last descriptor. A backwards reader must not exceed the number
+of outstanding packets when interpreted as a wrap.
+
+Only completed, unmapped and released receive packets from earlier
+rounds qualify for reuse. Clear each packet before reuse. After two
+rounds service due timers on the same guarded owner, with at most
+eight callbacks per pass. Never advance queues from timer callbacks.
+No transmit or PCI configuration changes by STA are permitted during
+live service. Stop after at least 16 replacements beyond a complete
+reader circuit, or on timeout, refusal or incomplete evidence.
 
 Keep a private copy of the first eight completions before processing.
 Stop RX, fence PCI, check pending transactions and restore MAC control
@@ -1660,10 +1670,14 @@ the device without reentering the interrupted driver. Exposed memory
 remains reserved until reboot. A silent channel is inconclusive.
 
 Require `phase=received retired=1 ready=1` for the receive path. For live
-service also require two rounds, two to eight deferred calls, at least
-eight new completions per round, `service_gate=6 more=0`, equal consumed
-and refilled counts, and a final producer advanced by 16 bytes for every
-replacement. Both mappings and unmaps must equal 256 plus the refills.
+service require at least eight new completions per round, one to four
+deferred calls per round, `service_gate=6 more=0`, equal consumed and
+refilled counts and 256 plus the refills in both mappings and unmaps.
+Require `ring_slots` of 512, 1024 or 2048, sufficient `available_bytes`,
+nonzero `recycled` and `timer_calls`, and at least `ring_slots + 16`
+consumed. Check the final producer at the base plus 16 times
+`(256 + refilled) % ring_slots` and the reader at the low 16 bits of
+the base plus 16 times `completed % ring_slots`.
 Require zero RX errors and `stopped=1 fenced=1 reserved=1`.
 The earlier `unchanged=1` describes the check before publication.
 Require `restored=1`, matching MAC control before and after, and
