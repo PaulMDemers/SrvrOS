@@ -229,6 +229,32 @@ static struct trackpad_motion tap_feed(struct trackpad_pointer *s,struct apple_t
     assert(!(m.tap_buttons && (m.buttons || f->count || m.dx || m.dy || m.wheel_x || m.wheel_y)));
     return m;
 }
+static void accelerated_taps(void) {
+    const unsigned options=SRV_POINTER_ACCELERATION|SRV_POINTER_DISABLE_WHILE_TYPING|SRV_POINTER_TAPS;
+    struct trackpad_pointer s={0};
+    struct trackpad_motion m;
+    struct apple_trackpad_frame f=frame(100,200,1,0),lift={0};
+    uint64_t now=100000;
+#define SAMPLE(frame,typing) trackpad_pointer_configured(&s,&frame,true,typing,now+=20000,4,options,&m)
+    assert(!SAMPLE(f,false));
+    assert(SAMPLE(lift,false) && m.tap_buttons==1);
+    f.count=2; f.contacts[1].x=300;
+    assert(!SAMPLE(f,false));
+    assert(SAMPLE(lift,false) && m.tap_buttons==2);
+    f.button=1;
+    assert(SAMPLE(f,false) && m.buttons==2 && !m.tap_buttons);
+    assert(SAMPLE(lift,false) && !m.buttons && !m.tap_buttons);
+    f.button=0; f.count=1;
+    assert(!SAMPLE(f,true) && m.typing_suppressed);
+    f.contacts[0].x+=160;
+    assert(!SAMPLE(f,false) && m.typing_suppressed);
+    assert(!SAMPLE(lift,false));
+    assert(!SAMPLE(f,false));
+    f.contacts[0].x+=160;
+    assert(SAMPLE(f,false) && m.dx>0 && !m.tap_buttons);
+    assert(!SAMPLE(lift,false));
+#undef SAMPLE
+}
 static void tapping(void) {
     const unsigned taps=SRV_POINTER_TAPS;
     struct trackpad_pointer s={0};struct apple_trackpad_frame f=frame(-1000,0,1,0);
@@ -446,6 +472,6 @@ int main(void) {
     assert(feed(&s,&m,0,0,1,1) && m.buttons);
     assert(feed(&s,&m,0,0,0,0) && !m.buttons);
     assert(!trackpad_pointer_cancel(&s,&m));
-    gestures();acceleration();typing_policy();anchored_drag();tapping();secondary_click();
+    gestures();acceleration();typing_policy();anchored_drag();tapping();accelerated_taps();secondary_click();
     puts("trackpad-pointer: PASS motion, fractional units, drag, lift/recontact, multitouch, anchored drag, handoffs, contact ordering, tap arbitration, discontinuity, cancellation/release");
 }

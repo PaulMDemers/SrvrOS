@@ -64,7 +64,7 @@ def main():
     parser.add_argument('--qemu',default='qemu-system-x86_64')
     parser.add_argument('--release',help='verify and boot this exact v10/v11/v12/v50 stage through GRUB')
     parser.add_argument('--workspace-table',choices=('mbr','gpt'),default='mbr')
-    parser.add_argument('--air62-scroll',action='store_true',help='Rehearse the staged v12 Air6,2 scrolling study')
+    parser.add_argument('--air62-scroll',action='store_true',help='Rehearse the staged Air6,2 scrolling or tap/typing study')
     args=parser.parse_args()
     args.gestures |= args.desktop_io
     args.pointer |= args.gestures
@@ -79,8 +79,8 @@ def main():
         args.gestures=tap_typing or manifest['config_version'].startswith('ram-usb-v12-')
         args.pointer=args.gestures or manifest['config_version'].startswith('ram-usb-v11-')
         logs=root/'build/review'/f'trackpad-stage-{release}';logs.mkdir(parents=True,exist_ok=True)
-    if args.air62_scroll and not (stage and args.gestures and not tap_typing):
-        parser.error('--air62-scroll requires a staged v12 release')
+    if args.air62_scroll and not (stage and args.gestures):
+        parser.error('--air62-scroll requires a staged v12 or v50 release')
     receipt=logs/'trackpad-result.json';receipt.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-trackpad-') as directory:
         temp=Path(directory); volume=temp/'volume.img'; disk=temp/'usb.img'
@@ -161,7 +161,7 @@ def main():
                         if interactive:
                             if args.pointer:
                                 wait(b'deskd: opened')
-                                if tap_typing: wait(b'deskd: tap/typing options=14')
+                                if tap_typing: wait(b'deskd: tap/typing options=15' if args.air62_scroll else b'deskd: tap/typing options=14')
                                 qmp=QMP(qmppath)
                                 if args.desktop_io:
                                     wait(b'deskd: trial ready; Space starts USB work')
@@ -196,6 +196,10 @@ def main():
                                             qmp.mouse(6,0); qmp.mouse(-6,0)
                                 if args.air62_scroll:
                                     assert b'display-profile: MacBookAir6,2 board=matched' in data
+                                    if tap_typing:
+                                        qmp.mouse(0,0,2)
+                                        qmp.mouse(0,0,0)
+                                        wait(b'deskd: secondary click 1')
                                     # Drag the study scrollbar to both ends. This validates
                                     # client rendering, without simulating Apple reports.
                                     qmp.mouse(612-24,209-56)
@@ -232,7 +236,7 @@ def main():
                                 wait(b'deskd: exited')
                                 qmp.stream.close(); qmp.sock.close()
                             wait(b'trackpad-test: ready for gestures')
-                            if tap_typing: wait(b'trackpad-test: tap/typing console options=14')
+                            if tap_typing and not args.air62_scroll: wait(b'trackpad-test: tap/typing console options=14')
                             if args.gestures and not args.air62_scroll:
                                 wait(b'TYPING: NOT YET (0 frames)   BROAD: NOT YET (0 frames)')
                                 # Trial typing can fill the buffer; Escape must clear it
@@ -264,9 +268,10 @@ def main():
         complete=saved.read(f'srvros-work/trackpad-{run}.done')
         fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing},report,complete)
         if args.air62_scroll:
-            assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']=='1'
+            assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']==('15' if tap_typing else '1')
+            if tap_typing: assert fields['desktop_secondary_presses']==fields['tap_primary']==fields['tap_secondary']=='0'
             assert fields['desktop_scroll_positive']==fields['desktop_scroll_negative']=='0'
-        if tap_typing: assert fields['tap_typing_trial']=='INCOMPLETE' and fields['input_policy_options']=='14'
+        if tap_typing: assert fields['tap_typing_trial']=='INCOMPLETE' and fields['input_policy_options']==('15' if args.air62_scroll else '14')
         if args.gestures: assert fields['gesture_trial']=='INCOMPLETE' and fields['gesture_scroll_events']=='0'
         if args.pointer: assert fields['desktop_exit']=='PASS' and fields['pointer_trial']=='INCOMPLETE'
         if args.desktop_io:
@@ -309,6 +314,7 @@ def main():
         'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,
         'emulated_click_drag_release':args.pointer and (not args.gestures or args.air62_scroll),
         'air62_scrollbar_roundtrip':args.air62_scroll,
+        'emulated_secondary':args.air62_scroll and tap_typing,
         'tap_typing_trial':fields.get('tap_typing_trial'),
         'desktop_exit':fields.get('desktop_exit'),'pointer_trial':fields.get('pointer_trial'),
         'gesture_trial':fields.get('gesture_trial'),

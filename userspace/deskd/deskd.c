@@ -3077,6 +3077,8 @@ int main(int argc,char **argv) {
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
+    unsigned secondary_clicks=0;
+    int air62_taps=argc==2 && strcmp(argv[1],"--air62-tap-test")==0;
     int tap_typing=argc==2 && strcmp(argv[1],"--tap-typing-test")==0;
     int io_mode=argc==3 && strcmp(argv[1],"--io-test")==0 && desk_trial_run_valid(argv[2]);
     if((wifi_trial || wifi_managed_trial || battery_work || battery_guided || idle_capture || coexist || control_capture) && !explicit_scale && scale==1) {
@@ -3126,13 +3128,15 @@ int main(int argc,char **argv) {
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
-    s.scene.trackpad_trial=argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
+    s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
         (argc==2 && strcmp(argv[1],"--trackpad-test")==0);
-    if(tap_typing) {
-        if(gui_pointer_config(3,SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING)!=0) {
+    if(tap_typing || air62_taps) {
+        unsigned options=SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING;
+        if(air62_taps) options|=SRV_POINTER_ACCELERATION;
+        if(gui_pointer_config(air62_taps?4:3,options)!=0) {
             gfx_console_mute(0);desk_pixels_free(pixels,width*scale,height*scale);return 1;
         }
-        desk_log("deskd: tap/typing options=14\n");
+        desk_log("deskd: tap/typing options=%u\n",options);
     }
     desk_damage_init(&s.damage,width,height);
     char account_preferences[160];
@@ -3955,6 +3959,12 @@ int main(int argc,char **argv) {
                 cursor_damage(&s);
             }
             if (s.trace && !apps) desk_log("deskd: pointer x=%d y=%d buttons=%u\n",x,y,(unsigned)e.buttons);
+            if(air62_taps && (e.buttons&MOUSE_RIGHT) && !(buttons&MOUSE_RIGHT) && !(e.flags&MOUSE_CANCEL)) {
+                snprintf(s.scene.notice,sizeof(s.scene.notice),"Secondary clicks: %u",++secondary_clicks);
+                desk_damage_add(&s.damage,(struct desk_rect){0,height-40,width,40});
+                desk_log("deskd: secondary click %u\n",secondary_clicks);
+                s.context_down=1;
+            }
             if(s.context_down) {
                 if(!e.buttons || (e.flags&MOUSE_CANCEL)) { s.context_down=0;s.pointer_blocked=0; }
                 buttons=s.pointer_buttons=e.buttons;continue;

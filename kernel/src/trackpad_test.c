@@ -23,7 +23,7 @@ static unsigned policy_options;
 static unsigned desktop_speed,desktop_options;
 
 static bool air62_speed_trial(bool board,const struct xhci_trackpad_capture *s) {
-    return board && s->pointer_enabled && !measure_io && !measure_policy;
+    return board && s->pointer_enabled && !measure_io;
 }
 static struct latency_stats io_stats;
 static bool equal(const char *a,const char *b) {
@@ -114,6 +114,7 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         }
         hex[2*n]=0; field(names[i],hex);
     }
+    bool gesture_exercised=false;
     if (s->pointer_enabled) {
         number("pointer_queue_overflows",s->pointer_queue_overflows);
         number("pointer_motion",s->pointer_motion); number("pointer_buttons",s->pointer_buttons);
@@ -144,15 +145,18 @@ static void build_report(const char *run,const char *release,const struct xhci_t
                 number("desktop_scroll_negative",s->scroll_negative);
                 scrolled=s->scroll_positive && s->scroll_negative;
             }
-            field("gesture_trial",exercised && scrolled?"EXERCISED":"INCOMPLETE");
+            gesture_exercised=exercised && scrolled;
+            field("gesture_trial",gesture_exercised?"EXERCISED":"INCOMPLETE");
         }
     }
     if(measure_policy) {
         number("input_policy_options",policy_options);
-        bool exercised=s->pointer_enabled && s->gestures_enabled && coverage(s,keyboard) &&
-            desktop_exit==0 && s->pointer_motion && s->pointer_buttons>=2 &&
-            !s->pointer_cancels && !s->pointer_queue_overflows &&
-            s->scroll_events && s->tap_primary && s->typing_suppressed && policy_options==14;
+        bool exercised=gesture_exercised && s->tap_primary && s->typing_suppressed;
+        if (measure_scroll) {
+            number("desktop_secondary_presses",s->secondary_presses);
+            exercised=exercised && s->tap_secondary && s->secondary_presses &&
+                desktop_speed==4 && desktop_options==15 && policy_options==15;
+        } else exercised=exercised && policy_options==14;
         field("tap_typing_trial",exercised?"EXERCISED":"INCOMPLETE");
     }
     if(measure_io) {
@@ -175,7 +179,7 @@ static void build_report(const char *run,const char *release,const struct xhci_t
 static void screen(const char *run,const struct xhci_trackpad_capture *s,const char *input) {
     console_clear();
     console_write("SrvrOS physical trackpad capture\n\n");
-    if (measure_policy) {
+    if (measure_policy && !measure_scroll) {
         console_write("TAP / TYPING CHECKS: taps and typing suppression enabled\n");
         console_write("Tap lightly with one finger, lift; repeat WITHOUT pressing the click.\n");
         console_write("Optional: tap with two fingers, then lift both.\n");
@@ -242,12 +246,13 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         char args[64]; unsigned arglen=0;
         bool tune=air62_speed_trial(display_profile_is_air62_board(),&snapshot);
         measure_scroll=tune && snapshot.gestures_enabled;
-        append(args,&arglen,measure_scroll?"--scroll-test":desktop_io?"--io-test ":policy?"--tap-typing-test":snapshot.gestures_enabled?"--gesture-test":"--trackpad-test");
+        append(args,&arglen,measure_scroll && policy?"--air62-tap-test":measure_scroll?"--scroll-test":desktop_io?"--io-test ":policy?"--tap-typing-test":snapshot.gestures_enabled?"--gesture-test":"--trackpad-test");
         if (desktop_io) append(args,&arglen,run);
         if(desktop_io) latency_reset();
         unsigned previous_speed,previous_options;
         mouse_trackpad_get_settings(&previous_speed,&previous_options);
-        if (tune) mouse_trackpad_settings(4,SRV_POINTER_ACCELERATION);
+        if (tune) mouse_trackpad_settings(4,SRV_POINTER_ACCELERATION |
+            (policy ? SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING : 0));
         mouse_trackpad_get_settings(&desktop_speed,&desktop_options);
         desktop_exit=process_run_elf_args("/fat/bin/deskd",args)?0:-1;
         if (tune) mouse_trackpad_settings(previous_speed,previous_options);
@@ -257,7 +262,8 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     }
     /* Compositor cleanup deliberately restores default options. This attended
      * policy trial owns console input next and must explicitly restore them. */
-    if(policy) {
+    if(policy && measure_scroll) policy_options=desktop_options;
+    else if(policy) {
         mouse_trackpad_settings(3,SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING);
         unsigned speed;mouse_trackpad_get_settings(&speed,&policy_options);
         console_write("trackpad-test: tap/typing console options=14\n");
@@ -265,6 +271,8 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     /* Freeze v11 and Air6,2 scroll counts at desktop exit. The console
      * asks for more clicks and swipes, which must not satisfy that test. */
     uint64_t desktop_motion=snapshot.pointer_motion, desktop_edges=snapshot.pointer_buttons;
+    uint64_t primary=snapshot.tap_primary,secondary=snapshot.tap_secondary;
+    uint64_t presses=snapshot.secondary_presses,suppressed=snapshot.typing_suppressed;
     uint64_t desktop_held=snapshot.held_motion;
     uint64_t scroll=snapshot.scroll_events,positive=snapshot.scroll_positive,negative=snapshot.scroll_negative;
     screen(run,&snapshot,input);
@@ -292,6 +300,10 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     xhci_trackpad_snapshot(&snapshot);
     dropped=keyboard_dropped_count()-dropped;
     if (measure_scroll) {
+        if (measure_policy) {
+            snapshot.tap_primary=primary; snapshot.tap_secondary=secondary;
+            snapshot.secondary_presses=presses; snapshot.typing_suppressed=suppressed;
+        }
         snapshot.scroll_events=scroll;
         snapshot.scroll_positive=positive;
         snapshot.scroll_negative=negative;
@@ -302,7 +314,7 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         snapshot.held_motion=desktop_held;
     }
     build_report(run,release,&snapshot,input,before,dropped,timer_monotonic_us()-start,desktop_exit);
-    if(policy) mouse_trackpad_settings(3,0);
+    if(policy && !measure_scroll) mouse_trackpad_settings(3,0);
     bool saved=!overflow && exfat_write_file(result_path,(const uint8_t *)report,used) &&
         workspace_sync() && file_equals(result_path,report,used);
     if (saved) {
@@ -324,6 +336,9 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         desktop_exit==0?"PASS":"FAIL",snapshot.pointer_motion,snapshot.pointer_buttons,snapshot.pointer_cancels);
     if (snapshot.pointer_enabled && !snapshot.gestures_enabled)
         console_printf("Desktop motion while pressed=%u\n",snapshot.held_motion);
+    if (measure_scroll && measure_policy)
+        console_printf("Desktop taps primary=%u secondary=%u secondary presses=%u typing filtered=%u\n",
+            primary,secondary,presses,suppressed);
     if (measure_scroll)
         console_printf("Desktop vertical scroll events  positive=%u negative=%u\n",
             snapshot.scroll_positive,snapshot.scroll_negative);

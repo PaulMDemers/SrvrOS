@@ -24,9 +24,8 @@ class CaptureTests(unittest.TestCase):
                 data = body + f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
                 with self.assertRaisesRegex(ValueError, 'identity mismatch'):
                     capture.validate_result(metadata, data, self.completion(data))
-        for option in ('desktop_io','tap_typing'):
-            with self.assertRaisesRegex(ValueError, 'raw input, pointer or scrolling'):
-                capture.prepare('1234-ABCD', air62=True, **{option:True})
+        with self.assertRaisesRegex(ValueError, 'raw input, pointer, scrolling'):
+            capture.prepare('1234-ABCD', air62=True, desktop_io=True)
 
     def test_physical_capture(self):
         fixtures=capture.boot.ROOT/'tools/fixtures'
@@ -81,6 +80,21 @@ class CaptureTests(unittest.TestCase):
         payload=data[:data.index(b'crc32=')].replace(b'gesture_scroll_events=12',b'gesture_scroll_events=0')
         altered=payload+f"crc32={binascii.crc32(payload)&0xffffffff}\ncomplete={self.metadata['run']}\n".encode()
         with self.assertRaises(ValueError): capture.validate_result(metadata,altered,self.completion(altered))
+    def test_air62_tap_typing(self):
+        metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2')
+        data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-air62-policy'])
+        def validate(body):
+            report=body+f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
+            return capture.validate_result(metadata,report,self.completion(report))['tap_typing_trial']
+        body=data.split(b'crc32=')[0]
+        self.assertEqual(validate(body),'EXERCISED')
+        for key in (b'tap_primary=2',b'tap_secondary=1',b'desktop_secondary_presses=1',b'gesture_typing_suppressed=3',
+                    b'desktop_start_options=15',b'input_policy_options=15',b'desktop_scroll_positive=6'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate(body.replace(key,key[:-1]+b'0'))
+        for value in (b'', b'desktop_secondary_presses=3\n'):
+            with self.assertRaises(ValueError): validate(body.replace(b'desktop_secondary_presses=1\n',value))
+
     def test_tap_typing_coverage(self):
         metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True)
         with self.assertRaises(ValueError): capture.validate_result(metadata,self.data,self.completion(self.data))

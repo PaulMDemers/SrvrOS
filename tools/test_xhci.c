@@ -1261,7 +1261,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
             dispatch_transfer_event(&e);
             assert(tap_injected==before+1 && last_tap==contacts && !last_pointer.buttons && d->bulk_pending);
         }
-        assert(t->tap_primary==1 && t->tap_secondary==1);test_pointer_options=0;test_time_step=1000;
+        assert(!t->secondary_presses && t->tap_primary==1 && t->tap_secondary==1);test_pointer_options=0;test_time_step=1000;
         /* Physical secondary press survives one finger lifting, even with
          * tapping disabled, while bulk transport remains active. */
         buffer[23]=1;buffer[54]=buffer[82]=10;
@@ -1282,6 +1282,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     xhci_trackpad_snapshot(&capture);
     assert(capture.vendor_id==0x05ac && capture.product_id==product &&
            capture.device_bcd==0x0171 && capture.report_type==3);
+    assert(capture.secondary_presses==gestures);
     assert(capture.scroll_positive==gestures && capture.scroll_negative==gestures);
     assert(capture.held_motion==(pointer ? (gestures ? 2u : 1u) : 0u));
     assert(capture.found && capture.max_contacts==2 && capture.lifts==(gestures?5u:1u) && capture.errors==1);
@@ -1294,7 +1295,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     t->pointer.tap_rejections.max_travel[TAP_REJECT_MOVEMENT]=96;
     bool armed=t->pointer.tap_armed;
     xhci_trackpad_reset_capture(); xhci_trackpad_snapshot(&capture);
-    assert(!capture.scroll_positive && !capture.scroll_negative);
+    assert(!capture.secondary_presses && !capture.scroll_positive && !capture.scroll_negative);
     assert(t->pointer.tap_armed==armed);
     for(unsigned i=0;i<TAP_REJECT_COUNT;i++) {
         assert(!t->pointer.tap_rejections.count[i] && !t->pointer.tap_rejections.two_finger[i]);

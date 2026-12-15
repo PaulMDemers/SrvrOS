@@ -39,7 +39,7 @@ int main(int argc,char **argv) {
     s.gestures_enabled=true; s.scroll_events=12;
     assert(air62_speed_trial(true,&s) && !air62_speed_trial(false,&s));
     measure_io=true; assert(!air62_speed_trial(true,&s)); measure_io=false;
-    measure_policy=true; assert(!air62_speed_trial(true,&s)); measure_policy=false;
+    measure_policy=true; assert(air62_speed_trial(true,&s)); measure_policy=false;
     measure_scroll=true; s.scroll_positive=6;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"gesture_trial=INCOMPLETE\n"));
@@ -47,6 +47,15 @@ int main(int argc,char **argv) {
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(!overflow && strstr(report,"gesture_trial=EXERCISED\n"));
     if (argc>1 && strcmp(argv[1],"--dump-scroll")==0) { fwrite(report,1,used,stdout); return 0; }
+    measure_policy=true; desktop_options=policy_options=15;
+    s.tap_primary=2; s.tap_secondary=1; s.typing_suppressed=3;
+    build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
+    assert(strstr(report,"tap_typing_trial=INCOMPLETE\n"));
+    s.secondary_presses=1;
+    build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
+    assert(!overflow && strstr(report,"tap_typing_trial=EXERCISED\n"));
+    if (argc>1 && strcmp(argv[1],"--dump-air62-policy")==0) { fwrite(report,1,used,stdout); return 0; }
+    measure_policy=false; desktop_options=1; s.tap_primary=s.tap_secondary=s.typing_suppressed=s.secondary_presses=0;
     measure_scroll=false;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"gesture_trial=EXERCISED\n"));

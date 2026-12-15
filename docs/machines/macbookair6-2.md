@@ -274,3 +274,32 @@ two-finger scrolling for this Air6,2 study with speed 4 and acceleration.
 Cursor stability, click targeting and drag release were not individually
 rated. The operator did not check the final USB unmount or halt messages.
 This result covers the opt-in desktop study only.
+
+## Tap and typing study
+
+Start from `e629b2eb4` with unchanged companion pins. Scope covers the
+Air6,2 v50 trial, physical secondary press counts, desktop feedback,
+compact staging and collection. Keep the existing Type 3 decoder and
+USB transport. Preserve speed 4 with acceleration and two-way scrolling.
+
+Use `python3 tools/hardware_trackpad.py prepare --air62 --tap-typing --uuid <uuid>`
+on the verified workspace. Rehearse that exact release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt --air62-scroll`.
+The VM checks the board profile, options 15, secondary-click feedback,
+scrollbar round trip, click, drag, save and halt. Emulated mouse input
+must leave native coverage incomplete.
+
+On hardware, lightly tap Text size for one activation. Tap with two fingers
+and then physically press with two fingers. Each should increment the
+secondary counter once without a primary click. Hold A and brush the pad
+without pressing. Verify the cursor stays still and no clicks appear.
+Release the key, lift completely, wait a second and check motion again.
+Scroll both ways over the numbered lines, click Text size and press-drag
+the title bar. Escape freezes desktop counts. Complete the console checks,
+save with AaZz09 and Enter, and observe USB unmount and halt before restart.
+
+Collect with `python3 tools/hardware_trackpad.py collect --run <run>`.
+Require both tap types, a separate physical secondary press, filtered typing
+frames and the prior scroll and drag checks. Ask about false clicks, drift
+and recovery after typing before judging usability. Physical presses can
+override typing suppression. Normal desktop preferences remain unchanged.

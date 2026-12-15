@@ -35,8 +35,8 @@ AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171
 
 def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False):
     if air62:
-        if desktop_io or tap_typing:
-            raise ValueError("Air6,2 supports raw input, pointer or scrolling")
+        if desktop_io:
+            raise ValueError("Air6,2 supports raw input, pointer, scrolling or tap/typing")
         dmi = Path('/sys/class/dmi/id')
         if ((dmi/'product_name').read_text().strip() != 'MacBookAir6,2' or
                 (dmi/'board_name').read_text().strip() != 'Mac-7DF21CB3ED6977E5'):
@@ -63,6 +63,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     os.sync()
     print(f'Prepared trackpad capture {run}, release {release}')
     if desktop_io: print('Desktop waits for Space before starting USB work; follow the on-screen checklist.')
+    elif air62 and tap_typing: print('Test one- and two-finger taps, two-finger press, typing suppression, scrolling and dragging.')
     elif air62 and gestures: print('Scroll both ways over the numbered lines, click Text size, then drag the title bar. Escape opens save checks.')
     elif pointer: print('Desktop trial opens first: move, physical click/drag, type; Escape returns to save checks.')
     print('The guest waits for gestures and AaZz09 + Enter, saves the report, then halts.')
@@ -167,7 +168,7 @@ def validate_result(metadata,data,completion):
             if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')): raise ValueError('Invalid gesture measurement')
         exercised=fields.get('pointer_trial')=='EXERCISED' and int(fields['gesture_scroll_events'])>0
         if metadata.get('model')=='MacBookAir6,2' or 'desktop_scroll_positive' in fields or 'desktop_scroll_negative' in fields:
-            if fields.get('desktop_start_speed')!='4' or fields.get('desktop_start_options')!='1':
+            if fields.get('desktop_start_speed')!='4' or fields.get('desktop_start_options')!=('15' if metadata.get('tap_typing') else '1'):
                 raise ValueError('Expected speed 4 with acceleration')
             directions = [fields.get('desktop_scroll_'+key,'') for key in ('positive','negative')]
             if any(not re.fullmatch(r'[0-9]{1,20}',v) for v in directions):
@@ -181,7 +182,14 @@ def validate_result(metadata,data,completion):
     if metadata.get('tap_typing') or 'tap_typing_trial' in fields:
         for key in ('tap_primary','tap_secondary','input_policy_options'):
             if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')): raise ValueError('Invalid tap/typing measurement')
-        exercised=fields.get('gesture_trial')=='EXERCISED' and fields['input_policy_options']=='14' and int(fields['tap_primary'])>0 and int(fields['gesture_typing_suppressed'])>0
+        exercised=fields.get('gesture_trial')=='EXERCISED' and int(fields['tap_primary'])>0 and int(fields['gesture_typing_suppressed'])>0
+        if metadata.get('model')=='MacBookAir6,2' or 'desktop_scroll_positive' in fields:
+            presses=fields.get('desktop_secondary_presses','')
+            if not re.fullmatch(r'[0-9]{1,20}',presses) or 2*int(presses)>int(fields['pointer_buttons']):
+                raise ValueError('Invalid physical secondary press count')
+            exercised=exercised and fields['input_policy_options']=='15' and int(fields['tap_secondary'])>0 and int(presses)>0
+        else:
+            exercised=exercised and fields['input_policy_options']=='14'
         if fields.get('tap_typing_trial')!=('EXERCISED' if exercised else 'INCOMPLETE'):
             raise ValueError('Inconsistent tap/typing trial')
     return fields
@@ -261,7 +269,7 @@ def collect(run):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('prepare','run','collect'))
-    parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer or scrolling capture with USB identity checks')
+    parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer, scrolling or tap/typing capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
     parser.add_argument('--tap-typing',action='store_true',help='Explicit desktop tap-to-click and typing suppression trial')
     parser.add_argument('--gestures',action='store_true',help='Prepare scrolling and accidental-touch trial')

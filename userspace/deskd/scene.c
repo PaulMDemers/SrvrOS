@@ -459,6 +459,16 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
             "6. Press and drag the title bar with one finger. Release and move again.",
             "7. Press Escape for the final input checks and USB save."
         };
+        const char *air62_tap_steps[]={
+            "Tap and typing checks  /  Speed 4 with acceleration",
+            "1. Lightly tap Text size once with one finger. Check for one change.",
+            "2. Tap with two fingers together. Check the secondary count below.",
+            "3. Press down with two fingers and release. Count should rise again.",
+            "4. Hold A and brush the pad lightly. Look for unwanted motion or clicks.",
+            "5. Release A, lift fully and wait a second. Move and scroll both ways.",
+            "6. Physically click Text size, then press and drag the title bar. Release.",
+            "7. Press Escape for the final input checks and USB save."
+        };
         const char *tap_steps[]={
             "Tap-to-click and typing suppression - both enabled",
             "1. Lightly tap Text size with one finger; it should activate once. Do not press.",
@@ -480,7 +490,7 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
             s->io_check[0]?s->io_check:"   Complete all coverage counters below before Escape."
         };
         for (unsigned i=0;i<sizeof(steps)/sizeof(*steps);i++)
-            desk_text(c,&desk_font_16,40,y+12+24*i,s->trackpad_trial==5?scroll_steps[i]:s->trackpad_trial==4?tap_steps[i]:s->trackpad_trial==3?io_steps[i]:steps[i],i?0x354352:0x252a30);
+            desk_text(c,&desk_font_16,40,y+12+24*i,s->trackpad_trial==6?air62_tap_steps[i]:s->trackpad_trial==5?scroll_steps[i]:s->trackpad_trial==4?tap_steps[i]:s->trackpad_trial==3?io_steps[i]:steps[i],i?0x354352:0x252a30);
     }
     for(int n=0;n<desktop_capacity(s);n++) {
         const struct desktop_window *w=desktop_window_at(s,order[n]);

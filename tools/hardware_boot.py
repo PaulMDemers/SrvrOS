@@ -2449,8 +2449,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     if compact_trackpad:
-        if not TRACKPAD_RE.fullmatch(version) or not version.startswith(("ram-usb-v10-", "ram-usb-v11-", "ram-usb-v12-")):
-            raise ValueError("Compact trackpad image requires v10 capture, v11 pointer or v12 gestures")
+        if not TRACKPAD_RE.fullmatch(version) or not version.startswith(("ram-usb-v10-", "ram-usb-v11-", "ram-usb-v12-", "ram-usb-v50-")):
+            raise ValueError("Compact trackpad image requires v10 capture, v11 pointer, v12 gestures or v50 tap/typing")
         image = "trackpad-capture" if version.startswith("ram-usb-v10-") else "trackpad-pointer"
         sources["initramfs.tar"] = ROOT / "build" / image / "initramfs.tar"
     if ehci_display_mode == "regular":
