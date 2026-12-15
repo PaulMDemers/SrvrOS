@@ -20,6 +20,11 @@ MAC_READBACK = {
 }
 
 
+RF_REGISTERS = (*range(1, 16), 19, 20, 21, *range(23, 39), *range(64, 74))
+RF_WRITES = bytes.fromhex("01 11 73 30 00 41 00 00 00 0c 00 00 00 00 00 20 22 12 00 33 00 00 "
+                          "00 00 00 00 00 00 00 00 00 00 00 2f 00 80 01 04 00 08 08 40 d0 93")
+
+
 class PartialRun(ValueError):
     """A verified subset of the attended checklist."""
 
@@ -59,15 +64,27 @@ def analyze(text, release):
             raise ValueError(f"expected one {tag} record, got {len(records)}")
         return records[0]
 
-    warm = False  # The first Air release recorded only the cold upload counters.
+    mode = "cold"  # Early releases recorded only the upload counters.
     if rows("air-edimax-start"):
         startup = one("air-edimax-start")
-        if startup.get("mode") not in ("cold", "resident"):
-            raise ValueError("Edimax startup refused")
-        warm = startup["mode"] == "resident"
-        require(startup, step=8 if warm else 1)
-        if int(startup.get("mcu", "-1"), 0) != int(warm):
+        mode = startup.get("mode")
+        steps = {"cold": 1, "resident": 8, "reload": 9}
+        if mode not in steps:
+            raise ValueError(f"Edimax startup refused at step {startup.get('step')}")
+        require(startup, step=steps[mode])
+        if int(startup.get("mcu", "-1"), 0) != int(mode != "cold"):
             raise ValueError("unexpected MCU state")
+    warm = mode == "resident"
+    if rows("air-edimax-wlan") or mode == "reload":
+        pulse = one("air-edimax-wlan")
+        require(pulse, edges=2, pulsed=1)
+        before = int(pulse["before"], 0)
+        clock_word = int(pulse["clocks"], 0)
+        if (mode == "cold" or before not in (0xff000003, 0xff000013) or
+                int(pulse["released"], 0) != before or not 0 <= clock_word < 0xffffffff or
+                clock_word & 0xc00000 != 0xc00000 or int(pulse["asic"], 0) != 0x76100002 or
+                int(pulse["mac_id"], 0) != 0x76502000 or int(pulse["mcu_after"], 0) != int(warm)):
+            raise ValueError("unverified WLAN reset or unstable MCU")
     require(one("wifi-firmware-progress"), prepared=int(not warm), reset=int(not warm), upload=int(not warm))
     require(one("wifi-firmware"), result=0, chunks=0 if warm else 6, mac_disabled=1, quarantined=0)
 
@@ -146,6 +163,36 @@ def analyze(text, release):
         trim = int(probe.get("value", "-1"), 0)
         if trim not in (0, 0x44):
             raise ValueError(f"unexpected starting frequency trim {trim:#x}")
+        table = one("wifi-rf-table")
+        require(table, status=0, complete=1, operations=616, submitted=616, reads=528,
+                exchanges=88, acks=44, observed=44)
+        values = rows("wifi-rf-table-value")
+        if len(values) != 44:
+            raise ValueError("missing central RF readbacks")
+        triplet = tuple(int(r["observed"], 0) for r in values[4:7])
+        bank = one("wifi-rf-bank5")
+        if bank.get("complete") != "1":
+            raise ValueError(f"RF bank 5 stopped after {bank.get('submitted')} transfers, "
+                             f"RF0:5..7={','.join(map(hex, triplet))}, trim={trim:#x}")
+        if not rows("air-edimax-wlan"):
+            raise ValueError("missing resident WLAN reset evidence")
+        retained_rf = triplet == (0x47, 0x39, 1)
+        if retained_rf:
+            tail = rows("wifi-mac-tail-value")
+            addresses = (0x13b0, 0x1314, 0x1318, 0x131c, 0x1320, 0x1324, 0x13d4, 0x13d8, 0x13dc)
+            power = [(int(r["address"], 0), int(r["value"], 0)) for r in tail if int(r["address"], 0) in addresses]
+            if trim != 0x44 or power != list(zip(addresses, (0x2f2f1b1b,) + (0,)*8)):
+                raise ValueError("retained RF without verified trim and transmit-power baseline")
+        elif triplet != (0, 0, 0):
+            raise ValueError("unknown central RF readback")
+        require(table, equal=41 if retained_rf else 43)
+        if int(table["mismatch_mask"], 0) != (0x70 if retained_rf else 0x20):
+            raise ValueError("incorrect central RF mismatch mask")
+        for i, row in enumerate(values):
+            expected = triplet[i-4] if 4 <= i <= 6 else RF_WRITES[i]
+            require(row, index=i, expected=RF_WRITES[i], observed=expected)
+            if int(row["address"], 0) != 0x80000000 + RF_REGISTERS[i]:
+                raise ValueError("incorrect central RF address")
         require(one("wifi-trim5-fields"), status=0, valid=1, blocks=2, failed=0)
         require(one("wifi-trim5"), status=0, complete=1, valid=1, restored=int(trim == 0),
                 operations=3767, submitted=3767, trim=68)

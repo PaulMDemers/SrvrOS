@@ -1963,11 +1963,24 @@ bool mt76_rf_bank5_admit(const struct mt76_rf_table *state,unsigned op){return r
 enum mt76_mcu_timing_status mt76_rf_bank5_capture(struct mt76_rf_table *state,const struct mt76_mcu_timing_io *io){return rf_plan_capture(&rf_bank5_plan,state,io);}
 uint32_t mt76_rf_bank5_address(unsigned i){return rf_plan_address(&rf_bank5_plan,i);}
 unsigned mt76_rf_bank5_value(unsigned i){return i<MT76_RF_BANK5_COUNT?rf_bank5_values[i]:UINT32_MAX;}
-bool mt76_rf_table_zero_profile_valid(const struct mt76_rf_table *s){
-    if(!s || !s->complete || s->operations!=MT76_RF_TABLE_OPS || !rf_plan_state_valid(&rf_central_plan,s,MT76_RF_TABLE_OPS) ||
-       s->equal!=43 || s->mismatch_mask!=(1ull<<5))return false;
-    for(unsigned i=0;i<MT76_RF_CENTRAL_COUNT;i++)if(s->values[i]!=(i==5?0:mt76_rf_central_value(i)))return false;
+/* Independent RF0:5..7 observations, not programming values. Validate all
+ * 44 ACKs and reads against the fixed table and the complete measured
+ * triplet. Neither profile permits a mix of cold and warm observations. */
+static bool rf_table_profile(const struct mt76_rf_table *s,const uint8_t triplet[3]){
+    if(!s || !s->complete || !rf_plan_state_valid(&rf_central_plan,s,MT76_RF_TABLE_OPS))return false;
+    for(unsigned i=0;i<MT76_RF_CENTRAL_COUNT;i++){
+        unsigned expected=(i>=4 && i<=6)?triplet[i-4]:mt76_rf_central_value(i);
+        if(s->values[i]!=expected)return false;
+    }
     return true;
+}
+bool mt76_rf_table_zero_profile_valid(const struct mt76_rf_table *s){
+    static const uint8_t zero[3]={0,0,0};
+    return rf_table_profile(s,zero);
+}
+bool mt76_rf_table_retained_profile_valid(const struct mt76_rf_table *s){
+    static const uint8_t retained[3]={0x47,0x39,1};
+    return rf_table_profile(s,retained);
 }
 
 unsigned mt76_rf_bank6_sequence(unsigned command){return rf_plan_sequence(&rf_bank6_plan,command);}

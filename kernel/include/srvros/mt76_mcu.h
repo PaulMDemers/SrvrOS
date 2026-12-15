@@ -500,6 +500,7 @@ bool mt76_rf_table_admit(const struct mt76_rf_table *s,unsigned operation);
 enum mt76_mcu_timing_status mt76_rf_table_capture(struct mt76_rf_table *s,const struct mt76_mcu_timing_io *io);
 /* Exact captured central-table proof; RF0:6 is observed zero, not accepted. */
 bool mt76_rf_table_zero_profile_valid(const struct mt76_rf_table *s);
+bool mt76_rf_table_retained_profile_valid(const struct mt76_rf_table *s);
 uint32_t mt76_rf_bank5_address(unsigned index);
 unsigned mt76_rf_bank5_value(unsigned index);
 unsigned mt76_rf_bank5_sequence(unsigned command);

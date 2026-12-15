@@ -2423,8 +2423,18 @@ static bool wifi_mcu_rf_table(struct xhci_device *d){
 }
 static bool wifi_rf_bank5_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;
-    return m->rf_bank5_mode && m->rf_bank5_active && wifi_rf_table_owned(d) &&
-        m->rf_table_submitted==MT76_RF_TABLE_OPS && mt76_rf_table_zero_profile_valid(&m->rf_table);
+    if(!m->rf_bank5_mode || !m->rf_bank5_active || !wifi_rf_table_owned(d) ||
+       m->rf_table_submitted!=MT76_RF_TABLE_OPS)return false;
+    if(mt76_rf_table_zero_profile_valid(&m->rf_table))return true;
+    /* The observed Air triplet alone does not establish a clean radio.
+     * Require a completed reset, resident trim and the cold TX baseline
+     * before continuing to the independent channel and calibration checks. */
+    const struct xhci_wifi_firmware *f=&d->firmware;
+    if(!wifi_mac_resident(d) || !f->home.pulsed || f->home_edges!=2 ||
+       f->home.step!=8 || f->home.mcu_after!=1 || m->rf_probe.value!=0x44 ||
+       m->mac_tail.values[9]!=0x2f2f1b1b)return false;
+    for(unsigned i=11;i<=18;i++)if(m->mac_tail.values[i])return false;
+    return mt76_rf_table_retained_profile_valid(&m->rf_table);
 }
 static bool wifi_rf_bank5_read(void *context,uint32_t address,uint32_t *value){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;unsigned op=m->rf_bank5_submitted;

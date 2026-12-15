@@ -137,7 +137,12 @@ enum mt76_upload_status mt76_upload_firmware(struct mt76_firmware_session *sessi
 /* A zero result from the MCU status read selects the ordinary independent
  * cold check. Any other unrecognized state forbids both reuse and upload. */
 enum mt76_home_start { MT76_HOME_REFUSED, MT76_HOME_COLD, MT76_HOME_RESIDENT };
-struct mt76_home_state { uint32_t step, mcu, mac, usb, wpdma, status; };
+enum { MT76_HOME_ASSERT=51, MT76_HOME_RELEASE=52, MT76_HOME_RELOAD=9 };
+struct mt76_home_state {
+    uint32_t step, mcu, mac, usb, wpdma, status;
+    uint32_t wlan, released, clocks, asic_after, mac_after, mcu_after;
+    bool pulsed;
+};
 enum mt76_home_start mt76_home_startup(struct mt76_home_state *state,
     const struct mt76_register_io *io,const struct mt76_identity *identity);
 

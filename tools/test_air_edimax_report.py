@@ -8,6 +8,15 @@ CLOCK = ("wifi-clock: status=0 write_attempted=1 submitted=1 written=1 complete=
 COLD = """wifi-firmware-progress: prepared=1 reset=1 upload=1
 wifi-firmware: result=0 chunks=6 mac_disabled=1 quarantined=0
 """
+PULSE = ("air-edimax-wlan: edges=2 pulsed=1 before=0xff000013 released=0xff000013 "
+         "clocks=0xe007ff asic=0x76100002 mac_id=0x76502000 mcu_after=1\n")
+RF = ("wifi-rf-table: status=0 complete=1 operations=616 submitted=616 reads=528 exchanges=88 acks=44 "
+      "observed=44 equal=43 mismatch_mask=0x20\n")
+for i, (reg, byte) in enumerate(zip((*range(1, 16), 19, 20, 21, *range(23, 39), *range(64, 74)), bytes.fromhex(
+        "0111733000410000000c00000000002022120033000000000000000000000000002f0080010400080840d093"))):
+    RF += (f"wifi-rf-table-value: index={i} address={0x80000000+reg:#x} "
+           f"expected={byte} observed={0 if i == 5 else byte}\n")
+RF += "wifi-rf-bank5: status=0 complete=1 submitted=952\n"
 MAC = "".join(
     f"wifi-mac-{name}: status=0 attempted=1 submitted=1 complete=1 reads={count} "
     "batches_attempted=1 batches_completed=1 ack_mask=1 "
@@ -69,7 +78,7 @@ wifi-trim5: status=0 complete=1 valid=1 restored=0 operations=3767 submitted=376
 """
 LOG = f"""desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor
 air-edimax: starting radio and surveying the network
-{COLD}{CLOCK}{MAC}wifi-ui-command: role=settings action=connect result=0 generation=1
+{COLD}{CLOCK}{MAC}{RF}wifi-ui-command: role=settings action=connect result=0 generation=1
 air-edimax-data: version=1 epoch=1 dhcp=1 gateway_ping=1 dns=1
 wifi-ui-command: role=settings action=disconnect result=0 generation=1
 wifi-encrypted5: version=2 epoch=1 keys_erased=1 retired=1
@@ -155,7 +164,15 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
 """
         def check(start):
             return analyze(LOG.replace(COLD, start), RELEASE)
-        self.assertEqual(check(prefix), 222)
+        self.assertEqual(check(PULSE + prefix), 222)
+        with self.assertRaisesRegex(ValueError, "missing resident WLAN"):
+            check(prefix)
+        reload = PULSE.replace("mcu_after=1", "mcu_after=0") + "air-edimax-start: mode=reload step=9 mcu=1\n" + COLD
+        self.assertEqual(check(reload), 222)
+        for token in ("edges=2", "pulsed=1", "released=0xff000013", "asic=0x76100002", "mac_id=0x76502000",
+                      "clocks=0xe007ff", "mcu_after=0", "chunks=6", "step=9"):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                check(reload.replace(token, token.split("=")[0]+"=3"))
         for missing in ("", prefix.split("\n", 1)[1], COLD.replace("chunks=6", "chunks=5")):
             with self.assertRaises(ValueError):
                 check(missing)
@@ -164,7 +181,7 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
                                      .replace("chunks=0", "chunks=6")), 222)
         for token in ("upload=0", "reset=0", "quarantined=0", "chunks=0", "step=8"):
             with self.assertRaises(ValueError):
-                check(prefix.replace(token, token[:-1] + "1"))
+                check(PULSE + prefix.replace(token, token[:-1] + "1"))
 
     def test_retained_clock(self):
         retained = CLOCK.replace("write_attempted=1 submitted=1 written=1", "write_attempted=0 submitted=0 written=0")
@@ -172,8 +189,19 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
         resident = ("air-edimax-start: mode=resident step=8 mcu=1\n"
                     "wifi-firmware-progress: prepared=0 reset=0 upload=0\n"
                     "wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0\n")
-        warm = LOG.replace(COLD, resident).replace(CLOCK, retained)
+        warm = LOG.replace(COLD, PULSE + resident).replace(CLOCK, retained)
         self.assertEqual(analyze(warm, RELEASE), 222)
+        power = "".join(f"wifi-mac-tail-value: address={a:#x} value={0x2f2f1b1b if i==0 else 0:#x}\n"
+                        for i,a in enumerate((0x13b0, 0x1314, 0x1318, 0x131c, 0x1320, 0x1324, 0x13d4, 0x13d8, 0x13dc)))
+        rf = RF.replace("equal=43 mismatch_mask=0x20", "equal=41 mismatch_mask=0x70")
+        for i, v in enumerate((71, 57, 1), 5):
+            tag = f"address={0x80000000+i:#x} expected={65 if i==6 else 0} observed="
+            rf = rf.replace(tag+"0", tag+str(v))
+        calibrated = warm.replace(RF, power + rf)
+        self.assertEqual(analyze(calibrated, RELEASE), 222)
+        for token in ("observed=71", "0x2f2f1b1b", "mismatch_mask=0x70", "acks=44", "observed=57", "observed=147"):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                analyze(calibrated.replace(token, token+"1"), RELEASE)
         baseline = warm.replace("reg=22 value=68", "reg=22 value=0").replace("restored=0 operations=3767",
                                                                           "restored=1 operations=3767")
         with self.assertRaisesRegex(ValueError, "unexpected trim takeover"):

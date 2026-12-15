@@ -14,16 +14,35 @@ The [Air7,2 Home integration](machines/macbookair7-2-current.md#edimax-wi-fi-int
 uses a separate firmware-only package option and local session key.
 Do not reuse a Pro trial image or import its acceptance results.
 
-Air Home distinguishes a stopped MCU from a running one before upload.
-With status 0, the normal cold preparation checks status again before reset
-and upload. For status 1, Home follows the
-[Linux MT7610 precedent](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb_mcu.c#L79-L91)
-for skipping firmware download. It checks chip identity, clocks, idle USB
-and packet DMA, and a disabled MAC before setting single-frame bulk mode.
-It rechecks that state and requires the normal MCU response, calibration and
-network checks. Unknown or unstable state stops startup. The pinned package
-authenticates the local image only. Status 1 cannot authenticate the bytes
-already running on the adapter. Diagnostic uploads keep their cold-only gate.
+Air Home checks MCU status before loading firmware. An initial zero
+selects cold startup, with an independent check before upload. For an
+initial one, Home follows the [Linux MT7610 USB startup order](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c#L141-L155)
+and [WLAN and RF reset sequence](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/init.c#L40-L64).
+It requires the matched ASIC and MAC, ready clocks, disabled transmit and
+receive, idle DMA and MAC, and the same live control word immediately
+before reset. Only the observed Air GPIO configuration is eligible.
+Home asserts bits 2 and 3 of `0x80` together for 20 microseconds, releases
+both, waits another 20 microseconds and verifies the full word. No other
+bit changes. Each edge gets one USB transfer. An uncertain completion
+quarantines the endpoint. This leaves the USB controller, other devices
+and firmware loader alone.
+
+The `air-edimax-wlan` record reports the two edges, clock and identity
+readbacks and post-reset MCU state. Check it alongside `air-edimax-start`.
+After checking idle state again, Home distinguishes two warm outcomes.
+
+- `resident` at step 8 means the MCU remained running. As in the
+  [Linux firmware check](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb_mcu.c#L79-L91),
+  Home skips the download. It still requires the normal MCU response,
+  calibration and network checks. Status 1 cannot authenticate the
+  running bytes. The package pin authenticates only the local file.
+- `reload` at step 9 means the MCU read zero twice, five milliseconds
+  apart, after the pulse. The independent cold preparation rechecks
+  the stopped MCU before loading the pinned image in six chunks.
+
+Any unstable or unrecognized state stops startup. Diagnostic uploads
+keep their cold-only gate. The firmware log's `reset` flag refers to
+the firmware loader. Only the WLAN record describes the block reset.
 
 The packet-buffer clock can survive that restart too. Before the Air
 baseband table, resident firmware allows either the usual transition from
@@ -68,6 +87,16 @@ selects the board trim, checks the channel and verifies zero before
 DAC calibration. A `wifi-trim5-takeover` record with `normalized=1`
 and `final=0` distinguishes that transition from restoring an original
 zero. Cold and diagnostic starts keep the zero prerequisite.
+
+The [central RF initialization table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L11-L59)
+is sent unchanged. All 44 acknowledgments and independent reads must
+match the exact packet sequence. The measured cold readback for RF bank
+0 registers 5 through 7 is `00 00 00`. A second observed triplet,
+`47 39 01`, is eligible only after the WLAN pulse with resident firmware,
+trim `0x44`, transmit level control `0x2f2f1b1b` and all eight per-rate
+power words at zero. These observations never supply a write value.
+No other differences are accepted. The later channel, power, calibration
+and handback checks still apply.
 
 A failed Air Home handshake before key installation ends that Wi-Fi
 session. The driver can let the desktop continue offline only after it

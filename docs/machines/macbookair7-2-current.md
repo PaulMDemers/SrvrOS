@@ -145,15 +145,29 @@ before any antenna EFUSE transfer or antenna write. Offline Home
 returned after 616 frames. Ubuntu recovered with no one-shot pending
 and recovery `ae7b5048c0683033` intact.
 
-The [resident antenna path](../usb-wifi.md) preserves clock controls
-and verifies the resulting antenna fields. This session did not reach
-the RF probe. Whether RF bank 0 register 22 retains the board trim on
-this Air remains unmeasured. Physical acceptance requires one resident
-startup and both Settings cycles on the same boot. Keep the adapter
-attached and collect the warm exit even if Home opens offline.
-The earlier cold result stands.
+Release `89f91f8c5824528b` from `13441c376` passed all five antenna
+readbacks in session `000662a14826c0bb-00`. The clock request survived
+and `0x20` changed from `0x00e007c9` to `0x00e007ff`. The RF probe
+confirmed trim `0x44`. The MCU acknowledged all 44 central writes.
+RF bank 0 registers 5 through 7 read `47 39 01` in hex, where a cold
+boot read three zeros. All other words matched. Bank 5 stopped before
+the first transfer. The earlier MAC snapshot also showed inherited
+transmit level control `0x2f2f0505` and nonzero per-rate power settings.
+No connection request reached the driver. Offline Home handed back
+after 669 frames. Ubuntu recovered with no pending one-shot and
+`ae7b5048c0683033` intact.
 
-Build and check with `make air72-desktop test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
+The [warm startup sequence](../usb-wifi.md) now resets the idle WLAN
+and RF blocks before deciding whether to reuse or reload the firmware.
+The effect of this reset on the Air is unmeasured. For physical acceptance
+keep both USB devices attached and verify the two reset edges, stable
+identity and MCU state, both Settings cycles and normal handback in one
+warm session. Save the exit even if Home opens offline. The earlier cold
+result stands.
+
+Build and check with `make air72-desktop test-mt76-prepare test-mt76-rf-table test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
+For a focused replay during development, run
+`make build/tests/xhci-host && build/tests/xhci-host --wifi-air-warm`.
 Use `tools/wifi_firmware_package.py` to prepare the local firmware and license
 outside Git. On the Air, run
 `python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-edimax-package "$PACKAGE"`
@@ -164,7 +178,8 @@ available by omitting the package. Do not add a PMK or a startup journal.
 
 For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
 Keep the adapter powered. Check the returned `air-edimax-start` mode.
-A cold upload on restart establishes only the cold path.
+Initial mode `cold` establishes only the cold path. Mode `reload` with
+verified reset evidence is a warm start that needed fresh firmware.
 The supported target is the existing single WPA2 network on channel 161.
 The local prompt takes a hidden US-layout passphrase of 8–63 printable
 ASCII characters. Empty Return opens offline Home. The key only serves

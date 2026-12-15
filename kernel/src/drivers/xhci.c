@@ -540,6 +540,8 @@ struct xhci_wifi_mcu {
 
 struct xhci_wifi_firmware {
     bool ready, radio_reset_active, home_resident;
+    struct mt76_home_state home;
+    unsigned home_edges;
     unsigned radio_reset_writes;
     struct mt76_radio_prepare radio_reset;
     struct xhci_wifi_mcu mcu;
