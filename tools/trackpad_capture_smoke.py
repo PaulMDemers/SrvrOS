@@ -64,6 +64,7 @@ def main():
     parser.add_argument('--qemu',default='qemu-system-x86_64')
     parser.add_argument('--release',help='verify and boot this exact v10/v11/v12/v50 stage through GRUB')
     parser.add_argument('--workspace-table',choices=('mbr','gpt'),default='mbr')
+    parser.add_argument('--air62-scroll',action='store_true',help='Rehearse the staged v12 Air6,2 scrolling study')
     args=parser.parse_args()
     args.gestures |= args.desktop_io
     args.pointer |= args.gestures
@@ -78,6 +79,8 @@ def main():
         args.gestures=tap_typing or manifest['config_version'].startswith('ram-usb-v12-')
         args.pointer=args.gestures or manifest['config_version'].startswith('ram-usb-v11-')
         logs=root/'build/review'/f'trackpad-stage-{release}';logs.mkdir(parents=True,exist_ok=True)
+    if args.air62_scroll and not (stage and args.gestures and not tap_typing):
+        parser.error('--air62-scroll requires a staged v12 release')
     receipt=logs/'trackpad-result.json';receipt.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='srvros-trackpad-') as directory:
         temp=Path(directory); volume=temp/'volume.img'; disk=temp/'usb.img'
@@ -114,6 +117,9 @@ def main():
                 '-drive',f'if=none,id=stick,format=raw,file={disk}'+(',readonly=on' if readonly else ''),
                 '-device','usb-storage,drive=stick,bus=xhci.0','-serial',f'unix:{sockpath},server=on,wait=on',
                 '-display','none','-monitor','none','-no-reboot','-qmp',f'unix:{qmppath},server=on,wait=off']
+            if args.air62_scroll:
+                command+=['-smbios','type=1,manufacturer=Apple Inc.,product=MacBookAir6,,2',
+                          '-smbios','type=2,manufacturer=Apple Inc.,product=Mac-7DF21CB3ED6977E5']
             data=b''; qmp=None; reader=None; stop_reader=threading.Event()
             with (logs/f'trackpad-{label}-qemu.log').open('wb') as errors:
                 p=subprocess.Popen(command,stdout=errors,stderr=errors)
@@ -188,7 +194,18 @@ def main():
                                                 raise RuntimeError('Extended desktop workload failed/stalled')
                                             qmp.key('x'); qmp.key('backspace')
                                             qmp.mouse(6,0); qmp.mouse(-6,0)
-                                if not args.gestures:
+                                if args.air62_scroll:
+                                    assert b'display-profile: MacBookAir6,2 board=matched' in data
+                                    # Drag the study scrollbar to both ends. This validates
+                                    # client rendering, without simulating Apple reports.
+                                    qmp.mouse(612-24,209-56)
+                                    qmp.mouse(0,145,1)
+                                    wait(b'deskclient: scroll=1034')
+                                    qmp.mouse(0,-145)
+                                    wait(b'deskclient: scroll=0')
+                                    qmp.mouse(0,0,0)
+                                    qmp.mouse(24-612,56-209)
+                                if not args.gestures or args.air62_scroll:
                                     # QEMU's PS/2 device exercises the compositor independently
                                     # of the Apple counters. Click before and after moving the
                                     # window far enough that the two button targets are disjoint.
@@ -216,7 +233,7 @@ def main():
                                 qmp.stream.close(); qmp.sock.close()
                             wait(b'trackpad-test: ready for gestures')
                             if tap_typing: wait(b'trackpad-test: tap/typing console options=14')
-                            if args.gestures:
+                            if args.gestures and not args.air62_scroll:
                                 wait(b'TYPING: NOT YET (0 frames)   BROAD: NOT YET (0 frames)')
                                 # Trial typing can fill the buffer; Escape must clear it
                                 # before the exact keyboard check, without saving early.
@@ -246,6 +263,9 @@ def main():
         report=saved.read(f'srvros-work/trackpad-{run}.txt')
         complete=saved.read(f'srvros-work/trackpad-{run}.done')
         fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing},report,complete)
+        if args.air62_scroll:
+            assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']=='1'
+            assert fields['desktop_scroll_positive']==fields['desktop_scroll_negative']=='0'
         if tap_typing: assert fields['tap_typing_trial']=='INCOMPLETE' and fields['input_policy_options']=='14'
         if args.gestures: assert fields['gesture_trial']=='INCOMPLETE' and fields['gesture_scroll_events']=='0'
         if args.pointer: assert fields['desktop_exit']=='PASS' and fields['pointer_trial']=='INCOMPLETE'
@@ -287,7 +307,8 @@ def main():
         'manifest_sha256':staged_boot.digest(stage/'manifest.json') if stage else None,
         'exact_stage':bool(stage),'workspace_table':args.workspace_table,
         'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,
-        'emulated_click_drag_release':args.pointer and not args.gestures,
+        'emulated_click_drag_release':args.pointer and (not args.gestures or args.air62_scroll),
+        'air62_scrollbar_roundtrip':args.air62_scroll,
         'tap_typing_trial':fields.get('tap_typing_trial'),
         'desktop_exit':fields.get('desktop_exit'),'pointer_trial':fields.get('pointer_trial'),
         'gesture_trial':fields.get('gesture_trial'),

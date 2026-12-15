@@ -24,8 +24,9 @@ class CaptureTests(unittest.TestCase):
                 data = body + f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
                 with self.assertRaisesRegex(ValueError, 'identity mismatch'):
                     capture.validate_result(metadata, data, self.completion(data))
-        with self.assertRaisesRegex(ValueError, 'raw input or pointer only'):
-            capture.prepare('1234-ABCD', gestures=True, air62=True)
+        for option in ('desktop_io','tap_typing'):
+            with self.assertRaisesRegex(ValueError, 'raw input, pointer or scrolling'):
+                capture.prepare('1234-ABCD', air62=True, **{option:True})
 
     def test_physical_capture(self):
         fixtures=capture.boot.ROOT/'tools/fixtures'
@@ -54,6 +55,24 @@ class CaptureTests(unittest.TestCase):
             payload=data[:data.index(b'crc32=')].replace(old,new)
             altered=payload+f"crc32={binascii.crc32(payload)&0xffffffff}\ncomplete={self.metadata['run']}\n".encode()
             with self.assertRaises(ValueError): capture.validate_result(metadata,altered,self.completion(altered))
+    def test_air62_scroll_requires_both_directions_and_speed(self):
+        metadata=dict(self.metadata,pointer=True,gestures=True,model='MacBookAir6,2')
+        data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-scroll'])
+        def validate(body):
+            report=body+f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
+            return capture.validate_result(metadata,report,self.completion(report))['gesture_trial']
+        body=data.split(b'crc32=')[0]
+        self.assertEqual(validate(body),'EXERCISED')
+        for key in (b'desktop_scroll_positive=6',b'desktop_scroll_negative=5'):
+            one=body.replace(key,key[:-1]+b'0')
+            with self.assertRaises(ValueError): validate(one)
+            self.assertEqual(validate(one.replace(b'gesture_trial=EXERCISED',b'gesture_trial=INCOMPLETE')),'INCOMPLETE')
+            with self.assertRaises(ValueError): validate(body.replace(key+b'\n',b''))
+        for old,new in ((b'desktop_start_speed=4',b'desktop_start_speed=3'),
+                        (b'desktop_start_options=1',b'desktop_start_options=0'),
+                        (b'gesture_scroll_events=12',b'gesture_scroll_events=10')):
+            with self.assertRaises(ValueError): validate(body.replace(old,new))
+
     def test_gesture_measurements(self):
         metadata=dict(self.metadata,pointer=True,gestures=True)
         with self.assertRaises(ValueError): capture.validate_result(metadata,self.data,self.completion(self.data))

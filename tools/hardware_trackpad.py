@@ -35,8 +35,8 @@ AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171
 
 def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False):
     if air62:
-        if gestures or desktop_io or tap_typing:
-            raise ValueError("Air6,2 supports raw input or pointer only")
+        if desktop_io or tap_typing:
+            raise ValueError("Air6,2 supports raw input, pointer or scrolling")
         dmi = Path('/sys/class/dmi/id')
         if ((dmi/'product_name').read_text().strip() != 'MacBookAir6,2' or
                 (dmi/'board_name').read_text().strip() != 'Mac-7DF21CB3ED6977E5'):
@@ -63,6 +63,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     os.sync()
     print(f'Prepared trackpad capture {run}, release {release}')
     if desktop_io: print('Desktop waits for Space before starting USB work; follow the on-screen checklist.')
+    elif air62 and gestures: print('Scroll both ways over the numbered lines, click Text size, then drag the title bar. Escape opens save checks.')
     elif pointer: print('Desktop trial opens first: move, physical click/drag, type; Escape returns to save checks.')
     print('The guest waits for gestures and AaZz09 + Enter, saves the report, then halts.')
     return metadata
@@ -165,6 +166,16 @@ def validate_result(metadata,data,completion):
                     'gesture_max_touch_major','gesture_max_touch_minor'):
             if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')): raise ValueError('Invalid gesture measurement')
         exercised=fields.get('pointer_trial')=='EXERCISED' and int(fields['gesture_scroll_events'])>0
+        if metadata.get('model')=='MacBookAir6,2' or 'desktop_scroll_positive' in fields or 'desktop_scroll_negative' in fields:
+            if fields.get('desktop_start_speed')!='4' or fields.get('desktop_start_options')!='1':
+                raise ValueError('Expected speed 4 with acceleration')
+            directions = [fields.get('desktop_scroll_'+key,'') for key in ('positive','negative')]
+            if any(not re.fullmatch(r'[0-9]{1,20}',v) for v in directions):
+                raise ValueError('Invalid desktop scroll direction count')
+            positive,negative=map(int,directions)
+            if positive+negative>int(fields['gesture_scroll_events']):
+                raise ValueError('Vertical events exceed total scroll count')
+            exercised=exercised and positive>0 and negative>0
         if fields.get('gesture_trial')!=('EXERCISED' if exercised else 'INCOMPLETE'):
             raise ValueError('Inconsistent gesture trial')
     if metadata.get('tap_typing') or 'tap_typing_trial' in fields:
@@ -240,6 +251,8 @@ def collect(run):
     if 'desktop_held_motion' in fields:
         print(f"Desktop motion={fields['pointer_motion']} held={fields['desktop_held_motion']} button edges={fields['pointer_buttons']}")
     if metadata.get('pointer'): print(f"Pointer trial: {fields['pointer_trial']} (physical feel still needs user feedback)")
+    if 'desktop_scroll_positive' in fields:
+        print(f"Desktop vertical scroll events: positive={fields['desktop_scroll_positive']} negative={fields['desktop_scroll_negative']}")
     if metadata.get('gestures'): print(f"Gesture trial: {fields['gesture_trial']}; scroll events={fields['gesture_scroll_events']}; typing suppressed={fields['gesture_typing_suppressed']}; broad-contact suppressed={fields['gesture_palm_suppressed']}")
     if metadata.get('tap_typing'): print(f"Tap/typing trial: {fields['tap_typing_trial']}; primary taps={fields['tap_primary']}; secondary taps={fields['tap_secondary']}")
     return (not metadata.get('tap_typing') or fields['tap_typing_trial']=='EXERCISED') and fields['status']=='CAPTURED' and (not metadata.get('pointer') or fields['pointer_trial']=='EXERCISED') and (not metadata.get('gestures') or fields['gesture_trial']=='EXERCISED') and (not metadata.get('desktop_io') or result['desktop_io']['status']=='EXERCISED') and (not metadata.get('desktop_timing') or result['desktop_timing_gate']=='MET') and (not metadata.get('desktop_text') or result['desktop_text_gate']=='MET')
@@ -248,7 +261,7 @@ def collect(run):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('prepare','run','collect'))
-    parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw or pointer capture with USB identity checks')
+    parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer or scrolling capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
     parser.add_argument('--tap-typing',action='store_true',help='Explicit desktop tap-to-click and typing suppression trial')
     parser.add_argument('--gestures',action='store_true',help='Prepare scrolling and accidental-touch trial')

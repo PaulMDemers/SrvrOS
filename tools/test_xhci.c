@@ -1221,6 +1221,10 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
         buffer[54]=buffer[82]=10; buffer[42]=buffer[70]=160;
         e.parameter_low=(uint32_t)t->trb; dispatch_transfer_event(&e);
         assert(last_pointer.wheel_y==10 && !last_pointer.dx && !last_pointer.dy && t->scroll_events==1);
+        assert(t->scroll_positive==1 && !t->scroll_negative);
+        buffer[54]=buffer[82]=10; buffer[42]=buffer[70]=0;
+        e.parameter_low=(uint32_t)t->trb; dispatch_transfer_event(&e);
+        assert(last_pointer.wheel_y==-10 && !last_pointer.dx && !last_pointer.dy && t->scroll_events==2);
         buffer[23]=1; buffer[54]=10;
         e.parameter_low=(uint32_t)t->trb; e.status=(13u<<24)|(APPLE_TRACKPAD_REPORT_MAX-66);
         dispatch_transfer_event(&e); assert(last_pointer.buttons==1);
@@ -1278,6 +1282,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     xhci_trackpad_snapshot(&capture);
     assert(capture.vendor_id==0x05ac && capture.product_id==product &&
            capture.device_bcd==0x0171 && capture.report_type==3);
+    assert(capture.scroll_positive==gestures && capture.scroll_negative==gestures);
     assert(capture.held_motion==(pointer ? (gestures ? 2u : 1u) : 0u));
     assert(capture.found && capture.max_contacts==2 && capture.lifts==(gestures?5u:1u) && capture.errors==1);
     assert(capture.tap_primary==(gestures?1u:0u) && capture.tap_secondary==(gestures?1u:0u));
@@ -1289,6 +1294,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     t->pointer.tap_rejections.max_travel[TAP_REJECT_MOVEMENT]=96;
     bool armed=t->pointer.tap_armed;
     xhci_trackpad_reset_capture(); xhci_trackpad_snapshot(&capture);
+    assert(!capture.scroll_positive && !capture.scroll_negative);
     assert(t->pointer.tap_armed==armed);
     for(unsigned i=0;i<TAP_REJECT_COUNT;i++) {
         assert(!t->pointer.tap_rejections.count[i] && !t->pointer.tap_rejections.two_finger[i]);

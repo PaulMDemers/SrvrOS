@@ -216,6 +216,7 @@ struct xhci_trackpad_endpoint {
     uint32_t last_length,last_completion;
     struct apple_trackpad_frame frame;
     struct trackpad_pointer pointer;
+    uint64_t scroll_positive, scroll_negative;
     uint64_t scroll_events,typing_suppressed,palm_suppressed,typing_until;
     uint64_t drag_frames,drag_rebases,drag_handoffs,tap_primary,tap_secondary;
     uint32_t max_touch_major,max_touch_minor;
@@ -873,6 +874,8 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out) {
         out->contact_reports=t->contact_reports; out->button_reports=t->button_reports;
         out->lifts=t->lifts; out->malformed=t->malformed; out->errors=t->errors;
         out->keyboard_reports=d->hid_reports;
+        out->scroll_positive=t->scroll_positive;
+        out->scroll_negative=t->scroll_negative;
         out->scroll_events=t->scroll_events; out->typing_suppressed=t->typing_suppressed;
         out->palm_suppressed=t->palm_suppressed;
         out->tap_primary=t->tap_primary;out->tap_secondary=t->tap_secondary;
@@ -890,6 +893,7 @@ void xhci_trackpad_reset_capture(void) {
     uint64_t flags=event_irq_save();
     for (unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_trackpad_endpoint *t=&xhci.devices[i].trackpad;
+        t->scroll_positive=t->scroll_negative=0;
         t->scroll_events=t->typing_suppressed=t->palm_suppressed=0;
         t->drag_frames=t->drag_rebases=t->drag_handoffs=t->tap_primary=t->tap_secondary=0;
         t->pointer.tap_rejections=(struct trackpad_tap_rejections){0};
@@ -3792,6 +3796,8 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                         t->tap_primary+=motion.tap_buttons==1;t->tap_secondary+=motion.tap_buttons==2;
                     }
                     if (motion.wheel_x || motion.wheel_y) t->scroll_events++;
+                    if (motion.wheel_y>0) t->scroll_positive++;
+                    if (motion.wheel_y<0) t->scroll_negative++;
                     t->pointer_events++;
                     if (motion.dx || motion.dy) {
                         t->pointer_motion++;

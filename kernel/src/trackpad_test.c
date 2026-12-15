@@ -18,12 +18,12 @@
 static char report[8192];
 static unsigned used;
 static bool overflow;
-static bool measure_io,measure_policy;
+static bool measure_io,measure_policy,measure_scroll;
 static unsigned policy_options;
 static unsigned desktop_speed,desktop_options;
 
 static bool air62_speed_trial(bool board,const struct xhci_trackpad_capture *s) {
-    return board && s->pointer_enabled && !s->gestures_enabled;
+    return board && s->pointer_enabled && !measure_io && !measure_policy;
 }
 static struct latency_stats io_stats;
 static bool equal(const char *a,const char *b) {
@@ -93,7 +93,7 @@ static void build_report(const char *run,const char *release,const struct xhci_t
     bool keyboard=equal(input,"AaZz09") && s->keyboard_reports>keyboard_before && !dropped;
     field("format","srvros-trackpad-v1"); field("run",run); field("release",release);
     number("found",s->found); number("ready",s->ready); number("slot",s->slot);
-    if (!s->gestures_enabled && s->found) {
+    if ((!s->gestures_enabled || measure_scroll) && s->found) {
         number("usb_vendor",s->vendor_id); number("usb_product",s->product_id);
         number("usb_revision",s->device_bcd); number("report_type",s->report_type);
     }
@@ -121,7 +121,7 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         field("desktop_exit",desktop_exit==0?"PASS":"FAIL");
         bool exercised=coverage(s,keyboard) && desktop_exit==0 && s->pointer_motion &&
             s->pointer_buttons>=2 && !s->pointer_cancels && !s->pointer_queue_overflows;
-        if (!s->gestures_enabled) {
+        if (!s->gestures_enabled || measure_scroll) {
             number("desktop_start_speed",desktop_speed);
             number("desktop_start_options",desktop_options);
             number("desktop_held_motion",s->held_motion);
@@ -138,7 +138,13 @@ static void build_report(const char *run,const char *release,const struct xhci_t
             number("tap_primary",s->tap_primary);number("tap_secondary",s->tap_secondary);
             number("gesture_max_touch_major",s->max_touch_major);
             number("gesture_max_touch_minor",s->max_touch_minor);
-            field("gesture_trial",exercised && s->scroll_events?"EXERCISED":"INCOMPLETE");
+            bool scrolled=s->scroll_events!=0;
+            if (measure_scroll) {
+                number("desktop_scroll_positive",s->scroll_positive);
+                number("desktop_scroll_negative",s->scroll_negative);
+                scrolled=s->scroll_positive && s->scroll_negative;
+            }
+            field("gesture_trial",exercised && scrolled?"EXERCISED":"INCOMPLETE");
         }
     }
     if(measure_policy) {
@@ -176,7 +182,7 @@ static void screen(const char *run,const struct xhci_trackpad_capture *s,const c
         console_printf("Primary taps=%u secondary taps=%u typing-filter frames=%u\n\n",
             s->tap_primary,s->tap_secondary,s->typing_suppressed);
     }
-    if (s->gestures_enabled) {
+    if (s->gestures_enabled && !measure_scroll) {
         console_write("LIVE FILTER CHECKS - no timer; take your time\n");
         console_write("1. Hold A while brushing the pad lightly WITHOUT pressing it.\n");
         console_write("   TYPING should change to EXERCISED. Release A and lift fully.\n");
@@ -211,7 +217,7 @@ static void screen(const char *run,const struct xhci_trackpad_capture *s,const c
 }
 static void capture(const char *run,const char *release,bool desktop_io,bool policy) {
     measure_policy=policy;policy_options=0;
-    measure_io=false; io_stats=(struct latency_stats){0};
+    measure_scroll=false; measure_io=desktop_io; io_stats=(struct latency_stats){0};
     char request_path[80],result_path[80],done_path[80],request[64]; unsigned n=0;
     path(request_path,run,".req"); path(result_path,run,".txt"); path(done_path,run,".done");
     append(request,&n,"SRVROS-TRACKPAD-V1 "); append(request,&n,run); append(request,&n,"\n");
@@ -234,11 +240,11 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         while (mouse_scan(&stale)) {}
         console_write("trackpad-test: starting desktop; Escape returns to capture checks\n");
         char args[64]; unsigned arglen=0;
-        append(args,&arglen,desktop_io?"--io-test ":policy?"--tap-typing-test":snapshot.gestures_enabled?"--gesture-test":"--trackpad-test");
-        if (desktop_io) append(args,&arglen,run);
-        if(desktop_io) { measure_io=true; latency_reset(); }
-        /* Limit the speed experiment to the Air6,2 pointer study. */
         bool tune=air62_speed_trial(display_profile_is_air62_board(),&snapshot);
+        measure_scroll=tune && snapshot.gestures_enabled;
+        append(args,&arglen,measure_scroll?"--scroll-test":desktop_io?"--io-test ":policy?"--tap-typing-test":snapshot.gestures_enabled?"--gesture-test":"--trackpad-test");
+        if (desktop_io) append(args,&arglen,run);
+        if(desktop_io) latency_reset();
         unsigned previous_speed,previous_options;
         mouse_trackpad_get_settings(&previous_speed,&previous_options);
         if (tune) mouse_trackpad_settings(4,SRV_POINTER_ACCELERATION);
@@ -256,10 +262,11 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         unsigned speed;mouse_trackpad_get_settings(&speed,&policy_options);
         console_write("trackpad-test: tap/typing console options=14\n");
     }
-    /* v11 counts pointer activity only up to desktop exit. The console
+    /* Freeze v11 and Air6,2 scroll counts at desktop exit. The console
      * asks for more clicks and swipes, which must not satisfy that test. */
     uint64_t desktop_motion=snapshot.pointer_motion, desktop_edges=snapshot.pointer_buttons;
     uint64_t desktop_held=snapshot.held_motion;
+    uint64_t scroll=snapshot.scroll_events,positive=snapshot.scroll_positive,negative=snapshot.scroll_negative;
     screen(run,&snapshot,input);
     console_write("trackpad-test: ready for gestures\n");
     uint64_t redraw=timer_ticks();
@@ -284,7 +291,12 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     }
     xhci_trackpad_snapshot(&snapshot);
     dropped=keyboard_dropped_count()-dropped;
-    if (snapshot.pointer_enabled && !snapshot.gestures_enabled) {
+    if (measure_scroll) {
+        snapshot.scroll_events=scroll;
+        snapshot.scroll_positive=positive;
+        snapshot.scroll_negative=negative;
+    }
+    if (snapshot.pointer_enabled && (!snapshot.gestures_enabled || measure_scroll)) {
         snapshot.pointer_motion=desktop_motion;
         snapshot.pointer_buttons=desktop_edges;
         snapshot.held_motion=desktop_held;
@@ -312,7 +324,10 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         desktop_exit==0?"PASS":"FAIL",snapshot.pointer_motion,snapshot.pointer_buttons,snapshot.pointer_cancels);
     if (snapshot.pointer_enabled && !snapshot.gestures_enabled)
         console_printf("Desktop motion while pressed=%u\n",snapshot.held_motion);
-    if (snapshot.gestures_enabled) console_printf("Scroll events=%u typing-filter frames=%u broad-contact frames=%u\n",
+    if (measure_scroll)
+        console_printf("Desktop vertical scroll events  positive=%u negative=%u\n",
+            snapshot.scroll_positive,snapshot.scroll_negative);
+    else if (snapshot.gestures_enabled) console_printf("Scroll events=%u typing-filter frames=%u broad-contact frames=%u\n",
         snapshot.scroll_events,snapshot.typing_suppressed,snapshot.palm_suppressed);
     console_printf("Report: %s\nUSB unmounted: %s\n",saved?result_path:"SAVE_FAILED",unmounted?"yes":"NO");
     if (desktop_io) console_write("USB workload: Ubuntu must verify its result, input counts and saved payload.\n");

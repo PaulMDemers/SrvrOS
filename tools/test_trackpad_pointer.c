@@ -68,7 +68,26 @@ static void air62_pointer_study(void) {
         }
     }
 }
+static void accelerated_scroll(void) {
+    struct trackpad_pointer s={0};
+    struct trackpad_motion m;
+    struct apple_trackpad_frame f=frame(100,200,2,0);
+    f.contacts[1].x=400; f.contacts[1].y=500;
+    for (int i=0;i<4;i++) {
+        int dy=i==1 ? 160 : i==2 ? -160 : 0;
+        f.contacts[0].y+=dy; f.contacts[1].y+=dy;
+        if (i==3) f.count=1;
+        bool changed=trackpad_pointer_configured(&s,&f,true,false,1000000+i*10000,
+            4,SRV_POINTER_ACCELERATION,&m);
+        assert(changed==(dy!=0) && m.wheel_y==dy/16);
+        assert(!m.dx && !m.dy && !m.buttons && !m.tap_buttons && !m.wheel_x);
+    }
+    f.contacts[0].x+=160;
+    assert(trackpad_pointer_configured(&s,&f,true,false,1040000,4,SRV_POINTER_ACCELERATION,&m));
+    assert(m.dx==37 && !m.dy && !m.wheel_y);
+}
 static void acceleration(void) {
+    accelerated_scroll();
     air62_pointer_study();
     assert(timed_path(8,10000,40,3,true)==20); /* Precision below threshold. */
     assert(timed_path(160,10000,50,3,false)==500);

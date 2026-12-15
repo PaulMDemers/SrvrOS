@@ -4383,7 +4383,7 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError): boot.stage(desktop_io=True)
     def test_compact_trackpad_selects_matching_image(self):
         args = dict(workspace_volume="1234abcd", trackpad_run="0123456789abcdef", compact_trackpad=True)
-        for option in ("gestures", "desktop_io", "tap_typing"):
+        for option in ("desktop_io", "tap_typing"):
             with self.assertRaises(ValueError):
                 boot.stage(**args, **{option: True})
         with self.assertRaises(ValueError):
@@ -4404,6 +4404,12 @@ class InstallTests(unittest.TestCase):
             directory = self.stage / boot.stage(**args, pointer=True)
         self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
         self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v11-trackpad-1234abcd-0123456789abcdef")
+
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory = self.stage / boot.stage(**args, pointer=True, gestures=True)
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v12-trackpad-1234abcd-0123456789abcdef")
 
     def test_trackpad_profile_roundtrip_and_conflicts(self):
         version='ram-usb-v10-trackpad-37d8c5d0-0123456789abcdef'

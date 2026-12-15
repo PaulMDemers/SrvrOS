@@ -449,6 +449,16 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
             "   Lift completely, then check normal movement, clicking, dragging and resizing.",
             "4. Press Escape for live filter counters and the final save instructions."
         };
+        const char *scroll_steps[]={
+            "Two-finger scrolling  /  Pointer speed 4 with acceleration",
+            "1. Move the pointer over the numbered lines in Type study.",
+            "2. Slide two fingers UP together without pressing. Watch the lines move.",
+            "3. Reverse direction. Try short strokes and a long swipe each way.",
+            "4. Lift both fingers. Check for cursor jumps or continued scrolling.",
+            "5. Type a few letters and physically click Text size. Check precise aiming.",
+            "6. Press and drag the title bar with one finger. Release and move again.",
+            "7. Press Escape for the final input checks and USB save."
+        };
         const char *tap_steps[]={
             "Tap-to-click and typing suppression - both enabled",
             "1. Lightly tap Text size with one finger; it should activate once. Do not press.",
@@ -470,7 +480,7 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
             s->io_check[0]?s->io_check:"   Complete all coverage counters below before Escape."
         };
         for (unsigned i=0;i<sizeof(steps)/sizeof(*steps);i++)
-            desk_text(c,&desk_font_16,40,y+12+24*i,s->trackpad_trial==4?tap_steps[i]:s->trackpad_trial==3?io_steps[i]:steps[i],i?0x354352:0x252a30);
+            desk_text(c,&desk_font_16,40,y+12+24*i,s->trackpad_trial==5?scroll_steps[i]:s->trackpad_trial==4?tap_steps[i]:s->trackpad_trial==3?io_steps[i]:steps[i],i?0x354352:0x252a30);
     }
     for(int n=0;n<desktop_capacity(s);n++) {
         const struct desktop_window *w=desktop_window_at(s,order[n]);

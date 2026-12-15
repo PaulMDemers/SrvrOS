@@ -216,3 +216,33 @@ movement at speed 4 with acceleration for this study. The exact swipe count,
 click targeting and drag release were not separately reported. The operator
 did not check the final USB unmount and halt messages. Keep speed 4 with
 acceleration as the comparison setting for subsequent pointer work.
+
+## Two-finger scrolling study
+
+Start from `bc42bf4b4` with unchanged companion pins. Scope covers the Air6,2
+v12 desktop study, vertical wheel counts, desktop instructions, compact
+staging and collection. Keep the existing Type 3 decoder and USB transport.
+Use the speed 4 accelerated study as the pointer baseline.
+
+Build `build/kernel/srvros.elf` and `build/trackpad-pointer/initramfs.tar`.
+With the verified workspace mounted, prepare one request using
+`python3 tools/hardware_trackpad.py prepare --air62 --gestures --uuid <UUID>`.
+Rehearse the exact release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt --air62-scroll`.
+The VM uses matching SMBIOS identifiers and an emulated mouse to move the
+scrollbar both ways, click and drag. Apple event counts must stay zero.
+Keep the console recovery entry with `--keep-previous`.
+
+On the physical desktop, position the cursor over the numbered lines.
+Slide two fingers up together without clicking, reverse direction and
+try both short and long strokes. Check that the text follows the fingers
+and that the cursor stays still. Lift both, check one-finger aiming, type
+a few letters, physically click Text size and drag the title bar. Release
+and move again. Press Escape and follow the capture prompts. Record the
+unmount status and expected halt before restarting manually.
+
+Collect the matching run as above. The Air6,2 collector requires speed 4,
+acceleration only, and desktop vertical input in both directions for an
+exercised gesture result. The counts exclude the console swipes after
+Escape. The operator must still verify direction, smoothness, cursor
+stability and click/drag behavior. Tap-to-click is disabled.

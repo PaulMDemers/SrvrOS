@@ -37,7 +37,17 @@ int main(int argc,char **argv) {
     assert(strstr(report,"desktop_start_speed=4\ndesktop_start_options=1\n"));
     if (argc>1 && strcmp(argv[1],"--dump-pointer")==0) { fwrite(report,1,used,stdout); return 0; }
     s.gestures_enabled=true; s.scroll_events=12;
-    assert(!air62_speed_trial(true,&s));
+    assert(air62_speed_trial(true,&s) && !air62_speed_trial(false,&s));
+    measure_io=true; assert(!air62_speed_trial(true,&s)); measure_io=false;
+    measure_policy=true; assert(!air62_speed_trial(true,&s)); measure_policy=false;
+    measure_scroll=true; s.scroll_positive=6;
+    build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
+    assert(strstr(report,"gesture_trial=INCOMPLETE\n"));
+    s.scroll_negative=5;
+    build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
+    assert(!overflow && strstr(report,"gesture_trial=EXERCISED\n"));
+    if (argc>1 && strcmp(argv[1],"--dump-scroll")==0) { fwrite(report,1,used,stdout); return 0; }
+    measure_scroll=false;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"gesture_trial=EXERCISED\n"));
     if (argc>1 && strcmp(argv[1],"--dump-policy")!=0) { fwrite(report,1,used,stdout); return 0; }
