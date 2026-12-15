@@ -269,6 +269,8 @@ def main():
         fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing},report,complete)
         if args.air62_scroll:
             assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']==('15' if tap_typing else '1')
+            if tap_typing and 'desktop_vertical_commits' in fields:
+                assert fields['desktop_vertical_commits']==fields['desktop_tap_pending_frames']==fields['desktop_typing_two_frames']=='0'
             if tap_typing: assert fields['desktop_secondary_presses']==fields['tap_primary']==fields['tap_secondary']=='0'
             assert fields['desktop_scroll_positive']==fields['desktop_scroll_negative']=='0'
         if tap_typing: assert fields['tap_typing_trial']=='INCOMPLETE' and fields['input_policy_options']==('15' if args.air62_scroll else '14')

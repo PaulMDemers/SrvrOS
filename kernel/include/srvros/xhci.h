@@ -24,6 +24,7 @@ struct xhci_trackpad_sample {
 };
 struct xhci_trackpad_capture {
     bool found, ready, pending, pointer_enabled, gestures_enabled;
+    uint64_t vertical_commits, tap_pending_frames, typing_two_frames;
     uint64_t scroll_positive, scroll_negative, secondary_presses;
     uint64_t scroll_events, typing_suppressed, palm_suppressed;
     uint64_t drag_frames, drag_rebases, drag_handoffs, tap_primary, tap_secondary;
@@ -255,6 +256,7 @@ void xhci_set_network_enabled(bool enabled);
 void xhci_set_storage_writable(bool writable);
 void xhci_set_trackpad_capture(bool enabled);
 void xhci_set_trackpad_pointer(bool enabled);
+void xhci_set_vertical_study(bool enabled);
 void xhci_set_trackpad_gestures(bool enabled);
 /* Exclusive boot-owner entry: repeated calls preserve existing DMA records. */
 void xhci_init(void);

@@ -216,6 +216,7 @@ struct xhci_trackpad_endpoint {
     uint32_t last_length,last_completion;
     struct apple_trackpad_frame frame;
     struct trackpad_pointer pointer;
+    uint64_t vertical_commits, tap_pending_frames, typing_two_frames;
     uint64_t scroll_positive, scroll_negative, secondary_presses;
     uint64_t scroll_events,typing_suppressed,palm_suppressed,typing_until;
     uint64_t drag_frames,drag_rebases,drag_handoffs,tap_primary,tap_secondary;
@@ -815,6 +816,8 @@ void xhci_set_network_enabled(bool enabled) { network_enabled=enabled; }
 static bool storage_writable;
 void xhci_set_storage_writable(bool writable) { storage_writable = writable; }
 static bool trackpad_capture,trackpad_pointer_enabled,trackpad_gestures;
+static bool vertical_study;
+void xhci_set_vertical_study(bool enabled) { vertical_study=enabled; }
 void xhci_set_trackpad_gestures(bool enabled) { trackpad_gestures=enabled; }
 void xhci_set_trackpad_pointer(bool enabled) { trackpad_pointer_enabled=enabled; }
 void xhci_set_trackpad_capture(bool enabled) { trackpad_capture=enabled; }
@@ -875,6 +878,9 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out) {
         out->lifts=t->lifts; out->malformed=t->malformed; out->errors=t->errors;
         out->keyboard_reports=d->hid_reports;
         out->secondary_presses=t->secondary_presses;
+        out->vertical_commits=t->vertical_commits;
+        out->tap_pending_frames=t->tap_pending_frames;
+        out->typing_two_frames=t->typing_two_frames;
         out->scroll_positive=t->scroll_positive;
         out->scroll_negative=t->scroll_negative;
         out->scroll_events=t->scroll_events; out->typing_suppressed=t->typing_suppressed;
@@ -894,6 +900,7 @@ void xhci_trackpad_reset_capture(void) {
     uint64_t flags=event_irq_save();
     for (unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_trackpad_endpoint *t=&xhci.devices[i].trackpad;
+        t->vertical_commits=t->tap_pending_frames=t->typing_two_frames=0;
         t->secondary_presses=t->scroll_positive=t->scroll_negative=0;
         t->scroll_events=t->typing_suppressed=t->palm_suppressed=0;
         t->drag_frames=t->drag_rebases=t->drag_handoffs=t->tap_primary=t->tap_secondary=0;
@@ -3782,8 +3789,12 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                 uint64_t sample_us=timer_monotonic_us();
                 bool typing=sample_us<t->typing_until ||
                     (device->keyboard_state.repeat_usage && !(device->keyboard_state.previous_report[0]&0xdd));
+                t->pointer.vertical_study=vertical_study;
                 bool changed=trackpad_pointer_configured(&t->pointer,&t->frame,trackpad_gestures,typing,
                     sample_us,speed,options,&motion);
+                t->vertical_commits+=motion.vertical_commit;
+                t->tap_pending_frames+=t->frame.count==2 && t->pointer.tap_armed;
+                t->typing_two_frames+=t->frame.count==2 && motion.typing_suppressed;
                 t->typing_suppressed+=motion.typing_suppressed;
                 t->palm_suppressed+=motion.palm_suppressed;
                 t->drag_frames+=motion.two_finger_drag;t->drag_rebases+=motion.drag_rebased;

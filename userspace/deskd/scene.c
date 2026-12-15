@@ -6,6 +6,16 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Count delivered events. The input queue can merge samples, so native
+ * report counts remain separate. Positive Y follows upward finger travel. */
+void desktop_scroll_feedback(struct desktop_scene *s,struct desktop_scroll_trial *trial,int wheel_y,int secondary) {
+    if(wheel_y>0) trial->up++;
+    if(wheel_y<0) trial->down++;
+    if(secondary) trial->secondary++;
+    snprintf(s->notice,sizeof(s->notice),"Scroll up %u    Down %u    Secondary clicks %u    %s",
+        trial->up,trial->down,trial->secondary,trial->up && trial->down?"Both directions seen":"Try both directions");
+}
+
 unsigned desktop_resize_hit(struct desk_rect r,int x,int y) {
     /* The client and titlebar remain entirely interactive. Corners extend along
      * both outside edges, providing a larger target without stealing controls. */
@@ -460,14 +470,14 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
             "7. Press Escape for the final input checks and USB save."
         };
         const char *air62_tap_steps[]={
-            "Tap and typing checks  /  Speed 4 with acceleration",
-            "1. Lightly tap Text size once with one finger. Check for one change.",
-            "2. Tap with two fingers together. Check the secondary count below.",
-            "3. Press down with two fingers and release. Count should rise again.",
-            "4. Hold A and brush the pad lightly. Look for unwanted motion or clicks.",
-            "5. Release A, lift fully and wait a second. Move and scroll both ways.",
-            "6. Physically click Text size, then press and drag the title bar. Release.",
-            "7. Press Escape for the final input checks and USB save."
+            "Two-finger scrolling with taps enabled  /  Speed 4 with acceleration",
+            "1. Aim over the numbered lines. Slide two fingers UP without pressing.",
+            "2. Slide DOWN. Try long and short strokes. Check both counts below.",
+            "3. Watch for unwanted clicks. Lightly tap Text size with one finger.",
+            "4. Tap with two fingers, then press with two. Expect two secondary clicks.",
+            "5. Hold A and brush the pad. Release A, lift fully and wait a second.",
+            "6. Scroll both ways again. Physically click Text size and drag the title bar.",
+            "7. Check for both directions below. Escape opens the save checks."
         };
         const char *tap_steps[]={
             "Tap-to-click and typing suppression - both enabled",

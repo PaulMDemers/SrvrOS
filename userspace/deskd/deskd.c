@@ -3077,7 +3077,7 @@ int main(int argc,char **argv) {
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
-    unsigned secondary_clicks=0;
+    struct desktop_scroll_trial scroll_trial={0};
     int air62_taps=argc==2 && strcmp(argv[1],"--air62-tap-test")==0;
     int tap_typing=argc==2 && strcmp(argv[1],"--tap-typing-test")==0;
     int io_mode=argc==3 && strcmp(argv[1],"--io-test")==0 && desk_trial_run_valid(argv[2]);
@@ -3132,7 +3132,10 @@ int main(int argc,char **argv) {
         (argc==2 && strcmp(argv[1],"--trackpad-test")==0);
     if(tap_typing || air62_taps) {
         unsigned options=SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING;
-        if(air62_taps) options|=SRV_POINTER_ACCELERATION;
+        if(air62_taps) {
+            options|=SRV_POINTER_ACCELERATION;
+            desktop_scroll_feedback(&s.scene,&scroll_trial,0,0);
+        }
         if(gui_pointer_config(air62_taps?4:3,options)!=0) {
             gfx_console_mute(0);desk_pixels_free(pixels,width*scale,height*scale);return 1;
         }
@@ -3959,11 +3962,14 @@ int main(int argc,char **argv) {
                 cursor_damage(&s);
             }
             if (s.trace && !apps) desk_log("deskd: pointer x=%d y=%d buttons=%u\n",x,y,(unsigned)e.buttons);
-            if(air62_taps && (e.buttons&MOUSE_RIGHT) && !(buttons&MOUSE_RIGHT) && !(e.flags&MOUSE_CANCEL)) {
-                snprintf(s.scene.notice,sizeof(s.scene.notice),"Secondary clicks: %u",++secondary_clicks);
+            bool secondary=air62_taps && (e.buttons&MOUSE_RIGHT) && !(buttons&MOUSE_RIGHT) && !(e.flags&MOUSE_CANCEL);
+            if(air62_taps && (e.wheel_y || secondary)) {
+                desktop_scroll_feedback(&s.scene,&scroll_trial,e.wheel_y,secondary);
                 desk_damage_add(&s.damage,(struct desk_rect){0,height-40,width,40});
-                desk_log("deskd: secondary click %u\n",secondary_clicks);
-                s.context_down=1;
+                if(secondary) {
+                    desk_log("deskd: secondary click %u\n",scroll_trial.secondary);
+                    s.context_down=1;
+                }
             }
             if(s.context_down) {
                 if(!e.buttons || (e.flags&MOUSE_CANCEL)) { s.context_down=0;s.pointer_blocked=0; }

@@ -154,6 +154,9 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         bool exercised=gesture_exercised && s->tap_primary && s->typing_suppressed;
         if (measure_scroll) {
             number("desktop_secondary_presses",s->secondary_presses);
+            number("desktop_vertical_commits",s->vertical_commits);
+            number("desktop_tap_pending_frames",s->tap_pending_frames);
+            number("desktop_typing_two_frames",s->typing_two_frames);
             exercised=exercised && s->tap_secondary && s->secondary_presses &&
                 desktop_speed==4 && desktop_options==15 && policy_options==15;
         } else exercised=exercised && policy_options==14;
@@ -254,7 +257,9 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         if (tune) mouse_trackpad_settings(4,SRV_POINTER_ACCELERATION |
             (policy ? SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING : 0));
         mouse_trackpad_get_settings(&desktop_speed,&desktop_options);
+        if (measure_scroll && policy) xhci_set_vertical_study(true);
         desktop_exit=process_run_elf_args("/fat/bin/deskd",args)?0:-1;
+        if (measure_scroll && policy) xhci_set_vertical_study(false);
         if (tune) mouse_trackpad_settings(previous_speed,previous_options);
         if(desktop_io) { latency_snapshot(&io_stats); latency_stop(); }
         while (keyboard_scan_char(&c)) {}
@@ -273,6 +278,8 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     uint64_t desktop_motion=snapshot.pointer_motion, desktop_edges=snapshot.pointer_buttons;
     uint64_t primary=snapshot.tap_primary,secondary=snapshot.tap_secondary;
     uint64_t presses=snapshot.secondary_presses,suppressed=snapshot.typing_suppressed;
+    uint64_t commits=snapshot.vertical_commits,pending=snapshot.tap_pending_frames;
+    uint64_t typing_two=snapshot.typing_two_frames;
     uint64_t desktop_held=snapshot.held_motion;
     uint64_t scroll=snapshot.scroll_events,positive=snapshot.scroll_positive,negative=snapshot.scroll_negative;
     screen(run,&snapshot,input);
@@ -301,6 +308,8 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     dropped=keyboard_dropped_count()-dropped;
     if (measure_scroll) {
         if (measure_policy) {
+            snapshot.vertical_commits=commits; snapshot.tap_pending_frames=pending;
+            snapshot.typing_two_frames=typing_two;
             snapshot.tap_primary=primary; snapshot.tap_secondary=secondary;
             snapshot.secondary_presses=presses; snapshot.typing_suppressed=suppressed;
         }

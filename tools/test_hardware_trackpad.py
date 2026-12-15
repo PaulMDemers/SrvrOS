@@ -81,7 +81,7 @@ class CaptureTests(unittest.TestCase):
         altered=payload+f"crc32={binascii.crc32(payload)&0xffffffff}\ncomplete={self.metadata['run']}\n".encode()
         with self.assertRaises(ValueError): capture.validate_result(metadata,altered,self.completion(altered))
     def test_air62_tap_typing(self):
-        metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2')
+        metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,vertical_study=True,model='MacBookAir6,2')
         data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-air62-policy'])
         def validate(body):
             report=body+f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
@@ -92,6 +92,9 @@ class CaptureTests(unittest.TestCase):
                     b'desktop_start_options=15',b'input_policy_options=15',b'desktop_scroll_positive=6'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 validate(body.replace(key,key[:-1]+b'0'))
+        for key in (b'desktop_vertical_commits=2',b'desktop_tap_pending_frames=4',b'desktop_typing_two_frames=1'):
+            with self.assertRaises(ValueError): validate(body.replace(key,key[:-1]+b'99'))
+            with self.assertRaises(ValueError): validate(body.replace(key+b'\n',b''))
         for value in (b'', b'desktop_secondary_presses=3\n'):
             with self.assertRaises(ValueError): validate(body.replace(b'desktop_secondary_presses=1\n',value))
 

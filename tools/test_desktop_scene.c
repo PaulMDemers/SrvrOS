@@ -186,7 +186,22 @@ static void native_density_scene(void) {
     free(source_b);free(source_a);free(b);free(a);
     puts("desktop-scene-density: PASS 2x tiled and partial redraw, mixed fronts, physical stride guards");
 }
+static void scroll_feedback(void) {
+    struct desktop_scene scene={0};
+    struct desktop_scroll_trial trial={0};
+    desktop_scroll_feedback(&scene,&trial,0,0);
+    assert(strstr(scene.notice,"Try both directions"));
+    desktop_scroll_feedback(&scene,&trial,-48,0);
+    desktop_scroll_feedback(&scene,&trial,-1,0);
+    assert(!trial.up && trial.down==2 && strstr(scene.notice,"Try both directions"));
+    desktop_scroll_feedback(&scene,&trial,4,0);
+    desktop_scroll_feedback(&scene,&trial,0,1);
+    assert(trial.up==1 && trial.down==2 && trial.secondary==1);
+    assert(strstr(scene.notice,"Both directions seen"));
+}
+
 int main(void) {
+    scroll_feedback();
     for (unsigned i=0;i<310*260;i++) front[i]=i;
     struct desktop_scene s={.focus=1,.cursor_x=195,.cursor_y=180};
     s.windows[0]=(struct desktop_window){.frame={-5,45,500,350},.pixels=front,

@@ -1248,6 +1248,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
         assert(t->drag_frames==3 && t->drag_rebases==2 && !t->drag_handoffs);
     }
     if(gestures) {
+        xhci_set_vertical_study(true);
         /* Full Apple reports complete one primary and one secondary tap. */
         e.parameter_low=(uint32_t)t->trb;e.status=(13u<<24)|(APPLE_TRACKPAD_REPORT_MAX-38);
         dispatch_transfer_event(&e);test_pointer_options=SRV_POINTER_TAPS;test_time_step=20000;
@@ -1261,6 +1262,8 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
             dispatch_transfer_event(&e);
             assert(tap_injected==before+1 && last_tap==contacts && !last_pointer.buttons && d->bulk_pending);
         }
+        assert(t->pointer.vertical_study && t->tap_pending_frames==1);
+        xhci_set_vertical_study(false);
         assert(!t->secondary_presses && t->tap_primary==1 && t->tap_secondary==1);test_pointer_options=0;test_time_step=1000;
         /* Physical secondary press survives one finger lifting, even with
          * tapping disabled, while bulk transport remains active. */
@@ -1282,6 +1285,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     xhci_trackpad_snapshot(&capture);
     assert(capture.vendor_id==0x05ac && capture.product_id==product &&
            capture.device_bcd==0x0171 && capture.report_type==3);
+    assert(capture.tap_pending_frames==gestures && !capture.vertical_commits);
     assert(capture.secondary_presses==gestures);
     assert(capture.scroll_positive==gestures && capture.scroll_negative==gestures);
     assert(capture.held_motion==(pointer ? (gestures ? 2u : 1u) : 0u));
@@ -1295,6 +1299,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     t->pointer.tap_rejections.max_travel[TAP_REJECT_MOVEMENT]=96;
     bool armed=t->pointer.tap_armed;
     xhci_trackpad_reset_capture(); xhci_trackpad_snapshot(&capture);
+    assert(!capture.tap_pending_frames && !capture.vertical_commits && !capture.typing_two_frames);
     assert(!capture.secondary_presses && !capture.scroll_positive && !capture.scroll_negative);
     assert(t->pointer.tap_armed==armed);
     for(unsigned i=0;i<TAP_REJECT_COUNT;i++) {

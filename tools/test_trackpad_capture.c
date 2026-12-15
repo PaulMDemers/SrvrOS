@@ -51,7 +51,7 @@ int main(int argc,char **argv) {
     s.tap_primary=2; s.tap_secondary=1; s.typing_suppressed=3;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"tap_typing_trial=INCOMPLETE\n"));
-    s.secondary_presses=1;
+    s.secondary_presses=1; s.vertical_commits=2; s.tap_pending_frames=4; s.typing_two_frames=1;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(!overflow && strstr(report,"tap_typing_trial=EXERCISED\n"));
     if (argc>1 && strcmp(argv[1],"--dump-air62-policy")==0) { fwrite(report,1,used,stdout); return 0; }

@@ -34,6 +34,8 @@ struct trackpad_pointer {
     unsigned tap_options;
     uint64_t tap_start_us,tap_last_us,tap_release_us;
     int32_t tap_x[2],tap_y[2];
+    bool vertical_study;
+    int32_t prior_travel_y[2];
     int32_t drag_x[2],drag_y[2],drag_anchor_x[2],drag_anchor_y[2];
     struct trackpad_tap_rejections tap_rejections;
 };
@@ -42,6 +44,7 @@ struct trackpad_motion {
     int32_t wheel_x,wheel_y;
     bool palm_suppressed,typing_suppressed;
     bool two_finger_drag,drag_rebased,drag_handoff;
+    bool vertical_commit;
     uint8_t tap_buttons; /* Completed click pulse: deliver press/release atomically. */
 };
 /* Legacy fixed 16 native units/pixel. No acceleration,

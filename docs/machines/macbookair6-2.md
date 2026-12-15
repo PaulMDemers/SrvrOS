@@ -326,3 +326,36 @@ Combined coverage remains incomplete. Three scroll events included only
 one negative and zero positive vertical events. Repeat both directions
 over the numbered lines before Escape and watch for unintended taps.
 Keep the previous v12 scrolling result separate from this run.
+
+## Vertical reversal investigation
+
+From `6e070bf37` with unchanged pins, compare the v12 and v50 runs.
+Scope is the Air6,2 attended v50 trial, two-contact movement arbitration,
+diagnostic counts, desktop feedback and tests. Keep the current pointer
+profile, taps, physical clicks, drag, scrolling and typing filter enabled.
+
+A modeled pair moving together in 32-unit steps at 10 ms intervals gave
+the same result in either direction. With options 15, lifts at 64, 96 or
+128 native units produced a secondary tap and no wheel movement. At 160
+only the final 32 units reached the wheel. The first tap candidate had
+discarded earlier deltas. The physical report contains individual examples,
+not a sequence, so the reason for that run's missing direction is unresolved.
+
+For the Air6,2 tap study only, recognize vertical travel when both fingers
+move in the same direction from their anchors, each at least 64 units,
+with at least 16 units already traveled and another 16 on this sample.
+Vertical displacement must dominate lateral motion on each contact.
+Emit the net vertical travel once, keep the fractional remainder and cancel
+the tap until lift. Preserve the original settling rule for isolated jitter.
+The modeled 64/96/128/160 strokes now give 4/6/8/10 wheel units with
+opposite signs and no tap. This is a provisional study threshold.
+
+Use the v50 preparation, exact rehearsal and collection steps above. Start
+over the numbered lines before typing. Slide up then down, reverse without
+lifting and repeat with separate short strokes. Verify line movement and
+both live counts with no extra secondary click. Repeat after the typing
+check, full lift and one second of rest. Save even if a direction is missing.
+The footer counts delivered events, which can be coalesced. Native evidence
+still requires both signs before Escape. The new report records starts
+recognized from tap candidates, frames pending a tap decision and two-contact
+frames filtered during typing. These counts cannot identify user intent.

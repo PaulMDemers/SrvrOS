@@ -58,6 +58,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     metadata = {'run':run,'volume':volume,'release':release,'boot_manifest':manifest,'tap_typing':tap_typing,'pointer':pointer,'gestures':gestures,'desktop_io':desktop_io,'desktop_timing':desktop_io,'desktop_text':desktop_io,'desktop_timeline':desktop_io}
     if air62:
         metadata['model'] = 'MacBookAir6,2'
+        if tap_typing: metadata['vertical_study']=True
     host.sync_file(target/'manifest.json',(json.dumps(metadata,indent=2)+'\n').encode())
     host.sync_file(RUNS/'latest',(run+'\n').encode())
     os.sync()
@@ -184,6 +185,13 @@ def validate_result(metadata,data,completion):
             if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')): raise ValueError('Invalid tap/typing measurement')
         exercised=fields.get('gesture_trial')=='EXERCISED' and int(fields['tap_primary'])>0 and int(fields['gesture_typing_suppressed'])>0
         if metadata.get('model')=='MacBookAir6,2' or 'desktop_scroll_positive' in fields:
+            if metadata.get('vertical_study') or 'desktop_vertical_commits' in fields:
+                limits={'desktop_vertical_commits':positive+negative,
+                        'desktop_tap_pending_frames':int(fields['contact_reports']),
+                        'desktop_typing_two_frames':int(fields['gesture_typing_suppressed'])}
+                for key,limit in limits.items():
+                    if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')) or int(fields[key])>limit:
+                        raise ValueError('Invalid scroll diagnostics: '+key)
             presses=fields.get('desktop_secondary_presses','')
             if not re.fullmatch(r'[0-9]{1,20}',presses) or 2*int(presses)>int(fields['pointer_buttons']):
                 raise ValueError('Invalid physical secondary press count')
@@ -262,6 +270,8 @@ def collect(run):
     if 'desktop_scroll_positive' in fields:
         print(f"Desktop vertical scroll events: positive={fields['desktop_scroll_positive']} negative={fields['desktop_scroll_negative']}")
     if metadata.get('gestures'): print(f"Gesture trial: {fields['gesture_trial']}; scroll events={fields['gesture_scroll_events']}; typing suppressed={fields['gesture_typing_suppressed']}; broad-contact suppressed={fields['gesture_palm_suppressed']}")
+    if metadata.get('vertical_study'):
+        print(f"Vertical starts from taps={fields['desktop_vertical_commits']}, pending frames={fields['desktop_tap_pending_frames']}, typing-filtered pairs={fields['desktop_typing_two_frames']}")
     if metadata.get('tap_typing'): print(f"Tap/typing trial: {fields['tap_typing_trial']}; primary taps={fields['tap_primary']}; secondary taps={fields['tap_secondary']}")
     return (not metadata.get('tap_typing') or fields['tap_typing_trial']=='EXERCISED') and fields['status']=='CAPTURED' and (not metadata.get('pointer') or fields['pointer_trial']=='EXERCISED') and (not metadata.get('gestures') or fields['gesture_trial']=='EXERCISED') and (not metadata.get('desktop_io') or result['desktop_io']['status']=='EXERCISED') and (not metadata.get('desktop_timing') or result['desktop_timing_gate']=='MET') and (not metadata.get('desktop_text') or result['desktop_text_gate']=='MET')
 
