@@ -262,6 +262,12 @@ def verify_workspace(stick, volume, acceleration):
         expected=expected.replace(b"srvros-desktop-v2",b"srvros-desktop-v3")+b"disable_while_typing=0\n"
     if actual.startswith(b"srvros-desktop-v4\n"):
         expected=expected.replace(b"srvros-desktop-v3",b"srvros-desktop-v4")+b"tap_to_click=1\ntwo_finger_tap=1\n"
+    if actual.startswith(b"srvros-desktop-v8\n"):
+        expected = expected.replace(b"srvros-desktop-v2", b"srvros-desktop-v8") + (
+            b"disable_while_typing=0\ntap_to_click=1\ntwo_finger_tap=1\n"
+            b"theme_accent=0\nglass_level=1\ntheme_style=0\n"
+            b"display_scale=1\ndisplay_width=0\ndisplay_height=0\n"
+            b"cursor_icon=0\ncursor_scale=100\n")
     assert actual==expected, (actual,expected)
     return fixture
 
