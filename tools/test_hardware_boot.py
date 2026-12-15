@@ -2652,6 +2652,25 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(desktop_volume='6ada85bb',desktop_sensors=True)
 
+    def test_basic_pro121_display(self):
+        for conflict in ('pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_display=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_display=True)
+            version='ram-usb-v1-pro121-display-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
     def test_basic_pro121_power_profile(self):
         for kwargs in ({}, {'desktop_volume':'6ada85bb','desktop_audio':True},
                        {'desktop_volume':'6ada85bb','desktop_battery':True},

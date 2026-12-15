@@ -19,7 +19,7 @@ STATUSES = {'observed','invalid','identity-refused','access-refused','framebuffe
 TEXT = {'status', 'ownership', 'ggtt_backing'}
 
 
-def capture_result(text):
+def capture_result(text, *, pro121=False):
     rows = {key: [] for key in SCHEMAS}
     for line in text.splitlines():
         match = re.fullmatch(r'intel-display-([a-z]+): (v=.*)', line)
@@ -72,7 +72,8 @@ def capture_result(text):
         ids = rows['identity']
         if {k:v for k,v in ids[0].items() if k!='sample'} != {k:v for k,v in ids[1].items() if k!='sample'}:
             raise ValueError('changed Intel identity/access endpoints')
-        for key, value in {'id':0x16268086,'class_rev':0x03000009,'subsystem':0x011b106b,'pch':0x9cc38086,'firmware':1,'safe':1,'power_valid':1}.items():
+        device, subsystem = (0x162b8086,0x013f106b) if pro121 else (0x16268086,0x011b106b)
+        for key, value in {'id':device,'class_rev':0x03000009,'subsystem':subsystem,'pch':0x9cc38086,'firmware':1,'safe':1,'power_valid':1}.items():
             if ids[0][key] != value:
                 raise ValueError('unmatched Intel profile/access')
         if ids[0]['pm'] & 3 or not ids[0]['command'] & 2:
@@ -83,6 +84,12 @@ def capture_result(text):
         for key,value in {'bpp':32,'model':1,'red_size':8,'red_shift':16,'green_size':8,'green_shift':8,'blue_size':8,'blue_shift':0}.items():
             if fb[key] != value:
                 raise ValueError('unsupported Intel framebuffer layout')
+        if pro121:
+            if [ids[0][f'bar{i}'] for i in range(4)] != [0xc0000004,0,0xb000000c,0]:
+                raise ValueError('unexpected Pro12,1 aperture')
+            if ((fb['width'],fb['height'],fb['pitch']) != (2560,1600,10240)
+                    or fb['physical'] % 4096 or not 0xb0000000 <= fb['physical'] <= 0xc0000000-1600*10240):
+                raise ValueError('unexpected Pro12,1 framebuffer')
         samples = rows['sample']
         guards = None
         for sample in samples:
@@ -102,16 +109,64 @@ def capture_result(text):
                     raise ValueError('unstable Intel display controls')
                 if any(v >= 0xffffffff for k,v in first.items() if k not in {'v','sample','pipe','transcoder'}):
                     raise ValueError('invalid Intel register value')
-    return dict(status=summary['status'],observation_complete=observed,scanout_ownership=False,
-                physical_tearfree=False,rows=rows)
+    result = dict(status=summary['status'],observation_complete=observed,scanout_ownership=False,
+                  physical_tearfree=False,rows=rows)
+    if pro121 and observed:
+        active = linear = 0
+        planes = []
+        for first, second in zip(rows['pipe'][:3], rows['pipe'][3:]):
+            if any(row[key] >= 0xffffffff for row in (first,second) for key in ('line','frames')):
+                raise ValueError('invalid display counters')
+            control = first['control']
+            if not control & (1 << 31):
+                continue
+            bit = 1 << first['pipe']
+            active |= bit
+            match = (first['source'] >> 16 & 0x1fff,first['source'] & 0xfff,first['stride']) == (2559,1599,10240)
+            if (match and (control >> 26 & 15) == 6 and not control & 0x8400
+                    and not first['offset'] and first['surface'] == first['live']
+                    and fb['physical'] - 0xb0000000 == first['surface'] & ~4095):
+                linear |= bit
+            planes.append(dict(pipe=first['pipe'],panel_geometry=match,
+                               frame_delta=(second['frames']-first['frames']) & 0xffffffff,
+                               scanline_changed=first['line']!=second['line']))
+        if (active,linear)!=(relation['active_planes'],relation['linear_relation']):
+            raise ValueError('inconsistent Pro12,1 plane relationship')
+        result['active_pipes']=planes
+    return result
+
+
+def pro121_session(text, release):
+    from bcm43602_inventory import inventory
+    inventory(text,release,require_pins=True)
+    cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
+    if ([v for v in cmd if v.startswith('srvros.pro121-display=')] != ['srvros.pro121-display=observe']
+            or any(v.startswith(('srvros.capture=', 'srvros.intel-')) for v in cmd)):
+        raise ValueError('unexpected Pro12,1 observer profile')
+    prefix = 'intel-boot-claim:'
+    if [line for line in text.splitlines() if line.startswith(prefix)] != [
+            'intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0']:
+        raise ValueError('missing Intel observer claim')
+    result = capture_result(text,pro121=True)
+    if not result or not result['observation_complete']:
+        raise ValueError('incomplete Pro12,1 observation')
+    return result
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--log',type=Path,required=True)
     parser.add_argument('--output',type=Path)
+    parser.add_argument('--pro121',action='store_true')
+    parser.add_argument('--release')
     args=parser.parse_args()
-    result=capture_result(args.log.read_text(errors='replace'))
+    if args.pro121 != bool(args.release):
+        parser.error('use --pro121 with --release')
+    text=args.log.read_text(errors='replace')
+    try:
+        result=pro121_session(text,args.release) if args.pro121 else capture_result(text)
+    except ValueError as error:
+        parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')
     data=json.dumps(result,indent=2)+'\n'
     if args.output:args.output.write_text(data)

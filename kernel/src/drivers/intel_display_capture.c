@@ -1,3 +1,4 @@
+#include "pro121_display.h"
 #include <srvros/intel_display_capture.h>
 
 /* Linux 028ef9c96e96 display register definitions, Broadwell only. All offsets
@@ -28,9 +29,9 @@ bool intel_capture_offset_allowed(uint32_t off) {
             if(off==trans_base[i]+intel_capture_trans_offsets[j]) return true;
     return false;
 }
-static enum intel_capture_status admit(const struct intel_capture_identity *id, uint64_t *base) {
-    if(!id->firmware_match || id->id!=0x16268086 || id->class_rev!=0x03000009 ||
-       id->subsystem!=0x011b106b || id->pch!=0x9cc38086) return INTEL_CAPTURE_IDENTITY;
+static enum intel_capture_status admit(const struct intel_capture_identity *id, uint64_t *base, bool pro121) {
+    if(!id->firmware_match || id->id!=(pro121?0x162b8086:0x16268086) || id->class_rev!=0x03000009 ||
+       id->subsystem!=(pro121?0x013f106b:0x011b106b) || id->pch!=0x9cc38086) return INTEL_CAPTURE_IDENTITY;
     *base=((uint64_t)id->bar[1]<<32)|(id->bar[0]&~15u);
     /* Captured BAR0 alignment; conservative fixed 2MiB display-MMIO prefix.
      * No BAR sizing writes and no interpretation of the remaining GGTT range. */
@@ -89,16 +90,29 @@ static enum intel_capture_status sample(const struct intel_capture_io *io,
     if(s->end_us<s->begin_us || s->end_us-s->begin_us>100000) return INTEL_CAPTURE_CLOCK;
     return INTEL_CAPTURE_OBSERVED;
 }
-bool intel_display_capture(struct intel_capture_result *r,const struct intel_capture_fb *fb,
+static bool capture_display(bool pro121,struct intel_capture_result *r,const struct intel_capture_fb *fb,
                            const struct intel_capture_io *io) {
     if(!r) return false;
     *r=(struct intel_capture_result){0};
     if(!fb || !io || !io->identity || !io->map || !io->unmap || !io->read || !io->now) return false;
     r->fb=*fb;
     if(!io->identity(io->ctx,&r->before)) {r->status=INTEL_CAPTURE_IDENTITY;return false;}
-    r->status=admit(&r->before,&r->mmio_base);
+    r->status=admit(&r->before,&r->mmio_base,pro121);
     if(r->status!=INTEL_CAPTURE_OBSERVED) return false;
     if(!fb_valid(fb,r->mmio_base)) {r->status=INTEL_CAPTURE_FRAMEBUFFER;return false;}
+    if(pro121) {
+        const uint32_t *bar=r->before.bar;
+        if(bar[0]!=0xc0000004 || bar[1] || bar[2]!=0xb000000c || bar[3]) {
+            r->status=INTEL_CAPTURE_ACCESS;
+            return false;
+        }
+        if(fb->width!=2560 || fb->height!=1600 || fb->pitch!=10240 ||
+           (fb->physical&4095) || fb->physical<0xb0000000 ||
+           fb->physical>0xc0000000-fb->pitch*fb->height) {
+            r->status=INTEL_CAPTURE_FRAMEBUFFER;
+            return false;
+        }
+    }
     for(unsigned i=0;i<INTEL_CAPTURE_PAGES;i++) {
         if(!io->map(io->ctx,i,r->mmio_base+intel_capture_pages[i])) {r->status=INTEL_CAPTURE_MAP;goto done;}
         r->mapped++;
@@ -159,4 +173,14 @@ const char *intel_capture_status_name(enum intel_capture_status s) {
         "framebuffer-refused","map-failed","well-off","register-invalid","unstable",
         "clock-invalid","mapping-retained"};
     return (unsigned)s<sizeof(names)/sizeof(names[0])?names[s]:"invalid";
+}
+
+bool intel_display_capture(struct intel_capture_result *r,const struct intel_capture_fb *fb,
+                           const struct intel_capture_io *io) {
+    return capture_display(false,r,fb,io);
+}
+
+bool pro121_display_capture(struct intel_capture_result *r,const struct intel_capture_fb *fb,
+                             const struct intel_capture_io *io) {
+    return capture_display(true,r,fb,io);
 }

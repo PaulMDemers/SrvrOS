@@ -1,4 +1,5 @@
 #include "drivers/bcm43602_probe.h"
+#include "drivers/pro121_display.h"
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
@@ -2610,7 +2611,8 @@ void kmain(void) {
                            requesters?BCM43602_REQUESTERS:engines?BCM43602_ENGINES:BCM43602_NONE);
     }
     bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
-    unsigned intel_client=(intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
+    bool pro121_panel=cmdline_has_token(cmdline,"srvros.pro121-display=observe");
+    unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
 #ifdef SRVROS_PRO81_PRIVATE
@@ -2621,6 +2623,16 @@ void kmain(void) {
     if (regular_display) intel_client = INTEL_BOOT_PRO81;
 #endif
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
+    if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
+        struct limine_framebuffer_response *r=framebuffer_request.response;
+        if(cmdline_has_token(cmdline,"srvros.storage=ram") &&
+           cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines") &&
+           bcm43602_engine_fenced() && laptop_pro121_identity() &&
+           r && r->framebuffer_count==1 && r->framebuffers && r->framebuffers[0]) {
+            console_write("pro121-display: observing inherited scanout\n");
+            pro121_display_observe(r->framebuffers[0],laptop_pro121_identity);
+        } else console_write("pro121-display: refused prerequisites\n");
+    }
     if(intel_display_capture_requested) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
         intel_display_probe_boot(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL);

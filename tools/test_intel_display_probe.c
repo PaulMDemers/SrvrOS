@@ -533,6 +533,8 @@ static struct limine_memmap_entry *entries[]={&ram,&aperture,&stolen_region,&fir
 static struct limine_memmap_response memory;
 volatile struct limine_memmap_request memmap_request;
 static struct limine_framebuffer frame;
+static bool pro121_fixture;
+static bool pro121_check(void) {return pro121_fixture;}
 static const uint64_t fb_virtual=0xffff8000b0000000ull;
 static bool intel_display_test_uc(uint64_t p){assert(p==0xc0811000);return !window_cache_fail;}
 uint8_t pci_read_config8(const struct pci_device *d,uint8_t off){assert(d==&devices[0] && off==0x62);return 1;}
@@ -578,7 +580,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
     if(d==&devices[2]){switch(off){case 0:return 0x16048086;case 0x50:return window_mode?0x2c0:0x140;case 0xb0:return window_mode?0x8c000001:0x90000001;case 0xb4:return window_mode?0x8b800001:0x8fe00001;case 0xbc:return window_mode?0x90000001:0x92000001;default:return 0;}}
     if(d==&devices[1])return off==0?0x9cc38086:0;
     switch(off) {
-    case 0:return 0x16268086;case 4:return 0x00100006;case 8:return 0x03000009;
+    case 0:return pro121_fixture?0x162b8086:0x16268086;case 4:return 0x00100006;case 8:return 0x03000009;
     case 0xfc:
 #ifdef SRVROS_INTEL_PREPARE_RESET
         if((held_reset_boundary==1 && !held_reset_reads && !strcmp(engine_mode,"hreset-entry-endpoint")) || (held_reset_boundary==2 && !strcmp(engine_mode,"hreset-exit-endpoint")))return 1;
@@ -596,7 +598,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
         if(prepare_exit_fault("prep-exit-endpoint") || prepare_post_exit_fault("prep-post-exit-endpoint"))return 1;
 #endif
         return gt_bad_pci?UINT32_MAX:gt_mode?0x12345000:0;case 0xe8:return gt_mode?0x8000:0;
-    case 0x10:return 0xc0000004;case 0x18:return 0xb000000c;case 0x2c:return 0x011b106b;
+    case 0x10:return 0xc0000004;case 0x18:return 0xb000000c;case 0x2c:return pro121_fixture?0x013f106b:0x011b106b;
     case 0x50:return window_mode?0x2c0:0x140;case 0x5c:return window_mode?0x8c000001:0x90000001;
 #if defined(SRVROS_INTEL_REQUESTER_AUDIT) || defined(SRVROS_INTEL_HELD_REQUESTER) || defined(SRVROS_INTEL_SOURCE_REQUESTER)
     case 0x34:return 0x90;case 0x90:return 0x0000d005;case 0xd0:return 0x0002a401;
@@ -985,8 +987,8 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
     if(ring_fixture_air && off>=0x45404 && off<=0x4540c)*value=0x40000000;
 #endif
     if(off==0x70180)*value=backing_mode?0xd8000400:0x98000000;
-    if(off==0x70188)*value=6144;
-    if(off==0x6001c)*value=(1439u<<16)|899;
+    if(off==0x70188)*value=pro121_fixture?10240:6144;
+    if(off==0x6001c)*value=pro121_fixture?((2559u<<16)|1599):((1439u<<16)|899);
 #ifdef SRVROS_INTEL_GT_AUX
     if(backing_mode && off==0x6f400)*value=0x82200000;
     if(backing_mode && off==0x7f008)*value=0xc0000000;
@@ -1032,6 +1034,14 @@ static void reset(void) {
         .memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,.green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
 }
 int main(int argc,char **argv) {
+    if(argc==2 && !strcmp(argv[1],"--pro121-report")) {
+        reset();pro121_fixture=true;reporting=true;devices[0].device_id=0x162b;
+        frame.width=2560;frame.height=1600;frame.pitch=10240;
+        pro121_display_observe(&frame,pro121_check);
+        assert(!attempted && !intel_display_probe_report());
+        assert(mmio_reads==116 && map_calls==9 && unmap_calls==9);
+        return 0;
+    }
 #if defined(SRVROS_INTEL_PREPARE_RESET) || defined(SRVROS_INTEL_SOURCE_AUDIT)
     if(argc==2 && !strcmp(argv[1],"--admission-witness")) {
         reset();backing_mode=true;memory.entry_count=3;

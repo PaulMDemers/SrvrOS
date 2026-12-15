@@ -827,3 +827,45 @@ Next scope is inherited scanout on Iris 6100 at 2560 × 1600, 32 bpp,
 10240 bytes per row. Evaluate display profile, presentation and Intel
 handoff gates independently of other Macs. Keep RAM storage, avoid SSD
 commands and keep wireless bus mastering disabled in attended trials.
+
+## 2026-12-15 · Iris 6100 inherited scanout
+
+Branch `device/macbookpro12-1/tearfree` starts with a read-only panel
+observation. The ordinary desktop still draws into the firmware framebuffer.
+The Air7,2 presenter binds a different PCI ID, 1440 × 900 source and
+6144-byte stride. Do not install its surface or reuse its GPU addresses.
+
+Stage the attended RAM desktop with `--pro121-display` and the appropriate
+`--desktop-volume`. This selects the Intel observer instead of the legacy
+initializer. It requires the Pro12,1 DSDT, the completed engine audit,
+held SSD reservations, untranslated DMA and the fenced Wi-Fi function.
+Only Intel 8086:162b with Apple subsystem 106b:013f, the
+captured BAR layout and a single 2560 × 1600 RGB framebuffer at pitch
+10240 are eligible. The display observer reuses the Broadwell read
+allowlist, power-well checks and two bounded snapshots. It has no display
+register writes, forcewake, GGTT access or ownership transfer. The
+separate user-controlled brightness trial remains available.
+
+After returning to Ubuntu, check both boot and exit with
+`tools/bcm43602_inventory.py --require-pins --release RELEASE LOG`
+and `tools/intel_display_capture.py --pro121 --release RELEASE --log LOG`. Require
+status `observed`, nine temporary mappings retired, stable plane and
+transcoder state and a plausible frame count advance. The two logs
+include the same early observation. They are not distinct timing runs.
+A matching surface address establishes only a numerical relationship.
+
+Before enabling flips, verify backing and exclusivity for the original
+surface and both full-size buffers (16,384,000 bytes each). Check pipe
+routing, format, tiling, cache visibility, completion timing and original
+surface restoration. Keep firmware presentation until the full handoff
+and rollback path is qualified. Test visible tearing during motion and
+handback separately from the register observations.
+
+Ubuntu eDP EDID base block checksum passed. Preferred timing is
+268.50 MHz with 2720 × 1646 totals, 2560 × 1600 active, 59.972 Hz
+(16.675 ms per frame). Compare these totals with the active inherited
+transcoder. A 46-line vertical blank is about 466 µs. Copying the entire
+15.625 MiB surface during that interval alone would require about
+35 GB/s. Waiting for vertical blank before a full front-buffer copy
+does not guarantee a tear-free frame. Prefer a verified, hardware-latched
+surface flip with a completion check before reusing the old surface.

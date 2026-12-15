@@ -1,3 +1,4 @@
+#include "../kernel/src/drivers/pro121_display.h"
 #include <srvros/intel_display_capture.h>
 #include <assert.h>
 #include <stdio.h>
@@ -64,6 +65,31 @@ static bool run(struct fake *f,const struct intel_capture_fb *frame,struct intel
 }
 int main(void) {
     struct fake f=fresh();struct intel_capture_result r;
+    const struct intel_capture_fb retina={0xb0000000,2560,1600,10240,32,1,8,16,8,8,8,0};
+    for(unsigned fault=0;fault<=10;fault++) {
+        struct intel_capture_fb panel=retina;
+        f=fresh();
+        f.id.id=0x162b8086;f.id.subsystem=0x013f106b;
+        assert(!run(&f,&panel,&r) && !f.maps);
+        f.identities=0;
+        switch(fault) {
+        case 1:f.id.id=0x16268086;break;
+        case 2:f.id.subsystem=0x011b106b;break;
+        case 3:f.id.firmware_match=false;break;
+        case 4:panel.pitch+=64;break;
+        case 5:panel.height--;break;
+        case 6:panel.physical=0xaffff000;break;
+        case 7:f.id.bar[2]=0xd000000c;break;
+        case 8:f.change_identity=3;break;
+        case 9:f.fail_unmap=0;break;
+        case 10:f.well_off=true;break;
+        }
+        bool ok=pro121_display_capture(&r,&panel,&(struct intel_capture_io){&f,identify,map,unmap,read,now});
+        assert(ok==(fault==0) && f.maps==f.unmaps);
+        if(fault>0 && fault<8) assert(!f.maps && !f.reads);
+        if(fault==9) assert(r.retained && r.status==INTEL_CAPTURE_RETAINED_MAPPING);
+    }
+    f=fresh();
     assert(run(&f,&fb,&r));assert(r.status==INTEL_CAPTURE_OBSERVED && f.maps==9 && f.unmaps==9);
     assert(r.sample[0].reads==58 && r.sample[1].reads==58 && r.active_planes==1 && r.linear_relation==1);
     assert(r.sample[1].begin_us-r.sample[0].end_us>=20000 && !r.retained);

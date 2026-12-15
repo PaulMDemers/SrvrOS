@@ -11,6 +11,22 @@ class CaptureTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         cls.text=subprocess.check_output([str(root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))),'--report'],text=True)
 
+    def test_pro121_observer_only(self):
+        root=Path(__file__).resolve().parents[1]
+        exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
+        text=subprocess.check_output([str(exe),'--pro121-report'],text=True)
+        report=capture_result(text,pro121=True)
+        self.assertTrue(report['observation_complete'])
+        self.assertFalse(report['scanout_ownership'] or report['physical_tearfree'])
+        self.assertEqual(report['rows']['relation'][0]['linear_relation'],1)
+        self.assertTrue(report['active_pipes'][0]['panel_geometry'])
+        self.assertEqual(report['active_pipes'][0]['frame_delta'],1)
+        with self.assertRaises(ValueError):
+            capture_result(text)
+        for bad in (self.text,text.replace('linear_relation=1','linear_relation=0'),text.replace('pitch=10240','pitch=6144'),text.replace('maps=9','maps=8')):
+            with self.assertRaises(ValueError):
+                capture_result(bad,pro121=True)
+
     def test_actual_producer_receipt(self):
         result=capture_result(self.text)
         self.assertEqual(result['status'],'observed')

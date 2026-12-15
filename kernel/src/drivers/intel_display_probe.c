@@ -1,3 +1,4 @@
+#include "pro121_display.h"
 #if defined(SRVROS_INTEL_JOINT) || defined(SRVROS_INTEL_HDA_SHUTDOWN) || defined(SRVROS_INTEL_RING_TRANSITION)
 #define SRVROS_INTEL_HDA_PAIR
 #endif
@@ -28,6 +29,7 @@ extern volatile struct limine_memmap_request memmap_request;
 static struct intel_capture_result result;
 static bool attempted;
 struct adapter {
+    bool (*verify_pro121)(void);
     const struct pci_device *gpu,*pch;
     uint64_t cr3,physical[INTEL_CAPTURE_PAGES];
     bool owned[INTEL_CAPTURE_PAGES];
@@ -63,7 +65,7 @@ static bool identity(void *opaque,struct intel_capture_identity *id) {
     id->command=s.command;id->pm=s.pm;
     id->power_valid=s.state==1 && (s.flags&1);
     for(unsigned i=0;i<4;i++) id->bar[i]=pci_read_config32(a->gpu,(uint8_t)(0x10+4*i));
-    id->firmware_match=firmware_match();
+    id->firmware_match=a->verify_pro121 ? a->verify_pro121() : firmware_match();
     uint64_t base=((uint64_t)id->bar[1]<<32)|(id->bar[0]&~15u);
     id->mmio_safe=no_ram_alias(base);
     return true;
@@ -116,6 +118,33 @@ static uint64_t now(void *p) {
 #ifdef SRVROS_INTEL_GT_FLUSH
 #include "intel_air_boot.inc"
 #endif
+static void capture_inherited(struct limine_framebuffer *fb,struct intel_capture_result *out,
+                              bool (*verify)(void)) {
+    struct adapter a={.cr3=vmm_kernel_address_space(),.verify_pro121=verify};
+    for(uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if(!p || p->bus || p->function) continue;
+        if(p->device==2) a.gpu=p;
+        if(p->device==31 && p->class_code==6 && p->subclass==1) a.pch=p;
+    }
+    if(!a.cr3 || a.cr3!=vmm_current_address_space() || !timer_reference_ready()) {
+        out->status=INTEL_CAPTURE_CLOCK;
+    } else if(!intel_boot_claim(INTEL_BOOT_OBSERVER,a.gpu)) {
+        out->status=INTEL_CAPTURE_IDENTITY;
+    } else {
+        struct intel_capture_fb f={0};
+        if(fb) {
+            (void)vmm_virt_to_phys((uint64_t)fb->address,&f.physical);
+            f.width=fb->width;f.height=fb->height;f.pitch=fb->pitch;f.bpp=fb->bpp;f.model=fb->memory_model;
+            f.red_size=fb->red_mask_size;f.red_shift=fb->red_mask_shift;
+            f.green_size=fb->green_mask_size;f.green_shift=fb->green_mask_shift;
+            f.blue_size=fb->blue_mask_size;f.blue_shift=fb->blue_mask_shift;
+        }
+        struct intel_capture_io io={&a,identity,map_page,unmap_page,read_word,now};
+        if(verify) (void)pro121_display_capture(out,&f,&io);
+        else (void)intel_display_capture(out,&f,&io);
+    }
+}
 void intel_display_probe_boot(struct limine_framebuffer *fb) {
     if(attempted) return;
     attempted=true;
@@ -132,28 +161,7 @@ void intel_display_probe_boot(struct limine_framebuffer *fb) {
     console_printf("intel-efi-boot: imported=%u backing=%u\n",(uint64_t)(air_boot.revision==1),(uint64_t)air_boot_buffer);
 #endif
     console_write("intel-display-observe: beginning exact Air7,2 read-only observation\n");
-    struct adapter a={.cr3=vmm_kernel_address_space()};
-    for(uint64_t i=0;i<pci_device_count();i++) {
-        const struct pci_device *p=pci_device_at(i);
-        if(!p || p->bus || p->function) continue;
-        if(p->device==2) a.gpu=p;
-        if(p->device==31 && p->class_code==6 && p->subclass==1) a.pch=p;
-    }
-    if(!a.cr3 || a.cr3!=vmm_current_address_space() || !timer_reference_ready()) {
-        result.status=INTEL_CAPTURE_CLOCK;
-    } else if(!intel_boot_claim(INTEL_BOOT_OBSERVER,a.gpu)) {
-        result.status=INTEL_CAPTURE_IDENTITY;
-    } else {
-        struct intel_capture_fb f={0};
-        if(fb) {
-            (void)vmm_virt_to_phys((uint64_t)fb->address,&f.physical);
-            f.width=fb->width;f.height=fb->height;f.pitch=fb->pitch;f.bpp=fb->bpp;f.model=fb->memory_model;
-            f.red_size=fb->red_mask_size;f.red_shift=fb->red_mask_shift;
-            f.green_size=fb->green_mask_size;f.green_shift=fb->green_mask_shift;
-            f.blue_size=fb->blue_mask_size;f.blue_shift=fb->blue_mask_shift;
-        }
-        (void)intel_display_capture(&result,&f,&(struct intel_capture_io){&a,identity,map_page,unmap_page,read_word,now});
-    }
+    capture_inherited(fb,&result,NULL);
     console_printf("intel-display-observe: boot result=%s; display ownership unchanged\n",intel_capture_status_name(result.status));
 #ifdef SRVROS_INTEL_GT_FLUSH
     if (air_boot.oem_revision>=5 && air_boot.state==AIR_BOOT_CAPTURED)
@@ -165,9 +173,7 @@ void intel_display_probe_boot(struct limine_framebuffer *fb) {
             (uint64_t)air_boot.scanout.pages);
 #endif
 }
-bool intel_display_probe_report(void) {
-    if(!attempted) return false;
-    const struct intel_capture_result *r=&result;
+static bool report_inherited(const struct intel_capture_result *r) {
     console_printf("intel-display-observe: v=1 status=%s maps=%u retained=%u capture_writes=0 ownership=none\n",
         intel_capture_status_name(r->status),(uint64_t)r->mapped,(uint64_t)r->retained);
     const struct intel_capture_identity *ids[]={&r->before,&r->after};
@@ -202,6 +208,19 @@ bool intel_display_probe_report(void) {
     }
     console_printf("intel-display-relation: v=1 active_planes=%u linear_relation=%u ggtt_backing=unproven\n",(uint64_t)r->active_planes,(uint64_t)r->linear_relation);
     return r->status==INTEL_CAPTURE_OBSERVED;
+}
+
+bool intel_display_probe_report(void) {
+    return attempted && report_inherited(&result);
+}
+
+void pro121_display_observe(struct limine_framebuffer *fb,bool (*verify)(void)) {
+    static bool observed;
+    if(!verify || attempted || observed) return;
+    observed=true;
+    struct intel_capture_result local={0};
+    capture_inherited(fb,&local,verify);
+    (void)report_inherited(&local);
 }
 
 /* Optional extension of the same exact boot-only observation. This cannot be
