@@ -521,3 +521,28 @@ try both brightness keys and the slider, then finish via the top menu or F12.
 If unavailable, leave power connected and finish to save diagnostics.
 Acceptance requires the visible readings, ordered AC/battery/AC samples,
 fresh AC at exit, a stopped worker and a matching saved report.
+
+## Battery and brightness return (2026-12-15)
+
+Run `02f7484e4a268c03`, release `fd966fa3d5a11137`, source `b082b5a62`.
+The operator confirmed that the menu percentage remained visible, AC
+disappeared and returned, and brightness worked as expected. The SMC
+worker accepted all 24 samples (17 AC, 7 battery), observed the ordered
+AC/battery/AC cycle and stopped cleanly. Final fresh AC reading was 100%,
+8442 mV, 5323 mAh remaining and full. Ubuntu after restart showed Full,
+5323 mAh remaining and full, 7150 mAh design and capacity 75%.
+The gauge percentage describes charge relative to the present full value.
+Battery monitoring remains opt-in pending regular desktop integration.
+
+All 20 dim and 23 raise presses moved brightness in the requested direction.
+The driver verified 46 adjustments, restored duty 772 from 889 and released
+both mappings. Keyboard and desktop exit passed. The exit method and final
+unmount and halt messages remain unconfirmed. This was not a gesture retest.
+
+The standard collector refused the missing launcher receipt. Recovered
+the matching report and completion marker using the archived pre-boot
+record, changed Ubuntu boot ID, exact payload and CRC checks. Only the
+request and workspace metadata changed among pre-existing files. Archived
+the verified return, retaining the missing receipt as such. Verified Ubuntu
+EFI hashes and boot order, empty one-shot selection, installed image,
+brightness fallback and console recovery. The request is consumed.
