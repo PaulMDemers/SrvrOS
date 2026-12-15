@@ -1101,15 +1101,18 @@ build/air71-cpu-wake/%.c.o: kernel/src/%.c kernel/src/air71_cpu_wake.h $(ZIG) $(
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_CPU_WAKE -c $< -o $@
 -include $(AIR71_WAKE_OBJ:.o=.d)
 build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(addsuffix .o,$(AIR71_WAKE_SRC))),$(KERNEL_OBJ)) $(AIR71_WAKE_OBJ) kernel/linker.ld
-# Private read-only Pro11,2 kernel. Ordinary images never link this probe.
-PRO112_OBJ := build/pro112-display/main.o build/pro112-display/display.o
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Private Pro11,2 kernel with read-only GPU observation. Ordinary images never link this probe.
+PRO112_OBJ := build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o
+build/pro112-display/pmm.o: kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc
 build/pro112-display/main.o: kernel/src/main.c
 build/pro112-display/display.o: kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc
 $(PRO112_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_DISPLAY -c $(filter %.c,$^) -o $@
 -include $(PRO112_OBJ:.o=.d)
-build/pro112-display/srvros.elf: $(PRO112_OBJ) $(filter-out build/kernel/src/main.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+build/pro112-display/srvros.elf: $(PRO112_OBJ) $(filter-out build/kernel/src/main.c.o build/kernel/src/memory/pmm.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
@@ -2458,6 +2461,13 @@ test-pmm: build/tests/pmm-host$(HOST_EXE)
 build/tests/pmm-host$(HOST_EXE): tools/test_pmm.c kernel/src/memory/pmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+test-core: test-pro112-reserve
+.PHONY: test-pro112-reserve
+test-pro112-reserve: build/tests/pro112-reserve$(HOST_EXE)
+	$<
+build/tests/pro112-reserve$(HOST_EXE): tools/test_pmm.c tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 test-core: test-pmm
 
 .PHONY: test-initramfs test-vmm-user-range

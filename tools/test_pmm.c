@@ -95,7 +95,14 @@ static void test_tag_range(void) {
     assert(!pmm_frames_have_tag(last - 4096 * PMM_FRAME_SIZE, 4097, PMM_FRAME_FREE));
 }
 
+#ifdef SRVROS_PRO112_DISPLAY
+#include "test_pro112_reserve.inc"
+#endif
+
 int main(void) {
+#ifdef SRVROS_PRO112_DISPLAY
+    test_display_reservation();
+#endif
     test_tag_range();
     reset();
     assert(pmm_frame_has_tag(0,PMM_FRAME_RESERVED));

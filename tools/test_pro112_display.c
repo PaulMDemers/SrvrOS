@@ -156,7 +156,23 @@ static void audit_test(unsigned scenario,const char *expected) {
     for(unsigned i=0;i<522;i++)assert(!!slot[i]==(fail_unmap==i+1));
     fail_map=drift=0;
 }
+static unsigned reservation_calls;
+bool pro112_reservation_trial(uint64_t base) {
+    assert(base==0x600000);
+    reservation_calls++;
+    return false; /* A cleanup failure must reach the boot caller. */
+}
+void console_write(const char *text) { (void)text; }
 int main(void) {
+    struct ggtt_audit a={.passes=2,.runs=5,.reserved_ram=true,.reserved_table=true,
+        .candidate=0x600000,.rechecked=true};
+    assert(!reserve_after_retirement(&a,false) && !reservation_calls);
+    a.rechecked=false;
+    assert(reserve_after_retirement(&a,true) && !reservation_calls);
+    a.rechecked=true;a.runs=0;
+    assert(reserve_after_retirement(&a,true) && !reservation_calls);
+    a.runs=5;
+    assert(!reserve_after_retirement(&a,true) && reservation_calls==1);
     assert(intel_boot_select(INTEL_BOOT_OBSERVER));
     board=false;run("host",0);board=true;
     region.type=LIMINE_MEMMAP_USABLE;run("host",0);region.type=LIMINE_MEMMAP_RESERVED;

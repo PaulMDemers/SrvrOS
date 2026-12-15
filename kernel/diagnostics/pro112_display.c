@@ -214,6 +214,18 @@ static void report(const struct observation *o,const char *status) {
         status,(uint64_t)o->samples,(uint64_t)o->mapped,(uint64_t)o->retired,(uint64_t)o->edges);
 }
 
+extern bool pro112_reservation_trial(uint64_t base);
+
+static bool reserve_after_retirement(const struct ggtt_audit *a,bool clean) {
+    if (!clean) return false;
+    if (a->passes!=2 || !a->runs || !a->reserved_ram || !a->reserved_table ||
+        !a->candidate || !a->rechecked) {
+        console_write("pro112-reserve: v=1 status=skipped\n");
+        return true;
+    }
+    return pro112_reservation_trial(a->candidate);
+}
+
 bool pro112_display_boot(const struct limine_framebuffer_response *r,const struct limine_memmap_response *mem) {
     struct observation o={.gpu=pci_find_by_class(3,0),.cr3=vmm_kernel_address_space()};
     const struct limine_framebuffer *fb=r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
@@ -223,5 +235,5 @@ bool pro112_display_boot(const struct limine_framebuffer_response *r,const struc
     bool clean=!o.mapped || retire(&o);
     report(&o,clean ? status : "retirement");
     report_ggtt(&audit,clean ? result : "retirement");
-    return clean;
+    return reserve_after_retirement(&audit,clean);
 }

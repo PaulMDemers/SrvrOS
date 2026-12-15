@@ -110,11 +110,21 @@ static bool boot_dma_intersects(uint64_t first, uint64_t count) {
          (boot_receive_frame >= first && boot_receive_frame - first < count));
 }
 
+#ifdef SRVROS_PRO112_DISPLAY
+#include "../../diagnostics/pro112_reserve.inc"
+#endif
+
 static bool boot_dma_pair(uint64_t command, uint64_t receive, bool install) {
     if (!command || !receive || command == receive ||
         command % PMM_FRAME_SIZE || receive % PMM_FRAME_SIZE) return false;
     uint64_t a = command / PMM_FRAME_SIZE, b = receive / PMM_FRAME_SIZE;
     uint64_t flags = irq_save();
+#ifdef SRVROS_PRO112_DISPLAY
+    if (display_overlap(a,1) || display_overlap(b,1)) {
+        irq_restore(flags);
+        return false;
+    }
+#endif
     bool valid = a < frame_count && b < frame_count && bitmap_get(a) && bitmap_get(b) &&
                  frame_tags[a] == PMM_FRAME_RESERVED && frame_tags[b] == PMM_FRAME_RESERVED;
     if (valid && install && !boot_command_frame) {
@@ -228,6 +238,9 @@ static void print_bitmap_location_failure(struct limine_memmap_response *memmap,
 }
 
 void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm_offset) {
+#ifdef SRVROS_PRO112_DISPLAY
+    if (display_hold.base) halt_forever();
+#endif
     if (boot_command_frame) {
         console_write("pmm: reinitialization with pinned DMA buffers\n");
         halt_forever();
@@ -422,6 +435,12 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
     }
 
     uint64_t flags = irq_save();
+#ifdef SRVROS_PRO112_DISPLAY
+    if (display_overlap(frame,count)) {
+        console_write("pmm: free intersects display reservation\n");
+        halt_forever();
+    }
+#endif
     if (boot_dma_intersects(frame, count)) {
         console_write("pmm: free intersects inherited DMA reservation\n");
         halt_forever();

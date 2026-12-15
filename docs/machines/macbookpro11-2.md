@@ -221,6 +221,16 @@ archives. The offline exFAT check found a clean filesystem. GRUB
 verification confirmed Ubuntu remains the default. Firmware boot order
 was unchanged and both one-shot selectors were clear.
 
+#### Reversible RAM reservation trial
+
+Base `5be2d5425`. The private Pro11,2 display kernel uses a separate
+build of the physical allocator. Recheck the full GGTT and PMM on each
+boot, retire the read-only windows, then attempt an exact 5,175-frame
+reservation under the boot CPU's interrupt guard. Require bitmap, tag
+and count agreement while held and after release. No writes to the
+payload pages, GPU programming, DMA publication or flip. This short
+boot-only test cannot establish a scanout lifetime or SMP exclusion.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

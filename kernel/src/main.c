@@ -3053,7 +3053,7 @@ void kmain(void) {
         extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
         if (!pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
             boot_set_framebuffer_quiet(false);
-            console_write("Pro11,2: display window retirement failed. Halted before USB.\n");
+            console_write("Pro11,2: display trial cleanup failed. Halted before USB.\n");
             console_sync();
             halt_forever();
         }
