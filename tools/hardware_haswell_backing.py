@@ -488,11 +488,13 @@ def wake_observation(text):
             raise ValueError("invalid park ordering")
         m = re.fullmatch(r"hsw-park: attempts=1 verified=2 control=61440 fifo=([0-9]{1,10}) debug=0",park_rows[1])
         geometry = [(r["tail"],r["head"],r["start"],r["ctl"]) for r in rings]
+        pos = rings[-1]["tail"]
         if (not m or int(m[1]) >= 0xffffffff or (int(m[1]) & 127) <= 20 or arb
-                or geometry != [(0,0,0,0)]*3+[(0x658,0x658,0x1ef0000,0xf001)]
-                or [parser[k] for k in ("mode","active","instpm","state","batch")] != [512,1624,0,0,0]):
+                or not 0 < pos < 0x10000 or pos & 7
+                or geometry != [(0,0,0,0)]*3+[(pos,pos,0x1ef0000,0xf001)]
+                or [parser[k] for k in ("mode","active","instpm","state","batch")] != [512,pos,0,0,0]):
             raise ValueError("unverified BCS disable")
-        parking = dict(control=0xf000,verified=2,fifo=int(m[1]),command_submission=False,dma_retired=False)
+        parking = dict(position=pos,control=0xf000,verified=2,fifo=int(m[1]),command_submission=False,dma_retired=False)
     return dict(parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
                 released=True,restored=True,wake_writes=2,display_writes=0,ggtt_writes=0,
                 ownership=False,hardware_authority=False)

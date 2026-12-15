@@ -161,6 +161,7 @@ cleanup:
  if(ok && restored && !uncertain)stage="observed";
 report:
 #ifdef SRVROS_AIR61_PARK_ONCE
+ if(!park_attempts)console_printf("hsw-refusal: gate=%s\n",park_gate);
  console_printf("hsw-park: attempts=%u verified=%u control=%u fifo=%u debug=%u\n",
   (uint64_t)park_attempts,(uint64_t)park_verified,(uint64_t)park_control,
   (uint64_t)park_fifo,(uint64_t)park_debug);

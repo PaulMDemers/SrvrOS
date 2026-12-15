@@ -1,5 +1,22 @@
 # MacBookAir6,1 — local bring-up
 
+## First BCS disable refused before store (2026-12-15)
+
+Release `7bd7947274032fb0` on `79c431342` returned incomplete. Both
+idle samples had head, tail and ACTHD 0x868. The prior boot's 0x658
+constant rejected this geometry before the FIFO check. Zero BCS attempts.
+The stable flag also covered park admission in this build. All eight
+mappings retired, wake released and restoration passed. No display or
+GGTT writes. Verified workspace hashes and independent recovery copies.
+GRUB next_entry was empty. Last successful observation `e056921f88a39b60`.
+
+Bind the position to the first sample on each boot. Require a nonzero,
+eight-byte aligned raw value within the same 64 KiB queue, with head,
+tail and ACTHD identical across both samples, the fresh pre-store read
+and both post-store checks. Keep the queue base, length, idle state,
+other engines, FIFO, mapping and ownership restrictions unchanged.
+Report the failing check for a pre-store refusal.
+
 ## Idle BCS observation and one-shot disable scope (2026-12-15)
 
 Release `e056921f88a39b60` on `ed779ebf3` completed. All four queues

@@ -80,6 +80,9 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_WAKE_ONCE
   assert(op);
   wake_fault=fw_fault;
+#ifdef SRVROS_AIR61_PARK_ONCE
+  if(argc==3 && !strcmp(argv[2],"10"))wake_fault=10;
+#endif
   fw_fault=0;
 #endif
   if(op) {
@@ -119,6 +122,14 @@ int main(int argc,char **argv) {
    }
 #ifdef SRVROS_AIR61_WAKE_ONCE
 #ifdef SRVROS_AIR61_PARK_ONCE
+   uint32_t probe[HSW_WORDS]={[14]=0x1ef0000,[15]=0xf001,[17]=0x200};
+   const unsigned offsets[]={0x658,0x868,0xfff8,0,0x869,0x10000,0x200868};
+   for(unsigned i=0;i<sizeof offsets/sizeof offsets[0];i++) {
+    probe[12]=probe[13]=probe[18]=offsets[i];
+    assert(hsw_park_expected(probe)==(i<3));
+    probe[18]^=8;
+    assert(!hsw_park_expected(probe));
+   }
    assert(hsw_park_pages());
    uint32_t old=hsw_snapshot[0];
    hsw_snapshot[0]=hsw_snapshot[0x1ef0];

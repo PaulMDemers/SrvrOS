@@ -23,9 +23,13 @@ class ParkTests(unittest.TestCase):
         text = self.capture(0)
         result = wake_observation(text)
         self.assertEqual(result["bcs_writes"], 1)
+        self.assertEqual(result["parking"]["position"], 0x868)
+        self.assertEqual(wake_observation(text.replace("2152", "1624"))["parking"]["position"], 0x658)
         self.assertFalse(result["parking"]["dma_retired"] or result["ownership"])
         for before, after in (("attempts=1 verified=2", "attempts=2 verified=2"),
                               ("control=61440", "control=61441"), ("fifo=32", "fifo=20"),
+                              ("2152", "2153"), ("2152", "65536"), ("2152", "0"),
+                              ("active=2152", "active=1624"), ("head=2152", "head=1624"),
                               ("mode=512", "mode=0"), ("released=1", "released=0"),
                               ("hsw-park:", "missing:"), ("retired=8", "retired=7")):
             self.assertIn(before, text)
@@ -33,7 +37,7 @@ class ParkTests(unittest.TestCase):
                 wake_observation(text.replace(before, after))
 
     def test_refusals(self):
-        for fault in range(1, 10):
+        for fault in range(1, 11):
             text = self.capture(fault)
             self.assertIn("attempts=1 verified=0" if fault in (5, 9) else "attempts=0 verified=0", text)
             self.assertNotIn("completed=yes", text)

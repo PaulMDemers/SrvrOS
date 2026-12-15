@@ -51,7 +51,7 @@ static void hsw_request_bit(bool on) {
  wake_stores++;
 }
 #ifdef SRVROS_AIR61_PARK_ONCE
-static unsigned mock_disables,mode_reads;
+static unsigned mock_disables,mode_reads,active_reads;
 static void hsw_disable_bcs(void) {
  assert(wake_stores==1 && wake_mapped==255 && !mock_disables && park_attempts==1);
  mock_disables++;
@@ -64,8 +64,9 @@ static uint32_t hsw_wake_read(unsigned off) {
  if(off==0x120000)return wake_fault==7;
  if(off==0x120008)return wake_fault==6?20:32;
  if(off==0x2209c)return wake_fault==3 || (wake_fault==8 && ++mode_reads==3)?0:0x200;
- if(off==0x22074 || off==0x22034)return 0x658;
- if(off==0x22030)return wake_fault==2?0:0x658;
+ if(off==0x22074 && wake_fault==10 && ++active_reads==4)return 0x658;
+ if(off==0x22074 || off==0x22034)return 0x868;
+ if(off==0x22030)return wake_fault==2?0:0x868;
  if(off==0x22038)return 0x1ef0000;
  if(off==0x2203c)return mock_disables && wake_fault!=5?0xf000:0xf001;
 #endif
