@@ -1279,3 +1279,28 @@ engine work, firmware or another DMA writer. Keep global stores disabled
 pending a same-boot owner with queue retirement, peer exclusion, display
 pinning, cache and invalidation guarantees and a verified rollback path.
 No SSD, Wi-Fi or display control changes are part of this check.
+
+### Native page observation, release `058de885dfedffa4`
+
+Boot, both periodic snapshots and exit agreed under the page and SSD pin
+validators. All four GPU PCI samples matched across 11 words. Bus mastering
+was on, AF transactions pending was clear, and ASLS and SWSCI were nonzero.
+Neither firmware inactivity nor GT ownership follows from those readings.
+
+Each of four GGTT walks found **zero** eligible all-zero entries among
+983,039 off-aperture slots (pages 65536 through 1048574). Slot 0 is the
+absence sentinel, never a proposed address. The census did not distinguish
+nonzero invalid PTEs from present scratch or other mappings. No slot was
+selected, written or restored. The X-tiled primary stayed inherited.
+Both private checkpoints retired 4,136 mappings apiece with zero aliases.
+All three bands returned to the allocator. No flip was attempted.
+
+AHCI command and receive engines stayed running in both samples with both
+pages reserved. BCM43602 command stayed at 2 with translation off and no
+live request. The 26 PCI functions matched the Ubuntu inventory. No native
+bus-master transitions occurred. The four new USB logs matched the saved
+copies and all prior file payloads apart from filesystem metadata matched.
+
+Next, classify off-aperture entries by presence, flags and repeated backing
+without dereferencing or modifying targets. Repetition alone grants no
+right to replace a mapping. Retain the ownership and rollback gates above.
