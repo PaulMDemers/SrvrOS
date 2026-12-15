@@ -123,11 +123,40 @@ bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
     if(hsw_vmm_unmap_fail)return false;
     *pa=hsw_vmm_pa;hsw_vmm_live=false;return true;
 }
+static uint32_t copy_ram[3][HSW_WORDS_PER_RUN];
+static unsigned allocated_mask,copy_fault;
+static unsigned copy_index(uint64_t pa) {
+    assert(pa>=0x10000000 && pa<=0x11000000 && !(pa%0x800000));
+    return (pa-0x10000000)/0x800000;
+}
+uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t pa,enum pmm_frame_tag tag) {
+    unsigned bit=1u<<copy_index(pa);
+    assert(count==1184 && tag==PMM_FRAME_DMA && !(allocated_mask&bit));
+    if(copy_fault==1 && bit==2)return 0;
+    allocated_mask|=bit;
+    return pa;
+}
+void *pmm_phys_to_virt(uint64_t pa) {
+    unsigned i=copy_index(pa);
+    assert(allocated_mask&(1u<<i));
+    return copy_ram[i];
+}
+void pmm_free_frame_range(uint64_t pa,uint64_t count) {
+    unsigned bit=1u<<copy_index(pa);
+    assert(count==1184 && (allocated_mask&bit));
+    allocated_mask&=~bit;
+}
 bool pmm_frame_has_tag(uint64_t pa,enum pmm_frame_tag tag) {
+    if(route_fixture==6)return tag==PMM_FRAME_RESERVED;
     assert(route_fixture==5 && pa>=0x10440000 && pa<0x10842000);
     return tag==(pa==0x10440000 ? PMM_FRAME_DMA : PMM_FRAME_FREE);
 }
 bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
+    if(route_fixture==6) {
+        if(count==1026)return copy_fault!=4 && tag==PMM_FRAME_RESERVED && pa==0x801b6000;
+        assert(count==1184);
+        return tag==((allocated_mask&(1u<<copy_index(pa)))?PMM_FRAME_DMA:PMM_FRAME_FREE);
+    }
     assert(route_fixture==5 && pa>=0x11000000 && count==1184 && tag==PMM_FRAME_FREE);
     return pa!=0x11800000;
 }
@@ -142,7 +171,10 @@ uint32_t platform_test_hsw_read(unsigned off) {
         if(table_fault==4 && table_reads==HSW_ENTRIES)backing_bad=1;
         if(table_fault==5 && i==81920)return 0;
         if(table_fault==6 && i==1055)return 1;
-        if(route_fixture==5) {
+        if(route_fixture==6 && i==HSW_ENTRIES-1 && table_reads==(copy_fault==2?3u:4u)*HSW_ENTRIES &&
+           (copy_fault==2 || copy_fault==3))return 0;
+        if(route_fixture>=5) {
+            if(route_fixture==6 && i>=8193 && i<9219)return 0x801b6001u+(i-8193)*4096u;
             if(i<8192)return 0x8da00001u+i*4096u;
             if(i>=8193 && i<9219)return 0x10440001u+(i-8193)*4096u;
             return 0x8da00001;
@@ -162,7 +194,7 @@ uint32_t platform_test_hsw_read(unsigned off) {
         if(slot_fault==2 && slot_reads==1)return UINT32_MAX;
         if(slot_fault==3 && slot_reads==1)test_ticks+=HWB_LIMIT_US;
         if(slot_fault==4 && slot_reads==4736)backing_bad=1;
-        if(route_fixture==5)return 0x8da00001;
+        if(route_fixture>=5)return 0x8da00001;
         return n==0?2:n==HSW_SLOT_PAGES?1:0;
     }
     if(off==0x101000){hsw_tile_reads++;return hsw_tile_value^(hsw_tile_change && hsw_tile_reads==2?1u:0u);}

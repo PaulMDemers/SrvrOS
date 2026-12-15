@@ -289,3 +289,23 @@ def ram_observation(text):
             raise ValueError("candidate outside envelope or already referenced")
     return dict(external_range=[external,end], limine_type=kind, tags=dict(zip(tags,counts)),
                 free_candidates=candidates, allocated=False, hardware_authority=False, ownership=False)
+
+
+def copy_observation(text):
+    """Check private CPU copy evidence independently of GPU ownership."""
+    ram = ram_observation(text)
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith("hsw-copy")]
+    start = next(i for i,line in enumerate(lines) if line.startswith("hsw-free:"))+1
+    if len(rows) != 1 or lines[start:start+1] != rows or start >= lines.index("laptop-capture: completed=yes"):
+        raise ValueError("missing or misplaced CPU copy result")
+    match = re.fullmatch(r"hsw-copy: v=1 a=([0-9]{1,10}) b=([0-9]{1,10}) src=([0-9]{1,10}) full_us=([0-9]{1,12}) "
+                         r"tiles=1056,1056,4,5,1 guards=3 matched=2 released=3 gpu_writes=0 ownership=0",rows[0])
+    if not match:
+        raise ValueError("invalid CPU copy result")
+    a,b,src,elapsed = map(int,match.groups())
+    if ([a,b] != ram["free_candidates"] or src != b+0x800000 or src+1184*4096 > 0x80000000
+            or ram["tags"]["reserved"] != 1026 or not 0x80000000 <= ram["external_range"][0] < 1 << 32):
+        raise ValueError("CPU buffers disagree with allocator evidence")
+    return dict(buffers=[a,b], source=src, two_full_copies_us=elapsed, tile_counts=[1056,1056,4,5,1],
+                released=3, gpu_writes=0, hardware_authority=False, ownership=False)

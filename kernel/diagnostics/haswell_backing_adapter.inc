@@ -356,7 +356,7 @@ static unsigned hsw_memory_kind(uint64_t pa,unsigned count) {
  return kind;
 }
 
-static bool hsw_ram_report(void) {
+static bool hsw_ram_report(uint64_t candidate[2]) {
  /* Require the four observed runs, allowing the outside physical base to move. */
  const unsigned first=8193,count=1026;
  uint64_t lo=hsw_result.stolen_base,hi=hsw_result.stolen_end;
@@ -379,7 +379,7 @@ static bool hsw_ram_report(void) {
  }
  /* 8 MiB spacing exceeds the padded surface plus 128 guard pages.
   * The only references below 2 GiB can belong to the external interval. */
- uint64_t candidate[2]={0};
+ candidate[0]=candidate[1]=0;
  unsigned found=0;
  for(uint64_t pa=0x10000000;pa<0x80000000 && found<2;pa+=0x800000) {
   if(pa<end && external<pa+4096ull*HSW_SLOT_PAGES)continue;
@@ -393,10 +393,12 @@ static bool hsw_ram_report(void) {
  console_printf("hsw-free: pages=1184 a=%u b=%u allocated=0 writes=0 ownership=0\n",candidate[0],candidate[1]);
  return true;
 }
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram) {
+#include "haswell_copy.inc"
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram,bool copy) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(copy && !ram)return false;
  if(ram && !physical)return false;
  if(physical && !route)return false;
  if(route && !(table && slots && linux_fences && cpu_control))return false;
@@ -424,7 +426,9 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
  if(hsw_slot_survey()) {
   if(!table || (route ? hsw_route_survey() : hsw_table_survey())) {
    if(physical)hsw_physical_report();
-   if(ram && !hsw_ram_report())return false;
+   uint64_t runs[2];
+   if(ram && !hsw_ram_report(runs))return false;
+   if(copy)return hsw_copy_trial(runs);
    return true;
   }
   console_printf("hsw-table: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));

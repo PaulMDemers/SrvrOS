@@ -88,6 +88,33 @@ class SlotSurveyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
 
+    def test_copy(self):
+        import subprocess
+        from hardware_haswell_backing import copy_observation
+        version = "ram-usb-v9-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-copy=cpu-only",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-copy",boot.limine_config("a"*16,version.replace("v9-", "v8-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_copy=True)
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"copy"],text=True)
+        result = copy_observation(text)
+        self.assertEqual(result["buffers"],[0x10000000,0x10800000])
+        self.assertEqual(result["source"],0x11000000)
+        self.assertFalse(result["hardware_authority"])
+        for before,after in (("released=3","released=2"),("matched=2","matched=1"),
+                             ("src=285212672","src=268435456"),("guards=3","guards=2"),
+                             ("gpu_writes=0","gpu_writes=1")):
+            self.assertIn(before,text)
+            with self.assertRaises(ValueError):
+                copy_observation(text.replace(before,after))
+        for fault,stage in enumerate(("allocation","before","after","preflight"),1):
+            refused = subprocess.check_output([adapter,"copy",str(fault)],text=True)
+            self.assertIn("hsw-copy: REFUSED stage="+stage,refused)
+            self.assertNotIn("completed=yes",refused)
+
     def test_ram(self):
         import subprocess
         from hardware_haswell_backing import ram_observation

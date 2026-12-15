@@ -1,5 +1,21 @@
 # MacBookAir6,1 — local bring-up
 
+## Allocator return and isolated CPU copy (2026-12-15)
+
+Release `7cb7ba17495fdbb2` on `d6dd44e4f` returned to Ubuntu. The external
+1,026 pages were all PMM reserved, in a Limine bootloader-reclaimable
+descriptor. Keep that range excluded. Two 1,184-page runs at 256 and
+264 MiB were free during inspection. Pipe A advanced 13 frames in
+224,184 µs, all four table runs matched the previous capture and the
+workspace and recovery checks passed. No allocations were attempted.
+
+For v9 use the Pro8,1 tagged allocation approach in the isolated Haswell
+adapter. Recompute candidate addresses each boot. Exercise the Air tile
+packer in private CPU RAM with a linear source and two guarded surfaces.
+Check the table again, retain uncertain buffers until reset and verify
+normal retirement. No display, GGTT, power or engine writes. This test
+does not establish cache visibility to the GPU or flip authority.
+
 ## Physical references and allocator inspection (2026-12-15)
 
 Release `640002b4cf91a6f9` on `38be80414` returned to Ubuntu. Both
