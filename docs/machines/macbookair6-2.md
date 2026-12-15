@@ -388,3 +388,35 @@ The first local sample replay assumed at least 37 pixels for the modeled
 drag. Its previous sample left a signed remainder of -2176/4096 pixel,
 giving 36 whole pixels and 3968/4096 carried forward. Checking the exact
 fixed-point displacement passed on all three captures without driver changes.
+
+## Regular desktop integration
+
+Base `b998e88aa`, unchanged companion pins. Reviewed origin/main
+`cf3f14639` and the Pro11,2 display work in PR 616. Scope covers
+Air6,2 board-gated gesture startup, compositor defaults, saved preferences,
+the ordinary app bundle image, attended checklist and host evidence.
+
+The matching SMBIOS product and board enable native gesture input on
+ordinary boots. Explicit capture and pointer-only studies keep their input
+modes. The compositor queries the kernel for machine defaults with
+`gui_pointer_config(0,0)`. Air6,2 starts with speed 4, acceleration, typing
+suppression and both taps. Other boards retain their existing preferences.
+A valid saved desktop configuration takes precedence. The Air6,2 vertical
+stroke rule runs only with two-finger tapping enabled.
+
+Build `build/kernel/srvros.elf` and `build/air62-desktop-image/initramfs.tar`.
+Use `python3 tools/hardware_trackpad.py prepare --air62 --regular-desktop --uuid <uuid>`
+and rehearse the staged v150 release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt`.
+The v150 command line identifies the run without selecting an input mode.
+The guest starts the regular traced app desktop with the ordinary app
+registry, dock, menus and Settings. The compact RAM home is temporary.
+The physical report records the first pointer configuration accepted from
+the compositor. VM input must leave physical gesture evidence incomplete.
+
+Follow the checklist in Text. Check both directions, tapping, context
+menus, dragging and the typing filter, then use SrvrOS > Return to console
+or Ctrl+Alt+Escape. Discard trial edits if prompted. Complete the console
+checks and wait for USB unmount and halt. After restarting Ubuntu, use
+`python3 tools/hardware_trackpad.py collect --run <run>`. Compare native
+counts and operator feedback before accepting the regular desktop.

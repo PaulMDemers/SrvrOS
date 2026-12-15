@@ -1,5 +1,6 @@
 /* Opt-in physical capture. Completion requires human gestures, never simulation. */
 #include <srvros/trackpad_test.h>
+#include <srvros/gui.h>
 #include <srvros/display_profile.h>
 #include <srvros/xhci.h>
 #include <srvros/console.h>
@@ -18,7 +19,7 @@
 static char report[8192];
 static unsigned used;
 static bool overflow;
-static bool measure_io,measure_policy,measure_scroll;
+static bool measure_io,measure_policy,measure_scroll,regular_apps;
 static unsigned policy_options;
 static unsigned desktop_speed,desktop_options;
 
@@ -119,6 +120,7 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         number("pointer_queue_overflows",s->pointer_queue_overflows);
         number("pointer_motion",s->pointer_motion); number("pointer_buttons",s->pointer_buttons);
         number("pointer_cancels",s->pointer_cancels);
+        if (regular_apps) field("desktop_session","apps");
         field("desktop_exit",desktop_exit==0?"PASS":"FAIL");
         bool exercised=coverage(s,keyboard) && desktop_exit==0 && s->pointer_motion &&
             s->pointer_buttons>=2 && !s->pointer_cancels && !s->pointer_queue_overflows;
@@ -249,17 +251,18 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         char args[64]; unsigned arglen=0;
         bool tune=air62_speed_trial(display_profile_is_air62_board(),&snapshot);
         measure_scroll=tune && snapshot.gestures_enabled;
-        append(args,&arglen,measure_scroll && policy?"--air62-tap-test":measure_scroll?"--scroll-test":desktop_io?"--io-test ":policy?"--tap-typing-test":snapshot.gestures_enabled?"--gesture-test":"--trackpad-test");
+        append(args,&arglen,regular_apps?"--apps-trace":measure_scroll && policy?"--air62-tap-test":measure_scroll?"--scroll-test":desktop_io?"--io-test ":policy?"--tap-typing-test":snapshot.gestures_enabled?"--gesture-test":"--trackpad-test");
         if (desktop_io) append(args,&arglen,run);
         if(desktop_io) latency_reset();
         unsigned previous_speed,previous_options;
         mouse_trackpad_get_settings(&previous_speed,&previous_options);
-        if (tune) mouse_trackpad_settings(4,SRV_POINTER_ACCELERATION |
+        if (tune && !regular_apps) mouse_trackpad_settings(4,SRV_POINTER_ACCELERATION |
             (policy ? SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING : 0));
         mouse_trackpad_get_settings(&desktop_speed,&desktop_options);
-        if (measure_scroll && policy) xhci_set_vertical_study(true);
+        if (measure_scroll && policy && !regular_apps) xhci_set_vertical_study(true);
         desktop_exit=process_run_elf_args("/fat/bin/deskd",args)?0:-1;
-        if (measure_scroll && policy) xhci_set_vertical_study(false);
+        if (regular_apps) gui_pointer_initial(&desktop_speed,&desktop_options);
+        else if (measure_scroll && policy) xhci_set_vertical_study(false);
         if (tune) mouse_trackpad_settings(previous_speed,previous_options);
         if(desktop_io) { latency_snapshot(&io_stats); latency_stop(); }
         while (keyboard_scan_char(&c)) {}
@@ -368,7 +371,11 @@ void trackpad_test_boot(const char *cmdline) {
         if (io<0 || (io && !equal(run,io_run))) console_write("trackpad-test: invalid desktop I/O identity\n");
         else {
             char policy_run[17]; int policy=option(cmdline,"srvros.trackpad-policy=",policy_run);
-            if(policy<0 || (policy && (io || !equal(run,policy_run))))
+            char apps_run[17]; int apps=option(cmdline,"srvros.trackpad-apps=",apps_run);
+            regular_apps=apps==1;
+            if(apps<0 || (apps && (policy!=1 || !equal(run,apps_run) || !display_profile_is_air62_board())))
+                console_write("trackpad-test: invalid regular desktop identity or board\n");
+            else if(policy<0 || (policy && (io || !equal(run,policy_run))))
                 console_write("trackpad-test: invalid tap/typing identity\n");
             else capture(run,release,io==1,policy==1);
         }

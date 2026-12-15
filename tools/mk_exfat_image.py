@@ -195,7 +195,11 @@ def main():
     app_data = {}
     bundles = []
     wallpapers = []
+    air62_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+        if arg=="--air62-checklist" and profile=="--compact-desktop":
+            air62_checklist=True
+            continue
         if arg.startswith("--wallpapers="):
             wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
             continue
@@ -634,6 +638,8 @@ def main():
     www_assets_entries_data = []
     for name, data in www_asset_files:
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
+    if air62_checklist:
+        help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))
     help_entries_data = []
     for name, data in help_files:
         help_entries_data.append((name, allocate_clusters(len(data)), data))

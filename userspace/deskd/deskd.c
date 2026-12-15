@@ -3156,6 +3156,7 @@ int main(int argc,char **argv) {
         else if(account_home && desktop_account_portable_path(portable_path,sizeof(portable_path),account_home))
             desktop_preferences_init_account_profile(&s.preferences,machine_path,portable_path);
         else desktop_preferences_init_path(&s.preferences,machine_path);
+        desktop_preferences_pointer_defaults(&s.preferences,gui_pointer_config(0,0));
         preferences_changed(&s);
     }
     battery_update(&s,1);
@@ -3199,6 +3200,9 @@ int main(int argc,char **argv) {
     else if(ehci_wifi_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Wi-Fi trial.txt");
     else if(ehci_ethernet_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Ethernet trial.txt");
     else if(ehci_trial) spawn_app(&s,DESK_APP_TEXT,ehci_file_trial?argv[2]:"/fat/share/Trackpad trial.txt");
+    else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
+            !access("/fat/share/help/air62.txt",R_OK))
+        spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");

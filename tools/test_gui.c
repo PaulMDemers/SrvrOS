@@ -5,6 +5,8 @@
 #define SRVROS_GUI_HOST_TEST
 #include "../kernel/src/gui.c"
 
+static bool air62_board;
+bool display_profile_is_air62_board(void) {return air62_board;}
 static unsigned window_depth,window_checkpoints;
 static bool window_available=true;
 static void (*window_hook)(void);
@@ -209,6 +211,11 @@ static void protocol_tests(void) {
     struct srv_key_event key;
     assert(gui_keyboard_mode(2)==-1 && gui_keyboard_mode(1)==0 && keyboard_events);
     assert(gui_keyboard_read(&key)==1);
+    assert(gui_pointer_config(0,0)==0);
+    air62_board=true;
+    assert(gui_pointer_config(0,0)==SRV_POINTER_AIR62_DEFAULTS);
+    unsigned first_speed,first_options;
+    gui_pointer_initial(&first_speed,&first_options);assert(!first_speed && !first_options);
     assert(gui_pointer_config(0,1)==-1 && gui_pointer_config(6,1)==-1 && gui_pointer_config(3,16)==-1);
     assert(gui_pointer_config(5,1)==0 && pointer_speed==5 && pointer_accel);
     assert(gui_pointer_config(5,3)==0 && pointer_accel && pointer_typing);
@@ -217,6 +224,8 @@ static void protocol_tests(void) {
     current_pid=2;
     assert(gui_audio_request(1,0)==-1);
     assert(gui_brightness(50)==-1 && brightness_calls==2);
+    gui_pointer_initial(&first_speed,&first_options);assert(first_speed==5 && first_options==1);
+    assert(gui_pointer_config(0,0)==-1);
     assert(gui_pointer_config(1,0)==-1 && pointer_speed==5 && pointer_accel);
     assert(gui_keyboard_mode(0)==-1 && gui_keyboard_read(&key)==-1 && keyboard_events);
     assert(gui_surface_create(2,2,2,1ull<<40)==-1);

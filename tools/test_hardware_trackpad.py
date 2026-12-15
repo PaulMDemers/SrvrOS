@@ -80,6 +80,16 @@ class CaptureTests(unittest.TestCase):
         payload=data[:data.index(b'crc32=')].replace(b'gesture_scroll_events=12',b'gesture_scroll_events=0')
         altered=payload+f"crc32={binascii.crc32(payload)&0xffffffff}\ncomplete={self.metadata['run']}\n".encode()
         with self.assertRaises(ValueError): capture.validate_result(metadata,altered,self.completion(altered))
+    def test_regular_desktop_identity(self):
+        metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2',
+                      vertical_study=True,regular_desktop=True)
+        binary=str(capture.boot.ROOT/'build/tests/trackpad-capture-host')
+        data=subprocess.check_output([binary,'--dump-apps'])
+        self.assertEqual(capture.validate_result(metadata,data,self.completion(data))['desktop_session'],'apps')
+        study=subprocess.check_output([binary,'--dump-air62-policy'])
+        with self.assertRaisesRegex(ValueError,'regular desktop'): capture.validate_result(metadata,study,self.completion(study))
+        with self.assertRaisesRegex(ValueError,'--air62'): capture.prepare('1234-ABCD',regular=True)
+
     def test_air62_tap_typing(self):
         metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,vertical_study=True,model='MacBookAir6,2')
         data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-air62-policy'])

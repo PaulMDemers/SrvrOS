@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise capture persistence/refusal paths with disposable USB media, not Apple hardware."""
 import argparse
+import re
 import hashlib
 import json
 import binascii
@@ -30,8 +31,8 @@ def staged_capture(release):
     source=staged_boot.STAGE/release
     manifest=staged_boot.verify(source)
     match=staged_boot.TRACKPAD_RE.fullmatch(manifest['config_version'])
-    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-')):
-        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing stage')
+    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-', 'ram-usb-v150-')):
+        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing or v150 apps stage')
     return source,manifest,match[1],match[2]
 
 
@@ -70,12 +71,14 @@ def main():
     args.pointer |= args.gestures
     root=Path(__file__).resolve().parents[1]
     logs=root/((f'build/review/desktop-io-trial-{args.io_rounds}' if args.io_rounds>16 else 'build/review/desktop-io-trial') if args.desktop_io else 'build/review/gesture-trial' if args.gestures else 'build/review/pointer-trial' if args.pointer else 'build/review'); logs.mkdir(parents=True,exist_ok=True)
-    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=False
+    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=regular=False
     if args.release:
         if args.pointer or args.gestures or args.desktop_io:
             parser.error('--release infers its profile; omit pointer/gesture/desktop options')
         stage,manifest,stage_uuid,run=staged_capture(args.release);release=args.release
-        tap_typing=manifest['config_version'].startswith('ram-usb-v50-')
+        regular=manifest['config_version'].startswith('ram-usb-v150-')
+        if regular: args.air62_scroll=True
+        tap_typing=regular or manifest['config_version'].startswith('ram-usb-v50-')
         args.gestures=tap_typing or manifest['config_version'].startswith('ram-usb-v12-')
         args.pointer=args.gestures or manifest['config_version'].startswith('ram-usb-v11-')
         logs=root/'build/review'/f'trackpad-stage-{release}';logs.mkdir(parents=True,exist_ok=True)
@@ -146,7 +149,7 @@ def main():
                         reader=threading.Thread(target=capture_serial,daemon=True)
                         reader.start()
                         def wait(marker):
-                            deadline=time.monotonic()+180
+                            deadline=time.monotonic()+(45 if regular else 180)
                             while marker not in data:
                                 if args.desktop_io and interactive and (b'deskio: failed' in data or
                                         b'deskd: io start failed' in data or b'deskd: io worker ended state=4' in data):
@@ -159,7 +162,45 @@ def main():
                                     raise RuntimeError(f'Missing {marker!r}; {label}')
                                 time.sleep(.02)
                         if interactive:
-                            if args.pointer:
+                            if regular:
+                                wait(b'deskd: opened')
+                                wait(b'desktools: starting role=text')
+                                wait(b'file-result role=text op=1 status=0 bytes='+str((root/'tools/air62-desktop.txt').stat().st_size).encode())
+                                wait(b'pointer_speed=4 acceleration=1 disable_while_typing=1 tap_to_click=1 two_finger_tap=1')
+                                assert b'display-profile: MacBookAir6,2 board=matched' in data
+                                assert b'deskclient:' not in data
+                                qmp=QMP(qmppath)
+                                time.sleep(1)
+                                qmp.call('screendump',{'filename':str(logs/'desktop-pointer-trial.ppm')})
+                                geom=re.search(rb'deskd: geometry .*?frame=(\d+),(\d+),(\d+),(\d+)',data)
+                                assert geom
+                                x,y,w,h=map(int,geom.groups())
+                                # Real Text context menu, title-bar drag and desktop Settings.
+                                qmp.mouse(x+100-24,y+170-56)
+                                qmp.mouse(0,0,1); qmp.mouse(0,0,0)
+                                qmp.mouse(0,0,2); qmp.mouse(0,0,0)
+                                wait(b'context opened role=2')
+                                qmp.key('esc'); time.sleep(.3)
+                                qmp.mouse(80,20-170)
+                                qmp.mouse(0,0,1); qmp.mouse(90,40); qmp.mouse(0,0,0)
+                                wait(b'deskd: moved identity=')
+                                assert f'frame={x+90},{y+40},{w},{h}'.encode() in data
+                                qmp.mouse(1100-(x+270),600-(y+60))
+                                qmp.mouse(0,0,2); qmp.mouse(0,0,0)
+                                wait(b'desktop context opened')
+                                qmp.key('s'); qmp.key('ret')
+                                wait(b'desktools: starting role=settings')
+                                time.sleep(1)
+                                # Open Devices in the Settings window.
+                                qmp.mouse(534-1100,164-600)
+                                qmp.mouse(0,0,1); qmp.mouse(0,0,0)
+                                time.sleep(.5)
+                                qmp.call('screendump',{'filename':str(logs/'settings.ppm')})
+                                for key in ('f10','end','ret'):
+                                    qmp.key(key); time.sleep(.3)
+                                wait(b'deskd: exited')
+                                qmp.stream.close(); qmp.sock.close()
+                            elif args.pointer:
                                 wait(b'deskd: opened')
                                 if tap_typing: wait(b'deskd: tap/typing options=15' if args.air62_scroll else b'deskd: tap/typing options=14')
                                 qmp=QMP(qmppath)
@@ -266,7 +307,7 @@ def main():
         saved=ExfatFixture(volume.read_bytes())
         report=saved.read(f'srvros-work/trackpad-{run}.txt')
         complete=saved.read(f'srvros-work/trackpad-{run}.done')
-        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing},report,complete)
+        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,'regular_desktop':regular,'vertical_study':regular},report,complete)
         if args.air62_scroll:
             assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']==('15' if tap_typing else '1')
             if tap_typing and 'desktop_vertical_commits' in fields:
@@ -315,7 +356,8 @@ def main():
         'exact_stage':bool(stage),'workspace_table':args.workspace_table,
         'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,
         'emulated_click_drag_release':args.pointer and (not args.gestures or args.air62_scroll),
-        'air62_scrollbar_roundtrip':args.air62_scroll,
+        'air62_scrollbar_roundtrip':args.air62_scroll and not regular,
+        'regular_desktop':regular,'text_context_and_settings':regular,
         'emulated_secondary':args.air62_scroll and tap_typing,
         'tap_typing_trial':fields.get('tap_typing_trial'),
         'desktop_exit':fields.get('desktop_exit'),'pointer_trial':fields.get('pointer_trial'),

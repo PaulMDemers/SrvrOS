@@ -33,7 +33,10 @@ def folder_for(volume):
 AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171, report_type=3)
 
 
-def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False):
+def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False):
+    if regular:
+        if not air62: raise ValueError("Regular desktop capture requires --air62")
+        tap_typing=True
     if air62:
         if desktop_io:
             raise ValueError("Air6,2 supports raw input, pointer, scrolling or tap/typing")
@@ -51,7 +54,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     if request.exists() or request.is_symlink() or any((folder/f'trackpad-{run}{suffix}').exists() or
             (folder/f'trackpad-{run}{suffix}').is_symlink() for suffix in ('.txt','.done')):
         raise ValueError('Run identity collision')
-    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
+    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
     manifest = boot.verify(boot.STAGE/release)
     host.sync_file(request,f'SRVROS-TRACKPAD-V1 {run}\n'.encode(),exclusive=True)
     target = RUNS/run; target.mkdir(parents=True)
@@ -59,11 +62,13 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     if air62:
         metadata['model'] = 'MacBookAir6,2'
         if tap_typing: metadata['vertical_study']=True
+        if regular: metadata['regular_desktop']=True
     host.sync_file(target/'manifest.json',(json.dumps(metadata,indent=2)+'\n').encode())
     host.sync_file(RUNS/'latest',(run+'\n').encode())
     os.sync()
     print(f'Prepared trackpad capture {run}, release {release}')
     if desktop_io: print('Desktop waits for Space before starting USB work; follow the on-screen checklist.')
+    elif regular: print('Follow the checklist in Text. Choose SrvrOS > Return to console for the save checks.')
     elif air62 and tap_typing: print('Test one- and two-finger taps, two-finger press, typing suppression, scrolling and dragging.')
     elif air62 and gestures: print('Scroll both ways over the numbered lines, click Text size, then drag the title bar. Escape opens save checks.')
     elif pointer: print('Desktop trial opens first: move, physical click/drag, type; Escape returns to save checks.')
@@ -87,7 +92,7 @@ def launch(run):
     release = metadata['release']; run = metadata['run']
     manifest = boot.verify(boot.STAGE/release)
     if manifest != metadata['boot_manifest'] or manifest['config_version'] != \
-            f"ram-usb-v{50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
+            f"ram-usb-v{150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
         raise ValueError('Staged payload does not match the capture request')
     folder = folder_for(metadata['volume'])
     request = folder/f'trackpad-{run}.req'
@@ -149,6 +154,8 @@ def validate_result(metadata,data,completion):
             fields.get('status')!=('CAPTURED' if covered else 'INCOMPLETE'):
         raise ValueError('Inconsistent capture coverage')
     if covered and any(not fields[k] for k in SAMPLES[:4]): raise ValueError('Missing coverage samples')
+    if metadata.get('regular_desktop') and fields.get('desktop_session')!='apps':
+        raise ValueError('Missing regular desktop session')
     if metadata.get('pointer') or 'pointer_trial' in fields:
         for key in ('pointer_motion','pointer_buttons','pointer_cancels','pointer_queue_overflows'):
             if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')): raise ValueError('Invalid pointer measurement')
@@ -281,17 +288,18 @@ if __name__=='__main__':
     parser.add_argument('action',choices=('prepare','run','collect'))
     parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer, scrolling or tap/typing capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
+    parser.add_argument('--regular-desktop',action='store_true',help='Run the regular Air6,2 desktop and open the checklist in Text')
     parser.add_argument('--tap-typing',action='store_true',help='Explicit desktop tap-to-click and typing suppression trial')
     parser.add_argument('--gestures',action='store_true',help='Prepare scrolling and accidental-touch trial')
     parser.add_argument('--pointer',action='store_true',help='Prepare an interactive desktop pointer trial')
     parser.add_argument('--uuid'); parser.add_argument('--run')
     args=parser.parse_args()
     try:
-        if args.air62 and args.action != 'prepare':
-            parser.error('--air62 is only valid with prepare')
+        if (args.air62 or args.regular_desktop) and args.action != 'prepare':
+            parser.error('--air62 and --regular-desktop are only valid with prepare')
         if args.action=='prepare':
             if not args.uuid: parser.error('prepare requires --uuid')
-            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62)
+            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop)
         elif args.action=='run': launch(args.run)
         elif not collect(args.run): raise SystemExit(2)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.CalledProcessError) as error:

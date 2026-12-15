@@ -1,5 +1,6 @@
 #include <srvros/audio.h>
 #include <srvros/gui.h>
+#include <srvros/display_profile.h>
 #include <srvros/backlight.h>
 #include <srvros/keyboard.h>
 #include <srvros/mouse.h>
@@ -111,7 +112,16 @@ bool gui_scoped_peer(uint64_t pid,uint64_t peer) {
     irq_restore(flags);return same;
 }
 
+/* Keep the first accepted compositor settings across exit for attended
+ * reports. Never infer the application's settings from the boot defaults. */
+static unsigned initial_speed,initial_options;
+void gui_pointer_initial(unsigned *speed,unsigned *options) {
+    uint64_t flags=irq_save();
+    *speed=initial_speed; *options=initial_options;
+    irq_restore(flags);
+}
 static void set_foreground(struct gui_route route) {
+    if(route.pid && route.pid!=server_pid) initial_speed=initial_options=0;
     server_pid=route.pid;server_scope=route.scope;scoped_server=route.scope!=0;
 }
 int64_t gui_desktop_park(uint64_t pid,uint64_t scope,unsigned reason) {
@@ -219,8 +229,12 @@ int64_t gui_brightness(uint64_t percent) {
 }
 int64_t gui_pointer_config(uint64_t speed,uint64_t options) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;
-    if(p && server_pid && process_pid(p)==server_pid && speed>=1 && speed<=5 && !(options&~(uint64_t)SRV_POINTER_FLAGS)) {
-        mouse_trackpad_settings((unsigned)speed,(unsigned)options);result=0;
+    if(p && server_pid && process_pid(p)==server_pid) {
+        if(!speed && !options) result=display_profile_is_air62_board()?SRV_POINTER_AIR62_DEFAULTS:0;
+        else if(speed>=1 && speed<=5 && !(options&~(uint64_t)SRV_POINTER_FLAGS)) {
+            if(!initial_speed) { initial_speed=(unsigned)speed; initial_options=(unsigned)options; }
+            mouse_trackpad_settings((unsigned)speed,(unsigned)options);result=0;
+        }
     }
     irq_restore(flags);return result;
 }

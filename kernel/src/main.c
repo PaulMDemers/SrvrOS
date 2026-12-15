@@ -2928,7 +2928,12 @@ void kmain(void) {
         console_write("lpss-spi: disabled (experimental transport)\n");
     }
     xhci_set_storage_writable(cmdline_has_token(cmdline, "srvros.usb-storage=rw"));
-    bool gestures=cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    /* Preserve explicit raw and pointer-only diagnostic profiles. */
+    bool air62_input=display_profile_is_air62_board() &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=capture") &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=pointer");
+    bool gestures=air62_input || cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    xhci_set_vertical_study(air62_input);
     xhci_set_trackpad_gestures(gestures);
     xhci_set_trackpad_pointer(netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
     xhci_set_trackpad_capture(cmdline_has_token(cmdline, "srvros.trackpad=capture"));

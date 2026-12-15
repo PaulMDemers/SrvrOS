@@ -197,7 +197,7 @@ static int tap_distance(const struct trackpad_pointer *s,unsigned old,
     const struct apple_trackpad_frame *f,unsigned next) {
     return distance(f->contacts[next].x-s->tap_x[old],f->contacts[next].y-s->tap_y[old]);
 }
-/* Air6,2 attended study only. Require two successive samples of shared
+/* Air6,2 two-finger tap arbitration. Require two successive samples of shared
  * vertical travel. Keep the settling allowance for isolated jitter, a
  * single sliding contact, pinches and opposing motion. Contact indices
  * here follow the tap anchors even when the report slots exchange. */
