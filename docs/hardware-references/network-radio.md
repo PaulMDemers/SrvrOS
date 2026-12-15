@@ -104,7 +104,11 @@ firmware profile.
 The [Edimax EW-7711MAC datasheet](https://download.edimax.com/mw/cufiles/files/download/datasheet/EW-7711MAC_Datasheet_English.pdf)
 specifies 5 GHz for the assembled product. Linux's
 [MT76x0 USB table](https://github.com/torvalds/linux/blob/v6.17/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c#L11-L16)
-identifies this device. This is MT7610, distinct from MT7612U. Pro11,2 has accepted bounded
+identifies this device. This is MT7610, distinct from MT7612U. Air7,2 passed
+[direct USB reconnect after cold and warm startup](../machines/macbookair7-2-current.md#warm-wpa2-and-reconnect)
+on channel 161, including WPA2, DHCP, gateway ping, DNS and explicit
+disconnects. Air replug and active removal still need physical tests.
+Pro11,2 has accepted bounded
 Demers5 WPA/DHCP/DNS traffic, orderly disconnect and same-boot replug, and
 terminal active-removal handling; see [unit evidence](../machines/macbookpro11-2.md)
 and [USB Wi-Fi](../usb-wifi.md). The separate

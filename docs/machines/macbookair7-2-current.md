@@ -3,7 +3,7 @@
 Updated 2026-12-14 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
-## Edimax Wi-Fi integration in progress
+## Edimax USB Wi-Fi on Air Home
 
 Branch `device/macbookair7-2/edimax-home` starts at `f5ddb4e9a`. On the
 reference Air, Ubuntu reports a directly attached Edimax `7392:a711`
@@ -12,6 +12,12 @@ The installed firmware and upstream license match the package pins.
 This branch reuses the [native MT7610 provider](../usb-wifi.md) and the
 ordinary Home display lifetime. The Pro's multi-adapter selection in PR 590
 remains separate.
+
+The directly attached Edimax passed two Settings cycles after both a
+[cold start](#cold-acceptance-and-warm-mac-initialization) and a
+[warm restart from Ubuntu](#warm-wpa2-and-reconnect). This result
+covers the packaged Air Home image on channel 161 with a session-only
+password. The internal radio and other networks remain unverified.
 
 ### First physical Wi-Fi connection
 
@@ -211,12 +217,39 @@ Ubuntu registered the Edimax on its first attempt with zero USB
 disconnects and zero vendor timeouts. Both log snapshots matched the
 release. Recovery `ae7b5048c0683033` remained installed and the GRUB
 one-shot was clear. This proves discovery and return on this Air.
-WPA2 and reconnect after a warm restart still require the attended test.
+The automatic profile exits before a user can connect.
+
+### Warm WPA2 and reconnect
+
+Release `6b68a05e7d5a51d5` from `14b0d4512` passed on the reference
+MacBookAir7,2 in session `000662a3d38ba56f-00` on 2026-12-14. The
+matched revisions were Apps `c2cc1dc`, UI `4c05fc0` and Ports `6c30b9a`.
+Both Q35 boot paths passed on this image before the physical restart.
+The Air reused the live MCU without a WLAN, RF or loader reset.
+All 11 idle words and 42 channel settings verified after 34 channel
+writes. Channel selection and restoration completed all 2,507 operations.
+
+| Settings cycle | Network checks | Disconnect and cleanup |
+| --- | --- | --- |
+| First, epoch 1 | Four WPA2 handshake messages, DHCP, gateway ping and DNS passed | Explicit Disconnect, keys erased, 5 of 5 cumulative submissions complete |
+| Reconnect, epoch 2 | Fresh WPA2 handshake, DHCP, gateway ping and DNS passed | Explicit Disconnect, keys erased, 10 of 10 cumulative submissions complete |
+
+The first connection retired before the second Connect. Both queues
+closed with zero pending requests, drops or provider faults. The provider
+retired and Home returned normally. The display retired 607 presentations
+for 606 frames including handback, with no fallback or fault. All five
+archived file hashes verified. Ubuntu registered the Edimax on its first
+attempt with zero timeouts or USB disconnects. No further one-shot was
+pending and recovery `ae7b5048c0683033` remained installed.
+
+The next physical checks are HTTP traffic while saving and reopening
+a file, same-port reattachment after disconnect, and removal during an
+active connection. None was exercised by this two-cycle test.
+
+### Repeating the Air Home Wi-Fi checks
 
 If Ubuntu has no Wi-Fi after collection, unplug only the Edimax for five
 seconds and reconnect it. Keep the workspace drive attached.
-The earlier cold result stands. Full warm acceptance still requires both
-Settings cycles and normal handback in the same attended session.
 
 Build and check with `make air72-desktop test-mt76-prepare test-mt76-rf-table test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
 For a focused replay during development, run
@@ -258,8 +291,8 @@ retains USB ownership, photograph the stop screen and follow its instructions.
 After read-only return collection, run
 `python3 tools/air_edimax_report.py --release "$RELEASE" "$SESSION/exit.log"`.
 It checks the last Home session for two `air-edimax-data` records
-with DHCP, gateway ping and DNS, separate connection epochs, two disconnects,
-provider retirement, safe return, native display close and a clean Home exit.
+with DHCP, gateway ping and DNS, separate connection epochs, two explicit disconnects,
+retirement before reconnect, final provider retirement, safe return, native display close and a clean Home exit.
 Exit status 2 indicates one verified cycle with no second request, or two
 verified connections with Home exit closing the second. Failed checks
 exit with status 1. Only a full pass returns 0.

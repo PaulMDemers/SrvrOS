@@ -93,6 +93,7 @@ wifi-stream5-keys: auth=1 assoc=1 m1=1 m2=1 m3=1 m4=1 activated=1 erased=1 leave
 wifi-stack5: restored=1 retired=1 empty=1 faults=0 provider_faults=0 pending=0 dropped=0 enqueued=7 submitted=7 completed=7
 wifi-desktop5-connection: version=1 generation=2 epoch=2 token=7 disconnected=1 retired=1
 wifi-desktop-reconnect5-final: version=1 complete=1 connections=2 disconnects=2 provider_retired=1 return_safe=1
+wifi-desktop5-final: started=1 connected=1 requested_disconnect=1 retired=1 return_safe=1
 air-edimax: prepared=1 launched=1 two_cycles=1 return_safe=1
 desktop-home: options=srvros.storage=ram srvros.desktop-release={RELEASE} srvros.usb-network=edimax5
 intel-desktop-pace: fast=222 slow=1 fallback=0
@@ -104,6 +105,16 @@ desktop-home: returned complete=yes; Home remains mounted
 class AirEdimaxReport(unittest.TestCase):
     def test_retired(self):
         self.assertEqual(analyze(LOG, RELEASE), 222)
+
+    def test_full_pass_requires_ordered_teardown(self):
+        first = next(line for line in LOG.splitlines(True) if line.startswith("wifi-desktop5-connection:"))
+        second = next(line for line in LOG.splitlines(True) if "action=connect result=0 generation=2" in line)
+        with self.assertRaisesRegex(ValueError, "out of order"):
+            analyze(LOG.replace(first + second, second + first), RELEASE)
+        for old, new in (("wifi-desktop5-final:", "missing:"), ("requested_disconnect=1", "requested_disconnect=0"),
+                         ("retired=1 return_safe=1\nair-edimax:", "retired=0 return_safe=1\nair-edimax:")):
+            with self.subTest(field=old), self.assertRaises(ValueError):
+                analyze(LOG.replace(old, new), RELEASE)
 
     def test_one_cycle_requires_complete_evidence(self):
         one = LOG[:LOG.index("wifi-ui-command: role=settings action=connect result=0 generation=2")]
@@ -124,8 +135,8 @@ class AirEdimaxReport(unittest.TestCase):
             "token=7 disconnected=1", "token=7 disconnected=0").replace(
             "complete=1 connections=2 disconnects=2", "complete=0 connections=2 disconnects=1").replace(
             "air-edimax: prepared=1 launched=1 two_cycles=1",
-            "wifi-desktop5-final: started=1 connected=1 requested_disconnect=0 return_safe=1\n"
-            "air-edimax: prepared=1 launched=1 two_cycles=0")
+            "air-edimax: prepared=1 launched=1 two_cycles=0").replace(
+            "requested_disconnect=1 retired=1", "requested_disconnect=0 retired=0")
         with self.assertRaises(ReconnectedAtExit):
             analyze(log, RELEASE)
         for field in ("deskd: exited", "disconnected=0", "requested_disconnect=0", "activated=1", "m3=1",

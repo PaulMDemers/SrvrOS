@@ -10,12 +10,17 @@ observations, not accepted2.4GHz RF support. The pending v1072.4GHz diagnostic w
 withdrawn before installation. New installation and runtime gates refuse that
 captured2.4GHz RF recipe. Historical rendering remains for offline regression.
 
-The [Air7,2 Home integration](machines/macbookair7-2-current.md#edimax-wi-fi-integration-in-progress)
+The [Air7,2 Home integration](machines/macbookair7-2-current.md#edimax-usb-wi-fi-on-air-home)
 uses a separate firmware-only package option and local session key.
-Do not reuse a Pro trial image or import its acceptance results.
+The [attended Air test](machines/macbookair7-2-current.md#warm-wpa2-and-reconnect)
+passed two Settings connections and disconnects on channel 161 after
+a warm restart from Ubuntu. The earlier cold run also passed. Each
+connection completed WPA2, DHCP, gateway ping and DNS. These results
+apply to the direct Edimax port on this Air. Keep the Pro trial image
+and its hardware results separate.
 
 For an unattended Air warm-start check, add `--air-edimax-auto` to the
-[Air firmware-only staging command](machines/macbookair7-2-current.md#edimax-wi-fi-integration-in-progress).
+[Air firmware-only staging command](machines/macbookair7-2-current.md#edimax-usb-wi-fi-on-air-home).
 This selects the separate `srvros.usb-network=edimax5-auto` profile.
 The guest parks periodic log writes, runs the same radio setup as Home,
 and inspects the network row served to Settings. Discovery includes a

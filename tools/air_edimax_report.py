@@ -400,6 +400,18 @@ def _analyze(text, release, auto):
     full = int(count == 2 and not at_exit)
     require(one("wifi-desktop-reconnect5-final"), version=1, complete=full, connections=count,
             disconnects=count-int(at_exit), provider_retired=1, return_safe=1)
+    if full:
+        # Two individually valid sets of counters cannot prove that the
+        # first connection retired before Settings started the second.
+        cycle = ["wifi-ui-command", "air-edimax-data", "wifi-ui-command",
+                 "wifi-encrypted5", "wifi-stream5-keys", "wifi-stack5", "wifi-desktop5-connection"]
+        sequence = cycle * 2 + ["wifi-desktop-reconnect5-final", "wifi-desktop5-final"]
+        tags = set(sequence)
+        observed = [tag for line in lines if (tag := line.partition(": ")[0]) in tags]
+        if observed != sequence:
+            raise ValueError("Wi-Fi connection, disconnect and retirement records out of order or missing")
+        require(one("wifi-desktop5-final"), started=1, connected=1, requested_disconnect=1,
+                retired=1, return_safe=1)
     summaries = [r for r in rows("air-edimax") if "prepared" in r]
     if len(summaries) != 1:
         raise ValueError("missing or duplicate Air network summary")
