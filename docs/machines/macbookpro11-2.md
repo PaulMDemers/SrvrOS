@@ -148,7 +148,7 @@ were unchanged. Recovery `b9104e58fb899f42` matched its archive.
 Offline exFAT was clean. Ubuntu remained the default with both one-shot
 selectors clear.
 
-##### Reproducing the private audit
+##### Reproducing the aperture audit at 9219017f8
 
 Build with `make build/pro112-display/srvros.elf all`. Set
 `SRVROS_PRO112_DISPLAY=1` only for `tools/trial qualify retina` with
@@ -167,6 +167,21 @@ ownership. Check the firmware map coverage flags independently.
 Bound four periods using the first and last timestamp brackets.
 Decode all 32 fence pairs and compare the enabled plane's tiling, stride,
 offset and live address against the CPU view before considering flips.
+
+#### Full-table and memory ownership audit
+
+Base `74b7ce81c`. The private Pro11,2 build now checks the full 2 MiB
+GGTT and observes PMM availability. The same private build and Retina
+qualification commands apply. Require 522 retired windows, two identical
+524,288-entry reads and stable display and bridge checks. Distinguish
+the upper 458,752 entries from the CPU-visible aperture. Inventory runs
+of repeated or consecutive entries and flag truncated output.
+
+Search for 5,175 contiguous free pages aligned to 2 MiB within one
+usable Limine region below the table. Exclude all decoded present GGTT
+addresses and repeat the PMM check. This is a snapshot, subject to
+allocation races and DMA remapping. No reservation, framebuffer mapping,
+GGTT update, or flip. The common allocator and other Macs are unchanged.
 
 ### December 1 Wi-Fi handoff
 
