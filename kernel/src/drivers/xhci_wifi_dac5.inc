@@ -7,7 +7,7 @@ static bool wifi_dac5_parent(struct xhci_device *d){
     const struct mt76_trim_fields *f=&wifi_trim5.fields;const struct mt76_efuse_map_gate *g=&wifi_trim5.gate;
     return wifi_dac5_requested && d && d==wifi_trim5.d && !wifi_trim5.active && !wifi_trim5.fields_active && wifi_trim5_parent(d) &&
         mt76_trim_fields_valid(f) && g->phase==15 && g->block==2 && !g->failed && !g->pending &&
-        g->polls==f->polls && g->submitted==f->reads+f->writes && mt76_trim5_valid(&wifi_trim5.state) &&
+        g->polls==f->polls && g->submitted==f->reads+f->writes && wifi_trim5_finished(d,&wifi_trim5.state) &&
         wifi_trim5.state.with_channel && wifi_trim5.state.trim==f->trim && wifi_trim5.submitted==3767;
 }
 static bool wifi_dac5_owned(void *context){

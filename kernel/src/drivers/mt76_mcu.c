@@ -1435,16 +1435,28 @@ bool mt76_ant_init_request(unsigned op,bool *write,uint32_t *address,unsigned *l
     *address=step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:ant_init_addresses[op/8];
     return true;
 }
-static bool ant_init_before(const struct mt76_ant_init *s,unsigned i,uint32_t v){
-    return v==ant_init_initial[i] || (s->resident && v==ant_init_values[i]);
+/* MT7610 single-antenna profile. The native caller verifies the fresh
+ * EFUSE antenna (0x17ff), CFG1 and NIC fields before any transfer. On
+ * warm entry, preserve PCIE_CLK_REQ in WLAN_FUN_CTRL and the entire upper
+ * half of CMB_CTRL. Never copy a reset, GPIO or unready clock state. */
+uint32_t mt76_ant_init_target(unsigned i,uint32_t before,bool resident){
+    if(i>=5)return UINT32_MAX;
+    if(before==ant_init_initial[i])return ant_init_values[i];
+    if(!resident)return UINT32_MAX;
+    if(i==0 && (before & ~0x10u)==ant_init_initial[0])return before;
+    if(i==1 && (before & 0xffdf0000u)==0x00c00000u)
+        return (before & 0xffff0000u) | (ant_init_values[1] & 0xffffu);
+    return before==ant_init_values[i]?before:UINT32_MAX;
 }
 bool mt76_ant_init_transfer_valid(const struct mt76_ant_init *s,unsigned op,bool write,uint32_t address,const uint8_t *data,unsigned length){
     bool w;uint32_t a;unsigned n;
     if(!s || !s->attempted || s->complete || !data || s->operations!=op ||
         !mt76_ant_init_request(op,&w,&a,&n) || write!=w || address!=a || length!=n)return false;
     if(write){
-        unsigned i=op/8;if((!ant_init_before(s,i,s->before[i])) || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
-        for(unsigned j=0;j<4;j++)if(data[j]!=(uint8_t)(ant_init_values[i]>>(8*j)))return false;
+        unsigned i=op/8;
+        uint32_t target=mt76_ant_init_target(i,s->before[i],s->resident);
+        if(target==UINT32_MAX || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
+        for(unsigned j=0;j<4;j++)if(data[j]!=(uint8_t)(target>>(8*j)))return false;
     }
     return true;
 }
@@ -1454,7 +1466,11 @@ enum mt76_mcu_timing_status mt76_ant_init_apply(struct mt76_ant_init *s,const st
     for(unsigned op=0;op<40;op++){
         bool write;uint32_t address;unsigned length,i=op/8,step=op%8;uint8_t data[4]={0};
         if(!mt76_ant_init_request(op,&write,&address,&length))return MT76_TIMING_REFUSED;
-        if(write)for(unsigned j=0;j<4;j++)data[j]=(uint8_t)(ant_init_values[i]>>(8*j));
+        uint32_t target=mt76_ant_init_target(i,s->before[i],s->resident);
+        if(write){
+            if(target==UINT32_MAX)return MT76_TIMING_STATE;
+            for(unsigned j=0;j<4;j++)data[j]=(uint8_t)(target>>(8*j));
+        }
         if(!io->authorize(io->context))return MT76_TIMING_CANCELLED;
         if(!io->transfer(io->context,op,write,address,data,length))return MT76_TIMING_IO;
         uint32_t value=0;for(unsigned j=0;j<4;j++)value|=(uint32_t)data[j]<<(8*j);
@@ -1463,8 +1479,8 @@ enum mt76_mcu_timing_status mt76_ant_init_apply(struct mt76_ant_init *s,const st
         case 0:case 6:s->mac[i*2+(step==6)]=value;if(value)return MT76_TIMING_STATE;break;
         case 1:case 7:s->core[i*2+(step==7)]=value;if(value!=0xf000f200)return MT76_TIMING_STATE;break;
         case 2:s->dma[i]=value;if(value&15)return MT76_TIMING_STATE;break;
-        case 3:s->before[i]=value;if(!ant_init_before(s,i,value))return MT76_TIMING_STATE;break;
-        case 5:s->after[i]=value;if(value!=ant_init_values[i])return MT76_TIMING_STATE;s->verified++;break;
+        case 3:s->before[i]=value;if(mt76_ant_init_target(i,value,s->resident)==UINT32_MAX)return MT76_TIMING_STATE;break;
+        case 5:s->after[i]=value;if(target==UINT32_MAX || value!=target)return MT76_TIMING_STATE;s->verified++;break;
         default:break;
         }
     }

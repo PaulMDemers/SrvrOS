@@ -1182,19 +1182,44 @@ static void test_ant_snapshot(void){
 }
 
 static const uint32_t antinit_addr[5]={0x80,0x20,0x104,0x40,0x4c},antinit_before[5]={0xff000003,0xc01fff,0x33ffef,0x6f008847,1},antinit_after[5]={0xff000003,0xc007ff,0x33ffef,0x6f008843,0x19};
-struct antinit_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;bool retained;};
+static const uint32_t air_before[5]={0xff000013,0xe007c9,0x33ffef,0x6f008843,0x19};
+static const uint32_t air_target[5]={0xff000013,0xe007ff,0x33ffef,0x6f008843,0x19};
+struct antinit_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;bool retained,air;};
 static bool antinit_auth(void *p){struct antinit_fake *f=p;return ++f->auth!=f->deny;}
 static bool antinit_transfer(void *p,unsigned op,bool write,uint32_t address,uint8_t *data,unsigned length){
  struct antinit_fake *f=p;unsigned i=op/8,step=op%8;assert(op==f->ops++ && length==4 && write==(step==4));
  assert(address==(step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:antinit_addr[i]));
  if(f->fail==op+1)return false;
- if(write){for(unsigned j=0;j<4;j++)assert(data[j]==(uint8_t)(antinit_after[i]>>(8*j)));}
- else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3 && !f->retained?antinit_before[i]:antinit_after[i]);
+ uint32_t after=f->air?air_target[i]:antinit_after[i];
+ uint32_t before=f->air?air_before[i]:f->retained?after:antinit_before[i];
+ if(write){for(unsigned j=0;j<4;j++)assert(data[j]==(uint8_t)(after>>(8*j)));}
+ else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3?before:after);
  if(f->bad==op+1)data[0]^=1;
  return true;
 }
 static enum mt76_mcu_timing_status antinit_run(struct antinit_fake *f,struct mt76_ant_init *s){const struct mt76_ant_init_io io={f,antinit_auth,antinit_transfer};return mt76_ant_init_apply(s,&io);}
 static void test_ant_init(void){
+ for(unsigned warm=0;warm<2;warm++){
+  struct antinit_fake hw={.air=true,.dma=0x30};
+  struct mt76_ant_init state={.resident=warm};
+  assert(antinit_run(&hw,&state)==(warm?MT76_TIMING_OK:MT76_TIMING_STATE));
+  if(!warm){assert(hw.ops==4 && !state.writes);continue;}
+  assert(state.complete && state.verified==5 && !memcmp(state.after,air_target,sizeof air_target));
+  for(unsigned i=0;i<5;i++){
+   assert(state.before[i]==air_before[i]);
+   hw=(struct antinit_fake){.air=true,.bad=8*i+6};
+   struct mt76_ant_init invalid={.resident=true};
+   assert(antinit_run(&hw,&invalid)==MT76_TIMING_STATE && !invalid.complete);
+  }
+ }
+ for(unsigned bit=0;bit<32;bit++){
+  if(bit!=4)assert(mt76_ant_init_target(0,air_before[0]^(1u<<bit),true)==UINT32_MAX);
+  if(bit>=16 && bit!=21)assert(mt76_ant_init_target(1,air_before[1]^(1u<<bit),true)==UINT32_MAX);
+ }
+ assert(mt76_ant_init_target(5,0,true)==UINT32_MAX);
+ assert(mt76_ant_init_target(1,UINT32_MAX,true)==UINT32_MAX);
+ assert(mt76_ant_init_target(1,0xc007c9,true)==0xc007ff);
+ assert(mt76_ant_init_target(1,0xe007c9,false)==UINT32_MAX);
  for(unsigned warm=0;warm<2;warm++){
   struct antinit_fake hw={.retained=true};
   struct mt76_ant_init state={.resident=warm};

@@ -5843,6 +5843,45 @@ static void test_wifi_rf_state(void){
 }
 
 static void test_wifi_ant_init(void){
+ /* Air warm snapshot. Clock bits must survive both the write and the
+  * ownership checks leading into the initial RF read. */
+ reset_test();
+ {
+  struct xhci_device *d=&xhci.devices[0];rf_table_fixture(d,0);
+  struct xhci_wifi_mcu *m=&d->firmware.mcu;
+  uint32_t prior[]={0xff000013,0xe007c9,0x33ffef,0x6f008843,0x19};
+  uint32_t target[]={0xff000013,0xe007ff,0x33ffef,0x6f008843,0x19};
+  memcpy(m->ant_snapshot.values,prior,sizeof prior);
+  memcpy(m->ant_init.before,prior,sizeof prior);
+  memcpy(m->ant_init.after,target,sizeof target);
+  assert(!wifi_ant_ready(d));
+  d->firmware.home_resident=true;m->ant_init.resident=true;
+  assert(wifi_ant_ready(d) && wifi_rf_probe_owned(d) && wifi_rf_table_owned(d));
+  for(unsigned i=0;i<5;i++){
+   m->ant_init.after[i]^=1;assert(!wifi_rf_probe_owned(d));m->ant_init.after[i]^=1;
+   m->ant_init.before[i]^=1;assert(!wifi_rf_probe_owned(d));m->ant_init.before[i]^=1;
+  }
+  m->ant_init.after[1]=0xc007ff;assert(!wifi_rf_probe_owned(d));m->ant_init.after[1]=target[1];
+  for(unsigned i=0;i<256;i++){
+   m->rf_probe.value=m->rf_probe.words[2]=i;
+   assert(wifi_rf_table_owned(d)==(i==0 || i==0x44));
+  }
+  m->rf_probe.value=0x44;assert(!wifi_rf_table_owned(d));
+  m->rf_probe.words[2]=0x44;
+  wifi_frontend.d=d;wifi_frontend.state.values[41]=0x44;wifi_trim5.fields.trim=0x44;
+  assert(wifi_trim5_retained(d));
+  wifi_trim5.fields.trim=0x45;assert(!wifi_trim5_retained(d));wifi_trim5.fields.trim=0x44;
+  wifi_frontend.state.values[41]=0;assert(!wifi_trim5_retained(d));
+  wifi_frontend.d=NULL;wifi_trim5.fields.trim=0;
+  d->firmware.reset_seen=true;assert(!wifi_rf_table_owned(d));
+  d->firmware.reset_seen=false;d->firmware.home_resident=false;m->ant_init.resident=false;
+  for(unsigned i=0;i<5;i++){
+   m->ant_init.before[i]=m->ant_snapshot.values[i]=mt76_ant_init_initial(i);
+   m->ant_init.after[i]=mt76_ant_init_value(i);
+  }
+  assert(wifi_rf_probe_owned(d) && !wifi_rf_table_owned(d));
+ }
+
  for(unsigned target=0;target<5;target++)for(unsigned write=0;write<2;write++)for(unsigned fault=0;fault<34;fault++){
   reset_test();test_time=0;test_time_step=1000;struct xhci_trb ring[64]={0},events[64]={0};uint8_t buffer[4096]={0};
   struct xhci_device *d=&xhci.devices[0];antenna_ready_fixture(d);struct xhci_wifi_mcu *m=&d->firmware.mcu;

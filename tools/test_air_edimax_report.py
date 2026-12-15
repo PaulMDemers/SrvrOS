@@ -48,7 +48,24 @@ wifi-mac-ampdu-value: index=0 before=0xaaa99887 after=0xaaa99887
 wifi-mac-ampdu-value: index=1 before=0x3ff0223 after=0x3ff0223
 wifi-mac-fixed: status=0 complete=1 verified=4 writes=4 submitted=32 reads=28
 wifi-mac-board: status=0 complete=1 verified=4 writes=4 submitted=32 reads=28
-wifi-ant-init: status=0 complete=1 verified=5 writes=5 submitted=40 reads=35
+wifi-ant-snapshot: status=0 complete=1 reads=11 submitted=11 writes=0
+wifi-ant-snapshot-value: index=0 value=0xff000013
+wifi-ant-snapshot-value: index=1 value=0xe007c9
+wifi-ant-snapshot-value: index=2 value=0x33ffef
+wifi-ant-snapshot-value: index=3 value=0x6f008843
+wifi-ant-snapshot-value: index=4 value=0x19
+wifi-ant-fields: status=0 complete=1 valid=1 blocks=2 failed=0 guard_errors=0 submitted=26
+wifi-ant-init: status=0 complete=1 verified=5 writes=5 submitted=40 reads=35 guard_errors=0
+wifi-ant-init-value: index=0 before=0xff000013 after=0xff000013
+wifi-ant-init-value: index=1 before=0xe007c9 after=0xe007ff
+wifi-ant-init-value: index=2 before=0x33ffef after=0x33ffef
+wifi-ant-init-value: index=3 before=0x6f008843 after=0x6f008843
+wifi-ant-init-value: index=4 before=0x19 after=0x19
+wifi-rf-probe: status=0 complete=1 reply_valid=1 received=16 bank=0 reg=22 value=68 writes=0
+wifi-frontend-value: index=41 address=0x80000016 value=0x44
+wifi-trim5-fields: status=0 valid=1 blocks=2 failed=0
+wifi-trim5-takeover: initial=68 normalized=1 final=0
+wifi-trim5: status=0 complete=1 valid=1 restored=0 operations=3767 submitted=3767 trim=68
 """
 LOG = f"""desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor
 air-edimax: starting radio and surveying the network
@@ -157,6 +174,19 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
                     "wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0\n")
         warm = LOG.replace(COLD, resident).replace(CLOCK, retained)
         self.assertEqual(analyze(warm, RELEASE), 222)
+        baseline = warm.replace("reg=22 value=68", "reg=22 value=0").replace("restored=0 operations=3767",
+                                                                          "restored=1 operations=3767")
+        with self.assertRaisesRegex(ValueError, "unexpected trim takeover"):
+            analyze(baseline, RELEASE)
+        self.assertEqual(analyze(baseline.replace("wifi-trim5-takeover:", "unused:"), RELEASE), 222)
+        with self.assertRaisesRegex(ValueError, "snapshot=0xff000013,0xe007c9"):
+            analyze(warm.replace("wifi-ant-fields: status=0 complete=1", "wifi-ant-fields: status=5 complete=0"), RELEASE)
+        for old, new in (("after=0xff000013", "after=0xff000003"), ("after=0xe007ff", "after=0xc007ff"),
+                         ("before=0xe007c9", "before=0xe007ff"), ("0xff000013", "0xff000017"),
+                         ("reg=22 value=68", "reg=22 value=69"), ("normalized=1", "normalized=0"),
+                         ("value=0x44", "value=0x45"), ("final=0", "final=68")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                analyze(warm.replace(old, new), RELEASE)
         reset = warm.replace("before=0x03ff0223", "before=0x03ff0233").replace("before=0x41201", "before=0x41040")
         self.assertEqual(analyze(reset, RELEASE), 222)
         for bad in (warm.replace("before=0x41201", "before=0x41040"), warm.replace("after=0x41201", "after=0x41040"),

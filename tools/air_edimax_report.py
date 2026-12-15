@@ -115,8 +115,47 @@ def analyze(text, release):
                 valid = all(0 <= value < 0xffffffff for value in before)
             if not valid:
                 raise ValueError(f"invalid resident {tag} starting values")
-        for tag, count in (("wifi-mac-fixed", 4), ("wifi-mac-board", 4), ("wifi-ant-init", 5)):
-            require(one(tag), status=0, complete=1, verified=count, writes=count, submitted=8*count, reads=7*count)
+        for tag in ("wifi-mac-fixed", "wifi-mac-board"):
+            require(one(tag), status=0, complete=1, verified=4, writes=4, submitted=32, reads=28)
+
+        require(one("wifi-ant-snapshot"), status=0, complete=1, reads=11, submitted=11, writes=0)
+        snapshot = rows("wifi-ant-snapshot-value")
+        antenna = rows("wifi-ant-init-value")
+        indices = [str(i) for i in range(5)]
+        if any([r.get("index") for r in group] != indices for group in (snapshot, antenna)):
+            raise ValueError("incomplete antenna snapshot or readback")
+        prior = tuple(int(r["value"], 0) for r in snapshot)
+        fields, setup = one("wifi-ant-fields"), one("wifi-ant-init")
+        if fields.get("complete") != "1" or setup.get("complete") != "1":
+            values = ",".join(map(hex, prior))
+            raise ValueError(f"Resident antenna setup stopped with snapshot={values}, "
+                             f"field transfers={fields.get('submitted')}, writes={setup.get('writes')}")
+        require(fields, status=0, valid=1, blocks=2, failed=0, guard_errors=0)
+        require(setup, status=0, verified=5, writes=5, submitted=40, reads=35, guard_errors=0)
+        wlan, combo, cfg, coex0, coex3 = prior
+        if (wlan not in (0xff000003, 0xff000013) or combo >> 16 not in (0xc0, 0xe0) or
+                cfg != 0x33ffef or coex0 not in (0x6f008847, 0x6f008843) or coex3 not in (1, 0x19)):
+            raise ValueError("unexpected antenna controller state")
+        expected = (wlan, (combo & 0xffff0000) | 0x7ff, cfg, 0x6f008843, 0x19)
+        if (tuple(int(r["before"], 0) for r in antenna) != prior or
+                tuple(int(r["after"], 0) for r in antenna) != expected):
+            raise ValueError("antenna snapshot changed or readback lost clock state")
+
+        probe = one("wifi-rf-probe")
+        require(probe, status=0, complete=1, reply_valid=1, received=16, bank=0, reg=22, writes=0)
+        trim = int(probe.get("value", "-1"), 0)
+        if trim not in (0, 0x44):
+            raise ValueError(f"unexpected starting frequency trim {trim:#x}")
+        require(one("wifi-trim5-fields"), status=0, valid=1, blocks=2, failed=0)
+        require(one("wifi-trim5"), status=0, complete=1, valid=1, restored=int(trim == 0),
+                operations=3767, submitted=3767, trim=68)
+        if trim:
+            front = [r for r in rows("wifi-frontend-value") if r.get("index") == "41"]
+            if len(front) != 1 or int(front[0]["address"], 0) != 0x80000016 or int(front[0]["value"], 0) != trim:
+                raise ValueError("frequency trim changed after initial RF probe")
+            require(one("wifi-trim5-takeover"), initial=68, normalized=1, final=0)
+        elif rows("wifi-trim5-takeover"):
+            raise ValueError("unexpected trim takeover")
 
     if rows("air-edimax-rejected"):
         rejected = one("air-edimax-rejected")

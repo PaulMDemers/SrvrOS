@@ -50,7 +50,24 @@ including hardware-maintained bits in the policy and frame engine.
 The resident log checker independently checks all 32 results in order
 within their groups. Individual board, fixed MAC and antenna writes
 require an immediate pre-write read matching the earlier snapshot.
-Radio power, calibration and channel checks are unchanged.
+The [MT7610 antenna selection sequence](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/phy.c#L399-L441)
+preserves unrelated clock controls. On a resident Air, the driver
+accepts the clock request bit at `0x80` and either observed ready upper
+half (`0xc0` or `0xe0`) at `0x20`. It checks the full board profile
+from fresh EFUSE reads and writes `0x07ff` to the low half of `0x20`.
+A change between the snapshot and pre-write read, an unexpected GPIO
+or reset bit, or loss of a preserved bit on readback stops startup.
+
+The [Linux RF setup](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/phy.c#L1121-L1123)
+programs the frequency offset at RF bank 0 register 22. The normal
+SrvrOS calibration expects zero there. Only a resident Home session
+can also start the RF table with this board's `0x44`. An independent
+frontend read, fresh EFUSE trim and immediate calibration read must
+agree before the first trim write. The original command sequence
+selects the board trim, checks the channel and verifies zero before
+DAC calibration. A `wifi-trim5-takeover` record with `normalized=1`
+and `final=0` distinguishes that transition from restoring an original
+zero. Cold and diagnostic starts keep the zero prerequisite.
 
 A failed Air Home handshake before key installation ends that Wi-Fi
 session. The driver can let the desktop continue offline only after it

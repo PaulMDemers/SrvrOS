@@ -135,11 +135,23 @@ auto-response at `0x1404` read `0x3`. The cold post-write values were
 `0xa2090` and `0x13`. The driver never published a provider, consistent
 with no adapter in the UI. Offline Home returned after 758 frames.
 
-The [resident MAC path](../usb-wifi.md) now reapplies the seven fixed
-runtime groups and verifies all results. Physical acceptance still
-requires resident startup and both Settings cycles on the same boot.
-Keep the adapter attached and collect the warm exit even if Home opens
-offline. The earlier cold result stands.
+Release `26c23880490c1c1a` from `1dab0dd23` completed all ten MAC
+commands, including the seven runtime groups, on warm session
+`000662a0fd0ea8bd-00`. All 32 readbacks matched. Fixed MAC setup,
+address programming and board setup passed. The antenna snapshot read
+`0xff000013` at `0x80` and `0x00e007c9` at `0x20`. The other three
+registers matched the configured state. The snapshot gate refused
+before any antenna EFUSE transfer or antenna write. Offline Home
+returned after 616 frames. Ubuntu recovered with no one-shot pending
+and recovery `ae7b5048c0683033` intact.
+
+The [resident antenna path](../usb-wifi.md) preserves clock controls
+and verifies the resulting antenna fields. This session did not reach
+the RF probe. Whether RF bank 0 register 22 retains the board trim on
+this Air remains unmeasured. Physical acceptance requires one resident
+startup and both Settings cycles on the same boot. Keep the adapter
+attached and collect the warm exit even if Home opens offline.
+The earlier cold result stands.
 
 Build and check with `make air72-desktop test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
 Use `tools/wifi_firmware_package.py` to prepare the local firmware and license

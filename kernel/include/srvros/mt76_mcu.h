@@ -369,6 +369,8 @@ struct mt76_ant_init_io {
 uint32_t mt76_ant_init_address(unsigned index);
 uint32_t mt76_ant_init_initial(unsigned index);
 uint32_t mt76_ant_init_value(unsigned index);
+/* UINT32_MAX refuses an unknown snapshot. Preserve unrelated warm clock bits. */
+uint32_t mt76_ant_init_target(unsigned index,uint32_t before,bool resident);
 bool mt76_ant_init_request(unsigned operation,bool *write,uint32_t *address,unsigned *length);
 bool mt76_ant_init_transfer_valid(const struct mt76_ant_init *s,unsigned operation,bool write,uint32_t address,const uint8_t *data,unsigned length);
 enum mt76_mcu_timing_status mt76_ant_init_apply(struct mt76_ant_init *s,const struct mt76_ant_init_io *io);

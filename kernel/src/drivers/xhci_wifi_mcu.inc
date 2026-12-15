@@ -2263,8 +2263,8 @@ static bool wifi_mcu_ant_snapshot(struct xhci_device *d){
 static bool wifi_ant_ready(struct xhci_device *d){
     struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_ant_snapshot *s=&m->ant_snapshot;
     if(!m->ant_init_mode || !wifi_ant_snapshot_owned(d) || !s->attempted || !s->complete || s->reads!=11 || m->ant_snapshot_submitted!=11)return false;
-    for(unsigned i=0;i<5;i++)if(s->values[i]!=mt76_ant_init_initial(i) &&
-        !(wifi_mac_resident(d) && s->values[i]==mt76_ant_init_value(i)))return false;
+    bool resident=wifi_mac_resident(d);
+    for(unsigned i=0;i<5;i++)if(mt76_ant_init_target(i,s->values[i],resident)==UINT32_MAX)return false;
     for(unsigned i=0;i<2;i++)if(s->mac[i] || s->core[i]!=0xf000f200 || (s->dma[i]&15))return false;
     return true;
 }
@@ -2337,7 +2337,9 @@ static bool wifi_rf_probe_owned(void *context) {
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_ant_init *a=&m->ant_init;
     if(!m->rf_probe_mode || !m->rf_probe_active || !wifi_ant_init_owned(d) ||
        !a->attempted || !a->complete || a->operations!=40 || a->reads!=35 || a->writes!=5 || a->verified!=5 || m->ant_init_submitted!=40)return false;
-    for(unsigned i=0;i<5;i++)if(a->before[i]!=m->ant_snapshot.values[i] || a->after[i]!=mt76_ant_init_value(i) || (a->dma[i]&15))return false;
+    if(a->resident!=wifi_mac_resident(d))return false;
+    for(unsigned i=0;i<5;i++)if(a->before[i]!=m->ant_snapshot.values[i] ||
+       a->after[i]!=mt76_ant_init_target(i,a->before[i],a->resident) || (a->dma[i]&15))return false;
     for(unsigned i=0;i<10;i++)if(a->mac[i] || a->core[i]!=0xf000f200)return false;
     return true;
 }
@@ -2380,8 +2382,9 @@ static bool wifi_rf_table_owned(void *context){
     struct xhci_device *d=context;struct xhci_wifi_mcu *m=&d->firmware.mcu;struct mt76_rf_probe *p=&m->rf_probe;
     if(!m->rf_table_mode || !m->rf_table_active || !wifi_rf_probe_owned(d) ||
        !p->attempted || !p->request_attempted || !p->reply_valid || !p->complete || p->reads!=6 ||
-       m->rf_probe_reads!=6 || !m->rf_probe_submitted || p->received!=16 || p->value!=0 ||
-       p->words[0]!=0x4a080008 || p->words[1]!=0x80000016 || p->words[2] || p->words[3]!=0x4a080008)return false;
+       m->rf_probe_reads!=6 || !m->rf_probe_submitted || p->received!=16 ||
+       (p->value && !(p->value==0x44 && wifi_mac_resident(d) && m->ant_init.resident)) ||
+       p->words[0]!=0x4a080008 || p->words[1]!=0x80000016 || p->words[2]!=p->value || p->words[3]!=0x4a080008)return false;
     for(unsigned i=0;i<2;i++)if(p->mac[i] || p->core[i]!=0xf000f200 || p->dma[i]==UINT32_MAX || (p->dma[i]&15))return false;
     return true;
 }
@@ -2952,12 +2955,27 @@ static bool wifi_trim5_fields_wait(void *context,uint32_t us){
     bool ok=timer_delay_us(us);if(!ok){g->failed=true;wifi_mcu_fail(wifi_trim5.d);}
     console_printf("wifi-trim5-field-delay: block=%u phase=%u us=%u ok=%u\n",(uint64_t)block,(uint64_t)phase,(uint64_t)us,(uint64_t)ok);return ok;
 }
+/* RF0:22 is not touched by the central table. Bind the warm path to
+ * the first probe, an independent frontend read and the fresh EFUSE trim.
+ * The real command stream is unchanged, including the final zero read. */
+static bool wifi_trim5_retained(struct xhci_device *d){
+    return d && wifi_mac_resident(d) && d->firmware.mcu.rf_probe.value==0x44 &&
+        wifi_frontend.d==d && mt76_frontend_target(41)==0x80000016 &&
+        wifi_frontend.state.values[41]==0x44 && wifi_trim5.fields.trim==0x44;
+}
+static bool wifi_trim5_matches(struct xhci_device *d,const struct mt76_trim5 *s){
+    if(!d || s->retained!=(d->firmware.mcu.rf_probe.value!=0))return false;
+    return !s->retained || wifi_trim5_retained(d);
+}
+static bool wifi_trim5_finished(struct xhci_device *d,const struct mt76_trim5 *s){
+    return wifi_trim5_matches(d,s) && (s->retained?mt76_trim5_normalized(s):mt76_trim5_valid(s));
+}
 static bool wifi_trim5_owned(void *context){
     struct mt76_trim_fields *f=&wifi_trim5.fields;struct mt76_efuse_map_gate *g=&wifi_trim5.gate;struct mt76_trim5 *s=&wifi_trim5.state;
     return context==&wifi_trim5 && wifi_trim5.active && !wifi_trim5.fields_active && wifi_trim5_parent(wifi_trim5.d) &&
         mt76_trim_fields_valid(f) && g->phase==15 && g->block==2 && !g->failed && !g->pending &&
         g->polls==f->polls && g->submitted==f->reads+f->writes && s->trim==f->trim && s->lna==wifi_bbp5.gain.lna && s->with_channel &&
-        mt76_trim5_owned(s) && wifi_trim5.submitted==mt76_trim5_operations(s);
+        wifi_trim5_matches(wifi_trim5.d,s) && mt76_trim5_owned(s) && wifi_trim5.submitted==mt76_trim5_operations(s);
 }
 static bool wifi_trim5_transfer(void *context,bool write,uint32_t address,uint32_t *v){
     if(!v || !wifi_trim5_owned(context) || !mt76_trim5_transfer_valid(&wifi_trim5.state,write,address,*v))return false;
@@ -2999,10 +3017,17 @@ static bool wifi_mcu_trim5(struct xhci_device *d){
     console_printf("wifi-trim5-value: trim=%u lna=%u channel=161 bandwidth=20 raw_fields_logged=0\n",(uint64_t)f->trim,(uint64_t)wifi_bbp5.gain.lna);
     for(unsigned i=0;i<4;i++)console_printf("wifi-trim5-field-guard: index=%u mac=%x core=%x\n",(uint64_t)i,(uint64_t)g->mac[i],(uint64_t)g->core[i]);
     for(unsigned i=0;i<2;i++)console_printf("wifi-trim5-field-dma: index=%u value=%x\n",(uint64_t)i,(uint64_t)g->dma[i]);
-    if(fs==MT76_CAPTURE_OK && mt76_trim_fields_valid(f)){const struct mt76_mcu_timing_io rf={&wifi_trim5,wifi_trim5_owned,wifi_trim5_read,wifi_trim5_exchange};const struct mt76_band_mac_io mac={&wifi_trim5,wifi_trim5_owned,wifi_trim5_mac};const struct mt76_pa5_io pa={&wifi_trim5,wifi_trim5_owned,wifi_trim5_transfer,wifi_trim5_exchange};const struct mt76_bbp5_io bbp={&wifi_trim5,wifi_trim5_owned,wifi_trim5_transfer};status=mt76_trim5_channel_capture(s,f->nic0,f->nic1,f->trim,wifi_bbp5.gain.lna,&rf,&mac,&pa,&bbp);}
+    if(fs==MT76_CAPTURE_OK && mt76_trim_fields_valid(f)){const struct mt76_mcu_timing_io rf={&wifi_trim5,wifi_trim5_owned,wifi_trim5_read,wifi_trim5_exchange};const struct mt76_band_mac_io mac={&wifi_trim5,wifi_trim5_owned,wifi_trim5_mac};const struct mt76_pa5_io pa={&wifi_trim5,wifi_trim5_owned,wifi_trim5_transfer,wifi_trim5_exchange};const struct mt76_bbp5_io bbp={&wifi_trim5,wifi_trim5_owned,wifi_trim5_transfer};
+        if(wifi_trim5_retained(d))
+            status=mt76_trim5_channel_takeover(s,f->nic0,f->nic1,f->trim,wifi_bbp5.gain.lna,&rf,&mac,&pa,&bbp);
+        else if(!m->rf_probe.value)
+            status=mt76_trim5_channel_capture(s,f->nic0,f->nic1,f->trim,wifi_bbp5.gain.lna,&rf,&mac,&pa,&bbp);
+    }
     wifi_trim5.active=wifi_trim5.fields_active=false;
     m->table_active=m->dcoc_active=m->skey_active=m->wcid_active=m->mac_tail_active=m->mac_fixed_active=m->efuse_map_active=m->mac_board_active=m->ant_snapshot_active=m->ant_init_active=m->rf_probe_active=m->rf_table_active=m->rf_bank5_active=m->rf_bank6_active=m->rf_vga_active=false;
-    bool valid=status==MT76_TIMING_OK && mt76_trim5_valid(s) && s->with_channel && wifi_trim5.submitted==3767;
+    bool valid=status==MT76_TIMING_OK && wifi_trim5_finished(d,s) && s->with_channel && wifi_trim5.submitted==3767;
+    if(s->retained)console_printf("wifi-trim5-takeover: initial=%u normalized=%u final=%u\n",
+        (uint64_t)s->words[0][2],(uint64_t)valid,(uint64_t)s->words[4][2]);
     console_printf("wifi-trim5: status=%u complete=%u valid=%u restored=%u operations=%u submitted=%u trim=%u lna=%u parent=%u network_out=0\n",(uint64_t)status,(uint64_t)s->complete,(uint64_t)valid,(uint64_t)s->restored,(uint64_t)mt76_trim5_operations(s),(uint64_t)wifi_trim5.submitted,(uint64_t)s->trim,(uint64_t)s->lna,(uint64_t)parent);
     return valid?(!wifi_dac5_requested || wifi_mcu_dac5(d)):wifi_mcu_fail(d);
 }
