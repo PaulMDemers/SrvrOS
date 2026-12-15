@@ -4,6 +4,22 @@ from pathlib import Path
 import re
 
 
+# Expected readbacks from a verified Air initialization. Policy and FCE
+# include hardware-maintained bits that differ from the command payload.
+MAC_READBACK = {
+    "route": (0x03ff0223, 0x41201),
+    "policy": (0x7f1020, 0xa2090, 0x47d01f0f, 0x13),
+    "protect": (0x7f40003, 0x7f42004, 0x1742004, 0x3f42084),
+    "contention": (0x1742004, 0x3f42084, 0x583f, 0xffff20),
+    "txsw": (0x601, 0x40000, 0, 0),
+    "beacon": (0xf8f0e8e0, 0x6f77d0c8),
+    "vht": (0xe3f42004, 0xe3f42084, 0xe3f42104, 0xedcba980),
+    "buffer": (0x1fbf1f1f, 0xfe9f, 0x77723c1f, 0),
+    "fce": (5, 0x03ff0223),
+    "ampdu": (0xaaa99887, 0x03ff0223),
+}
+
+
 class PartialRun(ValueError):
     """A verified subset of the attended checklist."""
 
@@ -69,7 +85,7 @@ def analyze(text, release):
         raise ValueError("unverified packet-buffer clocks or active MAC")
 
     if warm:
-        for name in ("route", "policy", "protect", "contention", "txsw", "beacon", "vht", "buffer", "fce", "ampdu"):
+        for name, target in MAC_READBACK.items():
             tag = "wifi-mac-" + name
             group = one(tag)
             if group.get("complete") != "1":
@@ -77,15 +93,28 @@ def analyze(text, release):
                 raise ValueError(f"Resident {tag} stopped with status {group.get('status')}, "
                                  f"submitted={group.get('submitted')}, before={','.join(values)}")
             require(group, status=0, attempted=1, submitted=1, batches_attempted=1, batches_completed=1,
-                    ack_mask=1, reads=8 if name in ("route", "beacon", "fce", "ampdu") else 12)
-        route = rows("wifi-mac-route-value")
-        if [r.get("index") for r in route] != ["0", "1"]:
-            raise ValueError("missing resident MAC route readback")
-        target = (0x03ff0223, 0x41201)
-        before = tuple(int(r.get("before", "-1"), 0) for r in route)
-        after = tuple(int(r.get("after", "-1"), 0) for r in route)
-        if before not in ((0x03ff0233, 0x41040), target) or after != target:
-            raise ValueError("unverified resident MAC route")
+                    ack_mask=1, reads=4 + 2*len(target))
+            for boundary in ("before", "after"):
+                if (int(group.get("mac_" + boundary, "-1"), 0) != 0 or
+                        int(group.get("core_" + boundary, "-1"), 0) != 0xf000f200):
+                    raise ValueError(f"invalid resident {tag} MAC or core {boundary} command")
+            data = rows(tag + "-value")
+            if [r.get("index") for r in data] != [str(i) for i in range(len(target))]:
+                raise ValueError(f"missing or unordered resident {tag} readback")
+            before = tuple(int(r.get("before", "-1"), 0) for r in data)
+            after = tuple(int(r.get("after", "-1"), 0) for r in data)
+            if after != target:
+                raise ValueError(f"unverified resident {tag} readback")
+            if name == "route":
+                valid = before in ((0x03ff0233, 0x41040), target)
+            elif name == "fce":
+                valid = before == target
+            elif name == "ampdu":
+                valid = before in ((0xffffffff, 0x03ff0223), target)
+            else:
+                valid = all(0 <= value < 0xffffffff for value in before)
+            if not valid:
+                raise ValueError(f"invalid resident {tag} starting values")
         for tag, count in (("wifi-mac-fixed", 4), ("wifi-mac-board", 4), ("wifi-ant-init", 5)):
             require(one(tag), status=0, complete=1, verified=count, writes=count, submitted=8*count, reads=7*count)
 

@@ -961,37 +961,39 @@ static const struct mt76_mcu_register_pair mac_ampdu_plan[2]={
 size_t mt76_mac_ampdu_packet(uint8_t *out,size_t capacity){
     return mt76_mcu_register_packet(true,15,mac_ampdu_plan,2,out,capacity);
 }
-/* One complete register group per MCU command. Retained state must match
- * the measured post-write image of the entire group, never a mixture.
- * Policy and FCE read back hardware-maintained bits absent from the packet. */
+/* Admission only. Sequences 7..13 replace runtime MAC settings using
+ * constant packets. The prior owner can change these independently. Never
+ * derive commands from them or relax the ACK and post-write checks. */
 bool mt76_mac_batch_valid(unsigned sequence,const uint32_t before[4],bool resident){
     static const struct {
         unsigned count;
-        const struct mt76_mcu_register_pair *plan;
         uint32_t reset[4];
     } groups[]={
-        {2,mac_route_plan,{0x03ff0233,0x41040}},
-        {4,mac_policy_plan,{0x7f0020,0x10f0a90,0x4bb80407,7}},
-        {4,mac_protect_plan,{0x100003,0x200003,0x1002004,0x2002084}},
-        {4,mac_contention_plan,{0x402004,0x802084,0x400243f,0xffff07}},
-        {4,mac_txsw_plan,{0x204080c,0xc0808,0xc0408,0}},
-        {2,mac_beacon_plan,{0xece8e4e0,0xfcf8f4f0}},
-        {4,mac_vht_plan,{0xe3f02004,0xe3f02084,0xe3f02104,0xedcba988}},
-        {4,mac_buffer_plan,{0x1f9f1f1f,0xfe9f,0x3fdc1cf5,0}},
-        {2,mac_fce_plan,{5,0x03ff0223}},
-        {2,mac_ampdu_plan,{UINT32_MAX,0x03ff0223}},
+        {2,{0x03ff0233,0x41040}},
+        {4,{0x7f0020,0x10f0a90,0x4bb80407,7}},
+        {4,{0x100003,0x200003,0x1002004,0x2002084}},
+        {4,{0x402004,0x802084,0x400243f,0xffff07}},
+        {4,{0x204080c,0xc0808,0xc0408,0}},
+        {2,{0xece8e4e0,0xfcf8f4f0}},
+        {4,{0xe3f02004,0xe3f02084,0xe3f02104,0xedcba988}},
+        {4,{0x1f9f1f1f,0xfe9f,0x3fdc1cf5,0}},
+        {2,{5,0x03ff0223}},
+        {2,{UINT32_MAX,0x03ff0223}},
     };
     if(!before || sequence<6 || sequence>15)return false;
     unsigned group=sequence-6;
-    bool reset=true,retained=resident;
-    for(unsigned i=0;i<groups[group].count;i++){
-        uint32_t expected=groups[group].plan[i].value;
-        if(sequence==7 && i==0)expected=0x007f1020;
-        if(sequence==14 && i==0)expected=5;
-        reset &= before[i]==groups[group].reset[i];
-        retained &= before[i]==expected;
+    if(resident && sequence>=7 && sequence<=13){
+        for(unsigned i=0;i<groups[group].count;i++)if(before[i]==UINT32_MAX)return false;
+        return true;
     }
-    return reset || retained;
+    /* Routing, FCE and the special AMPDU all-ones reset image stay exact. */
+    if(resident && sequence==6 && before[0]==mac_route_plan[0].value &&
+       before[1]==mac_route_plan[1].value)return true;
+    if(resident && sequence==15 && before[0]==mac_ampdu_plan[0].value &&
+       before[1]==mac_ampdu_plan[1].value)return true;
+    for(unsigned i=0;i<groups[group].count;i++)
+        if(before[i]!=groups[group].reset[i])return false;
+    return true;
 }
 
 static enum mt76_mcu_timing_status mac_ampdu_apply(struct mt76_mcu_mac *s,

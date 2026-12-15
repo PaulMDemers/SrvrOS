@@ -34,18 +34,23 @@ flags. The no-write case requires six successful reads, a separate BBP
 readback, a validated resident startup and zero upload or firmware reset
 activity. Cold and diagnostic profiles still require the original transition.
 
-The Air can also retain MAC registers across a restart. The
-[Linux MT7610 MAC initialization](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/init.c#L103-L126)
-configures the routing fields after loading the MAC tables. SrvrOS
-checks the starting values of each command before sending its fixed
-packet. For a verified resident Home session, a group may match either
-the original reset values or the complete previously verified readback.
-The policy and frame engine checks use actual readbacks, including the
-bits the device preserves. Mixed routing states are refused. Every batch
-still requires the exact MCU acknowledgement and register readback.
-Individual board, fixed MAC and antenna writes also require the immediate
-pre-write read to match the earlier snapshot. These changes leave the
-radio power, calibration and channel checks in place.
+A warm restart also preserves MAC settings that a previous driver can
+change while operating. The [Linux MT7610 initialization path](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/init.c#L103-L126)
+loads [fixed MAC tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_init.h#L11-L80)
+and then configures the routing fields. In a verified resident Home session,
+SrvrOS replays the fixed commands for sequences 7 through 13 with the MAC
+disabled. It records each starting word and refuses failed or all-ones
+reads. No starting word supplies an address, value or mask to the packet.
+Cold starts and diagnostics still require their exact reset values.
+
+Routing must match a complete reset or configured pair. The frame engine
+and aggregation steps still require their known starting values. Every
+batch requires its exact MCU acknowledgment and register readback,
+including hardware-maintained bits in the policy and frame engine.
+The resident log checker independently checks all 32 results in order
+within their groups. Individual board, fixed MAC and antenna writes
+require an immediate pre-write read matching the earlier snapshot.
+Radio power, calibration and channel checks are unchanged.
 
 A failed Air Home handshake before key installation ends that Wi-Fi
 session. The driver can let the desktop continue offline only after it

@@ -6267,7 +6267,7 @@ static void test_wifi_mac_route(void){
 }
 
 static void test_wifi_mac_policy(void){
- for(unsigned observe=0;observe<3;observe++)for(unsigned fault=0;fault<28;fault++){
+ for(unsigned observe=0;observe<4;observe++)for(unsigned fault=0;fault<(observe==3?33u:28u);fault++){
   reset_test();test_time=0;test_time_step=1000;
   struct xhci_trb out[64]={0},in[64]={0},events[64]={0};uint8_t tx[200]={0},rx[1024]={0},packet[200],reply[1024];
   struct xhci_device *d=&xhci.devices[0];compact_fixture(d,2);struct xhci_wifi_firmware *f=&d->firmware;struct xhci_wifi_mcu *m=&f->mcu;
@@ -6277,6 +6277,19 @@ static void test_wifi_mac_policy(void){
   m->mac_policy_observe=observe==1;m->mac_policy_validate=observe==2; m->mac_policy_mode=true;m->mac_policy_active=true;
   m->mac_policy=(struct mt76_mcu_mac){.attempted=true,.reads=6,.batches_attempted=1,.mac_before=0,.core_before=0xf000f200,.before={0x7f0020,0x10f0a90,0x4bb80407,7}};
 
+  if(observe==3){
+   f->home_resident=true;
+   m->bbp_after_mac_mode=m->mac_policy_validate=m->mac_fce_validate=true;
+   m->clock_submitted=false;
+   m->clock=(struct mt76_clock_probe){.attempted=true,.complete=true,.reads=6,.pbf_before=0x80c00,.pbf_after=0x80c00};
+   const uint32_t retained[]={0x7f1020,0xa2490,0x47d01f0f,3};
+   memcpy(m->mac_policy.before,retained,sizeof retained);
+   if(fault==28)f->home_resident=false;
+   if(fault==29)f->upload.attempted=true;
+   if(fault==30)m->mac_fce_validate=false;
+   if(fault==31)m->mac_policy_validate=false;
+   if(fault==32)f->reset_seen=true;
+  }
   f->buffer=tx;f->buffer_phys=0x10000;f->ep=(struct xhci_bulk_endpoint){.ring=out,.ring_phys=0x9000,.cycle=true,.dci=16};
   m->buffer=rx;m->buffer_phys=0x20000;m->response=(struct xhci_bulk_endpoint){.ring=in,.ring_phys=0xb000,.cycle=true,.dci=11};
   xhci.db_base=0x1000;xhci.rt_base=0x2000;xhci.event_ring=events;xhci.event_cycle=true;
@@ -6286,8 +6299,8 @@ static void test_wifi_mac_policy(void){
   if(fault==3)m->mac_raw_mode=true;
   if(fault==4)m->mac_snapshot_mode=true;
   if(fault==5)m->mac_policy_submitted=true;
-  if(fault==6)m->mac_policy.before[0]^=1;
-  if(fault==7)m->mac_policy.before[1]^=1;
+  if(fault==6)m->mac_policy.before[0]=observe==3?UINT32_MAX:(m->mac_policy.before[0]^1);
+  if(fault==7)m->mac_policy.before[1]=observe==3?UINT32_MAX:(m->mac_policy.before[1]^1);
   if(fault==8)m->mac_policy.mac_before=1;
   if(fault==9)m->mac_policy.core_before=0;
   if(fault==10)m->mac_policy.reads=3;
@@ -6303,8 +6316,8 @@ static void test_wifi_mac_policy(void){
   if(fault==20)m->clock.complete=false;
   if(fault==21)events[0].status=6u<<24;
   if(fault==22)events[1].status=6u<<24;
-  if(fault==23)m->mac_policy.before[2]^=1;
-  if(fault==24)m->mac_policy.before[3]^=1;
+  if(fault==23)m->mac_policy.before[2]=observe==3?UINT32_MAX:(m->mac_policy.before[2]^1);
+  if(fault==24)m->mac_policy.before[3]=observe==3?UINT32_MAX:(m->mac_policy.before[3]^1);
   if(fault==25)m->mac_route.complete=false;
   if(fault==26)m->mac_route_submitted=false;
   if(fault==27)m->mac_route_active=true;

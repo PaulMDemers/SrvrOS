@@ -477,13 +477,26 @@ static void test_policy_mismatch_masks(void){
 }
 
 
-struct validate_fake {struct observe_fake base;unsigned target,bit;};
+struct validate_fake {struct observe_fake base;unsigned target,bit;bool warm;};
 static bool validate_read(void *p,uint32_t a,uint32_t *v){
  struct validate_fake *f=p;bool ok=observe_read(&f->base,a,v);
+ if(f->warm && f->base.base.op>=3 && f->base.base.op<=6){
+  const uint32_t retained[]={0x7f1020,0xa2490,0x47d01f0f,3};
+  *v=retained[f->base.base.op-3];
+ }
  if(f->base.base.op==f->target)*v^=1u<<f->bit;
  return ok;
 }
 static void test_policy_validation(void){
+ for(unsigned bad=0;bad<=11;bad++)if(!bad || bad>=7){
+  struct validate_fake f={.base={.base={.bad=bad},.mask=1},.warm=true};
+  struct mt76_mcu_mac s={0};uint32_t mask=0;
+  const struct mt76_mcu_timing_io io={&f,policy_auth,validate_read,policy_exchange};
+  enum mt76_mcu_timing_status status=mt76_mac_policy_validate(&s,&io,&mask);
+  assert(mt76_mac_batch_valid(7,s.before,true) && !mt76_mac_batch_valid(7,s.before,false));
+  if(!bad)assert(status==MT76_TIMING_OK && s.complete && s.ack_mask==1 && mask==1);
+  else assert(status!=MT76_TIMING_OK && !s.complete);
+ }
  for(unsigned fail=0;fail<=13;fail++)for(unsigned deny=0;deny<=14;deny++){
   struct validate_fake f={.base={.base={.fail=fail,.deny=deny},.mask=1}};
   struct mt76_mcu_mac s={0};uint32_t mask=0;
@@ -1230,12 +1243,18 @@ static void test_mac_resident_batches(void){
   assert(mt76_mac_batch_valid(seq,values,false)==(seq==14));
   for(unsigned i=0;i<(seq==6 || seq==11 || seq>=14?2u:4u);i++)for(unsigned bit=0;bit<32;bit++){
    values[i]^=1u<<bit;
-   assert(!mt76_mac_batch_valid(seq,values,true));
+   assert(mt76_mac_batch_valid(seq,values,true)==(seq>=7 && seq<=13));
+   assert(!mt76_mac_batch_valid(seq,values,false));
    values[i]^=1u<<bit;
+  }
+  if(seq>=7 && seq<=13)for(unsigned i=0;i<(seq==11?2u:4u);i++){
+   values[i]=UINT32_MAX;
+   assert(!mt76_mac_batch_valid(seq,values,true));
+   values[i]=applied[seq-6][i];
   }
  }
  assert(!mt76_mac_batch_valid(5,applied[0],true) && !mt76_mac_batch_valid(16,applied[0],true));
- puts("MAC batches: PASS ten warm preconditions, cold isolation and corrupt readbacks");
+ puts("MAC batches: PASS resident runtime settings, exact routing, cold isolation and unreadable words");
 }
 
 int main(void){test_mac_resident_batches();test_ant_init();test_ant_snapshot();test_mac_board();test_mac_fixed();test_mac_tail();test_wcid();test_skey();test_dcoc();test_bbp_switch();

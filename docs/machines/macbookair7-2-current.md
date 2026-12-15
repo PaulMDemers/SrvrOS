@@ -107,7 +107,7 @@ attempt with Connection failed. It never counts as a completed cycle
 or authorizes another attachment. If the driver retains USB, the stop
 screen reports firmware mode and the last connection stage from memory.
 
-### Cold acceptance and resident MAC routing
+### Cold acceptance and warm MAC initialization
 
 Release `d85f6363098bf24e` from `d37f0961d` produced three sessions.
 
@@ -126,11 +126,20 @@ Release `d85f6363098bf24e` from `d37f0961d` produced three sessions.
   handback followed 493 frames. Ubuntu recovered with no pending one-shot
   and recovery `ae7b5048c0683033` intact.
 
-The [resident MAC path](../usb-wifi.md) now recognizes the retained
-route and other exact register groups. Physical acceptance of the warm
-path still requires a resident startup and both Settings cycles on the
-same boot. A cold run already passed. Keep the adapter attached and
-collect the warm exit even if Home opens offline.
+Release `e73759f50439938d` from `2d6afde65` reached the next command
+in session `000662a0ac71bfde-00`. With the adapter attached, the resident
+MCU and retained clock checks passed. Sequence 6 acknowledged both
+retained routing registers and read them back unchanged. Sequence 7
+stopped before submission. TX timeout at `0x1348` read `0xa2490` and
+auto-response at `0x1404` read `0x3`. The cold post-write values were
+`0xa2090` and `0x13`. The driver never published a provider, consistent
+with no adapter in the UI. Offline Home returned after 758 frames.
+
+The [resident MAC path](../usb-wifi.md) now reapplies the seven fixed
+runtime groups and verifies all results. Physical acceptance still
+requires resident startup and both Settings cycles on the same boot.
+Keep the adapter attached and collect the warm exit even if Home opens
+offline. The earlier cold result stands.
 
 Build and check with `make air72-desktop test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
 Use `tools/wifi_firmware_package.py` to prepare the local firmware and license

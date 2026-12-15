@@ -10,11 +10,42 @@ wifi-firmware: result=0 chunks=6 mac_disabled=1 quarantined=0
 """
 MAC = "".join(
     f"wifi-mac-{name}: status=0 attempted=1 submitted=1 complete=1 reads={count} "
-    "batches_attempted=1 batches_completed=1 ack_mask=1\n"
+    "batches_attempted=1 batches_completed=1 ack_mask=1 "
+    "mac_before=0 mac_after=0 core_before=0xf000f200 core_after=0xf000f200\n"
     for name, count in zip("route policy protect contention txsw beacon vht buffer fce ampdu".split(),
                            (8, 12, 12, 12, 12, 8, 12, 12, 8, 8))
 ) + """wifi-mac-route-value: index=0 before=0x03ff0223 after=0x03ff0223
 wifi-mac-route-value: index=1 before=0x41201 after=0x41201
+wifi-mac-policy-value: index=0 before=0x7f1020 after=0x7f1020
+wifi-mac-policy-value: index=1 before=0xa2490 after=0xa2090
+wifi-mac-policy-value: index=2 before=0x47d01f0f after=0x47d01f0f
+wifi-mac-policy-value: index=3 before=0x3 after=0x13
+wifi-mac-protect-value: index=0 before=0x7f40003 after=0x7f40003
+wifi-mac-protect-value: index=1 before=0x7f42004 after=0x7f42004
+wifi-mac-protect-value: index=2 before=0x1742004 after=0x1742004
+wifi-mac-protect-value: index=3 before=0x3f42084 after=0x3f42084
+wifi-mac-contention-value: index=0 before=0x1742004 after=0x1742004
+wifi-mac-contention-value: index=1 before=0x3f42084 after=0x3f42084
+wifi-mac-contention-value: index=2 before=0x583f after=0x583f
+wifi-mac-contention-value: index=3 before=0xffff20 after=0xffff20
+wifi-mac-txsw-value: index=0 before=0x601 after=0x601
+wifi-mac-txsw-value: index=1 before=0x40000 after=0x40000
+wifi-mac-txsw-value: index=2 before=0x0 after=0x0
+wifi-mac-txsw-value: index=3 before=0x0 after=0x0
+wifi-mac-beacon-value: index=0 before=0xf8f0e8e0 after=0xf8f0e8e0
+wifi-mac-beacon-value: index=1 before=0x6f77d0c8 after=0x6f77d0c8
+wifi-mac-vht-value: index=0 before=0xe3f42004 after=0xe3f42004
+wifi-mac-vht-value: index=1 before=0xe3f42084 after=0xe3f42084
+wifi-mac-vht-value: index=2 before=0xe3f42104 after=0xe3f42104
+wifi-mac-vht-value: index=3 before=0xedcba980 after=0xedcba980
+wifi-mac-buffer-value: index=0 before=0x1fbf1f1f after=0x1fbf1f1f
+wifi-mac-buffer-value: index=1 before=0xfe9f after=0xfe9f
+wifi-mac-buffer-value: index=2 before=0x77723c1f after=0x77723c1f
+wifi-mac-buffer-value: index=3 before=0x0 after=0x0
+wifi-mac-fce-value: index=0 before=0x5 after=0x5
+wifi-mac-fce-value: index=1 before=0x3ff0223 after=0x3ff0223
+wifi-mac-ampdu-value: index=0 before=0xaaa99887 after=0xaaa99887
+wifi-mac-ampdu-value: index=1 before=0x3ff0223 after=0x3ff0223
 wifi-mac-fixed: status=0 complete=1 verified=4 writes=4 submitted=32 reads=28
 wifi-mac-board: status=0 complete=1 verified=4 writes=4 submitted=32 reads=28
 wifi-ant-init: status=0 complete=1 verified=5 writes=5 submitted=40 reads=35
@@ -130,9 +161,18 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
         self.assertEqual(analyze(reset, RELEASE), 222)
         for bad in (warm.replace("before=0x41201", "before=0x41040"), warm.replace("after=0x41201", "after=0x41040"),
                     warm.replace("ack_mask=1", "ack_mask=0", 1), warm.replace("verified=5", "verified=4"),
+                    warm.replace("core_after=0xf000f200", "core_after=0"),
+                    warm.replace("ack_mask=1 mac_before=0", "ack_mask=1 mac_before=4"),
+                    warm.replace("before=0xa2490", "before=0xffffffff"),
+                    warm.replace("after=0xa2090", "after=0xa2490"),
+                    warm.replace("after=0x13\n", "after=0x3\n"),
+                    warm.replace("wifi-mac-policy-value: index=3", "wifi-mac-policy-value: index=2"),
+                    warm.replace("wifi-mac-beacon-value:", "missing:"),
                     warm.replace("wifi-mac-ampdu:", "missing:")):
             with self.assertRaises(ValueError):
                 analyze(bad, RELEASE)
+        with self.assertRaisesRegex(ValueError, "Resident wifi-mac-policy stopped.*0xa2490,0x47d01f0f,0x3"):
+            analyze(warm.replace("submitted=1 complete=1 reads=12", "submitted=0 complete=0 reads=6", 1), RELEASE)
         with self.assertRaisesRegex(ValueError, "Resident wifi-mac-route stopped"):
             analyze(warm.replace("submitted=1 complete=1 reads=8", "submitted=0 complete=0 reads=4", 1), RELEASE)
         with self.assertRaisesRegex(ValueError, "clock check stopped"):
