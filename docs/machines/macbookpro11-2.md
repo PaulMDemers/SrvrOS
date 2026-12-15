@@ -217,8 +217,9 @@ same hub port 1 and 2 descriptor failures occurred on the previous
 three boots. Collector attention lines were application scheduling
 records with zero invalid samples. Live and offline exit checks passed.
 All 20 prior files were unchanged and both EFI payloads matched their
-archives. Ubuntu booted with both one-shot selectors clear. The
-privileged GRUB and offline exFAT return checks remain pending.
+archives. The offline exFAT check found a clean filesystem. GRUB
+verification confirmed Ubuntu remains the default. Firmware boot order
+was unchanged and both one-shot selectors were clear.
 
 ### December 1 Wi-Fi handoff
 
