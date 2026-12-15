@@ -16,5 +16,11 @@ struct laptop_backlight laptop_backlight_decode(uint32_t cpu_control,uint32_t cp
 bool laptop_air61_power_resources(uint16_t gpu,uint16_t pch,const uint8_t *dsdt,size_t dn,const uint8_t *ecdt,size_t en,const uint8_t *fadt,size_t fn);
 void laptop_battery_preflight(void); /* Passive PM1/GPE/EC status only; no EC data reads. */
 void laptop_probe(void); /* Read-only, opt-in; no EC commands, AML or PWM writes. */
+struct air62_pwm_sample {
+    uint32_t cpu, cpu_duty, pch, pch_duty;
+    bool sampled, bound, released;
+};
+struct air62_pwm_sample laptop_air62_brightness_start(void);
+bool laptop_air62_brightness_release(void);
 void laptop_brightness_init(void); /* Opt-in provider discovery; no brightness write. */
 #endif

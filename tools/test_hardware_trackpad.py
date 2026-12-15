@@ -80,6 +80,18 @@ class CaptureTests(unittest.TestCase):
         payload=data[:data.index(b'crc32=')].replace(b'gesture_scroll_events=12',b'gesture_scroll_events=0')
         altered=payload+f"crc32={binascii.crc32(payload)&0xffffffff}\ncomplete={self.metadata['run']}\n".encode()
         with self.assertRaises(ValueError): capture.validate_result(metadata,altered,self.completion(altered))
+    def test_air62_brightness(self):
+        metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2',
+                      vertical_study=True,regular_desktop=True,brightness=True)
+        data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-light'])
+        self.assertEqual(capture.validate_result(metadata,data,self.completion(data))['brightness_trial'],'EXERCISED')
+        for field in (b'pwm_bound=1',b'key_dim=1',b'brightness_restored=1',b'pwm_released=1',
+                      b'key_raised=1',b'brightness_writes=2',b'pwm_sampled=1'):
+            body=data.split(b'crc32=')[0].replace(field,field[:-1]+b'0')
+            changed=body+f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                capture.validate_result(metadata,changed,self.completion(changed))
+
     def test_regular_desktop_identity(self):
         metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2',
                       vertical_study=True,regular_desktop=True)

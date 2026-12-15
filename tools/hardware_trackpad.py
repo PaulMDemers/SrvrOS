@@ -33,7 +33,8 @@ def folder_for(volume):
 AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171, report_type=3)
 
 
-def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False):
+def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False,brightness=False):
+    if brightness: regular=True
     if regular:
         if not air62: raise ValueError("Regular desktop capture requires --air62")
         tap_typing=True
@@ -54,7 +55,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     if request.exists() or request.is_symlink() or any((folder/f'trackpad-{run}{suffix}').exists() or
             (folder/f'trackpad-{run}{suffix}').is_symlink() for suffix in ('.txt','.done')):
         raise ValueError('Run identity collision')
-    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
+    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,air62_light=brightness,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
     manifest = boot.verify(boot.STAGE/release)
     host.sync_file(request,f'SRVROS-TRACKPAD-V1 {run}\n'.encode(),exclusive=True)
     target = RUNS/run; target.mkdir(parents=True)
@@ -63,16 +64,18 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
         metadata['model'] = 'MacBookAir6,2'
         if tap_typing: metadata['vertical_study']=True
         if regular: metadata['regular_desktop']=True
+        if brightness: metadata['brightness']=True
     host.sync_file(target/'manifest.json',(json.dumps(metadata,indent=2)+'\n').encode())
     host.sync_file(RUNS/'latest',(run+'\n').encode())
     os.sync()
     print(f'Prepared trackpad capture {run}, release {release}')
     if desktop_io: print('Desktop waits for Space before starting USB work; follow the on-screen checklist.')
+    elif brightness: print('Use F1 and F2, then F12 to finish and save automatically.')
     elif regular: print('Follow the checklist in Text. Choose SrvrOS > Return to console for the save checks.')
     elif air62 and tap_typing: print('Test one- and two-finger taps, two-finger press, typing suppression, scrolling and dragging.')
     elif air62 and gestures: print('Scroll both ways over the numbered lines, click Text size, then drag the title bar. Escape opens save checks.')
     elif pointer: print('Desktop trial opens first: move, physical click/drag, type; Escape returns to save checks.')
-    print('The guest waits for gestures and AaZz09 + Enter, saves the report, then halts.')
+    if not brightness: print('The guest waits for gestures and AaZz09 + Enter, saves the report, then halts.')
     return metadata
 
 
@@ -92,7 +95,7 @@ def launch(run):
     release = metadata['release']; run = metadata['run']
     manifest = boot.verify(boot.STAGE/release)
     if manifest != metadata['boot_manifest'] or manifest['config_version'] != \
-            f"ram-usb-v{150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
+            f"ram-usb-v{151 if metadata.get('brightness') else 150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
         raise ValueError('Staged payload does not match the capture request')
     folder = folder_for(metadata['volume'])
     request = folder/f'trackpad-{run}.req'
@@ -147,7 +150,33 @@ def validate_result(metadata,data,completion):
         value = fields.get(key)
         if value is None or len(value)>972 or len(value)%2 or not re.fullmatch('[0-9a-f]*',value):
             raise ValueError('Malformed packet sample')
-    keyboard = fields.get('typed')=='AaZz09' and n['keyboard_reports_after']>n['keyboard_reports_before'] and not n['keyboard_dropped']
+    keyboard = n['keyboard_reports_after']>n['keyboard_reports_before'] and not n['keyboard_dropped']
+    if metadata.get('brightness'):
+        names=('pwm_sampled','pwm_bound','pwm_cpu','pwm_cpu_duty','pwm_pch','pwm_pch_duty',
+               'brightness_initial','brightness_final','brightness_writes','brightness_restored','pwm_released',
+               'key_dim','key_raise','key_lowered','key_raised')
+        if fields.get('typed')!='' or any(not re.fullmatch(r'[0-9]{1,10}',fields.get(k,'')) for k in names):
+            raise ValueError('Missing brightness diagnostics')
+        v={k:int(fields[k]) for k in names}
+        if max(v.values())>0xffffffff or any(v[k]>1 for k in ('pwm_sampled','pwm_bound','pwm_released','brightness_restored')):
+            raise ValueError('Invalid PWM measurements')
+        if v['key_lowered']>v['key_dim'] or v['key_raised']>v['key_raise'] or v['key_lowered']+v['key_raised']>v['brightness_writes']:
+            raise ValueError('Inconsistent key counts')
+        duty=v['pwm_pch_duty']&65535
+        if v['pwm_bound']:
+            if not (v['pwm_sampled'] and v['pwm_cpu']==0 and v['pwm_pch']==0xc0000000 and
+                    v['pwm_pch_duty']>>16==2777 and 139<=duty<=2777 and v['brightness_initial']==duty):
+                raise ValueError('Unexpected brightness route')
+            if v['brightness_restored'] and not 139<=v['brightness_final']<=2777:
+                raise ValueError('Invalid final brightness duty')
+        elif any(v[k] for k in ('brightness_writes','brightness_initial','brightness_final','brightness_restored')):
+            raise ValueError('Unexpected brightness activity')
+        keyboard=keyboard and v['key_dim']>0 and v['key_raise']>0
+        adjusted=keyboard and fields.get('desktop_exit')=='PASS' and v['pwm_bound'] and v['pwm_released'] and v['brightness_restored'] and v['key_lowered'] and v['key_raised']
+        if fields.get('brightness_trial')!=('EXERCISED' if adjusted else 'INCOMPLETE'):
+            raise ValueError('Inconsistent brightness trial')
+    else:
+        keyboard=keyboard and fields.get('typed')=='AaZz09'
     covered = keyboard and all(n[k] for k in ('found','ready','reports','contact_reports','button_reports','lifts')) and \
         n['max_contacts']>=2 and not n['errors'] and not n['malformed']
     if fields.get('keyboard')!=('PASS' if keyboard else 'INCOMPLETE') or \
@@ -277,6 +306,9 @@ def collect(run):
     if 'desktop_scroll_positive' in fields:
         print(f"Desktop vertical scroll events: positive={fields['desktop_scroll_positive']} negative={fields['desktop_scroll_negative']}")
     if metadata.get('gestures'): print(f"Gesture trial: {fields['gesture_trial']}; scroll events={fields['gesture_scroll_events']}; typing suppressed={fields['gesture_typing_suppressed']}; broad-contact suppressed={fields['gesture_palm_suppressed']}")
+    if metadata.get('brightness'):
+        print(f"Brightness {fields['brightness_trial']} F1={fields['key_dim']} F2={fields['key_raise']} writes={fields['brightness_writes']} restored={fields['brightness_restored']}")
+        return fields['brightness_trial']=='EXERCISED'
     if metadata.get('vertical_study'):
         print(f"Vertical starts from taps={fields['desktop_vertical_commits']}, pending frames={fields['desktop_tap_pending_frames']}, typing-filtered pairs={fields['desktop_typing_two_frames']}")
     if metadata.get('tap_typing'): print(f"Tap/typing trial: {fields['tap_typing_trial']}; primary taps={fields['tap_primary']}; secondary taps={fields['tap_secondary']}")
@@ -288,6 +320,7 @@ if __name__=='__main__':
     parser.add_argument('action',choices=('prepare','run','collect'))
     parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer, scrolling or tap/typing capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
+    parser.add_argument('--brightness',action='store_true',help='Air6,2 guarded backlight and physical keys with automatic report')
     parser.add_argument('--regular-desktop',action='store_true',help='Run the regular Air6,2 desktop and open the checklist in Text')
     parser.add_argument('--tap-typing',action='store_true',help='Explicit desktop tap-to-click and typing suppression trial')
     parser.add_argument('--gestures',action='store_true',help='Prepare scrolling and accidental-touch trial')
@@ -295,11 +328,11 @@ if __name__=='__main__':
     parser.add_argument('--uuid'); parser.add_argument('--run')
     args=parser.parse_args()
     try:
-        if (args.air62 or args.regular_desktop) and args.action != 'prepare':
-            parser.error('--air62 and --regular-desktop are only valid with prepare')
+        if (args.air62 or args.regular_desktop or args.brightness) and args.action != 'prepare':
+            parser.error('--air62, --brightness and --regular-desktop are only valid with prepare')
         if args.action=='prepare':
             if not args.uuid: parser.error('prepare requires --uuid')
-            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop)
+            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop,brightness=args.brightness)
         elif args.action=='run': launch(args.run)
         elif not collect(args.run): raise SystemExit(2)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.CalledProcessError) as error:

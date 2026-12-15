@@ -71,6 +71,18 @@ int main(void) {
     ready();regs[2]=(2777u<<16)|1228;unsigned before=writes;assert(backlight_percent(0)==44 && writes==before);
     regs[2]=(1953u<<16)|1228;assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},BACKLIGHT_AIR6_1));
     assert(writes==before);
+    profile=BACKLIGHT_AIR6_2;exercise();ready();
+    unsigned start=writes;
+    assert(backlight_percent(0)==14 && writes==start);
+    assert(backlight_percent(19)==19 && backlight_percent(14)==14);
+    struct backlight_trial air=backlight_air62_finish();
+    assert(air.restored && air.writes==2 && air.initial_duty==388 && air.final_duty==389);
+    assert(regs[2]==((2777u<<16)|388) && writes==start+3 && backlight_percent(0)==-1);
+    ready();start=writes;air=backlight_air62_finish();assert(air.restored && !air.writes && writes==start);
+    ready();assert(backlight_percent(65)==65);start=writes;regs[1]^=1;
+    assert(!backlight_air62_finish().restored && writes==start);
+    ready();regs[2]=(2777u<<16)|138;
+    assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},profile));
     profile=BACKLIGHT_PRO11_2;expected_period=1953;exercise();
     ready();unsigned w=writes;
     assert(!backlight_bind((struct backlight_io){regs,read_reg,write_duty}));

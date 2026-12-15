@@ -21,7 +21,8 @@ void scheduler_io_checkpoint(void) {
 static unsigned brightness_calls, poll_wakes;
 void process_file_poll_wake(void) { poll_wakes++; }
 int audio_request(unsigned op,unsigned value) { return op==1 && value==0?0:-1; }
-int backlight_percent(unsigned value) { brightness_calls++;return value?(int)value:14; }
+static int test_light=14;
+int backlight_percent(unsigned value) { brightness_calls++;return value?(int)value:test_light; }
 static uint64_t current_pid=1;
 static bool keyboard_events,keys_pending,pointer_pending,display_scope,second_desktop;
 bool keyboard_events_pending(void) { return keys_pending; }
@@ -212,7 +213,20 @@ static void protocol_tests(void) {
     assert(gui_keyboard_mode(2)==-1 && gui_keyboard_mode(1)==0 && keyboard_events);
     assert(gui_keyboard_read(&key)==1);
     assert(gui_pointer_config(0,0)==0);
+    gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    assert(gui_brightness(SRV_LIGHT_DIM)==-1);
     air62_board=true;
+    gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==1);
+    assert(gui_brightness(SRV_LIGHT_DIM)==9 && gui_brightness(SRV_LIGHT_RAISE)==19);
+    test_light=5;assert(gui_brightness(SRV_LIGHT_DIM)==5);
+    test_light=100;assert(gui_brightness(SRV_LIGHT_RAISE)==100);
+    test_light=-1;assert(gui_brightness(SRV_LIGHT_DIM)==-1);
+    assert(brightness_calls==9);
+    current_pid=2;assert(gui_brightness(SRV_LIGHT_RAISE)==-1 && brightness_calls==9);current_pid=1;
+    struct gui_light_stats stats=gui_light_stop();
+    assert(stats.dim==3 && stats.raise==2 && stats.lowered==1 && stats.raised==1);
+    assert(gui_brightness(SRV_LIGHT_RAISE)==-1 && gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    test_light=14;brightness_calls=2;
     assert(gui_pointer_config(0,0)==SRV_POINTER_AIR62_DEFAULTS);
     unsigned first_speed,first_options;
     gui_pointer_initial(&first_speed,&first_options);assert(!first_speed && !first_options);

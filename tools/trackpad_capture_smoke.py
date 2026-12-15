@@ -31,8 +31,8 @@ def staged_capture(release):
     source=staged_boot.STAGE/release
     manifest=staged_boot.verify(source)
     match=staged_boot.TRACKPAD_RE.fullmatch(manifest['config_version'])
-    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-', 'ram-usb-v150-')):
-        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing or v150 apps stage')
+    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-', 'ram-usb-v150-', 'ram-usb-v151-')):
+        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing or v150/v151 apps stage')
     return source,manifest,match[1],match[2]
 
 
@@ -71,12 +71,13 @@ def main():
     args.pointer |= args.gestures
     root=Path(__file__).resolve().parents[1]
     logs=root/((f'build/review/desktop-io-trial-{args.io_rounds}' if args.io_rounds>16 else 'build/review/desktop-io-trial') if args.desktop_io else 'build/review/gesture-trial' if args.gestures else 'build/review/pointer-trial' if args.pointer else 'build/review'); logs.mkdir(parents=True,exist_ok=True)
-    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=regular=False
+    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=regular=brightness=False
     if args.release:
         if args.pointer or args.gestures or args.desktop_io:
             parser.error('--release infers its profile; omit pointer/gesture/desktop options')
         stage,manifest,stage_uuid,run=staged_capture(args.release);release=args.release
-        regular=manifest['config_version'].startswith('ram-usb-v150-')
+        brightness=manifest['config_version'].startswith('ram-usb-v151-')
+        regular=brightness or manifest['config_version'].startswith('ram-usb-v150-')
         if regular: args.air62_scroll=True
         tap_typing=regular or manifest['config_version'].startswith('ram-usb-v50-')
         args.gestures=tap_typing or manifest['config_version'].startswith('ram-usb-v12-')
@@ -165,13 +166,19 @@ def main():
                             if regular:
                                 wait(b'deskd: opened')
                                 wait(b'desktools: starting role=text')
-                                wait(b'file-result role=text op=1 status=0 bytes='+str((root/'tools/air62-desktop.txt').stat().st_size).encode())
+                                wait(b'file-result role=text op=1 status=0 bytes='+str((root/('tools/air62-brightness.txt' if brightness else 'tools/air62-desktop.txt')).stat().st_size).encode())
                                 wait(b'pointer_speed=4 acceleration=1 disable_while_typing=1 tap_to_click=1 two_finger_tap=1')
                                 assert b'display-profile: MacBookAir6,2 board=matched' in data
                                 assert b'deskclient:' not in data
                                 qmp=QMP(qmppath)
                                 time.sleep(1)
                                 qmp.call('screendump',{'filename':str(logs/'desktop-pointer-trial.ppm')})
+                                if brightness:
+                                    for key in ('f1','f2'):
+                                        qmp.key(key)
+                                        wait(f'air62-light: key={key.upper()} percent=-1'.encode())
+                                    time.sleep(.3)
+                                    qmp.call('screendump',{'filename':str(logs/'brightness-keys.ppm')})
                                 geom=re.search(rb'deskd: geometry .*?frame=(\d+),(\d+),(\d+),(\d+)',data)
                                 assert geom
                                 x,y,w,h=map(int,geom.groups())
@@ -196,8 +203,12 @@ def main():
                                 qmp.mouse(0,0,1); qmp.mouse(0,0,0)
                                 time.sleep(.5)
                                 qmp.call('screendump',{'filename':str(logs/'settings.ppm')})
-                                for key in ('f10','end','ret'):
-                                    qmp.key(key); time.sleep(.3)
+                                if brightness:
+                                    qmp.key('f12')
+                                    wait(b'air62-light: finish requested')
+                                else:
+                                    for key in ('f10','end','ret'):
+                                        qmp.key(key); time.sleep(.3)
                                 wait(b'deskd: exited')
                                 qmp.stream.close(); qmp.sock.close()
                             elif args.pointer:
@@ -276,7 +287,8 @@ def main():
                                     qmp.key('esc')
                                 wait(b'deskd: exited')
                                 qmp.stream.close(); qmp.sock.close()
-                            wait(b'trackpad-test: ready for gestures')
+                            if brightness: wait(b'air62-light: desktop ended, saving automatically')
+                            else: wait(b'trackpad-test: ready for gestures')
                             if tap_typing and not args.air62_scroll: wait(b'trackpad-test: tap/typing console options=14')
                             if args.gestures and not args.air62_scroll:
                                 wait(b'TYPING: NOT YET (0 frames)   BROAD: NOT YET (0 frames)')
@@ -288,7 +300,7 @@ def main():
                                 qmp.call('screendump',{'filename':str(logs/'filter-checks.ppm')})
                                 qmp.stream.close(); qmp.sock.close()
                                 sock.sendall(b'\x1b')
-                            sock.sendall(b'AaZz09\n')
+                            if not brightness: sock.sendall(b'AaZz09\n')
                         wait(b'trackpad-test: HALTED')
                         assert p.poll() is None, 'Guest rebooted/exited instead of halting'
                 finally:
@@ -307,7 +319,7 @@ def main():
         saved=ExfatFixture(volume.read_bytes())
         report=saved.read(f'srvros-work/trackpad-{run}.txt')
         complete=saved.read(f'srvros-work/trackpad-{run}.done')
-        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,'regular_desktop':regular,'vertical_study':regular},report,complete)
+        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,'regular_desktop':regular,'vertical_study':regular,'brightness':brightness},report,complete)
         if args.air62_scroll:
             assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']==('15' if tap_typing else '1')
             if tap_typing and 'desktop_vertical_commits' in fields:
@@ -338,7 +350,12 @@ def main():
             activity=checked['input_during_workload']
             assert activity['keys']>=8 and activity['motions']>0 and activity['focus_changes']>=2 and activity['cancels']>0, checked
             print('desktop-io-smoke: verified persisted payload and concurrent key/motion/focus/cancel coverage',flush=True)
-        assert fields['status']=='INCOMPLETE' and fields['found']=='0' and fields['typed']=='AaZz09'
+        assert fields['status']=='INCOMPLETE' and fields['found']=='0' and fields['typed']==('' if brightness else 'AaZz09')
+        if brightness:
+            assert fields['key_dim']==fields['key_raise']=='1'
+            assert fields['pwm_bound']==fields['pwm_sampled']==fields['brightness_writes']=='0'
+            assert fields['brightness_trial']=='INCOMPLETE' and fields['pwm_released']=='1'
+            assert b'trackpad-test: ready for gestures' not in output and b'session: phase=released' in output
         assert saved.read(f'srvros-work/trackpad-{run}.req')==f'STARTED {run}\n'.encode()
         (logs/'trackpad-capture-report.txt').write_bytes(report)
         before=hashlib.sha256(disk.read_bytes()).digest()
@@ -358,6 +375,7 @@ def main():
         'emulated_click_drag_release':args.pointer and (not args.gestures or args.air62_scroll),
         'air62_scrollbar_roundtrip':args.air62_scroll and not regular,
         'regular_desktop':regular,'text_context_and_settings':regular,
+        'brightness_keys_and_auto_save':brightness,
         'emulated_secondary':args.air62_scroll and tap_typing,
         'tap_typing_trial':fields.get('tap_typing_trial'),
         'desktop_exit':fields.get('desktop_exit'),'pointer_trial':fields.get('pointer_trial'),

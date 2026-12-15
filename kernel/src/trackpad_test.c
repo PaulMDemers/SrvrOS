@@ -1,6 +1,8 @@
 /* Opt-in physical capture. Completion requires human gestures, never simulation. */
 #include <srvros/trackpad_test.h>
 #include <srvros/gui.h>
+#include <srvros/backlight.h>
+#include <srvros/laptop_probe.h>
 #include <srvros/display_profile.h>
 #include <srvros/xhci.h>
 #include <srvros/console.h>
@@ -20,6 +22,10 @@ static char report[8192];
 static unsigned used;
 static bool overflow;
 static bool measure_io,measure_policy,measure_scroll,regular_apps;
+static bool light_trial;
+static struct air62_pwm_sample panel;
+static struct backlight_trial light;
+static struct gui_light_stats keys;
 static unsigned policy_options;
 static unsigned desktop_speed,desktop_options;
 
@@ -91,7 +97,8 @@ static bool coverage(const struct xhci_trackpad_capture *s,bool keyboard) {
 static void build_report(const char *run,const char *release,const struct xhci_trackpad_capture *s,
     const char *input,uint64_t keyboard_before,uint64_t dropped,uint64_t elapsed,int64_t desktop_exit) {
     used=0; overflow=false;
-    bool keyboard=equal(input,"AaZz09") && s->keyboard_reports>keyboard_before && !dropped;
+    bool keyboard=(light_trial?(keys.dim && keys.raise):equal(input,"AaZz09")) &&
+        s->keyboard_reports>keyboard_before && !dropped;
     field("format","srvros-trackpad-v1"); field("run",run); field("release",release);
     number("found",s->found); number("ready",s->ready); number("slot",s->slot);
     if ((!s->gestures_enabled || measure_scroll) && s->found) {
@@ -177,6 +184,19 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         number("io_usb_bytes",io_stats.usb_bytes);
         number("io_usb_flushes",io_stats.usb_flushes);
     }
+    if(light_trial) {
+        number("pwm_sampled",panel.sampled);number("pwm_bound",panel.bound);
+        number("pwm_cpu",panel.cpu);number("pwm_cpu_duty",panel.cpu_duty);
+        number("pwm_pch",panel.pch);number("pwm_pch_duty",panel.pch_duty);
+        number("brightness_initial",light.initial_duty);number("brightness_final",light.final_duty);
+        number("brightness_writes",light.writes);number("brightness_restored",light.restored);
+        number("pwm_released",panel.released);
+        number("key_dim",keys.dim);number("key_raise",keys.raise);
+        number("key_lowered",keys.lowered);number("key_raised",keys.raised);
+        bool adjusted=desktop_exit==0 && keyboard && panel.bound && panel.released && light.restored &&
+            keys.lowered && keys.raised;
+        field("brightness_trial",adjusted?"EXERCISED":"INCOMPLETE");
+    }
     field("status",coverage(s,keyboard)?"CAPTURED":"INCOMPLETE");
     number("crc32",crc32((const uint8_t *)report,used));
     field("complete",run);
@@ -260,7 +280,18 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
             (policy ? SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING : 0));
         mouse_trackpad_get_settings(&desktop_speed,&desktop_options);
         if (measure_scroll && policy && !regular_apps) xhci_set_vertical_study(true);
+        if(light_trial) {
+            panel=laptop_air62_brightness_start();
+            gui_light_start();
+        }
         desktop_exit=process_run_elf_args("/fat/bin/deskd",args)?0:-1;
+        if(light_trial) {
+            keys=gui_light_stop();
+            if(panel.bound) {
+                light=backlight_air62_finish();
+                panel.released=laptop_air62_brightness_release();
+            }
+        }
         if (regular_apps) gui_pointer_initial(&desktop_speed,&desktop_options);
         else if (measure_scroll && policy) xhci_set_vertical_study(false);
         if (tune) mouse_trackpad_settings(previous_speed,previous_options);
@@ -285,10 +316,13 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     uint64_t typing_two=snapshot.typing_two_frames;
     uint64_t desktop_held=snapshot.held_motion;
     uint64_t scroll=snapshot.scroll_events,positive=snapshot.scroll_positive,negative=snapshot.scroll_negative;
-    screen(run,&snapshot,input);
-    console_write("trackpad-test: ready for gestures\n");
+    if(light_trial) console_write("air62-light: desktop ended, saving automatically\n");
+    else {
+        screen(run,&snapshot,input);
+        console_write("trackpad-test: ready for gestures\n");
+    }
     uint64_t redraw=timer_ticks();
-    for (;;) {
+    while (!light_trial) {
         bool finish=false,changed=false;
         /* This screen owns input after the compositor exits. Discard pointer
          * events while observing driver counters, so a long manual check does
@@ -339,8 +373,15 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     bool unmounted=workspace_unmount();
     console_clear();
     console_printf("trackpad-test: run=%s\n",run);
-    bool keyboard=equal(input,"AaZz09") && snapshot.keyboard_reports>before && !dropped;
-    console_printf("Capture coverage: %s\nKeyboard: %s\n",coverage(&snapshot,keyboard)?"COMPLETE":"INCOMPLETE",keyboard?"PASS":"INCOMPLETE");
+    bool keyboard=(light_trial?(keys.dim && keys.raise):equal(input,"AaZz09")) &&
+        snapshot.keyboard_reports>before && !dropped;
+    if(light_trial) {
+        console_printf("Backlight sampled=%u enabled=%u writes=%u restored=%u mappings released=%u\n",
+            (uint64_t)panel.sampled,(uint64_t)panel.bound,(uint64_t)light.writes,(uint64_t)light.restored,(uint64_t)panel.released);
+        console_printf("F1=%u F2=%u dimmed=%u brightened=%u\n",
+            (uint64_t)keys.dim,(uint64_t)keys.raise,(uint64_t)keys.lowered,(uint64_t)keys.raised);
+    }
+    if(!light_trial) console_printf("Capture coverage: %s\nKeyboard: %s\n",coverage(&snapshot,keyboard)?"COMPLETE":"INCOMPLETE",keyboard?"PASS":"INCOMPLETE");
     console_printf("Reports=%u touches=%u max fingers=%u clicks=%u lifts=%u\n",snapshot.reports,
         snapshot.contact_reports,(uint64_t)snapshot.max_contacts,snapshot.button_reports,snapshot.lifts);
     console_printf("Malformed=%u errors=%u\n",snapshot.malformed,snapshot.errors);
@@ -373,7 +414,11 @@ void trackpad_test_boot(const char *cmdline) {
             char policy_run[17]; int policy=option(cmdline,"srvros.trackpad-policy=",policy_run);
             char apps_run[17]; int apps=option(cmdline,"srvros.trackpad-apps=",apps_run);
             regular_apps=apps==1;
-            if(apps<0 || (apps && (policy!=1 || !equal(run,apps_run) || !display_profile_is_air62_board())))
+            char light_run[17]; int brightness=option(cmdline,"srvros.trackpad-light=",light_run);
+            light_trial=brightness==1;
+            if(brightness<0 || (brightness && (apps!=1 || !equal(run,light_run))))
+                console_write("trackpad-test: invalid brightness trial identity\n");
+            else if(apps<0 || (apps && (policy!=1 || !equal(run,apps_run) || !display_profile_is_air62_board())))
                 console_write("trackpad-test: invalid regular desktop identity or board\n");
             else if(policy<0 || (policy && (io || !equal(run,policy_run))))
                 console_write("trackpad-test: invalid tap/typing identity\n");

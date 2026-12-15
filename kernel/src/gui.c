@@ -2,6 +2,7 @@
 #include <srvros/gui.h>
 #include <srvros/display_profile.h>
 #include <srvros/backlight.h>
+#include <srvros/brightness_keys.h>
 #include <srvros/keyboard.h>
 #include <srvros/mouse.h>
 #include <srvros/heap.h>
@@ -221,10 +222,34 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
         result=audio_request((unsigned)operation,(unsigned)value);
     irq_restore(flags);return result;
 }
+static bool light_active;
+static struct gui_light_stats light_stats;
+void gui_light_start(void) {
+    light_stats=(struct gui_light_stats){0};
+    light_active=display_profile_is_air62_board();
+}
+struct gui_light_stats gui_light_stop(void) {
+    light_active=false;
+    return light_stats;
+}
 int64_t gui_brightness(uint64_t percent) {
     struct process *p=process_current();uint64_t flags=irq_save();int64_t result=-1;
-    if(p && server_pid && process_pid(p)==server_pid && (percent==0 || (percent>=5 && percent<=100)))
-        result=backlight_percent((unsigned)percent);
+    if(p && server_pid && process_pid(p)==server_pid) {
+        if(percent==0 || (percent>=5 && percent<=100)) result=backlight_percent((unsigned)percent);
+        else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
+        else if(light_active && (percent==SRV_LIGHT_DIM || percent==SRV_LIGHT_RAISE)) {
+            bool dim=percent==SRV_LIGHT_DIM;
+            if(dim) light_stats.dim++; else light_stats.raise++;
+            int old=backlight_percent(0);
+            if(old>=5 && old<=100) {
+                int next=dim?(old>10?old-5:5):(old<95?old+5:100);
+                result=next==old?old:backlight_percent((unsigned)next);
+                if(result==next && next!=old) {
+                    if(dim) light_stats.lowered++; else light_stats.raised++;
+                }
+            }
+        }
+    }
     irq_restore(flags);return result;
 }
 int64_t gui_pointer_config(uint64_t speed,uint64_t options) {

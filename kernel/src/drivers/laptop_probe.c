@@ -120,6 +120,9 @@ static uint32_t air6_read(uint64_t address);
 #else
 static uint32_t air6_read(uint64_t address) { return *(volatile uint32_t *)address; }
 #endif
+#define AIR6_PWM_WINDOW 0xffffc001f3100000ull
+static struct air62_pwm_sample air62_sample;
+static uint64_t air62_base;
 static bool air6_display_probe(bool brightness) {
     bool air62 = display_profile_is_air62();
     if (air62 && brightness) {
@@ -148,7 +151,7 @@ static bool air6_display_probe(bool brightness) {
     uint64_t base = bar & 0xfffffff0u;
     if ((bar & 7) == 4) base |= (uint64_t)display->bar[1] << 32;
     else if (bar & 7) base = 0;
-    const uint64_t va = 0xffffc001f3100000ull;
+    const uint64_t va = AIR6_PWM_WINDOW;
     const uint64_t flags = VMM_PAGE_NO_EXECUTE | VMM_PAGE_CACHE_DISABLE;
     uint64_t previous;
     if (!base || base > 0x000ffffffff00000ull || !(pci_read_config16(display, 4) & 2) ||
@@ -159,7 +162,10 @@ static bool air6_display_probe(bool brightness) {
         return true;
     }
     if (!vmm_map_page(va + 4096, base + 0xc8000, flags | (brightness ? VMM_PAGE_WRITABLE : 0))) {
-        if (!vmm_unmap_page(va, NULL)) console_write("laptop-probe: Air6 unmap failed\n");
+        if (!vmm_unmap_page(va, NULL)) {
+            if (air62) air62_sample.released=false;
+            console_write("laptop-probe: Air6 unmap failed\n");
+        }
         console_write("laptop-probe: Air6 mapping unavailable\n");
         return true;
     }
@@ -169,9 +175,14 @@ static bool air6_display_probe(bool brightness) {
     if (!brightness) {
         bool released = vmm_unmap_page(va + 4096, NULL);
         if (!vmm_unmap_page(va, NULL) || !released) {
+            if(air62) air62_sample.released=false;
             console_write("laptop-probe: Air6 unmap failed\n");
             return true;
         }
+    }
+    if(air62) {
+        air62_sample=(struct air62_pwm_sample){cpu,cd,pchctl,pd,true,false,true};
+        air62_base=base;
     }
     console_printf("%s read-only cpu_ctl=%x cpu_duty=%x pch_ctl=%x pch_duty=%x mode=%u duty=%u period=%u\n",
         air62 ? "laptop-probe: MacBookAir6,2" : "air61-backlight:",
@@ -182,6 +193,34 @@ static bool air6_display_probe(bool brightness) {
     } else console_write(air62 ? "laptop-probe: Air6,2 reads=4 writes=0 mappings=0; no provider or EC access\n" :
                                 "air61-backlight: no PWM writes, provider binding or EC access\n");
     return true;
+}
+bool laptop_air62_brightness_release(void) {
+    bool pch=vmm_unmap_page(AIR6_PWM_WINDOW+4096,NULL);
+    return vmm_unmap_page(AIR6_PWM_WINDOW,NULL) && pch;
+}
+/* Entry only from the attended Air6,2 trial. First perform the complete
+ * read-only probe and release its mappings. Refuse unknown PWM routes. */
+struct air62_pwm_sample laptop_air62_brightness_start(void) {
+    air62_sample=(struct air62_pwm_sample){.released=true};
+    air62_base=0;
+    if(!display_profile_is_air62() || !air6_display_probe(false)) return air62_sample;
+    const uint64_t va=AIR6_PWM_WINDOW,flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE;
+    uint64_t previous;
+    unsigned duty=air62_sample.pch_duty&65535;
+    if(!air62_base || air62_sample.cpu || air62_sample.pch!=0xc0000000u ||
+       (air62_sample.pch_duty>>16)!=2777 || duty<139 || duty>2777 ||
+       vmm_virt_to_phys(va,&previous) || vmm_virt_to_phys(va+4096,&previous) ||
+       !vmm_map_page(va,air62_base+0x48000,flags)) return air62_sample;
+    if(!vmm_map_page(va+4096,air62_base+0xc8000,flags|VMM_PAGE_WRITABLE)) {
+        air62_sample.released=vmm_unmap_page(va,NULL);
+        return air62_sample;
+    }
+    air62_sample.released=false;
+    if(air6_read(va+0x250)==air62_sample.cpu && air6_read(va+0x254)==air62_sample.cpu_duty &&
+       air6_read(va+0x1250)==air62_sample.pch && air6_read(va+0x1254)==air62_sample.pch_duty)
+        air62_sample.bound=backlight_bind_profile((struct backlight_io){(void *)(uintptr_t)va,pwm_read,pwm_write},BACKLIGHT_AIR6_2);
+    if(!air62_sample.bound) air62_sample.released=laptop_air62_brightness_release();
+    return air62_sample;
 }
 static void inspect(bool brightness) {
     if(air6_display_probe(brightness)) return;

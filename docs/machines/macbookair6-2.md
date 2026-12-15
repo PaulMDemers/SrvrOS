@@ -441,3 +441,30 @@ For a subsequent regular desktop trial, check the exit flow after editing
 Text and opening Settings and Files. Capture the exact prompt or last
 visible screen if the console fails to appear. The successful clean VM
 exit does not establish the cause of this physical exit problem.
+
+## Attended backlight and desktop exit work
+
+Starting at `2a39af107` with unchanged pins and origin/main `cf3f14639`.
+PR 616 is separate Pro11,2 scanout work. Scope is the Air6,2 backlight
+probe, verified duty updates, physical key handling, desktop exit and
+a dedicated RAM desktop trial with automatic workspace reporting.
+Keep battery, audio, internal storage and display modes unchanged.
+
+Use `tools/hardware_trackpad.py prepare --air62 --brightness --uuid 2E52-FFE0`
+with the checked workspace and compact desktop image. Rehearse that exact
+release with `tools/trackpad_capture_smoke.py --release ID --workspace-table gpt --air62-scroll`.
+The v151 session checks the Air6,2 board, GPU subsystem, PCH and firmware
+before sampling the four backlight registers. Only stable PCH control
+0xc0000000, CPU control zero, period 2777 and duty 139–2777 permit changes.
+Other configurations should finish the trial to save diagnostic readings.
+There is no automatic sweep. F1 and F2 request five percentage point steps
+within 5–100%. Check the notice and actual panel response in both directions.
+Try the Devices slider if available. On clean exit the driver checks the
+original duty, restores it if changed by the trial and releases its mappings.
+
+Use F12 or SrvrOS > Finish trial and save with Settings still open.
+Respond to any unsaved document prompt. The kernel saves the trial report
+after desktop exit without a console typing step. Wait for USB unmounted:
+yes and HALTED before restarting. If blocked, photograph the last screen.
+This path avoids the previous handoff. Its physical behavior and the cause
+of the prior incomplete session are still unconfirmed.

@@ -58,6 +58,9 @@ struct gui_message {
 
 int64_t gui_register_server(bool scoped);
 int64_t gui_audio_request(uint64_t operation,uint64_t value);
+struct gui_light_stats { unsigned dim,raise,lowered,raised; };
+void gui_light_start(void);
+struct gui_light_stats gui_light_stop(void);
 int64_t gui_brightness(uint64_t percent); /* 0 query; 5..100 set; server only. */
 void gui_pointer_initial(unsigned *speed,unsigned *options);
 int64_t gui_pointer_config(uint64_t speed,uint64_t options);

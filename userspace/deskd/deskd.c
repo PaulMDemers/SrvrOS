@@ -7,6 +7,7 @@
 #include <srvros/desktop_wallpaper.h>
 #include <srvros/desktop_apps.h>
 #include "scene.h"
+#include <srvros/brightness_keys.h>
 #include "presentation.h"
 #include "clipboard.h"
 #include "menus.h"
@@ -272,6 +273,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
+    bool light_trial;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -968,7 +970,7 @@ static int spawn_app_request_with_fallback(struct session *s,int application,con
         long pid=desktop_launch_application(NULL,&application,path?path:"",bundle,&s->profile);
         s->last_launch_pid=pid>0?(uint64_t)pid:0;
         desk_log("desktop-launch: app=%d pid=%lld exec_us=%llu\n",application,(long long)pid,(unsigned long long)((uint64_t)srv_monotonic_us()-began));
-        if(pid>0) { (*session_children(s,i))=pid;(*session_child_apps(s,i))=application;s->scene.notice[0]=0; }
+        if(pid>0) { (*session_children(s,i))=pid;(*session_child_apps(s,i))=application;if(!s->light_trial) s->scene.notice[0]=0; }
         else { launch_failed(s,application,pid);resource_trace(s,"process-launch"); }
         desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
         return pid>0?0:-1;
@@ -1009,7 +1011,7 @@ static void lifecycle_poll(struct session *s) {
             s->launch_started++;
             *session_children(s,j->child_slot)=(uint64_t)j->pid;
             if(s->session_child && s->exiting)*session_child_cooperative(s,j->child_slot)=1;
-            *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;s->scene.notice[0]=0;
+            *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;if(!s->light_trial) s->scene.notice[0]=0;
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
             unsigned fallback=j->document_fallback;
@@ -1433,6 +1435,11 @@ static void global_menu_rebuild(struct session *s) {
         if(s->account_session && id==GLOBAL_SWITCH_PROFILE)continue;
         if(!s->account_session && (id==GLOBAL_SWITCH_USER || id==GLOBAL_LOCK_SCREEN))continue;
         items[count]=system_items[n];
+        if(s->light_trial && id==GLOBAL_HELP)items[count].shortcut[0]=0;
+        if(s->light_trial && id==GLOBAL_EXIT) {
+            strcpy(items[count].label,"Finish trial and save");
+            strcpy(items[count].shortcut,"F12");
+        }
         if(s->account_session && (id==GLOBAL_RESTART || id==GLOBAL_SHUTDOWN) &&
             srv_session_scope(SRV_SCOPE_DESKTOP_OTHERS,0,NULL)>0) {
             items[count].flags|=DESK_MENU_DISABLED;
@@ -3126,6 +3133,7 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_TODAY,DESK_CONTROL_BUTTON,&s.scene.calendar_today,"Today");
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
+    s.light_trial=apps && ordinary_desktop && gui_brightness(SRV_LIGHT_ACTIVE)==1;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
     s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
@@ -3200,6 +3208,11 @@ int main(int argc,char **argv) {
     else if(ehci_wifi_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Wi-Fi trial.txt");
     else if(ehci_ethernet_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Ethernet trial.txt");
     else if(ehci_trial) spawn_app(&s,DESK_APP_TEXT,ehci_file_trial?argv[2]:"/fat/share/Trackpad trial.txt");
+    else if(s.light_trial) {
+        s.scene.automatic_test=1;
+        strcpy(s.scene.notice,"F1 dim    F2 brighten    F12 finish trial and save report");
+        spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/light62.txt");
+    }
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
         spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
@@ -3777,6 +3790,24 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
+            if(s.light_trial && !(key.flags&SRV_KEY_CANCEL) &&
+               !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
+               (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || key.usage==SRV_KEY_F12)) {
+                if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&SRV_KEY_REPEAT) || s.exiting) continue;
+                if(key.usage==SRV_KEY_F12) {
+                    desk_log("air62-light: finish requested\n");
+                    global_menu_action(&s,GLOBAL_EXIT);break;
+                }
+                bool dim=key.usage==SRV_KEY_F1;
+                int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
+                desk_log("air62-light: key=%s percent=%d\n",dim?"F1":"F2",percent);
+                if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
+                    "%s received    Brightness unavailable    F12 finish and save",dim?"F1":"F2");
+                else snprintf(s.scene.notice,sizeof(s.scene.notice),
+                    "%s    Brightness %d%%    F12 finish and save",dim?"F1":"F2",percent);
+                desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
+                continue;
+            }
             /* The attended Pro trial can mark a perceived drop before
              * re-grabbing. Leave the current capture and Text untouched. */
             if(pro81_present && key.usage==SRV_KEY_SPACE && !(key.flags&SRV_KEY_CANCEL) &&

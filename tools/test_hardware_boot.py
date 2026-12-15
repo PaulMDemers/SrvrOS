@@ -4423,6 +4423,13 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.trackpad-apps=0123456789abcdef",cfg)
         self.assertIn("srvros.trackpad-policy=0123456789abcdef",cfg)
         self.assertNotIn("srvros.trackpad=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,tap_typing=True,air62_light=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,air62_light=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-light=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.laptop-services=",cfg)
 
     def test_trackpad_profile_roundtrip_and_conflicts(self):
         version='ram-usb-v10-trackpad-37d8c5d0-0123456789abcdef'

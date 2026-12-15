@@ -32,6 +32,7 @@ void console_printf(const char *fmt,...){(void)fmt;}
 /* The shared Air6 DSDT must never turn an Air6,2 probe into a provider. */
 static bool air62 = true, occupied, fail_second;
 static unsigned mapped, samples, binds;
+static bool admitted,change,allow_bind;
 static const uint64_t window = 0xffffc001f3100000ull;
 bool display_profile_is_air62(void) { return air62; }
 bool laptop_air61_display_match(uint16_t gpu,uint16_t pch,const uint8_t *d,size_t n) {
@@ -52,7 +53,7 @@ bool vmm_virt_to_phys(uint64_t va,uint64_t *pa) {
 bool vmm_map_page(uint64_t va,uint64_t pa,uint64_t flags) {
     assert(mapped<2 && va==window+4096*mapped);
     assert(pa==0xb0000000u+(mapped ? 0xc8000 : 0x48000));
-    assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|((mapped && !air62)?VMM_PAGE_WRITABLE:0)));
+    assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|((mapped && (!air62 || (admitted && samples==4)))?VMM_PAGE_WRITABLE:0)));
     if(mapped && fail_second) return false;
     mapped++; return true;
 }
@@ -61,13 +62,20 @@ bool vmm_unmap_page(uint64_t va,uint64_t *pa) {
 }
 static uint32_t air6_read(uint64_t va) {
     const unsigned offsets[]={0x250,0x254,0x1250,0x1254};
-    assert(mapped==2 && samples<4 && va==window+offsets[samples]);
+    assert(mapped==2 && samples<8 && va==window+offsets[samples%4]);
+    if(admitted) {
+        const uint32_t pwm[]={0,0,0xc0000000u,(2777u<<16)|1400};
+        unsigned i=samples++;
+        return pwm[i%4]+(change && i==7);
+    }
     return ++samples;
 }
 struct laptop_backlight laptop_backlight_decode(uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
+    if(admitted) return (struct laptop_backlight){1400,2777,2};
     assert(a==1 && b==2 && c==3 && d==4); return (struct laptop_backlight){0};
 }
 bool backlight_bind_profile(struct backlight_io io,enum backlight_profile profile) {
+    if(air62) {assert(admitted && profile==BACKLIGHT_AIR6_2 && io.write_duty && samples==8);binds++;return allow_bind;}
     assert(!air62 && profile==BACKLIGHT_AIR6_1 && io.write_duty); binds++; return false;
 }
 int backlight_percent(unsigned value) { (void)value; assert(0); return -1; }
@@ -88,6 +96,18 @@ static void check_air6_display(void) {
     assert(air6_display_probe(false) && !mapped && !samples);
     fail_second=false;
     assert(air6_display_probe(false) && !mapped && samples==4 && !binds && reported);
+    samples=0;
+    struct air62_pwm_sample sample=laptop_air62_brightness_start();
+    assert(sample.sampled && !sample.bound && sample.released && !mapped && !binds && samples==4);
+    admitted=true;change=true;samples=0;
+    sample=laptop_air62_brightness_start();
+    assert(!sample.bound && sample.released && !mapped && samples==8 && !binds);
+    change=false;samples=0;sample=laptop_air62_brightness_start();
+    assert(!sample.bound && sample.released && !mapped && binds==1);
+    allow_bind=true;samples=0;sample=laptop_air62_brightness_start();
+    assert(sample.bound && !sample.released && mapped==2 && binds==2);
+    assert(laptop_air62_brightness_release() && !mapped);
+    admitted=false;binds=0;
     air62=false; samples=0;
     assert(air6_display_probe(true) && samples==4 && binds==1);
     puts("Air6 probe: PASS read-only Air6,2, cleanup, refusal and Air6,1 provider separation");
