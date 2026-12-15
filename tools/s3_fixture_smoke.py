@@ -86,6 +86,9 @@ def main():
             "cmdline: srvros.storage=ram", "cmdline: srvros.storage=ram srvros.s3=q35-fixture")
         for directory in (payload, loader_dir):
             (directory / "limine.conf").write_text(config)
+        (payload / "manifest.json").write_text(json.dumps({
+            "sha256": {name: boot.digest(payload / name) for name in boot.FILES}
+        }))
         disk = work / "esp.img"
         make_disk(disk, loader, payload, release, {"limine.conf": config.encode()})
         stick, volume = desktop_workspace_image(work, "53525733")

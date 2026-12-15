@@ -389,7 +389,9 @@ def exercise_desktop(command, temp, logs, release, log_volume, mode, keyboard_ch
                         click(790, 750)  # Settings in the 1280 × 800 dock.
                         wait_for(serial, lambda s: "desktools: brightness percent=-1" in s, vm, 20)
                     click(33, 20)  # SrvrOS menu.
-                    click(89, 462)  # Return to console.
+                    # RAM desktop without a sound provider. The final row
+                    # follows Shut Down, Switch Profile and Cancel ending session.
+                    click(89, 492)  # Return to console.
                     ui_status = "PASS axes=3 checklist-zoom-clicks=2 pointer-exit=1 timeout=0"
                     desktop_status = "passed"
                 completion = "USB report saved. Restarting into Ubuntu." if live_workspace else "USB report save could not be verified."

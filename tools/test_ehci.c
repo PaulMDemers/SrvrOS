@@ -40,6 +40,16 @@ static uint64_t now;
 static unsigned freed_monitor_frames, unmapped_monitor_windows;
 static struct ehci_flash_io *mock_bulk;
 static bool mock_bulk_timeout;
+static uint64_t bulk_ready_at, bulk_checkpoint_cost;
+static unsigned bulk_checkpoints;
+
+void scheduler_io_checkpoint(void) {
+    assert(mock_bulk && (op[EHCI_USBCMD] & EHCI_CMD_ASYNC));
+    assert(op[EHCI_USBSTS] & EHCI_STS_ASYNC);
+    assert(mock_bulk->path->dma->setup_td.token & EHCI_TD_ACTIVE);
+    bulk_checkpoints++;
+    now += bulk_checkpoint_cost;
+}
 static unsigned injected_trackpad_events;
 static int32_t trackpad_dx, trackpad_dy, trackpad_wheel_x, trackpad_wheel_y;
 static uint8_t trackpad_buttons;
@@ -192,7 +202,7 @@ bool timer_delay_us(uint64_t delay) {
             return true;
         }
         op[EHCI_USBSTS] |= EHCI_STS_ASYNC;
-        if (mock_bulk_timeout) return true;
+        if (mock_bulk_timeout || now < bulk_ready_at) return true;
         struct ehci_dma *dma = mock_bulk->path->dma;
         bool in = (dma->setup_td.token & EHCI_TD_PID_IN) != 0;
         assert(dma->qh.endpoint == (in ? 0x0200a102u : 0x0200a202u));
@@ -455,6 +465,7 @@ static void fixture_reset(void) {
     mock_flash = false;
     mock_bulk = NULL;
     mock_bulk_timeout = false;
+    bulk_ready_at = bulk_checkpoint_cost = bulk_checkpoints = 0;
     mock_feature_control = false;
     mock_short_hid_descriptor = false;
     trackpad_dma = NULL;
@@ -1141,8 +1152,20 @@ static void test_flash_bulk(void) {
     assert(flash_bulk(&flash, true, data, sizeof(data), &actual) && actual == 13);
     assert(flash.endpoint_state[1] == EHCI_TD_DATA1 && data[12] == 0x5a && data[13] == 0);
     assert(flash_bulk(&flash, true, data, sizeof(data), &actual) && !flash.endpoint_state[1]);
+    assert(!bulk_checkpoints);
+    /* The last 13-byte status packet arrives well after a timer tick. */
+    bulk_ready_at = now + 25000;
+    assert(flash_bulk(&flash, true, data, sizeof(data), &actual) && actual == 13);
+    assert(bulk_checkpoints && flash.endpoint_state[1] == EHCI_TD_DATA1);
+    assert(op[EHCI_USBCMD] == EHCI_CMD_RUN && !op[EHCI_USBSTS]);
     mock_bulk_timeout = true;
+    bulk_checkpoints = 0;
+    bulk_checkpoint_cost = 4000;
+    uint64_t start = now;
     assert(!flash_bulk(&flash, true, data, sizeof(data), &actual) && !actual && !op[EHCI_USBSTS]);
+    assert(bulk_checkpoints > 1 && now - start >= EHCI_BULK_WAIT_US);
+    assert(now - start < EHCI_BULK_WAIT_US + bulk_checkpoint_cost + EHCI_BULK_POLL_US + 2*EHCI_POLL_US);
+    assert(flash.endpoint_state[1] == EHCI_TD_DATA1);
     assert(op[EHCI_USBCMD] == EHCI_CMD_RUN);
 }
 

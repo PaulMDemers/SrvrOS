@@ -8,6 +8,7 @@
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/scheduler.h>
+#include <srvros/latency.h>
 #include <srvros/timer.h>
 #include <srvros/trackpad_pointer.h>
 #include <srvros/usb_storage.h>

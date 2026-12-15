@@ -302,6 +302,8 @@ static void desktop_trackpad_worker(void *arg) {
     unsigned slot = 0, keyboard_slot = 0;
     uint64_t last_report = 0;
     while (desktop_trackpad_state(NULL) == EHCI_MONITOR_RUNNING) {
+        uint64_t poll_us = latency_clock();
+        if (poll_us) latency_input_poll(poll_us);
         desktop_trackpad.failure = desktop_trackpad_poll(path, dma, &pointer, &slot, &last_report);
         if (!desktop_trackpad.failure)
             desktop_trackpad.failure = desktop_keyboard_poll(path, dma + 1, keyboard_queue, &keyboard, &keyboard_slot);

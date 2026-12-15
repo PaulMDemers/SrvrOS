@@ -87,6 +87,7 @@
 #include <srvros/http_child_preflight.h>
 #include <srvros/http_network_vm.h>
 #include <srvros/scheduler.h>
+#include <srvros/latency.h>
 #include <srvros/serial.h>
 #include <srvros/timer.h>
 #include <srvros/vfs.h>
@@ -1960,8 +1961,21 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
         ethernet_trial?"--ehci-ethernet-trial":battery_trial?"--ehci-battery-trial":
         telemetry_trial?"--ehci-telemetry-trial":audio_trial?"--ehci-audio-trial":
         sdxc_trial?"--ehci-sdxc-trial":cursor_trial?"--ehci-cursor-trial":file_trial?args:"--ehci-brightness-trial";
+    /* Measure the interactive session only. Exclude the seed, report
+     * writes and the final verification read from the storage totals. */
+    bool measure = file_trial && seeded && timer_running && latency_reset();
+    if (measure) scheduler_io_observe_reset();
     bool desktop_passed = (!file_trial || seeded) && timer_running &&
         process_run_elf_args("/fat/bin/deskd",desktop_args);
+    if (measure) {
+        struct latency_stats stats;
+        latency_stop();
+        latency_snapshot(&stats);
+        console_printf("ehci-desktop-file-latency: tick_max_us=%u input_gaps=%u input_max_us=%u owner_max_us=%u gate_max_us=%u usb_commands=%u usb_flushes=%u\n",
+            stats.tick_gap.max_us, stats.input_poll_gap.count, stats.input_poll_gap.max_us,
+            stats.io_owner.max, stats.io_gate.max, stats.usb_commands, stats.usb_flushes);
+        scheduler_print_io_owners();
+    }
     bool sound_quiet = audio_trial && audio_listen_control(SRV_AUDIO_STOP,0) && audio_pro81_quiet();
     bool smc_stopped = (telemetry_trial || battery_trial) && smc_quiesce();
     bool network_retired = true;

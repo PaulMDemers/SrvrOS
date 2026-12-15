@@ -17,7 +17,8 @@ uint16_t pci_read_config16(const struct pci_device *p,uint8_t off){
 }
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t value){assert(p==&device && off==4 && value==6);writes++;}
 bool vmm_map_page(uint64_t va,uint64_t pa,uint64_t flags){
-    assert(va==INTEL_GFX_MMIO_VIRTUAL+maps*4096 && pa==0xc0000000ull+maps*4096);
+    uint64_t expected_base=device.device_id==0x0126 ? 0xa0000000ull : 0xc0000000ull;
+    assert(va==INTEL_GFX_MMIO_VIRTUAL+maps*4096 && pa==expected_base+maps*4096);
     assert(flags==(VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
     maps++;return maps!=fail_map;
 }
@@ -76,6 +77,7 @@ int main(void){
     }
     reset();assert(intel_boot_select(INTEL_BOOT_LEGACY));reenter=true;
     assert(intel_gfx_init() && intel_gfx_available());assert(reads==1 && writes==1 && maps==4);
+    assert(intel_gfx_backend()==SRV_GFX_ACCEL_INTEL_GEN8);
     assert(intel_gfx_init() && reads==1 && writes==1 && maps==4);
     assert(!intel_boot_select(INTEL_BOOT_OBSERVER) && !intel_boot_claim(INTEL_BOOT_OBSERVER,&device));
     device.bar[0]^=4096;assert(!intel_gfx_init() && !intel_gfx_available() && reads==1 && writes==1 && maps==4);
@@ -86,6 +88,15 @@ int main(void){
         assert(intel_gfx_init() && maps==failure && writes==1);
         assert(!intel_boot_claim(INTEL_BOOT_OBSERVER,&device) && intel_boot_check(INTEL_BOOT_LEGACY,&device));
     }
+    /* MacBookPro8,1 uses the legacy framebuffer on Sandy Bridge. */
+    reset();
+    device.device_id=0x0126;
+    device.bar[0]=0xa0000004;
+    device.bar[2]=0x9000000c;
+    assert(intel_boot_select(INTEL_BOOT_LEGACY));
+    assert(intel_gfx_init() && intel_gfx_available());
+    assert(intel_gfx_backend()==SRV_GFX_ACCEL_NONE && reads==1 && writes==1 && maps==4);
+    assert(intel_boot_check(INTEL_BOOT_LEGACY,&device) && !intel_boot_claim(INTEL_BOOT_OBSERVER,&device));
     reset();present=false;assert(intel_boot_select(INTEL_BOOT_LEGACY));assert(!intel_gfx_init());present=true;
     assert(!intel_gfx_init() && !intel_boot_claimed_client());no_io();
     puts("intel-boot-claim: PASS immutable policy, exact identity/resources, actual legacy refusal before IO, reentry/idempotence and partial-map claim retention");
