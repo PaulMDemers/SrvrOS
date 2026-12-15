@@ -1,6 +1,6 @@
 # MacBookAir6,2 bring-up
 
-2026-12-15. Ubuntu inventory complete. No native SrvrOS boot yet.
+2026-12-15. First native console boot and USB file persistence verified.
 
 ## Scope and coordination
 
@@ -73,12 +73,36 @@ SMBIOS. Only the matching pair logged `board=matched`. The VM exercised
 identification. Host tests modeled PWM access and cleanup. Neither tested
 the physical display controller.
 
+## First physical console return (2026-12-15)
+
+Release `f70946c32098ef3f` from `d89c82c11` used the v7 RAM-root console
+profile. The VM harness fix in `7ea0d4dd2` restored release selection without
+changing this payload. The exact stage passed standard GRUB and Ubuntu EFI
+chainload rehearsals. A disposable GPT USB rehearsal also verified the monitor
+write, read, sync and unmount sequence.
+
+Before the first boot, the workspace bitmap length was corrected from 59,149
+to 59,148 bytes for 473,184 clusters. The original record and all files were
+backed up. Offline checks passed and all seven file hashes matched after repair.
+
+The operator reported that the attended trial worked normally. Ubuntu returned
+with a changed boot ID, an empty GRUB one-shot selection and no pending EFI
+override. The installed payload and the independent backup still match the
+tested manifest. The workspace contained the expected eight bytes `Air62-OK`
+in `srvros-work/air62.txt` without a trailing newline. Only that file and
+`.srvros/meta` were added. All seven pretrial hashes still match.
+Offline exFAT and writable checks passed. The allocation checker counted
+nine files and 15 clusters with zero leaks, FAT/bitmap mismatches or errors.
+
+This establishes basic console interaction, the bounded USB write across
+reboot and Ubuntu return. The v7 profile has no automatic session log. Exact
+framebuffer mode, individual keys, repeat and the final unmount message were
+not separately recorded. Trackpad, desktop and PWM were outside this trial.
+
 ## Next native checkpoint
 
-Ubuntu remains the development OS. No SrvrOS payload was installed or
-one-shot boot armed during this work. No external exFAT workspace was present.
-Follow the [Ubuntu guide](../ubuntu-device-agent-setup.md) to verify recovery,
-identify a dedicated workspace, and test the exact stage in a VM before the
-first attended console and input trial. Check the actual framebuffer mode,
-keyboard and return to Ubuntu before testing the trackpad or PWM probe.
-Keep internal storage, battery, audio and accelerated scanout trials separate.
+Preserve the installed console release as recovery for the next candidate.
+Ubuntu remains the default. No one-shot is armed. Follow the
+[Ubuntu guide](../ubuntu-device-agent-setup.md) for the next exact-stage VM
+rehearsal. Capture live 05ac:0291 trackpad reports before accepting pointer
+ranges or gestures. Keep audio, battery and brightness trials separate.
