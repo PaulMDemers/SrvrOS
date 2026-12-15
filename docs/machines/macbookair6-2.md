@@ -359,3 +359,32 @@ The footer counts delivered events, which can be coalesced. Native evidence
 still requires both signs before Escape. The new report records starts
 recognized from tap candidates, frames pending a tap decision and two-contact
 frames filtered during typing. These counts cannot identify user intent.
+
+## Physical vertical reversal return (2026-12-15)
+
+Run `d8354ee196fc9754`, release `aa82d84644f60bd9`, source `05a1324f9`.
+The operator reported everything worked within the available test area.
+Accept vertical scrolling in both directions with speed 4, acceleration,
+taps, physical secondary presses, dragging and typing suppression enabled
+in this attended study. The client had no horizontal range. Horizontal
+scrolling remains untested and can wait for a wider document or canvas.
+
+The desktop recorded 309 positive and 319 negative vertical events, five
+vertical starts from tap candidates, 143 pending two-contact frames and
+79 typing-filtered frames (zero two-contact). There were four primary taps,
+four secondary taps, four physical secondary presses and 134 held-motion
+events. Keyboard and desktop exit passed. No malformed reports, USB errors,
+pointer cancellations, queue overflows or dropped keyboard reports appeared.
+Aggregate counts cannot attribute individual taps to particular strokes.
+
+The launcher receipt was missing. Recovered the report using the archived
+installation record, changed Ubuntu boot ID, consumed request, device
+identity, CRC and completion marker. Only the request and workspace metadata
+changed among existing files. Verified the installed and recovery payloads,
+Ubuntu default, empty one-shot selection and durable archive. The final
+unmount and halt messages were not separately confirmed.
+
+The first local sample replay assumed at least 37 pixels for the modeled
+drag. Its previous sample left a signed remainder of -2176/4096 pixel,
+giving 36 whole pixels and 3968/4096 carried forward. Checking the exact
+fixed-point displacement passed on all three captures without driver changes.
