@@ -5,14 +5,17 @@ enum { MOTION_N=180, BAR_WIDTH=84, BAR_STEP=21 };
 static uint64_t motion_pa[3];
 static uint32_t *motion_cpu[3];
 static struct air61_tiles motion_dirty;
-static unsigned motion_copies,motion_tiles;
+static unsigned motion_copies;
 static uint64_t motion_slowest;
+#ifndef SRVROS_AIR61_DESKTOP
+static unsigned motion_tiles;
 static unsigned motion_x(unsigned frame) {
  unsigned phase=frame%120;
  return 11+BAR_STEP*(phase<=60?phase:120-phase);
 }
 _Static_assert(11+60*BAR_STEP+BAR_WIDTH<=AIR_WIDTH,"bar stays on screen");
 
+#endif
 static bool motion_pinned(void) {
  for(unsigned k=0;k<3;k++)
   if(motion_pa[k]!=motion_pa[0]+0x800000ull*k ||
@@ -29,6 +32,7 @@ static bool motion_prepare(const uint64_t pa[3],uint32_t *p[3]) {
  for(unsigned i=0;i<AIR_PIXELS;i++)p[2][i]=0x00383e;
  return air61_damage(&motion_dirty,0,0,AIR_WIDTH,AIR_HEIGHT);
 }
+#ifndef SRVROS_AIR61_DESKTOP
 static bool motion_draw(unsigned n) {
  if(n!=motion_copies || n>=MOTION_N || !motion_pinned())return false;
  const unsigned x=motion_x(n),old=n?motion_x(n-1):x,back=n&1;
@@ -50,6 +54,7 @@ static bool motion_draw(unsigned n) {
  motion_tiles+=tiles;
  return true;
 }
+#endif
 static bool motion_guards(void) {
  if(!motion_pinned())return false;
  for(unsigned k=0;k<3;k++)

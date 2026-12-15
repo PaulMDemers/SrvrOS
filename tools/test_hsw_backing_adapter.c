@@ -13,6 +13,30 @@ static struct limine_memmap_entry ram={.base=0x100000,.length=0x7ff00000,.type=L
 static struct limine_memmap_entry nvs={.base=0x8cd14000,.length=0x3f000,.type=LIMINE_MEMMAP_ACPI_NVS};
 static struct limine_memmap_entry *entries[]={&framebuffer,&stolen,&ram,&nvs,&nvs};
 static struct limine_memmap_response memory={.entry_count=3,.entries=entries};
+#ifdef SRVROS_AIR61_DESKTOP
+uint64_t service_window_test_irq_save(void) {return 0;}
+void service_window_test_irq_restore(uint64_t flags) {assert(!flags);}
+bool scheduler_io_begin(void) {return false;}
+void scheduler_io_end(void) {assert(false);}
+void scheduler_io_checkpoint(void) {assert(false);}
+void vmm_switch_address_space(uint64_t space) {hsw_test_space=space;}
+void console_set_graphics_framebuffer(struct limine_framebuffer *f) {(void)f;assert(false);}
+struct limine_framebuffer *air61_desktop_fb(void) {return &fb;}
+bool air61_desktop_client(void) {
+ hsw_test_space=0x4000;
+ assert(display_present_begin(7) && !display_present_begin(8));
+ for(unsigned i=1;i<=(flip_fault==10?3u:180u);i++) {
+  struct limine_framebuffer *s=display_present_owned_staging(7);
+  assert(s && s->address==desk_pixels && s->pitch==5464 && hsw_test_space==0x4000);
+  desk_pixels[0]=i;
+  display_present_damage(0,0,1,1);
+  if(!display_present_frame(7)){hsw_test_space=0x1000;return false;}
+ }
+ bool ok=display_present_end(7);
+ hsw_test_space=0x1000;
+ return ok && !desk_allocated;
+}
+#endif
 static void setup_adapter(void) {
  memset(pci_config,0,sizeof(pci_config));memset(pch_config,0,sizeof(pch_config));memset(hsw_host_config,0,sizeof(hsw_host_config));
  gpu=&test_gpu;pch_device=&test_lpc;hsw_host=&test_host;gpu_base=0xb0000000;
@@ -157,6 +181,13 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_FLIP_ONCE
 #ifdef SRVROS_AIR61_MOTION
    assert(air61_wake_once()==!flip_fault && !air61_wake_once());
+#ifdef SRVROS_AIR61_DESKTOP
+   if(flip_fault==10) {
+    assert(desk_clean && !desk_allocated && display_access_allowed() && !sim_live &&
+           flip_latches==4 && rh_restored==2112 && wake_stores==2 && !wake_mapped);
+    return 0;
+   }
+#endif
    if(flip_fault) {
     assert(rh_bound==2112 && !rh_restored && rh_flushes==1 && allocated_mask==7);
     assert(wake_stores==1 && wake_mapped==65535);

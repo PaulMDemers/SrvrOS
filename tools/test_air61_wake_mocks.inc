@@ -125,9 +125,16 @@ static void flip_store(uint32_t to) {
  assert(rh_bound==RH_TOTAL && !rh_restored && rh_flushes==1 && wake_stores==1);
  assert(flip_arms==flip_latches+1 && flip_arms<=FLIP_N && sim_surf==sim_live);
 #ifdef SRVROS_AIR61_MOTION
- assert(to==(flip_arms==FLIP_N?0:FLIP_PRIVATE+((flip_arms-1)&1)*0x800000));
+ unsigned last=FLIP_N;
+#ifdef SRVROS_AIR61_DESKTOP
+ if(flip_fault==10)last=4;
+#endif
+ assert(to==(flip_arms==last?0:FLIP_PRIVATE+((flip_arms-1)&1)*0x800000));
  assert(to!=sim_live);
  if(to) {
+#ifdef SRVROS_AIR61_DESKTOP
+  assert(motion_cpu[(flip_arms-1)&1][0]==flip_arms);
+#else
   unsigned x=motion_x(flip_arms-1);
   uint32_t *pixels=motion_cpu[(flip_arms-1)&1];
   for(unsigned y=0;y<768;y+=71)for(unsigned j=0;j<1366;j++) {
@@ -135,6 +142,7 @@ static void flip_store(uint32_t to) {
    unsigned expected=j<x || j>=x+84?0x00383e:j<x+8 || j>=x+76?0xffffff:0xff8018;
    assert(pixels[pos]==expected);
   }
+#endif
  }
 #else
  assert(to==(flip_arms==1?FLIP_PRIVATE:0));

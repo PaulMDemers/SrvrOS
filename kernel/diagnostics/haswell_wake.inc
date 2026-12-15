@@ -97,7 +97,11 @@ static bool hsw_wake_route(void) {
 #ifdef SRVROS_AIR61_REHEARSE
 #ifdef SRVROS_AIR61_FLIP_ONCE
 #ifdef SRVROS_AIR61_MOTION
+#ifdef SRVROS_AIR61_DESKTOP
+#define HSW_VERSION "7"
+#else
 #define HSW_VERSION "6"
+#endif
 #else
 #define HSW_VERSION "5"
 #endif
@@ -135,7 +139,11 @@ bool air61_wake_once(void) {
  stage="rehearsal";
  if(!rh_ready())goto report;
 #ifdef SRVROS_AIR61_MOTION
+#ifdef SRVROS_AIR61_DESKTOP
+ console_write("hsw-bind-progress: watch the desktop pointer sweep, no input needed\n");
+#else
  console_write("hsw-bind-progress: watch the orange bar for horizontal breaks or stutter\n");
+#endif
 #elif defined(SRVROS_AIR61_FLIP_ONCE)
  console_write("hsw-bind-progress: watch for teal, white border and orange square, then return\n");
 #else
@@ -162,6 +170,10 @@ bool air61_wake_once(void) {
 #endif
  stage="mapping";
  bool valid=vmm_kernel_mmio_page_matches(hsw_wake_root,GFX_VA,gpu_base+0x138000,39,false);
+#if defined(SRVROS_AIR61_DESKTOP) && !defined(SRVROS_PLATFORM_HOST_TEST)
+ valid=valid && vmm_diagnostic_sole_kernel_root(hsw_wake_root) &&
+       display_access_allowed() && display_present_handoff_idle() && air61_desktop_fb();
+#endif
  for(unsigned i=0;i<HSW_WAKE_MAPS;i++)if(!hsw_wake_mapping(i))valid=false;
  if(valid && hsw_wake_route()) {
   stage="transaction";
@@ -204,6 +216,9 @@ cleanup:
  restored=restored && motion_guards();
 #endif
 #endif
+#ifdef SRVROS_AIR61_DESKTOP
+ ok=ok && desk_clean && desk_exited && motion_copies==MOTION_N && flip_latches==FLIP_N;
+#endif
  if(ok && restored && !uncertain)stage="observed";
 report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
@@ -217,8 +232,13 @@ report: ;
 #endif
 #ifdef SRVROS_AIR61_REHEARSE
 #ifdef SRVROS_AIR61_MOTION
+#ifdef SRVROS_AIR61_DESKTOP
+ console_printf("hsw-desktop: v=1 second=343932928 pa=%u frames=%u exited=%u clean=%u max_us=%u guards=%u\n",
+  motion_pa[1],(uint64_t)motion_copies,(uint64_t)desk_exited,(uint64_t)desk_clean,motion_slowest,(uint64_t)restored);
+#else
  console_printf("hsw-motion: v=1 second=343932928 pa=%u frames=%u tiles=%u max_us=%u guards=%u\n",
   motion_pa[1],(uint64_t)motion_copies,(uint64_t)motion_tiles,motion_slowest,(uint64_t)restored);
+#endif
 #endif
  console_printf("hsw-bind: v=1 base=335544320 pa=%u bound=%u restored=%u invalidations=%u checked=%u retained=%u display_writes=%u\n",
   rh_pa,(uint64_t)rh_bound,(uint64_t)rh_restored,(uint64_t)rh_flushes,(uint64_t)(rh_done && restored),(uint64_t)RH_RETAINED,(uint64_t)display_writes);

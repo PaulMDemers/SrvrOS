@@ -109,7 +109,11 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
     assert((p==gpu || p==pch_device || p==hda_device) && !(offset&3));return p==gpu?pci_config[offset/4]:p==pch_device?pch_config[offset/4]:hda_config[offset/4];
 }
 uint64_t timer_monotonic_us(void) {return ++test_ticks;}
-bool vmm_virt_to_phys(uint64_t va,uint64_t *pa) {(void)pa;return va==occupied;}
+bool vmm_virt_to_phys(uint64_t va,uint64_t *pa) {
+#ifdef SRVROS_AIR61_DESKTOP
+ if(va==0xffff8000a0000000ull){*pa=0xa0000000;return true;}
+#endif
+ (void)pa;return va==occupied;}
 bool vmm_map_page(uint64_t va,uint64_t pa,uint64_t flags) {
     map_calls++;assert(flags==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));
     bool match=(va==GFX_VA && pa==gpu_base+0x138000) || (va==WELL_VA && pa==gpu_base+0x45000);
@@ -169,12 +173,27 @@ uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t pa,enum pmm_frame
     allocated_mask|=bit;
     return pa;
 }
+#ifdef SRVROS_AIR61_DESKTOP
+static uint32_t desk_pixels[1025*1024];
+static bool desk_allocated;
+uint64_t pmm_alloc_frames_tagged(uint64_t count,enum pmm_frame_tag tag) {
+    assert(!desk_allocated && count==1025 && tag==PMM_FRAME_GENERAL);
+    desk_allocated=true;
+    return 0x20000000;
+}
+#endif
 void *pmm_phys_to_virt(uint64_t pa) {
+#ifdef SRVROS_AIR61_DESKTOP
+    if(pa==0x20000000 && desk_allocated)return desk_pixels;
+#endif
     unsigned i=copy_index(pa);
     assert(allocated_mask&(1u<<i));
     return copy_ram[i];
 }
 void pmm_free_frame_range(uint64_t pa,uint64_t count) {
+#ifdef SRVROS_AIR61_DESKTOP
+    if(pa==0x20000000){assert(desk_allocated && count==1025);desk_allocated=false;return;}
+#endif
     unsigned bit=1u<<copy_index(pa);
     assert(count==1184 && (allocated_mask&bit));
     allocated_mask&=~bit;

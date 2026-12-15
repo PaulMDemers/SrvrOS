@@ -3026,6 +3026,9 @@ int main(int argc,char **argv) {
     int wifi_active_remove_trial=argc==2 && !strcmp(argv[1],"--wifi-active-remove-trial");
     int wifi_managed_trial=wifi_netgear_replug_check || wifi_netgear_replug_trial || wifi_netgear_trial || wifi_realtek_trial || wifi_active_remove_trial || wifi_replug_trial || wifi_reattach_trial || wifi_reconnect_trial || (argc==2 && !strcmp(argv[1],"--wifi-managed-trial"));
     int network_trial=argc==2 && !strcmp(argv[1],"--network-trial");
+    int air_sweep=argc==2 && !strcmp(argv[1],"--air61-sweep");
+    if(air_sweep && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
+        return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
     int sound_trial=argc==2 && !strcmp(argv[1],"--sound-trial");
@@ -3187,6 +3190,10 @@ int main(int argc,char **argv) {
     else if(audio_io || capacity_capture) { /* Launch serially after each rendered admission below. */ }
     else if(navigation_trial) spawn_app(&s,DESK_APP_HELP,"window-navigation-trial");
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
+    else if(air_sweep) {
+        s.scene.automatic_test=1;
+        strcpy(s.scene.notice,"Automatic display check. Watch the pointer sweep across the desktop. No input needed.");
+    }
     else if(presentation_trial) spawn_app(&s,DESK_APP_HELP,"presentation-trial");
     else if(ehci_telemetry_trial || ehci_battery_trial) spawn_app(&s,DESK_APP_SYSTEM,"--sensors");
     else if(ehci_wifi_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Wi-Fi trial.txt");
@@ -3315,7 +3322,7 @@ int main(int argc,char **argv) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
-    int paced=pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
+    int paced=air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
     int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
@@ -4206,6 +4213,12 @@ int main(int argc,char **argv) {
         }
         /* Clients and workers continue updating the private scene. The next
          * foreground turn paints it in full, without uploading while parked. */
+        if(air_sweep) {
+            cursor_damage(&s);
+            s.scene.cursor_x=48+14*(frames<=90?frames:180-frames);
+            s.scene.cursor_y=height/2;
+            cursor_damage(&s);
+        }
         if(s.parked)s.damage.count=0;
         loop_trace_stamp(&loop_trace,LOOP_RENDER);
         struct loop_render_record *render=loop_trace.active?&loop_trace.current.render:NULL;
@@ -4254,6 +4267,10 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(air_sweep && (!painted || failed || frames==180)) {
+            if(!painted)failed=1;
+            break;
+        }
         if(painted && resume_frame && !failed) {
             desk_log("deskd: desktop resumed pid=%ld\n",(long)getpid());
             resume_frame=false;
@@ -4609,6 +4626,7 @@ int main(int argc,char **argv) {
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
     }
+    if(air_sweep && frames!=180)failed=1;
     control_trace_abort(&loop_trace);
     if(present_lease) {
         if(gfx_present_end()!=0) { ui_puts("deskd: gfx-present end failed\n");failed=1; }

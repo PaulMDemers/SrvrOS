@@ -41,13 +41,12 @@ static bool flip_state(struct hsw_wake_result *r,const struct hsw_wake_io *io,
  }
  return flip_read(FLIP_COUNT)==count && hsw_wake_held(r,io);
 }
-static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
-#ifdef SRVROS_AIR61_MOTION
- const uint32_t from=n?FLIP_PRIVATE+((n-1)&1)*0x800000:0;
- const uint32_t to=n==MOTION_N?0:FLIP_PRIVATE+(n&1)*0x800000,hold=n==MOTION_N?3:0;
-#else
- const uint32_t from=n?FLIP_PRIVATE:0,to=n?0:FLIP_PRIVATE,hold=n?3:60;
-#endif
+static uint32_t flip_from(unsigned n) {
+ return n?FLIP_PRIVATE+((n-1)&1)*0x800000:0;
+}
+static bool flip_check(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
+ if(n>=FLIP_N)return false;
+ uint32_t from=flip_from(n);
  uint32_t count=flip_counts[n];
  if(flip_arms!=n || flip_latches!=n || count>=UINT32_MAX-1 ||
     !flip_state(r,io,from,count))return false;
@@ -61,9 +60,17 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsi
    if(!(pte&1) || rh_read(index)!=pte)return false;
   }
  }
- if(!flip_state(r,io,from,count))return false;
-#ifdef SRVROS_AIR61_MOTION
- if(to && (to==from || !motion_draw(n) || !flip_state(r,io,from,count)))return false;
+ return flip_state(r,io,from,count);
+}
+static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n,bool restore) {
+ if(!flip_check(r,io,n))return false;
+ uint32_t count=flip_counts[n],from=flip_from(n);
+ uint32_t to=restore?0:FLIP_PRIVATE+(n&1)*0x800000,hold=restore?3:0;
+ if(from==to)return false;
+#ifndef SRVROS_AIR61_MOTION
+ if(to)hold=60;
+#elif !defined(SRVROS_AIR61_DESKTOP)
+ if(to && (!motion_draw(n) || !flip_state(r,io,from,count)))return false;
 #endif
  uint32_t first=flip_read(FLIP_FRAME);
  if(first>=UINT32_MAX-100)return false;
@@ -96,10 +103,17 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsi
  }
  return false;
 }
+#ifdef SRVROS_AIR61_DESKTOP
+#include "haswell_desktop.inc"
+#endif
 static bool flip_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  if(rh_bound!=RH_TOTAL || rh_restored || rh_flushes!=1 || flip_arms)return false;
  flip_counts[0]=flip_read(FLIP_COUNT);
  if(flip_counts[0]>=UINT32_MAX-FLIP_N)return false;
- for(unsigned n=0;n<FLIP_N;n++)if(!flip_one(r,io,n))return false;
+#ifdef SRVROS_AIR61_DESKTOP
+ return desk_run(r,io);
+#else
+ for(unsigned n=0;n<FLIP_N;n++)if(!flip_one(r,io,n,n==FLIP_N-1))return false;
  return true;
+#endif
 }

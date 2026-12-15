@@ -1,0 +1,78 @@
+/* One user process borrows the two rehearsed surfaces. Only the broker's
+ * kernel-root callbacks may touch them while user address spaces exist. */
+#include <srvros/display_access.h>
+#include <srvros/display_present.h>
+#include "../src/drivers/air61_present.h"
+extern struct limine_framebuffer *air61_desktop_fb(void);
+extern bool air61_desktop_client(void);
+static struct air61_pair desk_pair;
+static struct display_access_token desk_token;
+static struct hsw_wake_result *desk_wake;
+static const struct hsw_wake_io *desk_io;
+static bool desk_exited,desk_clean,desk_started;
+static uint64_t desk_begin_us;
+
+static bool desk_prepare(uint64_t pa,uint32_t w,uint32_t h) {
+ return pa==0xa0000000 && w==AIR_WIDTH && h==AIR_HEIGHT;
+}
+static bool desk_ready(void) {return desk_wake && !desk_pair.failed;}
+static bool desk_active(void) {return desk_pair.active;}
+static bool desk_begin(void) {
+ if(desk_started || !desk_ready() || !display_access_pinned(&desk_token))return false;
+ desk_started=air61_pair_begin(&desk_pair);
+ return desk_started;
+}
+static void desk_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h) {
+ if(!air61_damage(&desk_pair.tiles,x,y,w,h))desk_pair.failed=true;
+}
+static uint32_t *desk_inactive(enum air61_image front,enum air61_image back) {
+ unsigned n=flip_arms;
+ if(n>=MOTION_N || back!=(n&1) || front!=(n?((n-1)&1):AIR61_INHERITED) ||
+    !display_access_pinned(&desk_token) || !motion_pinned() ||
+    !flip_check(desk_wake,desk_io,n))return NULL;
+ desk_begin_us=timer_monotonic_us();
+ return motion_cpu[back];
+}
+static bool desk_publish(enum air61_image from,enum air61_image to) {
+ unsigned n=flip_arms;
+ if(n>MOTION_N || from!=desk_pair.front || !display_access_pinned(&desk_token) ||
+    !motion_pinned())return false;
+ if(to!=AIR61_INHERITED) {
+  if(n==MOTION_N || to!=(n&1))return false;
+  hsw_flush_surface(motion_cpu[to]);
+  uint64_t elapsed=timer_monotonic_us()-desk_begin_us;
+  if(elapsed>motion_slowest)motion_slowest=elapsed;
+  motion_copies++;
+ }
+ return flip_one(desk_wake,desk_io,n,to==AIR61_INHERITED);
+}
+static const struct air61_provider desk_provider={desk_inactive,desk_publish};
+static bool desk_frame(const void *src,uint64_t pitch) {
+ return air61_pair_frame(&desk_pair,&desk_provider,src,pitch);
+}
+static bool desk_end(void) {return air61_pair_end(&desk_pair,&desk_provider);}
+static const struct display_present_backend desk_backend={
+ .prepare=desk_prepare,.available=desk_ready,.active=desk_active,.begin=desk_begin,
+ .damage=desk_damage,.frame=desk_frame,.end=desk_end
+};
+static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
+ struct limine_framebuffer *fb=air61_desktop_fb();
+ if(!fb || fb->pitch!=AIR_STRIDE*4 || !flip_check(r,io,0) ||
+    !display_access_acquire(61,&desk_token) || !display_access_pin(&desk_token))return false;
+ desk_wake=r;
+ desk_io=io;
+ if(display_present_prepare_owned(fb,&desk_backend,&desk_token)) {
+  desk_exited=air61_desktop_client();
+#ifndef SRVROS_PLATFORM_HOST_TEST
+  if(!vmm_diagnostic_sole_kernel_root(hsw_wake_root))return false;
+#endif
+  if(!display_present_unprepare_owned(&desk_token))return false;
+ }
+ desk_wake=NULL;
+ desk_io=NULL;
+ if(vmm_current_address_space()!=hsw_wake_root || desk_pair.failed || desk_pair.active ||
+    flip_latches!=flip_arms || !flip_state(r,io,0,flip_counts[flip_arms]) ||
+    !display_access_unpin(&desk_token) || !display_access_release(&desk_token,true))return false;
+ desk_clean=true;
+ return true;
+}

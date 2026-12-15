@@ -1348,6 +1348,21 @@ static void ehci_sdxc_trial(const char *release, const char *volume, enum pro81_
     halt_forever();
 }
 
+#ifdef SRVROS_AIR61_DESKTOP
+struct limine_framebuffer *air61_desktop_fb(void) {
+    struct limine_framebuffer_response *r=framebuffer_request.response;
+    return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
+}
+bool air61_desktop_client(void) {
+    if(!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()))return false;
+    __asm__ volatile("sti" ::: "memory");
+    unsigned status=1;
+    bool ok=process_run_elf_args_status("/fat/bin/deskd","--air61-sweep",&status);
+    __asm__ volatile("cli" ::: "memory");
+    return ok && !status;
+}
+#endif
+
 #if SRVROS_PRO81_PRIVATE == 7
 #define DISPLAY_MODE "display-desktop"
 #define DISPLAY_PASS "PRESENTED"
@@ -3966,7 +3981,9 @@ void kmain(void) {
 #ifdef SRVROS_AIR61_PARK_ONCE
 #ifdef SRVROS_AIR61_REHEARSE
 #ifdef SRVROS_AIR61_FLIP_ONCE
-#ifdef SRVROS_AIR61_MOTION
+#ifdef SRVROS_AIR61_DESKTOP
+                cmdline_has_token(cmdline,"srvros.hsw-flip=desktop-and-return") &&
+#elif defined(SRVROS_AIR61_MOTION)
                 cmdline_has_token(cmdline,"srvros.hsw-flip=motion-and-return") &&
 #else
                 cmdline_has_token(cmdline,"srvros.hsw-flip=pattern-and-return") &&

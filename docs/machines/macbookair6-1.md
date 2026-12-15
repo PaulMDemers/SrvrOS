@@ -1,5 +1,38 @@
 # MacBookAir6,1 — local bring-up
 
+## Bounded desktop integration (2026-12-15, awaiting native validation)
+
+The v18 Air trial runs `/fat/bin/deskd --air61-sweep` from the RAM image
+through the existing graphics syscalls and pinned presentation broker.
+Only `air61-desktop-probe` with the matching boot options can select this
+backend. Ordinary boot and the previous motion profile keep their behavior.
+
+Keep AC and the workspace connected. Leave input alone. Watch the pointer
+move right and back on the desktop and check for horizontal breaks,
+trails, flicker or pauses. The trial ends automatically after 180
+submissions. There are no application windows or manual input exercises.
+This first session tests composition, both buffers' damage histories,
+synchronous presentation and process exit. A second session, real window
+drags, storage under load and suspend remain untested on this backend.
+
+The same wake, parked blitter, two graphics ranges and eight-second
+transaction limit apply. While the client runs, interrupts can run and
+user address spaces exist. The broker switches to the kernel root for
+each publication. The driver checks the live surface, count, mapping and
+guard entries before packing and again before arming. The client only
+writes through the broker's private linear staging image. No display
+mode change or GPU command submission is involved.
+
+A passing v7 power receipt requires 180 desktop frames, a verified return
+to surface zero for three refreshes, successful process exit, broker
+release, full mapping restoration and wake release. Inspect adjacent
+latch gaps separately from the visual report. A clean early exit still
+fails the trial. An uncertain transition halts with backing retained.
+If stalled for two minutes, power cycle to Ubuntu and collect without
+retrying. The deadline is checked during transactions and cannot recover
+a hung process. Use `test-air61-desktop` for simulated broker, early exit,
+fault and receipt coverage. QEMU exercises refusal on unsupported hardware.
+
 ## Two-buffer motion verified (2026-12-15)
 
 Release `1b95c5cfa277281b` on `3f7560d96`, session
@@ -28,8 +61,6 @@ at a 5,632-byte tiled stride. The test checks cross-tile updates, edge
 clipping, owner exit and refusal after a failed latch. It passes alongside
 `test-display-present` and under ASan and UBSan.
 
-The next native milestone is to run the broker under a bounded boot
-lease with actual hardware callbacks and verify two client lifetimes.
 Desktop sessions, concurrent input and storage, and suspend/resume
 remain outside this result. No ongoing GPU write authority follows.
 

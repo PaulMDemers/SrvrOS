@@ -304,7 +304,7 @@ def copy_observation(text):
     if len(rows) != 1 or lines[start:start+1] != rows or start >= lines.index("laptop-capture: completed=yes"):
         raise ValueError("missing or misplaced CPU copy result")
     retained = any(line.startswith(("hsw-power: v=4 ", "hsw-power: v=5 ")) for line in lines)
-    release_count = 0 if any(line.startswith("hsw-power: v=6 ") for line in lines) else 2 if retained else 3
+    release_count = 0 if any(line.startswith(("hsw-power: v=6 ", "hsw-power: v=7 ")) for line in lines) else 2 if retained else 3
     match = re.fullmatch(r"hsw-copy: v=1 a=([0-9]{1,10}) b=([0-9]{1,10}) src=([0-9]{1,10}) full_us=([0-9]{1,12}) "
                          f"tiles=1056,1056,4,5,1 guards=3 matched=2 released={release_count} gpu_writes=0 ownership=0",rows[0])
     if not match:
@@ -442,7 +442,8 @@ def wake_observation(text):
         if not m or int(m[1]) >= 0xffffffff or (phase and (sample != rings or int(m[1]) != arb)):
             raise ValueError("unstable wake sample")
         rings,arb = sample,int(m[1])
-    motion = rows[-1].startswith("hsw-power: v=6 ")
+    desktop = rows[-1].startswith("hsw-power: v=7 ")
+    motion = desktop or rows[-1].startswith("hsw-power: v=6 ")
     visible = motion or rows[-1].startswith("hsw-power: v=5 ")
     rehearsal = visible or rows[-1].startswith("hsw-power: v=4 ")
     parked = rehearsal or rows[-1].startswith("hsw-power: v=3 ")
@@ -452,7 +453,7 @@ def wake_observation(text):
     if visible:
         profile = "v=5 stage=observed maps=14 retired=14"
     if motion:
-        profile = "v=6 stage=observed maps=16 retired=16"
+        profile = f"v={7 if desktop else 6} stage=observed maps=16 retired=16"
     arms = 181 if motion else 2 if visible else 0
     writes = 4224 if motion else 2112 if rehearsal else 0
     m = re.fullmatch("hsw-power: " + profile + r" uncertain=0 writes=2 acked=1 "
@@ -510,7 +511,7 @@ def wake_observation(text):
         parking = dict(position=pos,control=0xf000,verified=2,fifo=int(m[1]),command_submission=False,dma_retired=False)
     binding = None
     sequence = None
-    motion_rows = [line for line in lines if line.startswith("hsw-motion")]
+    motion_rows = [line for line in lines if line.startswith(("hsw-motion","hsw-desktop"))]
     if len(motion_rows) != int(motion):
         raise ValueError("motion profile mismatch")
     bind_rows = [row for row in lines if row.startswith("hsw-bind")]
@@ -523,14 +524,23 @@ def wake_observation(text):
                     if visible else "hsw-bind-progress: one off-screen mapping and restore, no flip")
         pages, retained = (2112, 3) if motion else (1056, 1)
         if motion:
-            progress = "hsw-bind-progress: watch the orange bar for horizontal breaks or stutter"
-            metric = re.fullmatch(r"hsw-motion: v=1 second=343932928 pa=([0-9]{1,10}) frames=180 "
-                                  r"tiles=35904 max_us=([1-9][0-9]{0,6}) guards=1", motion_rows[0])
+            if desktop:
+                progress = "hsw-bind-progress: watch the desktop pointer sweep, no input needed"
+                metric = re.fullmatch(r"hsw-desktop: v=1 second=343932928 pa=([0-9]{1,10}) frames=180 "
+                                      r"exited=1 clean=1 max_us=([1-9][0-9]{0,6}) guards=1", motion_rows[0])
+            else:
+                progress = "hsw-bind-progress: watch the orange bar for horizontal breaks or stutter"
+                metric = re.fullmatch(r"hsw-motion: v=1 second=343932928 pa=([0-9]{1,10}) frames=180 "
+                                      r"tiles=35904 max_us=([1-9][0-9]{0,6}) guards=1", motion_rows[0])
             if (not metric or int(metric[1]) != pa+0x800000 or copy["buffers"][1] != int(metric[1])
                     or int(metric[2]) > elapsed or lines.index(motion_rows[0])+1 != lines.index(bind_rows[1])):
                 raise ValueError("invalid second slot or motion summary")
             sequence = dict(second_offset=328<<20, second_physical=int(metric[1]), frames=180,
-                            tiles=35904, max_draw_flush_us=int(metric[2]))
+                            max_draw_flush_us=int(metric[2]))
+            if desktop:
+                sequence.update(desktop=True, exited=True, clean=True)
+            else:
+                sequence.update(tiles=35904)
         if (copy["released"] != 3-retained or pa & 0x7fffff or not 0x10000000 <= pa <= 0x80000000 - 1184*4096
                 or bind_rows != [progress,
                                  f"hsw-bind: v=1 base=335544320 pa={pa} bound={pages} restored={pages} "
