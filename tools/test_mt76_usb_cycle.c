@@ -37,6 +37,10 @@ int main(void){
  bool w;uint32_t a;assert(!mt76_usb_cycle_request(9,&w,&a));assert(mt76_usb_cycle_address(1)==UINT32_MAX && mt76_usb_cycle_value(1,0)==UINT32_MAX);
  f=(struct fake){.values={0}};s=(struct mt76_usb_cycle){0};assert(run(&f,&s)==MT76_TIMING_OK && mt76_usb_cycle_exact_profile_valid(&s));
  struct mt76_usb_cycle good=s;
+ f=(struct fake){.values={30}};s=(struct mt76_usb_cycle){0};
+ assert(run(&f,&s)==MT76_TIMING_OK && mt76_usb_cycle_profile(&s,30) && !mt76_usb_cycle_exact_profile_valid(&s));
+ assert(!mt76_usb_cycle_profile(&good,30) && !mt76_usb_cycle_profile(&s,31));
+ s=good;
  for(unsigned q=0;q<1;q++)for(unsigned b=0;b<32;b++){s=good;s.before[q]^=1u<<b;assert(!mt76_usb_cycle_exact_profile_valid(&s));s=good;s.after[q]^=1u<<b;assert(!mt76_usb_cycle_exact_profile_valid(&s));}
  for(unsigned q=0;q<2;q++)for(unsigned j=0;j<3;j++){s=good;s.guards[q][j]^=1;assert(!mt76_usb_cycle_exact_profile_valid(&s));}
  s=good;s.complete=false;assert(!mt76_usb_cycle_exact_profile_valid(&s));s=good;s.operations--;assert(!mt76_usb_cycle_exact_profile_valid(&s));s=good;s.verified--;assert(!mt76_usb_cycle_exact_profile_valid(&s));assert(!mt76_usb_cycle_exact_profile_valid(NULL));

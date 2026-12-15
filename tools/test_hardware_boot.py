@@ -96,6 +96,67 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refusal"):
             decode()
 
+    def test_edimax_home(self):
+        import wifi_firmware_package as package
+        import wifi_wpa5_credentials as private
+        opts = dict(desktop_volume="37d8c5d0", air_edimax_package=self.root)
+        with self.assertRaisesRegex(ValueError, "Edimax"):
+            boot.stage(desktop_volume="37d8c5d0", air_edimax_auto=True)
+        for other in (dict(wifi_wpa5_pmk="key"), dict(wifi_firmware_package="pkg"),
+                      dict(desktop_basic=True), dict(diagnostic=True)):
+            with self.assertRaisesRegex(ValueError, "Edimax"):
+                boot.stage(**opts, **other)
+            with self.assertRaisesRegex(ValueError, "Edimax"):
+                boot.stage(**opts, air_edimax_auto=True, **other)
+        with self.assertRaisesRegex(ValueError, "Edimax"):
+            boot.limine_config("a"*16, boot.AIR_EDIMAX+"v55-desktop-37d8c5d0")
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI", "air72-desktop/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        (self.root / "mt7610e.bin").write_bytes(b"image")
+        (self.root / "LICENCE.mediatek").write_bytes(b"license")
+        archive = self.root / "build/initramfs.tar"
+        with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT):
+            pass
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*6), patch.object(
+                package, "inspect", return_value={}), patch.object(
+                package, "LICENSE_SHA256", hashlib.sha256(b"license").hexdigest()):
+            self.air_host.return_value = False
+            with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
+                boot.stage(**opts)
+            self.air_host.return_value = True
+            staged = self.stage / boot.stage(**opts)
+            manifest = boot.verify(staged)
+            self.assertEqual(manifest["config_version"], boot.AIR_EDIMAX+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5", (staged / "limine.conf").read_text())
+            package.verify_initramfs(staged / "initramfs.tar")
+            private.verify_initramfs(staged / "initramfs.tar", False)
+            auto = self.stage / boot.stage(**opts, air_edimax_auto=True)
+            self.assertNotEqual(staged, auto)
+            self.assertEqual(boot.verify(auto)["config_version"], boot.AIR_EDIMAX_AUTO+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-auto", (auto / "limine.conf").read_text())
+            with self.assertRaisesRegex(ValueError, "Choose one"):
+                boot.stage(**opts, air_edimax_replug=True, air_edimax_auto=True)
+            replug = self.stage / boot.stage(**opts, air_edimax_replug=True)
+            self.assertNotIn(replug, (staged, auto))
+            self.assertEqual(boot.verify(replug)["config_version"], boot.AIR_EDIMAX_REPLUG+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-replug", (replug / "limine.conf").read_text())
+            private.verify_initramfs(replug / "initramfs.tar", False)
+            with self.assertRaisesRegex(ValueError, "Choose one"):
+                boot.stage(**opts, air_edimax_replug=True, air_edimax_surprise=True)
+            live = self.stage / boot.stage(**opts, air_edimax_surprise=True)
+            self.assertNotIn(live, (staged, auto, replug))
+            self.assertEqual(boot.verify(live)["config_version"], boot.AIR_EDIMAX_SURPRISE+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-surprise", (live / "limine.conf").read_text())
+            private.verify_initramfs(live / "initramfs.tar", False)
+            private.verify_initramfs(auto / "initramfs.tar", False)
+            with tarfile.open(archive, "a") as tar:
+                tar.addfile(tarfile.TarInfo(private.NAME))
+            with self.assertRaisesRegex(ValueError, "private PMK forbidden"):
+                boot.stage(**opts)
+
     def test_ordinary_air_desktop(self):
         self.air_host.return_value = True
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
@@ -1852,6 +1913,77 @@ class InstallTests(unittest.TestCase):
             boot.verify(payload, release)
             self.assertIn(f"srvros.ehci={mode} srvros.ehci-release={release} srvros.ehci-log-volume=0d9b53a0",
                           (payload / "limine.conf").read_text())
+
+    def test_ehci_display_probe_binds_release_and_workspace(self):
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""] * 2):
+            release = boot.stage(ehci_display_volume="0d9b53a0")
+            repeat = boot.stage(ehci_display_volume="0d9b53a0", ehci_display_run="0123456789abcdef")
+        self.assertNotEqual(release, repeat)
+        for key in (release, repeat):
+            payload = self.stage / key
+            version = boot.verify(payload, key)["config_version"]
+            self.assertEqual(boot.EHCI_DISPLAY_RE.fullmatch(version)[1], "0d9b53a0")
+            self.assertEqual((payload / "initramfs.tar").read_bytes(), bytes(1024))
+            config = (payload / "limine.conf").read_text()
+            self.assertIn("resolution: 1280x800", config)
+            self.assertIn(f"cmdline: srvros.storage=ram srvros.ehci=display-probe srvros.ehci-release={key} "
+                          "srvros.ehci-log-volume=0d9b53a0\n", config)
+        for member in boot.EHCI_DESKTOP_FILES[:-1]:
+            binary = self.root / "build/userspace" / f"{Path(member).name}.elf"
+            binary.parent.mkdir(exist_ok=True)
+            binary.write_bytes(member.encode())
+        for mode in ("own", "flip", "wake", "ring", "present", "motion", "desktop"):
+            path = self.root / "build" / f"pro81-{mode}" / "srvros.elf"
+            path.parent.mkdir()
+            path.write_bytes(mode.encode())
+            with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                    side_effect=["test-revision\n", ""]):
+                key = boot.stage(ehci_display_volume="0d9b53a0", ehci_display_mode=mode,
+                                 ehci_display_run="0123456789abcdef")
+            payload = self.stage / key
+            version = boot.verify(payload, key)["config_version"]
+            self.assertEqual(boot.EHCI_DISPLAY_RE.fullmatch(version)[2], "-" + mode)
+            self.assertEqual((payload / "srvros.elf").read_bytes(), mode.encode())
+            if mode == "desktop":
+                self.assertTrue(version.startswith(boot.EHCI_DISPLAY_DESKTOP_VERSION))
+                self.assertIsNone(boot.EHCI_DISPLAY_RE.fullmatch(version.replace("-desktop", "-motion")))
+                with patch.object(boot, "PRO81_PRESENT_CHECKLIST", boot.PRO81_PRESENT_V1_CHECKLIST):
+                    with self.assertRaisesRegex(ValueError, "Missing EHCI desktop checklist"):
+                        boot.verify(payload, key)
+                with tarfile.open(payload / "initramfs.tar") as archive:
+                    self.assertEqual(tuple(archive.getnames()), boot.EHCI_DESKTOP_FILES)
+                    for member in boot.EHCI_DESKTOP_FILES[:-1]:
+                        self.assertEqual(archive.extractfile(member).read(), member.encode())
+                    self.assertEqual(archive.extractfile(boot.EHCI_DESKTOP_FILES[-1]).read(),
+                                     boot.PRO81_PRESENT_CHECKLIST)
+            else:
+                self.assertEqual((payload / "initramfs.tar").read_bytes(), boot.EHCI_TRIAL_INITRAMFS)
+            self.assertIn(f"srvros.ehci=display-{mode} srvros.ehci-release={key} ",
+                          (payload / "limine.conf").read_text())
+        volume = self.root / "build/pro81-regular/srvros.exfat"
+        volume.parent.mkdir()
+        with volume.open("wb") as f:
+            f.truncate(40 * 1024**2)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\\n", ""]):
+            key = boot.stage(ehci_display_volume="0d9b53a0", ehci_display_mode="regular")
+        payload = self.stage / key
+        version = boot.verify(payload, key)["config_version"]
+        self.assertEqual(boot.EHCI_DISPLAY_RE.fullmatch(version)[2], "-regular")
+        self.assertIsNone(boot.EHCI_DISPLAY_RE.fullmatch(version.replace("v2-", "v1-")))
+        self.assertEqual((payload / "srvros.elf").read_bytes(), (self.root / "build/kernel/srvros.elf").read_bytes())
+        self.assertIn(f"srvros.ehci=display-regular srvros.ehci-release={key} ", (payload / "limine.conf").read_text())
+        for args in (dict(ehci_display_mode="flip"), dict(ehci_display_mode="unknown"),
+                     dict(ehci_display_volume="invalid"), dict(ehci_display_run="0123456789abcdef"),
+                     dict(ehci_display_volume="0d9b53a0", ehci_display_run="bad"),
+                     dict(ehci_display_volume="0d9b53a0", ehci_lid_volume="0d9b53a0")):
+            with self.assertRaises(ValueError):
+                boot.stage(**args)
 
     def test_ehci_lid_probe_binds_release_and_workspace(self):
         for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):

@@ -482,12 +482,13 @@ static bool wifi_discovery5_owned(void *c,const struct mt76_rx_window *window){
  wifi_cal5.mac.filter_restored && wifi_cal5.mac.txop_restored &&
  window->complete && window->stopped && !window->failed;
 }
+#include <srvros/edimax_home.h>
 static bool wifi_discovery5_inspect(void){
  const struct mt76_discovery_io io={&wifi_cal5,wifi_discovery5_owned};
  bool complete=mt76_discovery5_collect(&wifi_cal5.discovery,&wifi_cal5.window,&io);
  enum mt76_discovery5_status status=MT76_DISC5_OWNERSHIP;
  if(complete)status=mt76_discovery5_choose(&wifi_cal5.choice,&wifi_cal5.discovery,&wifi_cal5.window,&io,
-  wifi_radio5_generation(),(const uint8_t *)"Demers5",7);
+  wifi_radio5_generation(),(const uint8_t *)EDIMAX_HOME_SSID,EDIMAX_HOME_SSID_SIZE);
  wifi_cal5.discovery_status=status;
  /* No identifiers,other SSIDs,raw advertisements or secrets in logs. This
   * is an explicitly requested target candidate,not authentication authority. */

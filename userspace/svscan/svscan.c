@@ -359,7 +359,8 @@ static int service_dependency_ready(const struct service_config *config) {
     }
     if (cli_streq(config->requires, "network")) {
         struct srv_net_status_info net;
-        return srv_net_status_info(&net) >= 0 && net.initialized != 0;
+        return srv_net_status_info(&net) >= 0 && net.initialized != 0 &&
+            !(net.link_flags & SRV_NET_LINK_CLIENT_ONLY);
     }
     return find_process(config->requires, &info, 0);
 }

@@ -160,7 +160,7 @@ struct udp_datagram {
 };
 
 struct udp_socket {
-    bool used;
+    bool used, link_lost;
     uint64_t id;
     uint32_t refs;
     struct process *owner;
@@ -280,7 +280,7 @@ static struct {
     const uint8_t *station;
     uint64_t epoch;
     uintptr_t scope_identity; /* Scalar comparison only; never dereferenced. */
-    bool started,active,disconnecting,failed,resident;
+    bool started,active,disconnecting,failed,resident,link_lost;
 } bounded_connection;
 static bool probe_worker_table_empty(void);
 static bool probe_worker_guard(void);
@@ -1129,7 +1129,7 @@ static void handle_icmp(const uint8_t *frame,
     send_ipv4_packet(frame + 6, src_ip, IP_PROTO_ICMP, reply, ip_payload_length);
 }
 
-static struct udp_socket *find_udp_socket(uint64_t socket_id) {
+static struct udp_socket *find_udp_reference(uint64_t socket_id) {
     if (handle_type(socket_id) != NET_HANDLE_UDP_SOCKET) {
         return 0;
     }
@@ -1141,6 +1141,11 @@ static struct udp_socket *find_udp_socket(uint64_t socket_id) {
         }
     }
     return 0;
+}
+
+static struct udp_socket *find_udp_socket(uint64_t id) {
+    struct udp_socket *s = find_udp_reference(id);
+    return s && !s->link_lost ? s : NULL;
 }
 
 static struct udp_socket *find_udp_socket_for_port(uint16_t port) {
@@ -3248,22 +3253,56 @@ done:
     return good;
 }
 
-bool net_bounded_connection_stop_worker(struct net_bounded_probe *p) {
+static bool bounded_stop_worker(struct net_bounded_probe *p,bool lost) {
     uint64_t flags=bounded_connection_lock();
     bool good=p && p->identity==(uintptr_t)p && p->closed && p->connection_scope &&
         !p->failed && !p->disconnected && !p->source && !p->io.context && !p->io_guard.context &&
         bounded_connection.active && !bounded_connection.failed && bounded_connection.resident &&
         bounded_connection.scope_identity==(uintptr_t)p && bounded_connection.epoch==p->epoch && p->epoch==p->epoch_guard &&
         worker_started && normal_worker_connection && bounded_connection_adapter() &&
-        probe_worker_table_empty();
+        (lost ? !dhcp_in_progress && !dhcp_retry_active && !bounded_poll_owner && !icmp_bounded_owner :
+                probe_worker_table_empty());
+    if(good && lost) {
+        /* Never send FIN or continue a datagram on the replacement. Keep
+         * descriptor identities pinned until each application closes them. */
+        managed_generation++;
+        bounded_connection.link_lost=true;
+        dns_waiting=icmp_ping_waiting=false;
+        uint64_t now=timer_ticks();
+        for(unsigned i=0;i<TCP_MAX_CONNECTIONS;i++){
+            struct tcp_connection *c=&tcp_connections[i];
+            if(c->state==TCP_STATE_EMPTY)continue;
+            if(!c->refs){close_connection(c);continue;}
+            if(!c->reset)tcp_fail_connection(c,SRV_NETERR_RESET,now);
+            tcp_expire_connection(c);
+        }
+        for(unsigned i=0;i<UDP_MAX_SOCKETS;i++){
+            struct udp_socket *s=&udp_sockets[i];
+            if(!s->used)continue;
+            s->link_lost=true;
+            s->local_port=s->head=s->tail=s->count=0;
+            clear_bytes((uint8_t *)s->queue,sizeof s->queue);
+        }
+        scheduler_wake_all(&udp_wait_queue);
+        process_file_poll_wake();
+    }
     if(good) {
         worker_started=false;
         bounded_connection_deconfigure();
+        if(lost)dns_response_done=true;
         p->disconnected=true;
         net_notify_rx();
     }
     bounded_connection_unlock(flags);
     return good;
+}
+
+bool net_bounded_connection_stop_worker(struct net_bounded_probe *p) {
+    return bounded_stop_worker(p,false);
+}
+
+bool net_bounded_connection_lost(struct net_bounded_probe *p) {
+    return bounded_stop_worker(p,true);
 }
 
 bool net_bounded_probe_disconnect(struct net_bounded_probe *p) {
@@ -3339,12 +3378,14 @@ static bool probe_worker_table_empty(void) {
     for(unsigned i=0;i<TCP_MAX_CONNECTIONS;i++) {
         const struct tcp_connection *c=&tcp_connections[i];
         /* Application close is not wire retirement: TIME_WAIT remains live. */
+        if(bounded_connection.link_lost && c->state==TCP_STATE_CLOSED && c->reset &&
+           c->refs && !c->pending && c->local_write_closed && !c->fin_pending)continue;
         if(c->state!=TCP_STATE_EMPTY || c->refs || c->pending || c->rx_data || c->rx_length) return false;
         for(unsigned j=0;j<TCP_TX_HISTORY;j++)if(c->tx_history[j].used)return false;
     }
     for(unsigned i=0;i<NET_LISTENERS;i++)if(listeners[i].used)return false;
     for(unsigned i=0;i<NET_PENDING_REQUESTS;i++)if(pending_requests[i].used)return false;
-    for(unsigned i=0;i<UDP_MAX_SOCKETS;i++)if(udp_sockets[i].used)return false;
+    for(unsigned i=0;i<UDP_MAX_SOCKETS;i++)if(udp_sockets[i].used && !udp_sockets[i].link_lost)return false;
     return true;
 }
 static bool probe_worker_same(void) {
@@ -4208,7 +4249,7 @@ int64_t net_list(uint64_t index, struct srv_net_info *info) {
         info->rx_capacity = UDP_RX_QUEUE;
         info->local_ip = local_ip;
         info->local_port = socket->local_port;
-        copy_state_name(info->state_name, sizeof(info->state_name), "OPEN");
+        copy_state_name(info->state_name, sizeof(info->state_name), socket->link_lost?"CLOSED":"OPEN");
         return (int64_t)(slot + 1);
     }
 
@@ -4237,6 +4278,7 @@ int64_t net_status_info(struct srv_net_status_info *info) {
         info->link_flags=SRV_NET_LINK_KNOWN|(link.up?SRV_NET_LINK_UP:0)|(link.full_duplex?SRV_NET_LINK_FULL_DUPLEX:0)|(link.duplex_known?SRV_NET_LINK_DUPLEX_KNOWN:0);
         info->link_speed_mbps=link.speed_mbps;
     }
+    if (bounded_connection.started) info->link_flags |= SRV_NET_LINK_CLIENT_ONLY;
     info->worker_started = worker_started ? 1 : 0;
     info->dhcp_configured = dhcp_configured ? 1 : 0;
     info->tcp_connection_capacity = TCP_MAX_CONNECTIONS;
@@ -4362,7 +4404,10 @@ int64_t net_ping(uint32_t remote_ip, uint16_t sequence, uint64_t timeout_ticks, 
 }
 
 int64_t net_listen_with_ttl(uint16_t port, uint8_t ttl) {
-    if (!initialized || port == 0) {
+    /* An independent listener would outlive the user-controlled connection
+     * and prevent probe_worker_table_empty() at disconnect. This policy
+     * also holds during the gap between connection generations. */
+    if (!initialized || bounded_connection.started || port == 0) {
         return -1;
     }
 
@@ -4548,7 +4593,7 @@ static bool udp_recv_ready(void *arg) {
     for (uint64_t i = 0; i < UDP_MAX_SOCKETS; i++) {
         if (udp_sockets[i].used &&
             udp_sockets[i].id == wait->socket_id) {
-            return udp_sockets[i].count != 0;
+            return udp_sockets[i].link_lost || udp_sockets[i].count != 0;
         }
     }
     return true;
@@ -5346,7 +5391,7 @@ int64_t net_close(uint64_t handle) {
     }
 
     if (handle_type(handle) == NET_HANDLE_UDP_SOCKET) {
-        struct udp_socket *socket = find_udp_socket(handle);
+        struct udp_socket *socket = find_udp_reference(handle);
         if (socket == 0 || socket->refs == 0) {
             return -1;
         }

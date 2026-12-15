@@ -9,6 +9,9 @@ struct desktop_display {
 };
 void desktop_session_set_display(const struct desktop_display *display);
 bool desktop_home_session_run(void);
+/* Run a supervised desktop under the same display lifetime, with periodic
+ * workspace writes parked while the USB network owner is active. */
+bool desktop_home_session_managed(bool (*run)(void *),void *context);
 /* Explicit opt-in, mounted Home required. Returns only after the inherited app
  * lifetime, battery owner and logger retire. Home stays mounted for reuse. */
 bool desktop_battery_session_run(void);

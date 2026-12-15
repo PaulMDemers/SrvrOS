@@ -221,6 +221,15 @@ bool mt76_net5_finish_detach(struct mt76_net5 *s,uint64_t epoch){
  }
  unlock(f);return ok;
 }
+bool mt76_net5_new_transport(struct mt76_net5 *s,uint64_t epoch){
+ if(!valid(s) || !epoch)return false;
+ uint64_t f=lock();
+ bool ok=s->state==MT76_NET5_DOWN && !s->retire_requested && !s->registry_drained &&
+  !s->attached && !s->io.context && !s->io_guard.context && !s->callbacks && !s->io_busy &&
+  !s->polling && !s->delivering && !s->pending && !s->pending_token && !s->count && s->epoch==epoch;
+ if(ok)s->enqueued=s->submitted=s->completed=s->received=s->faults=s->dropped=0;
+ unlock(f);return ok;
+}
 bool mt76_net5_retire(struct mt76_net5 *s){
  if(!valid(s))return false;
  uint64_t f=lock();bool ok=false;

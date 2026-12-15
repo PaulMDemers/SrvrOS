@@ -28,12 +28,12 @@ static enum mt76_radio_status run(struct fake *f,struct mt76_radio_prepare *s) {
     return mt76_radio_prepare_reset(s,&io,&identity);
 }
 
-struct clock_fake {unsigned reads,writes,auth,deny,fail_read,bad_read;bool fail_write;uint32_t bad;};
+struct clock_fake {unsigned reads,writes,auth,deny,fail_read,bad_read;bool fail_write,resident;uint32_t bad;};
 static bool clock_auth(void *p){struct clock_fake *f=p;return ++f->auth!=f->deny;}
 static bool clock_read_fake(void *p,uint32_t reg,uint32_t *value){
  struct clock_fake *f=p;const uint32_t addresses[]={0x1004,0x1200,0x400,0x400,0x1004,0x1200};
  assert(f->reads<6 && reg==addresses[f->reads]);f->reads++;
- *value=reg==0x400?(f->writes?0x80c00:0x80000):0;
+ *value=reg==0x400?(f->writes || f->resident?0x80c00:0x80000):0;
  if(f->bad_read==f->reads)*value=f->bad;
  return f->reads!=f->fail_read;
 }
@@ -44,7 +44,29 @@ static bool clock_write_fake(void *p,uint32_t reg,uint32_t value){
 static enum mt76_radio_status clock_run(struct clock_fake *f,struct mt76_clock_probe *s){
  const struct mt76_clock_io io={{f,clock_auth,clock_read_fake},clock_write_fake};return mt76_clock_enable(s,&io);
 }
+static void test_resident_clock(void){
+ struct clock_fake f={.resident=true};
+ struct mt76_clock_probe s={0};
+ const struct mt76_clock_io io={{&f,clock_auth,clock_read_fake},clock_write_fake};
+ assert(mt76_clock_enable_resident(&s,&io)==MT76_RADIO_OK && s.complete && s.reads==6);
+ assert(!s.written && !s.write_attempted && !f.writes && f.auth==7);
+ assert(s.pbf_before==0x80c00 && s.pbf_after==s.pbf_before);
+ assert(mt76_clock_enable_resident(&s,&io)==MT76_RADIO_REFUSED);
+ for(unsigned n=1;n<=7;n++){
+  f=(struct clock_fake){.resident=true,.deny=n};s=(struct mt76_clock_probe){0};
+  assert(mt76_clock_enable_resident(&s,&io)==MT76_RADIO_CANCELLED && !s.complete && !f.writes);
+  if(n>6)break;
+  f=(struct clock_fake){.resident=true,.bad_read=n,.bad=n==3?0x80400:n==4?0x80000:1};s=(struct mt76_clock_probe){0};
+  assert(mt76_clock_enable_resident(&s,&io)==MT76_RADIO_STATE && !s.complete && !f.writes);
+  f=(struct clock_fake){.resident=true,.fail_read=n};s=(struct mt76_clock_probe){0};
+  assert(mt76_clock_enable_resident(&s,&io)==MT76_RADIO_IO && !s.complete && !f.writes);
+ }
+ f=(struct clock_fake){0};s=(struct mt76_clock_probe){0};
+ assert(mt76_clock_enable_resident(&s,&io)==MT76_RADIO_OK && f.writes==1 && s.written);
+ puts("mt76 resident clock: PASS no duplicate write, exact readback, idle, ownership and cold transition");
+}
 static void test_clock(void){
+ test_resident_clock();
  struct clock_fake f={0};struct mt76_clock_probe s={0};
  assert(clock_run(&f,&s)==MT76_RADIO_OK && s.complete && s.written && s.write_attempted && s.reads==6 && f.writes==1 && f.auth==8);
  assert(s.pbf_before==0x80000 && s.pbf_after==0x80c00 && !s.mac_before && !s.mac_after);

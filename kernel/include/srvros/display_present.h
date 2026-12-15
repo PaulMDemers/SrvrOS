@@ -30,6 +30,10 @@ struct display_present_backend {
 
 bool display_present_prepare(struct limine_framebuffer *framebuffer,
     const struct display_present_backend *backend);
+/* Fixed-mode private surfaces with console access between leases. The
+ * token storage belongs to the backend and must have static lifetime. */
+bool display_present_prepare_session(struct limine_framebuffer *fb,
+    const struct display_present_backend *backend, uint64_t who, struct display_access_token *token);
 /* Register an already pinned device owner's fixed-mode backend. This takes
  * a separate pin until clean unprepare and never opens the inherited gate. */
 bool display_present_prepare_owned(struct limine_framebuffer *framebuffer,
@@ -52,6 +56,9 @@ bool display_present_can_write(uint64_t pid);
 bool display_present_begin(uint64_t pid);
 bool display_present_frame(uint64_t pid);
 bool display_present_end(uint64_t pid);
+/* Terminal fault with IRQs disabled. End the named native session without
+ * servicing other I/O. The caller must still relinquish the display token. */
+bool display_present_end_terminal(uint64_t pid);
 void display_present_release(uint64_t pid);
 /* Successful staging writes, physical pixels; caller holds IRQ exclusion. */
 void display_present_damage(uint64_t x, uint64_t y, uint64_t width, uint64_t height);

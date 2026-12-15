@@ -6,12 +6,12 @@ struct wifi_stack5_state {
  void *context;bool (*exercise)(void *,struct mt76_net5 *);
  uint64_t base_enqueued,base_submitted,base_completed,base_received;
  uint64_t start,last,boundary_start,tx_token,tx_ticket,tx_completion,services,icmp_count,icmp_pn;
- unsigned icmp_sequence;
+ unsigned icmp_sequence,fault_line;
  uint64_t terminal_epoch,terminal_ticket,terminal_token,terminal_posts,terminal_completions;
  bool removed_slot_disabled;
  bool selected,running,exercise_complete,boundary,failed,detached,retired,terminal_handoff,terminal_pending,terminal_ready,terminal_provider_closing;
 };
-static struct wifi_stack5_state wifi_stack5_slots[2];
+static struct wifi_stack5_state wifi_stack5_slots[WIFI_STREAM5_CONTEXTS];
 static struct wifi_stack5_state *wifi_stack5_current=&wifi_stack5_slots[0];
 #define wifi_stack5 (*wifi_stack5_current)
 /* Adapter registry identity, lifetime counters and tokens survive reconnect. */
@@ -19,7 +19,12 @@ static struct mt76_net5 wifi_stack5_net;
 static bool wifi_http_reconnect5_reserved;
 static __attribute__((noreturn)) void wifi_http5_hold(unsigned);
 static enum mt76_join5_send wifi_stack5_terminal_window(bool,void *,uint64_t);
-static bool wifi_stack5_fault(void){wifi_stack5.failed=true;return wifi_stream5_fail();}
+static bool wifi_stack5_fault_at(unsigned line){
+ if(!wifi_stack5.failed)wifi_stack5.fault_line=line;
+ wifi_stack5.failed=true;
+ return wifi_stream5_fail();
+}
+#define wifi_stack5_fault() wifi_stack5_fault_at(__LINE__)
 static bool wifi_stack5_owned(void *c,uint64_t epoch){return c==&wifi_stream5 && wifi_stack5.selected && wifi_stack5.running && epoch==wifi_stream5.epoch && wifi_stream5.stack_mode && !wifi_stack5.failed && wifi_stream5_data_owned(c);}
 static bool wifi_stack5_clock(void){
  uint64_t now=timer_monotonic_us();

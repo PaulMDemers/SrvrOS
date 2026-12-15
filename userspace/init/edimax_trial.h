@@ -1,6 +1,8 @@
 #ifndef SRVROS_INIT_EDIMAX_TRIAL_H
 #define SRVROS_INIT_EDIMAX_TRIAL_H
 
+#include <stdbool.h>
+int air_edimax_replug_main(const char *directory, bool surprise);
 int edimax_http_trial_main(void);
 
 #endif

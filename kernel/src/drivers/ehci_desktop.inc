@@ -36,13 +36,44 @@ static bool release_desktop_trackpad(void) {
     return restored && unmapped;
 }
 
+/* Only the attended display trial collects this. Keep input delivery
+ * synchronous and defer all printing until the endpoints have retired.
+ * Include both edges in the sample-spacing bound, but only count motion
+ * and contact changes strictly between release and re-press. */
+static void trace_desktop_button(const struct apple_trackpad_frame *frame,
+    const struct trackpad_motion *motion, uint64_t now) {
+    struct ehci_desktop_trackpad *s = &desktop_trackpad;
+    unsigned n = s->button_edges;
+    if (n && n < EHCI_BUTTON_EDGES && !s->last_button) {
+        struct ehci_button_edge *up = &s->edges[n - 1];
+        uint64_t gap = now - s->last_sample_us;
+        if (gap > up->max_gap_us) up->max_gap_us = gap;
+        if (!frame->button) {
+            up->lifts += frame->count == 0;
+            up->multi += frame->count > 1;
+            up->moves += motion->dx != 0 || motion->dy != 0;
+        }
+    }
+    s->last_sample_us = now;
+    if (frame->button == s->last_button) return;
+    s->last_button = frame->button;
+    s->button_edges++;
+    if (n < EHCI_BUTTON_EDGES)
+        s->edges[n] = (struct ehci_button_edge){
+            .at_us = now, .report = s->reports, .contacts = frame->count,
+            .raw = frame->button, .delivered = motion->buttons, .malformed = s->malformed};
+}
+
 static void desktop_trackpad_pointer(struct trackpad_pointer *pointer, const struct apple_trackpad_frame *frame) {
     struct trackpad_motion motion;
     unsigned speed, options;
     mouse_trackpad_get_settings(&speed, &options);
     uint8_t previous = pointer->buttons;
-    bool changed = trackpad_pointer_timed(pointer, frame, true, false, timer_monotonic_us(),
+    uint64_t now = timer_monotonic_us();
+    bool changed = trackpad_pointer_timed(pointer, frame, true, false, now,
         speed, (options & SRV_POINTER_ACCELERATION) != 0, false, &motion);
+    if (desktop_trackpad.trace_buttons)
+        trace_desktop_button(frame, &motion, now);
     desktop_trackpad.drag_rebases += motion.drag_rebased;
     if (!changed)
         return;
@@ -484,6 +515,24 @@ bool ehci_desktop_trackpad_stop(void) {
         (uint64_t)desktop_trackpad.scroll, (uint64_t)desktop_trackpad.held_motion,
         (uint64_t)desktop_trackpad.steered_motion, (uint64_t)desktop_trackpad.drag_rebases,
         (uint64_t)desktop_trackpad.pointer_cancels);
+    if (desktop_trackpad.trace_buttons) {
+        unsigned count = desktop_trackpad.button_edges;
+        console_printf("pro81-buttons: edges=%u omitted=%u\n", (uint64_t)count,
+            (uint64_t)(count > EHCI_BUTTON_EDGES ? count - EHCI_BUTTON_EDGES : 0));
+        for (unsigned i = 0; i < count && i < EHCI_BUTTON_EDGES; i++) {
+            const struct ehci_button_edge *e = &desktop_trackpad.edges[i];
+            console_printf("pro81-button: us=%u report=%u contacts=%u raw=%u logical=%u\n",
+                e->at_us, (uint64_t)e->report, (uint64_t)e->contacts,
+                (uint64_t)e->raw, (uint64_t)e->delivered);
+            if (!e->raw && i+1 < count && i+1 < EHCI_BUTTON_EDGES) {
+                const struct ehci_button_edge *down = &desktop_trackpad.edges[i+1];
+                console_printf("pro81-gap: up=%u down=%u lifts=%u multi=%u moves=%u malformed=%u max_us=%u\n",
+                    (uint64_t)e->report, (uint64_t)down->report, (uint64_t)e->lifts,
+                    (uint64_t)e->multi, (uint64_t)e->moves,
+                    (uint64_t)(down->malformed - e->malformed), e->max_gap_us);
+            }
+        }
+    }
     print_desktop_frame_samples();
     return state == EHCI_MONITOR_RELEASED;
 }

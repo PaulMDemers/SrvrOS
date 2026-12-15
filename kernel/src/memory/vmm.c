@@ -312,8 +312,9 @@ static bool alias_leaf(struct vmm_alias_observation *o,uint64_t leaf,unsigned le
  * the frequent translation-only observer pays for no attribute accumulation or
  * optional-output dispatch. Fresh volatile leaves and both root guards remain;
  * nothing is cached between calls, and no native deadline is changed. */
+enum range_scope { SOLE_ROOT, LIVE_DMA, LIVE_MMIO };
 static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root,uint64_t va,uint64_t pa,uint64_t pages,
-    struct vmm_range_observation *d,struct vmm_alias_observation *alias,unsigned bits,bool runtime_mmio) {
+    struct vmm_range_observation *d,struct vmm_alias_observation *alias,unsigned bits,enum range_scope scope) {
     struct vmm_alias_observation result={0};
     uint64_t allowed=PAGE_MASK;
     if(alias) {
@@ -330,7 +331,7 @@ static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root
     if(pa>PAGE_MASK-(pages-1)*PAGE_SIZE)return range_refuse(d,0,VMM_RANGE_INPUT,0,0,5);
     if(!is_canonical(va) || !is_canonical(va+(pages-1)*PAGE_SIZE))return range_refuse(d,0,VMM_RANGE_INPUT,0,0,6);
     if((va>>47)!=((va+(pages-1)*PAGE_SIZE)>>47))return range_refuse(d,0,VMM_RANGE_INPUT,0,0,7);
-    if(runtime_mmio) {
+    if(scope!=SOLE_ROOT) {
         if(!diagnostic_current_root(root,d,1,0))return false;
     } else if(!diagnostic_sole_root(root,d,1,0))return false;
     uint64_t done=0;
@@ -373,7 +374,7 @@ static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root
                 if(chunk>pages)chunk=pages;
                 for(uint64_t i=0;i<chunk;i++) {
                     entry=table[pt_index(va)+i];
-                    if(runtime_mmio && ((entry&VMM_PAGE_USER) || !(entry&VMM_PAGE_NO_EXECUTE)))return false;
+                    if(scope==LIVE_MMIO && ((entry&VMM_PAGE_USER) || !(entry&VMM_PAGE_NO_EXECUTE)))return false;
                     if(alias && (entry&PAGE_MASK&~allowed))return range_refuse(d,2,VMM_RANGE_RESERVED,4,done+i,0);
                     if(!(entry&VMM_PAGE_PRESENT))return range_refuse(d,2,VMM_RANGE_PTE_PRESENT,4,done+i,0);
                     if((entry&PAGE_MASK)!=pa+i*PAGE_SIZE)return range_refuse(d,2,VMM_RANGE_PTE_ADDRESS,4,done+i,0);
@@ -388,7 +389,7 @@ static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root
         pages-=chunk;done+=chunk;
         if(pages){va+=chunk*PAGE_SIZE;pa+=chunk*PAGE_SIZE;}
     }
-    if(runtime_mmio) {
+    if(scope!=SOLE_ROOT) {
         if(!diagnostic_current_root(root,d,3,done))return false;
     } else if(!diagnostic_sole_root(root,d,3,done))return false;
     if(d)*d=(struct vmm_range_observation){.phase=4,.checked=done};
@@ -397,18 +398,29 @@ static inline __attribute__((always_inline)) bool diagnostic_range(uint64_t root
 }
 bool vmm_diagnostic_contiguous_kernel_range_observe(uint64_t root,uint64_t va,uint64_t pa,uint64_t pages,
     struct vmm_range_observation *d) {
-    return diagnostic_range(root,va,pa,pages,d,NULL,0,false);
+    return diagnostic_range(root,va,pa,pages,d,NULL,0,SOLE_ROOT);
 }
 bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,unsigned bits,
     struct vmm_alias_observation *out,struct vmm_range_observation *d) {
     if(!out)return range_refuse(d,0,VMM_RANGE_INPUT,0,0,10);
-    return diagnostic_range(root,va,pa,pages,d,out,bits,false);
+    return diagnostic_range(root,va,pa,pages,d,out,bits,SOLE_ROOT);
+}
+bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
+    unsigned bits,struct vmm_alias_observation *out) {
+    return out && (va>>47)==0x1ffff && diagnostic_range(root,va,pa,pages,NULL,out,bits,LIVE_DMA) &&
+        out->pages==pages && !out->user && out->writable;
+}
+static bool kernel_mmio_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable,unsigned pat) {
+    struct vmm_alias_observation a;
+    return (va>>47)==0x1ffff && diagnostic_range(root,va,pa,1,NULL,&a,bits,LIVE_MMIO) &&
+        a.pages==1 && a.leaves==1 && a.leaf_sizes==1 && a.pat_index==pat &&
+        !a.user && a.no_execute && a.writable==writable;
 }
 bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
-    struct vmm_alias_observation a;
-    return (va>>47)==0x1ffff && diagnostic_range(root,va,pa,1,NULL,&a,bits,true) &&
-        a.pages==1 && a.leaves==1 && a.leaf_sizes==1 && a.pat_index==2 &&
-        !a.user && a.no_execute && a.writable==writable;
+    return kernel_mmio_matches(root,va,pa,bits,writable,2);
+}
+bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
+    return kernel_mmio_matches(root,va,pa,bits,writable,3);
 }
 bool vmm_diagnostic_contiguous_kernel_range(uint64_t root,uint64_t va,uint64_t pa,uint64_t pages) {
     return vmm_diagnostic_contiguous_kernel_range_observe(root,va,pa,pages,NULL);

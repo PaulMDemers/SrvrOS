@@ -92,6 +92,18 @@ int main(void) {
     entry32(write_table("Apple Inc.", "MacBookPro8,1"));
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_pro81() && display_profile_scale(1280, 800) == 1);
+    assert(!display_profile_is_pro81_board());
+    size_t board = write_table("Apple Inc.", "MacBookPro8,1");
+    static const char record[] = {2, 6, 0, 0, 1, 2};
+    static const char strings[] = "Apple Inc.\0Mac-94245B3640C91C81\0";
+    memcpy(firmware + TABLE + board, record, sizeof record);
+    memcpy(firmware + TABLE + board + sizeof record, strings, sizeof strings);
+    entry32(board + sizeof record + sizeof strings);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_pro81_board());
+    firmware[TABLE + board + sizeof record + sizeof strings - 3] ^= 1;
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_pro81() && !display_profile_is_pro81_board());
     entry32(write_table("Apple Inc.", "MacBookAir7,2"));
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_scale(2880, 1800) == 1);
