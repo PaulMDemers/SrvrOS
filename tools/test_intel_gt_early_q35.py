@@ -85,6 +85,13 @@ def verify_saved(root, expected, desktop):
     fixture = ExfatFixture(volume.read_bytes())
     base = "srvros-work/Logs"
     sessions = [n for n, _ in fixture.entries(fixture.read(base)) if n.startswith("session-")]
+    if expected == AUTO:
+        assert len(sessions) == 1, sessions
+        start = fixture.read(f"{base}/{sessions[0]}/boot.log")
+        final = fixture.read(f"{base}/{sessions[0]}/exit.log")
+        assert RELEASE.encode() in start and RELEASE.encode() in final
+        assert AUTO.encode() in final and b"deskd: exited" not in final
+        return
     if expected == HOME:
         assert len(sessions) == 2, sessions
         for session in sessions:
@@ -102,6 +109,7 @@ def verify_saved(root, expected, desktop):
     assert (b"reset=0 flip=0 measured=0" if expected == PRESENT else b"wake=0 reset=0 flip=0") in saved
 
 
+AUTO = "air-edimax-auto-result: available=0 parked=1 prepared=0 published=0 visible=0 return_safe=0"
 HOME = "desktop-home: display=framebuffer early=efi-seed"
 
 
@@ -137,6 +145,9 @@ def exercise_home(root, serial, vm):
 
 def run(root, recipe, expected, helper=True, stage=None):
     home = expected == HOME
+    auto = home and "srvros.usb-network=edimax5-auto" in recipe.split()
+    if auto:
+        expected = AUTO
     present = home or expected == PRESENT
     observe = present or expected == OBSERVER
     progress = trace.seed(RELEASE) if observe else {}
@@ -202,7 +213,10 @@ def run(root, recipe, expected, helper=True, stage=None):
             terminal = "intel-early:"
             if observe:
                 terminal = "laptop-capture: returning to Ubuntu" if helper else "laptop-capture: HALTED"
-            if home:
+            if auto:
+                terminal = "air-edimax-auto: saved=1 unmounted=1"
+                assert vm.wait(timeout=90) == 0
+            elif home:
                 exercise_home(root, serial, vm)
                 terminal = "workspace: unmounted"
             end = time.monotonic() + 90
@@ -214,6 +228,10 @@ def run(root, recipe, expected, helper=True, stage=None):
             log = serial.read_text(errors="replace")
             assert expected in log and terminal in log and "intel-bootstrap-reset:" not in log, log[-1500:]
             if home:
+                if auto:
+                    assert "workspace: unmounted; USB writes disabled" in log
+                    assert log.count("workspace-log: final=saved") == 1
+                    assert "desktop-home: starting deskd" not in log and "Returning to Ubuntu." in log
                 if "srvros.usb-network=edimax5" in recipe:
                     assert "air-edimax: adapter=unavailable" in log
                     assert "air-edimax: starting radio" not in log and "Password: " not in log

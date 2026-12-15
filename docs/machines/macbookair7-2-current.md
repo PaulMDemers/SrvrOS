@@ -172,9 +172,18 @@ Use `tools/wifi_firmware_package.py` to prepare the local firmware and license
 outside Git. On the Air, run
 `python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-edimax-package "$PACKAGE"`
 and run `python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"`
-against that exact release. Both VM boots must open and reopen Home
+against that exact release. For the attended image, both VM boots must open and reopen Home
 without a password prompt or radio activity. The regular ECM recipe stays
 available by omitting the package. Do not add a PMK or a startup journal.
+
+To isolate the pending warm startup issue, add `--air-edimax-auto` to
+the staging command. Run the same two VM boots on that release. With no
+adapter, each must record one unavailable result, save the exit log,
+unmount the test volume and reboot without keyboard input. On hardware,
+leave AC, workspace and adapter attached from Ubuntu through the return.
+This [automatic check](../usb-wifi.md) examines the provider that feeds
+Settings and exits before Connect. A physical pass remains pending.
+Use the attended release for the complete two-cycle acceptance run.
 
 For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
 Keep the adapter powered. Check the returned `air-edimax-start` mode.

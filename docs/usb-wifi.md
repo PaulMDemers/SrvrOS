@@ -14,6 +14,25 @@ The [Air7,2 Home integration](machines/macbookair7-2-current.md#edimax-wi-fi-int
 uses a separate firmware-only package option and local session key.
 Do not reuse a Pro trial image or import its acceptance results.
 
+For an unattended Air warm-start check, add `--air-edimax-auto` to the
+[Air firmware-only staging command](machines/macbookair7-2-current.md#edimax-wi-fi-integration-in-progress).
+This selects the separate `srvros.usb-network=edimax5-auto` profile.
+The guest parks periodic log writes, runs the same radio setup as Home,
+and inspects the network row served to Settings. Discovery includes a
+brief association, reception of the first EAPOL message and a leave.
+It issues no Connect request and needs no password. The driver closes
+the discovery window without running a data session. The guest reports
+`air-edimax-auto-result`, saves the exit log and unmounts before restarting.
+If USB ownership remains held or saving or unmounting fails, the guest
+stops for manual recovery.
+
+Check the archived log with
+`python3 tools/air_edimax_report.py EXIT_LOG --release RELEASE`.
+A warm discovery pass requires a verified reset, resident or reload
+startup, one selectable channel-161 network and safe return with zero
+connections. It leaves desktop rendering, WPA2, IP service and reconnect
+for the attended test. A cold start cannot qualify as a warm pass.
+
 Air Home checks MCU status before loading firmware. An initial zero
 selects cold startup, with an independent check before upload. For an
 initial one, Home follows the [Linux MT7610 USB startup order](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb.c#L141-L155)

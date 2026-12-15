@@ -219,7 +219,7 @@ bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
             if (equal(start,n,names[i])) bit=1u<<i;
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
-        if (equal(start,n,"srvros.usb-network=edimax5")) bit=1u<<11;
+        if (equal(start,n,"srvros.usb-network=edimax5") || equal(start,n,"srvros.usb-network=edimax5-auto")) bit=1u<<11;
         if (!bit || (seen&bit)) return false;
         seen|=bit;
     }

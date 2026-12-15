@@ -37,3 +37,10 @@ for line in (home, home.replace(token, ""), home + " " + network, home + " srvro
     assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == home else 1)
     assert subprocess.run([sys.argv[1], "gt-bootstrap", line]).returncode == 1
 print("PASS Edimax Home requires the full desktop and one network owner")
+
+auto_cfg = boot.limine_config("0123456789abcdef", boot.AIR_EDIMAX_AUTO + "v22-desktop-37d8c5d0")
+auto = auto_cfg.split("cmdline: ", 1)[1].splitlines()[0]
+assert auto == home.replace(network, network + "-auto")
+for line in (auto, auto+" "+network, auto+" "+network+"-auto", auto+"x", auto+" srvros.battery=on"):
+    assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == auto else 1)
+    assert subprocess.run([sys.argv[1], "gt-bootstrap", line]).returncode == 1

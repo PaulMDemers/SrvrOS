@@ -73,16 +73,76 @@ static bool air_wifi_stop_screen(uint64_t pid) {
     return true;
 }
 
-static bool air_wifi_run(void *context) {
-    uint8_t *pmk=context;
-    struct wifi_desktop_capture desktop={0};
+static bool air_wifi_prepare(void) {
     const struct initramfs_file *fw=initramfs_find("/firmware/mt7610e.bin");
     console_write("air-edimax: starting radio and surveying the network\n");
     console_sync();
-    bool prepared=fw && xhci_wifi_home_ready() &&
+    return fw && xhci_wifi_home_ready() &&
         xhci_wifi_home_firmware(fw->data,fw->size) &&
         xhci_wifi_cal5_cleanup_enable() && xhci_wifi_cal5_prime_enable() &&
         xhci_wifi_cal5_survey_enable() && xhci_wifi_join5_radio_enable();
+}
+
+/* Inspect the same public row as Settings. Begin always succeeds so the
+ * driver can close its window normally even if validation fails. */
+struct air_wifi_probe { bool published,visible; };
+
+static bool air_wifi_check_row(void *context) {
+    struct air_wifi_probe *probe=context;
+    static struct srv_wifi_snapshot cache;
+    probe->published=true;
+    if(air_wifi_snapshot(&cache)!=SRV_WIFI_OK || !cache.owner || !cache.generation ||
+       cache.adapter_count!=1 || cache.count!=1 || cache.flags!=(SRV_WIFI_READY|SRV_WIFI_CONTROL) ||
+       cache.row[0].channel!=161 || !(cache.row[0].flags&SRV_WIFI_ROW_SELECTABLE)) return true;
+    for(unsigned i=0;i<sizeof EDIMAX_HOME_SSID;i++)
+        if(cache.row[0].name[i]!=EDIMAX_HOME_SSID[i]) return true;
+    probe->visible=true;
+    return true;
+}
+
+static bool air_wifi_close_probe(void *context) {
+    (void)context;
+    return false; /* No Connect command, PMK or IP session. */
+}
+
+static bool air_wifi_auto(bool available) {
+    console_set_framebuffer_muted(false);
+    console_clear();
+    console_write("SrvrOS   |   Edimax warm start test\n\n"
+                  "Checking Wi-Fi discovery. Leave both USB devices attached.\n"
+                  "Results will be saved before returning to Ubuntu.\n");
+    console_sync();
+    bool logging=workspace_active() && workspace_log_start_cal5_capture();
+    bool parked=logging && workspace_log_quiesce(5000);
+    struct air_wifi_probe probe={0};
+    bool prepared=available && parked && air_wifi_prepare();
+    if(prepared) {
+        console_set_framebuffer_muted(true);
+        /* The two-cycle return value is intentionally false for an early close. */
+        (void)xhci_wifi_capture_desktop_reconnect5(&probe,air_wifi_check_row,air_wifi_close_probe);
+        console_set_framebuffer_muted(false);
+    }
+    bool safe=prepared && xhci_wifi_desktop5_return_safe();
+    console_printf("air-edimax-auto-result: available=%u parked=%u prepared=%u published=%u visible=%u return_safe=%u\n",
+        (uint64_t)available,(uint64_t)parked,(uint64_t)prepared,
+        (uint64_t)probe.published,(uint64_t)probe.visible,(uint64_t)safe);
+    if((probe.published && !safe) || scheduler_io_active()) {
+        console_write("USB ownership retained. No further workspace access.\n");
+        return false;
+    }
+    console_write(probe.visible ? "Network selectable. Saving log.\n" : "Network unavailable. Saving log.\n");
+    console_sync();
+    bool saved=logging && workspace_log_stop();
+    bool unmounted=saved && workspace_unmount();
+    console_printf("air-edimax-auto: saved=%u unmounted=%u\n",(uint64_t)saved,(uint64_t)unmounted);
+    if(unmounted) console_write("Returning to Ubuntu.\n");
+    return unmounted;
+}
+
+static bool air_wifi_run(void *context) {
+    uint8_t *pmk=context;
+    struct wifi_desktop_capture desktop={0};
+    bool prepared=air_wifi_prepare();
     bool complete=prepared && xhci_wifi_home_run(&desktop,air_wifi_launch,wifi_desktop_running,pmk);
     air_wifi_erase(pmk,32);
     bool safe=xhci_wifi_desktop5_return_safe();

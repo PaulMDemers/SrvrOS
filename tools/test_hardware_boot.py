@@ -100,10 +100,14 @@ class InstallTests(unittest.TestCase):
         import wifi_firmware_package as package
         import wifi_wpa5_credentials as private
         opts = dict(desktop_volume="37d8c5d0", air_edimax_package=self.root)
+        with self.assertRaisesRegex(ValueError, "Edimax"):
+            boot.stage(desktop_volume="37d8c5d0", air_edimax_auto=True)
         for other in (dict(wifi_wpa5_pmk="key"), dict(wifi_firmware_package="pkg"),
                       dict(desktop_basic=True), dict(diagnostic=True)):
             with self.assertRaisesRegex(ValueError, "Edimax"):
                 boot.stage(**opts, **other)
+            with self.assertRaisesRegex(ValueError, "Edimax"):
+                boot.stage(**opts, air_edimax_auto=True, **other)
         with self.assertRaisesRegex(ValueError, "Edimax"):
             boot.limine_config("a"*16, boot.AIR_EDIMAX+"v55-desktop-37d8c5d0")
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI", "air72-desktop/srvros.elf"):
@@ -116,7 +120,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*3), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*5), patch.object(
                 package, "inspect", return_value={}), patch.object(
                 package, "LICENSE_SHA256", hashlib.sha256(b"license").hexdigest()):
             self.air_host.return_value = False
@@ -129,6 +133,11 @@ class InstallTests(unittest.TestCase):
             self.assertIn("srvros.usb-network=edimax5", (staged / "limine.conf").read_text())
             package.verify_initramfs(staged / "initramfs.tar")
             private.verify_initramfs(staged / "initramfs.tar", False)
+            auto = self.stage / boot.stage(**opts, air_edimax_auto=True)
+            self.assertNotEqual(staged, auto)
+            self.assertEqual(boot.verify(auto)["config_version"], boot.AIR_EDIMAX_AUTO+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-auto", (auto / "limine.conf").read_text())
+            private.verify_initramfs(auto / "initramfs.tar", False)
             with tarfile.open(archive, "a") as tar:
                 tar.addfile(tarfile.TarInfo(private.NAME))
             with self.assertRaisesRegex(ValueError, "private PMK forbidden"):

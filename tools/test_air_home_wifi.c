@@ -1,6 +1,8 @@
 /* Exercise the Air supervisor against a local keyboard and a synchronous
  * provider. The xHCI stack fixture separately owns the full packet path. */
 #include <assert.h>
+#include <srvros/wifi_abi.h>
+#include <srvros/edimax_home.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -23,7 +25,8 @@ static bool keyboard_try_read_char(char *out) {
 }
 static uint64_t keyboard_dropped_count(void) {return 0;}
 static void scheduler_yield(void) {assert(false);}
-static void console_set_framebuffer_muted(bool muted) {assert(!muted);}
+static bool quiet;
+static void console_set_framebuffer_muted(bool muted) {quiet=muted;}
 static void console_write(const char *text) {assert(!strstr(text,"fixture"));}
 static void console_printf(const char *fmt,...) {assert(!strstr(fmt,"fixture") && !strstr(fmt,"%s"));}
 static void console_clear(void) {}
@@ -39,7 +42,28 @@ static bool xhci_wifi_cal5_cleanup_enable(void) {return true;}
 static bool xhci_wifi_cal5_prime_enable(void) {return true;}
 static bool xhci_wifi_cal5_survey_enable(void) {return true;}
 static bool xhci_wifi_join5_radio_enable(void) {return true;}
-static bool xhci_wifi_desktop5_return_safe(void) {return started!=0;}
+static unsigned fault, saves, unmounts, captures;
+static bool workspace_active(void) {return fault!=1;}
+static bool workspace_log_start_cal5_capture(void) {return fault!=2;}
+static bool workspace_log_quiesce(unsigned ms) {assert(ms==5000);return fault!=3;}
+static bool scheduler_io_active(void) {return fault==4;}
+static bool workspace_log_stop(void) {assert(!quiet);saves++;return fault!=5;}
+static bool workspace_unmount(void) {assert(saves);unmounts++;return fault!=6;}
+static bool xhci_wifi_desktop5_return_safe(void) {return started && fault!=7 && fault!=8;}
+static int air_wifi_snapshot(struct srv_wifi_snapshot *s) {
+    *s=(struct srv_wifi_snapshot){.owner=1,.generation=1,.adapter_count=1,.count=1,
+        .flags=SRV_WIFI_CONTROL|SRV_WIFI_READY,.row={{.channel=161,.name=EDIMAX_HOME_SSID,
+        .flags=SRV_WIFI_ROW_SELECTABLE}}};
+    if(fault==9)s->row[0].name[0]='?';
+    if(fault==10)s->row[0].flags=0;
+    return SRV_WIFI_OK;
+}
+static bool xhci_wifi_capture_desktop_reconnect5(void *ctx,bool (*begin)(void *),bool (*running)(void *)){
+    assert(quiet);
+    captures++;
+    if(fault!=8)assert(begin(ctx) && !running(ctx));
+    return false;
+}
 static bool home_attached,close_failed,display_blocked,presenter_busy;
 static unsigned stop_step;
 static bool display_present_end_terminal(uint64_t pid) {assert(pid==41 && !stop_step);stop_step=1;return true;}
@@ -111,6 +135,18 @@ int main(void) {
         assert(shown==(!fault || fault==4) && home_attached==close_failed);
         assert(stop_step==(shown?5u:2u));
     }
+    for(fault=0;fault<=11;fault++) {
+        saves=unmounts=captures=0;
+        bool returned=air_wifi_auto(fault!=11);
+        assert(returned==(!fault || fault==3 || fault>=8));
+        assert(saves==(!fault || (fault>=3 && fault!=4 && fault!=7)));
+        assert(unmounts==(saves && fault!=5));
+        assert(captures==(!fault || (fault>=4 && fault!=11)));
+        struct air_wifi_probe probe={0};
+        assert(air_wifi_check_row(&probe) && probe.published && probe.visible==(fault!=9 && fault!=10));
+        assert(!quiet && started==1 && offline==2);
+    }
+    puts("Air automatic Wi-Fi PASS discovery, early refusal, USB hold, save and unmount gates");
     puts("Air stop screen PASS presenter release, panel handback, blocked access and firmware fallback");
     puts("Air Home Wi-Fi PASS hidden entry, invalid input, offline fallback and key lifetime");
 }

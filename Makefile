@@ -5449,7 +5449,7 @@ test-air-home-wifi: build/tests/air-home-wifi$(HOST_EXE) test-xhci-wifi-desktop
 	$<
 build/tests/air-home-wifi$(HOST_EXE): tools/test_air_home_wifi.c kernel/src/air_home_wifi.inc kernel/src/wpa2_crypto.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/wpa2_crypto.c -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< kernel/src/wpa2_crypto.c -o $@
 
 .PHONY: test-intel-gt-desktop
 test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) test-desktop-drag
@@ -6768,6 +6768,7 @@ test-xhci-wifi-desktop: build/tests/xhci-stack5-host$(HOST_EXE)
 	$< --desktop-rf
 	$< --desktop-reconnect
 	$< --desktop-home
+	$< --desktop-probe
 	$< --desktop-home-reject 21
 	$< --desktop-home-reject 22
 	$< --desktop-home-reject 66

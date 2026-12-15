@@ -1006,6 +1006,13 @@ extern bool intel_air_desktop_recent_frame(void);
 static const struct desktop_display home_display={
     .open=home_open,.close=home_close,.recent_frame=intel_air_desktop_recent_frame
 };
+static int air_wifi_snapshot(struct srv_wifi_snapshot *cache) {
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+    int result=wifi_service_snapshot(0,cache);
+    if(flags&(1ull<<9)) __asm__ volatile("sti":::"memory");
+    return result;
+}
 #include "air_home_wifi.inc"
 #else
 /* Use the same Apple endpoint as the ordinary attended desktop. The
@@ -2692,9 +2699,11 @@ void kmain(void) {
     xhci_set_network_enabled(cmdline_has_token(cmdline,"srvros.usb-network=ecm"));
     bool air_wifi=false;
 #ifdef SRVROS_AIR_DESKTOP
-    air_wifi=cmdline_has_token(cmdline,"srvros.usb-network=edimax5") &&
+    bool air_auto=cmdline_has_token(cmdline,"srvros.usb-network=edimax5-auto");
+    air_wifi=(air_auto || cmdline_has_token(cmdline,"srvros.usb-network=edimax5")) &&
         intel_gt_boot_gt_bootstrap_recipe(cmdline) && initramfs_find("/firmware/mt7610e.bin") &&
         !initramfs_find("/cfg/wifi-wpa5.pmk");
+    air_auto=air_auto && air_wifi;
     if(air_wifi) bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
 #endif
     xhci_set_wifi_probe_enabled(air_wifi || cmdline_has_token(cmdline,"srvros.usb-wifi=probe"));
@@ -3943,6 +3952,16 @@ void kmain(void) {
             else desktop_battery_session_run();
         }
 #ifdef SRVROS_AIR_DESKTOP
+        else if(air_auto) {
+            if(air_wifi_auto(air_wifi && timer_running && init_ready)) {
+                console_sync();
+                arch_reboot_unattended();
+            }
+            console_write("Edimax test stopped. Photograph this screen and restart manually.\n");
+            console_sync();
+            __asm__ volatile("cli":::"memory");
+            halt_forever();
+        }
         else if(air_wifi && timer_running && init_ready && workspace_active() && xhci_keyboard_count()) air_wifi_session();
         else desktop_home_session_run();
 #else

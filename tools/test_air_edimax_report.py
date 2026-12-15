@@ -1,6 +1,6 @@
 import unittest
 
-from air_edimax_report import OneCycle, ReconnectedAtExit, analyze
+from air_edimax_report import OneCycle, ReconnectedAtExit, analyze, analyze_auto
 
 RELEASE = "1234567890abcdef"
 CLOCK = ("wifi-clock: status=0 write_attempted=1 submitted=1 written=1 complete=1 reads=6 "
@@ -156,6 +156,31 @@ class AirEdimaxReport(unittest.TestCase):
             self.assertIs(type(error.exception), ValueError)
         with self.assertRaisesRegex(ValueError, "expected provider_retired=1"):
             analyze(failed.replace("provider_retired=1", "provider_retired=0"), RELEASE)
+
+    def test_auto_discovery(self):
+        text = f"""desktop-home: options=srvros.storage=ram srvros.desktop-release={RELEASE} srvros.usb-network=edimax5-auto
+{PULSE}air-edimax-start: mode=resident step=8 mcu=1
+wifi-firmware-progress: prepared=0 reset=0 upload=0
+wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
+{CLOCK}{MAC}{RF}wifi-eapol5: complete=1 eapol_tx=0 keys=0 authenticated=0
+wifi-join5: ok=1 exchange=1 assoc=1 leave=1 unsafe=0 restored=1 authenticated=0 ip_data=0
+wifi-desktop-reconnect5-final: version=1 complete=0 connections=0 disconnects=0 provider_retired=0 return_safe=1
+wifi-desktop5-final: started=1 connected=0 requested_disconnect=0 retired=0 return_safe=1
+air-edimax-auto-result: available=1 parked=1 prepared=1 published=1 visible=1 return_safe=1
+"""
+        self.assertEqual(analyze_auto(text, RELEASE), "resident")
+        for token in (RELEASE, "-auto", "published=1", "visible=1", "available=1", "return_safe=1",
+                      "eapol_tx=0", "connections=0", "keys=0", "leave=1", "pulsed=1"):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                analyze_auto(text.replace(token, "invalid"), RELEASE)
+        for extra in ("wifi-ui-command: action=connect", "wifi-stream5-keys: auth=1", "Password: ",
+                      "air-edimax-auto-result: visible=1", "wifi-rf-bank5: status=5 complete=0"):
+            with self.assertRaises(ValueError):
+                analyze_auto(text + extra, RELEASE)
+        with self.assertRaises(ValueError):
+            analyze(text, RELEASE)
+        with self.assertRaises(ValueError):
+            analyze_auto(LOG, RELEASE)
 
     def test_firmware_modes(self):
         prefix = """air-edimax-start: mode=resident step=8 mcu=0x0000000000000001

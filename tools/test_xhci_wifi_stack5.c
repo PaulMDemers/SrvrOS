@@ -1251,6 +1251,26 @@ static void desktop_home_reject(unsigned which){
  printf("Home rejection %u PASS connection=%u failed, DMA retired, USB held=%u\n",
         which,(unsigned)second+1,parent_failed);
 }
+static bool desktop_probe_row(void *context){
+ struct srv_wifi_snapshot s;
+ assert(context==&ap && !wifi_stream5.attempted && !wifi_home_pmk);
+ desktop_assert_wifi_binding(wifi_cal5.d,true);
+ assert(wifi_service_snapshot(0,&s)==SRV_WIFI_OK && s.owner && s.generation && s.adapter_count==1);
+ assert(s.flags==(SRV_WIFI_READY|SRV_WIFI_CONTROL) && s.count==1 && s.row[0].channel==161 &&
+        (s.row[0].flags&SRV_WIFI_ROW_SELECTABLE));
+ return true;
+}
+static bool desktop_probe_close(void *context){assert(context==&ap);return false;}
+static void desktop_probe_case(void){
+ probe_setup(0);test_io_gate_allowed=desktop_timer_running=true;
+ memset(sim.credential,0,sizeof sim.credential);
+ assert(!xhci_wifi_capture_desktop_reconnect5(&ap,desktop_probe_row,desktop_probe_close));
+ assert(wifi_desktop5.started && !wifi_desktop5.connections && !wifi_desktop5.connect.serial);
+ assert(!wifi_stream5.attempted && !wifi_stack5_net.identity && !ap.dhcp && !wifi_home_pmk);
+ assert(xhci_wifi_desktop5_return_safe() && !test_io_active);
+ desktop_assert_wifi_binding(wifi_cal5.d,false);
+ puts("Air Edimax probe PASS selectable provider and safe USB return without Connect");
+}
 static void desktop_reconnect_case(bool home){
  probe_setup(0);test_io_gate_allowed=desktop_timer_running=true;
  if(home){
@@ -2213,6 +2233,7 @@ int STACK5_TEST_MAIN(int argc,char **argv){
   return 0;
  }
  if(argc==3 && !strcmp(argv[1],"--desktop-home-reject")){desktop_home_reject((unsigned)strtoul(argv[2],NULL,0));return 0;}
+ if(argc==2 && !strcmp(argv[1],"--desktop-probe")){desktop_probe_case();return 0;}
  if(argc==2 && !strcmp(argv[1],"--desktop-home")){desktop_reconnect_case(true);return 0;}
  if(argc==3 && !strcmp(argv[1],"--desktop-active-remove")){
   unsigned fault=(unsigned)strtoul(argv[2],NULL,0);assert(fault<=3);

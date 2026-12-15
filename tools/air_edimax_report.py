@@ -38,16 +38,32 @@ class OneCycle(PartialRun):
 
 
 def analyze(text, release):
+    return _analyze(text, release, auto=False)
+
+
+def analyze_auto(text, release):
+    """Check a warm, credential-free discovery run. Return the firmware path."""
+    return _analyze(text, release, auto=True)
+
+
+def _analyze(text, release, auto):
     if not re.fullmatch("[0-9a-f]{16}", release):
         raise ValueError("invalid release")
-    # A reopened desktop may retain the entire earlier run in its snapshot.
-    _, start, session = text.rpartition("desktop-home: starting deskd;")
-    if not start or "desktop-home: returned complete=yes" not in session:
-        raise ValueError("incomplete Home session")
+    if auto:
+        session = text
+        if "desktop-home: starting deskd" in text or "Password: " in text:
+            raise ValueError("unexpected interactive session")
+    else:
+        # A reopened desktop may retain the earlier run in its snapshot.
+        _, start, session = text.rpartition("desktop-home: starting deskd;")
+        if not start or "desktop-home: returned complete=yes" not in session:
+            raise ValueError("incomplete Home session")
     lines = session.splitlines()
     options = [line.split() for line in lines if line.startswith("desktop-home: options=")]
-    if (len(options) != 1 or "srvros.desktop-release=" + release not in options[0] or
-            "srvros.usb-network=edimax5" not in options[0]):
+    profile = "srvros.usb-network=edimax5" + ("-auto" if auto else "")
+    if (len(options) != 1 or [v for v in options[0] if v.startswith("srvros.desktop-release=")] !=
+            ["srvros.desktop-release=" + release] or
+            [v for v in options[0] if v.startswith("srvros.usb-network=")] != [profile]):
         raise ValueError("wrong release or network profile")
 
     def rows(tag):
@@ -64,6 +80,12 @@ def analyze(text, release):
             raise ValueError(f"expected one {tag} record, got {len(records)}")
         return records[0]
 
+    if auto:
+        result = one("air-edimax-auto-result")
+        require(result, available=1, parked=1, prepared=1)
+        if any(rows(tag) for tag in ("wifi-ui-command", "wifi-stream5-keys", "air-edimax-data",
+                                     "wifi-encrypted5", "wifi-desktop5-connection", "air-edimax-rejected")):
+            raise ValueError("unexpected network command or key exchange")
     mode = "cold"  # Early releases recorded only the upload counters.
     if rows("air-edimax-start"):
         startup = one("air-edimax-start")
@@ -204,6 +226,22 @@ def analyze(text, release):
         elif rows("wifi-trim5-takeover"):
             raise ValueError("unexpected trim takeover")
 
+    if auto:
+        if mode == "cold":
+            raise ValueError("cold firmware startup cannot verify a warm restart")
+        for line in lines:
+            if line.startswith("wifi-") and " status=" in line and "complete=0" in line.split():
+                raise ValueError("radio stopped at " + line[:150])
+        require(one("wifi-eapol5"), complete=1, eapol_tx=0, keys=0, authenticated=0)
+        require(one("wifi-join5"), ok=1, exchange=1, assoc=1, leave=1, unsafe=0,
+                restored=1, authenticated=0, ip_data=0)
+        require(one("wifi-desktop-reconnect5-final"), version=1, complete=0, connections=0,
+                disconnects=0, provider_retired=0, return_safe=1)
+        require(one("wifi-desktop5-final"), started=1, connected=0, requested_disconnect=0,
+                retired=0, return_safe=1)
+        require(result, published=1, visible=1, return_safe=1)
+        return mode
+
     if rows("air-edimax-rejected"):
         rejected = one("air-edimax-rejected")
         require(rejected, dma_retired=1)
@@ -289,7 +327,12 @@ if __name__ == "__main__":
     parser.add_argument("--release", required=True)
     args = parser.parse_args()
     try:
-        frames = analyze(args.log.read_text(errors="replace"), args.release)
+        text = args.log.read_text(errors="replace")
+        if "srvros.usb-network=edimax5-auto" in text:
+            mode = analyze_auto(text, args.release)
+            print(f"Air Edimax {args.release} passed warm discovery ({mode}). No WPA2 connection tested.")
+            raise SystemExit(0)
+        frames = analyze(text, args.release)
     except PartialRun as partial:
         parser.exit(2, f"Air Edimax partial. {partial}\n")
     except (ValueError, OSError) as error:
