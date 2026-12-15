@@ -1,5 +1,5 @@
 /* Private, single-CPU diagnostic kernel only. IRQ0 may interrupt the STA
- * startup call, but must not switch tasks while it owns the BARs. Return
+ * startup or receive call, but must not switch tasks while it owns the BARs. Return
  * through the normal ISR epilogue before abandoning a timed-out call. */
 #include "bcm4360_sta.h"
 #include "../src/arch/x86_64/isr_frame.h"
@@ -82,9 +82,10 @@ bool bcm4360_watch_test(void) {
 }
 
 bool bcm4360_watch_run(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r) {
-    if((uintptr_t)fn<(uintptr_t)__bcm4360_start || (uintptr_t)fn>=(uintptr_t)__bcm4360_end)return false;
+    if(fn!=bcm4360_rx_service && ((uintptr_t)fn<(uintptr_t)__bcm4360_start || (uintptr_t)fn>=(uintptr_t)__bcm4360_end))return false;
     bool ok=guarded(fn,ctx,rc,false);
-    r->irq_ticks=ticks;
+    if(fn==bcm4360_rx_service)r->service_ticks+=ticks;
+    else r->irq_ticks=ticks;
     if(!ok && stopped_at!=UINTPTR_MAX)r->irq_offset=stopped_at;
     return ok;
 }

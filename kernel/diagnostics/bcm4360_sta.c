@@ -11,6 +11,9 @@ extern unsigned wlc_down(void *);
 extern void wlc_reset(void *);
 extern void wlc_init(void *);
 extern bool wlc_isr(void *,bool *);
+struct sta_dpc_info { unsigned processed; };
+extern bool wlc_dpc(void *,bool,struct sta_dpc_info *);
+extern bool wlc_intrsupd(void *);
 extern void wlc_intrson(void *);
 extern unsigned wlc_intrsoff(void *);
 extern void wlc_intrsrestore(void *,unsigned);
@@ -24,7 +27,9 @@ static const struct sta_bus *bus;
 static struct sta_result *result;
 static unsigned used,window;
 static void *controller;
-static bool starting,stopping;
+static bool starting,stopping,servicing;
+enum { MAX_CONSUMED=32 };
+static unsigned original_rx[MAX_CONSUMED];
 enum { MAX_RINGS=32, MAX_BUFFERS=512 };
 struct region { unsigned pa,length; };
 static struct region rings[MAX_RINGS];
@@ -42,7 +47,7 @@ static void refuse(unsigned code,unsigned detail) {
 static void *escape[5];
 static uint64_t began;
 static _Noreturn void timeout(unsigned reason,unsigned detail) {
-    if(starting && bus->watch_stop)bus->watch_stop();
+    if((starting || servicing) && bus->watch_stop)bus->watch_stop();
     result->timed_out=true;
     refuse(reason,detail);
     __builtin_longjmp(escape,1);
@@ -185,6 +190,7 @@ void osl_mfree(void *os,void *ptr,unsigned n) {
 unsigned osl_malloced(void *os) { (void)os;return result->allocated; }
 void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total,unsigned long *pa) {
     (void)os;
+    if(servicing) { refuse(BAD_QUEUE,n);return NULL; }
     if(bits>20) { refuse(NO_SPACE,bits);return NULL; }
     unsigned slot=0;
     while(slot<MAX_RINGS && rings[slot].length)slot++;
@@ -198,6 +204,7 @@ void *osl_dma_alloc_consistent(void *os,unsigned n,uint16_t bits,unsigned *total
     return p;
 }
 void osl_dma_free_consistent(void *os,void *va,unsigned n,unsigned long pa) {
+    if(servicing) { refuse(BAD_QUEUE,n);return; }
     for(unsigned i=0;i<MAX_RINGS;i++) {
         if(rings[i].pa==pa && rings[i].length==n &&
            pa==bus->physical+((uintptr_t)va-(uintptr_t)bus->pool)) {
@@ -229,6 +236,7 @@ unsigned osl_pci_read_config(void *os,unsigned off,unsigned n) {
 void osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
     (void)os;
     budget();
+    if(servicing) { refuse(BAD_CFG,off);return; }
     if(n!=4 || off>252 || (off&3) || !bus->write(off,value))refuse(BAD_CFG,off);
     else if(off==0x80)window=value;
 }
@@ -251,6 +259,12 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     /* Track even partial writes to a secondary RX bank throughout attach
      * and radio startup. A bank touched by STA cannot count as a hole. */
     unsigned offset=result->last_reg;
+    /* While mastering, STA may acknowledge events and stage an RX
+     * producer. No direct reconfiguration of any DMA queue. */
+    if(servicing && write && offset>=0x200 && offset<0x380 &&
+       (offset!=0x224 || n!=4)) {
+        refuse(BAD_QUEUE,offset);return false;
+    }
     if(write && bus->master && !result->attempted && window==0x18001000 &&
        offset>=0x260 && offset<0x380 &&
        (offset&63)>=32 && (offset&63)<56)
@@ -306,6 +320,9 @@ static struct buffer *owner(struct packet *p) {
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     struct buffer *b=owner(pkt);
+    if(servicing && (dir!=2 || n!=2048 || result->rx_maps>=result->staged+result->consumed)) {
+        refuse(BAD_MAP,n);return 0;
+    }
     if(!controller || !pkt || !b || b->mapping.length || (dir!=1 && dir!=2) ||
        !inside((uintptr_t)va,(uintptr_t)b->pkt->data,b->pkt->capacity,n)) {
         refuse(BAD_MAP,n);return 0;
@@ -323,11 +340,21 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     return pa;
 }
 void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
+    if(servicing) {
+        volatile uint32_t *d=(void *)bus->regs;
+        unsigned status=d[0x230/4],bytes=(status-result->initial_index)&0xffff;
+        if((status>>28)>2 || (bytes&15) || bytes>result->staged*16 ||
+           result->consumed>=MAX_CONSUMED || result->consumed>=bytes/16 ||
+           dir!=2 || n!=2048 || pa!=original_rx[result->consumed]) {
+            refuse(BAD_QUEUE,pa);return;
+        }
+    }
     for(unsigned i=0;i<MAX_BUFFERS;i++) {
         struct buffer *b=&buffers[i];
         if(b->pkt && n && b->mapping.pa==pa && b->mapping.length==n && b->direction==(unsigned)dir) {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             b->mapping=(struct region){0};b->direction=0;
+            if(servicing)result->consumed++;
             result->active--;result->unmaps++;
             return;
         }
@@ -443,7 +470,7 @@ void wl_set_monitor(void *wl,int enabled) { if(enabled)refuse(UNEXPECTED_IO,4); 
 void wl_monitor(void *wl,void *rx,void *pkt) { refuse(UNEXPECTED_IO,5); }
 void wl_sendup(void *wl,void *iface,void *p,int count) { refuse(UNEXPECTED_IO,6); }
 int wl_up(void *wl) {
-    if(!controller || starting || stopping) { refuse(UNEXPECTED_IO,7);return -1; }
+    if(!controller || starting || stopping || servicing) { refuse(UNEXPECTED_IO,7);return -1; }
     starting=true;
     int rc=-1;
     if(!bus->watch || !bus->watch_stop ||
@@ -452,7 +479,7 @@ int wl_up(void *wl) {
     return rc;
 }
 void wl_down(void *wl) {
-    if(!controller || stopping) { refuse(UNEXPECTED_IO,8);return; }
+    if(!controller || stopping || servicing) { refuse(UNEXPECTED_IO,8);return; }
     stopping=true;
     result->down_pending+=wlc_down(controller);
     stopping=false;
@@ -467,7 +494,7 @@ void wl_intrsrestore(void *wl,unsigned mask) {
     else if(mask)refuse(UNEXPECTED_IO,12);
 }
 unsigned wl_reset(void *wl) {
-    if(!controller) { refuse(UNEXPECTED_IO,9);return 1; }
+    if(!controller || servicing) { refuse(UNEXPECTED_IO,9);return 1; }
     unsigned mask=wl_intrsoff(wl);
     step(8,"Resetting the wireless core");
     result->reset_calls++;
@@ -498,23 +525,23 @@ static bool matched_air(const struct sta_revision *r) {
         r->board==0x117 && r->boardrev==0x2205;
 }
 
-/* For the first receive fill there has been no consumption or wrap.
- * Count from the independent live mapping ledger, then compare the
- * requested producer, which can be ring-relative or base-adjusted.
- * A masked subtraction alone would accept unrelated high bits. */
-static bool valid_fill(unsigned low,unsigned tail) {
+/* Verify an unwrapped ring from the independent live mapping ledger.
+ * Skip only the consumed prefix. Each remaining descriptor must still
+ * name a distinct currently mapped packet in the original allocation. */
+static bool valid_span(unsigned low,unsigned tail,unsigned skipped) {
     result->fill_check=1;
     unsigned count=result->active;
-    if(!count || count>=MAX_BUFFERS || result->tx_maps || count!=result->rx_maps ||
-       result->unmaps || (low&15))return false;
+    if(!count || count>=MAX_BUFFERS || result->tx_maps || count+skipped!=result->rx_maps ||
+       result->unmaps!=skipped || (low&15))return false;
     result->fill_check=2;
-    unsigned length=count*16;
+    unsigned length=(count+skipped)*16;
     if(tail!=length && tail!=low+length && tail!=((low+length)&0x1fff))return false;
     result->fill_check=3;
     unsigned i=0;
     while(i<MAX_RINGS && !inside(low,rings[i].pa,rings[i].length,length))i++;
     if(i==MAX_RINGS)return false;
     const uint32_t *desc=(const void *)(bus->pool+(low-bus->physical));
+    desc+=4*skipped;
     bool found[MAX_BUFFERS]={0};
     for(unsigned at=0;at<count;at++,desc+=4) {
         result->fill_check=4;
@@ -524,6 +551,7 @@ static bool valid_fill(unsigned low,unsigned tail) {
         unsigned bytes=desc[1]&0x7fff;
         result->fill_bytes=bytes;
         /* No early table wrap or PCI address extension. */
+        if(skipped && bytes!=2048)return false;
         if((desc[0]&(1u<<28)) || (desc[1]&0x30000) || desc[3]!=0x80000000 || !bytes)return false;
         result->fill_check=5;
         unsigned j=0;
@@ -537,6 +565,10 @@ static bool valid_fill(unsigned low,unsigned tail) {
     }
     result->fill_check=6;
     return true;
+}
+
+static bool valid_fill(unsigned low,unsigned tail) {
+    return valid_span(low,tail,0);
 }
 
 /* TX slots do not establish the presence of corresponding RX engines.
@@ -566,6 +598,11 @@ static void sample_secondary(volatile uint32_t *d,bool first) {
  * All reads (including STA reads of the producer) still hit hardware. */
 static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
     uintptr_t off=address-(uintptr_t)bus->regs;
+    if(servicing && off==0x224) {
+        result->refill_requests++;
+        result->refill_target=value;
+        return true;
+    }
     if(!result->active || off<0x200 || off>=0x380 || (off&0x1c)!=4)return false;
     unsigned selected=bus->read(0x80);
     if(selected==window && selected!=0x18001000 && selected!=UINT32_MAX)return false;
@@ -707,10 +744,104 @@ static void check_beacon(const uint8_t *frame,unsigned n) {
     }
 }
 
-/* One finite receive batch, no refills, TX submissions, scan probes or
- * association. No STA callback or nonlocal exit while mastering is on.
- * Keep CPU pointers and bounds from before DMA. Only inspect completions
- * after stopping RX, fencing PCI and restoring the beacon filter. */
+/* The wrapper runs under the same timer guard as wlc_up. Device INTx
+ * stays masked. Only the CPU owner invokes these callbacks. */
+int bcm4360_rx_service(void *core) {
+    struct sta_result *r=result;
+    if(!servicing || !controller || core!=controller)return -1;
+    r->irq_polled=true;
+    r->irq_deferred=false;
+    r->irq_claimed=wlc_isr(core,&r->irq_deferred);
+    if(!r->irq_claimed || !r->irq_deferred || r->refused)return 0;
+    for(unsigned i=0;i<4;i++) {
+        if(i && !wlc_intrsupd(core))return -1;
+        struct sta_dpc_info info={0};
+        r->dpc_calls++;
+        r->service_more=wlc_dpc(core,true,&info);
+        r->processed+=info.processed;
+        if(r->refused)return -1;
+        if(!r->service_more) {
+            wlc_intrson(core);
+            return 1;
+        }
+    }
+    return -1;
+}
+
+/* Never wrap the ring in this trial. STA can request a tail but the
+ * owner verifies the full remaining span and every fresh mapping first. */
+static bool replenish(volatile uint32_t *d) {
+    struct sta_result *r=result;
+    unsigned previous=r->refill_requests;
+    if(r->completed>MAX_CONSUMED || bus->read(0x80)!=0x18001000 ||
+       (bus->read(4)&0x406)!=0x406)return false;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    for(unsigned i=r->consumed;i<r->completed;i++) {
+        const volatile uint16_t *length=(const void *)(bus->pool+(original_rx[i]-bus->physical));
+        unsigned n=*length;
+        if(!n || n>2048-((r->rx_ctl&0xfe)>>1))return false;
+    }
+    r->service_gate=1;
+    r->irq_mask=d[0x12c/4];
+    int rc=-1;
+    servicing=true;
+    if(!bus->watch(bcm4360_rx_service,controller,&rc,r))timeout(POLL_TIMEOUT,23);
+    servicing=false;
+    if(rc!=1 || r->refused || r->service_more)return false;
+    r->service_gate=2;
+    if(r->consumed<r->completed || r->consumed<=r->refilled || r->consumed>MAX_CONSUMED || r->active!=r->staged ||
+       r->refill_requests==previous || r->refill_target!=r->requested+16*r->consumed)return false;
+    r->service_gate=3;
+    if(!valid_span(r->initial_base,r->refill_target,r->consumed))return false;
+    r->service_gate=4;
+    if(bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x406 ||
+       d[0x220/4]!=r->rx_ctl || d[0x224/4]!=r->live_tail || d[0x228/4]!=r->initial_base ||
+       d[0x22c/4]!=r->rx_high || (d[0x234/4]>>28) || d[MAC_CTL]!=r->mac_listen)return false;
+    unsigned status=d[0x230/4],bytes=(status-r->initial_index)&0xffff;
+    if((status>>28)>2 || (bytes&15) || bytes<16*r->consumed || bytes<16*r->completed ||
+       bytes>16*r->staged)return false;
+    r->completed=bytes/16;
+    r->rx_after=status;
+    r->service_gate=5;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    d[0x224/4]=r->refill_target;
+    r->live_tail=d[0x224/4];
+    if(r->live_tail!=r->refill_target && r->live_tail!=(r->refill_target&0xffff))return false;
+    r->refilled=r->consumed;
+    r->rounds++;
+    r->service_gate=6;
+    return true;
+}
+
+/* No vendor callback here. Also used when the watchdog abandons live
+ * processing, before any PCI window restoration or pool retirement. */
+static bool close_receive(void) {
+    struct sta_result *r=result;
+    volatile uint32_t *d=(void *)bus->regs;
+    if(r->mastered && bus->read(0x80)==0x18001000 && (bus->read(4)&0x406)==0x406) {
+        d[0x220/4]=0;
+        for(unsigned i=0;i<1000;i++) {
+            r->stopped_reader=d[0x230/4];
+            if(!(d[0x220/4]&1) && !(r->stopped_reader&0xf0000000)) {
+                r->stopped=true;break;
+            }
+            if(!bus->delay(10))break;
+        }
+        r->rx_error|=d[0x234/4]&0xf0000000;
+    }
+    r->fenced=bus->master(false);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return r->fenced && (!r->mastered || r->stopped) && restore_filter(d);
+}
+
+/* Preserve a CPU-only sample before STA consumes the completed packets.
+ * Parse it only after shutdown. It is scrubbed on all session exits. */
+static uint8_t saved_rx[SAMPLE_LIMIT][2048] __attribute__((aligned(16)));
+static void clear_sample(void) {
+    volatile uint8_t *p=(volatile uint8_t *)saved_rx;
+    for(unsigned i=0;i<sizeof saved_rx;i++)p[i]=0;
+}
+
 static void receive_batch(void) {
     struct sta_result *r=result;
     volatile uint32_t *d=(void *)bus->regs;
@@ -719,14 +850,16 @@ static void receive_batch(void) {
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
     const uint8_t *samples[SAMPLE_LIMIT];
     unsigned offset=(r->rx_ctl&0xfe)>>1;
-    for(unsigned i=0;i<SAMPLE_LIMIT;i++,desc+=4) {
+    for(unsigned i=0;i<MAX_CONSUMED;i++,desc+=4) {
         if((desc[2]&1) || (desc[1]&0x7fff)!=2048)return;
+        original_rx[i]=desc[2];
+        if(i>=SAMPLE_LIMIT)continue;
         samples[i]=bus->pool+(desc[2]-bus->physical);
         if(*(const volatile uint16_t *)samples[i])return;
     }
     if(r->refused || r->timed_out)return;
     r->rx_gate=4;
-    step(21,"Listening for access point beacons");
+    step(21,"Listening for beacons and servicing the live queue");
     r->mac_before=d[MAC_CTL];
     /* Running MAC and microcode. Reject AP mode and broad capture. */
     if((r->mac_before&3)!=3 || (r->mac_before&((1u<<18)|(1u<<24))))return;
@@ -748,7 +881,8 @@ static void receive_batch(void) {
         d[0x224/4]=r->requested;
         r->rx_tail=d[0x224/4];
         r->published=r->rx_tail==(r->requested&0xffff) || r->rx_tail==r->requested;
-        for(unsigned i=0;r->published && i<4000;i++) {
+        r->live_tail=r->rx_tail;
+        for(unsigned i=0;r->published && i<8000;i++) {
             r->polls++;
             r->rx_after=d[0x230/4];
             r->rx_error=d[0x234/4]&0xf0000000;
@@ -759,27 +893,38 @@ static void receive_batch(void) {
                 break;
             }
             r->completed=bytes/16;
-            if(r->completed>=SAMPLE_LIMIT)break;
+            if(r->completed>=r->refilled+SAMPLE_LIMIT) {
+                r->mac_irq=d[MAC_IRQ];
+                r->rx_irq=d[RX_IRQ];
+                if(!(r->mac_irq&0x8000) || !(r->rx_irq&0x10000) ||
+                   r->mac_irq==UINT32_MAX || r->rx_irq==UINT32_MAX)break;
+                if(!r->rounds) {
+                    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+                    for(unsigned k=0;k<SAMPLE_LIMIT;k++) {
+                        osl_memcpy(saved_rx[k],samples[k],2048);
+                        samples[k]=saved_rx[k];
+                    }
+                    r->first_count=r->completed;
+                }
+                if(!replenish(d)) {
+                    if(r->irq_claimed || r->irq_deferred)refuse(BAD_QUEUE,0x224);
+                    break;
+                }
+                if(r->rounds==1)r->first_refill=r->refilled;
+                if(r->rounds==2)break;
+            }
             if(!bus->delay(100)) {
                 r->completed=0;
                 break;
             }
         }
         r->tsf_delta=d[TSF_LOW]-tsf;
-        r->mac_irq=d[MAC_IRQ];
-        r->rx_irq=d[RX_IRQ];
-        d[0x220/4]=0;
-        for(unsigned i=0;i<1000;i++) {
-            if(!(d[0x220/4]&1) && !(d[0x230/4]&0xf0000000)) {
-                r->stopped=true;break;
-            }
-            if(!bus->delay(10))break;
+        if(!r->irq_polled) {
+            r->mac_irq=d[MAC_IRQ];
+            r->rx_irq=d[RX_IRQ];
         }
-        r->rx_error|=d[0x234/4]&0xf0000000;
     }
-    r->fenced=bus->master(false);
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if(!r->fenced || (r->mastered && !r->stopped) || !restore_filter(d)) {
+    if(!close_receive()) {
         /* No vendor teardown on an unconfirmed stop or lost MAC window. */
         refuse(BAD_QUEUE,r->fenced && r->stopped?0x120:0x220);
         __builtin_longjmp(escape,1);
@@ -801,18 +946,7 @@ static void receive_batch(void) {
     unsigned expected=r->completed<SAMPLE_LIMIT?r->completed:SAMPLE_LIMIT;
     r->received=r->published && r->stopped && r->nonempty && r->checked_frames==expected;
     step(22,"Receive window closed");
-    /* Poll the native interrupt entry once after PCI fencing. No interrupt
-     * delivery or deferred processing against the stopped ring. The STA
-     * owner immediately goes down and discards outstanding work. */
-    if(r->received && (r->mac_irq&0x8000) && (r->rx_irq&0x10000) &&
-       r->mac_irq!=UINT32_MAX && r->rx_irq!=UINT32_MAX &&
-       bus->read(0x80)==0x18001000 && (bus->read(4)&0x406)==0x402) {
-        step(23,"Checking the receive interrupt");
-        r->irq_mask=d[0x12c/4];
-        r->stopped_reader=d[0x230/4];
-        r->irq_polled=true;
-        r->irq_claimed=wlc_isr(controller,&r->irq_deferred);
-    }
+    clear_sample();
 }
 
 static void prepare_radio(void *wl,void *core,void *iface) {
@@ -872,6 +1006,11 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     if(__builtin_setjmp(escape)) {
         /* No calls back into an interrupted core, including detach. Leave
          * counts intact for the failure receipt and drop all references. */
+        if(servicing) {
+            servicing=false;
+            (void)close_receive();
+        }
+        clear_sample();
         result->packets=packets;
         timers=NULL;controller=NULL;starting=stopping=false;
         osl_memset(rings,0,sizeof rings);

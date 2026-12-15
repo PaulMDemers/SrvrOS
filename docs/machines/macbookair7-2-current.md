@@ -103,13 +103,21 @@ status was 0x10000. RX stopped without errors, PCI was fenced, the
 exposed pool was retained and all 256 mappings retired. Ubuntu returned
 with wl connected. This confirms the first physical packet reception.
 
-The next receive trial checks the Broadcom interrupt entry after the
-fence and builds a private list from verified beacons. After detach it
-publishes a read-only snapshot to the Wi-Fi service that Settings uses,
-checks the counts and withdraws the provider before reboot. It logs no
-names or addresses. The diagnostic still uses a single tuned channel
-and one batch. It does not start Home or run deferred receive processing.
-Continuous service, association, IP and Home operation remain open.
+Release `a600036cabb883bb` (source `498cd2c4f`, session
+`session-000662b46f87c7d3-00`) decoded eight of eight verified beacons
+on channel 161. Three access points advertised RSN and two visible
+ones matched the WPA2 PSK/CCMP policy. None conflicted. The read-only
+Wi-Fi service snapshot and removal passed before returning to Ubuntu,
+where wl reconnected. Home did not run. The interrupt handler claimed
+the event and requested deferred work. Stopping RX reset the hardware
+reader from 0xa080 to 0xa000, so processing after stop would lose the
+live completion position.
+
+The next receive trial calls Broadcom's bounded deferred handler while
+the ring is active. The PCI owner checks each replacement buffer and
+releases at most two replenishments in one receive-only window. The
+test preserves the first eight completions for independent verification.
+Continuous operation, association, IP and Home integration remain open.
 
 ## USB hot-plug and removable media
 

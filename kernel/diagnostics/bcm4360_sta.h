@@ -41,12 +41,16 @@ struct sta_result {
     unsigned mac_before,mac_listen,mac_after,tsf_delta,mac_irq,rx_irq,polls;
     unsigned checked_frames,beacons,beacon_fcs;
     unsigned irq_mask,stopped_reader;
+    unsigned rounds,dpc_calls,processed,consumed,refill_requests,refill_target,refilled,live_tail;
+    unsigned first_count,first_refill,service_gate,service_ticks;
+    bool service_more;
     bool filter_restored,irq_polled,irq_claimed,irq_deferred;
     unsigned tx_idle,other_rx,tx_fault,tx_index,tx_status;
     bool attempted,mastered,published,stopped,fenced,received;
     bool attached, queried, activation, up, powered, io_checked;
     struct sta_revision rev;
 };
+int bcm4360_rx_service(void *);
 bool bcm4360_watch_test(void);
 bool bcm4360_watch_run(int (*fn)(void *),void *,int *,struct sta_result *);
 void bcm4360_watch_stop(void);

@@ -3382,7 +3382,7 @@ void kmain(void) {
         console_set_framebuffer_muted(false);
         console_clear();
         console_write("SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
-        if(bcm_receive)console_write("BCM4360  Receive-only trial. One bounded batch after queue verification.\n");
+        if(bcm_receive)console_write("BCM4360  Receive-only trial. Two bounded service rounds after queue verification.\n");
         console_write("BCM4360  0  Saving the startup log before checking the card.\n");
         console_sync();
         bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&

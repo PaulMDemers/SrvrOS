@@ -1619,7 +1619,7 @@ mark 2, 16, 32 and 64 mapped packets. Step 2975 holds a queue update,
 fill does not establish device consumption. A blocked bus access or a stall with
 interrupts disabled may still require a manual restart.
 
-#### Air BCM4360 single receive batch
+#### Air BCM4360 bounded receive service
 
 Only `--air-bcm4360-receive` requests PCI bus mastering. Stage this
 profile separately and verify both paths on the exact release. Q35
@@ -1643,16 +1643,28 @@ status before mastering. Review the five `secondary=` records on failure.
 
 Require a running station MAC without general promiscuous capture. Set
 only the beacon filter bit (bit 20 in D11 MAC control), verify readback
-and enable PCI bus mastering for one 256-buffer batch. Stop polling at
-eight completions or after 4000 polls with 100 microsecond delays.
-The owner stops RX, fences PCI, checks pending transactions and restores
-the original MAC control before reading completed buffers. All exposed
-frames stay reserved until reboot. Only counts and register diagnostics
-are logged. A silent channel is inconclusive.
+and enable PCI bus mastering with 256 verified packets. Poll at most
+8000 times with 100 microsecond delays. After eight new completions,
+poll the interrupt routine and run at most four deferred calls under
+the startup watchdog. PCI INTx stays masked. Require in-order unmaps
+of completed packets. Hold refill requests until the entire remaining
+ring span matches distinct live receive mappings and the hardware still
+shows the prior producer. Stop after two rounds, at most 32 replacement
+packets total, without ring wrap. No transmit or PCI configuration
+changes by the vendor driver are permitted during live service.
 
-Require `phase=received retired=1 ready=1`, one published batch, a
-nonzero completion count and a valid nonzero length in the first buffer,
-zero RX errors, `stopped=1 fenced=1 reserved=1` and all 256 unmaps.
+Keep a private copy of the first eight completions before processing.
+Stop RX, fence PCI, check pending transactions and restore MAC control
+before parsing the sample. A timeout during service must stop and fence
+the device without reentering the interrupted driver. Exposed memory
+remains reserved until reboot. A silent channel is inconclusive.
+
+Require `phase=received retired=1 ready=1` for the receive path. For live
+service also require two rounds, two to eight deferred calls, at least
+eight new completions per round, `service_gate=6 more=0`, equal consumed
+and refilled counts, and a final producer advanced by 16 bytes for every
+replacement. Both mappings and unmaps must equal 256 plus the refills.
+Require zero RX errors and `stopped=1 fenced=1 reserved=1`.
 The earlier `unchanged=1` describes the check before publication.
 Require `restored=1`, matching MAC control before and after, and
 `checked_frames` equal to the smaller of eight and the completed count.
@@ -1668,9 +1680,7 @@ The `psk_ccmp` count covers visible, nonconflicting advertisements that
 meet the existing WPA2 PSK/CCMP policy. It does not confirm a connection.
 No SSIDs, BSSIDs, raw information elements or credentials enter the logs.
 
-After fencing, record whether the polled Broadcom interrupt routine
-claimed the pending event and requested deferred work. The hardware
-interrupt remains masked at PCI and this trial never runs that work.
+Require `irq_polled=1 claimed=1 deferred=1` for live service.
 After detach and PCI restoration require a nonempty cache,
 `decoded + rejected == beacon_fcs`, `networks <= decoded` and
 `service=1 snapshot=1 removed=1`. Verify the read-only snapshot through

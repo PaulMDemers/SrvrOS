@@ -1,6 +1,6 @@
 /* A one-shot internal radio client. Runs on the boot CPU after the display
  * handoff, before the first user address space. Only the bounded radio
- * startup enables timer delivery. Device INTx stays masked. */
+ * startup and receive service enable timer delivery. Device INTx stays masked. */
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
@@ -366,6 +366,11 @@ void air_bcm4360_result(void) {
                 U(x->checked_frames),U(x->beacons),U(x->beacon_fcs));
             console_printf("air-bcm4360: irq_polled=%u claimed=%u deferred=%u mask=%x stopped_reader=%x\n",
                 U(x->irq_polled),U(x->irq_claimed),U(x->irq_deferred),U(x->irq_mask),U(x->stopped_reader));
+            console_printf("air-bcm4360: rounds=%u dpc=%u processed=%u consumed=%u requests=%u target=%x refilled=%u live_tail=%x\n",
+                U(x->rounds),U(x->dpc_calls),U(x->processed),U(x->consumed),U(x->refill_requests),
+                U(x->refill_target),U(x->refilled),U(x->live_tail));
+            console_printf("air-bcm4360: first_count=%u first_refill=%u service_gate=%u more=%u service_ticks=%u\n",
+                U(x->first_count),U(x->first_refill),U(x->service_gate),U(x->service_more),U(x->service_ticks));
             console_printf("air-bcm4360: decoded=%u rejected=%u networks=%u visible=%u conflicts=%u rsn=%u psk_ccmp=%u service=%u snapshot=%u removed=%u\n",
                 U(networks.decoded),U(networks.rejected),U(networks.count),U(networks.visible),U(networks.conflicts),
                 U(networks.rsn),U(networks.psk),U(networks.published),U(networks.verified),U(networks.removed));

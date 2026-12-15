@@ -95,6 +95,8 @@ def verify_saved(root, expected, desktop):
             assert b"Saving the startup log before checking the card" in start
             assert b"air-bcm4360-checkpoint:" not in start
             assert b"Opening one receive window" not in final
+            assert b"Listening for beacons and servicing" not in final
+            assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
             if b"srvros.bcm4360=receive" in start:
                 assert b"Receive-only trial" in start
             assert final.count(b"air-bcm4360: timer_escape=1") == 1
