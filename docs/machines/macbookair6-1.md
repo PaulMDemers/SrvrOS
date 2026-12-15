@@ -1,5 +1,38 @@
 # MacBookAir6,1 — local bring-up
 
+## Two-buffer motion verified (2026-12-15)
+
+Release `1b95c5cfa277281b` on `3f7560d96`, session
+`session-000662b478ec76c0-00`, completed on the internal panel.
+The operator reported smooth motion with no visible tearing or flicker.
+The 180 images latched on frames 1046 through 1225. Surface zero
+returned on frame 1226 and remained live through frame 1229.
+All 181 transitions latched one refresh after arming. All 180 adjacent
+latch intervals were one frame. The flip counter advanced from 3 to
+184. The longest CPU draw and flush took 4,612 µs against a measured
+16,667 µs refresh period. The whole transaction took 3,076,173 µs.
+
+The two private ranges at 320 and 328 MiB used 2,112 graphics entries.
+The probe verified reverse restoration, both invalidations, full table
+comparison, all buffer guards, retirement of all 16 temporary CPU mappings
+and wake release. Both surfaces and staging stayed pinned until reset.
+The previous workspace files and both installed releases matched their
+saved copies. Ubuntu returned with no queued selection.
+
+This accepts the isolated animation on this unit. The normal desktop
+still uses the inherited framebuffer. The [Air presentation helper](../../kernel/src/drivers/air61_present.h)
+and [host test](../../tools/test_air61_present.c) exercise the existing
+presentation broker with simulated scanout. Two successive clients
+receive 5,464-byte linear rows. The helper packs each inactive surface
+at a 5,632-byte tiled stride. The test checks cross-tile updates, edge
+clipping, owner exit and refusal after a failed latch. It passes alongside
+`test-display-present` and under ASan and UBSan.
+
+The next native milestone is to run the broker under a bounded boot
+lease with actual hardware callbacks and verify two client lifetimes.
+Desktop sessions, concurrent input and storage, and suspend/resume
+remain outside this result. No ongoing GPU write authority follows.
+
 ## First visible flip verified and motion scope (2026-12-15)
 
 Release `ea5e457c46e3cad1` on `4f00dbd2b` completed on this Air,

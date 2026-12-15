@@ -10222,3 +10222,11 @@ build/tests/air61-motion-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c to
 test-air61-motion: build/tests/air61-motion-adapter$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_air61_motion.py
 test-core: test-air61-motion
+
+.PHONY: test-air61-present
+test-core: test-air61-present
+test-air61-present: build/tests/air61-present$(HOST_EXE)
+	$<
+build/tests/air61-present$(HOST_EXE): tools/test_air61_present.c kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h kernel/src/display_present.c kernel/include/srvros/display_present.h $(LIMINE_PROTOCOL_DIR)/.ready kernel/src/display_access.c
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c -o $@
