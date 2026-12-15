@@ -59,8 +59,9 @@ captures matched the initial capture byte for byte.
 Release `c7f76189dea11e04` (source `d78e24ddb`) passed two Home sessions
 on each Q35 boot path. On the Air, all five archived hashes matched and
 Home exited cleanly. The mouse on port 1 reported both directions on its
-8-bit wheel. The operator confirmed comfortable scrolling both ways in
-Settings with the pointer stationary. This accepts vertical wheel input
+8-bit wheel. The operator confirmed good scrolling in both Text and
+Settings, including comfortable movement in both directions with the
+pointer stationary in Settings. This accepts vertical wheel input
 on the Air with the YSPRINGTECH mouse. The automated Help check remains
 incomplete for this boot because the session did not record the Keyboard
 shortcuts page or its offsets.
