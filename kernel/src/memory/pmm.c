@@ -1,3 +1,4 @@
+#include "pmm_boot_dma.h"
 #include <srvros/console.h>
 #include <srvros/halt.h>
 #include <srvros/pmm.h>
@@ -99,6 +100,40 @@ static void bitmap_set(uint64_t frame, bool used) {
     }
 }
 
+/* One immutable pair per boot. Zero is never an admissible page.
+ * Keep RESERVED accounting intact, including across bulk range updates. */
+static uint64_t boot_command_frame, boot_receive_frame;
+
+static bool boot_dma_intersects(uint64_t first, uint64_t count) {
+    return boot_command_frame &&
+        ((boot_command_frame >= first && boot_command_frame - first < count) ||
+         (boot_receive_frame >= first && boot_receive_frame - first < count));
+}
+
+static bool boot_dma_pair(uint64_t command, uint64_t receive, bool install) {
+    if (!command || !receive || command == receive ||
+        command % PMM_FRAME_SIZE || receive % PMM_FRAME_SIZE) return false;
+    uint64_t a = command / PMM_FRAME_SIZE, b = receive / PMM_FRAME_SIZE;
+    uint64_t flags = irq_save();
+    bool valid = a < frame_count && b < frame_count && bitmap_get(a) && bitmap_get(b) &&
+                 frame_tags[a] == PMM_FRAME_RESERVED && frame_tags[b] == PMM_FRAME_RESERVED;
+    if (valid && install && !boot_command_frame) {
+        boot_command_frame = a;
+        boot_receive_frame = b;
+    }
+    bool held = valid && boot_command_frame == a && boot_receive_frame == b;
+    irq_restore(flags);
+    return held;
+}
+
+bool pmm_pin_boot_dma(uint64_t command, uint64_t receive) {
+    return boot_dma_pair(command, receive, true);
+}
+
+bool pmm_boot_dma_held(uint64_t command, uint64_t receive) {
+    return boot_dma_pair(command, receive, false);
+}
+
 static void mark_range(uint64_t base, uint64_t length, bool used) {
     uint64_t start;
     uint64_t end;
@@ -113,7 +148,7 @@ static void mark_range(uint64_t base, uint64_t length, bool used) {
 
     for (uint64_t address = start; address < end; address += PMM_FRAME_SIZE) {
         uint64_t frame = address / PMM_FRAME_SIZE;
-        if (frame < frame_count) {
+        if (frame < frame_count && (used || !boot_dma_intersects(frame, 1))) {
             bitmap_set(frame, used);
             set_frame_tag(frame, used ? PMM_FRAME_RESERVED : PMM_FRAME_FREE);
         }
@@ -193,6 +228,10 @@ static void print_bitmap_location_failure(struct limine_memmap_response *memmap,
 }
 
 void pmm_init(struct limine_memmap_response *memmap, uint64_t hhdm_offset) {
+    if (boot_command_frame) {
+        console_write("pmm: reinitialization with pinned DMA buffers\n");
+        halt_forever();
+    }
     if (memmap == NULL || hhdm_offset == 0) {
         console_write("pmm: missing Limine memory data\n");
         halt_forever();
@@ -383,6 +422,10 @@ void pmm_free_frame_range(uint64_t physical_address, uint64_t count) {
     }
 
     uint64_t flags = irq_save();
+    if (boot_dma_intersects(frame, count)) {
+        console_write("pmm: free intersects inherited DMA reservation\n");
+        halt_forever();
+    }
     for (uint64_t i = 0; i < count; i++) {
         if (!bitmap_get(frame + i)) {
             console_printf("pmm: double free frame=%u\n", frame + i);

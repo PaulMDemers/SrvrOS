@@ -105,7 +105,8 @@ static bool probe_model(const struct limine_smbios_response *smbios,
 
 void display_profile_init(const struct limine_smbios_response *smbios,
                           const struct limine_memmap_response *memmap, uint64_t hhdm) {
-    retina_pro = probe_model(smbios, memmap, hhdm, "MacBookPro11,2", sizeof("MacBookPro11,2") - 1);
+    retina_pro = probe_model(smbios, memmap, hhdm, "MacBookPro11,2", sizeof("MacBookPro11,2") - 1) ||
+        probe_model(smbios, memmap, hhdm, "MacBookPro12,1", sizeof("MacBookPro12,1") - 1);
     air61 = probe_model(smbios, memmap, hhdm, "MacBookAir6,1", sizeof("MacBookAir6,1") - 1);
     pro81 = probe_model(smbios, memmap, hhdm, "MacBookPro8,1", sizeof("MacBookPro8,1") - 1);
 }

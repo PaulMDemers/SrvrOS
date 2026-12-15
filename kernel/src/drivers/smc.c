@@ -19,7 +19,7 @@ static struct scheduler_wait_queue wake;
 static uint64_t due;
 static unsigned stage,expected_fans;
 static uint32_t pending_fan0;
-static bool initialized,working,stopping,battery_mode,pro81;
+static bool initialized,working,stopping,battery_mode,pro81,pro121,combined;
 enum battery_key { AC_BEGIN, PRESENT, CURRENT, VOLTAGE, REMAINING, FULL, SOC, AC_END };
 static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
     {"ACIN","flag",1},{"BBIN","flag",1},{"B0AC","si16",2},{"B0AV","ui16",2},
@@ -91,12 +91,13 @@ static bool target(void) {
         if(d->vendor_id==0x8086 && d->class_code==6 &&
            (d->device_id==0x9cc3 || d->device_id==0x8c4b || d->device_id==0x9c43 || d->device_id==0x1c49))pch=d->device_id;
     }
-    expected_fans=0;pro81=false;
+    expected_fans=0;pro81=false;pro121=false;
     for(uint64_t i=0;i<acpi_table_count();i++) {
         const struct acpi_table_info *t=acpi_table_at(i);
         if(t->signature[0]!='D' || t->signature[1]!='S' || t->signature[2]!='D' || t->signature[3]!='T')continue;
         const uint8_t *data=pmm_phys_to_virt(t->physical_address);
         if(gpu==0x1626 && pch==0x9cc3 && laptop_firmware_match(data,t->length))expected_fans=1;
+        else if(laptop_pro121_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro121=true; }
         else if(laptop_air61_display_match(gpu,pch,data,t->length))expected_fans=1;
         else if(laptop_pro_display_match(gpu,pch,data,t->length))expected_fans=2;
         else if(laptop_pro81_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro81=true; }
@@ -150,15 +151,15 @@ bool smc_lid_probe_read(uint8_t *closed) {
 static bool ready(void *arg) { (void)arg;return working && timer_ticks()>=due; }
 static bool transaction_boundary(void) { return transport.phase==SMC_IDLE || transport.phase==SMC_DONE; }
 static void fault(unsigned error) {
-    if(battery_mode) {
+    if(battery_mode || combined) {
         uint64_t f=lock();
         battery.value.state=BATTERY_SERVICE_FAULTED;
         battery.value.error=BATTERY_SERVICE_CONTAINMENT;
         working=false;unlock(f);
-        console_printf("smc-battery: fault=%u key=%s metadata=%u phase=%u status=%x\n",
+        if(battery_mode)console_printf("smc-battery: fault=%u key=%s metadata=%u phase=%u status=%x\n",
             (uint64_t)error,battery_keys[battery_key].name,(uint64_t)battery_metadata,
             (uint64_t)transport.failed_phase,(uint64_t)transport.status);
-        return;
+        if(!combined)return;
     }
     uint64_t f=lock();snapshot.state=SRV_SMC_FAULT;snapshot.flags=0;snapshot.error=error;snapshot.failures++;
 #ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
@@ -208,13 +209,22 @@ static void battery_reply(void) {
     }
     uint64_t f=lock();
     battery.value.state=BATTERY_SERVICE_ACTIVE;
-    battery_cache_publish(&battery,&sample,words[AC_BEGIN]!=0,words[AC_BEGIN]==words[AC_END],battery_began,now);
+    bool published=battery_cache_publish(&battery,&sample,words[AC_BEGIN]!=0,words[AC_BEGIN]==words[AC_END],battery_began,now);
     unlock(f);
-    due=timer_ticks()+150;
+    if(combined) {
+        /* One owner of the port pair. Return to F0Ac only after the trailing
+         * ACIN reply, never in the middle of a battery transaction. */
+        battery_mode=false;
+        due=timer_ticks()+100;
+        console_printf("pro121-power: generation=%u accepted=%u ac_start=%u ac_end=%u soc=%u voltage_uv=%u current_ua=%d remaining_uah=%u full_uah=%u error=%u\n",
+            sample.generation,(uint64_t)published,(uint64_t)words[AC_BEGIN],(uint64_t)words[AC_END],
+            (uint64_t)sample.relative_soc,sample.voltage_uv,sample.current_ua,
+            sample.remaining_capacity,sample.full_capacity,(uint64_t)battery.value.error);
+    } else due=timer_ticks()+150;
 }
 bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
     uint64_t f=lock();
-    if(!working || stopping || pro81 || snapshot.state!=SRV_SMC_ACTIVE || probe.state==SMC_PROBE_PENDING ||
+    if(!working || stopping || pro81 || pro121 || snapshot.state!=SRV_SMC_ACTIVE || probe.state==SMC_PROBE_PENDING ||
 #ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
        keyboard_trial.state==SMC_KEYBOARD_PENDING || keyboard_trial.state==SMC_KEYBOARD_LOCKED ||
 #endif
@@ -497,16 +507,18 @@ static void step(void) {
         snapshot.fan1_millirpm=expected_fans==2?smc_fan_millirpm(transport.result):0;
         snapshot.sampled_us=timer_monotonic_us();snapshot.samples++;
         snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;unlock(f);
-        stage=4;due=timer_ticks()+100;
+        stage=4;
+        if(combined)battery_mode=true;
+        else due=timer_ticks()+100;
     }
 }
 static void worker(void *arg) { (void)arg;for(;;) {
     if(!working) { scheduler_wait(&wake,ready,0);continue; }
     scheduler_wait_timeout(&wake,ready,0,due);if(ready(0))step();
 } }
-static void smc_start(bool read_battery) {
+static void smc_start(bool read_battery,bool with_power) {
     if(initialized)return;
-    initialized=true;battery_mode=read_battery;
+    initialized=true;battery_mode=read_battery;combined=with_power;
 #ifndef SRVROS_SMC_VM_FIXTURE
     struct smc_io io={0,status,data,command,argument};
     bool admitted=timer_reference_ready() && target();
@@ -515,10 +527,15 @@ static void smc_start(bool read_battery) {
     bool admitted=!read_battery && timer_reference_ready() && smc_vm_fixture_io(&io,&expected_fans) &&
         expected_fans && expected_fans<=2 && io.status && io.read && io.command && io.argument;
 #endif
-    if(battery_mode) {
+    if(battery_mode || combined) {
         battery_cache_begin(&battery,1);battery_metadata=true;
-        if(!admitted || !pro81) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;return; }
-    } else {
+        if(!admitted || !(combined?pro121:pro81)) {
+            battery.value.state=BATTERY_SERVICE_UNAVAILABLE;
+            if(combined) { snapshot.state=SRV_SMC_UNAVAILABLE;smc_print_status(); }
+            return;
+        }
+    }
+    if(!battery_mode) {
         snapshot.state=SRV_SMC_UNAVAILABLE;
         if(!admitted) { smc_print_status();return; }
         snapshot.state=SRV_SMC_STARTING;
@@ -527,13 +544,14 @@ static void smc_start(bool read_battery) {
     working=true;due=timer_ticks();
     if(!scheduler_spawn_io_service("smc",worker,0,ready)) {
         working=false;
-        if(battery_mode) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;battery.value.error=BATTERY_SERVICE_SPAWN; }
-        else { snapshot.state=SRV_SMC_UNAVAILABLE;snapshot.error=0x103; }
+        if(battery_mode || combined) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;battery.value.error=BATTERY_SERVICE_SPAWN; }
+        if(!battery_mode) { snapshot.state=SRV_SMC_UNAVAILABLE;snapshot.error=0x103; }
     }
     if(!battery_mode)smc_print_status();
 }
-void smc_init(void) { smc_start(false); }
-void smc_battery_init(void) { smc_start(true); }
+void smc_init(void) { smc_start(false,false); }
+void smc_pro121_power_init(void) { smc_start(false,true); }
+void smc_battery_init(void) { smc_start(true,false); }
 void smc_battery_status(struct battery_service_status *out) {
     if(out) { uint64_t f=lock();battery_cache_read(&battery,timer_monotonic_us(),out);unlock(f); }
 }

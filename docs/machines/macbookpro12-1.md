@@ -1,0 +1,829 @@
+# MacBookPro12,1 bring-up
+
+## 2026-12-14 · Ubuntu inventory and first console trial
+
+Branch `device/macbookpro12-1/bringup` starts at `4af521f9f` on main.
+Scope is the SMBIOS scale hint in `kernel/src/display_profile.c`, its host
+fixture and this record. The first native checkpoint is console, keyboard,
+USB enumeration and return to Ubuntu. See the native result below.
+
+Ubuntu 26.04.1 on firmware 186.0.0.0.0 reports board Mac-E43C1C25D4880AD6,
+an i5-5257U, 7.2 GiB usable RAM, Iris 6100 (8086:162b),
+and an internal 2560 × 1600 eDP panel. The proposed 2× hint gives a
+1280 × 800 logical desktop at panel resolution. It leaves the firmware
+mode alone. Check actual mode and scale before claiming Retina support.
+
+- Wildcat Point xHCI 8086:9cb1 hosts Apple 05ac:0273 on port 5.
+  Linux binds bcm5974 to interface 2. The SrvrOS xHCI trackpad parser
+  excludes this product. Capture and validate its report format separately.
+  Check the boot keyboard independently.
+- Internal Samsung AHCI 144d:a801, 113 GiB visible. Replacement history
+  unknown. Ubuntu is the recovery OS. Use a separate GPT/exFAT USB disk.
+- Cirrus Logic CS4208, Broadwell HDMI, BCM43602 Wi-Fi 14e4:43ba,
+  Bluetooth 05ac:8290 and FaceTime HD 14e4:1570 are Ubuntu observations.
+  No audio, brightness, power, wireless or GPU ownership changes here.
+
+Keep the complete Linux capture and per-unit volume identifier local.
+Follow the [Ubuntu device guide](../ubuntu-device-agent-setup.md) before booting.
+
+The exact-model host test passed at 2560 × 1600, including scale refusal
+below threshold, for another vendor and for a longer model identifier.
+The v7 RAM-root console stage passed QEMU GRUB chainload, keyboard case,
+Caps Lock, repeat and renderbench. This required restoring the missing
+release selection and validation in `tools/hardware_boot_smoke.py`.
+This console rehearsal does not attach the physical GPT workspace.
+
+### First native return · f9cbab44a38847a8
+
+The operator photo shows boot completion, the monitor echoing Hello123,
+xHCI device output, the RAM filesystem and an unmounted workspace.
+Ubuntu returned with the same installed payload and no pending GRUB selection.
+This demonstrates console input. It does not establish trackpad operation
+or desktop scaling.
+
+The operator confirmed the flash drive was unplugged for this boot.
+The visible mass-storage device was the empty Apple 05ac:8406 card reader.
+USB workspace discovery and persistence remain untested. Ubuntu detected
+the Phison 13fe:6700 after reconnection. The marker and all three starter
+files matched. Ubuntu's one-byte allocation bitmap warning is a separate
+offline filesystem check.
+
+Offline exfatprogs 1.3.2 flagged a bitmap length one byte over the minimum,
+then printed a clean summary. No fix was applied. The SrvrOS allocation
+and writable checks at `/work` both passed with six files, 11 clusters,
+no leaks, mismatches or errors and zero writes. Retry the installed
+console with the prepared drive attached before changing any USB code.
+
+### Second console return · f9cbab44a38847a8
+
+The second photograph again shows only the RAM disk and no mounted
+workspace. Ubuntu saw the Phison before the trial, but its return boot
+also lacked a Phison enumeration. The empty Apple reader was present.
+This leaves detection across reboot unresolved. The native boot did
+not reach an exFAT mount of the intended drive. Compare an Ubuntu-only
+restart with the same drive and port before attributing this to xHCI.
+
+### Hub trial · f9cbab44a38847a8
+
+Ubuntu detected both devices through a Genesys Logic 05e3:0608 hub on
+root port 2. The Phison on downstream port 1 and Realtek 0bda:c811 on
+port 2 negotiated 480 Mbit/s. All six files matched the pretrial backup.
+This changes both the root port and the USB path. It does not isolate
+the original connection issue. The operator confirmed the workspace mounted in SrvrOS. Ubuntu
+returned with the same topology and release. All six files still matched
+the pretrial hashes with no additional files. The console profile has no
+automatic log capture. A native file read, write persistence and clean
+unmount were not independently verified. The direct port remains unresolved.
+
+### Desktop return and trackpad scope
+
+The operator launched the desktop successfully from the console on
+`f9cbab44a38847a8` and used hotkeys to return. The physical mode and
+scale were not measured. All six USB files matched on return.
+
+Next scope is capture only for Wellspring 9 ISO 05ac:0273 revision 0622.
+The observed full-speed configuration is 141 bytes with five interfaces.
+Interface 1 is the keyboard. Interface 2 is a boot mouse with interrupt
+IN 0x83 (64 bytes, 1 ms). Use the [Linux bcm5974 wire format](https://github.com/torvalds/linux/blob/master/drivers/input/mouse/bcm5974.c)
+for Type 4. Validate contact, lift, multiple fingers, button and concurrent
+keyboard reports before admitting pointer input. This touches the xHCI
+trackpad path, Apple report decoder and diagnostic capture and collector.
+
+Capture candidate `2836b541caeff77e` passed the decoder, report collector,
+xHCI and exact staged GPT VM checks. The VM saved a checksummed report,
+unmounted and halted. Replay and read-only checks refused as expected.
+QEMU had no Apple trackpad, so hardware coverage was incomplete by design.
+The candidate remains capture-only pending a physical run.
+
+### Type 4 capture · 2836b541caeff77e
+
+Run `921394b7727d2164` returned a valid checksummed USB report and
+completion marker. Of 208 reports, 200 had contact, 48 had the physical
+button down, and four transitions lifted all contacts. Peak contact count
+was two. Zero malformed frames, transfer errors or dropped keyboard reports.
+The built-in keyboard check passed. Ubuntu verified the previous six files
+and the installed recovery image. The physical fixture covers 76-byte
+single-contact and button reports and a 106-byte two-contact report.
+
+Next scope is the pointer trial for this exact USB identity. Check motion,
+physical button edges, drag, keyboard coexistence and clean desktop exit.
+Scrolling, taps and gesture policy remain outside this trial.
+
+Pointer candidate `3f047b8c9f976025` passed native-frame replay on the
+host, modeled xHCI press, motion and lift, pointer and mouse tests, and
+the exact GPT QEMU save, replay and read-only checks. QEMU exercised
+desktop exit but has no Apple trackpad. Physical pointer behavior is pending.
+
+### Basic pointer return · 3f047b8c9f976025
+
+Run `1c9da9f022eff3b5` passed the desktop exit and keyboard checks. The
+operator confirmed normal basic pointing and observed no two-finger scroll.
+The pointer-only profile recorded 2,688 reports, up to two contacts,
+1,478 motion events and 28 button edges. No malformed reports, transport
+errors, pointer cancellations, queue overflows or dropped keys occurred.
+The profile did not enable scroll translation.
+
+Next scope is opt-in gesture handling on this same revision and endpoint.
+Check two-finger scrolling, light taps and typing suppression independently.
+
+Candidate `733a83c5dbfc6f94` enables the existing gesture pipeline for
+the validated Type 4 device. The host xHCI regression exercised both scroll
+directions with no unintended tap and preserved pointer-only behavior.
+The exact staged GPT rehearsal passed desktop exit, USB report save, halt
+and replay/read-only refusal. Native scrolling and tap feel remain pending.
+
+### Gesture return · 733a83c5dbfc6f94
+
+The operator confirmed two-finger use and keyboard behavior. The saved
+report contains 472 scroll events and 113 typing-suppressed frames across
+2,001 reports with zero malformed reports, transport errors or dropped
+keyboard input. Desktop exit passed. The final text field was empty, so
+the formal keyboard and dependent gesture checks remain INCOMPLETE.
+No primary or secondary tap or broad-contact suppression was recorded.
+These remain unverified. The earlier dedicated keyboard check passed.
+
+Next check is the full v53 desktop on the hub, including ordinary Text
+save/reopen, scrolling, keyboard use, screenshot and clean workspace exit.
+Keep audio, brightness, battery probing and networking off for this run.
+
+### Desktop candidate · 8339b6bb67a0f77e
+
+A focused two-boot KVM rehearsal on disposable GPT exFAT media saved
+Text and a BMP screenshot, reopened the 15-byte file after reboot and
+exited cleanly twice. The final image and both session logs were checked
+separately after the runner stopped before writing its summary. The
+concurrent-copy smoke test timed out awaiting Text save. Concurrent I/O
+and native desktop persistence remain unverified.
+
+### Native desktop return · 8339b6bb67a0f77e
+
+The operator confirmed general desktop use. The firmware framebuffer was
+2560 × 1600. Four verified snapshots include desktop exit after 4,598
+frames. The trackpad recorded 7,951 reports, 1,781 scroll events and
+zero malformed reports or transport errors. No tap was recognized.
+
+Text logged a successful save. Ubuntu found two identical six-byte files
+on the USB workspace. All 15 pre-existing files outside the SrvrOS metadata
+sidecar retained their hashes. The updated sidecar lists both files and
+the new logs. No screenshot was found. Reopen, screenshot, scale and
+post-snapshot USB unmount remain unconfirmed.
+
+Of 32 collector flags, 28 were scheduler records with invalid=0 and
+reason=0, and two were tap rejections for duration and physical click.
+Two Terminal close requests ended with surface-copy warnings after
+Terminal reported successful exit. Both child statuses were zero.
+Retain these warnings for follow-up. Ubuntu returned with the current
+and recovery releases verified. The Ubuntu CPU package reached its
+reported 105 °C critical threshold and recorded throttling. This profile
+did not sample native temperature. Prioritize read-only thermal monitoring
+before further load testing.
+
+### Read-only temperature and fan trial
+
+The i5-5257U (family 6, model 0x3d, stepping 4) is covered by the
+existing Intel thermal reader. The captured 35,326-byte DSDT identifies
+APP0001 with I/O at 0x300–0x31f. Ubuntu applesmc reports one fan.
+The new SMC match requires Iris 6100 8086:162b, LPC 8086:9cc3, the DSDT
+checksum and full-table fingerprint. Only FNum and F0Ac metadata and
+reads are needed. A different fan count stops the reader. Optional SMC
+probes are refused and the firmware retains fan control.
+
+Stage the basic desktop with `--desktop-basic --desktop-sensors` and
+the unit's desktop volume. This uses the existing System → Sensors view
+and USB snapshot log. Check core and package, both thermal indicators,
+one fan RPM and sample ages. Compare advancing sample counters at exit.
+No stress workload. A VM should show unavailable sensors.
+
+Candidate `e56a985f697aa390` passed the local DSDT match and refusal
+tests, SMC transport/service, thermal decoding, workspace logging and
+basic boot profile tests. Exact-stage KVM opened System with both
+providers unavailable and zero fan transactions, saved the exit snapshot
+and unmounted cleanly. Native sensor readings remain unverified.
+
+### Native sensor return · e56a985f697aa390
+
+Read-only CPU and single-fan monitoring verified on this firmware. Both
+counters reached 43 samples in 43.6 seconds. All six saved snapshots
+were fresh, with boot core 57–68 °C, package 58–68 °C and fan
+6,196–6,200 RPM. None showed a thermal limit or critical flag. The
+controller completed 46 transactions with zero failures, fan control
+disabled. System → Sensors was visible in the saved 1280 × 800 screenshot
+with 58 °C core, 59 °C package, 105 °C reference, 820 ms CPU sample age
+and 6,196 RPM. The screenshot and exit snapshot survived Ubuntu return.
+
+The three collection flags were scheduler records with invalid=0 and
+reason=0. All 21 prior USB files outside the metadata sidecar retained
+their hashes. Both EFI payloads verified. This short trial establishes
+visible reporting and refresh. It does not establish sustained cooling
+behavior, fan response over a range of speeds or sensor calibration.
+
+### Read-only battery and AC trial
+
+A Linux applesmc comparison captured three samples each on AC, unplugged
+and reconnected. ACIN agreed with ADP1 both before and after every sample.
+BBIN was set. B0AV was 12.102–12.592 V, B0FC 6,600 mAh and B0RM
+6,571–6,587 mAh. BRSC reported 99–100%. Keep that gauge separate from
+BAT0, which also reported 103% on this unit. Signed B0AC reached −4.608 A
+on battery. Negative current also occurred with AC present, so charger
+presence must come from ACIN independently of charge direction.
+
+The opt-in `--pro121-power` desktop uses the exact one-fan firmware gate
+and leaves the original CPU/fan trial unchanged. One SMC worker alternates
+F0Ac with complete battery groups, validates key metadata and rejects an
+AC change within a group. It publishes through the cached battery interface.
+No fan, charge or power settings are changed. No AML or EC runtime is
+requested. A transport fault stops both SMC readers. The CPU temperature
+reader is independent.
+
+Start on AC, open System → Sensors, then disconnect and reconnect only the
+charger. Allow ten seconds in each state. Check the menu AC indicator and
+battery detail independently, plus CPU and fan freshness. Exit promptly
+on a thermal warning. Require three consecutive accepted samples per phase,
+negative current on battery and a quiesced SMC worker in the exit log.
+
+Candidate `27b8f5100c44ad00` passed the combined reader, battery cache,
+firmware, thermal, workspace and basic profile tests. Exact-stage KVM
+reported unavailable CPU and SMC providers, zero SMC transactions, no
+power samples, a quiesced worker and a clean USB exit. Native battery and
+charger transition testing remains pending.
+
+### Native power return · 27b8f5100c44ad00 · first session
+
+The 41.5-second session recorded 37 consecutive accepted battery groups
+with both ACIN reads set in every group. The SMC reported 100%, 6,600
+of 6,600 mAh, 12.616–12.630 V and 0 A. Two saved screenshots ten seconds
+apart show AC · 100% and 100% · On AC power in System → Sensors. The
+operator confirmed the charger remained connected throughout. This is
+the AC baseline. Charger transitions await a separate run.
+
+CPU readings were 63–70 °C across five snapshots with no thermal warning.
+Fan readings fell from 1,440 to 1,298 RPM. The desktop reported physical
+2560 × 1600, logical 1280 × 800 and scale 2. The SMC worker stopped at
+a transaction boundary with zero reported failures. The exit snapshot,
+screenshots, prior USB files except the metadata sidecar, and installed
+current and recovery releases were verified after Ubuntu returned.
+
+### Native charger cycle · 27b8f5100c44ad00 · second session
+
+The operator disconnected and reconnected MagSafe. All 16 battery groups
+were accepted. Both ACIN reads agreed each time, with four on AC, eight
+unplugged and four back on AC. Current direction lagged the first change
+by one sample. Seven consecutive unplugged readings showed −0.910 to
+−0.876 A. After reconnection the current went from −0.930 A through zero
+to +0.282 and +0.286 A. The gauge stayed at 100%. The change in AC state
+and the return to charging are verified in the logs. This run did not
+capture the on-screen transition or a Sensors page visit.
+
+The three saved snapshots showed fresh CPU and fan readings, 60–70 °C
+and 1,288–1,304 RPM, without thermal flags. The desktop exited and the
+SMC worker quiesced with zero reported failures. The collector flagged
+no issues. All 32 prior files outside the metadata sidecar and both
+installed boot payloads verified on Ubuntu return.
+
+### Attended display brightness trial
+
+The built-in eDP panel uses Ubuntu intel_backlight. Three read-only
+observations during a manual adjustment showed CPU control and duty zero,
+PCH control 0xc0000000, and PCH period/duty 0x056c056c → 0x056c052b →
+0x056c056c. The low field matched actual_brightness 1388 → 1323 → 1388.
+This unit uses period 1388 and the PCH override route.
+
+The separate `--pro121-brightness` profile retains the combined read-only
+sensor and charger readers. Display admission requires the captured DSDT,
+GPU 00:02.0 8086:162b revision 09 with subsystem 106b:013f, LPC
+00:1f.0 8086:9cc3 and an enabled memory BAR. The CPU PWM page is
+read-only. Only the PCH duty register is written. Binding performs no
+write. Each operation checks the route, period and nonzero in-range duty.
+A mismatch or failed readback disables further writes. The desktop exit
+path restores the original raw duty while the provider remains valid.
+
+Keep AC and USB attached. In Settings → Devices, scroll to Display
+brightness and note the initial percentage. Try 40% then 75% and
+confirm the panel visibly dims and brightens. If the slider is unavailable,
+record that result and exit. A screenshot documents the UI and cannot
+show the physical brightness. Use F10, End, Enter, wait for the saved
+diagnostics and USB unmount, then reboot. Check the provider startup,
+requested and returned percentages, exit duty, restoration and SMC stop
+in the matching session. Keep physical confirmation separate from readback.
+
+Candidate `f2a449a575cfe1d7` passed the 5–100% host sweep and readback
+and restoration failure tests. A local simulation with the captured DSDT
+verified mapping permissions, identity and route refusal, 40% then 75%
+and restoration to 1323. Exact-stage KVM rejected the mismatched display,
+Settings returned unavailable, no PWM writes occurred and the test volume
+unmounted cleanly. Native panel response and restoration remain pending.
+
+### Native brightness return · f2a449a575cfe1d7
+
+The operator confirmed visible changes across the range. All 227 requests
+matched the panel register readback, covering 92 distinct percentages
+including 5% and 100%. The initial duty was 276 of 1388 (20%). After the
+last request at 13% (180), the driver restored and verified the exact
+initial duty before Ubuntu booted. This confirms session-only behavior.
+No new screenshot was recorded.
+
+All four saved sensor snapshots were fresh, with CPU readings of 62–65 °C
+and no thermal flags. All 23 battery groups were accepted. The SMC worker
+stopped cleanly. Six scheduler records with invalid=0 and reason=0 and
+one trackpad tap rejected for duration accounted for all seven flags.
+The four logs, 35 pre-existing USB files outside the metadata sidecar
+and both installed EFI releases verified on Ubuntu return.
+
+### Built-in speaker and volume trial
+
+Ubuntu reports the analog HDA controller at 00:1b.0, 8086:9ca0 revision
+03 with subsystem 8086:7270. The separate 00:03.0 HDMI controller is
+outside this trial. Codec 0 is CS4208 1013:4208, subsystem 106b:7b00,
+revision 0x100300. The firmware pin defaults and live Linux dump agree.
+
+| Output | Pin | DAC | Default |
+| --- | --- | --- | --- |
+| Main speakers | 0x12 | 0x03 | 0x90100110 |
+| Bass speakers | 0x13 | 0x04 | 0x90100112 |
+| Headphone jack | 0x10 | 0x02 | 0x002b4020 |
+
+The captured GPIO 0 is enabled and configured as an output, high on
+speakers. The dedicated `--pro121-audio` profile checks the captured
+firmware, chipset and analog PCI identity before controller setup. The
+codec checks include the revision, three pin defaults, connections,
+capabilities and headphone detection before codec writes. Audio starts
+muted. Playback requires a user action. Power, fan and brightness support
+remain enabled. The brightness trial restores its starting duty on exit
+when the route remains valid.
+
+For the first attended trial leave the jack empty. Use Settings → Devices,
+select Speakers, start at 10% and use Test sound. Allow two seconds for
+each test to finish. If comfortable repeat at 25%, then 0% for silence.
+Stop if distorted. Compare the audible results with accepted requests,
+completed test counts, output, jack status and errors in the exit log.
+An unavailable provider is diagnostic evidence. No physical headphone,
+microphone, HDMI or separate bass-channel acceptance is implied.
+
+Release `8cf7b4c9bb49552a` passed simulated speaker and headphone routing,
+jack changes, invalid codec refusal, volume, mute and PCM tests. The
+exact staged KVM guest refused audio on unmatched firmware, started no
+tones and saved diagnostics before unmount. The operator has speakers
+only for this trial. Native playback and physical jack response remain
+unverified.
+
+### Native built-in speaker return · 8cf7b4c9bb49552a
+
+The operator confirmed audible volume changes. The CS4208 completed all
+five speaker tests at 25%, 72%, 8%, 92% and 47%, in that order. Audio
+returned ready on speakers at 47%, with no pending operation or reported
+error. Jack sense reported disconnected. No test ran at 0%, so the full
+replay checklist remains incomplete. Zero-volume silence and physical
+headphone switching remain unverified. No screenshot was saved.
+
+The four collector flags were three scheduler records with invalid=0 and
+reason=0 and one tap rejected for duration. All 24 battery groups were
+accepted. CPU readings ranged from 59–66 °C across four fresh snapshots
+without thermal flags. The desktop exited with panel duty unchanged at
+276, and the SMC worker stopped cleanly. Four logs, 39 pre-existing USB
+files outside the metadata sidecar and both installed boot payloads
+verified on Ubuntu return.
+
+### Internal Wi-Fi · BCM43602 inventory
+
+The internal PCIe endpoint at `03:00.0` is `14e4:43ba` revision 1 with
+Apple subsystem `106b:0133`. The earlier speaker boot saw BAR0 at
+`0xc1400000`. Ubuntu reports a 32 KiB BAR0 and a 4 MiB BAR2 at
+`0xc1000000`. Its brcmfmac driver identifies BCM43602/1. The active
+Ubuntu connection used a separate Realtek USB adapter.
+
+The installed generic station image `brcm/brcmfmac43602-pcie.bin`
+matches Ubuntu's reported version 7.35.177.61 and FWID 01-ea662a8c.
+The decompressed file has 635449 bytes and SHA-256
+`bf4cfc23ee952a3d82ef33a0f5f87853201c98f1bed034876a910f354f37862d`.
+Ubuntu reported missing model-specific firmware and optional board and
+regulatory files. This observation does not establish which board data
+SrvrOS will require. No firmware is bundled with this trial.
+
+Stage with `tools/hardware_boot.py stage --desktop-volume UUID --pro121-wifi-inventory`.
+This adds `srvros.bcm43602=inventory` to the speaker profile. The probe
+requires the captured platform, PCI layout and D0 power state. It disables
+bus mastering and waits for pending transactions, then temporarily selects
+ChipCommon and enumeration ROM pages through PCI config offset 0x80.
+It reads at most 512 ROM words, checks restoration of the selector and
+memory decode, leaves bus mastering off and removes its temporary mapping.
+It performs no MMIO writes, firmware upload, scan or association.
+See Linux brcmfmac's [PCI window access](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c)
+and [component enumeration](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c).
+
+Run `make test-bcm43602-probe` for simulated guard, cleanup and parser
+tests. After an attended desktop exit, run
+`python3 tools/bcm43602_inventory.py --release RELEASE SESSION/boot.log`.
+Inspect the ChipCommon, D11, PCIe2 and ARM CR4 regions before planning
+firmware startup. Preserve the raw log on any refusal or parsing error.
+
+### Native BCM43602 inventory · 1f1a2add3dc7b707
+
+The endpoint reported chip ID register `0x1601aa52` (43602 revision 1)
+and ROM at `0x1810b000`. The 81 words yielded 11 component records.
+The four expected cores reported these first slave regions.
+
+| Core | Revision | Base | Master wrapper |
+| --- | ---: | --- | --- |
+| ChipCommon | 48 | `0x18000000` | `0x18100000` |
+| D11 | 49 | `0x18001000` | `0x18101000` |
+| ARM CR4 | 7 | `0x18002000` | `0x18102000` |
+| PCIe2 | 9 | `0x18003000` | `0x18103000` |
+
+The probe restored the original selector `0x18001000` and memory decode,
+confirmed bus mastering disabled and removed the mapping. The desktop
+exited and all four logs verified. The replay fixture contains only the
+probe lines. Firmware execution, radio operation and networking remain
+untested. Verify the CR4 memory layout and board data requirements
+before writing a firmware image.
+
+### BCM43602 layout verification scope
+
+Use the captured Pro12,1 component map to check CR4 bank sizes and
+ChipCommon board storage indicators before attempting firmware startup.
+Changes are limited to the opt-in probe, staging, offline replay and tests.
+No companion pin changes or changes to the BCM4331 or USB drivers.
+
+The first native ROM gives CR4 port 1 regions at zero (640 KiB),
+`0x180000` (512 KiB) and `0x200000` (448 KiB). Starting at the
+[Linux BCM43602 RAM base](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c),
+the latter two describe a candidate 960 KiB range ending immediately
+before `0x270000`. Exclude the zero-based region. BAR2 exposes 4 MiB
+of address space and does not measure physical RAM. The pinned station
+image lacks the RAM-size override at offset `0x6c`. Its 635449 bytes
+would end immediately before `0x21b239`, leaving 347587 bytes before
+the candidate final word at `0x26fffc`. This is a bounds calculation,
+not authorization to use the remainder as scratch space.
+
+On this Ubuntu boot the generic station image initialized without an
+external board text file, CLM blob or TXCAP blob. No matching brcmfmac
+EFI nvram variable was present. Linux treats these files as optional in
+[PCIe setup](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c)
+and checks [fallback NVRAM sources](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/firmware.c).
+Use the generic station image as the initial candidate for this exact
+unit. Do not substitute another board's calibration, fabricate regulatory
+data or assume all channels are available. Boot success alone cannot
+identify the calibration source. Linux also handles BCM43602 banks 5
+and 7 and the internal memory core separately during firmware startup.
+Those operations are outside the layout trial.
+
+Stage with `python3 tools/hardware_boot.py stage --desktop-volume UUID --pro121-wifi-layout`.
+This adds `srvros.bcm43602-layout=trial` to the inventory boot. Only this
+profile maps BAR0 writable. Once the captured CR4 descriptors match, it
+reads ChipCommon capabilities and SROM control, saves the CR4 bank
+selector, selects each bank twice and restores the selector. The only
+device MMIO writes target the selector. It does not read OTP contents,
+map BAR2, change power or reset state, load firmware or start the radio.
+Replay with `python3 tools/bcm43602_inventory.py --require-layout --release RELEASE SESSION/boot.log`.
+Require consistent bank data across passes, an independent 960 KiB sum
+and verified selector, mapping and PCI cleanup. Storage presence bits
+alone cannot validate calibration contents.
+
+### Native layout return · 670d18c455a7ca3b
+
+The 81 ROM words matched. ChipCommon capabilities were `0x58680009`.
+SROM control `0x25` has both SROM and OTP presence bits set. Contents
+and calibration source remain unknown. CR4 capability and bank selector
+both read zero. The probe stopped before any bank writes. The PCI window,
+memory decode, DMA fence and unmap checks passed. Keep this as an
+incomplete measurement. The 960 KiB figure still comes from the ROM.
+
+### Halted CR4 diagnostic
+
+[Linux brcmfmac](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c)
+places CR4 in a passive state before sizing memory. The preceding
+capture did not include the wrapper state, so it cannot establish why
+the capability register read zero.
+
+Stage with `python3 tools/hardware_boot.py stage --desktop-volume UUID --pro121-wifi-halted`.
+This separate profile uses `srvros.bcm43602-layout=halted`. It requires
+the prior CR4 descriptor sequence and inspects the master wrapper at
+`0x18102000`. A running core, busy reset status or unknown control bits
+stop the trial before wrapper writes. With reset already asserted, it
+sets the clock and halt bits and checks readback before temporarily
+releasing reset. It keeps the CPU halted for bank enumeration and
+attempts to reassert reset before restoring the original control value.
+It does not reset D11, upload firmware, touch bank power or enable DMA.
+Require the reset and control restoration record in addition to the
+bank, PCI and mapping checks. Use the same `--require-layout` replay.
+
+### Native halted CR4 return · 9e95872323f7043b
+
+The wireless core started in reset with control and status zero. With
+the CPU halted and reset released, capability `0x2544` reported eight
+banks. Both passes agreed across 16 reads. Banks 0–4 and 6 reported
+128 KiB each. Banks 5 and 7 reported 96 KiB each. The sum of 983040
+bytes (960 KiB) confirms the ROM-derived span `[0x180000, 0x270000)`.
+The selector returned to zero, reset and control were restored, PCI
+window and memory decode were restored, DMA remained fenced and the
+temporary mapping was removed. The fixture preserves only the new
+register lines alongside the unchanged inventory fixture.
+
+ChipCommon again reported SROM control `0x25`. Both presence bits are
+set. No contents were read. The pinned Ubuntu station image fits with
+347587 bytes before the last word. The evidence supports trying that
+image without an external board file on this unit. Firmware startup,
+calibration source, regulatory operation and network access remain
+unverified. No image was loaded in this trial.
+
+### BCM43602 station firmware startup trial
+
+The dedicated `--pro121-wifi-start` profile adds `srvros.bcm43602-fw=start`
+to inventory. It stages only a local copy of the Ubuntu station image in
+the private release initramfs. Keep the staged archive and EFI copy local.
+The base initramfs and the repository contain no added firmware. Staging,
+release verification and the kernel check the exact length and digest
+recorded above. Other profiles cannot request startup through layout flags.
+
+The trial follows the [brcmfmac PCIe startup sequence](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c).
+Require the captured endpoint, board status, CR4 in reset, exact bank
+registers and matching D11, PCIe and internal memory descriptors. Mask
+legacy interrupts and keep PCI bus mastering disabled. Use the reset
+vector page and only the measured TCM span of BAR2. The trial holds D11
+in reset for download, sets bank power-down controls 5 and 7 to zero,
+copies the image with zero padding of the final partial word, clears
+the final shared pointer and verifies the transfer before activation.
+No board text, artificial calibration, credentials or channel data are
+injected. Firmware may initialize internal hardware autonomously.
+No host DMA buffers, ring setup, network commands or traffic tests.
+
+On return collect the exact desktop session and run
+`python3 tools/bcm43602_inventory.py --require-startup --release RELEASE SESSION/boot.log`.
+Require a fresh, aligned in-range pointer within 100 polls at 50 ms,
+a stable shared header with protocol 5–7, and bounded mailbox and ring
+information addresses. Require the reset, PCI and unmap checks too.
+Firmware RAM and power controls are volatile and are not rolled back.
+The host attempts to leave CR4, D11 and internal memory in reset.
+A timeout or cleanup failure is incomplete. Preserve the boot log.
+
+| Last phase | Operation reached |
+| --- | --- |
+| 0 | Mapping BAR2 pages |
+| 1 | Checking halted CPU and PCI command |
+| 2 | Holding D11 and preparing banks |
+| 3 | Upload and readback |
+| 4 | Resetting internal memory |
+| 5 | Installing vector and holding CPU in reset |
+| 6 | Releasing CPU |
+| 7 | Waiting for and validating the firmware response |
+
+### Native startup return · 6972378354ce1ea3
+
+Failed before the desktop. The operator reported an unexpected restart.
+All USB hashes were unchanged. The early PCI probe precedes USB logging,
+so there is no proof which stage ran or whether the card executed code.
+Ubuntu initialized the adapter on return. Do not infer a thermal event,
+firmware fault or successful teardown from this return.
+
+### BCM43602 upload isolation
+
+Stage with `python3 tools/hardware_boot.py stage --desktop-volume UUID --pro121-wifi-copy`.
+This uses `srvros.bcm43602-fw=copy` on its own. CR4 is taken out of
+reset under CPU halt for the verified bank check. The transfer maps only
+TCM, holds D11 in reset, prepares banks 5 and 7, writes and reads back
+the pinned station image and clears the final shared word. It skips the
+internal memory restart, reset vector mapping and firmware launch.
+The probe attempts CR4 and D11 reset and checks mapping and PCI cleanup.
+Device RAM and bank power changes are volatile and are not rolled back.
+
+Record the screen from boot selection through desktop entry. If the
+machine restarts, preserve the last visible message and do not retry.
+These markers identify the next operation, not proof of its completion.
+
+| WIFI | Check |
+| --- | --- |
+| 01 | Platform and firmware identity |
+| 02 | PCI fence, CR4 reset and bank verification |
+| 03 | Map the TCM span |
+| 04 | Hold D11 in reset |
+| 05 | Prepare banks 5 and 7 |
+| 06 | Write the image |
+| 07 | Clear final word and verify readback |
+| 08 | Report transfer result and begin cleanup |
+| 09 | Report cleanup result and continue boot |
+
+On return use `python3 tools/bcm43602_inventory.py --require-copy --release RELEASE SESSION/boot.log`.
+Only a verified transfer and teardown qualify. A passing copy does not
+establish firmware execution or shared memory readiness.
+
+### Native upload return · b6a15200a3a1f1fe
+
+All nine markers appeared in the boot log. The 635449-byte station image
+passed readback while the wireless CPU was halted. CR4 reset, D11 reset,
+PCI window and decode restoration, DMA fence and unmapping passed.
+The operator reached the desktop and the exit snapshot verified. The
+transfer is now confirmed on this unit. The first startup failure remains
+unlocalized because upload-only mode also changes the mapping and timing.
+
+### Instrumented startup follow-up
+
+Use the existing `--pro121-wifi-start` profile with the updated kernel.
+The first seven markers follow upload verification, with the vector
+page mapped as well. Record from boot selection. If a restart occurs,
+report the last marker and message and return to Ubuntu without retrying.
+The host avoids accessing card RAM after reset during cleanup. The
+volatile image and vector are left in place with the card held in reset
+on successful teardown. No change to DMA fencing or networking scope.
+
+| WIFI | Operation |
+| --- | --- |
+| 08 | Readback passed, restart internal memory |
+| 09 | Install the wireless CPU vector and assert reset |
+| 10 | Release the wireless processor |
+| 11 | Poll for a stable shared header |
+| 12 | Report response status and stop the wireless cores |
+| 13 | Report the combined startup and cleanup result |
+
+Only the saved session passing `--require-startup` qualifies. The last
+marker alone cannot prove success. Markers 11 and 12 have no deliberate
+delay while firmware is running.
+
+### Native controlled firmware startup · cf599ed5e6a4cd48
+
+Passed once on this unit. The verified station image started without an
+external board file. The shared pointer appeared on poll 8 (eight 50 ms
+waits). The header at `0x1de30c` reported flags `0x20005`, protocol 5,
+mailboxes `0x269ff8` and `0x269ffc`, and ring information at `0x269b88`.
+The fields were stable on reread. These addresses describe this boot
+only. Discover and validate them again on every boot.
+
+All 13 markers and the final teardown records were present. The wireless
+cores stopped, CR4 reset and control were restored, DMA remained fenced
+and the mappings were removed. The desktop exited cleanly. The first
+failed startup remains unexplained. The new replay fixture stores only
+the two firmware response lines. No ring contents, host DMA, scan,
+association or packet exchange were tested. Inspect the protocol-v5
+ring descriptors with bus mastering disabled before enabling transfers.
+
+### BCM43602 protocol-v5 ring and mailbox trial
+
+Stage locally with `python3 tools/hardware_boot.py stage --desktop-volume UUID --pro121-wifi-rings`.
+The separate `srvros.bcm43602-fw=rings` mode runs once between startup
+and reset. The trial adds marker WIFI 11A. Keep recording from the boot
+menu as in the startup trial. The normal desktop exit saves diagnostics.
+A partial capture or a shutdown timeout must be kept as incomplete.
+
+The implementation uses the [Linux brcmfmac PCIe protocol layout](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c).
+For the observed v5 image, the low 16 bits at ring-info offset 52 give
+the submission count including two common submissions. Subtract two to
+obtain flow capacity. There are three common completions. Inspect the
+16-byte descriptors in order for control submission, RX posting, control
+completion, TX completion and RX completion. The four device index
+arrays use 4-byte slots with 16-bit indices. Unconfigured descriptors
+can have zero geometry. This does not establish a usable DMA queue.
+
+Recheck the previous native header addresses before binding. Reject
+unbounded or overlapping regions, changing metadata, nonempty common
+indices, populated DMA addresses or an unexpected PCI command register.
+Take two snapshots. Host memory addresses are never installed. Neither
+queue contents nor queue indices are written. Bus mastering remains off.
+Only when the interface validates and both mailboxes are empty, post one
+host D3 notification in device RAM, signal PCIe2 revision 9 via two
+SBMBX writes and poll for up to 100 ten-millisecond intervals. Require
+the card to consume the request and return only the D3 acknowledgment.
+Clear that response and check the fence again. The trial does not put
+the PCI function into D3, request association or send network frames.
+It attempts the same core reset and PCI cleanup on error as on success.
+
+Replay with `python3 tools/bcm43602_inventory.py --require-rings --release RELEASE SESSION/boot.log`.
+Preserve the raw table, queue lines and mailbox result even on refusal.
+A successful exchange proves this one power-management message only.
+The ordinary DMA-backed command and data paths are outside this trial.
+
+### Native v5 ring inspection and mailbox return · 131168bdfa4734f6
+
+Passed on this unit. The shared header appeared on poll 8. Ring info at
+`0x269b88` reported 42 submissions (two common plus 40 flow slots) and
+v5 uses three completions. The descriptor table began at `0x269bc0`.
+Submission write/read arrays began at `0x269e90` and `0x269f38`,
+completion write/read arrays at `0x269fe0` and `0x269fec`. All five
+common descriptors had zero tag, geometry and host address. Their
+indices were zero on both samples. These are inactive queues.
+
+PCI command was `0x0006` on entry. The probe disabled bus mastering
+before device access and verified the fence during messaging and exit.
+Both mailboxes started empty. On the first 10 ms poll the request was
+consumed and the response was exactly 1. Clearing the acknowledgment,
+stopping the cores, restoring reset and removing the mappings succeeded.
+This establishes a single shutdown exchange. Ordinary ring messages,
+DMA transfers and network operations remain untested. The replay
+fixture adds only the nine ring and mailbox lines to the startup data.
+
+### Fenced control descriptor rehearsal
+
+Use the dedicated desktop stage option `--pro121-wifi-control` with the
+existing private station image. This is an opt-in diagnostic. It requires
+the v5 table and index addresses from 131168bdfa4734f6, idle mailboxes,
+five empty common queues, zero DMA index pointers and PCI command 0x0402.
+
+Four contiguous DMA-tagged frames reserve 16 KiB. Each has a 64-byte
+prefix and a guarded tail. The submission and completion pages hold
+64 entries of 40 and 24 bytes respectively. The other two pages each
+expose a four-byte field in the prepared messages. A response buffer post
+and a single GET_VERSION request stay in host memory. The wire layouts
+follow Linux brcmfmac [msgbuf.c](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c)
+and [msgbuf.h](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.h).
+
+WIFI 11B tests base and geometry readback in slots 0 and 2, then clears
+them. Bus mastering stays off. The physical addresses are test values.
+No index advances, queue doorbells or live control transfers are permitted.
+Only the shutdown mailbox exchange runs after successful withdrawal.
+The successful path requires the shutdown ACK, reset of all three cores,
+BAR2 unmapping, an intact 16 KiB image, no pending PCI transaction,
+verified zeroing and frame release. Failed checks before release keep
+the allocation reserved for this boot. Use `tools/bcm43602_inventory.py
+--require-control` on the returned boot log. A successful return only
+establishes descriptor handling and cleanup with DMA disabled.
+
+The host test simulates a one-shot completion and checks malformed and
+duplicate replies. A live exchange still needs a verified requester-specific
+DMA mapping and invalidation path in SrvrOS. The Ubuntu IOMMU group
+does not carry over to a SrvrOS boot.
+
+### Native control descriptor return · 650c721e5bbb9770
+
+Boot and exit captures agreed. Firmware published its stable v5 header
+on poll 8 with the same 42 submission slots and five idle common queues.
+Both control descriptors read back correctly and were withdrawn without
+publishing a request. Shutdown was acknowledged on the first poll. All
+four guarded pages passed the integrity check, were scrubbed and returned
+to the allocator. The cores stopped, CR4 was restored, bus mastering
+remained disabled during the trial and the temporary mappings were removed.
+Ubuntu reattached brcmfmac with FWID 01-ea662a8c.
+
+The eleven queue, mailbox and control records are preserved in
+`tools/fixtures/bcm43602-pro121-control.txt`. The next step is to verify
+DMA isolation for PCI requester 03:00.0 before a live GET_VERSION request.
+
+### BCM43602 requester isolation preflight
+
+Ubuntu enumerated requester `0000:03:00.0` below `00:1c.2` (8086:9c94,
+revision e3, secondary and subordinate bus 3). The only member of Linux
+IOMMU group 13 was this card. Its group type was DMA-FQ with only the
+MSI range reserved. Linux reported 25 functions on dmar1. Group numbers
+and device counts are observations from this boot. They are not firmware
+identities or evidence of a SrvrOS mapping.
+
+The captured 136-byte Apple Broadwell DMAR matches the existing strict
+decoder. It assigns 00:02.0 to the dedicated graphics unit and the only
+reserved-memory region to graphics. The segment-zero include-all unit at
+0xfed91000 covers the Wi-Fi requester. The Linux register identity is
+version 1.0, CAP 0xd2008c20660462 and ECAP 0xf010da. The firmware memory
+map places the register page in the gap from 0xfed20000 to 0xffd70000.
+
+Stage with `--pro121-wifi-isolation` for the attended desktop. The profile
+excludes the station image. WIFI DMA 01 through 03 check identity, clear
+inherited bus mastering on the card, verify the PCI path and firmware
+table, and temporarily map a single read-only, cache-disabled, NX page.
+Two register samples 20 ms apart compare the unit identity, global status
+and root register without following or printing the root address. The
+probe checks the fence and removes its alias. It never changes the
+remapper, takes over another device, or submits a Wi-Fi request.
+
+Replay the boot and exit logs with `tools/bcm43602_inventory.py` using
+`--require-isolation` and the staged release. GSTS bit 31 reports global
+translation status per the [Linux Intel IOMMU register definitions](https://github.com/torvalds/linux/blob/master/drivers/iommu/intel/iommu.h).
+A clear bit rules out translated isolation by this unit. A set bit alone
+cannot establish a private domain for requester 0300. Both outcomes must
+report `domain_verified=0 live_allowed=0`. A missing or unstable sample
+is inconclusive. Keep the card fenced until SrvrOS can verify ownership,
+the exact requester context, permissions and bounds of the four buffers,
+and completed invalidations on setup and teardown while preserving all
+other requesters. Never switch the shared unit globally for this trial.
+
+### Native VT-d observation · 039be5d1adf4f9dc
+
+The boot and exit logs contain the same observation. Requester 0300
+was the only endpoint on bus 3 under 00:1c.2. Both samples from
+0xfed91000 returned GSTS 0x41000000 and a nonzero root register.
+Translation was disabled. The probe counted 23 other PCI functions
+with bus mastering enabled, excluding graphics. It removed its temporary
+mapping and verified the BCM43602 fence. No station image or live
+command ran. Ubuntu subsequently reattached brcmfmac.
+
+This rules out relying on inherited VT-d translation for Wi-Fi on this
+boot. Keep live requests disabled. Before changing the shared unit,
+inventory the other requesters and determine how SrvrOS will preserve
+their mappings during any transition. The native regression fixture is
+`tools/fixtures/bcm43602-pro121-isolation.txt`.
+
+### PCI requester inventory
+
+The [VT-d initialization plan](macbookpro12-1-vtd.md) records the
+Linux baseline, native comparison procedure, outstanding device ownership
+questions and tests for unpublished translation tables.
+
+## 2026-12-15 · Integration and display follow-up
+
+The [SSD reservation trial](macbookpro12-1-vtd.md#native-reservation-result--2026-12-15)
+passed on the second return. Boot and exit decodes agreed. The three
+collector attention lines were first-frame scheduler records with zero
+invalid events. Package temperature was 75 °C early and 62 °C at exit.
+The only changed pre-existing USB file was workspace metadata.
+
+Integrate the device profile, peripherals, tests and fenced diagnostic
+paths with main at `ef378a198`. Companion gitlinks are unchanged. Native
+results above apply to the indicated releases, not a rebuilt merge.
+Next scope is inherited scanout on Iris 6100 at 2560 × 1600, 32 bpp,
+10240 bytes per row. Evaluate display profile, presentation and Intel
+handoff gates independently of other Macs. Keep RAM storage, avoid SSD
+commands and keep wireless bus mastering disabled in attended trials.

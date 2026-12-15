@@ -72,6 +72,19 @@ int main(void) {
     assert(display_profile_scale(2880, 1800) == 1);
     region.type = LIMINE_MEMMAP_RESERVED_MAPPED;
 
+    entry32(write_table("Apple Inc.", "MacBookPro12,1"));
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_scale(2560, 1600) == 2);
+    assert(display_profile_scale(2559, 1600) == 1);
+    assert(display_profile_scale(2560, 1599) == 1);
+    assert(!display_profile_is_air61() && !display_profile_is_pro81());
+    entry32(write_table("Other", "MacBookPro12,1"));
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_scale(2560, 1600) == 1);
+    entry32(write_table("Apple Inc.", "MacBookPro12,10"));
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_scale(2560, 1600) == 1);
+
     entry32(write_table("Apple Inc.", "MacBookPro11,3"));
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_scale(2880, 1800) == 1);

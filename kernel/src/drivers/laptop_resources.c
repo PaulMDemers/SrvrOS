@@ -76,6 +76,14 @@ bool laptop_pro_display_match(uint16_t gpu,uint16_t pch,const uint8_t *b,size_t 
     return hash==0x5c5e79599c550767ull;
 }
 
+/* MacBookPro12,1: captured DSDT shared by SMC and panel identity checks. */
+bool laptop_pro121_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *b,size_t n) {
+    if(gpu!=0x162b || pch!=0x9cc3 || n!=35326 || !table(b,n,"DSDT",36)) return false;
+    uint64_t hash=14695981039346656037ull;
+    for(size_t i=0;i<n;i++) hash=(hash^b[i])*1099511628211ull;
+    return hash==0xb55a3f94ba18eeffull;
+}
+
 bool laptop_pro81_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *b,size_t n) {
     if(gpu!=0x0126 || pch!=0x1c49 || !table(b,n,"DSDT",36) || n!=28434) return false;
     uint64_t hash=14695981039346656037ull;
