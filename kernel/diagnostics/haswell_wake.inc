@@ -1,16 +1,26 @@
-/* Dedicated Air6,1 boot only. The sole writable temporary mapping is
- * the request page. No display or engine store, reset, or all-bit clear. */
+/* Dedicated Air6,1 boot only. Only the separate park build can also write
+ * the BCS page. No display store, reset, or all-bit clear. */
 #include <srvros/intel_boot_claim.h>
 #include "haswell_wake_core.h"
 #define HSW_WAKE_VA 0xffffc001f3260000ull
-static const unsigned hsw_wake_pages[]={0xa000,0x130000,0x2000,0x12000,0x1a000,0x22000,0x4000};
+static const unsigned hsw_wake_pages[]={0xa000,0x130000,0x2000,0x12000,0x1a000,0x22000,0x4000
+#ifdef SRVROS_AIR61_PARK_ONCE
+ ,0x120000
+#endif
+};
+static bool hsw_writable(unsigned i) {
+#ifdef SRVROS_AIR61_PARK_ONCE
+ if(i==5)return true;
+#endif
+ return i==0;
+}
 enum { HSW_WAKE_MAPS=sizeof hsw_wake_pages/sizeof hsw_wake_pages[0] };
 static uint64_t hsw_wake_root;
 static bool hsw_wake_used;
 
 static bool hsw_wake_mapping(unsigned i) {
  return vmm_kernel_mmio_page_matches(hsw_wake_root,HSW_WAKE_VA+4096ull*i,
-          gpu_base+hsw_wake_pages[i],39,i==0);
+          gpu_base+hsw_wake_pages[i],39,hsw_writable(i));
 }
 static bool hsw_wake_identity(void) {
  return hsw_wake_root==vmm_current_address_space() && gpu_base==0xb0000000 &&
@@ -25,6 +35,9 @@ static bool hsw_wake_cache(struct x86_cache_snapshot *s);
 static uint32_t hsw_wake_read(unsigned off) {
  if(off==HSW_THREAD)return graphics_read(0x5c);
  bool allowed=off==HSW_REQ || off==HSW_ACK;
+#ifdef SRVROS_AIR61_PARK_ONCE
+ if(off==0x120000 || off==0x120008)allowed=true;
+#endif
  for(unsigned i=0;i<HSW_EXTRA;i++)if(off==hsw_extra[i])allowed=true;
  for(unsigned i=0;i<4;i++)
   if(off-hsw_engines[i]>=0x30 && off-hsw_engines[i]<=0x3c && !(off&3))allowed=true;
@@ -62,6 +75,12 @@ static bool hsw_wake_route(void) {
  for(unsigned i=0;i<4;i++)if(well_read(0x400+4*i)!=resources[1].after[i])return false;
  return hsw_config_valid();
 }
+#ifdef SRVROS_AIR61_PARK_ONCE
+#include "haswell_park.inc"
+#define HSW_VERSION "3"
+#else
+#define HSW_VERSION "2"
+#endif
 static uint64_t hsw_clock(void) {return timer_monotonic_us();}
 bool air61_wake_once(void) {
  struct hsw_wake_result r={0};
@@ -78,6 +97,11 @@ bool air61_wake_once(void) {
     !hsw_wake_route() || gpu_base!=0xb0000000 || !hsw_safe_range(gpu_base,0x400000,false) ||
     !hsw_copy_recheck())goto report;
  console_write("hsw-power-progress: one temporary kernel wake request, no input required\n");
+#ifdef SRVROS_AIR61_PARK_ONCE
+ stage="command-pages";
+ if(!hsw_park_pages())goto report;
+ console_write("hsw-park-progress: checking idle blitter for one disable until reset\n");
+#endif
  stage="cache";
  if(!hsw_wake_cache(&cache))goto report;
  stage="map";
@@ -85,7 +109,7 @@ bool air61_wake_once(void) {
   uint64_t va=HSW_WAKE_VA+4096ull*i,old;
   if(vmm_current_address_space()!=hsw_wake_root || vmm_virt_to_phys_in_space(hsw_wake_root,va,&old))goto cleanup;
   if(!vmm_map_page_in_space(hsw_wake_root,va,gpu_base+hsw_wake_pages[i],
-     VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(i?0:VMM_PAGE_WRITABLE))) {
+     VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(hsw_writable(i)?VMM_PAGE_WRITABLE:0))) {
    uncertain=true;goto cleanup;
   }
   maps++;
@@ -102,6 +126,17 @@ bool air61_wake_once(void) {
  if(valid && hsw_wake_route()) {
   stage="transaction";
   ok=hsw_wake_run(&r,&io);
+#ifdef SRVROS_AIR61_PARK_ONCE
+  if(park_attempts && !ok) {
+   uncertain=true;
+#ifndef SRVROS_PLATFORM_HOST_TEST
+   console_write("BCS disable uncertain. Power cycle required. No retry.\n");
+   for(;;)__asm__ volatile("cli; hlt");
+#else
+   goto report;
+#endif
+  }
+#endif
  }
 #ifndef SRVROS_PLATFORM_HOST_TEST
  __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
@@ -125,6 +160,17 @@ cleanup:
  }
  if(ok && restored && !uncertain)stage="observed";
 report:
+#ifdef SRVROS_AIR61_PARK_ONCE
+ console_printf("hsw-park: attempts=%u verified=%u control=%u fifo=%u debug=%u\n",
+  (uint64_t)park_attempts,(uint64_t)park_verified,(uint64_t)park_control,
+  (uint64_t)park_fifo,(uint64_t)park_debug);
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ if(park_attempts && (!ok || !restored || uncertain)) {
+  console_write("BCS handback uncertain. Power cycle required. No retry.\n");
+  for(;;)__asm__ volatile("cli; hlt");
+ }
+#endif
+#endif
  if(r.polls[0])
   console_printf("hsw-acquire: first=%u,%u last=%u,%u thread=%u ready=%u\n",
    (uint64_t)r.first_req,(uint64_t)r.first_ack,(uint64_t)r.on_req,(uint64_t)r.on_ack,
@@ -139,7 +185,7 @@ report:
    (uint64_t)p,(uint64_t)w[17],(uint64_t)w[18],(uint64_t)w[19],(uint64_t)w[20],(uint64_t)w[21]);
   console_printf("hsw-arb: pass=%u raw=%u\n",(uint64_t)p,(uint64_t)w[16]);
  }
- console_printf("hsw-power: v=2 stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=0 ownership=0\n",
+ console_printf("hsw-power: v=" HSW_VERSION " stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=0 ownership=0\n",
   stage,(uint64_t)maps,(uint64_t)retired,(uint64_t)uncertain,(uint64_t)r.writes,
   (uint64_t)r.acknowledged,(uint64_t)r.samples,(uint64_t)r.stable,(uint64_t)r.released,
   (uint64_t)restored,(uint64_t)r.req,(uint64_t)r.ack,(uint64_t)r.thread,

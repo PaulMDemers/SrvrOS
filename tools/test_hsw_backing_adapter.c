@@ -118,11 +118,26 @@ int main(int argc,char **argv) {
     assert(table_reads==4*HSW_ENTRIES && hsw_vmm_maps==hsw_vmm_unmaps);
    }
 #ifdef SRVROS_AIR61_WAKE_ONCE
+#ifdef SRVROS_AIR61_PARK_ONCE
+   assert(hsw_park_pages());
+   uint32_t old=hsw_snapshot[0];
+   hsw_snapshot[0]=hsw_snapshot[0x1ef0];
+   assert(!hsw_park_pages());
+   hsw_snapshot[0]=old;
+   assert(air61_wake_once()==!wake_fault);
+   assert(!air61_wake_once());
+   assert(mock_disables==(!wake_fault || wake_fault==5 || wake_fault==9));
+   if(wake_fault==5 || wake_fault==9)assert(wake_stores==1 && wake_mapped==255);
+   else assert(wake_stores==((wake_fault==1 || wake_fault==4)?0u:2u) && !wake_mapped);
+   if(wake_fault)return 0;
+   assert(park_verified==2 && !wake_mapped && fw_reads==52);
+#else
    assert(air61_wake_once()==(!wake_fault || wake_fault==6));
    assert(!air61_wake_once());
    assert(wake_stores==((!wake_fault || wake_fault>=5)?2u:0u));
    if(wake_fault && wake_fault!=6)return 0;
    assert(!wake_mapped && fw_reads==52);
+#endif
 #endif
    hsw_snapshot[HSW_ENTRIES-1]^=4096;
    assert(!hsw_ram_report((uint64_t[2]){0}));

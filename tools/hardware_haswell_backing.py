@@ -440,7 +440,9 @@ def wake_observation(text):
         if not m or int(m[1]) >= 0xffffffff or (phase and (sample != rings or int(m[1]) != arb)):
             raise ValueError("unstable wake sample")
         rings,arb = sample,int(m[1])
-    m = re.fullmatch(r"hsw-power: v=[12] stage=observed maps=7 retired=7 uncertain=0 writes=2 acked=1 "
+    parked = rows[-1].startswith("hsw-power: v=3 ")
+    profile = "v=3 stage=observed maps=8 retired=8" if parked else "v=[12] stage=observed maps=7 retired=7"
+    m = re.fullmatch("hsw-power: " + profile + r" uncertain=0 writes=2 acked=1 "
                      r"samples=2 stable=1 released=1 restored=1 req=0 ack=0 thread=([0-9]{1,10}) "
                      r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,5}) display_writes=0 ggtt_writes=0 ownership=0",rows[-1])
     if not m:
@@ -460,7 +462,7 @@ def wake_observation(text):
     # Initial v13 receipts predate the extended BCS observation.
     parser = None
     bcs = [row for row in lines if row.startswith("hsw-bcs")]
-    if bool(bcs) != rows[-1].startswith("hsw-power: v=2 "):
+    if bool(bcs) != (parked or rows[-1].startswith("hsw-power: v=2 ")):
         raise ValueError("BCS version mismatch")
     if bcs:
         if len(bcs) != 2:
@@ -476,6 +478,21 @@ def wake_observation(text):
             previous = words
         parser = dict(zip(("mode","active","instpm","state","batch"),words))
         parser.update(idle_bit=bool(words[0]&512), stop_bit=bool(words[0]&256))
-    return dict(bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
+    park_rows = [row for row in lines if row.startswith("hsw-park")]
+    parking = None
+    if bool(park_rows) != parked:
+        raise ValueError("BCS control profile mismatch")
+    if parked:
+        if (len(park_rows)!=2 or park_rows[0]!="hsw-park-progress: checking idle blitter for one disable until reset"
+                or not lines.index(rows[0]) < lines.index(park_rows[0]) < lines.index(park_rows[1]) < lines.index(acquisition[0])):
+            raise ValueError("invalid park ordering")
+        m = re.fullmatch(r"hsw-park: attempts=1 verified=2 control=61440 fifo=([0-9]{1,10}) debug=0",park_rows[1])
+        geometry = [(r["tail"],r["head"],r["start"],r["ctl"]) for r in rings]
+        if (not m or int(m[1]) >= 0xffffffff or (int(m[1]) & 127) <= 20 or arb
+                or geometry != [(0,0,0,0)]*3+[(0x658,0x658,0x1ef0000,0xf001)]
+                or [parser[k] for k in ("mode","active","instpm","state","batch")] != [512,1624,0,0,0]):
+            raise ValueError("unverified BCS disable")
+        parking = dict(control=0xf000,verified=2,fifo=int(m[1]),command_submission=False,dma_retired=False)
+    return dict(parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
                 released=True,restored=True,wake_writes=2,display_writes=0,ggtt_writes=0,
                 ownership=False,hardware_authority=False)

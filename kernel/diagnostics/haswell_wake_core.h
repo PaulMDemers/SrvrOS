@@ -65,6 +65,10 @@ static bool hsw_wake_held(struct hsw_wake_result *r,const struct hsw_wake_io *io
  r->thread=io->read(HSW_THREAD);
  return !(r->thread&7);
 }
+#ifdef SRVROS_AIR61_PARK_ONCE
+static bool hsw_park(struct hsw_wake_result *,const struct hsw_wake_io *);
+static unsigned park_attempts;
+#endif
 static bool hsw_wake_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  *r=(struct hsw_wake_result){0};
  if(!io->identity() || !hsw_wake_pair(r,io) || r->req || r->ack)return false;
@@ -87,6 +91,12 @@ static bool hsw_wake_run(struct hsw_wake_result *r,const struct hsw_wake_io *io)
   }
   r->stable=true;
   for(unsigned i=0;i<HSW_WORDS;i++)if(r->words[0][i]!=r->words[1][i])r->stable=false;
+#ifdef SRVROS_AIR61_PARK_ONCE
+  if(r->stable && !hsw_park(r,io)) {
+   if(park_attempts)return false; /* Retain wake on uncertain disable. */
+   r->stable=false;
+  }
+#endif
  }
 release:
  /* Even if acknowledgement was lost, withdraw only our bit when the

@@ -1,5 +1,31 @@
 # MacBookAir6,1 — local bring-up
 
+## Idle BCS observation and one-shot disable scope (2026-12-15)
+
+Release `e056921f88a39b60` on `ed779ebf3` completed. All four queues
+matched the previous boot. Both BCS MI_MODE samples were 0x200, ACTHD
+0x658, INSTPM, BBSTATE and BBADDR zero. Head and tail both 0x658.
+Wake took 52 acquisition polls and one release poll, 157 µs total.
+Seven mappings retired. Workspace files, EFI and independent recovery
+copies verified. Ubuntu returned with empty next_entry. Maximum CPU
+copy and flush 4,660 µs across 12 samples. No live flip or ownership.
+
+Operator approved a dedicated v14 idle BCS disable trial. Require the
+full preflight, exact board, cooperative boot, exact two samples, matching
+command pages, no aliases of those pages, fresh queue/parser state, FIFO
+space and clean debug status. Under held wake, permit one 0xf000 store
+at 0x2203c, changing only bit zero. Verify twice, release wake, retire
+mappings and compare display, GGTT and firmware. No re-enable, commands,
+reset of the engine, queue geometry changes, PTE writes or flips. Leave
+disabled until system reset. An uncertain disable or failed handback
+requires a power cycle, with no retry. Historical receipts grant no live
+authority. No DMA retirement inference.
+
+References include [Intel Haswell register PRM pp. 30–33](https://cdrdv2-public.intel.com/690873/intel-gfx-prm-osrc-hsw-commandreference-registers_0.pdf#page=30),
+[i915 FIFO handling](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/intel_uncore.c#L377-L405)
+and the [Pro8,1 queue trial](../../kernel/src/drivers/pro81_ring.inc).
+Keep the ordinary and v13 kernels free of the BCS writer.
+
 ## Temporary wake observed (2026-12-15)
 
 Release `c6cadb4e950a7d55` on `bafcbecb9` completed on this Air. First
