@@ -260,6 +260,8 @@ enum mt76_mcu_timing_status mt76_mac_policy_validate(struct mt76_mcu_mac *s,
     const struct mt76_mcu_timing_io *io,uint32_t *mismatch_mask);
 
 size_t mt76_mac_ampdu_packet(uint8_t *out,size_t capacity);
+bool mt76_mac_batch_valid(unsigned sequence,const uint32_t before[4],bool resident);
+enum mt76_mcu_timing_status mt76_mac_ampdu_apply_resident(struct mt76_mcu_mac *s,const struct mt76_mcu_timing_io *io);
 enum mt76_mcu_timing_status mt76_mac_ampdu_apply(struct mt76_mcu_mac *s,const struct mt76_mcu_timing_io *io);
 
 #define MT76_BBP_SWITCH_ENTRIES 20
@@ -319,7 +321,7 @@ uint32_t mt76_mac_tail_address(unsigned index);
 uint32_t mt76_mac_tail_request(unsigned operation);
 enum mt76_mcu_timing_status mt76_mac_tail_capture(struct mt76_mac_tail *s,const struct mt76_mcu_timing_io *io);
 struct mt76_mac_fixed {
-    bool attempted,complete;
+    bool attempted,complete,resident;
     unsigned operations,reads,writes,verified;
     uint32_t before[4],after[4],dma[4],mac[8],core[8];
 };
@@ -335,7 +337,7 @@ bool mt76_mac_fixed_request(unsigned operation,bool *write,uint32_t *address,uns
 bool mt76_mac_fixed_transfer_valid(const struct mt76_mac_fixed *s,unsigned operation,bool write,uint32_t address,const uint8_t *data,unsigned length);
 enum mt76_mcu_timing_status mt76_mac_fixed_apply(struct mt76_mac_fixed *s,const struct mt76_mac_fixed_io *io);
 struct mt76_mac_board {
-    bool attempted,complete;
+    bool attempted,complete,resident;
     unsigned operations,reads,writes,verified;
     uint32_t before[4],after[4],dma[4],mac[8],core[8];
 };
@@ -355,7 +357,7 @@ uint32_t mt76_ant_snapshot_address(unsigned index);
 uint32_t mt76_ant_snapshot_request(unsigned operation);
 enum mt76_mcu_timing_status mt76_ant_snapshot_capture(struct mt76_ant_snapshot *s,const struct mt76_mcu_timing_io *io);
 struct mt76_ant_init {
-    bool attempted,complete;
+    bool attempted,complete,resident;
     unsigned operations,reads,writes,verified;
     uint32_t before[5],after[5],dma[5],mac[10],core[10];
 };
@@ -367,6 +369,8 @@ struct mt76_ant_init_io {
 uint32_t mt76_ant_init_address(unsigned index);
 uint32_t mt76_ant_init_initial(unsigned index);
 uint32_t mt76_ant_init_value(unsigned index);
+/* UINT32_MAX refuses an unknown snapshot. Preserve unrelated warm clock bits. */
+uint32_t mt76_ant_init_target(unsigned index,uint32_t before,bool resident);
 bool mt76_ant_init_request(unsigned operation,bool *write,uint32_t *address,unsigned *length);
 bool mt76_ant_init_transfer_valid(const struct mt76_ant_init *s,unsigned operation,bool write,uint32_t address,const uint8_t *data,unsigned length);
 enum mt76_mcu_timing_status mt76_ant_init_apply(struct mt76_ant_init *s,const struct mt76_ant_init_io *io);
@@ -496,6 +500,7 @@ bool mt76_rf_table_admit(const struct mt76_rf_table *s,unsigned operation);
 enum mt76_mcu_timing_status mt76_rf_table_capture(struct mt76_rf_table *s,const struct mt76_mcu_timing_io *io);
 /* Exact captured central-table proof; RF0:6 is observed zero, not accepted. */
 bool mt76_rf_table_zero_profile_valid(const struct mt76_rf_table *s);
+bool mt76_rf_table_retained_profile_valid(const struct mt76_rf_table *s);
 uint32_t mt76_rf_bank5_address(unsigned index);
 unsigned mt76_rf_bank5_value(unsigned index);
 unsigned mt76_rf_bank5_sequence(unsigned command);
@@ -647,6 +652,8 @@ uint32_t mt76_usb_cycle_value(unsigned index,uint32_t before);
 bool mt76_usb_cycle_request(unsigned operation,bool *write,uint32_t *address);
 bool mt76_usb_cycle_transfer_valid(const struct mt76_usb_cycle *s,unsigned operation,bool write,uint32_t address,const uint8_t *data,unsigned length);
 enum mt76_mcu_timing_status mt76_usb_cycle_apply(struct mt76_usb_cycle *s,const struct mt76_usb_cycle_io *io);
+bool mt76_channel_observe_profile(const struct mt76_channel_state *s,uint32_t initial);
+bool mt76_usb_cycle_profile(const struct mt76_usb_cycle *s,uint32_t initial);
 bool mt76_usb_cycle_exact_profile_valid(const struct mt76_usb_cycle *s);
 bool mt76_channel_observe_exact_profile_valid(const struct mt76_channel_state *s);
 uint32_t mt76_channel_state_address(unsigned index);
@@ -878,6 +885,11 @@ struct mt76_pa5 {
 };
 struct mt76_pa5_io {void *context;bool (*authorize)(void *);bool (*transfer)(void *,bool,uint32_t,uint32_t *);int (*exchange)(void *,const uint8_t *,size_t,uint8_t *,size_t);};
 bool mt76_pa5_parent_valid(const struct mt76_5ghz_prereq *s);
+/* Home only. Seven band words, 24 bandwidth words and 11 external PA bytes. */
+#define MT76_HOME_CHANNEL_COUNT 42u
+uint32_t mt76_home_channel_address(unsigned index);
+uint32_t mt76_home_channel_idle(unsigned index);
+bool mt76_home_channel_source(const uint32_t values[MT76_HOME_CHANNEL_COUNT]);
 uint32_t mt76_pa5_target(unsigned index);
 uint32_t mt76_pa5_initial(unsigned index);
 uint32_t mt76_pa5_selected(unsigned index);

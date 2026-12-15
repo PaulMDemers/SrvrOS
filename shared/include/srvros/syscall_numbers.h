@@ -491,6 +491,9 @@ struct srv_net_info {
 #define SRV_NET_LINK_UP 2u
 #define SRV_NET_LINK_FULL_DUPLEX 4u
 #define SRV_NET_LINK_DUPLEX_KNOWN 8u
+/* Active stack policy in srv_net_status_info, independent of carrier.
+ * Session-owned connections must retire all sockets before disconnect. */
+#define SRV_NET_LINK_CLIENT_ONLY 16u
 #define SRV_NET_ADAPTER_MAX 4
 #define SRV_NET_ADAPTER_ACTIVE 1u
 /* Boot-local IDs, not persistent device identities. Link is cached by drivers. */

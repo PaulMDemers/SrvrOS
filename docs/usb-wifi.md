@@ -10,6 +10,174 @@ observations, not accepted2.4GHz RF support. The pending v1072.4GHz diagnostic w
 withdrawn before installation. New installation and runtime gates refuse that
 captured2.4GHz RF recipe. Historical rendering remains for offline regression.
 
+The [Air7,2 Home integration](machines/macbookair7-2-current.md#edimax-usb-wi-fi-on-air-home)
+uses a separate firmware-only package option and local session key.
+The [attended Air test](machines/macbookair7-2-current.md#warm-wpa2-and-reconnect)
+passed two Settings connections and disconnects on channel 161 after
+a warm restart from Ubuntu. The earlier cold run also passed. Each
+connection completed WPA2, DHCP, gateway ping and DNS. These results
+apply to the direct Edimax port on this Air. Keep the Pro trial image
+and its hardware results separate.
+
+For an unattended Air warm-start check, add `--air-edimax-auto` to the
+[Air firmware-only staging command](machines/macbookair7-2-current.md#edimax-usb-wi-fi-on-air-home).
+This selects the separate `srvros.usb-network=edimax5-auto` profile.
+The guest parks periodic log writes, runs the same radio setup as Home,
+and inspects the network row served to Settings. Discovery includes a
+brief association, reception of the first EAPOL message and a leave.
+It issues no Connect request and needs no password. The driver closes
+the discovery window without running a data session. The guest reports
+`air-edimax-auto-result`, saves the exit log and unmounts before restarting.
+If USB ownership remains held or saving or unmounting fails, the guest
+stops for manual recovery.
+
+Check the archived log with
+`python3 tools/air_edimax_report.py EXIT_LOG --release RELEASE`.
+A warm discovery pass requires verified firmware reuse, one selectable
+channel-161 network and safe return with zero connections. Desktop
+rendering, WPA2, IP service and reconnect need the attended test.
+A cold start cannot qualify as a warm pass.
+
+Air Home checks MCU status before loading firmware. Zero selects cold
+startup with an independent check before upload. One selects the
+resident path. Other values stop startup. The two Air trials with a
+WLAN and RF reset both had trouble on return to Ubuntu. In the second
+trial, MCU status remained one but the first command got no response.
+The report reader retains the old reset records for archived trials.
+
+For resident firmware, Home preserves the WLAN control word except for
+enabling the block and clock where required. It checks the board routing,
+clocks, disabled MAC, DMA idle state and stable MCU status. As in the
+[Linux firmware check](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/usb_mcu.c#L79-L91),
+it skips the download. The package pin authenticates only the local
+file. The `air-edimax-reuse` and `air-edimax-start` records describe the
+decision. The separate MAC and baseband reset and the first validated
+MCU exchange must still succeed before the clock setup. Home never
+switches to a download after a failed resident command.
+
+The packet-buffer clock can survive that restart too. Before the Air
+baseband table, resident firmware allows either the usual transition from
+`0x80000` to `0x80c00` at register `0x400`, or two reads of `0x80c00`
+with no write. Both require disabled and idle MAC checks on each side
+of the clock operation. The `wifi-clock` record retains the actual write
+flags. The no-write case requires six successful reads, a separate BBP
+readback, a validated resident startup and zero upload or firmware reset
+activity. Cold and diagnostic profiles still require the original transition.
+
+A warm restart also preserves MAC settings that a previous driver can
+change while operating. The [Linux MT7610 initialization path](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/init.c#L103-L126)
+loads [fixed MAC tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_init.h#L11-L80)
+and then configures the routing fields. In a verified resident Home session,
+SrvrOS replays the fixed commands for sequences 7 through 13 with the MAC
+disabled. It records each starting word and refuses failed or all-ones
+reads. No starting word supplies an address, value or mask to the packet.
+Cold starts and diagnostics still require their exact reset values.
+
+Routing must match a complete reset or configured pair. The frame engine
+and aggregation steps still require their known starting values. Every
+batch requires its exact MCU acknowledgment and register readback,
+including hardware-maintained bits in the policy and frame engine.
+The resident log checker independently checks all 32 results in order
+within their groups. Individual board, fixed MAC and antenna writes
+require an immediate pre-write read matching the earlier snapshot.
+The [MT7610 antenna selection sequence](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/phy.c#L399-L441)
+preserves unrelated clock controls. On a resident Air, the driver
+accepts the clock request bit at `0x80` and either observed ready upper
+half (`0xc0` or `0xe0`) at `0x20`. It checks the full board profile
+from fresh EFUSE reads and writes `0x07ff` to the low half of `0x20`.
+A change between the snapshot and pre-write read, an unexpected GPIO
+or reset bit, or loss of a preserved bit on readback stops startup.
+
+The [Linux RF setup](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/phy.c#L1121-L1123)
+programs the frequency offset at RF bank 0 register 22. The normal
+SrvrOS calibration expects zero there. Only a resident Home session
+can also start the RF table with this board's `0x44`. An independent
+frontend read, fresh EFUSE trim and immediate calibration read must
+agree before the first trim write. The original command sequence
+selects the board trim, checks the channel and verifies zero before
+DAC calibration. A `wifi-trim5-takeover` record with `normalized=1`
+and `final=0` distinguishes that transition from restoring an original
+zero. Cold and diagnostic starts keep the zero prerequisite.
+
+The [central RF initialization table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L11-L59)
+is sent unchanged. All 44 acknowledgments and independent reads must
+match the fixed packet sequence. The measured cold readback for RF bank
+0 registers 5 through 7 is `00 00 00`. On the Air, resident firmware
+has returned `47 39 01`, `47 3b 01` and `48 39 00`. The [vendor VCO
+calibration routine](https://github.com/GregersP/mediatek_mt7610u_sta_driver_linux-64bit/blob/95fd2aa84ad774b3a8d1636c32420d8676dcc347/chips/mt76x0.c#L2799-L2816)
+identifies RF0:6 bits 3 through 1 as a closed-loop code. The warm check
+allows that field to vary. It requires the other bits to match `0x31`
+after masking and keeps the measured RF0:5/7 pairs `47/01` and `48/00`
+together. It still checks the full byte against the MCU response,
+recomputes mismatch counts and requires trim `0x44`. The write sequence
+and cold checks are unchanged.
+
+Before RF bank 5, the resident path checks all eleven live words against
+the captured DMA, USB, rate and transmit level settings. It writes the
+known cold idle values while MAC transmit and receive remain disabled.
+Both [DMA configuration words](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x02_regs.h#L71-L124)
+must match the current step. Each write requires a fresh idle check,
+an exact source read and immediate readback. A final sweep must verify
+all eleven words and idle state. An error ends the attempt without
+retry. The original MAC snapshot is preserved. The `air-edimax-idle`
+record reports writes and final verifications separately.
+
+After the common RF tables, Home reads 42 channel settings with
+transmit and receive disabled. The seven Air band values match a
+[2.4 GHz selection](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/phy.c#L338-L396).
+Of the 24 bandwidth fields, 19 must match the existing G-band 20 MHz
+plan. The five A-only fields and eleven external amplifier bytes must
+each form a complete idle or high-band group. On the Air, both matched
+the high-band entries in the [radio tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L228-L632).
+[Warm discovery](machines/macbookair7-2-current.md#first-warm-discovery-and-clean-ubuntu-return)
+verified all 42 words after 34 writes. The idle variants have host
+test coverage only.
+
+The driver uses the existing channel 161 restoration values. It skips
+unchanged words, reads each changed source again, verifies the write
+and reads all 42 words back before the ordinary band check starts.
+The external PA enable word at `0x518` must remain 1. No frame is
+transmitted during this step. A failed transfer ends the attempt.
+The version 2 reuse log includes the original and target values in
+`air-edimax-channel-value`. The report checks these against its own
+table and checks the write and command counts in `air-edimax-channel`.
+The normal 5 GHz band, synthesizer, front end, trim and calibration
+checks still run separately.
+
+The later USB timer check admits an initial 30 only for this verified
+resident path. The channel snapshot, pre-write read and readback must
+agree. The other channel fields, calibration and per-rate power checks
+still apply. Transmit settings come from the normal channel-specific
+EFUSE plan.
+
+A failed Air Home handshake before key installation ends that Wi-Fi
+session. The driver can let the desktop continue offline only after it
+checks that the key slots stayed empty, the handshake erased its secrets,
+no new network worker or data transport started, both USB endpoints stopped,
+the event queue drained and the adapter state was restored. If this was
+a reconnect, the previous network registration must also retire. The
+driver never treats this as a disconnect or reuses the failed rings.
+
+In a saved exit log, `air-edimax-rejected` identifies the last handshake
+step and `air-edimax-abort` records whether the outer driver released USB.
+
+After WPA2, Air Home allows one DHCP Request retry when the original
+transmission has completed and the transport is idle. The two-second
+deadline remains fixed. A verified timeout, polling limit or NAK before
+worker startup can release the controller through a separate cleanup path.
+It checks the original network scope, deconfigures IPv4, erases the keys,
+sends Leave and verifies the ordinary endpoint, DMA and provider retirement
+conditions. The failed connection cannot be reused. Check
+`air-edimax-dhcp-abort` for the attempt, reason and retry count, then
+`wifi-desktop-reconnect5-final` for provider retirement and safe return.
+
+An unresolved transfer or failed restore still stops the machine without
+writing to storage on that controller. Photograph the stop screen. Its
+upload count distinguishes cold (6) and resident (0) after successful radio
+startup. Match the fault line numbers to the exact build. The first is in
+the stream code and the second marks the network provider call site.
+Zero means that no fault was recorded there.
+
 The [MacBookPro11,2 integrated regression](machines/macbookpro11-2.md#integrated-three-adapter-regression)
 tracks the latest Edimax, RTL8188CUS and Netgear A6150 hardware results.
 USB Wi-Fi uses explicit trial profiles on that machine. The
@@ -27,6 +195,82 @@ recorded. This does not accept analog quality,endurance,populated discovery,
 live reattach,authentication/network TX or IP. Ordinary startup leaves diagnostic
 radio operations disabled. Dated milestones below must not reinstate withdrawn
 2.4GHz model assumptions or transfer acceptance between sources.
+
+## Air live removal and recovery
+
+Release `6cb0a3dd5aab28a2` passed the live test on the reference Air.
+It reconnected after removal during gateway traffic and verified a fresh
+HTTP connection and file readback. Ordinary Home release `3bee88f551894bc7`
+also passed on the Air. Removal during the second connection interrupted a
+pending USB receive. Reinsertion on the same port started generation 3
+automatically. WPA2, DHCP, gateway ping, DNS and Settings Disconnect passed.
+
+The [Air live test](machines/macbookair7-2-current.md#live-edimax-removal-and-automatic-recovery)
+uses `srvros.usb-network=edimax5-surprise`. Ten successful gateway pings
+precede the invitation. The guest keeps sending pings during removal.
+Only a confirmed loss of the pinned high-speed USB device authorizes
+the driver to stop the worker and disable the slot. A missing reply
+alone cannot trigger recovery.
+
+The ordinary Edimax Home profile uses the same recovery path without the
+traffic generator, test prompts or automatic reboot. The network stack
+resets interrupted TCP connections and invalidates old UDP sockets while
+preserving application references for close. The driver erases software
+keys and retains the old DMA pages. After confirmed slot disable and
+detachment, the registered station stays down. The next transport uses
+fresh rings, a new generation and a fresh provider owner. It keeps the
+monotonic transmit token. A verified replacement on the same port may
+resume the interrupted connection using the original session key. The
+application does not issue a second Connect request. A user-requested
+disconnect cancels automatic reconnect even if USB removal clears the
+command queue before the driver processes the request.
+
+One replacement is supported before the first Connect, on either of the
+two ordinary connections or between them. The original adapter can use
+two connection contexts. A third is reserved for replacement after a
+manual reconnect. The driver keeps the earlier DMA records and excludes
+their pages from the new allocation. The new network generation advances
+from the interrupted connection independently of the USB slot number.
+An idle replacement waits for manual selection. A connected replacement
+runs a new WPA2 handshake and obtains a new lease. Applications must reopen
+their sockets. Startup without the adapter, multiple successive
+removals and attachment through a hub are outside this test. A controller
+failure or uncertain DMA shutdown still stops the trial before storage
+access. The post-recovery check uses a new HTTP connection and verifies
+`edimax-8.bin` both in SrvrOS and on return to Ubuntu.
+
+## Air HTTP and file test
+
+Release `017c01a05774664c` passed this test on the Air7,2. The adapter
+returned on the original USB port after an orderly disconnect. All eight
+HTTP requests returned 200 and the eight files matched after reboot.
+Removal during active traffic and automatic reattachment in ordinary Home
+remain unverified on this machine.
+
+The [Air replug instructions](machines/macbookair7-2-current.md#http-workspace-files-and-same-port-replug)
+select `srvros.usb-network=edimax5-replug`. This is a separate boot profile.
+Use `make test-air-http` to test the client and report offline. The broader
+`make test-air-home-wifi` also exercises the USB and WPA2 lifecycle.
+
+The client sends seven plaintext HTTP/1.0 GET requests to `example.com/`
+at five-second intervals over at least 30 seconds. It uses a fresh socket
+each time. Between submitting the request and reading the response, it
+exclusively creates a new 4096-byte file under the current session, closes
+it, reopens it and checks the pattern and EOF. This places storage work
+inside the socket lifetime. It does not measure simultaneous bus transfers
+or peak throughput. A successful request requires HTTP 200, a nonempty
+body, TCP EOF and no remaining connections or pending sends.
+
+The first disconnect must retire the connection before the removal prompt.
+The old slot must be disabled and the device identified on the original
+port before the logger saves `session-a.log`. The replacement receives
+a fresh owner and connection generation. Both connections must complete
+WPA2, DHCP, gateway ping and DNS. The client repeats the HTTP and file
+check once, then disconnects. The driver retires the provider and the
+supervisor erases the session key. The report checks key and buffer
+retirement, the byte boundary between the checkpoint and `exit.log`, and
+all eight file patterns on the returned volume. The files contain generated
+data only. The client sends no workspace contents to the HTTP server.
 
 ## Attended 5 GHz desktop connection
 

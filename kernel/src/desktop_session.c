@@ -52,11 +52,22 @@ static bool ready(void) {
 }
 
 bool desktop_home_session_run(void) {
+    return desktop_home_session_managed(NULL,NULL);
+}
+
+bool desktop_home_session_managed(bool (*run)(void *),void *context) {
     if (!ready()) return false;
-    bool logging=workspace_log_start_home(provider ? provider->recent_frame : NULL);
+    bool logging=run ? workspace_log_start_cal5_capture() :
+        workspace_log_start_home(provider ? provider->recent_frame : NULL);
+    if (run && (!logging || !workspace_log_quiesce(5000))) {
+        if (logging) workspace_log_stop();
+        console_write("desktop-home: network deferred, workspace log unavailable\n");
+        run=NULL;
+        logging=false;
+    }
     console_write("desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor\n");
     bool opened=!provider || provider->open();
-    bool ok=opened && process_run_elf_args("/fat/bin/deskd","--home-apps");
+    bool ok=opened && (run ? run(context) : process_run_elf_args("/fat/bin/deskd","--home-apps"));
     if (opened && provider) ok=provider->close() && ok;
     console_printf("desktop-home: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
     if (logging && !workspace_log_stop()) console_write("desktop-home: log save failed\n");

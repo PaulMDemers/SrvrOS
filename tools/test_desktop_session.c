@@ -195,6 +195,28 @@ void srv_puts(const char *text) {
     }
     else fputs(text,stdout);
 }
+static void wifi_input_edges(void) {
+    static struct session s;
+    s.scene.windows[0].application=DESK_APP_SETTINGS;
+    s.scene.windows[1].application=DESK_APP_NETWORK;
+    struct desk_packet p=desk_packet_new(DESK_POINTER);
+    p.x=12345;p.y=56789;
+    capture_loop_log=1;captured_loop_log[0]=0;
+    wifi_input_delivered(&s,0,&p);
+    s.wifi_input_budget=3;
+    wifi_input_delivered(&s,1,&p);
+    p.type=DESK_KEY;wifi_input_delivered(&s,0,&p);
+    p.type=DESK_POINTER;p.value=DESK_POINTER_HOVER;wifi_input_delivered(&s,0,&p);
+    p.value=DESK_POINTER_LEFT;wifi_input_delivered(&s,0,&p);
+    assert(!captured_loop_log[0] && s.wifi_input_budget==3);
+    p.value|=DESK_POINTER_PRESS;wifi_input_delivered(&s,0,&p);
+    p.value=0;wifi_input_delivered(&s,0,&p);
+    p.value=DESK_POINTER_CANCEL;wifi_input_delivered(&s,0,&p);
+    assert(!s.wifi_input_budget && strstr(captured_loop_log,"edge=down") &&
+           strstr(captured_loop_log,"edge=up") && strstr(captured_loop_log,"edge=cancel"));
+    assert(!strstr(captured_loop_log,"12345") && !strstr(captured_loop_log,"56789"));
+    capture_loop_log=0;captured_loop_log[0]=0;
+}
 static int alive=1,queue_full,copy_failure,allocations,frees,killed,sends,reaped,alloc_fail;
 static unsigned kill_delay;
 static int terminal_snapshot,defer_reap;static unsigned worker_reaps;
@@ -1821,6 +1843,7 @@ int main(int argc,char **argv) {
     dynamic_registry();
     document_routing_failures();
     wallpaper_removal_order();
+    wifi_input_edges();
     sound_menu_controls();
     puts("desktop-session: PASS stale resize release, queue retry, partial-copy isolation, dead/unresponsive/already-reaped client cleanup");
     return 0;

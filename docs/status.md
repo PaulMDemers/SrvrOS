@@ -1,6 +1,6 @@
 # Current status
 
-Updated 2026-11-30. SrvrOS is an experimental x86_64 desktop OS with a shell and
+Updated 2026-11-30. Air Edimax results updated 2026-12-15. SrvrOS is an experimental x86_64 desktop OS with a shell and
 server capabilities. This page describes the current source baseline.
 Check the source commit of an image before assuming it contains a change;
 there is no supported stable binary release yet.
@@ -143,7 +143,7 @@ liveness. Hosted Actions remain disabled.
 | Target | Evidence | Remaining work |
 | --- | --- | --- |
 | QEMU q35 | Repeatable boot, CLI, filesystem, network and desktop regressions | Emulator coverage cannot validate physical controllers or firmware |
-| MacBookAir7,2 / A1466 | Active reference; combined laptop services, bounded filesystem growth, two automated 24-app rounds with saved-file checks, modal/unsaved-exit retest and bounded window-navigation/Close smoke | Suspend/resume, measured power improvements, USB hot-unplug, broader input/pressure/endurance coverage |
+| MacBookAir7,2 / A1466 | Active reference; combined laptop services, bounded filesystem growth, two automated 24-app rounds with saved-file checks, modal/unsaved-exit retest and bounded window-navigation/Close smoke | Suspend/resume, measured power improvements, broader USB hot-unplug, input, pressure and endurance coverage |
 | MacBookAir6,1 | Desktop/input/preferences, brightness/audio, opt-in battery, combined reopen and bounded 30-minute disk/audio/app stress accepted; event waits and shallow MWAIT trial have separate evidence | Broader interactive/endurance coverage, deeper idle and CPU policy remain open |
 | MacBookAir7,1 / A1465 | Planned | Capture this model and run its own acceptance cycle |
 | MacBookPro11,2 / A1398 | Native desktop/input, scaled display, brightness, speakers, CPU/two-fan telemetry and captured USB Ethernet accepted | USB Wi-Fi diagnostics in progress; battery and headphone checks deferred |
@@ -257,7 +257,7 @@ lifetime and crash recovery remain under audit.
 | Audio | HDA speaker volume/tone behavior confirmed on the Air; PCM file playback completed on hardware with zero reported underruns; prompted headphone/speaker controls reported successful in the v58 trial |
 | Brightness / sensors | Panel adjustment and live CPU temperature/fan readings confirmed; no automatic fan-control service |
 | Battery / AC / suspend | Air7,2 native ordinary Home battery service, AC transitions and cached indicator accepted; default startup remains opt-in. No accepted suspend/resume |
-| Wi-Fi / Bluetooth / NVMe | Merged Pro MT7610 work has bounded native WPA2/CCMP, DHCP/DNS and HTTP qualification on the tested 5 GHz setup. Bluetooth and NVMe remain open. [PR #19](https://github.com/PaulMDemers/SrvrOS/pull/19) |
+| Wi-Fi / Bluetooth / NVMe | Air7,2 passed [Edimax cold and warm reconnect](machines/macbookair7-2-current.md#warm-wpa2-and-reconnect), [HTTP alongside file I/O](machines/macbookair7-2-current.md#http-workspace-files-and-same-port-replug) and [one same-port replacement with automatic Home recovery](machines/macbookair7-2-current.md#live-edimax-removal-and-automatic-recovery) on channel 161. Merged Pro MT7610 work has bounded native WPA2/CCMP, DHCP/DNS and HTTP qualification on the tested 5 GHz setup. Bluetooth and NVMe remain open. [PR #19](https://github.com/PaulMDemers/SrvrOS/pull/19) |
 | POSIX / ports | [Portable C profile](posix-supported-profile.md): thread-local errno/TLS, shared files/descriptors, positional/vectored I/O, ordered spawn, bounded fork, readiness/time and stream contracts implemented with host/VM regressions; not full POSIX, Linux or Node compatibility |
 | Isolation / security | Separate user processes exist, but no security boundary suitable for untrusted workloads or exposed production services |
 

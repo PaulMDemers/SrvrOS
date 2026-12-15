@@ -134,6 +134,13 @@ size_t mt76_firmware_packet(const uint8_t *image, size_t size, size_t index,
 enum mt76_upload_status mt76_upload_firmware(struct mt76_firmware_session *session,
     const struct mt76_firmware_io *io, const struct mt76_identity *identity,
     const uint8_t *image, size_t size, uint8_t *scratch, size_t capacity);
+/* A zero result from the MCU status read selects the ordinary independent
+ * cold check. Any other unrecognized state forbids both reuse and upload. */
+enum mt76_home_start { MT76_HOME_REFUSED, MT76_HOME_COLD, MT76_HOME_RESIDENT };
+struct mt76_home_state { uint32_t step, mcu, mac, usb, wpdma, status; };
+enum mt76_home_start mt76_home_startup(struct mt76_home_state *state,
+    const struct mt76_register_io *io,const struct mt76_identity *identity);
+
 /* One-shot preparation; caller must own the device and validate firmware
  * before invoking. Reset callback is vendor device-mode 1, no data stage.
  * mac_startup explicitly selects temporary upstream MAC TX/RX enable, followed

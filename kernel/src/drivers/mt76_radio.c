@@ -109,8 +109,8 @@ static enum mt76_radio_status clock_read(struct mt76_clock_probe *s,
     if(!io->read(io->context,address,value))return MT76_RADIO_IO;
     return *value==UINT32_MAX?MT76_RADIO_STATE:MT76_RADIO_OK;
 }
-enum mt76_radio_status mt76_clock_enable(struct mt76_clock_probe *s,
-    const struct mt76_clock_io *io) {
+static enum mt76_radio_status clock_enable(struct mt76_clock_probe *s,
+    const struct mt76_clock_io *io,bool resident) {
     if(!s || s->attempted || !io || !io->reads.authorize || !io->reads.read || !io->write)return MT76_RADIO_REFUSED;
     s->attempted=true;
     const struct mt76_bbp_io *r=&io->reads;
@@ -119,11 +119,14 @@ enum mt76_radio_status mt76_clock_enable(struct mt76_clock_probe *s,
     CLOCK_CHECK(clock_read(s,r,0x1200,&s->status_before));
     if(s->status_before&3)return MT76_RADIO_STATE;
     CLOCK_CHECK(clock_read(s,r,0x0400,&s->pbf_before));
-    if(s->pbf_before!=0x80000)return MT76_RADIO_STATE;
-    if(!r->authorize(r->context))return MT76_RADIO_CANCELLED;
-    s->write_attempted=true;
-    if(!io->write(r->context,0x0400,0x80c00))return MT76_RADIO_IO;
-    s->written=true;
+    if(s->pbf_before==0x80000){
+        if(!r->authorize(r->context))return MT76_RADIO_CANCELLED;
+        s->write_attempted=true;
+        if(!io->write(r->context,0x0400,0x80c00))return MT76_RADIO_IO;
+        s->written=true;
+    }else if(!resident || s->pbf_before!=0x80c00)return MT76_RADIO_STATE;
+    /* Clocks retained across reboot must pass the same independent
+     * readback and disabled/idle MAC checks as a fresh transition. */
     CLOCK_CHECK(clock_read(s,r,0x0400,&s->pbf_after));
     if(s->pbf_after!=0x80c00)return MT76_RADIO_STATE;
     CLOCK_CHECK(clock_read(s,r,0x1004,&s->mac_after));
@@ -135,3 +138,9 @@ enum mt76_radio_status mt76_clock_enable(struct mt76_clock_probe *s,
 }
 
 #undef CLOCK_CHECK
+
+enum mt76_radio_status mt76_clock_enable(struct mt76_clock_probe *s,
+    const struct mt76_clock_io *io) {return clock_enable(s,io,false);}
+
+enum mt76_radio_status mt76_clock_enable_resident(struct mt76_clock_probe *s,
+    const struct mt76_clock_io *io) {return clock_enable(s,io,true);}

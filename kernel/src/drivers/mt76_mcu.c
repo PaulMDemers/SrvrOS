@@ -961,8 +961,43 @@ static const struct mt76_mcu_register_pair mac_ampdu_plan[2]={
 size_t mt76_mac_ampdu_packet(uint8_t *out,size_t capacity){
     return mt76_mcu_register_packet(true,15,mac_ampdu_plan,2,out,capacity);
 }
-enum mt76_mcu_timing_status mt76_mac_ampdu_apply(struct mt76_mcu_mac *s,
-    const struct mt76_mcu_timing_io *io) {
+/* Admission only. Sequences 7..13 replace runtime MAC settings using
+ * constant packets. The prior owner can change these independently. Never
+ * derive commands from them or relax the ACK and post-write checks. */
+bool mt76_mac_batch_valid(unsigned sequence,const uint32_t before[4],bool resident){
+    static const struct {
+        unsigned count;
+        uint32_t reset[4];
+    } groups[]={
+        {2,{0x03ff0233,0x41040}},
+        {4,{0x7f0020,0x10f0a90,0x4bb80407,7}},
+        {4,{0x100003,0x200003,0x1002004,0x2002084}},
+        {4,{0x402004,0x802084,0x400243f,0xffff07}},
+        {4,{0x204080c,0xc0808,0xc0408,0}},
+        {2,{0xece8e4e0,0xfcf8f4f0}},
+        {4,{0xe3f02004,0xe3f02084,0xe3f02104,0xedcba988}},
+        {4,{0x1f9f1f1f,0xfe9f,0x3fdc1cf5,0}},
+        {2,{5,0x03ff0223}},
+        {2,{UINT32_MAX,0x03ff0223}},
+    };
+    if(!before || sequence<6 || sequence>15)return false;
+    unsigned group=sequence-6;
+    if(resident && sequence>=7 && sequence<=13){
+        for(unsigned i=0;i<groups[group].count;i++)if(before[i]==UINT32_MAX)return false;
+        return true;
+    }
+    /* Routing, FCE and the special AMPDU all-ones reset image stay exact. */
+    if(resident && sequence==6 && before[0]==mac_route_plan[0].value &&
+       before[1]==mac_route_plan[1].value)return true;
+    if(resident && sequence==15 && before[0]==mac_ampdu_plan[0].value &&
+       before[1]==mac_ampdu_plan[1].value)return true;
+    for(unsigned i=0;i<groups[group].count;i++)
+        if(before[i]!=groups[group].reset[i])return false;
+    return true;
+}
+
+static enum mt76_mcu_timing_status mac_ampdu_apply(struct mt76_mcu_mac *s,
+    const struct mt76_mcu_timing_io *io,bool resident) {
     const struct mt76_mcu_register_pair *plan=mac_ampdu_plan;
     const unsigned sequence=15,pairs=2,total=2;const bool guard_core=true;
     if(!s || s->attempted || !io || !io->authorize || !io->read || !io->exchange ||
@@ -985,7 +1020,8 @@ enum mt76_mcu_timing_status mt76_mac_ampdu_apply(struct mt76_mcu_mac *s,
                 if(!io->authorize(io->context))return MT76_TIMING_CANCELLED;
                 s->reads++;
                 if(!io->read(io->context,0x1030,&s->before[0]))return MT76_TIMING_IO;
-                if(s->before[0]!=UINT32_MAX)return MT76_TIMING_STATE;
+                if(s->before[0]!=UINT32_MAX && !(resident && s->before[0]==mac_ampdu_plan[0].value))
+                    return MT76_TIMING_STATE;
             } else {
                 MAC_READ(plan[i].address,&s->before[i]);
                 if(s->before[i]!=plan[i].value)return MT76_TIMING_STATE;
@@ -1017,6 +1053,11 @@ enum mt76_mcu_timing_status mt76_mac_ampdu_apply(struct mt76_mcu_mac *s,
     s->complete=true;return MT76_TIMING_OK;
 #undef MAC_READ
 }
+
+enum mt76_mcu_timing_status mt76_mac_ampdu_apply(struct mt76_mcu_mac *s,
+    const struct mt76_mcu_timing_io *io){return mac_ampdu_apply(s,io,false);}
+enum mt76_mcu_timing_status mt76_mac_ampdu_apply_resident(struct mt76_mcu_mac *s,
+    const struct mt76_mcu_timing_io *io){return mac_ampdu_apply(s,io,true);}
 
 /* Fixed Linux v7.0 G-band/20MHz defaults; no RF/channel or MAC enable. */
 static const struct mt76_mcu_register_pair bbp_switch[20]={
@@ -1265,12 +1306,15 @@ bool mt76_mac_fixed_request(unsigned op,bool *write,uint32_t *address,unsigned *
     *address=step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:mac_fixed_addresses[op/8];
     return true;
 }
+static bool mac_fixed_before(const struct mt76_mac_fixed *s,unsigned i,uint32_t v){
+    return v==mac_fixed_initial[i] || (s->resident && v==mac_fixed_values[i]);
+}
 bool mt76_mac_fixed_transfer_valid(const struct mt76_mac_fixed *s,unsigned op,bool write,uint32_t address,const uint8_t *data,unsigned length){
     bool w;uint32_t a;unsigned n;
     if(!s || !s->attempted || s->complete || !data || s->operations!=op ||
         !mt76_mac_fixed_request(op,&w,&a,&n) || write!=w || address!=a || length!=n)return false;
     if(write){
-        unsigned i=op/8;if(s->before[i]!=mac_fixed_initial[i] || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
+        unsigned i=op/8;if((!mac_fixed_before(s,i,s->before[i])) || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
         for(unsigned j=0;j<4;j++)if(data[j]!=(uint8_t)(mac_fixed_values[i]>>(8*j)))return false;
     }
     return true;
@@ -1290,7 +1334,7 @@ enum mt76_mcu_timing_status mt76_mac_fixed_apply(struct mt76_mac_fixed *s,const 
         case 0:case 6:s->mac[i*2+(step==6)]=value;if(value)return MT76_TIMING_STATE;break;
         case 1:case 7:s->core[i*2+(step==7)]=value;if(value!=0xf000f200)return MT76_TIMING_STATE;break;
         case 2:s->dma[i]=value;if(value&15)return MT76_TIMING_STATE;break;
-        case 3:s->before[i]=value;if(value!=mac_fixed_initial[i])return MT76_TIMING_STATE;break;
+        case 3:s->before[i]=value;if(!mac_fixed_before(s,i,value))return MT76_TIMING_STATE;break;
         case 5:s->after[i]=value;if(value!=mac_fixed_values[i])return MT76_TIMING_STATE;s->verified++;break;
         default:break;
         }
@@ -1312,12 +1356,15 @@ bool mt76_mac_board_request(unsigned op,bool *write,uint32_t *address,unsigned *
     *address=step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:mac_board_addresses[op/8];
     return true;
 }
+static bool mac_board_before(const struct mt76_mac_board *s,unsigned i,uint32_t v){
+    return v==mac_board_initial[i] || (s->resident && v==mac_board_values[i]);
+}
 bool mt76_mac_board_transfer_valid(const struct mt76_mac_board *s,unsigned op,bool write,uint32_t address,const uint8_t *data,unsigned length){
     bool w;uint32_t a;unsigned n;
     if(!s || !s->attempted || s->complete || !data || s->operations!=op ||
         !mt76_mac_board_request(op,&w,&a,&n) || write!=w || address!=a || length!=n)return false;
     if(write){
-        unsigned i=op/8;if(s->before[i]!=mac_board_initial[i] || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
+        unsigned i=op/8;if((!mac_board_before(s,i,s->before[i])) || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
         for(unsigned j=0;j<4;j++)if(data[j]!=(uint8_t)(mac_board_values[i]>>(8*j)))return false;
     }
     return true;
@@ -1337,7 +1384,7 @@ enum mt76_mcu_timing_status mt76_mac_board_apply(struct mt76_mac_board *s,const 
         case 0:case 6:s->mac[i*2+(step==6)]=value;if(value)return MT76_TIMING_STATE;break;
         case 1:case 7:s->core[i*2+(step==7)]=value;if(value!=0xf000f200)return MT76_TIMING_STATE;break;
         case 2:s->dma[i]=value;if(value&15)return MT76_TIMING_STATE;break;
-        case 3:s->before[i]=value;if(value!=mac_board_initial[i])return MT76_TIMING_STATE;break;
+        case 3:s->before[i]=value;if(!mac_board_before(s,i,value))return MT76_TIMING_STATE;break;
         case 5:s->after[i]=value;if(value!=mac_board_values[i])return MT76_TIMING_STATE;s->verified++;break;
         default:break;
         }
@@ -1388,13 +1435,28 @@ bool mt76_ant_init_request(unsigned op,bool *write,uint32_t *address,unsigned *l
     *address=step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:ant_init_addresses[op/8];
     return true;
 }
+/* MT7610 single-antenna profile. The native caller verifies the fresh
+ * EFUSE antenna (0x17ff), CFG1 and NIC fields before any transfer. On
+ * warm entry, preserve PCIE_CLK_REQ in WLAN_FUN_CTRL and the entire upper
+ * half of CMB_CTRL. Never copy a reset, GPIO or unready clock state. */
+uint32_t mt76_ant_init_target(unsigned i,uint32_t before,bool resident){
+    if(i>=5)return UINT32_MAX;
+    if(before==ant_init_initial[i])return ant_init_values[i];
+    if(!resident)return UINT32_MAX;
+    if(i==0 && (before & ~0x10u)==ant_init_initial[0])return before;
+    if(i==1 && (before & 0xffdf0000u)==0x00c00000u)
+        return (before & 0xffff0000u) | (ant_init_values[1] & 0xffffu);
+    return before==ant_init_values[i]?before:UINT32_MAX;
+}
 bool mt76_ant_init_transfer_valid(const struct mt76_ant_init *s,unsigned op,bool write,uint32_t address,const uint8_t *data,unsigned length){
     bool w;uint32_t a;unsigned n;
     if(!s || !s->attempted || s->complete || !data || s->operations!=op ||
         !mt76_ant_init_request(op,&w,&a,&n) || write!=w || address!=a || length!=n)return false;
     if(write){
-        unsigned i=op/8;if(s->before[i]!=ant_init_initial[i] || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
-        for(unsigned j=0;j<4;j++)if(data[j]!=(uint8_t)(ant_init_values[i]>>(8*j)))return false;
+        unsigned i=op/8;
+        uint32_t target=mt76_ant_init_target(i,s->before[i],s->resident);
+        if(target==UINT32_MAX || s->dma[i]&15 || s->mac[i*2] || s->core[i*2]!=0xf000f200)return false;
+        for(unsigned j=0;j<4;j++)if(data[j]!=(uint8_t)(target>>(8*j)))return false;
     }
     return true;
 }
@@ -1404,7 +1466,11 @@ enum mt76_mcu_timing_status mt76_ant_init_apply(struct mt76_ant_init *s,const st
     for(unsigned op=0;op<40;op++){
         bool write;uint32_t address;unsigned length,i=op/8,step=op%8;uint8_t data[4]={0};
         if(!mt76_ant_init_request(op,&write,&address,&length))return MT76_TIMING_REFUSED;
-        if(write)for(unsigned j=0;j<4;j++)data[j]=(uint8_t)(ant_init_values[i]>>(8*j));
+        uint32_t target=mt76_ant_init_target(i,s->before[i],s->resident);
+        if(write){
+            if(target==UINT32_MAX)return MT76_TIMING_STATE;
+            for(unsigned j=0;j<4;j++)data[j]=(uint8_t)(target>>(8*j));
+        }
         if(!io->authorize(io->context))return MT76_TIMING_CANCELLED;
         if(!io->transfer(io->context,op,write,address,data,length))return MT76_TIMING_IO;
         uint32_t value=0;for(unsigned j=0;j<4;j++)value|=(uint32_t)data[j]<<(8*j);
@@ -1413,8 +1479,8 @@ enum mt76_mcu_timing_status mt76_ant_init_apply(struct mt76_ant_init *s,const st
         case 0:case 6:s->mac[i*2+(step==6)]=value;if(value)return MT76_TIMING_STATE;break;
         case 1:case 7:s->core[i*2+(step==7)]=value;if(value!=0xf000f200)return MT76_TIMING_STATE;break;
         case 2:s->dma[i]=value;if(value&15)return MT76_TIMING_STATE;break;
-        case 3:s->before[i]=value;if(value!=ant_init_initial[i])return MT76_TIMING_STATE;break;
-        case 5:s->after[i]=value;if(value!=ant_init_values[i])return MT76_TIMING_STATE;s->verified++;break;
+        case 3:s->before[i]=value;if(mt76_ant_init_target(i,value,s->resident)==UINT32_MAX)return MT76_TIMING_STATE;break;
+        case 5:s->after[i]=value;if(target==UINT32_MAX || value!=target)return MT76_TIMING_STATE;s->verified++;break;
         default:break;
         }
     }
@@ -1897,11 +1963,25 @@ bool mt76_rf_bank5_admit(const struct mt76_rf_table *state,unsigned op){return r
 enum mt76_mcu_timing_status mt76_rf_bank5_capture(struct mt76_rf_table *state,const struct mt76_mcu_timing_io *io){return rf_plan_capture(&rf_bank5_plan,state,io);}
 uint32_t mt76_rf_bank5_address(unsigned i){return rf_plan_address(&rf_bank5_plan,i);}
 unsigned mt76_rf_bank5_value(unsigned i){return i<MT76_RF_BANK5_COUNT?rf_bank5_values[i]:UINT32_MAX;}
+/* RF0:5..7 are independent readbacks. First validate the entire
+ * transaction, including every bit of each read reply and the original
+ * write ACKs. Only the resident Air's RF0:6 closed-loop calibration code
+ * (bits 3:1) varies within a measured RF0:5/7 pair. */
+static bool rf_table_profile(const struct mt76_rf_table *s,bool retained){
+    if(!s || !s->complete || !rf_plan_state_valid(&rf_central_plan,s,MT76_RF_TABLE_OPS))return false;
+    for(unsigned i=0;i<MT76_RF_CENTRAL_COUNT;i++){
+        if(i>=4 && i<=6)continue;
+        if(s->values[i]!=mt76_rf_central_value(i))return false;
+    }
+    unsigned r5=s->values[4],r6=s->values[5],r7=s->values[6];
+    if(!retained)return !r5 && !r6 && !r7;
+    return ((r5==0x47 && r7==1) || (r5==0x48 && r7==0)) && (r6&~0x0eu)==0x31;
+}
 bool mt76_rf_table_zero_profile_valid(const struct mt76_rf_table *s){
-    if(!s || !s->complete || s->operations!=MT76_RF_TABLE_OPS || !rf_plan_state_valid(&rf_central_plan,s,MT76_RF_TABLE_OPS) ||
-       s->equal!=43 || s->mismatch_mask!=(1ull<<5))return false;
-    for(unsigned i=0;i<MT76_RF_CENTRAL_COUNT;i++)if(s->values[i]!=(i==5?0:mt76_rf_central_value(i)))return false;
-    return true;
+    return rf_table_profile(s,false);
+}
+bool mt76_rf_table_retained_profile_valid(const struct mt76_rf_table *s){
+    return rf_table_profile(s,true);
 }
 
 unsigned mt76_rf_bank6_sequence(unsigned command){return rf_plan_sequence(&rf_bank6_plan,command);}
@@ -2394,15 +2474,24 @@ enum mt76_mcu_timing_status mt76_usb_cycle_apply(struct mt76_usb_cycle *s,const 
     s->complete=true;return MT76_TIMING_OK;
 }
 
-bool mt76_usb_cycle_exact_profile_valid(const struct mt76_usb_cycle *s){
-    return s && s->complete && usb_cycle_state_valid(s,9) && s->before[0]==0 && s->after[0]==30;
+bool mt76_usb_cycle_profile(const struct mt76_usb_cycle *s,uint32_t initial){
+    return (initial==0 || initial==30) && s && s->complete && usb_cycle_state_valid(s,9) &&
+        s->before[0]==initial && s->after[0]==30;
 }
-bool mt76_channel_observe_exact_profile_valid(const struct mt76_channel_state *s){
-    static const uint32_t values[12]={0,0x583f,2,0x21400,0,4,0xffe4,0x601,0xffffffff,0x2f2f1b1b,0x640,0xc00020};
+bool mt76_usb_cycle_exact_profile_valid(const struct mt76_usb_cycle *s){
+    return mt76_usb_cycle_profile(s,0);
+}
+bool mt76_channel_observe_profile(const struct mt76_channel_state *s,uint32_t initial){
+    if(initial!=0 && initial!=30)return false;
+    const uint32_t values[12]={initial,0x583f,2,0x21400,0,4,0xffe4,0x601,0xffffffff,0x2f2f1b1b,0x640,0xc00020};
     if(!s || !s->attempted || !s->complete || !s->raw_ibi9 || s->reads!=18)return false;
     for(unsigned i=0;i<12;i++)if(s->values[i]!=values[i])return false;
     for(unsigned e=0;e<2;e++)for(unsigned j=0;j<3;j++)if(s->guards[e][j]!=(j==1?0xf000f200u:j==2?0x40000050u:0))return false;
     return true;
+}
+
+bool mt76_channel_observe_exact_profile_valid(const struct mt76_channel_state *s){
+    return mt76_channel_observe_profile(s,0);
 }
 
 uint32_t mt76_bw_observe_guard_address(unsigned op){return op<7 && op!=3?mt76_rf_probe_read_address(op<3?op:op-4):UINT32_MAX;}
@@ -3221,6 +3310,39 @@ static const uint32_t pa5_values[14]={5,0x33,2,2,8,8,10,10,5,5,2,2,0x686a7800,0x
 uint32_t mt76_pa5_target(unsigned i){return i<14?pa5_targets[i]:UINT32_MAX;}
 uint32_t mt76_pa5_initial(unsigned i){return i<14?pa5_originals[i]:UINT32_MAX;}
 uint32_t mt76_pa5_selected(unsigned i){return i<14?pa5_values[i]:UINT32_MAX;}
+/* Ubuntu left the Air in G band. Its 19 bandwidth settings overlap the
+ * channel 161 plan. The five A-only fields and the external PA bank can
+ * still hold the previous high-band selection. Accept whole groups only.
+ * Idle targets are the existing reverse plans, never device-supplied data. */
+uint32_t mt76_home_channel_address(unsigned i){
+    if(i<7)return mt76_5ghz_prereq_target(i);
+    if(i<31)return mt76_rf_a20_address(i-7);
+    return i<MT76_HOME_CHANNEL_COUNT?mt76_pa5_target(i-30):UINT32_MAX;
+}
+uint32_t mt76_home_channel_idle(unsigned i){
+    if(i<2)return mt76_band_mac_initial(i);
+    if(i<5)return mt76_pa5_initial(i==2?0:i+9);
+    if(i<7)return mt76_rf_restore_value(6-i);
+    if(i<31)return mt76_a20_cycle_initial(i-7);
+    return i<MT76_HOME_CHANNEL_COUNT?mt76_pa5_initial(i-30):UINT32_MAX;
+}
+bool mt76_home_channel_source(const uint32_t v[MT76_HOME_CHANNEL_COUNT]){
+    if(!v || v[0]!=mt76_band_mac_value(0,0) || v[1]!=mt76_band_mac_value(1,0) ||
+       v[2]!=1 || v[3]!=0x63707400 || v[4]!=0x89040000 ||
+       v[5]!=mt76_rf_band2g_value(68) || v[6]!=mt76_rf_band2g_value(69))return false;
+    bool high=v[7+12]!=0,pa=v[31]!=0;
+    for(unsigned i=0;i<24;i++){
+        if(i>=12 && i<17){
+            if(v[7+i]!=(high?mt76_rf_a20_value(i):mt76_a20_cycle_initial(i)))return false;
+        }else{
+            unsigned g=i<12?i:i-5;
+            if(mt76_rf_g20_address(g)!=mt76_rf_a20_address(i) || v[7+i]!=mt76_rf_g20_value(g))return false;
+        }
+    }
+    for(unsigned i=1;i<=11;i++)
+        if(v[30+i]!=(pa?mt76_pa5_selected(i):mt76_pa5_initial(i)))return false;
+    return true;
+}
 unsigned mt76_pa5_index(unsigned q){return q<42?q%14:q<56?55-q:q<70?q-56:UINT32_MAX;}
 bool mt76_pa5_write(unsigned q){return (q>=14 && q<28) || (q>=42 && q<56);}
 bool mt76_pa5_rf(unsigned op){return op<490 && op%7==3 && (mt76_pa5_target(mt76_pa5_index(op/7))&0x80000000u);}

@@ -26,3 +26,37 @@ for version in (22, 53, 54, 55):
                  home+" srvros.audio=hda", home.replace("desktop-release=", "desktop-release=X")):
         assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == home else 1)
 print("PASS ordinary Home and diagnostic boot options are mutually exclusive")
+
+cfg = boot.limine_config("0123456789abcdef", boot.AIR_EDIMAX + "v22-desktop-37d8c5d0")
+home = cfg.split("cmdline: ", 1)[1].splitlines()[0]
+network = "srvros.usb-network=edimax5"
+assert network in home and "ecm" not in home
+for line in (home, home.replace(token, ""), home + " " + network, home + " srvros.battery=on",
+             home + " srvros.usb-network=ecm", home.replace("session", "trial"),
+             home + " srvros.capture=wifi-firmware", home.replace("srvros.audio=hda", "")):
+    assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == home else 1)
+    assert subprocess.run([sys.argv[1], "gt-bootstrap", line]).returncode == 1
+print("PASS Edimax Home requires the full desktop and one network owner")
+
+auto_cfg = boot.limine_config("0123456789abcdef", boot.AIR_EDIMAX_AUTO + "v22-desktop-37d8c5d0")
+auto = auto_cfg.split("cmdline: ", 1)[1].splitlines()[0]
+assert auto == home.replace(network, network + "-auto")
+for line in (auto, auto+" "+network, auto+" "+network+"-auto", auto+"x", auto+" srvros.battery=on"):
+    assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == auto else 1)
+    assert subprocess.run([sys.argv[1], "gt-bootstrap", line]).returncode == 1
+
+replug_cfg = boot.limine_config("0123456789abcdef", boot.AIR_EDIMAX_REPLUG + "v22-desktop-37d8c5d0")
+replug = replug_cfg.split("cmdline: ", 1)[1].splitlines()[0]
+assert replug == home.replace(network, network + "-replug")
+for line in (replug, replug+" "+network, replug+" "+network+"-auto", replug+"x", replug+" srvros.battery=on"):
+    assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == replug else 1)
+    assert subprocess.run([sys.argv[1], "gt-bootstrap", line]).returncode == 1
+print("PASS Edimax HTTP replug restricted to a single Air network owner")
+
+surprise_cfg = boot.limine_config("0123456789abcdef", boot.AIR_EDIMAX_SURPRISE + "v22-desktop-37d8c5d0")
+surprise = surprise_cfg.split("cmdline: ", 1)[1].splitlines()[0]
+assert surprise == home.replace(network, network + "-surprise")
+for line in (surprise, surprise+" "+network, surprise+" "+network+"-auto", surprise+"x", surprise+" srvros.battery=on"):
+    assert subprocess.run([sys.argv[2], "gt-bootstrap", line]).returncode == (0 if line == surprise else 1)
+    assert subprocess.run([sys.argv[1], "gt-bootstrap", line]).returncode == 1
+print("PASS Edimax live removal restricted to a single Air network owner")

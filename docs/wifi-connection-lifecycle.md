@@ -75,6 +75,15 @@ and station keys have retired as required by the driver. Reject late replies
 and stale commands. Use bounded failure reporting for hardware faults and
 preserve the existing quarantine behavior when retirement cannot be proved.
 
+## Session-owned networking
+
+A bounded connection reports `SRV_NET_LINK_CLIENT_ONLY` in the network
+status flags through disconnect and reconnect. The service supervisor
+leaves services that require networking pending. The kernel also refuses
+TCP listeners on this path. An automatically started web server would keep
+a listener alive through disconnect and prevent worker retirement. Ordinary
+network startup retains its existing listener and supervision behavior.
+
 ## Disconnect and replacement
 
 Block new submissions and invalidate the old commands before draining their

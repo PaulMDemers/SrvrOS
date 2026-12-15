@@ -27,5 +27,11 @@ int main(void){
   for(unsigned q=0;q<op;q++){s=states[op];if(q<3 || q>=15)s.guards[q>=15][q<3?q:q-15]^=1;else if(q!=11)s.values[q-3]=UINT32_MAX;else s.raw_ibi9=false;assert(!mt76_channel_observe_admit(&s));}
  }
  for(unsigned n=1;n<=19;n++){f=(struct fake){.deny=n};s=(struct mt76_channel_state){0};assert(run(&f,&s)==MT76_TIMING_CANCELLED && !s.complete && f.calls==n-1);}
+ s=(struct mt76_channel_state){.attempted=true,.complete=true,.raw_ibi9=true,.reads=18,
+   .values={30,0x583f,2,0x21400,0,4,0xffe4,0x601,0xffffffff,0x2f2f1b1b,0x640,0xc00020},
+   .guards={{0,0xf000f200,0x40000050},{0,0xf000f200,0x40000050}}};
+ assert(mt76_channel_observe_profile(&s,30) && !mt76_channel_observe_exact_profile_valid(&s));
+ for(unsigned i=0;i<12;i++){s.values[i]^=1;assert(!mt76_channel_observe_profile(&s,30));s.values[i]^=1;}
+ s.values[0]=31;assert(!mt76_channel_observe_profile(&s,31));
  assert(!mt76_channel_observe_admit(NULL));puts("channel IBI9 observation: PASS policy separation and explicit mask, fixed12 targets,18 read-only operations, every transfer/cancel/other-target-all-ones/guard boundary, proof mutation and no replay");
 }

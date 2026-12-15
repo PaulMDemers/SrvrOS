@@ -9,6 +9,7 @@ static enum mt76_join5_send wifi_stack5_window(void *,struct wpa2_ccmp *,uint64_
 static bool wifi_stack5_complete(void);
 static void wifi_stack5_emit(void);
 static bool wifi_http5_failed_connection_closed(void);
+static bool wifi_desktop5_dhcp_closed(bool detached);
 static bool wifi_http5_data_radio_ready(void);
 #define WIFI_STREAM5_RX 252u
 #define WIFI_STREAM5_TX 80u
@@ -38,7 +39,7 @@ struct wifi_stream5_state {
  uint8_t parent_ring[2][4096],parent_pages[WIFI_JOIN5_RX+3][4096],old_ring[3][4096],old_pages[8][4096];
  uint32_t context[5][8];uint64_t fixed[9],stop_pointer[2],input_phys,output_phys,epoch,data_pn,last_us;uintptr_t input_pointer,output_pointer;
  struct {uint64_t pointer,event_pointer,dequeue,delta;unsigned type,dci,slot,cc;} sync[6];
- struct xhci_trb fault_event;bool fault_event_valid;unsigned fault_phase;
+ struct xhci_trb fault_event;bool fault_event_valid;unsigned fault_phase,fault_line;
  struct {unsigned present,peer,ok,invalid,rejected,clocks;uint64_t first,last;bool rollback;} auth_observation;
  /* Read-to-pop radio status is distinct from USB completion. Phase0 drains
   * older traffic before AUTH; phase1 follows AUTH response/timeout. An empty
@@ -53,8 +54,12 @@ struct wifi_stream5_state {
 };
 /* A connection is never reset/reused. The bounded reconnect owner may select
  * one fresh second context after the first connection's exact close proof. */
-static struct wifi_stream5_state wifi_stream5_slots[2];
+/* Two ordinary connections plus a reserved replacement. Never recycle
+ * a disconnected owner's DMA records, including on a second-session loss. */
+enum { WIFI_STREAM5_CONTEXTS=3 };
+static struct wifi_stream5_state wifi_stream5_slots[WIFI_STREAM5_CONTEXTS];
 static struct wifi_stream5_state *wifi_stream5_current=&wifi_stream5_slots[0];
+static unsigned wifi_stream5_index(void){return (unsigned)(wifi_stream5_current-wifi_stream5_slots);}
 #define wifi_stream5 (*wifi_stream5_current)
 /* The two-connection recipe retains its two-fence command reserve. With127
  * positions and unchanged TX80/RX252 bounds, TX does not wrap and RX can
@@ -142,7 +147,13 @@ static bool wifi_stream5_parent(void){
  return wifi_join5.restored && wifi_join5.phase==9 && wifi_join5.active && wifi_eapol5.complete && wifi_join5.exchange.complete && wifi_join5_owned(&wifi_join5,true) && wifi_peer5_owned(&wifi_peer5,&wifi_cal5.window) && wifi_tx5_owned();
 #endif
 }
-static bool wifi_stream5_fail(void){if(!wifi_stream5.failed)wifi_stream5.fault_phase=wifi_stream5.phase;wifi_stream5.failed=true;mt76_dma5_fault(&wifi_stream5.dma);return wifi_stream5.d?wifi_mcu_fail(wifi_stream5.d):false;}
+static bool wifi_stream5_fail_at(unsigned line){
+ if(!wifi_stream5.failed){wifi_stream5.fault_phase=wifi_stream5.phase;wifi_stream5.fault_line=line;}
+ wifi_stream5.failed=true;
+ mt76_dma5_fault(&wifi_stream5.dma);
+ return wifi_stream5.d?wifi_mcu_fail(wifi_stream5.d):false;
+}
+#define wifi_stream5_fail() wifi_stream5_fail_at(__LINE__)
 static bool wifi_stream5_base(void){
  struct xhci_device *d=wifi_stream5.d;if(!wifi_stream5.active || wifi_stream5.failed || !d || d!=wifi_cal5.d || !d->present || d->removed || d->retiring || d->slot_disabled || d->ep0_quarantined || d->control_failed || !xhci.operational || !xhci.controller_owned || xhci.stopping || xhci.reclaiming || xhci.reclaimed || xhci.command_failed || firmware_command_failed || d->slot_id!=wifi_stream5.slot || d->vendor_id!=0x7392 || d->product_id!=0xa711 || d->device_bcd!=0x100 ||
  wifi_stream5.epoch!=wifi_stream5.peer.generation || wifi_stream5.dma.identity!=(uintptr_t)&wifi_stream5.dma || wifi_stream5.dma.epoch!=wifi_stream5.epoch || wifi_stream5.dma.positions!=wifi_stream5_positions() || wifi_stream5.dma.paired!=wifi_stream5.paired || wifi_stream5.dma.state!=MT76_DMA5_RUNNING || d->input_context_phys!=wifi_stream5.input_phys || d->output_context_phys!=wifi_stream5.output_phys || (uintptr_t)d->input_context!=wifi_stream5.input_pointer || (uintptr_t)d->output_context!=wifi_stream5.output_pointer || !wifi_handoff5_equal(d->input_context,wifi_stream5.expected,4096))return false;
@@ -578,7 +589,18 @@ static bool wifi_stream5_command(unsigned type,unsigned dci,uint64_t dequeue,uns
  if(good){wifi_stream5.phase=next;for(unsigned dir=0;dir<2;dir++)for(unsigned j=0;j<8;j++)wifi_stream5.snapshots[next][dir][j]=context_read32(d->output_context,dir?9:8,j);}
  event_irq_restore(f);return good && wifi_stream5_owned(&wifi_stream5,true)?true:wifi_stream5_fail();
 }
+#include <srvros/edimax_home.h>
+/* Borrowed only while the synchronous Home owner is running. Never
+ * fall back to the diagnostic initramfs credential on a peer mismatch. */
+static const uint8_t *wifi_home_pmk;
 static bool wifi_stream5_credentials(void){
+ if(wifi_home_pmk){
+  if(wifi_stream5.peer.peer.ssid_size!=EDIMAX_HOME_SSID_SIZE ||
+     !wifi_handoff5_equal(wifi_stream5.peer.peer.ssid,(const uint8_t *)EDIMAX_HOME_SSID,
+                          EDIMAX_HOME_SSID_SIZE))return false;
+  copy_bytes(wifi_stream5.pmk,wifi_home_pmk,32);
+  return true;
+ }
  const struct initramfs_file *file;unsigned matches=0;
 #ifdef SRVROS_XHCI_STREAM5_TEST
  file=stream_test_credential();matches=file?1:0;
@@ -597,9 +619,11 @@ static unsigned wifi_stream5_command_reserve(void){
 static bool wifi_stream5_inspect(void){
  if(wifi_stream5.attempted || !wifi_stream5_parent())return false;
  wifi_stream5.attempted=true;wifi_stream5.d=wifi_cal5.d;struct xhci_device *d=wifi_stream5.d;wifi_stream5.slot=d->slot_id;wifi_stream5.peer=wifi_join5.peer;wifi_stream5.epoch=wifi_stream5.peer.generation;
- if(wifi_stream5.connection_mode && wifi_stream5_current==&wifi_stream5_slots[1]){
-  if(!wifi_stream5_slots[0].epoch || wifi_stream5_slots[0].epoch==UINT64_MAX)return false;
-  wifi_stream5.epoch=wifi_stream5_slots[0].epoch+1;wifi_stream5.peer.generation=wifi_stream5.epoch;
+ unsigned index=wifi_stream5_index();
+ if(wifi_stream5.connection_mode && index){
+  uint64_t prior=wifi_stream5_slots[index-1].epoch;
+  if(!prior || prior==UINT64_MAX)return false;
+  wifi_stream5.epoch=prior+1;wifi_stream5.peer.generation=wifi_stream5.epoch;
  }
  unsigned commands=wifi_stream5_command_reserve();
  if(wifi_fence5_native.bound || xhci.command_enqueue>63-commands || !wifi_stream5_credentials())return false;
@@ -621,8 +645,9 @@ static bool wifi_stream5_inspect(void){
   if(phys==xhci.event_ring_phys || phys==wifi_cal5.plan.ring || phys==wifi_handoff5.plan.new_ring || phys==wifi_tx5.ring_phys)return false;
   if(wifi_cal5_cleanup_alias(phys))return false;
   for(unsigned j=0;j<8;j++)if(phys==wifi_cal5.plan.physical[j])return false;
-  if(wifi_stream5_current==&wifi_stream5_slots[1])for(unsigned j=0;j<10;j++){
-   uint64_t old=j<2?wifi_stream5_slots[0].physical[j]:wifi_stream5_slots[0].pages[(j-2)/4][(j-2)%4];
+  for(unsigned previous=0;previous<index;previous++)for(unsigned j=0;j<10;j++){
+   const struct wifi_stream5_state *prior=&wifi_stream5_slots[previous];
+   uint64_t old=j<2?prior->physical[j]:prior->pages[(j-2)/4][(j-2)%4];
    if(phys==old)return false;
   }
   if(wifi_stream5.connection_mode)zero_bytes(p,PMM_FRAME_SIZE);
@@ -771,26 +796,61 @@ static unsigned wifi_stream5_emit(void){
  }}
  return rx_receipts;
 }
+/* The connection and the held adapter have different lifetimes. An
+ * unsuccessful handshake can also own rings. Both paths must stop the
+ * exact endpoints, restore the parent and exclude late completions. */
+static bool wifi_stream5_retire_dma(bool adapter_complete,bool never_installed){
+ const struct mt76_wpa5 *e=&wifi_stream5.exchange;
+ bool keys_erased=never_installed?
+  (!e->keys_installed && !e->keys_activated && !e->handshake.install_handoffs &&
+   e->handshake.phase==WPA2_HS_CLOSED && wifi_stream5_zero(&e->keys,sizeof e->keys)):
+  wpa2_ccmp_erased(&e->keys,wifi_stream5.epoch);
+ if(wifi_stream5.pending[0] || wifi_fence5_native.round || xhci.command_pending)return false;
+ uint64_t f=event_irq_save();
+ bool empty=false;
+ for(unsigned i=0;i<32;i++){
+  struct xhci_trb e;
+  if(!poll_event(&e)){empty=true;break;}
+  uint64_t p=e.parameter_low|((uint64_t)e.parameter_high<<32);
+  bool ours=wifi_stream5.paired && wifi_stream5_tagged_event(&e,p);
+  for(unsigned d=0;d<2;d++)
+   if(p>=wifi_stream5.physical[d] && p<wifi_stream5.physical[d]+4096)ours=true;
+  if(((e.control>>10)&63)!=32 || ours)break;
+  dispatch_transfer_event(&e);
+ }
+ wifi_stream5.events_empty=empty;
+ bool drained=empty && !wifi_fence5_native.failed;
+ event_irq_restore(f);
+ if(!drained)return false;
+ struct mt76_dma5_retirement proof={
+  .epoch=wifi_stream5.epoch,
+  .keys_erased=keys_erased && wifi_stream5.exchange.keys_erased && !wifi_stream5.exchange.handshake.keys_may_live,
+  .mac_disabled=wifi_stream5.mac.mac_disabled && wifi_stream5.mac.tx_drained && wifi_stream5.mac.rx_drained,
+  .tx_stopped=wifi_stream5.stop_events[0]==1 && wifi_stream5.restored,
+  .rx_stopped=wifi_stream5.stop_events[1]==1 && wifi_stream5.restored,
+  .events_drained=empty,
+  .callbacks_drained=!wifi_stream5.active && !wifi_stream5.loan.ticket && wifi_stream5.closed,
+  .parent_restored=adapter_complete?wifi_stream5.parent_complete:wifi_stream5_parent()
+ };
+ wifi_stream5.retired=mt76_dma5_close(&wifi_stream5.dma,wifi_stream5.epoch) &&
+  mt76_dma5_retire(&wifi_stream5.dma,&proof);
+ return wifi_stream5.retired && !wifi_stream5.pending[0] && !wifi_fence5_native.round && !xhci.command_pending;
+}
 static bool wifi_stream5_close(bool good,bool adapter_complete){
  bool accepted=good;
- /* Semantic failure is never success. Only the independently bound HTTP
-  * pre-handoff abort may request ordinary exact physical retirement afterward. */
- bool failed_http=!good && !adapter_complete && wifi_stream5.connection_mode &&
-  wifi_stream5.stack_mode && wifi_http5_failed_connection_closed();
- good=good || failed_http;
+ /* A verified worker-free abort may retire the transport. The caller
+  * still receives a failed connection and cannot reuse its stream. */
+ bool aborted=!good && !adapter_complete && wifi_stream5.connection_mode &&
+  wifi_stream5.stack_mode && (wifi_http5_failed_connection_closed() || wifi_desktop5_dhcp_closed(false));
+ good=good || aborted;
  /* Connection close proves restoration to the still-owned adapter window;
   * only the outer capture return may claim full adapter-parent restoration. */
  wifi_stream5.parent_complete=good && adapter_complete;
  if(!adapter_complete && (!wifi_stream5.connection_mode || !wifi_stream5_parent() ||
     !wifi_stream5.restored || wifi_stream5.active || wifi_stream5.failed ||
-    (!wifi_stream5.exchange.complete && !failed_http) || !wifi_stream5.exchange.keys_erased ||
+    (!wifi_stream5.exchange.complete && !aborted) || !wifi_stream5.exchange.keys_erased ||
     !wifi_stream5.exchange.leave_sent))good=false;
- if(good && !wifi_stream5.pending[0] && !wifi_fence5_native.round && !xhci.command_pending){uint64_t f=event_irq_save();struct xhci_trb e;bool empty=false;
-  for(unsigned i=0;i<32;i++){if(!poll_event(&e)){empty=true;break;}uint64_t p=e.parameter_low|((uint64_t)e.parameter_high<<32);bool ours=wifi_stream5.paired && wifi_stream5_tagged_event(&e,p);for(unsigned d=0;d<2;d++)if(p>=wifi_stream5.physical[d] && p<wifi_stream5.physical[d]+4096)ours=true;if(((e.control>>10)&63)!=32 || ours){good=false;break;}dispatch_transfer_event(&e);}
-  wifi_stream5.events_empty=empty;good=good && empty && !wifi_fence5_native.failed;event_irq_restore(f);
-  if(good){struct mt76_dma5_retirement proof={.epoch=wifi_stream5.epoch,.keys_erased=wifi_stream5.exchange.keys_erased && wpa2_ccmp_erased(&wifi_stream5.exchange.keys,wifi_stream5.epoch) && !wifi_stream5.exchange.handshake.keys_may_live,.mac_disabled=wifi_stream5.mac.mac_disabled && wifi_stream5.mac.tx_drained && wifi_stream5.mac.rx_drained,.tx_stopped=wifi_stream5.stop_events[0]==1 && wifi_stream5.restored,.rx_stopped=wifi_stream5.stop_events[1]==1 && wifi_stream5.restored,.events_drained=empty,.callbacks_drained=!wifi_stream5.active && !wifi_stream5.loan.ticket && wifi_stream5.closed,.parent_restored=adapter_complete?wifi_stream5.parent_complete:good && wifi_stream5_parent()};wifi_stream5.retired=mt76_dma5_close(&wifi_stream5.dma,wifi_stream5.epoch) && mt76_dma5_retire(&wifi_stream5.dma,&proof);good=wifi_stream5.retired;}
- }
- if(wifi_stream5.pending[0] || wifi_fence5_native.round || xhci.command_pending)good=false;
+ if(good)good=wifi_stream5_retire_dma(adapter_complete,false);
  wifi_stream5.connection_closed=good && !adapter_complete;
  wifi_stream5.closed=true;wifi_stream5.data_active=false;uint64_t emit_flags=event_irq_save();
  unsigned rx_receipts=wifi_stream5_emit();if(wifi_stream5.stack_mode)wifi_stack5_emit();else console_printf("wifi-stream5: complete=%u parent=%u restored=%u retired=%u empty=%u tx=%u rx=%u tx_wraps=%u rx_wraps=%u data_tx=%u data_rx=%u tx_after=%u rx_after=%u borrowed=%u released=%u faults=%u commands=%u fences=%u rx_receipts=%u retained=1 ordinary_rx=0 tcp=0 http=0 backend_retired=0\n",(uint64_t)good,(uint64_t)wifi_stream5.parent_complete,(uint64_t)wifi_stream5.restored,(uint64_t)wifi_stream5.retired,(uint64_t)wifi_stream5.events_empty,wifi_stream5.posts[0],wifi_stream5.posts[1],(uint64_t)wifi_stream5.wraps[0],(uint64_t)wifi_stream5.wraps[1],(uint64_t)wifi_stream5.data_sends,(uint64_t)wifi_stream5.data_received,(uint64_t)wifi_stream5.data_after_txwrap,(uint64_t)wifi_stream5.data_after_rxwrap,wifi_stream5.dma.borrowed,wifi_stream5.dma.released,wifi_stream5.dma.faults,(uint64_t)wifi_stream5.commands,wifi_stream5.dma.wraps,(uint64_t)rx_receipts);

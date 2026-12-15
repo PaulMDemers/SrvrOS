@@ -1,4 +1,5 @@
 #include "edimax_trial.h"
+#include "http_trial.h"
 #include <srvros/sys.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -120,4 +121,114 @@ int edimax_http_trial_main(void) {
 finished:
     printf("edimax-release-final: disconnected=%u passed=%u\n", disconnected, passed);
     return passed == 2 ? 0 : 1;
+}
+
+enum { AIR_REQUESTS = 7, AIR_INTERVAL_US = 5000000, AIR_FILE_BYTES = 4096 };
+struct air_file {
+    const char *directory;
+    unsigned index;
+    bool created, verified;
+};
+
+static bool session_directory(const char *dir) {
+    static const char prefix[] = "/work/srvros-work/Logs/session-";
+    if (!dir || strncmp(dir, prefix, sizeof prefix - 1)) return false;
+    const char *suffix = dir + sizeof prefix - 1;
+    if (strlen(suffix) != 19 || suffix[16] != '-') return false;
+    for (unsigned i=0; i<19; i++) {
+        char c = suffix[i];
+        if (i!=16 && !(c>='0' && c<='9') && !(c>='a' && c<='f')) return false;
+    }
+    return true;
+}
+
+/* Exclusive creation only in the current capture. Leave each sample for
+ * independent readback from the unmounted and remounted workspace. */
+static void air_file_roundtrip(void *context) {
+    struct air_file *sample = context;
+    static unsigned char data[AIR_FILE_BYTES];
+    char path[112];
+    int n = snprintf(path, sizeof path, "%s/edimax-%u.bin", sample->directory, sample->index);
+    if (n<=0 || (size_t)n>=sizeof path) return;
+    for (unsigned i=0; i<sizeof data; i++) data[i]=(unsigned char)(i*31 + (i>>8) + sample->index*17);
+    int fd = open(path, O_WRONLY|O_CREAT|O_EXCL, 0600);
+    if (fd<0) return;
+    bool written = write(fd, data, sizeof data)==sizeof data;
+    if (close(fd)!=0 || !written) return;
+    sample->created = true;
+    fd = open(path, O_RDONLY);
+    if (fd<0) return;
+    memset(data, 0, sizeof data);
+    unsigned char extra;
+    bool read_back = read(fd, data, sizeof data)==sizeof data && read(fd, &extra, 1)==0;
+    if (close(fd)!=0 || !read_back) return;
+    for (unsigned i=0; i<sizeof data; i++)
+        if (data[i]!=(unsigned char)(i*31 + (i>>8) + sample->index*17)) return;
+    sample->verified = true;
+}
+
+static bool air_http_series(const char *directory, unsigned cycle) {
+    uint32_t ip = 0;
+    if (srv_net_dns("example.com", &ip)!=0 || !ip) return false;
+    long start = srv_monotonic_us();
+    if (start<0 || start>INT64_MAX-AIR_REQUESTS*AIR_INTERVAL_US) return false;
+    unsigned count = cycle==1 ? AIR_REQUESTS : 1;
+    for (unsigned i=0; i<count; i++) {
+        long due = start + (long)i*AIR_INTERVAL_US;
+        long now;
+        while ((now=srv_monotonic_us())>=0 && now<due)
+            if (srv_sleep_ticks(1)!=0) return false;
+        if (now<0) return false;
+        struct air_file sample = {.directory=directory, .index=cycle==1?i+1:AIR_REQUESTS+1};
+        unsigned status = trial_http_get(ip, air_file_roundtrip, &sample);
+        bool retired = wait_tcp_retired();
+        long end = srv_monotonic_us();
+        printf("air-http: cycle=%u index=%u start_us=%llu end_us=%llu status=%u written=%u reopened=%u tcp_idle=%u\n",
+            cycle, sample.index, (unsigned long long)now, (unsigned long long)end, status,
+            (unsigned)sample.created, (unsigned)sample.verified, (unsigned)retired);
+        fflush(stdout);
+        if (end<now || status!=200 || !sample.verified || !retired) return false;
+    }
+    return true;
+}
+
+static bool wait_replacement(struct srv_wifi_snapshot *s, uint64_t old) {
+    long deadline = deadline_after(150000000);
+    do {
+        if (srv_wifi_snapshot(0,s)==SRV_WIFI_OK && s->owner && s->owner!=old &&
+            (s->flags & (SRV_WIFI_READY|SRV_WIFI_CONTROL))==(SRV_WIFI_READY|SRV_WIFI_CONTROL))
+            return true;
+    } while (wait_turn(deadline));
+    return false;
+}
+
+int air_edimax_replug_main(const char *directory, bool surprise) {
+    struct srv_wifi_snapshot s;
+    if (!session_directory(directory) || !wait_wifi(&s,0,0,SRV_WIFI_READY|SRV_WIFI_CONTROL)) return 1;
+    for (unsigned cycle=1; cycle<=2; cycle++) {
+        if (!s.owner || !s.generation || s.adapter_count!=1 || strcmp(s.adapter,"Edimax USB Wi-Fi") ||
+            s.count!=1 || s.row[0].channel!=161 || !(s.row[0].flags & SRV_WIFI_ROW_SELECTABLE) ||
+            strcmp(s.row[0].name,"Demers5")) return 1;
+        struct srv_wifi_select req = {.version=SRV_WIFI_VERSION, .size=sizeof req,
+            .owner=s.owner, .generation=s.generation, .index=s.row[0].index};
+        printf("air-http-connect: cycle=%u owner=%llu generation=%llu\n", cycle,
+               (unsigned long long)req.owner,(unsigned long long)req.generation);
+        /* Recovery must reconnect without help from this client. */
+        if ((!surprise || cycle==1) && srv_wifi_connect(&req)!=SRV_WIFI_OK) return 1;
+        if (!wait_wifi(&s,req.owner,req.generation,SRV_WIFI_CONNECTED)) return 1;
+        if (surprise && cycle==1) {
+            if (!wait_replacement(&s,req.owner)) return 1;
+            continue;
+        }
+        bool passed = air_http_series(directory,cycle);
+        /* A failed first workload closes through process exit. Only a
+         * completed series may request the interactive replacement. */
+        if (!passed) return 1;
+        req.index = SRV_WIFI_NONE;
+        if (srv_wifi_disconnect(&req)!=SRV_WIFI_OK || !wait_wifi(&s,req.owner,req.generation,SRV_WIFI_CLOSED))
+            return 1;
+        printf("air-http-disconnect: cycle=%u passed=%u\n",cycle,(unsigned)passed);
+        if (cycle==1 && !wait_replacement(&s,req.owner)) return 1;
+    }
+    return 0;
 }

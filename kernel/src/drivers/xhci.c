@@ -345,6 +345,11 @@ struct xhci_wifi_mcu_loss_trace {
     unsigned overflow,late_attempted,late_completed,late_reason,original_reason,original_flags,final_flags;
     struct xhci_wifi_mcu_loss_snapshot original,final;
 };
+struct xhci_home_channel {
+    bool attempted,complete;
+    unsigned sampled,writes,verified,commands;
+    uint32_t before[MT76_HOME_CHANNEL_COUNT];
+};
 struct xhci_wifi_mcu {
     struct xhci_bulk_endpoint response;
     uint64_t bulk_sequence;
@@ -461,6 +466,9 @@ struct xhci_wifi_mcu {
     bool rf_table_mode,rf_table_active;
     unsigned rf_table_submitted;
     struct mt76_rf_table rf_table;
+    struct xhci_home_channel home_channel;
+    bool home_baseline_attempted,home_baseline_complete;
+    unsigned home_baseline_writes,home_baseline_verified;
     bool rf_state_mode,rf_state_active;
     unsigned rf_state_submitted;
     struct mt76_rf_state rf_state;
@@ -539,7 +547,8 @@ struct xhci_wifi_mcu {
 };
 
 struct xhci_wifi_firmware {
-    bool ready, radio_reset_active;
+    bool ready, radio_reset_active, home_resident;
+    struct mt76_home_state home;
     unsigned radio_reset_writes;
     struct mt76_radio_prepare radio_reset;
     struct xhci_wifi_mcu mcu;
@@ -784,6 +793,20 @@ bool xhci_wifi_identity_ready(void) {
         ++found;
     }
     return found != 0;
+}
+/* The reconnect owner currently requires one directly attached adapter.
+ * Do not let a second matching slot silently receive the same firmware. */
+bool xhci_wifi_home_ready(void) {
+    unsigned found = 0;
+    for (unsigned i = 0; i < XHCI_MAX_DEVICES; ++i) {
+        const struct xhci_device *d = &xhci.devices[i];
+        if (!d->present || d->slot_disabled || !d->wifi_probe_attempted) continue;
+        if (!d->wifi_probe_ok || d->removed || d->retiring || d->parent_slot_id ||
+            d->ep0_quarantined || d->control_failed || !d->firmware.configured ||
+            d->firmware.failed) return false;
+        ++found;
+    }
+    return found == 1;
 }
 static bool network_enabled;
 static uint64_t network_count;

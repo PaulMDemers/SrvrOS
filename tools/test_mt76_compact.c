@@ -477,13 +477,26 @@ static void test_policy_mismatch_masks(void){
 }
 
 
-struct validate_fake {struct observe_fake base;unsigned target,bit;};
+struct validate_fake {struct observe_fake base;unsigned target,bit;bool warm;};
 static bool validate_read(void *p,uint32_t a,uint32_t *v){
  struct validate_fake *f=p;bool ok=observe_read(&f->base,a,v);
+ if(f->warm && f->base.base.op>=3 && f->base.base.op<=6){
+  const uint32_t retained[]={0x7f1020,0xa2490,0x47d01f0f,3};
+  *v=retained[f->base.base.op-3];
+ }
  if(f->base.base.op==f->target)*v^=1u<<f->bit;
  return ok;
 }
 static void test_policy_validation(void){
+ for(unsigned bad=0;bad<=11;bad++)if(!bad || bad>=7){
+  struct validate_fake f={.base={.base={.bad=bad},.mask=1},.warm=true};
+  struct mt76_mcu_mac s={0};uint32_t mask=0;
+  const struct mt76_mcu_timing_io io={&f,policy_auth,validate_read,policy_exchange};
+  enum mt76_mcu_timing_status status=mt76_mac_policy_validate(&s,&io,&mask);
+  assert(mt76_mac_batch_valid(7,s.before,true) && !mt76_mac_batch_valid(7,s.before,false));
+  if(!bad)assert(status==MT76_TIMING_OK && s.complete && s.ack_mask==1 && mask==1);
+  else assert(status!=MT76_TIMING_OK && !s.complete);
+ }
  for(unsigned fail=0;fail<=13;fail++)for(unsigned deny=0;deny<=14;deny++){
   struct validate_fake f={.base={.base={.fail=fail,.deny=deny},.mask=1}};
   struct mt76_mcu_mac s={0};uint32_t mask=0;
@@ -744,13 +757,13 @@ static void test_mac_beacon(void){
  puts("MAC beacon: PASS exact ordered 24-byte packet, eight reads, all failures/cancellation, reply and target guards");
 }
 
-struct ampdu_fake {unsigned op,auth,fail,deny,bad,ones; bool vary; uint32_t target;};
+struct ampdu_fake {unsigned op,auth,fail,deny,bad,ones; bool retained,vary; uint32_t target;};
 static bool ampdu_auth(void *p){struct ampdu_fake *f=p;return ++f->auth!=f->deny;}
 static bool ampdu_read(void *p,uint32_t a,uint32_t *v){
  struct ampdu_fake *f=p;
  const uint32_t addresses[]={0x1004,0x2000,0x1030,0x080c,0,0x1030,0x080c,0x1004,0x2000};
  const uint32_t values[]={0,0xf000f200,UINT32_MAX,0x03ff0223,0,0xaaa99887,0x03ff0223,0,0xf000f200};
- assert(f->op<9 && a==addresses[f->op]);*v=values[f->op];if(f->vary && f->op==5)*v=f->target;f->op++;
+ assert(f->op<9 && a==addresses[f->op]);*v=(f->retained && f->op==2)?0xaaa99887:values[f->op];if(f->vary && f->op==5)*v=f->target;f->op++;
  if(f->bad==f->op)*v^=1;
  if(f->ones==f->op)*v=UINT32_MAX;
  return f->fail!=f->op;
@@ -764,6 +777,13 @@ static int ampdu_exchange(void *p,const uint8_t *data,size_t n,uint8_t *reply,si
  return 16;
 }
 static void test_mac_ampdu(void){
+ for(unsigned warm=0;warm<2;warm++){
+  struct ampdu_fake hw={.retained=true};
+  const struct mt76_mcu_timing_io io={&hw,ampdu_auth,ampdu_read,ampdu_exchange};
+  struct mt76_mcu_mac state={0};
+  if(!warm)assert(mt76_mac_ampdu_apply(&state,&io)==MT76_TIMING_STATE && hw.op==3);
+  else assert(mt76_mac_ampdu_apply_resident(&state,&io)==MT76_TIMING_OK && state.complete && hw.op==9);
+ }
  for(unsigned fail=0;fail<=9;fail++)for(unsigned deny=0;deny<=10;deny++){
   struct ampdu_fake f={.fail=fail,.deny=deny};struct mt76_mcu_mac s={0};
   const struct mt76_mcu_timing_io io={&f,ampdu_auth,ampdu_read,ampdu_exchange};
@@ -1046,19 +1066,32 @@ static void test_mac_tail(void){
  puts("MAC tail: PASS22 ordered observations,26 reads, all-ones targets, IO/cancellation/guard failures and no retry");
 }
 static const uint32_t fixed_addr[4]={0x1218,0x1220,0x13c0,0x1238},fixed_before[4]={0x550055,0x550055,0x18181818,0x3700c8},fixed_after[4]={0x500055,0x500055,0,0x1700c8};
-struct fixed_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;};
+struct fixed_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;bool retained;};
 static bool fixed_auth(void *p){struct fixed_fake *f=p;return ++f->auth!=f->deny;}
 static bool fixed_transfer(void *p,unsigned op,bool write,uint32_t address,uint8_t *data,unsigned length){
  struct fixed_fake *f=p;unsigned i=op/8,step=op%8;assert(op==f->ops++ && length==4 && write==(step==4));
  assert(address==(step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:fixed_addr[i]));
  if(f->fail==op+1)return false;
  if(write){for(unsigned j=0;j<4;j++)assert(data[j]==(uint8_t)(fixed_after[i]>>(8*j)));}
- else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3?fixed_before[i]:fixed_after[i]);
+ else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3 && !f->retained?fixed_before[i]:fixed_after[i]);
  if(f->bad==op+1)data[0]^=1;
  return true;
 }
 static enum mt76_mcu_timing_status fixed_run(struct fixed_fake *f,struct mt76_mac_fixed *s){const struct mt76_mac_fixed_io io={f,fixed_auth,fixed_transfer};return mt76_mac_fixed_apply(s,&io);}
 static void test_mac_fixed(void){
+ for(unsigned warm=0;warm<2;warm++){
+  struct fixed_fake hw={.retained=true};
+  struct mt76_mac_fixed state={.resident=warm};
+  assert(fixed_run(&hw,&state)==(warm?MT76_TIMING_OK:MT76_TIMING_STATE));
+  if(!warm)continue;
+  assert(state.complete && state.verified==4);
+  for(unsigned i=0;i<4;i++){
+   assert(state.before[i]==fixed_after[i] && state.after[i]==state.before[i]);
+   hw=(struct fixed_fake){.retained=true,.bad=8*i+6};
+   struct mt76_mac_fixed invalid={.resident=true};
+   assert(fixed_run(&hw,&invalid)==MT76_TIMING_STATE && !invalid.complete);
+  }
+ }
  struct fixed_fake f={.dma=0x40000050};struct mt76_mac_fixed s={0};
  assert(fixed_run(&f,&s)==MT76_TIMING_OK && s.complete && s.operations==32 && s.reads==28 && s.writes==4 && s.verified==4);
  for(unsigned i=0;i<4;i++){assert(s.before[i]==fixed_before[i] && s.after[i]==fixed_after[i] && s.dma[i]==f.dma);assert(mt76_mac_fixed_address(i)==fixed_addr[i] && mt76_mac_fixed_initial(i)==fixed_before[i] && mt76_mac_fixed_value(i)==fixed_after[i]);}
@@ -1078,19 +1111,32 @@ static void test_mac_fixed(void){
  puts("MAC fixed: PASS four exact initial/target values,32 operations, every IO/cancel/read fault, DMA guards, write mutation refusal and no retry");
 }
 static const uint32_t board_addr[4]={0x1204,0x124,0x6c,0x70},board_before[4]={0xa,0xa0140280,0xa647a4,0x6b006868},board_after[4]={0,0xa0040080,0xa647b6,0x6b006464};
-struct board_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;};
+struct board_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;bool retained;};
 static bool board_auth(void *p){struct board_fake *f=p;return ++f->auth!=f->deny;}
 static bool board_transfer(void *p,unsigned op,bool write,uint32_t address,uint8_t *data,unsigned length){
  struct board_fake *f=p;unsigned i=op/8,step=op%8;assert(op==f->ops++ && length==4 && write==(step==4));
  assert(address==(step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:board_addr[i]));
  if(f->fail==op+1)return false;
  if(write){for(unsigned j=0;j<4;j++)assert(data[j]==(uint8_t)(board_after[i]>>(8*j)));}
- else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3?board_before[i]:board_after[i]);
+ else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3 && !f->retained?board_before[i]:board_after[i]);
  if(f->bad==op+1)data[0]^=1;
  return true;
 }
 static enum mt76_mcu_timing_status board_run(struct board_fake *f,struct mt76_mac_board *s){const struct mt76_mac_board_io io={f,board_auth,board_transfer};return mt76_mac_board_apply(s,&io);}
 static void test_mac_board(void){
+ for(unsigned warm=0;warm<2;warm++){
+  struct board_fake hw={.retained=true};
+  struct mt76_mac_board state={.resident=warm};
+  assert(board_run(&hw,&state)==(warm?MT76_TIMING_OK:MT76_TIMING_STATE));
+  if(!warm)continue;
+  assert(state.complete && state.verified==4);
+  for(unsigned i=0;i<4;i++){
+   assert(state.before[i]==board_after[i] && state.after[i]==state.before[i]);
+   hw=(struct board_fake){.retained=true,.bad=8*i+6};
+   struct mt76_mac_board invalid={.resident=true};
+   assert(board_run(&hw,&invalid)==MT76_TIMING_STATE && !invalid.complete);
+  }
+ }
  struct board_fake f={.dma=0x40000050};struct mt76_mac_board s={0};
  assert(board_run(&f,&s)==MT76_TIMING_OK && s.complete && s.operations==32 && s.reads==28 && s.writes==4 && s.verified==4);
  for(unsigned i=0;i<4;i++){assert(s.before[i]==board_before[i] && s.after[i]==board_after[i] && s.dma[i]==f.dma);assert(mt76_mac_board_address(i)==board_addr[i] && mt76_mac_board_initial(i)==board_before[i] && mt76_mac_board_value(i)==board_after[i]);}
@@ -1136,19 +1182,57 @@ static void test_ant_snapshot(void){
 }
 
 static const uint32_t antinit_addr[5]={0x80,0x20,0x104,0x40,0x4c},antinit_before[5]={0xff000003,0xc01fff,0x33ffef,0x6f008847,1},antinit_after[5]={0xff000003,0xc007ff,0x33ffef,0x6f008843,0x19};
-struct antinit_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;};
+static const uint32_t air_before[5]={0xff000013,0xe007c9,0x33ffef,0x6f008843,0x19};
+static const uint32_t air_target[5]={0xff000013,0xe007ff,0x33ffef,0x6f008843,0x19};
+struct antinit_fake {unsigned ops,auth,fail,deny,bad;uint32_t dma;bool retained,air;};
 static bool antinit_auth(void *p){struct antinit_fake *f=p;return ++f->auth!=f->deny;}
 static bool antinit_transfer(void *p,unsigned op,bool write,uint32_t address,uint8_t *data,unsigned length){
  struct antinit_fake *f=p;unsigned i=op/8,step=op%8;assert(op==f->ops++ && length==4 && write==(step==4));
  assert(address==(step==0 || step==6?0x1004:step==1 || step==7?0x2000:step==2?0x208:antinit_addr[i]));
  if(f->fail==op+1)return false;
- if(write){for(unsigned j=0;j<4;j++)assert(data[j]==(uint8_t)(antinit_after[i]>>(8*j)));}
- else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3?antinit_before[i]:antinit_after[i]);
+ uint32_t after=f->air?air_target[i]:antinit_after[i];
+ uint32_t before=f->air?air_before[i]:f->retained?after:antinit_before[i];
+ if(write){for(unsigned j=0;j<4;j++)assert(data[j]==(uint8_t)(after>>(8*j)));}
+ else word(data,address==0x1004?0:address==0x2000?0xf000f200:step==2?f->dma:step==3?before:after);
  if(f->bad==op+1)data[0]^=1;
  return true;
 }
 static enum mt76_mcu_timing_status antinit_run(struct antinit_fake *f,struct mt76_ant_init *s){const struct mt76_ant_init_io io={f,antinit_auth,antinit_transfer};return mt76_ant_init_apply(s,&io);}
 static void test_ant_init(void){
+ for(unsigned warm=0;warm<2;warm++){
+  struct antinit_fake hw={.air=true,.dma=0x30};
+  struct mt76_ant_init state={.resident=warm};
+  assert(antinit_run(&hw,&state)==(warm?MT76_TIMING_OK:MT76_TIMING_STATE));
+  if(!warm){assert(hw.ops==4 && !state.writes);continue;}
+  assert(state.complete && state.verified==5 && !memcmp(state.after,air_target,sizeof air_target));
+  for(unsigned i=0;i<5;i++){
+   assert(state.before[i]==air_before[i]);
+   hw=(struct antinit_fake){.air=true,.bad=8*i+6};
+   struct mt76_ant_init invalid={.resident=true};
+   assert(antinit_run(&hw,&invalid)==MT76_TIMING_STATE && !invalid.complete);
+  }
+ }
+ for(unsigned bit=0;bit<32;bit++){
+  if(bit!=4)assert(mt76_ant_init_target(0,air_before[0]^(1u<<bit),true)==UINT32_MAX);
+  if(bit>=16 && bit!=21)assert(mt76_ant_init_target(1,air_before[1]^(1u<<bit),true)==UINT32_MAX);
+ }
+ assert(mt76_ant_init_target(5,0,true)==UINT32_MAX);
+ assert(mt76_ant_init_target(1,UINT32_MAX,true)==UINT32_MAX);
+ assert(mt76_ant_init_target(1,0xc007c9,true)==0xc007ff);
+ assert(mt76_ant_init_target(1,0xe007c9,false)==UINT32_MAX);
+ for(unsigned warm=0;warm<2;warm++){
+  struct antinit_fake hw={.retained=true};
+  struct mt76_ant_init state={.resident=warm};
+  assert(antinit_run(&hw,&state)==(warm?MT76_TIMING_OK:MT76_TIMING_STATE));
+  if(!warm)continue;
+  assert(state.complete && state.verified==5);
+  for(unsigned i=0;i<5;i++){
+   assert(state.before[i]==antinit_after[i] && state.after[i]==state.before[i]);
+   hw=(struct antinit_fake){.retained=true,.bad=8*i+6};
+   struct mt76_ant_init invalid={.resident=true};
+   assert(antinit_run(&hw,&invalid)==MT76_TIMING_STATE && !invalid.complete);
+  }
+ }
  struct antinit_fake f={.dma=0x40000050};struct mt76_ant_init s={0};
  assert(antinit_run(&f,&s)==MT76_TIMING_OK && s.complete && s.operations==40 && s.reads==35 && s.writes==5 && s.verified==5);
  for(unsigned i=0;i<5;i++){assert(s.before[i]==antinit_before[i] && s.after[i]==antinit_after[i] && s.dma[i]==f.dma);assert(mt76_ant_init_address(i)==antinit_addr[i] && mt76_ant_init_initial(i)==antinit_before[i] && mt76_ant_init_value(i)==antinit_after[i]);}
@@ -1169,7 +1253,36 @@ static void test_ant_init(void){
 }
 
 
-int main(void){test_ant_init();test_ant_snapshot();test_mac_board();test_mac_fixed();test_mac_tail();test_wcid();test_skey();test_dcoc();test_bbp_switch();
+static void test_mac_resident_batches(void){
+ /* Independent cold-boot readback, including policy and FCE hardware bits. */
+ const uint32_t applied[][4]={
+  {0x03ff0223,0x41201},{0x7f1020,0xa2090,0x47d01f0f,0x13},
+  {0x7f40003,0x7f42004,0x1742004,0x3f42084},{0x1742004,0x3f42084,0x583f,0xffff20},
+  {0x601,0x40000,0,0},{0xf8f0e8e0,0x6f77d0c8},
+  {0xe3f42004,0xe3f42084,0xe3f42104,0xedcba980},{0x1fbf1f1f,0xfe9f,0x77723c1f,0},
+  {5,0x03ff0223},{0xaaa99887,0x03ff0223}
+ };
+ for(unsigned seq=6;seq<=15;seq++){
+  uint32_t values[4];memcpy(values,applied[seq-6],sizeof values);
+  assert(mt76_mac_batch_valid(seq,values,true));
+  assert(mt76_mac_batch_valid(seq,values,false)==(seq==14));
+  for(unsigned i=0;i<(seq==6 || seq==11 || seq>=14?2u:4u);i++)for(unsigned bit=0;bit<32;bit++){
+   values[i]^=1u<<bit;
+   assert(mt76_mac_batch_valid(seq,values,true)==(seq>=7 && seq<=13));
+   assert(!mt76_mac_batch_valid(seq,values,false));
+   values[i]^=1u<<bit;
+  }
+  if(seq>=7 && seq<=13)for(unsigned i=0;i<(seq==11?2u:4u);i++){
+   values[i]=UINT32_MAX;
+   assert(!mt76_mac_batch_valid(seq,values,true));
+   values[i]=applied[seq-6][i];
+  }
+ }
+ assert(!mt76_mac_batch_valid(5,applied[0],true) && !mt76_mac_batch_valid(16,applied[0],true));
+ puts("MAC batches: PASS resident runtime settings, exact routing, cold isolation and unreadable words");
+}
+
+int main(void){test_mac_resident_batches();test_ant_init();test_ant_snapshot();test_mac_board();test_mac_fixed();test_mac_tail();test_wcid();test_skey();test_dcoc();test_bbp_switch();
  test_mac_ampdu();
  test_mac_fce_validate();
  test_mac_fce();
