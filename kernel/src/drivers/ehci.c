@@ -317,6 +317,12 @@ struct ehci_desktop_queue_trace {
     unsigned completions;
 };
 
+#define EHCI_BUTTON_EDGES 32u
+struct ehci_button_edge {
+    uint64_t at_us;
+    unsigned report, contacts, raw, delivered;
+};
+
 static struct ehci_desktop_trackpad {
     struct ehci_probe_report report;
     struct ehci_control_path path;
@@ -327,6 +333,9 @@ static struct ehci_desktop_trackpad {
     enum ehci_monitor_state state;
     unsigned completions, reports, ignored, malformed, motion, presses, releases;
     unsigned scroll, held_motion, steered_motion, drag_rebases, pointer_cancels;
+    bool trace_buttons, last_button;
+    unsigned button_edges;
+    struct ehci_button_edge edges[EHCI_BUTTON_EDGES];
     unsigned keyboard_reports, keyboard_invalid, keyboard_presses, keyboard_releases;
     unsigned legacy_reports, mode_attempts;
     bool trace;
@@ -1293,6 +1302,14 @@ bool ehci_desktop_workspace_report(const char *release, bool startup) {
 
 bool ehci_ethernet_workspace_report(const char *release, bool startup) {
     return workspace_active() && persist_flash_report(release, startup, EHCI_ETHERNET_REPORT) && workspace_flush_committed();
+}
+
+bool ehci_display_workspace_report(const char *release, bool startup) {
+    /* The attended display trial starts with IRQs masked. No raw pointer
+     * history is collected by the ordinary desktop. */
+    if (startup && desktop_trackpad_state(NULL) == EHCI_MONITOR_RUNNING)
+        desktop_trackpad.trace_buttons = true;
+    return workspace_active() && persist_flash_report(release, startup, EHCI_DISPLAY_REPORT) && workspace_flush_committed();
 }
 
 bool ehci_lid_workspace_report(const char *release, bool startup) {

@@ -7,7 +7,7 @@
  * release, transfer, runtime concurrency or hardware-ownership proof. The
  * blocked policy reserves no device and admits neither participating client.
  * A software claim grants no GGTT interval, DMA, HDA, firmware or write policy. */
-enum intel_boot_client {INTEL_BOOT_LEGACY=1, INTEL_BOOT_OBSERVER=2, INTEL_BOOT_BLOCKED=3};
+enum intel_boot_client {INTEL_BOOT_LEGACY=1, INTEL_BOOT_OBSERVER=2, INTEL_BOOT_BLOCKED=3, INTEL_BOOT_PRO81=4};
 bool intel_boot_select(unsigned client);
 bool intel_boot_claim(unsigned client,const struct pci_device *);
 bool intel_boot_check(unsigned client,const struct pci_device *);

@@ -64,6 +64,13 @@ bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t virtual_base,
  * address spaces may exist. Checks one upper-half 4 KiB supervisor NX
  * mapping with PAT index 2. Does not establish uniqueness or ownership. */
 bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable);
+/* Recheck an already reserved direct-map span after S3. This observes
+ * the live kernel mapping only and grants no new ownership. */
+bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
+    unsigned bits,struct vmm_alias_observation *out);
+/* Same runtime check for the PCD+PWT (PAT index 3) register window.
+ * The device owner separately verifies the effective memory type at boot. */
+bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable);
 /* Read-only, bounded whole-root reverse lookup for at most two private spans.
  * Caller: boot CPU, IRQs already excluded, immutable captured RAM ranges;
  * four-level paging without PCID/PKU/PKS, no other live address space. Physical

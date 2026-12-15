@@ -66,11 +66,12 @@ bool vmm_map_page(uint64_t va, uint64_t physical, uint64_t flags) {
     return true;
 }
 
+static bool retire_fault;
 bool vmm_unmap_page(uint64_t va, uint64_t *physical) {
     assert(mappings);
     mappings--;
     *physical = GPU_MMIO + va - 0xffffc001f3200000ull;
-    return true;
+    return !retire_fault;
 }
 
 bool vmm_virt_to_phys(uint64_t address, uint64_t *physical) {
@@ -213,5 +214,12 @@ int main(void) {
     wrong_model = true;
     writes = 0;
     assert(!pro81_s3_display_restore() && !writes && !mappings);
-    puts("pro81-s3-display: PASS ordered scanout, fence restore, mapping guard and dark rollback");
+    assert(pro81_s3_display_mappings_clean());
+    wrong_model = false;
+    initialize_gop();
+    retire_fault = true;
+    assert(!pro81_s3_display_capture(&fb) && !pro81_s3_display_mappings_clean());
+    retire_fault = false;
+    assert(!pro81_s3_display_capture(&fb) && !pro81_s3_display_restore() && !mappings);
+    puts("pro81-s3-display: PASS ordered scanout, fence restore, sticky mapping guard and dark rollback");
 }

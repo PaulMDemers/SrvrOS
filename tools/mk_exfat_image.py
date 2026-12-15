@@ -154,12 +154,13 @@ def bundle_files(root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
-    total_sectors = 6144 if capture_only else TOTAL_SECTORS
+    compact = sys.argv[2:3] == ["--compact-desktop"]
+    total_sectors = 6144 if capture_only else 81920 if compact else TOTAL_SECTORS
     cluster_count = (total_sectors - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
     image = bytearray(total_sectors * SECTOR_SIZE)
 
@@ -192,7 +193,7 @@ def main():
     app_data = {}
     bundles = []
     wallpapers = []
-    for arg in ([] if capture_only else sys.argv[2:]):
+    for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
         if arg.startswith("--wallpapers="):
             wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
             continue

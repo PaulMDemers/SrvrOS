@@ -102,12 +102,16 @@ unsigned desktop_snap_trigger(int width,int height,int x,int y) {
     if(x>=width-8)return DESKTOP_TILE_RIGHT;
     return 0;
 }
-int desktop_drag_restore(int width,int height,struct desk_rect placed,struct desk_rect restore,int grabx,int graby,int x,int y,struct desk_rect *result) {
-    if(placed.w<=0 || restore.w<=0)return 0;
-    int64_t offset=(int64_t)grabx*restore.w/placed.w;
+int desktop_drag_restore(int width,int height,struct desk_rect placed,struct desk_rect restore,int *grabx,int graby,int x,int y,struct desk_rect *result) {
+    if(!grabx || placed.w<=0 || restore.w<=0)return 0;
+    /* Reproject the press, never the clamped frame. While crossing the
+     * menu or dock, y - frame.y can be outside the title bar entirely. */
+    int64_t offset=(int64_t)*grabx*restore.w/placed.w;
     if(offset<0)offset=0;
-    if(offset>restore.w)offset=restore.w;
-    return desktop_window_drag(width,height,restore,(int64_t)x-offset,(int64_t)y-graby,result);
+    if(offset>=restore.w)offset=restore.w-1;
+    if(!desktop_window_drag(width,height,restore,(int64_t)x-offset,(int64_t)y-graby,result))return 0;
+    *grabx=(int)offset;
+    return 1;
 }
 
 void desktop_stack(const struct desktop_scene *s,int *order) {

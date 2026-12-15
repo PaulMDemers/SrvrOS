@@ -41,8 +41,16 @@ static void desktop_trackpad_pointer(struct trackpad_pointer *pointer, const str
     unsigned speed, options;
     mouse_trackpad_get_settings(&speed, &options);
     uint8_t previous = pointer->buttons;
-    bool changed = trackpad_pointer_timed(pointer, frame, true, false, timer_monotonic_us(),
+    uint64_t now = timer_monotonic_us();
+    bool changed = trackpad_pointer_timed(pointer, frame, true, false, now,
         speed, (options & SRV_POINTER_ACCELERATION) != 0, false, &motion);
+    if (desktop_trackpad.trace_buttons && frame->button != desktop_trackpad.last_button) {
+        unsigned index = desktop_trackpad.button_edges++;
+        desktop_trackpad.last_button = frame->button;
+        if (index < EHCI_BUTTON_EDGES)
+            desktop_trackpad.edges[index] = (struct ehci_button_edge){
+                now, desktop_trackpad.reports, frame->count, frame->button, pointer->buttons};
+    }
     desktop_trackpad.drag_rebases += motion.drag_rebased;
     if (!changed)
         return;
@@ -484,6 +492,17 @@ bool ehci_desktop_trackpad_stop(void) {
         (uint64_t)desktop_trackpad.scroll, (uint64_t)desktop_trackpad.held_motion,
         (uint64_t)desktop_trackpad.steered_motion, (uint64_t)desktop_trackpad.drag_rebases,
         (uint64_t)desktop_trackpad.pointer_cancels);
+    if (desktop_trackpad.trace_buttons) {
+        unsigned count = desktop_trackpad.button_edges;
+        console_printf("pro81-buttons: edges=%u omitted=%u\n", (uint64_t)count,
+            (uint64_t)(count > EHCI_BUTTON_EDGES ? count - EHCI_BUTTON_EDGES : 0));
+        for (unsigned i = 0; i < count && i < EHCI_BUTTON_EDGES; i++) {
+            const struct ehci_button_edge *e = &desktop_trackpad.edges[i];
+            console_printf("pro81-button: us=%u report=%u contacts=%u raw=%u logical=%u\n",
+                e->at_us, (uint64_t)e->report, (uint64_t)e->contacts,
+                (uint64_t)e->raw, (uint64_t)e->delivered);
+        }
+    }
     print_desktop_frame_samples();
     return state == EHCI_MONITOR_RELEASED;
 }

@@ -97,6 +97,23 @@ static void test_desktop_trackpad_gestures(void) {
     frame.button = 0;
     desktop_trackpad_pointer(&pointer, &frame);
     assert(!trackpad_buttons && !trackpad_wheel_y && desktop_trackpad.releases == 1);
+    assert(!desktop_trackpad.button_edges);
+    desktop_trackpad.trace_buttons = true;
+    frame.count = 1;
+    for (unsigned i = 0; i < EHCI_BUTTON_EDGES + 2; i++) {
+        frame.button = !(i & 1);
+        desktop_trackpad.reports++;
+        desktop_trackpad_pointer(&pointer, &frame);
+        desktop_trackpad_pointer(&pointer, &frame);
+        assert(trackpad_buttons == frame.button && desktop_trackpad.button_edges == i+1);
+        if (i < EHCI_BUTTON_EDGES) {
+            const struct ehci_button_edge *edge = &desktop_trackpad.edges[i];
+            assert(edge->at_us == now && edge->contacts == 1 && edge->report == i+1);
+            assert(edge->raw == frame.button && edge->delivered == frame.button);
+        }
+    }
+    assert(desktop_trackpad.edges[0].report == 1);
+    desktop_trackpad = (struct ehci_desktop_trackpad){0};
 }
 
 void mouse_cancel_trackpad(void) {
