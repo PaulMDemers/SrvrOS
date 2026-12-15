@@ -191,6 +191,12 @@ radio operations disabled. Dated milestones below must not reinstate withdrawn
 
 ## Air HTTP and file test
 
+Release `017c01a05774664c` passed this test on the Air7,2. The adapter
+returned on the original USB port after an orderly disconnect. All eight
+HTTP requests returned 200 and the eight files matched after reboot.
+Removal during active traffic and automatic reattachment in ordinary Home
+remain unverified on this machine.
+
 The [Air replug instructions](machines/macbookair7-2-current.md#http-workspace-files-and-same-port-replug)
 select `srvros.usb-network=edimax5-replug`. This is a separate boot profile.
 Use `make test-air-http` to test the client and report offline. The broader

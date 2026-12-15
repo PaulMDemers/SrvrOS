@@ -33,7 +33,12 @@ class AirHttpTest(unittest.TestCase):
             data = bytes((31*j + j//256 + 17*i) % 256 for j in range(4096))
             (self.directory / f"edimax-{i}.bin").write_bytes(data)
         self.first = f"""desktop-home: options=srvros.storage=ram srvros.desktop-release={RELEASE} srvros.usb-network=edimax5-replug
-{cycle(1)}wifi-root-reattach-final: version=1 complete=1 phase=3 old_retired=1 new_identity=1 firmware_ep=1 network_reconnected=0
+{cycle(1)}wifi-root-reattach: waiting for Wi-Fi unplug and reinsert; workspace stays mounted
+UNPLUG EDIMAX NOW
+wifi-root-reattach: removed=1 port=1 slot=1
+wifi-root-reattach: disabled=1 port=1 slot=1
+wifi-root-reattach: enumerated=1 port=1 old_slot=1 slot=1
+wifi-root-reattach-final: version=1 complete=1 phase=3 old_retired=1 new_identity=1 firmware_ep=1 network_reconnected=0
 """
         self.last = f"""workspace-log: Wi-Fi replug continuation session-a.log bytes={len(self.first)}
 wifi-desktop-replug5-owner: version=1 acquired=1
@@ -50,11 +55,27 @@ air-http-final: entered=1 prepared=1 radio=1 child=1 safe=1
     def test_ok(self):
         self.assertIn("8 verified files", self.analyze(self.first, self.last))
 
+    def test_new_slot(self):
+        first = self.first.replace("old_slot=1 slot=1", "old_slot=1 slot=9")
+        with self.assertRaisesRegex(ValueError, "firmware slot"):
+            self.analyze(first, self.last)
+        self.analyze(first, self.last.replace("slot=1 ready", "slot=9 ready"))
+
+    def test_bad_order(self):
+        lines = self.first.splitlines(keepends=True)
+        prompt = lines.index("UNPLUG EDIMAX NOW\n")
+        lines[prompt], lines[prompt+1] = lines[prompt+1], lines[prompt]
+        with self.assertRaisesRegex(ValueError, "out-of-order"):
+            self.analyze("".join(lines), self.last)
+
     def test_reject(self):
         for old, new in (("bytes=", "bytes=8"), ("edimax5-replug", "edimax5-wrongx"),
                          ("status=200", "status=404"), ("end_us=35050000", "end_us=34050000"),
                          ("start_us=35000000 end_us=35050000", "start_us=34000000 end_us=34050000"),
                          ("index=5", "index=6"), ("owner=102", "owner=101"),
+                         ("disabled=1 port=1 slot=1", "disabled=1 port=1 slot=2"),
+                         ("enumerated=1 port=1", "enumerated=1 port=2"),
+                         ("old_slot=1", "old_slot=2"),
                          ("acquired=1", "acquired=0"), ("reopened=1", "reopened=0"),
                          ("released=12", "released=11"), ("safe=1", "safe=0"),
                          ("old_retired=1", "old_retired=0"), ("tcp_idle=1", "tcp_idle=0"),

@@ -244,10 +244,28 @@ pending and recovery `ae7b5048c0683033` remained installed.
 
 ### HTTP, workspace files and same-port replug
 
-Physical acceptance is pending. The Air-only test uses the native desktop
-provider, a small client in init, the xHCI replacement path and the existing
-workspace log checkpoint. It depends on the same firmware package, network
-and two direct USB ports as the warm run. It does not open Home.
+Release `017c01a05774664c` from `d377ccdf3` passed on the reference
+Air in session `000662a455460f25-00`. The test used the native desktop
+Wi-Fi provider with a client in init. It ran outside Home, starting with
+the Edimax firmware resident after Ubuntu. Seven HTTP requests to
+`example.com` returned 200 over 31.18 seconds. Each request used a new
+connection and included a 4096-byte workspace write, close, reopen and
+readback before the client read the response.
+
+The driver retired the first connection before prompting for removal.
+After removal it disabled slot 1 on root port 1. Reinsertion on that
+port produced slot 9. The driver loaded firmware for that slot and
+published a new owner and generation. Both connections passed WPA2,
+DHCP, gateway ping and DNS. The eighth request returned 200 with another
+successful file check. Both disconnects completed with keys erased.
+The provider completed all 78 submissions with no pending requests,
+drops or provider faults. All 1,381 borrowed USB buffers were returned.
+
+The checkpoint held 2,215,496 bytes and the exit log continued at that
+offset for another 2,047,509 bytes. All 14 archived hashes and eight
+file patterns verified after reboot. Ubuntu registered the adapter on
+the first probe with zero disconnects or timeouts. Recovery
+`ae7b5048c0683033` remained installed and the one-shot selection cleared.
 
 Add `--air-edimax-replug` to the firmware staging command below. Check both
 Q35 boot paths on that release. Each must take the no-adapter exit without

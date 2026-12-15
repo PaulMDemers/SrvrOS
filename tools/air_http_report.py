@@ -68,6 +68,28 @@ def verify_cycle(text, cycle, previous_token, last_end):
     return owner, token, last_end, elapsed
 
 
+def verify_replug(text, tail):
+    # Use the driver's retirement record. The client can observe CLOSED
+    # and print its disconnect receipt on either side of the prompt.
+    events = [line for line in text.splitlines() if line == "UNPLUG EDIMAX NOW" or
+              line.startswith(("wifi-desktop5-final: ", "wifi-root-reattach: ", "wifi-root-reattach-final: "))]
+    require(len(events) == 7 and events[0].startswith("wifi-desktop5-final: ") and
+            events[1].startswith("wifi-root-reattach: waiting ") and events[2] == "UNPLUG EDIMAX NOW" and
+            events[-1].startswith("wifi-root-reattach-final: "), "Missing or out-of-order USB handoff")
+    removed, disabled, attached = rows("\n".join(events[3:6]), "wifi-root-reattach")
+    check("Removal", removed, removed=1, port=1)
+    old = removed.get("slot", 0)
+    new = attached.get("slot", 0)
+    require(old and new, "Missing USB slot")
+    check("Disable Slot", disabled, disabled=1, port=1, slot=old)
+    # A controller may reuse a disabled slot number. The owner must still change.
+    check("Enumeration", attached, enumerated=1, port=1, old_slot=old)
+    one(text, "wifi-root-reattach-final", version=1, complete=1, phase=3, old_retired=1,
+        new_identity=1, firmware_ep=1, network_reconnected=0)
+    one(tail, "wifi-desktop-replug5-owner", version=1, acquired=1)
+    one(tail, "wifi-desktop-replug5-firmware", version=1, slot=new, ready=1)
+
+
 def analyze_session(directory, release):
     first, second = directory / "session-a.log", directory / "exit.log"
     require(second.is_file(), "Missing exit.log. Capture ended before final save.")
@@ -87,11 +109,7 @@ def analyze_session(directory, release):
             "srvros.desktop-release=" + release in options[0] and "srvros.usb-network=edimax5-replug" in options[0],
             "Wrong release or profile")
     owner, token, end, duration = verify_cycle(text, 1, 0, 0)
-    one(text, "wifi-root-reattach-final", version=1, complete=1, phase=3, old_retired=1,
-        new_identity=1, firmware_ep=1, network_reconnected=0)
-    one(tail, "wifi-desktop-replug5-owner", version=1, acquired=1)
-    firmware = one(tail, "wifi-desktop-replug5-firmware", version=1, ready=1)
-    require(firmware.get("slot", 0), "Missing firmware slot")
+    verify_replug(text, tail)
     replacement, _, _, _ = verify_cycle(tail, 2, token, end)
     require(replacement != owner, "Stale adapter owner after insertion")
     one(tail, "wifi-desktop-replug5-final", version=1, complete=1, replaced=1, connections=2,
