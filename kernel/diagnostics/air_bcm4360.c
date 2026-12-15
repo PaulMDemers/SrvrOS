@@ -356,6 +356,11 @@ void air_bcm4360_result(void) {
             }
             console_printf("air-bcm4360: rx_gate=%u tx_idle=%x other_rx=%x tx_fault=%u tx_index=%x tx_status=%x\n",
                 U(x->rx_gate),U(x->tx_idle),U(x->other_rx),U(x->tx_fault),U(x->tx_index),U(x->tx_status));
+            console_printf("air-bcm4360: mac_before=%x listen=%x mac_after=%x restored=%u polls=%u tsf_delta=%u mac_irq=%x rx_irq=%x\n",
+                U(x->mac_before),U(x->mac_listen),U(x->mac_after),U(x->filter_restored),
+                U(x->polls),U(x->tsf_delta),U(x->mac_irq),U(x->rx_irq));
+            console_printf("air-bcm4360: checked_frames=%u beacons=%u beacon_fcs=%u\n",
+                U(x->checked_frames),U(x->beacons),U(x->beacon_fcs));
             console_printf("air-bcm4360: mastered=%u published=%u tail=%x after=%x error=%x completed=%u nonempty=%u stopped=%u fenced=%u reserved=%u\n",
                 U(x->mastered),U(x->published),U(x->rx_tail),U(x->rx_after),U(x->rx_error),U(x->completed),
                 U(x->nonempty),U(x->stopped),U(x->fenced),U(exposed));

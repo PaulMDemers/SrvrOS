@@ -35,6 +35,7 @@ void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
     if(v&MASTER) {
         assert(rx_mode && !grants && v==0x406 && maps==PAGES && radio_result.verified==256);
         assert(radio_result.ring_valid && radio_result.tx_idle==15 && !radio_result.other_rx);
+        assert(radio_result.mac_listen==(radio_result.mac_before|BEACON_FILTER));
         grants++;
         if(IS("rxdenied"))return;
     }
@@ -59,11 +60,30 @@ bool timer_delay_us(uint64_t n) {
         uint32_t *regs=(void *)(bars+(REG-RAM));
         if(n==100) {
             assert(regs[0x224/4]==radio_result.requested && regs[0x220/4]&1);
+            assert(regs[MAC_CTL]==(3|BEACON_FILTER) || IS("rxmacdrift"));
+            regs[TSF_LOW]+=100;
             if(IS("rxquiet"))return true;
+            if(IS("rxmacdrift"))regs[MAC_CTL]|=0x100;
+            if(IS("rxrewind") && radio_result.polls>1) {
+                regs[0x230/4]=0x20008000;
+                return true;
+            }
             regs[0x230/4]=IS("rxbadindex")?0x20008001:0x20008010;
             if(IS("rxerror"))regs[0x234/4]=0x10000000;
             uint32_t *desc=(void *)(memory+(regs[0x228/4]-0x1000000));
-            if(!IS("rxempty"))*(uint16_t *)(memory+(desc[2]-0x1000000))=128;
+            unsigned count=IS("rxburst") || IS("rxlatebad")?8:1;
+            if(count>1)regs[0x230/4]=0x20008080;
+            for(unsigned i=0;i<count;i++) {
+                uint8_t *p=memory+(desc[4*i+2]-0x1000000);
+                if(IS("rxempty") || (i==7 && IS("rxlatebad")))continue;
+                unsigned prefix=(IS("rxpad") || (i&1))?8:6;
+                *(uint16_t *)p=IS("rxlength")?2009:prefix+42;
+                uint8_t *f=p+40+prefix;
+                f[0]=128;memset(f+4,255,6);f[32]=100;f[34]=1;
+                /* FCS from zlib.crc32 over the synthetic hidden-SSID beacon. */
+                f[38]=0x2c;f[39]=0x5d;f[40]=0x0d;f[41]=IS("rxfcs")?3:2;
+                if(IS("rxtruncated"))f[37]=1;
+            }
         } else {
             assert(n==10 && !regs[0x220/4]);
             if(!IS("rxstuck"))regs[0x230/4]=0;
@@ -215,6 +235,10 @@ void wlc_init(void *core) {
         assert((ring_pa&0xffff)==0x8000);
         initial=0x8000;
         regs[0x220/4]=0x036c0851;
+        regs[MAC_CTL]=IS("rxmacoff")?2:3;
+        if(IS("rxpromisc"))regs[MAC_CTL]|=1u<<24;
+        if(IS("rxpad"))regs[MAC_CTL]|=BEACON_FILTER;
+        if(IS("rxstale"))*(uint16_t *)(memory+(extra_pa[5]-0x1000000))=1;
         regs[0x230/4]=IS("rxreader")?0x20008010:0x20008000;
         for(unsigned i=0;i<5;i++) {
             tx_mem[i]=osl_dma_alloc_consistent(core,4096,12,tx_len+i,tx_pa+i);
@@ -306,12 +330,14 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(rx_mode);
     }
     assert(!air_bcm4360_probe());
-    bool rx_success=IS("rxok") || IS("rxholes");
+    bool rx_success=IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
+        IS("rxfcs") || IS("rxtruncated");
     assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || rx_success));
     assert(!watching);
     if(rx_mode) {
         bool expected=rx_success || IS("rxquiet") || IS("rxempty") || IS("rxbadindex") ||
-            IS("rxerror") || IS("rxstuck") || IS("rxdenied");
+            IS("rxerror") || IS("rxstuck") || IS("rxdenied") || IS("rxlength") ||
+            IS("rxrewind") || IS("rxmacdrift") || IS("rxlatebad");
         assert(grants==expected && exposed==expected && frees==2-grants && !(cfg[1]&MASTER));
         assert(!grants || radio_result.fenced);
         if(IS("rxstuck"))assert(!radio_result.stopped && !stops && detaches==1);
@@ -319,7 +345,18 @@ int main(int argc,char **argv) {
         if(IS("rxholewrite"))assert(radio_result.aux_writes==0x20);
         if(IS("rxholedrift"))assert(radio_result.aux_changed==8);
         if(IS("rxholepci"))assert(radio_result.pcie_status==8);
-        if(rx_success)assert(radio_result.completed==1 && radio_result.nonempty && radio_result.stopped &&
+        if(IS("rxmacdrift"))assert(!radio_result.filter_restored && !stops && detaches==1);
+        if(grants && !IS("rxstuck") && !IS("rxmacdrift"))
+            assert(radio_result.filter_restored && radio_result.mac_before==radio_result.mac_after);
+        if(IS("rxlatebad"))assert(radio_result.checked_frames==7 && !radio_result.received);
+        if(IS("rxquiet"))assert(radio_result.polls==4000 && radio_result.tsf_delta==400000);
+        if(rx_success) {
+            unsigned count=IS("rxburst")?8:1;
+            assert(radio_result.completed==count && radio_result.checked_frames==count);
+            assert(radio_result.beacons==(IS("rxtruncated")?0:count));
+            assert(radio_result.beacon_fcs==(IS("rxtruncated") || IS("rxfcs")?0:count));
+        }
+        if(rx_success)assert(radio_result.nonempty && radio_result.stopped &&
             radio_result.received && radio_result.unmaps==256 && !radio_result.allocated);
         printf("PASS BCM4360 %s\n",scenario);
         return 0;

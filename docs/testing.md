@@ -1641,17 +1641,25 @@ pass. Verify `aux_changed=0`, matching `aux_ones` and `aux_holes` masks
 of zero or 0x3c, and no pending, unsupported, fatal or nonfatal PCIe
 status before mastering. Review the five `secondary=` records on failure.
 
-The owner enables PCI bus mastering only for one 256-buffer batch and
-polls up to 4000 times with 100 microsecond delays. It stops RX before
-closing the PCI window, checks the command and pending transactions,
-and reserves all exposed frames until reboot. Only counts and register
-diagnostics are logged. A silent channel is inconclusive.
+Require a running station MAC without general promiscuous capture. Set
+only the beacon filter bit (bit 20 in D11 MAC control), verify readback
+and enable PCI bus mastering for one 256-buffer batch. Stop polling at
+eight completions or after 4000 polls with 100 microsecond delays.
+The owner stops RX, fences PCI, checks pending transactions and restores
+the original MAC control before reading completed buffers. All exposed
+frames stay reserved until reboot. Only counts and register diagnostics
+are logged. A silent channel is inconclusive.
 
 Require `phase=received retired=1 ready=1`, one published batch, a
 nonzero completion count and a valid nonzero length in the first buffer,
 zero RX errors, `stopped=1 fenced=1 reserved=1` and all 256 unmaps.
 The earlier `unchanged=1` describes the check before publication.
-A reader advance alone cannot establish frame receipt.
+Require `restored=1`, matching MAC control before and after, and
+`checked_frames` equal to the smaller of eight and the completed count.
+Check lengths against buffer space after the receive offset. A nonzero
+`beacon_fcs` independently confirms a broadcast infrastructure beacon
+with a matching checksum. DMA completion alone does not establish
+beacon reception or association.
 
 ### USB hot-plug and Files
 

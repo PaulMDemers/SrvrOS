@@ -667,21 +667,76 @@ static bool queues_ready(volatile uint32_t *d) {
         d[0x224/4]==r->initial_index && valid_fill(r->initial_base,r->requested);
 }
 
+/* D11 maccontrol, as in brcmsmac/d11.h. Where possible leave the
+ * original register untouched. No general promiscuous or monitor mode. */
+enum { MAC_CTL=0x120/4, MAC_IRQ=0x128/4, TSF_LOW=0x180/4, RX_IRQ=0x20/4,
+       BEACON_FILTER=1u<<20, SAMPLE_LIMIT=8 };
+
+static bool restore_filter(volatile uint32_t *d) {
+    struct sta_result *r=result;
+    if(bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x402)return false;
+    unsigned live=d[MAC_CTL];
+    if(live!=r->mac_before && live!=(r->mac_before|BEACON_FILTER))return false;
+    if(live!=r->mac_before)d[MAC_CTL]=r->mac_before;
+    r->mac_after=d[MAC_CTL];
+    r->filter_restored=r->mac_after==r->mac_before;
+    return r->filter_restored;
+}
+
+/* Match a broadcast infrastructure beacon with a complete set of bounded
+ * information elements. Check the trailing FCS independently. Never log
+ * addresses, names or any part of a frame. */
+static void check_beacon(const uint8_t *frame,unsigned n) {
+    if(n<42 || frame[0]!=0x80 || (frame[1]&3) || !(frame[34]&1) ||
+       !(frame[32]|frame[33]) || frame[36]!=0 || frame[37]>32)return;
+    for(unsigned i=4;i<10;i++)if(frame[i]!=0xff)return;
+    for(unsigned pos=36;pos<n-4;) {
+        if(n-4-pos<2 || frame[pos+1]>n-4-pos-2)return;
+        pos+=2+frame[pos+1];
+    }
+    result->beacons++;
+    uint32_t crc=UINT32_MAX;
+    for(unsigned i=0;i<n;i++) {
+        crc^=frame[i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+    }
+    if(crc==0xdebb20e3u)result->beacon_fcs++;
+}
+
 /* One finite receive batch, no refills, TX submissions, scan probes or
  * association. No STA callback or nonlocal exit while mastering is on.
- * The validated packets start zeroed. Only inspect the first length word
- * after stopping RX and closing the PCI window. Never export frame data. */
+ * Keep CPU pointers and bounds from before DMA. Only inspect completions
+ * after stopping RX, fencing PCI and restoring the beacon filter. */
 static void receive_batch(void) {
     struct sta_result *r=result;
     volatile uint32_t *d=(void *)bus->regs;
     step(20,"Checking idle transmit and receive queues");
     if(!queues_ready(d))return;
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
-    if((desc[2]&1) || (desc[1]&0x7fff)<2)return;
-    volatile uint16_t *length=(void *)(bus->pool+(desc[2]-bus->physical));
-    if(*length || r->refused || r->timed_out)return;
+    const uint8_t *samples[SAMPLE_LIMIT];
+    unsigned offset=(r->rx_ctl&0xfe)>>1;
+    for(unsigned i=0;i<SAMPLE_LIMIT;i++,desc+=4) {
+        if((desc[2]&1) || (desc[1]&0x7fff)!=2048)return;
+        samples[i]=bus->pool+(desc[2]-bus->physical);
+        if(*(const volatile uint16_t *)samples[i])return;
+    }
+    if(r->refused || r->timed_out)return;
     r->rx_gate=4;
-    step(21,"Opening one receive window");
+    step(21,"Listening for access point beacons");
+    r->mac_before=d[MAC_CTL];
+    /* Running MAC and microcode. Reject AP mode and broad capture. */
+    if((r->mac_before&3)!=3 || (r->mac_before&((1u<<18)|(1u<<24))))return;
+    unsigned listen=r->mac_before|BEACON_FILTER;
+    if(listen!=r->mac_before)d[MAC_CTL]=listen;
+    r->mac_listen=d[MAC_CTL];
+    if(r->mac_listen!=listen) {
+        if(!restore_filter(d)) {
+            refuse(BAD_QUEUE,0x120);
+            __builtin_longjmp(escape,1);
+        }
+        return;
+    }
+    unsigned tsf=d[TSF_LOW];
     r->attempted=true;
     r->mastered=bus->master(true);
     if(r->mastered) {
@@ -690,16 +745,25 @@ static void receive_batch(void) {
         r->rx_tail=d[0x224/4];
         r->published=r->rx_tail==(r->requested&0xffff) || r->rx_tail==r->requested;
         for(unsigned i=0;r->published && i<4000;i++) {
+            r->polls++;
             r->rx_after=d[0x230/4];
             r->rx_error=d[0x234/4]&0xf0000000;
             if(r->rx_error || r->rx_after==UINT32_MAX || (r->rx_after>>28)>2)break;
             unsigned bytes=(r->rx_after-r->initial_index)&0xffff;
-            if(bytes) {
-                if(!(bytes&15) && bytes<=r->staged*16)r->completed=bytes/16;
+            if((bytes&15) || bytes>r->staged*16 || bytes/16<r->completed) {
+                r->completed=0;
                 break;
             }
-            if(!bus->delay(100))break;
+            r->completed=bytes/16;
+            if(r->completed>=SAMPLE_LIMIT)break;
+            if(!bus->delay(100)) {
+                r->completed=0;
+                break;
+            }
         }
+        r->tsf_delta=d[TSF_LOW]-tsf;
+        r->mac_irq=d[MAC_IRQ];
+        r->rx_irq=d[RX_IRQ];
         d[0x220/4]=0;
         for(unsigned i=0;i<1000;i++) {
             if(!(d[0x220/4]&1) && !(d[0x230/4]&0xf0000000)) {
@@ -711,17 +775,27 @@ static void receive_batch(void) {
     }
     r->fenced=bus->master(false);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if(!r->fenced || (r->mastered && !r->stopped)) {
-        /* No vendor teardown on an unconfirmed stop. PCI owner retains
-         * every exposed frame until reboot, even after a successful stop. */
-        refuse(BAD_QUEUE,0x220);
+    if(!r->fenced || (r->mastered && !r->stopped) || !restore_filter(d)) {
+        /* No vendor teardown on an unconfirmed stop or lost MAC window. */
+        refuse(BAD_QUEUE,r->fenced && r->stopped?0x120:0x220);
         __builtin_longjmp(escape,1);
     }
-    if(r->fenced && r->stopped && r->completed && !r->rx_error) {
-        unsigned n=*length;
-        r->nonempty=n && n<=(desc[1]&0x7fff);
+    if(r->stopped && r->completed && !r->rx_error && (r->rx_after>>28)<=2) {
+        for(unsigned i=0;i<r->completed && i<SAMPLE_LIMIT;i++) {
+            unsigned n=*(const volatile uint16_t *)samples[i];
+            if(!n || n>2048-offset)break;
+            if(!i)r->nonempty=1;
+            r->checked_frames++;
+            /* Six-byte PHY prefix with optional two-byte alignment pad. */
+            const uint8_t *packet=samples[i]+offset;
+            if(n>8) {
+                unsigned prefix=packet[6]==0x80?6:8;
+                check_beacon(packet+prefix,n-prefix);
+            }
+        }
     }
-    r->received=r->published && r->stopped && r->nonempty;
+    unsigned expected=r->completed<SAMPLE_LIMIT?r->completed:SAMPLE_LIMIT;
+    r->received=r->published && r->stopped && r->nonempty && r->checked_frames==expected;
     step(22,"Receive window closed");
 }
 

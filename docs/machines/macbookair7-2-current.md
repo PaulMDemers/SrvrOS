@@ -83,6 +83,17 @@ all 256 mappings. Ubuntu reconnected after the automatic return.
 The next trial samples the secondary registers twice to distinguish
 a uniform all-ones pattern from real activity or inconsistent reads.
 
+Release `146fe8f9c26593c5` confirmed RX1 disabled (control 0x40) and
+two identical all-ones readings across all 24 words of RX2 through RX5
+without STA writes. PCIe status was 0x11. The Air opened one receive
+window on channel 161 and accepted producer 0x9000. The reader went
+from idle to active at 0x8000 without advancing (0x10008000), so no
+packet reached a completed descriptor. RX reported no error, stopped,
+and the PCI owner fenced the card and reserved the exposed pool. All
+256 mappings retired and Ubuntu reconnected. The next test requests
+beacons while unassociated and checks for valid frame checksums after
+the fence. Filtering as the cause of the quiet window is unconfirmed.
+
 The separate receive profile checks the full address and current
 descriptor, allows at most one validated RX batch and reserves the
 exposed pool until reboot. PCI INTx stays masked. No credentials or
