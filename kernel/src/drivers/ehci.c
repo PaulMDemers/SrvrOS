@@ -317,10 +317,13 @@ struct ehci_desktop_queue_trace {
     unsigned completions;
 };
 
-#define EHCI_BUTTON_EDGES 32u
+#define EHCI_BUTTON_EDGES 64u
 struct ehci_button_edge {
     uint64_t at_us;
     unsigned report, contacts, raw, delivered;
+    /* On release, summarize valid reports up to the next physical press. */
+    unsigned malformed, lifts, multi, moves;
+    uint64_t max_gap_us;
 };
 
 static struct ehci_desktop_trackpad {
@@ -335,6 +338,7 @@ static struct ehci_desktop_trackpad {
     unsigned scroll, held_motion, steered_motion, drag_rebases, pointer_cancels;
     bool trace_buttons, last_button;
     unsigned button_edges;
+    uint64_t last_sample_us;
     struct ehci_button_edge edges[EHCI_BUTTON_EDGES];
     unsigned keyboard_reports, keyboard_invalid, keyboard_presses, keyboard_releases;
     unsigned legacy_reports, mode_attempts;

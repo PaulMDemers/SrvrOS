@@ -5482,6 +5482,7 @@ test-desktop: test-desktop-drag
 test-desktop-drag: build/tests/desktop-drag-host$(HOST_EXE)
 	$<
 	$(PYTHON) tools/test_air_drag_report.py
+	$(PYTHON) tools/test_pro81_drag_report.py
 build/tests/desktop-drag-host$(HOST_EXE): tools/test_desktop_input_timing.c userspace/deskd/input_timing.h shared/include/srvros/perf_sample.h
 	@mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include $< -o $@

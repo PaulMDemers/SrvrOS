@@ -116,6 +116,43 @@ static void test_desktop_trackpad_gestures(void) {
     desktop_trackpad = (struct ehci_desktop_trackpad){0};
 }
 
+static void test_desktop_release_gap(void) {
+    struct trackpad_pointer pointer = {0};
+    struct apple_trackpad_frame frame = {.count = 1, .button = 1};
+    uint64_t start = now;
+    desktop_trackpad = (struct ehci_desktop_trackpad){.trace_buttons = true};
+    /* A 46 ms up interval with the finger still moving. No debounce. */
+    const unsigned offsets[] = {0, 10000, 20000, 30000, 40000, 50000, 56000};
+    for (unsigned i = 0; i < sizeof offsets / sizeof offsets[0]; ++i) {
+        frame.button = i == 0 || i == 6;
+        frame.contacts[0].x += 64;
+        now = start + offsets[i];
+        desktop_trackpad.reports++;
+        desktop_trackpad_pointer(&pointer, &frame);
+        assert(trackpad_buttons == frame.button);
+    }
+    const struct ehci_button_edge *up = &desktop_trackpad.edges[1];
+    assert(desktop_trackpad.button_edges == 3 && !up->raw && !up->delivered);
+    assert(up->moves == 4 && !up->lifts && !up->multi && up->max_gap_us == 10000);
+    assert(desktop_trackpad.edges[2].at_us - up->at_us == 46000);
+    /* A lift, a second contact, and a gap ending on the next press. */
+    for (unsigned i = 0; i < 4; i++) {
+        frame.count = i == 1 ? 0 : i == 2 ? 2 : 1;
+        frame.button = i == 3;
+        if (i == 2) desktop_trackpad.malformed++;
+        now += i == 3 ? 40000 : 10000;
+        desktop_trackpad.reports++;
+        desktop_trackpad_pointer(&pointer, &frame);
+    }
+    const struct ehci_button_edge *next = &desktop_trackpad.edges[3];
+    assert(desktop_trackpad.button_edges == 5 && next->lifts == 1 && next->multi == 1);
+    assert(next->max_gap_us == 40000 && !next->moves);
+    assert(desktop_trackpad.edges[4].malformed - next->malformed == 1);
+    assert(up->moves == 4 && !up->lifts && !up->multi && up->max_gap_us == 10000);
+    desktop_trackpad = (struct ehci_desktop_trackpad){0};
+    now = start;
+}
+
 void mouse_cancel_trackpad(void) {
     trackpad_buttons = 0;
 }
@@ -1250,6 +1287,7 @@ int main(void) {
     test_desktop_shared_tt_schedule();
     test_desktop_trackpad_input();
     test_desktop_trackpad_gestures();
+    test_desktop_release_gap();
     test_flash_bulk();
     test_native_trial_result();
     puts("EHCI host tests passed");
