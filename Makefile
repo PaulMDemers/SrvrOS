@@ -3520,7 +3520,7 @@ build/tests/ec-smbus-host$(HOST_EXE): tools/test_ec_smbus.c kernel/src/drivers/e
 test-core: test-laptop-resources
 test-laptop-resources: build/tests/laptop-resources-host$(HOST_EXE)
 	$<
-build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h
+build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c -o $@
 
@@ -3528,7 +3528,7 @@ build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kern
 test-core: test-laptop-firmware-digest
 test-laptop-firmware-digest: build/tests/laptop-firmware-digest$(HOST_EXE)
 	$<
-build/tests/laptop-firmware-digest$(HOST_EXE): tools/test_laptop_firmware_digest.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h
+build/tests/laptop-firmware-digest$(HOST_EXE): tools/test_laptop_firmware_digest.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(filter x86_64 amd64,$(shell uname -m)),-mno-sse -mno-sse2) -I kernel/include $< -o $@
 
@@ -4316,7 +4316,7 @@ build/tests/desktop-battery-trial$(HOST_EXE): tools/test_desktop_battery_trial.c
 test-core: test-battery-preflight
 test-battery-preflight: build/tests/battery-preflight-host$(HOST_EXE)
 	$<
-build/tests/battery-preflight-host$(HOST_EXE): tools/test_battery_preflight.c kernel/src/drivers/laptop_probe.c kernel/include/srvros/laptop_probe.h $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/battery-preflight-host$(HOST_EXE): tools/test_battery_preflight.c kernel/src/drivers/laptop_probe.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_battery_preflight.c -o $@
 

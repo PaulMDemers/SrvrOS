@@ -1,0 +1,84 @@
+# MacBookAir6,2 bring-up
+
+2026-12-15. Ubuntu inventory complete. No native SrvrOS boot yet.
+
+## Scope and coordination
+
+Branch `device/macbookair6-2/bringup` starts at `ef378a198` on main.
+The first change covers SMBIOS identification, laptop firmware checks and an
+opt-in read-only backlight diagnostic. The [Air6,1](macbookair6-1.md) scanout
+work, xHCI transport, battery service and audio routes remain separate.
+No companion pin changes are required. Keep raw captures under ignored
+`build/hardware/`. The privileged capture at 19:09 UTC reports zero missing
+or partial reads, including all 17 ACPI tables.
+
+## Comparison with the Air6,1 inventory
+
+| Component | Air6,1 | This Air6,2 |
+| --- | --- | --- |
+| Firmware | 122.0.0.0.0 | 119.0.0.0.0 |
+| Core i5-4260U | 8 GB RAM | 4 GB RAM |
+| Intel 8086:0a26 | 106b:011a, 1366×768 | 106b:011b, 1440×900 eDP |
+| Topcase, revision 0171 | 05ac:0290 | 05ac:0291 |
+| Cirrus CS4208, revision 100300 | 106b:7100 | 106b:7200 |
+
+Ubuntu 26.04.1, kernel 7.0.0-48-generic, UEFI64, Apple board
+`Mac-7DF21CB3ED6977E5`. Both inventories show Intel LPC 9c43, xHCI 9c31,
+analog HDA 9c20, HDMI HDA 0a0c, Marvell 1b4b:9183 AHCI, Broadcom
+14e4:43a0 Wi-Fi and Apple 05ac:828f Bluetooth. The Air6,2 also has an
+internal 05ac:8406 USB card reader. Identify any external workspace by UUID.
+
+The 84-byte topcase configuration after the USB device descriptor matches
+both existing Apple 0290 and 0291 fixtures byte for byte. Linux bound two
+HID interfaces and bcm5974 on interface 2. The xHCI host suite passed with
+the captured configuration in the 0291 slot and synthetic input packets.
+Native mode switching, live reports, coordinates and gestures still need testing.
+
+The 31,777-byte DSDT has the same FNV-1a fingerprint `af9a47bc352dc6bf`
+as the recorded Air6,1. The original Air6,1 power-resource parser also
+accepts this ECDT/FADT pair. These matches cannot identify the model.
+
+Six SSDT fingerprints match the Air6,1 battery allowlist. SSDT3 and SSDT8
+differ on this unit. Leave the battery service off. The audio codec revision
+matches but the subsystem differs, so the Air6,1 speaker route remains closed.
+No fan count was verified on this Ubuntu boot.
+
+## First implementation and checks
+
+SMBIOS type 1 identifies the model. The read-only probe also requires the
+Apple type 2 board above, GPU subsystem 106b:011b, the captured GPU and LPC
+at 00:02.0 and 00:1f.0, and the shared DSDT fingerprint. The Air6,1 display
+and power checks now require the Air6,1 model. Missing SMBIOS identification
+leaves those services unavailable. Native Air6,1 regression testing is pending.
+
+On an explicit `srvros.laptop-services=probe` boot the Air6,2 diagnostic
+samples four Haswell PWM registers using read-only mappings, releases the
+mappings and reports the decoded mode, duty and period. It does not bind a
+brightness provider. A brightness request on this model performs no PWM I/O.
+Normal boot reports the model and board match with 1× desktop scale.
+
+Reproduce the host checks from the repository root with `CAPTURE` set to
+this unit's privileged inventory directory.
+
+```sh
+make -j2 test-display-profile test-laptop-resources test-battery-preflight \
+  test-laptop-firmware-digest test-air61-battery-profile test-backlight test-smc test-hda
+build/tests/laptop-resources-host "$CAPTURE/acpi" air62
+build/tests/air61-battery-profile "$CAPTURE/acpi" air62
+```
+
+The ISO and USB image built. QEMU Q35 passed the guest shell and sysabi
+smoke test with the matching model and board, a mismatched board, and generic
+SMBIOS. Only the matching pair logged `board=matched`. The VM exercised
+identification. Host tests modeled PWM access and cleanup. Neither tested
+the physical display controller.
+
+## Next native checkpoint
+
+Ubuntu remains the development OS. No SrvrOS payload was installed or
+one-shot boot armed during this work. No external exFAT workspace was present.
+Follow the [Ubuntu guide](../ubuntu-device-agent-setup.md) to verify recovery,
+identify a dedicated workspace, and test the exact stage in a VM before the
+first attended console and input trial. Check the actual framebuffer mode,
+keyboard and return to Ubuntu before testing the trackpad or PWM probe.
+Keep internal storage, battery, audio and accelerated scanout trials separate.

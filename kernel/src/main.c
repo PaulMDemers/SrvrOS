@@ -2494,6 +2494,10 @@ void kmain(void) {
     /* The firmware parser can use SIMD, which arch_init enables. */
     display_profile_init(smbios_request.response, memmap_request.response,
         hhdm_request.response ? hhdm_request.response->offset : 0);
+    if (display_profile_is_air62()) {
+        console_printf("display-profile: MacBookAir6,2 board=%s scale=1\n",
+            display_profile_is_air62_board() ? "matched" : "unverified");
+    }
     arch_test_breakpoint();
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
