@@ -46,8 +46,16 @@ The old sequence started logging after the entire test, so neither
 attach nor radio startup can be accepted from those lines. Ubuntu
 recovered with wl connected. The revised trial saves the startup log
 before touching the card, saves a clean detach before radio startup,
-and bounds driver polling. Hardware verification, packet transfers,
-association and IP connectivity remain open.
+and bounds driver polling.
+
+On release `fd51feb4c2de0eda`, the Air saved one startup log and a
+verified clean detach in `session-a.log`. Six window selections were
+translated, one timer reclaimed, zero requests refused and zero bytes
+left allocated. The operator saw step 29 after the second attach and
+reset. No final log was saved. That step preceded `wlc_init` but had no
+matching return marker. Ubuntu reconnected. The next trial checks a
+timer escape before probing the card and reports operations within step
+29. Radio startup, packet transfers, association and IP remain open.
 
 ## USB hot-plug and removable media
 

@@ -9645,9 +9645,9 @@ $(BCM4360_DIR)/main.o $(BCM4360_DIR)/boot.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.read
 $(BCM4360_DIR)/%.o: kernel/diagnostics/%.c kernel/diagnostics/bcm4360_sta.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -Wframe-larger-than=2048 -c $< -o $@
--include $(addprefix $(BCM4360_DIR)/,main.d boot.d bcm4360_sta.d air_bcm4360.d)
-$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o,$(AIR72_DESKTOP_OBJECTS)) $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o sta.o) kernel/linker.ld
-	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+-include $(addprefix $(BCM4360_DIR)/,main.d boot.d bcm4360_sta.d air_bcm4360.d bcm4360_watch.d)
+$(BCM4360_DIR)/srvros.elf: $(filter-out build/air72-desktop/main.o build/air72-desktop/boot.o,$(AIR72_DESKTOP_OBJECTS)) $(addprefix $(BCM4360_DIR)/,main.o boot.o bcm4360_sta.o air_bcm4360.o bcm4360_watch.o sta.o) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=isr_dispatch $(filter %.o,$^) -o $@
 
 build/intel-gt-desktop/srvros.elf: $(subst intel-gt-scanout/,intel-gt-desktop/,$(INTEL_GT_SCANOUT_DEPS))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
@@ -10149,7 +10149,7 @@ test-air72-rehearsal: test-air72-recovery
 
 test-air72-bcm4360: build/tests/air72-bcm4360$(HOST_EXE) build/tests/air72-bcm4360-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air_bcm4360_boot.py $(word 2,$^) $(word 3,$^)
-	@set -e; for t in ok profile board cycle busy partial silicon failure master overflow leak wrong pending restore legacy truncated oldcore stale unlisted unaligned capability attach blocked upfail downpending duplicate length address repeat outside high mismatch changed delay deadline poll; do $< $$t; done
+	@set -e; for t in ok profile board cycle busy partial silicon failure master overflow leak wrong pending restore legacy truncated oldcore stale unlisted unaligned capability attach blocked upfail downpending duplicate length address repeat outside high mismatch changed delay deadline poll noirq spin; do $< $$t; done
 build/tests/air72-bcm4360$(HOST_EXE): tools/test_air_bcm4360.c kernel/diagnostics/air_bcm4360.c kernel/diagnostics/bcm4360_sta.c kernel/diagnostics/bcm4360_sta.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@

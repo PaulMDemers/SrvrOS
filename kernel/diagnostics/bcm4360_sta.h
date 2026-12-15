@@ -10,6 +10,7 @@ struct sta_revision {
     uint32_t vendor, device, radio, chiprev, core, board, board_vendor, boardrev;
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
+struct sta_result;
 struct sta_bus {
     volatile uint8_t *regs, *ram;
     uint32_t base, ram_base;
@@ -20,9 +21,12 @@ struct sta_bus {
     uint64_t (*now)(void);
     bool (*delay)(uint64_t);
     void (*progress)(unsigned step,const char *name);
+    bool (*watch)(int (*fn)(void *),void *,int *,struct sta_result *);
+    void (*watch_stop)(void);
 };
 struct sta_result {
     unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending, reclaimed;
+    unsigned irq_ticks,irq_offset,milestones,object_writes;
     unsigned step,last_reg,last_delay,callbacks;
     bool timed_out;
     unsigned bands,channels,radio,init_calls,reset_calls,up_error,mpc_error,down_pending;
@@ -31,6 +35,9 @@ struct sta_result {
     bool attached, queried, activation, up, powered, io_checked;
     struct sta_revision rev;
 };
+bool bcm4360_watch_test(void);
+bool bcm4360_watch_run(int (*fn)(void *),void *,int *,struct sta_result *);
+void bcm4360_watch_stop(void);
 bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);

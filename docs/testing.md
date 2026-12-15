@@ -1598,8 +1598,20 @@ Each synchronous attempt checks a three-second budget at delay requests
 and every 256 register, configuration, delay or clock callbacks. Four
 million such callbacks also stop the attempt if the clock stalls. On
 timeout the driver records the last step and register, skips further
-STA calls and returns to the PCI owner for teardown. A CPU loop without
-callbacks or a blocked hardware access can still require a manual restart.
+STA calls and returns to the PCI owner for teardown. The private
+image also tests a timer interrupt before probing the card. Require
+`air-bcm4360: timer_escape=1` in both VM exit logs. The test confirms
+that an ordinary kernel call survives the deadline, a CPU loop in a
+separate test section is interrupted, and another call completes.
+
+On the Air only, the same guard around `wlc_up` uses 300 timer ticks.
+It permits a timeout return only from the linked STA code range. Normal
+timekeeping and interrupt acknowledgement continue. The periodic timer
+does not switch tasks during this call. The card still cannot bus master
+or signal INTx. Steps 291 through 298 report the first observed core
+operations, including packet setup and return from `wlc_init`. Those
+markers can appear out of order. A blocked bus access or a stall with
+interrupts disabled may still require a manual restart.
 
 ### USB hot-plug and Files
 

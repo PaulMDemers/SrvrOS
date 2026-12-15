@@ -1,6 +1,6 @@
 /* A one-shot, no-bus-master client. Runs on the boot CPU after the display
- * handoff, before the first user address space. Each stage runs with IRQs
- * masked and returns all mappings before the workspace writes a snapshot. */
+ * handoff, before the first user address space. Only the bounded radio
+ * startup enables timer delivery. Device INTx and bus mastering stay off. */
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
@@ -186,7 +186,7 @@ static void attach(void) {
             .regs=(volatile void *)(aperture+REG-RAM),.ram=(volatile void *)aperture,
             .base=REG,.ram_base=RAM,.pool=pmm_phys_to_virt(pool),.physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
-            .progress=progress
+            .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop
         };
         if(preparing) {
             passed=sta_prepare(&ops,&radio_result);
@@ -266,6 +266,10 @@ static void run_stage(void) {
 bool air_bcm4360_probe(void) {
     if(probed)return false;
     probed=true;
+    phase="watchdog";
+    bool tested=bcm4360_watch_test();
+    console_printf("air-bcm4360: timer_escape=%u\n",(uint64_t)tested);
+    if(!tested)return false;
     run_stage();
     probe_passed=passed && retired;
     console_printf("air-bcm4360-checkpoint: phase=%s clean=%u retired=%u translated=%u reclaimed=%u refused=%u allocated=%u\n",
@@ -307,6 +311,8 @@ void air_bcm4360_result(void) {
         U(r->chip),U(r->chiprev),U(r->core),U(r->phy),U(r->phyrev),U(r->radio),U(r->board),U(r->boardrev),U(r->nvram));
     if(preparing) {
         const struct sta_result *x=&radio_result;
+        console_printf("air-bcm4360: timer_ticks=%u stopped_offset=%x milestones=%x object_writes=%u\n",
+            U(x->irq_ticks),U(x->irq_offset),U(x->milestones),U(x->object_writes));
         console_printf("air-bcm4360: clean_attach=%u reattached=%u queried=%u error=%u activate=%u up=%u powered=%u radio=%x up_error=%x mpc_error=%x init=%u resets=%u bands=%u channels=%u\n",
             U(probe_passed),U(x->attached),U(x->queried),U(x->error),U(x->activation),U(x->up),U(x->powered),
             U(x->radio),U(x->up_error),U(x->mpc_error),U(x->init_calls),U(x->reset_calls),U(x->bands),U(x->channels));

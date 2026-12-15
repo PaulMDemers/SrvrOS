@@ -21,7 +21,7 @@ _Static_assert(sizeof(struct sta_revision)==68,"WLC_GET_REVINFO ABI");
 
 static const struct sta_bus *bus;
 static struct sta_result *result;
-static unsigned used;
+static unsigned used,window;
 static void *controller;
 static bool starting,stopping;
 enum { MAX_RINGS=32, MAX_BUFFERS=512 };
@@ -34,22 +34,34 @@ static void refuse(unsigned code,unsigned detail) {
     if(!result->refused) { result->refused=code; result->detail=detail; }
 }
 
-/* Only the synchronous platform calls below may abandon an attempt.
+/* Synchronous platform checks and the radio startup guard may abandon an attempt.
  * They check the budget before accessing hardware, with no kernel lock
  * held. No callback can run later, and the PCI owner outside this frame
  * still fences the card and retires the entire private pool. */
 static void *escape[5];
 static uint64_t began;
+static _Noreturn void timeout(unsigned reason,unsigned detail) {
+    if(starting && bus->watch_stop)bus->watch_stop();
+    result->timed_out=true;
+    refuse(reason,detail);
+    __builtin_longjmp(escape,1);
+}
 static void budget(void) {
     unsigned n=++result->callbacks;
     if(n<4000000 && ((n&255) || bus->now()-began<3000000))return;
-    result->timed_out=true;
-    refuse(POLL_TIMEOUT,result->step);
-    __builtin_longjmp(escape,1);
+    timeout(POLL_TIMEOUT,result->step);
 }
 static void step(unsigned id,const char *name) {
     result->step=id;
     if(bus->progress)bus->progress(id,name);
+}
+
+/* Record only the first occurrence of each operation. Never log device
+ * data or packet contents. Leave the parent stage intact for timeouts. */
+static void milestone(unsigned n,const char *name) {
+    if(result->step!=9 || (result->milestones&(1u<<n)))return;
+    result->milestones|=1u<<n;
+    if(bus->progress)bus->progress(270+n,name);
 }
 
 void *osl_memset(void *d,int c,size_t n) {
@@ -202,9 +214,7 @@ void osl_delay(unsigned us) {
     result->last_delay=us;
     budget();
     if(us>3000000 || bus->now()-began>3000000-us || !bus->delay(us)) {
-        result->timed_out=true;
-        refuse(DELAY_FAILED,us);
-        __builtin_longjmp(escape,1);
+        timeout(DELAY_FAILED,us);
     }
 }
 unsigned osl_pci_bus(void *os) { (void)os;return 3; }
@@ -219,6 +229,7 @@ void osl_pci_write_config(void *os,unsigned off,unsigned n,unsigned value) {
     (void)os;
     budget();
     if(n!=4 || off>252 || (off&3) || !bus->write(off,value))refuse(BAD_CFG,off);
+    else if(off==0x80)window=value;
 }
 static bool inside(uintptr_t p,uintptr_t base,unsigned length,unsigned n) {
     return n && n<=length && p-base<=length-n;
@@ -229,20 +240,33 @@ void *osl_reg_map(unsigned addr,unsigned n) {
     refuse(BAD_MAP,addr);return NULL;
 }
 void osl_reg_unmap(void *va) { (void)va; } /* mappings owned by the PCI caller */
-static bool reg_ok(uintptr_t p,unsigned n) {
+static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     result->last_reg=(unsigned)(p-(uintptr_t)bus->regs);
     budget();
-    if(!(p&(n-1)) && (inside(p,(uintptr_t)bus->regs,32768,n) ||
-                       inside(p,(uintptr_t)bus->ram,2097152,n)))return true;
-    refuse(BAD_REG,(unsigned)p);return false;
+    if((p&(n-1)) || (!inside(p,(uintptr_t)bus->regs,32768,n) &&
+                    !inside(p,(uintptr_t)bus->ram,2097152,n))) {
+        refuse(BAD_REG,(unsigned)p);return false;
+    }
+    if(result->step==9 && window==0x18001000 && result->last_reg<4096) {
+        unsigned off=result->last_reg;
+        milestone(1,"First core register access");
+        if(write && (off==0x164 || off==0x166)) {
+            result->object_writes++;
+            milestone(2,"Writing core object memory");
+            if(result->object_writes==4096)milestone(3,"4096 object writes reached");
+        }
+        if(off==0x3fc || off==0x3fe)milestone(4,"Accessing PHY registers");
+        if(write && off>=0x200 && off<0x380)milestone(5,"Programming DMA registers");
+    }
+    return true;
 }
 #define ACCESS(suffix,type) \
 type osl_read##suffix(volatile type *p) { \
-    if(!reg_ok((uintptr_t)p,sizeof(type)))return (type)-1; \
+    if(!reg_ok((uintptr_t)p,sizeof(type),false))return (type)-1; \
     result->reads++;return *p; \
 } \
 void osl_write##suffix(type v,volatile type *p) { \
-    if(reg_ok((uintptr_t)p,sizeof(type))) { result->writes++;*p=v; } \
+    if(reg_ok((uintptr_t)p,sizeof(type),true)) { result->writes++;*p=v; } \
 }
 ACCESS(b,uint8_t)
 ACCESS(w,uint16_t)
@@ -277,6 +301,7 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     }
     unsigned pa=bus->physical+((uint8_t *)va-bus->pool);
     b->mapping=(struct region){pa,n};b->direction=dir;
+    milestone(7,"Mapping the first packet");
     result->map_count++;result->active++;
     if(dir==2)result->rx_maps++;else result->tx_maps++;
     __atomic_thread_fence(__ATOMIC_RELEASE);
@@ -296,6 +321,7 @@ void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
 }
 
 struct packet *osl_pktget(void *os,unsigned n) {
+    milestone(6,"Allocating a packet buffer");
     if(n>65536) { refuse(BAD_PACKET,n);return NULL; }
     struct buffer *b=owner(NULL);
     if(!b) { refuse(NO_SPACE,n);return NULL; }
@@ -404,7 +430,9 @@ void wl_sendup(void *wl,void *iface,void *p,int count) { refuse(UNEXPECTED_IO,6)
 int wl_up(void *wl) {
     if(!controller || starting || stopping) { refuse(UNEXPECTED_IO,7);return -1; }
     starting=true;
-    int rc=wlc_up(controller);
+    int rc=-1;
+    if(!bus->watch || !bus->watch_stop ||
+       !bus->watch(wlc_up,controller,&rc,result))timeout(POLL_TIMEOUT,result->step);
     starting=false;
     return rc;
 }
@@ -434,9 +462,11 @@ unsigned wl_reset(void *wl) {
 }
 void wl_init(void *wl) {
     if(wl_reset(wl))return;
+    window=bus->read(0x80);
     step(9,"Initializing the wireless core");
     result->init_calls++;
     wlc_init(controller);
+    milestone(8,"Wireless core initialization returned");
 }
 void osl_pcmcia_read_attr(void *os,unsigned off,char *buf,int n) { refuse(UNEXPECTED_IO,13); }
 void osl_pcmcia_write_attr(void *os,unsigned off,char *buf,int n) { refuse(UNEXPECTED_IO,14); }

@@ -25,6 +25,12 @@ SECTIONS
         PROVIDE_HIDDEN(__air61_sample_text_begin = .);
         *(.text.air61_sample)
         PROVIDE_HIDDEN(__air61_sample_text_end = .);
+        PROVIDE_HIDDEN(__bcm4360_test_start = .);
+        *(.text.bcm4360_test)
+        PROVIDE_HIDDEN(__bcm4360_test_end = .);
+        PROVIDE_HIDDEN(__bcm4360_start = .);
+        *air72-bcm4360/sta.o(.text .text.*)
+        PROVIDE_HIDDEN(__bcm4360_end = .);
         *(.text .text.*)
     } :text
 

@@ -127,9 +127,28 @@ unsigned wlc_intrsoff(void *core) { return 0; }
 void wlc_intrson(void *core) {}
 void wlc_intrsrestore(void *core,unsigned mask) { assert(!mask); }
 void wlc_reset(void *core) {}
+static bool watching;
+bool bcm4360_watch_test(void) { return !IS("noirq"); }
+void bcm4360_watch_stop(void) { watching=false; }
+bool bcm4360_watch_run(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r) {
+    assert(!watching && fn==wlc_up && ctx==controller && !(cfg[1]&MASTER));
+    watching=true;
+    *rc=fn(ctx);
+    watching=false;
+    if(IS("spin")) {
+        r->irq_ticks=300;
+        return false;
+    }
+    return true;
+}
 void wlc_init(void *core) {
     assert(!(cfg[1]&MASTER));
+    assert(watching);
     osl_pci_write_config(core,WINDOW,4,0x18001000);
+    uint32_t *base=(void *)(bars+(REG-RAM));
+    osl_writel(0,base+0x164/4);
+    osl_writel(0,base+0x200/4);
+    osl_writew(0,(void *)(base+0x3fc/4));
     descriptors=osl_dma_alloc_consistent(core,8192,13,&ring_length,&ring_pa);
     assert(descriptors && !(ring_pa&8191));
     receive=osl_pktget(core,2048);
@@ -196,14 +215,15 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     assert(!maps && (passed && retired)==(IS("ok") || IS("attach")));
-    if(IS("board") || IS("profile") || IS("cycle"))assert(!calls && !writes);
+    assert(!watching);
+    if(IS("noirq") || IS("board") || IS("profile") || IS("cycle"))assert(!calls && !writes);
     else {
         assert(!(cfg[1]&MASTER));
         if(IS("busy"))assert(!retired && !calls && delays==2000);
         else if(IS("partial") || IS("silicon") || IS("legacy") || IS("truncated") || IS("oldcore"))assert(!calls && retired);
         else {
             unsigned expected=1+(probe_passed && !IS("attach") && !IS("changed"));
-            bool timeout=IS("delay") || IS("poll") || IS("deadline");
+            bool timeout=IS("spin") || IS("delay") || IS("poll") || IS("deadline");
             assert(calls==expected && detaches==expected-IS("failure")-timeout && frees==expected);
             assert(starts==expected-1 && stops==starts-timeout);
             if(timeout) {
@@ -216,6 +236,7 @@ int main(int argc,char **argv) {
                 assert(radio_result.powered && radio_result.up && radio_result.init_calls==1);
                 assert(radio_result.rx_maps==1 && radio_result.unmaps==1 && radio_result.posted==1);
                 assert(!radio_result.packets && !radio_result.allocated && !radio_result.timers);
+                assert(radio_result.milestones==0x1f6 && radio_result.object_writes==1);
                 assert(radio_result.ring_valid && radio_result.reclaimed==1 && radio_result.channels==34);
             }
             assert(retired!=IS("restore"));
