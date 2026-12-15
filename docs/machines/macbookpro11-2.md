@@ -108,15 +108,47 @@ All 12 prior workspace files matched. Offline exFAT was clean, Ubuntu
 remained default with both selectors clear and recovery
 `b9104e58fb899f42` verified. Visual smoothness remains unassessed.
 
-#### Read-only GGTT audit
+#### Native read-only GGTT audit · December 15
 
-Base `051567060`. Extend only the private Pro11,2 display diagnostic.
-Compare two reads of the CPU-visible GGTT against the live plane,
-fence 0 and host bridge memory reservations. Check aliases, aperture
-gaps and the capacity for a second 5,175-page surface. The observer
-maps only register and GGTT windows. It never maps stolen RAM, changes
-GPU translations, allocates a second buffer or flips.
-Neither a gap nor an unused fence conveys memory ownership.
+**No second scanout allocation is justified by the inherited mappings.**
+Private kernel `9219017f8`, release `a41dff05acf4561d`, session
+`session-000662b45f2dae6a-00`. Both exact-image VM cases passed.
+Pipe A, the X-tiled plane, fence 0 and the 59.99 Hz timing agreed with
+the preceding trial. Two complete reads of the CPU-visible aperture
+matched entry by entry (131,072 reads, hash `0xad82373354149e21`).
+Both the GGTT and stolen memory had explicit firmware reservations.
+All 74 temporary mappings retired. The probe changed no GPU registers
+or translations and took no ownership.
+
+| Aperture pages, end exclusive | Present | Stolen mappings | Aliases of live pages |
+| --- | ---: | ---: | ---: |
+| Live [0, 5175) | 5,175 | 5,175 | 0 |
+| Remaining fence 0 [5175, 8704) | 3,529 | 3,529 | 0 |
+| Outside fence 0 [8704, 65536) | 56,832 | 51,768 | 44,088 |
+
+The live entries decode to consecutive physical pages in
+`[0x7ba00000, 0x7ce37000)`. The rest of fence 0 continues to
+`0x7dc00000` exclusive and falls 1,646 pages short of a second frame.
+All 65,536 aperture entries were present. All 16,384 stolen pages were
+represented. Beyond fence 0 the counts leave 7,680 distinct additional
+stolen pages and 5,064 mappings outside stolen memory. The summaries
+cannot establish a consecutive run there, exclusive use or permission
+to overwrite any of those pages. Aliases count entries, not distinct
+live pages. Mapped memory may be idle.
+
+Next, identify the exact mapping runs and their consumers, including
+aliases beyond the aperture. Evaluate whether SrvrOS can reserve and
+pin its own backing pages and acquire a dedicated GGTT range with a
+verified restoration path. Keep translations, fences and scanout
+unchanged until those ownership checks pass.
+
+All four saved logs agreed on the probe. Live and offline collection
+matched the snapshot hashes and verified the exit. All 16 prior files
+were unchanged. Recovery `b9104e58fb899f42` matched its archive.
+Offline exFAT was clean. Ubuntu remained the default with both one-shot
+selectors clear.
+
+##### Reproducing the private audit
 
 Build with `make build/pro112-display/srvros.elf all`. Set
 `SRVROS_PRO112_DISPLAY=1` only for `tools/trial qualify retina` with
@@ -129,8 +161,8 @@ The Ubuntu PCI values agree on GGC `0x211`, a 2 MiB table starting at
 The three range summaries use aperture page intervals [0, 5175),
 [5175, 8704) and [8704, 65536). Duplicate and alias counts cover only
 stolen pages within this aperture. The remaining GGTT is unobserved.
-The longest invalid run starts outside fence 0, with no ownership
-inferred. Check the firmware map coverage flags independently.
+The gap search covers only pages outside fence 0 and conveys no
+ownership. Check the firmware map coverage flags independently.
 
 Bound four periods using the first and last timestamp brackets.
 Decode all 32 fence pairs and compare the enabled plane's tiling, stride,
