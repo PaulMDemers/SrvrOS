@@ -6,6 +6,7 @@
 static uint64_t test_ticks=100;
 static unsigned reads;
 static uint32_t rc=50;
+static unsigned slot_fixture,slot_reads,slot_fault;
 static unsigned well_reads,map_calls,map_failure;
 static uint64_t occupied;
 static uint32_t well_value;
@@ -20,7 +21,7 @@ static uint32_t platform_test_read(unsigned off) {
     return off==0x60?3:rc++;
 }
 static uint32_t platform_test_well_read(unsigned off) {
-    if(off==0)return 0x2000;
+    if(off==0)return slot_fixture?0x16661056:0x2000;
     assert(off==0x400+4*(well_reads%4));well_reads++;return well_drop_at && well_reads>=well_drop_at?0:well_value;
 }
 static uint32_t platform_test_resource_read(unsigned off) {
@@ -111,15 +112,24 @@ bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
 }
 void platform_test_hsw_endpoint_start(void) {backing_reads=0;map_walks=0;}
 uint32_t platform_test_hsw_read(unsigned off) {
+    if(slot_fixture && off>=HSW_SLOT0) {
+        unsigned n=slot_reads++ % (2*HSW_SLOT_PAGES);
+        assert(off==(n<HSW_SLOT_PAGES?HSW_SLOT0:HSW_SLOT1)+4*(n%HSW_SLOT_PAGES));
+        if(slot_fault==1 && slot_reads==4736)return 1;
+        if(slot_fault==2 && slot_reads==1)return UINT32_MAX;
+        if(slot_fault==3 && slot_reads==1)test_ticks+=HWB_LIMIT_US;
+        if(slot_fault==4 && slot_reads==4736)backing_bad=1;
+        return n==0?2:n==HSW_SLOT_PAGES?1:0;
+    }
     if(off==0x101000){hsw_tile_reads++;return hsw_tile_value^(hsw_tile_change && hsw_tile_reads==2?1u:0u);}
     if(off>=0x100080 && off<0x100100)return hsw_upper_ones?UINT32_MAX:hsw_upper_change && hsw_tile_reads?1:0;
-    if(off>=0x100000 && off<0x100080)return off>=0x100008?0:off&4?0x41f02b:1;
+    if(off>=0x100000 && off<0x100080)return off>=0x100008?0:off&4?(slot_fixture?0xfff02b:0x41f02b):1;
     assert(off>=0x200000 && off<0x201800 && !(off&3));
-    return (0x8da00000+4096*((off-0x200000)/4))|0x805;
+    return (0x8da00000+4096*((off-0x200000)/4))|(slot_fixture?1:0x805);
 }
 static unsigned dependency_reports,hda_reports,dry_reports;
 void console_printf(const char *fmt,...) {
-    if(!strncmp(fmt,"hsw-backing",11)) {
+    if(!strncmp(fmt,"hsw-backing",11) || !strncmp(fmt,"hsw-slots",9)) {
         if(!hsw_emit)return;
         va_list ap;va_start(ap,fmt);
         for(const char *p=fmt;*p;p++) {

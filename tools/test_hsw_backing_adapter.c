@@ -26,7 +26,25 @@ static void setup_adapter(void) {
  hsw_window_live=hsw_window_poison=hsw_vmm_live=false;hsw_vmm_maps=hsw_vmm_unmaps=hsw_vmm_map_fail=hsw_vmm_unmap_fail=0;hsw_test_space=0x1000;
  well_value=0x40000000;well_reads=well_drop_at=0;ram.base=0x100000;ram.length=0x7ff00000;stolen.type=LIMINE_MEMMAP_RESERVED;
 }
+static void test_slots(void) {
+ slot_fixture=1;
+ for(slot_fault=0;slot_fault<=6;slot_fault++) {
+  setup_adapter();hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
+  assert(hsw_capture_bound());slot_reads=0;
+  assert(!hsw_map(NULL,HSW_SLOT0));
+  if(slot_fault==5)hsw_vmm_unmap_fail=1;
+  if(slot_fault==6)hsw_result.sample[0].pte[1055]^=4096;
+  assert(hsw_slot_survey()==(slot_fault==0));
+  assert(!hsw_slot_page && !hsw_slot_words);
+  if(!slot_fault)assert(slot_reads==4736 && hsw_vmm_maps==18 && hsw_vmm_unmaps==18);
+  if(slot_fault==5)assert(hsw_window_poison && hsw_window_live);
+  else assert(!hsw_window_poison && !hsw_window_live);
+  if(slot_fault==6)assert(!slot_reads);
+ }
+ slot_fixture=slot_fault=0;
+}
 int main(int argc,char **argv) {
+ test_slots();
 
  setup_adapter();unsigned oldmaps=map_calls;assert(hsw_capture_bound());assert(hsw_result.status==1 && hsw_result.count==1056 && hsw_result.sample[0].stolen==1056);
  assert(map_calls==oldmaps && hsw_vmm_maps==8 && hsw_vmm_unmaps==8 && !hsw_window_live && !hsw_vmm_live);

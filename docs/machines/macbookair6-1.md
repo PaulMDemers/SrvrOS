@@ -1,5 +1,24 @@
 # MacBookAir6,1 — local bring-up
 
+## Native inherited layout and private range survey (2026-12-15)
+
+Release `9d2c0b6c7839b7e5` on source `466413c87` returned to Ubuntu
+after the first local v3 capture. Both passes observed primary A control
+`0x98004400`, zero offsets, 1366×768 at pitch 5632, 1,056 consecutive
+present GGTT entries over firmware-reserved stolen memory and only fence
+row 0 active under the 32-row Linux model. Each pass made 1,249 window
+reads (400 and 392 µs). All ten temporary mappings retired. No display
+writes were issued. The workspace files matched the before hashes.
+Protect the full 16 MiB inherited fence. The visible surface occupies
+4,325,376 bytes. The remaining bytes have no allocation grant.
+
+The next isolated diagnostic follows the Pro8,1 private range convention
+in the Haswell backing adapter and hardware staging tools. Survey two
+GPU-only slots at 320 and 328 MiB, each 1,056 X-tile pages plus a modeled
+128-page fetch guard. Compare every PTE twice without mapping its target.
+These are candidates only. Even two empty ranges cannot establish ownership,
+GT swizzle, cache or DMA exclusion, display timing, or flip safety.
+
 ## Read-only presentation preflight (2026-12-15)
 
 On mba61 the active Linux primary A plane is XR24, X-tiled, 1366×768,

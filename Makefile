@@ -5024,6 +5024,18 @@ AP_PROBE_OBJ := build/ap-probe/window-gate.o build/ap-probe/window-report.o buil
 AP_PROBE_BASE := $(filter-out build/kernel/src/arch/x86_64/pci.c.o build/kernel/src/memory/vmm.c.o build/kernel/src/main.c.o build/kernel/src/limine_requests.c.o build/kernel/src/scheduler.c.o build/kernel/src/drivers/power.c.o build/kernel/diagnostics/package_audit_core.c.o,$(KERNEL_OBJ))
 .PHONY: ap-probe-kernel
 ap-probe-kernel: build/ap-probe/srvros.elf
+
+# Keep the verified previous release on a 300 MiB ESP. Only the isolated
+# slot observer uses this RAM volume with the ordinary /init entry point.
+AIR61_PROBE_APPS := sh echo svscan webd
+build/air61-slots/initramfs.tar: $(USER_INIT) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_PROBE_APPS))) tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(foreach app,$(AIR61_PROBE_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+.PHONY: air61-slot-probe
+air61-slot-probe: ap-probe-kernel build/air61-slots/initramfs.tar
 build/ap-probe/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -c $< -o $@

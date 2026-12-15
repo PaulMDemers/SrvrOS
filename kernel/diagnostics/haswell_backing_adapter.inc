@@ -68,13 +68,17 @@ static bool hsw_endpoint(void *ctx,struct hwb_endpoint *e) {
  for(unsigned i=0;i<4;i++)if(v[HW_WELL0+i]!=well_read(0x400+4*i))return false;
  return hsw_config_valid();
 }
+/* v4 only. Each Haswell GGTT entry is four bytes. The page window
+ * covers just the current batch. Never read padding in its last page. */
+enum { HSW_SLOT_PAGES = 1056 + 128, HSW_SLOT0 = 0x250000, HSW_SLOT1 = 0x252000 };
+static unsigned hsw_slot_page, hsw_slot_words;
 static bool hsw_map(void *ctx,uint32_t off) {
  (void)ctx;uint64_t existing,kernel=vmm_kernel_address_space();
  if(!hsw_result.count || hsw_result.count>HWB_PTES)return false;
  uint64_t first=(0x200000+(hsw_result.offset/4096)*4)&~4095ull;
  uint64_t last=(0x200000+(hsw_result.offset/4096+hsw_result.count)*4-1)&~4095ull;
  if(hsw_window_live || hsw_window_poison || !kernel || vmm_current_address_space()!=kernel ||
-    (off&4095) || (off!=0x100000 && !(hsw_cpu_control && off==0x101000) && (off<first || off>last || off>=0x400000)) ||
+    (off&4095) || (hsw_slot_page ? off!=hsw_slot_page : (off!=0x100000 && !(hsw_cpu_control && off==0x101000) && (off<first || off>last || off>=0x400000))) ||
     !hsw_config_valid() || !hsw_safe_range(gpu_base,0x400000,false) ||
     vmm_virt_to_phys_in_space(kernel,HWB_VA,&existing))return false;
  hsw_window_pa=gpu_base+off;
@@ -94,6 +98,7 @@ static bool hsw_unmap(void *ctx) {
 static bool hsw_read(void *ctx,uint32_t off,uint32_t *v) {
  (void)ctx;
  if(!hsw_window_live || hsw_window_poison || vmm_current_address_space()!=vmm_kernel_address_space() ||
+    (hsw_slot_page && off-hsw_slot_page>=4*hsw_slot_words) ||
     gpu_base+(off&~4095u)!=hsw_window_pa || (off&3) ||
     (hsw_window_pa==gpu_base+0x101000 && (!hsw_cpu_control || off!=0x101000)) ||
     (off>=0x100080 && off<0x101000 && (!hsw_linux_fences || off>=0x100100)))return false;
@@ -139,7 +144,63 @@ static bool hsw_capture_bound(void) {
  if(hsw_window_poison){hsw_result.retained=1;hsw_result.status=6;ok=false;}
  hsw_report();return ok;
 }
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences) {
+/* Compare raw words while the display and PCI endpoints remain stable.
+ * No PTE is followed. A nonzero invalid entry is still occupied. */
+static bool hsw_slot_survey(void) {
+ static uint32_t first[2][HSW_SLOT_PAGES];
+ const struct hwb_sample *s=&hsw_result.sample[0];
+ const uint64_t *v=s->endpoint.v;
+ if(hsw_result.status!=1 || hsw_result.version!=3 || hsw_result.retained ||
+    hsw_result.table_bytes!=0x200000 || hsw_result.offset || hsw_result.count!=1056 ||
+    v[HW_WIDTH]!=1366 || v[HW_HEIGHT]!=768 || v[HW_PITCH]!=5632 ||
+    v[HW_CONTROL]!=0x98004400 || v[HW_LINOFF] || v[HW_AP_LO]!=0xa000000c ||
+    v[HW_MMIO_LO]!=0xb0000004 || !v[HW_STOLEN_RESERVED] || s->stolen!=1056 ||
+    s->tilectl || (v[HW_DISPARB] & (3u<<13)) || s->fence[0]!=0x00fff02b00000001ull)return false;
+ for(unsigned i=1;i<32;i++)if(s->fence[i]&1)return false;
+ for(unsigned i=0;i<1056;i++)if(s->pte[i]!=0x8da00001u+i*4096u)return false;
+ unsigned occupied[2]={0},present[2]={0},maps=0;
+ uint64_t begin=hsw_now(NULL);
+ for(unsigned pass=0;pass<2;pass++) {
+  console_printf("hsw-slots-progress: read-only pass=%u/2 no input required\n",(uint64_t)pass+1);
+  for(unsigned slot=0;slot<2;slot++) {
+   struct hwb_endpoint e;
+   if(!hsw_endpoint(NULL,&e))return false;
+   for(unsigned i=0;i<HWB_WORDS;i++)if(e.v[i]!=v[i])return false;
+   for(unsigned start=0;start<HSW_SLOT_PAGES;start+=1024) {
+    hsw_slot_page=(slot?HSW_SLOT1:HSW_SLOT0)+start*4;
+    hsw_slot_words=HSW_SLOT_PAGES-start;
+    if(hsw_slot_words>1024)hsw_slot_words=1024;
+    bool ok=hsw_map(NULL,hsw_slot_page);
+    if(ok) {
+     maps++;
+     for(unsigned i=0;i<hsw_slot_words;i++) {
+      uint32_t word;
+      if(!hsw_read(NULL,hsw_slot_page+4*i,&word) || word==UINT32_MAX ||
+         (pass && first[slot][start+i]!=word)){ok=false;break;}
+      if(!pass) {
+       first[slot][start+i]=word;
+       occupied[slot]+=word!=0;
+       present[slot]+=word&1;
+      }
+     }
+     if(!hsw_unmap(NULL))ok=false;
+    }
+    hsw_slot_page=hsw_slot_words=0;
+    uint64_t now=hsw_now(NULL);
+    if(!ok || now<begin || now-begin>HWB_LIMIT_US)return false;
+   }
+  }
+ }
+ struct hwb_endpoint end;
+ if(!hsw_endpoint(NULL,&end))return false;
+ for(unsigned i=0;i<HWB_WORDS;i++)if(end.v[i]!=v[i])return false;
+ uint64_t elapsed=hsw_now(NULL)-begin;
+ if(!elapsed || elapsed>HWB_LIMIT_US || maps!=8 || hsw_window_live || hsw_window_poison)return false;
+ console_printf("hsw-slots: v=1 pages=1184 passes=2 reads=4736 maps=8 retained=0 elapsed_us=%u occupied0=%u present0=%u occupied1=%u present1=%u writes=0 ownership=0\n",
+    elapsed,(uint64_t)occupied[0],(uint64_t)present[0],(uint64_t)occupied[1],(uint64_t)present[1]);
+ return true;
+}
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
@@ -162,5 +223,9 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences) {
  if(!hsw_config_valid()){hsw_report();return false;}
  mapped=graphics_bind();hsw_firmware=mapped;
  if(!mapped){hsw_report();return false;}
- return hsw_capture_bound();
+ if(!hsw_capture_bound())return false;
+ if(!slots)return true;
+ if(hsw_slot_survey())return true;
+ console_printf("hsw-slots: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));
+ return false;
 }

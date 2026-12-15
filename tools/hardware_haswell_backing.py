@@ -86,3 +86,27 @@ def _parse(text):
     if maps!=2*(ptepages+2+cpu) or (cpu and ptepages>2):return None
     candidates=fence_candidates(samples[0]['fences'],extent,e['pitch'])
     return dict(**({'source_version':version,'tilectl_raw':[metas[0][base+7],metas[1][base+7]],'tilectl_scope':'Raw CPU/aperture observations only; not full-path consistency'} if cpu else {}),all_present=all(s['present']==count for s in samples),all_stolen_candidates=all(s['stolen_candidates']==count for s in samples),stolen_range_reserved=bool(e['stolen_reserved']),lower_fence_candidates=[i for i in candidates['matches'] if i<16],display_swizzle_bit=bool(e['disparb']&(1<<13)),status='OBSERVED',source_status=1,source_completed=True,count=count,maps=maps,retained=False,offset=offset,bytes=size,table_bytes=table,stolen_bounds=[start,end],samples=samples,**({'linux_model_unique_candidate':candidates['unique_candidate'],'reference_count_discrepancy_resolved':False,'linux_model_fence_candidates':candidates['matches']} if version==3 else {}),upper_fences='observed-under-linux-model' if version==3 else 'unknown',swizzle='partial',unique_fence_proven=False,hardware_authority=False,ownership=False,acceptance=False,scope='Exact Haswell Linux-model32 fence observations only; Intel count discrepancy, GT/full swizzle and ownership remain unresolved' if version==3 else 'Exact Haswell full GGTT vectors and documented lower fences only; upper fences/full swizzle/firmware exclusion/pinning unknown; original RC6 acceptance separate')
+
+
+def slot_observation(text):
+    """Decode only the complete Air6,1 v4 survey. Empty slots convey no grant."""
+    from haswell_layout_proposal import layout_proposal
+    layout_proposal(text)
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith("hsw-slots:")]
+    steps = [line for line in lines if line.startswith("hsw-slots-progress:")]
+    if len(rows) != 1 or steps != [
+        f"hsw-slots-progress: read-only pass={i}/2 no input required" for i in (1, 2)
+    ] or not lines.index(steps[1]) < lines.index(rows[0]) < lines.index("laptop-capture: completed=yes"):
+        raise ValueError("missing, duplicate or out-of-order slot observation")
+    match = re.fullmatch(
+        r"hsw-slots: v=1 pages=1184 passes=2 reads=4736 maps=8 retained=0 elapsed_us=([1-9][0-9]{0,5}) "
+        r"occupied0=([0-9]{1,4}) present0=([0-9]{1,4}) occupied1=([0-9]{1,4}) present1=([0-9]{1,4}) writes=0 ownership=0",
+        rows[0])
+    if not match:
+        raise ValueError("invalid slot observation")
+    elapsed, a, pa, b, pb = map(int, match.groups())
+    if elapsed > 100000 or not (pa <= a <= 1184 and pb <= b <= 1184):
+        raise ValueError("slot timing or occupancy outside bounds")
+    return dict(elapsed_us=elapsed, occupied=[a, b], present=[pa, pb],
+                both_zero=(a == b == 0), ownership=False, hardware_authority=False)

@@ -57,3 +57,27 @@ class LinuxFenceReceiptTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class SlotSurveyTests(unittest.TestCase):
+    def test_slot_receipt(self):
+        from hardware_haswell_backing import slot_observation
+        from test_haswell_layout_proposal import captured_fixture
+        summary = ("hsw-slots: v=1 pages=1184 passes=2 reads=4736 maps=8 retained=0 elapsed_us=1200 "
+                   "occupied0=1 present0=0 occupied1=1 present1=1 writes=0 ownership=0")
+        rows = "".join(f"hsw-slots-progress: read-only pass={i}/2 no input required\n" for i in (1,2))
+        text = captured_fixture().replace("laptop-capture:", rows + summary + "\nlaptop-capture:")
+        self.assertFalse(slot_observation(text)["both_zero"])
+        for bad in (text.replace("elapsed_us=1200", "elapsed_us=100001"), text+"\n"+summary,
+                    text.replace("present1=1", "present1=2"), text.replace("pass=1", "pass=2"),
+                    text.replace("retained=0", "retained=1"), text.replace("occupied0=1", "occupied0=1185")):
+            with self.assertRaises(ValueError):
+                slot_observation(bad)
+
+    def test_slots_are_opt_in(self):
+        version = "ram-usb-v4-hsw-laptop-probe-1234abcd-auto-return"
+        config = boot.limine_config("a"*16, version)
+        self.assertIn("srvros.hsw-slots=observe", config)
+        self.assertNotIn("srvros.hsw-slots=", boot.limine_config("a"*16, version.replace("v4-", "v3-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd", haswell_slots=True)
