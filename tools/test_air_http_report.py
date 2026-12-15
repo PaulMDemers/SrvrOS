@@ -161,6 +161,15 @@ desktop-home: returned complete=yes; Home remains mounted
         with self.assertRaisesRegex(ValueError, "edimax-8"):
             self.analyze(self.first, self.last)
 
+    def test_before_connect(self):
+        (self.directory / "exit.log").write_text("""wifi-rf-table-value: index=4 address=0x80000005 expected=0 observed=72
+wifi-rf-table-value: index=5 address=0x80000006 expected=65 observed=57
+wifi-rf-table-value: index=6 address=0x80000007 expected=0 observed=0
+air-edimax-idle: attempted=0 writes=0 verified=0 complete=0
+""")
+        with self.assertRaisesRegex(ValueError, "before Connect after 0 idle writes, RF0:5..7=48 39 00"):
+            analyze_session(self.directory, RELEASE, surprise=True)
+
     def test_before_replug(self):
         (self.directory / "exit.log").write_text(self.first.replace("status=200", "status=503"))
         with self.assertRaisesRegex(ValueError, "Request 1 status=503"):

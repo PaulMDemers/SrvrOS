@@ -53,22 +53,25 @@ int main(void){
  assert(!mt76_rf_table_zero_profile_valid(&s));s.values[5]=0;s.words[49][2]=0;assert(mt76_rf_table_zero_profile_valid(&s));
  struct mt76_rf_table complete=s;
  assert(!mt76_rf_table_retained_profile_valid(&complete));
- const uint8_t air[]={0x47,0x39,1};
- for(unsigned i=0;i<3;i++)s.values[4+i]=s.words[48+i][2]=air[i];
- s.equal=41;s.mismatch_mask=0x70;
- assert(!mt76_rf_table_zero_profile_valid(&s) && mt76_rf_table_retained_profile_valid(&s));
- struct mt76_rf_table warm=s;
- for(unsigned i=0;i<44;i++)for(unsigned bit=0;bit<8;bit++){
-  s=warm;s.values[i]^=1u<<bit;s.words[44+i][2]=s.values[i];
-  s.mismatch_mask=0;s.equal=0;
-  for(unsigned j=0;j<44;j++)if(s.values[j]==mt76_rf_central_value(j))s.equal++;else s.mismatch_mask|=1ull<<j;
-  assert(!mt76_rf_table_retained_profile_valid(&s));
+ const uint8_t air[][3]={{0x47,0x39,1},{0x48,0x39,0}};
+ for(unsigned variant=0;variant<2;variant++){
+  s=complete;
+  for(unsigned i=0;i<3;i++)s.values[4+i]=s.words[48+i][2]=air[variant][i];
+  s.equal=variant?42:41;s.mismatch_mask=variant?0x30:0x70;
+  assert(!mt76_rf_table_zero_profile_valid(&s) && mt76_rf_table_retained_profile_valid(&s));
+  struct mt76_rf_table warm=s;
+  for(unsigned i=0;i<44;i++)for(unsigned bit=0;bit<8;bit++){
+   s=warm;s.values[i]^=1u<<bit;s.words[44+i][2]=s.values[i];
+   s.mismatch_mask=0;s.equal=0;
+   for(unsigned j=0;j<44;j++)if(s.values[j]==mt76_rf_central_value(j))s.equal++;else s.mismatch_mask|=1ull<<j;
+   assert(!mt76_rf_table_retained_profile_valid(&s));
+  }
+  for(unsigned q=0;q<88;q++)for(unsigned n=0;n<4;n++){
+   s=warm;s.words[q][n]^=1;assert(!mt76_rf_table_retained_profile_valid(&s));
+  }
+  s=warm;s.guards[175][2]|=1;assert(!mt76_rf_table_retained_profile_valid(&s));
+  s=warm;s.mismatch_mask^=1;assert(!mt76_rf_table_retained_profile_valid(&s));
  }
- for(unsigned q=0;q<88;q++)for(unsigned n=0;n<4;n++){
-  s=warm;s.words[q][n]^=1;assert(!mt76_rf_table_retained_profile_valid(&s));
- }
- s=warm;s.guards[175][2]|=1;assert(!mt76_rf_table_retained_profile_valid(&s));
- s=warm;s.mismatch_mask^=1;assert(!mt76_rf_table_retained_profile_valid(&s));
  puts("RF central: PASS captured warm readbacks, exact ACKs, guards and cold isolation");
  for(unsigned i=0;i<176;i++)for(unsigned n=0;n<3;n++){s=complete;s.guards[i][n]^=1;assert(!mt76_rf_table_zero_profile_valid(&s));}
  for(unsigned q=0;q<88;q++)for(unsigned n=0;n<4;n++){s=complete;s.words[q][n]^=1;assert(!mt76_rf_table_zero_profile_valid(&s));}

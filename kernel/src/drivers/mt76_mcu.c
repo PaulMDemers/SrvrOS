@@ -1965,7 +1965,7 @@ uint32_t mt76_rf_bank5_address(unsigned i){return rf_plan_address(&rf_bank5_plan
 unsigned mt76_rf_bank5_value(unsigned i){return i<MT76_RF_BANK5_COUNT?rf_bank5_values[i]:UINT32_MAX;}
 /* Independent RF0:5..7 observations, not programming values. Validate all
  * 44 ACKs and reads against the fixed table and the complete measured
- * triplet. Neither profile permits a mix of cold and warm observations. */
+ * triplet. Never combine bytes from different observations. */
 static bool rf_table_profile(const struct mt76_rf_table *s,const uint8_t triplet[3]){
     if(!s || !s->complete || !rf_plan_state_valid(&rf_central_plan,s,MT76_RF_TABLE_OPS))return false;
     for(unsigned i=0;i<MT76_RF_CENTRAL_COUNT;i++){
@@ -1979,8 +1979,10 @@ bool mt76_rf_table_zero_profile_valid(const struct mt76_rf_table *s){
     return rf_table_profile(s,zero);
 }
 bool mt76_rf_table_retained_profile_valid(const struct mt76_rf_table *s){
-    static const uint8_t retained[3]={0x47,0x39,1};
-    return rf_table_profile(s,retained);
+    /* Two complete Air7,2 warm captures. Select once, then validate all
+     * replies, guards, mismatch accounting and the other 41 RF registers. */
+    static const uint8_t retained[][3]={{0x47,0x39,1},{0x48,0x39,0}};
+    return s && rf_table_profile(s,retained[s->values[4]==0x48]);
 }
 
 unsigned mt76_rf_bank6_sequence(unsigned command){return rf_plan_sequence(&rf_bank6_plan,command);}

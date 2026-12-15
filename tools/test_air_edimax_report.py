@@ -199,6 +199,17 @@ wifi-mac-tail-value: address=0x208 value=0x30
         rf = rf.replace("wifi-rf-bank5:", "air-edimax-idle: attempted=1 writes=11 verified=11 complete=1\nwifi-rf-bank5:")
         live = text[:text.index(PULSE)] + reuse + text[text.index("wifi-firmware-progress:"):].replace(RF, rf)
         self.assertEqual(analyze_auto(live, RELEASE), "resident")
+        swapped = live.replace("observed=71", "observed=72", 1)
+        low = "address=0x80000007 expected=0 observed="
+        def clear_low_bit(source):
+            return source.replace(low+"1", low+"0").replace("equal=41 mismatch_mask=0x70",
+                                                           "equal=42 mismatch_mask=0x30")
+        second = clear_low_bit(swapped)
+        self.assertEqual(analyze_auto(second, RELEASE), "resident")
+        for bad in (swapped, clear_low_bit(live), second.replace("mismatch_mask=0x30", "mismatch_mask=0x70"),
+                    second.replace("equal=42", "equal=41")):
+            with self.assertRaises(ValueError):
+                analyze_auto(bad, RELEASE)
         channel = live.replace("air-edimax-reuse: version=1", "air-edimax-reuse: version=2")
         band = "wifi-5ghz-band: status=0 complete=1 restored=1 phase=7 operations=2507 network_out=0\n"
         with self.assertRaisesRegex(ValueError, "phase 1 after 49"):

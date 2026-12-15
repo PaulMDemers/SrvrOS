@@ -267,13 +267,16 @@ def _analyze(text, release, auto):
         if len(values) != 44:
             raise ValueError("missing central RF readbacks")
         triplet = tuple(int(r["observed"], 0) for r in values[4:7])
+        # RF0:5..7 are a single observation. Only resident firmware
+        # has produced the second tuple on this board.
+        retained_rf = triplet == (0x47, 0x39, 1) or (reuse and triplet == (0x48, 0x39, 0))
         if reuse:
             baseline = one("air-edimax-idle")
             if baseline.get("complete") != "1":
                 raise ValueError(f"warm idle setup stopped after {baseline.get('writes')} writes and "
                                  f"{baseline.get('verified')} final readbacks")
             require(baseline, attempted=1, writes=11, verified=11)
-            if triplet != (0x47, 0x39, 1):
+            if not retained_rf:
                 raise ValueError("unexpected RF profile on resident takeover")
         bank = one("wifi-rf-bank5")
         if bank.get("complete") != "1":
@@ -281,7 +284,6 @@ def _analyze(text, release, auto):
                              f"RF0:5..7={','.join(map(hex, triplet))}, trim={trim:#x}")
         if not reuse and not rows("air-edimax-wlan"):
             raise ValueError("missing resident WLAN reset evidence")
-        retained_rf = triplet == (0x47, 0x39, 1)
         if retained_rf:
             tail = rows("wifi-mac-tail-value")
             addresses = (0x13b0, 0x1314, 0x1318, 0x131c, 0x1320, 0x1324, 0x13d4, 0x13d8, 0x13dc)
@@ -296,8 +298,9 @@ def _analyze(text, release, auto):
                 raise ValueError("retained RF without verified trim and transmit-power baseline")
         elif triplet != (0, 0, 0):
             raise ValueError("unknown central RF readback")
-        require(table, equal=41 if retained_rf else 43)
-        if int(table["mismatch_mask"], 0) != (0x70 if retained_rf else 0x20):
+        mask = sum(1 << i for i, v in enumerate(triplet, 4) if v != RF_WRITES[i])
+        require(table, equal=len(RF_WRITES) - mask.bit_count())
+        if int(table["mismatch_mask"], 0) != mask:
             raise ValueError("incorrect central RF mismatch mask")
         for i, row in enumerate(values):
             expected = triplet[i-4] if 4 <= i <= 6 else RF_WRITES[i]

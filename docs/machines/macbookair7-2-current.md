@@ -291,6 +291,21 @@ same direct port, firmware package and session key as the warm test.
 It changes the xHCI Wi-Fi owner and the network worker. The existing
 Settings client already refreshes the provider when an owner goes stale.
 
+Release `5778d3c38509592a` from `5bb39671a` returned early in session
+`000662a4e9af9c66-00`. The running firmware answered the MCU probe.
+All 44 central RF commands were acknowledged. RF bank 0 registers 5
+through 7 read `48 39 00` in hex. The previous warm pass read `47 39 01`.
+The other 41 readbacks matched. Startup refused the new combination
+before the first idle write, Connect or the unplug prompt. The guest
+saved its exit snapshot at 8.87 seconds. Ubuntu registered the Edimax
+without a disconnect, timeout or probe failure. All five archived
+digests verified. Recovery `ae7b5048c0683033` remained installed.
+
+The revised check accepts both complete warm observations. Replaying
+all 616 recorded operations from this session and the earlier warm
+pass verified both central tables. Active removal and the new warm
+path still require hardware verification.
+
 Add `--air-edimax-surprise` to the firmware staging command below and
 check both Q35 paths. On hardware keep AC and the workspace USB attached.
 Enter the password at the local prompt. On **UNPLUG EDIMAX NOW**, remove

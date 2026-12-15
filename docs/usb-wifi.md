@@ -102,8 +102,12 @@ zero. Cold and diagnostic starts keep the zero prerequisite.
 The [central RF initialization table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L11-L59)
 is sent unchanged. All 44 acknowledgments and independent reads must
 match the fixed packet sequence. The measured cold readback for RF bank
-0 registers 5 through 7 is `00 00 00`. The resident path requires
-`47 39 01` with trim `0x44` and the complete measured Air register set.
+0 registers 5 through 7 is `00 00 00`. The resident path requires one
+complete Air observation, either `47 39 01` (41 matches, mask `0x70`)
+or `48 39 00` (42 matches, mask `0x30`). Both require trim `0x44`
+and the complete measured Air register set. Mixing bytes from these
+observations fails before idle writes. The second observation still
+needs a successful on-device connection.
 
 Before RF bank 5, the resident path checks all eleven live words against
 the captured DMA, USB, rate and transmit level settings. It writes the

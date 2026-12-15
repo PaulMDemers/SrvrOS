@@ -4301,6 +4301,18 @@ static void test_wifi_rf_bank5(void){
  assert(warm_idle.writes==11 && !memcmp(warm_idle.values,warm_target,sizeof warm_target));
  assert(wifi_rf_bank5_owned(air) && !wifi_home_restore_idle(air,warm_transfer));
  unsigned total=warm_idle.calls;assert(total==120);
+ /* The alternate warm capture changes RF0:5 and RF0:7 together. Reject
+  * both mixed tuples even if their MCU replies and counts agree. */
+ for(unsigned mask=1;mask<=3;mask++){
+  air=warm_device();
+  struct mt76_rf_table *t=&air->firmware.mcu.rf_table;
+  if(mask&1)t->values[4]=t->words[48][2]=0x48;
+  if(mask&2){t->values[6]=t->words[50][2]=0;t->equal=42;t->mismatch_mask=0x30;}
+  assert(wifi_home_restore_idle(air,warm_transfer)==(mask==3));
+  assert(wifi_rf_bank5_owned(air)==(mask==3));
+  assert(warm_idle.calls==(mask==3?total:0));
+  if(mask==3)assert(warm_idle.writes==11 && !memcmp(warm_idle.values,warm_target,sizeof warm_target));
+ }
  for(unsigned i=1;i<=total;i++){
   air=warm_device();warm_idle.fail=i;
   assert(!wifi_home_restore_idle(air,warm_transfer) && !wifi_rf_bank5_owned(air));

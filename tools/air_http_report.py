@@ -171,6 +171,13 @@ def analyze_session(directory, release, *, surprise=False, home=False):
             check(f"Request {record.get('index')}", record, status=200, written=1, reopened=1, tcp_idle=1)
         if "air-edimax: adapter=unavailable" in tail:
             raise ValueError("Edimax unavailable during USB enumeration")
+        idle = rows(tail, "air-edimax-idle")
+        if len(idle) == 1 and idle[0].get("complete") == 0:
+            rf = re.findall(r"^wifi-rf-table-value: index=([456]) .* observed=(\d+)$", tail, re.M)
+            detail = ""
+            if [index for index, _ in rf] == ["4", "5", "6"]:
+                detail = ", RF0:5..7=" + " ".join(f"{int(value):02x}" for _, value in rf)
+            raise ValueError(f"Warm radio setup stopped before Connect after {idle[0].get('writes')} idle writes{detail}")
         raise ValueError(f"No replug checkpoint after {len(rows(tail, 'air-http'))} HTTP attempts. Inspect exit.log.")
     prefix = first.read_bytes()
     text = prefix.decode(errors="replace")
