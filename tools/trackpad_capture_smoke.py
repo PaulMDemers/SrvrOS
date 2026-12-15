@@ -188,6 +188,22 @@ def main():
                                                 raise RuntimeError('Extended desktop workload failed/stalled')
                                             qmp.key('x'); qmp.key('backspace')
                                             qmp.mouse(6,0); qmp.mouse(-6,0)
+                                if not args.gestures:
+                                    # QEMU's PS/2 device exercises the compositor independently
+                                    # of the Apple counters. Click before and after moving the
+                                    # window far enough that the two button targets are disjoint.
+                                    time.sleep(.5)
+                                    qmp.key('a')
+                                    wait(b'deskclient: text=a')
+                                    qmp.mouse(553-24,404-56)
+                                    qmp.mouse(0,0,1); qmp.mouse(0,0,0)
+                                    wait(b'deskclient: text-size=20')
+                                    qmp.mouse(200-553,80-404)
+                                    qmp.mouse(120,56,1); qmp.mouse(0,0,0)
+                                    qmp.mouse(553-200,404-80)
+                                    qmp.mouse(0,0,1); qmp.mouse(0,0,0)
+                                    wait(b'deskclient: text-size=16')
+                                    assert data.count(b'deskclient: text-size=')==2
                                 qmp.call('screendump',{'filename':str(logs/'desktop-pointer-trial.ppm')})
                                 qmp.key('esc')
                                 if args.desktop_io:
@@ -271,6 +287,7 @@ def main():
         'manifest_sha256':staged_boot.digest(stage/'manifest.json') if stage else None,
         'exact_stage':bool(stage),'workspace_table':args.workspace_table,
         'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,
+        'emulated_click_drag_release':args.pointer and not args.gestures,
         'tap_typing_trial':fields.get('tap_typing_trial'),
         'desktop_exit':fields.get('desktop_exit'),'pointer_trial':fields.get('pointer_trial'),
         'gesture_trial':fields.get('gesture_trial'),

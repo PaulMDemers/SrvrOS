@@ -148,3 +148,26 @@ trial before testing gestures. The compact v10 image supports raw capture
 only. Preserve console recovery release `f70946c32098ef3f`, verify ESP space
 and rehearse the exact pointer image using the
 [Ubuntu guide](../ubuntu-device-agent-setup.md). Keep Ubuntu as default.
+
+## Desktop pointer trial preparation
+
+Base `83a0adc59` retains the physically tested Type 3 path. Main at
+`a00f1e526` also changes the USB stack and adds Type 4 reports. Keep this
+trial on the tested branch. Scope covers opt-in v11 staging, desktop
+instructions, xHCI motion accounting, reporting and collection. Keep
+transport, pointer tuning, gestures and companion pins unchanged.
+
+Build `build/kernel/srvros.elf` and `build/trackpad-pointer/initramfs.tar`.
+Prepare once with `python3 tools/hardware_trackpad.py prepare --air62 --pointer --uuid <UUID>`.
+Use the exact-stage rehearsal above. The VM uses an emulated mouse to click
+Text size, move the window by its title bar, release and click the relocated
+button. Physical Apple input coverage should remain incomplete in QEMU.
+Install with `--keep-previous` to retain the console recovery entry.
+
+In the desktop study, check direction and speed, type a few letters, click
+Text size and drag the title bar with a mechanical press. Release, move
+again and check the window stays put. Repeat the drag. Escape opens the
+raw capture prompts above. The v11 report freezes motion and button counts
+at desktop exit. It requires movement while pressed and at least two
+complete press/release pairs in addition to the raw checks. Operator
+observations establish whether the window actually followed and released.

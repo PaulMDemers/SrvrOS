@@ -219,7 +219,7 @@ struct xhci_trackpad_endpoint {
     uint64_t scroll_events,typing_suppressed,palm_suppressed,typing_until;
     uint64_t drag_frames,drag_rebases,drag_handoffs,tap_primary,tap_secondary;
     uint32_t max_touch_major,max_touch_minor;
-    uint64_t pointer_motion, pointer_events,pointer_buttons,pointer_cancels;
+    uint64_t pointer_motion, pointer_events,pointer_buttons,pointer_cancels,held_motion;
     uint64_t lifts;
     uint64_t last_contact_us;
     struct input_timing contact_gap,rearm_time;
@@ -878,7 +878,7 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out) {
         out->tap_primary=t->tap_primary;out->tap_secondary=t->tap_secondary;
         out->drag_frames=t->drag_frames;out->drag_rebases=t->drag_rebases;out->drag_handoffs=t->drag_handoffs;
         out->max_touch_major=t->max_touch_major; out->max_touch_minor=t->max_touch_minor;
-        out->pointer_motion=t->pointer_motion;
+        out->pointer_motion=t->pointer_motion; out->held_motion=t->held_motion;
         out->pointer_events=t->pointer_events; out->pointer_buttons=t->pointer_buttons;
         out->pointer_cancels=t->pointer_cancels;
         for (unsigned n=0;n<XHCI_TRACKPAD_SAMPLES;n++) out->samples[n]=t->samples[n];
@@ -894,7 +894,7 @@ void xhci_trackpad_reset_capture(void) {
         t->drag_frames=t->drag_rebases=t->drag_handoffs=t->tap_primary=t->tap_secondary=0;
         t->pointer.tap_rejections=(struct trackpad_tap_rejections){0};
         t->max_touch_major=t->max_touch_minor=0;
-        t->pointer_motion=t->pointer_events=t->pointer_buttons=t->pointer_cancels=0;
+        t->held_motion=t->pointer_motion=t->pointer_events=t->pointer_buttons=t->pointer_cancels=0;
         t->reports=t->contact_reports=t->button_reports=t->lifts=t->malformed=0;
         t->max_contacts=0; t->frame=(struct apple_trackpad_frame){0};
         for (unsigned n=0;n<XHCI_TRACKPAD_SAMPLES;n++) t->samples[n].length=0;
@@ -3793,7 +3793,10 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                     }
                     if (motion.wheel_x || motion.wheel_y) t->scroll_events++;
                     t->pointer_events++;
-                    if (motion.dx || motion.dy) t->pointer_motion++;
+                    if (motion.dx || motion.dy) {
+                        t->pointer_motion++;
+                        if (buttons & motion.buttons & 1u) t->held_motion++;
+                    }
                     if (buttons!=motion.buttons) t->pointer_buttons++;
                 }
             }

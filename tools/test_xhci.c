@@ -1278,6 +1278,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     xhci_trackpad_snapshot(&capture);
     assert(capture.vendor_id==0x05ac && capture.product_id==product &&
            capture.device_bcd==0x0171 && capture.report_type==3);
+    assert(capture.held_motion==(pointer ? (gestures ? 2u : 1u) : 0u));
     assert(capture.found && capture.max_contacts==2 && capture.lifts==(gestures?5u:1u) && capture.errors==1);
     assert(capture.tap_primary==(gestures?1u:0u) && capture.tap_secondary==(gestures?1u:0u));
     assert(capture.drag_frames==(gestures?4u:0u) && capture.drag_rebases==(gestures?3u:0u));

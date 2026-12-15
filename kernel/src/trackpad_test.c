@@ -87,7 +87,7 @@ static void build_report(const char *run,const char *release,const struct xhci_t
     bool keyboard=equal(input,"AaZz09") && s->keyboard_reports>keyboard_before && !dropped;
     field("format","srvros-trackpad-v1"); field("run",run); field("release",release);
     number("found",s->found); number("ready",s->ready); number("slot",s->slot);
-    if (!s->pointer_enabled && s->found) {
+    if (!s->gestures_enabled && s->found) {
         number("usb_vendor",s->vendor_id); number("usb_product",s->product_id);
         number("usb_revision",s->device_bcd); number("report_type",s->report_type);
     }
@@ -115,6 +115,11 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         field("desktop_exit",desktop_exit==0?"PASS":"FAIL");
         bool exercised=coverage(s,keyboard) && desktop_exit==0 && s->pointer_motion &&
             s->pointer_buttons>=2 && !s->pointer_cancels && !s->pointer_queue_overflows;
+        if (!s->gestures_enabled) {
+            number("desktop_held_motion",s->held_motion);
+            /* One click plus a separate press, movement while held, and release. */
+            exercised=exercised && s->held_motion && s->pointer_buttons>=4 && !(s->pointer_buttons&1);
+        }
         field("pointer_trial",exercised?"EXERCISED":"INCOMPLETE");
         if (s->gestures_enabled) {
             number("gesture_scroll_events",s->scroll_events);
@@ -236,6 +241,10 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         unsigned speed;mouse_trackpad_get_settings(&speed,&policy_options);
         console_write("trackpad-test: tap/typing console options=14\n");
     }
+    /* v11 counts pointer activity only up to desktop exit. The console
+     * asks for more clicks and swipes, which must not satisfy that test. */
+    uint64_t desktop_motion=snapshot.pointer_motion, desktop_edges=snapshot.pointer_buttons;
+    uint64_t desktop_held=snapshot.held_motion;
     screen(run,&snapshot,input);
     console_write("trackpad-test: ready for gestures\n");
     uint64_t redraw=timer_ticks();
@@ -260,6 +269,11 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     }
     xhci_trackpad_snapshot(&snapshot);
     dropped=keyboard_dropped_count()-dropped;
+    if (snapshot.pointer_enabled && !snapshot.gestures_enabled) {
+        snapshot.pointer_motion=desktop_motion;
+        snapshot.pointer_buttons=desktop_edges;
+        snapshot.held_motion=desktop_held;
+    }
     build_report(run,release,&snapshot,input,before,dropped,timer_monotonic_us()-start,desktop_exit);
     if(policy) mouse_trackpad_settings(3,0);
     bool saved=!overflow && exfat_write_file(result_path,(const uint8_t *)report,used) &&
@@ -281,6 +295,8 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     console_printf("Malformed=%u errors=%u\n",snapshot.malformed,snapshot.errors);
     if (snapshot.pointer_enabled) console_printf("Desktop exit=%s motion events=%u button edges=%u cancels=%u\n",
         desktop_exit==0?"PASS":"FAIL",snapshot.pointer_motion,snapshot.pointer_buttons,snapshot.pointer_cancels);
+    if (snapshot.pointer_enabled && !snapshot.gestures_enabled)
+        console_printf("Desktop motion while pressed=%u\n",snapshot.held_motion);
     if (snapshot.gestures_enabled) console_printf("Scroll events=%u typing-filter frames=%u broad-contact frames=%u\n",
         snapshot.scroll_events,snapshot.typing_suppressed,snapshot.palm_suppressed);
     console_printf("Report: %s\nUSB unmounted: %s\n",saved?result_path:"SAVE_FAILED",unmounted?"yes":"NO");

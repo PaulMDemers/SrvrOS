@@ -35,8 +35,8 @@ AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171
 
 def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False):
     if air62:
-        if pointer or gestures or desktop_io or tap_typing:
-            raise ValueError("Air6,2 capture is raw input only")
+        if gestures or desktop_io or tap_typing:
+            raise ValueError("Air6,2 supports raw input or pointer only")
         dmi = Path('/sys/class/dmi/id')
         if ((dmi/'product_name').read_text().strip() != 'MacBookAir6,2' or
                 (dmi/'board_name').read_text().strip() != 'Mac-7DF21CB3ED6977E5'):
@@ -152,6 +152,12 @@ def validate_result(metadata,data,completion):
         if fields.get('desktop_exit') not in ('PASS','FAIL'): raise ValueError('Missing desktop result')
         exercised=covered and fields['desktop_exit']=='PASS' and int(fields['pointer_motion'])>0 and \
             int(fields['pointer_buttons'])>=2 and fields['pointer_cancels']=='0' and fields['pointer_queue_overflows']=='0'
+        if 'desktop_held_motion' in fields or metadata.get('model') == 'MacBookAir6,2':
+            held = fields.get('desktop_held_motion','')
+            if not re.fullmatch(r'[0-9]{1,20}',held) or int(held)>int(fields['pointer_motion']):
+                raise ValueError('Invalid desktop drag measurement')
+            edges = int(fields['pointer_buttons'])
+            exercised = exercised and int(held)>0 and edges>=4 and edges%2==0
         if fields.get('pointer_trial')!=('EXERCISED' if exercised else 'INCOMPLETE'):
             raise ValueError('Inconsistent pointer trial')
     if metadata.get('gestures') or 'gesture_trial' in fields:
@@ -181,6 +187,7 @@ def collect(run):
     if not launch_file.exists() or json.loads(launch_file.read_text())['boot_id_before']==Path('/proc/sys/kernel/random/boot_id').read_text().strip():
         raise ValueError('No recorded host reboot for this capture')
     host.sync_file(RUNS/run/'report.txt',data)
+    host.sync_file(RUNS/run/'report.done',completion)
     result = {'sha256':hashlib.sha256(data).hexdigest(),'fields':fields,'reboot_observed':True}
     if metadata.get('desktop_io'):
         directory=folder/f'desktop-{run}'
@@ -230,6 +237,8 @@ def collect(run):
     print(f"Trackpad capture {run}: {fields['status']}; keyboard={fields['keyboard']}")
     print(' '.join(f'{key}={fields[key]}' for key in ('reports','max_contacts','button_reports','lifts','malformed','errors')))
     print(f'Evidence: {RUNS/run}')
+    if 'desktop_held_motion' in fields:
+        print(f"Desktop motion={fields['pointer_motion']} held={fields['desktop_held_motion']} button edges={fields['pointer_buttons']}")
     if metadata.get('pointer'): print(f"Pointer trial: {fields['pointer_trial']} (physical feel still needs user feedback)")
     if metadata.get('gestures'): print(f"Gesture trial: {fields['gesture_trial']}; scroll events={fields['gesture_scroll_events']}; typing suppressed={fields['gesture_typing_suppressed']}; broad-contact suppressed={fields['gesture_palm_suppressed']}")
     if metadata.get('tap_typing'): print(f"Tap/typing trial: {fields['tap_typing_trial']}; primary taps={fields['tap_primary']}; secondary taps={fields['tap_secondary']}")
@@ -239,7 +248,7 @@ def collect(run):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('prepare','run','collect'))
-    parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw capture with USB identity checks')
+    parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw or pointer capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
     parser.add_argument('--tap-typing',action='store_true',help='Explicit desktop tap-to-click and typing suppression trial')
     parser.add_argument('--gestures',action='store_true',help='Prepare scrolling and accidental-touch trial')

@@ -21,7 +21,13 @@ int main(int argc,char **argv) {
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,-1);
     assert(!overflow && used<8192 && strstr(report,"status=CAPTURED\n") && strstr(report,"sample_touch=ab"));
     if (argc>1 && strcmp(argv[1],"--dump")==0) { fwrite(report,1,used,stdout); return 0; }
-    s.pointer_enabled=true; s.pointer_motion=5; s.pointer_buttons=2;
+    s.pointer_enabled=true; s.pointer_motion=5; s.pointer_buttons=4;
+    build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
+    assert(strstr(report,"pointer_trial=INCOMPLETE\n"));
+    s.held_motion=3; s.pointer_buttons=3;
+    build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
+    assert(strstr(report,"pointer_trial=INCOMPLETE\n"));
+    s.pointer_buttons=4;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"pointer_trial=EXERCISED\n"));
     if (argc>1 && strcmp(argv[1],"--dump-pointer")==0) { fwrite(report,1,used,stdout); return 0; }

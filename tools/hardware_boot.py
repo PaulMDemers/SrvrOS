@@ -2449,9 +2449,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     if compact_trackpad:
-        if not TRACKPAD_RE.fullmatch(version) or not version.startswith("ram-usb-v10-trackpad-"):
-            raise ValueError("Compact trackpad image requires raw v10 capture")
-        sources["initramfs.tar"] = ROOT / "build/trackpad-capture/initramfs.tar"
+        if not TRACKPAD_RE.fullmatch(version) or not version.startswith(("ram-usb-v10-", "ram-usb-v11-")):
+            raise ValueError("Compact trackpad image requires v10 capture or v11 pointer")
+        image = "trackpad-pointer" if version.startswith("ram-usb-v11-") else "trackpad-capture"
+        sources["initramfs.tar"] = ROOT / "build" / image / "initramfs.tar"
     if ehci_display_mode == "regular":
         sources["initramfs.tar"] = ROOT / "build/pro81-regular/srvros.exfat"
     elif ehci_display_mode:

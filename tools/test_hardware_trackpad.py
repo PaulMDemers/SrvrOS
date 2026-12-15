@@ -24,7 +24,7 @@ class CaptureTests(unittest.TestCase):
                 data = body + f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
                 with self.assertRaisesRegex(ValueError, 'identity mismatch'):
                     capture.validate_result(metadata, data, self.completion(data))
-        with self.assertRaisesRegex(ValueError, 'raw input only'):
+        with self.assertRaisesRegex(ValueError, 'raw input or pointer only'):
             capture.prepare('1234-ABCD', gestures=True, air62=True)
 
     def test_physical_capture(self):
@@ -38,12 +38,18 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(fields['reports'],'493')
         self.assertEqual(fields['errors'],'0')
     def test_pointer_trial_requires_measurements_and_desktop_exit(self):
-        metadata=dict(self.metadata,pointer=True)
+        metadata=dict(self.metadata,pointer=True,model='MacBookAir6,2')
         with self.assertRaises(ValueError): capture.validate_result(metadata,self.data,self.completion(self.data))
         data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-pointer'])
         fields=capture.validate_result(metadata,data,self.completion(data))
         self.assertEqual(fields['pointer_trial'],'EXERCISED')
-        for old,new in ((b'desktop_exit=PASS',b'desktop_exit=FAIL'),
+        self.assertEqual(fields['desktop_held_motion'],'3')
+        for old,new in ((b'desktop_held_motion=3',b'desktop_held_motion=0'),
+                        (b'desktop_held_motion=3',b'desktop_held_motion=6'),
+                        (b'desktop_held_motion=3\n',b''),
+                        (b'pointer_buttons=4',b'pointer_buttons=5'),
+                        (b'pointer_buttons=4',b'pointer_buttons=2'),
+                        (b'desktop_exit=PASS',b'desktop_exit=FAIL'),
                         (b'pointer_queue_overflows=0',b'pointer_queue_overflows=1')):
             payload=data[:data.index(b'crc32=')].replace(old,new)
             altered=payload+f"crc32={binascii.crc32(payload)&0xffffffff}\ncomplete={self.metadata['run']}\n".encode()

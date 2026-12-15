@@ -423,6 +423,19 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
         s->trackpad_trial>=2?"Two fingers: scroll   Move / press-drag   Type to test   Esc: save checks":
         s->trackpad_trial?"One finger: move / press-drag   Type to test   Esc: save checks":
         "Tab: switch window   Ctrl-N: open study   Esc: console",0x354352);
+    if (s->trackpad_trial==1 && c->height>=700) {
+        const char *steps[]={
+            "1. Move one finger in all directions. Try slow aiming and long swipes.",
+            "2. Type a few letters. Physically click Text size once. Check the change.",
+            "3. Press and hold the title bar. Move the window, then release.",
+            "4. Move again. The window should stay put. Repeat the drag.",
+            "5. Press Escape for the final input and save checks."
+        };
+        int y=c->height-196;
+        desk_fill(c,(struct desk_rect){24,y,c->width-48,144},0xe8ebef);
+        for (unsigned i=0;i<sizeof(steps)/sizeof(*steps);i++)
+            desk_text(c,&desk_font_16,40,y+12+24*i,steps[i],0x252a30);
+    }
     if (s->trackpad_trial>=2 && c->height>=700) {
         int y=c->height-269;
         desk_fill(c,(struct desk_rect){24,y,c->width-48,218},0xe8ebef);
