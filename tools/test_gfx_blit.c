@@ -10,7 +10,7 @@ static struct srv_gfx_blit_scaled_rect request;
 static uint32_t pixels[4096*20];
 static uint64_t address_space=7,rows_done,calls;
 static bool fail_alloc,fail_blit,deny_pixels,deny_writer;
-static bool have_process,gui_owner,muted_owner;
+static bool have_process=true,gui_owner,muted_owner,local_user,display_allowed;
 static unsigned present_calls;
 static unsigned service_depth;
 uint64_t service_window_test_irq_save(void) {return 0;}
@@ -64,16 +64,28 @@ int main(void) {
     setup();deny_writer=true;rejected();
     setup();fail_alloc=true;rejected();
     setup();fail_blit=true;assert(syscall_gfx_blit_scaled_rect(&request)==-1 && calls==1 && address_space==7);
+    setup();have_process=false;rejected();
     assert(syscall_gfx_present(0)==-1 && !present_calls);
-    have_process=true;assert(syscall_gfx_present(0)==-1 && !present_calls);
+    have_process=true;local_user=true;
+    assert(syscall_gfx_present(0)==-1 && !present_calls);
     gui_owner=true;assert(syscall_gfx_present(0)==-1 && !present_calls);
-    muted_owner=true;assert(syscall_gfx_present(0)==0 && present_calls==1);
+    muted_owner=true;rejected();
+    display_allowed=true;gui_owner=false;rejected();
+    gui_owner=true;muted_owner=false;rejected();
+    muted_owner=true;
+    assert(!syscall_gfx_blit_scaled_rect(&request) && calls==5);
+    assert(syscall_gfx_present(0)==0 && present_calls==1);
     assert(syscall_gfx_present(1)==0 && syscall_gfx_present(2)==0 && present_calls==3);
     puts("gfx-blit-host-test: PASS (ABI, scales, mapped bounds, stride, overflow, chunk copy, restore on failure)");
 }
 
 bool display_present_can_write(uint64_t pid) { (void)pid; return !deny_writer; }
 struct process *process_current(void) { return have_process ? (struct process *)1 : NULL; }
+struct process_credentials process_get_credentials(const struct process *p) {
+    assert(p && p==process_current());
+    return (struct process_credentials){.uid=local_user ? 1000 : 0};
+}
+bool process_scope_display_allowed(const struct process *p) {assert(p==process_current());return display_allowed;}
 uint64_t process_pid(const struct process *p) { assert(p==(struct process *)1); return 7; }
 bool gui_server_is_owner(uint64_t pid) { assert(pid==7);return gui_owner; }
 bool console_framebuffer_muted_by(uint64_t pid) { assert(pid==7);return muted_owner; }

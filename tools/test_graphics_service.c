@@ -7,6 +7,7 @@
 #include "../kernel/src/arch/x86_64/syscall.c"
 static unsigned depth,checkpoints,allocations,calls;
 static bool foreign,fail_alloc,deny_after_first,fail_surface;
+static bool revoke_display;
 static uint64_t address_space=0x2000;
 uint64_t service_window_test_irq_save(void) {return 0;}
 void service_window_test_irq_restore(uint64_t flags) {(void)flags;}
@@ -19,6 +20,16 @@ bool vmm_user_range_mapped(uint64_t p,uint64_t bytes,bool writable) {
 void *kmalloc(size_t bytes) {if(fail_alloc)return NULL;void *p=malloc(bytes);assert(p);allocations++;return p;}
 void kfree(void *p) {if(p){assert(allocations && (depth||foreign));allocations--;free(p);}}
 struct process *process_current(void) {return (struct process *)1;}
+struct process_credentials process_get_credentials(const struct process *p) {
+    assert(p==process_current());
+    return (struct process_credentials){.uid=1000,.gid=1000};
+}
+bool process_scope_display_allowed(const struct process *p) {
+    assert(p==process_current());
+    return !revoke_display || !checkpoints;
+}
+bool gui_server_is_owner(uint64_t pid) {return pid==7;}
+bool console_framebuffer_muted_by(uint64_t pid) {return pid==7;}
 uint64_t process_pid(const struct process *p) {assert(p==(struct process *)1);return 7;}
 uint64_t vmm_current_address_space(void) {return address_space;}
 uint64_t vmm_kernel_address_space(void) {return 0x1000;}
@@ -38,13 +49,20 @@ int64_t gui_surface_copy(uint64_t pid,uint64_t id,uint64_t x,uint64_t y,uint64_t
     for(uint64_t i=0;i<w*h;i++)pixels[i]=0xabcdef12;
     return 0;
 }
-static void reset(void) {assert(!depth && !allocations && address_space==0x2000);checkpoints=calls=0;foreign=fail_alloc=deny_after_first=fail_surface=false;}
+static void reset(void) {
+    assert(!depth && !allocations && address_space==0x2000);
+    checkpoints=calls=0;
+    foreign=fail_alloc=deny_after_first=fail_surface=revoke_display=false;
+}
 int main(void) {
     uint32_t *pixels=malloc(512*128*4);assert(pixels);
     for(unsigned i=0;i<512*128;i++)pixels[i]=0x12345678;
     struct srv_gfx_blit_rect gfx={.pixels=pixels,.width=512,.height=128,.stride=512};
     struct srv_gui_surface_rect surface={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(surface),.pixels=pixels,.surface_id=99,.width=512,.height=128,.stride=512};
     reset();assert(!syscall_gfx_blit_copy(gfx,1));assert(calls==4 && checkpoints==4 && !depth && !allocations);
+    reset();revoke_display=true;
+    assert(syscall_gfx_blit_copy(gfx,1)==-1);
+    assert(calls==1 && checkpoints==1 && !depth && !allocations);
     reset();assert(!syscall_gui_surface_blit(&surface));assert(calls==4 && checkpoints==4 && !depth && !allocations);
     reset();assert(!syscall_gui_surface_copy(&surface));assert(calls==4 && checkpoints==4 && !depth && !allocations);
     for(unsigned i=0;i<512*128;i++)assert(pixels[i]==0xabcdef12);
