@@ -21,11 +21,33 @@ the scratch disk read-only at the next mount. Unformatted media was unchanged.
 Host checks passed xHCI, keyboard, Files, file service, USB storage, claims,
 exFAT retirement, failed flush, stale eject and 128 descriptor reuse cycles.
 
-Physical acceptance is pending. Use the ordinary desktop release without
+The physical return for `162048191c65518a` (source `e96c6fcd7`) verified
+five archived hashes and one completed Home session. The exit snapshot
+retained a safe eject of `/usb2`, 54 keyboard reports and 1,445 mouse
+reports. It is a bounded tail and does not establish two complete cycles.
+The operator confirmed storage and keyboard operation. The mouse moved
+horizontally and drifted upward. Motion is not accepted. The follow-up on
+this branch covers relative HID report decoding, axis validation and
+retaining summary counts when the session log rolls over.
+
+Ubuntu identified the external mouse as YSPRINGTECH `10c4:0005`. Its
+64-byte HID descriptor specifies buttons, two little-endian signed 16-bit
+deltas and a wheel. Reading the high byte of X as Y would move the pointer
+up one step for each small leftward movement. The new xHCI path selects
+report protocol for a supported relative mouse layout. Unsupported boot
+mouse layouts retain boot protocol. The model uses the captured configuration
+and report descriptors with synthetic motion. It passed signed 16-bit
+motion without cross-axis drift, packed 12-bit motion with a report ID,
+truncated input rejection and boot fallback. QEMU confirmed all four
+directions over three direct and two hub connections using an 8-bit mouse.
+Physical retest is pending.
+
+Use the ordinary desktop release without
 an Edimax package and the additional `--usb-hotplug` release check. Leave
 the workspace attached. In the other port browse a backed-up exFAT spare,
 eject and wait for **Safe to remove**. Repeat. Next test an external keyboard
-by typing in Text, and a mouse by dragging a window. Unplug each and repeat.
+by typing in Text. Move the mouse left, right, up and down independently,
+then drag a window in a circle. Unplug each device after use and repeat.
 The removal receipts count accepted reports without logging keys or motion.
 Save the session with Control + Option + Escape and reboot after the log saves.
 

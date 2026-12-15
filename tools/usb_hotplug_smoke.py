@@ -180,8 +180,9 @@ def main():
                     qmp.key("x")
                     qmp.key("ret")
                     assert "unknown command: x" in wait("\nsrv> ")
-                    qmp.call("input-send-event",{"events":[{"type":"rel","data":{"axis":"x","value":32}}]})
-                    time.sleep(.15)
+                    for axis, delta in (("x",32), ("y",-32), ("x",-32), ("y",32)):
+                        qmp.call("input-send-event",{"events":[{"type":"rel","data":{"axis":axis,"value":delta}}]})
+                        time.sleep(.1)
                     status=command("xhci")
                     assert re.search(r"keyboard=1 .*reports=[1-9]",status),status[-550:]
                     assert re.search(r"mouse=1 .*mouse_reports=[1-9]",status),status[-550:]
@@ -208,8 +209,8 @@ def main():
                             wait(f"eject {path} state=5")
                         remove("stick")
                     qmp.call("blockdev-del",{"node-name":drive})
-                    remove("mouse")
-                    remove("keyboard")
+                    remove("mouse","width=8 directions=15")
+                    remove("keyboard",f"keyboards={cycle} mice_xy={cycle}")
                     status=command("xhci")
                     assert "hid_keyboards=0 hid_mice=0" in status and "mismatches=0" in status
                     assert "usb-media:" not in command("usbmedia")

@@ -593,7 +593,11 @@ enum rtl8188cu_power_phase {
 };
 
 static bool hotplug_enabled,hotplug_enumerating;
+#include "hid_mouse.inc"
+
 struct xhci_device {
+    struct hid_mouse_layout mouse_layout;
+    uint8_t mouse_directions;
     bool hotplug_managed,media_pending,hid_counted,configuration_counted;
     uint16_t hub_insertions;
     uint64_t hub_insert_after;
@@ -2214,11 +2218,26 @@ static bool set_configuration(struct xhci_device *device, uint8_t configuration)
     return control_transfer(device, &setup, 0, 0, false);
 }
 
-static bool set_hid_boot_protocol(struct xhci_device *device) {
+static bool select_hid_protocol(struct xhci_device *device, uint16_t length) {
+    if (device->hid_boot_mouse) {
+        uint16_t n = hid_mouse_report_size(device->descriptor_buffer, length, device->interface_number);
+        if (n && n <= 1024) {
+            struct usb_setup_packet request = {
+                .request_type = 0x81, .request = USB_REQ_GET_DESCRIPTOR,
+                .value = 0x2200, .index = device->interface_number, .length = n,
+            };
+            if (!control_transfer(device, &request, device->descriptor_buffer_phys, n, true))
+                return false;
+            /* A complete but unsupported layout can still use boot mode.
+             * A failed transfer above leaves EP0 quarantined. */
+            hid_mouse_parse(device->descriptor_buffer, n, device->interrupt_max_packet,
+                            &device->mouse_layout);
+        }
+    }
     struct usb_setup_packet setup = {
         .request_type = 0x21,
         .request = USB_REQ_SET_PROTOCOL,
-        .value = 0,
+        .value = device->mouse_layout.bytes ? 1 : 0,
         .index = device->interface_number,
         .length = 0,
     };
@@ -2681,9 +2700,10 @@ static unsigned mouse_source(const struct xhci_device *d) {
 }
 static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) {
     uint8_t *report = device->interrupt_buffer;
-    if (length > 8) {
-        length = 8;
-    }
+    const struct hid_mouse_layout *layout = &device->mouse_layout;
+    uint8_t buttons = report[0] & 7;
+    if (length > sizeof device->previous_report && !layout->bytes)
+        length = sizeof device->previous_report;
     /* Equal relative deltas are additional motion, not duplicate state. */
     if (device->hid_absolute_pointer && bytes_equal(report, device->previous_report, length)) {
         return;
@@ -2712,6 +2732,12 @@ static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) 
         device->previous_absolute_x = x;
         device->previous_absolute_y = y;
         device->hid_have_absolute = true;
+    } else if (layout->bytes) {
+        if (length < layout->bytes || (layout->id && report[0] != layout->id)) return;
+        if (layout->id) report++;
+        buttons = hid_mouse_bits(report, layout->buttons, layout->button_count);
+        dx = hid_mouse_delta(report, layout->x, layout->width);
+        dy = hid_mouse_delta(report, layout->y, layout->width);
     } else {
         if (length < 3) {
             return;
@@ -2719,8 +2745,9 @@ static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) 
         dx = (int8_t)report[1];
         dy = (int8_t)report[2];
     }
-    mouse_inject_usb(mouse_source(device),dx,dy,report[0]&7);
-    copy_bytes(device->previous_report, report, length);
+    mouse_inject_usb(mouse_source(device),dx,dy,buttons);
+    device->mouse_directions |= (dx < 0) | ((dx > 0) << 1) | ((dy < 0) << 2) | ((dy > 0) << 3);
+    if (!layout->bytes) copy_bytes(device->previous_report, report, length);
     device->mouse_reports++;
 }
 
@@ -3853,7 +3880,8 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
     if ((completion == 1 || completion == 13) && remaining <= device->interrupt_max_packet) {
         device->interrupt_success++;
         uint64_t actual=device->interrupt_max_packet-remaining;
-        unsigned minimum=device->hid_keyboard?8:device->hid_absolute_pointer?5:3;
+        unsigned minimum=device->hid_keyboard?8:device->hid_absolute_pointer?5:
+            device->mouse_layout.bytes?device->mouse_layout.bytes:3;
         if(actual<minimum) {
             /* USB completed, but the class report is incomplete. Cancel held
              * input, never parse the zero-filled tail, and keep healthy polling. */
@@ -4403,9 +4431,9 @@ static bool enumerate_device(struct xhci_device *device) {
     device->configuration_counted=device->configured=true;
     xhci.configured_devices++;
     if (device->hid_boot_keyboard || device->hid_boot_mouse) {
-        device->stage = "boot-protocol";
-        if (!set_hid_boot_protocol(device)) {
-            console_printf("xhci: slot=%u boot protocol rejected\n", (uint64_t)device->slot_id);
+        device->stage = "hid-protocol";
+        if (!select_hid_protocol(device, total_length)) {
+            console_printf("xhci: slot=%u HID protocol rejected\n", (uint64_t)device->slot_id);
             return false;
         }
     }

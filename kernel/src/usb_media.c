@@ -13,7 +13,9 @@ struct removable {
     char path[16];
 };
 static struct removable media[SRV_USB_VOLUMES];
-static uint32_t sequence;
+static uint32_t sequence, safe_removals;
+
+uint32_t usb_media_safe_removals(void) { return safe_removals; }
 
 static bool equal(const char *a,const char *b) {
     while(*a && *a==*b) {a++;b++;}
@@ -64,6 +66,7 @@ bool usb_media_remove(struct block_device *root) {
     for(unsigned i=0;i<SRV_USB_VOLUMES;i++) {
         struct removable *m=&media[i];
         if(m->root!=root)continue;
+        if(m->state==SRV_USB_SAFE)safe_removals++;
         m->state=0;
         if(m->view && !exfat_unmount(m->path))return false;
         console_printf("usb-media: removed %s\n",m->path);

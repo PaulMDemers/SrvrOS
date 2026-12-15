@@ -10,6 +10,7 @@ struct hotplug_port {
     bool blocked;
 };
 static struct hotplug_port hot_ports[XHCI_MAX_PORTS];
+static uint64_t keyboard_cycles, mouse_cycles;
 
 static bool hotplug_child(const struct xhci_device *parent,unsigned port) {
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
@@ -37,9 +38,15 @@ static bool hotplug_retire(struct xhci_device *d) {
     if(disk && (workspace_references_disk(disk) || !usb_media_remove(disk)))return false;
     if(d->slot_id && !xhci_retire_slot(d->slot_id))return false;
     if(disk && !block_release_removable(disk))return false;
-    /* Count accepted input without recording keys or pointer coordinates. */
-    console_printf("usb-hotplug: removed port=%u slot=%u keyboard_reports=%u mouse_reports=%u\n",
-        (uint64_t)d->port_id,(uint64_t)d->slot_id,d->hid_reports,d->mouse_reports);
+    /* Exit logs are bounded tails. Repeat boot totals without recording
+     * keys or pointer coordinates. A report alone does not prove both axes. */
+    if(d->hid_keyboard && d->hid_reports)keyboard_cycles++;
+    if(d->hid_mouse && d->mouse_directions==15)mouse_cycles++;
+    console_printf("usb-hotplug: removed port=%u slot=%u keyboard_reports=%u mouse_reports=%u width=%u directions=%u\n",
+        (uint64_t)d->port_id,(uint64_t)d->slot_id,d->hid_reports,d->mouse_reports,
+        (uint64_t)d->mouse_layout.width,(uint64_t)d->mouse_directions);
+    console_printf("usb-hotplug: totals safe=%u keyboards=%u mice_xy=%u\n",
+        (uint64_t)usb_media_safe_removals(),keyboard_cycles,mouse_cycles);
     if(d->hid_counted) {
         if(d->hid_keyboard)xhci.hid_keyboards--;
         else if(d->hid_mouse)xhci.hid_mice--;

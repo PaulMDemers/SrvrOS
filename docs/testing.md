@@ -1549,6 +1549,12 @@ a host block device. Run the following variants individually after `make all`.
   read and a separate scratch write in progress. The read must fail, the
   original image must check clean and the interrupted copy must mount
   read-only. Use `--cycles 35` for a longer run.
+* `make build/tests/xhci-host && build/tests/xhci-host --integration-lifecycle`
+  replays the Air's external YSPRINGTECH `10c4:0005` mouse descriptors
+  through the controller model. It checks interface report fetch, protocol
+  selection, independent signed X/Y movement, held-button cancellation on
+  short packets and boot fallback. The direct-port and hub guests also
+  require both signs of both axes on each relative mouse before removal.
 * `python3 tools/usb_hotplug_smoke.py --hub --cycles 2` checks downstream
   ports. No physical hub or USB forwarding is needed.
 * `python3 tools/usb_hotplug_smoke.py --desktop` opens Files, creates a

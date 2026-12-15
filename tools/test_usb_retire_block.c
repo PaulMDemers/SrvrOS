@@ -76,14 +76,14 @@ static void test_eject(void) {
     usb_media_service();
     assert(usb_media_control(0,0)==(1<<8|SRV_USB_SAFE) && !media_claim && flushes==2);
     assert(!d->write && !d->flush && !usb_media_eject("/usb1"));
-    assert(usb_media_remove(d));
+    assert(usb_media_remove(d) && usb_media_safe_removals()==1);
     usb_media_insert(d);
     assert(usb_media_control(0,0)==(2<<8|SRV_USB_RW) && usb_media_control(0,1)<0);
     open_file=true;
     block_invalidate(d);
     assert(!usb_media_remove(d) && !usb_media_control(0,0) && media_claim);
     open_file=false;
-    assert(usb_media_remove(d) && !media_claim && flushes==2);
+    assert(usb_media_remove(d) && !media_claim && flushes==2 && usb_media_safe_removals()==1);
     assert(usb_storage_retire(&storage) && block_release_removable(d));
     puts("usb-media: PASS busy, flush error, retry, stale eject and open removal");
 }
