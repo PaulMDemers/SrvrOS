@@ -158,3 +158,34 @@ def table_observation(text):
                            same_as_first=page0, longest_zero=longest, aligned_fits=fits))
     return dict(pass_us=[t0,t1], suffix_start=suffix, last_pte=last, first_pte=first,
                 ranges=ranges, ownership=False, hardware_authority=False)
+
+
+def route_observation(text):
+    """Decode two matched snapshots. Counter progress is observational only."""
+    table = table_observation(text)
+    lines = text.splitlines()
+    rows = [line for line in lines if line.startswith("hsw-route")]
+    start = next(i for i, line in enumerate(lines) if line.startswith("hsw-table:")) + 1
+    if len(rows) != 14 or lines[start:start+14] != rows or start+14 > lines.index("laptop-capture: completed=yes"):
+        raise ValueError("missing or misplaced route records")
+    raw = []
+    for row in rows[:-1]:
+        pair = re.fullmatch(rf"hsw-route-pair: i={len(raw)} a=([0-9]{{1,10}}) b=([0-9]{{1,10}})", row)
+        if not pair:
+            raise ValueError("bad route control pair")
+        raw.extend(map(int, pair.groups()))
+    summary = re.fullmatch(r"hsw-route: v=1 matched=26 frame0=([0-9]{1,10}) frame1=([0-9]{1,10}) "
+                           r"us=([0-9]{1,10}) writes=0 ownership=0", rows[-1])
+    control = backing_result(text)["samples"][0]["endpoint"]["control"]
+    if (not summary or max(raw) >= 0xffffffff or raw[3] >> 30 != 3 or not raw[7] >> 31
+            or raw[7] & 0x3000 or raw[8] != control or not raw[20] >> 31):
+        raise ValueError("inconsistent pipe A route")
+    first, last, us = map(int, summary.groups())
+    if max(first, last) > 0xffffffff or us < sum(table["pass_us"]):
+        raise ValueError("invalid frame sample")
+    delta = (last-first) & 0xffffffff
+    enabled = [i for i in (*range(4,14), *range(17,25)) if raw[i] >> 31]
+    sole = (enabled == [7,8,20] and not any(x >> 30 for x in raw[:3])
+            and not any(x & 0x27 for x in raw[14:17]) and bool(raw[25] >> 31))
+    return dict(controls=raw, sole_sampled_path=sole, frames=[first,last], delta=delta,
+                elapsed_us=us, estimated_hz=delta*1000000/us, ownership=False, hardware_authority=False)

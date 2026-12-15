@@ -282,10 +282,41 @@ static bool hsw_table_survey(void) {
  return true;
 }
 
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table) {
+/* Same PIPE_FRMCOUNT page used by the Pro81 driver.
+ * Sample only with the inherited eDP path active. Never poll or ack. */
+static bool hsw_route_sample(unsigned phase,uint32_t *frame,uint64_t *time) {
+ resource_snapshot(phase);
+ const struct display_resource_snapshot *r=&resources[phase];
+ if(fault || r->state!=1 || (r->raw[3]>>30)!=3 || !(r->raw[7]>>31) ||
+    (r->raw[7]&0x3000u) /* A_ON or A_ONOFF */ || !(r->raw[20]>>31) ||
+    r->raw[8]!=hsw_result.sample[0].endpoint.v[HW_CONTROL])return false;
+ for(unsigned i=0;i<4;i++)
+  if(r->after[i]!=hsw_result.sample[0].endpoint.v[HW_WELL0+i])return false;
+ *time=hsw_now(NULL);
+ *frame=resource_read(0x70040);
+ if(!graphics_access_valid())return false;
+ for(unsigned i=0;i<4;i++)if(well_read(0x400+4*i)!=r->after[i])return false;
+ return true;
+}
+static bool hsw_route_survey(void) {
+ uint32_t frame[2];uint64_t time[2];
+ if(!hsw_route_sample(0,frame,time) || !hsw_table_survey() ||
+    !hsw_route_sample(1,frame+1,time+1) || time[1]<=time[0])return false;
+ for(unsigned i=0;i<DISPLAY_RESOURCE_COUNT;i++) {
+  if(resources[0].raw[i]!=resources[1].raw[i])return false;
+ }
+ for(unsigned i=0;i<DISPLAY_RESOURCE_COUNT;i+=2)
+  console_printf("hsw-route-pair: i=%u a=%u b=%u\n",(uint64_t)i,
+   (uint64_t)resources[0].raw[i],(uint64_t)resources[0].raw[i+1]);
+ console_printf("hsw-route: v=1 matched=26 frame0=%u frame1=%u us=%u writes=0 ownership=0\n",
+  (uint64_t)frame[0],(uint64_t)frame[1],time[1]-time[0]);
+ return true;
+}
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(route && !(table && slots && linux_fences && cpu_control))return false;
  if(!display_profile_is_air61_board()) {
   console_write("hsw-backing-progress: system/board mismatch; skipping display probe\n");
   hsw_report();return false;
@@ -308,7 +339,7 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
  if(!hsw_capture_bound())return false;
  if(!slots)return !table;
  if(hsw_slot_survey()) {
-  if(!table || hsw_table_survey())return true;
+  if(!table || (route ? hsw_route_survey() : hsw_table_survey()))return true;
   console_printf("hsw-table: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));
   return false;
  }

@@ -1,5 +1,20 @@
 # MacBookAir6,1 — local bring-up
 
+## Full survey return and read-only refresh check (2026-12-15)
+
+Release `7c8205424c852049` on `dc65ca016` returned to Ubuntu. Both
+524,288-entry reads matched (111,558 and 110,517 µs). All 1,024 windows
+retired. From index 9,219 to the end every PTE repeats the first visible
+page (`0x8da00001`), including both candidate ranges. No zero runs above
+BAR2. The previous workspace hashes and independent recovery copy verified.
+The aliases give no ownership or exclusion guarantee.
+
+For v6 bracket the same survey with the existing 26-control inventory
+and pipe A frame counter on the already mapped page. Check stable eDP,
+other display users and frame progression together in the Haswell adapter
+and host decoder. No display writes, waits for vblank or mapping changes
+to the GPU table. Refresh progress cannot establish a safe flip.
+
 ## Private range return and full GGTT survey (2026-12-15)
 
 The v4 release `80894c4b5a3c1fee` on `df0c896d7` returned to Ubuntu.

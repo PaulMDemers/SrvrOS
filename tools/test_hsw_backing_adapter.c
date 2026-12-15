@@ -58,12 +58,23 @@ static void test_slots(void) {
  slot_fixture=slot_fault=0;
 }
 int main(int argc,char **argv) {
- if(argc==2 && !strcmp(argv[1],"table")) {
+ if(argc==2 && (!strcmp(argv[1],"table") || !strcmp(argv[1],"route"))) {
+  route_fixture=!strcmp(argv[1],"route");
   setup_adapter();slot_fixture=hsw_emit=1;hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
   assert(hsw_capture_bound() && hsw_slot_survey());
-  slot_fixture=2;assert(hsw_table_survey());puts("laptop-capture: completed=yes");
+  slot_fixture=2;assert(route_fixture?hsw_route_survey():hsw_table_survey());puts("laptop-capture: completed=yes");
   return 0;
  }
+ for(route_fixture=1;route_fixture<=3;route_fixture++) {
+  setup_adapter();slot_fixture=1;hsw_cpu_control=hsw_linux_fences=true;hsw_tile_value=0;
+  resource_seen=resource_reads=route_frames=fault=slot_reads=table_reads=0;
+  assert(hsw_capture_bound() && hsw_slot_survey());
+  slot_fixture=2;
+  assert(hsw_route_survey()==(route_fixture==1));
+  assert(resource_reads==(route_fixture==2?26:52));
+  assert(route_frames==(route_fixture==2?0:2));
+ }
+ route_fixture=0;
  test_table();
  test_slots();
 

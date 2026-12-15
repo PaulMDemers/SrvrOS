@@ -88,6 +88,28 @@ class SlotSurveyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
 
+    def test_route(self):
+        import subprocess
+        from hardware_haswell_backing import route_observation
+        version = "ram-usb-v6-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-route=observe",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-route",boot.limine_config("a"*16,version.replace("v6-", "v5-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_route=True)
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"route"],text=True)
+        result = route_observation(text)
+        self.assertEqual(result["delta"],13)
+        self.assertTrue(result["sole_sampled_path"])
+        self.assertFalse(result["hardware_authority"])
+        self.assertFalse(route_observation(text.replace("i=14 a=0","i=14 a=1"))["sole_sampled_path"])
+        for before,after in (("matched=26","matched=25"),("i=24 a=","i=22 a="),
+                             ("frame1=12","frame1=4294967296"),("i=8 a=","i=8 a=1")):
+            with self.assertRaises(ValueError):
+                route_observation(text.replace(before,after))
+
     def test_full_table_adapter(self):
         import subprocess
         from hardware_haswell_backing import table_observation

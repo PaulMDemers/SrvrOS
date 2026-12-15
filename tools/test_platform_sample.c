@@ -10,6 +10,7 @@ static unsigned slot_fixture,slot_reads,slot_fault,table_reads,table_fault;
 static unsigned well_reads,map_calls,map_failure;
 static uint64_t occupied;
 static uint32_t well_value;
+static unsigned route_fixture,route_frames;
 static unsigned backing_mode,backing_reads,backing_bad,backing_change,backing_emit;
 static uint32_t backing_values[9]={0x98000000,5632,0,0x100000,0,(1365u<<16)|767,0x100000,0x98000000,0x100000};
 static unsigned resource_reads,resource_bad,well_drop_at,dep_reads,dep_bad;
@@ -25,6 +26,18 @@ static uint32_t platform_test_well_read(unsigned off) {
     assert(off==0x400+4*(well_reads%4));well_reads++;return well_drop_at && well_reads>=well_drop_at?0:well_value;
 }
 static uint32_t platform_test_resource_read(unsigned off) {
+    if(route_fixture && backing_reads==9) {
+        if(off==0x70040) {
+            if(route_frames++)test_ticks+=215000;
+            return route_frames==1?0xffffffffu:12;
+        }
+        resource_reads++;
+        if(off==0x7f008)return 0xc0000000;
+        if(off==0x6f400)return route_fixture==2?0x82205000:0x82204000;
+        if(off==0x70180)return backing_values[0];
+        if(off==0x64000 || off==0x41000)return 1u<<31;
+        return route_fixture==3 && route_frames && off==0x71008?1:0;
+    }
     if(backing_mode) {
         static const unsigned expected[]={0x70180,0x70188,0x70184,0x7019c,0x701a4,0x6001c,0x701ac,0x70180,0x7019c};
         assert(backing_reads<9 && off==expected[backing_reads]);unsigned i=backing_reads++;
