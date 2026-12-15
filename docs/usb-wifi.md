@@ -200,7 +200,10 @@ radio operations disabled. Dated milestones below must not reinstate withdrawn
 
 Release `6cb0a3dd5aab28a2` passed the live test on the reference Air.
 It reconnected after removal during gateway traffic and verified a fresh
-HTTP connection and file readback. Ordinary Home verification is pending.
+HTTP connection and file readback. Ordinary Home release `3bee88f551894bc7`
+also passed on the Air. Removal during the second connection interrupted a
+pending USB receive. Reinsertion on the same port started generation 3
+automatically. WPA2, DHCP, gateway ping, DNS and Settings Disconnect passed.
 
 The [Air live test](machines/macbookair7-2-current.md#live-edimax-removal-and-automatic-recovery)
 uses `srvros.usb-network=edimax5-surprise`. Ten successful gateway pings

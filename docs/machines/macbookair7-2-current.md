@@ -15,8 +15,10 @@ remains separate.
 
 The directly attached Edimax passed two Settings cycles after both a
 [cold start](#cold-acceptance-and-warm-mac-initialization) and a
-[warm restart from Ubuntu](#warm-wpa2-and-reconnect). This result
-covers the packaged Air Home image on channel 161 with a session-only
+[warm restart from Ubuntu](#warm-wpa2-and-reconnect). Ordinary Home also
+[reconnected automatically](#live-edimax-removal-and-automatic-recovery)
+after removal on the second connection and reinsertion on the same port.
+These results cover the packaged Air Home image on channel 161 with a session-only
 password. The internal radio and other networks remain unverified.
 
 ### First physical Wi-Fi connection
@@ -280,14 +282,14 @@ automatic return. Photograph a stop screen before restarting.
 Run `python3 tools/air_http_report.py SESSION RELEASE` on the collected
 session directory to check both log segments and all eight saved files.
 The [workload and acceptance checks](../usb-wifi.md#air-http-and-file-test)
-cover one orderly adapter replacement. Removal during an active connection
-requires a separate test.
+cover one orderly adapter replacement. The separate tests below cover
+removal during an active connection.
 
 ### Live Edimax removal and automatic recovery
 
-The live traffic trial passed on this Air. Ordinary Home still needs
-a successful in-session removal and reconnect. Both paths use the
-same direct port, firmware package and session key as the warm test.
+Both the live traffic trial and ordinary Home passed on this Air.
+Both used the same direct port, firmware package and session key as the
+warm test.
 The driver replaces the xHCI Wi-Fi owner and network worker. The existing
 Settings client already refreshes the provider when an owner goes stale.
 
@@ -337,9 +339,24 @@ been used. The adapter did not reappear. Home exited cleanly after
 1253 frames and Ubuntu registered the Edimax without an error. All five
 archive hashes verified and recovery `ae7b5048c0683033` remained installed.
 
-The follow-up reserves a third context for the replacement on this path.
-The first two keep their own DMA pages and keys are erased on teardown.
-The automatic connection must have a new owner and generation 3.
+Ordinary Home release `3bee88f551894bc7` from `d6f488121` passed on
+December 15 in session `000662ae20ae2538-00`. The driver reserves a third
+context for the replacement and keeps the earlier DMA pages separate.
+Settings connected, disconnected and connected again. Removal during
+the second connection interrupted one pending USB receive. The worker
+stopped, software keys were erased and slot 1 was disabled. The old
+transport recorded one fault, ten completed submissions and zero drops.
+
+Port 1 enumerated the adapter in slot 9. Owner 2 started generation 3
+without another Settings Connect. Fresh WPA2, DHCP, gateway ping and DNS
+succeeded. The new transport completed all six submissions with no faults
+or drops. Settings Disconnect retired it cleanly. Home released the
+display after 852 frames with no display fault. Ubuntu registered the
+adapter without a disconnect, timeout or probe failure. All six archived
+hashes verified. Recovery `ae7b5048c0683033` remained installed and no
+one-shot boot was pending.
+
+### Repeating the live removal checks
 
 Add `--air-edimax-surprise` to the firmware staging command below and
 check both Q35 paths. On hardware keep AC and the workspace USB attached.
