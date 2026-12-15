@@ -180,6 +180,10 @@ static bool receive_master(bool enable) {
        pci_read_config16(card,4)!=(MEM|INTX_OFF) || (pci_read_config16(card,cap_pm+4)&3) ||
        cfg_read(WINDOW)!=COMMON+4096 || !vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) ||
        !drained())return false;
+    /* A suffix of ones is ambiguous if the PCIe device also reports
+     * an unsupported request, non-fatal error or fatal error. */
+    radio_result.pcie_status=pci_read_config16(card,cap_pcie+10);
+    if(radio_result.pcie_status&0x2e)return false;
     exposed=true;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     pci_write_config16(card,4,MEM|INTX_OFF|MASTER);
@@ -343,6 +347,13 @@ void air_bcm4360_result(void) {
         console_printf("air-bcm4360: base=%x expected16=%x channel=%u tune_error=%x\n",
             U(x->initial_base),U(x->initial_base&0xffff),U(x->channel),U(x->tune_error));
         if(receiving) {
+            console_printf("air-bcm4360: aux_ones=%x aux_changed=%x aux_writes=%x aux_holes=%x pcie_status=%x\n",
+                U(x->aux_ones),U(x->aux_changed),U(x->aux_writes),U(x->aux_holes),U(x->pcie_status));
+            if(x->rx_gate>=2)for(unsigned i=0;i<5;i++) {
+                const unsigned *q=x->aux[i];
+                console_printf("air-bcm4360: secondary=%u ctl=%x ptr=%x low=%x high=%x status0=%x status1=%x\n",
+                    U(i+1),U(q[0]),U(q[1]),U(q[2]),U(q[3]),U(q[4]),U(q[5]));
+            }
             console_printf("air-bcm4360: rx_gate=%u tx_idle=%x other_rx=%x tx_fault=%u tx_index=%x tx_status=%x\n",
                 U(x->rx_gate),U(x->tx_idle),U(x->other_rx),U(x->tx_fault),U(x->tx_index),U(x->tx_status));
             console_printf("air-bcm4360: mastered=%u published=%u tail=%x after=%x error=%x completed=%u nonempty=%u stopped=%u fenced=%u reserved=%u\n",

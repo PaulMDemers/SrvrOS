@@ -1632,6 +1632,15 @@ a scan, transmit submission or association.
 Require idle, empty transmit queues with registered ring addresses,
 no other active RX channel, a matching 16-bit idle position and a full
 producer address exactly 4096 bytes above the validated RX ring base.
+Read all six words of each secondary RX bank at the held producer and
+again after startup. Require stable readings and disabled queues.
+The matched rev 42 Air also allows a candidate unmapped suffix only
+when all 24 words in positions 2 through 5 read as all ones both times,
+STA never wrote there, RX1 is disabled and the primary RX and TX checks
+pass. Verify `aux_changed=0`, matching `aux_ones` and `aux_holes` masks
+of zero or 0x3c, and no pending, unsupported, fatal or nonfatal PCIe
+status before mastering. Review the five `secondary=` records on failure.
+
 The owner enables PCI bus mastering only for one 256-buffer batch and
 polls up to 4000 times with 100 microsecond delays. It stops RX before
 closing the PCI window, checks the command and pending transactions,

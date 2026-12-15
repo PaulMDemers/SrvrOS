@@ -227,6 +227,15 @@ void wlc_init(void *core) {
         if(IS("rxbusy"))regs[0x210/4]=0x10000000;
         if(IS("rxforeign"))regs[0x208/4]+=65536;
         if(IS("rxother"))regs[0x260/4]=1;
+        if(IS("rxactive"))regs[0x330/4]=0x10000000;
+        if(IS("rxpartial"))regs[0x2e8/4]=UINT32_MAX;
+        if(!strncmp(scenario,"rxhole",6)) {
+            for(unsigned i=2;i<6;i++)memset(regs+0x220/4+16*i,255,24);
+            if(IS("rxholewrite"))osl_writeb(255,(uint8_t *)regs+0x36b);
+            if(IS("rxholeshort"))regs[0x374/4]=0;
+            if(IS("rxholeextra"))regs[0x260/4]=1;
+            if(IS("rxholepci"))cfg[0xb4/4]=8<<16;
+        }
     }
     regs[0x224/4]=initial;
     regs[0x228/4]=IS("outside")?ring_pa-8192:ring_pa;
@@ -241,6 +250,7 @@ void wlc_init(void *core) {
     else if(!IS("missing"))osl_writel(ptr,regs+0x224/4);
     /* A hardware-visible update before BME is the failure being modeled. */
     assert(osl_readl(regs+0x224/4)==initial && !regs[0x264/4] && !regs[0x204/4]);
+    if(IS("rxholedrift"))regs[0x2e8/4]=0;
     if(IS("drift"))regs[0x224/4]=ptr;
     if(IS("corrupt") || IS("rxcorrupt"))descriptors[2]++;
     if(IS("moved"))regs[0x228/4]+=16;
@@ -296,15 +306,20 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(rx_mode);
     }
     assert(!air_bcm4360_probe());
-    assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || IS("rxok")));
+    bool rx_success=IS("rxok") || IS("rxholes");
+    assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || rx_success));
     assert(!watching);
     if(rx_mode) {
-        bool expected=IS("rxok") || IS("rxquiet") || IS("rxempty") || IS("rxbadindex") ||
+        bool expected=rx_success || IS("rxquiet") || IS("rxempty") || IS("rxbadindex") ||
             IS("rxerror") || IS("rxstuck") || IS("rxdenied");
         assert(grants==expected && exposed==expected && frees==2-grants && !(cfg[1]&MASTER));
         assert(!grants || radio_result.fenced);
         if(IS("rxstuck"))assert(!radio_result.stopped && !stops && detaches==1);
-        if(IS("rxok"))assert(radio_result.completed==1 && radio_result.nonempty && radio_result.stopped &&
+        if(IS("rxholes"))assert(radio_result.aux_holes==0x3c && radio_result.aux_ones==0x3c);
+        if(IS("rxholewrite"))assert(radio_result.aux_writes==0x20);
+        if(IS("rxholedrift"))assert(radio_result.aux_changed==8);
+        if(IS("rxholepci"))assert(radio_result.pcie_status==8);
+        if(rx_success)assert(radio_result.completed==1 && radio_result.nonempty && radio_result.stopped &&
             radio_result.received && radio_result.unmaps==256 && !radio_result.allocated);
         printf("PASS BCM4360 %s\n",scenario);
         return 0;

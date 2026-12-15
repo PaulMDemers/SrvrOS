@@ -74,6 +74,15 @@ and idle status 0x20008000. The previous empty-queue check rejected this
 combination. A 4096-byte batch implies a base of 0x011f8000. Verify
 that inference against the actual base register before allowing DMA.
 
+Release `9402f2086f23ce6e` confirmed the base at 0x011f8000, the idle
+position at 0x8000 and all 256 distinct RX buffers on channel 161.
+TX queues 0 through 3 were idle. The enable-bit test also flagged RX
+positions 2 through 5 (`other_rx=0x3c`). The log did not contain the
+full register values. The PCI owner kept mastering off and released
+all 256 mappings. Ubuntu reconnected after the automatic return.
+The next trial samples the secondary registers twice to distinguish
+a uniform all-ones pattern from real activity or inconsistent reads.
+
 The separate receive profile checks the full address and current
 descriptor, allows at most one validated RX batch and reserves the
 exposed pool until reboot. PCI INTx stays masked. No credentials or

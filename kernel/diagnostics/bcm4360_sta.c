@@ -247,6 +247,13 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write) {
                     !inside(p,(uintptr_t)bus->ram,2097152,n))) {
         refuse(BAD_REG,(unsigned)p);return false;
     }
+    /* Track even partial writes to a secondary RX bank throughout attach
+     * and radio startup. A bank touched by STA cannot count as a hole. */
+    unsigned offset=result->last_reg;
+    if(write && bus->master && !result->attempted && window==0x18001000 &&
+       offset>=0x260 && offset<0x380 &&
+       (offset&63)>=32 && (offset&63)<56)
+        result->aux_writes|=1u<<((offset-0x220)/64);
     if(result->step==9 && window==0x18001000 && result->last_reg<4096) {
         unsigned off=result->last_reg;
         milestone(1,"First core register access");
@@ -531,8 +538,29 @@ static bool valid_fill(unsigned low,unsigned tail) {
     return true;
 }
 
+/* TX slots do not establish the presence of corresponding RX engines.
+ * Sample control, producer, both address words and both status words
+ * with the D11 window selected and PCI mastering still off. */
+static void sample_secondary(volatile uint32_t *d,bool first) {
+    for(unsigned i=1;i<6;i++) {
+        volatile uint32_t *rx=d+(0x220+64*i)/4;
+        unsigned *bank=result->aux[i-1],bit=1u<<i;
+        unsigned ones=0;
+        for(unsigned j=0;j<6;j++) {
+            unsigned word=rx[j];
+            if(!first && word!=bank[j])result->aux_changed|=bit;
+            if(word==UINT32_MAX)ones++;
+            bank[j]=word;
+        }
+        if(first)continue;
+        if(ones==6)result->aux_ones|=bit;
+        if(ones || (bank[0]&1) || (bank[4]>>28) || (bank[5]>>28))
+            result->other_rx|=bit;
+    }
+}
+
 /* The packet mapping is a CPU bookkeeping operation. A producer write
- * makes descriptors visible to the engine. Never issue that write with
+ * makes descriptors visible to the engine. Never issue that write
  * through STA. Only the independent receive owner can release a checked fill.
  * All reads (including STA reads of the producer) still hit hardware. */
 static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
@@ -551,6 +579,7 @@ static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
     if(!result->held) {
         result->initial_base=low;
         result->initial_index=index;
+        if(bus->master)sample_secondary(d,true);
     }
     result->held++;
     result->requested=value;
@@ -611,9 +640,9 @@ static bool queues_ready(volatile uint32_t *d) {
        r->requested!=r->initial_base+4096 || r->rx_ctl!=0x036c0851 ||
        r->tx_enabled!=15 || r->ring_count!=7 || r->tx_maps || !idle_queue(d+0x220/4))return false;
     r->rx_gate=2;
+    sample_secondary(d,false);
     for(unsigned i=0;i<6;i++) {
         volatile uint32_t *tx=d+(0x200+64*i)/4;
-        if(i && (tx[8]&1))r->other_rx|=1u<<i;
         if(tx[0]&1) {
             if(!idle_queue(tx) || (tx[0]&0x30004) || tx[2]==r->initial_base) {
                 r->tx_fault=i+1;r->tx_index=tx[1];r->tx_status=tx[4];
@@ -622,7 +651,17 @@ static bool queues_ready(volatile uint32_t *d) {
             r->tx_idle|=1u<<i;
         }
     }
-    if(r->tx_idle!=15 || r->other_rx)return false;
+    if(r->tx_idle!=15 || r->aux_changed || bus->read(0x80)!=0x18001000 ||
+       (bus->read(4)&0x406)!=0x402 || !idle_queue(d+0x220/4))return false;
+    /* On the matched Air only, distinguish a uniform unmapped suffix
+     * from enable bits. Require all 24 words twice, no STA writes there,
+     * a responsive RX1 and live adjacent TX queues. Never ignore a
+     * single failed read, a shorter suffix or an enabled real channel. */
+    if(r->aux_ones==0x3c && !(r->aux_writes&0x3c) && r->other_rx==0x3c) {
+        r->aux_holes=0x3c;
+        r->other_rx&=~r->aux_holes;
+    }
+    if(r->other_rx)return false;
     r->rx_gate=3;
     return d[0x220/4]==r->rx_ctl && d[0x228/4]==r->initial_base &&
         d[0x224/4]==r->initial_index && valid_fill(r->initial_base,r->requested);
@@ -738,6 +777,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     bus=ops;result=out;packets=used=0;
     osl_memset(rings,0,sizeof rings);
     osl_memset(buffers,0,sizeof buffers);
+    window=bus->read(0x80);
     began=bus->now();
     if(__builtin_setjmp(escape)) {
         /* No calls back into an interrupted core, including detach. Leave

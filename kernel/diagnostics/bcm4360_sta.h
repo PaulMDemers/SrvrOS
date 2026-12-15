@@ -36,6 +36,7 @@ struct sta_result {
     unsigned held,requested,initial_index,initial_base,verified;
     unsigned fill_check,fill_slot,fill_bytes,fill_flags,fill_high;
     unsigned channel,tune_error,rx_gate,rx_after,rx_error,rx_tail,completed,nonempty;
+    unsigned aux[5][6],aux_writes,aux_changed,aux_ones,aux_holes,pcie_status;
     unsigned tx_idle,other_rx,tx_fault,tx_index,tx_status;
     bool attempted,mastered,published,stopped,fenced,received;
     bool attached, queried, activation, up, powered, io_checked;
