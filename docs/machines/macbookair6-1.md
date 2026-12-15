@@ -1,5 +1,16 @@
 # MacBookAir6,1 — local bring-up
 
+## Read-only presentation preflight (2026-12-15)
+
+On mba61 the active Linux primary A plane is XR24, X-tiled, 1366×768,
+pitch 5632, offset zero. The separate linear fbcon stride is 5504. Neither
+is an EFI handoff measurement. Reuse the isolated v3 backing capture in
+`haswell_backing_adapter.inc` with the exact SMBIOS board check before PCI
+enumeration. Compare both GGTT snapshots, tile control, fences and inherited
+layout against this panel. Require successful mapping retirement. The next
+checkpoint is an independently collected native receipt. Do not infer free
+buffers, exclusive access or flip permission from a matching layout.
+
 ## Haswell presentation restart (2026-12-15)
 
 The local mba61 checkout starts from main `ef378a198` on

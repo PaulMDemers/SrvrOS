@@ -2,6 +2,7 @@
  * New window is supervisor/RO/NX/cache-disabled, kernel-space only, outside
  * the global mapping registry. Uncertain retirement is retained until reset. */
 #include <srvros/haswell_backing.h>
+#include <srvros/display_profile.h>
 #define HWB_VA 0xffffc001f3240000ull
 static const struct pci_device *hsw_host;
 static struct hwb_result hsw_result;
@@ -142,6 +143,10 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(!display_profile_is_air61_board()) {
+  console_write("hsw-backing-progress: system/board mismatch; skipping display probe\n");
+  hsw_report();return false;
+ }
  const struct pci_device *candidate=NULL;
  for(uint64_t i=0;i<pci_device_count();i++) {
   const struct pci_device *p=pci_device_at(i);
