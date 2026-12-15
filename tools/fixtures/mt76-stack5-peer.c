@@ -65,11 +65,11 @@ static bool stack5_wrap(bool encrypt, const uint8_t kek[16],
 }
 
 bool stack5_peer_generation(unsigned generation) {
-    if (generation != 1 && generation != 2) return false;
+    if (generation < 1 || generation > 3) return false;
     uint8_t nonce[32], ptk[48], message[sizeof hs_m3], plain[sizeof hs_m3];
     uint8_t digest[EVP_MAX_MD_SIZE]; unsigned digest_size = 0;
     memcpy(nonce, hs_sn, sizeof nonce);
-    if (generation == 2) for (unsigned i = 0; i < sizeof nonce; i++) nonce[i] ^= 0x80;
+    if (generation > 1) for (unsigned i = 0; i < sizeof nonce; i++) nonce[i] ^= generation == 2 ? 0x80 : 0x40;
     bool ok = stack5_prf(nonce, ptk);
     memcpy(message, hs_m3, sizeof message);
     size_t encrypted = (size_t)message[97] * 256 + message[98];

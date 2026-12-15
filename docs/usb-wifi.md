@@ -222,8 +222,12 @@ application does not issue a second Connect request. A user-requested
 disconnect cancels automatic reconnect even if USB removal clears the
 command queue before the driver processes the request.
 
-The two reserved transport contexts support one replacement before or
-during the first connection, or while waiting after its explicit disconnect.
+One replacement is supported before the first Connect, on either of the
+two ordinary connections or between them. The original adapter can use
+two connection contexts. A third is reserved for replacement after a
+manual reconnect. The driver keeps the earlier DMA records and excludes
+their pages from the new allocation. The new network generation advances
+from the interrupted connection independently of the USB slot number.
 An idle replacement waits for manual selection. A connected replacement
 runs a new WPA2 handshake and obtains a new lease. Applications must reopen
 their sockets. Startup without the adapter, multiple successive

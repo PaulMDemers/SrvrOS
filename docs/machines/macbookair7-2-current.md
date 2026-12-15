@@ -327,6 +327,20 @@ calibration code as variable. Replaying 616 recorded operations from
 each of these three sessions passed. The `47 3b 01` and `48 39 00`
 readings still need on-device connection evidence.
 
+Release `85990f14b556ef9a` from `54be822f6` reached ordinary Home
+in session `000662a6f845ec62-00`. Settings connected, disconnected
+and reconnected. Both connections passed DHCP, gateway ping and DNS.
+Removal on the second connection stopped the worker with one USB receive
+pending. Slot 1 was disabled, keys were erased and the provider retired.
+No reattachment started because the two connection contexts had both
+been used. The adapter did not reappear. Home exited cleanly after
+1253 frames and Ubuntu registered the Edimax without an error. All five
+archive hashes verified and recovery `ae7b5048c0683033` remained installed.
+
+The follow-up reserves a third context for the replacement on this path.
+The first two keep their own DMA pages and keys are erased on teardown.
+The automatic connection must have a new owner and generation 3.
+
 Add `--air-edimax-surprise` to the firmware staging command below and
 check both Q35 paths. On hardware keep AC and the workspace USB attached.
 Enter the password at the local prompt. On **UNPLUG EDIMAX NOW**, remove
@@ -337,14 +351,17 @@ disconnects, saves the evidence, unmounts and restarts. Photograph any
 stop screen. After Ubuntu returns, replay the collected session with
 `python3 tools/air_http_report.py SESSION RELEASE --surprise`.
 
-For the ordinary Home check omit both test selectors. Connect once in
-Settings. Remove the active adapter without clicking Disconnect. Check
+For the ordinary Home check omit both test selectors. In Settings,
+connect, disconnect, then connect again. Wait for each state change.
+Remove only the Edimax while the second connection is active. Check
 that Home remains responsive, the network disappears and returning the
-adapter to the same port restores the connection without a second Connect.
+adapter to the same port after five seconds restores the connection
+automatically. Do not click Connect after reinsertion.
 Click Disconnect once, wait for Disconnected, exit Home and collect
 the evidence. Run `python3 tools/air_http_report.py SESSION RELEASE --home`.
-The report requires both log segments, a changed provider owner, a single
-Settings Connect, an automatic reconnect and a clean display handback.
+The report accepts removal on connection 1 or 2. It verifies the earlier
+disconnect if present, both log segments, a changed provider owner, an
+automatic reconnect and a clean display handback.
 If removal happens before the first Connect or after the first Disconnect,
 reinsertion makes the network available for manual selection. See the
 [driver limits](../usb-wifi.md#air-live-removal-and-recovery).

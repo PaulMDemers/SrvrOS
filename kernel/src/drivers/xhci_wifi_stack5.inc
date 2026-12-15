@@ -11,7 +11,7 @@ struct wifi_stack5_state {
  bool removed_slot_disabled;
  bool selected,running,exercise_complete,boundary,failed,detached,retired,terminal_handoff,terminal_pending,terminal_ready,terminal_provider_closing;
 };
-static struct wifi_stack5_state wifi_stack5_slots[2];
+static struct wifi_stack5_state wifi_stack5_slots[WIFI_STREAM5_CONTEXTS];
 static struct wifi_stack5_state *wifi_stack5_current=&wifi_stack5_slots[0];
 #define wifi_stack5 (*wifi_stack5_current)
 /* Adapter registry identity, lifetime counters and tokens survive reconnect. */

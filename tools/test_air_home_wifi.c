@@ -38,7 +38,7 @@ static void console_write(const char *text) {
     if(strstr(text,"SrvrOS Home")) {
         assert(!quiet && strstr(text,"Input is hidden") && strstr(text,"US keyboard"));
         assert(strstr(text,"select " EDIMAX_HOME_SSID) && strstr(text,"Wait for Connected"));
-        assert(strstr(text,"Wait for Disconnected") && strstr(text,"reconnects automatically"));
+        assert(strstr(text,"Wait for Disconnected") && strstr(text,"reconnects automatically") && strstr(text,"Click Connect again"));
         assert(strstr(text,"Ctrl+Option+Esc") && strstr(text,"type reboot") && strstr(text,"Password: "));
         prompts++;
     }

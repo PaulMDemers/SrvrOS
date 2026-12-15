@@ -103,6 +103,34 @@ desktop-home: returned complete=yes; Home remains mounted
         with self.assertRaisesRegex(ValueError, "Settings"):
             run(first, last + "wifi-ui-command: role=settings action=connect result=0 generation=2\n")
 
+    def test_home_unplug_after_reconnect(self):
+        first, last = self.home_fixture()
+        initial = "".join(line for line in cycle(1).splitlines(keepends=True)
+                          if not line.startswith(("air-http", "wifi-desktop5-final")))
+        initial = initial.replace("wifi-encrypted5:", "wifi-ui-command: role=settings action=disconnect result=0 generation=1\nwifi-encrypted5:")
+        initial += "wifi-ui-command: role=settings action=connect result=0 generation=2\n"
+        first = first.replace("air-edimax-data: version=1 epoch=1", initial+"air-edimax-data: version=1 epoch=2")
+        last = last.replace("generation=2", "generation=3").replace("epoch=2", "epoch=3")
+
+        def run(a, b):
+            (self.directory / "session-a.log").write_text(a)
+            (self.directory / "exit.log").write_text(f"workspace-log: Wi-Fi replug continuation session-a.log bytes={len(a)}\n"
+                                                   + b.split("\n", 1)[1])
+            return analyze_session(self.directory, RELEASE, home=True)
+
+        self.assertIn("connection 2", run(first, last))
+        for old,new in (("token=17","token=10"),("completed=10","completed=9"),("leave=1","leave=0"),
+                        ("epoch=2","epoch=1"),("generation=3","generation=2"),("epoch=3","epoch=2"),
+                        ("action=disconnect","action=connect"),("queued=1","queued=0")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                run(first.replace(old,new), last.replace(old,new))
+
+    def test_retired_without_replacement(self):
+        (self.directory / "exit.log").write_text("air-edimax-data: epoch=1\nair-edimax-data: epoch=2\n"
+            "wifi-desktop-active-remove5-close: version=1 disabled=1 keys_erased=1 provider_retired=1 dma_retained=1\n")
+        with self.assertRaisesRegex(ValueError, "USB loss on connection 2"):
+            analyze_session(self.directory, RELEASE, home=True)
+
     def test_live_removal(self):
         first, last = self.removal_fixture()
         def run(a,b):

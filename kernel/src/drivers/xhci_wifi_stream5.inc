@@ -54,8 +54,12 @@ struct wifi_stream5_state {
 };
 /* A connection is never reset/reused. The bounded reconnect owner may select
  * one fresh second context after the first connection's exact close proof. */
-static struct wifi_stream5_state wifi_stream5_slots[2];
+/* Two ordinary connections plus a reserved replacement. Never recycle
+ * a disconnected owner's DMA records, including on a second-session loss. */
+enum { WIFI_STREAM5_CONTEXTS=3 };
+static struct wifi_stream5_state wifi_stream5_slots[WIFI_STREAM5_CONTEXTS];
 static struct wifi_stream5_state *wifi_stream5_current=&wifi_stream5_slots[0];
+static unsigned wifi_stream5_index(void){return (unsigned)(wifi_stream5_current-wifi_stream5_slots);}
 #define wifi_stream5 (*wifi_stream5_current)
 /* The two-connection recipe retains its two-fence command reserve. With127
  * positions and unchanged TX80/RX252 bounds, TX does not wrap and RX can
@@ -615,9 +619,11 @@ static unsigned wifi_stream5_command_reserve(void){
 static bool wifi_stream5_inspect(void){
  if(wifi_stream5.attempted || !wifi_stream5_parent())return false;
  wifi_stream5.attempted=true;wifi_stream5.d=wifi_cal5.d;struct xhci_device *d=wifi_stream5.d;wifi_stream5.slot=d->slot_id;wifi_stream5.peer=wifi_join5.peer;wifi_stream5.epoch=wifi_stream5.peer.generation;
- if(wifi_stream5.connection_mode && wifi_stream5_current==&wifi_stream5_slots[1]){
-  if(!wifi_stream5_slots[0].epoch || wifi_stream5_slots[0].epoch==UINT64_MAX)return false;
-  wifi_stream5.epoch=wifi_stream5_slots[0].epoch+1;wifi_stream5.peer.generation=wifi_stream5.epoch;
+ unsigned index=wifi_stream5_index();
+ if(wifi_stream5.connection_mode && index){
+  uint64_t prior=wifi_stream5_slots[index-1].epoch;
+  if(!prior || prior==UINT64_MAX)return false;
+  wifi_stream5.epoch=prior+1;wifi_stream5.peer.generation=wifi_stream5.epoch;
  }
  unsigned commands=wifi_stream5_command_reserve();
  if(wifi_fence5_native.bound || xhci.command_enqueue>63-commands || !wifi_stream5_credentials())return false;
@@ -639,8 +645,9 @@ static bool wifi_stream5_inspect(void){
   if(phys==xhci.event_ring_phys || phys==wifi_cal5.plan.ring || phys==wifi_handoff5.plan.new_ring || phys==wifi_tx5.ring_phys)return false;
   if(wifi_cal5_cleanup_alias(phys))return false;
   for(unsigned j=0;j<8;j++)if(phys==wifi_cal5.plan.physical[j])return false;
-  if(wifi_stream5_current==&wifi_stream5_slots[1])for(unsigned j=0;j<10;j++){
-   uint64_t old=j<2?wifi_stream5_slots[0].physical[j]:wifi_stream5_slots[0].pages[(j-2)/4][(j-2)%4];
+  for(unsigned previous=0;previous<index;previous++)for(unsigned j=0;j<10;j++){
+   const struct wifi_stream5_state *prior=&wifi_stream5_slots[previous];
+   uint64_t old=j<2?prior->physical[j]:prior->pages[(j-2)/4][(j-2)%4];
    if(phys==old)return false;
   }
   if(wifi_stream5.connection_mode)zero_bytes(p,PMM_FRAME_SIZE);

@@ -57,7 +57,7 @@ def verify_cycle(text, cycle, previous_token, last_end, *, counter_base=0):
     return owner, token, last_end, elapsed
 
 
-def verify_shutdown(text, cycle, previous_token, counter_base):
+def verify_shutdown(text, cycle, previous_token, counter_base, *, final=True):
     one(text, "wifi-stream5-keys", auth=1, assoc=1, m1=1, m2=1, m3=1, m4=1,
         activated=1, erased=1, leave=1, unsafe=0, installs=1)
     one(text, "wifi-encrypted5", version=2, epoch=cycle, keys_erased=1, retired=1)
@@ -70,7 +70,10 @@ def verify_shutdown(text, cycle, previous_token, counter_base):
                 provider_faults=0, pending=0, enqueued=submitted, submitted=submitted, completed=submitted)
     require(stack.get("borrowed", 0) > 0 and stack["borrowed"] == stack.get("released"),
             "Unbalanced USB buffers")
-    one(text, "wifi-desktop5-final", started=1, connected=1, requested_disconnect=1, retired=1, return_safe=1)
+    if final:
+        one(text, "wifi-desktop5-final", started=1, connected=1, requested_disconnect=1, retired=1, return_safe=1)
+    else:
+        require(not rows(text, "wifi-desktop5-final"), "Unexpected driver shutdown before reconnect")
     return token
 
 
@@ -96,16 +99,36 @@ def verify_replug(text, tail):
     one(tail, "wifi-desktop-replug5-firmware", version=1, slot=new, ready=1)
 
 
-def verify_surprise(text, tail, *, home=False):
-    one(text, "air-edimax-data", version=1, epoch=1, dhcp=1, gateway_ping=1, dns=1)
-    require(not rows(text, "air-http-disconnect") and not rows(text, "wifi-desktop5-connection"),
-            "First connection disconnected normally")
-    if home:
-        commands = [line for line in (text + "\n" + tail).splitlines() if line.startswith("wifi-ui-command:")]
-        require(commands == ["wifi-ui-command: role=settings action=connect result=0 generation=1",
-                             "wifi-ui-command: role=settings action=disconnect result=0 generation=2"]
-                and commands[0] in text and commands[1] in tail, "Expected one Settings Connect and one final Disconnect")
+def home_before_unplug(text, tail):
+    """Accept one optional, fully retired manual cycle before removal."""
+    def commands(segment):
+        return [line for line in segment.splitlines() if line.startswith("wifi-ui-command:")]
+
+    connect = "wifi-ui-command: role=settings action=connect result=0 generation="
+    disconnect = "wifi-ui-command: role=settings action=disconnect result=0 generation="
+    before = commands(text)
+    previous = 0
+    if before == [connect+"1", disconnect+"1", connect+"2"]:
+        initial, _, text = text.partition(connect+"2"+"\n")
+        one(initial, "air-edimax-data", version=1, epoch=1, dhcp=1, gateway_ping=1, dns=1)
+        previous = verify_shutdown(initial, 1, 0, 0, final=False)
+        lost = 2
     else:
+        require(before == [connect+"1"], "Unexpected Settings sequence before unplug")
+        lost = 1
+    require(commands(tail) == [disconnect+str(lost+1)], "Expected only a final Settings Disconnect after unplug")
+    return text, lost, previous
+
+
+def verify_surprise(text, tail, *, home=False):
+    original = text
+    lost, previous = 1, 0
+    if home:
+        text, lost, previous = home_before_unplug(text, tail)
+    one(text, "air-edimax-data", version=1, epoch=lost, dhcp=1, gateway_ping=1, dns=1)
+    require(not rows(text, "air-http-disconnect") and not rows(text, "wifi-desktop5-connection"),
+            "Interrupted connection disconnected normally")
+    if not home:
         live = one(text, "air-loss-traffic")
         require(10 <= live.get("invited", 0) < live.get("sent", 0) and
                 10 <= live.get("replies", 0) <= live["sent"], "No live traffic through the removal prompt")
@@ -116,7 +139,7 @@ def verify_surprise(text, tail, *, home=False):
     detached = one(text, "air-loss-detach", port=1, slot=old, disabled=1, erased=1, detached=1)
     token = detached.get("token", 0)
     owner = detached.get("owner", 0)
-    require(owner and token, "Missing original owner or transmit receipts")
+    require(owner and token > previous, "Missing original owner or transmit receipts")
     if not home:
         one(text, "air-http-connect", cycle=1, generation=1, owner=owner)
         require(token >= live["replies"], "Missing transmit receipts before removal")
@@ -129,7 +152,7 @@ def verify_surprise(text, tail, *, home=False):
     require(observed == (events[2:] if home else events), "Out-of-order live removal")
     one(tail, "wifi-desktop-replug5-owner", version=1, acquired=1)
     one(tail, "wifi-desktop-replug5-firmware", version=1, slot=slot, ready=1)
-    auto = one(tail, "air-loss-resume", generation=2, queued=1)
+    auto = one(tail, "air-loss-resume", generation=lost+1, queued=1)
     replacement = auto.get("owner", 0)
     require(replacement and replacement != owner, "Missing automatic connection to the new owner")
     one(tail, "air-loss-final", replaced=1, connected=1, data=1, disconnected=1, retired=1, safe=1, complete=1)
@@ -141,16 +164,16 @@ def verify_surprise(text, tail, *, home=False):
     observed = [tag for line in tail.splitlines() if (tag := line.partition(": ")[0]) in sequence]
     require(observed == sequence, "Out-of-order automatic recovery")
     if home:
-        one(tail, "air-edimax-data", version=1, epoch=2, dhcp=1, gateway_ping=1, dns=1)
-        verify_shutdown(tail, 2, token, token)
-        return verify_home_exit(text, tail)
+        one(tail, "air-edimax-data", version=1, epoch=lost+1, dhcp=1, gateway_ping=1, dns=1)
+        verify_shutdown(tail, lost+1, token, token)
+        return verify_home_exit(original, tail, lost)
     client, _, _, _ = verify_cycle(tail, 2, token, 0, counter_base=token)
     require(client == replacement, "HTTP client used a different adapter")
     return (f"Passed active unplug after {live['replies']} gateway replies, same-port recovery, "
             "automatic WPA2 and DHCP, HTTP, workspace readback and final disconnect.")
 
 
-def verify_home_exit(text, tail):
+def verify_home_exit(text, tail, lost):
     require("desktop-home: starting deskd;" in text and "desktop-home: returned complete=yes;" in tail,
             "Missing Home launch or successful exit")
     one(tail, "air-edimax", prepared=1, launched=1, two_cycles=1, return_safe=1)
@@ -158,7 +181,7 @@ def verify_home_exit(text, tail):
     require(display.get("frames", 0) > 0 and display.get("retired") == display["frames"] + 1 and
             re.findall(r"^intel-desktop-pace: .*? fallback=(\d+)\b", tail, re.M) == ["0"],
             "Home display did not present and retire normally")
-    return "Passed Home hot-plug, automatic WPA2 and DHCP, gateway and DNS, Settings disconnect and display handback."
+    return f"Passed Home hot-plug on connection {lost}, automatic WPA2 and DHCP, gateway and DNS, Settings disconnect and display handback."
 
 
 def analyze_session(directory, release, *, surprise=False, home=False):
@@ -178,6 +201,13 @@ def analyze_session(directory, release, *, surprise=False, home=False):
             if [index for index, _ in rf] == ["4", "5", "6"]:
                 detail = ", RF0:5..7=" + " ".join(f"{int(value):02x}" for _, value in rf)
             raise ValueError(f"Warm radio setup stopped before Connect after {idle[0].get('writes')} idle writes{detail}")
+        if home:
+            count = len(rows(tail, "air-edimax-data"))
+            if rows(tail, "wifi-desktop-active-remove5-close"):
+                raise ValueError(f"USB loss on connection {count}. Adapter retired without starting reattachment.")
+            if rows(tail, "air-loss-detach"):
+                raise ValueError(f"USB loss on connection {count}. No saved checkpoint for the replacement.")
+            raise ValueError(f"No replug checkpoint after {count} Home connections. Inspect exit.log.")
         raise ValueError(f"No replug checkpoint after {len(rows(tail, 'air-http'))} HTTP attempts. Inspect exit.log.")
     prefix = first.read_bytes()
     text = prefix.decode(errors="replace")

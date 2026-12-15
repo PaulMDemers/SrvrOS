@@ -34,6 +34,8 @@ static bool air_wifi_prompt(uint8_t pmk[32],bool replug,bool surprise) {
                   "Use the US keyboard layout. The password is not saved.\n"
                   "Press Return on an empty line for offline Home.\n\n"
                   "1. In Settings, select " EDIMAX_HOME_SSID " and click Connect. Wait for Connected.\n"
+                  "   Click Disconnect, wait for Disconnected, then select the network again.\n"
+                  "   Click Connect again and wait for Connected.\n"
                   "2. Remove only the Edimax while connected. Leave the workspace drive attached.\n"
                   "   Wait five seconds and reinsert in the same port. It reconnects automatically.\n"
                   "3. When Connected returns, click Disconnect. Wait for Disconnected.\n"
