@@ -267,10 +267,12 @@ def _analyze(text, release, auto):
         if len(values) != 44:
             raise ValueError("missing central RF readbacks")
         triplet = tuple(int(r["observed"], 0) for r in values[4:7])
-        # RF0:5..7 are a single observation. Only resident firmware
-        # has produced the second tuple on this board.
-        retained_rf = triplet == (0x47, 0x39, 1) or (reuse and triplet == (0x48, 0x39, 0))
+        # RF0:6 bits 3:1 carry the closed-loop calibration code. Keep the
+        # actual byte for mismatch accounting. Legacy reset logs stay exact.
+        r5, r6, r7 = triplet
+        retained_rf = triplet == (0x47, 0x39, 1)
         if reuse:
+            retained_rf = (r5, r7) in ((0x47, 1), (0x48, 0)) and (r6 & ~0x0e) == 0x31
             baseline = one("air-edimax-idle")
             if baseline.get("complete") != "1":
                 raise ValueError(f"warm idle setup stopped after {baseline.get('writes')} writes and "

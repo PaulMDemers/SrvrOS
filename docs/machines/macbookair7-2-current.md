@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-14 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-15 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Edimax USB Wi-Fi on Air Home
@@ -285,10 +285,10 @@ requires a separate test.
 
 ### Live Edimax removal and automatic recovery
 
-Physical verification is pending. The change covers the first active
-connection in an Edimax-enabled Home session on this Air. It uses the
+The live traffic trial passed on this Air. Ordinary Home still needs
+a successful in-session removal and reconnect. Both paths use the
 same direct port, firmware package and session key as the warm test.
-It changes the xHCI Wi-Fi owner and the network worker. The existing
+The driver replaces the xHCI Wi-Fi owner and network worker. The existing
 Settings client already refreshes the provider when an owner goes stale.
 
 Release `5778d3c38509592a` from `5bb39671a` returned early in session
@@ -301,10 +301,31 @@ saved its exit snapshot at 8.87 seconds. Ubuntu registered the Edimax
 without a disconnect, timeout or probe failure. All five archived
 digests verified. Recovery `ae7b5048c0683033` remained installed.
 
-The revised check accepts both complete warm observations. Replaying
-all 616 recorded operations from this session and the earlier warm
-pass verified both central tables. Active removal and the new warm
-path still require hardware verification.
+Release `6cb0a3dd5aab28a2` from `d5b7c09db` passed on December 15
+in session `000662a689126563-00`. The warm radio read `47 39 01`.
+All 54 gateway requests received replies before removal during the
+ping loop. No USB transmit or receive request was pending at detection.
+The lost transport reported one fault, 60 completed submissions and zero
+drops. Its worker stopped, software keys were erased and slot 1 was
+disabled. The same port enumerated slot 9. Owner 2 reconnected
+automatically. Fresh WPA2, DHCP, gateway ping and DNS succeeded. HTTP
+returned 200 and the 4096-byte file matched in SrvrOS and Ubuntu.
+The second transport completed 14 submissions with no faults and
+retired after Disconnect. All seven archived hashes verified. Ubuntu
+registered the Edimax without a disconnect, timeout or probe failure.
+
+Ordinary Home release `757d02a68d974b76` from the same commit opened
+offline in session `000662a6aadc95bf-00`. The only difference among
+703 radio startup records before the idle check was RF0:6, reported
+as `3b` instead of `39` in both the command reply and register log.
+The driver stopped before the first idle write. Home closed cleanly
+after 924 frames. Ubuntu registered Wi-Fi cleanly, all five hashes
+verified and recovery `ae7b5048c0683033` remained installed.
+
+The revised [warm RF check](../usb-wifi.md) treats the closed-loop
+calibration code as variable. Replaying 616 recorded operations from
+each of these three sessions passed. The `47 3b 01` and `48 39 00`
+readings still need on-device connection evidence.
 
 Add `--air-edimax-surprise` to the firmware staging command below and
 check both Q35 paths. On hardware keep AC and the workspace USB attached.

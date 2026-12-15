@@ -102,12 +102,15 @@ zero. Cold and diagnostic starts keep the zero prerequisite.
 The [central RF initialization table](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L11-L59)
 is sent unchanged. All 44 acknowledgments and independent reads must
 match the fixed packet sequence. The measured cold readback for RF bank
-0 registers 5 through 7 is `00 00 00`. The resident path requires one
-complete Air observation, either `47 39 01` (41 matches, mask `0x70`)
-or `48 39 00` (42 matches, mask `0x30`). Both require trim `0x44`
-and the complete measured Air register set. Mixing bytes from these
-observations fails before idle writes. The second observation still
-needs a successful on-device connection.
+0 registers 5 through 7 is `00 00 00`. On the Air, resident firmware
+has returned `47 39 01`, `47 3b 01` and `48 39 00`. The [vendor VCO
+calibration routine](https://github.com/GregersP/mediatek_mt7610u_sta_driver_linux-64bit/blob/95fd2aa84ad774b3a8d1636c32420d8676dcc347/chips/mt76x0.c#L2799-L2816)
+identifies RF0:6 bits 3 through 1 as a closed-loop code. The warm check
+allows that field to vary. It requires the other bits to match `0x31`
+after masking and keeps the measured RF0:5/7 pairs `47/01` and `48/00`
+together. It still checks the full byte against the MCU response,
+recomputes mismatch counts and requires trim `0x44`. The write sequence
+and cold checks are unchanged.
 
 Before RF bank 5, the resident path checks all eleven live words against
 the captured DMA, USB, rate and transmit level settings. It writes the
@@ -194,6 +197,10 @@ radio operations disabled. Dated milestones below must not reinstate withdrawn
 2.4GHz model assumptions or transfer acceptance between sources.
 
 ## Air live removal and recovery
+
+Release `6cb0a3dd5aab28a2` passed the live test on the reference Air.
+It reconnected after removal during gateway traffic and verified a fresh
+HTTP connection and file readback. Ordinary Home verification is pending.
 
 The [Air live test](machines/macbookair7-2-current.md#live-edimax-removal-and-automatic-recovery)
 uses `srvros.usb-network=edimax5-surprise`. Ten successful gateway pings

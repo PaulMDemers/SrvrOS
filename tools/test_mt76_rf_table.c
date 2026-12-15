@@ -60,11 +60,20 @@ int main(void){
   s.equal=variant?42:41;s.mismatch_mask=variant?0x30:0x70;
   assert(!mt76_rf_table_zero_profile_valid(&s) && mt76_rf_table_retained_profile_valid(&s));
   struct mt76_rf_table warm=s;
+  /* Recompute all accounting even for invalid candidates so the
+   * resident field check must reject them independently. */
+  for(unsigned value=0;value<256;value++){
+   s=warm;s.values[5]=s.words[49][2]=value;
+   if(value==0x41){s.equal++;s.mismatch_mask&=~(1ull<<5);}
+   bool code=value>=0x31 && value<=0x3f && (value&1);
+   assert(mt76_rf_table_retained_profile_valid(&s)==code);
+   assert(!mt76_rf_table_zero_profile_valid(&s));
+  }
   for(unsigned i=0;i<44;i++)for(unsigned bit=0;bit<8;bit++){
    s=warm;s.values[i]^=1u<<bit;s.words[44+i][2]=s.values[i];
    s.mismatch_mask=0;s.equal=0;
    for(unsigned j=0;j<44;j++)if(s.values[j]==mt76_rf_central_value(j))s.equal++;else s.mismatch_mask|=1ull<<j;
-   assert(!mt76_rf_table_retained_profile_valid(&s));
+   assert(mt76_rf_table_retained_profile_valid(&s)==(i==5 && bit>=1 && bit<=3));
   }
   for(unsigned q=0;q<88;q++)for(unsigned n=0;n<4;n++){
    s=warm;s.words[q][n]^=1;assert(!mt76_rf_table_retained_profile_valid(&s));

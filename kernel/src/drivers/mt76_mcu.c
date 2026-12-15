@@ -1963,26 +1963,25 @@ bool mt76_rf_bank5_admit(const struct mt76_rf_table *state,unsigned op){return r
 enum mt76_mcu_timing_status mt76_rf_bank5_capture(struct mt76_rf_table *state,const struct mt76_mcu_timing_io *io){return rf_plan_capture(&rf_bank5_plan,state,io);}
 uint32_t mt76_rf_bank5_address(unsigned i){return rf_plan_address(&rf_bank5_plan,i);}
 unsigned mt76_rf_bank5_value(unsigned i){return i<MT76_RF_BANK5_COUNT?rf_bank5_values[i]:UINT32_MAX;}
-/* Independent RF0:5..7 observations, not programming values. Validate all
- * 44 ACKs and reads against the fixed table and the complete measured
- * triplet. Never combine bytes from different observations. */
-static bool rf_table_profile(const struct mt76_rf_table *s,const uint8_t triplet[3]){
+/* RF0:5..7 are independent readbacks. First validate the entire
+ * transaction, including every bit of each read reply and the original
+ * write ACKs. Only the resident Air's RF0:6 closed-loop calibration code
+ * (bits 3:1) varies within a measured RF0:5/7 pair. */
+static bool rf_table_profile(const struct mt76_rf_table *s,bool retained){
     if(!s || !s->complete || !rf_plan_state_valid(&rf_central_plan,s,MT76_RF_TABLE_OPS))return false;
     for(unsigned i=0;i<MT76_RF_CENTRAL_COUNT;i++){
-        unsigned expected=(i>=4 && i<=6)?triplet[i-4]:mt76_rf_central_value(i);
-        if(s->values[i]!=expected)return false;
+        if(i>=4 && i<=6)continue;
+        if(s->values[i]!=mt76_rf_central_value(i))return false;
     }
-    return true;
+    unsigned r5=s->values[4],r6=s->values[5],r7=s->values[6];
+    if(!retained)return !r5 && !r6 && !r7;
+    return ((r5==0x47 && r7==1) || (r5==0x48 && r7==0)) && (r6&~0x0eu)==0x31;
 }
 bool mt76_rf_table_zero_profile_valid(const struct mt76_rf_table *s){
-    static const uint8_t zero[3]={0,0,0};
-    return rf_table_profile(s,zero);
+    return rf_table_profile(s,false);
 }
 bool mt76_rf_table_retained_profile_valid(const struct mt76_rf_table *s){
-    /* Two complete Air7,2 warm captures. Select once, then validate all
-     * replies, guards, mismatch accounting and the other 41 RF registers. */
-    static const uint8_t retained[][3]={{0x47,0x39,1},{0x48,0x39,0}};
-    return s && rf_table_profile(s,retained[s->values[4]==0x48]);
+    return rf_table_profile(s,true);
 }
 
 unsigned mt76_rf_bank6_sequence(unsigned command){return rf_plan_sequence(&rf_bank6_plan,command);}

@@ -206,6 +206,13 @@ wifi-mac-tail-value: address=0x208 value=0x30
                                                            "equal=42 mismatch_mask=0x30")
         second = clear_low_bit(swapped)
         self.assertEqual(analyze_auto(second, RELEASE), "resident")
+        for profile in (live, second):
+            for value in range(0x31, 0x40, 2):
+                changed = profile.replace("expected=65 observed=57", f"expected=65 observed={value}")
+                self.assertEqual(analyze_auto(changed, RELEASE), "resident")
+            for value in (0, 0x19, 0x30, 0x38, 0x3a, 0x41, 0x79, 0xb9, 0x13b):
+                with self.subTest(r6=value), self.assertRaises(ValueError):
+                    analyze_auto(profile.replace("expected=65 observed=57", f"expected=65 observed={value}"), RELEASE)
         for bad in (swapped, clear_low_bit(live), second.replace("mismatch_mask=0x30", "mismatch_mask=0x70"),
                     second.replace("equal=42", "equal=41")):
             with self.assertRaises(ValueError):
@@ -302,6 +309,8 @@ wifi-firmware: result=0 chunks=0 mac_disabled=1 quarantined=0
             rf = rf.replace(tag+"0", tag+str(v))
         calibrated = warm.replace(RF, power + rf)
         self.assertEqual(analyze(calibrated, RELEASE), 222)
+        with self.assertRaises(ValueError):
+            analyze(calibrated.replace("expected=65 observed=57", "expected=65 observed=59"), RELEASE)
         for token in ("observed=71", "0x2f2f1b1b", "mismatch_mask=0x70", "acks=44", "observed=57", "observed=147"):
             with self.subTest(token=token), self.assertRaises(ValueError):
                 analyze(calibrated.replace(token, token+"1"), RELEASE)
