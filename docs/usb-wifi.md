@@ -115,9 +115,11 @@ transmit and receive disabled. The seven Air band values match a
 [2.4 GHz selection](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/phy.c#L338-L396).
 Of the 24 bandwidth fields, 19 must match the existing G-band 20 MHz
 plan. The five A-only fields and eleven external amplifier bytes must
-each form a complete idle or high-band group. The latter groups are
-modeled from the [radio tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L228-L632)
-and still need confirmation on the Air.
+each form a complete idle or high-band group. On the Air, both matched
+the high-band entries in the [radio tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L228-L632).
+[Warm discovery](machines/macbookair7-2-current.md#first-warm-discovery-and-clean-ubuntu-return)
+verified all 42 words after 34 writes. The idle variants have host
+test coverage only.
 
 The driver uses the existing channel 161 restoration values. It skips
 unchanged words, reads each changed source again, verifies the write

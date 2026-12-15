@@ -16,10 +16,14 @@ static bool air_wifi_prompt(uint8_t pmk[32]) {
                   "Type your Wi-Fi password and press Return. Input is hidden.\n"
                   "Use the US keyboard layout. The password is not saved.\n"
                   "Press Return on an empty line for offline Home.\n\n"
-                  "In Settings, select the network and click Connect.\n"
-                  "After Connected, click Disconnect and wait for Disconnected. Repeat once.\n"
-                  "If the driver stops, photograph the screen before turning off the Mac.\n"
-                  "Ctrl+Alt+Esc returns to the monitor.\n\nPassword: ");
+                  "1. In Settings, select " EDIMAX_HOME_SSID " and click Connect. Wait for Connected.\n"
+                  "2. Click Disconnect. Wait for Disconnected. Repeat steps 1 and 2 once.\n"
+                  "   Still connected after 5 seconds? Photograph Settings and retry once.\n"
+                  "3. After both cycles, or if offline or a step fails, press Ctrl+Option+Esc.\n"
+                  "   Wait for the log to save, then type reboot and press Return.\n"
+                  "   If the driver stops, photograph the screen before powering off.\n"
+                  "4. Leave both USB devices connected. Sign in to Ubuntu to collect logs.\n\n"
+                  "Password: ");
     console_sync();
     for (;;) {
         uint8_t pass[63]={0};

@@ -193,12 +193,25 @@ or connection followed. Ubuntu bound the Edimax on the first attempt,
 with no probe failure, disconnect or timeout. Recovery `ae7b5048c0683033`
 remained installed.
 
-The next [warm startup check](../usb-wifi.md) reads the remaining
-bandwidth and amplifier settings together. Only the seven band words
-have been measured at this step on the Air. Host tests model the
-other 35. Check `air-edimax-channel`, the independent 5 GHz selection
-and restoration, network visibility, and first Ubuntu binding. Physical
-verification is pending.
+### First warm discovery and clean Ubuntu return
+
+Release `eddc1bbce0f929ef` from `1498ec2b8` passed the [automatic
+warm discovery check](../usb-wifi.md) in session `000662a39a97ab81-00`.
+The Edimax stayed powered through restart. SrvrOS reused the running
+firmware and verified the eleven idle settings. The 42-word inventory
+matched the retained high-band and external PA groups. The driver
+changed 34 words, verified all 42 and issued 164 MCU commands.
+The subsequent 2,507-operation band transaction selected channel 161
+and restored the original settings. The adapter associated, received
+the first EAPOL message and left without installing keys or sending
+an EAPOL response. The Settings provider published a selectable row.
+The run closed safely without opening Home or making a data connection.
+
+Ubuntu registered the Edimax on its first attempt with zero USB
+disconnects and zero vendor timeouts. Both log snapshots matched the
+release. Recovery `ae7b5048c0683033` remained installed and the GRUB
+one-shot was clear. This proves discovery and return on this Air.
+WPA2 and reconnect after a warm restart still require the attended test.
 
 If Ubuntu has no Wi-Fi after collection, unplug only the Edimax for five
 seconds and reconnect it. Keep the workspace drive attached.
@@ -216,17 +229,18 @@ against that exact release. For the attended image, both VM boots must open and 
 without a password prompt or radio activity. The regular ECM recipe stays
 available by omitting the package. Do not add a PMK or a startup journal.
 
-To isolate the pending warm startup issue, add `--air-edimax-auto` to
+To repeat the warm discovery check, add `--air-edimax-auto` to
 the staging command. Run the same two VM boots on that release. With no
 adapter, each must record one unavailable result, save the exit log,
 unmount the test volume and reboot without keyboard input. On hardware,
 leave AC, workspace and adapter attached from Ubuntu through the return.
 This [automatic check](../usb-wifi.md) examines the provider that feeds
-Settings and exits before Connect. A physical pass remains pending.
+Settings and exits before Connect.
 Use the attended release for the complete two-cycle acceptance run.
 
 For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
-Keep the adapter powered. Check the returned `air-edimax-start` mode.
+Keep the adapter powered. The checklist appears on the local password
+screen before Home starts. Check the returned `air-edimax-start` mode.
 Initial mode `cold` establishes only the cold path. For warm startup,
 check `air-edimax-reuse`, `wifi-mcu-capture`, `air-edimax-idle` and
 `air-edimax-channel` in order.

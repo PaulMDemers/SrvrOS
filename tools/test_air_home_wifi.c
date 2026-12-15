@@ -27,7 +27,17 @@ static uint64_t keyboard_dropped_count(void) {return 0;}
 static void scheduler_yield(void) {assert(false);}
 static bool quiet;
 static void console_set_framebuffer_muted(bool muted) {quiet=muted;}
-static void console_write(const char *text) {assert(!strstr(text,"fixture"));}
+static unsigned prompts;
+static void console_write(const char *text) {
+    assert(!strstr(text,"fixture"));
+    if(strstr(text,"SrvrOS Home")) {
+        assert(!quiet && strstr(text,"Input is hidden") && strstr(text,"US keyboard"));
+        assert(strstr(text,"select " EDIMAX_HOME_SSID) && strstr(text,"Wait for Connected"));
+        assert(strstr(text,"Wait for Disconnected") && strstr(text,"Repeat steps 1 and 2 once"));
+        assert(strstr(text,"Ctrl+Option+Esc") && strstr(text,"type reboot") && strstr(text,"Password: "));
+        prompts++;
+    }
+}
 static void console_printf(const char *fmt,...) {assert(!strstr(fmt,"fixture") && !strstr(fmt,"%s"));}
 static void console_clear(void) {}
 static bool console_sync(void) {return true;}
@@ -127,7 +137,7 @@ int main(void) {
           "0123456789012345678901234567890123456789012345678901234567890123\n"
           "fixtureX\b1\r";
     air_wifi_session();
-    assert(!*input && started==1 && waited==1 && offline==2);
+    assert(!*input && started==1 && waited==1 && offline==2 && prompts==3);
     for(unsigned fault=0;fault<5;fault++){
         stop_step=0;home_attached=fault!=4;
         close_failed=fault==1;display_blocked=fault==2;presenter_busy=fault==3;
@@ -144,7 +154,7 @@ int main(void) {
         assert(captures==(!fault || (fault>=4 && fault!=11)));
         struct air_wifi_probe probe={0};
         assert(air_wifi_check_row(&probe) && probe.published && probe.visible==(fault!=9 && fault!=10));
-        assert(!quiet && started==1 && offline==2);
+        assert(!quiet && started==1 && offline==2 && prompts==3);
     }
     puts("Air automatic Wi-Fi PASS discovery, early refusal, USB hold, save and unmount gates");
     puts("Air stop screen PASS presenter release, panel handback, blocked access and firmware fallback");
