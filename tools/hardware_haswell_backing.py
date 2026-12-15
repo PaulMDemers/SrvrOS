@@ -298,6 +298,9 @@ def copy_observation(text):
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith("hsw-copy")]
     start = next(i for i,line in enumerate(lines) if line.startswith("hsw-free:"))+1
+    if any(line.startswith(("hsw-timing","hsw-flush")) for line in lines):
+        _flush_rows(lines)
+        start += 13
     if len(rows) != 1 or lines[start:start+1] != rows or start >= lines.index("laptop-capture: completed=yes"):
         raise ValueError("missing or misplaced CPU copy result")
     match = re.fullmatch(r"hsw-copy: v=1 a=([0-9]{1,10}) b=([0-9]{1,10}) src=([0-9]{1,10}) full_us=([0-9]{1,12}) "
@@ -310,3 +313,34 @@ def copy_observation(text):
         raise ValueError("CPU buffers disagree with allocator evidence")
     return dict(buffers=[a,b], source=src, two_full_copies_us=elapsed, tile_counts=[1056,1056,4,5,1],
                 released=3, gpu_writes=0, hardware_authority=False, ownership=False)
+
+
+def flush_observation(text):
+    """Private RAM timing against pipe A. No flip, latency or ownership claim."""
+    copy_observation(text)
+    return _flush_rows(text.splitlines())
+
+
+def _flush_rows(lines):
+    rows = [line for line in lines if line.startswith(("hsw-timing","hsw-flush"))]
+    start = next(i for i,line in enumerate(lines) if line.startswith("hsw-free:"))+1
+    if (len(rows) != 13 or start+13 >= len(lines) or lines[start:start+13] != rows
+            or not lines[start+13].startswith("hsw-copy:")):
+        raise ValueError("missing or misplaced timing records")
+    samples = []
+    for i,row in enumerate(rows[:-1]):
+        sample = re.fullmatch(f"hsw-timing: i={i} us=([1-9][0-9]{{0,6}})",row)
+        if not sample:
+            raise ValueError("invalid private copy timing")
+        samples.append(int(sample[1]))
+    summary = re.fullmatch(r"hsw-flush: v=1 wb=3 samples=12 lines=67584 delta=([0-9]{1,3}) "
+                           r"crossed=([0-9]{1,2}) window_us=([1-9][0-9]{0,6}) gpu_writes=0 ownership=0",rows[-1])
+    if not summary:
+        raise ValueError("invalid private cache report")
+    delta,crossed,window = map(int,summary.groups())
+    if not (11 <= delta <= 120 and crossed <= 12 and sum(samples[:-1]) <= window
+            and window+samples[-1] <= 1000000):
+        raise ValueError("inconsistent private timing")
+    return dict(samples_us=samples, max_us=max(samples), mean_us=sum(samples)/12,
+                frame_delta=delta, window_us=window, estimated_period_us=window/delta,
+                crossed=crossed, gpu_writes=0, ownership=False, hardware_authority=False)

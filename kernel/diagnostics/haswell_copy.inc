@@ -55,7 +55,8 @@ static bool hsw_copy_pixels(uint32_t *p[3],uint64_t *full_us) {
  return true;
 }
 
-static bool hsw_copy_trial(const uint64_t candidate[2]) {
+#include "haswell_flush.inc"
+static bool hsw_copy_trial(const uint64_t candidate[2],bool flush) {
  uint64_t pa[3]={candidate[0],candidate[1],candidate[1]+0x800000},us=0;
  uint32_t *p[3];
  unsigned held=0;
@@ -83,6 +84,8 @@ static bool hsw_copy_trial(const uint64_t candidate[2]) {
  if(!hsw_copy_recheck())goto refuse;
  stage="pixels";
  if(!hsw_copy_pixels(p,&us))goto refuse;
+ stage="flush";
+ if(flush && !hsw_flush_trial(pa,p))goto refuse;
  stage="after";
  if(!hsw_copy_recheck())goto refuse;
  for(unsigned k=0;k<3;k++)

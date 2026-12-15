@@ -466,7 +466,7 @@ def main():
         assert not any(t in config for t in ("srvros.wifi-join5=1","srvros.wifi-eapol5=1","srvros.wifi-wpa5=1","srvros.wifi-data5=1","srvros.wifi-provider5=1","srvros.wifi-reuse5=1"))
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
-    hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-")))
+    hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-")))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
@@ -1070,20 +1070,23 @@ def main():
                         result=backing_result(shared_receipt(exit_log))
                         assert result and result['status']=='REFUSED' and result['source_status']==2
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
-                        if manifest['config_version'].startswith(('ram-usb-v3-hsw-','ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-')):assert result['source_version']==3
-                        if manifest['config_version'].startswith('ram-usb-v9-hsw-'):
+                        if manifest['config_version'].startswith(('ram-usb-v3-hsw-','ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-')):assert result['source_version']==3
+                        if manifest['config_version'].startswith('ram-usb-v10-hsw-'):
+                            assert 'srvros.hsw-flush=cpu-only' in exit_log
+                            assert 'hsw-flush:' not in exit_log and 'hsw-timing:' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v9-hsw-','ram-usb-v10-hsw-')):
                             assert 'srvros.hsw-copy=cpu-only' in exit_log and 'hsw-copy:' not in exit_log
-                        if manifest['config_version'].startswith(('ram-usb-v8-hsw-','ram-usb-v9-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-')):
                             assert 'srvros.hsw-ram=observe' in exit_log
                             assert not any(line.startswith(('hsw-ram:', 'hsw-free:')) for line in exit_log.splitlines())
-                        if manifest['config_version'].startswith(('ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-')):
                             assert 'srvros.hsw-physical=observe' in exit_log
                             assert not any(line.startswith(('hsw-physical:', 'hsw-span:')) for line in exit_log.splitlines())
-                        if manifest['config_version'].startswith(('ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-')):
                             assert 'srvros.hsw-route=observe' in exit_log and 'hsw-route' not in exit_log.replace('srvros.hsw-route=observe','')
-                        if manifest['config_version'].startswith(('ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-')):
                             assert 'srvros.hsw-table=observe' in exit_log and 'hsw-table' not in exit_log.replace('srvros.hsw-table=observe','')
-                        if manifest['config_version'].startswith(('ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-')):
                             assert 'srvros.hsw-slots=observe' in exit_log
                             assert 'hsw-backing-progress: system/board mismatch' in exit_log
                             assert result['maps']==0 and not result['retained'] and 'hsw-slots:' not in exit_log

@@ -1,5 +1,19 @@
 # MacBookAir6,1 — local bring-up
 
+## Private CPU copy return and cache timing (2026-12-15)
+
+Release `df2c09e57b83f7af` on `76387120e` completed with all 1,025
+external pages reserved. The full copies to private 256 and 264 MiB runs
+from 272 MiB took 2,236 µs combined. Tile counts 1056,1056,4,5,1,
+padding, three guards, the GGTT comparisons and release of all three runs
+passed. Pipe A advanced 14 frames in 224,262 µs. Workspace and recovery
+verified. No GPU writes or proof of display visibility.
+
+For v10 use the Pro8,1 live DMA mapping and cache type checks, then
+time alternating full copies and cache-line flushes against pipe A in
+private RAM. Keep the live-root scope explicit. There is no whole-root
+uniqueness proof, GPU binding, engine access, plane store or flip.
+
 ## CPU copy refused before allocation (2026-12-15)
 
 Release `40503b7902659cf0` on `607ff7e6a` returned with

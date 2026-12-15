@@ -403,10 +403,11 @@ static bool hsw_ram_report(uint64_t candidate[2]) {
  return true;
 }
 #include "haswell_copy.inc"
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram,bool copy) {
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram,bool copy,bool flush) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(flush && !copy)return false;
  if(copy && !ram)return false;
  if(ram && !physical)return false;
  if(physical && !route)return false;
@@ -441,7 +442,7 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
                    (uint64_t)HSW_EXTERNAL_FIRST,(uint64_t)hsw_external_pages());
     return false;
    }
-   if(copy)return hsw_copy_trial(runs);
+   if(copy)return hsw_copy_trial(runs,flush);
    return true;
   }
   console_printf("hsw-table: REFUSED retained=%u writes=0 ownership=0\n",(uint64_t)(hsw_window_poison || hsw_window_live));

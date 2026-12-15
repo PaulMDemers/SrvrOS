@@ -88,6 +88,34 @@ class SlotSurveyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
 
+    def test_flush(self):
+        import subprocess
+        from hardware_haswell_backing import flush_observation
+        version = "ram-usb-v10-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-flush=cpu-only",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-flush",boot.limine_config("a"*16,version.replace("v10-", "v9-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_flush=True)
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"flush"],text=True)
+        result = flush_observation(text)
+        self.assertEqual(result["frame_delta"],11)
+        self.assertEqual(result["crossed"],0)
+        self.assertEqual(result["samples_us"],[2151]*12)
+        self.assertFalse(result["hardware_authority"])
+        for before,after in (("crossed=0","crossed=13"),("delta=11","delta=10"),
+                             ("wb=3","wb=1"),("i=11 us=","i=9 us="),("lines=67584","lines=1")):
+            self.assertIn(before,text)
+            with self.assertRaises(ValueError):
+                flush_observation(text.replace(before,after))
+        for fault,reason in enumerate(("cache-before","timeout","guard","cache-after"),1):
+            refused = subprocess.check_output([adapter,"flush",str(fault)],text=True)
+            self.assertIn("hsw-flush: REFUSED reason="+reason,refused)
+            self.assertIn("hsw-copy: REFUSED stage=flush held=3",refused)
+            self.assertNotIn("completed=yes",refused)
+
     def test_copy(self):
         import subprocess
         from hardware_haswell_backing import copy_observation

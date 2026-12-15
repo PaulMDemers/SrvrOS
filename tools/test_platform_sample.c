@@ -10,7 +10,7 @@ static unsigned slot_fixture,slot_reads,slot_fault,table_reads,table_fault;
 static unsigned well_reads,map_calls,map_failure;
 static uint64_t occupied;
 static uint32_t well_value;
-static unsigned route_fixture,route_frames;
+static unsigned route_fixture,route_frames,flush_fault,flush_calls,cache_checks;
 static unsigned backing_mode,backing_reads,backing_bad,backing_change,backing_emit;
 static uint32_t backing_values[9]={0x98000000,5632,0,0x100000,0,(1365u<<16)|767,0x100000,0x98000000,0x100000};
 static unsigned resource_reads,resource_bad,well_drop_at,dep_reads,dep_bad;
@@ -29,7 +29,9 @@ static uint32_t platform_test_resource_read(unsigned off) {
     if(route_fixture && backing_reads==9) {
         if(off==0x70040) {
             if(!route_frames++)test_ticks+=215000;
-            return route_frames==1?0xffffffffu:12;
+            if(route_frames<=3 || flush_fault==2)return route_frames==1?0xffffffffu:12;
+            if(!(route_frames&1))test_ticks+=14500;
+            return 12+(route_frames-2)/2;
         }
         resource_reads++;
         if(off==0x7f008)return 0xc0000000;
@@ -125,6 +127,18 @@ bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
 }
 static uint32_t copy_ram[3][HSW_WORDS_PER_RUN];
 static unsigned allocated_mask,copy_fault;
+bool hsw_writeback(const uint64_t pa[3],uint32_t *p[3]) {
+    assert(allocated_mask==7);
+    for(unsigned i=0;i<3;i++)assert(pa[i]==0x10000000+i*0x800000 && p[i]==copy_ram[i]);
+    cache_checks++;
+    return flush_fault!=1 && !(flush_fault==4 && cache_checks==2);
+}
+void hsw_flush_surface(uint32_t *p) {
+    assert(p==copy_ram[flush_calls%2]);
+    flush_calls++;
+    test_ticks+=2150;
+    if(flush_fault==3)p[AIR_PADDED]=0;
+}
 static unsigned copy_pages=1026;
 static uint32_t copy_external=0x801b6000;
 static unsigned copy_index(uint64_t pa) {

@@ -3958,7 +3958,7 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.hsw-slots=observe"),
                 cmdline_has_token(cmdline,"srvros.hsw-table=observe"),cmdline_has_token(cmdline,"srvros.hsw-route=observe"),
                 cmdline_has_token(cmdline,"srvros.hsw-physical=observe"),cmdline_has_token(cmdline,"srvros.hsw-ram=observe"),
-                cmdline_has_token(cmdline,"srvros.hsw-copy=cpu-only"));
+                cmdline_has_token(cmdline,"srvros.hsw-copy=cpu-only"),cmdline_has_token(cmdline,"srvros.hsw-flush=cpu-only"));
 #else
             console_write("hsw-backing: ordinary-kernel refused\n");sampled=false;
 #endif
