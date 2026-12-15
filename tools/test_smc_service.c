@@ -162,7 +162,31 @@ int main(void) {
     air[AC_BEGIN]=air[AC_END]=1;air[CURRENT]=0;battery_sample(air);
     assert(power_trace.phase==3 && power_trace.ac_samples==2 && power_trace.battery_samples==1);
     stopping=true;step();assert(!working);
-    initialized=stopping=air62_power=false;
+    initialized=stopping=false;power_trace=(struct smc_power_trace){0};
+    snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+    assert(smc_air62_sensors_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);reply(info,6);
+    }
+    battery_sample(air);assert(sensor_phase==AIR_COUNT_INFO);
+    reply(count_info,6);assert(m.command==0x13 && !memcmp(m.key,"FNum",4));
+    count[0]=1;reply(count,1);assert(m.command==0x10);
+    reply(fan_info,6);assert(m.command==0x13 && !memcmp(m.key,"F0Ac",4));
+    uint8_t rpm[]={0x12,0xc0},light_info[]={2,'{','l','k','b',0x40};
+    reply(rpm,2);assert(snapshot.fan_millirpm==1200000 && snapshot.samples==1);
+    assert(!smc_probe_request(SMC_PROBE_KEYBOARD,0));
+    reply(light_info,6);assert(m.command==0x13 && !memcmp(m.key,"LKSB",4));
+    assert(power_trace.keyboard_match && sensor_phase==AIR_BATTERY);
+    battery_sample(air);reply(rpm,2);assert(snapshot.samples==2 && sensor_phase==AIR_BATTERY);
+    assert(battery.value.attempts==2 && !battery.value.rejected);
+    fan_ready=false;power_trace.keyboard_checked=0;
+    battery_sample(air);reply(count_info,6);count[0]=2;reply(count,1);
+    assert(sensor_phase==AIR_LIGHT_INFO && snapshot.state==SRV_SMC_UNAVAILABLE);
+    light_info[5]=0x80;reply(light_info,6);
+    assert(!power_trace.keyboard_match && power_trace.keyboard_checked && sensor_phase==AIR_BATTERY);
+    stopping=true;step();assert(!working);
+    initialized=stopping=air62_power=air_sensors=false;
     assert(!smc_lid_probe_start());
     lid_probe=true;
     smc_transport_init(&transport,(struct smc_io){&m,model_status,model_read,model_command,model_argument});

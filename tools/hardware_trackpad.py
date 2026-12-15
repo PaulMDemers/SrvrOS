@@ -33,7 +33,8 @@ def folder_for(volume):
 AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171, report_type=3)
 
 
-def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False,brightness=False,power=False):
+def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False,brightness=False,power=False,sensors=False):
+    if sensors: power=True
     if power: brightness=True
     if brightness: regular=True
     if regular:
@@ -56,7 +57,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     if request.exists() or request.is_symlink() or any((folder/f'trackpad-{run}{suffix}').exists() or
             (folder/f'trackpad-{run}{suffix}').is_symlink() for suffix in ('.txt','.done')):
         raise ValueError('Run identity collision')
-    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,air62_light=brightness,air62_power=power,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
+    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,air62_light=brightness,air62_power=power,air62_sensors=sensors,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
     manifest = boot.verify(boot.STAGE/release)
     host.sync_file(request,f'SRVROS-TRACKPAD-V1 {run}\n'.encode(),exclusive=True)
     target = RUNS/run; target.mkdir(parents=True)
@@ -65,6 +66,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
         metadata['model'] = 'MacBookAir6,2'
         if tap_typing: metadata['vertical_study']=True
         if regular: metadata['regular_desktop']=True
+        if sensors: metadata['sensors']=True
         if power: metadata['power']=True
         if brightness: metadata['brightness']=True
     host.sync_file(target/'manifest.json',(json.dumps(metadata,indent=2)+'\n').encode())
@@ -97,7 +99,7 @@ def launch(run):
     release = metadata['release']; run = metadata['run']
     manifest = boot.verify(boot.STAGE/release)
     if manifest != metadata['boot_manifest'] or manifest['config_version'] != \
-            f"ram-usb-v{152 if metadata.get('power') else 151 if metadata.get('brightness') else 150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
+            f"ram-usb-v{153 if metadata.get('sensors') else 152 if metadata.get('power') else 151 if metadata.get('brightness') else 150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
         raise ValueError('Staged payload does not match the capture request')
     folder = folder_for(metadata['volume'])
     request = folder/f'trackpad-{run}.req'
@@ -174,6 +176,31 @@ def validate_result(metadata,data,completion):
         cycle=p['stopped'] and p['fresh'] and p['ac'] and p['phase']==3 and fields.get('desktop_exit')=='PASS'
         if fields.get('power_trial')!=('EXERCISED' if cycle else 'INCOMPLETE'):
             raise ValueError('Inconsistent AC cycle')
+    if metadata.get('sensors'):
+        if not metadata.get('power'): raise ValueError('Missing sensor power profile')
+        names=('cpu_state','cpu_model','cpu_flags','cpu_samples','cpu_fresh','core_mc','core_negative',
+               'package_mc','package_negative','target_mc','fan_state','fan_count','fan_samples',
+               'fan_fresh','fan_millirpm','fan_error','lksb_checked','lksb_match','lksb_attributes','key_f5','key_f6')
+        if any(not re.fullmatch('[0-9]{1,10}',fields.get(k,'')) for k in names):
+            raise ValueError('Missing sensor evidence')
+        s={k:int(fields[k]) for k in names}
+        if (max(s[k] for k in ('cpu_fresh','core_negative','package_negative','fan_fresh','lksb_checked','lksb_match'))>1
+                or s['fan_count']>1 or s['lksb_attributes']>255 or s['cpu_state']>2 or s['fan_state']>4
+                or s['fan_millirpm']>16383750 or s['fan_millirpm']%250
+                or (s['cpu_fresh'] and (s['cpu_samples']<2 or s['cpu_state']!=2))
+                or (s['fan_fresh'] and (s['fan_samples']<2 or s['fan_state']!=3 or s['fan_error']))
+                or (s['lksb_match'] and (not s['lksb_checked'] or s['lksb_attributes']&192!=64))):
+            raise ValueError('Invalid sensor evidence')
+        for sensor in ('core','package'):
+            value=s[sensor+'_mc']*(-1 if s[sensor+'_negative'] else 1)
+            if s['cpu_flags']&19==19 and not (0<s['target_mc']<=255000 and
+                    0<=s['target_mc']-value<=127000 and value%1000==s['target_mc']%1000==0):
+                raise ValueError('Invalid CPU temperature')
+        complete=(s['cpu_fresh'] and s['cpu_model']==69 and s['cpu_flags']&19==19 and s['fan_fresh']
+                  and s['fan_count']==1 and p['stopped'] and p['fresh'] and s['lksb_match']
+                  and s['key_f5'] and s['key_f6'] and fields.get('desktop_exit')=='PASS')
+        if fields.get('sensor_trial')!=('EXERCISED' if complete else 'INCOMPLETE'):
+            raise ValueError('Inconsistent sensor evidence')
     if metadata.get('brightness'):
         names=('pwm_sampled','pwm_bound','pwm_cpu','pwm_cpu_duty','pwm_pch','pwm_pch_duty',
                'brightness_initial','brightness_final','brightness_writes','brightness_restored','pwm_released',
@@ -333,6 +360,9 @@ def collect(run):
         print(f"Brightness {fields['brightness_trial']} F1={fields['key_dim']} F2={fields['key_raise']} writes={fields['brightness_writes']} restored={fields['brightness_restored']}")
         if metadata.get('power'):
             print(f"Power {fields['power_trial']} AC samples={fields['power_ac_samples']} battery samples={fields['power_dc_samples']} fresh={fields['power_fresh']} SOC={fields['power_soc']}")
+            if metadata.get('sensors'):
+                print(f"Sensors {fields['sensor_trial']} fan_millirpm={fields['fan_millirpm']} LKSB={fields['lksb_match']} F5={fields['key_f5']} F6={fields['key_f6']}")
+                return fields['brightness_trial']==fields['sensor_trial']=='EXERCISED'
             return fields['brightness_trial']==fields['power_trial']=='EXERCISED'
         return fields['brightness_trial']=='EXERCISED'
     if metadata.get('vertical_study'):
@@ -346,6 +376,7 @@ if __name__=='__main__':
     parser.add_argument('action',choices=('prepare','run','collect'))
     parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer, scrolling or tap/typing capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
+    parser.add_argument('--sensors',action='store_true',help='Air6,2 CPU, fan and keyboard illumination discovery')
     parser.add_argument('--power',action='store_true',help='Air6,2 read-only battery and AC cycle')
     parser.add_argument('--brightness',action='store_true',help='Air6,2 guarded backlight and physical keys with automatic report')
     parser.add_argument('--regular-desktop',action='store_true',help='Run the regular Air6,2 desktop and open the checklist in Text')
@@ -355,11 +386,11 @@ if __name__=='__main__':
     parser.add_argument('--uuid'); parser.add_argument('--run')
     args=parser.parse_args()
     try:
-        if (args.air62 or args.regular_desktop or args.brightness or args.power) and args.action != 'prepare':
-            parser.error('--air62, --power, --brightness and --regular-desktop are only valid with prepare')
+        if (args.air62 or args.regular_desktop or args.brightness or args.power or args.sensors) and args.action != 'prepare':
+            parser.error('--air62, --sensors, --power, --brightness and --regular-desktop are only valid with prepare')
         if args.action=='prepare':
             if not args.uuid: parser.error('prepare requires --uuid')
-            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop,brightness=args.brightness,power=args.power)
+            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop,brightness=args.brightness,power=args.power,sensors=args.sensors)
         elif args.action=='run': launch(args.run)
         elif not collect(args.run): raise SystemExit(2)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.CalledProcessError) as error:

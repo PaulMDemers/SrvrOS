@@ -28,6 +28,16 @@ static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
 static struct battery_cache battery;
 static bool battery_metadata,air62_power;
 static struct smc_power_trace power_trace;
+/* Insert a short read sequence only between complete AC-bracketed battery
+ * samples. The same worker retains ownership of every SMC transaction. */
+enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO };
+static enum air_sensor_phase sensor_phase;
+static bool air_sensors,fan_ready;
+static const char *sensor_key(void) {
+    if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
+    if(sensor_phase==AIR_COUNT_INFO || sensor_phase==AIR_COUNT) return "FNum";
+    return "F0Ac";
+}
 static unsigned battery_key;
 static uint16_t battery_words[AC_END+1];
 static uint64_t battery_began,battery_generation;
@@ -175,13 +185,16 @@ static bool transaction_boundary(void) { return transport.phase==SMC_IDLE || tra
 static void fault(unsigned error) {
     if(battery_mode) {
         uint64_t f=lock();
-        power_trace.fault_key=battery_key+1;
+        if(air_sensors) {
+            snapshot.state=SRV_SMC_FAULT;snapshot.flags=0;snapshot.error=error;snapshot.failures++;
+        }
+        power_trace.fault_key=sensor_phase?AC_END+1+sensor_phase:battery_key+1;
         power_trace.fault_code=error;
         battery.value.state=BATTERY_SERVICE_FAULTED;
         battery.value.error=BATTERY_SERVICE_CONTAINMENT;
         working=false;unlock(f);
         console_printf("smc-battery: fault=%u key=%s metadata=%u phase=%u status=%x\n",
-            (uint64_t)error,battery_keys[battery_key].name,(uint64_t)battery_metadata,
+            (uint64_t)error,sensor_phase?sensor_key():battery_keys[battery_key].name,(uint64_t)battery_metadata,
             (uint64_t)transport.failed_phase,(uint64_t)transport.status);
         return;
     }
@@ -240,11 +253,49 @@ static void battery_reply(void) {
         if(power_trace.phase<3 && on_ac==(power_trace.phase!=1)) power_trace.phase++;
     }
     unlock(f);
-    due=timer_ticks()+150;
+    if(air_sensors && !power_trace.keyboard_checked) sensor_phase=AIR_COUNT_INFO;
+    else if(fan_ready) sensor_phase=AIR_FAN;
+    else due=timer_ticks()+150;
+}
+static void sensor_reply(void) {
+    const uint8_t *v=transport.result;
+    uint64_t f=lock();
+    snapshot.transactions++;
+    switch(sensor_phase) {
+    case AIR_COUNT_INFO:
+        sensor_phase=metadata(v,1,"ui8 ")?AIR_COUNT:AIR_LIGHT_INFO;
+        break;
+    case AIR_COUNT:
+        if(v[0]==1) { snapshot.fan_count=1;sensor_phase=AIR_FAN_INFO; }
+        else sensor_phase=AIR_LIGHT_INFO;
+        break;
+    case AIR_FAN_INFO:
+        fan_ready=metadata(v,2,"fpe2");
+        sensor_phase=fan_ready?AIR_FAN:AIR_LIGHT_INFO;
+        break;
+    case AIR_FAN:
+        snapshot.fan_millirpm=smc_fan_millirpm(v);
+        snapshot.sampled_us=timer_monotonic_us();snapshot.samples++;
+        snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;
+        sensor_phase=power_trace.keyboard_checked?AIR_BATTERY:AIR_LIGHT_INFO;
+        break;
+    case AIR_LIGHT_INFO:
+        /* LKSB is write-only. Only the key-info command is allowed here. */
+        power_trace.keyboard_checked=1;
+        power_trace.keyboard_attributes=v[5];
+        power_trace.keyboard_match=v[0]==2 && v[1]=='{' && v[2]=='l' && v[3]=='k' &&
+            v[4]=='b' && (v[5]&0x40) && !(v[5]&0x80);
+        sensor_phase=AIR_BATTERY;
+        break;
+    default: break;
+    }
+    if(sensor_phase==AIR_LIGHT_INFO && !fan_ready) snapshot.state=SRV_SMC_UNAVAILABLE;
+    if(sensor_phase==AIR_BATTERY) due=timer_ticks()+150;
+    unlock(f);
 }
 bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
     uint64_t f=lock();
-    if(!working || stopping || pro81 || snapshot.state!=SRV_SMC_ACTIVE || probe.state==SMC_PROBE_PENDING ||
+    if(!working || stopping || battery_mode || pro81 || snapshot.state!=SRV_SMC_ACTIVE || probe.state==SMC_PROBE_PENDING ||
 #ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
        keyboard_trial.state==SMC_KEYBOARD_PENDING || keyboard_trial.state==SMC_KEYBOARD_LOCKED ||
 #endif
@@ -496,7 +547,11 @@ static void step(void) {
         bool info=battery_mode?battery_metadata:stage==0 || stage==2 || stage==3;
         unsigned size=info?6:battery_mode?battery_keys[battery_key].size:stage==1?1:2;
         uint64_t now=timer_monotonic_us();
-        if(battery_mode && !info && battery_key==AC_BEGIN)battery_began=now;
+        if(sensor_phase) {
+            key=sensor_key();
+            info=sensor_phase!=AIR_COUNT && sensor_phase!=AIR_FAN;
+            size=info?6:sensor_phase==AIR_COUNT?1:2;
+        } else if(battery_mode && !info && battery_key==AC_BEGIN) battery_began=now;
         if(!smc_transport_begin(&transport,info,key,size,now)) { fault(0x100);return; }
     }
     int result=0;
@@ -508,6 +563,7 @@ static void step(void) {
     due=timer_ticks()+1;
     if(result<0) { fault(transport.error);return; }
     if(!result)return;
+    if(sensor_phase) { sensor_reply();return; }
     if(battery_mode) { battery_reply();return; }
     uint64_t f=lock();snapshot.transactions++;snapshot.last_status=transport.status;unlock(f);
     if((stage==0 && !metadata(transport.result,1,"ui8 ")) ||
@@ -569,6 +625,14 @@ bool smc_air62_battery_init(void) {
     air62_power=true;
     smc_start(true);
     return working;
+}
+bool smc_air62_sensors_init(void) {
+    if(initialized) return false;
+    air_sensors=true;
+    snapshot.state=SRV_SMC_STARTING;
+    if(smc_air62_battery_init()) return true;
+    snapshot.state=SRV_SMC_UNAVAILABLE;
+    return false;
 }
 void smc_power_trace_read(struct smc_power_trace *out) {
     uint64_t f=lock();

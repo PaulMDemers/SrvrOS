@@ -234,6 +234,10 @@ void gui_light_desktop(bool power_trial) {
         light_active=power_trial?SRV_LIGHT_POWER_TRIAL:SRV_LIGHT_DESKTOP;
     else light_active=0;
 }
+void gui_light_sensors(void) {
+    gui_light_desktop(true);
+    if(light_active) light_active=SRV_LIGHT_SENSOR_TRIAL;
+}
 struct gui_light_stats gui_light_stop(void) {
     light_active=false;
     return light_stats;
@@ -243,6 +247,13 @@ int64_t gui_brightness(uint64_t percent) {
     if(p && server_pid && process_pid(p)==server_pid) {
         if(percent==0 || (percent>=5 && percent<=100)) result=backlight_percent((unsigned)percent);
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
+        else if(light_active==SRV_LIGHT_SENSOR_TRIAL &&
+                (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
+            /* Physical key discovery only. Never issue an SMC command here. */
+            if(percent==SRV_LIGHT_KBD_DIM) light_stats.kbd_dim++;
+            else light_stats.kbd_raise++;
+            result=0;
+        }
         else if(light_active && (percent==SRV_LIGHT_DIM || percent==SRV_LIGHT_RAISE)) {
             bool dim=percent==SRV_LIGHT_DIM;
             if(dim) light_stats.dim++; else light_stats.raise++;

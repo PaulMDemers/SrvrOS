@@ -51,8 +51,9 @@ int main(int argc,char **argv) {
     s.tap_primary=2; s.tap_secondary=1; s.typing_suppressed=3;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"tap_typing_trial=INCOMPLETE\n"));
-    if(argc>1 && (!strcmp(argv[1],"--dump-light") || !strcmp(argv[1],"--dump-power"))) {
-        power_trial=power_started=power_stopped=!strcmp(argv[1],"--dump-power");
+    if(argc>1 && (!strcmp(argv[1],"--dump-light") || !strcmp(argv[1],"--dump-power") || !strcmp(argv[1],"--dump-sensors"))) {
+        sensor_trial=!strcmp(argv[1],"--dump-sensors");
+        power_trial=power_started=power_stopped=sensor_trial || !strcmp(argv[1],"--dump-power");
         trace=(struct smc_power_trace){.ac_samples=2,.battery_samples=1,.phase=3};
         power=(struct battery_service_status){.state=BATTERY_SERVICE_ACTIVE,.attempts=3,
             .flags=BATTERY_CACHE_FRESH|BATTERY_CACHE_VALID|BATTERY_CACHE_AC_PRESENT,
@@ -60,7 +61,14 @@ int main(int argc,char **argv) {
         regular_apps=light_trial=true;
         panel=(struct air62_pwm_sample){0,0,0xc0000000u,(2777u<<16)|1400,true,true,true};
         light=(struct backlight_trial){.initial_duty=1400,.final_duty=1389,.writes=2,.restored=true};
-        keys=(struct gui_light_stats){1,1,1,1};
+        keys=(struct gui_light_stats){1,1,1,1,1,1};
+        if(sensor_trial) {
+            trace.keyboard_checked=trace.keyboard_match=1;trace.keyboard_attributes=64;
+            sensor_end=4000000;
+            fan=(struct srv_smc_status){.state=3,.samples=3,.flags=1,.fan_count=1,.sampled_us=3000000,.fan_millirpm=1200000};
+            temps=(struct srv_thermal_status){.state=2,.samples=4,.flags=19,.cpu_model=69,
+                .sampled_us=3500000,.core_mc=49000,.package_mc=51000,.target_mc=100000};
+        }
         build_report("0123456789abcdef","fedcba9876543210",&s,"",10,0,1000,0);
         assert(!overflow && strstr(report,"brightness_trial=EXERCISED\n"));
         fwrite(report,1,used,stdout);return 0;

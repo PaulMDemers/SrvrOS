@@ -546,3 +546,33 @@ request and workspace metadata changed among pre-existing files. Archived
 the verified return, retaining the missing receipt as such. Verified Ubuntu
 EFI hashes and boot order, empty one-shot selection, installed image,
 brightness fallback and console recovery. The request is consumed.
+
+## Regular battery and attended sensor work
+
+Starting from `1e51f9743`, integration `cf3f14639`, unchanged pins. PR 616
+is separate Pro11,2 allocation work. Scope is normal Air6,2 SMC battery
+startup, CPU thermal sampling, read-only fan speed and keyboard light
+discovery. Keep one SMC owner and leave fan and charging controls alone.
+
+The normal Air6,2 desktop now starts the validated battery service after
+the diagnostic and capture paths. It is independent of brightness binding.
+The sensor trial requires the same exact battery identity and adds fan
+reads between complete AC-bracketed battery samples. It shares the existing
+CPU thermal service (Intel 06_45 stepping 1 on this Air). Ubuntu exposes
+one Exhaust fan, 1200–6500 RPM limits, CPU package and core temperatures,
+and a keyboard illumination LED with a 0–255 range.
+
+Use `tools/hardware_trackpad.py prepare --air62 --sensors --uuid 2E52-FFE0`
+for the v153 trial. Rehearse the exact stage on a disposable GPT workspace.
+Keep the charger and USB attached. Confirm AC and percentage, exercise F1
+and F2, then press F5 and F6. Check both key acknowledgments. Inspect
+System > Sensors for 15 seconds and note the CPU core, package and fan
+readings. Finish via the menu or F12 and wait for unmount and halt.
+
+The worker checks FNum, one fan, F0Ac metadata and fixed-point speed.
+LKSB discovery requests key information only. No keyboard illumination
+change is expected. The write-only key needs a proven current command
+and a restoration path before an attended adjustment. Fan control is
+unchanged. The sensor report checks repeated fresh CPU and RPM samples,
+fresh battery state, stopped SMC worker, LKSB metadata, key events and
+desktop exit. The separate AC cycle can be incomplete in this AC-only run.

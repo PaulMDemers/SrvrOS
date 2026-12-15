@@ -232,7 +232,12 @@ static void protocol_tests(void) {
     assert(gui_brightness(SRV_LIGHT_DIM)==50);
     gui_light_desktop(true);
     assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_POWER_TRIAL);
-    gui_light_stop();
+    assert(gui_brightness(SRV_LIGHT_KBD_DIM)==-1);
+    gui_light_sensors();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_SENSOR_TRIAL);
+    assert(!gui_brightness(SRV_LIGHT_KBD_DIM) && !gui_brightness(SRV_LIGHT_KBD_RAISE));
+    stats=gui_light_stop();
+    assert(stats.kbd_dim==1 && stats.kbd_raise==1 && stats.dim==0 && stats.raise==0);
     test_light=14;brightness_calls=2;
     assert(gui_pointer_config(0,0)==SRV_POINTER_AIR62_DEFAULTS);
     unsigned first_speed,first_options;

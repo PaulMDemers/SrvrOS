@@ -273,7 +273,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    bool light_trial,light_keys,power_trial;
+    bool light_trial,light_keys,power_trial,sensor_trial;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -3134,7 +3134,8 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
-    s.power_trial=ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL;
+    s.sensor_trial=ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL;
+    s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
     s.light_keys=s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
@@ -3214,7 +3215,7 @@ int main(int argc,char **argv) {
     else if(s.light_trial) {
         s.scene.automatic_test=1;
         strcpy(s.scene.notice,"F1 dim    F2 brighten    F12 finish trial and save report");
-        spawn_app(&s,DESK_APP_TEXT,s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
+        spawn_app(&s,DESK_APP_TEXT,s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
     }
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
@@ -3795,11 +3796,22 @@ int main(int argc,char **argv) {
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
             if(s.light_keys && !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
-               (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && key.usage==SRV_KEY_F12))) {
+               (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && key.usage==SRV_KEY_F12) ||
+                (s.sensor_trial && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&SRV_KEY_REPEAT) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F12) {
                     desk_log("air62-light: finish requested\n");
                     global_menu_action(&s,GLOBAL_EXIT);break;
+                }
+                if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
+                    bool down=key.usage==SRV_KEY_F5;
+                    if(gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE)==0) {
+                        desk_log("air62-sensors: received %s\n",down?"F5":"F6");
+                        snprintf(s.scene.notice,sizeof(s.scene.notice),
+                            "%s received    Keyboard light unchanged    F12 finish and save",down?"F5":"F6");
+                        desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
+                    }
+                    continue;
                 }
                 bool dim=key.usage==SRV_KEY_F1;
                 int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);

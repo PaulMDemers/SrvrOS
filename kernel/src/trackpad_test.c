@@ -24,6 +24,11 @@ static bool overflow;
 static bool measure_io,measure_policy,measure_scroll,regular_apps;
 #include <srvros/smc.h>
 #include <srvros/battery_service.h>
+#include <srvros/thermal.h>
+static struct srv_thermal_status temps;
+static struct srv_smc_status fan;
+static uint64_t sensor_end;
+static bool sensor_trial;
 static bool light_trial,power_trial,power_started,power_stopped;
 static struct smc_power_trace trace;
 static struct battery_service_status power;
@@ -188,6 +193,32 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         number("io_usb_bytes",io_stats.usb_bytes);
         number("io_usb_flushes",io_stats.usb_flushes);
     }
+    if(sensor_trial) {
+        bool cpu_fresh=temps.state==SRV_THERMAL_ACTIVE && temps.samples>=2 &&
+            sensor_end>=temps.sampled_us && sensor_end-temps.sampled_us<=3000000;
+        bool fan_fresh=fan.state==SRV_SMC_ACTIVE && fan.samples>=2 && (fan.flags&SRV_SMC_FAN_VALID) &&
+            sensor_end>=fan.sampled_us && sensor_end-fan.sampled_us<=3000000;
+        number("cpu_state",temps.state);number("cpu_model",temps.cpu_model);
+        number("cpu_samples",temps.samples);number("cpu_flags",temps.flags);
+        number("cpu_fresh",cpu_fresh);
+        /* Record signed Celsius values as magnitudes and explicit signs. */
+        number("core_mc",temps.core_mc<0?-temps.core_mc:temps.core_mc);
+        number("core_negative",temps.core_mc<0);
+        number("package_mc",temps.package_mc<0?-temps.package_mc:temps.package_mc);
+        number("package_negative",temps.package_mc<0);
+        number("target_mc",temps.target_mc);
+        number("fan_state",fan.state);number("fan_count",fan.fan_count);
+        number("fan_samples",fan.samples);number("fan_fresh",fan_fresh);
+        number("fan_millirpm",fan.fan_millirpm);number("fan_error",fan.error);
+        number("lksb_checked",trace.keyboard_checked);number("lksb_match",trace.keyboard_match);
+        number("lksb_attributes",trace.keyboard_attributes);
+        number("key_f5",keys.kbd_dim);number("key_f6",keys.kbd_raise);
+        unsigned required=SRV_THERMAL_CORE_VALID|SRV_THERMAL_PACKAGE_VALID|SRV_THERMAL_TARGET_VALID;
+        bool complete=cpu_fresh && temps.cpu_model==0x45 && (temps.flags&required)==required &&
+            fan_fresh && fan.fan_count==1 && power_stopped && (power.flags&BATTERY_CACHE_FRESH) &&
+            trace.keyboard_match && keys.kbd_dim && keys.kbd_raise && desktop_exit==0;
+        field("sensor_trial",complete?"EXERCISED":"INCOMPLETE");
+    }
     if(power_trial) {
         bool fresh=(power.flags&BATTERY_CACHE_FRESH)!=0;
         bool ac=(power.flags&BATTERY_CACHE_AC_PRESENT)!=0;
@@ -304,8 +335,14 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         if(light_trial) {
             panel=laptop_air62_brightness_start();
             if(power_trial) {
-                gui_light_desktop(true);
-                power_started=smc_air62_battery_init();
+                if(sensor_trial) {
+                    gui_light_sensors();
+                    thermal_init();
+                    power_started=smc_air62_sensors_init();
+                } else {
+                    gui_light_desktop(true);
+                    power_started=smc_air62_battery_init();
+                }
             } else gui_light_start();
         }
         desktop_exit=process_run_elf_args("/fat/bin/deskd",args)?0:-1;
@@ -314,6 +351,11 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
                 power_stopped=power_started && smc_quiesce();
                 smc_battery_status(&power);
                 smc_power_trace_read(&trace);
+                if(sensor_trial) {
+                    thermal_status(&temps);
+                    smc_status(&fan);
+                    sensor_end=timer_monotonic_us();
+                }
             }
             keys=gui_light_stop();
             if(panel.bound) {
@@ -447,7 +489,11 @@ void trackpad_test_boot(const char *cmdline) {
             light_trial=brightness==1;
             char power_run[17]; int battery=option(cmdline,"srvros.trackpad-power=",power_run);
             power_trial=battery==1;
-            if(battery<0 || (battery && (brightness!=1 || !equal(run,power_run))))
+            char sensor_run[17]; int sensors=option(cmdline,"srvros.trackpad-sensors=",sensor_run);
+            sensor_trial=sensors==1;
+            if(sensors<0 || (sensors && (battery!=1 || !equal(run,sensor_run))))
+                console_write("trackpad-test: invalid sensor trial identity\n");
+            else if(battery<0 || (battery && (brightness!=1 || !equal(run,power_run))))
                 console_write("trackpad-test: invalid battery trial identity\n");
             else if(brightness<0 || (brightness && (apps!=1 || !equal(run,light_run))))
                 console_write("trackpad-test: invalid brightness trial identity\n");
