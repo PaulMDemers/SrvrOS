@@ -1,5 +1,6 @@
 /* Opt-in physical capture. Completion requires human gestures, never simulation. */
 #include <srvros/trackpad_test.h>
+#include <srvros/display_profile.h>
 #include <srvros/xhci.h>
 #include <srvros/console.h>
 #include <srvros/keyboard.h>
@@ -19,6 +20,11 @@ static unsigned used;
 static bool overflow;
 static bool measure_io,measure_policy;
 static unsigned policy_options;
+static unsigned desktop_speed,desktop_options;
+
+static bool air62_speed_trial(bool board,const struct xhci_trackpad_capture *s) {
+    return board && s->pointer_enabled && !s->gestures_enabled;
+}
 static struct latency_stats io_stats;
 static bool equal(const char *a,const char *b) {
     while (*a && *a==*b) { a++; b++; }
@@ -116,6 +122,8 @@ static void build_report(const char *run,const char *release,const struct xhci_t
         bool exercised=coverage(s,keyboard) && desktop_exit==0 && s->pointer_motion &&
             s->pointer_buttons>=2 && !s->pointer_cancels && !s->pointer_queue_overflows;
         if (!s->gestures_enabled) {
+            number("desktop_start_speed",desktop_speed);
+            number("desktop_start_options",desktop_options);
             number("desktop_held_motion",s->held_motion);
             /* One click plus a separate press, movement while held, and release. */
             exercised=exercised && s->held_motion && s->pointer_buttons>=4 && !(s->pointer_buttons&1);
@@ -229,7 +237,14 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         append(args,&arglen,desktop_io?"--io-test ":policy?"--tap-typing-test":snapshot.gestures_enabled?"--gesture-test":"--trackpad-test");
         if (desktop_io) append(args,&arglen,run);
         if(desktop_io) { measure_io=true; latency_reset(); }
+        /* Limit the speed experiment to the Air6,2 pointer study. */
+        bool tune=air62_speed_trial(display_profile_is_air62_board(),&snapshot);
+        unsigned previous_speed,previous_options;
+        mouse_trackpad_get_settings(&previous_speed,&previous_options);
+        if (tune) mouse_trackpad_settings(4,SRV_POINTER_ACCELERATION);
+        mouse_trackpad_get_settings(&desktop_speed,&desktop_options);
         desktop_exit=process_run_elf_args("/fat/bin/deskd",args)?0:-1;
+        if (tune) mouse_trackpad_settings(previous_speed,previous_options);
         if(desktop_io) { latency_snapshot(&io_stats); latency_stop(); }
         while (keyboard_scan_char(&c)) {}
         xhci_trackpad_snapshot(&snapshot);

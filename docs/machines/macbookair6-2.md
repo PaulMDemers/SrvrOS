@@ -183,8 +183,17 @@ console recovery `f70946c32098ef3f` matched their backups. Eleven workspace
 files were unchanged. The request and metadata changed, and the report
 and completion marker were added.
 
-Operator confirmation of direction, speed, click targeting, window movement
-and release, and the final USB unmount and halt messages is pending.
+The operator reported very slow movement, about four full swipes to cross
+the screen. Speed is not accepted. Click targeting, window movement and
+release, and the final unmount and halt messages remain unconfirmed.
 The trial did not enable gesture recognition. Keep Ubuntu as default and
 preserve the console recovery entry. Check free EFI space before staging
 another release.
+
+## Pointer speed follow-up
+
+The v11 study used fixed speed 3 without acceleration. On the Air6,2 board
+only, repeat the same study at speed 4 with acceleration. Compare the number
+of swipes for a full crossing, fine aiming on Text size and title-bar drags.
+The trial records the initial settings and restores the previous settings
+on exit. Ordinary desktop settings and gesture trials are unchanged.

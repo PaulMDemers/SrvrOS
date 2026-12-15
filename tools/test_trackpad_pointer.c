@@ -50,7 +50,26 @@ static int timed_path(int dx,int dt,int steps,unsigned speed,bool accel) {
         trackpad_pointer_timed(&s,&f,true,false,now,speed,accel,true,&m);total+=m.dx;assert(!m.dy && !m.wheel_y); }
     return total;
 }
+static void air62_pointer_study(void) {
+    /* Model a swipe that previously crossed a quarter of 1440 pixels. */
+    for (int pressed=0;pressed<=1;pressed++) {
+        for (unsigned trial=0;trial<3;trial++) {
+            struct trackpad_pointer s={0}; struct trackpad_motion m;
+            struct apple_trackpad_frame f=frame(0,0,1,pressed);
+            int total=0;
+            for (int i=0;i<=36;i++) {
+                f.contacts[0].x=i*(trial==2?8:160);
+                trackpad_pointer_configured(&s,&f,false,false,1000000+i*10000,
+                    trial?4:3,trial?SRV_POINTER_ACCELERATION:0,&m);
+                assert(m.buttons==pressed && !m.dy && !m.tap_buttons);
+                total+=m.dx;
+            }
+            assert(total==(trial==0?360:trial==1?1350:22));
+        }
+    }
+}
 static void acceleration(void) {
+    air62_pointer_study();
     assert(timed_path(8,10000,40,3,true)==20); /* Precision below threshold. */
     assert(timed_path(160,10000,50,3,false)==500);
     assert(timed_path(160,10000,50,3,true)==1500);
