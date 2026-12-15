@@ -1,5 +1,24 @@
 # MacBookAir6,1 — local bring-up
 
+## First desktop return and startup correction (2026-12-15)
+
+Release `7483ae81812a1585` on `438f975cc`, session
+`session-000662b4b7453bd4-00`, returned automatically with
+`completed=NO`. The power receipt stopped at `stage=mapping`.
+All 16 temporary CPU mappings retired. There were zero wake, blitter,
+graphics table or display writes and zero desktop frames. The archived
+workspace files and both EFI payloads matched. Ubuntu returned with an
+empty GRUB next entry. The operator noticed an automatic restart.
+
+The boot log shows resident `/init` PID 1. Its registered address space
+conflicts with the desktop admission check for a sole kernel root.
+The first receipt grouped several checks together. It cannot exclude
+a second blocker. The corrected dedicated profile defers the reaper
+during this terminal capture and records the sole-root check before
+hardware qualification. It keeps the checks at mapping, launch and
+client teardown. The VM must show the deferred startup and sole root
+before the unsupported GPU refusal. Native presentation remains unverified.
+
 ## Bounded desktop integration (2026-12-15, awaiting native validation)
 
 The v18 Air trial runs `/fat/bin/deskd --air61-sweep` from the RAM image

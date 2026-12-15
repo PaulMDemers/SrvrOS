@@ -3357,7 +3357,20 @@ void kmain(void) {
         }
     }
 #endif
-    bool init_ready = boot_system_init_mode(cmdline, timer_running,
+    /* The normal reaper keeps its own CR3 until reboot. This terminal
+     * capture must have no other roots before and after the sole client. */
+#ifdef SRVROS_AIR61_DESKTOP
+    bool air61_preinit=cmdline_tokens_unique(cmdline) &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") &&
+        cmdline_has_token(cmdline,"srvros.capture=haswell-backing") &&
+        cmdline_has_token(cmdline,"srvros.hsw-bind=two-private") &&
+        cmdline_has_token(cmdline,"srvros.hsw-flip=desktop-and-return") &&
+        cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
+    if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
+#else
+    const bool air61_preinit=false;
+#endif
+    bool init_ready = !air61_preinit && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
     http_network_vm_enable(http_child_trial && init_ready && timer_running && cmdline_tokens_unique(cmdline) &&
@@ -3967,7 +3980,18 @@ void kmain(void) {
             console_write("hsw-firmware: ordinary-kernel refused\n");sampled=false;
 #endif
         }
-        if(automatic_hsw && started && init_ready && timer_running) {
+        bool hsw_ready=init_ready;
+#ifdef SRVROS_AIR61_DESKTOP
+        hsw_ready=false;
+        if(air61_preinit && started && timer_running) {
+            uint64_t flags;
+            __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+            hsw_ready=vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space());
+            __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+            console_printf("air61-client: preinit=1 sole_root=%u\n",(uint64_t)hsw_ready);
+        }
+#endif
+        if(automatic_hsw && started && hsw_ready && timer_running) {
 #ifdef SRVROS_AP_PROBE
             sampled=platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"),
                 cmdline_has_token(cmdline,"srvros.hsw-slots=observe"),

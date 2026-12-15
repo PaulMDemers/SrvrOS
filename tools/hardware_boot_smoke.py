@@ -1072,6 +1072,8 @@ def main():
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
                         if manifest['config_version'].startswith(('ram-usb-v3-hsw-','ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-')):assert result['source_version']==3
                         if manifest['config_version'].startswith('ram-usb-v18-hsw-'):
+                            assert 'init: deferred=air61-desktop' in exit_log and 'init: started pid=' not in exit_log
+                            assert 'air61-client: preinit=1 sole_root=1' in exit_log.splitlines()
                             assert 'srvros.hsw-bind=two-private srvros.hsw-flip=desktop-and-return' in exit_log
                             assert 'hsw-desktop:' not in exit_log and 'hsw-flip:' not in exit_log and 'hsw-bind:' not in exit_log
                         if manifest['config_version'].startswith('ram-usb-v17-hsw-'):
