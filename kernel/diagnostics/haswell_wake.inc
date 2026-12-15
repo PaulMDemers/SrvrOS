@@ -24,7 +24,8 @@ static bool hsw_wake_cache(struct x86_cache_snapshot *s);
 #else
 static uint32_t hsw_wake_read(unsigned off) {
  if(off==HSW_THREAD)return graphics_read(0x5c);
- bool allowed=off==HSW_REQ || off==HSW_ACK || off==HSW_ARB;
+ bool allowed=off==HSW_REQ || off==HSW_ACK;
+ for(unsigned i=0;i<HSW_EXTRA;i++)if(off==hsw_extra[i])allowed=true;
  for(unsigned i=0;i<4;i++)
   if(off-hsw_engines[i]>=0x30 && off-hsw_engines[i]<=0x3c && !(off&3))allowed=true;
  if(allowed)for(unsigned i=0;i<HSW_WAKE_MAPS;i++)
@@ -134,9 +135,11 @@ report:
    console_printf("hsw-engine: pass=%u base=%u tail=%u head=%u start=%u ctl=%u\n",
     (uint64_t)p,(uint64_t)hsw_engines[i],(uint64_t)w[4*i],(uint64_t)w[4*i+1],
     (uint64_t)w[4*i+2],(uint64_t)w[4*i+3]);
+  console_printf("hsw-bcs: pass=%u mode=%u active=%u instpm=%u state=%u batch=%u\n",
+   (uint64_t)p,(uint64_t)w[17],(uint64_t)w[18],(uint64_t)w[19],(uint64_t)w[20],(uint64_t)w[21]);
   console_printf("hsw-arb: pass=%u raw=%u\n",(uint64_t)p,(uint64_t)w[16]);
  }
- console_printf("hsw-power: v=1 stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=0 ownership=0\n",
+ console_printf("hsw-power: v=2 stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=0 ownership=0\n",
   stage,(uint64_t)maps,(uint64_t)retired,(uint64_t)uncertain,(uint64_t)r.writes,
   (uint64_t)r.acknowledged,(uint64_t)r.samples,(uint64_t)r.stable,(uint64_t)r.released,
   (uint64_t)restored,(uint64_t)r.req,(uint64_t)r.ack,(uint64_t)r.thread,

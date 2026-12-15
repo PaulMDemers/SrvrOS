@@ -1,5 +1,31 @@
 # MacBookAir6,1 — local bring-up
 
+## Temporary wake observed (2026-12-15)
+
+Release `c6cadb4e950a7d55` on `bafcbecb9` completed on this Air. First
+request/ACK pair 0/0, then 1/1 by poll 53. Release 0/0 on poll one.
+141 µs total, seven mappings retired, restoration verified. No display
+or GGTT writes. Both ARB_MODE samples were zero. Both sets of render,
+video and VEBOX queue words were zero. BCS remained enabled, CTL
+0xf001, head and tail 0x658. The 16 command pages at GGTT
+[0x1ef0000,0x1f00000) fall in the linear stolen prefix outside the
+display fence and both candidate slots. Preserve the queue and all its
+backing. Matching offsets do not establish parser or DMA retirement.
+
+The 1,025 external pages were reserved. All 12 full CPU copies and flushes
+completed within their sampled frames, maximum 4,660 µs. The firmware
+fields remained zero. Previous files, installed and independent payloads
+verified. Ubuntu returned with no queued selection.
+
+Use `tools/haswell_path_audit.py --wake` to bind queue extents to the same
+receipt. The next isolated probe samples BCS MI_MODE, ACTHD, INSTPM,
+BBSTATE and BBADDR twice on the existing read-only BCS page during
+the same bounded wake protocol. No queue control, commands, new mapping,
+display or GGTT writes. Preserve the Pro8,1 distinction between queue
+geometry and parser observations without importing its Gen6 write path.
+See Linux [engine registers](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_engine_regs.h#L10-L112)
+and [ring bases](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_reg.h#L230-L252).
+
 ## Incomplete first wake (2026-12-15)
 
 Release `61f3f47bce0b5700` on `10d3e0893` stopped during acquisition

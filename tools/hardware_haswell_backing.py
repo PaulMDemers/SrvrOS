@@ -440,7 +440,7 @@ def wake_observation(text):
         if not m or int(m[1]) >= 0xffffffff or (phase and (sample != rings or int(m[1]) != arb)):
             raise ValueError("unstable wake sample")
         rings,arb = sample,int(m[1])
-    m = re.fullmatch(r"hsw-power: v=1 stage=observed maps=7 retired=7 uncertain=0 writes=2 acked=1 "
+    m = re.fullmatch(r"hsw-power: v=[12] stage=observed maps=7 retired=7 uncertain=0 writes=2 acked=1 "
                      r"samples=2 stable=1 released=1 restored=1 req=0 ack=0 thread=([0-9]{1,10}) "
                      r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,5}) display_writes=0 ggtt_writes=0 ownership=0",rows[-1])
     if not m:
@@ -457,6 +457,25 @@ def wake_observation(text):
     first = [int(match[1]), int(match[2])]
     if on == 1 and first != [1, 1]:
         raise ValueError("inconsistent acquisition polls")
-    return dict(first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
+    # Initial v13 receipts predate the extended BCS observation.
+    parser = None
+    bcs = [row for row in lines if row.startswith("hsw-bcs")]
+    if bool(bcs) != rows[-1].startswith("hsw-power: v=2 "):
+        raise ValueError("BCS version mismatch")
+    if bcs:
+        if len(bcs) != 2:
+            raise ValueError("incomplete BCS samples")
+        for i,row in enumerate(bcs):
+            m = re.fullmatch(f"hsw-bcs: pass={i} " + r"mode=(\d{1,10}) active=(\d{1,10}) "
+                             r"instpm=(\d{1,10}) state=(\d{1,10}) batch=(\d{1,10})",row)
+            if not m or not lines.index(rows[4+i*5]) < lines.index(row) < lines.index(rows[5+i*5]):
+                raise ValueError("invalid BCS sample")
+            words = list(map(int,m.groups()))
+            if max(words) >= 0xffffffff or (i and words != previous):
+                raise ValueError("unavailable or unstable BCS sample")
+            previous = words
+        parser = dict(zip(("mode","active","instpm","state","batch"),words))
+        parser.update(idle_bit=bool(words[0]&512), stop_bit=bool(words[0]&256))
+    return dict(bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
                 released=True,restored=True,wake_writes=2,display_writes=0,ggtt_writes=0,
                 ownership=False,hardware_authority=False)

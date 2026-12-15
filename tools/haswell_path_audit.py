@@ -147,13 +147,58 @@ def review_preflight(text):
     return result
 
 
+def review_wake(text):
+    """Bind observed ring extents to the same boot's GGTT. Never grant a loan."""
+    from hardware_haswell_backing import wake_observation, physical_observation
+    result = review_preflight(text)
+    wake = wake_observation(text)
+    physical = physical_observation(text)
+    if not physical['reconstructed']:
+        raise ValueError('incomplete GGTT')
+    pre = result['preflight']
+    pre.update(engine_state_observed=True, wake=wake)
+    result['gt_swizzle'] = dict(arb_mode=wake['arb_mode'], bit5=wake['arb_bit5'])
+    pre['enabled_ranges'] = []
+    pre['parser_retired'] = False
+    for ring in wake['rings']:
+        if not ring['enabled']:
+            continue
+        # Gen7 RING_CTL_SIZE stores the queue size minus one page.
+        start = ring['start']
+        size = (ring['ctl'] & 0x1ff000) + 4096
+        end = start + size
+        if (start % 4096 or end > 1 << 31 or ring['tail'] & ~0x1ffff8 or ring['head'] & 3
+                or ring['tail'] >= size or (ring['head'] & 0x1ffffc) >= size):
+            raise ValueError('invalid enabled ring geometry')
+        pages = []
+        for first, stop, raw, step in physical['spans']:
+            for i in range(max(first, start // 4096), min(stop, end // 4096)):
+                word = raw + (i-first)*step
+                if not word & 1:
+                    raise ValueError('unmapped command page')
+                pages.append((word & 0xfffff000) | ((word & 0x7f0) << 28))
+        if len(pages) != size // 4096:
+            raise ValueError('incomplete command range')
+        pre['enabled_ranges'].append(dict(
+            engine=ring['base'], ggtt=[start,end], address_candidates=pages,
+            equal_offsets=ring['equal_offsets'], distinct=len(set(pages)) == len(pages),
+            inside_stolen_prefix=end <= physical['linear_pages'] * 4096,
+            overlaps_fence=start < pre['protected_ggtt'][1],
+            overlaps_slots=[start < slot + 1184*4096 and end > slot
+                            for slot in (320 << 20, 328 << 20)]))
+    result['prerequisites']['next_step'] = 'check-enabled-engine-parser-and-dma-lifetime'
+    return result
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exit-log', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--preflight', action='store_true',
                         help='Require complete paired GT and OpRegion evidence')
+    parser.add_argument('--wake', action='store_true',
+                        help='Also bind temporary wake and command queue ranges')
     args = parser.parse_args()
-    result = (review_preflight if args.preflight else audit)(args.exit_log.read_text())
+    result = (review_wake if args.wake else review_preflight if args.preflight else audit)(args.exit_log.read_text())
     args.output.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))

@@ -7,6 +7,9 @@
 enum { HSW_REQ=0xa188, HSW_ACK=0x130044, HSW_THREAD=0x13805c, HSW_ARB=0x4030,
        HSW_POLL_LIMIT=4096, HSW_WAIT_US=5000 };
 static const unsigned hsw_engines[4]={0x2000,0x12000,0x1a000,0x22000};
+/* ARB_MODE, then BCS MI_MODE, ACTHD, INSTPM, BBSTATE and BBADDR. */
+static const unsigned hsw_extra[]={HSW_ARB,0x2209c,0x22074,0x220c0,0x22110,0x22140};
+enum { HSW_EXTRA=sizeof hsw_extra/sizeof hsw_extra[0], HSW_WORDS=16+HSW_EXTRA };
 struct hsw_wake_io {
  bool (*identity)(void);
  uint32_t (*read)(unsigned);
@@ -14,7 +17,7 @@ struct hsw_wake_io {
  uint64_t (*now)(void);
 };
 struct hsw_wake_result {
- uint32_t words[2][17],req,ack,thread;
+ uint32_t words[2][HSW_WORDS],req,ack,thread;
  uint32_t first_req,first_ack,on_req,on_ack,on_thread;
  unsigned writes,samples,polls[2];
  bool acknowledged,released,stable;
@@ -72,9 +75,9 @@ static bool hsw_wake_run(struct hsw_wake_result *r,const struct hsw_wake_io *io)
  r->acknowledged=hsw_wake_wait(r,io,true);
  if(r->acknowledged) {
   for(unsigned p=0;p<2;p++) {
-   for(unsigned j=0;j<17;j++) {
+   for(unsigned j=0;j<HSW_WORDS;j++) {
     if(!hsw_wake_held(r,io))goto release;
-    unsigned offset=j<16?hsw_engines[j/4]+0x30+4*(j%4):HSW_ARB;
+    unsigned offset=j<16?hsw_engines[j/4]+0x30+4*(j%4):hsw_extra[j-16];
     uint32_t value=io->read(offset);
     if(value==UINT32_MAX)goto release;
     r->words[p][j]=value;
@@ -83,7 +86,7 @@ static bool hsw_wake_run(struct hsw_wake_result *r,const struct hsw_wake_io *io)
    r->samples++;
   }
   r->stable=true;
-  for(unsigned i=0;i<17;i++)if(r->words[0][i]!=r->words[1][i])r->stable=false;
+  for(unsigned i=0;i<HSW_WORDS;i++)if(r->words[0][i]!=r->words[1][i])r->stable=false;
  }
 release:
  /* Even if acknowledgement was lost, withdraw only our bit when the

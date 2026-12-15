@@ -38,6 +38,29 @@ class WakeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 wake_observation(text.replace(before,after))
 
+    def test_blitter_extent(self):
+        from haswell_path_audit import review_wake
+        text = self.capture(0).replace("base=139264 tail=0 head=0 start=0 ctl=0",
+            "base=139264 tail=1624 head=1624 start=32440320 ctl=61441")
+        report = review_wake(text)
+        ring, = report["preflight"]["enabled_ranges"]
+        self.assertEqual(ring["ggtt"], [0x1ef0000,0x1f00000])
+        self.assertEqual(len(ring["address_candidates"]),16)
+        self.assertFalse(any(ring["overlaps_slots"]) or ring["overlaps_fence"])
+        self.assertFalse(report["preflight"]["parser_retired"] or report["ownership"])
+        with self.assertRaises(ValueError):
+            review_wake(text.replace("start=32440320","start=32440321"))
+
+    def test_parser(self):
+        text = self.capture(0)
+        self.assertFalse(wake_observation(text)["bcs_parser"]["idle_bit"])
+        for changed in (text.replace("mode=0 active=", "mode=512 active=",1),
+                        text.replace("hsw-bcs:", "missing:",1),
+                        text.replace("hsw-bcs:", "missing:"),
+                        text.replace("batch=0","batch=4294967295")):
+            with self.assertRaises(ValueError):
+                wake_observation(changed)
+
     def test_enabled_stays_observational(self):
         result = wake_observation(self.capture(6))
         self.assertTrue(result["rings"][0]["enabled"])

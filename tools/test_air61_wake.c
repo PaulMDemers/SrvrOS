@@ -36,10 +36,11 @@ static uint32_t read_word(unsigned offset) {
  }
  assert(stores==1);
  if(offset==HSW_THREAD)return fault==THREAD_BUSY?7:0;
- unsigned i=reads++%17;
- assert(offset==(i==16?0x4030:hsw_engines[i/4]+0x30+4*(i%4)));
- if(fault==DRIFT && reads==34)return 32;
- if(fault==ONES && reads==1)return UINT32_MAX;
+ static const unsigned extra[]={0x4030,0x2209c,0x22074,0x220c0,0x22110,0x22140};
+ unsigned i=reads++%22;
+ assert(offset==(i>=16?extra[i-16]:hsw_engines[i/4]+0x30+4*(i%4)));
+ if(fault==DRIFT && reads==44)return 32;
+ if(fault==ONES && reads==22)return UINT32_MAX;
  if(fault==ENABLED && i==3)return 1;
  return i==2?0x2001000:0;
 }
@@ -52,7 +53,7 @@ int main(void) {
   assert(ok==(fault==GOOD || fault==DELAY || fault==LATE_REQ || fault==LATE_CLEAR || fault==ENABLED));
   assert(stores==r.writes && stores==(fault==BUSY || fault==OLD_ACK?0u:fault==IDENTITY_LOST?1u:2u));
   assert(r.released==(stores==2 && fault!=NO_RELEASE));
-  if(ok)assert(r.samples==2 && r.stable && reads==34);
+  if(ok)assert(r.samples==2 && r.stable && reads==44);
   if(fault==LATE_REQ)assert(!r.first_req && r.first_ack && r.on_req && r.polls[0]==2);
   if(fault==LATE_CLEAR)assert(r.polls[1]==2);
   if(fault==NO_REQ)assert(!reads && !r.on_req && r.on_ack && r.polls[0]==HSW_POLL_LIMIT);
