@@ -21,7 +21,7 @@ import hardware_boot as boot
 from virtio_gpu_present_smoke import ppm
 
 
-def exercise(vm, serial, ui, logs, output, regular, lid):
+def exercise(vm, serial, ui, logs, output, regular, lid, mark_drag):
     serial.settimeout(.15)
     started = time.monotonic()
     consumed = 0
@@ -157,9 +157,16 @@ def exercise(vm, serial, ui, logs, output, regular, lid):
             cursor[0] += 4
             cursor[1] += 1
             time.sleep(.11)
-        button(False)
         expected = 2 if flag == "present" else 1
+        if mark_drag:
+            ui.call("human-monitor-command", {"command-line": "sendkey spc"})
+            wait(f"pro81-mark: pass={number} drag={expected} active=1 left=1 ".encode())
+            time.sleep(.2)
+        button(False)
         wait(f"text-drag completed={expected}".encode())
+        if mark_drag:
+            ui.call("human-monitor-command", {"command-line": "sendkey spc"})
+            wait(f"pro81-mark: pass={number} drag={expected} active=0 left=0 ".encode())
         after = screen(f"moved-{number}")
         assert sum(a != b for a, b in zip(before, after)) > 3000
         click(33, 20)
@@ -179,7 +186,9 @@ def exercise(vm, serial, ui, logs, output, regular, lid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("release")
-    key = parser.parse_args().release
+    parser.add_argument("--mark-drag", action="store_true", help="exercise the Space marker during and after capture")
+    args = parser.parse_args()
+    key = args.release
     if not boot.RELEASE_RE.fullmatch(key):
         parser.error("Expected a release ID")
     source = boot.STAGE / key
@@ -197,6 +206,8 @@ def main():
     result = logs / "result.json"
     result.unlink(missing_ok=True)
     regular = mode[2] == "-regular"
+    if args.mark_drag and (regular or lid):
+        parser.error("--mark-drag requires --ehci-display-desktop")
     kernel = source / "srvros.elf" if regular else boot.ROOT / "build/kernel/srvros.elf"
     with tempfile.TemporaryDirectory(prefix="pro81-desktop-") as d:
         tmp = Path(d)
@@ -217,7 +228,7 @@ def main():
                 with connect_serial(port, 20) as serial:
                     ui = QMP(tmp / "qmp")
                     try:
-                        sessions = exercise(vm, serial, ui, logs, output, regular, lid)
+                        sessions = exercise(vm, serial, ui, logs, output, regular, lid, args.mark_drag)
                     finally:
                         ui.sock.close()
             finally:
@@ -225,7 +236,7 @@ def main():
                 stop_process(vm)
     result.write_text(json.dumps(dict(release=key, status="PASS", backend="virtio",
         initramfs_sha256=boot.digest(source / "initramfs.tar"), kernel_sha256=boot.digest(kernel),
-        sessions=sessions, lid_refusal_checked=lid), indent=2)+"\n")
+        sessions=sessions, lid_refusal_checked=lid, drag_markers_checked=args.mark_drag), indent=2)+"\n")
     print(result.read_text())
 
 

@@ -44,6 +44,64 @@ All 937 flips latched and the console handback passed.**
 
 ## Active scope
 
+### December 15 trackpad drag investigation
+
+Branch `device/macbookpro8-1/trackpad-drag` starts at `d485e18e6` after
+the tear-free merge. Investigate the EHCI button reports around title-bar
+releases on this Pro. Keep the standard desktop, gesture policy and release
+timing unchanged.
+
+[The report analyzer](../../tools/pro81_drag_report.py) matched eight
+of the ten releases in `0ae1afbe65f9c2fb` to raw button-up reports.
+The first three matches on the reopened desktop preceded a new press
+by 46,441, 167,965 and 79,406 µs. Four edges were omitted by the original
+32-edge limit. The report cannot show whether movement continued while
+the button was up. It cannot establish intent or justify delaying release.
+
+The attended `--ehci-display-desktop` trial now records up to 64 edges.
+For each complete release-to-press interval it counts valid intermediate
+reports with no contacts, multiple contacts or pointer movement. It also
+reports malformed frames and the longest sampling gap including the edges.
+The trace is opt-in and stores no contact positions. A single contact on
+every sample does not establish that it was the same finger throughout.
+The analyzer matches only unique primary releases within 25 ms of a
+desktop poll. Polls timestamp the start of a batch and can precede an
+event. It leaves ambiguous and unmatched releases unresolved.
+
+For a repeat, follow the Text checklist in both passes.
+If the window slips, press **Space** before the next click. In this trial
+only, Space marks whether deskd still sees an active drag and a held left
+button. Up to eight marks per pass are retained. Compare the reported
+pass and drag number with the release, contact counts and motion. Save
+the final USB report even if the checklist was incomplete.
+
+```sh
+make test-ehci test-pointer test-desktop-drag
+python3 tools/pro81_drag_report.py "$REPORT"
+```
+
+#### Native drag return
+
+On `95aa477bd51bd236` the operator reported no random drops. All four
+drags moved and ended with a unique matching hardware button release.
+There were no cancellations, omitted button edges or Space marks. Each
+release was followed by at least one zero-contact report before the next
+press. The shortest release-to-press interval was 1.18 seconds. The quick
+re-presses from the earlier run did not recur. Keep release timing unchanged
+and use this run as a baseline if the issue returns.
+
+The first session recorded 1,062 drag frames and scrolling in both
+directions. The window snapped, but the maximize/restore button count
+was zero. The first pass required two clicks on that button, so the
+checklist was incomplete and the reopen pass never started. Preserve the
+overall `REFUSED` result. All 1,905 display flips latched, display handback
+was verified and the input driver restored the trackpad mode.
+
+Ubuntu returned with the one-shot boot selection cleared. Of 1,154
+original workspace files, only `.srvros/meta` changed. The startup and
+final reports were added. The offline USB allocation check after this
+return is pending.
+
 ### December 14 tear-free display review
 
 `device/macbookpro8-1/tearfree` starts at `4af521f9f`. The first target is

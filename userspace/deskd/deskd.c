@@ -3197,8 +3197,8 @@ int main(int argc,char **argv) {
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
     if(battery_guided)strcpy(s.scene.notice,"1/3 Keep AC and USB connected. Waiting for three fresh battery readings.");
     if(pro81_present)strcpy(s.scene.notice,pro81_reopen ?
-        "Pass 2 of 2. Drag Text again, then choose Return to console to finish." :
-        "Pass 1 of 2. Follow the Text checklist, then choose Return to console.");
+        "Pass 2 of 2. If Text slips, press Space. Drag again, then Return to console." :
+        "Pass 1 of 2. If Text slips, press Space. Follow the Text checklist.");
     if(ehci_battery_trial)strcpy(s.scene.notice,"1/3 Keep the charger and USB connected. Battery percentage is from the SMC.");
     if(ehci_wifi_range)strcpy(s.scene.notice,"Connecting to Demers2.4. Wait for the move prompt.");
     if(wifi_lid_trial)strcpy(s.scene.notice,wifi_lid_settings?
@@ -3206,7 +3206,7 @@ int main(int argc,char **argv) {
         "Waiting for Demers2.4 before the first lid close.");
     else if(regular_lid_trial)strcpy(s.scene.notice,"Sleep 1 of 2. Close the lid for 25 seconds, then reopen it.");
     else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
-    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial)s.scene.automatic_test=1;
+    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)s.scene.automatic_test=1;
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
@@ -3303,7 +3303,7 @@ int main(int argc,char **argv) {
     bool wifi_lid_link_ready=false;
     bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
-    unsigned capture_starts=0,capture_releases=0,capture_edges=0,capture_cancels=0;
+    unsigned capture_starts=0,capture_releases=0,capture_edges=0,capture_cancels=0,drag_marks=0;
     int quit=0,failed=0,drag=-1,resize=-1,grabx=0,graby=0,pending_key=0,io_leaving=0;
     unsigned resize_edges=0;struct desk_rect resize_start={0},resize_last={0},drag_last={0},drag_restore={0};int resize_x=0,resize_y=0,drag_x=0,drag_y=0,drag_placed=0,drag_moved=0;
     uint64_t cursor_frames=0,drag_frames=0;
@@ -3766,6 +3766,18 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
+            /* The attended Pro trial can mark a perceived drop before
+             * re-grabbing. Leave the current capture and Text untouched. */
+            if(pro81_present && key.usage==SRV_KEY_SPACE && !(key.flags&SRV_KEY_CANCEL) &&
+                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
+                if((key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT) && drag_marks<8) {
+                    drag_marks++;
+                    desk_log("pro81-mark: pass=%u drag=%u active=%u left=%u us=%llu\n",
+                        pro81_reopen?2u:1u,capture_starts,(unsigned)(drag>=0),(unsigned)((buttons&MOUSE_LEFT)!=0),
+                        (unsigned long long)srv_monotonic_us());
+                }
+                continue;
+            }
             if(s.account_session && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT) &&
                 (key.modifiers&SRV_KEY_CTRL) && (key.modifiers&SRV_KEY_META) &&
                 !(key.modifiers&(SRV_KEY_SHIFT|SRV_KEY_ALT)) && key.usage==0x14) { /* HID Q */
