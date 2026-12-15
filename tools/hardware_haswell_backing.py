@@ -297,7 +297,7 @@ def copy_observation(text):
     ram = ram_observation(text)
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith("hsw-copy")]
-    start = next(i for i,line in enumerate(lines) if line.startswith("hsw-free:"))+1
+    start = _timing_start(lines)
     if any(line.startswith(("hsw-timing","hsw-flush")) for line in lines):
         _flush_rows(lines)
         start += 13
@@ -323,7 +323,7 @@ def flush_observation(text):
 
 def _flush_rows(lines):
     rows = [line for line in lines if line.startswith(("hsw-timing","hsw-flush"))]
-    start = next(i for i,line in enumerate(lines) if line.startswith("hsw-free:"))+1
+    start = _timing_start(lines)
     if (len(rows) != 13 or start+13 >= len(lines) or lines[start:start+13] != rows
             or not lines[start+13].startswith("hsw-copy:")):
         raise ValueError("missing or misplaced timing records")
@@ -344,3 +344,40 @@ def _flush_rows(lines):
     return dict(samples_us=samples, max_us=max(samples), mean_us=sum(samples)/12,
                 frame_delta=delta, window_us=window, estimated_period_us=window/delta,
                 crossed=crossed, gpu_writes=0, ownership=False, hardware_authority=False)
+
+def _timing_start(lines):
+    start = next(i for i,line in enumerate(lines) if line.startswith("hsw-free:"))+1
+    if any(line.startswith("hsw-gt") for line in lines):
+        _gt_rows(lines,start)
+        start += 1
+    return start
+
+
+def _gt_rows(lines,start):
+    rows = [line for line in lines if line.startswith("hsw-gt")]
+    if (len(rows) != 2 or lines[start] != rows[0] or start+15 >= len(lines)
+            or lines[start+15] != rows[1] or start+15 >= lines.index("laptop-capture: completed=yes")):
+        raise ValueError("misplaced GT preflight records")
+    values = []
+    for phase,row in enumerate(rows):
+        m = re.fullmatch(f"hsw-gt: v=1 phase={phase} " +
+                         r"request=([0-9]{1,10}) ack=([0-9]{1,10}) asls=([0-9]{1,10}) swsci=([0-9]{1,10}) "
+                         r"maps=4 retained=0 writes=0 ownership=0",row)
+        if not m:
+            raise ValueError("invalid GT preflight")
+        values.append(tuple(map(int,m.groups())))
+    if values[0] != values[1] or max(values[0]) >= 0xffffffff:
+        raise ValueError("unstable or invalid GT observation")
+    return values[0]
+
+
+def gt_observation(text):
+    """Read-only evidence. Zero endpoints do not exclude another requester."""
+    flush_observation(text)
+    lines = text.splitlines()
+    start = next(i for i,line in enumerate(lines) if line.startswith("hsw-free:"))+1
+    request,ack,asls,swsci = _gt_rows(lines,start)
+    if backing_result(text)["samples"][0]["endpoint"]["mmio_lo"] != 0xb0000004:
+        raise ValueError("wrong Air GT BAR")
+    return dict(request=request, ack=ack, asls=asls, swsci=swsci, maps=8,
+                both_zero=not (request or ack), writes=0, ownership=False, hardware_authority=False)

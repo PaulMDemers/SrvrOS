@@ -183,7 +183,17 @@ bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
     return pa!=0x11800000;
 }
 void platform_test_hsw_endpoint_start(void) {backing_reads=0;map_walks=0;}
+static unsigned gt_reads,gt_fault;
 uint32_t platform_test_hsw_read(unsigned off) {
+    if(hsw_gt_reg) {
+        assert(off==hsw_gt_reg && off==(gt_reads%2?INTEL_GT_ACK:INTEL_GT_REQUEST));
+        gt_reads++;
+        if(gt_fault==1 && gt_reads==2)return UINT32_MAX;
+        if(gt_fault==2 && gt_reads==3)return 1;
+        if(gt_fault==3 && gt_reads>=5)return 1;
+        if(gt_fault==4)hsw_vmm_unmap_fail=1;
+        return gt_fault==5?2:0;
+    }
     if(slot_fixture==2) {
         unsigned i=table_reads++ % HSW_ENTRIES;
         assert(off==0x200000+4*i);

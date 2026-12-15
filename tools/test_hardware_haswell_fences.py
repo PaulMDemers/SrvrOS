@@ -88,6 +88,35 @@ class SlotSurveyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(laptop_probe_volume="1234abcd", haswell_table=True)
 
+    def test_gt(self):
+        import subprocess
+        from hardware_haswell_backing import gt_observation
+        version = "ram-usb-v11-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-gt=observe",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-gt",boot.limine_config("a"*16,version.replace("v11-", "v10-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_gt=True)
+        adapter = boot.ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        text = subprocess.check_output([adapter,"gt"],text=True)
+        result = gt_observation(text)
+        self.assertTrue(result["both_zero"])
+        self.assertFalse(result["hardware_authority"])
+        busy = gt_observation(subprocess.check_output([adapter,"gt","5"],text=True))
+        self.assertFalse(busy["both_zero"])
+        self.assertFalse(busy["ownership"])
+        for before,after in (("phase=1 request=0","phase=1 request=1"),("ack=0 asls","ack=4294967295 asls"),
+                             ("maps=4 retained=0","maps=3 retained=0"),("phase=0 request","phase=1 request")):
+            self.assertIn(before,text)
+            with self.assertRaises(ValueError):
+                gt_observation(text.replace(before,after))
+        for fault in ("1","2","3","4"):
+            refused = subprocess.check_output([adapter,"gt",fault],text=True)
+            self.assertNotIn("completed=yes",refused)
+            if fault=="4":
+                self.assertIn("retained=1 writes=0 ownership=0",refused)
+
     def test_flush(self):
         import subprocess
         from hardware_haswell_backing import flush_observation

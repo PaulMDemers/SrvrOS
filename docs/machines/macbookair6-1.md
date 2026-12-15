@@ -1,5 +1,21 @@
 # MacBookAir6,1 — local bring-up
 
+## Private cache timing and read-only GT preflight (2026-12-15)
+
+Release `b047c930431453b8` on `892778a37` completed. All 12 alternating
+full copies and flushes finished without a counter transition. Mean 4,595 µs,
+worst 4,692 µs, observed interval 183,331 µs over 11 transitions. All three
+live mappings checked as write-back. The table comparisons, guards, release,
+workspace hashes and independent recovery verification passed. These times
+exclude composition and scanout. No frame was published to the panel.
+
+For v11 share the Intel GT preflight reader with a separate exact Air BAR
+gate. Bracket the private CPU trial with paired read-only observations of
+FORCEWAKE_MT and FORCEWAKE_ACK_HSW. See [i915 domain selection](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/intel_uncore.c#L2112-L2115)
+and [registers](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L1377).
+Do not request wake, follow the OpRegion, access engines or change any
+graphics mapping. Stable zero readings cannot establish exclusion.
+
 ## Private CPU copy return and cache timing (2026-12-15)
 
 Release `df2c09e57b83f7af` on `76387120e` completed with all 1,025

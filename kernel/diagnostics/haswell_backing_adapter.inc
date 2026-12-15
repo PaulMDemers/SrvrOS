@@ -71,14 +71,14 @@ static bool hsw_endpoint(void *ctx,struct hwb_endpoint *e) {
 /* v4 slots and v5 table only. Each Haswell GGTT entry is four bytes. The page window
  * covers just the current batch. Never read padding in its last page. */
 enum { HSW_SLOT_PAGES = 1056 + 128, HSW_SLOT0 = 0x250000, HSW_SLOT1 = 0x252000 };
-static unsigned hsw_slot_page, hsw_slot_words;
+static unsigned hsw_slot_page, hsw_slot_words, hsw_gt_reg;
 static bool hsw_map(void *ctx,uint32_t off) {
  (void)ctx;uint64_t existing,kernel=vmm_kernel_address_space();
  if(!hsw_result.count || hsw_result.count>HWB_PTES)return false;
  uint64_t first=(0x200000+(hsw_result.offset/4096)*4)&~4095ull;
  uint64_t last=(0x200000+(hsw_result.offset/4096+hsw_result.count)*4-1)&~4095ull;
  if(hsw_window_live || hsw_window_poison || !kernel || vmm_current_address_space()!=kernel ||
-    (off&4095) || (hsw_slot_page ? off!=hsw_slot_page : (off!=0x100000 && !(hsw_cpu_control && off==0x101000) && (off<first || off>last || off>=0x400000))) ||
+    (off&4095) || (hsw_gt_reg ? off!=(hsw_gt_reg&~4095u) : hsw_slot_page ? off!=hsw_slot_page : (off!=0x100000 && !(hsw_cpu_control && off==0x101000) && (off<first || off>last || off>=0x400000))) ||
     !hsw_config_valid() || !hsw_safe_range(gpu_base,0x400000,false) ||
     vmm_virt_to_phys_in_space(kernel,HWB_VA,&existing))return false;
  hsw_window_pa=gpu_base+off;
@@ -98,6 +98,7 @@ static bool hsw_unmap(void *ctx) {
 static bool hsw_read(void *ctx,uint32_t off,uint32_t *v) {
  (void)ctx;
  if(!hsw_window_live || hsw_window_poison || vmm_current_address_space()!=vmm_kernel_address_space() ||
+    (hsw_gt_reg && off!=hsw_gt_reg) ||
     (hsw_slot_page && off-hsw_slot_page>=4*hsw_slot_words) ||
     gpu_base+(off&~4095u)!=hsw_window_pa || (off&3) ||
     (hsw_window_pa==gpu_base+0x101000 && (!hsw_cpu_control || off!=0x101000)) ||
@@ -403,10 +404,12 @@ static bool hsw_ram_report(uint64_t candidate[2]) {
  return true;
 }
 #include "haswell_copy.inc"
-bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram,bool copy,bool flush) {
+#include "haswell_gt.inc"
+bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,bool table,bool route,bool physical,bool ram,bool copy,bool flush,bool gt) {
  hsw_cpu_control=cpu_control;hsw_linux_fences=linux_fences;
  hsw_result=(struct hwb_result){.status=2,.version=linux_fences?3:cpu_control?2:1,.fences=linux_fences?32:HWB_FENCES};
  console_write("hsw-backing-progress: exact Air6,1 read-only identity/config preflight\n");
+ if(gt && !flush)return false;
  if(flush && !copy)return false;
  if(copy && !ram)return false;
  if(ram && !physical)return false;
@@ -442,6 +445,7 @@ bool platform_haswell_backing_run(bool cpu_control,bool linux_fences,bool slots,
                    (uint64_t)HSW_EXTERNAL_FIRST,(uint64_t)hsw_external_pages());
     return false;
    }
+   if(gt)return hsw_gt_trial(runs);
    if(copy)return hsw_copy_trial(runs,flush);
    return true;
   }
