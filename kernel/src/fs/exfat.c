@@ -192,7 +192,7 @@ struct exfat_mount {
     bool used;
     bool ready;
     bool credential_mount;
-    bool boot_image;
+    bool boot_image,portable;
     uint64_t block_claim;
     struct exfat_volume volume;
     struct exfat_file_slot *file_blocks[EXFAT_MAX_FILES/EXFAT_NODE_BLOCK];
@@ -1741,7 +1741,7 @@ static bool mutation_end(struct mutation_scope *scope, bool ok) {
 static bool mutation_capacity(struct exfat_mount *mount, const char *path,
     uint64_t files, uint64_t dirs) {
     if (!mount) return false;
-    if (!path || !metadata_path_is_internal(mount, path)) {
+    if (!mount->portable && (!path || !metadata_path_is_internal(mount, path))) {
         char name[EXFAT_MAX_PATH];
         if (!metadata_directory_path(mount, name, sizeof(name))) return false;
         if (!vfs_lookup(name)) dirs++;
@@ -1759,7 +1759,7 @@ static bool mutation_capacity(struct exfat_mount *mount, const char *path,
 
 static bool reserve_mutation(struct exfat_mount *mount,const char *path,uint64_t files,uint64_t dirs) {
     if(!mutation_capacity(mount,path,files,dirs)) return false;
-    if(!path || !metadata_path_is_internal(mount,path)) {
+    if(!mount->portable && (!path || !metadata_path_is_internal(mount,path))) {
         char name[EXFAT_MAX_PATH];
         if(!metadata_directory_path(mount,name,sizeof(name))) return false;
         if(!vfs_lookup(name)) dirs++;
@@ -1772,7 +1772,7 @@ static bool reserve_mutation(struct exfat_mount *mount,const char *path,uint64_t
     uint64_t fh=mount->file_count-f,dh=mount->dir_count-d;
     bool ok=reserve_tables(mount,mount->file_count+(files>fh?files-fh:0),
         mount->dir_count+(dirs>dh?dirs-dh:0)) && vfs_reserve_nodes(files+dirs) &&
-        (metadata_syncing || reserve_metadata(mount,f+d+files+dirs));
+        (mount->portable || metadata_syncing || reserve_metadata(mount,f+d+files+dirs));
     if(!ok) console_write("exfat: node memory unavailable; mutation refused before writes\n");
     return ok;
 }
@@ -1924,7 +1924,7 @@ static bool exfat_sync_mount_metadata_impl(struct exfat_mount *mount) {
 }
 
 static bool exfat_sync_mount_metadata(struct exfat_mount *mount) {
-    if (!mount || metadata_syncing || mount->volume.image) return true;
+    if (!mount || mount->portable || metadata_syncing || mount->volume.image) return true;
     struct mutation_scope scope;
     if (!mutation_begin(mount, &scope, NULL, 0, 0,"metadata")) return false;
     return mutation_end(&scope, mutation_capacity(mount, NULL, 0, 0) &&
@@ -2037,7 +2037,7 @@ static bool parse_metadata_file(struct exfat_mount *mount, const char *path, boo
     return ok;
 }
 
-enum exfat_admission { EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH };
+enum exfat_admission { EXFAT_ADMIT_LEGACY, EXFAT_ADMIT_CLEAN, EXFAT_ADMIT_AUTH, EXFAT_ADMIT_MEDIA };
 
 static bool load_mount_metadata(struct exfat_mount *mount, enum exfat_admission admission) {
     bool clean = admission != EXFAT_ADMIT_LEGACY;
@@ -4557,6 +4557,7 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     mount->volume.device = device;
     mount->block_claim = claim;
     mount->boot_image = boot_image;
+    mount->portable = admission==EXFAT_ADMIT_MEDIA;
     remember_mountpoint(mount, mountpoint);
 
     if (!scan_root_directory(mount)) {
@@ -4581,8 +4582,18 @@ static bool mount_block_device(const char *mountpoint, struct block_device *devi
     if (mount->volume.write_blocked)
         console_printf("exfat: %s requires filesystem recovery or unsupported bitmap; writes disabled\n", mountpoint);
     struct block_device *parent = block_parent(device);
-    if (clean && (mount->volume.write_blocked || !block_device_online(device) ||
-        !device->write || !parent || !parent->flush || !load_mount_metadata(mount, admission))) {
+    /* Portable media must not import identities or create path-keyed
+     * .srvros sidecars. A managed disk belongs to its original workspace.
+     * Leave it read-only, including any pending recovery files. */
+    if (mount->portable) {
+        char directory[EXFAT_MAX_PATH];
+        if (!metadata_directory_path(mount,directory,sizeof directory) ||
+            name_conflicts(directory,NULL) || !device->write || !parent || !parent->flush)
+            mount->volume.write_blocked=true;
+    }
+    if (clean && (!block_device_online(device) || (!mount->portable &&
+        (mount->volume.write_blocked || !device->write || !parent || !parent->flush ||
+         !load_mount_metadata(mount, admission))))) {
         vfs_unregister_prefix(mountpoint);
         clear_mount(mount);
         return false;
@@ -4621,6 +4632,10 @@ bool exfat_mount_boot_image(const char *mountpoint, struct block_device *device)
     return device && !device->write &&
         mount_claimed_device(mountpoint, device, EXFAT_ADMIT_LEGACY, true);
 }
+bool exfat_mount_removable(const char *path, struct block_device *device) {
+    return mount_claimed_device(path,device,EXFAT_ADMIT_MEDIA,false);
+}
+
 bool exfat_mount_block_device_clean(const char *mountpoint, struct block_device *device) {
     return mount_claimed_device(mountpoint, device, EXFAT_ADMIT_CLEAN, false);
 }

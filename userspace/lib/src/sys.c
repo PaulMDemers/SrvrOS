@@ -301,6 +301,10 @@ long srv_statfs(const char *path, struct srv_fsinfo *info) {
     return srv_syscall2(SYS_STATFS, (long)srv_make_path(path, full, sizeof(full)), (long)info);
 }
 
+long srv_usb_volume(unsigned index, unsigned eject_generation) {
+    return srv_syscall2(SYS_USB_VOLUME,index,eject_generation);
+}
+
 long srv_get_mount_snapshot(struct srv_mount_snapshot *snapshot) {
     return srv_syscall2(SYS_MOUNT_SNAPSHOT, (long)snapshot, sizeof(*snapshot));
 }

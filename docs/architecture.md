@@ -54,6 +54,16 @@ general parallel filesystem mutation. USB transfer errors have bounded deadlines
 and quarantine/diagnostic paths. Tests independently read back persisted content;
 a successful write return alone is not the hardware acceptance criterion.
 
+After workspace selection, a kernel thread debounces root and hub port
+changes. It uses the existing xHCI control path to enumerate input devices,
+hubs and bulk-only disks under the I/O owner. On removal the event path
+cancels input and invalidates cached aliases immediately. Unmount, claim
+release and Disable Slot must finish before the worker can recycle a disk
+record or its DMA pages. Dedicated network and camera owners retain their
+own teardown paths. A new insertion receives a fresh generation even when
+the controller reuses a slot. Files uses that generation for paths and eject.
+See [removable media](usb-storage-2026-10-17.md#runtime-insertion-on-xhci).
+
 Desktop applications delegate blocking file/image work to separate workers.
 They report completion back to their event loops instead of waiting synchronously
 inside input handlers. Exit/cancellation must preserve ownership until in-flight

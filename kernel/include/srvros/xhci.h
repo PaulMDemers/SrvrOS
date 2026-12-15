@@ -256,6 +256,7 @@ void xhci_set_trackpad_pointer(bool enabled);
 void xhci_set_trackpad_gestures(bool enabled);
 /* Exclusive boot-owner entry: repeated calls preserve existing DMA records. */
 void xhci_init(void);
+void xhci_hotplug_start(void);
 /* Terminal CPU0/kernel-CR3 shutdown. Blocks admission immediately; retry false
  * after synchronous callers/provider callbacks unwind or unproven hardware halt.
  * True verifies R/S clear, halted controller and drained software event ring.
