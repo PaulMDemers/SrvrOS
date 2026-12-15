@@ -1034,3 +1034,24 @@ The desktop exited after 813 frames. Package temperature was 67 °C at
 the first sample and 63 °C at exit. Both SSD pages remained reserved.
 AHCI command list and receive engines stayed running in both samples.
 Wi-Fi stayed fenced, translation off, with no live request.
+
+### Panel self-refresh and precise range receipts
+
+The updated `--pro121-fences` observer retains its existing read set.
+Use `--require-psr` with the display validator for this revision. A complete
+scan with the Wi-Fi fence intact reports control and status after exact
+agreement before and after each of the two table walks. The decoder uses
+the [i915 eDP PSR status fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr_regs.h#L95-L117).
+State, link, timers, counters, auxiliary error, transmission and unknown
+bits are separate. Preserve the raw words. A nonzero status still vetoes
+the existing candidate field, even if the state field alone is idle.
+
+All ranges are half-open in 4096-byte pages. GPU offsets are relative to
+GGTT zero. Data offsets are relative to the start of graphics-reserved
+memory. No absolute physical address is emitted. The longest aligned run
+and the first 4160-page span that fits may differ. A missing range is
+`0..0`. Within the span the first 4000 pages are the image, the next
+128 are extra translations and the final 32 are alignment padding.
+These are numerical bounds even when reader or panel state blocks use.
+They do not establish ownership. No second-surface mappings, buffer
+writes, PSR transitions or page flips are enabled by these receipts.

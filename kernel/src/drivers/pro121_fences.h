@@ -12,6 +12,9 @@ struct pro121_window {
 struct pro121_layout {
     struct pro121_window windows[INTEL_BACKING_FENCES];
     unsigned enabled,primary,entries,usable,first,longest,readers,aux;
+    /* Evidence only. Graphics-memory offsets are relative to stolen_base. */
+    uint32_t psr_control,psr_status;
+    unsigned run_gpu,run_data,span_gpu,span_data;
     unsigned passes,maps,reads[2],retained,reason;
     uint64_t elapsed[2];
 };

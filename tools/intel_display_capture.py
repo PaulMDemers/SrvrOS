@@ -237,7 +237,45 @@ def pro121_fences(text, backing):
                 ownership_verified=False,flip_allowed=False)
 
 
-def pro121_session(text, release, require_ggtt=False, require_fences=False):
+def pro121_psr(text, scan):
+    """Decode stable Broadwell PSR and page offsets without granting ownership."""
+    lines=[line for line in text.splitlines() if line.startswith('pro121-psr:')]
+    if len(lines)!=2:
+        raise ValueError('expected one stable panel status and one range record')
+    status=re.fullmatch(r'pro121-psr: v=1 samples=4 control=(\d+) status=(\d+)',lines[0])
+    bounds=re.fullmatch(r'pro121-psr: run_gpu=(\d+)\.\.(\d+) run_data=(\d+)\.\.(\d+) '
+                        r'span_gpu=(\d+)\.\.(\d+) span_data=(\d+)\.\.(\d+) ownership=none',lines[1])
+    if not status or not bounds:
+        raise ValueError('malformed panel or range record')
+    ctl,raw=map(int,status.groups())
+    if (max(ctl,raw)>=0xffffffff or scan['aux']&6 != ((ctl>>31)<<1 | (4 if raw else 0))):
+        raise ValueError('panel status disagrees with fence guards')
+    rg,run_end,rd,rt,sg,se,sd,st=map(int,bounds.groups())
+    longest=scan['longest_run_pages']
+    span=scan['span_pages'] if longest>=scan['span_pages'] else 0
+    for gpu,end,data,top,size in ((rg,run_end,rd,rt,longest),(sg,se,sd,st,span)):
+        if not size and (gpu or end or data or top):
+            raise ValueError('nonempty range for absent run')
+        if size and (end-gpu!=size or top-data!=size or not data or top>scan['usable_limit_pages']
+                     or gpu%64 or end>65536 or any(gpu<w['end'] and w['first']<end
+                                                  for w in scan['windows'].values())):
+            raise ValueError('invalid GPU or graphics memory boundary')
+    if (scan['candidate_page'] and scan['candidate_page']!=sg
+            or span and (sg>rg or (sg==rg and sd!=rd)
+                         or (sg<rg and (se>rg or (sd<rt and rd<st))))):
+        raise ValueError('inconsistent first span and longest run')
+    # i915 intel_psr_regs.h, EDP_PSR_STATUS. Preserve all unknown bits.
+    fields=dict(state=raw>>29,link=(raw>>26)&3,max_sleep=(raw>>20)&31,count=(raw>>16)&15,
+                aux_error=bool(raw&0x8000),aux_sending=bool(raw&0x1000),
+                sending_idle=bool(raw&512),sending_tp2_tp3=bool(raw&256),
+                sending_tp1=bool(raw&16),idle_count=raw&15,unknown=raw&~0xedff931f)
+    return dict(control=ctl,status=raw,enabled=bool(ctl>>31),fields=fields,
+                run_gpu_pages=[rg,run_end],run_stolen_pages=[rd,rt],
+                span_gpu_pages=[sg,se],span_stolen_pages=[sd,st],
+                ownership_verified=False,flip_allowed=False)
+
+
+def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -253,7 +291,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False):
         raise ValueError('incomplete Pro12,1 observation')
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
-    scan=fences or require_fences or 'pro121-fences:' in text
+    psr=require_psr or 'pro121-psr:' in text
+    scan=psr or fences or require_fences or 'pro121-fences:' in text
     if scan or mode or require_ggtt or 'pro121-ggtt:' in text:
         if mode!=['srvros.pro121-ggtt=read-only']:
             raise ValueError('expected read-only Pro12,1 GGTT profile')
@@ -262,6 +301,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False):
         if fences!=['srvros.pro121-fences=read-only']:
             raise ValueError('expected read-only Pro12,1 fence profile')
         result['fence_observation']=pro121_fences(text,result['backing_observation'])
+        if psr:
+            result['psr_observation']=pro121_psr(text,result['fence_observation'])
     return result
 
 
@@ -271,14 +312,15 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-psr',action='store_true')
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

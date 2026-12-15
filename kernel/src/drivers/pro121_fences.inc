@@ -62,6 +62,10 @@ static void find_span(struct pro121_layout *out,const struct pro121_scan *scratc
     const uint32_t *state=scratch->state;
     const uint64_t end=state[39]&0xfff00000u,base=b->stolen_base;
     for(unsigned i=0;i<39;i++)if(state[i]!=(i?0u:0x98000400u))out->readers++;
+    /* All four guard samples agreed. Keep the conservative veto separate
+     * from the numerical layout, including when only link bits are set. */
+    out->psr_control=state[41];
+    out->psr_status=state[42];
     out->aux=(state[40]>>31) | ((state[41]>>31)<<1) | (state[42]?4u:0u);
     if(e->stolen_entry_type!=1 || e->stolen_entry_base>base ||
        e->stolen_entry_length<b->stolen_end-e->stolen_entry_base ||
@@ -82,10 +86,18 @@ static void find_span(struct pro121_layout *out,const struct pro121_scan *scratc
         last=pa;
         if(!run && (i%P121_ALIGN))continue;
         run++;
-        if(run>out->longest)out->longest=run;
-        if(run==P121_SPAN && out->reason==7) {
-            out->first=i+1-P121_SPAN;
-            out->reason=0;
+        if(run>out->longest) {
+            out->longest=run;
+            out->run_gpu=i+1-run;
+            out->run_data=index+1-run;
+        }
+        if(run==P121_SPAN && !out->span_gpu) {
+            out->span_gpu=i+1-run;
+            out->span_data=index+1-run;
+            if(out->reason==7) {
+                out->first=out->span_gpu;
+                out->reason=0;
+            }
         }
     }
 }

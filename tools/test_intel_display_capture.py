@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr
 
 
 class CaptureTests(unittest.TestCase):
@@ -51,6 +51,44 @@ class CaptureTests(unittest.TestCase):
             self.assertIn('complete=0',bad)
             with self.assertRaises(ValueError):
                 pro121_fences(bad,b)
+
+    def test_pro121_psr(self):
+        root=Path(__file__).resolve().parents[1]
+        exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
+        def fixture(mode):
+            text=subprocess.check_output([str(exe),'--pro121-fence-'+mode],text=True)
+            backing=pro121_backing(text,capture_result(text,pro121=True)['inherited_layout'])
+            return text,pro121_fences(text,backing)
+
+        text,scan=fixture('psr')
+        self.assertEqual(scan['reason'],6)
+        self.assertIsNone(scan['candidate_page'])
+        result=pro121_psr(text,scan)
+        self.assertEqual(result['run_gpu_pages'],[8704,16127])
+        self.assertEqual(result['run_stolen_pages'],[8705,16128])
+        self.assertEqual(result['span_gpu_pages'],[8704,12864])
+        self.assertEqual(result['span_stolen_pages'],[8705,12865])
+        self.assertFalse(result['enabled'] or result['flip_allowed'] or result['ownership_verified'])
+        self.assertEqual(result['fields']['state'],0)
+        self.assertEqual(result['fields']['link'],1)
+        self.assertEqual(pro121_psr(text.replace('status=67108864','status=67108896'),scan)['fields']['unknown'],32)
+        for old,new in [('samples=4','samples=3'),('status=67108864','status=0'),
+                        ('8704..12864','8640..12800'),('8705..12865','8706..12866'),
+                        ('8705..16128','8706..16129'),('8704..12864','8704..12863'),
+                        ('ownership=none','ownership=owned')]:
+            with self.assertRaises(ValueError):
+                pro121_psr(text.replace(old,new),scan)
+        with self.assertRaises(ValueError):
+            pro121_psr(text+text,scan)
+        busy=pro121_psr(*fixture('busy'))
+        self.assertTrue(busy['enabled'] and busy['fields']['aux_error'] and busy['fields']['aux_sending'])
+        self.assertEqual(busy['fields']['state'],3)
+        self.assertFalse(busy['flip_allowed'])
+        for mode in ('alias','reserved'):
+            self.assertEqual(pro121_psr(*fixture(mode))['span_gpu_pages'],[0,0])
+        drift=subprocess.check_output([str(exe),'--pro121-fence-psr-drift'],text=True)
+        self.assertIn('complete=0 reason=2',drift)
+        self.assertNotIn('pro121-psr:',drift)
 
     def test_pro121_ggtt(self):
         root=Path(__file__).resolve().parents[1]

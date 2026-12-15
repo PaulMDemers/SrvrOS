@@ -523,6 +523,7 @@ static void census_fault(unsigned e,unsigned i) {
 }
 #endif
 
+static bool psr_test,psr_drift,psr_busy;
 static bool fence_mode,fence_alias,fence_drift,fence_short,fence_reserved;
 static bool firmware_ok,clock_ok,alias,malformed,reporting,backing_mode,translation_gap,dma_unmap_fail;
 static struct pci_device devices[4];
@@ -953,19 +954,24 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
         if(handoff_drift && i==15)entry^=4096;
         *value=(uint32_t)(entry>>((off&4)?32:0));mmio_reads++;return true;
     }
+    if(psr_test && (off==0x6f800 || off==0x6f840)) {
+        *value=off==0x6f800?(psr_busy?0x80000000u:0):
+            psr_busy?0x64009000u:psr_drift && mmio_reads>800000?0x04000001u:0x04000000u;
+        mmio_reads++;return true;
+    }
     if(fence_mode && (off==0x1082c0 || (off<0x100000 && !intel_capture_offset_allowed(off)))) {
         *value=off==0x1082c0 && !fence_reserved?0x93f00007:0;
         mmio_reads++;return true;
     }
     if(pro121_tables && off>=0x100000) {
         uint64_t raw;
-        if(off<0x100100)raw=off<0x100008?((uint64_t)((fence_mode && !fence_short?33554432:16384000)-4096+79)<<32)|1:0;
+        if(off<0x100100)raw=off<0x100008?((uint64_t)((psr_test?35651584:fence_mode && !fence_short?33554432:16384000)-4096+79)<<32)|1:0;
         else {
             assert(off>=0x800000 && off<0x800000+(fence_mode?262144:4128)*8);
             unsigned i=(off-0x800000)/8;
             if(fence_alias && i==200000)i=8192;
             if(fence_drift && i==8192 && mmio_reads>800000)i++;
-            raw=fence_mode?(i<8192+4160?0x90001001ull+4096ull*i:0):i<4000?0x90000001ull+4096ull*i:0;
+            raw=fence_mode?(i<(psr_test?16127:8192+4160)?0x90001001ull+4096ull*i:0):i<4000?0x90000001ull+4096ull*i:0;
         }
         *value=(uint32_t)(raw>>((off&4)?32:0));mmio_reads++;return true;
     }
@@ -1059,6 +1065,9 @@ static void reset(void) {
 int main(int argc,char **argv) {
     if(argc==2 && (!strcmp(argv[1],"--pro121-ggtt") || !strncmp(argv[1],"--pro121-fence",14))) {
         fence_mode=strcmp(argv[1],"--pro121-ggtt")!=0;
+        psr_busy=!strcmp(argv[1],"--pro121-fence-busy");
+        psr_drift=!strcmp(argv[1],"--pro121-fence-psr-drift");
+        psr_test=psr_busy || psr_drift || !strcmp(argv[1],"--pro121-fence-psr");
         fence_alias=!strcmp(argv[1],"--pro121-fence-alias");
         fence_drift=!strcmp(argv[1],"--pro121-fence-drift");
         fence_short=!strcmp(argv[1],"--pro121-fence-short");
@@ -1071,7 +1080,7 @@ int main(int argc,char **argv) {
         assert(!attempted && !backing_attempted && !intel_display_probe_report());
         if(fence_mode) {
             assert(map_calls==unmap_calls);
-            if(!fence_drift && !fence_short) {
+            if(!fence_drift && !fence_short && !psr_drift) {
                 assert(mmio_reads==116+2*(3*4128+212)+2*(3*262144+298));
                 assert(map_calls==43+40+1024);
             }

@@ -430,6 +430,17 @@ static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capt
     }
     for(unsigned n=0;n<l.passes;n++)
         console_printf("pro121-fences: pass=%u us=%u reads=%u\n",(uint64_t)n,l.elapsed[n],(uint64_t)l.reads[n]);
+    if(complete && fenced()) {
+        /* Metadata only. No physical addresses, pixel reads or grants. */
+        console_printf("pro121-psr: v=1 samples=4 control=%u status=%u\n",
+            (uint64_t)l.psr_control,(uint64_t)l.psr_status);
+        unsigned span=l.span_gpu?P121_SPAN:0;
+        console_printf("pro121-psr: run_gpu=%u..%u run_data=%u..%u span_gpu=%u..%u span_data=%u..%u ownership=none\n",
+            (uint64_t)l.run_gpu,(uint64_t)(l.run_gpu+l.longest),
+            (uint64_t)l.run_data,(uint64_t)(l.run_data+l.longest),
+            (uint64_t)l.span_gpu,(uint64_t)(l.span_gpu+span),
+            (uint64_t)l.span_data,(uint64_t)(l.span_data+span));
+    }
     console_printf("pro121-fences: complete=%u reason=%u enabled=%u primary=%u entries=%u usable=%u longest=%u readers=%u aux=%u maps=%u retained=%u first=%u span=%u fenced=%u writes=0 ownership=none\n",
         (uint64_t)complete,(uint64_t)l.reason,(uint64_t)l.enabled,(uint64_t)l.primary,(uint64_t)l.entries,
         (uint64_t)l.usable,(uint64_t)l.longest,(uint64_t)l.readers,(uint64_t)l.aux,(uint64_t)l.maps,(uint64_t)l.retained,
