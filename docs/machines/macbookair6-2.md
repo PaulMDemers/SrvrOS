@@ -303,3 +303,26 @@ Require both tap types, a separate physical secondary press, filtered typing
 frames and the prior scroll and drag checks. Ask about false clicks, drift
 and recovery after typing before judging usability. Physical presses can
 override typing suppression. Normal desktop preferences remain unchanged.
+
+## Physical tap and typing return (2026-12-15)
+
+Run `cc2a1a31487b174d`, release `267eff9fcc72fa4f`, source `1abc73fb7`.
+The launcher receipt was absent. The standard collector declined the run.
+Recovered the matching report separately using the archived installation
+boot ID, changed Ubuntu boot ID, consumed USB request, device identity,
+CRC and completion marker. Verified the installed and recovery images
+against their backups. Only the request and workspace metadata changed
+among existing files. The report and completion marker were added.
+Ubuntu was current and first with no pending one-shot.
+
+Speed 4 and options 15 were active. The desktop recorded 2 primary taps,
+11 secondary taps, 1 physical secondary press and 144 typing-filter frames.
+There were 1,316 motion events, 330 held-motion events, 10 button edges
+and no cancellations or queue overflows. Keyboard and desktop exit passed.
+Sample replay with modeled gestures passed. The operator reported good
+overall behavior and did not see the final unmount or halt messages.
+
+Combined coverage remains incomplete. Three scroll events included only
+one negative and zero positive vertical events. Repeat both directions
+over the numbered lines before Escape and watch for unintended taps.
+Keep the previous v12 scrolling result separate from this run.
