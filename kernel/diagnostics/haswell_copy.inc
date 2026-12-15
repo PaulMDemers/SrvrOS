@@ -56,6 +56,9 @@ static bool hsw_copy_pixels(uint32_t *p[3],uint64_t *full_us) {
 }
 
 #include "haswell_flush.inc"
+#ifdef SRVROS_AIR61_REHEARSE
+static uint64_t rh_pa;
+#endif
 static bool hsw_copy_trial(const uint64_t candidate[2],bool flush) {
  uint64_t pa[3]={candidate[0],candidate[1],candidate[1]+0x800000},us=0;
  uint32_t *p[3];
@@ -90,13 +93,21 @@ static bool hsw_copy_trial(const uint64_t candidate[2],bool flush) {
  if(!hsw_copy_recheck())goto refuse;
  for(unsigned k=0;k<3;k++)
   if(!pmm_frames_have_tag(pa[k],HSW_SLOT_PAGES,PMM_FRAME_DMA))goto refuse;
+#ifdef SRVROS_AIR61_REHEARSE
+ if(!flush || rh_pa || !hsw_writeback(pa,p))goto refuse;
+ hsw_flush_surface(p[0]);
+ rh_pa=pa[0];
+#endif
  for(unsigned k=0;k<3;k++) {
+#ifdef SRVROS_AIR61_REHEARSE
+  if(!k)continue; /* The first allocation stays pinned through reset. */
+#endif
   pmm_free_frame_range(pa[k],HSW_SLOT_PAGES);
   held--;
  }
  ok=true;
- console_printf("hsw-copy: v=1 a=%u b=%u src=%u full_us=%u tiles=1056,1056,4,5,1 guards=3 matched=2 released=3 gpu_writes=0 ownership=0\n",
-                pa[0],pa[1],pa[2],us);
+ console_printf("hsw-copy: v=1 a=%u b=%u src=%u full_us=%u tiles=1056,1056,4,5,1 guards=3 matched=2 released=%u gpu_writes=0 ownership=0\n",
+                pa[0],pa[1],pa[2],us,(uint64_t)(3-held));
 refuse:
  if(!ok)console_printf("hsw-copy: REFUSED stage=%s held=%u gpu_writes=0 ownership=0\n",stage,(uint64_t)held);
  return ok;

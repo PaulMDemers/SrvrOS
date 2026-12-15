@@ -3964,6 +3964,9 @@ void kmain(void) {
             extern bool air61_wake_once(void);
             sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
 #ifdef SRVROS_AIR61_PARK_ONCE
+#ifdef SRVROS_AIR61_REHEARSE
+                cmdline_has_token(cmdline,"srvros.hsw-bind=rehearse-one") &&
+#endif
                 cmdline_has_token(cmdline,"srvros.hsw-bcs=disable-idle-once") &&
 #endif
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&

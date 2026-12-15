@@ -53,7 +53,7 @@ static void hsw_request_bit(bool on) {
 #ifdef SRVROS_AIR61_PARK_ONCE
 static unsigned mock_disables,mode_reads,active_reads;
 static void hsw_disable_bcs(void) {
- assert(wake_stores==1 && wake_mapped==255 && !mock_disables && park_attempts==1);
+ assert(wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && !mock_disables && park_attempts==1);
  mock_disables++;
 }
 #endif
@@ -78,3 +78,27 @@ static uint32_t hsw_wake_read(unsigned off) {
  return wake_fault==6 && off==0x203c;
 #endif
 }
+#ifdef SRVROS_AIR61_REHEARSE
+static uint32_t rh_mock[RH_PAGES];
+static unsigned rh_fault,rh_calls;
+static uint32_t rh_read(unsigned i) {
+ assert(i<RH_PAGES && wake_stores==1 && wake_mapped==2047 && mock_disables==1);
+ if((rh_fault==1 && !rh_calls && i==5) ||
+    (rh_fault==2 && rh_calls==1025) || (rh_fault==4 && rh_calls==RH_PAGES+1) ||
+    (rh_fault==6 && rh_flushes==1 && i==10))return UINT32_MAX;
+ return rh_mock[i];
+}
+static void rh_store(unsigned i,uint32_t word) {
+ assert(i<RH_PAGES && wake_stores==1 && wake_mapped==2047 && mock_disables==1);
+ assert(rh_pin_ok() && park_verified==2);
+ if(rh_calls<RH_PAGES)assert(i==rh_calls && word==0x10000001+4096*i && !rh_flushes);
+ else assert(i==2*RH_PAGES-1-rh_calls && word==0x8da00001 && rh_flushes==1);
+ rh_calls++;
+ rh_mock[i]=word;
+}
+static bool rh_invalidate(void) {
+ assert(rh_calls==RH_PAGES*(rh_flushes+1) && rh_flushes<2);
+ for(unsigned i=0;i<RH_PAGES;i++)assert(rh_mock[i]==(rh_flushes?0x8da00001:0x10000001+4096*i));
+ return rh_fault!=(rh_flushes?5u:3u);
+}
+#endif

@@ -83,6 +83,10 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_PARK_ONCE
   if(argc==3 && !strcmp(argv[2],"10"))wake_fault=10;
 #endif
+#ifdef SRVROS_AIR61_REHEARSE
+  rh_fault=wake_fault;
+  wake_fault=0;
+#endif
   fw_fault=0;
 #endif
   if(op) {
@@ -105,7 +109,11 @@ int main(int argc,char **argv) {
     if(gt) {
      assert(!hsw_gt_map(NULL,0x2000));
      assert(hsw_gt_trial(runs,op)==((!gt_fault || gt_fault==5) && (!fw_fault || fw_fault==6)));
+#ifdef SRVROS_AIR61_REHEARSE
+     assert(allocated_mask==1 && !hsw_window_poison);
+#else
      assert(!allocated_mask && hsw_window_poison==(gt_fault==4 || fw_fault==4));
+#endif
      if(gt_fault && gt_fault!=5)return 0;
      if(fw_fault && fw_fault!=6) {
       if(fw_fault==1 || fw_fault==2 || fw_fault==5)assert(!fw_reads);
@@ -115,8 +123,12 @@ int main(int argc,char **argv) {
      assert(gt_reads==8 && !hsw_gt_reg);
     } else assert(hsw_copy_trial(runs,flush)==(!flush_fault && (!copy_fault || copy_fault==8)));
     if(flush_fault){assert(allocated_mask==7);return 0;}
+#ifdef SRVROS_AIR61_REHEARSE
+    assert(flush_calls==13 && cache_checks==3 && allocated_mask==1);
+#else
     if(flush)assert(flush_calls==12 && cache_checks==2);
     assert(allocated_mask==(copy_fault==1?1u:(copy_fault==2 || copy_fault==3)?7u:0u));
+#endif
     if(copy_fault && copy_fault!=8)return 0;
     assert(table_reads==4*HSW_ENTRIES && hsw_vmm_maps==hsw_vmm_unmaps);
    }
@@ -135,6 +147,19 @@ int main(int argc,char **argv) {
    hsw_snapshot[0]=hsw_snapshot[0x1ef0];
    assert(!hsw_park_pages());
    hsw_snapshot[0]=old;
+#ifdef SRVROS_AIR61_REHEARSE
+   for(unsigned i=0;i<RH_PAGES;i++)rh_mock[i]=hsw_snapshot[RH_FIRST+i];
+   if(rh_fault==7)hsw_slots[0][0]^=4096;
+   assert(air61_wake_once()==!rh_fault);
+   assert(!air61_wake_once() && allocated_mask==1);
+   if(rh_fault==7) {assert(!wake_stores && !rh_calls);return 0;}
+   if(rh_fault) {
+    const unsigned counts[]={0,0,1025,RH_PAGES,RH_PAGES+1,2*RH_PAGES,RH_PAGES};
+    assert(rh_calls==counts[rh_fault] && wake_stores==1 && wake_mapped==2047);
+    return 0;
+   }
+   assert(rh_done && rh_calls==2*RH_PAGES && rh_flushes==2 && !wake_mapped && wake_stores==2);
+#else
    assert(air61_wake_once()==!wake_fault);
    assert(!air61_wake_once());
    assert(mock_disables==(!wake_fault || wake_fault==5 || wake_fault==9));
@@ -142,6 +167,7 @@ int main(int argc,char **argv) {
    else assert(wake_stores==((wake_fault==1 || wake_fault==4)?0u:2u) && !wake_mapped);
    if(wake_fault)return 0;
    assert(park_verified==2 && !wake_mapped && fw_reads==52);
+#endif
 #else
    assert(air61_wake_once()==(!wake_fault || wake_fault==6));
    assert(!air61_wake_once());

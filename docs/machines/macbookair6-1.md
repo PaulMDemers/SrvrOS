@@ -1,5 +1,33 @@
 # MacBookAir6,1 — local bring-up
 
+## BCS parked and off-screen rehearsal scope (2026-12-15)
+
+Release `034e4828c799300f` on `1f2b1551c` completed. Both idle samples
+agreed at 0x760. One BCS control store, two verified disabled observations,
+FIFO 63, debug zero. Wake polls 54/1, transaction 423 µs. All eight
+temporary mappings retired. Display, GGTT and firmware comparisons
+passed. 1,026 external pages reserved. Maximum private CPU copy and
+flush 4,674 µs over 12 iterations. The prior files, installed and
+independent payloads verified and the GRUB next entry cleared.
+
+Operator approved **only a mapping rehearsal** beyond the v14 trial.
+Use an isolated v15 image. Assume cooperative firmware and no hidden
+DMA clients. Hold the first private allocation until reset, including
+its 128 CPU guard pages. No scanout programming. Check the full table
+and both initial slot observations. Under the same park and wake, replace
+only the 1,056 inherited page-zero aliases beginning at 320 MiB, using
+low uncached present entries. Check parked state and display throughout.
+Compare each old and new value, invalidate, verify the range, restore in
+reverse, invalidate again and verify. Compare the full 524,288 entries
+after releasing wake. An uncertain transition halts without retry.
+A posting read cannot prove translation retirement. Never free exposed
+memory or infer flip authority.
+
+See i915 [Haswell PTE encoding](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_ggtt.c#L1319-L1329),
+[Gen6+ invalidate](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_ggtt.c#L181-L188)
+and [register offsets](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L1359-L1360).
+Use the current Pro8,1 bind/restore pattern with Haswell-specific PTEs.
+
 ## First BCS disable refused before store (2026-12-15)
 
 Release `7bd7947274032fb0` on `79c431342` returned incomplete. Both

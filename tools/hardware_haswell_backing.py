@@ -303,8 +303,10 @@ def copy_observation(text):
         start += 13
     if len(rows) != 1 or lines[start:start+1] != rows or start >= lines.index("laptop-capture: completed=yes"):
         raise ValueError("missing or misplaced CPU copy result")
+    retained = any(line.startswith("hsw-power: v=4 ") for line in lines)
+    release_count = 2 if retained else 3
     match = re.fullmatch(r"hsw-copy: v=1 a=([0-9]{1,10}) b=([0-9]{1,10}) src=([0-9]{1,10}) full_us=([0-9]{1,12}) "
-                         r"tiles=1056,1056,4,5,1 guards=3 matched=2 released=3 gpu_writes=0 ownership=0",rows[0])
+                         f"tiles=1056,1056,4,5,1 guards=3 matched=2 released={release_count} gpu_writes=0 ownership=0",rows[0])
     if not match:
         raise ValueError("invalid CPU copy result")
     a,b,src,elapsed = map(int,match.groups())
@@ -312,7 +314,7 @@ def copy_observation(text):
             or ram["tags"]["reserved"] != ram["external_pages"] or not 0x80000000 <= ram["external_range"][0] < 1 << 32):
         raise ValueError("CPU buffers disagree with allocator evidence")
     return dict(buffers=[a,b], source=src, two_full_copies_us=elapsed, tile_counts=[1056,1056,4,5,1],
-                released=3, gpu_writes=0, hardware_authority=False, ownership=False)
+                released=release_count, gpu_writes=0, hardware_authority=False, ownership=False)
 
 
 def flush_observation(text):
@@ -440,11 +442,15 @@ def wake_observation(text):
         if not m or int(m[1]) >= 0xffffffff or (phase and (sample != rings or int(m[1]) != arb)):
             raise ValueError("unstable wake sample")
         rings,arb = sample,int(m[1])
-    parked = rows[-1].startswith("hsw-power: v=3 ")
+    rehearsal = rows[-1].startswith("hsw-power: v=4 ")
+    parked = rehearsal or rows[-1].startswith("hsw-power: v=3 ")
     profile = "v=3 stage=observed maps=8 retired=8" if parked else "v=[12] stage=observed maps=7 retired=7"
+    if rehearsal:
+        profile = "v=4 stage=observed maps=11 retired=11"
+    writes = 2112 if rehearsal else 0
     m = re.fullmatch("hsw-power: " + profile + r" uncertain=0 writes=2 acked=1 "
                      r"samples=2 stable=1 released=1 restored=1 req=0 ack=0 thread=([0-9]{1,10}) "
-                     r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,5}) display_writes=0 ggtt_writes=0 ownership=0",rows[-1])
+                     r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,5}) display_writes=0 ggtt_writes=" + str(writes) + " ownership=0",rows[-1])
     if not m:
         raise ValueError("wake handback")
     thread,on,off,elapsed = map(int,m.groups())
@@ -495,6 +501,21 @@ def wake_observation(text):
                 or [parser[k] for k in ("mode","active","instpm","state","batch")] != [512,pos,0,0,0]):
             raise ValueError("unverified BCS disable")
         parking = dict(position=pos,control=0xf000,verified=2,fifo=int(m[1]),command_submission=False,dma_retired=False)
-    return dict(parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
-                released=True,restored=True,wake_writes=2,display_writes=0,ggtt_writes=0,
+    binding = None
+    bind_rows = [row for row in lines if row.startswith("hsw-bind")]
+    if bool(bind_rows) != rehearsal:
+        raise ValueError("mapping profile mismatch")
+    if rehearsal:
+        copy = copy_observation(text)
+        pa = copy["buffers"][0]
+        if (copy["released"] != 2 or pa & 0x7fffff or not 0x10000000 <= pa <= 0x80000000 - 1184*4096
+                or bind_rows != ["hsw-bind-progress: one off-screen mapping and restore, no flip",
+                                 f"hsw-bind: v=1 base=335544320 pa={pa} bound=1056 restored=1056 "
+                                 "invalidations=2 checked=1 retained=1 display_writes=0"]
+                or not lines.index(park_rows[0]) < lines.index(bind_rows[0]) < lines.index(bind_rows[1]) < lines.index(park_rows[1])):
+            raise ValueError("incomplete mapping restoration")
+        binding = dict(offset=320<<20,physical=pa,pages=1056,restored=True,invalidations=2,
+                       retained_until_reset=True,translation_retirement_proven=False)
+    return dict(binding=binding,parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
+                released=True,restored=True,wake_writes=2,display_writes=0,ggtt_writes=writes,
                 ownership=False,hardware_authority=False)

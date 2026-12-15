@@ -6,11 +6,17 @@
 static const unsigned hsw_wake_pages[]={0xa000,0x130000,0x2000,0x12000,0x1a000,0x22000,0x4000
 #ifdef SRVROS_AIR61_PARK_ONCE
  ,0x120000
+#ifdef SRVROS_AIR61_REHEARSE
+ ,HSW_SLOT0,HSW_SLOT0+4096,0x101000
+#endif
 #endif
 };
 static bool hsw_writable(unsigned i) {
 #ifdef SRVROS_AIR61_PARK_ONCE
  if(i==5)return true;
+#ifdef SRVROS_AIR61_REHEARSE
+ if(i>=8 && i<=10)return true;
+#endif
 #endif
  return i==0;
 }
@@ -77,7 +83,11 @@ static bool hsw_wake_route(void) {
 }
 #ifdef SRVROS_AIR61_PARK_ONCE
 #include "haswell_park.inc"
+#ifdef SRVROS_AIR61_REHEARSE
+#define HSW_VERSION "4"
+#else
 #define HSW_VERSION "3"
+#endif
 #else
 #define HSW_VERSION "2"
 #endif
@@ -101,6 +111,11 @@ bool air61_wake_once(void) {
  stage="command-pages";
  if(!hsw_park_pages())goto report;
  console_write("hsw-park-progress: checking idle blitter for one disable until reset\n");
+#endif
+#ifdef SRVROS_AIR61_REHEARSE
+ stage="rehearsal";
+ if(!rh_ready())goto report;
+ console_write("hsw-bind-progress: one off-screen mapping and restore, no flip\n");
 #endif
  stage="cache";
  if(!hsw_wake_cache(&cache))goto report;
@@ -130,7 +145,7 @@ bool air61_wake_once(void) {
   if(park_attempts && !ok) {
    uncertain=true;
 #ifndef SRVROS_PLATFORM_HOST_TEST
-   console_write("BCS disable uncertain. Power cycle required. No retry.\n");
+   console_write("GPU transition uncertain. Power cycle required. No retry.\n");
    for(;;)__asm__ volatile("cli; hlt");
 #else
    goto report;
@@ -158,8 +173,18 @@ cleanup:
   restored=hsw_wake_route() && hsw_copy_recheck() && hsw_gt_endpoint(NULL,&gt) &&
            hsw_opregion(&gt) && hsw_wake_route();
  }
+#ifdef SRVROS_AIR61_REHEARSE
+ restored=restored && rh_pin_ok();
+#endif
  if(ok && restored && !uncertain)stage="observed";
-report:
+report: ;
+#ifdef SRVROS_AIR61_REHEARSE
+ console_printf("hsw-bind: v=1 base=335544320 pa=%u bound=%u restored=%u invalidations=%u checked=%u retained=1 display_writes=0\n",
+  rh_pa,(uint64_t)rh_bound,(uint64_t)rh_restored,(uint64_t)rh_flushes,(uint64_t)(rh_done && restored));
+ unsigned ggtt_writes=rh_bound+rh_restored;
+#else
+ unsigned ggtt_writes=0;
+#endif
 #ifdef SRVROS_AIR61_PARK_ONCE
  if(!park_attempts)console_printf("hsw-refusal: gate=%s\n",park_gate);
  console_printf("hsw-park: attempts=%u verified=%u control=%u fifo=%u debug=%u\n",
@@ -186,10 +211,10 @@ report:
    (uint64_t)p,(uint64_t)w[17],(uint64_t)w[18],(uint64_t)w[19],(uint64_t)w[20],(uint64_t)w[21]);
   console_printf("hsw-arb: pass=%u raw=%u\n",(uint64_t)p,(uint64_t)w[16]);
  }
- console_printf("hsw-power: v=" HSW_VERSION " stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=0 ownership=0\n",
+ console_printf("hsw-power: v=" HSW_VERSION " stage=%s maps=%u retired=%u uncertain=%u writes=%u acked=%u samples=%u stable=%u released=%u restored=%u req=%u ack=%u thread=%u polls=%u,%u us=%u display_writes=0 ggtt_writes=%u ownership=0\n",
   stage,(uint64_t)maps,(uint64_t)retired,(uint64_t)uncertain,(uint64_t)r.writes,
   (uint64_t)r.acknowledged,(uint64_t)r.samples,(uint64_t)r.stable,(uint64_t)r.released,
   (uint64_t)restored,(uint64_t)r.req,(uint64_t)r.ack,(uint64_t)r.thread,
-  (uint64_t)r.polls[0],(uint64_t)r.polls[1],r.last-r.start);
+  (uint64_t)r.polls[0],(uint64_t)r.polls[1],r.last-r.start,(uint64_t)ggtt_writes);
  return ok && restored && !uncertain;
 }
