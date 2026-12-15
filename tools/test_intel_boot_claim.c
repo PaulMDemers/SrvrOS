@@ -34,7 +34,7 @@ static void reset(void){
 static void no_io(void){assert(!reads && !writes && !maps);}
 int main(void){
     reset();assert(!intel_boot_claim(INTEL_BOOT_LEGACY,&device));assert(!intel_boot_check(INTEL_BOOT_LEGACY,&device));
-    assert(!intel_boot_select(0) && !intel_boot_select(4) && !intel_boot_policy());no_io();
+    assert(!intel_boot_select(0) && !intel_boot_select(5) && !intel_boot_policy());no_io();
     for(unsigned policy=1;policy<=3;policy++){
         reset();assert(intel_boot_select(policy));
         for(unsigned other=0;other<=4;other++)assert(!intel_boot_select(other));
@@ -88,6 +88,11 @@ int main(void){
         assert(intel_gfx_init() && maps==failure && writes==1);
         assert(!intel_boot_claim(INTEL_BOOT_OBSERVER,&device) && intel_boot_check(INTEL_BOOT_LEGACY,&device));
     }
+    reset();assert(intel_boot_select(INTEL_BOOT_PRO81));
+    assert(!intel_boot_claim(INTEL_BOOT_PRO81,&device));
+    device.device_id=0x0126;
+    assert(intel_boot_claim(INTEL_BOOT_PRO81,&device));
+    assert(!intel_boot_claim(INTEL_BOOT_OBSERVER,&device) && !intel_gfx_init());no_io();
     /* MacBookPro8,1 uses the legacy framebuffer on Sandy Bridge. */
     reset();
     device.device_id=0x0126;

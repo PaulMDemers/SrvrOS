@@ -60,7 +60,7 @@ int desktop_window_placement(int screen_width,int screen_height,struct desk_rect
     unsigned placement,struct desk_rect *result);
 void desktop_snap_damage(struct desk_damage *damage,struct desk_rect frame);
 unsigned desktop_snap_trigger(int width,int height,int x,int y);
-int desktop_drag_restore(int width,int height,struct desk_rect placed,struct desk_rect restore,int grabx,int graby,int x,int y,struct desk_rect *result);
+int desktop_drag_restore(int width,int height,struct desk_rect placed,struct desk_rect restore,int *grabx,int graby,int x,int y,struct desk_rect *result);
 /* Movement may put content outside the output. Keep a useful titlebar segment
  * below the menu and above the dock; do not resize or allocate a surface. */
 int desktop_window_drag(int width,int height,struct desk_rect original,

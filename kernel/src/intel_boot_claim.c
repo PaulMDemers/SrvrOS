@@ -6,13 +6,15 @@ static struct {
 } intel_boot_state;
 
 static bool eligible(unsigned client,const struct pci_device *p) {
-    return (client==INTEL_BOOT_LEGACY || client==INTEL_BOOT_OBSERVER) &&
+    bool pro81 = client == INTEL_BOOT_PRO81 && p && !p->bus && p->device == 2 && !p->function &&
+        p->device_id == 0x0126 && p->revision == 9 && !p->subclass;
+    return (client==INTEL_BOOT_LEGACY || client==INTEL_BOOT_OBSERVER || pro81) &&
         intel_boot_state.policy==client && p && p->vendor_id==0x8086 &&
         p->device_id && p->device_id!=0xffff && p->class_code==3 &&
         p->device<32 && p->function<8;
 }
 bool intel_boot_select(unsigned client) {
-    if(intel_boot_state.policy || client<INTEL_BOOT_LEGACY || client>INTEL_BOOT_BLOCKED)return false;
+    if(intel_boot_state.policy || client<INTEL_BOOT_LEGACY || client>INTEL_BOOT_PRO81)return false;
     intel_boot_state.policy=client;
     return true;
 }

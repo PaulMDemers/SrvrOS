@@ -11,6 +11,8 @@
 static struct limine_framebuffer *staging, *inherited;
 static const struct display_present_backend *backend;
 static struct display_access_token inherited_exclusion;
+static struct display_access_token *session_token;
+static uint64_t session_owner;
 static struct limine_framebuffer switched;
 static uint64_t switched_physical, switched_frames;
 static const uint32_t presets[][2] = {{1024,768},{1280,800},{1440,900},
@@ -66,6 +68,16 @@ bool display_present_prepare(struct limine_framebuffer *fb,
     bool ok=display_present_prepare_inner(fb, candidate);
     display_access_leave();return ok;
 }
+bool display_present_prepare_session(struct limine_framebuffer *fb,
+    const struct display_present_backend *candidate, uint64_t who, struct display_access_token *token) {
+    if (!who || !token || !candidate || candidate->configure || candidate->use_inherited_staging ||
+        !display_present_prepare(fb, candidate)) return false;
+    *token = (struct display_access_token){0};
+    session_token = token;
+    session_owner = who;
+    return true;
+}
+
 bool display_present_prepare_owned(struct limine_framebuffer *fb,
     const struct display_present_backend *candidate, const struct display_access_token *display) {
     if (backend || !candidate || candidate->use_inherited_staging || candidate->configure ||
@@ -83,7 +95,7 @@ bool display_present_prepare_owned(struct limine_framebuffer *fb,
 }
 
 bool display_present_unprepare_owned(const struct display_access_token *display) {
-    if (!display || !inherited_exclusion.epoch || display->epoch != inherited_exclusion.epoch ||
+    if (session_token || !display || !inherited_exclusion.epoch || display->epoch != inherited_exclusion.epoch ||
         display->owner != inherited_exclusion.owner || owner || busy || poisoned ||
         !display_access_pinned(&inherited_exclusion) || backend->active() ||
         !display_access_unpin(&inherited_exclusion)) return false;
@@ -165,6 +177,11 @@ static bool operation_inner(uint64_t pid, unsigned op, bool terminal) {
     service.previous = vmm_current_address_space();
     service.kernel = vmm_kernel_address_space();
     if (!service.kernel) goto done;
+    if (session_token && !op) {
+        if (inherited_exclusion.epoch || !display_access_acquire(session_owner, session_token)) goto done;
+        inherited_exclusion = *session_token;
+        if (!display_access_pin(session_token)) { poisoned = true; goto done; }
+    }
     busy = true;
     if (service.previous != service.kernel) vmm_switch_address_space(service.kernel);
     /* A normal checkpoint may enable interrupts and run USB services.
@@ -205,6 +222,13 @@ static bool operation_inner(uint64_t pid, unsigned op, bool terminal) {
     if (!backend_scope_live()) { poisoned = true; ok = false; }
     if (backend->set_checkpoint) backend->set_checkpoint(NULL, NULL);
     if (service.previous != service.kernel) vmm_switch_address_space(service.previous);
+    /* Allocation failure can return the unopened lease. Hardware failure
+     * with uncertain scanout keeps the console excluded until reset. */
+    if (session_token && !owner && !poisoned) {
+        if (display_access_unpin(session_token) && display_access_release(session_token, true)) {
+            inherited_exclusion = *session_token = (struct display_access_token){0};
+        } else { poisoned = true; ok = false; }
+    }
     busy = false;
 done:
     service_window_end(service.window);
@@ -255,6 +279,7 @@ done:
     return ok;
 }
 static bool operation(uint64_t pid, unsigned op) {
+    if (session_token && !op) return operation_inner(pid, op, false);
     if (inherited_exclusion.epoch) return owned_backend_held() && operation_inner(pid, op, false);
     if (!display_access_enter()) return false;
     bool ok=operation_inner(pid,op,false);

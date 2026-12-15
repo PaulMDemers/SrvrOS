@@ -30,6 +30,10 @@ struct display_present_backend {
 
 bool display_present_prepare(struct limine_framebuffer *framebuffer,
     const struct display_present_backend *backend);
+/* Fixed-mode private surfaces with console access between leases. The
+ * token storage belongs to the backend and must have static lifetime. */
+bool display_present_prepare_session(struct limine_framebuffer *fb,
+    const struct display_present_backend *backend, uint64_t who, struct display_access_token *token);
 /* Register an already pinned device owner's fixed-mode backend. This takes
  * a separate pin until clean unprepare and never opens the inherited gate. */
 bool display_present_prepare_owned(struct limine_framebuffer *framebuffer,

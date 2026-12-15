@@ -7,7 +7,7 @@ enum { SMBIOS2_ENTRY_SIZE = 31, SMBIOS3_ENTRY_SIZE = 24, SMBIOS_TABLE_LIMIT = 65
 
 static bool retina_pro;
 static bool air61;
-static bool pro81;
+static bool pro81, pro81_board;
 
 static bool matches(const uint8_t *data, const char *text, size_t length) {
     for (size_t i = 0; i < length; i++) {
@@ -42,7 +42,7 @@ static bool mapped(const struct limine_memmap_response *map, uint64_t address, u
     return false;
 }
 
-static bool system_is_apple_model(const uint8_t *table, size_t size,
+static bool apple_product(const uint8_t *table, size_t size, unsigned record,
                                   const char *model, size_t model_size) {
     while (size >= 4) {
         unsigned type = table[0], formatted = table[1];
@@ -50,7 +50,7 @@ static bool system_is_apple_model(const uint8_t *table, size_t size,
         size_t end = formatted;
         while (end < size - 1 && (table[end] || table[end + 1])) end++;
         if (end == size - 1) return false;
-        if (type == 1) {
+        if (type == record) {
             if (formatted < 6 || !table[4] || !table[5]) return false;
             bool apple = false, product = false;
             size_t start = formatted;
@@ -74,7 +74,7 @@ static bool system_is_apple_model(const uint8_t *table, size_t size,
 
 static bool probe_entry(const void *pointer, bool entry64,
                         const struct limine_memmap_response *map, uint64_t hhdm,
-                        const char *model, size_t model_size) {
+                        const char *model, size_t model_size, bool require_board) {
     uint64_t virtual = (uintptr_t)pointer;
     size_t length = entry64 ? SMBIOS3_ENTRY_SIZE : SMBIOS2_ENTRY_SIZE;
     if (!virtual || virtual < hhdm || length - 1 > UINT64_MAX - virtual ||
@@ -93,24 +93,28 @@ static bool probe_entry(const void *pointer, bool entry64,
     }
     return address && size && size <= SMBIOS_TABLE_LIMIT && address <= UINT64_MAX - hhdm &&
         size - 1 <= UINT64_MAX - (hhdm + address) && mapped(map, address, size) &&
-        system_is_apple_model((const uint8_t *)(uintptr_t)(hhdm + address), size, model, model_size);
+        apple_product((const uint8_t *)(uintptr_t)(hhdm + address), size, 1, model, model_size) &&
+        (!require_board || apple_product((const uint8_t *)(uintptr_t)(hhdm + address), size, 2,
+            "Mac-94245B3640C91C81", sizeof("Mac-94245B3640C91C81") - 1));
 }
 
 static bool probe_model(const struct limine_smbios_response *smbios,
                         const struct limine_memmap_response *map, uint64_t hhdm,
-                        const char *model, size_t size) {
-    return smbios && map && hhdm && (probe_entry(smbios->entry_32, false, map, hhdm, model, size) ||
-        probe_entry(smbios->entry_64, true, map, hhdm, model, size));
+                        const char *model, size_t size, bool require_board) {
+    return smbios && map && hhdm && (probe_entry(smbios->entry_32, false, map, hhdm, model, size, require_board) ||
+        probe_entry(smbios->entry_64, true, map, hhdm, model, size, require_board));
 }
 
 void display_profile_init(const struct limine_smbios_response *smbios,
                           const struct limine_memmap_response *memmap, uint64_t hhdm) {
-    retina_pro = probe_model(smbios, memmap, hhdm, "MacBookPro11,2", sizeof("MacBookPro11,2") - 1);
-    air61 = probe_model(smbios, memmap, hhdm, "MacBookAir6,1", sizeof("MacBookAir6,1") - 1);
-    pro81 = probe_model(smbios, memmap, hhdm, "MacBookPro8,1", sizeof("MacBookPro8,1") - 1);
+    retina_pro = probe_model(smbios, memmap, hhdm, "MacBookPro11,2", sizeof("MacBookPro11,2") - 1, false);
+    air61 = probe_model(smbios, memmap, hhdm, "MacBookAir6,1", sizeof("MacBookAir6,1") - 1, false);
+    pro81 = probe_model(smbios, memmap, hhdm, "MacBookPro8,1", sizeof("MacBookPro8,1") - 1, false);
+    pro81_board = pro81 && probe_model(smbios, memmap, hhdm, "MacBookPro8,1", sizeof("MacBookPro8,1") - 1, true);
 }
 
 bool display_profile_is_air61(void) { return air61; }
+bool display_profile_is_pro81_board(void) { return pro81_board; }
 bool display_profile_is_pro81(void) { return pro81; }
 
 unsigned display_profile_scale(uint64_t width, uint64_t height) {
