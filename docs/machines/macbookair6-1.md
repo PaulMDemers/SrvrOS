@@ -1,5 +1,25 @@
 # MacBookAir6,1 — local bring-up
 
+## Firmware return and read-only baseline (2026-12-15)
+
+Release `3b00f1936008f4d4` on `d6a8a9e1f` completed. OpRegion 2.0
+advertised mask 0x1f. Both 13-word reads matched. DRDY, CSTS, CEVT, SCIC,
+ARDY and ASLC were zero. Both mappings retired. The four GT request/ACK
+pairs remained zero, the table still referenced 1,026 reserved external
+pages, and all three CPU allocations were released. The workspace hashes,
+independent recovery and empty GRUB next entry verified.
+
+The v10–v12 runs measured 36 full private copies and flushes. The mean
+was 4,594 µs and maximum 4,692 µs, with zero counter crossings. This
+excludes composition and page flips. Firmware silence does not exclude
+other clients. GT tiling, queue state, DMA translation, private mapping
+ownership, latch confirmation and restoration remain open.
+
+Add a host-only combined review to the path audit. Bind the latest
+firmware and GT readings to the same layout, allocator, timing and
+route observations. Report nonzero or missing fields separately. This
+review makes no hardware access and grants no permission to write.
+
 ## Read-only GT return and firmware observation (2026-12-15)
 
 Release `12949040d614c39d` on `30818390d` completed. All four request

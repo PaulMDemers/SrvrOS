@@ -115,11 +115,45 @@ def audit(text):
                               if observed.get('source_version', 1) == 1 else None))
 
 
+def review_preflight(text):
+    """Join one full v12 capture without promoting observations to grants."""
+    from hardware_haswell_backing import (route_observation, ram_observation,
+        copy_observation, flush_observation, gt_observation, opregion_observation)
+    from haswell_layout_proposal import layout_proposal
+
+    layout = layout_proposal(text)
+    route = route_observation(text)
+    ram = ram_observation(text)
+    copy = copy_observation(text)
+    timing = flush_observation(text)
+    gt = gt_observation(text)
+    fw = opregion_observation(text)
+    fields = fw['fields']
+    nonzero = [name for name,value in fields.items() if value]
+    unobserved = [name for name,value in fields.items() if value is None]
+    result = audit(text)
+    result['preflight'] = dict(
+        receipt_sha256=layout['receipt_sha256'],
+        protected_ggtt=layout['protected_ggtt'],
+        sole_sampled_path=route['sole_sampled_path'],
+        external_reserved_pages=ram['tags']['reserved'],
+        released_runs=copy['released'],
+        copies=len(timing['samples_us']), crossed=timing['crossed'],
+        max_copy_flush_us=timing['max_us'], period_us=timing['estimated_period_us'],
+        gt_request=gt['request'], gt_ack=gt['ack'],
+        firmware_nonzero=nonzero, firmware_unobserved=unobserved,
+        sampled_fields_all_zero=gt['both_zero'] and not nonzero and not unobserved,
+        engine_state_observed=False, live_flip_observed=False)
+    return result
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exit-log', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--preflight', action='store_true',
+                        help='Require complete paired GT and OpRegion evidence')
     args = parser.parse_args()
-    result = audit(args.exit_log.read_text())
+    result = (review_preflight if args.preflight else audit)(args.exit_log.read_text())
     args.output.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
