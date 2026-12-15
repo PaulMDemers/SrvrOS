@@ -107,6 +107,12 @@ def main():
                     qmp.call("device_del",{"id":ident})
                     wait(marker)
 
+                def wheel(direction):
+                    for down in (True,False):
+                        qmp.call("input-send-event",{"events":[{"type":"btn","data":{
+                            "button":"wheel-"+direction,"down":down}}]})
+                        time.sleep(.1)
+
                 def interrupt_transfer(drive,line,counter):
                     def progress():
                         nodes=qmp.call("query-blockstats")
@@ -170,7 +176,37 @@ def main():
                     qmp.call("device_del",{"id":"stick"})
                     wait("files-location path=/fat/home ",after="desktools: usb slot=0 generation=0 state=0")
                     shot("unplugged")
-                    print("PASS Files insertion, mkdir, eject, reinsert and fallback after unplug")
+                    print("PASS Files insertion, mkdir, eject, reinsert and fallback after unplug",flush=True)
+
+                    # Exercise the complete USB -> desktop -> application path.
+                    def shortcut(key):
+                        qmp.call("human-monitor-command",{"command-line":"sendkey "+key})
+                        time.sleep(.3)
+
+                    shortcut("f1")
+                    # The app's initial page log can interleave with the window
+                    # manager's geometry dump. Wait for the first presentation.
+                    wait("size=760x540",after="desktop-bundle: launched id=srvros.help")
+                    shortcut("ctrl-l")
+                    wait("deskhelp: topics opened")
+                    for key in "keyboard":
+                        qmp.key(key)
+                    qmp.key("ret")
+                    wait("deskhelp: page=keyboard")
+                    qmp.mouse(400-pointer[0],330-pointer[1])
+                    shot("wheel-before")
+                    for cycle in (1,2):
+                        add("usb-mouse","mouse",2)
+                        wait("attached=1")
+                        time.sleep(.3)
+                        for direction,offset in (("down",48),("down",96),("up",48),("up",0)):
+                            wheel(direction)
+                            wait(f"deskhelp: scroll={offset}\n")
+                            if offset==96:
+                                shot(f"wheel-down-{cycle}")
+                        shot(f"wheel-return-{cycle}")
+                        remove("mouse")
+                        print(f"PASS USB wheel {cycle} Help scrolled 0 -> 48 -> 96 -> 48 -> 0",flush=True)
                 cycles=0 if args.desktop else args.cycles
                 for cycle in range(1,cycles+1):
                     add("usb-kbd","keyboard",1)
@@ -183,6 +219,9 @@ def main():
                     for axis, delta in (("x",32), ("y",-32), ("x",-32), ("y",32)):
                         qmp.call("input-send-event",{"events":[{"type":"rel","data":{"axis":axis,"value":delta}}]})
                         time.sleep(.1)
+                    wheel("down")
+                    wheel("up")
+                    wait("width=8 up=1 down=1")
                     status=command("xhci")
                     assert re.search(r"keyboard=1 .*reports=[1-9]",status),status[-550:]
                     assert re.search(r"mouse=1 .*mouse_reports=[1-9]",status),status[-550:]

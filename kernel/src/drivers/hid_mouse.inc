@@ -1,6 +1,12 @@
 /* USB HID relative mouse, one input report. Offsets exclude the optional
  * report ID. Unknown layouts on a boot interface use the boot protocol. */
+struct hid_wheel_field {
+    uint16_t offset;
+    uint8_t width;
+};
+
 struct hid_mouse_layout {
+    struct hid_wheel_field wheel, pan;
     uint16_t x, y, buttons, bytes;
     uint8_t width, button_count, id;
 };
@@ -70,9 +76,18 @@ static bool hid_mouse_parse(const uint8_t *data, unsigned length, unsigned packe
                 layout.buttons = bits;
                 layout.button_count = count > 3 ? 3 : count;
             }
-            if ((value & 3) == 2 && page == 1) {
+            if ((value & 3) == 2 && (page == 1 || page == 0x0c)) {
                 for (unsigned k = 0; k < used && k < count; k++) {
-                    if (usages[k] != 0x30 && usages[k] != 0x31) continue;
+                    /* Generic Desktop Wheel and Consumer AC Pan may have
+                     * different widths from the axes and from each other. */
+                    struct hid_wheel_field *field = NULL;
+                    if (page == 1 && usages[k] == 0x38) field = &layout.wheel;
+                    if (page == 0x0c && usages[k] == 0x238) field = &layout.pan;
+                    if (field && !field->width && (value & 4) && negative && size >= 2 && size <= 16) {
+                        field->offset = bits + k*size;
+                        field->width = size;
+                    }
+                    if (page != 1 || (usages[k] != 0x30 && usages[k] != 0x31)) continue;
                     if (!(value & 4) || !negative || size < 8 || size > 16 ||
                         (layout.width && layout.width != size)) return false;
                     layout.width = size;
@@ -110,4 +125,8 @@ static unsigned hid_mouse_bits(const uint8_t *data, unsigned bit, unsigned width
 static int32_t hid_mouse_delta(const uint8_t *data, unsigned bit, unsigned width) {
     int32_t value = (int32_t)hid_mouse_bits(data, bit, width);
     return value & (1 << (width-1)) ? value - (1 << width) : value;
+}
+
+static int32_t hid_wheel_delta(const uint8_t *data, struct hid_wheel_field field) {
+    return field.width ? hid_mouse_delta(data, field.offset, field.width) : 0;
 }

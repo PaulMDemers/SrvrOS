@@ -597,7 +597,8 @@ static bool hotplug_enabled,hotplug_enumerating;
 
 struct xhci_device {
     struct hid_mouse_layout mouse_layout;
-    uint8_t mouse_directions;
+    uint8_t mouse_directions, wheel_directions;
+    bool wheel_reported;
     bool hotplug_managed,media_pending,hid_counted,configuration_counted;
     uint16_t hub_insertions;
     uint64_t hub_insert_after;
@@ -2702,6 +2703,7 @@ static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) 
     uint8_t *report = device->interrupt_buffer;
     const struct hid_mouse_layout *layout = &device->mouse_layout;
     uint8_t buttons = report[0] & 7;
+    int32_t wx = 0, wy = 0;
     if (length > sizeof device->previous_report && !layout->bytes)
         length = sizeof device->previous_report;
     /* Equal relative deltas are additional motion, not duplicate state. */
@@ -2738,6 +2740,9 @@ static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) 
         buttons = hid_mouse_bits(report, layout->buttons, layout->button_count);
         dx = hid_mouse_delta(report, layout->x, layout->width);
         dy = hid_mouse_delta(report, layout->y, layout->width);
+        /* HID wheel positive is up. The desktop scrolls positive down. */
+        wx = hid_wheel_delta(report, layout->pan) * MOUSE_WHEEL_PIXELS;
+        wy = -hid_wheel_delta(report, layout->wheel) * MOUSE_WHEEL_PIXELS;
     } else {
         if (length < 3) {
             return;
@@ -2745,7 +2750,8 @@ static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) 
         dx = (int8_t)report[1];
         dy = (int8_t)report[2];
     }
-    mouse_inject_usb(mouse_source(device),dx,dy,buttons);
+    mouse_inject_usb(mouse_source(device),dx,dy,wx,wy,buttons);
+    device->wheel_directions |= (wy < 0) | ((wy > 0) << 1);
     device->mouse_directions |= (dx < 0) | ((dx > 0) << 1) | ((dy < 0) << 2) | ((dy > 0) << 3);
     if (!layout->bytes) copy_bytes(device->previous_report, report, length);
     device->mouse_reports++;

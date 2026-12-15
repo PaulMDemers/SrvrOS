@@ -1553,13 +1553,18 @@ a host block device. Run the following variants individually after `make all`.
   replays the Air's external YSPRINGTECH `10c4:0005` mouse descriptors
   through the controller model. It checks interface report fetch, protocol
   selection, independent signed X/Y movement, held-button cancellation on
-  short packets and boot fallback. The direct-port and hub guests also
-  require both signs of both axes on each relative mouse before removal.
+  short packets and boot fallback. The captured wheel is a signed byte
+  following two 16-bit deltas. The fixture also tests repeated and reversed
+  steps, AC Pan, unrelated fields and stationary pointer scrolling. The
+  direct-port and hub guests require both signs of both axes and both
+  wheel directions on each relative mouse before removal.
 * `python3 tools/usb_hotplug_smoke.py --hub --cycles 2` checks downstream
   ports. No physical hub or USB forwarding is needed.
 * `python3 tools/usb_hotplug_smoke.py --desktop` opens Files, creates a
-  folder and checks that a second insertion lists it. Logs and screenshots
-  are under `build/review/usb-hotplug/`.
+  folder and checks that a second insertion lists it. It then opens Help,
+  selects Keyboard shortcuts and injects two down and two up wheel steps.
+  Expect document offsets 48, 96, 48 and 0 before and after mouse replacement.
+  Logs and screenshots are under `build/review/usb-hotplug/`.
 * `make test-files test-file-service test-usb-retire-block test-storage-leases`
   covers window widths, multiple selections, stale eject, open handles,
   flush failure, cache invalidation and descriptor reuse.

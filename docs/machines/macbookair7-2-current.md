@@ -40,7 +40,22 @@ and report descriptors with synthetic motion. It passed signed 16-bit
 motion without cross-axis drift, packed 12-bit motion with a report ID,
 truncated input rejection and boot fallback. QEMU confirmed all four
 directions over three direct and two hub connections using an 8-bit mouse.
-Physical retest is pending.
+The physical retest on `d17de93064cc2c06` (source `74a46221a`) verified
+five archived hashes, one clean Home exit and safe ejection of both
+insertions. The operator confirmed correct flash drive and pointer operation.
+The mouse remained attached through exit. The earlier two-cycle input
+checklist was incomplete. The USB mouse driver now maps signed
+Wheel and AC Pan fields to the existing 48-pixel desktop step, with positive
+viewport coordinates right and down. Boot fallback retains motion and
+buttons only. For a wheel check leave the mouse attached, open SrvrOS Help,
+choose Keyboard shortcuts in Topics and scroll the document down and up.
+Check the wheel receipt and Help offsets in the saved exit log alongside
+the operator's observations. The captured mouse fixture passed signed
+wheel and stationary input tests. QEMU passed both wheel directions over
+three direct and two downstream connections. Help scrolled 0, 48, 96,
+48 and 0 pixels before and after mouse replacement. The two final screen
+captures matched the initial capture byte for byte. Physical wheel
+acceptance is pending.
 
 Use the ordinary desktop release without
 an Edimax package and the additional `--usb-hotplug` release check. Leave

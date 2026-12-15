@@ -743,7 +743,9 @@ void keyboard_inject_hid_report(const uint8_t report[8], struct keyboard_hid_sta
     if(!memcmp(report,(uint8_t[8]){0},8))keyboard_release_reports++;
 }
 void mouse_inject_event(int32_t x,int32_t y,uint8_t buttons) { (void)x;(void)y;(void)buttons; }
-void mouse_inject_usb(unsigned source,int32_t x,int32_t y,uint8_t buttons) {
+static int32_t last_usb_wx,last_usb_wy;
+void mouse_inject_usb(unsigned source,int32_t x,int32_t y,int32_t wx,int32_t wy,uint8_t buttons) {
+    last_usb_wx=wx;last_usb_wy=wy;
     usb_mouse_events++;last_usb_dx=x;last_usb_dy=y;last_usb_mouse=source;usb_mouse_buttons=buttons;
 }
 void mouse_cancel_usb(unsigned source) {last_usb_mouse=source;usb_mouse_buttons=0;usb_mouse_cancels++;}
@@ -9299,8 +9301,19 @@ static void test_relative_mouse_layout(void) {
         assert(last_usb_dx==moves[i][0] && last_usb_dy==moves[i][1] && usb_mouse_buttons==1);
     }
     assert(d->mouse_directions==15 && d->mouse_reports==7);
+    assert(d->mouse_layout.wheel.offset==40 && d->mouse_layout.wheel.width==8);
+    assert(last_usb_wy==48 && !last_usb_wx);
     complete_hid_report(d,5);
     assert(!usb_mouse_buttons && d->mouse_reports==7 && d->interrupt_pending);
+    /* Wheel-only input must scroll repeatedly without moving the cursor. */
+    const int steps[]={1,1,-2,0,127,-127};
+    for(unsigned i=0;i<sizeof steps/sizeof steps[0];i++) {
+        d->interrupt_buffer[5]=(uint8_t)steps[i];
+        complete_hid_report(d,6);
+        assert(!last_usb_dx && !last_usb_dy && !usb_mouse_buttons && !last_usb_wx);
+        assert(last_usb_wy==-48*steps[i]);
+    }
+    assert(d->wheel_directions==3);
     /* One report ID, packed 12-bit axes and a trailing wheel. */
     uint8_t packed[sizeof descriptor+2]={0x85,7};
     memcpy(packed+2,descriptor,sizeof descriptor);
@@ -9311,7 +9324,22 @@ static void test_relative_mouse_layout(void) {
     complete_hid_report(d,sizeof packet);
     assert(last_usb_dx==-1 && last_usb_dy==-2047 && usb_mouse_buttons==2);
     complete_hid_report(d,sizeof packet);
-    assert(d->mouse_reports==8);
+    assert(d->mouse_reports==14 && !last_usb_wy);
+    /* A fourth byte can be an unrelated field. Decode only declared wheels. */
+    uint8_t other[sizeof descriptor+2];
+    memcpy(other,descriptor,50);
+    other[50]=0x05;other[51]=0x0c;
+    memcpy(other+52,descriptor+50,sizeof descriptor-50);
+    assert(hid_mouse_parse(other,sizeof other,8,&d->mouse_layout));
+    assert(!d->mouse_layout.wheel.width && !d->mouse_layout.pan.width);
+    uint8_t pan[sizeof other+1];
+    memcpy(pan,other,52);
+    pan[52]=0x0a;pan[53]=0x38;pan[54]=2;
+    memcpy(pan+55,other+54,sizeof other-54);
+    assert(hid_mouse_parse(pan,sizeof pan,8,&d->mouse_layout));
+    d->interrupt_buffer[5]=0xfe;
+    complete_hid_report(d,6);
+    assert(last_usb_wx==-96 && !last_usb_wy && !last_usb_dx && !last_usb_dy);
     packed[2+49]=2; /* Absolute fields cannot feed relative motion. */
     assert(!hid_mouse_parse(packed,sizeof packed,8,&d->mouse_layout));
     d=hid_report_fixture(1);
@@ -9322,7 +9350,7 @@ static void test_relative_mouse_layout(void) {
     assert(select_hid_protocol(d,sizeof config) && mouse_protocol==0 && !d->mouse_layout.bytes);
     mouse_descriptor=NULL;
     control_model=NULL;
-    puts("xhci-relative: PASS 10c4:0005 signed 16-bit axes, no drift, packed 12-bit, ID and short input");
+    puts("xhci-relative: PASS 10c4:0005 signed 16-bit axes, vertical wheel, AC Pan, no drift, packed 12-bit, ID and short input");
 }
 
 static void test_short_hid_recovery(void) {

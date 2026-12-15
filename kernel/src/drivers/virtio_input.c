@@ -15,7 +15,6 @@
 #define EVENT_POOL 64u
 #define REPORT_LIMIT 128u
 #define REPORT_TIMEOUT_US 250000ull
-#define WHEEL_PIXELS 48
 #define BITMAP_BYTES 128u
 #define TOKEN_NONE UINT16_MAX
 
@@ -280,8 +279,8 @@ static void commit_report(struct input_device *d) {
             if (e->type == 2) {
                 if (e->code == 0) dx += value;
                 if (e->code == 1) dy += value;
-                if (e->code == 6) wx += (int64_t)value * WHEEL_PIXELS;
-                if (e->code == 8) wy -= (int64_t)value * WHEEL_PIXELS;
+                if (e->code == 6) wx += (int64_t)value * MOUSE_WHEEL_PIXELS;
+                if (e->code == 8) wy -= (int64_t)value * MOUSE_WHEEL_PIXELS;
             } else if (e->type == 3 && e->code <= 1 && d->profile == PROFILE_TABLET) {
                 d->position[e->code] = absolute_position(d, e->code, value);
                 d->axis_seen |= (uint8_t)(1u << e->code);

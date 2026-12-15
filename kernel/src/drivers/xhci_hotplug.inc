@@ -129,6 +129,14 @@ static bool hotplug_hub(struct xhci_device *hub,uint64_t now) {
 
 static void hotplug_step(void) {
     usb_media_service();
+    /* Report once outside the interrupt path, even if the mouse stays in. */
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        struct xhci_device *d=&xhci.devices[i];
+        if(!d->present || d->wheel_reported || d->wheel_directions!=3)continue;
+        d->wheel_reported=true;
+        console_printf("usb-hotplug: wheel slot=%u width=%u up=1 down=1\n",
+            (uint64_t)d->slot_id,(uint64_t)d->mouse_layout.wheel.width);
+    }
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
         if(hotplug_retire(&xhci.devices[i]))return;
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
