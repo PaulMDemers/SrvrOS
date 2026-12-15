@@ -7,56 +7,13 @@
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 
-/* Sandy Bridge CPU display and Cougar Point PCH display, LVDS on pipe A. */
-#define ENABLE (1u << 31)
-#define ACTIVE (1u << 30)
-#define FDI_LANES (7u << 19)
-#define FDI_TX_PLL (1u << 14)
-#define FDI_RX_PLL (1u << 13)
-#define FDI_RX_PCDCLK (1u << 4)
-#define FDI_TX_PATTERN (3u << 28)
-#define FDI_RX_PATTERN (3u << 8)
-#define FDI_TX_SWING (0x3fu << 22)
-#define FDI_TX_ENHANCE (1u << 18)
-#define FDI_RX_ENHANCE (1u << 6)
-#define FDI_BIT_LOCK (1u << 8)
-#define FDI_SYMBOL_LOCK (1u << 9)
-#define FDI_TU_SIZE (0x3fu << 25)
-#define PANEL_UNLOCK 0xabcd0000u
-#define PANEL_TARGET_ON 1u
-#define PANEL_BITS 7u
-#define PANEL_SEQUENCE_IN_PROGRESS (7u << 27)
-#define DPLL_A_ROUTE 8u
-#define FENCE_OFFSET 0x100000u
-#define FENCE_COUNT 16u
-#define FENCE_VALID 1u
-#define GGTT_OFFSET 0x200000u
-#define GGTT_MAX_PAGES 2048u
+#include "pro81_display_regs.h"
 
 static const uint64_t window = 0xffffc001f3200000ull;
 static const uint32_t mmio_pages[] = {
     0x41000, 0x45000, 0x48000, 0x60000, 0x61000, 0x64000, 0x68000,
     0x70000, 0x71000, 0xc6000, 0xc7000, 0xc8000, 0xe0000, 0xe1000,
     0xe4000, 0xf0000, 0xf1000, 0xf2000, FENCE_OFFSET, GGTT_OFFSET, GGTT_OFFSET + 4096,
-};
-
-enum {
-    VGA_CTL = 0x41000, WATERMARK = 0x45100, CPU_PWM_CTL = 0x48250,
-    CPU_PWM_DUTY = 0x48254, PIPE_SRC = 0x6001c, CPU_VSYNC_SHIFT = 0x60028,
-    CPU_DATA_M1 = 0x60030, TX_CTL = 0x60100, TX_CTL_B = 0x61100,
-    CPU_DP_A = 0x64000, PANEL_FITTER = 0x68080,
-    PIPE_CTL = 0x70008, FRAME_COUNT = 0x70040, PLANE_CTL = 0x70180,
-    PLANE_OFFSET = 0x70184, PLANE_STRIDE = 0x70188, PLANE_SURF = 0x7019c,
-    PLANE_TILE = 0x701a4, PIPE_CTL_B = 0x71008, PLANE_CTL_B = 0x71180,
-    PCH_DPLL_A = 0xc6014, PCH_DPLL_B = 0xc6018,
-    PCH_FP_A0 = 0xc6040, PCH_DREF = 0xc6200, PCH_RAWCLK = 0xc6204, DPLL_SEL = 0xc7000,
-    PANEL_STATUS = 0xc7200, PANEL_CONTROL = 0xc7204, PANEL_ON_DELAYS = 0xc7208,
-    PANEL_OFF_DELAYS = 0xc720c, PANEL_DIVISOR = 0xc7210,
-    PCH_PWM_CTL = 0xc8250, PCH_PWM_PERIOD = 0xc8254,
-    PCH_VSYNC_SHIFT = 0xe0028, TRANS_DP_A = 0xe0300, PCH_LVDS = 0xe1180,
-    TRANS_CTL = 0xf0008, RX_CTL = 0xf000c, RX_MISC = 0xf0010,
-    RX_IIR = 0xf0014, RX_IMR = 0xf0018, RX_TU = 0xf0030, TRANS_TIMING_CTL = 0xf0064,
-    TRANS_CTL_B = 0xf1008, RX_CTL_B = 0xf100c, TRANS_CTL_C = 0xf2008,
 };
 
 static struct {
@@ -104,6 +61,9 @@ static bool wait_bits(uint32_t reg, uint32_t mask, uint32_t expected, unsigned a
     return false;
 }
 
+static bool mapping_fault;
+bool pro81_s3_display_mappings_clean(void) { return !mapping_fault; }
+
 static bool unmap_display(unsigned pages) {
     bool clean = true;
     while (pages) {
@@ -112,6 +72,7 @@ static bool unmap_display(unsigned pages) {
         if (!vmm_unmap_page(window + offset, &old) || old != 0xa0000000ull + offset)
             clean = false;
     }
+    if (!clean) mapping_fault = true;
     if (!clean) console_write("pro81-display-s3: MMIO mapping retirement failed\n");
     return clean;
 }
@@ -119,7 +80,7 @@ static bool unmap_display(unsigned pages) {
 static bool map_display(bool writable) {
     const struct pci_device *gpu = pci_find_by_class(3, 0);
     const struct pci_device *pch = pci_find_by_class(6, 1);
-    if (!display_profile_is_pro81() || !vmm_kernel_root_current(vmm_kernel_address_space()) ||
+    if (mapping_fault || !display_profile_is_pro81() || !vmm_kernel_root_current(vmm_kernel_address_space()) ||
         !gpu || gpu->bus || gpu->device != 2 || gpu->function || gpu->revision != 9 ||
         !pch || pch->bus || pch->device != 31 || pch->function ||
         pci_read_config32(pch, 0) != 0x1c498086 ||

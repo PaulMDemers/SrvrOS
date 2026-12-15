@@ -1,6 +1,6 @@
 # MacBookPro8,1 bring-up record
 
-Updated December 14, 2026. **Earlier native trials verified console output,
+Updated December 15, 2026. **Earlier native trials verified console output,
 EHCI enumeration of the built-in topcase and workspace flash drive, and
 return to Ubuntu. Both controllers completed their scans and released DMA in the
 enumeration trial. The operator verified built-in keyboard input, command
@@ -15,7 +15,8 @@ association, WPA2-PSK/CCMP, DHCP, and same-boot disconnect and reconnect
 with gateway traffic on `Demers2.4`. The native desktop then verified
 Connect, Disconnect, and reconnect from Settings with both USB reports.
 The regular desktop passed two consecutive lid suspend/resume cycles in
-one session with networking inactive.**
+one session with tear-free presentation enabled and networking inactive.
+All 937 flips latched and the console handback passed.**
 
 ## Identity and baseline
 
@@ -42,6 +43,946 @@ one session with networking inactive.**
   tool check, baseline build and QEMU xHCI UEFI USB smoke passed on `61111819`.
 
 ## Active scope
+
+### December 15 trackpad drag investigation
+
+Branch `device/macbookpro8-1/trackpad-drag` starts at `d485e18e6` after
+the tear-free merge. Investigate the EHCI button reports around title-bar
+releases on this Pro. Keep the standard desktop, gesture policy and release
+timing unchanged.
+
+[The report analyzer](../../tools/pro81_drag_report.py) matched eight
+of the ten releases in `0ae1afbe65f9c2fb` to raw button-up reports.
+The first three matches on the reopened desktop preceded a new press
+by 46,441, 167,965 and 79,406 µs. Four edges were omitted by the original
+32-edge limit. The report cannot show whether movement continued while
+the button was up. It cannot establish intent or justify delaying release.
+
+The attended `--ehci-display-desktop` trial now records up to 64 edges.
+For each complete release-to-press interval it counts valid intermediate
+reports with no contacts, multiple contacts or pointer movement. It also
+reports malformed frames and the longest sampling gap including the edges.
+The trace is opt-in and stores no contact positions. A single contact on
+every sample does not establish that it was the same finger throughout.
+The analyzer matches only unique primary releases within 25 ms of a
+desktop poll. Polls timestamp the start of a batch and can precede an
+event. It leaves ambiguous and unmatched releases unresolved.
+
+For a repeat, follow the Text checklist in both passes.
+If the window slips, press **Space** before the next click. In this trial
+only, Space marks whether deskd still sees an active drag and a held left
+button. Up to eight marks per pass are retained. Compare the reported
+pass and drag number with the release, contact counts and motion. Save
+the final USB report even if the checklist was incomplete.
+
+```sh
+make test-ehci test-pointer test-desktop-drag
+python3 tools/pro81_drag_report.py "$REPORT"
+```
+
+#### Native drag return
+
+On `95aa477bd51bd236` the operator reported no random drops. All four
+drags moved and ended with a unique matching hardware button release.
+There were no cancellations, omitted button edges or Space marks. Each
+release was followed by at least one zero-contact report before the next
+press. The shortest release-to-press interval was 1.18 seconds. The quick
+re-presses from the earlier run did not recur. Keep release timing unchanged
+and use this run as a baseline if the issue returns.
+
+The first session recorded 1,062 drag frames and scrolling in both
+directions. The window snapped, but the maximize/restore button count
+was zero. The first pass required two clicks on that button, so the
+checklist was incomplete and the reopen pass never started. Preserve the
+overall `REFUSED` result. All 1,905 display flips latched, display handback
+was verified and the input driver restored the trackpad mode.
+
+Ubuntu returned with the one-shot boot selection cleared. Of 1,154
+original workspace files, only `.srvros/meta` changed. The startup and
+final reports were added. The offline USB allocation check after this
+return is pending.
+
+### December 14 tear-free display review
+
+`device/macbookpro8-1/tearfree` starts at `4af521f9f`. The first target is
+the existing 1280 × 800 internal LVDS mode on this unit. This review covers
+the kernel presentation backend, desktop session lifetime and Pro8,1
+display evidence. The native observation below records the first trial.
+
+**What carries over from the Air.** [PR 301](https://github.com/PaulMDemers/SrvrOS/pull/301)
+keeps CPU composition in [deskd](../../userspace/deskd/deskd.c). Its
+[Broadwell presenter](../../kernel/src/drivers/intel_bdw_desktop.inc)
+tracks changed 128 × 8 blocks separately for two private images. It updates
+only the inactive image, flushes the writes and switches the primary plane
+at vertical blank. It checks the live surface, frame progression and flip
+completion before reusing the previous image. The firmware image stays
+available for return to the console. The desktop submits no GPU rendering
+jobs. The [Air results](macbookair7-2-current.md) distinguish a sustained
+59.995 Hz run from the stricter check over an entire drag.
+
+Reuse the [presentation API](../../kernel/include/srvros/display_present.h),
+display ownership checks and [session hooks](../../kernel/src/desktop_session.c).
+The [Air adapter](../../kernel/src/drivers/intel_gt_desktop.inc) depends on
+the Broadwell boot handoff, fixed buffer addresses and device-specific
+translation and interrupt handling. Keep those gates intact. The Pro's
+EHCI file trial in [main.c](../../kernel/src/main.c) launches `deskd`
+directly. Testing the Home hooks requires a session that actually calls
+the display open and close callbacks.
+
+**What the Pro already proves.** The [S3 driver](../../kernel/src/drivers/pro81_s3_display.c)
+checks the Sandy Bridge GPU, PCH, Pipe A, FDI link and LVDS route. Trials
+`8d10e151b767dfab` and `06027cc41cfcfdbb` recorded the same 5,120-byte
+stride and 1,000 graphics translation table (GGTT) entries for the visible
+image. The CPU sees linear pixels through a tiling fence covering 0–16 MiB
+of the aperture. A second fence covered 16–32 MiB before suspend and
+cleared on wake. Neither the padding nor the cleared range establishes
+ownership of spare display memory. The ordinary Pro boot still uses the
+inherited framebuffer.
+
+**Implementation order**
+
+1. Start with a Pro-only read-only capture, independent of the saved S3
+   state. Check the exact board and PCI profile, then sample the route,
+   plane, programmed and live surface, pitch, fences and GGTT twice.
+   Require stable mappings and a moving frame counter. Exercise mismatches,
+   timeouts and temporary mapping cleanup in host tests before a native run.
+2. Establish ownership of private memory and disjoint GGTT ranges. Verify
+   Sandy Bridge tiling, cache visibility, other readers and flip completion
+   semantics before attempting a single flip and return. Preserve the
+   firmware mode. If the active image is uncertain, retain the buffers and
+   block console writes until ownership is resolved.
+3. Add two-buffer presentation behind the existing desktop interface.
+   Verify exit, forced process cleanup, reopen and handback before suspend.
+   Measure physical refresh intervals, visible tearing during a sustained
+   drag and input stalls during saves separately.
+
+The nine host targets for the Air desktop, display presentation, desktop
+composition, display ownership, scanout lifetime and space, Intel boot
+claim, Pro S3 display and display profile passed on the baseline. At that
+point no Pro flip had been attempted.
+
+### December 14 read-only diagnostic
+
+The [display observer](../../kernel/src/drivers/pro81_display_probe.c)
+uses a dedicated RAM-only boot on base `4af521f9f` with Apps `c2cc1dcbc`,
+UI `4c05fc09c` and Ports `6c30b9a75`. It skips the normal Intel initializer
+and runs before the desktop. It shares register definitions with S3 and
+keeps its own snapshots. It never programs the GPU, changes translations
+in the GGTT or claims spare memory. Normal console output and saving the
+two USB reports still write to the inherited framebuffer and workspace.
+
+The probe requires matching Apple system and board records in one SMBIOS
+table, the expected PCI devices and BARs, an exclusive boot observer and
+the existing 1280 × 800 framebuffer. It maps 15 temporary read-only pages.
+Each pass checks the panel route before and after reading the 16 fences
+and 1,000 visible GGTT entries. The [i915 primary plane definitions](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/display/i9xx_plane_regs.h.html#85)
+identify the live address separately from the programmed surface. Both
+must remain at offset zero. Allow 20–50 ms between samples and one to
+three forward frame increments, including counter wrap. These bounds
+check progress only. They do not measure sustained refresh rate.
+
+Run `make test-pro81-display-probe test-display-profile test-pro81-s3-display`
+for the host fixtures. To prepare an isolated rehearsal with an exFAT
+workspace volume ID, use the following from the SrvrOS root.
+
+```sh
+make -j4 build/kernel/srvros.elf build/limine-binary/BOOTX64.EFI
+python3 tools/hardware_boot.py stage --ehci-display-probe "$VOLUME"
+python3 tools/ehci_trial_smoke.py "$(cat build/hardware-boot/latest)"
+```
+
+On a repeat, add `--ehci-display-run` with a fresh 16-digit lowercase hex
+ID at staging. The probe requires a new `srvros-work/ehci-snb-disp-<release>-startup.txt`
+checkpoint before sampling and saves `ehci-snb-disp-<release>.txt` alongside
+it. Expect `status=stable mapped=15 retired=15` and `result=CAPTURED` on
+the intended panel. A clean refusal reports the failed check. Unverified
+mapping cleanup, report persistence or workspace retirement stops automatic
+return. Both files and the return to Ubuntu require independent verification.
+
+The kernel build, host fixtures, address and undefined behavior sanitizers,
+EHCI, display and Intel ownership regressions, 353 boot tests and 12 RTC
+tests passed. Q35 release `5e56afd85c00c01e` used a disposable workspace.
+The guest refused the foreign platform with zero display mappings, saved
+both reports and retired the workspace. The VM verified the Ubuntu default
+fixture and consumed one-shot entry.
+
+### December 14 native Sandy Bridge observation
+
+Release `e81f2ed1b6164209` passed the exact-stage Q35 refusal and the
+native read-only check on this unit. Both 1280 × 800 samples recorded
+Pipe A driving LVDS, a 5,120-byte pitch and zero programmed and live
+surface offsets. The frame counter advanced from 1,372 to 1,373 in
+20,135 µs. All 1,000 visible GGTT entries and 16 fences matched across
+samples, including the disjoint 16–32 MiB fence. The probe retired all
+15 temporary mappings and reported `CAPTURED` with no ownership or
+managed pages. This establishes frame progression only.
+
+The offline allocation check passed before boot. Both USB reports were
+archived and the startup bytes matched the final report prefix. Only
+`.srvros/meta` changed among 1,126 prior files. The reports were the only
+additions. A repeated launch stopped before installation or reboot because
+the reports already existed. Post-run offline allocation remains unchecked.
+
+Ubuntu returned as the default with the one-shot selection cleared.
+The probe remains the current SrvrOS entry with console recovery
+`c1a8e397a41363dc`. The installed payload, fallback and archived inactive
+desktop were verified. No reboot is armed. The next step is to establish
+which private memory and GGTT ranges the driver can safely own before
+attempting a flip.
+
+### December 14 private display buffers and one flip
+
+Prepared on `device/macbookpro8-1/tearfree` from `4af521f9f`. Both
+dedicated kernels repeat the native read-only admission above, take the
+Pro-only Intel boot claim and exclude participating CPU display clients.
+They require the original PCI resources, sole boot address space, idle
+presentation and a bridge with VT-d fused off. This is a cooperative boot
+handoff after firmware exit, before desktop or SMP. It assumes no hidden
+firmware submitter or unrelated DMA into OS-owned memory. The trial does
+not establish runtime GPU ownership across suspend or other clients.
+
+**Ownership rehearsal** (`7ca4a1cec653a306`). The
+[private buffer adapter](../../kernel/src/drivers/pro81_private.inc)
+protects both 16 MiB regions and reserves two separate GPU intervals at
+320 and 328 MiB, above the 256 MiB CPU aperture. Each has 1,152 dedicated
+4 KiB PMM frames including 152 guard pages. Check tags, unique supervisor
+aliases, WB RAM, UC registers and every entry in the 1 or 2 MiB GGTT.
+Reject occupied candidate slots, backing aliases, active sprites, cursors
+or compression and any drift. Fill, flush and read back distinct constant
+colors so X tiling and bit swizzling cannot change the image. Release
+clean, unpublished reservations after the rehearsal. `OWNED` records
+that boot's software reservations and memory checks only. This kernel
+contains no GPU writer. Review its two reports before the second boot.
+
+**Single flip** (`dd41c220647664d2`). The
+[writer](../../kernel/src/drivers/pro81_flip.inc) repeats the rehearsal.
+It requires a fresh forcewake acknowledgement and disabled, empty render,
+video and blitter rings before publishing any translations. Only the first
+range can be bound. Read back each store, post GGTT invalidation and
+compare the full table. Change only the synchronous primary surface,
+leaving the mode, fences, offsets and original mappings intact. Expect
+solid teal for at least 24 frames after latch, then the original console.
+Require programmed and live addresses, exactly one flip count increment
+and advancing frames in each direction. Wait three more frames after
+return before clearing exactly the owned bindings in reverse, posting
+invalidation and comparing the original table. Keep both physical buffers
+and intervals reserved through reset once exposed. A posting read cannot
+prove translation retirement. `RESTORED` covers handback for this test only.
+Ambiguous latch, handback or cleanup retains resources and blocks display
+clients. Save the report if possible and halt for manual recovery.
+
+The register contract follows the [Intel Sandy Bridge PRM](https://www.intel.com/content/www/us/en/docs/graphics-for-linux/developer-reference/1-0/intel-core-processor-2011.html),
+volume 3 part 2, pp. 144 and 171–173, the i915
+[Gen6 page definitions](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_gtt.h.html#72),
+[global table handling](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_ggtt.c.html#192),
+[forcewake sequence](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/intel_uncore.c)
+and coreboot's [Sandy Bridge bridge setup](https://raw.githubusercontent.com/coreboot/coreboot/main/src/northbridge/intel/sandybridge/early_init.c).
+
+```sh
+make -j4 test-pro81-private test-pro81-display-probe build/pro81-own/srvros.elf build/pro81-flip/srvros.elf build/limine-binary/BOOTX64.EFI
+python3 tools/hardware_boot.py stage --ehci-display-own "$VOLUME"
+python3 tools/ehci_trial_smoke.py "$(cat build/hardware-boot/latest)"
+# Separate stage for the second boot
+python3 tools/hardware_boot.py stage --ehci-display-flip "$VOLUME"
+python3 tools/ehci_trial_smoke.py "$(cat build/hardware-boot/latest)"
+```
+
+Host fixtures exercised both GGTT sizes, counter wrap, conflicting leases,
+foreign mappings, failed wake, active rings, missing latches, damaged
+firmware mappings, failed restore and cleanup. The flip fixture also
+passed ASan and UBSan. All 353 boot tests passed. Both exact Q35 images
+refused before register mapping, saved both reports and cleared the
+one-shot selection with Ubuntu as the default. Native ownership,
+visible color, restoration and eventual desktop presentation are pending.
+
+### December 14 private buffer refusal and mapping survey
+
+Native release `7ca4a1cec653a306` returned `REFUSED` at inventory.
+Pipe A advanced from 1,311 to 1,312 in 20,134 µs. The RAM runs at
+`0x10000000` and `0x10480000` passed the CPU checks. The 2 MiB GGTT
+contained no alias of either run, but all 2,304 proposed entries were
+occupied. The first entry of each range was `0x8ba00003`, matching the
+first visible page. This sample cannot distinguish repeated mappings from
+other live allocations. No painting, binding or flip occurred. All
+temporary mappings retired with no quarantine. Keep `dd41c220647664d2`
+blocked.
+
+The USB startup report matched the final prefix. Only `.srvros/meta`
+changed among 1,128 prior files and the two reports were the only additions.
+Pre-boot allocation passed. Post-return offline allocation is pending.
+Ubuntu returned with the boot selection cleared. The current entry is
+`7ca4a1cec653a306` with verified console recovery `c1a8e397a41363dc`.
+
+Follow-up `1fab1338ed829d4f` uses the same branch, pins and
+`--ehci-display-own` recipe. On occupied slots with no backing aliases,
+compare two entire table reads and recheck the original display. Look for
+`pro81-ggtt` records followed by `stage=occupied` with zero exposure,
+bindings, flips and temporary mappings. This remains a refused ownership
+attempt even if the survey completes. Drift yields no stable summary.
+
+The ranges use 4 KiB page indices. The first starts at the end of the
+CPU aperture and stops at the conservative software lease limit. The
+second covers the remainder of the hardware table. The last two describe
+the proposed slots separately. Each reports zero entries, invalid nonzero
+entries, exact repeats of the first visible entry, longest zero run and up
+to two disjoint 256 KiB aligned starts fitting 1,152 pages. Zero means
+no fit. The summary includes the shortest exact power-of-two period of
+the entire table (zero if absent) and the start and value of its constant
+tail. No pattern permits a write or selects a replacement slot.
+
+Both private host fixtures and the observer passed. ASan and UBSan
+passed the survey fixture, including a changed final entry. The exact
+Q35 payload refused before mapping and saved both reports. The local
+backup and launcher preflight passed. Installing this survey will move
+the verified inactive EFI payload `517967e2acb70d08` to the local recovery
+archive to preserve boot partition headroom. No reboot is armed.
+
+### December 14 native GGTT survey and engine check
+
+Release `1fab1338ed829d4f` returned `REFUSED` at `occupied` as expected.
+The survey was verified independently of ownership. The two reads of
+all 524,288 entries matched. Every entry from page 32,784 to the end
+was `0x8ba00003`, including all 458,752 above the CPU aperture.
+There were no empty slots in either upper range. Neither private RAM
+run was referenced. Both proposed slots alias the first visible page.
+This does not grant permission to replace a mapping. Keep the existing
+flip image blocked. No entries were bound, no flip was armed and all
+temporary aliases retired. Pipe A advanced from 1,366 to 1,367 in
+20,134 µs.
+
+The startup report matched the final prefix. The only additions were
+the two USB reports. Only `.srvros/meta` changed among 1,130 prior files.
+Offline allocation passed before launch and remains pending after return.
+Ubuntu returned with no next boot selected. The collector verified the
+installed release, recovery `c1a8e397a41363dc` and archived inactive
+payload `517967e2acb70d08`.
+
+The separate [forcewake test](../../kernel/src/drivers/pro81_wake.inc)
+`936aa7008011a970` uses the same branch and pins. Build with
+`make build/pro81-wake/srvros.elf test-pro81-private`, stage with
+`python3 tools/hardware_boot.py stage --ehci-display-wake "$VOLUME"`
+and run the exact-stage EHCI smoke check. Require the same 2 MiB table,
+constant tail boundary, first entry, complete table stability and zero
+private RAM aliases on this boot. Verify both private patterns in RAM.
+Only the forcewake request page may be writable among GPU mappings.
+Use the [Gen6 wake and power registers](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_gt_regs.h.html#1523)
+and [ring register offsets](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/gt/intel_engine_regs.h).
+Sample render, video and blitter queues twice while awake with an intervening
+GGTT comparison. Release the request and verify the table and display
+again. Expect `QUIET` only for stable disabled empty rings and clean
+handback. A refused ring check can return its evidence. Lost wake,
+uncertain release or failed cleanup quarantines the trial. No mapping
+replacement or flip is authorized by a successful observation.
+
+The host fault cases, ASan and UBSan, 353 boot tests, exact-payload
+Q35 refusal and local recovery preflight passed. The following native result supersedes the staged status.
+
+### December 14 native forcewake and blitter trials
+
+Release `936aa7008011a970` returned `REFUSED` at `rings`. Forcewake
+was acknowledged and released. The table and panel matched on return,
+and Pipe A advanced 1,376 to 1,377 in 20,134 µs. Render and video had
+zero ring geometry. Both samples of the blitter at `0x22000` showed
+CTL `0xf001`, START `0x08000000` and HEAD = TAIL = `0x40`. It was
+enabled despite the matching pointers. Its 16-page range ends at GGTT
+page 32,784 exclusive, exactly where the repeated mapping starts.
+No binding or flip was attempted. All temporary mappings retired.
+
+Both reports were archived and their common prefix matched. Only
+`.srvros/meta` changed among 1,132 prior files. The two reports were
+the sole additions. Pre-boot allocation was clean, with post-return
+offline inspection pending. Ubuntu returned, the one-shot entry cleared
+and the installed release and console fallback `c1a8e397a41363dc` matched
+the archives. Keep the original flip blocked.
+
+The isolated [blitter trial](../../kernel/src/drivers/pro81_ring.inc)
+`0a9c56825e572350` uses the same branch and pins. Build with
+`make build/pro81-ring/srvros.elf test-pro81-private`, stage with
+`python3 tools/hardware_boot.py stage --ehci-display-ring "$VOLUME"`
+and run the exact-payload EHCI smoke check. The wake-only kernel keeps
+its disabled-only acceptance rule.
+
+The new kernel repeats admission on this boot. Require the observed
+geometry, 16 distinct uncached command mappings outside the display
+backing, idle parser, no pending preemption, active batch or flush,
+and FIFO room without error. See [Intel SNB blitter PRM](https://cdrdv2-public.intel.com/690975/snb-ihd-os-vol1-part5.pdf)
+pp. 93–96, 101–105 and the batch pointer description. The FIFO check
+uses the [i915 free-entry guard](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/intel_uncore.c)
+and [Gen6 definitions](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/gt/intel_gt_regs.h.html#1488).
+
+In addition to forcewake, allow a single BCS control store at
+`0x2203c` from `0xf001` to `0xf000`. Leave it disabled until reset.
+Recheck wake before readback, check the parked state twice around
+a full GGTT comparison and verify release and panel handback. Never
+retry an uncertain store. Expect `PARKED`, one verified attempt,
+no exposure, no residual mappings and no quarantine. A refusal before
+the store can return cleanly. An uncertain disable or failed handback
+halts for manual recovery. No command submission, reset, binding or
+flip is available.
+
+Host regressions, ASan and UBSan, 353 boot tests and the exact-payload
+Q35 refusal passed. The lost-acknowledgement case exposed a missing
+guard before control readback, fixed before staging. The local preflight
+passed. Launch will archive the verified inactive EFI diagnostic
+`7ca4a1cec653a306` to maintain partition headroom. Native disable
+remains untested. The new image is staged only.
+
+### December 14 native blitter handback and first presentation
+
+Native release `0a9c56825e572350` returned `PARKED`. The blitter was
+initially enabled and empty at offset `0x40`. Its 16 command pages ran
+from entry `0x8da00003` to `0x8da0f003` with an idle parser (`0x200`),
+no pending head, active batch or flush, 63 free FIFO slots and no FIFO
+errors. One control write disabled it. Two checks of the parked state,
+the full table comparison and forcewake release passed. Pipe A advanced
+from 1,054 to 1,056 in 20,134 µs. There was no binding or surface write.
+
+The two new reports matched at startup. Of 1,134 prior files, only
+`.srvros/meta` changed. The pre-boot offline check passed. Post-return
+offline inspection remains pending. Ubuntu returned with the one-shot
+selection cleared. Installed release, console recovery `c1a8e397a41363dc`
+and the archived inactive `7ca4a1cec653a306` matched their backups.
+
+Release `0fbfe2f68d1718bf` uses `--ehci-display-present 37D8-C5D0`
+on the same branch and submodule pins. The original empty-slot flip
+recipe stays blocked. This separate diagnostic assumes a cooperative
+firmware handoff without hidden firmware or peer DMA clients. It holds
+both private allocations and GPU address reservations through reset
+once it publishes a mapping. This grant covers only the one-shot test.
+
+* Repeat the survey, check the original panel and command pages and
+  park the blitter during a single forcewake request. Recheck the
+  parked engines and display claim throughout the mapping changes.
+* Rehearse binding 1,152 entries at GPU offset `0x14000000` and restoring
+  their original values in reverse before writing the surface register.
+  Compare all 524,288 entries after each bind and restore. Use the
+  [Gen6 PTE encoding](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/gt/intel_gtt.h)
+  and [posting read after invalidation](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt.c).
+  The posting read alone cannot prove all translations have retired.
+* Bind again, present the teal surface for 24 refreshes after latch,
+  then return to offset zero for three more refreshes. Require the
+  live and programmed offsets, one flip count increment per transition,
+  continuous wake acknowledgement during polling and bounded frame
+  progress. Restore the mappings, release forcewake and verify handback.
+  Uncertain publication or scanout stops further GPU writes. The kernel
+  attempts to save the final report and halts for manual recovery.
+
+Host tests, ASan, UBSan, 353 boot tests, the Q35 refusal with the exact
+payload and local preflight passed.
+
+### December 14 native single flip and restoration
+
+Release `0fbfe2f68d1718bf` returned `RESTORED` on MacBookPro8,1. The
+1,152-entry mapping rehearsal restored the inherited entries before any
+surface write. Both transitions latched on the next observed frame.
+
+| Surface | Armed at frame | Live at frame | Last sampled frame | Flip count |
+| --- | ---: | ---: | ---: | ---: |
+| Private `0x14000000` | 1,389 | 1,390 | 1,414 | 2 |
+| Original `0` | 1,414 | 1,415 | 1,418 | 3 |
+
+All 524,288 entries matched the original table after restoration.
+Both allocations remained reserved until reset. Forcewake release
+passed with no remaining bindings, temporary mappings or quarantine.
+The operator did not see the test, so visible color and console recovery
+remain unconfirmed.
+This trial covers one reversible flip. Sustained two-buffer desktop
+presentation and visible tearing remain untested.
+
+The pre-boot offline allocation check found no errors or leaks. Both
+USB reports were collected. Only `.srvros/meta` changed among 1,136
+prior files. Post-return offline inspection remains pending. Ubuntu
+returned with the one-shot selection cleared. The installed diagnostic,
+recovery `c1a8e397a41363dc` and archived survey `1fab1338ed829d4f`
+matched their backups.
+
+A second launcher invocation after return checked the previous boot ID
+before identifying the pending collection. The local launcher now handles
+armed and collected runs first. Replaying the saved records confirmed
+that neither state schedules another boot.
+
+### December 14 double-buffered motion trial
+
+Release `71ac1f0ed58d7b53` uses `--ehci-display-motion 37D8-C5D0`.
+Keep the prior board, GPU, display, engine, memory and single-address-space
+checks. The normal desktop still uses the inherited framebuffer. The
+[Pro backend](../../kernel/src/drivers/pro81_motion.inc) registers with
+`display_present_prepare_owned` during the boot-only lease. Two synthetic
+clients use the actual presentation broker, private linear staging and
+damage tracking. This exercises the desktop interface before admitting
+userspace, other CPU roots or suspend.
+
+The journal now covers two disjoint intervals of 1,152 pages each.
+The addresses start at `0x14000000` and `0x14800000`. Preserve the gap,
+fetch guards and firmware surface. Rehearse binding and restoring both
+ranges before a surface write. Keep the two allocations pinned through
+reset. Recheck the inherited [display swizzle bit](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/i915_reg.h)
+throughout. Follow the [i915 preserved BIOS layout](https://raw.githubusercontent.com/torvalds/linux/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt_fencing.c)
+for X tiles. When enabled, XOR byte address bits 9 and 10 into bit 6.
+Track damage for each image independently. Copy and flush affected
+128 × 8 tiles only on the inactive image. Require one observed latch
+and one flip count increment before recycling the old front.
+
+Watch for a straight white stripe moving right on a teal grid, then left
+on purple. Check for broken edges, scrambled rows, stale stripes or
+flicker. Each pass presents 160 images, copies 19,600 tiles and returns
+to the original surface. The first uses the owner cleanup path, the
+second reopens and ends explicitly. Each return restores both ranges
+and checks the whole table. Report frame intervals and missed refreshes
+separately from correctness. Expect `ROTATED`, 322 arms and latches,
+no residual bindings or temporary mappings, and no quarantine.
+
+[Host tests](../../tools/test_pro81_motion.inc) ran both tile layouts
+with read-only protection on pending and live buffers. A simulated live
+mapping into the inactive buffer stopped the next copy before a store.
+The host suite, ASan, UBSan, 353 boot tests, Q35 platform refusal with
+both reports from this exact image and Ubuntu preflight passed.
+
+### December 14 native motion results
+
+Release `71ac1f0ed58d7b53` returned `ROTATED` on the internal 1280 × 800
+panel. The operator saw smooth motion in both directions. The display
+used the inherited X-tile layout with bit 6 swizzling off
+(`DISP_ARB_CTL=0xc2240622`). Each pass copied 19,600 tiles.
+
+| Sweep and exit path | First to last live frame | Elapsed | Mean fps | Missed refreshes | Original surface live |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Right on teal, owner release | 1436–1595 | 2.655732 s | 59.8705 | 0 | 1596 |
+| Left on purple, explicit end after reopen | 1611–1770 | 2.655680 s | 59.8717 | 0 | 1771 |
+
+The 160 images in each pass give 159 intervals. All 318 measured
+intervals advanced exactly one refresh, averaging 16.703 ms. Timing
+excludes console return and reopening. All 322 surface changes latched,
+including both returns on the next refresh. The driver verified the
+original 524,288 graphics mappings, released forcewake and reported
+zero remaining bindings, temporary mappings or quarantine. Both private
+allocations stayed reserved through reset.
+
+Ubuntu returned with the one-shot selection cleared. The installed
+image, recovery `c1a8e397a41363dc` and archived inactive image
+`936aa7008011a970` matched their backups. The pre-boot offline allocation
+check passed. Only `.srvros/meta` changed among the 1,138 existing USB
+files. The only additions were the two matching reports. Post-return
+offline allocation inspection remains pending.
+
+### December 14 interactive display trial
+
+Release `8759175a256e34ed` was the first attended test of
+double-buffered `deskd` on the internal panel. It failed on pass one.
+The normal Pro desktop still uses the inherited framebuffer. The dedicated
+kernel and RAM disk use the local changes on
+`device/macbookpro8-1/tearfree` at `4af521f9f`, SrvrApps `c2cc1dcbc`,
+SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. The staging command was
+`python3 tools/hardware_boot.py stage --ehci-display-desktop 37D8-C5D0`.
+
+The trial repeats the display, engine, memory and binding checks from
+the motion run before admitting a client. Only this image allows user
+address spaces during the two sessions. The broker runs on the kernel
+root and checks the pinned display owner, register mappings and wake
+state around input service windows. Each flip copies changed tiles to
+the back buffer and waits for the new live surface. After each process
+exits, the kernel checks that the user roots are gone, the original
+surface is live and all 524,288 graphics mappings match. Both private
+buffers remain reserved until reset. Networking and suspend stay off.
+
+1. Keep the lid open and the original 58 GB workspace in the same port.
+   Drag Text by its title bar for about ten seconds, looking for torn
+   edges, trails or pauses. Scroll down and back up with two fingers.
+   Maximize and restore, then choose **SrvrOS → Return to console**.
+2. Drag the reopened Text window and choose **Return to console** again.
+   Allow the reports to finish and Ubuntu to return. Each pass allows
+   150 seconds. If unresponsive for three minutes, photograph the screen
+   and restart.
+
+A complete run requires both UI passes, at least 30 presented drag frames
+on the first pass, every armed flip latched including both console returns,
+input retirement and a final `PRESENTED` report. Consecutive refresh
+intervals are measured separately from idle time. Record visual quality
+separately. Check the USB reports and workspace against the backup under
+`recovery/macbookpro8-1/8759175a256e34ed` in the parent workspace.
+
+Host regression tests, ASan, UBSan, 353 boot tests and the read-only Ubuntu
+preflight passed. Q35 refused the exact image on unmatched hardware and
+saved both reports. The [VirtIO smoke test](../../tools/pro81_desktop_smoke.py)
+used the staged RAM disk and normal kernel to complete both sessions,
+including 49 and 4 drag frames respectively. Neither VM runs the physical
+Sandy Bridge display path.
+
+#### First desktop return
+
+The operator saw intermittent separation of the cursor and dragged window,
+then a frozen image while scrolling with two fingers. Both reports reached
+the USB. Text opened and recorded eight completed drags, two top snaps
+and restores, 707 drag frames and both scroll directions. None of the 698
+measured drag intervals exceeded 25 ms (maximum 17.289 ms). The topcase
+recorded 279 scroll reports, 13 primary presses and 13 releases, no malformed
+packets and no gesture cancellations. Input retirement succeeded.
+
+The last frame failed in `gfx_present` after 1,455 successful requests.
+The kernel counted 1,456 arms and 1,456 latches. The final route and timing
+checks can still fail after the latch. The image did not record which
+check failed. Presentation end failed and the kernel retained 2,304 bound
+entries and 538 temporary mappings in quarantine through reset. The final
+report says `FAULT`. Console restoration, a second session and clean GPU
+handback remain unverified. Scrolling coincided with the failure. Its role
+in triggering the failure is unknown.
+
+Ubuntu verified the installed image, fallback, inactive archive, empty
+one-shot selection and hashes of both reports. Of 1,140 existing workspace
+files only `.srvros/meta` changed. Only the two expected reports were added.
+The next launch must check the unmounted workspace before installation.
+
+The follow-up keeps all ownership and register checks. It records the first
+mismatched value and the failing presentation phase without rereading the
+device. It also preserves the original title-bar grab height and scales the
+horizontal grab point when pulling a snapped window across the menu bar.
+The earlier code could permanently move the anchor above the title bar by
+deriving it from a window clamped below the menu. Native confirmation of
+that fix and the cause of the presentation fault are still pending.
+
+#### Interactive retry
+
+Release `891ac603493a6c5c` uses the v2 desktop checklist on the same
+source base and pins. Follow Text, including a drag up into the menu
+and back down after snapping, then about 30 seconds of two-finger
+scrolling both ways. The `pro81-drag` line counts presses that started a
+drag, releases, cancellations, samples outside the title bar and capture
+state at exit. A temporary excursion over the menu while still holding
+a window is expected. Verify the grab point when returning to the work
+area. If the display freezes, keep the USB connected for three minutes
+to allow the diagnostic to finish before photographing and restarting.
+
+The host injected a single route mismatch after latch 1,456 and checked
+that the first bad value survived quarantine without another read.
+The host regressions, ASan, UBSan and 353 boot tests passed. Q35 refused the exact
+kernel and saved both reports. VirtIO used the exact staged userspace
+and verified title-bar tracking after leaving the menu, repeated scroll
+input, exit, reopen and a second exit. Read-only Ubuntu preflight passed.
+The launcher checks the unmounted USB before moving any inactive EFI
+images. Preserve fallback `c1a8e397a41363dc`. Ubuntu verified the inactive
+archives `e81f2ed1b6164209` and `0a9c56825e572350` after the run.
+
+#### Interactive retry return
+
+Release `891ac603493a6c5c` returned `FAULT` before scrolling. The operator
+noticed losing the window and then a freeze about five seconds into the
+interaction. The drag spanned requests 61–196, with 136 moved frames in
+2.255 seconds. The server recorded one release, no cancellation and no
+sample outside the title bar during capture. There were two primary
+presses and releases at the input layer. The final successful presentation
+was about 1.37 seconds after the last recorded drag movement. The existing
+trace cannot establish why the button released. No snap, scroll, zoom or
+second session ran. Trackpad retirement succeeded.
+
+All 270 arms latched. The programmed second buffer became live at frame
+2,956 with a flip delta of one. The next route check compared the entire
+panel fitter control register at `0x68080` with zero. Its observed value
+was `0x20000000`. The driver stopped presentation and held 2,304 bindings
+and 538 temporary mappings in quarantine through reset. Both reports
+survived. Ubuntu verified the installed and recovery images and the cleared
+one-shot selection. Only `.srvros/meta` changed among 1,142 existing files
+and both additions were the expected reports. The offline allocation
+check is due before the next install.
+
+[Intel's Sandy Bridge display register manual, §3.5.3, p. 127](https://kiwitree.net/~lina/intel-gfx-docs/prm/snb/snb_ihd_os_vol3_part2.pdf#page=127)
+marks bit 29 reserved. Bit 31 controls the scaler and was clear. The Pro
+probe and live route comparison now exclude only bit 29 at this address.
+They still reject a scaler enable, filter change or bit 29 change on
+another route register. A host replay injected the single observed value
+on flip 270. It reproduced the halt before the correction and completed
+both sessions and restoration afterward. This explains the retry. The
+first failure on flip 1,456 lacks a register sample.
+
+#### Panel fitter correction trial
+
+Release `0ae1afbe65f9c2fb` uses the same v2 checklist, source base and
+pins. The display trial counts reads with the reserved bit high. It
+records the first 32 raw trackpad button transitions with monotonic
+timestamps, report numbers, contact counts and logical buttons. Compare
+these with `pro81-release` poll times and the operator's observations if
+a drag ends early. The trace leaves input processing unchanged. Keep
+the initial drag clear of screen edges before testing snap and restore.
+
+Host display, presentation, pointer, EHCI and 353 boot-tool tests passed.
+The EHCI tests passed ASan and UBSan. Q35 saved both reports on platform
+refusal. VirtIO completed two sessions with the staged RAM disk. The
+read-only Ubuntu checks verified the USB backup, image and fallback.
+The launcher checked the unmounted workspace and archived the inactive
+first desktop image `8759175a256e34ed` to make EFI space.
+The local run record and collector are under
+`recovery/macbookpro8-1/0ae1afbe65f9c2fb` in the parent workspace.
+
+#### Panel fitter correction return
+
+Release `0ae1afbe65f9c2fb` completed both graphics sessions and restored
+the original surface twice. The first UI checklist passed, including snap
+and restore, both scroll directions, maximize and restore, and menu exit.
+The reopened session registered Ctrl+Alt+Esc after five drags, scrolling
+and a minimize and dock restore. This early exit skipped the second menu
+exit. The original `REFUSED` result and `desktop-incomplete` stage stand.
+There was no timeout or display fault.
+
+| Session | Displayed frames | Flips including return | Drag frames | Longest consecutive refresh run |
+| --- | ---: | ---: | ---: | ---: |
+| First | 2,203 | 2,204 | 699 | 402 intervals at 59.871 Hz |
+| Reopened | 1,343 | 1,344 | 592 | 200 intervals at 59.871 Hz |
+
+The reserved bit read high on three samples. All 3,548 flips latched.
+The hardware flip counter advanced from 1 to 3,549. The driver verified
+all 524,288 graphics mappings, released forcewake and recorded zero
+bindings, temporary mappings and quarantine. Both private allocations
+remained reserved through reset. Input retirement succeeded.
+
+All ten drag captures ended with releases and none were cancelled.
+The first 32 of 36 trackpad button transitions cover eight of those
+releases. Each matched a raw button-up report with one contact present
+within 8.81 ms of the desktop poll. On the reopened desktop the next
+press followed the first three releases by 46.4, 168.0 and 79.4 ms.
+The trace cannot distinguish a deliberate release from a button dropout.
+The held-drag trace recorded seven gaps over 25 ms between movements.
+The longest was 150.2 ms during snap preview, with 144.7 ms before the
+next poll that produced movement. This interval can include a pause
+in motion.
+
+The operator reported that the desktop generally ran well and recalled
+about two possible lost drags, both minor. No further freeze was reported.
+The observations do not identify which releases were unintended. Keep
+intermittent drag loss open as a separate input issue. The second menu
+exit remains unverified.
+
+Ubuntu verified both USB reports, the installed image, the inactive
+archive, recovery `c1a8e397a41363dc` and a cleared one-shot selection.
+Only `.srvros/meta` changed among the 1,144 original files. Both additions
+were expected reports. The pre-boot offline check found zero leaks or
+allocation errors. Post-return offline inspection remains pending.
+The local `analyze_return.py` checks hardware restoration independently
+and saves no changes to the collector's UI result.
+
+### December 15 ordinary desktop presentation
+
+The normal kernel selects the Sandy Bridge presenter on the exact
+MacBookPro8,1 board for `srvros.storage=ram` and
+`srvros.storage=ram srvros.ehci=trackpad`. These are exact recipes.
+Adding `srvros.pro81-display=legacy` keeps the inherited framebuffer
+and the previous lid sleep path. Other recipes keep their existing
+display policy. That first release deferred lid sleep while the GPU reservations
+were resident. The next trial below adds the S3 handoff.
+
+Before user address spaces exist, the driver checks the 1280 × 800
+internal panel, cache types, firmware mappings, GGTT, and idle engines.
+It parks the blitter once, rehearses all 2,304 binding changes, restores
+the table and releases forcewake. No private image is displayed at boot.
+A clean refusal leaves the inherited console available. Uncertain
+hardware ownership or restoration blocks further display use until reset.
+
+The kernel retains two 4.5 MiB DMA allocations, the corresponding GPU
+address ranges and 538 protected register and table mappings until reset.
+Each desktop lease excludes console writes and checks the mappings,
+route, forcewake and engines again. The ordinary desktop presents changed
+tiles from linear staging at panel refresh, with no gesture trial or
+timeout. End or process cleanup returns scanout to the original surface,
+verifies the full table, releases forcewake and reopens the console gate.
+A subsequent desktop acquires a new lease. The input policy is unchanged.
+
+**Native trial passed on this unit.** Release `6589dadfbacb8910` uses the ordinary
+kernel with a 40 MiB RAM volume, all 14 built-in bundles and a limited
+selection of shell tools. Networking is inactive. The test wrapper starts
+`/fat/bin/deskd --apps` twice, requiring a clean handback between launches.
+Keep the workspace connected and the lid open. Move and resize windows,
+scroll Text, open Calculator or Files, and choose **SrvrOS → Return to
+console** both times. The second return saves the final report and
+reboots into Ubuntu if retirement is clean. Changes to the RAM volume
+are temporary. Check both reports before marking the hardware result.
+
+The host model exercised release, reopening, staging allocation failure,
+client termination and fault containment. QEMU rejected the foreign
+display under the exact boot recipe and verified both reports. A second
+QEMU run used the same kernel and RAM volume with VirtIO presentation.
+Both launches opened Text and Calculator, moved a window for 12 frames
+and returned to the monitor. The native results follow below.
+
+To reproduce the staged payload and the two independent rehearsals, run
+the following from the SrvrOS checkout with the workspace UUID and the
+release printed by the staging tool.
+
+```sh
+make build/kernel/srvros.elf build/pro81-regular/srvros.exfat
+python3 tools/hardware_boot.py stage --ehci-display-regular "$workspace_uuid"
+python3 tools/ehci_trial_smoke.py "$release"
+python3 tools/pro81_desktop_smoke.py "$release"
+```
+
+### December 15 ordinary desktop native return
+
+Release `6589dadfbacb8910` reported `PRESENTED`. Both ordinary launches
+opened Text and committed **Return to console**. The supervisor consumed
+the expected session status 43 and each launch exited with status zero.
+The operator reported that it worked well.
+
+| Session | Desktop frames | Confirmed flips including console | Longest consecutive refresh run | Drag intervals | Longest drag interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 1,719 | 1,720 | 777 at 59.872 Hz | 1,260 | 16.866 ms |
+| Reopened | 871 | 872 | 508 at 59.871 Hz | 541 | 16.858 ms |
+
+The live surface and flip counter confirmed all 2,592 transitions. Both
+exits restored the original surface and verified the GGTT with zero
+private bindings and forcewake released. The console was available after
+each exit. None of the 1,801 measured intervals between successive drag
+frames exceeded 25 ms. These are software completion intervals. The
+refresh rates above cover the longest uninterrupted runs only.
+
+The first session released 32 stale Text commits while retaining the
+previous complete image. Both sessions closed Text cleanly. The input
+driver retired with 16 presses, 16 releases and no malformed reports.
+This trial leaves intermittent drag loss open. Other app bundles,
+networking and lid suspend with the presenter remain outside this
+native result.
+
+Ubuntu verified the startup and final reports, the installed release,
+three archived inactive diagnostics, recovery `c1a8e397a41363dc` and
+the cleared one-shot boot entry. Only `.srvros/meta` changed among
+1,146 pre-existing workspace files. Both additions were expected reports.
+The pre-boot offline allocation check passed. The post-return comparison
+used the mounted workspace and the backup. Offline inspection remains
+pending.
+
+### December 15 tear-free lid sleep and wake
+
+**Two native wakes verified.** [Release `338fae26b6cbfd47`](#two-wake-native-pass)
+passed both cycles and the console handback after the forcewake correction.
+
+The first trial, `4308ef3e1eee8036`, used the normal kernel and `--ehci-s3-regular` with networking inactive on the
+MacBookPro8,1. The stock `srvros.storage=ram srvros.ehci=trackpad`
+desktop uses the same presentation handoff. Keep the existing storage,
+network, DMA and lid admission checks. The previous tested display image
+is `6589dadfbacb8910` and the recovery image is `c1a8e397a41363dc`.
+
+The scheduler parks before the GPU handoff. The desktop keeps its lease,
+linear staging image and both DMA allocations. The presenter returns to
+the firmware surface, verifies the complete GGTT journal, releases
+forcewake and removes its register mappings before the LVDS driver
+captures the mode. On wake, the panel driver restores scanout and retires
+its own mappings first. The presenter checks the CPU cache types, both
+backing ranges and the register mappings. It samples the panel twice,
+checks the original GGTT, and requires idle engines with the original
+parked geometry or completely reset rings. It never starts a ring.
+It rebinds the two surfaces, redraws from staging and confirms a live
+flip before the client continues. The second image receives a full update
+on its next use. A canceled sleep must also restore the lease. Uncertain
+ownership, changes to the table or failed retirement stop the handoff.
+
+Host checks cover two consecutive wakes, changes to FDI swing, loss of
+the unused fence, reset counters and swizzle, two canceled sleeps, and
+refusal of mapping, ring, panel, frame clock and journal faults. The
+exact staged Q35 boot refused the foreign platform and verified both USB
+reports. The separate firmware fixture suspended and woke the same
+kernel, restored PAT and the alarm, and verified interrupt delivery. The
+first UI harness used ordinary profile selection on a disk without a
+profile. The corrected VirtIO run checked the lid client's no-sensor
+exit, then opened the staged checklist and exercised drag and console
+return twice.
+
+**First native return, incomplete.** The operator closed the lid once.
+The driver parked PID 2 after 459 frames with 460 flips confirmed, no
+bindings, forcewake released and no register mappings. A real lid wake
+returned through the firmware wake vector. The kernel restored the panel,
+USB workspace, timer and input. With the blitter reset and disabled, the
+presenter rebound 2,304 pages and confirmed the first repaint at
+`0x14000000`. The same Text session ran for another 551 frames, accepted
+the Find input and both zoom clicks, and exited via the menu.
+
+All 1,013 flips latched, including the final return to the original
+surface. The driver cleared the private bindings but failed
+`session-release`. The report's `wake=1` is a software flag. It does
+not establish which hardware check failed. The duplicate failure lines
+describe the same lease. The second sleep was never attempted. Ubuntu
+returned with the one-shot selection clear, the RTC alarm unchanged and
+inactive, the recovery image intact and both USB reports preserved.
+Of 1,148 prior files only `.srvros/meta` changed. The next offline USB
+check runs before launching the retry.
+
+**Retry e6bc8e09735e81ba.** The driver now records each release phase, poll count, last
+acknowledgment and first failed comparison using the original register
+samples. The host exercises a stuck acknowledgment and nonzero request
+and acknowledgment readbacks after a wake. All three cases must keep
+the lease quarantined. On a pre-sleep retirement fault the isolated
+checklist attempts to save an incomplete report, retire USB and reboot
+without entering sleep or resuming the failed client. A normal desktop
+still stops on an uncertain handoff.
+
+Keep AC and the 58 GB workspace connected. Leave Text open and move
+its window. Close the lid for 25 seconds and reopen it. Wait for **Awake
+1 of 2**, move Text again and repeat the 25-second close. At **Awake 2 of 2**,
+move the pointer on both axes, press **Ctrl+F**, type `Ehci-42`, press
+**Escape**, then maximize and restore Text using its window button.
+Click **SrvrOS → Return to console** within 90 seconds. Verify the
+release-bound startup and final reports, both wake vectors and Apple
+`_WAK` calls, both first live flips, subsequent frames, input retirement,
+console handback, RTC state and Ubuntu recovery before acceptance.
+
+#### Second lid-close return
+
+**Incomplete.** Release `e6bc8e09735e81ba` parked after 52 frames,
+released forcewake on the first poll, and woke PID 2 through the lid
+wake vector. The desktop repainted and continued in the same session.
+The second close retired input, restored the original surface, confirmed
+all 476 flips and cleared all private bindings. The first acknowledgment
+sample was zero. Register `0xa18c` read back `0x00010000`, exactly the
+release word the driver had written. The full-width check failed before
+the second sleep. The trial saved its incomplete report and deliberately
+rebooted. Ubuntu returned with the one-shot cleared, inactive RTC alarm
+unchanged and recovery payload intact. Both reports were added. Only
+`.srvros/meta` changed among the 1,150 prior files.
+
+#### Sandy Bridge forcewake correction
+
+Release `338fae26b6cbfd47` retains the matched `4af521f9f` checkout
+for comparison. The newer `c8f4ee4d8` baseline changes Air7,2 networking.
+The [Gen6-specific i915 implementation](https://github.com/torvalds/linux/blob/v4.9/drivers/gpu/drm/i915/intel_uncore.c#L1113-L1122)
+writes a plain request and zero for release. Coreboot's Sandy Bridge
+[enable](https://github.com/coreboot/coreboot/blob/main/src/northbridge/intel/sandybridge/gma.c#L304-L310)
+and [release](https://github.com/coreboot/coreboot/blob/main/src/northbridge/intel/sandybridge/gma.c#L481-L488)
+also use bit 0 at `0xa18c`. The earlier code used the
+[generic masked i915 helpers](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/intel_uncore.c#L117-L119).
+The observed bit 16 matched that write prefix after wake.
+
+The Pro8,1 desktop and isolated trials now share one request helper.
+Require an initially clear register, write `1` to request and `0` to
+release, and keep the full zero checks for the desktop's request and
+acknowledgment. The host fixture retains every written bit and separately
+injects the captured `0x10000` to verify quarantine.
+
+#### Two-wake native pass
+
+**PASS.** The operator reported success on release `338fae26b6cbfd47`.
+The regular desktop checklist ran with networking inactive on the internal
+1280 × 800 panel. Both lid closes entered S3. Both lid opens returned
+through the firmware wake vector, completed Apple `_WAK`, restored PAT,
+panel scanout, timer interrupts, topcase and USB workspace, and resumed
+the same Text session. The presenter retained PID 2 throughout.
+
+| Transition | Frames | Confirmed flips | Display state |
+| --- | ---: | ---: | --- |
+| First park | 55 | 56 | Original surface, zero private bindings and register mappings |
+| First wake | 56 | 57 | 2,304 pages rebound, first repaint live at `0x14000000` |
+| Second park | 314 | 316 | Original surface, zero private bindings and register mappings |
+| Second wake | 315 | 317 | 2,304 pages rebound, first repaint live at `0x14000000` |
+| Console return | 934 | 937 | Original surface restored, zero private bindings and forcewake released |
+
+All three GPU releases passed on the first acknowledgment poll with
+zero request and acknowledgment readbacks. The previous second-close
+failure did not recur. The extra three flips returned to the original
+surface before each sleep and at exit. Find input, pointer movement on
+both axes, maximize, restore and menu exit passed without a timeout.
+All three input sessions retired cleanly. This run logged no drag frames
+or scrolling and leaves the separate intermittent drag issue open.
+
+Ubuntu verified both release-matched reports, the cleared one-shot boot
+selection, unchanged inactive RTC alarm and recovery image
+`c1a8e397a41363dc`. Only `.srvros/meta` changed among 1,152 existing
+workspace files. The only additions were the two reports. The offline
+allocation check passed before boot. After return, verification used the
+mounted workspace and its backup. The next offline check is pending.
 
 ### December 13 architecture recheck
 

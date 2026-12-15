@@ -12,5 +12,6 @@ void display_profile_init(const struct limine_smbios_response *smbios,
 unsigned display_profile_scale(uint64_t width, uint64_t height);
 bool display_profile_is_air61(void);
 bool display_profile_is_pro81(void);
+bool display_profile_is_pro81_board(void);
 
 #endif
