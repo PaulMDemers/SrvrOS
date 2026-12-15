@@ -66,6 +66,20 @@ checks the queue twice and leaves PCI bus mastering disabled. Whether
 the controller stalled on queue publication remains unconfirmed. Radio
 startup, packet transfers, association and IP remain open.
 
+Release `fdc34130eeb17452` completed radio initialization, reported
+power on, two bands and 38 valid channels, shut down and returned. All
+256 RX mappings were released. The queue remained unpublished. The
+driver requested 0x011f9000 while the card showed producer 0x8000
+and idle status 0x20008000. The previous empty-queue check rejected this
+combination. A 4096-byte batch implies a base of 0x011f8000. Verify
+that inference against the actual base register before allowing DMA.
+
+The separate receive profile checks the full address and current
+descriptor, allows at most one validated RX batch and reserves the
+exposed pool until reboot. PCI INTx stays masked. No credentials or
+network identifiers are needed. Physical receive, association, IP and
+Home integration remain open.
+
 ## USB hot-plug and removable media
 
 Branch `device/macbookair7-2/usb-hotplug` starts from `c8f4ee4d8` and pairs

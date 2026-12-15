@@ -18,6 +18,11 @@ static uint32_t rom[]={
 };
 static unsigned maps, frees, calls, detaches, writes, delays;
 static const char *scenario;
+static bool rx_mode;
+static unsigned grants;
+static unsigned long tx_pa[5];
+static void *tx_mem[5];
+static unsigned tx_len[5];
 #define IS(name) (!strcmp(scenario,name))
 bool display_profile_is_air72_board(void) { return !IS("profile"); }
 uint64_t pci_device_count(void) { return 1; }
@@ -26,7 +31,13 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t off) { assert(p==&
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 uint8_t pci_read_config8(const struct pci_device *p,uint8_t off) { return cfg[off/4]>>(8*(off&3)); }
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
-    assert(p==&dev && off==4 && !(v&MASTER));
+    assert(p==&dev && off==4);
+    if(v&MASTER) {
+        assert(rx_mode && !grants && v==0x406 && maps==PAGES && radio_result.verified==256);
+        assert(radio_result.ring_valid && radio_result.tx_idle==15 && !radio_result.other_rx);
+        grants++;
+        if(IS("rxdenied"))return;
+    }
     cfg[1]=(cfg[1]&0xffff0000)|v;writes++;
 }
 void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
@@ -43,7 +54,24 @@ bool timer_reference_ready(void) { return true; }
 uint64_t timer_monotonic_us(void) {
     return IS("deadline") && controller ? 3000001 : 0;
 }
-bool timer_delay_us(uint64_t n) { assert(n==10);delays++;return true; }
+bool timer_delay_us(uint64_t n) {
+    if(rx_mode && (cfg[1]&MASTER)) {
+        uint32_t *regs=(void *)(bars+(REG-RAM));
+        if(n==100) {
+            assert(regs[0x224/4]==radio_result.requested && regs[0x220/4]&1);
+            if(IS("rxquiet"))return true;
+            regs[0x230/4]=IS("rxbadindex")?0x20008001:0x20008010;
+            if(IS("rxerror"))regs[0x234/4]=0x10000000;
+            uint32_t *desc=(void *)(memory+(regs[0x228/4]-0x1000000));
+            if(!IS("rxempty"))*(uint16_t *)(memory+(desc[2]-0x1000000))=128;
+        } else {
+            assert(n==10 && !regs[0x220/4]);
+            if(!IS("rxstuck"))regs[0x230/4]=0;
+        }
+        return true;
+    }
+    assert(n==10);delays++;return true;
+}
 uint64_t vmm_kernel_address_space(void) { return 1; }
 bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==1; }
 bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa) { return false; }
@@ -106,7 +134,9 @@ void *wlc_wlcif_get_by_index(void *core,unsigned i) { return core; }
 int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
     assert(iface==core);
     if(cmd==140) { *(unsigned *)data=2;return 0; }
-    if(cmd==217) { *(unsigned *)data=34;return 0; }
+    if(cmd==217) { *(unsigned *)data=34;((unsigned *)data)[1]=161;return 0; }
+    if(cmd==30) { assert(rx_mode && *(unsigned *)data==161);return 0; }
+    if(cmd==29) { assert(rx_mode);*(unsigned *)data=161;return 0; }
     if(cmd==37) { *(unsigned *)data=IS("blocked")?1:0;return 0; }
     assert(cmd==98 && n==68);
     *(struct sta_revision *)data=(struct sta_revision){.vendor=0x14e4,.device=0x43a0,
@@ -116,8 +146,8 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
 }
 unsigned wlc_detach(void *core) { detaches++;return IS("pending"); }
 
-static struct packet *receive, *extra[63];
-static unsigned extra_pa[63], extra_count;
+static struct packet *receive, *extra[255];
+static unsigned extra_pa[255], extra_count;
 static unsigned rx_pa,ring_length,starts,stops;
 static unsigned long ring_pa;
 static uint32_t *descriptors;
@@ -150,6 +180,7 @@ void wlc_init(void *core) {
     osl_writel(0,base+0x164/4);
     osl_writel(0,base+0x200/4);
     osl_writew(0,(void *)(base+0x3fc/4));
+    if(rx_mode || IS("airbase"))used=0x7000;
     descriptors=osl_dma_alloc_consistent(core,8192,13,&ring_length,&ring_pa);
     assert(descriptors && !(ring_pa&8191));
     receive=osl_pktget(core,2048);
@@ -165,8 +196,8 @@ void wlc_init(void *core) {
     descriptors[3]=0x80000000;
     if(IS("eot"))descriptors[0]=1u<<28;
     if(IS("extension"))descriptors[1]|=1u<<16;
-    if(IS("batch") || IS("repeat") || IS("split")) {
-        extra_count=IS("repeat")?1:63;
+    if(rx_mode || IS("airbase") || IS("batch") || IS("repeat") || IS("split")) {
+        extra_count=IS("repeat")?1:IS("batch") || IS("split")?63:255;
         for(unsigned i=0;i<extra_count;i++) {
             struct packet *pkt=extra[i]=osl_pktget(core,2048);
             assert(pkt);
@@ -180,11 +211,28 @@ void wlc_init(void *core) {
     uint32_t *regs=(void *)(bars+(REG-RAM));
     regs[0x220/4]=1;
     unsigned initial=IS("stalequeue")?16:0;
+    if(rx_mode || IS("airbase")) {
+        assert((ring_pa&0xffff)==0x8000);
+        initial=0x8000;
+        regs[0x220/4]=0x036c0851;
+        regs[0x230/4]=IS("rxreader")?0x20008010:0x20008000;
+        for(unsigned i=0;i<5;i++) {
+            tx_mem[i]=osl_dma_alloc_consistent(core,4096,12,tx_len+i,tx_pa+i);
+            assert(tx_mem[i]);
+            if(i>=4)continue;
+            uint32_t *tx=regs+0x200/4+16*i;
+            tx[0]=1;tx[1]=tx_pa[i]&0xffff;tx[2]=tx_pa[i];tx[3]=0x80000000;
+            tx[4]=0x20000000|tx[1];tx[5]=0;
+        }
+        if(IS("rxbusy"))regs[0x210/4]=0x10000000;
+        if(IS("rxforeign"))regs[0x208/4]+=65536;
+        if(IS("rxother"))regs[0x260/4]=1;
+    }
     regs[0x224/4]=initial;
     regs[0x228/4]=IS("outside")?ring_pa-8192:ring_pa;
     regs[0x22c/4]=IS("high")?0:0x80000000;
     unsigned ptr=16*(1+extra_count);
-    if(IS("batch"))ptr+=ring_pa;
+    if(IS("batch") || rx_mode || IS("airbase"))ptr+=ring_pa;
     if(IS("forged"))ptr+=0x4000;
     if(IS("split"))ptr=32;
     if(IS("partialptr"))osl_writew(ptr,(void *)(regs+0x224/4));
@@ -194,7 +242,7 @@ void wlc_init(void *core) {
     /* A hardware-visible update before BME is the failure being modeled. */
     assert(osl_readl(regs+0x224/4)==initial && !regs[0x264/4] && !regs[0x204/4]);
     if(IS("drift"))regs[0x224/4]=ptr;
-    if(IS("corrupt"))descriptors[2]++;
+    if(IS("corrupt") || IS("rxcorrupt"))descriptors[2]++;
     if(IS("moved"))regs[0x228/4]+=16;
 }
 int wlc_up(void *core) {
@@ -205,7 +253,9 @@ int wlc_up(void *core) {
     return 0;
 }
 unsigned wlc_down(void *core) {
+    assert(!(cfg[1]&MASTER));
     stops++;
+    for(unsigned i=0;i<5;i++)if(tx_mem[i])osl_dma_free_consistent(core,tx_mem[i],tx_len[i],tx_pa[i]);
     if(receive) {
         for(unsigned i=0;i<extra_count;i++) {
             osl_dma_unmap(core,extra_pa[i],2048,2);
@@ -220,7 +270,7 @@ unsigned wlc_down(void *core) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc==2);scenario=argv[1];
+    assert(argc==2);scenario=argv[1];rx_mode=strncmp(scenario,"rx",2)==0;
     aperture=(uintptr_t)bars;
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
     cfg[4]=REG|4;cfg[6]=RAM|4;cfg[11]=0x0117106b;
@@ -235,19 +285,30 @@ int main(int argc,char **argv) {
     if(IS("cycle"))cfg[0xac/4]=0x4810;
     if(IS("busy"))cfg[0xb4/4]=32<<16;
     if(IS("silicon"))cc[0]=0x4331;
-    air_bcm4360_prepare();
+    air_bcm4360_prepare(rx_mode);
     assert(!calls && !writes);
     bool clean=air_bcm4360_probe();
     assert(!maps && !bus && !controller && !timers);
     if(clean)assert(frees==1 && !(cfg[1]&MASTER) && retired && cfg[WINDOW/4]==COMMON+4096);
     if(IS("changed"))cfg[11]++;
     if(!IS("attach")) {
-        air_bcm4360_prepare();
-        air_bcm4360_prepare();
+        air_bcm4360_prepare(rx_mode);
+        air_bcm4360_prepare(rx_mode);
     }
     assert(!air_bcm4360_probe());
-    assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach")));
+    assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || IS("rxok")));
     assert(!watching);
+    if(rx_mode) {
+        bool expected=IS("rxok") || IS("rxquiet") || IS("rxempty") || IS("rxbadindex") ||
+            IS("rxerror") || IS("rxstuck") || IS("rxdenied");
+        assert(grants==expected && exposed==expected && frees==2-grants && !(cfg[1]&MASTER));
+        assert(!grants || radio_result.fenced);
+        if(IS("rxstuck"))assert(!radio_result.stopped && !stops && detaches==1);
+        if(IS("rxok"))assert(radio_result.completed==1 && radio_result.nonempty && radio_result.stopped &&
+            radio_result.received && radio_result.unmaps==256 && !radio_result.allocated);
+        printf("PASS BCM4360 %s\n",scenario);
+        return 0;
+    }
     if(IS("noirq") || IS("board") || IS("profile") || IS("cycle"))assert(!calls && !writes);
     else {
         assert(!(cfg[1]&MASTER));

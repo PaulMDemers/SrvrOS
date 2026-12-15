@@ -1,6 +1,6 @@
-/* A one-shot, no-bus-master client. Runs on the boot CPU after the display
+/* A one-shot internal radio client. Runs on the boot CPU after the display
  * handoff, before the first user address space. Only the bounded radio
- * startup enables timer delivery. Device INTx and bus mastering stay off. */
+ * startup enables timer delivery. Device INTx stays masked. */
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
@@ -18,7 +18,7 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 #endif
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
-static bool preparing, probe_passed, probed;
+static bool preparing, probe_passed, probed, receiving, exposed;
 static const char *phase="not-run";
 static unsigned chip, erom, command, cap_pm, cap_pcie, power, config_refused, refused_value;
 static bool matched, retired=true, passed;
@@ -166,6 +166,26 @@ static bool fence(unsigned target) {
     return pci_read_config16(card,4)==target && drained();
 }
 
+/* This is private to the PCI owner. STA configuration writes cannot
+ * reach the command register. A pool ever exposed to the device stays
+ * reserved until reboot, including on failed command readback. */
+static bool receive_master(bool enable) {
+    if(!enable) {
+        if(!exposed)return false;
+        if(!fence(MEM|INTX_OFF) || !identity(card))retired=false;
+        return retired;
+    }
+    if(!receiving || !preparing || !probe_passed || exposed || !retired ||
+       !identity(card) || rejected || cfg_read(cap_pcie)!=cap_header ||
+       pci_read_config16(card,4)!=(MEM|INTX_OFF) || (pci_read_config16(card,cap_pm+4)&3) ||
+       cfg_read(WINDOW)!=COMMON+4096 || !vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) ||
+       !drained())return false;
+    exposed=true;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    pci_write_config16(card,4,MEM|INTX_OFF|MASTER);
+    return pci_read_config16(card,4)==(MEM|INTX_OFF|MASTER);
+}
+
 static bool restore_windows(void) {
     bool ok=true;
     for(unsigned i=0;i<sizeof windows/sizeof *windows;i++)
@@ -186,11 +206,12 @@ static void attach(void) {
             .regs=(volatile void *)(aperture+REG-RAM),.ram=(volatile void *)aperture,
             .base=REG,.ram_base=RAM,.pool=pmm_phys_to_virt(pool),.physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
-            .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop
+            .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
+            .master=receiving?receive_master:NULL
         };
         if(preparing) {
             passed=sta_prepare(&ops,&radio_result);
-            phase=passed?"prepared":"radio";
+            phase=receiving?(passed?"received":"receive"):(passed?"prepared":"radio");
         } else {
             uint64_t start=timer_monotonic_us();
             passed=sta_attach(&ops,&air_result);
@@ -198,8 +219,8 @@ static void attach(void) {
             phase=passed?"detached":"attach";
         }
     }
-    if(!(pci_read_config16(card,4)&MASTER) && drained())pmm_free_frame_range(pool,ARENA);
-    else retired=false; /* quarantine until reset */
+    if((pci_read_config16(card,4)&MASTER) || !drained())retired=false;
+    else if(!exposed)pmm_free_frame_range(pool,ARENA);
 }
 
 static void run_stage(void) {
@@ -279,9 +300,9 @@ bool air_bcm4360_probe(void) {
     return probe_passed;
 }
 
-void air_bcm4360_prepare(void) {
+void air_bcm4360_prepare(bool receive) {
     if(!probe_passed || preparing)return;
-    preparing=true;
+    preparing=true;receiving=receive;
     run_stage();
 }
 
@@ -317,6 +338,17 @@ void air_bcm4360_result(void) {
         console_printf("air-bcm4360: clean_attach=%u reattached=%u queried=%u error=%u activate=%u up=%u powered=%u radio=%x up_error=%x mpc_error=%x init=%u resets=%u bands=%u channels=%u\n",
             U(probe_passed),U(x->attached),U(x->queried),U(x->error),U(x->activation),U(x->up),U(x->powered),
             U(x->radio),U(x->up_error),U(x->mpc_error),U(x->init_calls),U(x->reset_calls),U(x->bands),U(x->channels));
+        console_printf("air-bcm4360: fill_check=%u slot=%u bytes=%u flags=%x data_high=%x\n",
+            U(x->fill_check),U(x->fill_slot),U(x->fill_bytes),U(x->fill_flags),U(x->fill_high));
+        console_printf("air-bcm4360: base=%x expected16=%x channel=%u tune_error=%x\n",
+            U(x->initial_base),U(x->initial_base&0xffff),U(x->channel),U(x->tune_error));
+        if(receiving) {
+            console_printf("air-bcm4360: rx_gate=%u tx_idle=%x other_rx=%x tx_fault=%u tx_index=%x tx_status=%x\n",
+                U(x->rx_gate),U(x->tx_idle),U(x->other_rx),U(x->tx_fault),U(x->tx_index),U(x->tx_status));
+            console_printf("air-bcm4360: mastered=%u published=%u tail=%x after=%x error=%x completed=%u nonempty=%u stopped=%u fenced=%u reserved=%u\n",
+                U(x->mastered),U(x->published),U(x->rx_tail),U(x->rx_after),U(x->rx_error),U(x->completed),
+                U(x->nonempty),U(x->stopped),U(x->fenced),U(exposed));
+        }
         console_printf("air-bcm4360: held=%u requested=%x original=%x verified=%u unchanged=%u\n",
             U(x->held),U(x->requested),U(x->initial_index),U(x->verified),
             U(x->held && x->io_checked && x->initial_index==x->rx_index));

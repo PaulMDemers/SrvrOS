@@ -495,20 +495,29 @@ static bool matched_air(const struct sta_revision *r) {
  * requested producer, which can be ring-relative or base-adjusted.
  * A masked subtraction alone would accept unrelated high bits. */
 static bool valid_fill(unsigned low,unsigned tail) {
+    result->fill_check=1;
     unsigned count=result->active;
     if(!count || count>=MAX_BUFFERS || result->tx_maps || count!=result->rx_maps ||
        result->unmaps || (low&15))return false;
+    result->fill_check=2;
     unsigned length=count*16;
     if(tail!=length && tail!=low+length && tail!=((low+length)&0x1fff))return false;
+    result->fill_check=3;
     unsigned i=0;
     while(i<MAX_RINGS && !inside(low,rings[i].pa,rings[i].length,length))i++;
     if(i==MAX_RINGS)return false;
     const uint32_t *desc=(const void *)(bus->pool+(low-bus->physical));
     bool found[MAX_BUFFERS]={0};
     for(unsigned at=0;at<count;at++,desc+=4) {
+        result->fill_check=4;
+        result->fill_slot=at;
+        result->fill_flags=desc[1]&0xffff8000;
+        result->fill_high=desc[3];
         unsigned bytes=desc[1]&0x7fff;
+        result->fill_bytes=bytes;
         /* No early table wrap or PCI address extension. */
         if((desc[0]&(1u<<28)) || (desc[1]&0x30000) || desc[3]!=0x80000000 || !bytes)return false;
+        result->fill_check=5;
         unsigned j=0;
         for(;j<MAX_BUFFERS;j++) {
             const struct buffer *b=&buffers[j];
@@ -518,12 +527,13 @@ static bool valid_fill(unsigned low,unsigned tail) {
         if(j==MAX_BUFFERS)return false;
         found[j]=true;
     }
+    result->fill_check=6;
     return true;
 }
 
 /* The packet mapping is a CPU bookkeeping operation. A producer write
  * makes descriptors visible to the engine. Never issue that write with
- * live packets in this no-bus-master profile, even for a rejected fill.
+ * through STA. Only the independent receive owner can release a checked fill.
  * All reads (including STA reads of the producer) still hit hardware. */
 static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
     uintptr_t off=address-(uintptr_t)bus->regs;
@@ -545,6 +555,11 @@ static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
     result->held++;
     result->requested=value;
     bool empty=index==0 || index==low || index==(low&0x1fff) || index==(low&0xfff);
+    /* The producer on this Air reads back 0x8000 for the observed
+     * 0x...8000 base. Accept this encoding only with an idle reader
+     * at the same position and a full-address first fill. */
+    if(!empty && index==(low&0xffff) && value==low+16*result->active &&
+       d[0x230/4]==(0x20000000u|index))empty=true;
     if(!empty || low!=result->initial_base || index!=result->initial_index ||
        d[0x22c/4]!=0x80000000 || !valid_fill(low,value)) {
         refuse(BAD_QUEUE,value);
@@ -577,8 +592,102 @@ static void inspect_rings(void) {
     result->ring_valid=true;
 }
 
+/* The rev 42 hardware reports the low 16 bits of the current descriptor.
+ * Require agreement between the full software address, the empty hardware
+ * producer and the idle reader. No masked comparison of packet addresses. */
+static bool idle_queue(volatile uint32_t *q) {
+    unsigned base=q[2],ptr=q[1],status=q[4];
+    if(!base || (base&15) || q[3]!=0x80000000 || ptr!=(base&0xffff) ||
+       status!=(0x20000000u|ptr) || (q[5]&0xf0000000))return false;
+    for(unsigned j=0;j<MAX_RINGS;j++)
+        if(inside(base,rings[j].pa,rings[j].length,16))return true;
+    return false;
+}
+
+static bool queues_ready(volatile uint32_t *d) {
+    struct sta_result *r=result;
+    r->rx_gate=1;
+    if(!r->powered || r->refused || !r->ring_valid || r->held!=1 || r->staged!=256 ||
+       r->requested!=r->initial_base+4096 || r->rx_ctl!=0x036c0851 ||
+       r->tx_enabled!=15 || r->ring_count!=7 || r->tx_maps || !idle_queue(d+0x220/4))return false;
+    r->rx_gate=2;
+    for(unsigned i=0;i<6;i++) {
+        volatile uint32_t *tx=d+(0x200+64*i)/4;
+        if(i && (tx[8]&1))r->other_rx|=1u<<i;
+        if(tx[0]&1) {
+            if(!idle_queue(tx) || (tx[0]&0x30004) || tx[2]==r->initial_base) {
+                r->tx_fault=i+1;r->tx_index=tx[1];r->tx_status=tx[4];
+                return false;
+            }
+            r->tx_idle|=1u<<i;
+        }
+    }
+    if(r->tx_idle!=15 || r->other_rx)return false;
+    r->rx_gate=3;
+    return d[0x220/4]==r->rx_ctl && d[0x228/4]==r->initial_base &&
+        d[0x224/4]==r->initial_index && valid_fill(r->initial_base,r->requested);
+}
+
+/* One finite receive batch, no refills, TX submissions, scan probes or
+ * association. No STA callback or nonlocal exit while mastering is on.
+ * The validated packets start zeroed. Only inspect the first length word
+ * after stopping RX and closing the PCI window. Never export frame data. */
+static void receive_batch(void) {
+    struct sta_result *r=result;
+    volatile uint32_t *d=(void *)bus->regs;
+    step(20,"Checking idle transmit and receive queues");
+    if(!queues_ready(d))return;
+    const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
+    if((desc[2]&1) || (desc[1]&0x7fff)<2)return;
+    volatile uint16_t *length=(void *)(bus->pool+(desc[2]-bus->physical));
+    if(*length || r->refused || r->timed_out)return;
+    r->rx_gate=4;
+    step(21,"Opening one receive window");
+    r->attempted=true;
+    r->mastered=bus->master(true);
+    if(r->mastered) {
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        d[0x224/4]=r->requested;
+        r->rx_tail=d[0x224/4];
+        r->published=r->rx_tail==(r->requested&0xffff) || r->rx_tail==r->requested;
+        for(unsigned i=0;r->published && i<4000;i++) {
+            r->rx_after=d[0x230/4];
+            r->rx_error=d[0x234/4]&0xf0000000;
+            if(r->rx_error || r->rx_after==UINT32_MAX || (r->rx_after>>28)>2)break;
+            unsigned bytes=(r->rx_after-r->initial_index)&0xffff;
+            if(bytes) {
+                if(!(bytes&15) && bytes<=r->staged*16)r->completed=bytes/16;
+                break;
+            }
+            if(!bus->delay(100))break;
+        }
+        d[0x220/4]=0;
+        for(unsigned i=0;i<1000;i++) {
+            if(!(d[0x220/4]&1) && !(d[0x230/4]&0xf0000000)) {
+                r->stopped=true;break;
+            }
+            if(!bus->delay(10))break;
+        }
+        r->rx_error|=d[0x234/4]&0xf0000000;
+    }
+    r->fenced=bus->master(false);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    if(!r->fenced || (r->mastered && !r->stopped)) {
+        /* No vendor teardown on an unconfirmed stop. PCI owner retains
+         * every exposed frame until reboot, even after a successful stop. */
+        refuse(BAD_QUEUE,0x220);
+        __builtin_longjmp(escape,1);
+    }
+    if(r->fenced && r->stopped && r->completed && !r->rx_error) {
+        unsigned n=*length;
+        r->nonempty=n && n<=(desc[1]&0x7fff);
+    }
+    r->received=r->published && r->stopped && r->nonempty;
+    step(22,"Receive window closed");
+}
+
 static void prepare_radio(void *wl,void *core,void *iface) {
-    enum { GET_BANDS=140, GET_CHANNELS=217, GET_RADIO=37 };
+    enum { GET_BANDS=140, GET_CHANNELS=217, GET_RADIO=37, SET_CHANNEL=30, GET_CHANNEL=29 };
     unsigned bands[3]={0},channels[257]={256},radio=UINT32_MAX;
     step(4,"Reading supported bands");
     if(!wlc_ioctl(core,GET_BANDS,bands,sizeof bands,iface) && bands[0]<=2)
@@ -586,6 +695,15 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     step(5,"Reading valid channels");
     if(!wlc_ioctl(core,GET_CHANNELS,channels,sizeof channels,iface) && channels[0]<=256)
         result->channels=channels[0];
+    /* Prefer the locally observed 5 GHz channel only when listed by
+     * the radio's board policy. Otherwise leave the default tuning. */
+    if(bus->master && !result->refused) {
+        for(unsigned i=1;i<=result->channels;i++)if(channels[i]==161) {
+            unsigned channel=161;
+            result->tune_error=wlc_ioctl(core,SET_CHANNEL,&channel,sizeof channel,iface);
+            break;
+        }
+    }
     if(result->refused || (bus->read(4)&0x406)!=0x402)return;
     result->activation=true;
     controller=core;
@@ -598,8 +716,13 @@ static void prepare_radio(void *wl,void *core,void *iface) {
         step(10,"Checking radio power");
         if(!wlc_ioctl(core,GET_RADIO,&radio,sizeof radio,iface))result->powered=!radio;
         result->radio=radio;
+        if(bus->master) {
+            unsigned tune[3]={0};
+            if(!wlc_ioctl(core,GET_CHANNEL,tune,sizeof tune,iface))result->channel=tune[0];
+        }
         step(11,"Verifying receive buffers");
         inspect_rings();
+        if(bus->master)receive_batch();
     }
     step(12,"Stopping the radio");
     wl_intrsoff(wl);
@@ -651,6 +774,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     bus=NULL;result=NULL;
     return out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
         !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&
+        (!prepare || !ops->master || out->received) &&
         (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));
 }
 bool sta_attach(const struct sta_bus *ops,struct sta_result *out) { return session(ops,out,false); }

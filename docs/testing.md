@@ -1619,6 +1619,31 @@ mark 2, 16, 32 and 64 mapped packets. Step 2975 holds a queue update,
 fill does not establish device consumption. A blocked bus access or a stall with
 interrupts disabled may still require a manual restart.
 
+#### Air BCM4360 single receive batch
+
+Only `--air-bcm4360-receive` requests PCI bus mastering. Stage this
+profile separately and verify both paths on the exact release. Q35
+must refuse before opening the receive window. The Air repeats the
+attach and radio checks above, initially holding the receive producer.
+It tries channel 161 (observed locally at 5805 MHz) only if listed by
+the radio. Otherwise it retains the default channel. It never requests
+a scan, transmit submission or association.
+
+Require idle, empty transmit queues with registered ring addresses,
+no other active RX channel, a matching 16-bit idle position and a full
+producer address exactly 4096 bytes above the validated RX ring base.
+The owner enables PCI bus mastering only for one 256-buffer batch and
+polls up to 4000 times with 100 microsecond delays. It stops RX before
+closing the PCI window, checks the command and pending transactions,
+and reserves all exposed frames until reboot. Only counts and register
+diagnostics are logged. A silent channel is inconclusive.
+
+Require `phase=received retired=1 ready=1`, one published batch, a
+nonzero completion count and a valid nonzero length in the first buffer,
+zero RX errors, `stopped=1 fenced=1 reserved=1` and all 256 unmaps.
+The earlier `unchanged=1` describes the check before publication.
+A reader advance alone cannot establish frame receipt.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

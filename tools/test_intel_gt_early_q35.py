@@ -94,6 +94,9 @@ def verify_saved(root, expected, desktop):
         if expected == BCM:
             assert b"Saving the startup log before checking the card" in start
             assert b"air-bcm4360-checkpoint:" not in start
+            assert b"Opening one receive window" not in final
+            if b"srvros.bcm4360=receive" in start:
+                assert b"Receive-only trial" in start
             assert final.count(b"air-bcm4360: timer_escape=1") == 1
             assert final.count(b"air-bcm4360: rx_publish=deferred") == 1
             assert b"air-bcm4360-checkpoint: phase=profile clean=0 retired=1" in final
@@ -180,7 +183,7 @@ def exercise_home(root, serial, vm, usb_hotplug=False):
 
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO

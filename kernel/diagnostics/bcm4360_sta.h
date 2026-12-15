@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 /* Local 6.30.223.271 amd64 STA interface, per wlc_pub.h and wlioctl.h.
- * Boot-only sessions keep PCI bus mastering disabled throughout. */
+ * Only the explicit receive trial can request a bounded PCI DMA window. */
 struct sta_revision {
     uint32_t vendor, device, radio, chiprev, core, board, board_vendor, boardrev;
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
@@ -23,6 +23,7 @@ struct sta_bus {
     void (*progress)(unsigned step,const char *name);
     bool (*watch)(int (*fn)(void *),void *,int *,struct sta_result *);
     void (*watch_stop)(void);
+    bool (*master)(bool);
 };
 struct sta_result {
     unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending, reclaimed;
@@ -33,6 +34,10 @@ struct sta_result {
     unsigned ring_count,map_count,unmaps,active,rx_maps,tx_maps,packets;
     unsigned rx_ctl,rx_index,rx_high,rx_status,tx_enabled,ring_valid,staged;
     unsigned held,requested,initial_index,initial_base,verified;
+    unsigned fill_check,fill_slot,fill_bytes,fill_flags,fill_high;
+    unsigned channel,tune_error,rx_gate,rx_after,rx_error,rx_tail,completed,nonempty;
+    unsigned tx_idle,other_rx,tx_fault,tx_index,tx_status;
+    bool attempted,mastered,published,stopped,fenced,received;
     bool attached, queried, activation, up, powered, io_checked;
     struct sta_revision rev;
 };
@@ -43,7 +48,7 @@ bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
 bool air_bcm4360_probe(void);
-void air_bcm4360_prepare(void);
+void air_bcm4360_prepare(bool receive);
 void air_bcm4360_result(void);
 bool air_bcm4360_retired(void);
 #endif
