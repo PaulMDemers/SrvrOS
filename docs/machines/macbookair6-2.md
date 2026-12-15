@@ -1,6 +1,6 @@
 # MacBookAir6,2 bring-up
 
-2026-12-15. Native console boot, USB persistence, raw trackpad capture and desktop pointer event delivery verified.
+2026-12-15. Native console boot, USB persistence, raw trackpad capture desktop pointer event delivery, trial brightness controls and menu exit with automatic reporting verified.
 
 ## Scope and coordination
 
@@ -54,7 +54,7 @@ leaves those services unavailable. Native Air6,1 regression testing is pending.
 On an explicit `srvros.laptop-services=probe` boot the Air6,2 diagnostic
 samples four Haswell PWM registers using read-only mappings, releases the
 mappings and reports the decoded mode, duty and period. It does not bind a
-brightness provider. A brightness request on this model performs no PWM I/O.
+brightness provider. A brightness request on that probe boot performs no PWM I/O.
 Normal boot reports the model and board match with 1× desktop scale.
 
 Reproduce the host checks from the repository root with `CAPTURE` set to
@@ -466,5 +466,25 @@ Use F12 or SrvrOS > Finish trial and save with Settings still open.
 Respond to any unsaved document prompt. The kernel saves the trial report
 after desktop exit without a console typing step. Wait for USB unmounted:
 yes and HALTED before restarting. If blocked, photograph the last screen.
-This path avoids the previous handoff. Its physical behavior and the cause
-of the prior incomplete session are still unconfirmed.
+This path avoids the previous handoff. The cause
+of the prior incomplete session is still unconfirmed.
+
+## Brightness and desktop exit return (2026-12-15)
+
+Run `4e38b11d271333b0`, release `892a60baf5e5cd61`, source `e657f12e3`.
+The operator confirmed visible changes with the keys and Settings slider.
+The trial matched PCH control 0xc0000000, CPU control zero and period 2777.
+All 15 F1 and 13 F2 presses changed brightness in the requested direction.
+The driver verified 30 adjustments, restored the original duty of 772
+from 444 at exit and released the mappings. This remains opt-in.
+
+The operator used the top menu. Desktop exit and keyboard passed.
+The automatic report and matching completion marker passed CRC validation.
+Only the request and workspace metadata changed among existing files.
+The physical F12 shortcut and final unmount and halt messages remain
+unconfirmed. This run recorded only one vertical scroll direction and
+was not a full gesture retest.
+
+Archived the return and verified the changed Ubuntu boot ID, default
+boot order, empty one-shot selection, Ubuntu EFI hashes and installed,
+previous desktop and recovery payloads. The request is consumed.
