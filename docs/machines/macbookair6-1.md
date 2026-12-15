@@ -1,5 +1,20 @@
 # MacBookAir6,1 — local bring-up
 
+## Off-screen mapping restored (2026-12-15)
+
+Release `e7754d95759a654b` on `040bdb8a0`, session
+`session-000662b41a63dd7e-00`, completed. BCS position 0x868, one
+disable verified twice. Bound 1,056 pages from physical 0x10000000
+at GGTT 0x14000000, restored all 1,056 original entries in reverse,
+issued two invalidations and verified the full 524,288-entry table.
+The first private allocation stayed pinned through reset. Wake polls
+53/1, 3,814 µs total. All 11 temporary CPU mappings retired. No
+display writes. Maximum private copy and flush 4,702 µs, 12 samples,
+zero frame crossings. Verified previous workspace files and both
+installed payloads against independent archives. Ubuntu returned with
+empty next_entry. This proves the bounded mapping rehearsal on this
+boot. It establishes neither scanout latch nor DMA retirement.
+
 ## BCS parked and off-screen rehearsal scope (2026-12-15)
 
 Release `034e4828c799300f` on `1f2b1551c` completed. Both idle samples
