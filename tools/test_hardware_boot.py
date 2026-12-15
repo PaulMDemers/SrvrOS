@@ -4381,6 +4381,24 @@ class InstallTests(unittest.TestCase):
             self.assertIn('srvros.trackpad=gestures',cfg)
             self.assertIn('srvros.desktop-io=0123456789abcdef',cfg)
         with self.assertRaises(ValueError): boot.stage(desktop_io=True)
+    def test_compact_trackpad_uses_only_raw_capture_image(self):
+        args = dict(workspace_volume="1234abcd", trackpad_run="0123456789abcdef", compact_trackpad=True)
+        for option in ("pointer", "gestures", "desktop_io", "tap_typing"):
+            with self.assertRaises(ValueError):
+                boot.stage(**args, **{option: True})
+        with self.assertRaises(ValueError):
+            boot.stage(compact_trackpad=True)
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf", "trackpad-capture/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(**args)
+        directory = self.stage / release
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-capture/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v10-trackpad-1234abcd-0123456789abcdef")
+
     def test_trackpad_profile_roundtrip_and_conflicts(self):
         version='ram-usb-v10-trackpad-37d8c5d0-0123456789abcdef'
         release=self.payload('trackpad',version)

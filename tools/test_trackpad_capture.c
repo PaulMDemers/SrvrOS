@@ -13,6 +13,7 @@ int main(int argc,char **argv) {
     assert(option("run=0123456789abcde","run=",id)==-1);
     assert(crc32((const uint8_t *)"123456789",9)==0xcbf43926);
     struct xhci_trackpad_capture s={.found=true,.ready=true,.reports=10,.contact_reports=5,
+        .vendor_id=0x05ac,.product_id=0x0291,.device_bcd=0x0171,.report_type=3,
         .button_reports=2,.lifts=2,.max_contacts=2,.keyboard_reports=20};
     for (unsigned i=0;i<4;i++) { s.samples[i].length=APPLE_TRACKPAD_REPORT_MAX; s.samples[i].data[0]=0xab; }
     assert(coverage(&s,true)); assert(!coverage(&s,false));

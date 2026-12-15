@@ -866,6 +866,8 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out) {
         struct xhci_trackpad_endpoint *t=&d->trackpad;
         if (!d->present || !t->candidate) continue;
         out->found=true; out->slot=d->slot_id; out->ready=t->ready; out->pending=t->pending;
+        out->vendor_id=d->vendor_id; out->product_id=d->product_id;
+        out->device_bcd=d->device_bcd; out->report_type=t->report_type;
         out->last_length=t->last_length; out->completion=t->last_completion;
         out->max_contacts=t->max_contacts; out->reports=t->reports;
         out->contact_reports=t->contact_reports; out->button_reports=t->button_reports;

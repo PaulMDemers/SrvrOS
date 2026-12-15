@@ -30,7 +30,17 @@ def folder_for(volume):
     return folder
 
 
-def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False):
+AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171, report_type=3)
+
+
+def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False):
+    if air62:
+        if pointer or gestures or desktop_io or tap_typing:
+            raise ValueError("Air6,2 capture is raw input only")
+        dmi = Path('/sys/class/dmi/id')
+        if ((dmi/'product_name').read_text().strip() != 'MacBookAir6,2' or
+                (dmi/'board_name').read_text().strip() != 'Mac-7DF21CB3ED6977E5'):
+            raise ValueError("Air6,2 capture requires the inventoried board")
     if tap_typing and desktop_io: raise ValueError("Tap/typing and desktop I/O are separate trials")
     gestures=gestures or desktop_io or tap_typing
     pointer=pointer or gestures
@@ -41,11 +51,13 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False)
     if request.exists() or request.is_symlink() or any((folder/f'trackpad-{run}{suffix}').exists() or
             (folder/f'trackpad-{run}{suffix}').is_symlink() for suffix in ('.txt','.done')):
         raise ValueError('Run identity collision')
-    release = boot.stage(workspace_volume=volume, trackpad_run=run,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
+    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
     manifest = boot.verify(boot.STAGE/release)
     host.sync_file(request,f'SRVROS-TRACKPAD-V1 {run}\n'.encode(),exclusive=True)
     target = RUNS/run; target.mkdir(parents=True)
     metadata = {'run':run,'volume':volume,'release':release,'boot_manifest':manifest,'tap_typing':tap_typing,'pointer':pointer,'gestures':gestures,'desktop_io':desktop_io,'desktop_timing':desktop_io,'desktop_text':desktop_io,'desktop_timeline':desktop_io}
+    if air62:
+        metadata['model'] = 'MacBookAir6,2'
     host.sync_file(target/'manifest.json',(json.dumps(metadata,indent=2)+'\n').encode())
     host.sync_file(RUNS/'latest',(run+'\n').encode())
     os.sync()
@@ -119,6 +131,10 @@ def validate_result(metadata,data,completion):
     n = {key:int(fields[key]) for key in NUMBERS}
     if any(n[key]>1 for key in ('found','ready')) or n['max_contacts']>16 or n['request_bytes']!=486 or n['last_bytes']>486:
         raise ValueError('Measurement out of range')
+    if metadata.get('model') == 'MacBookAir6,2' and n['found']:
+        for key, expected in AIR62_IDENTITY.items():
+            if fields.get(key) != str(expected):
+                raise ValueError(f'Air6,2 trackpad identity mismatch: {key}')
     for key in SAMPLES:
         value = fields.get(key)
         if value is None or len(value)>972 or len(value)%2 or not re.fullmatch('[0-9a-f]*',value):
@@ -160,7 +176,7 @@ def collect(run):
     if path.is_symlink() or not path.is_file() or path.stat().st_size>8192: raise ValueError('No complete capture report')
     done=folder/f'trackpad-{run}.done'
     if done.is_symlink() or not done.is_file() or done.stat().st_size>128: raise ValueError('Missing completion marker')
-    data = path.read_bytes(); fields = validate_result(metadata,data,done.read_bytes())
+    data = path.read_bytes(); completion = done.read_bytes(); fields = validate_result(metadata,data,completion)
     launch_file = RUNS/run/'launch.json'
     if not launch_file.exists() or json.loads(launch_file.read_text())['boot_id_before']==Path('/proc/sys/kernel/random/boot_id').read_text().strip():
         raise ValueError('No recorded host reboot for this capture')
@@ -223,6 +239,7 @@ def collect(run):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('prepare','run','collect'))
+    parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
     parser.add_argument('--tap-typing',action='store_true',help='Explicit desktop tap-to-click and typing suppression trial')
     parser.add_argument('--gestures',action='store_true',help='Prepare scrolling and accidental-touch trial')
@@ -230,9 +247,11 @@ if __name__=='__main__':
     parser.add_argument('--uuid'); parser.add_argument('--run')
     args=parser.parse_args()
     try:
+        if args.air62 and args.action != 'prepare':
+            parser.error('--air62 is only valid with prepare')
         if args.action=='prepare':
             if not args.uuid: parser.error('prepare requires --uuid')
-            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing)
+            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62)
         elif args.action=='run': launch(args.run)
         elif not collect(args.run): raise SystemExit(2)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.CalledProcessError) as error:

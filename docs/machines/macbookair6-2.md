@@ -106,3 +106,27 @@ Ubuntu remains the default. No one-shot is armed. Follow the
 [Ubuntu guide](../ubuntu-device-agent-setup.md) for the next exact-stage VM
 rehearsal. Capture live 05ac:0291 trackpad reports before accepting pointer
 ranges or gestures. Keep audio, battery and brightness trials separate.
+
+## Trackpad capture preparation
+
+Base `5a01f909c` on the bring-up branch. Scope covers raw Type 3 capture,
+USB identity reporting, staging and host verification. The existing decoder
+and interface 2 endpoint 0x83 already match the captured 05ac:0291 rev 0171.
+Leave transport, Wi-Fi, camera and scanout behavior unchanged. Preserve the
+verified console release while testing a compact RAM volume. No native
+pointer, button or gesture acceptance is implied by the rehearsal.
+
+Build with `make build/kernel/srvros.elf build/trackpad-capture/initramfs.tar`.
+With the verified workspace mounted, run
+`python3 tools/hardware_trackpad.py prepare --air62 --uuid <UUID>` once.
+This creates a new request and records the run ID in
+`build/trackpad-tests/latest`. Rehearse the resulting release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt`.
+The VM lacks the physical device, so expect an incomplete input report.
+
+On hardware follow the raw capture prompts, including physical clicks and
+`AaZz09` followed by Enter. Photograph the final report and unmount status.
+The kernel halts for manual restart. After returning to Ubuntu, mount the
+same workspace and use `python3 tools/hardware_trackpad.py collect --run <run>`.
+For a detected device the collector checks 05ac:0291, revision 0171 and
+Type 3 before accepting the capture.

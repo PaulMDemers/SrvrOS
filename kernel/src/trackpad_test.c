@@ -87,6 +87,10 @@ static void build_report(const char *run,const char *release,const struct xhci_t
     bool keyboard=equal(input,"AaZz09") && s->keyboard_reports>keyboard_before && !dropped;
     field("format","srvros-trackpad-v1"); field("run",run); field("release",release);
     number("found",s->found); number("ready",s->ready); number("slot",s->slot);
+    if (!s->pointer_enabled && s->found) {
+        number("usb_vendor",s->vendor_id); number("usb_product",s->product_id);
+        number("usb_revision",s->device_bcd); number("report_type",s->report_type);
+    }
     number("reports",s->reports); number("contact_reports",s->contact_reports);
     number("button_reports",s->button_reports); number("lifts",s->lifts);
     number("max_contacts",s->max_contacts); number("malformed",s->malformed); number("errors",s->errors);

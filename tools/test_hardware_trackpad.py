@@ -14,6 +14,19 @@ class CaptureTests(unittest.TestCase):
         fields=capture.validate_result(self.metadata,self.data,self.completion(self.data))
         self.assertEqual(fields['status'],'CAPTURED')
         self.assertEqual(len(fields['sample_multi']),972)
+    def test_air62_requires_native_usb_identity(self):
+        metadata = dict(self.metadata, model='MacBookAir6,2')
+        fields = capture.validate_result(metadata, self.data, self.completion(self.data))
+        self.assertEqual(fields['status'], 'CAPTURED')
+        for key in capture.AIR62_IDENTITY:
+            with self.subTest(field=key):
+                body = self.data.split(b'crc32=')[0].replace(f'{key}={fields[key]}\n'.encode(), f'{key}=0\n'.encode())
+                data = body + f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
+                with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+                    capture.validate_result(metadata, data, self.completion(data))
+        with self.assertRaisesRegex(ValueError, 'raw input only'):
+            capture.prepare('1234-ABCD', gestures=True, air62=True)
+
     def test_physical_capture(self):
         fixtures=capture.boot.ROOT/'tools/fixtures'
         fields=capture.validate_result(

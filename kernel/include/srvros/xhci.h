@@ -27,7 +27,8 @@ struct xhci_trackpad_capture {
     uint64_t scroll_events, typing_suppressed, palm_suppressed;
     uint64_t drag_frames, drag_rebases, drag_handoffs, tap_primary, tap_secondary;
     uint64_t pointer_queue_overflows, pointer_motion, pointer_events, pointer_buttons, pointer_cancels;
-    uint8_t slot;
+    uint8_t slot, report_type;
+    uint16_t vendor_id, product_id, device_bcd;
     uint32_t last_length, completion, max_contacts, max_touch_major, max_touch_minor;
     uint64_t reports, contact_reports, button_reports, lifts, malformed, errors, keyboard_reports;
     /* First frame, first touch, first multiple-touch, first button, first malformed. */
