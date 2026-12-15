@@ -336,8 +336,34 @@ def pro121_private(text, cpu):
                 ownership_verified=False,flip_allowed=False)
 
 
+def pro121_page(text):
+    lines=[line for line in text.splitlines() if line.startswith(('pro121-page:', 'pro121-private:'))]
+    if len(lines)!=9 or not lines[0].startswith('pro121-private: begin ') or not lines[8].startswith('pro121-private: phase=6 '):
+        raise ValueError('missing page lifecycle')
+    samples=[]
+    for n,i in enumerate((1,3,4,6)):
+        row=re.fullmatch(rf'pro121-page: sample={n} valid=11 drift=0 bme=([01]) pending=([01]) asls=([01]) swsci=([01])',lines[i])
+        if not row or (samples and samples[0]!=row.groups()):
+            raise ValueError('invalid GPU requester sample')
+        samples.append(row.groups())
+    for n,i in enumerate((2,5)):
+        if not lines[i].startswith(f'pro121-private: checkpoint={n} '):
+            raise ValueError('unbracketed GGTT scan')
+    row=re.fullmatch(r'pro121-page: slot=([0-9]+) samples=([04]) changed=0 zero=([0-9]+),([0-9]+),([0-9]+),([0-9]+) client=2 writes=0',lines[7])
+    if not row:
+        raise ValueError('unstable GPU slot or wrong owner')
+    slot,count,*zeros=map(int,row.groups())
+    if (len(set(zeros))!=1 or zeros[0]>1048576-65536-1 or
+            (zeros[0] and not (65536<=slot<=1048575-zeros[0] and count==4)) or
+            (not zeros[0] and (slot or count))):
+        raise ValueError('inconsistent off-aperture counts')
+    bme,pending,asls,swsci=map(int,samples[0])
+    return dict(slot=slot or None,zero_entries=zeros[0],bus_master=bme,pending=pending,
+                asls_nonzero=asls,swsci_nonzero=swsci,hardware_owner=False,ggtt_writes=0)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False):
+                   require_cpu=False, require_private=False, require_page=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -354,7 +380,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
-    private=memory or require_private or 'pro121-private:' in text
+    page=require_page or "pro121-page:" in text
+    private=page or memory or require_private or 'pro121-private:' in text
     if private and memory!=['srvros.pro121-private=ram']:
         raise ValueError('expected private graphics RAM profile')
     cpu=private or require_cpu or 'pro121-cpu:' in text
@@ -374,6 +401,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['cpu_observation']=pro121_cpu(text,result['fence_observation'],result['psr_observation'])
     if private:
         result['private_ram']=pro121_private(text,result['cpu_observation'])
+    if page:
+        result['page_observation']=pro121_page(text)
     return result
 
 
@@ -383,17 +412,18 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--pro121',action='store_true')
     parser.add_argument('--release')
+    parser.add_argument('--require-page',action='store_true')
     parser.add_argument('--require-private',action='store_true')
     parser.add_argument('--require-cpu',action='store_true')
     parser.add_argument('--require-psr',action='store_true')
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

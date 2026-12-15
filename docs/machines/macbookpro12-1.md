@@ -1243,3 +1243,39 @@ Before a device-visible test, qualify the live graphics owner and a
 disjoint GGTT interval with firmware, engine and requester exclusion.
 Keep the inherited surface pinned. A single-page bind and verified
 restore must precede any full-surface binding or hardware page flip.
+
+### One-page mapping comparison and native handoff checks
+
+Ubuntu on this unit ran the following as the desktop user.
+
+```
+cc -Wall -Wextra -Werror tools/pro121_i915_page.c -o build/pro121-i915-page
+timeout 8 build/pro121-i915-page
+```
+
+The i915 BLT engine read a 4 KiB linear source at private GPU address
+0x04000000 in one new context. A, B and A each produced the expected
+4,096 bytes in a separate cleared destination. Both sources and the batch
+compared equal after every submission. The active eDP encoder, CRTC and
+2560×1600 mode stayed the same with frame deltas 3, 3 and 3. This verifies
+functional restoration in i915's private address space. It says nothing
+about byte identity of PTEs, firmware queues or ownership across reboot.
+The batch uses Gen8 XY_SRC_COPY_BLT as in [IGT](https://android.googlesource.com/platform/external/igt-gpu-tools/+/refs/heads/android13-qpr2-s1-release/lib/intel_reg.h).
+
+On SrvrOS use the private RAM profile and validate the new capture with
+`intel_display_capture.py --pro121 --require-page --release RELEASE --log LOG`.
+Two pairs of PCI samples bracket the existing four table walks with the
+RAM holds active. Validate the Pro PCI identity and capability chain before
+reading AF status. Compare the complete samples including command/status,
+ASLS and SWSCI, keeping addresses private. A prefix failure or drift stops
+the trial with uncertain allocations retained. The slot observation counts
+zero entries beyond BAR2 coverage, outside all enabled fences, excluding
+the final table page. It follows the first such entry from pass one without
+reselection. A missing candidate is a valid negative result.
+
+The observer claim remains immutable. Even four identical empty entries at
+one address and clear transactions-pending status cannot exclude outstanding
+engine work, firmware or another DMA writer. Keep global stores disabled
+pending a same-boot owner with queue retirement, peer exclusion, display
+pinning, cache and invalidation guarantees and a verified rollback path.
+No SSD, Wi-Fi or display control changes are part of this check.

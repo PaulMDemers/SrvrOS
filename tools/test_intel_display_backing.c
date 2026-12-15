@@ -24,6 +24,8 @@ static bool read(void *ctx,uint32_t off,uint32_t *v){
   *v=(uint32_t)(fence>>((off&4)?32:0));
  } else if(off>=0x800000 && off<0x1000000){
   unsigned i=(off-0x800000)/8;uint64_t pte=0x90000001ull+4096ull*i;
+  if(watch_trial && i==P121_APERTURE && !f->drift)pte=0;
+  if(watch_trial && i==P121_APERTURE+1)pte=0;
   if(watch_trial && i==262143)pte=0x100001001ull;
   if(watch_trial && i==262142)pte=0x100002001ull;
   if(watch_trial && i==262141)pte=0x100000000ull;
@@ -87,6 +89,12 @@ static void pro121_tests(void) {
   assert(pro121_read_for_scan(&b,&f.c,&io));
   assert(pro121_scan_watched(&layout,&scratch,&b,&f.c,&io,&watch));
   assert(watch.hits==2 && f.maps==f.unmaps && !f.mapped);
+  assert(watch.slot==P121_APERTURE && watch.samples==2 && !watch.changed && watch.zeros[1]==2);
+  f.drift=1;
+  assert(pro121_scan_watched(&layout,&scratch,&b,&f.c,&io,&watch));
+  assert(watch.slot==P121_APERTURE && watch.samples==4 && watch.changed==2 && watch.zeros[3]==1);
+  assert(!pro121_scan_watched(&layout,&scratch,&b,&f.c,&io,&watch));
+  assert(f.maps==f.unmaps && !f.mapped);
   pro121_clear_words(&b);watch_trial=false;
  }
  for(unsigned fault=0;fault<=14;fault++) {

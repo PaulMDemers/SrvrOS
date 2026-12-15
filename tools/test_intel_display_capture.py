@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import unittest
-from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private
+from intel_display_capture import capture_result, pro121_layout, pro121_backing, pro121_fences, pro121_psr, pro121_cpu, pro121_private, pro121_page
 
 
 class CaptureTests(unittest.TestCase):
@@ -117,6 +117,23 @@ class CaptureTests(unittest.TestCase):
                 pro121_cpu(text.replace(old,new),scan,psr)
         with self.assertRaises(ValueError):
             pro121_cpu(text,scan,dict(psr,span_gpu_pages=[8704,12863]))
+
+    def test_page_observer(self):
+        def sample(i):
+            return f'pro121-page: sample={i} valid=11 drift=0 bme=1 pending=0 asls=1 swsci=0'
+        text='\n'.join(['pro121-private: begin unbound RAM',sample(0),
+            'pro121-private: checkpoint=0 passes=2',sample(1),sample(2),
+            'pro121-private: checkpoint=1 passes=2',sample(3),
+            'pro121-page: slot=65536 samples=4 changed=0 zero=9,9,9,9 client=2 writes=0',
+            'pro121-private: phase=6 reason=0'])
+        self.assertFalse(pro121_page(text)['hardware_owner'])
+        empty=text.replace('65536 samples=4','0 samples=0').replace('9,9,9,9','0,0,0,0')
+        self.assertIsNone(pro121_page(empty)['slot'])
+        for old,new in [('65536','65535'),('65536','1048575'),('changed=0','changed=1'),
+                        ('drift=0','drift=1'),('9,9,9,9','9,9,9,8'),('writes=0','writes=1'),
+                        ('valid=11','valid=8'),(sample(2),sample(1)),(sample(3),'')]:
+            with self.assertRaises(ValueError):
+                pro121_page(text.replace(old,new))
 
     def test_private_lifecycle(self):
         text="""pro121-cpu: result=0 stable=1

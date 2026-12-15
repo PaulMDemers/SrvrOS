@@ -16,6 +16,8 @@ struct private_trial {
     struct scanout_memory_pool pool;
     struct private_band band[P121_BANDS];
     struct pro121_watch watch;
+    uint32_t pci[11];
+    unsigned samples;
     unsigned created,verified,scanned,returned,phase,reason;
 };
 
@@ -125,6 +127,30 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
     return true;
 }
 
+/* The Pro has a separate identity from the Air. Validate each pointer
+ * before reading the next fixed capability. TP clear is not a drain. */
+static bool private_requester(struct private_trial *t,struct backing_adapter *a,unsigned n) {
+    static const uint8_t off[]={0,4,8,0x2c,0x34,0x90,0xd0,0xa4,0xa8,0xfc,0xe8};
+    static const uint32_t mask[]={~0u,0x100002,~0u,~0u,255,65535,0x7ffff,~0u,~0x100u,0,0};
+    static const uint32_t want[]={0x162b8086,0x100002,0x03000009,0x013f106b,0x90,
+                                  0xd005,0x2a401,0x03060013,0,0,0};
+    const struct pci_device *gpu=a->common.gpu;
+    if(n!=t->samples || n>=4 || !a->fenced() || !intel_boot_check(INTEL_BOOT_OBSERVER,gpu))return false;
+    unsigned reads=0,drift=0;
+    for(;reads<sizeof(off);reads++) {
+        uint32_t v=pci_read_config32(gpu,off[reads]);
+        if(v==UINT32_MAX || (v&mask[reads])!=want[reads])break;
+        if(n && t->pci[reads]!=v)drift|=1u<<reads;
+        if(!n)t->pci[reads]=v;
+    }
+    console_printf("pro121-page: sample=%u valid=%u drift=%u bme=%u pending=%u asls=%u swsci=%u\n",
+        (uint64_t)n,(uint64_t)reads,(uint64_t)drift,(uint64_t)((t->pci[1]>>2)&1),
+        (uint64_t)((t->pci[8]>>8)&1),(uint64_t)(t->pci[9]!=0),(uint64_t)(t->pci[10]!=0));
+    if(reads!=sizeof(off) || drift || !a->fenced() || !intel_boot_check(INTEL_BOOT_OBSERVER,gpu))return false;
+    t->samples++;
+    return true;
+}
+
 static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *cpu,
                                struct backing_adapter *a,const struct pro121_backing *pro,
                                struct pro121_scan *work,const struct intel_backing_io *io) {
@@ -136,11 +162,11 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
     }
     struct pro121_layout l={0};
     a->fence_entries=pro->audit.ggtt_bytes/8;
-    bool ok=pro121_scan_watched(&l,work,pro,a->panel,io,&t->watch);
+    bool ok=private_requester(t,a,2*n) && pro121_scan_watched(&l,work,pro,a->panel,io,&t->watch);
     a->fence_entries=0;
     console_printf("pro121-private: checkpoint=%u passes=%u maps=%u retained=%u hits=%u\n",
         (uint64_t)n,(uint64_t)l.passes,(uint64_t)l.maps,(uint64_t)l.retained,(uint64_t)t->watch.hits);
-    if(!ok || !pro121_cpu_layout(&l,&pro->audit) || t->watch.hits || !a->fenced() ||
+    if(!ok || !private_requester(t,a,2*n+1) || !pro121_cpu_layout(&l,&pro->audit) || t->watch.hits || !a->fenced() ||
        !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))return false;
     for(unsigned j=0;j<P121_BANDS;j++)if(!scanout_memory_hold_end(&t->band[j].hold[n]))return false;
     ++t->scanned;
@@ -165,6 +191,11 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     if(!private_create(&t))t.reason=1;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=2;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=3;
+    const struct pro121_watch *w=&t.watch;
+    console_printf("pro121-page: slot=%u samples=%u changed=%u zero=%u,%u,%u,%u client=%u writes=0\n",
+        (uint64_t)w->slot,(uint64_t)w->samples,(uint64_t)w->changed,(uint64_t)w->zeros[0],
+        (uint64_t)w->zeros[1],(uint64_t)w->zeros[2],(uint64_t)w->zeros[3],
+        (uint64_t)intel_boot_claimed_client());
     /* No speculative free on incomplete evidence. Keep uncertain allocations
      * pinned until reset, with no GPU address or hardware access granted. */
     console_printf("pro121-private: phase=%u reason=%u created=%u scans=%u verified=%u released=%u fenced=%u bound=0 gpu_writes=0 ownership=ram-only\n",

@@ -117,7 +117,7 @@ bool pro121_scan_watched(struct pro121_layout *out,struct pro121_scan *scratch,
        b->ggtt_bytes>8ull*P121_MAX_TABLE || (b->ggtt_bytes&4095) ||
        b->stolen_end<=b->stolen_base || b->stolen_end-b->stolen_base>4096ull*P121_MAX_STOLEN)return false;
     out->entries=(unsigned)(b->ggtt_bytes/8);
-    if(!decode_windows(out,b))return false;
+    if(!decode_windows(out,b) || (watch && watch->passes!=0 && watch->passes!=2))return false;
     static struct intel_backing_result counters;
     counters=(struct intel_backing_result){0};
     struct reader a={io,&counters,0,false,out->entries,true};
@@ -145,6 +145,21 @@ bool pro121_scan_watched(struct pro121_layout *out,struct pro121_scan *scratch,
                 else if(v!=scratch->aperture[i])goto done;
             }
             uint64_t pa=v&0x0000007ffffff000ull;
+            /* Exclude aperture, intervening fences and final guard page.
+             * Select once, never substitute a new candidate after drift. */
+            if(watch && i>=P121_APERTURE && i+1<out->entries) {
+                if(!v && !window_overlap(out,i)) {
+                    watch->zeros[watch->passes]++;
+                    if(!watch->passes && !watch->slot) {
+                        watch->slot=i;
+                        watch->original=v;
+                    }
+                }
+                if(i==watch->slot) {
+                    watch->samples++;
+                    if(v!=watch->original || window_overlap(out,i))watch->changed++;
+                }
+            }
             if(watch && (v&1))for(unsigned j=0;j<3;j++)
                 if(watch->base[j]<=pa && pa<watch->end[j])watch->hits++;
             if((v&1) && pa>=b->stolen_base && pa<b->stolen_end) {
@@ -155,6 +170,7 @@ bool pro121_scan_watched(struct pro121_layout *out,struct pro121_scan *scratch,
         if(hash!=b->sample[pass].hash || !scan_guards(&a,s,c,b,scratch,false))goto done;
         uint64_t now=io->now(io->ctx);
         if(now<previous || now<=start || now-start>1500000){out->reason=3;goto done;}
+        if(watch)watch->passes++;
         previous=now;out->elapsed[pass]=now-start;out->reads[pass]=s->reads;out->passes++;
     }
     if(counters.maps!=40+2*out->entries/512 || out->reads[0]!=298+3*out->entries || out->reads[1]!=out->reads[0])goto done;

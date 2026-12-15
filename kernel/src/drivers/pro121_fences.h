@@ -30,6 +30,9 @@ bool pro121_read_for_scan(struct pro121_backing *,const struct intel_capture_res
 struct pro121_watch {
     uint64_t base[3],end[3];
     unsigned hits;
+    /* Compare exact PTEs, never publish physical addresses. */
+    unsigned passes,slot,samples,changed,zeros[4];
+    uint64_t original;
 };
 bool pro121_scan_watched(struct pro121_layout *,struct pro121_scan *,
                          const struct pro121_backing *,const struct intel_capture_result *,
