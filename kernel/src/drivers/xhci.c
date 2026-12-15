@@ -345,6 +345,11 @@ struct xhci_wifi_mcu_loss_trace {
     unsigned overflow,late_attempted,late_completed,late_reason,original_reason,original_flags,final_flags;
     struct xhci_wifi_mcu_loss_snapshot original,final;
 };
+struct xhci_home_channel {
+    bool attempted,complete;
+    unsigned sampled,writes,verified,commands;
+    uint32_t before[MT76_HOME_CHANNEL_COUNT];
+};
 struct xhci_wifi_mcu {
     struct xhci_bulk_endpoint response;
     uint64_t bulk_sequence;
@@ -461,6 +466,7 @@ struct xhci_wifi_mcu {
     bool rf_table_mode,rf_table_active;
     unsigned rf_table_submitted;
     struct mt76_rf_table rf_table;
+    struct xhci_home_channel home_channel;
     bool home_baseline_attempted,home_baseline_complete;
     unsigned home_baseline_writes,home_baseline_verified;
     bool rf_state_mode,rf_state_active;

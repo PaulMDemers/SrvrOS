@@ -885,6 +885,11 @@ struct mt76_pa5 {
 };
 struct mt76_pa5_io {void *context;bool (*authorize)(void *);bool (*transfer)(void *,bool,uint32_t,uint32_t *);int (*exchange)(void *,const uint8_t *,size_t,uint8_t *,size_t);};
 bool mt76_pa5_parent_valid(const struct mt76_5ghz_prereq *s);
+/* Home only. Seven band words, 24 bandwidth words and 11 external PA bytes. */
+#define MT76_HOME_CHANNEL_COUNT 42u
+uint32_t mt76_home_channel_address(unsigned index);
+uint32_t mt76_home_channel_idle(unsigned index);
+bool mt76_home_channel_source(const uint32_t values[MT76_HOME_CHANNEL_COUNT]);
 uint32_t mt76_pa5_target(unsigned index);
 uint32_t mt76_pa5_initial(unsigned index);
 uint32_t mt76_pa5_selected(unsigned index);

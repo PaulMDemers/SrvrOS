@@ -110,6 +110,26 @@ all eleven words and idle state. An error ends the attempt without
 retry. The original MAC snapshot is preserved. The `air-edimax-idle`
 record reports writes and final verifications separately.
 
+After the common RF tables, Home reads 42 channel settings with
+transmit and receive disabled. The seven Air band values match a
+[2.4 GHz selection](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/phy.c#L338-L396).
+Of the 24 bandwidth fields, 19 must match the existing G-band 20 MHz
+plan. The five A-only fields and eleven external amplifier bytes must
+each form a complete idle or high-band group. The latter groups are
+modeled from the [radio tables](https://github.com/torvalds/linux/blob/v6.18/drivers/net/wireless/mediatek/mt76/mt76x0/initvals_phy.h#L228-L632)
+and still need confirmation on the Air.
+
+The driver uses the existing channel 161 restoration values. It skips
+unchanged words, reads each changed source again, verifies the write
+and reads all 42 words back before the ordinary band check starts.
+The external PA enable word at `0x518` must remain 1. No frame is
+transmitted during this step. A failed transfer ends the attempt.
+The version 2 reuse log includes the original and target values in
+`air-edimax-channel-value`. The report checks these against its own
+table and checks the write and command counts in `air-edimax-channel`.
+The normal 5 GHz band, synthesizer, front end, trim and calibration
+checks still run separately.
+
 The later USB timer check admits an initial 30 only for this verified
 resident path. The channel snapshot, pre-write read and readback must
 agree. The other channel fields, calibration and per-rate power checks

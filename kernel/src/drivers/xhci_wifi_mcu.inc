@@ -2652,6 +2652,71 @@ static struct {
     bool active;
 } wifi_5ghz_band_banks[WIFI_RADIO5_BANKS];
 #define wifi_5ghz_band (wifi_5ghz_band_banks[wifi_radio5_bank])
+/* Only the resident Air path owns these words, after the three common
+ * RF tables and before any band or channel transaction. */
+typedef int (*wifi_home_bulk)(struct xhci_device *,bool,size_t);
+static bool wifi_home_channel_owned(struct xhci_device *d){
+    struct xhci_wifi_mcu *m=&d->firmware.mcu;
+    return d->firmware.home_resident && wifi_5ghz_band.d==d && wifi_5ghz_band.active &&
+        !wifi_5ghz_band.state.attempted && wifi_5ghz_prereq_requested && wifi_5ghz_band_requested &&
+        wifi_5ghz_channel_requested && wifi_a20_cycle_requested && !m->home_channel.complete &&
+        wifi_rf_vga_owned(d) && m->rf_vga_submitted==MT76_RF_VGA_OPS && mt76_rf_vga_exact_profile_valid(&m->rf_vga);
+}
+static bool wifi_home_channel_word(struct xhci_device *d,wifi_home_transfer transfer,wifi_home_bulk bulk,
+                                   unsigned i,bool write,uint32_t *value){
+    struct xhci_wifi_mcu *m=&d->firmware.mcu;
+    struct xhci_home_channel *s=&m->home_channel;
+    if(i>=MT76_HOME_CHANNEL_COUNT || !s->attempted || !wifi_home_channel_owned(d) ||
+       !wifi_home_idle(d,transfer,HOME_BASELINE_COUNT))return false;
+    uint32_t address=mt76_home_channel_address(i),v=mt76_home_channel_idle(i);
+    if(write){
+        if(s->sampled!=MT76_HOME_CHANNEL_COUNT || !mt76_home_channel_source(s->before) ||
+           s->before[i]==v || !wifi_home_channel_owned(d))return false;
+        s->writes++;
+    }
+    if(i<5){
+        if(!transfer(d,write,address,&v))return false;
+    }else{
+        uint8_t payload[8]={0};
+        for(unsigned b=0;b<4;b++)payload[b]=(uint8_t)(address>>(8*b));
+        if(write)payload[4]=(uint8_t)v;
+        unsigned seq=(mt76_rf_vga_sequence(MT76_RF_VGA_COMMANDS-1)+s->commands++)%15+1;
+        if(mt76_mcu_encode(write?12:10,seq,payload,8,d->firmware.buffer,16)!=16 ||
+           bulk(d,false,16)!=16 || bulk(d,true,MT76_MCU_RESPONSE_MAX)!=16)return false;
+        uint32_t words[4]={0},h=0x4a000008u|(seq<<16);
+        for(unsigned n=0;n<4;n++)for(unsigned b=0;b<4;b++)words[n]|=(uint32_t)m->buffer[4*n+b]<<(8*b);
+        if(words[0]!=h || words[1]!=address || words[2]>255 || (write && words[2]!=v) || words[3]!=h)return false;
+        v=words[2];
+    }
+    if(!write)*value=v;
+    return wifi_home_idle(d,transfer,HOME_BASELINE_COUNT);
+}
+static bool wifi_home_restore_channel(struct xhci_device *d,wifi_home_transfer transfer,wifi_home_bulk bulk){
+    struct xhci_home_channel *s=&d->firmware.mcu.home_channel;
+    if(s->attempted || s->sampled || s->writes || s->verified || s->commands || !wifi_home_channel_owned(d))return false;
+    s->attempted=true;
+    for(unsigned i=0;i<MT76_HOME_CHANNEL_COUNT;i++){
+        if(!wifi_home_channel_word(d,transfer,bulk,i,false,&s->before[i]))return false;
+        s->sampled++;
+    }
+    if(!mt76_home_channel_source(s->before))return false;
+    /* Restore the PA and bandwidth first, then release the band selectors.
+     * Never retry a failed transfer or use a sampled byte as a write value. */
+    for(unsigned n=MT76_HOME_CHANNEL_COUNT;n;n--){
+        unsigned i=n-1;
+        uint32_t v,idle=mt76_home_channel_idle(i);
+        if(s->before[i]==idle)continue;
+        if(!wifi_home_channel_word(d,transfer,bulk,i,false,&v) || v!=s->before[i] ||
+           !wifi_home_channel_word(d,transfer,bulk,i,true,NULL) ||
+           !wifi_home_channel_word(d,transfer,bulk,i,false,&v) || v!=idle)return false;
+    }
+    for(unsigned i=0;i<MT76_HOME_CHANNEL_COUNT;i++){
+        uint32_t v;
+        if(!wifi_home_channel_word(d,transfer,bulk,i,false,&v) || v!=mt76_home_channel_idle(i))return false;
+        s->verified++;
+    }
+    return s->complete=wifi_home_channel_owned(d);
+}
 static const char *wifi_5ghz_band_prefix(unsigned phase){
     static const char *prefix[10]={"refused","wifi-5ghz-prereq","wifi-5ghz-select-rf","wifi-5ghz-select-mac","wifi-5ghz-selected","wifi-5ghz-restore-mac","wifi-5ghz-restore-rf","wifi-5ghz-original","wifi-5ghz-synth","wifi-a20-cycle"};
     return phase<10?prefix[phase]:"refused";
@@ -2659,7 +2724,8 @@ static const char *wifi_5ghz_band_prefix(unsigned phase){
 static bool wifi_5ghz_band_owned(void *context){
     if(context!=&wifi_5ghz_band)return false;
     struct xhci_device *d=wifi_5ghz_band.d;struct mt76_5ghz_band *s=&wifi_5ghz_band.state;
-    if(!d || !wifi_5ghz_band_requested || !wifi_5ghz_prereq_requested || !wifi_5ghz_band.active || !mt76_5ghz_band_owned(s) || s->channel161!=wifi_5ghz_channel_requested || s->a20_cycle!=wifi_a20_cycle_requested)return false;
+    if(!d || (d->firmware.home_resident && !d->firmware.mcu.home_channel.complete) ||
+       !wifi_5ghz_band_requested || !wifi_5ghz_prereq_requested || !wifi_5ghz_band.active || !mt76_5ghz_band_owned(s) || s->channel161!=wifi_5ghz_channel_requested || s->a20_cycle!=wifi_a20_cycle_requested)return false;
     struct xhci_wifi_mcu *m=&d->firmware.mcu;
     return wifi_rf_vga_owned(d) && m->rf_vga_submitted==MT76_RF_VGA_OPS && mt76_rf_vga_exact_profile_valid(&m->rf_vga) &&
         wifi_5ghz_band.submitted[mt76_5ghz_band_wire_phase(s)]==mt76_5ghz_band_operations(s);
@@ -2722,7 +2788,20 @@ static bool wifi_mcu_5ghz_band(struct xhci_device *d){
     else console_write("wifi-5ghz-band-progress: fixed5GHz band selection,verify,four-word restoration;no frequency/VCO/RX/network OUT\n");
     const struct mt76_mcu_timing_io rf={&wifi_5ghz_band,wifi_5ghz_band_authorize,wifi_5ghz_band_read,wifi_5ghz_band_exchange};
     const struct mt76_band_mac_io mac={&wifi_5ghz_band,wifi_5ghz_band_authorize,wifi_5ghz_band_transfer};
-    enum mt76_mcu_timing_status status=wifi_a20_cycle_requested?mt76_5ghz_a20_capture(s,&rf,&mac):wifi_5ghz_channel_requested?mt76_5ghz_channel_capture(s,&rf,&mac):mt76_5ghz_band_capture(s,&rf,&mac);wifi_5ghz_band.active=false;
+    bool ready=true;
+    if(d->firmware.home_resident){
+        struct xhci_home_channel *c=&m->home_channel;
+        ready=wifi_home_restore_channel(d,wifi_mac_private_usb,wifi_mcu_bulk);
+        for(unsigned i=0;i<c->sampled;i++)
+            console_printf("air-edimax-channel-value: index=%u address=%x before=%x idle=%x\n",
+                (uint64_t)i,(uint64_t)mt76_home_channel_address(i),(uint64_t)c->before[i],(uint64_t)mt76_home_channel_idle(i));
+        console_printf("air-edimax-channel: sampled=%u writes=%u verified=%u commands=%u complete=%u\n",
+            (uint64_t)c->sampled,(uint64_t)c->writes,(uint64_t)c->verified,(uint64_t)c->commands,(uint64_t)ready);
+    }
+    enum mt76_mcu_timing_status status=!ready?MT76_TIMING_REFUSED:
+        wifi_a20_cycle_requested?mt76_5ghz_a20_capture(s,&rf,&mac):
+        wifi_5ghz_channel_requested?mt76_5ghz_channel_capture(s,&rf,&mac):mt76_5ghz_band_capture(s,&rf,&mac);
+    wifi_5ghz_band.active=false;
     m->table_active=m->dcoc_active=m->skey_active=m->wcid_active=m->mac_tail_active=m->mac_fixed_active=m->efuse_map_active=m->mac_board_active=m->ant_snapshot_active=m->ant_init_active=m->rf_probe_active=m->rf_table_active=m->rf_bank5_active=m->rf_bank6_active=m->rf_vga_active=false;
     wifi_5ghz_inventory_report("wifi-5ghz-prereq",&s->before,wifi_5ghz_band.submitted[1]);
     wifi_5ghz_inventory_report("wifi-5ghz-selected",&s->selected,wifi_5ghz_band.submitted[4]);

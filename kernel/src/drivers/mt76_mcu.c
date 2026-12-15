@@ -3309,6 +3309,39 @@ static const uint32_t pa5_values[14]={5,0x33,2,2,8,8,10,10,5,5,2,2,0x686a7800,0x
 uint32_t mt76_pa5_target(unsigned i){return i<14?pa5_targets[i]:UINT32_MAX;}
 uint32_t mt76_pa5_initial(unsigned i){return i<14?pa5_originals[i]:UINT32_MAX;}
 uint32_t mt76_pa5_selected(unsigned i){return i<14?pa5_values[i]:UINT32_MAX;}
+/* Ubuntu left the Air in G band. Its 19 bandwidth settings overlap the
+ * channel 161 plan. The five A-only fields and the external PA bank can
+ * still hold the previous high-band selection. Accept whole groups only.
+ * Idle targets are the existing reverse plans, never device-supplied data. */
+uint32_t mt76_home_channel_address(unsigned i){
+    if(i<7)return mt76_5ghz_prereq_target(i);
+    if(i<31)return mt76_rf_a20_address(i-7);
+    return i<MT76_HOME_CHANNEL_COUNT?mt76_pa5_target(i-30):UINT32_MAX;
+}
+uint32_t mt76_home_channel_idle(unsigned i){
+    if(i<2)return mt76_band_mac_initial(i);
+    if(i<5)return mt76_pa5_initial(i==2?0:i+9);
+    if(i<7)return mt76_rf_restore_value(6-i);
+    if(i<31)return mt76_a20_cycle_initial(i-7);
+    return i<MT76_HOME_CHANNEL_COUNT?mt76_pa5_initial(i-30):UINT32_MAX;
+}
+bool mt76_home_channel_source(const uint32_t v[MT76_HOME_CHANNEL_COUNT]){
+    if(!v || v[0]!=mt76_band_mac_value(0,0) || v[1]!=mt76_band_mac_value(1,0) ||
+       v[2]!=1 || v[3]!=0x63707400 || v[4]!=0x89040000 ||
+       v[5]!=mt76_rf_band2g_value(68) || v[6]!=mt76_rf_band2g_value(69))return false;
+    bool high=v[7+12]!=0,pa=v[31]!=0;
+    for(unsigned i=0;i<24;i++){
+        if(i>=12 && i<17){
+            if(v[7+i]!=(high?mt76_rf_a20_value(i):mt76_a20_cycle_initial(i)))return false;
+        }else{
+            unsigned g=i<12?i:i-5;
+            if(mt76_rf_g20_address(g)!=mt76_rf_a20_address(i) || v[7+i]!=mt76_rf_g20_value(g))return false;
+        }
+    }
+    for(unsigned i=1;i<=11;i++)
+        if(v[30+i]!=(pa?mt76_pa5_selected(i):mt76_pa5_initial(i)))return false;
+    return true;
+}
 unsigned mt76_pa5_index(unsigned q){return q<42?q%14:q<56?55-q:q<70?q-56:UINT32_MAX;}
 bool mt76_pa5_write(unsigned q){return (q>=14 && q<28) || (q>=42 && q<56);}
 bool mt76_pa5_rf(unsigned op){return op<490 && op%7==3 && (mt76_pa5_target(mt76_pa5_index(op/7))&0x80000000u);}

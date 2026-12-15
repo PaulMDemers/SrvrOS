@@ -25,6 +25,39 @@ RF_WRITES = bytes.fromhex("01 11 73 30 00 41 00 00 00 0c 00 00 00 00 00 20 22 12
                           "00 00 00 00 00 00 00 00 00 00 00 2f 00 80 01 04 00 08 08 40 d0 93")
 
 
+# Independent reconstruction of the Air band, bandwidth and PA inventory.
+CHANNEL_REGS = (0x13c8, 0x13a0, 0x518, 0x13a8, 0x13b4, 0x80050000, 0x80060000) + tuple(
+    0x80000000 | (bank << 16) | reg for bank, reg in (
+        (0,17), (7,6), (7,7), (7,8), (7,58), (7,59), (7,60), (7,76), (7,77),
+        (0,16), (0,18), (0,39), (6,12), (6,17), (6,24), (6,39), (6,42), (6,127),
+        (7,5), (7,9), (7,70), (7,71), (7,78), (7,79), (6,45), *((6,n) for n in range(50,60))))
+CHANNEL_IDLE = (0, 0, 1, 0x6c6c6c6c, 0xc9540000, 0, 0,
+                0, 16, 16, 0, 16, 16, 138, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0) + (0,)*11
+CHANNEL_G20 = (0x50007, 0x3e0002, 1, 0x63707400, 0x89040000, 0x45, 0x44,
+               0, 64, 64, 3, 64, 64, 170, 64, 64, 32, 0, 0x36, 0x55, 0, 0x21, 0x32, 0xeb,
+               0x84, 64, 0, 0, 0, 0, 0, 0x33, 2, 2, 8, 8, 10, 10, 5, 5, 2, 2)
+
+
+def check_channel(records, result):
+    if len(records) != 42:
+        raise ValueError(f"warm channel inventory stopped after {len(records)} of 42 words")
+    before = tuple(int(r.get("before", "-1"), 0) for r in records)
+    expected = list(CHANNEL_G20)
+    for start, end in ((19, 24), (31, 42)):
+        if not before[start]:
+            expected[start:end] = CHANNEL_IDLE[start:end]
+    for i, row in enumerate(records):
+        if (row.get("index") != str(i) or int(row.get("address", "-1"), 0) != CHANNEL_REGS[i] or
+                int(row.get("idle", "-1"), 0) != CHANNEL_IDLE[i] or before[i] != expected[i]):
+            raise ValueError(f"unexpected warm channel word {i} at {CHANNEL_REGS[i]:#x}, read {before[i]:#x}")
+    changes = [i for i,v in enumerate(before) if v != CHANNEL_IDLE[i]]
+    counts = dict(sampled=42, verified=42, complete=1, writes=len(changes),
+                  commands=74 + 3*sum(i >= 5 for i in changes))
+    if any(result.get(k) != str(v) for k,v in counts.items()):
+        raise ValueError(f"warm channel setup incomplete or inconsistent, writes {result.get('writes')}, "
+                         f"verified {result.get('verified')}, commands {result.get('commands')}")
+
+
 class PartialRun(ValueError):
     """A verified subset of the attended checklist."""
 
@@ -109,10 +142,13 @@ def _analyze(text, release, auto):
         require(result, prepared=1)
     warm = mode == "resident"
     reuse = bool(rows("air-edimax-reuse"))
+    channel = reuse and one("air-edimax-reuse").get("version") == "2"
+    if not channel and (rows("air-edimax-channel") or rows("air-edimax-channel-value")):
+        raise ValueError("unexpected warm channel takeover")
     if reuse:
         if not warm or rows("air-edimax-wlan") or rows("air-edimax-mac-reset"):
             raise ValueError("conflicting WLAN reset and firmware reuse evidence")
-        require(one("air-edimax-reuse"), version=1, wlan_reset=0, rf_reset=0, loader_reset=0)
+        require(one("air-edimax-reuse"), version=2 if channel else 1, wlan_reset=0, rf_reset=0, loader_reset=0)
         if (int(startup.get("mac", "-1"), 0) not in (0, 0x20) or
                 int(startup.get("wpdma", "-1"), 0) != 0x30 or
                 int(startup.get("usb", "-1"), 0) != 0xc00000 or
@@ -268,6 +304,16 @@ def _analyze(text, release, auto):
             require(row, index=i, expected=RF_WRITES[i], observed=expected)
             if int(row["address"], 0) != 0x80000000 + RF_REGISTERS[i]:
                 raise ValueError("incorrect central RF address")
+        if channel:
+            check_channel(rows("air-edimax-channel-value"), one("air-edimax-channel"))
+        if channel or rows("wifi-5ghz-band"):
+            band = one("wifi-5ghz-band")
+            if band.get("complete") != "1":
+                prior = rows("wifi-5ghz-prereq-value")
+                detail = ", ".join(hex(int(r["value"], 0)) for r in prior)
+                raise ValueError(f"5 GHz band setup stopped in phase {band.get('phase')} after "
+                                 f"{band.get('operations')} operations, initial settings [{detail}]")
+            require(band, status=0, restored=1, phase=7, operations=2507, network_out=0)
         require(one("wifi-trim5-fields"), status=0, valid=1, blocks=2, failed=0)
         require(one("wifi-trim5"), status=0, complete=1, valid=1, restored=int(trim == 0),
                 operations=3767, submitted=3767, trim=68)

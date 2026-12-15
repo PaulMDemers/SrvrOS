@@ -183,13 +183,22 @@ timeouts, one disconnect and a failed probe. It registered Wi-Fi after
 reattachment. The login checker correctly rejected this run. Recovery
 `ae7b5048c0683033` remained installed.
 
-The [warm startup path](../usb-wifi.md) now preserves the running MCU
-without pulsing WLAN or RF. Earlier runs `26c23880490c1c1a` and
-`89f91f8c5824528b` reached the same DMA and transmit register snapshot
-with this approach. The latter received all 44 central RF acknowledgments.
-The next check requires that snapshot, a validated MCU response, verified
-idle settings, a selectable network and a clean Ubuntu return without
-replugging. Physical verification is pending.
+Release `f81779533b376d8c` from `e9cc39cd7` saved boot and exit snapshots
+for automatic session `000662a31ad4e267-00`. The resident MCU replied
+without a WLAN or RF reset. All 11 idle words were written and verified.
+The RF bank 5, bank 6 and VGA tables completed. The 49 read-only band
+operations measured `50007 3e0002 1 63707400 89040000 45 44` (hex).
+Selection stopped in phase 1 before the first band write. No network row
+or connection followed. Ubuntu bound the Edimax on the first attempt,
+with no probe failure, disconnect or timeout. Recovery `ae7b5048c0683033`
+remained installed.
+
+The next [warm startup check](../usb-wifi.md) reads the remaining
+bandwidth and amplifier settings together. Only the seven band words
+have been measured at this step on the Air. Host tests model the
+other 35. Check `air-edimax-channel`, the independent 5 GHz selection
+and restoration, network visibility, and first Ubuntu binding. Physical
+verification is pending.
 
 If Ubuntu has no Wi-Fi after collection, unplug only the Edimax for five
 seconds and reconnect it. Keep the workspace drive attached.
@@ -219,7 +228,8 @@ Use the attended release for the complete two-cycle acceptance run.
 For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
 Keep the adapter powered. Check the returned `air-edimax-start` mode.
 Initial mode `cold` establishes only the cold path. For warm startup,
-check `air-edimax-reuse`, `wifi-mcu-capture` and `air-edimax-idle` in order.
+check `air-edimax-reuse`, `wifi-mcu-capture`, `air-edimax-idle` and
+`air-edimax-channel` in order.
 The supported target is the existing single WPA2 network on channel 161.
 The local prompt takes a hidden US-layout passphrase of 8–63 printable
 ASCII characters. Empty Return opens offline Home. The key only serves

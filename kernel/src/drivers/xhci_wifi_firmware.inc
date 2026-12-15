@@ -304,7 +304,7 @@ static bool wifi_firmware_start(const uint8_t *image,uint64_t size,bool home) {
             mode=mt76_home_startup(&state,&regs,&d->wifi_identity);
             f->home=state;
             if(mode==MT76_HOME_RESIDENT)
-                console_write("air-edimax-reuse: version=1 wlan_reset=0 rf_reset=0 loader_reset=0\n");
+                console_write("air-edimax-reuse: version=2 wlan_reset=0 rf_reset=0 loader_reset=0\n");
             console_printf("air-edimax-start: mode=%s step=%u mcu=%x mac=%x usb=%x wpdma=%x status=%x\n",
                 mode==MT76_HOME_COLD?"cold":mode==MT76_HOME_RESIDENT?"resident":"refused",
                 (uint64_t)state.step,(uint64_t)state.mcu,(uint64_t)state.mac,

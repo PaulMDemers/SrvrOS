@@ -1,6 +1,6 @@
 import unittest
 
-from air_edimax_report import OneCycle, ReconnectedAtExit, analyze, analyze_auto
+from air_edimax_report import CHANNEL_G20, CHANNEL_IDLE, CHANNEL_REGS, OneCycle, ReconnectedAtExit, analyze, analyze_auto
 
 RELEASE = "1234567890abcdef"
 CLOCK = ("wifi-clock: status=0 write_attempted=1 submitted=1 written=1 complete=1 reads=6 "
@@ -188,6 +188,27 @@ wifi-mac-tail-value: address=0x208 value=0x30
         rf = rf.replace("wifi-rf-bank5:", "air-edimax-idle: attempted=1 writes=11 verified=11 complete=1\nwifi-rf-bank5:")
         live = text[:text.index(PULSE)] + reuse + text[text.index("wifi-firmware-progress:"):].replace(RF, rf)
         self.assertEqual(analyze_auto(live, RELEASE), "resident")
+        channel = live.replace("air-edimax-reuse: version=1", "air-edimax-reuse: version=2")
+        band = "wifi-5ghz-band: status=0 complete=1 restored=1 phase=7 operations=2507 network_out=0\n"
+        with self.assertRaisesRegex(ValueError, "phase 1 after 49"):
+            analyze_auto(live + "wifi-5ghz-band: status=4 complete=0 phase=1 operations=49\n", RELEASE)
+        for high, pa, writes in ((True, True, 34), (True, False, 23), (False, True, 30), (False, False, 19)):
+            values = list(CHANNEL_G20)
+            if not high:
+                values[19:24] = [0]*5
+            if not pa:
+                values[31:] = [0]*11
+            log = channel + "".join(
+                f"air-edimax-channel-value: index={i} address={a:#x} before={values[i]:#x} idle={CHANNEL_IDLE[i]:#x}\n"
+                for i, a in enumerate(CHANNEL_REGS))
+            log += (f"air-edimax-channel: sampled=42 writes={writes} verified=42 "
+                    f"commands={74+3*(writes-4)} complete=1\n" + band)
+            self.assertEqual(analyze_auto(log, RELEASE), "resident")
+        for token in ("air-edimax-channel:", "verified=42", "sampled=42", "writes=19", "commands=119",
+                      "before=0x63707400", "idle=0xc9540000", "address=0x8006003b", "operations=2507",
+                      "air-edimax-channel-value: index=11", "air-edimax-reuse: version=2", "wifi-5ghz-band:"):
+            with self.subTest(token=token), self.assertRaises(ValueError):
+                analyze_auto(log.replace(token, "invalid"), RELEASE)
         for token in ("air-edimax-reuse:", "rf_reset=0", "validated=1", "received=16", "0x2f2f0505",
                       "wpdma=0x30", "0x3c3c003c", "verified=11", "writes=11", "air-edimax-idle:"):
             with self.subTest(token=token), self.assertRaises(ValueError):

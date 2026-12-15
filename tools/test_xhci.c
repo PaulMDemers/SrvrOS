@@ -4278,18 +4278,20 @@ static bool warm_transfer(struct xhci_device *d,bool write,uint32_t a,uint32_t *
  }
  return true;
 }
-static struct xhci_device *warm_device(void){
- reset_test();struct xhci_device *d=&xhci.devices[0];rf_bank5_fixture(d,0);
+static void warm_profile(struct xhci_device *d){
  struct xhci_wifi_firmware *f=&d->firmware;struct xhci_wifi_mcu *m=&f->mcu;
  f->home_resident=m->ant_init.resident=true;
  f->home=(struct mt76_home_state){.step=8,.mcu=1,.usb=0xc00000,.wpdma=0x30};
  m->rf_probe.value=m->rf_probe.words[2]=0x44;
- m->rf_bank5=(struct mt76_rf_table){0};
  m->mac_tail.values[1]=0x30;m->mac_tail.values[9]=0x2f2f0505;
  for(unsigned i=0;i<8;i++)m->mac_tail.values[11+i]=warm_original[i+2];
  const uint8_t prior[]={0x47,0x39,1};
  for(unsigned i=0;i<3;i++)m->rf_table.values[4+i]=m->rf_table.words[48+i][2]=prior[i];
  m->rf_table.equal=41;m->rf_table.mismatch_mask=0x70;
+}
+static struct xhci_device *warm_device(void){
+ reset_test();struct xhci_device *d=&xhci.devices[0];rf_bank5_fixture(d,0);
+ warm_profile(d);d->firmware.mcu.rf_bank5=(struct mt76_rf_table){0};
  memset(&warm_idle,0,sizeof warm_idle);memcpy(warm_idle.values,warm_original,sizeof warm_original);
  return d;
 }
@@ -4576,6 +4578,111 @@ static void rf_g20_fixture(struct xhci_device *d,unsigned op){
  for(unsigned i=0;i<t->observed;i++){t->values[i]=mt76_rf_g20_value(i)^(i==5);if(i==5)t->mismatch_mask|=1ull<<i;else t->equal++;}
  for(unsigned j=0;j<ex;j++){unsigned i=j%19;t->words[j][0]=t->words[j][3]=0x4a000008|(mt76_rf_g20_sequence(j)<<16);t->words[j][1]=mt76_rf_g20_address(i);t->words[j][2]=j<19?mt76_rf_g20_value(i):t->values[i];}
  assert(mt76_rf_g20_admit(t,op));
+}
+/* First seven words from the Air. Model a retained high-band PA and
+ * channel table under the G-band selection, and separately the idle banks. */
+static const uint32_t channel_inherited[42]={
+ 0x50007,0x3e0002,1,0x63707400,0x89040000,0x45,0x44,
+ 0,64,64,3,64,64,170,64,64,32,0,0x36,0x55,0,0x21,0x32,0xeb,0x84,64,0,0,0,0,0,
+ 0x33,2,2,8,8,10,10,5,5,2,2};
+static const uint32_t channel_idle[42]={
+ 0,0,1,0x6c6c6c6c,0xc9540000,0,0,
+ 0,16,16,0,16,16,138,0,0,0,0,0,0,0,0,0,0,0,0,0,18,0,0,0};
+static struct {
+ unsigned calls,fail,commands,corrupt,writes,drift;
+ uint32_t values[42];
+ uint8_t tx[16],rx[1024];
+} warm_channel;
+static unsigned channel_index(uint32_t a){
+ for(unsigned i=0;i<42;i++)if(mt76_home_channel_address(i)==a)return i;
+ return 42;
+}
+static bool channel_usb(struct xhci_device *d,bool write,uint32_t a,uint32_t *v){
+ if(++warm_channel.calls==warm_channel.fail)return false;
+ unsigned i=channel_index(a);
+ if(i==42)return warm_transfer(d,write,a,v);
+ assert(i<5);
+ if(write){
+  assert(i!=2 && *v==channel_idle[i] && warm_channel.values[i]!=*v);
+  warm_channel.writes++;warm_channel.values[i]=*v;
+ }else *v=warm_channel.values[i];
+ return true;
+}
+static int channel_bulk(struct xhci_device *d,bool in,size_t length){
+ if(++warm_channel.calls==warm_channel.fail)return -1;
+ assert(d==&xhci.devices[0] && length==(in?1024:16));
+ if(in)return 16;
+ uint8_t *tx=warm_channel.tx,*rx=warm_channel.rx;
+ unsigned seq=(3+warm_channel.commands++)%15+1;
+ assert(tx[0]==8 && !tx[1] && (tx[2]&15)==seq && tx[3]==0x50);
+ assert((tx[2]>>4)==10 || (tx[2]>>4)==12);
+ for(unsigned j=9;j<16;j++)assert(!tx[j]);
+ uint32_t address=0;for(unsigned j=0;j<4;j++)address|=(uint32_t)tx[4+j]<<(8*j);
+ unsigned i=channel_index(address);assert(i>=5 && i<42);
+ if((tx[2]>>4)==12){
+  assert(tx[8]==channel_idle[i] && warm_channel.values[i]!=tx[8]);
+  warm_channel.writes++;warm_channel.values[i]=tx[8];
+ }else assert(tx[8]==0);
+ memcpy(rx,tx,16);rx[2]=seq;rx[3]=0x4a;rx[8]=warm_channel.values[i];memcpy(rx+12,rx,4);
+ if(warm_channel.corrupt)rx[warm_channel.corrupt-1]^=1;
+ if(warm_channel.commands==warm_channel.drift)rx[8]^=1;
+ return 16;
+}
+static struct xhci_device *channel_device(void){
+ reset_test();struct xhci_device *d=&xhci.devices[0];rf_g20_fixture(d,0);warm_profile(d);
+ struct xhci_wifi_mcu *m=&d->firmware.mcu;
+ m->home_baseline_attempted=m->home_baseline_complete=true;
+ m->home_baseline_writes=m->home_baseline_verified=11;
+ memset(&warm_idle,0,sizeof warm_idle);memcpy(warm_idle.values,warm_target,sizeof warm_target);
+ memset(&warm_channel,0,sizeof warm_channel);memcpy(warm_channel.values,channel_inherited,sizeof channel_inherited);
+ d->firmware.buffer=warm_channel.tx;m->buffer=warm_channel.rx;
+ memset(&wifi_5ghz_band,0,sizeof wifi_5ghz_band);wifi_5ghz_band.d=d;wifi_5ghz_band.active=true;
+ wifi_5ghz_band_requested=wifi_5ghz_prereq_requested=wifi_5ghz_channel_requested=wifi_a20_cycle_requested=true;
+ return d;
+}
+static void test_wifi_home_channel(void){
+ unsigned total=0;
+ for(unsigned variant=0;variant<4;variant++){
+  struct xhci_device *d=channel_device();
+  if(variant&1)memset(&warm_channel.values[19],0,5*sizeof(uint32_t));
+  if(variant&2)memset(&warm_channel.values[31],0,11*sizeof(uint32_t));
+  assert(wifi_home_restore_channel(d,channel_usb,channel_bulk));
+  struct xhci_home_channel *s=&d->firmware.mcu.home_channel;
+  assert(s->complete && s->sampled==42 && s->verified==42 && s->writes==warm_channel.writes);
+  assert(s->commands==74+3*(s->writes-4) && !memcmp(warm_channel.values,channel_idle,sizeof channel_idle));
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk));
+  if(!variant)total=warm_channel.calls;
+ }
+ for(unsigned i=0;i<42;i++){
+  struct xhci_device *d=channel_device();warm_channel.values[i]^=1;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !warm_channel.writes);
+ }
+ for(unsigned i=1;i<=16;i++){
+  struct xhci_device *d=channel_device();warm_channel.corrupt=i;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !warm_channel.writes);
+ }
+ for(unsigned i=38;i<=40;i++){
+  struct xhci_device *d=channel_device();warm_channel.drift=i;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && warm_channel.writes==(i!=38));
+ }
+ for(unsigned i=1;i<=total;i++){
+  struct xhci_device *d=channel_device();warm_channel.fail=i;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !d->firmware.mcu.home_channel.complete);
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && warm_channel.calls==i);
+ }
+ for(unsigned i=0;i<5;i++){
+  struct xhci_device *d=channel_device();
+  if(!i)d->firmware.home_resident=false;
+  if(i==1)d->firmware.mcu.home_baseline_verified--;
+  if(i==2)d->firmware.mcu.rf_vga_submitted--;
+  if(i==3)wifi_5ghz_band.state.attempted=true;
+  if(i==4)wifi_5ghz_band.active=false;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !warm_channel.calls);
+ }
+ memset(&wifi_5ghz_band,0,sizeof wifi_5ghz_band);
+ wifi_5ghz_band_requested=wifi_5ghz_prereq_requested=wifi_5ghz_channel_requested=wifi_a20_cycle_requested=false;
+ reset_test();
+ printf("xhci warm channel PASS 42 source mutations, four profiles, %u transfer failures, malformed replies, no replay\n",total);
 }
 static void rf_g20_fault(struct xhci_wifi_mcu *m,unsigned fault){
  if(fault==1)m->rf_g20_mode=false;
@@ -9766,7 +9873,7 @@ int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"--wifi-air-warm")){
         test_wifi_firmware_control_guards();
         test_wifi_mac_route();test_wifi_mac_policy();
-        test_wifi_ant_init();test_wifi_rf_bank5();
+        test_wifi_ant_init();test_wifi_rf_bank5();test_wifi_home_channel();
         return 0;
     }
     if(argc==2 && !strcmp(argv[1],"--wifi-trim5-refusal")){test_pa5_refusal();return 0;}
@@ -9845,6 +9952,7 @@ int main(int argc, char **argv) {
     test_wifi_rf_bank5();
     test_wifi_rf_bank6();
     test_wifi_rf_vga();
+    test_wifi_home_channel();
     test_wifi_rf_g20();
     test_wifi_rf_trim();
     test_wifi_rf_cal();
