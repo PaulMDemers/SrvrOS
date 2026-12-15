@@ -1503,11 +1503,11 @@ def verify_files(directory, expected_release=None):
         path = directory / name
         if digest(path) != hashes[name]:
             raise ValueError(f"Boot artifact failed verification: {path}")
-    if manifest["config_version"].startswith(("ram-usb-v1-pro121-wifi-isolation-", "ram-usb-v1-pro121-wifi-requesters-", "ram-usb-v1-pro121-wifi-engines-")):
+    if manifest.get("config_version", "").startswith(("ram-usb-v1-pro121-wifi-isolation-", "ram-usb-v1-pro121-wifi-requesters-", "ram-usb-v1-pro121-wifi-engines-")):
         with tarfile.open(directory / "initramfs.tar", "r:") as image:
             if any(m.name.lstrip("./") == BCM43602_PATH for m in image):
                 raise ValueError("Firmware forbidden in isolation observation")
-    if manifest["config_version"].startswith(("ram-usb-v1-pro121-wifi-start-", "ram-usb-v1-pro121-wifi-copy-", "ram-usb-v1-pro121-wifi-rings-", "ram-usb-v1-pro121-wifi-control-")):
+    if manifest.get("config_version", "").startswith(("ram-usb-v1-pro121-wifi-start-", "ram-usb-v1-pro121-wifi-copy-", "ram-usb-v1-pro121-wifi-rings-", "ram-usb-v1-pro121-wifi-control-")):
         with tarfile.open(directory / "initramfs.tar", "r:") as image:
             members = [m for m in image if m.name.lstrip("./") == BCM43602_PATH]
             if len(members) != 1 or not members[0].isfile() or members[0].size != 635449:
