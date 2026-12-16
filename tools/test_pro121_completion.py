@@ -45,3 +45,41 @@ class ProCompletion(unittest.TestCase):
                     changed=pro121_traffic(text.replace('first=0 data=95,95,0,','first=0 data=95,95,4,',1))
                     self.assertFalse(changed['stable'])
                     self.assertTrue(changed['samples'][0]['reset_overlap'])
+
+    def test_idle_messages(self):
+        # Pro12,1 native packet order, including the render context mask.
+        first=[255,127,0,0xc0001f,31,31,31,31,31,0,31,0,0,0,0,1,1174405760,227,0,0,255,127,0]
+        def decode(second):
+            lines=['pro121-traffic: passes=2 words=23 requests=0 grants=0']
+            for n,words in enumerate((first,second)):
+                for j in range(0,23,5):
+                    data=','.join(map(str,words[j:j+5]))
+                    lines.append(f'pro121-traffic: pass={n} first={j} data={data}')
+            return pro121_traffic('\n'.join(lines))
+
+        same=decode(first)
+        self.assertTrue(same['stable'])
+        self.assertFalse(same['idle_message_only'])
+        second=first.copy()
+        second[3:8]=[0xc00010,16,16,16,16]
+        report=decode(second)
+        self.assertFalse(report['stable'])
+        self.assertTrue(report['idle_message_only'] and report['engine_ack_stable'])
+        self.assertEqual(report['engine_xor'],[15]*5)
+        self.assertEqual(report['changed_words'],list(range(3,8)))
+        for n,sample in enumerate(report['samples']):
+            for i,msg in enumerate(sample['idle_messages']):
+                self.assertEqual(msg['offset'],0x8000+4*i)
+                self.assertEqual(msg['register'],'MSG_IDLE_'+('CS','VCS0','VCS1','BCS','VECS')[i])
+                for key in ('idle','gt_c6_allowed','primary_gate_allowed'):
+                    self.assertEqual(msg[key],n==0)
+                self.assertIs(msg['secondary_gate_allowed'],n==0 if i==0 else None)
+                self.assertTrue(msg['go_ack'])
+                self.assertFalse(msg['flush_block_ack'])
+        for index,mask in ((3,16),(7,32),(3,64),(3,0x400000),(8,1),(22,1)):
+            mixed=second.copy()
+            mixed[index]^=mask
+            result=decode(mixed)
+            self.assertFalse(result['idle_message_only'] or result['stable'])
+            self.assertEqual(result['engine_ack_stable'],mask not in (16,32))
+            self.assertFalse(result['mapping_allowed'] or result['traffic_held'])

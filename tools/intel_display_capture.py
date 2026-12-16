@@ -586,6 +586,17 @@ def pro121_gt(text,page):
                 queue_state='unobserved',firmware_excluded=False,exclusive_owner=False)
 
 
+def pro121_idle_messages(words):
+    # BDW PRM 2c pp. 805-814. Packet order follows MMIO, not GAM request bits.
+    # Bit 3 is meaningful for the render fixed-function pipe only.
+    return [dict(register='MSG_IDLE_'+name, offset=0x8000+4*i,
+                 idle=bool(word & 1), gt_c6_allowed=bool(word & 2),
+                 primary_gate_allowed=bool(word & 4),
+                 secondary_gate_allowed=bool(word & 8) if i==0 else None,
+                 go_ack=bool(word & 16), flush_block_ack=bool(word & 32))
+            for i,(name,word) in enumerate(zip(('CS','VCS0','VCS1','BCS','VECS'),words[3:8]))]
+
+
 def pro121_traffic(text):
     rows=[line for line in text.splitlines() if line.startswith('pro121-traffic:')]
     if len(rows)!=11 or rows[0]!='pro121-traffic: passes=2 words=23 requests=0 grants=0':
@@ -604,12 +615,20 @@ def pro121_traffic(text):
         arbiter=all((v[i]&0x5f)==0x5f for i in (0,1,20,21))
         engines=all((x&0x30)==0x10 for x in v[3:8])
         widi=bool(v[8]&v[10]&0x10)
-        samples.append(dict(raw=v, reset_overlap=reset, arbiter_open=arbiter, engines_open=engines,
+        samples.append(dict(raw=v, idle_messages=pro121_idle_messages(v), reset_overlap=reset, arbiter_open=arbiter, engines_open=engines,
                             widi_open=widi, l3_quiet=not (v[9]&3), gam_idle=bool(v[15]&1),
                             media_outstanding=[(x>>16)&255 for x in v[11:15]],
                             slice_mask=(v[16]>>25)&7, powered_mask=v[17]&7,
                             bracket_stable=v[:3]==v[20:] and v[8]==v[10]))
-    return dict(samples=samples,stable=samples[0]==samples[1],traffic_held=False,
+    # Keep raw stability strict. A busy indication cannot establish who used
+    # the pipeline or whether traffic stopped between these observations.
+    delta=[a^b for a,b in zip(samples[0]['raw'],samples[1]['raw'])]
+    changed=[i for i,x in enumerate(delta) if x]
+    return dict(samples=samples,stable=not changed,changed_words=changed,
+                engine_xor=delta[3:8],
+                idle_message_only=bool(changed) and all(3<=i<8 and delta[i]<=15 for i in changed),
+                engine_ack_stable=all(not (x&0x30) for x in delta[3:8]),
+                traffic_held=False,
                 memory_retired=False,invalidation_issued=False,mapping_allowed=False)
 
 

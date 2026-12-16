@@ -2271,4 +2271,42 @@ Automatic return was blocked because the ownership audit had consumed the
 early GPU guard. The exit check now requires a completed ownership audit
 with full USB and audio DMA page accounting. It rechecks the SSD buffer
 pins and Wi-Fi PCI fence at desktop exit and after unmount. It cannot
-authorize early GPU operations. Native reset confirmation remains pending.
+authorize early GPU operations. The operator confirmed automatic return on the corrected release below.
+
+### Pro12,1 engine idle messages
+
+On release `38dbd12e9f0c8ab0` the exit guard and cleanup checks passed,
+the operator confirmed an unattended return to Ubuntu, and the one-shot
+selection cleared. The USB exit snapshot ends before the reset.
+
+All three logs from each release agree. Each column below gives the two
+observations around the read-only completion audit. The copies in the
+logs describe one pair per boot. All values are hexadecimal.
+
+| MMIO | Engine | e8f76a6cf730f6c8 | 38dbd12e9f0c8ab0 |
+|---|---|---|---|
+| 8000 | Render CS | c0001f → c0001f | c0001f → c00010 |
+| 8004 | Media VCS0 | 1f → 1f | 1f → 10 |
+| 8008 | Media VCS1 | 10 → 10 | 1f → 10 |
+| 800c | Blitter BCS | 1f → 1f | 1f → 10 |
+| 8010 | VEBox VECS | 1f → 1f | 1f → 10 |
+
+[Intel Broadwell PRM 2c, printed pages 805–814](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=847)
+defines the low four bits of MSG_IDLE. In the second boot every engine
+reported idle then busy. GT C6 permission and primary clock gating
+permission cleared. Secondary gating permission applies only to render.
+These permissions do not measure actual clocks or power residency.
+GO acknowledgement stayed set and flush/block acknowledgement stayed
+clear. The other 18 packet words were unchanged.
+
+The sampled queues showed no drift. The sequential reads cannot establish
+simultaneity, identify the source of activity or exclude work between
+samples. In particular VCS1 reported busy even in the stable first boot.
+Keep raw stability strict. The decoder's `idle_message_only` classification
+describes which bits changed and gives no permission to modify mappings.
+No reader retirement, traffic hold or invalidation was demonstrated.
+
+To distinguish time-dependent changes from changes associated with the
+audit, compare repeated time-stamped idle reads across a matched quiet
+interval and the completion audit under the same bounded wake budget.
+Keep the wake release and DMA exit checks independent of the result.
