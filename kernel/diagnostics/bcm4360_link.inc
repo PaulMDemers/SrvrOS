@@ -57,6 +57,20 @@ static void proof_rx(const uint8_t *f,unsigned n) {
     else proof_m3(key,bytes,true);
 }
 
+/* link_rx has already checked the directed action header, peer and FCS.
+ * An immediate receive agreement is scoped to this service call only.
+ * Do not let another proposal overwrite the token during validation. */
+static void rxba_request(struct sta_link *l,const uint8_t *f,unsigned n) {
+    if(!l->data_mode || f[24]!=3 || f[25]!=0)return;
+    l->rxba_seen++;
+    if(!rxba_window(l) || l->rxba_pending || n!=37 || !f[26] || (f[31]&15))return;
+    unsigned params=link16(f+27),tid=(params>>2)&15,window=params>>6;
+    if(!(params&2) || tid>7 || window>64)return;
+    l->rxba_token=f[26];l->rxba_tid=tid;l->rxba_limit=window?window:64;
+    l->rxba_valid++;
+    l->rxba_pending=true;
+}
+
 static void link_rx(const uint8_t *data) {
     struct sta_link *l=bus->link;
     unsigned n=link16(data),offset=(result->rx_ctl&0xfe)>>1;
@@ -67,7 +81,10 @@ static void link_rx(const uint8_t *data) {
         if(n<skip+34 || (f[0]!=0xb0 && f[0]!=0x10 && f[0]!=0xd0) || (f[1]&~8u) || (f[22]&15) ||
            osl_memcmp(f+4,bus->scan->station,6) || osl_memcmp(f+10,bus->join+36,6) ||
            osl_memcmp(f+16,bus->join+36,6) || !valid_fcs(f,n-skip))continue;
-        if(f[0]==0xd0)proof_ba_reply(l,f,n-skip);
+        if(f[0]==0xd0) {
+            proof_ba_reply(l,f,n-skip);
+            rxba_request(l,f,n-skip);
+        }
         else if(f[0]==0xb0 && !link16(f+24) && link16(f+26)==2) {
             l->auth_status=link16(f+28);
             if(!l->auth_status)l->auth_reply++;
@@ -160,6 +177,33 @@ static bool proof_addba(const uint8_t *f,unsigned n,unsigned seq) {
         osl_memcpy(l->ba_body,f+24,sizeof l->ba_body);
     }
     l->ba_check=4;
+    return true;
+}
+
+/* Validate a held response again after STA returns and on both sides
+ * of the live channel query. Never publish solely on the packet size. */
+static bool rxba_response(const uint8_t *f,unsigned n,unsigned seq) {
+    struct sta_link *l=bus->link;
+    bool first=l->rxba_check==0;
+    l->rxba_check=1;
+    if(!rxba_window(l) || l->queue!=3 || l->rxba_seq!=seq || seq!=l->published+1 ||
+       l->rxba_mapped!=l->rxba_sent+1 || n!=33 || f[0]!=0xd0 || f[1] || (f[22]&15))return false;
+    l->rxba_check=2;
+    if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
+       osl_memcmp(f+16,bus->join+36,6))return false;
+    l->rxba_check=3;
+    if(f[24]!=3 || f[25]!=1 || f[26]!=l->rxba_token)return false;
+    l->rxba_check=4;
+    unsigned params=link16(f+29);
+    l->rxba_status=link16(f+27);l->rxba_window=params>>6;
+    if(!(params&2) || ((params>>2)&15)!=l->rxba_tid || l->rxba_status ||
+       !l->rxba_window || l->rxba_window>l->rxba_limit)return false;
+    l->rxba_check=5;
+    if(first) {
+        if(!servicing || firing || !l->rxba_pending)return false;
+        osl_memcpy(l->rxba_reply,f+24,sizeof l->rxba_reply);
+    } else if(osl_memcmp(l->rxba_reply,f+24,sizeof l->rxba_reply))return false;
+    l->rxba_check=6;
     return true;
 }
 
@@ -265,6 +309,10 @@ static bool link_frame(unsigned seq) {
         l->check=5;
         return proof_bar(f,seq);
     }
+    if(l->data_mode && !l->sending && seq==l->rxba_seq) {
+        l->check=5;
+        return rxba_response(f,n,seq);
+    }
     if(l->sending) {
         l->check=5;
         if(l->ba_seq==seq || f[0]==0xd0)return proof_addba(f,n,seq);
@@ -342,7 +390,7 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
     l->width=l->primary=l->live_spec=l->spec_error=0;
     if(first[2])return CHANNEL_MISMATCH;
     if(first[0]==161) {
-        if(l->sending || l->kind==0x84) {
+        if(l->sending || l->kind==0x84 || l->data_mode) {
             unsigned bytes=bus->hold->length-bus->hold->header;
             if(l->header_flags || l->tx_spec!=0xd0a1 || l->probe_spec!=l->tx_spec ||
                (l->probe_bytes!=bytes && l->probe_bytes!=bytes+4) ||
@@ -424,6 +472,7 @@ static bool link_commit(volatile uint32_t *d) {
         else if(l->sending && l->data_mode)l->data_tx++;
         else if(l->sending && l->proof_step==8)l->m4++;
         else if(l->sending)l->m2++;
+        else if(l->data_mode && l->kind==0xd0)l->rxba_sent++;
         else if(l->kind==0x84)l->bar_sent++;
         else if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;

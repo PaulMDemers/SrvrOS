@@ -373,12 +373,26 @@ cleared the IPv4 configuration, retired the provider, erased the keys
 and disconnected. All 723 RX and 12 TX mappings were released. Ubuntu
 recovered the wl interface. This trial did not exercise DNS or HTTP.
 
-The next isolated trial uses [ARP and DNS](../testing.md#air-bcm4360-encrypted-arp-and-dns).
-Check the next hop selected for the DHCP resolver, the unicast DNS response
-and cleanup before moving on to TCP and ordinary Home. Keep the tested
-`4c6372139` baseline and companion pins for comparison. Recheck shared
-startup, boot, USB, filesystem and device changes through `21be5df47`
-before merging.
+Release `6f891ff67f68ccd2` from `f40f5fe84` repeated automatic input,
+WPA2 and encrypted DHCP. The client sent one Discover and one Request.
+The radio released the protected ARP request for the gateway. Before
+an ARP reply reached the stack, STA proposed another transmission during
+receive service. The queue guard refused it with code 12 and detail 161.
+No DNS query went out. The provider retired and keys were removed, but
+local IPv4 cleanup and disconnect were unconfirmed. The radio was fenced
+with two packets still charged. All 553 RX and 11 TX mappings were
+unmapped. Ubuntu regained the wl interface. USB input removal and the
+single matching return session were verified.
+
+The 161-byte size fits a 128-byte D11 header and a 33-byte action frame.
+The earlier log cannot identify its subtype. The next [ARP and DNS
+trial](../testing.md#air-bcm4360-encrypted-arp-and-dns) checks peer-initiated
+Block Ack setup separately from our own outbound request. It also tests
+whether address cleanup can survive transport failure without treating
+that failure as a disconnect. Verify the response and release counters
+before proceeding to TCP and ordinary Home. Keep the tested `4c6372139`
+baseline and companion pins. Review shared network, startup, boot, USB,
+filesystem and device changes through `2fa55e9ba` before merging.
 
 ## USB hot-plug and removable media
 

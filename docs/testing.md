@@ -2180,7 +2180,8 @@ Require `route_arp=1 resolved=1`, one to three queries, `answer=1 dns_end=8`
 and `phase=dns-complete retired=1 ready=1`. Count at least four authenticated
 deliveries. All protected transmissions must be released. Their count
 must equal Discovers plus Request, ARP and DNS query counts, at most
-seven and at most 23 total transmissions including disconnect. Excluding
+seven. The original DNS trial allows at most 23 total transmissions
+including disconnect. Excluding
 the D11 header and FCS, the protected ARP request is 76 or 78 bytes and
 the final DNS query is 105 or 107 bytes for plain or QoS data headers.
 Check the same queue, TID, packet number progression and descriptor
@@ -2192,6 +2193,31 @@ DNS source, invalid MIC, stale transaction ID and all seven sends with
 the first Discover and two DNS replies lost. Regenerate the independent
 vectors with `python3 -B tools/air_bcm4360_dhcp_fixture.py` and compare
 against `tools/fixtures/air-bcm4360-dhcp.h`.
+
+#### Air BCM4360 peer-initiated Block Ack
+
+The `rxba_seen` build allows at most four additional responses during
+the protected data phase, for at most 27 total transmissions. The prior
+ADDBA/M2 and BAR checks still apply separately. Only a directed request
+from the associated peer with valid FCS and immediate policy can authorize
+one held response during that receive callback. Check the peer, token,
+TID, status, window, exact body and live channel before advancing queue
+3. Count each response in the queue and channel totals separately from
+protected data. Wait for its release before handing a frame to the stack.
+
+Require `mapped=sent=released` no greater than the valid request count.
+A sent response requires `candidate=161`, `proposal=2`, `check=6`,
+`status=0`, TID 0 through 7 and a positive window no larger than the
+request limit or 64. Proposal codes 0, 1, 2 and 3 indicate no proposal,
+ADDBA request, ADDBA response and other respectively. A run without a
+proposal may pass DNS but does not verify this exchange on the Air.
+
+Run `make test-net-bounded-probe test-net-bootstrap-abort test-net-dhcp-retry`
+alongside the Air tests. Terminal software cleanup after transport failure
+requires the original failed, idle, worker-free scope and an empty stack.
+It removes the address and preserves the failure. It cannot reopen the
+connection, grant DMA retirement or prove radio disconnect. A successful
+trial still requires the full DNS, disconnect and retirement evidence.
 
 ### USB hot-plug and Files
 

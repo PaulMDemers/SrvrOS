@@ -256,6 +256,10 @@ bool net_bounded_probe_disconnect(struct net_bounded_probe *probe);
  * failure. The caller must already have drained transport I/O. Hard faults
  * keep the connection fused. This closes only the original software scope. */
 bool net_bounded_connection_abort_bootstrap(struct net_bounded_probe *probe);
+/* Terminal software cleanup when transport validation already failed.
+ * Preserve the fault and forbid further admission. No hardware callbacks,
+ * disconnect receipt, worker handoff or authority to release DMA. */
+bool net_bounded_connection_discard_failed(struct net_bounded_probe *probe);
 /* Transfer a DHCP-configured scope to the normal kernel worker. The worker
  * outlives client tasks and parks on stop. Keep the original scope object and
  * device alive until stop succeeds. Stop refuses while TCP/UDP have borrowers;

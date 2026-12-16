@@ -11,7 +11,7 @@ struct sta_revision {
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
 enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE, STA_ASSOCIATE };
-enum { STA_LINK_MAX=23, STA_BAR_BYTES=128+16+4 };
+enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_LINK_MAX=23+STA_RX_BA_MAX, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
 enum { STA_LEASE_PLAIN=336, STA_LEASE_BODY=STA_LEASE_PLAIN+16, STA_ARP_BODY=36+16, STA_DNS_BODY=65+16, STA_LEASE_TX_MAX=7 };
@@ -46,6 +46,12 @@ struct sta_link {
     uint8_t ba_body[9];
     unsigned ba_reply,ba_accepted,bar_seq,bar_check,bar_advance,bar_sent;
     bool bar_released;
+    /* Inbound ADDBA and the corresponding STA response are independent
+     * of our outbound ADDBA/M2 pair. A request expires at callback exit. */
+    unsigned rxba_seen,rxba_valid,rxba_mapped,rxba_check,rxba_sent,rxba_released;
+    unsigned rxba_tid,rxba_limit,rxba_window,rxba_status,rxba_seq,rxba_candidate,rxba_type;
+    bool rxba_pending;
+    uint8_t rxba_token,rxba_reply[9];
     unsigned station_bytes,raw_m1,raw_m3,sta_m3,peer_exit,peer_reason;
     bool default_ie,rx_conflict;
     unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;

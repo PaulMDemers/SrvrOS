@@ -175,6 +175,30 @@ static void connection_tests(const struct net_device_ops *ops){
   _exit(0);
  }
  int paced_status;assert(waitpid(paced,&paced_status,0)==paced && WIFEXITED(paced_status) && WEXITSTATUS(paced_status)==0);
+ pid_t fault=fork();assert(fault>=0);
+ if(!fault){
+  connection_peer_next();
+  bounded=&connection_objects[2];owner_epoch=102;
+  connection_ios[2]=(struct net_bounded_probe_io){&caller_token,bounded_owned,bounded_ready};
+  assert(net_bounded_probe_init_connection(bounded,&connection_ios[2],ops,owner_epoch,test_us+5000000));
+  assert(net_dhcp_request_bounded(bounded)>0 && dhcp_configured && local_ip);
+  assert(!net_bounded_connection_discard_failed(bounded));
+  owner_epoch++;
+  assert(!net_bounded_probe_poll(bounded) && bounded->failed && !bounded->protocol_failed);
+  unsigned guards=guard_calls,sends=total_sends;
+  struct net_bounded_probe clone=*bounded;clone.identity=(uintptr_t)&clone;
+  assert(!net_bounded_connection_discard_failed(&clone));
+  bounded->busy=true;assert(!net_bounded_connection_discard_failed(bounded));bounded->busy=false;
+  assert(dhcp_configured && local_ip && net_bounded_connection_discard_failed(bounded));
+  assert(!dhcp_configured && !local_ip && !read_be32(dhcp_router_ip_bytes) && !read_be32(dhcp_dns_ip_bytes));
+  assert(bounded->closed && bounded->failed && !bounded->disconnected && !bounded->io.context);
+  assert(bounded_connection.failed && !bounded_connection.active && !net_bounded_connection_discard_failed(bounded));
+  struct net_bounded_probe next={0};
+  assert(!net_bounded_probe_init_connection(&next,&connection_ios[2],ops,owner_epoch,test_us+5000000));
+  assert(guards==guard_calls && sends==total_sends);
+  _exit(0);
+ }
+ int fault_status;assert(waitpid(fault,&fault_status,0)==fault && WIFEXITED(fault_status) && !WEXITSTATUS(fault_status));
  pid_t lost_ack=fork();assert(lost_ack>=0);
  if(!lost_ack){
   connection_peer_next();

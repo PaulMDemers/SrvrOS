@@ -27,7 +27,8 @@ static bool lease_current(void *ctx,uint64_t epoch) {
 
 static bool lease_idle(void *ctx,uint64_t epoch) {
     return lease_current(ctx,epoch) && !secret.wire.data.tx_size &&
-        link_result.data_tx==link_result.data_released;
+        link_result.data_tx==link_result.data_released &&
+        link_result.rxba_mapped==link_result.rxba_released;
 }
 
 static bool lease_link(void *ctx,struct net_device_link *link) {
@@ -158,7 +159,8 @@ static void lease_network(struct sta_data *a) {
             erase_private(&answer,sizeof answer);
             erase_private(&route,sizeof route);
         }
-        bool closed=p->failed?net_bounded_connection_abort_bootstrap(p):net_bounded_probe_disconnect(p);
+        bool closed=p->failed && !p->protocol_failed?net_bounded_connection_discard_failed(p):
+            p->failed?net_bounded_connection_abort_bootstrap(p):net_bounded_probe_disconnect(p);
         lease.cleared=closed && net_status_info(&info)==0 && !info.dhcp_configured &&
             !info.local_ip && !info.router_ip && !info.dns_ip;
     }
@@ -167,6 +169,11 @@ static void lease_network(struct sta_data *a) {
 }
 
 static void lease_report(const struct sta_link *l) {
+    console_printf("air-bcm4360: rxba_seen=%u valid=%u candidate=%u mapped=%u check=%u sent=%u released=%u\n",
+        (uint64_t)l->rxba_seen,(uint64_t)l->rxba_valid,(uint64_t)l->rxba_candidate,(uint64_t)l->rxba_mapped,
+        (uint64_t)l->rxba_check,(uint64_t)l->rxba_sent,(uint64_t)l->rxba_released);
+    console_printf("air-bcm4360: rxba_tid=%u limit=%u window=%u status=%u proposal=%u\n",
+        (uint64_t)l->rxba_tid,(uint64_t)l->rxba_limit,(uint64_t)l->rxba_window,(uint64_t)l->rxba_status,(uint64_t)l->rxba_type);
     console_printf("air-bcm4360: data_tx=%u released=%u queue=%u kind=%x length=%u check=%u polls=%u fault=%u\n",
         (uint64_t)l->data_tx,(uint64_t)l->data_released,(uint64_t)l->data_queue,(uint64_t)l->data_kind,
         (uint64_t)l->data_length,(uint64_t)l->data_check,(uint64_t)l->data_polls,(uint64_t)l->data_fault);

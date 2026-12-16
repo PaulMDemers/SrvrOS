@@ -57,7 +57,7 @@ static bool pump_once(volatile uint32_t *d) {
     if(l->blocked_stage || l->peer_exit || l->repeat_m3 || !l->active ||
        !l->data_mode || !data_iface || result->refused || !live_queue(d))return false;
     l->data_polls++;
-    if(a->tx_size && l->data_released==l->data_tx) {
+    if(a->tx_size && l->data_released==l->data_tx && l->rxba_released==l->rxba_sent) {
         l->sending=true;
         unsigned rc=0;
         bool ok=guarded_query(d,data_iface,STA_EAPOL,NULL,0,&rc) && !rc &&
@@ -67,9 +67,15 @@ static bool pump_once(volatile uint32_t *d) {
         if(!ok || l->data_tx!=l->data_released+1)return false;
         a->tx_size=0;
     }
-    if(!link_service(d) || l->blocked_stage || l->queued!=l->published ||
-       l->peer_exit || l->repeat_m3 || result->refused)return false;
-    if(l->freed==l->published && bus->hold->unmaps==l->published)l->data_released=l->data_tx;
+    if(!link_service(d) || l->blocked_stage || l->peer_exit || l->repeat_m3 || result->refused)return false;
+    if(l->queued!=l->published) {
+        if(!rxba_window(l) || l->rxba_seq!=l->queued || !link_publish(d,data_iface) ||
+           l->blocked_stage || l->rxba_sent!=l->rxba_mapped)return false;
+    }
+    if(l->freed==l->published && bus->hold->unmaps==l->published) {
+        l->data_released=l->data_tx;
+        l->rxba_released=l->rxba_sent;
+    }
     return bus->delay(100);
 }
 

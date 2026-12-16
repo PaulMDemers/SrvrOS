@@ -399,6 +399,14 @@ static bool bar_window(const struct sta_link *l) {
         l->published==l->ba_seq+1 && l->finished==l->published;
 }
 
+static bool rxba_window(const struct sta_link *l) {
+    return bus->proof && l && l->data_mode && l->stage==8 && l->proof_step==11 &&
+        !l->sending && !l->blocked_stage && !l->peer_exit && !l->repeat_m3 &&
+        l->associated && l->active && l->m4_released && bus->hold->phase==2 &&
+        l->rxba_sent<STA_RX_BA_MAX && l->rxba_released==l->rxba_sent &&
+        l->finished==l->published;
+}
+
 /* No DMA address may point outside a live packet's own data area. The
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
@@ -406,10 +414,6 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     bool tx=dir==1 && servicing && holding();
     if(dir==1 && bus->hold && !tx) { refuse(BAD_MAP,n);return 0; }
     bool follow=tx && bus->link && bus->link->stage && bus->link->published;
-    if(follow && bus->link->associated && !bus->link->sending && bus->hold->phase!=3 &&
-       !(n==STA_BAR_BYTES && !firing && bar_window(bus->link) && !bus->link->bar_seq)) {
-        refuse(BAD_QUEUE,n);return 0;
-    }
     if(tx && (bus->hold->phase>(follow?3u:2u) || result->refused || !bus->scan->live_peer ||
               !bus->scan->policy_verified || bus->scan->policy_restored ||
               (follow?(result->tx_maps>=STA_LINK_MAX ||
@@ -428,6 +432,24 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
        !inside((uintptr_t)va,(uintptr_t)b->pkt->data,b->pkt->capacity,n)) {
         refuse(BAD_MAP,n);return 0;
     }
+    bool response=false;
+    if(follow && bus->link->associated && !bus->link->sending && bus->hold->phase!=3 &&
+       !(n==STA_BAR_BYTES && !firing && bar_window(bus->link) && !bus->link->bar_seq)) {
+        struct sta_link *l=bus->link;
+        /* Classify only a fully bounded STA-owned buffer. Do not log
+         * frame bytes, addresses or action tokens, even on refusal. */
+        if(l->data_mode) {
+            l->rxba_candidate=n;
+            l->rxba_type=3;
+            if(n==STA_RX_BA_BYTES) {
+                const uint8_t *f=(const uint8_t *)va+128;
+                if(f[0]==0xd0 && f[24]==3 && f[25]<=1)l->rxba_type=1+f[25];
+            }
+        }
+        response=n==STA_RX_BA_BYTES && !firing && rxba_window(l) &&
+            l->rxba_pending && l->rxba_mapped==l->rxba_sent;
+        if(!response) { refuse(BAD_QUEUE,n);return 0; }
+    }
     unsigned pa=bus->physical+((uint8_t *)va-bus->pool);
     if(tx) {
         if(!follow) {
@@ -435,6 +457,11 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
             bus->hold->length=n;
         }
         b->tx_sequence=++bus->hold->maps;
+        if(response) {
+            bus->link->rxba_mapped++;
+            bus->link->rxba_seq=b->tx_sequence;
+            bus->link->rxba_check=0;
+        }
     } else if(servicing)posted_rx[result->rx_maps%POSTED]=pa;
     b->mapping=(struct region){pa,n};b->direction=dir;b->completed=false;
     milestone(7,"Mapping the first packet");
@@ -1320,6 +1347,7 @@ static bool replenish(volatile uint32_t *d) {
     servicing=true;
     if(!bus->watch(bcm4360_rx_service,controller,&rc,r))timeout(POLL_TIMEOUT,23);
     servicing=false;
+    if(l)l->rxba_pending=false;
     if(rc!=1 || r->refused || r->service_more)return false;
     r->service_gate=2;
     if(l && l->stage) {

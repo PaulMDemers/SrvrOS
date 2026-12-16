@@ -440,10 +440,10 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
-                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx &&
+                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->rxba_sent &&
                     l->queued==total && l->published==total && l->finished==total && l->freed==total &&
                     (!l->leave || l->leave_released) &&
-                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx==total;
+                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->rxba_sent==total;
                 phase=passed?"associated":"association-incomplete";
                 if(prove_mode) {
                     passed=passed && ((!l->ba_seq && !l->ba_check && !l->ba_sent) ||
@@ -458,6 +458,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                     if(lease.requested) {
                         passed=passed && lease.configured && lease.cleared && lease.retired &&
                             !l->data_fault && l->data_tx==l->data_released &&
+                            l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
+                            (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid)) &&
                             l->data_tx==lease.discover+lease.request+lease.arp+lease.queries &&
                             lease.offer && lease.ack && lease.arp==1 && lease.resolved &&
                             lease.queries && lease.answer && lease.dns_end==NET_DNS_ANSWER;

@@ -3329,6 +3329,26 @@ bool net_bounded_probe_disconnect(struct net_bounded_probe *p) {
     bounded_connection_unlock(flags);return good;
 }
 
+bool net_bounded_connection_discard_failed(struct net_bounded_probe *p) {
+    uint64_t flags=bounded_connection_lock();
+    /* Never call back through the failed adapter. Require the original
+     * open scope and no outstanding stack work before clearing its lease. */
+    bool owned=p && p->identity==(uintptr_t)p && p->connection_scope &&
+        p->failed && !p->protocol_failed && !p->closed && !p->busy && !p->checking &&
+        !p->disconnected && bounded_connection.started && bounded_connection.active &&
+        bounded_connection.scope_identity==(uintptr_t)p && p->epoch==bounded_connection.epoch &&
+        p->epoch_guard==p->epoch && !bounded_connection.disconnecting && !bounded_connection.resident &&
+        !probe_worker.attempted && !worker_started && initialized && net_probe_quiet &&
+        bounded_connection_adapter() && probe_worker_table_empty();
+    if(owned) {
+        bounded_connection.failed=true;
+        bounded_probe_close(p);
+        bounded_connection_deconfigure();
+    }
+    bounded_connection_unlock(flags);
+    return owned;
+}
+
 bool net_bounded_connection_abort_bootstrap(struct net_bounded_probe *p) {
     uint64_t flags=bounded_connection_lock();bool good=false;
     if(!p || p->identity!=(uintptr_t)p || p->closed || !p->connection_scope ||
