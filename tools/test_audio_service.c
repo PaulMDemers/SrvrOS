@@ -125,6 +125,47 @@ int main(void) {
         assert(!strcmp(jack_receipt,"audio-jack: present=0 output=0 playback_stopped=0 ok=1\n"));
     }
     for(unsigned i=0;i<1000;i++) { setup();assert(!audio_request(SRV_AUDIO_TEST,0));service();assert(!audio_request(SRV_AUDIO_STOP,0));service();silent(); }
+    setup();air62_trial=true;codec.apple=true;codec.subsystem=0x106b7200;
+    jack_mock_present=false;service();clock_us+=100000;service();
+    assert(jack_known && !jack_present && !trial.inserted && !trial.removed);
+    assert(audio_request(SRV_AUDIO_VOLUME,26)==-1);
+    assert(!audio_request(SRV_AUDIO_VOLUME,0));service();
+    assert(!audio_request(SRV_AUDIO_VOLUME,10));service();
+    assert(trial.mutes==1 && trial.volume_changes==2);
+    for(unsigned i=0;i<2;i++) {
+        if(i) {
+            jack_mock_present=true;clock_us+=500000;service();
+            assert(!trial.inserted && codec.output==HDA_SPEAKERS);
+            clock_us+=100000;service();
+            assert(trial.inserted==1 && codec.output==HDA_HEADPHONES);
+        }
+        assert(!audio_request(SRV_AUDIO_TEST,0));service();
+        clock_us+=750000;dma_position=TONE_FRAMES*4+4096;service();
+        assert(!controller.playing && codec.muted);
+    }
+    assert(trial.speaker_tests==1 && trial.headphone_tests==1);
+    jack_mock_present=false;clock_us+=500000;service();clock_us+=100000;service();
+    assert(audio_trial_snapshot(NULL).removed==1 && codec.output==HDA_SPEAKERS);
+    /* Ordinary Air6,2 refuses playback until the first jack sample.
+     * Insertion cancels both tone and PCM, with no switch or replay. */
+    setup();air62_trial=false;air62_speakers=true;codec.apple=true;codec.subsystem=0x106b7200;
+    assert(audio_request(SRV_AUDIO_TEST,0)<0 && audio_stream_request(42,SRV_PCM_OPEN,0,NULL,0)<0);
+    service();assert(status.state==SRV_AUDIO_UNAVAILABLE && jack_present && starts==0);
+    assert(!(status.capabilities&(SRV_AUDIO_CAP_HEADPHONES|SRV_AUDIO_CAP_AUTO_ROUTE)));
+    jack_mock_present=false;clock_us+=500000;service();
+    assert(status.state==SRV_AUDIO_READY && !controller.playing && codec.muted);
+    assert(audio_request(SRV_AUDIO_OUTPUT,HDA_HEADPHONES)<0);
+    assert(!audio_request(SRV_AUDIO_VOLUME,90));service();assert(status.volume==25);
+    assert(!audio_request(SRV_AUDIO_TEST,0));service();assert(controller.playing);
+    jack_mock_present=true;clock_us+=500000;service();
+    assert(!controller.playing && codec.muted && codec.output==HDA_SPEAKERS);silent();
+    assert(audio_request(SRV_AUDIO_TEST,0)<0 && audio_stream_request(42,SRV_PCM_OPEN,0,NULL,0)<0);
+    jack_mock_present=false;clock_us+=500000;service();
+    assert(!controller.playing && starts==1);
+    assert(audio_stream_request(42,SRV_PCM_OPEN,0,NULL,0)>0);
+    jack_mock_present=true;clock_us+=500000;service();
+    assert(!stream_owner && stream.state==SRV_PCM_CANCELED && codec.muted);
+    assert(codec.output==HDA_SPEAKERS && status.state==SRV_AUDIO_UNAVAILABLE);
     free(pcm);puts("audio-service: PASS queued ownership, Stop priority, ramped stereo/tail, zero gain, DMA progress deadline, failed start/stop/jack and 1000 reuse cycles");
     return 0;
 }

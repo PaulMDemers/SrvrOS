@@ -1,3 +1,4 @@
+#include <srvros/display_profile.h>
 #include <srvros/laptop_probe.h>
 static uint32_t le32(const uint8_t *b) { return b[0]|(uint32_t)b[1]<<8|(uint32_t)b[2]<<16|(uint32_t)b[3]<<24; }
 static bool equal(const uint8_t *a,const char *b,size_t n) { for(size_t i=0;i<n;i++) if(a[i]!=(uint8_t)b[i]) return false;return true; }
@@ -91,12 +92,20 @@ bool laptop_pro81_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *b,size
     return hash==0x6bcf19e6397e3e77ull;
 }
 
-/* Air6,1 captured DSDT: read-only display admission, no EC or provider gate. */
-bool laptop_air61_display_match(uint16_t gpu,uint16_t pch,const uint8_t *b,size_t n) {
+/* Both Air6 models share this firmware signature. It cannot select a provider. */
+static bool air6_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *b,size_t n) {
     if(gpu!=0x0a26 || pch!=0x9c43 || !table(b,n,"DSDT",36) || n!=31777) return false;
     uint64_t hash=14695981039346656037ull;
     for(size_t i=0;i<n;i++) hash=(hash^b[i])*1099511628211ull;
     return hash==0xaf9a47bc352dc6bfull;
+}
+
+bool laptop_air61_display_match(uint16_t gpu,uint16_t pch,const uint8_t *b,size_t n) {
+    return display_profile_is_air61() && air6_firmware_match(gpu,pch,b,n);
+}
+
+bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t subsystem,const uint8_t *b,size_t n) {
+    return display_profile_is_air62_board() && subsystem==0x011b106b && air6_firmware_match(gpu,pch,b,n);
 }
 
 /* Independent Air6,1 passive power-register gate. No runtime ownership granted. */

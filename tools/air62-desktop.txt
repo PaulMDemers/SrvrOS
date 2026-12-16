@@ -1,0 +1,37 @@
+SrvrOS   /   Regular desktop trackpad trial
+Keep USB and power connected. This desktop is temporary.
+
+1. Scroll these lines UP and DOWN using two fingers.
+   Reverse slowly, then try short strokes. Watch for clicks.
+2. Tap once in this text to place the caret. Try a precise move.
+3. Tap with two fingers for a menu. Dismiss it with Escape.
+   Press with two fingers and dismiss the menu again.
+4. Physically press and drag the title bar. Release and move.
+5. Hold A while brushing the pad. Check the pointer stays put.
+   Release A, lift fully and wait one second. Undo with Ctrl+Z.
+6. Tap Settings in the dock, then Devices. Check speed 4,
+   acceleration, both taps and typing suppression. Keep them on.
+7. Try Files and the desktop menus. Return to Text and scroll again.
+
+Finish using SrvrOS > Return to console or Ctrl+Alt+Escape.
+Discard trial edits if asked. Follow the console input checks.
+Swipe with one finger and lift, then two and lift. Physically click.
+Type AaZz09 and press Enter. Wait for USB unmounted: yes and HALTED.
+Photograph the report, then restart manually into Ubuntu.
+
+Scroll practice
+01  Try short strokes without pressing.
+02  Stop and lift both fingers.
+03  Check for unexpected clicks.
+04  Reverse without lifting.
+05  Try a longer stroke.
+06  Pause and reverse again.
+07  Watch for cursor movement.
+08  Lift fully before aiming.
+09  Tap once to move the caret.
+10  Scroll up to the checklist.
+11  Check that text follows both directions.
+12  Try slow movement.
+13  Try a brisk stroke.
+14  Look for accidental selections.
+15  Scroll back to the top.

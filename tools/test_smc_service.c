@@ -11,6 +11,14 @@ static struct acpi_table_info table={.signature="DSDT",.physical_address=0x1000,
 uint64_t timer_ticks(void) { return clock_us/10000; }
 uint64_t timer_monotonic_us(void) { return clock_us; }
 bool timer_reference_ready(void) { return true; }
+static bool air_board;
+bool display_profile_is_air62_board(void) { return air_board; }
+uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
+    assert(p==devices && reg==0x2c);return 0x011b106b;
+}
+bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8_t *d,size_t n) {
+    return gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && firmware && d==(const uint8_t*)&table && n==35034;
+}
 bool display_profile_is_pro81(void) { return false; }
 bool timer_delay_us(uint64_t us) { assert(us==8);clock_us+=us;return delay_ok; }
 uint64_t pci_device_count(void) { return chipset?2:0; }
@@ -35,7 +43,63 @@ bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *ar
 bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg) { (void)q;(void)fn;(void)arg;assert(0);return false; }
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg,uint64_t deadline) { (void)q;(void)fn;(void)arg;(void)deadline;assert(0);return false; }
 void console_printf(const char *fmt,...) { (void)fmt; }
+void scheduler_wake_all(struct scheduler_wait_queue *q) {assert(q==&wake);}
+void scheduler_yield(void) {clock_us+=10000;step();}
 static struct model m;
+static uint8_t light_wire[7];
+static unsigned light_index,light_commands;
+static bool reject_light;
+static uint8_t light_status(void *ctx) {
+    (void)ctx;return reject_light?1:light_index<7?4:0;
+}
+static void light_command(void *ctx,uint8_t cmd) {
+    (void)ctx;assert(cmd==0x11 && light_index==7);
+    light_index=0;light_commands++;
+}
+static void light_byte(void *ctx,uint8_t byte) {
+    (void)ctx;assert(light_index<7);light_wire[light_index++]=byte;
+}
+static void check_light(unsigned value) {
+    step();
+    assert(light_index==7 && !memcmp(light_wire,"LKSB",4));
+    assert(light_wire[4]==2 && light_wire[5]==value && !light_wire[6]);
+}
+static void exercise_keys(void) {
+    assert(smc_air62_light_key(false)<0 && !light_commands);
+    require_off=true;light_enabled=true;
+    assert(smc_air62_light_key(false)<0); /* wrong attributes */
+    power_trace.keyboard_attributes=0x50;
+    light_index=7;
+    transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+    assert(smc_air62_light_key(true)==-3 && !light_commands);
+    assert(smc_air62_light_key(false)==0 && smc_air62_light_key(true)==-2);
+    check_light(0);assert(power_trace.light_baseline);
+    assert(smc_air62_light_key(true)==32);check_light(32);
+    assert(smc_air62_light_key(true)==64);check_light(64);
+    assert(smc_air62_light_key(true)==-4);
+    assert(smc_air62_light_key(false)==32);check_light(32);
+    assert(smc_air62_light_key(false)==0);check_light(0);
+    assert(smc_air62_light_key(false)==-4 && light_commands==5);
+    assert(power_trace.light_up==2 && power_trace.light_down==2 && power_trace.light_off);
+    assert(smc_air62_light_key(true)==32);check_light(32);
+    assert(smc_quiesce() && power_trace.light_auto_off==1 && power_trace.light_off);
+    assert(!light_wire[5] && light_commands==7 && !working);
+    stopping=false;working=true;full_range=true;
+    assert(smc_air62_slider(256)<0);
+    for(unsigned i=1;i<=16;i++) assert(smc_air62_light_key(true)==(i==16?255:(int)i*16));
+    assert(smc_air62_light_key(true)==-4 && smc_air62_slider(-1)==255);
+    check_light(255);assert(power_trace.light_merged==15 && power_trace.light_peak==255);
+    assert(smc_air62_light_key(false)==240);check_light(240);
+    assert(smc_air62_slider(101)==101);check_light(101);
+    assert(smc_air62_slider(0)==0);check_light(0);
+    assert(power_trace.light_slider==2 && power_trace.light_off);
+    full_range=false;reject_light=true;
+    assert(smc_air62_light_key(true)==32);step();
+    assert(!working && power_trace.light_errors==1 && !power_trace.light_off && light_commands==11);
+    assert(smc_air62_light_key(true)<0);
+    reject_light=false;light_enabled=false;working=true;
+    snapshot.state=SRV_SMC_ACTIVE;battery.value.state=BATTERY_SERVICE_ACTIVE;
+}
 static void reply(const uint8_t *data,unsigned length) {
     m=(struct model){.length=length};memcpy(m.reply,data,length);
     transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
@@ -143,7 +207,53 @@ int main(void) {
     assert(!working && transaction_boundary());
     initialized=stopping=false;devices[1].device_id=0x9c43;smc_battery_init();
     assert(!working && battery.value.state==BATTERY_SERVICE_UNAVAILABLE);
-    initialized=false;
+    devices[0].device=2;devices[0].device_id=0x0a26;
+    devices[1].device=31;devices[1].subclass=1;
+    initialized=false;assert(!smc_air62_battery_init());
+    initialized=false;air_board=true;firmware=false;assert(!smc_air62_battery_init());
+    initialized=false;firmware=true;power_trace=(struct smc_power_trace){0};
+    assert(smc_air62_battery_init() && !smc_air62_battery_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4); reply(info,6);
+        assert(m.command==0x13);
+    }
+    uint16_t air[AC_END+1]={1,1,0,8450,5425,5425,100,1};
+    battery_sample(air);
+    smc_battery_status(&power);
+    assert(power.sample.relative_soc==100 && power.sample.voltage_uv==8450000);
+    air[AC_END]=0;battery_sample(air);assert(power_trace.phase==1 && battery.value.rejected==1);
+    air[AC_BEGIN]=0;air[CURRENT]=(uint16_t)-740;battery_sample(air);
+    assert(power_trace.phase==2 && battery.value.sample.current_ua==-740000);
+    air[AC_BEGIN]=air[AC_END]=1;air[CURRENT]=0;battery_sample(air);
+    assert(power_trace.phase==3 && power_trace.ac_samples==2 && power_trace.battery_samples==1);
+    stopping=true;step();assert(!working);
+    initialized=stopping=false;power_trace=(struct smc_power_trace){0};
+    snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+    assert(smc_air62_sensors_init());
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);reply(info,6);
+    }
+    battery_sample(air);assert(sensor_phase==AIR_COUNT_INFO);
+    reply(count_info,6);assert(m.command==0x13 && !memcmp(m.key,"FNum",4));
+    count[0]=1;reply(count,1);assert(m.command==0x10);
+    reply(fan_info,6);assert(m.command==0x13 && !memcmp(m.key,"F0Ac",4));
+    uint8_t rpm[]={0x12,0xc0},light_info[]={2,'{','l','k','b',0x40};
+    reply(rpm,2);assert(snapshot.fan_millirpm==1200000 && snapshot.samples==1);
+    assert(!smc_probe_request(SMC_PROBE_KEYBOARD,0));
+    reply(light_info,6);assert(m.command==0x13 && !memcmp(m.key,"LKSB",4));
+    assert(power_trace.keyboard_match && sensor_phase==AIR_BATTERY);
+    battery_sample(air);reply(rpm,2);assert(snapshot.samples==2 && sensor_phase==AIR_BATTERY);
+    assert(battery.value.attempts==2 && !battery.value.rejected);
+    exercise_keys();
+    fan_ready=false;power_trace.keyboard_checked=0;
+    battery_sample(air);reply(count_info,6);count[0]=2;reply(count,1);
+    assert(sensor_phase==AIR_LIGHT_INFO && snapshot.state==SRV_SMC_UNAVAILABLE);
+    light_info[5]=0x80;reply(light_info,6);
+    assert(!power_trace.keyboard_match && power_trace.keyboard_checked && sensor_phase==AIR_BATTERY);
+    stopping=true;step();assert(!working);
+    initialized=stopping=air62_power=air_sensors=false;
     assert(!smc_lid_probe_start());
     lid_probe=true;
     smc_transport_init(&transport,(struct smc_io){&m,model_status,model_read,model_command,model_argument});

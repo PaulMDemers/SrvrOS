@@ -80,6 +80,8 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
 /* Registry/scratch storage belongs to the compositor. Scene code never allocates. */
 #define desktop_window_at(s,i) ((s)->records?(s)->records[(i)]:&(s)->windows[(i)])
 static inline int desktop_capacity(const struct desktop_scene *s) { return s->capacity?s->capacity:DESKD_WINDOWS; }
+struct desktop_scroll_trial { unsigned up,down,secondary; };
+void desktop_scroll_feedback(struct desktop_scene *,struct desktop_scroll_trial *,int wheel_y,int secondary);
 void desktop_stack(const struct desktop_scene *scene,int *order);
 struct desktop_dock_entry {
     unsigned application,windows,minimized;

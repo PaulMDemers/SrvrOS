@@ -1,7 +1,17 @@
 #include "preferences.h"
 #include <string.h>
+#include <srvros/pointer_config.h>
 #include <srvros/profile_preferences.h>
 
+void desktop_preferences_pointer_defaults(struct desktop_preferences_store *s,int packed) {
+    unsigned speed=(unsigned)packed>>SRV_POINTER_SPEED_SHIFT;
+    if(packed<=0 || speed<1 || speed>5 || (packed&255&~SRV_POINTER_FLAGS)) return;
+    s->value.pointer_speed=speed;
+    s->value.pointer_acceleration=!!(packed&SRV_POINTER_ACCELERATION);
+    s->value.disable_while_typing=!!(packed&SRV_POINTER_DISABLE_WHILE_TYPING);
+    s->value.tap_to_click=!!(packed&SRV_POINTER_TAP_CLICK);
+    s->value.two_finger_tap=!!(packed&SRV_POINTER_TWO_FINGER_TAP);
+}
 void desktop_preferences_init(struct desktop_preferences_store *s) {
     desktop_preferences_init_path(s,DESKTOP_PREFERENCES_PATH);
 }
@@ -43,7 +53,7 @@ static int profile_poll(struct desktop_preferences_store *s,uint64_t now) {
         if(!result) return 0;
         changed=1;
         if(s->profile_phase==1) {
-            struct desk_preferences machine=desk_preferences_default();
+            struct desk_preferences machine=s->job.response.status==DESK_FILE_NOT_FOUND?s->value:desk_preferences_default();
             if(result<0 || (s->job.response.status!=DESK_FILE_NOT_FOUND &&
                 (s->job.response.status!=DESK_FILE_OK || desk_preferences_decode(&machine,s->job.incoming,s->job.response.length))))
                 return profile_fail(s,0);
@@ -141,7 +151,7 @@ int desktop_preferences_poll(struct desktop_preferences_store *s,uint64_t now) {
         changed=1;
         if(s->loading) {
             s->loading=0;
-            struct desk_preferences loaded=desk_preferences_default();
+            struct desk_preferences loaded=s->job.response.status==DESK_FILE_NOT_FOUND?s->value:desk_preferences_default();
             if(result<0 || (s->job.response.status!=DESK_FILE_NOT_FOUND &&
                 (s->job.response.status!=DESK_FILE_OK || desk_preferences_decode(&loaded,s->job.incoming,s->job.response.length)))) {
                 s->status=DESK_PREF_SESSION_ONLY;s->writable=0;return 1;

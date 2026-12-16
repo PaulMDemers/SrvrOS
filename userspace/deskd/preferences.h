@@ -22,6 +22,7 @@ struct desktop_preferences_store {
     int finish_requested,finish_retiring,finish_complete;
 
 };
+void desktop_preferences_pointer_defaults(struct desktop_preferences_store *store,int packed);
 void desktop_preferences_init_path(struct desktop_preferences_store *store,const char *path);
 void desktop_preferences_init(struct desktop_preferences_store *store);
 void desktop_preferences_init_profile(struct desktop_preferences_store *store,const char *machine_path,const char *portable_path);

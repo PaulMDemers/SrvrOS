@@ -38,6 +38,7 @@
 #include <srvros/intel_display_backing.h>
 #include <srvros/intel_scanout_trial.h>
 #include <srvros/backlight.h>
+#include <srvros/gui.h>
 #include <srvros/bcm4331_probe.h>
 #include <srvros/bcm57765_probe.h>
 #include <srvros/pro81_sdxc.h>
@@ -2495,6 +2496,10 @@ void kmain(void) {
     /* The firmware parser can use SIMD, which arch_init enables. */
     display_profile_init(smbios_request.response, memmap_request.response,
         hhdm_request.response ? hhdm_request.response->offset : 0);
+    if (display_profile_is_air62()) {
+        console_printf("display-profile: MacBookAir6,2 board=%s scale=1\n",
+            display_profile_is_air62_board() ? "matched" : "unverified");
+    }
     arch_test_breakpoint();
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
@@ -2940,7 +2945,12 @@ void kmain(void) {
         console_write("lpss-spi: disabled (experimental transport)\n");
     }
     xhci_set_storage_writable(cmdline_has_token(cmdline, "srvros.usb-storage=rw"));
-    bool gestures=cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    /* Preserve explicit raw and pointer-only diagnostic profiles. */
+    bool air62_input=display_profile_is_air62_board() &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=capture") &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=pointer");
+    bool gestures=air62_input || cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    xhci_set_vertical_study(air62_input);
     xhci_set_trackpad_gestures(gestures);
     xhci_set_trackpad_pointer(netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
     xhci_set_trackpad_capture(cmdline_has_token(cmdline, "srvros.trackpad=capture"));
@@ -4163,6 +4173,16 @@ void kmain(void) {
     }
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
+    /* The ordinary Air desktop keeps its verified brightness until shutdown.
+     * Capture sessions own their mappings and finish before reaching here. */
+    if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe")) {
+        if(laptop_air62_brightness_start().bound) gui_light_desktop(false);
+        if(timer_running && init_ready) {
+            thermal_init();
+            if(smc_air62_range_init(false)) gui_light_desktop(false);
+            audio_init_air62(false);
+        }
+    }
     if (ehci_s3_regular) {
         const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :
             ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";
