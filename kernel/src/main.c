@@ -1370,7 +1370,8 @@ void air61_presented(void) {
 static bool air61_recent(void) {
     uint64_t last=__atomic_load_n(&air61_last_present,__ATOMIC_ACQUIRE);
     uint64_t now=timer_monotonic_us();
-    return last && now>=last && now-last<150000;
+    /* Leave room for a short pause or re-grip before starting synchronous I/O. */
+    return last && now>=last && now-last<(air61_session?300000u:150000u);
 }
 
 /* Only the terminal Air trial owns this init tree. Start it after mapping
@@ -3594,7 +3595,8 @@ void kmain(void) {
         bool started=false;
         if(workspace_active()) {
 #ifdef SRVROS_AIR61_DESKTOP
-            if(air61_home)started=workspace_log_start_present_capture(air61_recent);
+            if(air61_session)started=workspace_log_start_present_home(air61_recent);
+            else if(air61_home)started=workspace_log_start_present_capture(air61_recent);
             else if(air61_sustained)started=workspace_log_start_large_capture();
             else
 #endif

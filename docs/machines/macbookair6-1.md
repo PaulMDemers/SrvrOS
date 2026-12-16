@@ -1,5 +1,44 @@
 # MacBookAir6,1 — local bring-up
 
+## Quiet-time USB saves (2026-12-16, awaiting hardware)
+
+The default Air6,1 Home session coalesces overdue periodic log writes.
+A due save waits while frames are active and retries every 100 ms.
+After 300 ms without a presentation it writes one verified snapshot
+and schedules the next interval from that save. The driver marks
+activity before the pre-arm service window and again after latching.
+Boot and exit still save immediately. The timed v21 diagnostic keeps
+its four-second forced save for comparison.
+
+Continuous animation can postpone periodic persistence until idle
+or exit. A crash can lose recent diagnostics. Home keeps a rolling
+256 KiB tail once the boot snapshot is durable. A USB write already
+in progress can still delay new input. User file writes, screenshots
+and other storage traffic are unchanged.
+
+For QEMU add `--air61-sustained-drag` to the ordinary Home
+`--probe-check --workspace-table gpt` run. It checks for a drag
+across the previous forced-save point, followed by two idle saves.
+On hardware drag Text continuously for 25 seconds, release for
+15 seconds, then drag for another 15 seconds, release and exit with
+Ctrl+Alt+Esc. Compare movement gaps and save timestamps with the
+three forced-save intervals below. Check that idle and exit logs
+survive, input has no errors and the original scanout is restored.
+
+### Remaining device work
+
+* Exercise tear-free Home with the separately tested battery, AC,
+  brightness, audio and sensor services. Check idle power, temperature
+  and battery endurance while GPU wake is held. Qualify lid sleep,
+  resume and subsequent display ownership independently.
+* Qualify networking on this unit, especially the internal Broadcom
+  14e4:43a0. Bluetooth and camera operation also lack unit evidence.
+* Keep internal storage read-only until [native write and persistence
+  testing](../air61-ssd-work-trial.md) has a dedicated scratch area.
+* Repeat long file, screenshot and app workloads with presentation
+  active. Check secondary tap, palm rejection and keyboard repeat.
+  Prior audio and storage runs used separate profiles.
+
 ## Ordinary Home presentation (verified on this unit, 2026-12-16)
 
 Release `f26222ab1ab150a2` from `b71b31578` ran twice. The operator
