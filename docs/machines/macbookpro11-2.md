@@ -590,12 +590,27 @@ rollback. Clicking below the former content area and typing worked.
 Both files matched exactly. The 800 × 600 arrangement test also passed.
 
 Release `ce034ef7637d3a4c` from the clean stress-test commit passed both
-Retina VM workspace cases using the same Pro ECAM option. Native
-acceptance is pending. At 2×, type a line, grow and shrink Text
-repeatedly by its bottom edge and finish with a tall window. Check
-clicks below the former boundary, text changes and toolbar interaction.
-Watch for map failures, forced restores and missing final commits.
-Compare observed edits with the exit receipt before accepting this path.
+Retina VM workspace cases using the same Pro ECAM option.
+
+**Native resize stress passed, exit evidence incomplete.** Session
+`session-000662c4a7992197-00` ran at 2×. The operator could no longer
+reproduce the input freeze and chose Return to console. Through 72.36 s
+all seven recorded drag endings had a matching next Text frame. The
+last was generation 858, 1260 × 511 inside a 1262 × 556 window.
+There were 774 stale releases, no page-map failures (previously 69)
+and no resize refusals or forced restores. The last two bottom-edge
+drags reached generations 235 and 681. The early ECAM report matched
+the periodic reference.
+
+All four available files matched their archived copies. Live and
+archive collection reported a missing `exit.log`. The last snapshot
+used 124,395 of 131,072 bytes. Only 6,677 remained, versus 10,570
+from the first close request through the end of the earlier ECAM run.
+The extended logger refuses a lost prefix. Overflow is likely but
+unconfirmed. Close/reopen, final shadow comparison and RAM release
+lack complete log evidence. The USB was clean, recovery verified,
+Ubuntu first and no one-shot selection pending. Preserve this run
+separately from the shorter close/reopen check.
 
 ### December 1 Wi-Fi handoff
 
