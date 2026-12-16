@@ -300,15 +300,40 @@ No payload writes, GPU programming or DMA handoff occurred in this test.
 Next, exercise CPU-only buffer access and verify contents across a
 longer desktop session before attempting any GPU mapping.
 
-#### CPU-only pattern trial
+#### Native CPU-only pattern trial · December 15
 
-Base `2359450c2`. Test only the private Pro11,2 build. After a fresh
-GGTT exclusion check and exact PMM claim, validate the kernel direct
-mapping before writing the reserved pages. Verify a position-dependent
-pattern across the full pitched span at launch, during desktop use and
-at exit. Quiesce the sampling worker before cleanup. Require verified
-zeroing and release before accepting the trial. No GPU publication,
-scanout changes, cache control changes or writes to the live surface.
+**All seven full pattern comparisons and the final zero check passed.**
+Private kernel `5f9d07860`, release `7f6b90b458938a8c`, session
+`session-000662b661695d16-00`. Both exact-image VM cases passed.
+The full GGTT audit matched across two reads and all 522 temporary
+mappings retired. The PMM reserved 5,175 pages at
+`[0x00800000, 0x01c37000)` after a fresh exclusion check.
+
+The CPU checked 2,649,600 64-bit words per pass through the kernel
+direct map, including row padding. Fill readback, launch, four periodic
+checks with interrupts enabled and exit all matched. After the worker
+quiesced, the kernel verified zeroes across the same span before release.
+Free frames increased from 4,008,449 to 4,013,624 on release, exactly
+5,175. The probe made no GPU writes or scanout changes. This validates
+CPU access only. Device visibility and display ownership remain open.
+
+Seven windows opened. The desktop reported 1,276 frames, and all seven
+children exited with status zero. The guest clock advanced 43.31 seconds
+between boot and exit snapshots, short of the 60-second target. At
+shutdown, immediately after Terminal reported a successful exit,
+`deskd` logged `reason=surface-copy` for PID 14. The log cannot distinguish
+a size rejection from a failed copy. Preserve this observation for a
+separate teardown check. The trackpad reported 2,562 packets with zero
+errors. The known hub port 1 and 2 enumeration failures recurred.
+
+Live collection and archived replay matched every snapshot hash. Both
+flagged the exit tail as incomplete. Both rolling logs confirm the kernel
+skipped 77 bytes to the first full line at byte 18,123. The reconstructed
+83,582-byte stream matches all three earlier snapshots through their
+respective ends. The original exit tail contains the final pattern,
+clear and release receipts. All 32 prior files were unchanged, offline
+exFAT was clean, both EFI images matched their archives and Ubuntu
+remained default with both one-shot selectors clear.
 
 ### December 1 Wi-Fi handoff
 
