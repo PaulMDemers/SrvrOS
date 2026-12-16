@@ -17,7 +17,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver", default="build/tests/fat-recovery-host")
     parser.add_argument("--ordinary", action="store_true", help="use unmodified mkfs.fat volumes")
+    parser.add_argument("--sector", type=int, choices=(512, 1024, 2048, 4096), default=512)
+    parser.add_argument("--copies", type=int, choices=(1, 2), default=2)
     args = parser.parse_args()
+    if not args.ordinary and (args.sector, args.copies) != (512, 2):
+        parser.error("custom geometry requires --ordinary")
     root = Path(__file__).resolve().parents[1]
     out = root / "build/review/fat-recovery"
     out.mkdir(parents=True, exist_ok=True)
@@ -27,9 +31,9 @@ def main():
         for bits in (12, 16, 32):
             kind = f"fat{bits}"
             disk = Path(folder) / f"{kind}.img"
-            fixture(disk, bits, args.ordinary)
+            fixture(disk, bits, args.ordinary, args.sector, args.copies)
             marker = locator(disk)
-            cut = subprocess.run([args.driver, disk, kind, "txn", "replace", "flush-cut", "2"])
+            cut = subprocess.run([args.driver, disk, kind, "txn", "replace", "flush-cut", "2", str(args.sector)])
             assert cut.returncode == 78
             target = "NEST/Existing target.txt"
             assert subprocess.check_output(["mtype", "-i", disk, "::"+target]) == b"old"
@@ -50,7 +54,9 @@ def main():
             run("fsck.fat", "-n", disk)
             for name, data in [(target, b"source contents"), ("NEXT.TXT", b"durable"), ("ANCHOR.TXT", b"anchor")]:
                 assert subprocess.check_output(["mtype", "-i", disk, "::"+name]) == data
-            assert not any(disk.read_bytes()[marker:marker+512])
+            with disk.open("rb") as f:
+                f.seek(marker)
+                assert f.read(args.sector) == bytes(args.sector)
             print(kind, "replay, subsequent write, remount and external checks PASS", flush=True)
 
 

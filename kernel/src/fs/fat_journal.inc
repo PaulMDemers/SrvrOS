@@ -6,13 +6,33 @@
 struct journal_page {
     uint32_t sector;
     bool observed;
-    uint8_t before[512],after[512];
+    uint8_t *before,*after;
 };
 struct fat_journal {
-    unsigned count,identity,digest;
+    unsigned count,identity,digest,size;
     uint32_t locator,map[1+2*JOURNAL_LIMIT];
     struct journal_page pages[JOURNAL_LIMIT];
+    uint8_t *index,*header;
+    uint8_t storage[];
 };
+
+/* One allocation per mount, sized to the logical sector. Keep full
+ * sector images and both work buffers off the kernel stack. */
+static struct fat_journal *journal_alloc(unsigned size) {
+    struct fat_journal *j=kcalloc(1,sizeof(*j)+(2+2*JOURNAL_LIMIT)*size);
+    if(!j) return NULL;
+    j->size=size;
+    j->index=j->storage;
+    j->header=j->index+size;
+    for(unsigned i=0;i<JOURNAL_LIMIT;i++) {
+        j->pages[i].before=j->storage+(2+2*i)*size;
+        j->pages[i].after=j->pages[i].before+size;
+    }
+    return j;
+}
+static void journal_zero(uint8_t *buf,unsigned size) {
+    for(unsigned i=0;i<size;i++) buf[i]=0;
+}
 
 static uint32_t journal_crc(uint32_t crc,const uint8_t *data,unsigned n) {
     crc=~crc;
@@ -31,10 +51,10 @@ static bool blank(const uint8_t *a,unsigned n) {
     return true;
 }
 static uint32_t journal_digest(const struct fat_journal *j,const uint8_t *index) {
-    uint32_t crc=journal_crc(j->identity,index,512);
+    uint32_t crc=journal_crc(j->identity,index,j->size);
     for(unsigned i=0;i<j->count;i++) {
-        crc=journal_crc(crc,j->pages[i].before,512);
-        crc=journal_crc(crc,j->pages[i].after,512);
+        crc=journal_crc(crc,j->pages[i].before,j->size);
+        crc=journal_crc(crc,j->pages[i].after,j->size);
     }
     return crc;
 }
@@ -57,7 +77,7 @@ static bool fixed_open(struct volume *v,uint8_t *buf) {
     if(!block_read(v->device,JOURNAL_HEADER,buf,512)) return false;
     v->pending=!blank(buf,512);
     if(!v->pending && !v->writable) return true;
-    struct fat_journal *j=v->journal=kcalloc(1,sizeof(*j));
+    struct fat_journal *j=v->journal=journal_alloc(v->g.sector);
     if(!j) return false;
     j->identity=identity;
     if(!v->pending) return true;
@@ -90,21 +110,21 @@ static bool journal_open(struct volume *v,uint8_t *buf) {
     }
     if(!v->pending) return true;
     if(!j->count || j->count>JOURNAL_LIMIT ||
-       !block_read(v->device,512ull*j->map[0],buf,512) ||
-       !blank(buf+j->count*4,512-j->count*4)) return false;
+       !block_read(v->device,(uint64_t)j->size*j->map[0],buf,j->size) ||
+       !blank(buf+j->count*4,j->size-j->count*4)) return false;
     for(unsigned i=0;i<j->count;i++) {
         struct journal_page *p=j->pages+i;
         p->sector=le32(buf+4*i);
-        uint64_t pos=512ull*p->sector;
+        uint64_t pos=(uint64_t)j->size*p->sector;
         bool info=v->bits==32 && (p->sector==1 || p->sector==7);
         if((!info && pos<v->g.table) || pos>=v->g.data+(uint64_t)v->g.clusters*v->g.unit) return false;
         for(unsigned k=0;k<i;k++) if(j->pages[k].sector==p->sector) return false;
-        if(!block_read(v->device,512ull*j->map[2*i+1],p->before,512) ||
-           !block_read(v->device,512ull*j->map[2*i+2],p->after,512) ||
-           !block_read(v->device,pos,buf+512,512)) return false;
-        for(unsigned k=0;k<512;k++) {
+        if(!block_read(v->device,(uint64_t)j->size*j->map[2*i+1],p->before,j->size) ||
+           !block_read(v->device,(uint64_t)j->size*j->map[2*i+2],p->after,j->size) ||
+           !block_read(v->device,pos,j->header,j->size)) return false;
+        for(unsigned k=0;k<j->size;k++) {
             /* A torn home sector may contain either version of each byte. */
-            if(buf[512+k]!=p->before[k] && buf[512+k]!=p->after[k]) return false;
+            if(j->header[k]!=p->before[k] && j->header[k]!=p->after[k]) return false;
             if(info && (k<488 || k>=496) && p->before[k]!=p->after[k]) return false;
         }
     }
@@ -116,12 +136,13 @@ static bool journal_open(struct volume *v,uint8_t *buf) {
 static bool metadata_read(struct volume *v,uint64_t pos,uint8_t *buf,unsigned n) {
     if(!block_read(v->device,pos,buf,n)) return false;
     if(!v->pending) return true;
-    for(unsigned i=0;i<v->journal->count;i++) {
-        struct journal_page *p=v->journal->pages+i;
-        uint64_t start=512ull*p->sector;
+    struct fat_journal *j=v->journal;
+    for(unsigned i=0;i<j->count;i++) {
+        struct journal_page *p=j->pages+i;
+        uint64_t start=(uint64_t)j->size*p->sector;
         if(start<pos || start>=pos+n) continue;
-        unsigned len=pos+n-start<512?pos+n-start:512;
-        if(!identical(p->before+len,p->after+len,512-len)) return false;
+        unsigned len=pos+n-start<j->size?pos+n-start:j->size;
+        if(!identical(p->before+len,p->after+len,j->size-len)) return false;
         for(unsigned k=0;k<len;k++) buf[start-pos+k]=p->after[k];
         p->observed=true;
     }
@@ -130,16 +151,16 @@ static bool metadata_read(struct volume *v,uint64_t pos,uint8_t *buf,unsigned n)
 
 static bool journal_stage(struct volume *v,uint64_t pos,const uint8_t *data,uint64_t n) {
     struct fat_journal *j=v->journal;
-    unsigned at=pos%512;
-    if(!n || n>512-at || pos/512>UINT32_MAX) return false;
+    unsigned at=pos%j->size;
+    if(!n || n>j->size-at || pos/j->size>UINT32_MAX) return false;
     unsigned i=0;
-    while(i<j->count && j->pages[i].sector!=pos/512) i++;
+    while(i<j->count && j->pages[i].sector!=pos/j->size) i++;
     if(i==JOURNAL_LIMIT) return false;
     struct journal_page *p=j->pages+i;
     if(i==j->count) {
-        if(!block_read(v->device,pos-at,p->before,512)) return false;
-        for(unsigned k=0;k<512;k++) p->after[k]=p->before[k];
-        p->sector=pos/512;
+        if(!block_read(v->device,pos-at,p->before,j->size)) return false;
+        for(unsigned k=0;k<j->size;k++) p->after[k]=p->before[k];
+        p->sector=pos/j->size;
         j->count++;
     }
     for(unsigned k=0;k<n;k++) p->after[at+k]=data[k];
@@ -147,7 +168,7 @@ static bool journal_stage(struct volume *v,uint64_t pos,const uint8_t *data,uint
 }
 
 static bool journal_write(struct volume *v,uint64_t pos,const uint8_t *data) {
-    return v->writable && transport(v) && block_write(v->device,pos,data,512) && transport(v);
+    return v->writable && transport(v) && block_write(v->device,pos,data,v->g.sector) && transport(v);
 }
 static bool journal_flush(struct volume *v) {
     struct block_device *parent=block_parent(v->device);
@@ -157,10 +178,10 @@ static bool journal_apply(struct volume *v) {
     struct fat_journal *j=v->journal;
     for(unsigned i=0;i<j->count;i++) {
         struct journal_page *p=j->pages+i;
-        if(!journal_write(v,512ull*p->sector,p->after)) return false;
+        if(!journal_write(v,(uint64_t)j->size*p->sector,p->after)) return false;
     }
-    uint8_t clear[512]={0};
-    if(!journal_flush(v) || !journal_write(v,512ull*j->locator,clear) || !journal_flush(v)) return false;
+    journal_zero(j->header,j->size);
+    if(!journal_flush(v) || !journal_write(v,(uint64_t)j->size*j->locator,j->header) || !journal_flush(v)) return false;
     j->count=0;
     if(v->seen) for(unsigned i=0;i<(v->g.clusters+7)/8;i++) v->seen[i]=0;
     v->pending=false;
@@ -178,21 +199,23 @@ static bool journal_commit(struct volume *v) {
     struct fat_journal *j=v->journal;
     if(!j) return true;
     if(!j->count) return false;
-    uint8_t index[512]={0},header[512]={0};
+    uint8_t *index=j->index,*header=j->header;
+    journal_zero(index,j->size);
+    journal_zero(header,j->size);
     if(!v->g.journaled) {
         if(!scratch_plan(v,header)) return false;
         /* A free locator may contain deleted data. Zero it before the
          * first barrier so either half of a torn commit is unambiguous. */
-        if(!journal_write(v,512ull*j->locator,index)) return false;
+        if(!journal_write(v,(uint64_t)j->size*j->locator,index)) return false;
     }
     for(unsigned i=0;i<j->count;i++) {
         struct journal_page *p=j->pages+i;
         put32(index+i*4,p->sector);
-        if(!journal_write(v,512ull*j->map[2*i+1],p->before) ||
-           !journal_write(v,512ull*j->map[2*i+2],p->after)) return false;
+        if(!journal_write(v,(uint64_t)j->size*j->map[2*i+1],p->before) ||
+           !journal_write(v,(uint64_t)j->size*j->map[2*i+2],p->after)) return false;
     }
     /* This barrier also orders newly allocated file and directory data. */
-    if(!journal_write(v,512ull*j->map[0],index) || !journal_flush(v)) return false;
+    if(!journal_write(v,(uint64_t)j->size*j->map[0],index) || !journal_flush(v)) return false;
     for(unsigned i=0;i<8;i++) header[i]="SRVRC001"[i];
     put32(header+8,j->identity);
     put32(header+12,j->count);
@@ -202,6 +225,6 @@ static bool journal_commit(struct volume *v) {
         header[7]='2';
         put32(header+252,journal_crc(0,header,252));
     }
-    for(unsigned i=0;i<256;i++) header[256+i]=header[i];
-    return journal_write(v,512ull*j->locator,header) && journal_flush(v) && journal_apply(v);
+    for(unsigned i=0;i<256;i++) header[j->size/2+i]=header[i];
+    return journal_write(v,(uint64_t)j->size*j->locator,header) && journal_flush(v) && journal_apply(v);
 }

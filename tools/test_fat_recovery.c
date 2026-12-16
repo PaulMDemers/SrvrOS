@@ -52,7 +52,7 @@ static bool state(const char *op) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc==7);
+    assert(argc==7 || argc==8);
     const char *mode=argv[3],*op=argv[4],*fault=argv[5];
     unsigned at=strtoul(argv[6],NULL,10);
     if(!strcmp(op,"growth")) {
@@ -63,7 +63,9 @@ int main(int argc,char **argv) {
     fd=open(argv[1],ro?O_RDONLY:O_RDWR);
     struct stat st;
     assert(fd>=0 && fstat(fd,&st)==0 && S_ISREG(st.st_mode));
-    struct block_device d={.used=true,.name="test",.block_size=512,.block_count=st.st_size/512,
+    unsigned block=argc==8?strtoul(argv[7],NULL,10):512;
+    assert(block && !(st.st_size%block));
+    struct block_device d={.used=true,.name="test",.block_size=block,.block_count=st.st_size/block,
         .read=block_read,.write=ro?NULL:block_write,.flush=ro?NULL:flush};
     const struct fs_driver *driver=fs_driver_named(argv[2]);
     assert(driver && vfs_register_directory("/"));

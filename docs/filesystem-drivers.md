@@ -98,10 +98,14 @@ sync
 unmount /vol
 ```
 
-The device must support writes and parent flushes with matching sector and
-block sizes. Admission requires two matching allocation tables, no unclaimed
+The device must support writes and parent flushes. Its block size must be at
+least 512 bytes and divide the FAT logical sector size evenly. For example,
+a 4096-byte FAT sector can span eight 512-byte device blocks. Admission
+requires one allocation table or two matching mirrored tables, no unclaimed
 allocated clusters, valid long-name sequences and clean FAT16/32 status.
-FAT32 requires paired boot sectors at 0 and 6 with FSInfo at 1 and 7.
+FAT32 requires matching full boot sectors at 0 and 6 with FSInfo at 1 and 7.
+A single FAT32 table may explicitly select table zero. A two-table volume
+with mirroring disabled remains read-only.
 The switch leaves device policy and exFAT admission and recovery unchanged.
 
 Root can create, overwrite, truncate and delete regular files, create and
@@ -131,8 +135,9 @@ I/O on the mount. Unmount and check the result before retrying.
 ### Recovery on existing FAT volumes
 
 Use the usual explicit writable mount, for example `mount -w fat16 usb0 /vol`.
-With 512-byte logical sectors, two mirrored FATs and at least 32 clusters,
-SrvrOS automatically journals changes on volumes that pass writable admission.
+SrvrOS automatically journals FAT12, FAT16 and FAT32 changes on volumes
+that pass writable admission and have at least 32 clusters. Logical sector
+sizes of 512, 1024, 2048 and 4096 bytes work with one or two FATs.
 No formatting, boot sector edits, permanent file or free root directory slot
 is needed for the journal. Automatic USB mounts remain read-only.
 
@@ -152,10 +157,12 @@ of journal space in addition to new payload and directory space. If no
 candidate is free or the first-fit layout cannot fit, the driver refuses
 the change before committing metadata. Remount before trying again.
 
-Volumes with larger logical sectors retain the earlier ordered writes without
-a journal. A power cut on those volumes can leave both names linked to one
-chain, lost clusters, stale counts or divergent tables. Inspect offline
-before repair.
+All journal addresses count logical sectors. The boot checksum, index and
+before/after images cover whole sectors, including bytes past the first 512.
+Each half of the marker sector starts with a 256-byte record followed by zero
+padding. Either copy can survive a half-sector write or clear. On single-FAT
+media the journal protects the only table during a transaction. It cannot
+reconstruct independent damage to that table after the journal is cleared.
 
 ### Optional fixed journal
 
@@ -189,7 +196,7 @@ The journal covers file creation, replacement, truncation and deletion,
 directory growth, creation and removal, and renames including moves between
 parents and replacement of existing destinations. New payloads and initialized
 directory clusters occupy unreferenced space until commit. Each transaction
-can change at most 120 distinct metadata sectors, including both FAT copies.
+can change at most 120 distinct metadata sectors, including every FAT copy.
 An oversized transaction fails before commit and quarantines the mount.
 Old names and metadata can remain in journal storage after the marker clears.
 
@@ -198,7 +205,7 @@ and flushes the marker, applies and flushes the metadata, then clears and
 flushes the marker. Repeating the application yields the same result.
 
 Before replay, SrvrOS checks the record, checksums, current sector contents,
-mirrored tables, allocation graph and directory tree using the proposed view.
+all present allocation tables, allocation graph and directory tree using the proposed view.
 Every destination must be consumed by the metadata walk. Unrecognized damage
 or conflicting records cause mount refusal. Preserve a copy for offline
 inspection in that case. Checksums detect corruption and provide no authentication.
@@ -278,10 +285,13 @@ Run `tools/host-env.sh make test-fat-write` for mutation, external readback,
 write and flush failure injection and interruption at whole callback boundaries.
 Run `tools/host-env.sh make test-fat-recovery` for journal interruptions,
 read-only views, repeated recovery and corruption refusal on both layouts.
-Ordinary images also exercise full disks and fragmented free space. With a built ISO
+Ordinary images exercise all four logical sector sizes with one and two
+tables, plus full disks and fragmented free space on 512-byte mirrored media. With a built ISO
 tree and the recovery host driver, run
 `tools/host-env.sh python3 tools/fat_recovery_smoke.py --ordinary` for interrupted
-replacement on stock FAT volumes over emulated USB. Omit `--ordinary` to
+replacement on stock FAT volumes over emulated USB. Add
+`--sector 4096 --copies 1` to replay a single-table 4 KiB transaction on a
+512-byte USB block device. Omit all three options to
 exercise the fixed journal. With a built ISO tree, run `tools/host-env.sh python3 tools/fat_volume_smoke.py`
 for QEMU USB read-only hash checks, explicit writes, sync, remount, exFAT
 checks and host verification with `fsck.fat` and `mtype`.

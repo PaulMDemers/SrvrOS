@@ -21,7 +21,7 @@
 
 struct layout {
     bool journaled;
-    unsigned bits,unit,clusters,roots,root,media,sector,reserved;
+    unsigned bits,unit,clusters,roots,root,media,sector,reserved,copies;
     uint64_t table,mirror,table_bytes,fixed,data;
 };
 struct entry {
@@ -95,7 +95,7 @@ static enum fs_probe_result geometry(struct block_device *d,struct layout *g) {
     unsigned tag=0;
     while(tag<8 && boot[3+tag]=="SRVRJ001"[tag]) tag++;
     *g=(struct layout){
-        .journaled=tag==8,
+        .journaled=tag==8,.copies=copies,
         .bits=bits,.sector=sector,.reserved=reserved,.unit=sector*spc,.clusters=clusters,.media=media,
         .table=(reserved+active*fat)*sector,.mirror=mirror?(reserved+fat)*sector:0,
         .table_bytes=needed,.roots=roots,.root=root,.fixed=fixed*sector,.data=data*sector

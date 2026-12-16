@@ -36,21 +36,24 @@ static unsigned end_marker(const struct volume *v) {
 static bool admit_writes(struct volume *v,uint8_t *scratch) {
     const struct layout *g=&v->g;
     unsigned end=end_marker(v);
-    if((v->writable && !transport(v)) || !g->mirror || g->sector!=v->device->block_size ||
+    if(!v->journal || (v->writable && !transport(v)) || (g->copies==2 && !g->mirror) ||
+       v->device->block_size<512 || g->sector%v->device->block_size ||
        link_at(v,1)!=end || g->clusters+1>=end-15) return false;
     /* Lost chains or bad/reserved markers need offline inspection. */
     for(unsigned i=0;i<g->clusters;i++)
         if(link_at(v,i+2) && !(v->seen[i/8]&(1u<<(i%8)))) return false;
-    if(!block_read(v->device,0,scratch,512) || scratch[16]!=2 ||
+    if(!block_read(v->device,0,scratch,g->sector) || scratch[16]!=g->copies ||
        (le16(scratch+19) && le32(scratch+32))) return false;
     if(v->bits==32) {
         /* Only the standard paired boot/FSInfo layout is writable. Never
          * use a media-provided FSInfo pointer as a write destination. */
-        if(g->reserved<8 || le16(scratch+40) || le16(scratch+48)!=1 || le16(scratch+50)!=6 ||
-           le16(scratch+19) || !block_read(v->device,6ull*g->sector,scratch+512,512)) return false;
-        for(unsigned i=0;i<512;i++) if(scratch[i]!=scratch[i+512]) return false;
+        unsigned flags=le16(scratch+40);
+        if(g->reserved<8 || (flags && !(g->copies==1 && flags==0x80)) ||
+           le16(scratch+48)!=1 || le16(scratch+50)!=6 ||
+           le16(scratch+19) || !block_read(v->device,6ull*g->sector,v->journal->header,g->sector) ||
+           !identical(scratch,v->journal->header,g->sector)) return false;
         for(unsigned i=1;i<=7;i+=6) {
-            if(!metadata_read(v,(uint64_t)i*g->sector,scratch,512) || !valid_info(scratch)) return false;
+            if(!metadata_read(v,(uint64_t)i*g->sector,scratch,g->sector) || !valid_info(scratch)) return false;
             if(v->pending && (le32(scratch+488)!=v->free || le32(scratch+492)!=UINT32_MAX)) return false;
         }
     } else if((g->roots*32)%g->sector) return false;
@@ -82,7 +85,7 @@ static bool flush_links(struct volume *v) {
         if(!v->changed[i]) continue;
         unsigned pos=i*g->sector,n=g->table_bytes-pos;
         if(n>g->sector) n=g->sector;
-        if(!store(v,g->mirror+pos,v->table+pos,n) ||
+        if((g->mirror && !store(v,g->mirror+pos,v->table+pos,n)) ||
            !store(v,g->table+pos,v->table+pos,n)) return false;
         v->changed[i]=0;
     }
