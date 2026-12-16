@@ -1,3 +1,5 @@
+#include <srvros/filesystem.h>
+#include "drivers/bcm43602_probe.h"
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
@@ -37,6 +39,7 @@
 #include <srvros/intel_display_backing.h>
 #include <srvros/intel_scanout_trial.h>
 #include <srvros/backlight.h>
+#include <srvros/gui.h>
 #include <srvros/bcm4331_probe.h>
 #include <srvros/bcm57765_probe.h>
 #include <srvros/pro81_sdxc.h>
@@ -731,7 +734,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
     bool copy_ram = diagnostic_ram || live_ram;
     struct block_device *disk = copy_ram ? NULL : block_find("ahci0");
     if (!disk && !copy_ram) disk=block_find("virtio0");
-    if (disk != NULL && exfat_mount_block_device("/fat", disk)) {
+    if (disk != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", disk, FS_NORMAL)) {
         return;
     }
     if (disk != NULL) {
@@ -746,7 +749,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
             char name[16];
             partition_name(name, sizeof(name), disk->name, order[i]);
             struct block_device *partition = block_find(name);
-            if (partition != NULL && exfat_mount_block_device("/fat", partition)) {
+            if (partition != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", partition, FS_NORMAL)) {
                 return;
             }
         }
@@ -767,10 +770,10 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
         struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
-            if (!ram || !exfat_mount_block_device("/fat", ram)) console_write("exfat: fallback block mount failed\n");
+            if (!ram || !fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_NORMAL)) console_write("exfat: fallback block mount failed\n");
             return;
         }
-        if (ram && exfat_mount_block_device_clean("/fat", ram)) {
+        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_CLEAN)) {
             console_write("storage: writable RAM system volume; changes are volatile\n");
             return;
         }
@@ -781,14 +784,14 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
         console_write("exfat: fallback block registration failed\n");
         return;
     }
-    if (!exfat_mount_boot_image("/fat", device)) {
+    if (!fs_mount_block(fs_driver_named("exfat"), "/fat", device, FS_BOOT_IMAGE)) {
         console_write("exfat: fallback block mount failed\n");
     }
 }
 
 static void persist_bootlog(void) {
-    exfat_create_directory("/fat/var");
-    exfat_create_directory("/fat/var/log");
+    fs_create_directory("/fat/var");
+    fs_create_directory("/fat/var/log");
     if (bootlog_persist("/fat/var/log/boot.log")) {
         console_write("bootlog: persisted /fat/var/log/boot.log\n");
     } else {
@@ -2206,7 +2209,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     const uint8_t *seed = NULL;
     uint64_t seed_size = 0;
     bool seeded = file_trial && checkpoint_saved && checklist && checklist->size <= 1024 && !vfs_lookup(path) &&
-        vfs_read_all(checklist, &seed, &seed_size) && exfat_write_file(path, seed, seed_size) && workspace_flush_committed();
+        vfs_read_all(checklist, &seed, &seed_size) && fs_write_file(path, seed, seed_size) && workspace_flush_committed();
     if (ethernet_trial && !wired_trial && checkpoint_saved && timer_running) {
         bool network = bcm57765_desktop_start();
         console_printf("ehci-desktop-ethernet: network_started=%u\n", (uint64_t)network);
@@ -2574,6 +2577,10 @@ void kmain(void) {
     /* The firmware parser can use SIMD, which arch_init enables. */
     display_profile_init(smbios_request.response, memmap_request.response,
         hhdm_request.response ? hhdm_request.response->offset : 0);
+    if (display_profile_is_air62()) {
+        console_printf("display-profile: MacBookAir6,2 board=%s scale=1\n",
+            display_profile_is_air62_board() ? "matched" : "unverified");
+    }
     arch_test_breakpoint();
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
@@ -2673,6 +2680,21 @@ void kmain(void) {
     bool intel_display_capture_requested=true;
 #else
     pci_init();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
+        bool copy=cmdline_has_token(cmdline,"srvros.bcm43602-fw=copy");
+        bool start=cmdline_has_token(cmdline,"srvros.bcm43602-fw=start");
+        bool rings=cmdline_has_token(cmdline,"srvros.bcm43602-fw=rings");
+        bool control=cmdline_has_token(cmdline,"srvros.bcm43602-fw=control");
+        bool isolation=cmdline_has_token(cmdline,"srvros.bcm43602-dma=observe");
+        bool requesters=cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters");
+        bool engines=cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines");
+        if((unsigned)copy+start+rings+control+isolation+requesters+engines>1) console_write("bcm43602: refused conflicting profiles\n");
+        else bcm43602_inventory(cmdline_has_token(cmdline,"srvros.bcm43602-layout=trial"),
+                           cmdline_has_token(cmdline,"srvros.bcm43602-layout=halted"),
+                           copy?BCM43602_COPY:start?BCM43602_START:rings?BCM43602_RINGS:
+                           control?BCM43602_CONTROL:isolation?BCM43602_ISOLATION:
+                           requesters?BCM43602_REQUESTERS:engines?BCM43602_ENGINES:BCM43602_NONE);
+    }
     bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
     unsigned intel_client=(intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
@@ -3004,7 +3026,12 @@ void kmain(void) {
         console_write("lpss-spi: disabled (experimental transport)\n");
     }
     xhci_set_storage_writable(cmdline_has_token(cmdline, "srvros.usb-storage=rw"));
-    bool gestures=cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    /* Preserve explicit raw and pointer-only diagnostic profiles. */
+    bool air62_input=display_profile_is_air62_board() &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=capture") &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=pointer");
+    bool gestures=air62_input || cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    xhci_set_vertical_study(air62_input);
     xhci_set_trackpad_gestures(gestures);
     xhci_set_trackpad_pointer(netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
     xhci_set_trackpad_capture(cmdline_has_token(cmdline, "srvros.trackpad=capture"));
@@ -3149,12 +3176,12 @@ void kmain(void) {
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
         bool mounted = authenticated_boot
-            ? exfat_mount_block_device_auth("/fat", installed_volume)
-            : exfat_mount_block_device_clean("/fat", installed_volume);
+            ? fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_AUTHENTICATED)
+            : fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_CLEAN);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
-        } else if (!exfat_is_writable("/fat")) {
+        } else if (!fs_is_writable("/fat")) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
         } else {
@@ -3374,7 +3401,7 @@ void kmain(void) {
                 unsigned status = 1;
                 (void)process_run_elf_args_status("/fat/bin/local-signin", "--desktop", &status);
                 if (trial_flash && (status == SRV_LOCAL_AUTH_SHUTDOWN || status == SRV_LOCAL_AUTH_RESTART)) {
-                    if (process_file_sync_all() < 0 || !block_flush_all() || !exfat_unmount("/fat") ||
+                    if (process_file_sync_all() < 0 || !block_flush_all() || !fs_unmount("/fat") ||
                         !usb_storage_disable_volume_writes(installed_volume) || !ehci_desktop_workspace_stop()) {
                         boot_set_framebuffer_quiet(false);
                         console_write("installed-root: USB shutdown incomplete. Power transition stopped.\n");
@@ -3510,9 +3537,19 @@ void kmain(void) {
     if(automatic_probe && cmdline_has_token(cmdline,"srvros.battery-preflight=air61")) laptop_battery_preflight();
     else if(automatic_probe || cmdline_has_token(cmdline,"srvros.laptop-services=probe")) laptop_probe();
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
-    if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
+    if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
+        audio_init_pro121();
+    else if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
+       cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
-    if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
+    bool pro121_power=cmdline_has_token(cmdline,"srvros.smc=read-only") &&
+        cmdline_has_token(cmdline,"srvros.desktop=trial") && cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
+    bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
+        !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
+    if(pro121_brightness) laptop_pro121_brightness_init();
+    if(pro121_power) smc_pro121_power_init();
+    else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
     if(cmdline_has_token(cmdline,"srvros.capture-write-timing=on")) {
         console_printf("capture-write-timing: enabled=%s capacity=8\n",process_capture_write_timing_enable()?"yes":"NO");
         console_printf("launch-trace: enabled=%s\n",scheduler_launch_trace_enable()?"yes":"NO");
@@ -3520,6 +3557,9 @@ void kmain(void) {
     }
     if(startup_journal_requested)startup_checkpoint(3,(init_ready?4u:0u)|(timer_running?8u:0u));
     workspace_boot(cmdline);
+    if(timer_running && !automatic_probe && !automatic_wifi && !usb_radio_capture &&
+       !automatic_storage_only && !automatic_storage_wait &&
+       !cmdline_has_token(cmdline,"srvros.usb-hotplug=off"))xhci_hotplug_start();
 #ifdef SRVROS_INTEL_EDP_BASELINE
     bool edp_retained = false;
 #endif
@@ -4317,6 +4357,16 @@ void kmain(void) {
     }
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
+    /* The ordinary Air desktop keeps its verified brightness until shutdown.
+     * Capture sessions own their mappings and finish before reaching here. */
+    if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe")) {
+        if(laptop_air62_brightness_start().bound) gui_light_desktop(false);
+        if(timer_running && init_ready) {
+            thermal_init();
+            if(smc_air62_range_init(false)) gui_light_desktop(false);
+            audio_init_air62(false);
+        }
+    }
     if (ehci_s3_regular) {
         const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :
             ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";
@@ -4433,6 +4483,13 @@ void kmain(void) {
                     (scaled?"--hardware-trial --scale=2":"--hardware-trial"));
                 audio_print_status();
                 thermal_print_status();
+                if(pro121_brightness) {
+                    struct backlight_trial light=backlight_pro121_finish();
+                    console_printf("pro121-backlight: initial_duty=%u last_duty=%u writes=%u low=%u high=%u restored=%u\n",
+                        (uint64_t)light.initial_duty,(uint64_t)light.final_duty,(uint64_t)light.writes,
+                        (uint64_t)light.low,(uint64_t)light.high,(uint64_t)light.restored);
+                }
+                if(pro121_power) console_printf("pro121-power: quiesced=%u\n",(uint64_t)smc_quiesce());
                 smc_print_status();
                 xhci_print_input_summary(); /* Include gesture counters in the saved exit snapshot. */
                 bool logs_saved=workspace_log_stop();

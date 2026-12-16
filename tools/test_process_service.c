@@ -13,7 +13,7 @@
 /* Exit tests stop at the scheduler-context query immediately after the hook. */
 void audio_process_cleanup(uint64_t p) {(void)p;assert(0);}
 void console_release_framebuffer_mute_owner(uint64_t p) {(void)p;assert(0);}
-bool exfat_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) {(void)p;(void)d;(void)n;(void)r;assert(0);return false;}
+bool fs_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) {(void)p;(void)d;(void)n;(void)r;assert(0);return false;}
 void gui_process_cleanup(uint64_t p) {(void)p;assert(0);}
 void kfree(void *p) {free(p);}
 int64_t net_close(uint64_t p) {(void)p;assert(0);return -1;}

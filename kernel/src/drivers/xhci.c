@@ -216,10 +216,12 @@ struct xhci_trackpad_endpoint {
     uint32_t last_length,last_completion;
     struct apple_trackpad_frame frame;
     struct trackpad_pointer pointer;
+    uint64_t vertical_commits, tap_pending_frames, typing_two_frames;
+    uint64_t scroll_positive, scroll_negative, secondary_presses;
     uint64_t scroll_events,typing_suppressed,palm_suppressed,typing_until;
     uint64_t drag_frames,drag_rebases,drag_handoffs,tap_primary,tap_secondary;
     uint32_t max_touch_major,max_touch_minor;
-    uint64_t pointer_motion, pointer_events,pointer_buttons,pointer_cancels;
+    uint64_t pointer_motion, pointer_events,pointer_buttons,pointer_cancels,held_motion;
     uint64_t lifts;
     uint64_t last_contact_us;
     struct input_timing contact_gap,rearm_time;
@@ -592,7 +594,16 @@ enum rtl8188cu_power_phase {
     RTL8188CU_POWER_PHASE_COUNT,
 };
 
+static bool hotplug_enabled,hotplug_enumerating;
+#include "hid_mouse.inc"
+
 struct xhci_device {
+    struct hid_mouse_layout mouse_layout;
+    uint8_t mouse_directions, wheel_directions;
+    bool wheel_reported;
+    bool hotplug_managed,media_pending,hid_counted,configuration_counted;
+    uint16_t hub_insertions;
+    uint64_t hub_insert_after;
     bool present;
     bool ep0_quarantined;
     bool wifi_probe_attempted, wifi_probe_ok;
@@ -814,6 +825,8 @@ void xhci_set_network_enabled(bool enabled) { network_enabled=enabled; }
 static bool storage_writable;
 void xhci_set_storage_writable(bool writable) { storage_writable = writable; }
 static bool trackpad_capture,trackpad_pointer_enabled,trackpad_gestures;
+static bool vertical_study;
+void xhci_set_vertical_study(bool enabled) { vertical_study=enabled; }
 void xhci_set_trackpad_gestures(bool enabled) { trackpad_gestures=enabled; }
 void xhci_set_trackpad_pointer(bool enabled) { trackpad_pointer_enabled=enabled; }
 void xhci_set_trackpad_capture(bool enabled) { trackpad_capture=enabled; }
@@ -866,17 +879,25 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out) {
         struct xhci_trackpad_endpoint *t=&d->trackpad;
         if (!d->present || !t->candidate) continue;
         out->found=true; out->slot=d->slot_id; out->ready=t->ready; out->pending=t->pending;
+        out->vendor_id=d->vendor_id; out->product_id=d->product_id;
+        out->device_bcd=d->device_bcd; out->report_type=t->report_type;
         out->last_length=t->last_length; out->completion=t->last_completion;
         out->max_contacts=t->max_contacts; out->reports=t->reports;
         out->contact_reports=t->contact_reports; out->button_reports=t->button_reports;
         out->lifts=t->lifts; out->malformed=t->malformed; out->errors=t->errors;
         out->keyboard_reports=d->hid_reports;
+        out->secondary_presses=t->secondary_presses;
+        out->vertical_commits=t->vertical_commits;
+        out->tap_pending_frames=t->tap_pending_frames;
+        out->typing_two_frames=t->typing_two_frames;
+        out->scroll_positive=t->scroll_positive;
+        out->scroll_negative=t->scroll_negative;
         out->scroll_events=t->scroll_events; out->typing_suppressed=t->typing_suppressed;
         out->palm_suppressed=t->palm_suppressed;
         out->tap_primary=t->tap_primary;out->tap_secondary=t->tap_secondary;
         out->drag_frames=t->drag_frames;out->drag_rebases=t->drag_rebases;out->drag_handoffs=t->drag_handoffs;
         out->max_touch_major=t->max_touch_major; out->max_touch_minor=t->max_touch_minor;
-        out->pointer_motion=t->pointer_motion;
+        out->pointer_motion=t->pointer_motion; out->held_motion=t->held_motion;
         out->pointer_events=t->pointer_events; out->pointer_buttons=t->pointer_buttons;
         out->pointer_cancels=t->pointer_cancels;
         for (unsigned n=0;n<XHCI_TRACKPAD_SAMPLES;n++) out->samples[n]=t->samples[n];
@@ -888,11 +909,13 @@ void xhci_trackpad_reset_capture(void) {
     uint64_t flags=event_irq_save();
     for (unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_trackpad_endpoint *t=&xhci.devices[i].trackpad;
+        t->vertical_commits=t->tap_pending_frames=t->typing_two_frames=0;
+        t->secondary_presses=t->scroll_positive=t->scroll_negative=0;
         t->scroll_events=t->typing_suppressed=t->palm_suppressed=0;
         t->drag_frames=t->drag_rebases=t->drag_handoffs=t->tap_primary=t->tap_secondary=0;
         t->pointer.tap_rejections=(struct trackpad_tap_rejections){0};
         t->max_touch_major=t->max_touch_minor=0;
-        t->pointer_motion=t->pointer_events=t->pointer_buttons=t->pointer_cancels=0;
+        t->held_motion=t->pointer_motion=t->pointer_events=t->pointer_buttons=t->pointer_cancels=0;
         t->reports=t->contact_reports=t->button_reports=t->lifts=t->malformed=0;
         t->max_contacts=0; t->frame=(struct apple_trackpad_frame){0};
         for (unsigned n=0;n<XHCI_TRACKPAD_SAMPLES;n++) t->samples[n].length=0;
@@ -902,7 +925,7 @@ void xhci_trackpad_reset_capture(void) {
 
 static void trackpad_sample(struct xhci_trackpad_endpoint *t,unsigned category) {
     struct xhci_trackpad_sample *sample=&t->samples[category];
-    if (sample->length || !t->last_length || t->last_length>APPLE_TRACKPAD_REPORT_MAX) return;
+    if (sample->length || !t->last_length || t->last_length>apple_trackpad_request_bytes(t->report_type)) return;
     for (unsigned n=0;n<t->last_length;n++) sample->data[n]=t->buffer[n];
     sample->length=t->last_length;
 }
@@ -2210,11 +2233,26 @@ static bool set_configuration(struct xhci_device *device, uint8_t configuration)
     return control_transfer(device, &setup, 0, 0, false);
 }
 
-static bool set_hid_boot_protocol(struct xhci_device *device) {
+static bool select_hid_protocol(struct xhci_device *device, uint16_t length) {
+    if (device->hid_boot_mouse) {
+        uint16_t n = hid_mouse_report_size(device->descriptor_buffer, length, device->interface_number);
+        if (n && n <= 1024) {
+            struct usb_setup_packet request = {
+                .request_type = 0x81, .request = USB_REQ_GET_DESCRIPTOR,
+                .value = 0x2200, .index = device->interface_number, .length = n,
+            };
+            if (!control_transfer(device, &request, device->descriptor_buffer_phys, n, true))
+                return false;
+            /* A complete but unsupported layout can still use boot mode.
+             * A failed transfer above leaves EP0 quarantined. */
+            hid_mouse_parse(device->descriptor_buffer, n, device->interrupt_max_packet,
+                            &device->mouse_layout);
+        }
+    }
     struct usb_setup_packet setup = {
         .request_type = 0x21,
         .request = USB_REQ_SET_PROTOCOL,
-        .value = 0,
+        .value = device->mouse_layout.bytes ? 1 : 0,
         .index = device->interface_number,
         .length = 0,
     };
@@ -2365,10 +2403,20 @@ static bool address_device(struct xhci_device *device) {
     return true;
 }
 
+/* Pro12,1 run 921394b7727d2164 verified Type 4 contacts and button frames.
+ * Run 1c9da9f022eff3b5 confirmed basic pointing. Gestures require pointer mode. */
+static bool pro121_trackpad_mode(void) {
+    return trackpad_capture ? !trackpad_pointer_enabled && !trackpad_gestures : trackpad_pointer_enabled;
+}
+
 static bool parse_trackpad_config(struct xhci_device *device,uint16_t length) {
     bool air61=device->product_id==0x0290;
+    bool pro121=device->product_id==0x0273;
+    if (pro121 && (!pro121_trackpad_mode() ||
+        device->device_bcd!=0x0622 || length!=141 || device->interface_count!=5 ||
+        device->configuration_value!=1)) return false;
     if ((!trackpad_capture && !trackpad_pointer_enabled) || device->vendor_id!=0x05ac ||
-        (!air61 && device->product_id!=0x0291 && device->product_id!=0x0262) ||
+        (!air61 && !pro121 && device->product_id!=0x0291 && device->product_id!=0x0262) ||
         device->speed!=1 || length<9 || length>PMM_FRAME_SIZE) return false;
     /* Air6,1 native Type 3 capture 77ab86681e27132d validated contact/button
      * reports. Keep admission bound to its observed revision/configuration;
@@ -2393,7 +2441,7 @@ static bool parse_trackpad_config(struct xhci_device *device,uint16_t length) {
     }
     if (!found) return false;
     device->trackpad.candidate=true;
-    device->trackpad.report_type=pro?2:3;
+    device->trackpad.report_type=pro?2:pro121?4:3;
     device->trackpad.dci=pro?3:7; device->trackpad.packet=64; device->trackpad.interval=interval;
     return true;
 }
@@ -2580,13 +2628,27 @@ static void setup_trackpad_input_context(struct xhci_device *device) {
     context_write32(device->input_context,ep,2,(uint32_t)(t->ring_phys|1u));
     context_write32(device->input_context,ep,3,(uint32_t)(t->ring_phys>>32));
     /* USB packet/ESIT is 64 bytes; a report spans multiple transactions. */
-    context_write32(device->input_context,ep,4,APPLE_TRACKPAD_REPORT_MAX|((uint32_t)t->packet<<16));
+    context_write32(device->input_context,ep,4,apple_trackpad_request_bytes(t->report_type)|((uint32_t)t->packet<<16));
 }
 
 /* Wellspring7 requires its documented eight-byte feature mode switch.
  * Read/modify/write preserves opaque bytes. Type3 has no mode switch. */
 static bool enable_trackpad_mode(struct xhci_device *device) {
     if (device->trackpad.report_type==3) return true;
+    if (device->trackpad.report_type==4) {
+        if (!device->trackpad.candidate || device->vendor_id!=0x05ac ||
+            device->product_id!=0x0273 || device->device_bcd!=0x0622 ||
+            !pro121_trackpad_mode()) return false;
+        /* Wellspring 9 feature report 2 belongs to interface 2. Preserve its ID. */
+        struct usb_setup_packet mode={.request_type=0xa1,.request=1,.value=0x302,.index=2,.length=2};
+        int actual;
+        zero_bytes(device->descriptor_buffer,2);
+        if (!control_transfer_internal(device,&mode,device->descriptor_buffer_phys,2,true,&actual) ||
+            actual!=2 || device->descriptor_buffer[0]!=2) return false;
+        device->descriptor_buffer[1]=1;
+        mode.request_type=0x21; mode.request=9;
+        return control_transfer_internal(device,&mode,device->descriptor_buffer_phys,2,false,&actual) && actual==2;
+    }
     if (device->vendor_id!=0x05ac || device->product_id!=0x0262 ||
         !device->trackpad.candidate || device->trackpad.report_type!=2) return false;
     struct usb_setup_packet setup={.request_type=0xa1,.request=1,.value=0x300,.index=0,.length=8};
@@ -2620,9 +2682,9 @@ static bool configure_trackpad_endpoint(struct xhci_device *device) {
 static void submit_trackpad_poll(struct xhci_device *device) {
     struct xhci_trackpad_endpoint *t=&device->trackpad;
     if (device_removed(device) || !t->ready || t->pending) return;
-    zero_bytes(t->buffer,APPLE_TRACKPAD_REPORT_MAX);
+    zero_bytes(t->buffer,apple_trackpad_request_bytes(t->report_type));
     struct xhci_trb trb={.parameter_low=(uint32_t)t->buffer_phys,
-        .parameter_high=(uint32_t)(t->buffer_phys>>32),.status=APPLE_TRACKPAD_REPORT_MAX,
+        .parameter_high=(uint32_t)(t->buffer_phys>>32),.status=apple_trackpad_request_bytes(t->report_type),
         .control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP};
     t->trb=ring_push(t->ring,t->ring_phys,&t->enqueue,&t->cycle,&trb);
     t->pending=true;
@@ -2677,9 +2739,11 @@ static unsigned mouse_source(const struct xhci_device *d) {
 }
 static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) {
     uint8_t *report = device->interrupt_buffer;
-    if (length > 8) {
-        length = 8;
-    }
+    const struct hid_mouse_layout *layout = &device->mouse_layout;
+    uint8_t buttons = report[0] & 7;
+    int32_t wx = 0, wy = 0;
+    if (length > sizeof device->previous_report && !layout->bytes)
+        length = sizeof device->previous_report;
     /* Equal relative deltas are additional motion, not duplicate state. */
     if (device->hid_absolute_pointer && bytes_equal(report, device->previous_report, length)) {
         return;
@@ -2708,6 +2772,15 @@ static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) 
         device->previous_absolute_x = x;
         device->previous_absolute_y = y;
         device->hid_have_absolute = true;
+    } else if (layout->bytes) {
+        if (length < layout->bytes || (layout->id && report[0] != layout->id)) return;
+        if (layout->id) report++;
+        buttons = hid_mouse_bits(report, layout->buttons, layout->button_count);
+        dx = hid_mouse_delta(report, layout->x, layout->width);
+        dy = hid_mouse_delta(report, layout->y, layout->width);
+        /* HID wheel positive is up. The desktop scrolls positive down. */
+        wx = hid_wheel_delta(report, layout->pan) * MOUSE_WHEEL_PIXELS;
+        wy = -hid_wheel_delta(report, layout->wheel) * MOUSE_WHEEL_PIXELS;
     } else {
         if (length < 3) {
             return;
@@ -2715,8 +2788,10 @@ static void handle_hid_mouse_report(struct xhci_device *device,uint64_t length) 
         dx = (int8_t)report[1];
         dy = (int8_t)report[2];
     }
-    mouse_inject_usb(mouse_source(device),dx,dy,report[0]&7);
-    copy_bytes(device->previous_report, report, length);
+    mouse_inject_usb(mouse_source(device),dx,dy,wx,wy,buttons);
+    device->wheel_directions |= (wy < 0) | ((wy > 0) << 1);
+    device->mouse_directions |= (dx < 0) | ((dx > 0) << 1) | ((dy < 0) << 2) | ((dy > 0) << 3);
+    if (!layout->bytes) copy_bytes(device->previous_report, report, length);
     device->mouse_reports++;
 }
 
@@ -2813,6 +2888,11 @@ static void quarantine_subtree(struct xhci_device *root) {
 static void apply_hub_port_status(struct xhci_device *hub,uint8_t port,uint32_t status) {
     /* Replacement can already have CCS set again. Any change, reset, suspend,
      * overcurrent or lost enable quarantines that port's old descendants. */
+    if(hotplug_enabled && port && port<=XHCI_MAX_HUB_PORTS &&
+       (status & USB_HUB_PORT_CONNECTION) && (status & (1u<<USB_FEATURE_C_PORT_CONNECTION))) {
+        if(!hub->hub_insertions)hub->hub_insert_after=timer_monotonic_us()+100000;
+        hub->hub_insertions|=1u<<port;
+    }
     bool unchanged=(status&3)==3 && !(status&(0xffff0000u|0x1cu));
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
@@ -3332,7 +3412,8 @@ static void service_hub_changes(void) {
         unsigned i=xhci.hub_poll_cursor++%XHCI_MAX_DEVICES;
         struct xhci_device *d=&xhci.devices[i];
         if(!d->present || !d->configured || !d->hub_ports || device_removed(d) ||
-           d->control_failed || d->control_pending || d->tt_cleanup_owner)continue;
+           d->control_failed || d->control_pending || d->tt_cleanup_owner ||
+           (d->hub_insertions && now>=d->hub_insert_after))continue;
         if(!d->hub_poll_port)d->hub_poll_port=1;
         struct usb_setup_packet setup={.request_type=0xa3,.request=USB_REQ_GET_STATUS,
             .index=d->hub_poll_port,.length=4};
@@ -3637,6 +3718,30 @@ static bool reclaim_page(uint64_t *physical,unsigned *budget) {
     }
     return *physical!=0;
 }
+/* Only after terminal controller shutdown or a proven Disable Slot with
+ * no class owners left. Keep one inventory for both retirement paths. */
+static bool reclaim_device_pages(struct xhci_device *d,unsigned *budget) {
+    bool pending=false;
+#define RELEASE(field,pointer) do {pending|=reclaim_page(&d->field,budget);if(!d->field)d->pointer=NULL;} while(0)
+    RELEASE(input_context_phys,input_context);RELEASE(output_context_phys,output_context);
+    RELEASE(ep0_ring_phys,ep0_ring);RELEASE(descriptor_buffer_phys,descriptor_buffer);
+    pending|=reclaim_page(&d->retired_ep0_ring_phys,budget);
+    pending|=reclaim_page(&d->retired_interrupt_ring_phys,budget);
+    RELEASE(interrupt_ring_phys,interrupt_ring);RELEASE(interrupt_buffer_phys,interrupt_buffer);
+    RELEASE(bulk_buffer_phys,bulk_buffer);
+#undef RELEASE
+    for(unsigned ep=0;ep<2;ep++) {
+        pending|=reclaim_page(&d->bulk_ep[ep].ring_phys,budget);
+        if(!d->bulk_ep[ep].ring_phys)d->bulk_ep[ep].ring=NULL;
+    }
+    pending|=reclaim_page(&d->trackpad.ring_phys,budget);
+    pending|=reclaim_page(&d->trackpad.buffer_phys,budget);
+    if(!d->trackpad.ring_phys)d->trackpad.ring=NULL;
+    if(!d->trackpad.buffer_phys)d->trackpad.buffer=NULL;
+    d->interrupt_pending=d->trackpad.pending=d->bulk_pending=false;
+    return pending;
+}
+
 bool xhci_reclaim(void) {
     uint64_t flags=event_irq_save();
     if(!xhci_stop()) {event_irq_restore(flags);return false;}
@@ -3668,23 +3773,7 @@ bool xhci_reclaim(void) {
     unsigned budget=16;bool pending=false;
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
-#define RELEASE(field,pointer) do {pending|=reclaim_page(&d->field,&budget);if(!d->field)d->pointer=NULL;} while(0)
-        RELEASE(input_context_phys,input_context);RELEASE(output_context_phys,output_context);
-        RELEASE(ep0_ring_phys,ep0_ring);RELEASE(descriptor_buffer_phys,descriptor_buffer);
-        pending|=reclaim_page(&d->retired_ep0_ring_phys,&budget);
-        pending|=reclaim_page(&d->retired_interrupt_ring_phys,&budget);
-        RELEASE(interrupt_ring_phys,interrupt_ring);RELEASE(interrupt_buffer_phys,interrupt_buffer);
-        RELEASE(bulk_buffer_phys,bulk_buffer);
-#undef RELEASE
-        for(unsigned ep=0;ep<2;ep++) {
-            pending|=reclaim_page(&d->bulk_ep[ep].ring_phys,&budget);
-            if(!d->bulk_ep[ep].ring_phys)d->bulk_ep[ep].ring=NULL;
-        }
-        pending|=reclaim_page(&d->trackpad.ring_phys,&budget);
-        pending|=reclaim_page(&d->trackpad.buffer_phys,&budget);
-        if(!d->trackpad.ring_phys)d->trackpad.ring=NULL;
-        if(!d->trackpad.buffer_phys)d->trackpad.buffer=NULL;
-        d->interrupt_pending=d->trackpad.pending=d->bulk_pending=false;
+        pending|=reclaim_device_pages(d,&budget);
         if(d->network)for(unsigned ep=0;ep<3;ep++) {
             struct xhci_network_endpoint *e=&d->network->ep[ep];
             pending|=reclaim_page(&e->hw.ring_phys,&budget);
@@ -3754,11 +3843,11 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
     if (t->pending && dci==t->dci && pointer==t->trb) {
         t->pending=false; t->last_completion=completion;
         if (!t->ready) return; /* Late completion after endpoint shutdown. */
-        if ((completion!=1 && completion!=13) || remaining>APPLE_TRACKPAD_REPORT_MAX) {
+        if ((completion!=1 && completion!=13) || remaining>apple_trackpad_request_bytes(t->report_type)) {
             t->errors++; t->ready=false; cancel_trackpad_pointer(t); return;
         }
         uint64_t dispatch_us=timer_monotonic_us();
-        t->last_length=APPLE_TRACKPAD_REPORT_MAX-remaining;
+        t->last_length=apple_trackpad_request_bytes(t->report_type)-remaining;
         uint8_t previous_contacts=t->frame.count;
         int decoded=apple_trackpad_decode_type(t->report_type,t->buffer,t->last_length,&t->frame);
         if(decoded>0 && t->frame.count) {
@@ -3775,8 +3864,12 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                 uint64_t sample_us=timer_monotonic_us();
                 bool typing=sample_us<t->typing_until ||
                     (device->keyboard_state.repeat_usage && !(device->keyboard_state.previous_report[0]&0xdd));
+                t->pointer.vertical_study=vertical_study;
                 bool changed=trackpad_pointer_configured(&t->pointer,&t->frame,trackpad_gestures,typing,
                     sample_us,speed,options,&motion);
+                t->vertical_commits+=motion.vertical_commit;
+                t->tap_pending_frames+=t->frame.count==2 && t->pointer.tap_armed;
+                t->typing_two_frames+=t->frame.count==2 && motion.typing_suppressed;
                 t->typing_suppressed+=motion.typing_suppressed;
                 t->palm_suppressed+=motion.palm_suppressed;
                 t->drag_frames+=motion.two_finger_drag;t->drag_rebases+=motion.drag_rebased;
@@ -3790,8 +3883,14 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                         t->tap_primary+=motion.tap_buttons==1;t->tap_secondary+=motion.tap_buttons==2;
                     }
                     if (motion.wheel_x || motion.wheel_y) t->scroll_events++;
+                    if (motion.wheel_y>0) t->scroll_positive++;
+                    if (motion.wheel_y<0) t->scroll_negative++;
                     t->pointer_events++;
-                    if (motion.dx || motion.dy) t->pointer_motion++;
+                    if (motion.dx || motion.dy) {
+                        t->pointer_motion++;
+                        if (buttons & motion.buttons & 1u) t->held_motion++;
+                    }
+                    if (!buttons && motion.buttons==2) t->secondary_presses++;
                     if (buttons!=motion.buttons) t->pointer_buttons++;
                 }
             }
@@ -3835,7 +3934,8 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
     if ((completion == 1 || completion == 13) && remaining <= device->interrupt_max_packet) {
         device->interrupt_success++;
         uint64_t actual=device->interrupt_max_packet-remaining;
-        unsigned minimum=device->hid_keyboard?8:device->hid_absolute_pointer?5:3;
+        unsigned minimum=device->hid_keyboard?8:device->hid_absolute_pointer?5:
+            device->mouse_layout.bytes?device->mouse_layout.bytes:3;
         if(actual<minimum) {
             /* USB completed, but the class report is incomplete. Cancel held
              * input, never parse the zero-filled tail, and keep healthy polling. */
@@ -3887,7 +3987,7 @@ static void xhci_poll_worker(void *arg) {
     struct scheduler_wait_queue wake={0};
     for (;;) {
         if(retire_poll_worker())return;
-        if (xhci.operational && !xhci_input_probe_active && (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen)) {
+        if (xhci.operational && !xhci_input_probe_active && (hotplug_enabled || xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen)) {
             poll_hid_events_once();
             uint64_t now = timer_monotonic_us();
             latency_input_poll(now);
@@ -3990,7 +4090,7 @@ static bool enumerate_hub(struct xhci_device *hub, uint8_t configuration) {
     if (!set_configuration(hub, configuration)) {
         return false;
     }
-    hub->configured = true;
+    hub->configuration_counted=hub->configured=true;
     xhci.configured_devices++;
 
     if (!get_hub_descriptor(hub, 8)) {
@@ -4238,7 +4338,9 @@ static bool enumerate_storage(struct xhci_device *d) {
     d->stage="storage-probe";
     d->storage.diagnose=storage_bulk_diagnostics;
     d->storage.transfer_timing=storage_bulk_timing;
-    bool ready=usb_storage_attach(&d->storage,d,storage_bulk_transfer,storage_writable);
+    bool ready=usb_storage_attach(&d->storage,d,storage_bulk_transfer,!hotplug_enumerating && storage_writable);
+    d->media_pending=ready && hotplug_enumerating;
+    d->configuration_counted=true;
     d->stage=ready?"storage-ready":(d->bulk_failed?"storage-quarantined":"storage-no-media-or-unsupported");
     console_printf("xhci: storage slot=%u vendor=%x product=%x stage=%s\n",(uint64_t)d->slot_id,
         (uint64_t)d->vendor_id,(uint64_t)d->product_id,d->stage);
@@ -4338,15 +4440,20 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
 
 static bool enumerate_device(struct xhci_device *device) {
     uint16_t total_length=0;
+    device->hotplug_managed=true;
     if(!read_device_descriptors(device,&total_length))return false;
     device->stage = "select-interface";
-    if(xhci_uvc_admit(device,total_length))return true;
+    if(!hotplug_enumerating && xhci_uvc_admit(device,total_length))return true;
     uint8_t configuration = 0;
     if (!parse_hid_input_config(device, total_length, &configuration)) {
         if (parse_storage_config(device, total_length)) return enumerate_storage(device);
         bool hub_like =
             device->device_class == USB_CLASS_HUB ||
             device->first_interface_class == USB_CLASS_HUB;
+        if(hotplug_enumerating && !hub_like) {
+            device->stage="unsupported-runtime-interface";
+            return false;
+        }
         if (!hub_like && probe_wifi(device,total_length,NULL)) return true;
         if (!hub_like && network_enabled && enumerate_network(device,total_length)) return true;
         if (hub_like) {
@@ -4375,12 +4482,12 @@ static bool enumerate_device(struct xhci_device *device) {
     if (!set_configuration(device, configuration)) {
         return false;
     }
-    device->configured = true;
+    device->configuration_counted=device->configured=true;
     xhci.configured_devices++;
     if (device->hid_boot_keyboard || device->hid_boot_mouse) {
-        device->stage = "boot-protocol";
-        if (!set_hid_boot_protocol(device)) {
-            console_printf("xhci: slot=%u boot protocol rejected\n", (uint64_t)device->slot_id);
+        device->stage = "hid-protocol";
+        if (!select_hid_protocol(device, total_length)) {
+            console_printf("xhci: slot=%u HID protocol rejected\n", (uint64_t)device->slot_id);
             return false;
         }
     }
@@ -4394,9 +4501,10 @@ static bool enumerate_device(struct xhci_device *device) {
     if (device->trackpad.candidate) {
         bool ready=enable_trackpad_mode(device) && configure_trackpad_endpoint(device);
         console_printf("xhci: trackpad slot=%u dci=%u ready=%s request=%u pointer=%s\n",
-            (uint64_t)device->slot_id,(uint64_t)device->trackpad.dci,ready?"yes":"no",(uint64_t)APPLE_TRACKPAD_REPORT_MAX,trackpad_pointer_enabled?"yes":"no");
+            (uint64_t)device->slot_id,(uint64_t)device->trackpad.dci,ready?"yes":"no",(uint64_t)apple_trackpad_request_bytes(device->trackpad.report_type),trackpad_pointer_enabled?"yes":"no");
     }
     device->stage = "ready";
+    device->hid_counted=true;
     if (device->hid_keyboard) {
         xhci.hid_keyboards++;
     } else if (device->hid_mouse) {
@@ -4493,6 +4601,17 @@ static const char *wifi_root_reattach_enumerate(struct wifi_root_reattach *trial
     return NULL;
 }
 
+/* Drain the common interrupter before an Enable Slot can reuse an ID.
+ * A continuously busy event ring defers admission to another service turn. */
+static bool drain_replacement_events(void) {
+    struct xhci_trb event;
+    for(unsigned i=0;i<XHCI_EVENT_TRB_COUNT;i++) {
+        if(!poll_event(&event))return true;
+        dispatch_transfer_event(&event);
+    }
+    return false;
+}
+
 static enum wifi_root_reattach_phase wifi_root_reattach_step(struct wifi_root_reattach *trial) {
     uint64_t flags=event_irq_save();
     struct xhci_device *old=trial->previous;
@@ -4543,15 +4662,7 @@ static enum wifi_root_reattach_phase wifi_root_reattach_step(struct wifi_root_re
     if(now<trial->stable_at)goto failed;
     if(now-trial->stable_at<100000)goto done;
     if(!scheduler_io_begin())goto done;
-    /* Drain completions published before Disable Slot before admitting any
-     * command that can bring the slot ID back into use. */
-    struct xhci_trb event;
-    unsigned drained=0;
-    while(drained<XHCI_EVENT_TRB_COUNT && poll_event(&event)) {
-        dispatch_transfer_event(&event);
-        drained++;
-    }
-    if(drained==XHCI_EVENT_TRB_COUNT) {scheduler_io_end();goto done;}
+    if(!drain_replacement_events()) {scheduler_io_end();goto done;}
     state=op_read32(offset);
     if((state&(XHCI_PORTSC_CCS|XHCI_PORTSC_CSC|XHCI_PORTSC_PR))!=XHCI_PORTSC_CCS) {
         scheduler_io_end();trial->stable=false;goto done;
@@ -4776,7 +4887,7 @@ static void print_trackpad_capture(const struct xhci_device *device) {
     if (!device->present || !t->candidate) return;
     console_printf("trackpad-capture: slot=%u ready=%u pending=%u dci=%u packet=%u request=%u last=%u cc=%u\n",
         (uint64_t)device->slot_id,(uint64_t)t->ready,(uint64_t)t->pending,(uint64_t)t->dci,
-        (uint64_t)t->packet,(uint64_t)APPLE_TRACKPAD_REPORT_MAX,(uint64_t)t->last_length,(uint64_t)t->last_completion);
+        (uint64_t)t->packet,(uint64_t)apple_trackpad_request_bytes(t->report_type),(uint64_t)t->last_length,(uint64_t)t->last_completion);
     console_printf("trackpad-capture: reports=%u contact_reports=%u button_reports=%u malformed=%u errors=%u\n",
         t->reports,t->contact_reports,t->button_reports,t->malformed,t->errors);
     uint64_t flags=event_irq_save();
@@ -5076,3 +5187,36 @@ static bool wifi_scan_diagnosis_requested;
 #include "xhci_wifi_nop5.inc"
 
 #include "xhci_wifi_stream5.inc"
+
+#include "pro121_dma_audit.h"
+/* Mirror the boot controller's retained allocation fields, including
+ * retired transfer rings. Never walk transfer descriptors or device links. */
+bool pro121_xhci_pages(pro121_dma_visit visit) {
+    uint64_t flags=event_irq_save();
+    bool ok=visit && xhci.operational && xhci.controller_owned && !xhci.stopping &&
+        !xhci.stopped && xhci.pci && xhci.pci->vendor_id==0x8086 && xhci.pci->device_id==0x9cb1 &&
+        !xhci.pci->bus && xhci.pci->device==20 && !xhci.pci->function &&
+        xhci.scratchpad_count==16 && xhci.scratchpads_allocated==16 && xhci.scratchpad_array_pages==1 &&
+        visit(xhci.dcbaa_phys,1) && visit(xhci.command_ring_phys,1) &&
+        visit(xhci.event_ring_phys,1) && visit(xhci.erst_phys,1) && visit(xhci.scratchpad_array_phys,1);
+    if(ok) {
+        const volatile uint64_t *array=pmm_phys_to_virt(xhci.scratchpad_array_phys);
+        ok=array!=NULL;
+        for(unsigned i=0;ok && i<16;i++) ok=visit(array[i],1);
+    }
+    for(unsigned i=0;ok && i<XHCI_MAX_DEVICES;i++) {
+        const struct xhci_device *d=&xhci.devices[i];
+        if(d->network || d->firmware.attempted) {ok=false;break;}
+        const uint64_t pages[]={
+            d->input_context_phys,d->output_context_phys,d->ep0_ring_phys,d->descriptor_buffer_phys,
+            d->retired_ep0_ring_phys,d->retired_interrupt_ring_phys,d->interrupt_ring_phys,
+            d->interrupt_buffer_phys,d->bulk_buffer_phys,d->bulk_ep[0].ring_phys,d->bulk_ep[1].ring_phys,
+            d->trackpad.ring_phys,d->trackpad.buffer_phys
+        };
+        for(unsigned j=0;ok && j<sizeof pages/sizeof pages[0];j++)
+            if(pages[j]) ok=visit(pages[j],1);
+    }
+    event_irq_restore(flags);
+    return ok;
+}
+#include "xhci_hotplug.inc"

@@ -94,7 +94,7 @@ void console_printf(const char *f,...){(void)f;assert(0);}
 void console_write(const char *s){(void)s;assert(0);}
 const struct vfs_node *vfs_lookup(const char *path){if(!strcmp(path,executable.path))return &executable;return &dir;}
 int64_t vfs_namespace_system_path(const char *path,char *out,size_t n){assert(strlen(path)<n);strcpy(out,path);return 0;}
-bool exfat_readonly_memory_view(const struct vfs_node *n,const uint8_t **d,uint64_t *bytes){assert(!irq && n==&executable);if(refuse_view)return false;*d=image;*bytes=sizeof(image);return true;}
+bool fs_readonly_memory_view(const struct vfs_node *n,const uint8_t **d,uint64_t *bytes){assert(!irq && n==&executable);if(refuse_view)return false;*d=image;*bytes=sizeof(image);return true;}
 void vfs_note_read(const struct vfs_node *n){assert(n==&executable && !irq);notes++;}
 bool vfs_read_all(const struct vfs_node *n,const uint8_t **d,uint64_t *s){(void)n;(void)d;(void)s;reads++;assert(0);return false;}
 void vfs_release_data(const struct vfs_node *n,const uint8_t *d){(void)n;(void)d;assert(0);}
@@ -117,10 +117,10 @@ int64_t net_close(uint64_t h){(void)h;assert(0);return -1;}
 int64_t net_hold(uint64_t h){(void)h;assert(0);return -1;}
 void pty_close(uint64_t h,bool m){(void)h;(void)m;assert(0);}
 bool pty_ref(uint64_t h,bool m){(void)h;(void)m;assert(0);return false;}
-bool exfat_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r){(void)p;(void)d;(void)n;(void)r;assert(0);return false;}
+bool fs_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r){(void)p;(void)d;(void)n;(void)r;assert(0);return false;}
 void keyboard_wake_waiters(void){assert(!irq);}
 void pty_wake(void){assert(!irq);}
-struct pty_model *pty_state(uint64_t handle){(void)handle;assert(0);return NULL;}
+struct pty_model *pty_state(uint64_t handle){assert(!handle);return NULL;}
 void usermode_resume(const struct isr_frame *frame,uint64_t fs){(void)frame;(void)fs;assert(0);abort();}
 int main(void){
  struct elf64_header *h=(void *)image;*h=(struct elf64_header){.type=ET_EXEC,.machine=EM_X86_64,.version=EV_CURRENT,.entry=0x500000,.phoff=sizeof(*h),.phentsize=sizeof(struct elf64_program_header),.phnum=1};

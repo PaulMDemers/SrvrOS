@@ -1,0 +1,789 @@
+# MacBookAir6,2 bring-up
+
+2026-12-15. Native console boot, USB persistence, raw trackpad capture desktop pointer event delivery, trial brightness controls and menu exit with automatic reporting verified.
+
+## Scope and coordination
+
+Branch `device/macbookair6-2/bringup` starts at `ef378a198` on main.
+The first change covers SMBIOS identification, laptop firmware checks and an
+opt-in read-only backlight diagnostic. The [Air6,1](macbookair6-1.md) scanout
+work, xHCI transport, battery service and audio routes remain separate.
+No companion pin changes are required. Keep raw captures under ignored
+`build/hardware/`. The privileged capture at 19:09 UTC reports zero missing
+or partial reads, including all 17 ACPI tables.
+
+## Comparison with the Air6,1 inventory
+
+| Component | Air6,1 | This Air6,2 |
+| --- | --- | --- |
+| Firmware | 122.0.0.0.0 | 119.0.0.0.0 |
+| Core i5-4260U | 8 GB RAM | 4 GB RAM |
+| Intel 8086:0a26 | 106b:011a, 1366×768 | 106b:011b, 1440×900 eDP |
+| Topcase, revision 0171 | 05ac:0290 | 05ac:0291 |
+| Cirrus CS4208, revision 100300 | 106b:7100 | 106b:7200 |
+
+Ubuntu 26.04.1, kernel 7.0.0-48-generic, UEFI64, Apple board
+`Mac-7DF21CB3ED6977E5`. Both inventories show Intel LPC 9c43, xHCI 9c31,
+analog HDA 9c20, HDMI HDA 0a0c, Marvell 1b4b:9183 AHCI, Broadcom
+14e4:43a0 Wi-Fi and Apple 05ac:828f Bluetooth. The Air6,2 also has an
+internal 05ac:8406 USB card reader. Identify any external workspace by UUID.
+
+The 84-byte topcase configuration after the USB device descriptor matches
+both existing Apple 0290 and 0291 fixtures byte for byte. Linux bound two
+HID interfaces and bcm5974 on interface 2. The xHCI host suite passed with
+the captured configuration in the 0291 slot and synthetic input packets.
+Native mode switching, live reports, coordinates and gestures still need testing.
+
+The 31,777-byte DSDT has the same FNV-1a fingerprint `af9a47bc352dc6bf`
+as the recorded Air6,1. The original Air6,1 power-resource parser also
+accepts this ECDT/FADT pair. These matches cannot identify the model.
+
+Six SSDT fingerprints match the Air6,1 battery allowlist. SSDT3 and SSDT8
+differ on this unit. Leave the battery service off. The audio codec revision
+matches but the subsystem differs, so the Air6,1 speaker route remains closed.
+No fan count was verified on this Ubuntu boot.
+
+## First implementation and checks
+
+SMBIOS type 1 identifies the model. The read-only probe also requires the
+Apple type 2 board above, GPU subsystem 106b:011b, the captured GPU and LPC
+at 00:02.0 and 00:1f.0, and the shared DSDT fingerprint. The Air6,1 display
+and power checks now require the Air6,1 model. Missing SMBIOS identification
+leaves those services unavailable. Native Air6,1 regression testing is pending.
+
+On an explicit `srvros.laptop-services=probe` boot the Air6,2 diagnostic
+samples four Haswell PWM registers using read-only mappings, releases the
+mappings and reports the decoded mode, duty and period. It does not bind a
+brightness provider. A brightness request on that probe boot performs no PWM I/O.
+Normal boot reports the model and board match with 1× desktop scale.
+
+Reproduce the host checks from the repository root with `CAPTURE` set to
+this unit's privileged inventory directory.
+
+```sh
+make -j2 test-display-profile test-laptop-resources test-battery-preflight \
+  test-laptop-firmware-digest test-air61-battery-profile test-backlight test-smc test-hda
+build/tests/laptop-resources-host "$CAPTURE/acpi" air62
+build/tests/air61-battery-profile "$CAPTURE/acpi" air62
+```
+
+The ISO and USB image built. QEMU Q35 passed the guest shell and sysabi
+smoke test with the matching model and board, a mismatched board, and generic
+SMBIOS. Only the matching pair logged `board=matched`. The VM exercised
+identification. Host tests modeled PWM access and cleanup. Neither tested
+the physical display controller.
+
+## First physical console return (2026-12-15)
+
+Release `f70946c32098ef3f` from `d89c82c11` used the v7 RAM-root console
+profile. The VM harness fix in `7ea0d4dd2` restored release selection without
+changing this payload. The exact stage passed standard GRUB and Ubuntu EFI
+chainload rehearsals. A disposable GPT USB rehearsal also verified the monitor
+write, read, sync and unmount sequence.
+
+Before the first boot, the workspace bitmap length was corrected from 59,149
+to 59,148 bytes for 473,184 clusters. The original record and all files were
+backed up. Offline checks passed and all seven file hashes matched after repair.
+
+The operator reported that the attended trial worked normally. Ubuntu returned
+with a changed boot ID, an empty GRUB one-shot selection and no pending EFI
+override. The installed payload and the independent backup still match the
+tested manifest. The workspace contained the expected eight bytes `Air62-OK`
+in `srvros-work/air62.txt` without a trailing newline. Only that file and
+`.srvros/meta` were added. All seven pretrial hashes still match.
+Offline exFAT and writable checks passed. The allocation checker counted
+nine files and 15 clusters with zero leaks, FAT/bitmap mismatches or errors.
+
+This establishes basic console interaction, the bounded USB write across
+reboot and Ubuntu return. The v7 profile has no automatic session log. Exact
+framebuffer mode, individual keys, repeat and the final unmount message were
+not separately recorded. Trackpad, desktop and PWM were outside this trial.
+
+## Trackpad capture preparation
+
+Base `5a01f909c` on the bring-up branch. Scope covers raw Type 3 capture,
+USB identity reporting, staging and host verification. The existing decoder
+and interface 2 endpoint 0x83 already match the captured 05ac:0291 rev 0171.
+Leave transport, Wi-Fi, camera and scanout behavior unchanged. Preserve the
+verified console release while testing a compact RAM volume. No native
+pointer, button or gesture acceptance is implied by the rehearsal.
+
+Build with `make build/kernel/srvros.elf build/trackpad-capture/initramfs.tar`.
+With the verified workspace mounted, run
+`python3 tools/hardware_trackpad.py prepare --air62 --uuid <UUID>` once.
+This creates a new request and records the run ID in
+`build/trackpad-tests/latest`. Rehearse the resulting release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt`.
+The VM lacks the physical device, so expect an incomplete input report.
+
+On hardware follow the raw capture prompts, including physical clicks and
+`AaZz09` followed by Enter. Photograph the final report and unmount status.
+The kernel halts for manual restart. After returning to Ubuntu, mount the
+same workspace and use `python3 tools/hardware_trackpad.py collect --run <run>`.
+For a detected device the collector checks 05ac:0291, revision 0171 and
+Type 3 before accepting the capture.
+
+## Physical trackpad return (2026-12-15)
+
+Release `f298da7976204662` from `0031b351d`, run `33d79e6f6e83728f`,
+returned a CRC-verified report and matching completion marker. The Apple
+05ac:0291 rev 0171 Type 3 device produced 250 reports in 13.1 seconds.
+There were 244 contact reports, up to two simultaneous contacts, three
+lifts and 51 reports with the mechanical button down. Multiple reports can
+cover one press. No malformed frames or transport errors were recorded.
+The built-in keyboard delivered `AaZz09` with 17 reports and zero drops.
+
+Host replay through `apple_trackpad_decode` confirmed one contact in the
+66-byte touch sample, two in the 94-byte sample and a pressed button in
+the 66-byte click sample. The operator confirmed USB unmount and the
+expected halt before manually restarting. Ubuntu returned with the
+one-shot consumed. Eight workspace files were unchanged. Only the request
+and metadata changed, and the report and completion marker were added.
+Both installed releases matched their durable backups.
+
+## Desktop pointer trial preparation
+
+Base `83a0adc59` retains the physically tested Type 3 path. Main at
+`a00f1e526` also changes the USB stack and adds Type 4 reports. Keep this
+trial on the tested branch. Scope covers opt-in v11 staging, desktop
+instructions, xHCI motion accounting, reporting and collection. Keep
+transport, pointer tuning, gestures and companion pins unchanged.
+
+Build `build/kernel/srvros.elf` and `build/trackpad-pointer/initramfs.tar`.
+Prepare once with `python3 tools/hardware_trackpad.py prepare --air62 --pointer --uuid <UUID>`.
+Use the exact-stage rehearsal above. The VM uses an emulated mouse to click
+Text size, move the window by its title bar, release and click the relocated
+button. Physical Apple input coverage should remain incomplete in QEMU.
+Install with `--keep-previous` to retain the console recovery entry.
+
+In the desktop study, check direction and speed, type a few letters, click
+Text size and drag the title bar with a mechanical press. Release, move
+again and check the window stays put. Repeat the drag. Escape opens the
+raw capture prompts above. The v11 report freezes motion and button counts
+at desktop exit. It requires movement while pressed and at least two
+complete press/release pairs in addition to the raw checks. Operator
+observations establish whether the window actually followed and released.
+
+## Physical desktop pointer return (2026-12-15)
+
+Release `cc8f3d0ef4e3c2c2` from `d34769019`, run `8cc65ecadc3c1e6c`,
+returned a matching v11 report and completion marker. CRC and USB identity
+checks passed. The desktop recorded 1,675 motion events, including 370
+with the primary button held, and eight button transitions. There were no
+pointer cancellations or queue overflows. The compositor exited cleanly.
+
+Across the desktop and console checks the driver recorded 2,252 reports,
+2,180 with contact, up to two simultaneous contacts and 36 lifts. No
+malformed reports, transport errors or keyboard drops were recorded.
+The keyboard check matched `AaZz09`. Host replay decoded the single-contact,
+two-contact and pressed-button samples. The collector reported `EXERCISED`.
+
+Ubuntu returned with the one-shot consumed. The installed release and
+console recovery `f70946c32098ef3f` matched their backups. Eleven workspace
+files were unchanged. The request and metadata changed, and the report
+and completion marker were added.
+
+The operator reported very slow movement, about four full swipes to cross
+the screen. Speed is not accepted. Click targeting, window movement and
+release, and the final unmount and halt messages remain unconfirmed.
+The trial did not enable gesture recognition. Keep Ubuntu as default and
+preserve the console recovery entry. Check free EFI space before staging
+another release.
+
+## Accelerated pointer return (2026-12-15)
+
+Release `c0bb80e804b8fe85` from `fec20c7da`, run `fc849a747aff034c`,
+started the Air6,2 v11 desktop study at speed 4 with acceleration as the
+only enabled option. The prior trial used fixed speed 3. The study restores
+the previous settings on exit. Ordinary desktop and gesture settings remain
+unchanged.
+
+The CRC-verified report recorded 1,108 desktop motion events including
+263 with the primary button held and 10 button transitions. The compositor
+exited cleanly with no cancellations or queue overflows. Across both phases
+there were 1,832 reports, no malformed frames or transport errors and no
+keyboard drops. The keyboard check passed. Host replay confirmed one and
+two contacts and the physical button. Event counts do not measure travel
+per swipe.
+
+Ubuntu returned with the one-shot consumed. The installed trial and
+console recovery matched their backups. Fourteen existing workspace files
+were unchanged. Only the request and metadata changed, and the report
+and completion marker were added.
+
+The operator reported good movement after the speed change. Accept cursor
+movement at speed 4 with acceleration for this study. The exact swipe count,
+click targeting and drag release were not separately reported. The operator
+did not check the final USB unmount and halt messages. Keep speed 4 with
+acceleration as the comparison setting for subsequent pointer work.
+
+## Two-finger scrolling study
+
+Start from `bc42bf4b4` with unchanged companion pins. Scope covers the Air6,2
+v12 desktop study, vertical wheel counts, desktop instructions, compact
+staging and collection. Keep the existing Type 3 decoder and USB transport.
+Use the speed 4 accelerated study as the pointer baseline.
+
+Build `build/kernel/srvros.elf` and `build/trackpad-pointer/initramfs.tar`.
+With the verified workspace mounted, prepare one request using
+`python3 tools/hardware_trackpad.py prepare --air62 --gestures --uuid <UUID>`.
+Rehearse the exact release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt --air62-scroll`.
+The VM uses matching SMBIOS identifiers and an emulated mouse to move the
+scrollbar both ways, click and drag. Apple event counts must stay zero.
+Keep the console recovery entry with `--keep-previous`.
+
+On the physical desktop, position the cursor over the numbered lines.
+Slide two fingers up together without clicking, reverse direction and
+try both short and long strokes. Check that the text follows the fingers
+and that the cursor stays still. Lift both, check one-finger aiming, type
+a few letters, physically click Text size and drag the title bar. Release
+and move again. Press Escape and follow the capture prompts. Record the
+unmount status and expected halt before restarting manually.
+
+Collect the matching run as above. The Air6,2 collector requires speed 4,
+acceleration only, and desktop vertical input in both directions for an
+exercised gesture result. The counts exclude the console swipes after
+Escape. The operator must still verify direction, smoothness, cursor
+stability and click/drag behavior. Tap-to-click is disabled.
+
+## Physical two-finger scrolling return (2026-12-15)
+
+Release `40431bfbb6d5adc8` from `9beef3eb8`, run `d6ef3c0e6002c867`.
+The first restart returned directly to Ubuntu with no launch record and
+all 19 workspace files unchanged. The retry recorded the one-shot launch,
+consumed the request and saved a matching report and completion marker.
+Both CRC checks passed.
+
+The v12 desktop started at speed 4 with acceleration. Before Escape the
+driver recorded 454 vertical scroll events (218 positive and 236 negative),
+818 pointer movements including 133 while pressed, and six button transitions.
+Both pointer and gesture checks reported `EXERCISED`. The desktop exited
+cleanly with no pointer cancellations or queue overflows. Across both phases
+the driver recorded 1,777 reports, no malformed frames or transport errors,
+and no keyboard drops. The keyboard check passed. Host replay decoded the
+single-contact, dual-contact and pressed-button samples.
+
+Ubuntu returned with the one-shot consumed. The installed trial and console
+recovery matched their backups. Seventeen existing workspace files were
+unchanged. The request and metadata changed, and the report and completion
+marker were added.
+
+The operator reported good overall behavior. Accept bidirectional
+two-finger scrolling for this Air6,2 study with speed 4 and acceleration.
+Cursor stability, click targeting and drag release were not individually
+rated. The operator did not check the final USB unmount or halt messages.
+This result covers the opt-in desktop study only.
+
+## Tap and typing study
+
+Start from `e629b2eb4` with unchanged companion pins. Scope covers the
+Air6,2 v50 trial, physical secondary press counts, desktop feedback,
+compact staging and collection. Keep the existing Type 3 decoder and
+USB transport. Preserve speed 4 with acceleration and two-way scrolling.
+
+Use `python3 tools/hardware_trackpad.py prepare --air62 --tap-typing --uuid <uuid>`
+on the verified workspace. Rehearse that exact release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt --air62-scroll`.
+The VM checks the board profile, options 15, secondary-click feedback,
+scrollbar round trip, click, drag, save and halt. Emulated mouse input
+must leave native coverage incomplete.
+
+On hardware, lightly tap Text size for one activation. Tap with two fingers
+and then physically press with two fingers. Each should increment the
+secondary counter once without a primary click. Hold A and brush the pad
+without pressing. Verify the cursor stays still and no clicks appear.
+Release the key, lift completely, wait a second and check motion again.
+Scroll both ways over the numbered lines, click Text size and press-drag
+the title bar. Escape freezes desktop counts. Complete the console checks,
+save with AaZz09 and Enter, and observe USB unmount and halt before restart.
+
+Collect with `python3 tools/hardware_trackpad.py collect --run <run>`.
+Require both tap types, a separate physical secondary press, filtered typing
+frames and the prior scroll and drag checks. Ask about false clicks, drift
+and recovery after typing before judging usability. Physical presses can
+override typing suppression. Normal desktop preferences remain unchanged.
+
+## Physical tap and typing return (2026-12-15)
+
+Run `cc2a1a31487b174d`, release `267eff9fcc72fa4f`, source `1abc73fb7`.
+The launcher receipt was absent. The standard collector declined the run.
+Recovered the matching report separately using the archived installation
+boot ID, changed Ubuntu boot ID, consumed USB request, device identity,
+CRC and completion marker. Verified the installed and recovery images
+against their backups. Only the request and workspace metadata changed
+among existing files. The report and completion marker were added.
+Ubuntu was current and first with no pending one-shot.
+
+Speed 4 and options 15 were active. The desktop recorded 2 primary taps,
+11 secondary taps, 1 physical secondary press and 144 typing-filter frames.
+There were 1,316 motion events, 330 held-motion events, 10 button edges
+and no cancellations or queue overflows. Keyboard and desktop exit passed.
+Sample replay with modeled gestures passed. The operator reported good
+overall behavior and did not see the final unmount or halt messages.
+
+Combined coverage remains incomplete. Three scroll events included only
+one negative and zero positive vertical events. Repeat both directions
+over the numbered lines before Escape and watch for unintended taps.
+Keep the previous v12 scrolling result separate from this run.
+
+## Vertical reversal investigation
+
+From `6e070bf37` with unchanged pins, compare the v12 and v50 runs.
+Scope is the Air6,2 attended v50 trial, two-contact movement arbitration,
+diagnostic counts, desktop feedback and tests. Keep the current pointer
+profile, taps, physical clicks, drag, scrolling and typing filter enabled.
+
+A modeled pair moving together in 32-unit steps at 10 ms intervals gave
+the same result in either direction. With options 15, lifts at 64, 96 or
+128 native units produced a secondary tap and no wheel movement. At 160
+only the final 32 units reached the wheel. The first tap candidate had
+discarded earlier deltas. The physical report contains individual examples,
+not a sequence, so the reason for that run's missing direction is unresolved.
+
+For the Air6,2 tap study only, recognize vertical travel when both fingers
+move in the same direction from their anchors, each at least 64 units,
+with at least 16 units already traveled and another 16 on this sample.
+Vertical displacement must dominate lateral motion on each contact.
+Emit the net vertical travel once, keep the fractional remainder and cancel
+the tap until lift. Preserve the original settling rule for isolated jitter.
+The modeled 64/96/128/160 strokes now give 4/6/8/10 wheel units with
+opposite signs and no tap. This is a provisional study threshold.
+
+Use the v50 preparation, exact rehearsal and collection steps above. Start
+over the numbered lines before typing. Slide up then down, reverse without
+lifting and repeat with separate short strokes. Verify line movement and
+both live counts with no extra secondary click. Repeat after the typing
+check, full lift and one second of rest. Save even if a direction is missing.
+The footer counts delivered events, which can be coalesced. Native evidence
+still requires both signs before Escape. The new report records starts
+recognized from tap candidates, frames pending a tap decision and two-contact
+frames filtered during typing. These counts cannot identify user intent.
+
+## Physical vertical reversal return (2026-12-15)
+
+Run `d8354ee196fc9754`, release `aa82d84644f60bd9`, source `05a1324f9`.
+The operator reported everything worked within the available test area.
+Accept vertical scrolling in both directions with speed 4, acceleration,
+taps, physical secondary presses, dragging and typing suppression enabled
+in this attended study. The client had no horizontal range. Horizontal
+scrolling remains untested and can wait for a wider document or canvas.
+
+The desktop recorded 309 positive and 319 negative vertical events, five
+vertical starts from tap candidates, 143 pending two-contact frames and
+79 typing-filtered frames (zero two-contact). There were four primary taps,
+four secondary taps, four physical secondary presses and 134 held-motion
+events. Keyboard and desktop exit passed. No malformed reports, USB errors,
+pointer cancellations, queue overflows or dropped keyboard reports appeared.
+Aggregate counts cannot attribute individual taps to particular strokes.
+
+The launcher receipt was missing. Recovered the report using the archived
+installation record, changed Ubuntu boot ID, consumed request, device
+identity, CRC and completion marker. Only the request and workspace metadata
+changed among existing files. Verified the installed and recovery payloads,
+Ubuntu default, empty one-shot selection and durable archive. The final
+unmount and halt messages were not separately confirmed.
+
+The first local sample replay assumed at least 37 pixels for the modeled
+drag. Its previous sample left a signed remainder of -2176/4096 pixel,
+giving 36 whole pixels and 3968/4096 carried forward. Checking the exact
+fixed-point displacement passed on all three captures without driver changes.
+
+## Regular desktop integration
+
+Base `b998e88aa`, unchanged companion pins. Reviewed origin/main
+`cf3f14639` and the Pro11,2 display work in PR 616. Scope covers
+Air6,2 board-gated gesture startup, compositor defaults, saved preferences,
+the ordinary app bundle image, attended checklist and host evidence.
+
+The matching SMBIOS product and board enable native gesture input on
+ordinary boots. Explicit capture and pointer-only studies keep their input
+modes. The compositor queries the kernel for machine defaults with
+`gui_pointer_config(0,0)`. Air6,2 starts with speed 4, acceleration, typing
+suppression and both taps. Other boards retain their existing preferences.
+A valid saved desktop configuration takes precedence. The Air6,2 vertical
+stroke rule runs only with two-finger tapping enabled.
+
+Build `build/kernel/srvros.elf` and `build/air62-desktop-image/initramfs.tar`.
+Use `python3 tools/hardware_trackpad.py prepare --air62 --regular-desktop --uuid <uuid>`
+and rehearse the staged v150 release with
+`python3 tools/trackpad_capture_smoke.py --release <release> --workspace-table gpt`.
+The v150 command line identifies the run without selecting an input mode.
+The guest starts the regular traced app desktop with the ordinary app
+registry, dock, menus and Settings. The compact RAM home is temporary.
+The physical report records the first pointer configuration accepted from
+the compositor. VM input must leave physical gesture evidence incomplete.
+
+Follow the checklist in Text. Check both directions, tapping, context
+menus, dragging and the typing filter, then use SrvrOS > Return to console
+or Ctrl+Alt+Escape. Discard trial edits if prompted. Complete the console
+checks and wait for USB unmount and halt. After restarting Ubuntu, use
+`python3 tools/hardware_trackpad.py collect --run <run>`. Compare native
+counts and operator feedback before accepting the regular desktop.
+
+## Regular desktop return (2026-12-15)
+
+Run `4ac4c074d07a648a`, release `090cc94e1de8f18b`, source `3cef7f108`.
+The operator reported that the regular desktop trackpad worked and
+identified leaving the desktop for the console as the unsuccessful step.
+Preference persistence was not tested. The operator is ready to move on.
+
+The USB request was marked STARTED. Neither a report nor a completion
+marker was present. The collector returned “No complete capture report”.
+The launcher receipt was absent. Only the request and workspace metadata
+changed among 28 files. Archived the incomplete return, checked the changed
+Ubuntu boot ID, installed and recovery images, Ubuntu EFI hashes, default
+boot order and empty one-shot selection. The console checks, USB unmount
+and halt remain unverified. Retain the previous study as the last measured
+gesture result. Do not reuse the consumed request.
+
+For a subsequent regular desktop trial, check the exit flow after editing
+Text and opening Settings and Files. Capture the exact prompt or last
+visible screen if the console fails to appear. The successful clean VM
+exit does not establish the cause of this physical exit problem.
+
+## Attended backlight and desktop exit work
+
+Starting at `2a39af107` with unchanged pins and origin/main `cf3f14639`.
+PR 616 is separate Pro11,2 scanout work. Scope is the Air6,2 backlight
+probe, verified duty updates, physical key handling, desktop exit and
+a dedicated RAM desktop trial with automatic workspace reporting.
+Keep battery, audio, internal storage and display modes unchanged.
+
+Use `tools/hardware_trackpad.py prepare --air62 --brightness --uuid 2E52-FFE0`
+with the checked workspace and compact desktop image. Rehearse that exact
+release with `tools/trackpad_capture_smoke.py --release ID --workspace-table gpt --air62-scroll`.
+The v151 session checks the Air6,2 board, GPU subsystem, PCH and firmware
+before sampling the four backlight registers. Only stable PCH control
+0xc0000000, CPU control zero, period 2777 and duty 139–2777 permit changes.
+Other configurations should finish the trial to save diagnostic readings.
+There is no automatic sweep. F1 and F2 request five percentage point steps
+within 5–100%. Check the notice and actual panel response in both directions.
+Try the Devices slider if available. On clean exit the driver checks the
+original duty, restores it if changed by the trial and releases its mappings.
+
+Use F12 or SrvrOS > Finish trial and save with Settings still open.
+Respond to any unsaved document prompt. The kernel saves the trial report
+after desktop exit without a console typing step. Wait for USB unmounted:
+yes and HALTED before restarting. If blocked, photograph the last screen.
+This path avoids the previous handoff. The cause
+of the prior incomplete session is still unconfirmed.
+
+## Brightness and desktop exit return (2026-12-15)
+
+Run `4e38b11d271333b0`, release `892a60baf5e5cd61`, source `e657f12e3`.
+The operator confirmed visible changes with the keys and Settings slider.
+The trial matched PCH control 0xc0000000, CPU control zero and period 2777.
+All 15 F1 and 13 F2 presses changed brightness in the requested direction.
+The driver verified 30 adjustments, restored the original duty of 772
+from 444 at exit and released the mappings. This remains opt-in.
+
+The operator used the top menu. Desktop exit and keyboard passed.
+The automatic report and matching completion marker passed CRC validation.
+Only the request and workspace metadata changed among existing files.
+The physical F12 shortcut and final unmount and halt messages remain
+unconfirmed. This run recorded only one vertical scroll direction and
+was not a full gesture retest.
+
+Archived the return and verified the changed Ubuntu boot ID, default
+boot order, empty one-shot selection, Ubuntu EFI hashes and installed,
+previous desktop and recovery payloads. The request is consumed.
+
+## Regular brightness and battery work
+
+Starting at `8b001dd5d`, integration `cf3f14639`, unchanged companion pins.
+PR 616 covers separate Pro11,2 work. Scope is Air6,2 regular brightness,
+read-only SMC battery telemetry, AC transitions and the existing desktop
+battery view. Keep AML, EC, charging controls, fan control and sleep out
+of scope. Retain the verified brightness boot and console recovery.
+
+On this unit Ubuntu applesmc returned ACIN and BBIN as one-byte flags,
+B0AC as si16 and B0AV, B0RM, B0FC and BRSC as ui16. With ADP1 online,
+both flags were 1, voltage 8450 mV, current zero and remaining and full
+charge both 5425 mAh. BRSC read 100%, while Linux reported capacity 76%
+and design capacity 7150 mAh. Display the live gauge reading, keep the
+capacity measurements separate and verify the result on the laptop.
+
+The regular desktop now uses the guarded brightness provider, F1/F2 and
+the Settings slider. It leaves the selected duty in effect for the boot.
+F12, automatic reporting and exit restoration remain trial-specific.
+The opt-in v152 trial uses the regular apps desktop and the same key path.
+Prepare with `tools/hardware_trackpad.py prepare --air62 --power --uuid 2E52-FFE0`
+and rehearse the exact release on a disposable GPT workspace as above.
+The SMC worker verifies key metadata, brackets each sample with ACIN,
+and publishes coherent readings to the menu bar through the battery cache.
+A stale or unavailable reading must not show an old percentage as current.
+
+Start with the charger attached. Only when AC and a charge above 30% are
+visible, disconnect the charger for 15 seconds and reconnect for 15 seconds.
+Leave USB connected throughout. Check the AC marker disappears and returns,
+try both brightness keys and the slider, then finish via the top menu or F12.
+If unavailable, leave power connected and finish to save diagnostics.
+Acceptance requires the visible readings, ordered AC/battery/AC samples,
+fresh AC at exit, a stopped worker and a matching saved report.
+
+## Battery and brightness return (2026-12-15)
+
+Run `02f7484e4a268c03`, release `fd966fa3d5a11137`, source `b082b5a62`.
+The operator confirmed that the menu percentage remained visible, AC
+disappeared and returned, and brightness worked as expected. The SMC
+worker accepted all 24 samples (17 AC, 7 battery), observed the ordered
+AC/battery/AC cycle and stopped cleanly. Final fresh AC reading was 100%,
+8442 mV, 5323 mAh remaining and full. Ubuntu after restart showed Full,
+5323 mAh remaining and full, 7150 mAh design and capacity 75%.
+The gauge percentage describes charge relative to the present full value.
+Battery monitoring remains opt-in pending regular desktop integration.
+
+All 20 dim and 23 raise presses moved brightness in the requested direction.
+The driver verified 46 adjustments, restored duty 772 from 889 and released
+both mappings. Keyboard and desktop exit passed. The exit method and final
+unmount and halt messages remain unconfirmed. This was not a gesture retest.
+
+The standard collector refused the missing launcher receipt. Recovered
+the matching report and completion marker using the archived pre-boot
+record, changed Ubuntu boot ID, exact payload and CRC checks. Only the
+request and workspace metadata changed among pre-existing files. Archived
+the verified return, retaining the missing receipt as such. Verified Ubuntu
+EFI hashes and boot order, empty one-shot selection, installed image,
+brightness fallback and console recovery. The request is consumed.
+
+## Regular battery and attended sensor work
+
+Starting from `1e51f9743`, integration `cf3f14639`, unchanged pins. PR 616
+is separate Pro11,2 allocation work. Scope is normal Air6,2 SMC battery
+startup, CPU thermal sampling, read-only fan speed and keyboard light
+discovery. Keep one SMC owner and leave fan and charging controls alone.
+
+The normal Air6,2 desktop now starts the validated battery service after
+the diagnostic and capture paths. It is independent of brightness binding.
+The sensor trial requires the same exact battery identity and adds fan
+reads between complete AC-bracketed battery samples. It shares the existing
+CPU thermal service (Intel 06_45 stepping 1 on this Air). Ubuntu exposes
+one Exhaust fan, 1200–6500 RPM limits, CPU package and core temperatures,
+and a keyboard illumination LED with a 0–255 range.
+
+Use `tools/hardware_trackpad.py prepare --air62 --sensors --uuid 2E52-FFE0`
+for the v153 trial. Rehearse the exact stage on a disposable GPT workspace.
+Keep the charger and USB attached. Confirm AC and percentage, exercise F1
+and F2, then press F5 and F6. Check both key acknowledgments. Inspect
+System > Sensors for 15 seconds and note the CPU core, package and fan
+readings. Finish via the menu or F12 and wait for unmount and halt.
+
+The worker checks FNum, one fan, F0Ac metadata and fixed-point speed.
+LKSB discovery requests key information only. No keyboard illumination
+change is expected. The write-only key needs a proven current command
+and a restoration path before an attended adjustment. Fan control is
+unchanged. The sensor report checks repeated fresh CPU and RPM samples,
+fresh battery state, stopped SMC worker, LKSB metadata, key events and
+desktop exit. The separate AC cycle can be incomplete in this AC-only run.
+
+## Sensor trial return (2026-12-15 local)
+
+Run `58b682c7837cd5fd`, release `229a3e288e16e7ec`, source `85c57bc80`.
+The operator reported working readings and controls and did not try F5/F6.
+The CPU service produced 38 samples. Final fresh readings were 57 °C core
+and 58 °C package. One fan produced 24 samples, ending at 1213 RPM with
+no fan error. Ubuntu recorded FNum 1 and F0Ac fpe2. The two-byte LKSB
+metadata matched with attributes 0x50. Both key counters were zero,
+so the combined trial remains INCOMPLETE. Test F5/F6 in a fresh run.
+Physical keyboard light adjustment was outside this trial.
+
+All 24 battery samples were accepted, including 17 AC and 7 battery.
+The AC/battery/AC cycle completed, ending at 100% with AC connected.
+The SMC worker stopped. All 10 dim and 11 raise presses moved display
+brightness in the expected direction and the original duty was restored.
+Desktop exit and report saving passed. The final unmount and halt
+messages were not separately confirmed.
+
+No launcher receipt was present. The standard collector refused collection.
+Verified the changed boot ID against the archived installation, checked
+the report and completion CRCs, and archived the recovered return.
+Only the request and workspace metadata changed among existing files.
+Verified the installed, battery and recovery payloads, Ubuntu EFI hashes,
+default boot order and empty one-shot selection. The request is consumed.
+
+## Regular sensors and attended keyboard illumination
+
+Starting at `9e31974dc` with integration `cf3f14639` and unchanged pins.
+PR 616 concerns a separate Pro11,2 allocation. Scope is normal Air6,2
+CPU and fan reporting and an attended F5/F6 trial on the existing SMC
+worker. No fan control, charging changes or other SMC writes.
+
+Normal boot starts the thermal service and the shared battery and fan
+worker. The preceding v153 trial remains a key-discovery profile. Only the
+new v154 trial enables LKSB requests, after the matching USB request,
+board and SMC identity, one live fan and exact LKSB metadata (two bytes,
+type `{lkb`, attributes 0x50). The compositor queues single F5/F6 events.
+The worker serializes them between samples and writes only LKSB. The
+[Linux applesmc driver](https://github.com/torvalds/linux/blob/v6.12/drivers/hwmon/applesmc.c)
+uses the brightness byte followed by zero. There is no state readback.
+
+Check the Linux keyboard LED in dim light from off through 32, 64, 32
+and off. Require a visible change and leave it off. Prepare using
+`tools/hardware_trackpad.py prepare --air62 --keys --uuid 2E52-FFE0` and
+rehearse the exact release with a disposable GPT workspace. Install only
+after confirming the Linux check. Keep AC and USB connected. In SrvrOS
+wait ten seconds and only if the keyboard is dark press F5 to issue a
+known off command. Without that command F6 is refused. Press F6 twice and
+F5 twice at two-second intervals. Look for a rise and fall in actual light,
+ending dark. Compare F1/F2, battery and System > Sensors. Finish from the
+menu or F12 and wait for unmount and halt.
+
+Normal trial exit requests off if the last commanded level was nonzero.
+An ambiguous write permits only a bounded off attempt after an independent
+idle check, then stops the worker. A failed controller, lost power or forced
+reset can interrupt cleanup. Check the keyboard visually and lower it in
+Ubuntu if needed. Verify both command counts and operator observations.
+
+## Keyboard illumination return (2026-12-15 local)
+
+Run `cc88ba72d555d8f3`, release `23c44821509a1a91`, source `63c7e8506`.
+The operator confirmed both brightness controls worked. The desktop
+received 12 F5 and 27 F6 presses with no keyboard drops. The SMC accepted
+an off baseline, three increases and three decreases. Peak command was
+64/255 and the last was off, with no command errors or automatic off.
+The 32 refusals share one counter across limits, busy and other admission
+checks. This evidence covers the bounded trial only. The key is write-only.
+
+All four F1 and four F2 presses changed panel brightness as requested.
+The original display duty was restored and mappings released. Both CPU
+readings ended at 55 °C (41 samples), fan at 1203 RPM (29 samples).
+All 29 battery samples were accepted on AC, ending at 100%. No new AC
+transition or full gesture retest was required. Desktop exit passed.
+
+The standard collector refused the absent launcher receipt. Recovered the
+matching report and completion marker using both CRCs, the archived
+installation and the changed Ubuntu boot ID. Only the request and workspace
+metadata changed among existing files. Checked installed, sensor and
+recovery images, Ubuntu EFI hashes, default boot order and empty one-shot
+selection. Archived the return with the missing launcher receipt noted.
+The request is consumed.
+
+The operator found the 64/255 ceiling low and kept pressing the keys.
+No responsiveness issue was reported. The operator did not check the
+USB unmount or halt messages. Final keyboard darkness remains unconfirmed.
+
+## Keyboard illumination range and Settings
+
+Starting from `f5f838269` and SrvrApps `c2cc1dcbc`. Integration remains
+`cf3f14639`. PR 616 concerns Pro11,2 allocation. Scope is Air6,2 keyboard
+light range, key handling, Settings and an attended trial. No changes to
+fan controls or charging. Keep the existing bounded trial and recovery.
+
+Normal Air6,2 desktop startup now admits F5/F6 and the Devices slider on
+the same validated SMC worker. No illumination command is issued at boot.
+The first regular command sets a level explicitly, with F5 selecting off
+and F6 starting at 16. The trial requires a dark keyboard and F5 first.
+Held keys and fast taps use the latest requested target. Pending changes
+can merge before a hardware transaction. A new request never changes an
+in-flight command. The existing v154 trial retains its three levels.
+
+The matched Settings client sends a keyboard level plus one in the width
+of DESK_BRIGHTNESS. Zero leaves keyboard brightness alone. Only focused
+Settings may set a level. The server replies with the requested level
+plus one (zero if unknown) and height 1 for enabled, 2 for waiting for F5,
+3 for unavailable, or 0 to hide the control on other profiles. This
+is session state, not a readback or persisted preference.
+
+For v155 use `tools/hardware_trackpad.py prepare --air62 --full-range --uuid 2E52-FFE0`.
+Check Ubuntu LED levels 0, 64, 128, 192, 255 and back down before installation.
+Start the attended test dark. Press F5 and then raise the light gradually,
+then quickly to 100%. Test dimming and the keyboard slider in Settings >
+Devices. Check intermediate and maximum levels and end at zero. Verify
+F1/F2, AC, battery and System > Sensors. Finish with F12 or the menu.
+Watch for USB unmount and halt. Record responsiveness and actual light
+output separately from counters for limits, busy, first-key requirements,
+unavailable hardware and merged requests.
+Matched SrvrApps commit `c81e2660b2d709bb35ca258fd8046b45d34fdf3f`. Host tests
+covered 560×480 and 280×240 Settings layouts and burst input. The guest rehearsal checked unavailable controls, focus, exit and workspace reporting.
+
+### Physical return, 2026-12-15
+
+Release `44e1432df3a1b24c` at `d918a5a61`, run `cf1eda9a2fc3dbb8`.
+The operator reported that dimming and brightness worked. The display
+handled four F1 and seven F2 events and restored the initial brightness
+on exit. The keyboard reached 255 with 41 F5 events, 31 F6 events and
+156 slider requests. The controller completed 38 increases and 32
+decreases without errors. All 33 refusals were range limits. The worker
+merged 124 requests while processing rapid changes.
+
+The desktop exit passed. The controller accepted an automatic off command
+during shutdown. The v155 result remains `INCOMPLETE` because it requires
+a manual return to zero before exit. The command records cannot confirm
+physical darkness.
+The operator did not recall the last setting. The final USB unmount and
+halt messages remain unconfirmed.
+
+The matching launcher, report and completion marker were verified and
+archived. Only the request and workspace metadata changed among existing
+files. The installed release, console recovery and Ubuntu EFI hashes
+matched. Ubuntu remains first with no one-time selection pending.
+
+## Air6,2 attended analog audio
+
+Local scope from `96562ecf3` against main `cf3f14639` covers HDA,
+desktop volume keys, trial reporting and the compact image. Companion
+pins stay unchanged. No microphone, HDMI or changes to other models.
+The Ubuntu capture identifies 00:1b.0 8086:9c20 rev 04 (8086:7270),
+CS4208 address zero 1013:4208 subsystem 106b:7200 revision 100300.
+Speaker pin 12 feeds from DAC 03, headphone pin 10 from DAC 02.
+Both support stereo 48 kHz 16-bit PCM. GPIO0 is high for speakers.
+Firmware defaults 90100110/002b4020 and live 90170011/032b401f
+match the two captured pairs on Air6,1. Pins 11, 13 and 14 stay unused.
+
+Stage with `tools/hardware_trackpad.py prepare --air62 --audio --uuid 2E52-FFE0`.
+The v156 recipe binds the audio request to the same run as the regular
+desktop and sensor checks. Earlier recipes retain F12 for saving.
+In v156, use F9 or the top menu to save. F8 plays a half-second stereo
+500 Hz tone. F10 toggles mute and F11/F12 adjust gain in 5 percentage
+point steps. Initial gain is 10%, capped at 25%. No automatic test tone.
+The existing jack worker confirms a changed reading twice and stops
+playback before switching. Wait three seconds after plugging or unplugging.
+Use wired headphones off the ears for this first check. Listen for speaker
+output, silence when muted, isolated headphone output, then speakers again.
+
+Host tests exercise both pin pairs, sibling and malformed route refusal,
+jack changes, the volume ceiling and tone completion. The exact-stage
+rehearsal uses an emulated ICH9 controller, checks the saved report and
+analyzes stereo PCM from a muted and unmuted test. A VM cannot verify
+the native amplifier or jack. Keep the operator's observations separate
+from route counts. No AC transition or keyboard light sequence required.
+
+### First audio return
+
+Run `ec51b6eac8067888` on `1b3a1d1947e22f0c` at `11b137d5b`.
+The operator heard the built-in speakers. The CS4208 reported the
+expected 106b:7200 subsystem. One speaker tone started and completed
+at the initial 10% setting with no pending commands or controller
+errors. Desktop exit passed. No mute, volume or jack changes were
+recorded. Headphone testing was explicitly deferred. The combined
+trial is incomplete. No final unmount or halt observation was supplied.
+
+The launcher receipt was absent. The standard collector refused the
+run. Recovered the USB report using both checksums, the matching
+archived installation, changed Ubuntu boot ID and consumed request.
+Verified the installed release, previous keyboard build, recovery,
+Ubuntu EFI hashes, boot order and empty one-time selection. Only the
+request and workspace metadata changed among existing files. The
+physical archive records the missing receipt.
+
+### Regular desktop speaker scope
+
+Continue from the verified tone with the same pins and integration
+baseline. Limit changes to the Air6,2 board's ordinary startup, HDA
+service, desktop keys and tests. Keep the attended jack trial separate.
+
+Ordinary Air6,2 startup checks the physical PCH identity and the verified
+CS4208 profile. The emulated controller remains available only to the
+attended Air6,2 recipe. Startup is silent. Gain starts at 10% with a
+25% ceiling. Sound and Settings use the existing audio service.
+F10 toggles mute, F11/F12 step by five percentage points while idle.
+F8 Test and F9 Finish remain exclusive to the listening trial. PCM
+playback owns gain until it stops. Settings uses the shared 0–100
+slider and refreshes from the capped service value.
+
+On the ordinary desktop, wait for the first jack reading before accepting
+playback. A detected plug cancels audio and blocks new playback until
+removal. Require a new playback request after unplugging. Keep headphone
+routing in the attended profile pending a separate listening check.
+Physical acceptance so far covers the attended speaker tone only.

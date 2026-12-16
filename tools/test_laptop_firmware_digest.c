@@ -9,6 +9,8 @@
 #define SRVROS_LAPTOP_RESOURCES_FILE "../kernel/src/drivers/laptop_resources.c"
 #endif
 #include SRVROS_LAPTOP_RESOURCES_FILE
+bool display_profile_is_air61(void) { return false; }
+bool display_profile_is_air62_board(void) { return false; }
 static uint8_t data[35034];
 static volatile unsigned sink;
 struct firmware_digest {uint64_t hash;uint8_t sum;};

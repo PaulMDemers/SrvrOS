@@ -1,0 +1,15 @@
+SrvrOS   /   Temperature, fan and keyboard light
+Keep the charger and USB connected.
+
+1. Wait 10 seconds. Check AC and the battery percentage.
+   Try F1 and F2 to change display brightness.
+2. Press F5 and F6 once each. Look above the dock for
+   each key name. This test leaves the keyboard light
+   unchanged. If needed, try Fn with each key.
+3. Open System in the dock and choose Sensors. Watch
+   CPU core, package and fan RPM for 15 seconds.
+   Note any missing or stale values. Check the battery.
+4. Finish even if some readings are unavailable.
+
+Use SrvrOS > Finish trial and save or F12.
+Wait for USB unmounted: yes and HALTED before restarting.

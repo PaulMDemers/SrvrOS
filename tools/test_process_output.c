@@ -20,16 +20,16 @@ static bool rename_fixture,rename_fail_after_publish;
 static unsigned rename_calls;
 static struct vfs_node rename_source,rename_target;
 static char rename_path[160];
-bool exfat_same_mount(const char *a,const char *b) {
+bool fs_same_mount(const char *a,const char *b) {
     if(namespace_fixture) return path_under_prefix(a,"/fat") && path_under_prefix(b,"/fat");
     return !strncmp(a,"/test/",6) && !strncmp(b,"/test/",6);
 }
-bool exfat_replace_file(const char *a,const char *b,bool *published) {
+bool fs_replace_file(const char *a,const char *b,bool *published) {
     assert(rename_fixture && !strcmp(a,rename_source.path) && !strcmp(b,rename_target.path));rename_calls++;
     strcpy(rename_path,b);rename_source.path=rename_path;rename_target.used=false;*published=true;
     return !rename_fail_after_publish;
 }
-bool exfat_rename(const char *a,const char *b) { (void)a;(void)b;assert(0);return false; }
+bool fs_rename(const char *a,const char *b) { (void)a;(void)b;assert(0);return false; }
 static struct vfs_node path_nodes[]={
     {.path="/",.type=VFS_NODE_DIRECTORY,.metadata={.inode=1}},
     {.path="/test",.type=VFS_NODE_DIRECTORY,.metadata={.inode=2}},
@@ -157,7 +157,7 @@ int64_t net_close(uint64_t handle) {
 }
 void *kmalloc(size_t size) { return fail_alloc ? NULL : malloc(size); }
 void kfree(void *ptr) { free(ptr); }
-bool exfat_write_file(const char *path, const uint8_t *data, uint64_t size) {
+bool fs_write_file(const char *path, const uint8_t *data, uint64_t size) {
     teardown_writeback_check();
     assert(!strcmp(path,"/test/output")); saves++;
     if (legacy_retirement_watch) assert(!legacy_retirement_watch->rights[0].used);
@@ -172,11 +172,11 @@ bool exfat_write_file(const char *path, const uint8_t *data, uint64_t size) {
     if(opening) fixture_exists=true;
     return true;
 }
-bool exfat_write_file_retryable(const char *path,const uint8_t *data,uint64_t size,bool *retryable) {
-    bool ok=exfat_write_file(path,data,size);*retryable=!ok && clean_refusal;return ok;
+bool fs_write_file_retryable(const char *path,const uint8_t *data,uint64_t size,bool *retryable) {
+    bool ok=fs_write_file(path,data,size);*retryable=!ok && clean_refusal;return ok;
 }
-bool exfat_write_file_mode(const char *path,const uint8_t *data,uint64_t size,uint64_t mode) {
-    bool created=!fixture_exists;bool ok=exfat_write_file(path,data,size);
+bool fs_write_file_mode(const char *path,const uint8_t *data,uint64_t size,uint64_t mode) {
+    bool created=!fixture_exists;bool ok=fs_write_file(path,data,size);
     if(ok && created && mode!=UINT64_MAX) fixture_node.metadata.mode=VFS_MODE_IFREG|(mode&07777);
     return ok;
 }
@@ -203,7 +203,7 @@ bool vfs_read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *siz
     if(namespace_fixture) { assert(node==&namespace_nodes[5]);*data=saved;*size=saved_size;return true; }
     assert(opening && node==&fixture_node);*data=saved;*size=saved_size;return true;
 }
-bool exfat_delete_file(const char *path) {
+bool fs_delete_file(const char *path) {
     assert(opening && !strcmp(path,"/test/output"));
     if(fail_delete) return false;
     fixture_exists=false;deletes++;return !fail_delete_after;

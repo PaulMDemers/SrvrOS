@@ -154,14 +154,15 @@ def bundle_files(root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
+        print("usage: mk_exfat_image.py output.img [--capture-only|--compact-desktop|--trackpad-desktop|--probe-userspace] [--wallpapers=DIR] [--bundle=DIR ...] [name=app.elf ...]", file=sys.stderr)
         return 2
 
     # Kernel-only diagnostic boots need a RAM log volume, no userspace.
     capture_only = sys.argv[2:] == ["--capture-only"]
-    probe = sys.argv[2:3] == ["--probe-userspace"]
-    compact = probe or sys.argv[2:3] == ["--compact-desktop"]
-    total_sectors = 6144 if capture_only else 57344 if probe else 81920 if compact else TOTAL_SECTORS
+    sizes = {"--probe-userspace": 28 * 2048, "--trackpad-desktop": 32 * 2048, "--compact-desktop": 40 * 2048}
+    profile = sys.argv[2] if len(sys.argv) > 2 else ""
+    compact = profile in sizes
+    total_sectors = 6144 if capture_only else sizes.get(profile, TOTAL_SECTORS)
     cluster_count = (total_sectors - CLUSTER_HEAP_OFFSET) // SECTORS_PER_CLUSTER
     image = bytearray(total_sectors * SECTOR_SIZE)
 
@@ -194,7 +195,11 @@ def main():
     app_data = {}
     bundles = []
     wallpapers = []
+    air62_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+        if arg=="--air62-checklist" and profile=="--compact-desktop":
+            air62_checklist=True
+            continue
         if arg.startswith("--wallpapers="):
             wallpapers = bundle_files(Path(arg.split("=", 1)[1]))
             continue
@@ -633,6 +638,14 @@ def main():
     www_assets_entries_data = []
     for name, data in www_asset_files:
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
+    if air62_checklist:
+        help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))
+        help_files.append(("audio62.txt",Path(__file__).with_name("air62-audio.txt").read_bytes()))
+        help_files.append(("range62.txt",Path(__file__).with_name("air62-range.txt").read_bytes()))
+        help_files.append(("keys62.txt",Path(__file__).with_name("air62-keys.txt").read_bytes()))
+        help_files.append(("sense62.txt",Path(__file__).with_name("air62-sensors.txt").read_bytes()))
+        help_files.append(("power62.txt",Path(__file__).with_name("air62-power.txt").read_bytes()))
+        help_files.append(("light62.txt",Path(__file__).with_name("air62-brightness.txt").read_bytes()))
     help_entries_data = []
     for name, data in help_files:
         help_entries_data.append((name, allocate_clusters(len(data)), data))

@@ -1,3 +1,4 @@
+#include <srvros/fs_driver.h>
 /* Actual block/cache/claim + USB retirement; no controller emulation needed. */
 #include <assert.h>
 #include <stdio.h>
@@ -27,6 +28,74 @@ void console_printf(const char *format,...) { (void)format; }
 static bool cached_read(struct block_device *d,uint64_t o,void *b,uint64_t n) {
     (void)d;(void)o;reads++;memset(b,0x5a,n);return true;
 }
+#include "../kernel/src/usb_media.c"
+
+/* Exercise the real publication and eject state machine. Only the upper
+ * filesystem and transport flush are substituted here. */
+static bool open_file,flush_ok;
+static unsigned flushes;
+static uint64_t media_claim;
+bool process_has_open_vfs_prefix(const char *path) { (void)path;return open_file; }
+static const struct fs_driver fixture_driver={.name="exfat"};
+const struct fs_driver *fs_probe(struct block_device *device) {
+    uint8_t sig[8];
+    return block_read(device,3,sig,sizeof sig) && !memcmp(sig,"EXFAT   ",8) ? &fixture_driver : NULL;
+}
+bool fs_mount_block(const struct fs_driver *driver,const char *path,struct block_device *device,enum fs_admission policy) {
+    assert(driver==&fixture_driver && policy==FS_REMOVABLE);
+
+    assert(!media_claim && !strncmp(path,"/usb",4));
+    media_claim=block_claim_mount(device);
+    return media_claim!=0;
+}
+bool fs_unmount(const char *path) {
+    assert(media_claim && usb_media_managed(path));
+    if(open_file)return false;
+    assert(block_claim_release(media_claim));
+    media_claim=0;
+    return true;
+}
+bool fs_is_writable(const char *path) { (void)path;return true; }
+static bool media_flush(struct block_device *d) { (void)d;flushes++;return flush_ok; }
+
+static void test_eject(void) {
+    struct usb_storage storage={.sector_size=512,.sectors=16};
+    struct block_device *d=block_register("stick",512,16,cached_read,NULL,&storage);
+    assert(d);
+    storage.block=d;
+    struct block_cache_entry *entry=cache_get(d,0);
+    assert(entry);
+    memcpy(entry->data+3,"EXFAT   ",8);
+    d->read=read_blocks;
+    usb_media_insert(d);
+    assert(usb_media_control(0,0)==(1<<8|SRV_USB_RW));
+    assert(usb_media_control(SRV_USB_VOLUMES,0)<0 && usb_media_control(0,2)<0);
+    d->flush=media_flush;
+    open_file=true;
+    assert(usb_media_eject("/usb1"));
+    usb_media_service();
+    assert(usb_media_control(0,0)==(1<<8|SRV_USB_BUSY) && media_claim && !flushes);
+    open_file=false;
+    assert(usb_media_eject("/usb1"));
+    usb_media_service();
+    assert(usb_media_control(0,0)==(1<<8|SRV_USB_ERROR) && media_claim && flushes==1);
+    flush_ok=true;
+    assert(usb_media_eject("/usb1"));
+    usb_media_service();
+    assert(usb_media_control(0,0)==(1<<8|SRV_USB_SAFE) && !media_claim && flushes==2);
+    assert(!d->write && !d->flush && !usb_media_eject("/usb1"));
+    assert(usb_media_remove(d) && usb_media_safe_removals()==1);
+    usb_media_insert(d);
+    assert(usb_media_control(0,0)==(2<<8|SRV_USB_RW) && usb_media_control(0,1)<0);
+    open_file=true;
+    block_invalidate(d);
+    assert(!usb_media_remove(d) && !usb_media_control(0,0) && media_claim);
+    open_file=false;
+    assert(usb_media_remove(d) && !media_claim && flushes==2 && usb_media_safe_removals()==1);
+    assert(usb_storage_retire(&storage) && block_release_removable(d));
+    puts("usb-media: PASS busy, flush error, retry, stale eject and open removal");
+}
+
 int main(void) {
     block_init();
     struct usb_storage storage={.sector_size=512,.sectors=16};
@@ -49,7 +118,19 @@ int main(void) {
     /* Do not turn uncertain writable storage into an apparent read-only medium. */
     assert(!block_flush_all() && !usb_storage_disable_volume_writes(root));
     assert(block_read(healthy,0,buffer,sizeof(buffer)) && reads==2);
+    assert(!block_release_removable(root));
     assert(block_claim_release(claim) && !block_claim_release(claim));
     assert(usb_storage_retire(&storage) && !block_flush_all());
+    assert(block_release_removable(root));
+    for(unsigned cycle=0;cycle<128;cycle++) {
+        struct usb_storage next={0};
+        next.block=block_register("usb0",512,16,cached_read,NULL,&next);
+        assert(next.block && block_find("healthy")==healthy);
+        assert(!block_release_removable(next.block));
+        assert(usb_storage_retire(&next) && block_release_removable(next.block));
+        assert(!block_find("usb0") && block_device_at(0)==healthy && !block_device_at(1));
+    }
+    assert(block_read(healthy,0,buffer,sizeof(buffer)) && reads==2);
+    test_eject();
     puts("usb-retire-block: PASS offline cache/aliases, saved callbacks, claims, healthy cache and global flush refusal");
 }

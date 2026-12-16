@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 /* Diagnostic filesystem inside an exclusive, preallocated USB file. */
 #include <srvros/workspace_image.h>
 #include <srvros/workspace.h>
@@ -143,19 +144,19 @@ bool workspace_image_open(void) {
     if (!block_read(&image.view, 0, boot, sizeof(boot)) ||
         boot[100]!=0x31 || boot[101]!=0x54 || boot[102]!=0x41 || boot[103]!=0x42 ||
         boot[106] || boot[107] || boot[108]!=9) goto refused;
-    if (!exfat_mount_block_device("/battery-test", &image.view)) goto refused;
+    if (!fs_mount_block(fs_driver_named("exfat"), "/battery-test", &image.view, FS_NORMAL)) goto refused;
     image.mounted = true;
     struct exfat_check_result check;
     if (!marker_valid() || vfs_lookup("/battery-test/fixture/fs-proof") ||
         !exfat_check("/battery-test", &check)) goto refused;
     image.view.write = image_write; image.view.flush = image_flush;
-    if (!exfat_is_writable("/battery-test")) goto refused;
+    if (!fs_is_writable("/battery-test")) goto refused;
     console_printf("workspace-image: prepared path=%s raw_offset=%u bytes=%u; unmounted=yes aliases=revoked\n",
         WORKSPACE_IMAGE_PATH, raw, (uint64_t)WORKSPACE_IMAGE_BYTES);
     ok = true;
     goto out;
 refused:
-    if (image.mounted) { exfat_unmount("/battery-test"); image.mounted = false; }
+    if (image.mounted) { fs_unmount("/battery-test"); image.mounted = false; }
     revoke();
 out:
     leave(&scope); return ok;
@@ -172,7 +173,7 @@ bool workspace_image_close(void) {
     bool ok = false;
     if (!image.open || process_has_open_vfs_prefix("/battery-test")) goto out;
     ok = workspace_image_ready() && image_flush(&image.view);
-    if (image.mounted && !exfat_unmount("/battery-test")) { image.poisoned=true;ok=false;goto out; }
+    if (image.mounted && !fs_unmount("/battery-test")) { image.poisoned=true;ok=false;goto out; }
     image.mounted = false;
     if (!ok) image.poisoned = true;
     revoke();
@@ -212,25 +213,25 @@ bool workspace_image_step(uint64_t cycle, bool *complete) {
     uint64_t started=timer_monotonic_us();
     switch (image.step) {
     case 0:
-        ok = cycle || (!vfs_lookup(dir) && exfat_create_directory(dir));
+        ok = cycle || (!vfs_lookup(dir) && fs_create_directory(dir));
         if (ok) for (unsigned i = 0; i < TEST_BYTES; i++)
             test_data[i] = (uint8_t)(i*37u+(i>>8)+cycle);
         break;
-    case 1: ok = exfat_write_file(draft,test_data,TEST_BYTES); break;
+    case 1: ok = fs_write_file(draft,test_data,TEST_BYTES); break;
     case 2: ok = matches(draft,TEST_BYTES); break;
-    case 3: ok = exfat_write_file(draft,test_data,37); break;
+    case 3: ok = fs_write_file(draft,test_data,37); break;
     case 4: ok = matches(draft,37); break;
-    case 5: ok = exfat_write_file(draft,test_data,TEST_BYTES); break;
-    case 6: ok = !cycle || exfat_delete_file(payload); break;
-    case 7: ok = exfat_rename(draft,payload); break;
+    case 5: ok = fs_write_file(draft,test_data,TEST_BYTES); break;
+    case 6: ok = !cycle || fs_delete_file(payload); break;
+    case 7: ok = fs_rename(draft,payload); break;
     case 8: ok = !vfs_lookup(draft) && matches(payload,TEST_BYTES); break;
-    case 9: ok = exfat_write_file(empty,test_data,4096); break;
-    case 10: ok = exfat_write_file(empty,NULL,0); break;
+    case 9: ok = fs_write_file(empty,test_data,4096); break;
+    case 10: ok = fs_write_file(empty,NULL,0); break;
     case 11: ok = matches(empty,0); break;
-    case 12: ok = exfat_create_directory(tmp); break;
-    case 13: ok = exfat_rename(tmp,moved); break;
+    case 12: ok = fs_create_directory(tmp); break;
+    case 13: ok = fs_rename(tmp,moved); break;
     case 14: ok = !vfs_lookup(tmp); break;
-    case 15: ok = exfat_delete_directory(moved); break;
+    case 15: ok = fs_delete_directory(moved); break;
     case 16: ok = !vfs_lookup(moved); break;
     case 17: ok = image_flush(&image.view); break;
     default: break;

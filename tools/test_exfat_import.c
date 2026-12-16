@@ -418,7 +418,7 @@ static void boot_system_case(const char *mode) {
     assert(exfat_unmount("/vol"));
 }
 static void fill_free_clusters(uint64_t leave) {
-    struct exfat_fsinfo info;assert(exfat_statfs("/vol",&info) && info.blocks_free>leave);
+    struct fs_info info;assert(exfat_statfs("/vol",&info) && info.blocks_free>leave);
     uint64_t fill=(info.blocks_free-leave)*info.block_size;
     uint8_t *zeros=calloc(1,fill);assert(zeros);
     metadata_syncing=true;assert(exfat_write_file("/vol/filler",zeros,fill));
@@ -643,7 +643,7 @@ int main(int argc,char **argv) {
             } else if(!strcmp(mode,"teardown-write")) {
                 teardown_probe=2;assert(exfat_write_file("/vol/source",(const uint8_t *)"OK",2));
             } else if(!strcmp(mode,"teardown-statfs")) {
-                teardown_probe=1;struct exfat_fsinfo info;assert(exfat_statfs("/vol",&info));
+                teardown_probe=1;struct fs_info info;assert(exfat_statfs("/vol",&info));
             } else if(!strcmp(mode,"teardown-check")) {
                 teardown_probe=1;struct exfat_check_result check;assert(exfat_check("/vol",&check));
             } else if(!strcmp(mode,"teardown-range")) {
@@ -793,3 +793,9 @@ int main(int argc,char **argv) {
 
 #define SRVROS_BLOCK_CLAIM_HOST_TEST
 #include "../kernel/src/block_claim.c"
+
+/* This block fixture has no immutable direct mapping. */
+const uint8_t *block_memory_data(struct block_device *device,uint64_t *size) {
+    (void)device;(void)size;
+    return NULL;
+}

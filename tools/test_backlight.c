@@ -34,6 +34,37 @@ static void exercise(void) {
     regs[2]=expected_period<<16;assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},profile));
     assert(!backlight_bind((struct backlight_io){0}));
 }
+static void exercise_pro121(void) {
+    struct backlight_io io={regs,read_reg,write_duty};
+    profile=BACKLIGHT_PRO12_1;expected_period=1388;regs[3]=0;
+    exercise();
+    /* Linux capture at full brightness and one reduced slider position. */
+    ready();regs[2]=0x056c056c;
+    unsigned before=writes;
+    assert(backlight_bind_profile(io,profile) && backlight_percent(0)==100 && writes==before);
+    regs[2]=0x056c052b;
+    assert(backlight_bind_profile(io,profile) && backlight_percent(0)==95 && writes==before);
+    assert(backlight_percent(40)==40 && regs[2]==((1388u<<16)|555));
+    assert(backlight_percent(75)==75 && regs[2]==((1388u<<16)|1041));
+    struct backlight_trial result=backlight_pro121_finish();
+    assert(result.low && result.high && result.writes==2 && result.restored);
+    assert(result.initial_duty==1323 && result.final_duty==1041 && regs[2]==0x056c052b);
+    assert(writes==before+3 && backlight_percent(50)==-1);
+    assert(!regs[0] && !regs[3] && regs[1]==0xc0000000u);
+    assert(backlight_bind_profile(io,profile));
+    regs[3]=1;before=writes;
+    assert(backlight_percent(35)==-1 && !backlight_pro121_finish().restored && writes==before);
+    assert(!backlight_bind_profile(io,profile));
+    regs[3]=0;
+    assert(backlight_bind_profile(io,profile));
+    assert(backlight_percent(50)==50);
+    regs[2]^=1u<<16;before=writes;
+    assert(!backlight_pro121_finish().restored && writes==before);
+    ready();assert(backlight_percent(70)==70);
+    broken=1;before=writes;
+    assert(!backlight_pro121_finish().restored && writes==before+1);
+    assert(backlight_percent(50)==-1 && writes==before+1);
+}
 static void exercise_pro81(void) {
     regs[0]=regs[1]=0x80000000u;
     regs[2]=1808u<<16;
@@ -71,11 +102,24 @@ int main(void) {
     ready();regs[2]=(2777u<<16)|1228;unsigned before=writes;assert(backlight_percent(0)==44 && writes==before);
     regs[2]=(1953u<<16)|1228;assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},BACKLIGHT_AIR6_1));
     assert(writes==before);
+    profile=BACKLIGHT_AIR6_2;exercise();ready();
+    unsigned start=writes;
+    assert(backlight_percent(0)==14 && writes==start);
+    assert(backlight_percent(19)==19 && backlight_percent(14)==14);
+    struct backlight_trial air=backlight_air62_finish();
+    assert(air.restored && air.writes==2 && air.initial_duty==388 && air.final_duty==389);
+    assert(regs[2]==((2777u<<16)|388) && writes==start+3 && backlight_percent(0)==-1);
+    ready();start=writes;air=backlight_air62_finish();assert(air.restored && !air.writes && writes==start);
+    ready();assert(backlight_percent(65)==65);start=writes;regs[1]^=1;
+    assert(!backlight_air62_finish().restored && writes==start);
+    ready();regs[2]=(2777u<<16)|138;
+    assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},profile));
     profile=BACKLIGHT_PRO11_2;expected_period=1953;exercise();
     ready();unsigned w=writes;
     assert(!backlight_bind((struct backlight_io){regs,read_reg,write_duty}));
     assert(writes==w && backlight_percent(50)==-1);
     assert(!backlight_bind_profile((struct backlight_io){regs,read_reg,write_duty},99));
+    exercise_pro121();
     exercise_pro81();
     puts("backlight: PASS discovery without writes, 5-100% bounds, mode/period preservation, unchanged-duty suppression, drift/readback quarantine");
 }

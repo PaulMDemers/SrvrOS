@@ -50,16 +50,16 @@ bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) {
 }
 void *kmalloc(size_t length) { if(allocation_failure) return NULL;allocations++;return malloc(length); }
 void kfree(void *p) { if(p) frees++;free(p); }
-bool exfat_write_file(const char *path,const uint8_t *data,uint64_t length) {
+bool fs_write_file(const char *path,const uint8_t *data,uint64_t length) {
     assert(!strcmp(path,"/fat/test") && length<=sizeof(saved));calls++;
     if(write_failure) return false;
     if(length) memcpy(saved,data,length);
     saved_length=length;return true;
 }
-bool exfat_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
+bool fs_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
                             uint64_t mode,uint64_t uid,uint64_t gid) {
     assert(mode==0600 && uid==1001 && gid==1002);
-    return exfat_write_file(path,data,length);
+    return fs_write_file(path,data,length);
 }
 static void vectors(void) {
     char storage[SRV_EXEC_BYTES_MAX];const char *values[MAX_EXEC_ARGS];

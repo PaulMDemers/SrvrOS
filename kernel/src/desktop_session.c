@@ -1,9 +1,9 @@
+#include <srvros/filesystem.h>
 #include <limine.h>
 #include <srvros/desktop_session.h>
 #include <srvros/console.h>
 #include <srvros/timer.h>
 #include <srvros/scheduler.h>
-#include <srvros/exfat.h>
 #include <srvros/workspace.h>
 #include <srvros/workspace_log.h>
 #include <srvros/process.h>
@@ -38,7 +38,7 @@ void desktop_session_set_display(const struct desktop_display *display) {
 }
 
 static bool ready(void) {
-    if(!workspace_active() || !exfat_is_writable("/work")) {
+    if(!workspace_active() || !fs_is_writable("/work")) {
         console_write("desktop-session: REFUSED mount a writable Home workspace first\n");
         return false;
     }
