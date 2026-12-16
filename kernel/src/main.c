@@ -1354,6 +1354,16 @@ struct limine_framebuffer *air61_desktop_fb(void) {
     return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
 }
 bool air61_drag_trial,air61_sustained;
+bool air61_home;
+static uint64_t air61_last_present;
+void air61_presented(void) {
+    __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
+}
+static bool air61_recent(void) {
+    uint64_t last=__atomic_load_n(&air61_last_present,__ATOMIC_ACQUIRE);
+    uint64_t now=timer_monotonic_us();
+    return last && now>=last && now-last<150000;
+}
 
 /* Only the terminal Air trial owns this init tree. Start it after mapping
  * admission and retire every descendant before verifying sole-root return. */
@@ -1401,7 +1411,8 @@ static bool air61_run_desktop(const char *args) {
         console_printf("air61-system: pid=%u services=%u ready=%u start_us=%u\n",
             (uint64_t)pid,(uint64_t)mask,(uint64_t)ready,timer_monotonic_us());
     }
-    bool ok=ready && process_run_elf_args_status("/fat/bin/deskd",args,&status);
+    bool ok=ready && (air61_home ? desktop_home_run_logged(true) :
+                      process_run_elf_args_status("/fat/bin/deskd",args,&status));
     if(air61_sustained) {
         uint64_t end=timer_monotonic_us();
         unsigned mask=token?air61_services(token):0;
@@ -1411,7 +1422,7 @@ static bool air61_run_desktop(const char *args) {
         ok=ok && (mask&3)==3 && retired && workspace_log_active();
     }
     __asm__ volatile("cli" ::: "memory");
-    return ok && !status;
+    return ok && (air61_home || !status);
 }
 bool air61_desktop_client(void) {return air61_run_desktop(air61_sustained?"--air61-sustained":air61_drag_trial?"--air61-drag":"--air61-window");}
 #include "../diagnostics/air61_client_fixture.inc"
@@ -3423,6 +3434,7 @@ void kmain(void) {
     air61_drag_trial=air61_preinit && cmdline_has_token(cmdline,"srvros.hsw-client=drag") &&
         cmdline_has_token(cmdline,"srvros.trackpad=gestures");
     air61_sustained=air61_drag_trial && cmdline_has_token(cmdline,"srvros.hsw-services=system");
+    air61_home=air61_sustained && cmdline_has_token(cmdline,"srvros.hsw-session=home");
     if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
 #else
     const bool air61_preinit=false;
@@ -3532,7 +3544,8 @@ void kmain(void) {
         bool started=false;
         if(workspace_active()) {
 #ifdef SRVROS_AIR61_DESKTOP
-            if(air61_sustained)started=workspace_log_start_large_capture();
+            if(air61_home)started=workspace_log_start_present_capture(air61_recent);
+            else if(air61_sustained)started=workspace_log_start_large_capture();
             else
 #endif
             if(!automatic_wifi_firmware)started=workspace_log_start();
@@ -4076,11 +4089,15 @@ void kmain(void) {
                     console_printf("air61-log: checkpoint=%u periodic=paused\n",(uint64_t)sampled);
                 }
                 if(sampled) {
-                    if(air61_sustained)console_write("After release the window will move automatically. Watch for pauses.\n");
-                    console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
-                        "When Type study appears, the pointer starts on its title bar.\n"
-                        "Click and drag. Lift your finger when the title says Release now.\n"
-                        "Watch for tearing or pauses. Ubuntu returns automatically.\n");
+                    if(air61_home)console_write("Home desktop in 5 seconds. Drag Text for about 6 seconds, then release.\n"
+                        "Leave the desktop idle until automatic return. Keep AC and USB connected.\n");
+                    else {
+                        if(air61_sustained)console_write("After release the window will move automatically. Watch for pauses.\n");
+                        console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
+                            "When Type study appears, the pointer starts on its title bar.\n"
+                            "Click and drag. Lift your finger when the title says Release now.\n"
+                            "Watch for tearing or pauses. Ubuntu returns automatically.\n");
+                    }
                     console_sync();
                     uint64_t start=timer_monotonic_us();
                     while(timer_monotonic_us()-start<5000000)scheduler_yield();

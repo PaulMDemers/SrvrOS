@@ -10256,3 +10256,13 @@ build/air61-desktop/initramfs.tar: Makefile $(USER_INIT) $(addprefix build/users
 	cp $(USER_INIT) $(@D)/ram/init
 	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --probe-userspace $(foreach app,$(AIR61_DESKTOP_APPS),$(app)=build/userspace/$(app).elf)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+# Home uses the normal app bundles and service tree in a disposable RAM image.
+AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS))
+.PHONY: air61-home-probe
+air61-home-probe: build/air61-desktop/srvros.elf build/air61-home/initramfs.tar
+build/air61-home/initramfs.tar: Makefile $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(AIR61_HOME_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat

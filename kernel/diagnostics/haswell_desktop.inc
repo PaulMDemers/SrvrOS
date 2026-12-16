@@ -16,7 +16,9 @@ static void *desk_service_arg;
 static unsigned desk_checkpoints;
 #ifndef SRVROS_PLATFORM_HOST_TEST
 extern bool air61_drag_trial;
+extern void air61_presented(void);
 #endif
+extern bool air61_home;
 
 static void desk_set_checkpoint(void (*fn)(void *),void *arg) {
 #ifndef SRVROS_PLATFORM_HOST_TEST
@@ -73,6 +75,9 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
   if(!desk_checkpoint())return false;
  }
  if(!flip_one(desk_wake,desk_io,n,to==AIR61_INHERITED))return false;
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ if(air61_home && to!=AIR61_INHERITED)air61_presented();
+#endif
  if(to==AIR61_INHERITED || !desk_service)return true;
  return desk_checkpoint() && flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[n+1]);
 }

@@ -23,7 +23,7 @@ static uint32_t *fixture_back(enum air61_image front,enum air61_image back) {
 }
 static bool fixture_publish(enum air61_image from,enum air61_image to) {
     if(from==to)return false;
-    if(to!=AIR61_INHERITED)fixture_frames++;
+    if(to!=AIR61_INHERITED){fixture_frames++;if(air61_home)air61_presented();}
     return true;
 }
 static const struct air61_provider fixture_io={fixture_back,fixture_publish};

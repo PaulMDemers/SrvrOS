@@ -1,5 +1,33 @@
 # MacBookAir6,1 — local bring-up
 
+## Bounded Home desktop with motion-aware USB saves (awaiting hardware)
+
+The opt-in v21 profile adds `--haswell-home` to v20. Build with
+`make air61-home-probe`. The RAM image includes the normal app bundles.
+Home launches deskd with `--home-apps` and a temporary time limit using
+the already owned display and log. Text opens normally. The desktop
+submits damaged frames on demand, up to 900. After 14.5 seconds it
+requests ordinary app closure. The 17.5-second loop limit leaves time
+for cleanup within the existing checked wake interval. Uncertain
+hardware handback still halts. Ordinary boot defaults do not change.
+
+Keep AC and the USB workspace attached. When Text opens, immediately
+drag its title bar left and right for six seconds, release, and leave
+the desktop idle. Do not edit documents or preferences during this
+timed check. The test returns to Ubuntu automatically. If stalled for
+two minutes, photograph the display and power cycle. Collect before
+another boot.
+
+After a confirmed presentation the logger waits for 150 ms of quiet.
+When due, it checks again every 100 ms for at most 40 retries before
+attempting its verified save even under continuous activity. Boot
+and exit snapshots retain their normal paths. This reduces overlap
+with movement and leaves the storage transaction itself intact.
+Check the retry count, whether a save overlapped the recorded drag,
+movement intervals, physical drop, clean Text exit and display return.
+Long gaps between idle frames are expected. The ordinary Home policy
+on other machines and the v20 concurrent-write comparison are unchanged.
+
 ## Sustained presentation with USB logging verified (2026-12-15)
 
 Release `59fd05696ff3eeaa` on `667d02fea`, session

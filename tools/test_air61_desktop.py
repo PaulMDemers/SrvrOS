@@ -2,7 +2,7 @@ import subprocess
 import unittest
 
 import hardware_boot as boot
-from hardware_haswell_backing import desktop_service_observation, desktop_window_observation, desktop_trackpad_observation, desktop_drag_timing, wake_observation
+from hardware_haswell_backing import desktop_home_observation, desktop_service_observation, desktop_window_observation, desktop_trackpad_observation, desktop_drag_timing, wake_observation
 
 
 class DesktopTests(unittest.TestCase):
@@ -50,6 +50,44 @@ air61-system-end: services=3 retired=1 end_us=16500000
                         ("end_us=10062000","end_us=20000000"),("name=session-a","name=boot")):
             with self.assertRaises(ValueError):
                 desktop_service_observation(system.replace(old,new))
+
+    def test_home(self):
+        version = "ram-usb-v21-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-session=home",boot.limine_config("a"*16,version))
+        self.assertNotIn("hsw-session",boot.limine_config("a"*16,version.replace("v21-","v20-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_home=True)
+        text = subprocess.check_output([boot.ROOT / "build/tests/air61-desktop-adapter",
+                                        "opregion","0","home"],text=True)
+        text = text.replace("watch the moving Type study window, no input needed",
+                            "click the title bar, drag left and right, release")
+        text = text.replace("one temporary kernel wake request, no input required",
+                            "wait for the window before dragging")
+        home = """air61-system: pid=1 services=3 ready=1 start_us=1000000
+deskd: opened pid=7 window=0 id=1 parent=0
+air61-home-ready: x=20 y=50 width=640 height=480
+workspace-present: retries=10 forced=0
+workspace-cost: version=3 name=session-a.log start_us=10000000 end_us=10062000 bytes=30000 write_us=60000 failures=0 ok=1 valid=1
+desktop-drag-range: first=12 last=109 moves=98 first_us=3000000 last_us=9000000
+air61-home: frames=127 moves=98 drops=1 buttons=0 elapsed_us=14525000
+deskd: child-exit pid=7 status=0 tick=1552
+deskd: exited frames=127 fb_bytes=93000000
+air61-system-end: services=3 retired=1 end_us=16500000
+"""
+        self.assertEqual(desktop_home_observation(home)["retries"], [10])
+        self.assertFalse(desktop_home_observation(home)["save_overlaps_drag"])
+        self.assertTrue(desktop_home_observation(home.replace("last_us=9000000","last_us=10500000"))["save_overlaps_drag"])
+        native = ("air61-input: ready=1 slot=7\n"+home+
+                  "air61-input-end: ready=1 slot=7 motion=100 buttons=2 errors=0 malformed=0 overflows=0")
+        self.assertEqual(desktop_trackpad_observation(native)["drops"],1)
+        with self.assertRaises(ValueError):
+            desktop_trackpad_observation(native.replace("buttons=2","buttons=1"))
+        self.assertEqual(wake_observation(home+text)["display_writes"],128)
+        for before,after in (("retries=10","retries=41"),("forced=0","forced=1"),
+                             ("status=0","status=143"),("drops=1","drops=0"),("buttons=0","buttons=1"),
+                             ("exited frames=127","exited frames=126")):
+            with self.assertRaises(ValueError):
+                desktop_home_observation(home.replace(before,after))
 
     def test_desktop(self):
         text = self.capture(0)

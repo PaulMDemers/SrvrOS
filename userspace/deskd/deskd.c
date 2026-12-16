@@ -2915,6 +2915,8 @@ int main(int argc,char **argv) {
         argc=3;argv[3]=NULL;
     }
     int session_child=0,supervised_desktop=1;
+    int air_home=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--air61-limit");
+    if(air_home){argc=2;argv[2]=NULL;}
     for(int i=1;i<argc;i++)if(!strcmp(argv[i],DESKTOP_SESSION_CHILD_ARG)) {
         if(session_child){srv_puts("deskd: duplicate session child marker\n");return 1;}
         session_child=1;
@@ -3038,7 +3040,7 @@ int main(int argc,char **argv) {
     uint64_t air_visible=0,air_first=0,air_last=0,air_gap=0,air_gap_end=0;
     unsigned air_auto=0,air_slow=0;
     int air_step=6;
-    if(air_sweep && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
+    if((air_sweep || air_home) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
@@ -3348,7 +3350,16 @@ int main(int argc,char **argv) {
     uint8_t buttons=0;
     bool resume_frame=false;
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
+    uint64_t home_begin=air_home?(uint64_t)srv_monotonic_us():0;
+    unsigned home_moves=0,home_drops=0;
+    bool home_ready=false;
     while (!quit) {
+        if(air_home) {
+            uint64_t age=(uint64_t)srv_monotonic_us()-home_begin;
+            if(frames>=900 || age>=17500000u){failed=1;break;}
+            if(!s.exiting && (frames>=880 || age>=14500000u))
+                global_menu_action(&s,GLOBAL_EXIT);
+        }
         if(s.parked) {
             long foreground=srv_session_scope(SRV_SCOPE_DESKTOP_FOREGROUND,0,NULL);
             if(foreground<0) {failed=1;break;}
@@ -4125,6 +4136,7 @@ int main(int argc,char **argv) {
             if (!(e.buttons&MOUSE_LEFT)) {
                 if(drag>=0) {
                     capture_releases++;
+                    if(air_home && drag_moved && !(e.flags&MOUSE_CANCEL))home_drops++;
                     if(air_drag && drag==0 && drag_moved && !(e.flags&MOUSE_CANCEL))air_releases++;
                     if(pro81_present) desk_log("pro81-release: drag=%u poll_us=%llu moved=%u snap=%u\n",
                         capture_starts,(unsigned long long)poll_time,(unsigned)drag_moved,s.scene.snap_preview);
@@ -4351,6 +4363,14 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(air_home && painted && !failed) {
+            if(window_moved)home_moves++;
+            struct desktop_window *w=desktop_window_at(&s.scene,0);
+            if(!home_ready && w && w->pixels && w->application==DESK_APP_TEXT) {
+                home_ready=true;
+                desk_log("air61-home-ready: x=%d y=%d width=%d height=%d\n",w->frame.x,w->frame.y,w->frame.w,w->frame.h);
+            }
+        }
         if(air_long && air_auto && painted && !failed) {
             uint64_t now=(uint64_t)srv_monotonic_us();
             if(!air_first)air_first=now;
@@ -4725,6 +4745,12 @@ int main(int argc,char **argv) {
         }
     }
     if(air_sweep && frames!=air_limit)failed=1;
+    if(air_home) {
+        if(!home_ready || !frames || frames>900 || !s.exiting)failed=1;
+        desk_log("air61-home: frames=%llu moves=%u drops=%u buttons=%u elapsed_us=%llu\n",
+            (unsigned long long)frames,home_moves,home_drops,(unsigned)buttons,
+            (unsigned long long)((uint64_t)srv_monotonic_us()-home_begin));
+    }
     control_trace_abort(&loop_trace);
     if(present_lease) {
         if(gfx_present_end()!=0) { ui_puts("deskd: gfx-present end failed\n");failed=1; }

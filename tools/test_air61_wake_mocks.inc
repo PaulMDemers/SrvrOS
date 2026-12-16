@@ -127,7 +127,7 @@ static void flip_store(uint32_t to) {
 #ifdef SRVROS_AIR61_MOTION
  unsigned last=FLIP_N;
 #ifdef SRVROS_AIR61_DESKTOP
- last=motion_target()+1;
+ last=air61_home?128:motion_target()+1;
  if(flip_fault==10)last=4;
 #endif
  assert(to==(flip_arms==last?0:FLIP_PRIVATE+((flip_arms-1)&1)*0x800000));

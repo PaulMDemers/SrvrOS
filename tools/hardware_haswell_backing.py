@@ -413,7 +413,7 @@ def opregion_observation(text):
                 reads_per_pass=reads, writes=0, ownership=False, hardware_authority=False)
 
 
-def desktop_service_observation(text):
+def _desktop_service_interval(text):
     """Validate service lifetime and a completed periodic USB write inside it."""
     lines = text.splitlines()
     def marker(prefix, pattern):
@@ -436,6 +436,66 @@ def desktop_service_observation(text):
             saves.append([a,b])
     if not saves or "periodic=paused" in text or "workspace-log: SAVE FAILED" in text:
         raise ValueError("no verified concurrent save")
+    return start,end,saves
+
+
+def _home_summary(text):
+    rows = [row for row in text.splitlines() if row.startswith("air61-home:")]
+    if not rows:
+        return None
+    m = re.fullmatch(r"air61-home: frames=(\d+) moves=(\d+) drops=(\d+) buttons=(\d+) elapsed_us=(\d+)", rows[0])
+    if len(rows)!=1 or not m or not 1<=int(m[1])<=900:
+        raise ValueError("invalid bounded Home summary")
+    return tuple(map(int,m.groups()))
+
+
+def desktop_home_observation(text):
+    """Require the Home Text client, a drag and a successful save during the session."""
+    lines = text.splitlines()
+    start,end,saves = _desktop_service_interval(text)
+    summary = _home_summary(text)
+    if not summary or sum(row.startswith("air61-home-ready:") for row in lines)!=1:
+        raise ValueError("missing Home desktop")
+    opened = re.findall(r"^deskd: opened pid=([1-9]\d*) window=0 id=\d+ parent=0$",text,re.M)
+    if len(opened)!=1 or not re.search(rf"^deskd: child-exit pid={opened[0]} status=0 tick=\d+$",text,re.M):
+        raise ValueError("missing clean Home client exit")
+    frames,moves,drops,buttons,elapsed = summary
+    if not 2<=moves<=frames or not drops or buttons or not 14500000<=elapsed<=20000000:
+        raise ValueError("incomplete Home drag")
+    if not any(row.startswith(f"deskd: exited frames={frames} ") for row in lines):
+        raise ValueError("Home frame mismatch")
+    policy=[]
+    for row in lines:
+        if not row.startswith("workspace-present:"):
+            continue
+        m=re.fullmatch(r"workspace-present: retries=(\d+) forced=([01])",row)
+        if not m or int(m[1])>40 or (int(m[1])==40)!=bool(int(m[2])):
+            raise ValueError("invalid logger retry count")
+        policy.append(int(m[1]))
+    if len(policy)<len(saves):
+        raise ValueError("missing workspace pacing evidence")
+    ranges = []
+    for row in lines:
+        if not row.startswith("desktop-drag-range:"):
+            continue
+        m = re.fullmatch(r"desktop-drag-range: first=(\d+) last=(\d+) moves=(\d+) first_us=(\d+) last_us=(\d+)",row)
+        if not m:
+            raise ValueError("invalid Home movement range")
+        first,last,count,a,b = map(int,m.groups())
+        if not 1<=first<=last<=frames or not 1<=count<=last-first+1 or not start<a<=b<end:
+            raise ValueError("out of bounds Home drag")
+        ranges.append((a,b))
+    if not ranges:
+        raise ValueError("missing Home motion")
+    overlap = any(a<last and b>first for a,b in saves for first,last in ranges)
+    return dict(frames=frames,moves=moves,drops=drops,elapsed_us=elapsed,
+                save_overlaps_drag=overlap, motion_intervals=ranges,
+                start_us=start,end_us=end,saves=saves,retries=policy)
+
+
+def desktop_service_observation(text):
+    lines = text.splitlines()
+    start,end,saves = _desktop_service_interval(text)
     auto = [row for row in lines if row.startswith("air61-auto:")]
     m = re.fullmatch(r"air61-auto: moves=(\d+) first_us=(\d+) last_us=(\d+) slow=(\d+) "
                      r"max_us=(\d+) gap_end_us=(\d+)", auto[0]) if len(auto)==1 else None
@@ -499,15 +559,19 @@ def desktop_trackpad_observation(text):
     rows = [row for row in lines if row.startswith("air61-input")]
     if len(rows) != 2:
         raise ValueError("missing or duplicate trackpad snapshots")
+    home = _home_summary(text)
+    ready = ([row for row in lines if row.startswith("air61-home-ready:")] if home else
+             ["air61-drag-ready: click, drag left and right, then release"])
     before = re.fullmatch(r"air61-input: ready=1 slot=([1-9][0-9]?)", rows[0])
     after = re.fullmatch(r"air61-input-end: ready=1 slot=([1-9][0-9]?) motion=([1-9][0-9]{0,9}) "
                          r"buttons=([0-9]{1,10}) errors=0 malformed=0 overflows=0", rows[1])
-    if (not before or not after or before[1] != after[1] or int(after[3]) < 2
+    if (len(ready)!=1 or not before or not after or before[1] != after[1] or int(after[3]) < 2
             or "air61-fixture:" in text or not lines.index(rows[0]) <
-            lines.index("air61-drag-ready: click, drag left and right, then release") <
+            lines.index(ready[0]) <
             lines.index(rows[1])):
         raise ValueError("invalid native trackpad drag")
-    return dict(desktop_window_observation(text, drag=True), slot=int(after[1]),
+    client = desktop_home_observation(text) if home else desktop_window_observation(text, drag=True)
+    return dict(client, slot=int(after[1]),
                 motion=int(after[2]), buttons=int(after[3]))
 
 
@@ -521,10 +585,11 @@ def desktop_drag_timing(text):
             raise ValueError("missing or malformed " + prefix)
         return list(map(int, match.groups()))
 
-    frames, moves, releases = unique("air61-drag:", r"air61-drag: frames=(\d+) moves=(\d+) releases=(\d+) reaped=1 errors=0")
+    home = _home_summary(text)
+    frames, moves, releases = home[:3] if home else unique("air61-drag:", r"air61-drag: frames=(\d+) moves=(\d+) releases=(\d+) reaped=1 errors=0")
     requests, ranges, stalls, dropped = unique("desktop-drag-trace:",
         r"desktop-drag-trace: requests=(\d+) ranges=(\d+) stalls=(\d+) dropped=(\d+)")
-    expected = 900 if any(row.startswith("air61-system:") for row in lines) else 180
+    expected = home[0] if home else 900 if any(row.startswith("air61-system:") for row in lines) else 180
     if requests != frames or frames != expected or not 0 <= ranges <= moves <= frames or stalls > moves:
         raise ValueError("inconsistent drag trace")
     result = dict(frames=frames, moves=moves, releases=releases, ranges=ranges,
@@ -592,7 +657,8 @@ def wake_observation(text):
     if motion:
         profile = f"v={7 if desktop else 6} stage=observed maps=16 retired=16"
     sustained = desktop and drag and any(row.startswith("air61-system:") for row in lines)
-    frames = 900 if sustained else 180
+    home = _home_summary(text) if sustained else None
+    frames = home[0] if home else 900 if sustained else 180
     arms = frames+1 if motion else 2 if visible else 0
     writes = 4224 if motion else 2112 if rehearsal else 0
     m = re.fullmatch("hsw-power: " + profile + r" uncertain=0 writes=2 acked=1 "
