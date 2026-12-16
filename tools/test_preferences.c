@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <srvros/desktop_wallpaper.h>
+#include <srvros/pointer_config.h>
 #include <stdio.h>
 #include <string.h>
 #include "../userspace/deskd/preferences.h"
@@ -214,6 +215,17 @@ int main(void) {
     response(DESK_FILE_OK,NULL);assert(desktop_preferences_poll(&s,80)==1 && !s.dirty && s.status==DESK_PREF_SAVED);
     assert(desktop_preferences_set(&s,&s.value,DESK_PREF_ALL,85)==0);
     desktop_preferences_close(&s);assert(!s.initialized);
+    desktop_preferences_init(&s);
+    desktop_preferences_pointer_defaults(&s,SRV_POINTER_AIR62_DEFAULTS);
+    response(DESK_FILE_NOT_FOUND,NULL);assert(desktop_preferences_poll(&s,1)==1);
+    assert(s.value.pointer_speed==4 && s.value.pointer_acceleration && s.value.disable_while_typing &&
+           s.value.tap_to_click && s.value.two_finger_tap && !s.dirty);
+    struct desk_preferences saved=desk_preferences_default();
+    saved.pointer_speed=2;saved.tap_to_click=0;saved.two_finger_tap=0;
+    char config[1024]={0};assert(desk_preferences_encode(&saved,config,sizeof(config))>0);
+    desktop_preferences_init(&s);desktop_preferences_pointer_defaults(&s,SRV_POINTER_AIR62_DEFAULTS);
+    response(DESK_FILE_OK,config);assert(desktop_preferences_poll(&s,1)==1);
+    assert(s.value.pointer_speed==2 && !s.value.tap_to_click && !s.value.two_finger_tap);
     starts=0;desktop_preferences_init(&s);response(DESK_FILE_NOT_FOUND,NULL);assert(desktop_preferences_poll(&s,1)==1 && s.writable && !s.existing);
     assert(desktop_preferences_set(&s,&p,DESK_PREF_TEXT,2)==1);desktop_preferences_poll(&s,32);assert(s.job.busy && !s.job.request.flags);
     response(DESK_FILE_EXISTS,NULL);assert(desktop_preferences_poll(&s,33)==1 && !s.writable && s.status==DESK_PREF_CONFLICT);

@@ -6,6 +6,16 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Count delivered events. The input queue can merge samples, so native
+ * report counts remain separate. Positive Y follows upward finger travel. */
+void desktop_scroll_feedback(struct desktop_scene *s,struct desktop_scroll_trial *trial,int wheel_y,int secondary) {
+    if(wheel_y>0) trial->up++;
+    if(wheel_y<0) trial->down++;
+    if(secondary) trial->secondary++;
+    snprintf(s->notice,sizeof(s->notice),"Scroll up %u    Down %u    Secondary clicks %u    %s",
+        trial->up,trial->down,trial->secondary,trial->up && trial->down?"Both directions seen":"Try both directions");
+}
+
 unsigned desktop_resize_hit(struct desk_rect r,int x,int y) {
     /* The client and titlebar remain entirely interactive. Corners extend along
      * both outside edges, providing a larger target without stealing controls. */
@@ -423,6 +433,19 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
         s->trackpad_trial>=2?"Two fingers: scroll   Move / press-drag   Type to test   Esc: save checks":
         s->trackpad_trial?"One finger: move / press-drag   Type to test   Esc: save checks":
         "Tab: switch window   Ctrl-N: open study   Esc: console",0x354352);
+    if (s->trackpad_trial==1 && c->height>=700) {
+        const char *steps[]={
+            "1. Move one finger in all directions. Try slow aiming and long swipes.",
+            "2. Type a few letters. Physically click Text size once. Check the change.",
+            "3. Press and hold the title bar. Move the window, then release.",
+            "4. Move again. The window should stay put. Repeat the drag.",
+            "5. Press Escape for the final input and save checks."
+        };
+        int y=c->height-196;
+        desk_fill(c,(struct desk_rect){24,y,c->width-48,144},0xe8ebef);
+        for (unsigned i=0;i<sizeof(steps)/sizeof(*steps);i++)
+            desk_text(c,&desk_font_16,40,y+12+24*i,steps[i],0x252a30);
+    }
     if (s->trackpad_trial>=2 && c->height>=700) {
         int y=c->height-269;
         desk_fill(c,(struct desk_rect){24,y,c->width-48,218},0xe8ebef);
@@ -435,6 +458,26 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
             "3. Without typing, rest a palm edge on the pad. Note any unwanted movement.",
             "   Lift completely, then check normal movement, clicking, dragging and resizing.",
             "4. Press Escape for live filter counters and the final save instructions."
+        };
+        const char *scroll_steps[]={
+            "Two-finger scrolling  /  Pointer speed 4 with acceleration",
+            "1. Move the pointer over the numbered lines in Type study.",
+            "2. Slide two fingers UP together without pressing. Watch the lines move.",
+            "3. Reverse direction. Try short strokes and a long swipe each way.",
+            "4. Lift both fingers. Check for cursor jumps or continued scrolling.",
+            "5. Type a few letters and physically click Text size. Check precise aiming.",
+            "6. Press and drag the title bar with one finger. Release and move again.",
+            "7. Press Escape for the final input checks and USB save."
+        };
+        const char *air62_tap_steps[]={
+            "Two-finger scrolling with taps enabled  /  Speed 4 with acceleration",
+            "1. Aim over the numbered lines. Slide two fingers UP without pressing.",
+            "2. Slide DOWN. Try long and short strokes. Check both counts below.",
+            "3. Watch for unwanted clicks. Lightly tap Text size with one finger.",
+            "4. Tap with two fingers, then press with two. Expect two secondary clicks.",
+            "5. Hold A and brush the pad. Release A, lift fully and wait a second.",
+            "6. Scroll both ways again. Physically click Text size and drag the title bar.",
+            "7. Check for both directions below. Escape opens the save checks."
         };
         const char *tap_steps[]={
             "Tap-to-click and typing suppression - both enabled",
@@ -457,7 +500,7 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
             s->io_check[0]?s->io_check:"   Complete all coverage counters below before Escape."
         };
         for (unsigned i=0;i<sizeof(steps)/sizeof(*steps);i++)
-            desk_text(c,&desk_font_16,40,y+12+24*i,s->trackpad_trial==4?tap_steps[i]:s->trackpad_trial==3?io_steps[i]:steps[i],i?0x354352:0x252a30);
+            desk_text(c,&desk_font_16,40,y+12+24*i,s->trackpad_trial==6?air62_tap_steps[i]:s->trackpad_trial==5?scroll_steps[i]:s->trackpad_trial==4?tap_steps[i]:s->trackpad_trial==3?io_steps[i]:steps[i],i?0x354352:0x252a30);
     }
     for(int n=0;n<desktop_capacity(s);n++) {
         const struct desktop_window *w=desktop_window_at(s,order[n]);

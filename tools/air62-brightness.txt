@@ -1,0 +1,19 @@
+SrvrOS   /   Display brightness and keyboard
+Keep power and USB connected. No text edits or file saves needed.
+
+1. Press F2 once to brighten, then F1 once to dim.
+   Look for the notice above the dock and a visible change.
+   If the top row does nothing, try Fn with each key.
+2. If brightness is unavailable, finish anyway. The report
+   will help identify the panel controls.
+3. If available, try two more presses each way. Compare the
+   panel with the percentage. Stop if the display flickers.
+4. Open Settings > Devices. Try the brightness slider near
+   the middle if enabled. Do not change the trackpad settings.
+5. Try scrolling and tapping. Leave Settings open.
+
+FINISH   Press F12 or choose SrvrOS > Finish trial and save.
+Ctrl+Alt+Escape also ends the session. Discard trial edits
+if asked. There is no console typing step this time.
+Wait for the report, USB unmounted: yes and HALTED.
+Photograph the result, then manually restart into Ubuntu.

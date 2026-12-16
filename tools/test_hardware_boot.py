@@ -2534,6 +2534,27 @@ class InstallTests(unittest.TestCase):
             path.write_text(json.dumps(manifest))
             with self.assertRaises(ValueError):boot.verify(directory)
 
+    def test_smoke_resolves_release_before_verification(self):
+        import hardware_boot_smoke as smoke
+        selected = self.payload("selected")
+        latest = self.payload("latest")
+        for options, expected in ((["--console-check"], latest),
+                                  (["--console-check", "--release", selected], selected),
+                                  (["--ehci-probe", "--release", selected], selected)):
+            argv = ["smoke", "--output-dir", str(self.root / "logs"), *options]
+            with self.subTest(options=options), patch.object(smoke.sys, "argv", argv), \
+                    patch.object(boot, "verify", side_effect=RuntimeError("reached verification")) as verify:
+                with self.assertRaisesRegex(RuntimeError, "reached verification"):
+                    smoke.main()
+                verify.assert_called_once_with(self.stage / expected, expected)
+                self.assertEqual((self.stage / "latest").read_text(), latest)
+        argv = ["smoke", "--output-dir", str(self.root / "logs"), "--release", "../bad"]
+        with patch.object(smoke.sys, "argv", argv), patch.object(boot, "verify") as verify, \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            smoke.main()
+        self.assertEqual(error.exception.code, 2)
+        verify.assert_not_called()
+
     def test_install_checks_selected_release_identity(self):
         release = self.payload("requested")
         different = self.payload("different")
@@ -4618,6 +4639,109 @@ class InstallTests(unittest.TestCase):
             self.assertIn('srvros.trackpad=gestures',cfg)
             self.assertIn('srvros.desktop-io=0123456789abcdef',cfg)
         with self.assertRaises(ValueError): boot.stage(desktop_io=True)
+    def test_compact_trackpad_selects_matching_image(self):
+        args = dict(workspace_volume="1234abcd", trackpad_run="0123456789abcdef", compact_trackpad=True)
+        with self.assertRaises(ValueError):
+            boot.stage(**args, desktop_io=True)
+        with self.assertRaises(ValueError):
+            boot.stage(compact_trackpad=True)
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf", "air62-desktop-image/initramfs.tar", "trackpad-capture/initramfs.tar", "trackpad-pointer/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(**args)
+        directory = self.stage / release
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-capture/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v10-trackpad-1234abcd-0123456789abcdef")
+
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory = self.stage / boot.stage(**args, pointer=True)
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v11-trackpad-1234abcd-0123456789abcdef")
+
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory = self.stage / boot.stage(**args, pointer=True, gestures=True)
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v12-trackpad-1234abcd-0123456789abcdef")
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory = self.stage / boot.stage(**args, pointer=True, gestures=True, tap_typing=True)
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v50-trackpad-1234abcd-0123456789abcdef")
+        with self.assertRaises(ValueError): boot.stage(**args,regular_trackpad=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True)
+        self.assertEqual((directory/"initramfs.tar").read_bytes(),b"air62-desktop-image/initramfs.tar")
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-apps=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-policy=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.trackpad=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,tap_typing=True,air62_light=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,air62_light=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-light=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.laptop-services=",cfg)
+
+        self.assertNotIn("srvros.trackpad-power=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,tap_typing=True,regular_trackpad=True,air62_power=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,air62_light=True,air62_power=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-power=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-light=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.battery=",cfg)
+
+        self.assertNotIn("srvros.trackpad-sensors=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_sensors=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                                             air62_light=True,air62_power=True,air62_sensors=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-sensors=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-power=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.smc=",cfg)
+
+        self.assertNotIn("srvros.trackpad-keys=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_keys=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                air62_light=True,air62_power=True,air62_sensors=True,air62_keys=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-keys=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-sensors=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.smc=",cfg)
+
+        self.assertNotIn("srvros.trackpad-range=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_range=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                air62_light=True,air62_power=True,air62_sensors=True,air62_keys=True,air62_range=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-range=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-keys=0123456789abcdef",cfg)
+
+        self.assertNotIn("srvros.trackpad-audio=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_audio=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                air62_light=True,air62_power=True,air62_sensors=True,air62_keys=True,air62_range=True,air62_audio=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-audio=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-range=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.audio=",cfg)
+
     def test_trackpad_profile_roundtrip_and_conflicts(self):
         version='ram-usb-v10-trackpad-37d8c5d0-0123456789abcdef'
         release=self.payload('trackpad',version)
