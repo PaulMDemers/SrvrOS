@@ -12,21 +12,30 @@ static void retired(struct block_device *d,uint64_t baseline) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc==4);
+    assert(argc==5);
+    const char *type=argv[4];
+    bool ext3=!strcmp(type,"ext3");
     fd=open(argv[1],O_RDONLY);
     struct stat st;
     assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
     struct block_device d={.used=true,.name="ext2-test",.block_size=512,.block_count=st.st_size/512,
         .read=block_read,.write=block_write,.flush=flush};
-    const struct fs_driver *driver=fs_driver_named("ext2");
+    const struct fs_driver *driver=fs_driver_named(type);
     assert(driver && !driver->removable_writes && vfs_register_directory("/"));
     uint64_t base=live_bytes;
     if(!strcmp(argv[2],"reject")) {
         assert(!fs_mount_request(NULL,"/vol",&d));
-        assert(!fs_mount_request("ext2","/vol",&d));
+        assert(!fs_mount_request(type,"/vol",&d));
         retired(&d,base);close(fd);return 0;
     }
     assert(fs_probe(&d)==driver);
+    assert(!fs_mount_request(ext3?"ext2":"ext3","/vol",&d));
+    if(ext3) {
+        assert(!driver->write && !driver->rename && !driver->unlink && !driver->mkdir && !driver->replace);
+        assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+        assert(!fs_mount_block(fs_driver_named("ext2"),"/vol",&d,FS_REQUIRE_WRITE));
+        retired(&d,base);
+    }
     d.write=NULL;
     assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
     d.write=block_write;
@@ -39,14 +48,14 @@ int main(int argc,char **argv) {
     }
     fail_alloc_at=0;
     assert(fs_mount_request(NULL,"/vol",&d)==driver && !fs_is_writable("/vol"));
-    assert(!fs_mount_request("ext2","/alias",&d));
+    assert(!fs_mount_request(type,"/alias",&d));
     struct fs_info info;
-    assert(fs_statfs("/vol/Hello",&info) && !strcmp(info.filesystem,"ext2"));
+    assert(fs_statfs("/vol/Hello",&info) && !strcmp(info.filesystem,type));
     assert(info.block_size==strtoul(argv[3],NULL,10) && info.blocks>info.blocks_free &&
            info.blocks_free && !info.blocks_available);
     struct srv_mount_snapshot snap={.version=SRV_MOUNT_SNAPSHOT_VERSION};
     assert(!fs_mount_snapshot(&snap,0,0) && snap.count==2);
-    assert(snap.entries[1].filesystem==SRV_MOUNT_EXT2 && snap.entries[1].flags==SRV_MOUNT_READONLY);
+    assert(snap.entries[1].filesystem==(ext3?SRV_MOUNT_EXT3:SRV_MOUNT_EXT2) && snap.entries[1].flags==SRV_MOUNT_READONLY);
     equal("/vol/Hello",(const uint8_t *)"hello",5);
     equal("/vol/hello",(const uint8_t *)"lower",5);
     equal("/vol/nested/link",(const uint8_t *)"hello",5);
@@ -71,6 +80,8 @@ int main(int argc,char **argv) {
     assert(!vfs_read_all(node,&data,&size));
     assert(fs_unmount("/vol"));
     d.offline=false;
+    retired(&d,base);
+    assert(fs_mount_request(type,"/vol",&d)==driver && fs_unmount("/vol"));
     retired(&d,base);
     assert(fs_mount_block(driver,"/vol",&d,FS_REMOVABLE));
     assert(!fs_is_writable("/vol") && fs_unmount("/vol"));
