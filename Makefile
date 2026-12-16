@@ -361,7 +361,9 @@ USER_CRT0_OBJ := build/userspace/lib/crt0.S.o
 USER_LIB_A := build/userspace/lib/libsrvros.a
 USER_SYSROOT := build/sysroot/srvros
 USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type f 2>/dev/null | LC_ALL=C sort)
-FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c
+FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c kernel/src/fs/ext2.c
+# Host recipes compile the registry and its built-in drivers together.
+FS_HEADERS := kernel/src/fs/ext2_write.inc kernel/src/fs/fat_scratch.inc kernel/src/fs/fat_journal.inc kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
 KERNEL_HEADERS := kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
@@ -2536,13 +2538,13 @@ test-core: test-exfat-entries
 
 .PHONY: test-exfat-hardening
 .PHONY: test-workspace-image
-build/tests/workspace-image-host$(HOST_EXE): tools/workspace_image_host.c kernel/src/workspace_image.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+build/tests/workspace-image-host$(HOST_EXE): tools/workspace_image_host.c kernel/src/workspace_image.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_image_host.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c -Wl,--gc-sections -o $@
 test-workspace-image: build/tests/workspace-image-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_workspace_image.py
 
-build/tests/exfat-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 test-exfat-hardening: build/tests/exfat-driver$(HOST_EXE)
@@ -2634,12 +2636,21 @@ build/tests/display-profile-host$(HOST_EXE): tools/test_display_profile.c kernel
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+.PHONY: test-pro81-profile
+test-desktop: test-pro81-profile
+test-pro81-profile: build/tests/pro81-profile$(HOST_EXE)
+	$<
+	$(PYTHON) tools/test_pro81_desktop_smoke.py
+build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/srvros/pro81_desktop.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+
 .PHONY: test-pro81-private
 test-desktop: test-pro81-private
 PRO81_TESTS := build/tests/pro81-normal$(HOST_EXE) $(addprefix build/tests/,$(addsuffix $(HOST_EXE),$(notdir $(PRO81_DIRS))))
 test-pro81-private: $(PRO81_TESTS)
 	@set -e; for test in $^; do "$$test"; done
-build/tests/pro81-normal$(HOST_EXE): kernel/src/drivers/pro81_resume.inc
+build/tests/pro81-normal$(HOST_EXE): kernel/src/drivers/pro81_resume.inc kernel/src/drivers/backlight.c
 build/tests/pro81-normal$(HOST_EXE): PRO81_VARIANT = -DSRVROS_PRO81_NORMAL
 build/tests/pro81-normal$(HOST_EXE) build/tests/pro81-motion$(HOST_EXE) build/tests/pro81-desktop$(HOST_EXE): kernel/src/display_present.c kernel/src/drivers/pro81_motion.inc tools/test_pro81_motion.inc
 $(PRO81_TESTS): tools/test_pro81_display_probe.c tools/test_pro81_private.inc kernel/src/drivers/pro81_display_probe.c kernel/src/drivers/pro81_display_regs.h kernel/src/drivers/pro81_private.inc kernel/src/drivers/pro81_flip.inc kernel/src/drivers/pro81_wake.inc kernel/src/drivers/pro81_ring.inc kernel/src/drivers/intel_alias_ram.inc kernel/src/intel_boot_claim.c kernel/src/scanout_space.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
@@ -5336,7 +5347,7 @@ build/tests/exfat-read-cache$(HOST_EXE): tools/test_exfat_read_cache.c kernel/sr
 .PHONY: test-exfat-read-reuse
 test-exfat-read-reuse: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-uncached-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_read_reuse.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-uncached-driver$(HOST_EXE)
-build/tests/exfat-uncached-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-uncached-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_READ_CACHE_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
@@ -5354,7 +5365,7 @@ build/tests/exfat-bitmap-span-host$(HOST_EXE): tools/test_exfat_bitmap_span.c ke
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 test-exfat-bitmap-span: build/tests/exfat-bitmap-span-host$(HOST_EXE)
 	$<
-build/tests/exfat-bitmap-full-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-bitmap-full-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_BITMAP_SPAN_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 test-exfat-bitmap-io: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-bitmap-full-driver$(HOST_EXE)
@@ -5370,7 +5381,7 @@ test-exfat-cost: build/tests/exfat-cost-host$(HOST_EXE)
 test-core: test-exfat-cost
 
 .PHONY: test-exfat-append
-build/tests/exfat-noappend-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-noappend-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_APPEND_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 test-exfat-append: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-noappend-driver$(HOST_EXE)
@@ -5737,17 +5748,17 @@ test-intel-display-capture: build/tests/intel-display-capture$(HOST_EXE) build/t
 .PHONY: test-air71-home
 test-air71-home: build/tests/air71-home-capture$(HOST_EXE) build/tests/air71-desktop-capture$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air71_home.py $^
-build/tests/air71-home-capture$(HOST_EXE): tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air71-home-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_AIR71_HOME_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 .PHONY: test-air71-desktop-admission
 test-air71-desktop-admission: build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air71_desktop_admission.py $^
 build/tests/air71-desktop-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_DESKTOP_TRIAL
-build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE): tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/include/srvros/intel_display_capture.h
+build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/include/srvros/intel_display_capture.h
 	mkdir -p $(dir $@)
 	$(HOST_CC) $(CAPTURE_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c -o $@
-build/tests/intel-display-probe$(HOST_EXE): kernel/src/drivers/intel_gt_wake.inc tools/test_intel_display_probe.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/intel-display-probe$(HOST_EXE): kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_backing.h kernel/src/drivers/pro121_display.h kernel/src/drivers/intel_gt_wake.inc tools/test_intel_display_probe.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p $(dir $@)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c -o $@
 
@@ -5756,7 +5767,7 @@ test-core: test-intel-display-backing
 test-intel-display-backing: build/tests/intel-display-backing$(HOST_EXE) build/tests/intel-display-probe$(HOST_EXE)
 	build/tests/intel-display-backing$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_display_backing.py
-build/tests/intel-display-backing$(HOST_EXE): tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c kernel/include/srvros/intel_display_backing.h
+build/tests/intel-display-backing$(HOST_EXE): kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_backing.h tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c kernel/include/srvros/intel_display_backing.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c -o $@
 # The session fixture includes display transaction implementation directly.
@@ -5843,7 +5854,7 @@ test-profile-desktop: test-portable-profiles test-preferences build/tests/profil
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include tools/test_profile_startup.c userspace/lib/src/desk_preferences.c -o build/tests/profile-startup-host$(HOST_EXE)
 	build/tests/profile-startup-host$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_profile_image.py -v
-build/tests/profile-image-driver$(HOST_EXE): tools/profile_image_driver.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/profile-image-driver$(HOST_EXE): tools/profile_image_driver.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	@mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/profile_image_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
@@ -6060,11 +6071,11 @@ test-core: test-signal-experimental-admission
 test-signal-experimental-admission:
 	$(PYTHON) tools/test_signal_experimental_admission.py --output build/tests/signal-experimental-admission
 
-build/tests/installation-inspect-driver$(HOST_EXE): tools/installation_inspect_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/installation-inspect-driver$(HOST_EXE): tools/installation_inspect_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_inspect_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
-build/tests/installation-export-driver$(HOST_EXE): tools/installation_export_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/installation-export-driver$(HOST_EXE): tools/installation_export_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_export_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
@@ -6204,10 +6215,49 @@ build/tests/profile-ui-host$(HOST_EXE): tools/test_profile_ui.c userspace/apps/d
 
 .PHONY: test-file-stream test-exfat-stream
 test-core: test-exfat-stream
-.PHONY: test-fat
-test-fat: build/tests/fat-host$(HOST_EXE)
+.PHONY: test-fat test-fat-fold
+test-fat-fold: build/tests/fat-fold-host$(HOST_EXE)
+	$(PYTHON) tools/generate_fat_fold.py --verify $<
+build/tests/fat-fold-host$(HOST_EXE): tools/test_fat_fold.c kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+test-fat: build/tests/fat-host$(HOST_EXE) test-fat-fold
 	$(PYTHON) tools/test_fat.py --driver $<
-build/tests/fat-host$(HOST_EXE): tools/test_fat.c tools/exfat_host_driver.c $(FS_CORE) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+build/tests/fat-host$(HOST_EXE): tools/test_fat.c tools/exfat_host_driver.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+
+.PHONY: test-ext2
+test-ext2: build/tests/ext2-host$(HOST_EXE)
+	$(PYTHON) tools/test_ext2.py --driver $<
+build/tests/ext2-host$(HOST_EXE): tools/test_ext2.c tools/exfat_host_driver.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+
+build/userspace/test_ext2_rename_guest.elf: tools/test_ext2_rename_guest.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/ext2-rename
+	$(CC) $(USER_CFLAGS) -c tools/test_ext2_rename_guest.c -o build/userspace/ext2-rename/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/ext2-rename/probe.o $(USER_LIB_OBJ) -o $@
+
+.PHONY: test-ext2-write
+test-ext2-write: build/tests/ext2-write-host$(HOST_EXE)
+	$(PYTHON) tools/test_ext2_write.py --driver $<
+build/tests/ext2-write-host$(HOST_EXE): tools/test_ext2_write.c tools/exfat_host_driver.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+
+.PHONY: test-fat-write
+test-fat-write: build/tests/fat-write-host$(HOST_EXE)
+	$(PYTHON) tools/test_fat_write.py --driver $<
+build/tests/fat-write-host$(HOST_EXE): tools/test_fat_write.c tools/exfat_host_driver.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+
+.PHONY: test-fat-recovery
+test-fat-recovery: build/tests/fat-recovery-host$(HOST_EXE)
+	$(PYTHON) tools/test_fat_recovery.py --driver $<
+build/tests/fat-recovery-host$(HOST_EXE): tools/test_fat_recovery.c tools/exfat_host_driver.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
 
@@ -6834,7 +6884,7 @@ build/tests/vfs-metadata-restore-host$(HOST_EXE): tools/test_vfs_metadata_restor
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 test-exfat-metadata-restore: build/tests/exfat-metadata-restore-host$(HOST_EXE)
 	$<
-build/tests/exfat-metadata-restore-host$(HOST_EXE): tools/test_exfat_metadata_restore.c tools/test_exfat_import.c tools/test_vfs_namespace.inc kernel/src/vfs.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+build/tests/exfat-metadata-restore-host$(HOST_EXE): tools/test_exfat_metadata_restore.c tools/test_exfat_import.c tools/test_vfs_namespace.inc kernel/src/vfs.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -idirafter userspace/lib/include -std=c11 -O1 -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
 
@@ -7015,7 +7065,7 @@ test-exfat-link-batch: build/tests/exfat-link-batch-host$(HOST_EXE) build/tests/
 build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_LINK_BATCH_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
@@ -7034,7 +7084,7 @@ test-exfat-sidecar-equality: build/tests/exfat-sidecar-equality-host$(HOST_EXE) 
 build/tests/exfat-sidecar-equality-host$(HOST_EXE): tools/test_exfat_sidecar_equality.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_SIDECAR_EQUALITY_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
@@ -7396,7 +7446,7 @@ test-exfat-io-stack:
 test-storage-compare: build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE) build/tests/storage-role-wire$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
 	build/tests/storage-role-wire$(HOST_EXE)
 	$(PYTHON) tools/test_storage_compare.py
-build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) $(if $(findstring legacy,$@),-DSRVROS_EXFAT_LEGACY_ROLE_MODEL,) -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
 test-core: test-storage-compare
@@ -7405,7 +7455,7 @@ test-core: test-storage-compare
 test-core: test-exfat-sidecar-remount
 test-exfat-sidecar-remount: build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_sidecar_remount.py --driver build/tests/exfat-sidecar-remount$(HOST_EXE) --baseline build/tests/exfat-sidecar-legacy-order$(HOST_EXE)
-build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE): tools/test_exfat_sidecar_remount.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE): tools/test_exfat_sidecar_remount.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) $(if $(findstring legacy-order,$@),-DSRVROS_EXFAT_SIDECAR_ORDER_OFF,) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
@@ -7424,7 +7474,7 @@ test-wifi-encrypted5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_encrypted5_log.py
 
 # Sidecar update comparison keeps the original full-scan build as a host control.
-build/tests/workspace-compare-directory-old$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+build/tests/workspace-compare-directory-old$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_EXFAT_SIDECAR_DIRECTORY_OFF -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
 
@@ -10291,6 +10341,60 @@ AIR72_FLASHROM ?= $(if $(wildcard build/air72/flashrom/usr/sbin/flashrom),$(absp
 test-air72-rehearsal: test-air72-recovery
 	$(PYTHON) tools/test_air72_recovery.py --dummy "$(AIR72_FLASHROM)"
 
+# Linux-only non-PIE fixture uses host addresses as synthetic 39-bit table frames.
+.PHONY: test-pro121-owner
+test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O0 -fno-pie -no-pie -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_pro121_owner.c kernel/src/x86_cache.c -Wl,--gc-sections -o build/tests/pro121-owner
+	build/tests/pro121-owner
+
+.PHONY: test-pro121-private
+test-pro121-private: build/tests/pro121-private$(HOST_EXE)
+	$<
+build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+# Pro12,1: simulated hardware only. Fresh process per case isolates retained faults.
+.PHONY: test-pro121-mapping
+test-core: test-pro121-mapping
+test-pro121-mapping: build/tests/pro121-mapping$(HOST_EXE)
+	@set -e; for mode in roundtrip wrong-restore no-post guard-drift no-reader stale-loan peer-pending plane-moved uncertain lost-epoch foreign stale-forward stale-restore lost-post middle-corrupt; do $< $$mode; done
+build/tests/pro121-mapping$(HOST_EXE): tools/test_pro121_mapping.c kernel/src/scanout_memory.c kernel/src/scanout_publish.c kernel/src/scanout_space.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_boot_scanout.c kernel/diagnostics/intel_bdw_ggtt.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_SERVICE_WINDOW_HOST_TEST -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-gt
+test-core: test-pro121-gt
+test-pro121-gt: build/tests/pro121-gt$(HOST_EXE)
+	$<
+build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro121_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-illumination
+test-core: test-pro121-illumination
+test-pro121-illumination: test-smc test-power
+	python3 tools/test_pro121_illumination.py
+
+# Reuse the ordinary compact desktop app set without any Air trial options.
+build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	cp build/pro81-regular/srvros.exfat $(@D)/ram/srvros.exfat
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+.PHONY: test-pro121-events
+test-core: test-pro121-events
+test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test-gui-wait build/tests/gui-host$(HOST_EXE)
+	$<
+	build/tests/gui-host$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_illumination.py
+build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
 # Dedicated idle BCS disable. Keep both writers out of the ordinary image.
 AIR61_PARK_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-park/main.o build/air61-park/platform.o
 .PHONY: air61-park-probe test-air61-park
@@ -10402,9 +10506,17 @@ build/air61-desktop/initramfs.tar: Makefile $(USER_INIT) $(addprefix build/users
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 # Home uses the normal app bundles and service tree in a disposable RAM image.
-AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS))
+AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS) playwav)
 .PHONY: air61-home-probe
 air61-home-probe: build/air61-desktop/srvros.elf build/air61-home/initramfs.tar
+build/air61-services/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_SERVICES -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
+AIR61_SERVICES_OBJ := $(filter-out build/air61-desktop/main.o $(UACPI_KERNEL_OBJ),$(AIR61_DESKTOP_OBJ) $(AP_PROBE_BASE)) build/air61-services/main.o $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-air61-battery/battery_native_platform.o
+.PHONY: air61-services
+air61-services: build/air61-services/srvros.elf build/air61-home/initramfs.tar
+build/air61-services/srvros.elf: $(AIR61_SERVICES_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_SERVICES_OBJ) -o $@
 build/air61-home/initramfs.tar: Makefile $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init

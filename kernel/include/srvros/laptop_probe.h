@@ -10,6 +10,7 @@ bool laptop_firmware_match(const uint8_t *dsdt,size_t size);
 bool laptop_pro_display_match(uint16_t gpu,uint16_t pch,const uint8_t *dsdt,size_t size);
 bool laptop_pro121_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *dsdt,size_t size);
 bool laptop_pro81_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *dsdt,size_t size);
+uint64_t laptop_pro81_pwm_base(void);
 void laptop_pro81_brightness_init(void);
 void laptop_pro121_brightness_init(void);
 bool laptop_pro121_identity(void);

@@ -32,5 +32,7 @@ bool desktop_battery_capacity_session_run(void);
 bool battery_home_desktop_capacity_session_run(void *,struct limine_memmap_response *);
 bool desktop_battery_reopen_session_run(void);
 bool battery_home_desktop_reopen_session_run(void *,struct limine_memmap_response *);
+/* The caller owns an active logger across service startup and display handback. */
+bool battery_home_desktop_logged_session_run(void *,struct limine_memmap_response *);
 bool battery_home_desktop_session_run(void *,struct limine_memmap_response *);
 #endif

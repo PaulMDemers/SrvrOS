@@ -594,7 +594,7 @@ static void render_stress(void) {
 
 static void print_help(void) {
     console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block filesystems mount unmount df sync usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
-    console_write("storage: mount [[type|auto] device /path] | unmount /path | df [path] | fsck [/path] | sync\n");
+    console_write("storage: mount [[type|auto] device /path] | mount -w type device /path | unmount /path | df [path] | fsck [/path] | sync\n");
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
     console_write("desktop home: open the desktop on mounted Home; Ctrl+Alt+Esc exits\n");
     console_write("desktop battery: ordinary Home session with opt-in battery monitoring; Ctrl+Alt+Esc exits\n");
@@ -1136,12 +1136,14 @@ static void storage_list(const char *command,const char *path) {
 static void command_mount(char *args) {
     char *first=next_token(&args);
     if(!first) { storage_list("mount",NULL);return; }
+    bool require_write=streq(first,"-w");
+    if(require_write) first=next_token(&args);
     char *second=next_token(&args), *third=next_token(&args);
     const char *type=third && !streq(first,"auto") ? first : NULL;
     const char *name=third ? second : first;
     const char *path=third ? third : second;
-    if(!path || path[0]!='/' || next_token(&args)) {
-        console_write("usage: mount [type|auto] <block-device> /mountpoint\n");
+    if((require_write && !type) || !path || path[0]!='/' || next_token(&args)) {
+        console_write("usage: mount [type|auto] <block-device> /mountpoint | mount -w type <block-device> /mountpoint\n");
         return;
     }
     if(type && !fs_driver_named(type)) {
@@ -1158,7 +1160,8 @@ static void command_mount(char *args) {
         console_write("mount: failed: invalid or projected path\n");
         return;
     }
-    const struct fs_driver *d=fs_mount_request(type,path,device);
+    const struct fs_driver *d=require_write?fs_driver_named(type):fs_mount_request(type,path,device);
+    if(require_write && !fs_mount_block(d,path,device,FS_REQUIRE_WRITE)) d=NULL;
     if(!d) { console_write("mount: failed\n");return; }
     console_printf("mount: %s on %s type=%s mode=%s\n",name,path,d->name,fs_is_writable(path)?"rw":"ro");
 }

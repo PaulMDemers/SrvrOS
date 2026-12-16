@@ -1,11 +1,17 @@
-/* Read-only FAT12/16/32. Validate the allocation graph before publishing
- * any VFS nodes. Each mounted volume retains its own immutable FAT copy. */
+/* FAT12/16/32. Validate the allocation graph before publishing any VFS
+ * nodes. Only explicit write admission permits changes to the retained FAT. */
 #include <srvros/block.h>
+#include <srvros/console.h>
 #include <srvros/fs_driver.h>
 #include <srvros/heap.h>
 #include <srvros/mount_snapshot.h>
 #include <srvros/process.h>
 #include <srvros/vfs.h>
+#include <srvros/vfs_namespace.h>
+#ifdef SRVROS_EXFAT_HOST_TEST
+/* Standalone exFAT tools link the registry without the process namespace. */
+#pragma weak vfs_namespace_set_spelling
+#endif
 #include "guard.h"
 
 #define TABLE_LIMIT (16u*1024*1024)
@@ -14,14 +20,20 @@
 #define READ_LIMIT (64u*1024*1024)
 
 struct layout {
-    unsigned bits,unit,clusters,roots,root,media;
+    bool journaled;
+    unsigned bits,unit,clusters,roots,root,media,sector,reserved,copies;
     uint64_t table,mirror,table_bytes,fixed,data;
 };
 struct entry {
     struct entry *next;
     struct volume *volume;
     uint32_t first,size;
+    const struct entry *parent;
+    uint64_t slot;
+    uint8_t raw[32];
     bool directory;
+    unsigned lfn,scanned;
+    uint64_t fragments[20];
     char path[];
 };
 struct volume {
@@ -29,9 +41,11 @@ struct volume {
     struct layout g;
     uint64_t claim;
     const char *name;
-    unsigned bits,nodes,files,free,active;
-    bool ready;
-    uint8_t *table,*seen;
+    unsigned bits,nodes,files,free,active,spare_slots;
+    bool ready,writable,failed,pending;
+    struct fat_journal *journal;
+    uint8_t *table,*seen,*changed;
+    uint8_t label[11];
     struct entry *head,*tail;
     char path[sizeof(((struct fs_info *)0)->mountpoint)];
 };
@@ -78,8 +92,11 @@ static enum fs_probe_result geometry(struct block_device *d,struct layout *g) {
         if(flags&128) { active=flags&15;mirror=false; }
         if(active>=copies) return FS_NO_MATCH;
     } else if(!small || !roots) return FS_NO_MATCH;
+    unsigned tag=0;
+    while(tag<8 && boot[3+tag]=="SRVRJ001"[tag]) tag++;
     *g=(struct layout){
-        .bits=bits,.unit=sector*spc,.clusters=clusters,.media=media,
+        .journaled=tag==8,.copies=copies,
+        .bits=bits,.sector=sector,.reserved=reserved,.unit=sector*spc,.clusters=clusters,.media=media,
         .table=(reserved+active*fat)*sector,.mirror=mirror?(reserved+fat)*sector:0,
         .table_bytes=needed,.roots=roots,.root=root,.fixed=fixed*sector,.data=data*sector
     };
@@ -97,6 +114,7 @@ static unsigned link_at(const struct volume *v,unsigned c) {
 static uint64_t offset(const struct volume *v,unsigned c) {
     return v->g.data+(uint64_t)(c-2)*v->g.unit;
 }
+static bool metadata_read(struct volume *,uint64_t,uint8_t *,unsigned);
 static bool load_table(struct volume *v,uint8_t *scratch) {
     const struct layout *g=&v->g;
     if(g->table_bytes>TABLE_LIMIT) return false;
@@ -105,9 +123,9 @@ static bool load_table(struct volume *v,uint8_t *scratch) {
     if(!v->table || !v->seen) return false;
     for(uint64_t i=0;i<g->table_bytes;) {
         unsigned n=g->table_bytes-i>4096?4096:g->table_bytes-i;
-        if(!block_read(v->device,g->table+i,v->table+i,n)) return false;
+        if(!metadata_read(v,g->table+i,v->table+i,n)) return false;
         if(g->mirror) {
-            if(!block_read(v->device,g->mirror+i,scratch,n)) return false;
+            if(!metadata_read(v,g->mirror+i,scratch,n)) return false;
             for(unsigned j=0;j<n;j++) if(scratch[j]!=v->table[i+j]) return false;
         }
         i+=n;
@@ -141,31 +159,78 @@ static bool valid_char(unsigned c) {
     return c>=32 && c!=127 && c!='"' && c!='*' && c!='/' && c!=':' && c!='<' &&
            c!='>' && c!='?' && c!='\\' && c!='|';
 }
-static unsigned lower(unsigned c) { return c>='A' && c<='Z'?c+32:c; }
-static bool same_name(const char *a,const char *b) {
-    while(*a && lower((uint8_t)*a)==lower((uint8_t)*b)) { a++;b++; }
-    return !*a && !*b;
+#include "fat_fold.inc"
+
+/* The mountpoint itself remains byte-exact. */
+static struct entry *find_entry(struct volume *v,const char *path) {
+    if(!under(path,v->path)) return NULL;
+    for(struct entry *e=v->head;e;e=e->next)
+        if(same_name(e->path,path)) return e;
+    return NULL;
+}
+static const char *fat_spelling(const char *path) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(!v->ready) continue;
+        struct entry *e=find_entry(v,path);
+        if(e) return e->path;
+    }
+    return NULL;
+}
+
+/* Canonicalize an existing entry, or just the parent for creation and
+ * case-only moves. A folded match can be longer than the original input. */
+static bool canonical_spelling(char *path,size_t capacity,const char *from) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(!v->ready || !under(path,v->path)) continue;
+        unsigned n=length(path),at=n;
+        while(at && path[at-1]!='/') at--;
+        if(n-at>SRV_NAME_MAX) return false;
+        const struct entry *e=find_entry(v,path);
+        if(e && (!from || !same_name(e->path,from))) {
+            if(length(e->path)>=capacity) return false;
+            copy(path,e->path);
+            return true;
+        }
+        if(at<=1) return true;
+        path[at-1]=0;
+        const struct entry *parent=find_entry(v,path);
+        path[at-1]='/';
+        if(!parent) return true;
+        unsigned base=length(parent->path);
+        if(base+1+n-at>=capacity || base+1+n-at>=SRV_PATH_MAX) return false;
+        char leaf[SRV_NAME_MAX+1];
+        copy(leaf,path+at);copy(path,parent->path);path[base]='/';copy(path+base+1,leaf);
+        return true;
+    }
+    return true;
 }
 
 struct long_name {
     uint16_t chars[260];
     unsigned left,slots,sum;
+    uint64_t offsets[20];
 };
-static void fragment(struct long_name *l,const uint8_t *d) {
-    static const unsigned positions[]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+static const unsigned positions[]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+static void fragment(struct long_name *l,const uint8_t *d,uint64_t pos) {
     unsigned n=d[0]&63;
     if(d[0]&64) { l->slots=l->left=n;l->sum=d[13]; }
     if((d[0]&128) || !n || n>20 || n!=l->left || d[13]!=l->sum || d[12] || le16(d+26)) {
         l->slots=l->left=0;return;
     }
+    l->offsets[l->slots-n]=pos;
     l->left--;
     for(unsigned i=0;i<13;i++) l->chars[(n-1)*13+i]=le16(d+positions[i]);
 }
-static bool decode_long(const struct long_name *l,const uint8_t *d,char *out) {
-    if(!l->slots || l->left) return false;
+static uint8_t alias_sum(const uint8_t *d) {
     uint8_t sum=0;
     for(unsigned i=0;i<11;i++) sum=((sum>>1)|(sum<<7))+d[i];
-    if(sum!=l->sum) return false;
+    return sum;
+}
+static bool decode_long(const struct long_name *l,const uint8_t *d,char *out) {
+    if(!l->slots || l->left) return false;
+    if(alias_sum(d)!=l->sum) return false;
     unsigned n=0;
     for(unsigned i=0;i<13*l->slots;i++) {
         unsigned c=l->chars[i];
@@ -213,13 +278,13 @@ static bool add(struct volume *v,const struct entry *parent,const char *name,
                 bool directory,uint32_t first,uint32_t size) {
     unsigned prefix=parent?length(parent->path)+1:0,n=prefix+length(name);
     if(n>=SRV_PATH_MAX || v->nodes>=NODE_LIMIT || (directory && size)) return false;
-    struct entry *e=kmalloc(sizeof(*e)+n+1);
+    struct entry *e=kmalloc(sizeof(*e)+(v->writable?SRV_PATH_MAX:n+1));
     if(!e) return false;
-    *e=(struct entry){.volume=v,.first=first,.size=size,.directory=directory};
+    *e=(struct entry){.volume=v,.parent=parent,.first=first,.size=size,.directory=directory};
     if(parent) { copy(e->path,parent->path);e->path[prefix-1]='/'; }
     copy(e->path+prefix,name);
     for(struct entry *p=v->head;p;p=p->next)
-        if(same_name(p->path,e->path)) { kfree(e);return false; }
+        if(p->parent==parent && same_name(p->path+prefix,name)) { kfree(e);return false; }
     if((parent || first) && !claim_chain(v,e)) { kfree(e);return false; }
     if(v->tail) v->tail->next=e;
     else v->head=e;
@@ -229,7 +294,8 @@ static bool add(struct volume *v,const struct entry *parent,const char *name,
     return true;
 }
 
-static bool scan_directory(struct volume *v,const struct entry *dir,uint8_t *buf,unsigned *budget) {
+static bool scan_directory(struct volume *v,struct entry *dir,uint8_t *buf,unsigned *budget) {
+    bool strict=v->writable || v->pending;
     struct long_name l={0};
     char name[SRV_NAME_MAX+1];
     unsigned c=dir->first;
@@ -238,29 +304,61 @@ static bool scan_directory(struct volume *v,const struct entry *dir,uint8_t *buf
         unsigned remaining=c?v->g.unit:v->g.roots*32;
         while(remaining) {
             unsigned n=remaining>4096?4096:remaining;
-            if(!block_read(v->device,pos,buf,n)) return false;
+            if(!metadata_read(v,pos,buf,n)) return false;
             for(unsigned i=0;i<n;i+=32) {
                 uint8_t *d=buf+i;
                 if(!*budget) return false;
-                (*budget)--;
+                (*budget)--;dir->scanned++;
+                if(strict && dir->parent && pos==offset(v,dir->first) && i<64) {
+                    if(d[0]!='.' || d[1]!=(i?'.':' ') || d[2]!=' ' ||
+                       !(d[11]&16) || (d[11]&8)) return false;
+                }
+                if(strict && l.slots && (!d[0] || d[0]==0xe5 ||
+                   (d[11]==15 && (d[0]&64)))) return false;
                 if(!d[0]) return true;
                 if(d[0]==0xe5) { l.slots=l.left=0;continue; }
-                if(d[11]==15) { fragment(&l,d);continue; }
+                if(d[11]==15) {
+                    fragment(&l,d,pos+i);
+                    if(strict && !l.slots) return false;
+                    continue;
+                }
+                unsigned has_lfn=l.slots;
                 bool long_ok=decode_long(&l,d,name);
+                if(strict && has_lfn && !long_ok) return false;
                 l.slots=l.left=0;
-                if(d[11]&8) continue; /* Volume label. */
-                if(d[0]=='.' && (d[1]==' ' || (d[1]=='.' && d[2]==' '))) continue;
-                if(!long_ok && !short_name(d,name)) return false;
                 uint32_t first=le16(d+26);
-                if(v->bits==32) first|=le16(d+20)<<16;
+                if(v->bits==32) first|=(uint32_t)le16(d+20)<<16;
+                if(strict && (d[11]&0xc0)) return false;
+                if(d[11]&8) {
+                    if(strict && (dir->parent || has_lfn || (d[11]&16) ||
+                                       first || le32(d+28) || v->label[0])) return false;
+                    for(unsigned j=0;j<11;j++) v->label[j]=d[j];
+                    continue;
+                }
+                if(d[0]=='.' && (d[1]==' ' || (d[1]=='.' && d[2]==' '))) {
+                    if(strict) {
+                        if(!dir->parent || has_lfn || !(d[11]&16) || le32(d+28)) return false;
+                        unsigned up=dir->parent->parent?dir->parent->first:0;
+                        if(pos+i!=offset(v,dir->first)+(d[1]=='.'?32:0)) return false;
+                        if(first!=(d[1]=='.'?up:dir->first)) return false;
+                        for(unsigned j=2;j<11;j++) if(d[j]!=' ') return false;
+                    }
+                    continue;
+                }
+                if(!long_ok && !short_name(d,name)) return false;
                 if(!add(v,dir,name,(d[11]&16)!=0,first,le32(d+28))) return false;
+                v->tail->slot=pos+i;
+                v->tail->lfn=long_ok?has_lfn:0;
+                for(unsigned j=0;j<v->tail->lfn;j++) v->tail->fragments[j]=l.offsets[j];
+                for(unsigned j=0;j<32;j++) v->tail->raw[j]=d[j];
             }
             remaining-=n;pos+=n;
         }
-        if(!c) return true;
+        if(!c) break;
         c=link_at(v,c);
-        if(c>v->g.clusters+1) return true; /* Already validated EOC. */
+        if(c>v->g.clusters+1) break; /* Already validated EOC. */
     }
+    return !strict || !l.slots;
 }
 
 static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
@@ -268,7 +366,7 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
     if(!data || !size || !fs_scope_enter(&scope)) return false;
     const struct entry *e=node->private_data;
     struct volume *v=e->volume;
-    bool ok=v->ready && !v->active && block_device_online(v->device) && e->size<=READ_LIMIT;
+    bool ok=v->ready && !v->failed && !v->active && block_device_online(v->device) && e->size<=READ_LIMIT;
     if(ok) {
         v->active++;
         uint8_t *out=kmalloc(e->size?e->size:1);
@@ -295,10 +393,13 @@ static void discard(struct volume *v) {
         struct entry *e=v->head;
         v->head=e->next;kfree(e);
     }
-    kfree(v->table);kfree(v->seen);
+    kfree(v->journal);
+    kfree(v->table);kfree(v->seen);kfree(v->changed);
     if(v->claim) (void)block_claim_release(v->claim);
     *v=(struct volume){0};
 }
+
+#include "fat_write.inc"
 
 static bool publish(struct volume *v) {
     /* Unregistering a failed or retired mount must never remove prior nodes. */
@@ -308,20 +409,30 @@ static bool publish(struct volume *v) {
            (node->type!=VFS_NODE_DIRECTORY && under(v->path,node->path))) return false;
     }
     if(!vfs_reserve_nodes(v->nodes)) return false;
-    const struct vfs_metadata directory={.mode=VFS_MODE_IFDIR|0555,.nlink=2};
+    bool pending=v->pending;
+    if(!journal_recover(v)) return false;
+    const struct vfs_metadata directory={.mode=VFS_MODE_IFDIR|(v->writable?0755:0555),.nlink=2};
     for(struct entry *e=v->head;e;e=e->next) {
         bool ok=e->directory ? vfs_register_directory_with_metadata(e->path,&directory) :
-            vfs_register_readonly_file(e->path,e->size,e,read_all,release);
+            publish_file(e);
         if(!ok) { vfs_unregister_prefix(v->path);return false; }
     }
     fs_bind_vfs();
+    vfs_set_spelling_resolver(fat_spelling);
+#ifdef SRVROS_EXFAT_HOST_TEST
+    if(vfs_namespace_set_spelling)
+#endif
+        vfs_namespace_set_spelling(canonical_spelling);
+    if(v->g.journaled || v->journal)
+        console_printf("%s: %s journal=%s\n",v->name,v->path,
+            !pending?"clean":v->writable?"replayed":"pending-read-only");
     v->ready=true;
     return true;
 }
 
 static bool mount_fat(const char *path,struct block_device *d,enum fs_admission policy,
                       unsigned bits,const char *name) {
-    if(policy!=FS_NORMAL && policy!=FS_REMOVABLE) return false;
+    if(policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) return false;
     if(length(path)>=sizeof mounts[0].path) return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
@@ -330,16 +441,23 @@ static bool mount_fat(const char *path,struct block_device *d,enum fs_admission 
         struct volume *v=&mounts[i];
         if(v->device) continue;
         *v=(struct volume){.device=d,.name=name,.bits=bits,.claim=block_claim_mount(d)};
+        v->writable=policy==FS_REQUIRE_WRITE;
         copy(v->path,path);
         uint8_t *scratch=kmalloc(4096);
         ok=v->claim && scratch && geometry(d,&v->g)==FS_MATCH && v->g.bits==bits &&
-           load_table(v,scratch) && add(v,NULL,path,true,v->g.root,0);
-        /* Appending to the same list gives a bounded, nonrecursive walk. */
+           journal_open(v,scratch) && load_table(v,scratch) && add(v,NULL,path,true,v->g.root,0);
+        /* A pending read-only view gets the same bounded directory walk
+         * and strict allocation checks as writable admission. */
         unsigned budget=SLOT_LIMIT;
         for(struct entry *e=v->head;ok && e;e=e->next)
             if(e->directory) ok=scan_directory(v,e,scratch,&budget);
+        v->spare_slots=budget;
+        if(ok && (v->writable || v->pending)) ok=admit_writes(v,scratch);
         kfree(scratch);
-        kfree(v->seen);v->seen=NULL;
+        if(ok && v->writable && !v->g.journaled && v->journal) {
+            /* Reuse ownership bits to track this transaction's retirements. */
+            for(unsigned b=0;b<(v->g.clusters+7)/8;b++) v->seen[b]=0;
+        } else { kfree(v->seen);v->seen=NULL; }
         if(ok) ok=block_device_online(d) && publish(v);
         if(!ok) discard(v);
         break;
@@ -368,8 +486,9 @@ static bool stat_fat(const char *path,struct fs_info *info) {
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=&mounts[i];
         if(!v->ready || !under(path,v->path)) continue;
+        if(v->failed || v->active) return false;
         *info=(struct fs_info){.block_size=v->g.unit,.blocks=v->g.clusters,
-            .blocks_free=v->free,.blocks_available=0,.files=v->files};
+            .blocks_free=v->free,.blocks_available=can_write(v)?v->free:0,.files=v->files};
         copy(info->filesystem,v->name);copy(info->mountpoint,v->path);
         return true;
     }
@@ -380,7 +499,7 @@ static bool describe(unsigned bits,unsigned i,struct fs_volume *out) {
     if(i>=SRV_MOUNT_VOLUME_MAX || mounts[i].bits!=bits) return false;
     struct volume *v=&mounts[i];
     *out=(struct fs_volume){.path=v->path,.source=v->device->name,.ready=v->ready,
-        .files=v->files,.allocation_unit=v->g.unit};
+        .files=v->files,.allocation_unit=v->g.unit,.writable=can_write(v)};
     return true;
 }
 static enum fs_probe_result identify(unsigned bits,struct block_device *d) {
@@ -398,7 +517,9 @@ static enum fs_probe_result identify(unsigned bits,struct block_device *d) {
     } \
     const struct fs_driver fat##N##_driver={ \
         .name="fat" #N,.filesystem=SRV_MOUNT_FAT##N,.slots=SRV_MOUNT_VOLUME_MAX, \
-        .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat \
+        .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat, \
+        .replace=replace_fat,.replace_empty_directory=true, \
+        .write=write_fat,.unlink=unlink_fat,.mkdir=mkdir_fat,.rmdir=rmdir_fat,.rename=rename_fat \
     }
 FAT_DRIVER(12);
 FAT_DRIVER(16);

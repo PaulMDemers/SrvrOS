@@ -3953,6 +3953,23 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
     }
 }
 
+/* Count existing dequeues without another MMIO read. A pass without
+ * events can still rearm endpoints, service hubs or repeat a key. */
+static struct poll_audit {
+    uint64_t began,passes,empty,events,transfers,repeat_armed;
+    bool active;
+} poll_audit;
+
+void xhci_pro121_poll_audit(bool start) {
+    uint64_t flags=event_irq_save(),now=timer_monotonic_us();
+    struct poll_audit a=poll_audit;
+    poll_audit=(struct poll_audit){.active=start,.began=now};
+    event_irq_restore(flags);
+    if(!start && a.active && now>=a.began)
+        console_printf("pro121-usb: us=%u passes=%u empty=%u events=%u transfers=%u repeat_armed=%u\n",
+            now-a.began,a.passes,a.empty,a.events,a.transfers,a.repeat_armed);
+}
+
 static void poll_hid_events_once(void) {
     uint64_t flags = event_irq_save();
     if(xhci.stopping) {event_irq_restore(flags);return;}
@@ -3963,7 +3980,17 @@ static void poll_hid_events_once(void) {
     }
     struct xhci_trb event;
     /* Bound work even if a malfunctioning device floods events. */
-    for (unsigned i=0; i<XHCI_EVENT_TRB_COUNT && poll_event(&event); i++) dispatch_transfer_event(&event);
+    unsigned events=0,transfers=0;
+    for (; events<XHCI_EVENT_TRB_COUNT && poll_event(&event); events++) {
+        if(((event.control>>10)&0x3f)==XHCI_TRB_TYPE_TRANSFER_EVENT) transfers++;
+        dispatch_transfer_event(&event);
+    }
+    if(poll_audit.active) {
+        poll_audit.passes++;
+        poll_audit.empty+=!events;
+        poll_audit.events+=events;
+        poll_audit.transfers+=transfers;
+    }
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) if(xhci.devices[i].network) network_service(&xhci.devices[i]);
     service_hub_changes();
     xhci.poll_users--;event_irq_restore(flags);
@@ -3995,7 +4022,10 @@ static void xhci_poll_worker(void *arg) {
                 struct xhci_device *d = &xhci.devices[i];
                 if (d->present && d->interrupt_ready && d->hid_keyboard) {
                     uint32_t portsc = op_read32(XHCI_OP_PORTS + (d->port_id - 1) * 0x10);
-                    if (portsc & XHCI_PORTSC_CCS) keyboard_repeat_hid(&d->keyboard_state, now);
+                    if (portsc & XHCI_PORTSC_CCS) {
+                        if(poll_audit.active && d->keyboard_state.repeat_usage) poll_audit.repeat_armed++;
+                        keyboard_repeat_hid(&d->keyboard_state, now);
+                    }
                     else {
                         d->keyboard_state.repeat_usage = 0;
                         uint64_t flags=event_irq_save();

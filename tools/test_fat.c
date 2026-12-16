@@ -59,6 +59,8 @@ int main(int argc,char **argv) {
     equal("/vol/DATA.BIN",expected,sizeof expected);
     equal("/vol/NEST/Long File Name.txt",(const uint8_t *)"nested",6);
     equal("/vol/NEST/Empty File.txt",NULL,0);
+    equal("/vol/nest/LONG FILE NAME.TXT",(const uint8_t *)"nested",6);
+    assert(!vfs_lookup("/ex/PAIR/ANCHOR") && !vfs_lookup("/VOL/data.bin"));
     const struct vfs_node *node=vfs_lookup("/vol/DATA.BIN");
     assert(node && node->immutable && (node->metadata.mode&0777)==0444);
     assert(!fs_write_file(node->path,NULL,0) && !fs_delete_file(node->path));

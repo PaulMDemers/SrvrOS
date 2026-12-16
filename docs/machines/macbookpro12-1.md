@@ -827,3 +827,1073 @@ Next scope is inherited scanout on Iris 6100 at 2560 × 1600, 32 bpp,
 10240 bytes per row. Evaluate display profile, presentation and Intel
 handoff gates independently of other Macs. Keep RAM storage, avoid SSD
 commands and keep wireless bus mastering disabled in attended trials.
+
+## 2026-12-15 · Iris 6100 inherited scanout
+
+Branch `device/macbookpro12-1/tearfree` starts with a read-only panel
+observation. The ordinary desktop still draws into the firmware framebuffer.
+The Air7,2 presenter binds a different PCI ID, 1440 × 900 source and
+6144-byte stride. Do not install its surface or reuse its GPU addresses.
+
+Stage the attended RAM desktop with `--pro121-display` and the appropriate
+`--desktop-volume`. This selects the Intel observer instead of the legacy
+initializer. It requires the Pro12,1 DSDT, the completed engine audit,
+held SSD reservations, untranslated DMA and the fenced Wi-Fi function.
+Only Intel 8086:162b with Apple subsystem 106b:013f, the
+captured BAR layout and a single 2560 × 1600 RGB framebuffer at pitch
+10240 are eligible. The display observer reuses the Broadwell read
+allowlist, power-well checks and two bounded snapshots. It has no display
+register writes, forcewake, GGTT access or ownership transfer. The
+separate user-controlled brightness trial remains available.
+
+After returning to Ubuntu, check both boot and exit with
+`tools/bcm43602_inventory.py --require-pins --release RELEASE LOG`
+and `tools/intel_display_capture.py --pro121 --release RELEASE --log LOG`. Require
+status `observed`, nine temporary mappings retired, stable plane and
+transcoder state and a plausible frame count advance. The two logs
+include the same early observation. They are not distinct timing runs.
+A matching surface address establishes only a numerical relationship.
+
+Before enabling flips, verify backing and exclusivity for the original
+surface and both full-size buffers (16,384,000 bytes each). Check pipe
+routing, format, tiling, cache visibility, completion timing and original
+surface restoration. Keep firmware presentation until the full handoff
+and rollback path is qualified. Test visible tearing during motion and
+handback separately from the register observations.
+
+Ubuntu eDP EDID base block checksum passed. Preferred timing is
+268.50 MHz with 2720 × 1646 totals, 2560 × 1600 active, 59.972 Hz
+(16.675 ms per frame). Compare these totals with the active inherited
+transcoder. A 46-line vertical blank is about 466 µs. Copying the entire
+15.625 MiB surface during that interval alone would require about
+35 GB/s. Waiting for vertical blank before a full front-buffer copy
+does not guarantee a tear-free frame. Prefer a verified, hardware-latched
+surface flip with a completion check before reusing the old surface.
+
+### Native panel observation · 2026-12-15
+
+Release `e5f45115afa35e5f` on `1ceb0ec8f` returned to Ubuntu with
+matching boot and exit decodes of the same early capture. Nine display
+mappings retired, with zero register writes by the observer. Each
+snapshot completed 58 reads. The desktop exited after 346 frames.
+Package temperature fell from 64 °C early to 58 °C at exit.
+The SSD reservations held, BCM43602 remained fenced and VT-d translation
+remained off.
+
+Only primary A was active. Its source was 2560 × 1600, control
+`0x98000400` (X tiled) and stride 10240. Programmed and live offsets
+were both zero. The eDP transcoder totals were 2720 × 1646, including
+46 blank lines, matching the preferred Ubuntu timing. Over 20.070 ms
+between sample starts the frame counter changed from 579 to 581 and the
+scanline from 1286 to 1621. These are two samples of a running display,
+not a refresh-rate benchmark or evidence of synchronized presentation.
+
+The [Broadwell primary range](../intel-bdw-primary-range.md) calculation
+gives 4000 pages for the image and 128 additional translations, 4128
+entries total. The height is already a multiple of eight. The linear
+relation check correctly returned zero for this tiled plane. The
+existing Air backing observer caps the image at 1536 entries. Keep its
+identity and limit intact. Next verify the Pro's full translation range,
+fences, secondary readers and backing stability read-only. No backing
+pages, free alternative surface, ownership or page-flip authority have
+been established by this observation.
+
+Host checks passed seven display decoder tests and six primary-range
+tests, including 18,220 arithmetic cases. A synthetic fence one page
+short of the required tail and a candidate overlapping the last page
+both refused. Reader and fence fields in that test are synthetic.
+At the observed zero offset, 4128 eight-byte entries span 33,024
+bytes. A subsequent bounded observer would need eight full GGTT pages
+and only 32 entries in the ninth. Do not read the rest of the ninth
+page or assume the tail maps 128 unique physical pages.
+
+### Read-only GPU backing trial · 2026-12-15
+
+On the tearfree branch at base `29fb6d9a8`, stage `--pro121-ggtt` with
+the attended desktop volume. This opt-in extends the inherited panel
+observation with `srvros.pro121-ggtt=read-only`. The earlier display
+profile remains available. This uses the same matched apps, widgets
+and ports revisions as the panel capture.
+
+The probe requires the observed Pro route, PCI and DSDT identity,
+stable power, framebuffer aperture and full MMIO resource checks.
+It verifies the CPU translations of all 4000 framebuffer pages
+without accessing their contents. The Wi-Fi fence, SSD pins and
+untranslated state remain prerequisites. The normal SSD driver stays
+out of this RAM boot. No page flip, GGTT write, GPU submission,
+VT-d change, SSD command or live wireless request is part of the audit.
+
+Two bounded passes compare raw GGTT entries, using high/low/high reads,
+and bracket each pass with route, fence and endpoint checks. The last
+GGTT page stops after 32 entries. The image and the 128-entry
+translation tail have separate counts. The Pro's scratch array does
+not enlarge the Air's 1536-entry limit. The observer clears its raw
+comparison array and reports counts only. A stable sample may contain
+holes, aliases, noncontiguous pages, or no matching tiling fence.
+Inspect those results independently of collection success.
+
+On Ubuntu decode both logs from the matching release with
+`python3 tools/intel_display_capture.py --pro121 --require-ggtt --release RELEASE --log LOG`.
+Require nine temporary panel mappings and 34 backing mappings retired,
+zero observer writes, two passes of 12596 reads and a verified fence
+on the BCM43602. Check the 32 tiling fences for the reported number of
+matches and compare the image and tail counts with the expected span.
+Any refusal or missing receipt leaves backing unresolved. Even a complete
+sample does not establish exclusive ownership, safe reuse or permission
+to flip. The host fixture with an absent tail is synthetic.
+
+### Native GGTT observation · 2026-12-15
+
+Release `15f46730b495cded` on `6674e9df5` returned with matching boot
+and exit reports of one early inspection. Pipe A retained the X-tiled
+2560 × 1600 layout and 10240-byte stride. The two passes took 2057 and
+2053 µs, each with 12596 reads. All 4128 translation entries matched
+between passes. The 4000 image entries mapped a contiguous 15.625 MiB
+run in firmware-reserved graphics memory. The 128 extra translations
+were also present in that region. Their counts do not establish that
+they are distinct, contiguous or disjoint from the image.
+
+One X-tiling fence matched the image. All nine temporary display
+mappings and all 34 backing mappings retired. The observer performed
+zero writes. The desktop exited after 789 frames. Package temperatures
+were 65 °C early and 56 °C at exit. Both SSD pins held, AHCI stayed
+running in both samples, Wi-Fi remained fenced and translation stayed off.
+
+Keep the entire inherited surface protected. Before considering a
+second surface, determine the full active fence boundaries and exclude
+aliasing with the image, tail and other display readers. This capture
+establishes neither exclusive ownership nor space for a second frame.
+Page flipping remains disabled.
+
+### Read-only fence and second surface survey
+
+Stage with `--pro121-fences` and the desktop volume. Check the returned
+boot log with `tools/intel_display_capture.py --pro121 --require-fences`,
+the expected `--release` and `--log`. This profile retains the RAM desktop,
+AHCI pin checks and fenced BCM43602 engine inventory. It requires the
+previous display and GGTT observations on the same boot.
+
+Fence windows use 4 KiB GPU pages, first inclusive and end exclusive.
+The encoded last page is inclusive, following the
+[Linux i915 Gen6+ fence encoding](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt_fencing.c#L58-L88).
+Check all 32 slots and reject overlapping or malformed windows. Require
+one X-tiled window at zero covering the image and translation tail at
+a 10240-byte pitch. Protect its full extent, including any padding.
+
+Two bounded passes read every GGTT entry through one temporary read-only
+BAR mapping at a time. Each pass checks the original 4128 entries exactly,
+brackets the walk with endpoint, route, reader, reservation and fence
+checks and counts all present mappings of each graphics-reserved page.
+The first 65536 entries must also agree exactly between passes. Other
+entries contribute to duplicate detection only. The scan never follows a
+translation to read pixels. The time limit is 1.5 seconds per pass.
+
+A prospective range needs 4000 image pages plus 128 translations rounded
+up to 4160 pages (16.25 MiB), aligned to 64 pages. Require contiguous
+present-only mappings outside every enabled fence with exactly one
+reference per page in each pass. Exclude the first graphics page and
+the upper firmware reservation. `longest` measures an aligned run under
+these mapping constraints. A reader or auxiliary conflict suppresses
+the candidate even if such a run exists.
+
+For a complete scan, reason 0 reports a numerical candidate, 5 means
+reservation evidence was insufficient, 6 indicates reader or auxiliary
+state and 7 means no qualifying run fit. Incomplete scans include bounds
+or prerequisites (1), inconsistent observations (2), clock or budget (3),
+read failure (4) and mapping retirement failure (8). Keep the raw log on
+any refusal. All outcomes leave ownership unverified. Firmware use, CPU
+aliases, DMA exclusion, cache policy and tiled access still need separate
+proof before any reservation, write or flip. The survey alone cannot authorize scanout.
+
+### Native fence survey · 2026-12-15
+
+Release `349a099632b71372` on `ace259e1f` completed the survey. Boot
+and exit copies agree on the same early capture. Only fence 0 was
+enabled. Its X-tiled, 10240-byte pitch window covers GPU pages
+[0, 8704), or [0, 34 MiB). Protect all of it. Both walks of 1048576
+entries completed in approximately 420 ms each, with 3146026 reads per
+pass and all 4136 temporary scan mappings retired. No observer writes.
+
+The upper reservation begins 16128 pages into graphics memory. The
+longest aligned, contiguous, singly mapped run outside the fence was
+7423 pages. That exceeds the 4160-page requirement. The scan reported
+`reason=6 readers=0 aux=4 first=0`. Zero is a refusal sentinel. No start
+address was established. Compression and panel self-refresh enable bits
+were clear, but the panel self-refresh status word was nonzero. The
+observer retained only a Boolean for that word. The
+[i915 status definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr_regs.h#L97-L116)
+distinguish state, link, counters and auxiliary activity. This receipt
+cannot distinguish idle link status from a busy or error condition.
+
+Next capture the stable control and status fields and the prospective
+run bounds separately, read-only. Preserve refusal on unknown state.
+No second surface has been reserved, mapped for use or written. Hardware
+page flipping remains disabled.
+
+The desktop exited after 813 frames. Package temperature was 67 °C at
+the first sample and 63 °C at exit. Both SSD pages remained reserved.
+AHCI command list and receive engines stayed running in both samples.
+Wi-Fi stayed fenced, translation off, with no live request.
+
+### Panel self-refresh and precise range receipts
+
+The updated `--pro121-fences` observer retains its existing read set.
+Use `--require-psr` with the display validator for this revision. A complete
+scan with the Wi-Fi fence intact reports control and status after exact
+agreement before and after each of the two table walks. The decoder uses
+the [i915 eDP PSR status fields](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr_regs.h#L95-L117).
+State, link, timers, counters, auxiliary error, transmission and unknown
+bits are separate. Preserve the raw words. A nonzero status still vetoes
+the existing candidate field, even if the state field alone is idle.
+
+All ranges are half-open in 4096-byte pages. GPU offsets are relative to
+GGTT zero. Data offsets are relative to the start of graphics-reserved
+memory. No absolute physical address is emitted. The longest aligned run
+and the first 4160-page span that fits may differ. A missing range is
+`0..0`. Within the span the first 4000 pages are the image, the next
+128 are extra translations and the final 32 are alignment padding.
+These are numerical bounds even when reader or panel state blocks use.
+They do not establish ownership. No second-surface mappings, buffer
+writes, PSR transitions or page flips are enabled by these receipts.
+
+### Native panel status and range verification · 2026-12-15
+
+Release `df2beff7022ed727` on `d7562e79d` returned matching boot and
+exit copies of the same early observation. All four guard samples agreed.
+Control `0x00100001` has enable clear. Status `0x04000000` is idle with
+the link fully on under the [i915 PSR definitions](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_psr_regs.h#L24-L117).
+No error, transmission, counter or unknown status bits were set. The
+existing whole-word veto still emitted `reason=6 aux=4 first=0`. The
+link indication alone explains that veto. Keep it separate from the
+measured ranges below.
+
+| Extent | GPU pages | Graphics-reserved memory pages |
+| --- | --- | --- |
+| Inherited X fence | [0, 8704) | No physical extent inferred |
+| Longest qualifying run | [8704, 16127) | [8705, 16128) |
+| Prospective second surface | [8704, 12864) | [8705, 12865) |
+
+Both walks of 1048576 entries agreed on the aperture. Each page in the
+run was contiguous and mapped once per walk across the full table. The
+GPU span starts at the exclusive fence end and is 256 KiB aligned. Its
+4160 pages occupy 16.25 MiB including the tail and padding. Backing
+offsets are one page higher. The upper reservation starts at data page
+16128, leaving 3263 pages after the proposed span. All 9 display, 34
+backing and 4136 scan mappings retired. There were no observer writes.
+
+Both SSD pages stayed reserved, AHCI remained running in both samples
+and Wi-Fi stayed fenced. The desktop exited after 144 frames. Package
+temperature went from 64 °C to 57 °C. No visual acceptance is implied.
+Before any writes, revalidate the live layout and establish exclusive
+use, CPU alias and cache safety, DMA exclusion and correct tiled access.
+The measured offsets must never be treated as a persistent allocation.
+Page flipping remains disabled.
+
+### Temporary CPU exclusion and X tiling · 2026-12-15
+
+The updated `--pro121-fences` profile tests a **temporary CPU exclusion**
+only on the exact returned 162b layout. The whole-word PSR veto remains
+intact. The test recognizes the prior disabled, idle, link-on sample for
+a mapping denial only. It never promotes that sample to a reader grant.
+Use `--require-cpu` on both boot and exit logs. This also requires the
+earlier display, backing, fence, panel and SSD pin evidence.
+
+With interrupts excluded on the sole kernel root, check every reserved
+frame tag and walk the root separately for direct graphics RAM and the
+CPU aperture. Evaluate hypothetical PAT selectors 0 through 3 over
+both 4000-page images and their 160-page tails including alignment.
+A nonuniform, undefined or incomplete tuple is reported as 255 throughout.
+Each row gives MTRR, PAT and effective type, in that order. Stable CPU
+snapshots and matching policy across the split are required for a usable
+tuple. A matching UC tuple does not prove GPU visibility or permission
+to create an alias. On a conflict the reported selector describes only
+the first conflicting leaf, including the different PAT bit on large pages.
+
+With no aliases, the VMM guard covers all 4160 backing pages, both
+pieces of the 4160-page aperture, the nine GGTT entry pages, the fence
+register page and the primary control page in one epoch. Check and
+close repeat the real tag and mapping checks. A failed live close halts.
+Result 0 means the temporary guard closed. Results 5, 6 and 7 record
+tag, page-table walk and guard admission refusals. Treat all other
+results as incomplete. No target loads, writable mappings, persistent
+allocation, cache changes or display writes are authorized. The guard
+is gone before the desktop starts. It cannot exclude firmware or DMA.
+
+Run `make test-pro121-owner` on Linux for the synthetic layout, actual
+VMM guard, cache boundary and exhaustive tile-index checks. For a separate
+Ubuntu hardware check, build `tools/pro121_i915_tile.c` with GCC and run
+as the desktop user on this laptop. The tool uses the i915 render node
+and a new private GEM object. It never imports the firmware surface.
+On this unit the write-back view received a unique pattern in X tiles
+of 128 pixels by 8 rows. All 4096000 pixels matched through the fenced
+GTT view, all 655360 guard bytes remained intact in the raw view and
+the object closed. i915 reported no swizzle, consistent with its
+[Gen8 policy](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_ggtt_fencing.c#L544-L554).
+This test establishes address ordering under i915 using its domain
+transitions. The prospective SrvrOS span has no such fence or owner.
+
+The missing hardware step is to establish a continuous graphics-driver
+lifetime that owns the backing and protects it from other requesters.
+If there is no firmware transfer, use the
+[OS-allocated backing route](../intel-tearfree-roadmap.md#boot-ownership-decision)
+and preserve the entire inherited fence. Keep the CPU guard experiment
+separate from any binding, visibility, retirement or flip operation.
+
+### Native temporary CPU exclusion · 2026-12-15
+
+Two boots of release `26cf8c0c0134b448` on `3fd1de3c8` produced the same
+CPU, PSR, fence and DMA results. Each exit snapshot matched its own early
+observation. The graphics range remained GPU pages [8704, 12864) backed
+by graphics-reserved pages [8705, 12865). The sole-root walks found no
+aliases through either view. All 4160 backing pages were tagged reserved.
+Both guards entered, rechecked and closed with zero errors. The CPU test
+neither mapped nor accessed the proposed surface.
+
+The cache snapshots were stable. Both views, including the 160 pages
+beyond the image, produced identical hypothetical 4 KiB leaf policies.
+
+| Selector | MTRR | PAT | Effective |
+| --- | --- | --- | --- |
+| 0 | UC | WB | UC |
+| 1 | UC | WT | UC |
+| 2 | UC | UC-minus | UC |
+| 3 | UC | UC | UC |
+
+Only selector 3 met the strict all-UC condition. No leaf was installed.
+The test establishes temporary CPU exclusion and a uniform prospective
+cache policy. It leaves device visibility, firmware release, GPU and DMA
+exclusion and continuous ownership unverified. The private Ubuntu tiling
+test remains separate. Keep both writes and flips disabled. Preserve the
+inherited mappings and fence while pursuing driver-owned backing.
+
+On both boots, the original link-on PSR warning persisted with self-refresh
+disabled and idle. All observer mappings retired. Both SSD buffers stayed
+pinned on separate pages, AHCI kept running and Wi-Fi stayed fenced.
+The desktops exited after 1063 and 840 frames with no launch-owner errors.
+The final package sample was 59 °C on each boot. No visual pass is implied.
+
+### Driver-owned graphics RAM trial
+
+Stage with `--pro121-private` and the desktop volume. This is the only
+profile that adds `srvros.pro121-private=ram`. Keep the RAM desktop, SSD
+pins, fenced Wi-Fi and immutable Intel observer claim. On return use
+`tools/intel_display_capture.py --pro121 --require-private` with the
+expected release and each new boot and exit log. This requires the full
+previous display, fence, PSR, temporary guard and inventory checks.
+
+The private surface occupies 4160 new pages of general system RAM above
+4 GiB. No DMA tag or device address is assigned. The existing scanout
+memory API caps each allocation at 1536 pages. Three full-width X-tiled
+bands start at rows 0, 560 and 1120. The first two use 1400 pages each.
+The last uses 1200 image pages plus 128 translation pages and 32 padding
+pages. All boundaries fall between complete eight-row tiles. Separate
+physical allocations require a future contiguous GPU address range.
+
+The boot-only driver acquires three epoch-checked tokens and takes
+exclusive holds across two additional full GGTT passes. It rejects any
+present entry referencing any of those three ranges, including addresses
+beyond the CPU aperture. It rechecks the inherited display, live Wi-Fi
+fence, PMM tags, CPU cache snapshot and sole-root mappings. It requires
+a unique writable supervisor alias and WB MTRR, PAT and effective type
+for each complete allocation. The inherited UC graphics span stays
+untouched. A CPU borrow writes a deterministic pattern to private RAM,
+zeros the tail and padding and reads back all 4096000 pixels in physical
+tile order. A second pair of walks under fresh holds repeats the checks
+before reverse-order release. The allocator verifies the free tags.
+
+Phase 6 and reason 0 require both checkpoints, zero hits, three verified
+bands and three clean releases. Reason 1 covers allocation, 2 covers
+admission or pattern verification and 3 covers final checks or release.
+Preserve refusal evidence. Uncertain allocations stay pinned until reset.
+The host tests exercise the RAM lifecycle and mapping conflicts. Run
+`make test-pro121-private test-intel-display-backing` for those checks.
+
+This establishes the unbound RAM portion of driver startup and teardown.
+The observer cannot reset engines, claim a GGTT interval, publish pages,
+change the active plane or enable flipping. No GPU ownership or display
+visibility follows from the CPU pattern test. Future binding requires a
+live graphics owner, firmware and requester exclusion, engine retirement,
+translation invalidation, visibility and rollback evidence.
+
+### Native private graphics RAM result · 2026-12-15
+
+Release `24eeec4cca37bb81` on `12164aa27` completed phase 6 with
+reason 0. The driver created three bands totaling 4160 pages above 4 GiB,
+verified unique supervisor write-back views, checked all 4096000 tiled
+pixels and the zeroed 160-page tail and padding, then released all three
+allocations. Both private checkpoints completed two full GGTT walks,
+each checkpoint retiring 4136 temporary mappings with zero hits on the
+private pages. The driver never bound those pages or wrote GPU registers.
+
+Pipe A retained the inherited 2560 × 1600 X-tiled layout and 10240-byte
+pitch. The 34 MiB fence and idle, link-on PSR sample matched the previous
+boot. Both SSD pins held, AHCI remained running and Wi-Fi stayed fenced.
+The desktop exited after 1717 frames with three launches and three reaps.
+Package temperature was 66 °C early and 62 °C at exit.
+
+The capped exit log omitted the first 1100 bytes including the command
+line. The boot and both periodic logs were exact successive prefixes.
+The final periodic log and exit tail overlapped by 52330 identical bytes.
+Restoring the missing prefix in a separate copy reproduced the recorded
+exit marker offset. The boot, periodic and reconstructed exit decodes
+agreed on the same startup experiment. No visual acceptance is inferred.
+
+This verifies unbound RAM allocation through retirement on this unit.
+Before a device-visible test, qualify the live graphics owner and a
+disjoint GGTT interval with firmware, engine and requester exclusion.
+Keep the inherited surface pinned. A single-page bind and verified
+restore must precede any full-surface binding or hardware page flip.
+
+### One-page mapping comparison and native handoff checks
+
+Ubuntu on this unit ran the following as the desktop user.
+
+```
+cc -Wall -Wextra -Werror tools/pro121_i915_page.c -o build/pro121-i915-page
+timeout 8 build/pro121-i915-page
+```
+
+The i915 BLT engine read a 4 KiB linear source at private GPU address
+0x04000000 in one new context. A, B and A each produced the expected
+4,096 bytes in a separate cleared destination. Both sources and the batch
+compared equal after every submission. The active eDP encoder, CRTC and
+2560×1600 mode stayed the same with frame deltas 3, 3 and 3. This verifies
+functional restoration in i915's private address space. It says nothing
+about byte identity of PTEs, firmware queues or ownership across reboot.
+The batch uses Gen8 XY_SRC_COPY_BLT as in [IGT](https://android.googlesource.com/platform/external/igt-gpu-tools/+/refs/heads/android13-qpr2-s1-release/lib/intel_reg.h).
+
+On SrvrOS use the private RAM profile and validate the new capture with
+`intel_display_capture.py --pro121 --require-page --release RELEASE --log LOG`.
+Two pairs of PCI samples bracket the existing four table walks with the
+RAM holds active. Validate the Pro PCI identity and capability chain before
+reading AF status. Compare the complete samples including command/status,
+ASLS and SWSCI, keeping addresses private. A prefix failure or drift stops
+the trial with uncertain allocations retained. The slot observation counts
+zero entries beyond BAR2 coverage, outside all enabled fences, excluding
+the final table page. It follows the first such entry from pass one without
+reselection. A missing candidate is a valid negative result.
+
+The observer claim remains immutable. Even four identical empty entries at
+one address and clear transactions-pending status cannot exclude outstanding
+engine work, firmware or another DMA writer. Keep global stores disabled
+pending a same-boot owner with queue retirement, peer exclusion, display
+pinning, cache and invalidation guarantees and a verified rollback path.
+No SSD, Wi-Fi or display control changes are part of this check.
+
+### Native page observation, release `058de885dfedffa4`
+
+Boot, both periodic snapshots and exit agreed under the page and SSD pin
+validators. All four GPU PCI samples matched across 11 words. Bus mastering
+was on, AF transactions pending was clear, and ASLS and SWSCI were nonzero.
+Neither firmware inactivity nor GT ownership follows from those readings.
+
+Each of four GGTT walks found **zero** eligible all-zero entries among
+983,039 off-aperture slots (pages 65536 through 1048574). Slot 0 is the
+absence sentinel, never a proposed address. The census did not distinguish
+nonzero invalid PTEs from present scratch or other mappings. No slot was
+selected, written or restored. The X-tiled primary stayed inherited.
+Both private checkpoints retired 4,136 mappings apiece with zero aliases.
+All three bands returned to the allocator. No flip was attempted.
+
+AHCI command and receive engines stayed running in both samples with both
+pages reserved. BCM43602 command stayed at 2 with translation off and no
+live request. The 26 PCI functions matched the Ubuntu inventory. No native
+bus-master transitions occurred. The four new USB logs matched the saved
+copies and all prior file payloads apart from filesystem metadata matched.
+
+Next, classify off-aperture entries by presence, flags and repeated backing
+without dereferencing or modifying targets. Repetition alone grants no
+right to replace a mapping. Retain the ownership and rollback gates above.
+
+### Read-only GGTT population census
+
+Use the existing private RAM trial and add `--require-classification` to
+the Pro12,1 capture validator. The first watched walk saves 1,048,576 raw
+64-bit entries in 8 MiB of boot kernel BSS. Three further walks compare
+each word exactly. Sampling cannot detect a transient change between walks.
+The census adds no MMIO reads. After mapping retirement and the RAM trial,
+group the saved present entries by physical page in place and wipe the
+snapshot, including on trial failure. Never follow a PTE as a pointer.
+The capture contains aggregate counts and low flags only.
+
+For the observed single aperture fence, the following buckets must cover
+983,039 slots from index 65,536 through 1,048,574 inclusive.
+
+| Bucket | Meaning |
+| --- | --- |
+| zero | All bits clear |
+| invalid | Nonzero with the present bit clear |
+| single | Present page referenced once across the entire table |
+| uniform | Multiple references to one page with identical flag bits |
+| mixed | Multiple references to one page with differing flag bits |
+
+An unsupported present encoding above bit 38 anywhere or any observed drift
+invalidates the report. Aperture and final guard references participate in
+grouping but do not contribute to bucket totals. Cross counts interior slots
+whose backing also appears in either excluded region. Stolen counts interior
+references into the graphics reservation. Largest and flags describe the
+uniform group with the most interior slots. Longest is the longest adjacent
+run of identical present entries in the interior, even if the page has a
+different flag tuple elsewhere.
+
+A large uniform group is a possible scratch mapping. A single reference is
+occupied for planning purposes. A nonpresent entry could still be reserved.
+These observations establish neither intent nor permission to reuse memory.
+No GPU stores, SSD commands, Wi-Fi firmware or display changes are added.
+
+### Native population result, release `aca80ce5487e8178`
+
+Boot, one periodic snapshot and exit contained the same validated census.
+Four full walks of 1,048,576 entries found no word changes. Every one of
+the 983,039 interior off-aperture slots (indices 65,536 through 1,048,574)
+was present and pointed to the same page in graphics-reserved memory with
+low flags 0x001. The identical run spanned the entire interior. Zero,
+nonzero nonpresent, unknown, single-reference and mixed counts were all
+zero. No entry was changed and no ownership was granted.
+
+This is a strong scratch-page candidate. The cross count of 983,039 counts
+interior references, not additional copies. At least one matching reference
+exists in the aperture or the final guard slot. The combined count cannot
+identify which. A useful next read-only check is to count those separately,
+splitting the aperture by active image, translation tail, remaining fence
+coverage and unfenced space. Preserve the original page and all translations
+until independent ownership and rollback requirements are met.
+
+Both private checkpoints reported zero hits and 4,136 mapping retirements
+each. All 4,160 private pages returned. Both inherited AHCI engines were
+running in both samples with two pages pinned. BCM43602 command stayed at
+2 and no live request was permitted. The three saved log hashes matched USB.
+All prior USB file payloads except filesystem metadata matched. Ubuntu
+returned with brcmfmac loaded, recovery verified and no next boot selected.
+
+### Locating the shared page in the aperture and guard
+
+The private RAM trial uses the four-walk snapshot before the in-place
+classification. Require identical present words in all 983,039 interior
+slots and a target inside the graphics reservation. The observer checks
+present aperture and guard entries against that backing page and rejects
+conflicting flags. It never follows a target or publishes the physical
+address. The final slot (1,048,575) has separate present and match bits.
+A present guard can refer to a different page.
+
+Use `--require-shared` with the Pro12,1 release and log validator. The
+report gives sorted half-open GPU page ranges within the aperture and
+splits their intersections with the verified layout as follows.
+
+| GPU pages, end excluded | Interpretation |
+| --- | --- |
+| 0–4,000 | Active image |
+| 4,000–4,128 | Primary translation tail |
+| 4,128–8,704 | Remaining coverage of fence 0 |
+| 8,704–65,536 | Unfenced aperture |
+
+The validator checks the aggregate cross count against the union of the
+aperture and guard matches. It rejects overlap with the independently
+observed single-reference run [8704,16127), multiple hits in the contiguous
+image, and inconsistent, missing or truncated ranges. More than 32 runs
+invalidates the location report. Total references include the interior,
+each matching aperture slot and the guard if matched. A match gives no
+permission to borrow either a slot or the page.
+
+### Native shared page result, release `03db0ddfdb8328f9`
+
+The shared backing is active display memory. Boot, both periodic logs and
+exit carried identical validated observations from four full GGTT walks
+without drift. All 1,032,194 references had low flags 0x001.
+
+| Region | Matching GPU page indices, inclusive | Count |
+| --- | --- | ---: |
+| Active image | 0 | 1 |
+| Translation tail and remaining fence | None | 0 |
+| Unfenced aperture | 16,383 through 65,535 | 49,153 |
+| Off-aperture interior | 65,536 through 1,048,574 | 983,039 |
+| Final guard | 1,048,575 | 1 |
+
+Both primary samples showed programmed surface, live surface and offset
+zero with a progressing frame counter. At X tiling and 32 bits per pixel,
+page 0 backs pixels x=0 through 127 and y=0 through 7. Writing through any
+of these aliases could change that tile. Preserve the backing and inherited
+translations. The repeated pattern does not establish firmware intent,
+unused GPU addresses or authority to change the table. Any future mapping
+trial needs separate driver-owned backing and independently verified GPU
+address ownership, invalidation and restoration.
+
+The observer made no GPU writes. Both private checkpoints had zero hits
+and all three bands returned. AHCI command and receive engines remained
+running with two reserved pages. BCM43602 command stayed at 2 with no live
+request. Four USB log hashes matched, and prior payloads were unchanged
+apart from filesystem metadata. EFI release and recovery verified.
+
+### Proposed single-page GPU mapping protocol
+
+Scope is the Pro12,1 host model in `tools/test_pro121_mapping.c` and the
+existing Broadwell page transaction. Run `make -j1 test-pro121-mapping`.
+The test links the actual memory, display, interval, publication and boot
+page cores to process-local arrays. No native provider or boot option is
+added. The reference addresses and marker data are synthetic. The model
+preserves the observed alias boundaries only. Physical acceptance remains
+blocked at the ownership gate.
+
+**Default decision.** Keep the immutable observer. All GPU slots remain
+unavailable. The captured page is live scanout backing, including its
+aliases beyond the aperture. A driver may never write through those aliases,
+clear the shared page, remap the primary, or use the last slot as temporary
+storage. A temporary loan would change a single translation while keeping
+its old target pinned. The owner must prevent all access to that address
+other than a separately authorized readback for the entire transaction.
+
+**Required sequence before a first native store**
+
+1. Obtain an independent same-boot GPU handoff. Bind the device identity,
+   BARs, page-table root, reset epoch, display token, full inherited fence,
+   frozen front buffer and exact original PTE to one owner. Hold exclusion
+   against other writers, queued display fetches, engines, proxies and
+   firmware. Retire prior GPU work and verify peer exclusion and completion
+   of older posted writes. PCI pending clear and a stable table cannot
+   provide these guarantees. If exclusion would require stopping AHCI,
+   refuse. Keep the SSD pins, controller state and BCM43602 fence unchanged.
+2. Require a one-page hardware grant outside BAR2 and below the final
+   guard. The model uses index 65,536 only as a fixture. Register exactly
+   that granted GPU-only interval, then borrow a single child. Check the
+   original objects, parent and child serials, root and epoch on every
+   access. Retain the parent until the child returns. No permanent seed.
+3. Allocate a separate aligned 4 KiB driver page with a verifiable allocator
+   token. The existing Broadwell entry planner requires an address below
+   4 GiB. The earlier allocations above 4 GiB cannot be truncated or used
+   here. Require a normal RAM frame outside reserved, MMIO, framebuffer,
+   table and DMA spans. Prove CPU cache compatibility, unique CPU access,
+   full-table absence of physical aliases and DMA visibility. Initialize
+   every byte of private RAM with a distinct pattern, finish CPU access,
+   establish visibility and hold the original allocation through rollback.
+4. Require a separately qualified GPU reader and an independently tested
+   restoration path before exposing a writer. An aperture read cannot
+   sample a GPU-only address. Establish an immutable baseline for the
+   front tile and the selected translation. Check the exact live word and
+   the complete authority chain again immediately before each exchange.
+   No live stores are permitted by this model or by a passing host test.
+
+**Future transaction and release rules.** Use a conditional exchange of
+the exact saved word for the private translation. Order, invalidate, post
+and verify the PTE and device-visible data. Restore only from that exact
+replacement to the original 64-bit word. Repeat the invalidation, posting
+and independent GPU data checks. Compare the complete saved table and
+front tile, reconfirm the same display and retire readers before returning
+the child, owner, memory hold, allocation and display exclusion. A correct
+PTE with a stale translation is a failure. A foreign PTE must never be
+overwritten. On uncertainty keep both targets, loan and display protection
+pinned through recovery. Do not retry, free the page, resume a writer or
+attempt an unconditional rollback.
+
+The device reader is a separate dependency. It must already be able to
+sample the selected slot without needing the very mapping under test.
+Neither Ubuntu's private i915 round trip nor the mock reader supplies
+this native capability. No page flip is part of this protocol.
+
+**Host acceptance criteria.** The successful case must observe the original
+translation, the private translation and the original again through a
+separate cached-translation model, matching all 512 words each time. It
+must compare all 1,048,576 restored entries, issue exactly two simulated
+stores and two posted invalidations, then release private RAM exactly once.
+A bad reverse word, missing posting callback or reader, stale loan, pending
+peer or moved plane must produce zero stores. An uncertain store, epoch
+loss, foreign entry, stale forward or reverse translation, failed posting,
+changed guard or interior data corruption must retain the loan, display pin
+and private allocation. The injected faults affect only process memory.
+
+The next native design dependency is a read-only inventory of the GT
+submission and firmware ownership paths under a valid access guard.
+Document which paths cannot be inspected without forcewake or other
+writes. Leave them unresolved until a separate takeover design is tested.
+A quiet snapshot is insufficient to grant an interval.
+
+### Passive GT and firmware ownership audit
+
+Scope is the Pro12,1 private RAM profile, its capture decoder and this
+unit record. The previous native release `03db0ddfdb8328f9` had four stable
+PCI samples, BME set, AF pending clear and nonzero ASLS and SWSCI. The
+observer owns no GT or GPU addresses. The new check runs after the shared
+page census and RAM release. It adds no SSD, Wi-Fi or VT-d operations.
+
+Ubuntu i915 at 00:02.0 (8086:162b, revision 09, subsystem 106b:013f)
+reported these engine names, classes, instances and BAR-relative register
+bases under the card's `engine/` sysfs directory. This identifies the
+paths to cover. Linux has already taken over by this point.
+
+| Engine | Class | Instance | Register base |
+| --- | ---: | ---: | --- |
+| Render rcs0 | 0 | 0 | 0x02000 |
+| Copy bcs0 | 1 | 0 | 0x22000 |
+| Video vcs0 | 2 | 0 | 0x12000 |
+| Video vcs1 | 2 | 1 | 0x1c000 |
+| Video enhancement vecs0 | 3 | 0 | 0x1a000 |
+
+The five bases agree with `intel_engine_pages`. SrvrOS's engine census
+reads ring tail, head, start and control plus two execution-list status
+words per engine. Its guard requires an awake, pinned GT lease. Acquiring
+one can write the forcewake request register. The immutable Pro observer
+cannot supply that lease. Keep all five queues unobserved, including
+prefetch and pending contexts. A foreign wake request grants no rights.
+See [GT register prerequisites](../intel-gt-access.md) and the
+[Broadwell domain in i915](https://codebrowser.dev/linux/linux/drivers/gpu/drm/i915/intel_uncore.c.html#2228).
+
+**Firmware paths on this unit.** Ubuntu associates the device with
+`\_SB_.PCI0.IGPU`. The saved Apple DSDT (35,326 bytes) defines IGDP in
+PCI configuration space starting at 0x40. GSSE and GSES are in the
+SWSCI word at 0xe8. ASLS is at 0xfc. GPE method `_L66` can invoke
+`IGPU.GSCI`, which dispatches GBDA or SBCB and changes status and event
+fields. AINT can update panel fitting, brightness or ambient-light fields
+and signal ASLE. The 8 KiB IGDM operation region is based on GNVS.ASLB.
+Equality with PCI ASLS is unproven. The DSDT disassembly has unresolved
+external methods. These paths demonstrate possible participation, not
+activity during boot or a complete SMM/firmware inventory. No AML method
+is invoked by the check.
+
+**Native capture.** Use `--require-gt` with the Pro release validator.
+The adapter pins participating CPU display access by exclusion, checks the
+observer, identity, PCI state, root, cache, physical alias absence and
+Wi-Fi fence, and admits only two passive GT offsets (0xa188 and 0x130044).
+The existing preflight compares two request/ACK pairs and verifies stable
+ASLS/SWSCI. No engine, thread, reset or submission register is sampled.
+The optional firmware pass requires a single ACPI NVS extent containing
+the whole OpRegion and a cache-compatible read-only header page. It checks
+the signature, size, version, advertised mailboxes and two equal samples.
+Only aggregate metadata leaves the observer. A rejected firmware read is
+incomplete evidence. Uncertain mapping retirement stops the trial.
+
+**Decision.** Request/ACK and mailbox values, even if all zero, cannot
+exclude future firmware calls, seal submission ports or demonstrate
+completion of previous work. The missing prerequisites are an exclusive
+same-boot handoff, a qualified wake lease, engine and peer retirement,
+independent display and proxy exclusion, and a GPU translation reader.
+Keep the mapping protocol host-only. Leave the SSD running and the BCM43602
+fenced. Do not use a global reset, peer shutdown or a write-based wake
+trial to fill gaps in a read-only audit.
+
+### Passive GT trial return and quiet boot admission
+
+All three quiet boots of release `729900acdc5a92e4` saved exit logs. Ten
+snapshots passed the SSD pin and shared-page checks. None recorded the
+passive GT samples. The private RAM trial completed, the page observation
+was valid, and the Wi-Fi fence was held. The boot console was muted.
+`console_sync()` returns false on a muted console, so the original short
+circuit skipped display acquisition and all GT and OpRegion reads. No
+request, ACK, mailbox or engine state can be inferred from this release.
+
+The correction keeps the boot console muted. Only a presenting console
+needs a sync. Both paths still require the Wi-Fi fence, exclusive CPU
+display token and every original adapter check. A competing presenter
+blocks acquisition. Record the console mode and any admission refusal.
+The host regression uses the actual admission helper and display exclusion
+with a simulated muted console, sync failure and competing presenter.
+Require the new entry record and both result records for validation.
+
+Across the three sessions the current framebuffer retained 1,032,194
+references to its first tile. Both AHCI engines were running and both pages
+reserved. BCM43602 command stayed at 2. All ten USB hashes matched the
+copies, with no prior payload changes outside filesystem metadata. Ubuntu
+returned with the same i915 topology and brcmfmac loaded. EFI current and
+recovery verified. No new hardware ownership or write access was granted.
+
+### Native quiet GT audit, release `19e32e035da1b7df`
+
+Quiet admission succeeded. Two matching passive observations gave request
+0x00010000 (active low 16 bits clear), ACK 0 and SWSCI low word 0x8000.
+All four temporary register mappings retired. Neither these values nor PCI
+transactions-pending clear establish a wake lease. Bus mastering remained
+enabled on the GPU. No engine register reads, writes or ownership grants
+occurred. The five queue states remain unknown.
+
+The entire firmware interval passed ACPI NVS containment, but IFW_ACCESS
+with zero firmware mappings means no header or mailbox field was sampled.
+The zeros in those log columns are placeholders. This release cannot
+distinguish the exact failed mapping prerequisite.
+
+The boot log alone contains the validated early observations. Both periodic
+snapshots and exit were rolling 64 KiB tails of a longer session. Their
+overlaps matched exactly. Do not reconstruct missing early records from
+these tails. All four hashes matched USB. Both AHCI engines were running
+in both samples with two pages reserved. BCM43602 command stayed at 2.
+Ubuntu returned with identical i915 topology and brcmfmac loaded. Current
+EFI and recovery verified.
+
+### Firmware header view prerequisite
+
+The kernel requests Limine base revision 6 and retains the boot root.
+The bundled Limine protocol includes ACPI NVS in the higher-half direct
+map from revision 4. The old zero-alias condition can therefore reject
+a legitimate NVS page. Confirm the actual view during the next capture.
+For firmware alone, allow either no alias or exactly the matching supervisor
+direct map with PAT index 0 and verified write-back cache policy. Reject
+other views, extra aliases, a changed view between passes, or any walk
+failure. Keep the original direct map untouched. Only read via the existing
+bounded read-only NX temporary alias. GPU MMIO still requires zero prior
+aliases. The new `pro121-gt: view=` record reports the prior view and
+specific access refusal, without logging addresses. Even successful reads
+do not establish firmware exclusion.
+
+### Native firmware view result, release `69423eeb698a3d1c`
+
+The quiet-boot observer validated the unique supervisor write-back direct
+map of the ACPI NVS header page (view 2, refusal 0). Two matching firmware
+samples reported OpRegion major version 2 and mailbox mask 0x1f. DRDY,
+CSTS, CEVT, SCIC, ARDY and ASLC were all actually read and zero. This
+distinguishes the result from the previous inaccessible header. Both GT
+samples gave request 0x00010000 (no active low bits), ACK 0 and SWSCI low
+word 0x8000. All four register views and both firmware views retired.
+No wake request, SCI invocation, engine register read or GPU write occurred.
+
+Boot, periodic and exit logs carried identical validated startup evidence.
+These are copies of the same audit. The two samples do not establish
+continued firmware exclusion. The immutable observer has no wake lease.
+All five engine queues remain unobserved, and the shared backing still
+covers the first active tile. No mapping or flip is authorized. The next
+design step is to specify how a boot owner could obtain exclusive requester
+control, exclude firmware reentry and release a bounded wake lease before
+attempting an engine census. Preserve the SSD and Wi-Fi constraints.
+
+Both AHCI engines remained running in both samples with two pages pinned.
+BCM43602 command stayed at 2 and live requests remained disabled. The
+three USB log hashes matched, and all prior file contents except filesystem
+metadata were unchanged. EFI current and recovery verified. Ubuntu restored
+the same five-engine i915 topology and brcmfmac. GRUB reported its device
+lookup warning and an empty next_entry.
+
+### Pro12,1 illumination and idle baseline · 2026-12-15
+
+Scope is an opt-in diagnostic on the existing serialized Pro12,1 SMC
+worker and a scheduler/thermal baseline from workspace logs. Keep the Air
+profiles, GPU, fan controls and normal desktop unchanged. Retain AHCI pins
+and the firmware-free BCM43602 engine inventory. No SMC key writes.
+
+Linux exposed smc::kbd_backlight at 0 of 255 and a two-byte {lkb LKSB.
+No original command bytes were readable. The Linux LED setting alone
+cannot establish the command to restore after a firmware handoff. Leave
+F5/F6 and native SMC writes disabled. ALV0 was ten-byte {alv. With the
+sensor uncovered, covered and uncovered, the big-endian word at offset
+2 was 218, 24, 200 and at offset 4 was 90, 5, 81. The existing shifted
+level and Linux light summary stayed zero. Retain those additional raw
+words without inferring lux or changing panel brightness.
+
+Stage with --pro121-illumination and --desktop-volume. The worker checks
+LKSB metadata only after the first accepted generation and samples ALV0
+after accepted even generations through 50. It accepts only readable
+ten-byte {alv data on this profile. Each probe follows the trailing AC
+reply and retains the next fan deadline. A failed transport quarantines
+the worker. A refused ALS format ends further light sampling.
+
+This trial also opts into the existing read-only CPU power sampler.
+There is no MWAIT trial or power policy change. In the preceding GT
+session, the first 9.994 seconds between checkpoints had 98.9% idle
+ticks, 459.8 switches/s, ending at 63 C and 1307 RPM. The final 8.375
+seconds included desktop exit. No CPU energy counters were enabled then.
+Run python3 tools/pro121_illumination.py on one complete exit.log for
+intervals, worker activity and raw light data. --baseline-only also works
+for earlier logs. Power is a recent CPU package sample. It is not averaged
+over the scheduler interval. Compare worker lifetimes and light readings
+against the attended sequence before drawing conclusions.
+
+Release dfb235ce0124fe7d passed test-pro121-illumination and
+test-bcm43602-probe. The exact Q35 stage refused native SMC, CPU power
+and Wi-Fi access and completed desktop exit and clean USB unmount.
+The kernel was rebuilt with the unchanged initramfs verified against
+69423eeb698a3d1c. Native lighting and CPU power results remain pending.
+
+### Native illumination returns · dfb235ce0124fe7d
+
+Two separate sessions saved boot, both periodic logs and exit. All eight
+files matched USB. The strict BCM43602 pin decoder agreed across all four
+copies in each session. Both AHCI reservations held and Wi-Fi stayed
+fenced. Both SMC workers quiesced with zero reported fan failures.
+The first desktop logged a surface-copy close after a close request and
+the child exited with status zero. The second recorded one policy-rejected
+tap. These observations do not establish general desktop acceptance.
+
+LKSB reported two bytes, type {lkb and flags 0x50 on both boots. There
+is no readable original command. Keep native writes disabled. ALV0
+reported ten bytes, type {alv and flags 0xd0. Offset 2 stayed at 147
+for the first 15 samples. The second session recorded 18 readings,
+145 dropping through 63 to 53 and recovering to 137. Accept raw response
+only. The existing shifted summary cannot distinguish these conditions.
+
+The second session's first two ten-second intervals had 98.9% and 99.3%
+idle ticks. One-second package samples at their ends were 5965 and
+5884 mW at 60 and 59 C. The later interval dropped to 70.7% idle.
+The fan fell from 6199 to 5855 RPM. These short runs with a fast fan
+do not establish steady-state cooling. Over the second session xhci-hid
+had 3912 timeout wakes and zero sampled ticks. Measure before changing
+polling or drawing energy conclusions. No power or fan policy changed.
+
+### Pro12,1 keyboard control, ambient readings and USB activity
+
+Opt-in Pro keyboard trial using the shared Air6,2 keyboard service after
+exact Pro qualification. The operator selected off on normal exit after
+use. Observe xHCI event work without delaying shared storage completions.
+Expose raw ambient readings to System. No SSD, Wi-Fi or fan policy change.
+
+Build build/kernel/srvros.elf and build/pro121-keys/initramfs.tar and
+stage with --pro121-keys --desktop-volume VOLUME. This separate profile
+uses srvros.smc=pro121-keys. It requires the existing Pro firmware and PCI
+match, one active fan and two-byte LKSB metadata with attributes 0x50.
+The server admits F5 and F6 only, without the Air slider. F5 first sets
+an explicit zero since no preboot command is readable. Commands use the
+shared serialized writer, 16-step increments capped at 255 and a zero
+second byte. Pending requests can merge. On normal exit a nonzero level
+is sent back to zero. No key use requires no write. An interrupted boot
+or a quarantined transport cannot guarantee that outcome. The hardware
+has no readback, so observe the keyboard while testing.
+
+System > Sensors exposes the 16-bit ALV0 word at offset two via the
+existing 72-byte status, guarded by SRV_SMC_AMBIENT_VALID and a three
+second expiry. Continuous sampling is specific to the keyboard profile.
+The raw reading does not apply a brightness policy.
+
+The prior 3912 xhci-hid timeouts in roughly 39 seconds agree with a
+one-tick wait. usb-hotplug runs every five ticks. The synchronous desktop
+also uses a one-tick sleep even on quiet hardware-trial iterations. Use
+tools/pro121_illumination.py EXIT_LOG --keys for the attended sweep and
+counter checks. A pass without events can still serve repeat, hub and
+endpoint work. A quiet desktop loop is a candidate for event-driven
+waiting. Neither counter measures hardware sleep residency. Timings
+remain unchanged pending input and USB completion tests.
+
+Local pair uses SrvrApps c05b5ca, SrvrUI 4c05fc0 and SrvrPorts 6c30b9a.
+Release dffdd0db44fb0b48 passed test-pro121-illumination,
+test-bcm43602-probe, System, GUI and targeted xHCI integration-lifecycle,
+pro121-trackpad and uvc-adapter checks. The full xHCI suite was stopped
+during unrelated radio tests to limit host heat. Q35 refused unsupported
+hardware and passed desktop System and Settings, exit and USB checks.
+Native LED behavior, ambient UI and poll attribution remain pending.
+
+### Native keyboard and ambient returns · dffdd0db44fb0b48
+
+The operator confirmed visible keyboard brightness control and live
+ambient updates. Both sessions matched LKSB and quiesced without write
+errors. There were 13 increases and 13 decreases to peak 112 in the first
+and 8 each to peak 128 in the second. Three additional F5 requests at
+zero returned the limit result. Both reached zero through F5 before exit.
+The strict --keys check correctly failed its automatic-off requirement
+on both (auto_off=0). Leave the keys visibly lit on a future normal exit
+to verify automatic off. No acceptance of the untested upper range.
+Second-session ALV0 changed from 137 to 35 and 29 then 141 and 142.
+
+Only 9 of 1545 and 14 of 2875 xHCI passes drained no event. All 1803
+and 4283 events were transfer completions. This does not establish the
+endpoint or whether the payload changed. Keep the shared poll period.
+Desktop quiet sleeps were 1338/1499 and 1679/2628. Evaluate the existing
+event-driven desktop wait first, with input latency and exit checks.
+These counts measure opportunities only. End package temperatures
+were 59 and 69 C. All seven new log hashes matched USB. The strict
+pin decoder agreed within each session, both SSD reservations held and
+BCM43602 remained fenced. Only prior filesystem metadata changed.
+EFI current and recovery verified. Ubuntu returned with no pending boot.
+
+### Event-driven desktop trial · Pro12,1
+
+Scope is an opt-in desktop wait comparison against dffdd0db44fb0b48.
+Reuse the keys trial, its compact app set, CPU power samples and USB
+audit. Leave xHCI, SSD reservations and Wi-Fi fencing unchanged.
+
+Build build/kernel/srvros.elf and build/pro121-keys/initramfs.tar.
+Stage --pro121-events with --desktop-volume. The keys boot configuration
+gets one extra srvros.pro121-wait=events token. The launcher selects the
+new compositor argument only on that trial. The original keys image and
+ordinary desktop behavior remain available. Keyboard light control still
+requires F5 to establish off before F6, and turns off on normal exit.
+
+On a quiet iteration gui_server_wait(10) blocks until keyboard, pointer,
+client queue readiness or the housekeeping deadline. The kernel checks
+again during scheduler registration. Keep the original one-tick sleep
+after paints, during active input, while handling outstanding client or
+background work, and on error. The ten ticks bound the requested timeout,
+not the scheduling delay before userspace resumes. Check the exit log
+with tools/pro121_illumination.py EXIT_LOG --events. A longer idle poll
+gap is expected. Check interaction timing and the operator's experience
+separately. The F5/F6 sweep check remains optional.
+
+### VM comparison · dffdd0db44fb0b48 and 0b8effc6810fec23
+
+Using the second to third checkpoint in each Q35 run (about ten seconds
+idle after Help opened), desktop bootstrap timeout wakes and switches
+each dropped from 98.91/s to 9.99/s. Total scheduler switches were
+427.6/s and 337.5/s. xhci-hid stayed at 99.11/s and 98.91/s, and
+usb-hotplug at 19.84/s and 19.78/s. These are CPU0 thread counters.
+No claim about physical package energy or hardware wakeups follows.
+The new run had 67 ready returns, 276 timeouts, zero errors and a longest
+elapsed wait of 11 ticks including dispatch. Both ran pointer motion,
+keyboard input, System, Settings, saved exit and clean workspace unmount.
+Four pointer samples per run measured mean consume-to-final-blit times
+of 556 and 1268 microseconds respectively (maxima 757 and 2847). These
+exclude waiting for input and display scanout. Native latency and energy
+remain pending. Host test-pro121-events and test-bcm43602-probe passed.
+
+### Additional keyboard trial return · 2026-12-16
+
+EFI and the new session both identified dffdd0db44fb0b48. The operator
+reported the desktop looked good. The strict keyboard decoder confirmed
+a nonzero peak of 144, nine increases, two decreases, one automatic off
+command, zero write errors and clean quiescence. Four F5 presses at the
+lower limit were refused. Visual confirmation of shutoff was not explicit.
+Boot inventory passed the SSD pin and Wi-Fi fence checks. All four new
+logs matched. The later snapshots had rolled past the boot inventory.
+The original desktop had 6055 quiet sleeps out of 8916. In the interval
+from 63.22 to 73.22 seconds bootstrap recorded 1000 timer wakeups.
+The event-driven release 0b8effc6810fec23 still awaits a native boot.
+
+### Event desktop idle investigation
+
+The attended 0b8effc6810fec23 run returned with responsive input, 228 ready
+events, 456 timeouts and zero wait errors. The next local scope is the
+Pro12,1 events desktop and its workspace diagnostics only. Pair the existing
+read-only Broadwell samples with scheduler and energy checkpoints. Keep the
+matched apps, HLT policy, USB schedule, inherited SSD reservations and BCM43602
+fence unchanged. This work does not depend on the other machines' display or
+network trials.
+
+Run `python3 tools/pro121_residency.py SESSION_DIRECTORY` on the four
+collected logs from a single verified boot. Use `--legacy` only for records
+predating workspace-idle. Duplicate rolling checkpoints collapse by timestamp.
+Package watts use wrapped 32-bit energy deltas over the power sample interval.
+Active MHz is the CPU0 APERF/MPERF ratio times nominal MHz. Hardware residency
+uses the outer TSC brackets, separately for the CPU0 core (C3/C6/C7) and
+package (C2/C3/C6/C7). Unaccounted time cannot identify C0 or C1. Scheduler
+idle ticks cover checkpoint times, which can differ slightly from sample times.
+
+The 0b8effc6810fec23 return from 12.88 to 42.88 seconds showed 99.3%
+scheduler idle in each window, 6.046, 6.042 and 6.041 W package power and
+61–62 °C. The earlier dffdd0db44fb0b48 return at 63.22–73.22 seconds
+showed 99.2%, 5.863 W and 56–57 °C. Different temperatures and workloads
+preclude attributing a power change to event waiting. Neither run has
+periodic hardware residency evidence. For the next trial keep AC, brightness
+and USB topology fixed and leave Help untouched for 40 seconds.
+
+### Read-only CPU0 entry and firmware audit
+
+The 00bcc0093b3f96a4 return recorded 99.3% scheduler idle and 5.846 W
+package power over 30 quiet seconds. All seven raw counters were zero at
+every checkpoint, with no rejected samples. Next scope is the events
+desktop workspace logger and host CPU capture decoder. Reuse the shared
+Broadwell read-only capture to check HLT entries/returns, firmware limits
+and CPU0 topology. No secondary CPU launch, MWAIT trial, policy writes,
+USB timing changes, SSD operations or Wi-Fi enablement.
+
+After confirming the release, USB session, SSD pins and Wi-Fi fence, select
+a quiet interval using the worker and scheduler records. Run
+`python3 tools/pro121_hlt.py SESSION/exit.log START_US END_US` with monotonic
+microseconds. The bounded capture keeps up to 24 samples at least five
+seconds apart. The decoder requires at least ten seconds of paired coverage
+within the chosen interval. Use a 40-second hands-off period after Help
+opens and exit promptly after a brief input check. Reject missing, mismatched
+or overflowing captures. Report any configuration changes and unknown topology.
+The entry counts cover the CPU0 scheduler only. Firmware limits describe
+configuration, and CPUID reports addressable topology. Neither shows the
+current state of other hardware threads or how long CPU0 slept.
+
+Native release 783169ef80ac5665 (367972d10, apps c05b5ca) returned
+session 000662c499af0709-00 with ten retained samples, no overflow and
+zero desktop wait errors. Between 14.380 and 50.379 seconds CPU0 recorded
+3,579 entries and 3,579 returns at 5.919 W package power. All seven deep
+residency deltas were zero. The final total includes one outstanding HLT
+at stop. E2 stayed 0x408 (limit C10), APIC and miscellaneous configuration
+were unchanged. CPUID describes two cores with two threads each. Remote
+thread state and the reason for absent deep residency remain unknown.
+SSD buffer pins and the Wi-Fi fence passed the inventory check.

@@ -302,7 +302,7 @@ class InstallTests(unittest.TestCase):
                 boot.stage(**opts)
 
     def test_ordinary_air61_home(self):
-        for name in ("limine-binary/BOOTX64.EFI", "air61-desktop/srvros.elf",
+        for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
                      "air61-home/initramfs.tar", "kernel/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -319,9 +319,14 @@ class InstallTests(unittest.TestCase):
             cfg = (stage / "limine.conf").read_text()
             self.assertEqual("srvros.desktop=session" in cfg, selected)
             self.assertEqual("srvros.hsw-bind=two-private" in cfg, selected)
+            self.assertEqual("srvros.air61-services=home" in cfg, selected)
             self.assertNotRegex(cfg, r"hsw-client=drag|hsw-session=home")
             if selected:
-                self.assertEqual((stage / "srvros.elf").read_text(), "air61-desktop/srvros.elf")
+                self.assertEqual((stage / "srvros.elf").read_text(), "air61-services/srvros.elf")
+                self.assertEqual(m["config_version"], "ram-usb-v2-air61-home-37d8c5d0")
+                old = boot.limine_config(release,"ram-usb-v1-air61-home-37d8c5d0")
+                self.assertIn("srvros.desktop=session srvros.air61-services=home",cfg)
+                self.assertEqual(cfg.replace(" srvros.air61-services=home",""),old)
                 self.assertEqual((stage / "initramfs.tar").read_text(), "air61-home/initramfs.tar")
 
     def test_ordinary_air_desktop(self):
@@ -2847,6 +2852,82 @@ class InstallTests(unittest.TestCase):
                                        'srvros.desktop-release='+release+' srvros.sensors=cpu srvros.smc=read-only'))
         with self.assertRaises(ValueError):
             boot.stage(desktop_volume='6ada85bb',desktop_sensors=True)
+
+    def test_basic_pro121_display(self):
+        for conflict in ('pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_display=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_display=True)
+            version='ram-usb-v1-pro121-display-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
+    def test_basic_pro121_private(self):
+        for conflict in ('pro121_fences','pro121_ggtt','pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_private=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_private=True)
+            version='ram-usb-v1-pro121-private-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only srvros.pro121-fences=read-only srvros.pro121-private=ram',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
+    def test_basic_pro121_fences(self):
+        for conflict in ('pro121_ggtt','pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_fences=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_fences=True)
+            version='ram-usb-v1-pro121-fences-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only srvros.pro121-fences=read-only',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
+    def test_basic_pro121_ggtt(self):
+        for conflict in ('pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_ggtt=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_ggtt=True)
+            version='ram-usb-v1-pro121-ggtt-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
 
     def test_basic_pro121_power_profile(self):
         for kwargs in ({}, {'desktop_volume':'6ada85bb','desktop_audio':True},

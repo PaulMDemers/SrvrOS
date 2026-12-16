@@ -1,7 +1,7 @@
 # Filesystem drivers
 
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
-The registry includes exFAT and read-only FAT12, FAT16 and FAT32. Lookup, directory enumeration and
+The registry includes exFAT, FAT12, FAT16, FAT32 and ext2. Lookup, directory enumeration and
 ordinary reads still use VFS nodes. User programs keep their syscall numbers,
 stream tokens, mount snapshot layout and paths.
 
@@ -25,6 +25,7 @@ unmount /sd
 | `mount` | List ready volumes with source, write status and any retained file count and allocation unit. Listing does no disk I/O. |
 | `mount sd0 /sd` or `mount auto sd0 /sd` | Request automatic identification and normal driver admission. |
 | `mount exfat sd0 /sd` | Select exFAT explicitly. An unknown name fails without trying another driver. |
+| `mount -w fat16 usb0 /vol` | Request a writable FAT mount. Requires an explicit FAT type and fails if writable admission is unavailable. |
 | `df` or `df /sd/path` | Report total and available blocks, bytes per block and current mode for all volumes or the volume containing a storage path. Installed namespace aliases resolve to their backing volume. |
 | `fsck` or `fsck /sd` | Run each ready volume's diagnostic or check one exact mountpoint. Unsupported checks are reported. No repair is requested. |
 | `sync` | Write back process files and flush block devices. Either failure makes the command fail. |
@@ -42,7 +43,109 @@ Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
 the workspace owner's sync, unmount and write-disable sequence. Use
 `workspace mount UUID` to activate a workspace.
 
-## Read-only FAT media
+## Ext2 media
+
+Use automatic detection or name the driver explicitly. For example, on a
+device containing an ext2 filesystem, run
+
+```text
+mount ext2 usb0 /vol
+df /vol
+ls /vol
+cat /vol/README
+unmount /vol
+```
+
+Both normal and removable mounts are read-only, including on write-enabled
+devices. The driver provides no repair, stream, boot-image or workspace
+hooks. The mount snapshot reports `SRV_MOUNT_EXT2` and sets
+`SRV_MOUNT_READONLY` for read-only mounts. Free blocks come from the volume.
+Available blocks are zero unless the mount accepts writes.
+
+The driver accepts clean revision 0 and 1 filesystems with 1, 2 or 4 KiB
+blocks. See the [ext2 layout reference](https://cdn.kernel.org/doc/html/latest/filesystems/ext2.html)
+for the on-disk structures. It reads regular files, nested directories, hard-linked names
+and sparse files using direct, single-indirect and double-indirect blocks.
+Names are case-sensitive. The VFS presents synthetic metadata,
+including separate VFS nodes for names sharing an ext2 inode. It does not
+import Linux permissions, ownership, timestamps or extended attributes.
+
+Admission checks group layout, allocation bitmaps for referenced objects,
+block ownership, directory records, parent links and link counts before
+publishing the tree. A failed read or inconsistent tree aborts the mount.
+These checks cover reachable entries and do not replace an offline
+`e2fsck`. The driver declines journaled filesystems, extents, unsupported
+features, indexed directory inodes, external attribute blocks, symbolic
+links, special files and names containing control bytes. Encountering any
+of these in the reachable tree refuses the entire mount.
+
+Each mount supports at most 1,024 block groups, 4,096 nodes, 16 MiB of
+directory data, 1,048,576 mapped logical blocks including holes and 64 MiB
+per file. The mountpoint must fit in 159 bytes and complete paths must fit
+in 1,023 bytes. The four-volume budget is shared across all drivers.
+
+### Opt-in ext2 writes
+
+Use a disposable volume on a device with writes enabled and reliable parent
+flushes. Mounting alone does not modify the disk.
+
+```text
+mount -w ext2 usb0 /vol
+write /vol/Note.txt hello
+sync
+unmount /vol
+```
+
+Writable admission additionally requires Linux-format inodes, a primary
+superblock, a device block size of at least 512 bytes dividing the filesystem
+block size, consistent group and superblock counts, and no unaccounted blocks
+or inodes. The driver refuses mutations of immutable and append-only inodes.
+Only root-owned creation requests are supported. There is no chmod, chown
+or general metadata writeback.
+
+Root can create, overwrite, truncate and unlink regular files, create and
+remove empty directories and rename files or entire directory trees within
+one mount. Updating a hard-linked file updates all its names.
+New names reuse directory slack or grow a directory up to 12 direct blocks.
+Existing larger directories may use available slots. A whole-file rewrite
+requires free space for the entire replacement and its indirect blocks.
+Writing a sparse file materializes its holes.
+
+A regular file can replace a regular file. A directory can replace an empty
+directory. Replacement reuses the destination record and drops only that
+name of the displaced inode. Renaming two names of the same inode succeeds
+without changing either name. The rename syscall supports replacement.
+The desktop file-change operation continues to refuse occupied destinations.
+
+Directory moves update `..` and both parent link counts as needed. VFS nodes
+keep their identities and receive new paths together. A writable mount
+reserves 1,024 bytes per node for these paths. Moves reject busy subtrees,
+type mismatches, nonempty target directories, cycles and any move that would
+make a descendant path too long. The destination is flushed before the
+source name is removed. Displaced blocks are released only after both steps.
+
+**After an interruption or write error, inspect the volume offline with
+`e2fsck` before reuse.** The driver flushes a dirty superblock before changing
+the volume. It persists new data and allocation records before publishing
+references, retires old storage after the switch and flushes the clean state
+last. A failed write or barrier stops further file I/O on the mount. Ext2 has
+no journal here. Power loss can leave orphaned allocations, stale counts or
+both names of a move on disk. There is no automatic recovery.
+
+Run `tools/host-env.sh make test-ext2 test-ext2-write` with e2fsprogs installed. The tests
+build disposable filesystems, verify them with `e2fsck -fn`, then check
+readback, error cleanup and unchanged read-only disk hashes. Writable tests
+also use `debugfs`, check remounts and inject write and flush interruptions.
+With a staged ISO tree, run the following to exercise the rename syscall
+and a write-enabled USB device with an exFAT system in QEMU. The smoke
+test adds its guest program to a temporary copy of the initramfs.
+
+```sh
+tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf
+tools/host-env.sh python3 tools/ext2_volume_smoke.py
+```
+
+## FAT media
 
 Use `mount usb0 /vol` for automatic selection or specify `fat12`, `fat16` or
 `fat32` between `mount` and the device. The explicit format must agree with
@@ -50,23 +153,34 @@ the data cluster count computed from the BIOS parameter block. See section 3.5
 of the [Microsoft FAT specification](https://www.scs.stanford.edu/~zyedidia/docs/_other/fat.pdf)
 for the FAT type calculation. A volume label is never used to choose a driver.
 
-This first implementation accepts ordinary and removable block mounts. It
+The driver accepts ordinary and removable block mounts. It
 supports fixed FAT12/16 roots, FAT32 root chains, nested directories, empty and
 fragmented files, ASCII 8.3 names, and checksum-matched VFAT long names decoded
-to UTF-8. Use the displayed spelling for lookups. The VFS exposes one name per
-entry. A malformed or oversized long name falls back to the short name when
-possible. Legacy OEM code pages and case-insensitive lookup are outside this
-version.
+to UTF-8. The VFS exposes the stored spelling of each name. On read-only
+mounts a malformed or oversized long name falls back to the short name when
+possible. Legacy OEM code pages remain unsupported.
+
+Within a FAT mount, lookup, creation and rename comparisons use Unicode 17
+default full case folding. For example, `Straße` and `STRASSE` refer to the
+same entry. Mountpoint spelling is exact. Folding does not apply Unicode
+normalization or locale-specific Turkic mappings. Mounts reject ambiguous
+folded names. External FAT implementations may use different comparisons.
+
+The generated table uses the common and full mappings from
+[Unicode CaseFolding.txt](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt).
+To reproduce it, run `python3 tools/generate_fat_fold.py CaseFolding.txt`
+and redirect stdout to `kernel/src/fs/fat_fold_data.inc`. The generator checks
+the source digest. Ordinary builds and tests work offline.
 
 The driver validates volume bounds, table capacity, mirrored copies or the
 selected FAT32 active table, and cluster ownership before publishing nodes.
 It rejects cycles, shared clusters and file chains inconsistent with their
 length. Validation covers reachable objects and does not repair lost chains.
-Allocation counts come from the retained table. `df` reports zero available
-blocks because files cannot be written. Driver-specific `fsck` and stream
+Allocation counts come from the retained table. On read-only mounts `df`
+reports zero available blocks. Driver-specific `fsck` and stream
 handles are unavailable. Use VFS whole-file reads such as `cat`.
 
-The shared four-volume budget includes exFAT. Each FAT volume supports up to
+The shared four-volume budget includes exFAT and ext2. Each FAT volume supports up to
 4,096 nodes including its root, 65,536 scanned directory slots, a 16 MiB
 allocation table and 64 KiB clusters. Whole-file reads are limited to 64 MiB
 and available heap. A mountpoint must fit 159 bytes, a component 255 bytes and
@@ -74,9 +188,132 @@ a full VFS path 1,023 bytes. The filesystem has no trusted local account
 metadata, so the access guard denies non-root access. Boot, installed root and
 managed workspace selection remain exFAT-specific.
 
-The USB manager enables write callbacks only for a driver that opts in.
-FAT drivers never request them, even on a write-capable device. The existing
-exFAT driver retains its own write admission, quarantine and recovery rules.
+### Opt-in FAT writes
+
+Automatic USB insertion and ordinary FAT mounts stay read-only. For a disposable
+volume on a device already enabled for writes, use the matching type, for example
+
+```text
+mount -w fat16 usb0 /vol
+write /vol/NOTE.TXT hello
+sync
+unmount /vol
+```
+
+The device must support writes and parent flushes. Its block size must be at
+least 512 bytes and divide the FAT logical sector size evenly. For example,
+a 4096-byte FAT sector can span eight 512-byte device blocks. Admission
+requires one allocation table or two matching mirrored tables, no unclaimed
+allocated clusters, valid long-name sequences and clean FAT16/32 status.
+FAT32 requires matching full boot sectors at 0 and 6 with FSInfo at 1 and 7.
+A single FAT32 table may explicitly select table zero. A two-table volume
+with mirroring disabled remains read-only.
+The switch leaves device policy and exFAT admission and recovery unchanged.
+
+Root can create, overwrite, truncate and delete regular files, create and
+remove empty directories, and rename files or whole directory trees within
+one mount. A regular file can replace another regular file. A directory can
+replace an empty directory. Replacement retains the destination spelling and
+short alias and reuses its directory slots, including in a full fixed root.
+The source inode follows the move. New destinations and case-only renames
+need a separate run of slots. The desktop's guarded file-change operation
+continues to refuse an occupied destination. Use the rename syscall for
+replacement.
+Moving into a descendant or moving or deleting a busy tree is refused.
+The driver updates the parent link on a directory move. Subdirectories and
+the FAT32 root grow on demand. The FAT12/16 root has a fixed slot count.
+
+The driver stores simple names in 8.3 form where possible. For mixed case, spaces and longer names it writes
+VFAT UTF-16 entries and a checksum-linked numbered short alias. Components
+may contain up to 255 UTF-8 bytes. Trailing spaces, trailing periods, invalid
+UTF-8 and FAT-reserved characters are rejected. Read-only attributes
+are honored. POSIX metadata persistence and stream handles remain unsupported.
+Timestamps are not updated.
+
+Whole-file writes need enough free space for a separate replacement chain
+and are limited to 64 MiB. A failed mutation or barrier stops further file
+I/O on the mount. Unmount and check the result before retrying.
+
+### Recovery on existing FAT volumes
+
+Use the usual explicit writable mount, for example `mount -w fat16 usb0 /vol`.
+SrvrOS automatically journals FAT12, FAT16 and FAT32 changes on volumes
+that pass writable admission and have at least 32 clusters. Logical sector
+sizes of 512, 1024, 2048 and 4096 bytes work with one or two FATs.
+No formatting, boot sector edits, permanent file or free root directory slot
+is needed for the journal. Automatic USB mounts remain read-only.
+
+**After an interruption, open the volume in SrvrOS first.** Until recovery
+finishes, keep other writers and repair tools away. They may reuse free
+clusters holding a pending transaction or interpret partially applied changes
+as corruption. FAT16/32 clean bits do not indicate journal status. Keep a backup.
+
+For each operation the driver chooses clusters free both before and after
+the change. The first sector of one of 32 candidate clusters holds two
+checksummed copies of the `SRVRC002` commit record. Eight candidates are at
+the end of the data area and 24 are distributed across the rest. This lets
+the driver locate a pending transaction even when the FAT copies disagree.
+The index and paired sector images use up to 28 runs of free sectors, excluding
+all candidate first sectors. Changing N metadata sectors needs 2 + 2N sectors
+of journal space in addition to new payload and directory space. If no
+candidate is free or the first-fit layout cannot fit, the driver refuses
+the change before committing metadata. Remount before trying again.
+
+All journal addresses count logical sectors. The boot checksum, index and
+before/after images cover whole sectors, including bytes past the first 512.
+Each half of the marker sector starts with a 256-byte record followed by zero
+padding. Either copy can survive a half-sector write or clear. On single-FAT
+media the journal protects the only table during a transaction. It cannot
+reconstruct independent damage to that table after the journal is cleared.
+
+### Optional fixed journal
+
+For a dedicated image with reserved journal space, run
+
+```sh
+python3 tools/mk_journal_fat.py --fat 32 --kib 40960 work.img
+```
+
+The tool also accepts `--fat 12 --kib 1440` and `--fat 16 --kib 16384`. It
+requires dosfstools and refuses to overwrite an existing path. The formatter
+reserves at least 256 sectors of 512 bytes each. The `SRVRJ001` OEM identifier
+and descriptor at sector 8 bind the format to the boot sector. Sector 9 holds
+two copies of a checksummed commit record, sector 10 holds destination sector
+numbers and sectors 11–250 hold before and after images.
+
+### Recovery for both journal layouts
+
+| Monitor result | Meaning |
+| --- | --- |
+| `journal=clean` | No committed operation needs recovery. |
+| `journal=pending-read-only` | A normal mount presents the committed view without writing to disk. |
+| `journal=replayed` | An explicit writable mount applied and flushed the committed changes and cleared the marker. |
+
+To persist pending recovery, unmount the read-only view, then request the
+matching type on a write-enabled device, for example `mount -w fat32 usb0 /vol`.
+After a failed operation, unmount and remount to check its result before retrying.
+A commit can survive even if the caller received an I/O error.
+
+The journal covers file creation, replacement, truncation and deletion,
+directory growth, creation and removal, and renames including moves between
+parents and replacement of existing destinations. New payloads and initialized
+directory clusters occupy unreferenced space until commit. Each transaction
+can change at most 120 distinct metadata sectors, including every FAT copy.
+An oversized transaction fails before commit and quarantines the mount.
+Old names and metadata can remain in journal storage after the marker clears.
+
+The driver flushes payloads and journal contents, publishes
+and flushes the marker, applies and flushes the metadata, then clears and
+flushes the marker. Repeating the application yields the same result.
+
+Before replay, SrvrOS checks the record, checksums, current sector contents,
+all present allocation tables, allocation graph and directory tree using the proposed view.
+Every destination must be consumed by the metadata walk. Unrecognized damage
+or conflicting records cause mount refusal. Preserve a copy for offline
+inspection in that case. Checksums detect corruption and provide no authentication.
+The protocol assumes exclusive access and a device that honors flushes. Tests
+cover complete writes and half-write interruptions. Arbitrary media corruption
+and controllers that lose previously flushed data remain outside the guarantee.
 
 ## Mounting a volume
 
@@ -104,6 +341,7 @@ exFAT driver retains its own write admission, quarantine and recovery rules.
 | `FS_CLEAN` | Refuse recovery requirements and avoid writes during admission |
 | `FS_AUTHENTICATED` | Also require complete validated metadata for the installed root |
 | `FS_REMOVABLE` | Existing portable media rules and removable write restrictions |
+| `FS_REQUIRE_WRITE` | Rejected by exFAT. Only the FAT family supports this explicit policy. |
 
 An unsupported or failed admission must fail without retrying a weaker policy.
 The exFAT driver retains boot-region selection, allocation, sidecars, dirty
@@ -143,8 +381,22 @@ The dispatcher keeps no second copy of the mount table.
 
 For FAT fixtures install dosfstools, mtools and exfatprogs. Run
 `tools/host-env.sh make test-fat` for generated images and malformed variants.
-With a built ISO tree, run `tools/host-env.sh python3 tools/fat_volume_smoke.py`
-for USB mount, read, write-refusal, exFAT check, sync and remount in QEMU.
+It includes `test-fat-fold`, which compares the folding iterator across all
+Unicode scalar values against the digest of the Unicode 17 mapping list.
+Run `tools/host-env.sh make test-fat-write` for mutation, external readback,
+write and flush failure injection and interruption at whole callback boundaries.
+Run `tools/host-env.sh make test-fat-recovery` for journal interruptions,
+read-only views, repeated recovery and corruption refusal on both layouts.
+Ordinary images exercise all four logical sector sizes with one and two
+tables, plus full disks and fragmented free space on 512-byte mirrored media. With a built ISO
+tree and the recovery host driver, run
+`tools/host-env.sh python3 tools/fat_recovery_smoke.py --ordinary` for interrupted
+replacement on stock FAT volumes over emulated USB. Add
+`--sector 4096 --copies 1` to replay a single-table 4 KiB transaction on a
+512-byte USB block device. Omit all three options to
+exercise the fixed journal. With a built ISO tree, run `tools/host-env.sh python3 tools/fat_volume_smoke.py`
+for QEMU USB read-only hash checks, explicit writes, sync, remount, exFAT
+checks and host verification with `fsck.fat` and `mtype`.
 
 Run `tools/host-env.sh make -j2 test-filesystem test-exfat-metadata-restore
 test-file-stream test-process-writeback test-usb-retire-block`. The dispatcher

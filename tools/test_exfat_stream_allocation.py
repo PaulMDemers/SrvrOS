@@ -9,7 +9,7 @@ ROOT=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output',type=Path,default=ROOT/'build/review/exfat-stream-allocation')
 a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-sources=['tools/exfat_stream_driver.c','kernel/src/fs/exfat.c','kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/fs/fat.c', 'kernel/src/vfs.c','kernel/src/autotest_storage.c']
+sources=['tools/exfat_stream_driver.c','kernel/src/fs/exfat.c','kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/fs/fat.c', 'kernel/src/fs/ext2.c', 'kernel/src/vfs.c','kernel/src/autotest_storage.c']
 deps=sources+['kernel/src/fs/exfat_stream.inc',__file__]
 hashes={n:hashlib.sha256(Path(n).read_bytes()).hexdigest() for n in deps}
 drivers={};record=dict(status='RUNNING',cases=[],commands=[])

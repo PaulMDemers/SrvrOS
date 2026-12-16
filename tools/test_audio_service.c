@@ -11,6 +11,7 @@ static bool stop_ok=true,start_ok=true,position_ok=true,jack_ok=true,jack_mock_p
 static unsigned starts,stops,wakes;
 static char jack_receipt[128];
 void console_printf(const char *format,...) {
+    if(!strncmp(format,"pro81-audio: ",13)) return;
     assert(!strncmp(format,"audio-jack: ",12));
     va_list args;va_start(args,format);
     unsigned present=va_arg(args,uint64_t),output=va_arg(args,uint64_t);
@@ -30,6 +31,82 @@ bool hda_core_position(struct hda_core *h,uint32_t *value) { *value=dma_position
 bool hda_codec_mute(struct hda_codec *c,bool mute) { c->muted=mute;return true; }
 bool hda_codec_route(struct hda_codec *c,enum hda_output out) { assert(!controller.playing);c->output=out;return true; }
 bool hda_codec_headphones(struct hda_codec *c,bool *present) { assert(c->apple);*present=jack_mock_present;return jack_ok; }
+static const struct pci_device hda = {.device=0x1b,.bar={0xa0900004}};
+static uint16_t command;
+static uint32_t bar,high,subsystem;
+static unsigned bar_writes,command_writes,resets,delay_ms,analog_after;
+static bool bar_stuck,reset_stuck,codec_missing,dma_changed,unmuted,powered;
+uint32_t pci_read_config32(const struct pci_device *d,uint8_t reg) {
+    assert(d==&hda);
+    if(reg==0) return 0x1c208086;
+    if(reg==8) return 0x04030005;
+    if(reg==0x2c) return subsystem;
+    if(reg==0x10) return bar;
+    assert(reg==0x14);return high;
+}
+uint16_t pci_read_config16(const struct pci_device *d,uint8_t reg) {
+    assert(d==&hda);return reg==4?command:0;
+}
+uint8_t pci_read_config8(const struct pci_device *d,uint8_t reg) {
+    assert(d==&hda && reg==0x44);return 0;
+}
+void pci_write_config8(const struct pci_device *d,uint8_t reg,uint8_t v) {
+    (void)d;(void)reg;(void)v;assert(0);
+}
+void pci_write_config32(const struct pci_device *d,uint8_t reg,uint32_t v) {
+    assert(d==&hda && reg==0x10 && bar==4 && !high && v==hda.bar[0]);
+    assert(command==0x400 && powered);bar_writes++;
+    if(!bar_stuck) bar=v;
+}
+void pci_write_config16(const struct pci_device *d,uint8_t reg,uint16_t v) {
+    assert(d==&hda && reg==4 && subsystem==0x72708086);
+    if(v&2) assert(powered && bar==hda.bar[0] && !high);
+    if(v&4) assert(controller.ready && codec.muted && !unmuted && !codec_missing && !dma_changed);
+    command=v;command_writes++;
+}
+bool pci_power_d0(const struct pci_device *d) {
+    assert(d==&hda && command==0x400);
+    powered=true;return true;
+}
+static uint32_t read_presence(void *ctx,unsigned off,unsigned width) {
+    (void)ctx;assert(off==0xe && width==2 && command==0x402);
+    return delay_ms>=analog_after ? 9 : 8;
+}
+static unsigned identity_reads, identity_after, defaults_read, discoveries;
+static bool identity_timeout;
+static uint32_t live_subsystem;
+bool hda_core_verb(struct hda_core *h,unsigned address,unsigned node,unsigned op,unsigned value,uint32_t *out) {
+    assert(h==&controller && command==0x402 && !address && powered);
+    if(identity_timeout) { h->error=HDA_COMMAND_TIMEOUT;return false; }
+    if(!node && op==0xf00 && !value) { identity_reads++;*out=0x10134206; }
+    else if(!node && op==0xf00 && value==4) *out=0x10001;
+    else if(!node && op==0xf00 && value==2) *out=0x100302;
+    else if(node==1 && op==0xf00 && value==5) *out=1;
+    else if(node==1 && op==0xf20 && !value) *out=identity_reads>identity_after?live_subsystem:0;
+    else if(op==0xf1c && !value && node>=9 && node<=11) { *out=0;defaults_read++; }
+    else assert(0);
+    return true;
+}
+bool hda_core_delay(struct hda_core *h,unsigned us) {
+    assert(h==&controller && command==0x402 && (us==1000 || us==5000));delay_ms+=us/1000;return true;
+}
+bool hda_core_reset(struct hda_core *h,struct hda_io io) {
+    (void)io;assert(h==&controller && command==0x402 && powered && bar==hda.bar[0]);
+    resets++;delay_ms=0;
+    h->io.read=read_presence;h->codecs=read_presence(NULL,0xe,2);
+    if(dma_changed) h->dma64=!h->dma64;
+    if(reset_stuck) {h->ready=false;h->error=HDA_RESET_TIMEOUT;}
+    return !reset_stuck;
+}
+bool hda_codec_resume_pro81(struct hda_codec *c,uint32_t observed) {
+    assert(c==&codec && !c->available && c->muted && command==0x402 && (controller.codecs&1));
+    assert(observed==live_subsystem);c->subsystem=observed;
+    discoveries++;c->available=!codec_missing;c->muted=!unmuted;return c->available;
+}
+bool hda_codec_pro81_quiet(struct hda_codec *c) {
+    assert(powered && bar==hda.bar[0] && (command&2));
+    return c->pro81 && c->muted && c->available;
+}
 static void setup(void) {
     controller=(struct hda_core){.ready=true};codec=(struct hda_codec){.controller=&controller,.available=true,.muted=true};
     status=(struct srv_audio_status){.version=1,.state=SRV_AUDIO_READY,.volume=25};
@@ -40,6 +117,75 @@ static void setup(void) {
     starts=stops=wakes=0;jack_receipt[0]=0;silence();
 }
 static void silent(void) { for(unsigned i=0;i<PCM_BYTES/2;i++)assert(!pcm[i]); }
+static void setup_pro81(void) {
+    setup();codec.pro81=true;pro81_device=&hda;
+    codec.vendor=0x10134206;codec.subsystem=live_subsystem=0x106b1c00;
+    codec.routes=3;codec.pin[0]=11;codec.pin[1]=9;codec.pin[2]=10;
+    identity_reads=identity_after=defaults_read=discoveries=0;identity_timeout=false;
+    pro81_parked=pro81_isolated=bar_stuck=reset_stuck=codec_missing=dma_changed=unmuted=false;
+    command=0x406;bar=hda.bar[0];high=0;subsystem=0x72708086;powered=true;
+    bar_writes=command_writes=resets=analog_after=delay_ms=0;
+}
+static void test_pro81_resume(void) {
+    setup_pro81();
+    stream_owner=7;assert(!audio_pro81_park() && command==0x406);stream_owner=0;
+    pending_op=SRV_AUDIO_TEST;assert(!audio_pro81_park());pending_op=0;
+    for(unsigned i=0;i<2;i++) {
+        assert(audio_pro81_park() && command==0x402 && !codec.available);
+        assert(audio_request(SRV_AUDIO_TEST,0)==-1 && audio_stream_request(1,SRV_PCM_OPEN,0,NULL,0)<0);
+        assert(audio_pro81_restore(i!=0) && codec.available && command==0x406);
+    }
+    assert(resets==1 && !bar_writes);
+    setup_pro81();
+    live_subsystem=0x10134206;
+    for(unsigned i=1;i<=2;i++) {
+        assert(audio_pro81_park());bar=4;command=0;powered=false;analog_after=3*i;
+        assert(audio_pro81_restore(true) && bar_writes==i && delay_ms==analog_after);
+        assert(codec.available && command==0x406 && status.state==SRV_AUDIO_READY);
+        assert(status.codec_subsystem==0x10134206 && discoveries==i);
+        assert(!audio_request(SRV_AUDIO_TEST,0));service();assert(controller.playing);
+        assert(!audio_pro81_park());
+        clock_us+=3350000;dma_position=PRO81_TONE_FRAMES*4+4096;service();
+        assert(status.tests_completed==i && !controller.playing && codec.muted);
+    }
+    setup_pro81();assert(audio_pro81_park());live_subsystem=0x106b5b00;
+    assert(!audio_pro81_restore(true) && !discoveries && command==0x400);
+    setup_pro81();assert(audio_pro81_park());identity_after=4;
+    assert(audio_pro81_restore(true) && identity_reads==5 && delay_ms==20 && discoveries==1);
+    assert(!defaults_read && codec.available && command==0x406);
+    setup_pro81();assert(audio_pro81_park());identity_after=5;
+    assert(!audio_pro81_restore(true) && identity_reads==5 && delay_ms==20 && !discoveries);
+    assert(defaults_read==3 && command==0x400 && status.error==HDA_UNSUPPORTED_CODEC);
+    setup_pro81();assert(audio_pro81_park());identity_timeout=true;
+    assert(!audio_pro81_restore(true) && !delay_ms && !discoveries && !defaults_read);
+    assert(status.error==HDA_COMMAND_TIMEOUT && command==0x400);
+    puts("pro81-audio: PASS delayed analog identity, persistent mismatch, read-only pin capture and transport failure");
+    for(unsigned fault=0;fault<8;fault++) {
+        setup_pro81();assert(audio_pro81_park());command=0;powered=false;
+        switch(fault) {
+        case 0: bar=0xa0800004;break;
+        case 1: high=1;break;
+        case 2: bar=4;bar_stuck=true;break;
+        case 3: reset_stuck=true;break;
+        case 4: dma_changed=true;break;
+        case 5: analog_after=21;break;
+        case 6: codec_missing=true;break;
+        case 7: unmuted=true;break;
+        }
+        assert(!audio_pro81_restore(true) && command==0x400 && !codec.available);
+        assert(status.state==(fault==6 ? SRV_AUDIO_UNAVAILABLE : SRV_AUDIO_FAULT) && audio_request(SRV_AUDIO_TEST,0)<0);
+        assert(bar_writes==(fault==2) && resets==(fault>=3));
+        if(fault==3) assert(status.error==HDA_RESET_TIMEOUT);
+        if(fault==5) assert(delay_ms==20);
+        assert(audio_pro81_park() && !audio_pro81_restore(true) && !codec.available);
+        assert(audio_pro81_park() && command==0x400);
+    }
+    setup_pro81();assert(audio_pro81_park());subsystem=0xffffffff;
+    unsigned writes=command_writes;
+    assert(!audio_pro81_restore(true) && !audio_pro81_park());
+    assert(command_writes==writes && !bar_writes && !resets);
+    puts("pro81-audio: PASS two cleared BAR wakes, delayed codec, playback, busy refusal, identity, isolation and retirement");
+}
 static struct bdl_entry audit_bdl[2];
 void *pmm_phys_to_virt(uint64_t pa) {
     assert(pa==4096 || pa==8192);
@@ -166,6 +312,8 @@ int main(void) {
     jack_mock_present=true;clock_us+=500000;service();
     assert(!stream_owner && stream.state==SRV_PCM_CANCELED && codec.muted);
     assert(codec.output==HDA_SPEAKERS && status.state==SRV_AUDIO_UNAVAILABLE);
+    air62_trial=air62_speakers=false;
+    test_pro81_resume();
     free(pcm);puts("audio-service: PASS queued ownership, Stop priority, ramped stereo/tail, zero gain, DMA progress deadline, failed start/stop/jack and 1000 reuse cycles");
     return 0;
 }

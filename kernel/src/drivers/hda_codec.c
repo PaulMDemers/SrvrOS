@@ -49,7 +49,11 @@ static bool pro81_identity(struct hda_codec *c) {
     if(!parameter(c,0,2,&revision) || revision!=0x100302 ||
        !parameter(c,c->afg,0x11,&gpio_caps) || (gpio_caps&0xff)!=4 ||
        !parameter(c,0x11,9,&widget) || widget!=0xf00040) return false;
-    const uint32_t expected[]={0x90100120,0x0e2b4030,0x90100121};
+    /* Main, headphone and bass in route order. The entire tuple must
+     * match the live subsystem. Never rewrite the subsystem or pin defaults. */
+    static const uint32_t firmware[]={0x90100120,0x0e2b4030,0x90100121};
+    static const uint32_t reset[]={0x901700f0,0x022140f0,0x010140f0};
+    const uint32_t *expected=c->subsystem==HDA_PRO81_RESET_SSID ? reset : firmware;
     for(unsigned r=0;r<c->routes;r++) {
         uint32_t config;
         if(!verb(c,c->pin[r],0xf1c,0,&config) || config!=expected[r]) return false;
@@ -77,10 +81,14 @@ bool hda_codec_pro81_quiet(struct hda_codec *c) {
     return c && c->pro81 && c->available && c->muted && !c->controller->playing &&
         verb(c,c->afg,0xf15,0,&data) && !(data&PRO81_OUTPUT_GPIOS);
 }
-bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile profile) {
+static bool discover(struct hda_codec *c,struct hda_core *h,enum hda_profile profile,
+                     uint32_t pro81_subsystem) {
     if(!c||!h||!h->ready) return false;
     *c=(struct hda_codec){.controller=h};
-    for(unsigned address=0;address<15;address++) {
+    /* This board's analog route is exclusively codec zero. A later
+     * HDMI response must never replace its discovery result. */
+    unsigned limit = profile == HDA_PRO8_1 ? 1 : 15;
+    for(unsigned address=0;address<limit;address++) {
         if(!(h->codecs&(1u<<address))) continue;
         c->address=address;
         uint32_t groups,type;
@@ -96,7 +104,8 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
         bool air6=c->vendor==0x10134208 &&
             ((profile==HDA_AIR6_1 && c->subsystem==0x106b7100) ||
              (profile==HDA_AIR6_2 && address==0 && c->afg==1 && c->subsystem==0x106b7200));
-        c->pro81=profile==HDA_PRO8_1 && address==0 && c->vendor==0x10134206 && c->subsystem==0x106b1c00;
+        c->pro81=profile==HDA_PRO8_1 && address==0 && c->vendor==0x10134206 &&
+            c->subsystem==pro81_subsystem && (pro81_subsystem!=HDA_PRO81_RESET_SSID || type==1);
         c->apple=air71 || air6 || pro || (profile==HDA_AIR7 && c->vendor==0x10134208 && c->subsystem==0x106b7e00);
         bool qemu=profile==HDA_GENERIC && (c->vendor==0x1af40012||c->vendor==0x1af40022||c->vendor==0x1af40032);
         if(!c->apple&&!c->pro81&&!qemu) continue;
@@ -170,6 +179,19 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
         return hda_codec_route(c,HDA_SPEAKERS);
     }
     return false;
+}
+bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile profile) {
+    return discover(c,h,profile,HDA_PRO81_APPLE_SSID);
+}
+bool hda_codec_resume_pro81(struct hda_codec *c,uint32_t observed_subsystem) {
+    if(!c || !c->controller || c->controller->playing || !c->pro81 || c->available ||
+       !c->muted || c->address || c->vendor!=0x10134206 || c->routes!=3 ||
+       (c->subsystem!=HDA_PRO81_APPLE_SSID && c->subsystem!=HDA_PRO81_RESET_SSID) ||
+       (observed_subsystem!=HDA_PRO81_APPLE_SSID && observed_subsystem!=HDA_PRO81_RESET_SSID))
+        return false;
+    /* Re-read the identity and validate all connections before power,
+     * GPIO or amplifier setup. A change since the wake probe is a fault. */
+    return discover(c,c->controller,HDA_PRO8_1,observed_subsystem);
 }
 bool hda_codec_route(struct hda_codec *c,enum hda_output output) {
     if(!c||!c->available||output>HDA_HEADPHONES || (output==HDA_HEADPHONES&&!c->apple)) return false;

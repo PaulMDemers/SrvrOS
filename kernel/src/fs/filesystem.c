@@ -105,7 +105,7 @@ static bool can_mount(const struct fs_driver *driver,const char *path) {
 
 bool fs_mount_block(const struct fs_driver *d,const char *path,struct block_device *device,
                     enum fs_admission policy) {
-    return device && (unsigned)policy<=FS_REMOVABLE && can_mount(d,path) &&
+    return device && (unsigned)policy<=FS_REQUIRE_WRITE && can_mount(d,path) &&
            d->mount && d->mount(path,device,policy);
 }
 
@@ -211,6 +211,10 @@ static struct binding pair(const char *from,const char *to) {
 }
 bool fs_same_mount(const char *from,const char *to) {
     return pair(from,to).driver!=NULL;
+}
+bool fs_can_replace_directory(const char *path) {
+    const struct fs_driver *d=writer(path);
+    return d && d->replace_empty_directory;
 }
 bool fs_rename(const char *from,const char *to) {
     struct binding b=pair(from,to);

@@ -3,11 +3,12 @@
 import hashlib
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 
 from displayd_resolution_smoke import build_iso
 from lower_device_smoke import run_guest
-from test_fat import create
+from test_fat import create, run
 
 
 def main():
@@ -41,6 +42,29 @@ def main():
             if hashlib.sha256(disk.read_bytes()).digest() != before:
                 raise RuntimeError(f"{kind} media changed")
             print(f"{kind} guest: PASS, USB image unchanged", flush=True)
+
+            cases = [
+                ("mount -w auto usb0 /vol", "usage: mount"),
+                (f"mount -w {kind} usb0 /vol", f"type={kind} mode=rw"),
+                ("write /vol/NEW.TXT durable", "write: /vol/NEW.TXT 7 bytes"),
+                ("write /vol/NEST/QuarterlyReport.txt saved", "write: /vol/NEST/QuarterlyReport.txt 5 bytes"),
+                ("write /vol/DATA.BIN changed", "write: /vol/DATA.BIN 7 bytes"),
+                ("sync", "sync: complete"),
+                ("unmount /vol", b""),
+                ("mount usb0 /vol", f"type={kind} mode=ro"),
+                ("cat /vol/NEW.TXT", b"durable\r\n"),
+                ("cat /vol/nest/QUARTERLYreport.TXT", b"saved\r\n"),
+                ("cat /vol/DATA.BIN", b"changed\r\n"),
+                ("fsck /fat", "errors=0 ok"),
+                ("unmount /vol", b""),
+            ]
+            run_guest("qemu-system-x86_64", iso, devices, cases, out / f"{kind}-rw.log")
+            run("fsck.fat", "-n", disk)
+            for name, expected in [("NEW.TXT", b"durable"), ("DATA.BIN", b"changed"),
+                                   ("NEST/QuarterlyReport.txt", b"saved")]:
+                if subprocess.check_output(["mtype", "-i", disk, "::" + name]) != expected:
+                    raise RuntimeError(f"{kind} incorrect contents of {name}")
+            print(f"{kind} guest: PASS, writes verified after remount and offline", flush=True)
 
 
 if __name__ == "__main__":

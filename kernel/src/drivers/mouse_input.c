@@ -98,6 +98,12 @@ static void inject(unsigned source,int32_t dx,int32_t dy,int32_t wx,int32_t wy,u
 }
 void mouse_inject_event(int32_t dx,int32_t dy,uint8_t buttons) { inject(0,dx,dy,0,0,buttons); }
 void mouse_inject_trackpad(int32_t dx,int32_t dy,uint8_t buttons) { inject(1,dx,dy,0,0,buttons); }
+bool mouse_primary_held(void) {
+    uint64_t flags=lock();
+    bool held=(combined_buttons()&1)!=0;
+    unlock(flags);
+    return held;
+}
 bool mouse_pending(void) {
     uint64_t flags=lock();bool pending=count!=0;unlock(flags);return pending;
 }

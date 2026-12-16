@@ -200,9 +200,13 @@ bool bcm57765_wired_start(enum bcm57765_wired_trial trial) {
 }
 
 const struct pci_device *bcm57765_wired_s3_device(void) {
-    if (bcm_wired.trial != BCM57765_WIRED_LID || !bcm_wired.running || bcm_wired.stop ||
+    /* Ordinary desktops can park an unplugged port. The wired acceptance
+     * trial still requires its lease and verified echo before every sleep. */
+    if ((bcm_wired.trial != BCM57765_WIRED_LID && bcm_wired.trial != BCM57765_WIRED_NORMAL) ||
+        !bcm_wired.running || bcm_wired.stop ||
         bcm_wired.stopped || bcm_wired.unsafe || bcm_wired.failed || !bcm_wired.nic.active ||
-        bcm_wired.nic.fault || !bcm_wired.leased || !bcm_wired.nic.carrier || bcm_wired.s3_echo_pending ||
+        bcm_wired.nic.fault || (bcm_wired.trial == BCM57765_WIRED_LID &&
+            (!bcm_wired.leased || !bcm_wired.nic.carrier || bcm_wired.s3_echo_pending)) ||
         !net_device_sole_selected_idle(&bcm_wired.provider)) return NULL;
     return bcm_wired.nic.pci;
 }
@@ -319,7 +323,7 @@ bool bcm57765_wired_s3_resume(bool woke) {
         bcm_wired.dhcp_due = 0;
         if (woke) {
             bcm_wired.s3_wakes++;
-            bcm_wired.s3_echo_pending = true;
+            bcm_wired.s3_echo_pending = bcm_wired.trial == BCM57765_WIRED_LID;
         }
     }
     bcm_wired.paused = false;
@@ -357,7 +361,7 @@ bool bcm57765_wired_finish(bool *retired) {
     }
     __asm__ volatile("cli" ::: "memory");
     struct bcm_packet *nic = &bcm_wired.nic;
-    if (bcm_wired.trial == BCM57765_WIRED_LID && (bcm_wired.unsafe || bcm_wired.failed)) {
+    if ((bcm_wired.trial == BCM57765_WIRED_LID || bcm_wired.trial == BCM57765_WIRED_NORMAL) && (bcm_wired.unsafe || bcm_wired.failed)) {
         (void)net_device_retire(&bcm_wired.provider);
         *retired = wired_s3_config_fence();
         if (*retired) {
@@ -391,7 +395,7 @@ bool bcm57765_wired_fence(void) {
     bcm_wired.stop = true;
     bcm_wired.nic.carrier = false;
     bool fenced;
-    if (bcm_wired.trial == BCM57765_WIRED_LID && (bcm_wired.paused || bcm_wired.failed || bcm_wired.unsafe))
+    if ((bcm_wired.trial == BCM57765_WIRED_LID || bcm_wired.trial == BCM57765_WIRED_NORMAL) && (bcm_wired.paused || bcm_wired.failed || bcm_wired.unsafe))
         fenced = wired_s3_config_fence();
     else (void)packet_stop(&bcm_wired.nic, false, &fenced);
     if (fenced) bcm_wired.running = false;

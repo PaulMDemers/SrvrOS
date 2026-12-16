@@ -12,6 +12,7 @@ enum pro81_display_result pro81_display_probe(const struct limine_framebuffer *f
 /* Ordinary desktop. Register once on the boot CPU before user roots exist. */
 enum pro81_display_result pro81_display_init(struct limine_framebuffer *,
                                              const struct limine_memmap_response *);
+void pro81_display_request_pwm(uint64_t base);
 bool pro81_display_session_restored(unsigned count);
 /* Only with the scheduler parked, IRQs off and the kernel root current.
  * Keep the same owner's staging and display pin across the LVDS handoff. */

@@ -1,3 +1,4 @@
+#include "pro121_display.h"
 #if defined(SRVROS_INTEL_JOINT) || defined(SRVROS_INTEL_HDA_SHUTDOWN) || defined(SRVROS_INTEL_RING_TRANSITION)
 #define SRVROS_INTEL_HDA_PAIR
 #endif
@@ -31,6 +32,7 @@ extern volatile struct limine_memmap_request memmap_request;
 static struct intel_capture_result result;
 static bool attempted;
 struct adapter {
+    bool (*verify_pro121)(void);
     const struct pci_device *gpu,*pch;
     uint64_t cr3,physical[INTEL_CAPTURE_PAGES];
     bool owned[INTEL_CAPTURE_PAGES];
@@ -66,7 +68,7 @@ static bool identity(void *opaque,struct intel_capture_identity *id) {
     id->command=s.command;id->pm=s.pm;
     id->power_valid=s.state==1 && (s.flags&1);
     for(unsigned i=0;i<4;i++) id->bar[i]=pci_read_config32(a->gpu,(uint8_t)(0x10+4*i));
-    id->firmware_match=firmware_match();
+    id->firmware_match=a->verify_pro121 ? a->verify_pro121() : firmware_match();
     uint64_t base=((uint64_t)id->bar[1]<<32)|(id->bar[0]&~15u);
     id->mmio_safe=no_ram_alias(base);
     return true;
@@ -119,6 +121,33 @@ static uint64_t now(void *p) {
 #ifdef SRVROS_INTEL_GT_FLUSH
 #include "intel_air_boot.inc"
 #endif
+static void capture_inherited(struct limine_framebuffer *fb,struct intel_capture_result *out,
+                              bool (*verify)(void)) {
+    struct adapter a={.cr3=vmm_kernel_address_space(),.verify_pro121=verify};
+    for(uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if(!p || p->bus || p->function) continue;
+        if(p->device==2) a.gpu=p;
+        if(p->device==31 && p->class_code==6 && p->subclass==1) a.pch=p;
+    }
+    if(!a.cr3 || a.cr3!=vmm_current_address_space() || !timer_reference_ready()) {
+        out->status=INTEL_CAPTURE_CLOCK;
+    } else if(!intel_boot_claim(INTEL_BOOT_OBSERVER,a.gpu)) {
+        out->status=INTEL_CAPTURE_IDENTITY;
+    } else {
+        struct intel_capture_fb f={0};
+        if(fb) {
+            (void)vmm_virt_to_phys((uint64_t)fb->address,&f.physical);
+            f.width=fb->width;f.height=fb->height;f.pitch=fb->pitch;f.bpp=fb->bpp;f.model=fb->memory_model;
+            f.red_size=fb->red_mask_size;f.red_shift=fb->red_mask_shift;
+            f.green_size=fb->green_mask_size;f.green_shift=fb->green_mask_shift;
+            f.blue_size=fb->blue_mask_size;f.blue_shift=fb->blue_mask_shift;
+        }
+        struct intel_capture_io io={&a,identity,map_page,unmap_page,read_word,now};
+        if(verify) (void)pro121_display_capture(out,&f,&io);
+        else (void)intel_display_capture(out,&f,&io);
+    }
+}
 void intel_display_probe_boot(struct limine_framebuffer *fb) {
     intel_display_probe_cmdline(fb,NULL);
 }
@@ -176,9 +205,7 @@ void intel_display_probe_cmdline(struct limine_framebuffer *fb,const char *cmdli
             (uint64_t)air_boot.scanout.pages);
 #endif
 }
-bool intel_display_probe_report(void) {
-    if(!attempted) return false;
-    const struct intel_capture_result *r=&result;
+static bool report_inherited(const struct intel_capture_result *r) {
     console_printf("intel-display-observe: v=1 status=%s maps=%u retained=%u capture_writes=0 ownership=none\n",
         intel_capture_status_name(r->status),(uint64_t)r->mapped,(uint64_t)r->retained);
     const struct intel_capture_identity *ids[]={&r->before,&r->after};
@@ -215,14 +242,40 @@ bool intel_display_probe_report(void) {
     return r->status==INTEL_CAPTURE_OBSERVED;
 }
 
+bool intel_display_probe_report(void) {
+    return attempted && report_inherited(&result);
+}
+
+static void pro121_inspect(struct limine_framebuffer *,const struct intel_capture_result *,
+                           bool (*)(void),bool (*)(void),bool,bool);
+void pro121_display_observe(struct limine_framebuffer *fb,bool (*verify)(void),
+                            bool (*backing_fenced)(void),bool fences,bool private_ram) {
+    static bool observed;
+    if(!verify || attempted || observed) return;
+    observed=true;
+    struct intel_capture_result local={0};
+    capture_inherited(fb,&local,verify);
+    if(report_inherited(&local) && backing_fenced)
+        pro121_inspect(fb,&local,verify,backing_fenced,fences,private_ram);
+}
+
 /* Optional extension of the same exact boot-only observation. This cannot be
  * entered without the successful first capture and never adopts its buffers. */
-#include <srvros/intel_display_backing.h>
+#include "pro121_fences.h"
 #define BACKING_VA (CAPTURE_VA+0x100000)
 static struct intel_backing_result backing;
 static struct limine_framebuffer trial_framebuffer;
 static bool backing_attempted;
-struct backing_adapter {struct adapter common;struct limine_framebuffer *fb;uint64_t physical;uint32_t page;bool mapped;};
+struct backing_adapter {
+    struct adapter common;
+    struct limine_framebuffer *fb;
+    uint64_t physical;
+    uint32_t page;
+    bool mapped;
+    const struct intel_capture_result *panel;
+    unsigned fence_entries;
+    bool (*fenced)(void);
+};
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
 static bool backing_pairs_irq_off(void);
 #endif
@@ -271,6 +324,8 @@ static bool backing_range_reserved(uint64_t base,uint64_t bytes) {
 }
 static bool backing_endpoint(void *opaque,struct intel_backing_endpoint *e) {
     struct backing_adapter *a=opaque;*e=(struct intel_backing_endpoint){0};
+    const struct intel_capture_fb *expected=a->panel?&a->panel->fb:&result.fb;
+    if(a->panel && (!a->fenced || !a->fenced()))return false;
     if(!identity(&a->common,&e->identity))return ADMISSION_FAIL(1,0);
     const struct pci_device *host=NULL;
     for(uint64_t i=0;i<pci_device_count();i++){const struct pci_device *p=pci_device_at(i);if(p && !p->bus && !p->device && !p->function)host=p;}
@@ -281,13 +336,13 @@ static bool backing_endpoint(void *opaque,struct intel_backing_endpoint *e) {
     uint64_t base=((uint64_t)e->identity.bar[1]<<32)|(e->identity.bar[0]&~15u);
     e->config[7]=backing_range_reserved(base,0x1000000);
     const struct limine_framebuffer *f=a->fb;uint64_t va=f?(uint64_t)f->address:0,physical;
-    if(!f || f->width!=result.fb.width || f->height!=result.fb.height || f->pitch!=result.fb.pitch || f->bpp!=result.fb.bpp ||
-       f->memory_model!=result.fb.model || f->red_mask_size!=result.fb.red_size || f->red_mask_shift!=result.fb.red_shift ||
-       f->green_mask_size!=result.fb.green_size || f->green_mask_shift!=result.fb.green_shift || f->blue_mask_size!=result.fb.blue_size ||
-       f->blue_mask_shift!=result.fb.blue_shift || va<0xffff800000000000ull)return ADMISSION_FAIL(3,0);
+    if(!f || f->width!=expected->width || f->height!=expected->height || f->pitch!=expected->pitch || f->bpp!=expected->bpp ||
+       f->memory_model!=expected->model || f->red_mask_size!=expected->red_size || f->red_mask_shift!=expected->red_shift ||
+       f->green_mask_size!=expected->green_size || f->green_mask_shift!=expected->green_shift || f->blue_mask_size!=expected->blue_size ||
+       f->blue_mask_shift!=expected->blue_shift || va<0xffff800000000000ull)return ADMISSION_FAIL(3,0);
     uint64_t bytes=f->pitch*f->height;
-    if(!bytes || va>UINT64_MAX-bytes || bytes>INTEL_BACKING_PTES*4096ull-(va&4095) ||
-       !vmm_virt_to_phys_in_space(a->common.cr3,va,&physical) || physical!=result.fb.physical ||
+    if(!bytes || va>UINT64_MAX-bytes || bytes>(a->panel?PRO121_IMAGE:INTEL_BACKING_PTES)*4096ull-(va&4095) ||
+       !vmm_virt_to_phys_in_space(a->common.cr3,va,&physical) || physical!=expected->physical ||
        physical>UINT64_MAX-bytes || (physical&4095)!=(va&4095))return ADMISSION_FAIL(4,0);
     uint64_t first=va&~4095ull,last=(va+bytes-1)&~4095ull;
     e->fb_pages=(last-first)/4096+1;
@@ -337,9 +392,12 @@ static bool backing_endpoint(void *opaque,struct intel_backing_endpoint *e) {
 static bool backing_map(void *opaque,uint32_t page) {
     struct backing_adapter *a=opaque;uint64_t old;
     bool allowed=page==0x45000 || page==0x60000 || page==0x70000 || page==0x100000 || (page>=0x800000 && page<0x1000000);
+    if(a->panel && a->fence_entries)
+        allowed|=page==0x108000 || page==0x43000 || page==0x6f000 || page==0x71000 || page==0x72000;
     if(!intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu) || !allowed || (page&4095) || a->mapped || vmm_current_address_space()!=a->common.cr3 ||
        vmm_virt_to_phys_in_space(a->common.cr3,BACKING_VA,&old))return false;
-    uint64_t physical=result.mmio_base+page;
+    if(a->panel && page>=0x800000+(a->fence_entries?a->fence_entries:PRO121_TOTAL)*8)return false;
+    uint64_t physical=(a->panel?a->panel->mmio_base:result.mmio_base)+page;
     if(!backing_range_reserved(physical,4096) || !vmm_map_page_in_space(a->common.cr3,BACKING_VA,physical,VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE))return false;
     a->physical=physical;a->page=page;a->mapped=true;return true;
 }
@@ -347,10 +405,12 @@ static bool backing_unmap(void *opaque) {
     struct backing_adapter *a=opaque;uint64_t old;
     if(!a->mapped || vmm_current_address_space()!=a->common.cr3 || !vmm_virt_to_phys_in_space(a->common.cr3,BACKING_VA,&old) || old!=a->physical ||
        !vmm_unmap_page_in_space(a->common.cr3,BACKING_VA,&old) || old!=a->physical)return false;
+    if(a->panel && vmm_virt_to_phys_in_space(a->common.cr3,BACKING_VA,&old))return false;
     a->mapped=false;return true;
 }
 static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
     struct backing_adapter *a=opaque;
+    if(a->panel && off>=0x800000+(a->fence_entries?a->fence_entries:PRO121_TOTAL)*8)return false;
     if(!intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu) || !value || !a->mapped || (off&~4095u)!=a->page || (off&3) || vmm_current_address_space()!=a->common.cr3)return false;
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
     return intel_display_test_read(off,value);
@@ -358,6 +418,80 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
     *value=*(volatile const uint32_t *)(BACKING_VA+(off&4095));return true;
 #endif
 }
+#ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
+#include "pro121_owner.inc"
+#include "pro121_gt.inc"
+#include "pro121_private.inc"
+#endif
+/* Private comparison storage, never the Air backing or handoff object.
+ * Only aggregate counts leave this observer. No pixel or target reads. */
+static void pro121_inspect(struct limine_framebuffer *fb,const struct intel_capture_result *c,
+                           bool (*verify)(void),bool (*fenced)(void),bool fences,bool private_ram) {
+    static struct pro121_backing scratch;
+    struct backing_adapter a={.common={.cr3=vmm_kernel_address_space(),.verify_pro121=verify},
+                              .fb=fb,.panel=c,.fenced=fenced};
+    if(!a.common.cr3 || a.common.cr3!=vmm_current_address_space() ||
+       !timer_reference_ready() || !fenced())return;
+    for(uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if(!p || p->bus || p->function)continue;
+        if(p->device==2)a.common.gpu=p;
+        if(p->device==31 && p->class_code==6 && p->subclass==1)a.common.pch=p;
+    }
+    console_write("pro121-ggtt: begin read-only\n");
+    const struct intel_backing_io io={&a,backing_endpoint,backing_map,backing_unmap,backing_read,now};
+    bool ok=pro121_read_for_scan(&scratch,c,&io);
+    const struct intel_backing_result *b=&scratch.audit;
+    console_printf("pro121-ggtt: status=%u maps=%u retained=%u fences=%u fenced=%u writes=0 ownership=none\n",
+        (uint64_t)b->status,(uint64_t)b->maps,(uint64_t)b->retained,(uint64_t)b->fence_matches,
+        (uint64_t)fenced());
+    if(ok)for(unsigned n=0;n<2;n++) {
+        const struct intel_backing_sample *s=&b->sample[n];
+        console_printf("pro121-ggtt: pass=%u us=%u reads=%u fb_pages=%u image=%u present=%u stolen=%u contiguous=%u tail=%u tail_present=%u tail_stolen=%u\n",
+            (uint64_t)n,s->end_us-s->begin_us,(uint64_t)s->reads,s->endpoint.fb_pages,
+            (uint64_t)s->ptes,(uint64_t)s->present,(uint64_t)s->stolen,(uint64_t)s->contiguous,
+            (uint64_t)PRO121_TAIL,(uint64_t)scratch.tail_present[n],(uint64_t)scratch.tail_stolen[n]);
+    }
+    if(!fences || !ok || !fenced()){pro121_clear_words(&scratch);return;}
+    static struct pro121_scan work;
+    struct pro121_layout l={0};
+    console_write("pro121-fences: begin read-only\n");
+    a.fence_entries=b->ggtt_bytes/8;
+    bool complete=pro121_scan_fences(&l,&work,&scratch,c,&io);
+    a.fence_entries=0;
+    for(unsigned i=0;i<INTEL_BACKING_FENCES;i++) {
+        const struct pro121_window *w=&l.windows[i];
+        if(w->end)console_printf("pro121-fences: index=%u first=%u end=%u pitch=%u y=%u\n",
+            (uint64_t)i,(uint64_t)w->first,(uint64_t)w->end,(uint64_t)w->stride,(uint64_t)w->y);
+    }
+    for(unsigned n=0;n<l.passes;n++)
+        console_printf("pro121-fences: pass=%u us=%u reads=%u\n",(uint64_t)n,l.elapsed[n],(uint64_t)l.reads[n]);
+    if(complete && fenced()) {
+        /* Metadata only. No physical addresses, pixel reads or grants. */
+        console_printf("pro121-psr: v=1 samples=4 control=%u status=%u\n",
+            (uint64_t)l.psr_control,(uint64_t)l.psr_status);
+        unsigned span=l.span_gpu?P121_SPAN:0;
+        console_printf("pro121-psr: run_gpu=%u..%u run_data=%u..%u span_gpu=%u..%u span_data=%u..%u ownership=none\n",
+            (uint64_t)l.run_gpu,(uint64_t)(l.run_gpu+l.longest),
+            (uint64_t)l.run_data,(uint64_t)(l.run_data+l.longest),
+            (uint64_t)l.span_gpu,(uint64_t)(l.span_gpu+span),
+            (uint64_t)l.span_data,(uint64_t)(l.span_data+span));
+    }
+    console_printf("pro121-fences: complete=%u reason=%u enabled=%u primary=%u entries=%u usable=%u longest=%u readers=%u aux=%u maps=%u retained=%u first=%u span=%u fenced=%u writes=0 ownership=none\n",
+        (uint64_t)complete,(uint64_t)l.reason,(uint64_t)l.enabled,(uint64_t)l.primary,(uint64_t)l.entries,
+        (uint64_t)l.usable,(uint64_t)l.longest,(uint64_t)l.readers,(uint64_t)l.aux,(uint64_t)l.maps,(uint64_t)l.retained,
+        (uint64_t)l.first,(uint64_t)P121_SPAN,(uint64_t)fenced());
+#ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
+    if(complete && fenced()) {
+        const struct pro121_cpu *cpu=pro121_observe_cpu(&l,b,&a);
+        if(private_ram && cpu && fenced())pro121_private_trial(cpu,&a,&scratch,&work,&io);
+    }
+#else
+    (void)private_ram;
+#endif
+    pro121_clear_words(&scratch);
+}
+
 void intel_display_backing_probe_boot(struct limine_framebuffer *fb) {
     if(backing_attempted)return;
     backing_attempted=true;backing.status=2;

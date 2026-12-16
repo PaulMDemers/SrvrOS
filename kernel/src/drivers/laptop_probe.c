@@ -49,7 +49,7 @@ bool laptop_pro121_identity(void) {
     return laptop_pro121_firmware_match(gpu,pch,d,n);
 }
 
-static void panel_brightness_init(bool pro121) {
+static uint64_t panel_pwm_base(bool pro121) {
     const char *model=pro121?"pro121":"pro81";
     const struct pci_device *gpu=NULL,*pch=NULL;
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -63,13 +63,21 @@ static void panel_brightness_init(bool pro121) {
     if(!gpu || !pch || !(pro121?laptop_pro121_firmware_match:laptop_pro81_firmware_match)(gpu->device_id,pch->device_id,d,n) ||
        gpu->revision!=9 || pci_read_config16(gpu,0x2c)!=0x106b || pci_read_config16(gpu,0x2e)!=(pro121?0x013f:0x00db)) {
         console_printf("%s-backlight: provider=unavailable identity mismatch\n",model);
-        return;
+        return 0;
     }
     uint64_t bar=gpu->bar[0] | ((uint64_t)gpu->bar[1]<<32),base=bar&~15ull;
     if((bar&15)!=4 || !base || base>0x000ffffffff00000ull || !(pci_read_config16(gpu,4)&2)) {
         console_printf("%s-backlight: provider=unavailable MMIO unavailable\n",model);
-        return;
+        return 0;
     }
+    return base;
+}
+uint64_t laptop_pro81_pwm_base(void) { return panel_pwm_base(false); }
+
+static void panel_brightness_init(bool pro121) {
+    const char *model=pro121?"pro121":"pro81";
+    uint64_t base=panel_pwm_base(pro121);
+    if (!base) return;
     const uint64_t va=0xffffc001f3100000ull;
     const uint64_t flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE;
     if(!vmm_map_page(va,base+0x48000,flags|(pro121?0:VMM_PAGE_WRITABLE))) {

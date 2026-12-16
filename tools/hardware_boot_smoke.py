@@ -924,7 +924,12 @@ def main():
                                         distance-=step
                             pointer_event("btn", button="left", down=True)
                             cycles = 16 if args.air61_sustained_drag else 8 if home_trial else 1
-                            for delta in ([9]*12 + [-9]*12)*cycles:
+                            for step, delta in enumerate(([9]*12 + [-9]*12)*cycles):
+                                # Hold still beyond Home's quiet interval while a save
+                                # is due. Resuming must remain in the same drag range.
+                                if (args.air61_sustained_drag and step == 288 and
+                                        manifest["config_version"].startswith("ram-usb-v2-air61-home-")):
+                                    time.sleep(1.5)
                                 pointer_event("rel", axis="x", value=delta)
                             pointer_event("btn", button="left", down=False)
                             if args.air61_sustained_drag:
@@ -1150,6 +1155,13 @@ def main():
                             assert "srvros.desktop=session" in exit_log
                             assert "deskd: gfx-present end" in exit_log
                             assert "air61-home:" not in exit_log
+                            if manifest["config_version"].startswith("ram-usb-v2-air61-home-"):
+                                assert "srvros.air61-services=home" in exit_log
+                                assert "battery-monitor: auto_start=1 native=explicit-session" in exit_log
+                                assert "battery-workspace-controls: complete=yes" in exit_log
+                                assert "revoked=yes retired=yes mounted=yes native=explicit" in exit_log
+                                assert "air61-services: completed=1" in exit_log
+                                assert "air61-services: pwm_lease=" not in exit_log
                             if args.air61_sustained_drag:
                                 intervals = [(int(a), int(b)) for a,b in re.findall(
                                     r"^desktop-drag-range: .* first_us=(\d+) last_us=(\d+)$", exit_log, re.M)]

@@ -1,0 +1,410 @@
+/* Classic ext2. Validate the reachable tree under a block claim,
+ * then publish files backed by retained, checked block numbers. */
+#include <srvros/block.h>
+#include <srvros/fs_driver.h>
+#include <srvros/heap.h>
+#include <srvros/mount_snapshot.h>
+#include <srvros/process.h>
+#include <srvros/vfs.h>
+#include <srvros/timer.h>
+#include "guard.h"
+
+#define NODE_LIMIT 4096u
+#define GROUP_LIMIT 1024u
+#define MAP_LIMIT (1024u*1024u)
+#define READ_LIMIT (64u*1024u*1024u)
+#define DIRECTORY_LIMIT (16u*1024u*1024u)
+
+struct group {
+    unsigned table,bm,im,free,unused,dirs,found;
+    bool changed;
+    uint8_t *allocated;
+    uint8_t *blocks,*inodes;
+};
+struct inode {
+    unsigned number,links,refs,size,count;
+    bool directory,protected;
+    unsigned indirect;
+    uint32_t map[];
+};
+struct entry {
+    struct entry *next;
+    struct volume *volume;
+    struct inode *inode;
+    unsigned parent;
+    bool owner;
+    char path[];
+};
+struct volume {
+    struct block_device *device;
+    uint64_t claim;
+    bool ready,active,types,writable,failed;
+    unsigned unused;
+    unsigned unit,blocks,free,inodes,first,bpg,ipg,isize,groups;
+    unsigned nodes,files,mapped,dir_bytes;
+    struct group *group;
+    struct entry *head,*tail;
+    char path[sizeof(((struct fs_info *)0)->mountpoint)];
+};
+static struct volume mounts[SRV_MOUNT_VOLUME_MAX];
+
+static uint32_t le16(const uint8_t *p) { return p[0] | ((uint32_t)p[1]<<8); }
+static uint32_t le32(const uint8_t *p) { return le16(p) | (le16(p+2)<<16); }
+static unsigned length(const char *p) { unsigned n=0;while(p[n]) n++;return n; }
+static void copy(char *d,const char *s) { while((*d++=*s++)) {} }
+static bool under(const char *s,const char *root) {
+    while(*root && *root==*s) { root++;s++; }
+    return !*root && (!*s || *s=='/');
+}
+static bool same(const char *a,const char *b) {
+    while(*a && *a==*b) { a++;b++; }
+    return *a==*b;
+}
+static bool bit(const uint8_t *map,unsigned i) { return map[i/8]&(1u<<(i%8)); }
+static bool take(uint8_t *map,unsigned i) {
+    if(!bit(map,i)) return false;
+    map[i/8]&=~(1u<<(i%8));
+    return true;
+}
+static bool claim(struct volume *v,unsigned b) {
+    if(!b || b<v->first || b>=v->blocks) return false;
+    unsigned i=b-v->first;
+    return take(v->group[i/v->bpg].blocks,i%v->bpg);
+}
+static bool power(unsigned n,unsigned base) {
+    while(n>1 && !(n%base)) n/=base;
+    return n==1;
+}
+static bool read_block(struct volume *v,unsigned b,uint8_t *buf) {
+    return b<v->blocks && block_read(v->device,(uint64_t)b*v->unit,buf,v->unit);
+}
+static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
+    uint8_t s[256];
+    if(block_device_size(d)<2048) return FS_NO_MATCH;
+    if(!block_read(d,1024,s,sizeof s)) return FS_PROBE_ERROR;
+    unsigned shift=le32(s+24),rev=le32(s+76);
+    /* Allow ext_attr, resize_inode, dir_index, filetype, sparse_super
+     * and large_file. Never interpret journaled or extent-based media. */
+    if(le16(s+56)!=0xef53 || rev>1 || shift>2 || le32(s+28)!=shift ||
+       (le32(s+92)&~0x38u) || (le32(s+96)&~2u) || (le32(s+100)&~3u)) return FS_NO_MATCH;
+    unsigned unit=1024u<<shift,first=le32(s+20),blocks=le32(s+4);
+    unsigned bpg=le32(s+32),ipg=le32(s+40),isize=rev?le16(s+88):128;
+    if(first!=(unit==1024) || blocks<=first || (uint64_t)blocks*unit>block_device_size(d) ||
+       !bpg || bpg>unit*8 || le32(s+36)!=bpg || !ipg || ipg>unit*8 ||
+       isize<128 || isize>unit || unit%isize || (ipg*isize)%unit ||
+       (rev && le32(s+84)!=11)) return FS_NO_MATCH;
+    unsigned groups=1+(blocks-first-1)/bpg;
+    if(groups>GROUP_LIMIT || le32(s)!=groups*ipg || ipg<11) return FS_NO_MATCH;
+    if(v) {
+        if(le16(s+58)!=1 || le32(s+232) || le32(s+12)>blocks) return FS_NO_MATCH;
+        v->unit=unit;v->first=first;v->blocks=blocks;v->free=le32(s+12);
+        v->bpg=bpg;v->ipg=ipg;v->isize=isize;v->groups=groups;v->inodes=le32(s);
+        v->types=le32(s+96)&2;
+        v->unused=le32(s+16);
+        if(v->writable && (le32(s+72)!=0 || le16(s+90) || bpg%8 || ipg%8 ||
+           v->device->block_size<512 || unit%v->device->block_size)) return FS_NO_MATCH;
+        v->group=kcalloc(groups,sizeof(*v->group));
+        if(!v->group) return FS_PROBE_ERROR;
+        unsigned backups=1+(groups*32+unit-1)/unit;
+        if(le32(s+92)&16) backups+=le16(s+206);
+        unsigned free=0;
+        for(unsigned i=0;i<groups;i++) {
+            uint8_t desc[32];
+            if(!block_read(d,(uint64_t)(first+1)*unit+32*i,desc,32)) return FS_PROBE_ERROR;
+            struct group *g=v->group+i;
+            unsigned start=first+i*bpg,n=blocks-start;
+            if(n>bpg) n=bpg;
+            unsigned bm=le32(desc),im=le32(desc+4),table=le32(desc+8),span=ipg*isize/unit;
+            if(bm-start>=n || im-start>=n || span>n || table-start>n-span) return FS_NO_MATCH;
+            g->table=table;
+            g->blocks=kmalloc(unit);g->inodes=kmalloc(unit);
+            if(!g->blocks || !g->inodes || !read_block(v,bm,g->blocks) ||
+               !read_block(v,im,g->inodes)) return FS_PROBE_ERROR;
+            if(v->writable) {
+                g->bm=bm;g->im=im;g->dirs=le16(desc+16);
+                g->allocated=kmalloc(unit);
+                if(!g->allocated) return FS_PROBE_ERROR;
+                for(unsigned k=0;k<unit;k++) g->allocated[k]=g->blocks[k];
+                for(unsigned k=0;k<n;k++) if(!bit(g->blocks,k)) g->free++;
+                for(unsigned k=0;k<ipg;k++) if(!bit(g->inodes,k)) g->unused++;
+                if(g->free!=le16(desc+12) || g->unused!=le16(desc+14)) return FS_NO_MATCH;
+            }
+            /* Consume all structural blocks before accepting file pointers.
+             * A second use or an unallocated block fails the entire mount. */
+            if(!(le32(s+100)&1) || !i || power(i,3) || power(i,5) || power(i,7)) {
+                if(backups>n) return FS_NO_MATCH;
+                for(unsigned k=0;k<backups;k++) if(!take(g->blocks,k)) return FS_NO_MATCH;
+            }
+            if(!take(g->blocks,bm-start) || !take(g->blocks,im-start)) return FS_NO_MATCH;
+            for(unsigned k=0;k<span;k++) if(!take(g->blocks,table-start+k)) return FS_NO_MATCH;
+            free+=le16(desc+12);
+        }
+        if(free!=v->free) return FS_NO_MATCH;
+        if(le32(s+92)&16) {
+            /* Resize inode 7 owns an additional double-indirect block. */
+            uint8_t ptr[4];
+            if(!block_read(d,(uint64_t)v->group[0].table*unit+6*isize+92,ptr,4) ||
+               (le32(ptr) && !claim(v,le32(ptr)))) return FS_NO_MATCH;
+        }
+    }
+    return FS_MATCH;
+}
+
+static enum fs_probe_result probe(struct block_device *d) { return geometry(d,NULL); }
+
+/* The 64 MiB whole-file limit fits the direct, single and double indirect
+ * ranges even at 1 KiB. Missing subtrees represent zero-filled holes. */
+static bool map_tree(struct volume *v,struct inode *f,unsigned b,unsigned depth,
+                     unsigned start,unsigned *used) {
+    if(!b) return !f->directory || start>=f->count;
+    if(start>=f->count || !claim(v,b)) return false;
+    (*used)++;
+    if(!depth) { f->map[start]=b;return true; }
+    if(v->writable) f->map[f->count+f->indirect++]=b;
+    uint8_t *buf=kmalloc(v->unit);
+    if(!buf) return false;
+    bool ok=read_block(v,b,buf);
+    unsigned step=depth==1?1:v->unit/4;
+    for(unsigned i=0;ok && i<v->unit/4;i++)
+        ok=map_tree(v,f,le32(buf+4*i),depth-1,start+i*step,used);
+    kfree(buf);
+    return ok;
+}
+
+/* At most two root pointer blocks plus one leaf per double-indirect
+ * range. Keep the validated pointer blocks for retirement on replacement. */
+static struct inode *new_map(struct volume *v,unsigned count,bool dir) {
+    unsigned slots=count;
+    if(v->writable) {
+        if(dir && slots<12) slots=12;
+        if(count>12) slots+=2+(count-13)/(v->unit/4);
+    }
+    return kcalloc(1,sizeof(struct inode)+sizeof(uint32_t)*slots);
+}
+
+static struct inode *load_inode(struct volume *v,unsigned number) {
+    if(!number || number>v->inodes || (number!=2 && number<11)) return NULL;
+    unsigned i=(number-1)%v->ipg;
+    struct group *g=v->group+(number-1)/v->ipg;
+    uint8_t raw[128];
+    if(!bit(g->inodes,i) ||
+       !block_read(v->device,(uint64_t)g->table*v->unit+i*v->isize,raw,sizeof raw)) return NULL;
+    unsigned mode=le16(raw)&0170000,size=le32(raw+4),links=le16(raw+26);
+    bool dir=mode==VFS_MODE_IFDIR;
+    if((!dir && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) ||
+       le32(raw+104) || le32(raw+108) || le32(raw+112) || le32(raw+96) ||
+       (le32(raw+32)&~0x100f8u) || size>READ_LIMIT ||
+       (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) return NULL;
+    unsigned count=(size+v->unit-1)/v->unit;
+    if(count>MAP_LIMIT-v->mapped) return NULL;
+    struct inode *f=new_map(v,count,dir);
+    if(!f) return NULL;
+    if(v->writable) {
+        f->protected=(le32(raw+32)&0x30)!=0;
+        if(dir) g->found++;
+    }
+    f->number=number;f->directory=dir;f->size=size;f->count=count;f->links=links;
+    f->refs=dir?2:1;
+    unsigned used=0;
+    for(unsigned k=0;k<14;k++) {
+        unsigned start=k<13?k:12+v->unit/4;
+        if(!map_tree(v,f,le32(raw+40+k*4),k<12?0:k-11,start,&used)) { kfree(f);return NULL; }
+    }
+    if(used*(v->unit/512)!=le32(raw+28)) { kfree(f);return NULL; }
+    v->mapped+=count;
+    if(dir) v->dir_bytes+=size;
+    return f;
+}
+
+static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned type,
+                const uint8_t *name,unsigned len) {
+    const char *base=parent?parent->path:v->path;
+    unsigned n=length(base),total=n+(parent?len+1:0);
+    if(total>=SRV_PATH_MAX || v->nodes>=NODE_LIMIT) return false;
+    struct entry *e=kcalloc(1,sizeof(*e)+(v->writable?SRV_PATH_MAX:total+1));
+    if(!e) return false;
+    copy(e->path,base);
+    if(parent) {
+        e->path[n++]='/';
+        for(unsigned k=0;k<len;k++) e->path[n+k]=name[k];
+    }
+    for(struct entry *old=v->head;old;old=old->next) {
+        if(same(e->path,old->path)) { kfree(e);return false; }
+        if(old->inode->number==number) {
+            if(old->inode->directory) { kfree(e);return false; }
+            e->inode=old->inode;
+        }
+    }
+    e->owner=!e->inode;
+    if(e->owner) e->inode=load_inode(v,number);
+    else e->inode->refs++;
+    if(!e->inode || (type && type!=(e->inode->directory?2u:1u))) {
+        if(e->owner) kfree(e->inode);
+        kfree(e);return false;
+    }
+    if(!e->inode->directory) v->files++;
+    else if(parent) parent->inode->refs++;
+    e->parent=parent?parent->inode->number:2;
+    e->volume=v;
+    if(v->tail) v->tail->next=e;
+    else v->head=e;
+    v->tail=e;v->nodes++;
+    return true;
+}
+
+/* Iterate directories in discovery order. Never recurse on media depth. */
+static bool walk(struct volume *v,uint8_t *buf) {
+    if(!add(v,NULL,2,2,NULL,0)) return false;
+    for(struct entry *e=v->head;e;e=e->next) {
+        struct inode *f=e->inode;
+        if(!f->directory) continue;
+        unsigned dots=0;
+        for(unsigned b=0;b<f->count;b++) {
+            if(!read_block(v,f->map[b],buf)) return false;
+            for(unsigned pos=0;pos<v->unit;) {
+                const uint8_t *d=buf+pos,*name=d+8;
+                if(v->unit-pos<8) return false;
+                unsigned ino=le32(d),rec=le16(d+4),len=d[6],type=d[7];
+                if(rec<8 || rec%4 || rec>v->unit-pos || len>rec-8) return false;
+                pos+=rec;
+                if(!ino) continue;
+                if(!len || (!v->types && type)) return false;
+                for(unsigned i=0;i<len;i++)
+                    if(name[i]<32 || name[i]==127 || name[i]=='/') return false;
+                bool dot=len==1 && name[0]=='.';
+                bool up=len==2 && name[0]=='.' && name[1]=='.';
+                if(dots<2) {
+                    if((type && type!=2) || (!dots?(!dot || ino!=f->number):(!up || ino!=e->parent)))
+                        return false;
+                    dots++;
+                } else if(dot || up || !add(v,e,ino,type,name,len)) return false;
+            }
+        }
+        if(dots!=2) return false;
+    }
+    for(struct entry *e=v->head;e;e=e->next)
+        if(e->inode->refs!=e->inode->links) return false;
+    return true;
+}
+
+static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
+    struct fs_scope scope;
+    if(!data || !size || !fs_scope_enter(&scope)) return false;
+    const struct entry *e=node->private_data;
+    struct volume *v=e->volume;
+    const struct inode *f=e->inode;
+    bool ok=v->ready && !v->failed && !v->active && block_device_online(v->device);
+    if(ok) {
+        v->active=true;
+        uint8_t *out=kcalloc(f->size?f->size:1,1);
+        ok=out!=NULL;
+        for(unsigned i=0;ok && i<f->count;i++) {
+            if(!f->map[i]) continue;
+            unsigned n=f->size-i*v->unit;
+            if(n>v->unit) n=v->unit;
+            ok=block_read(v->device,(uint64_t)f->map[i]*v->unit,out+i*v->unit,n);
+        }
+        ok=ok && block_device_online(v->device);
+        if(ok) { *data=out;*size=f->size; }
+        else kfree(out);
+        v->active=false;
+    }
+    fs_scope_leave(&scope);
+    return ok;
+}
+static void release(const struct vfs_node *node,const uint8_t *data) {
+    (void)node;kfree((void *)data);
+}
+#include "ext2_write.inc"
+
+static void free_groups(struct volume *v) {
+    if(!v->group) return;
+    for(unsigned j=0;j<v->groups;j++) {
+        kfree(v->group[j].blocks);kfree(v->group[j].inodes);kfree(v->group[j].allocated);
+    }
+    kfree(v->group);v->group=NULL;
+}
+static void discard(struct volume *v) {
+    free_groups(v);
+    while(v->head) {
+        struct entry *e=v->head;v->head=e->next;
+        if(e->owner) kfree(e->inode);
+        kfree(e);
+    }
+    if(v->claim) (void)block_claim_release(v->claim);
+    *v=(struct volume){0};
+}
+static bool publish(struct volume *v) {
+    for(uint64_t i=0;i<vfs_count();i++) {
+        const struct vfs_node *node=vfs_node_at(i);
+        if(under(node->path,v->path) ||
+           (node->type!=VFS_NODE_DIRECTORY && under(v->path,node->path))) return false;
+    }
+    if(!vfs_reserve_nodes(v->nodes)) return false;
+    for(struct entry *e=v->head;e;e=e->next)
+        if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
+    fs_bind_vfs();v->ready=true;
+    return true;
+}
+static bool mount_ext2(const char *path,struct block_device *d,enum fs_admission policy) {
+    if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
+        return false;
+    struct fs_scope scope;
+    if(!fs_scope_enter(&scope)) return false;
+    bool ok=false;
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(v->device) continue;
+        v->device=d;copy(v->path,path);
+        v->writable=policy==FS_REQUIRE_WRITE;
+        v->claim=block_claim_mount(d);
+        uint8_t *buf=kmalloc(4096);
+        ok=v->claim && buf && geometry(d,v)==FS_MATCH && walk(v,buf);
+        kfree(buf);
+        if(ok && v->writable) ok=admit_writes(v);
+        if(!v->writable) free_groups(v);
+        if(ok) ok=block_device_online(d) && publish(v);
+        if(!ok) discard(v);
+        break;
+    }
+    fs_scope_leave(&scope);
+    return ok;
+}
+static bool unmount_ext2(const char *path) {
+    struct fs_scope scope;
+    if(!fs_scope_enter(&scope)) return false;
+    bool ok=false;
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(!v->ready || v->active || !same(path,v->path)) continue;
+        if(process_has_open_vfs_prefix(path)) break;
+        v->ready=false;vfs_unregister_prefix(path);discard(v);ok=true;break;
+    }
+    fs_scope_leave(&scope);
+    return ok;
+}
+static bool describe(unsigned i,struct fs_volume *out) {
+    if(i>=SRV_MOUNT_VOLUME_MAX || !mounts[i].device) return false;
+    struct volume *v=mounts+i;
+    *out=(struct fs_volume){.path=v->path,.source=v->device->name,.ready=v->ready,
+        .files=v->files,.allocation_unit=v->unit,.writable=can_write(v)};
+    return true;
+}
+static bool stat_ext2(const char *path,struct fs_info *info) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(!v->ready || !under(path,v->path)) continue;
+        if(v->failed || v->active) return false;
+        *info=(struct fs_info){.block_size=v->unit,.blocks=v->blocks,.blocks_free=v->free,
+            .blocks_available=can_write(v)?v->free:0,.files=v->files,.filesystem="ext2"};
+        copy(info->mountpoint,v->path);
+        return true;
+    }
+    return false;
+}
+const struct fs_driver ext2_driver={
+    .name="ext2",.filesystem=SRV_MOUNT_EXT2,.slots=SRV_MOUNT_VOLUME_MAX,
+    .volume=describe,.probe=probe,.mount=mount_ext2,.unmount=unmount_ext2,.statfs=stat_ext2,
+    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .replace=replace_ext2,.replace_empty_directory=true
+};
