@@ -18,8 +18,10 @@ static struct fs_volume volumes[]={
     {"/vol","one",true,true,0,0}, {"/volume","two",true,true,0,0},
     {"/pending","three",false,false,0,0}, {"/ro","four",true,false,0,0}
 };
+static bool spare;
 static bool volume(unsigned i,struct fs_volume *out) {
     assert(i<4);
+    if(spare && (i==1 || i==3)) return false;
     *out=volumes[i];
     return true;
 }
@@ -92,6 +94,8 @@ int main(void) {
     b=FS_PROBE_ERROR;assert(!fs_probe(&device));
     b=FS_NO_MATCH;assert(fs_probe(&device)==&alpha);
     assert(!mounts && !writes);
+    assert(!fs_mount_block(&alpha,"/new",&device,FS_CLEAN) && !mounts);
+    spare=true;
     const char *bad[]={NULL,"","/","rel","/a/","/a/./x","/a//x","/a/..","/vol",
                        "/vol/nested","/pending","/other","/other/fs/nested"};
     for(unsigned i=0;i<sizeof bad/sizeof *bad;i++)
@@ -102,11 +106,13 @@ int main(void) {
     assert(!mounts);
     assert(!fs_mount_block(&alpha,"/new",&device,FS_AUTHENTICATED) && mounts==1);
     assert(fs_mount_block(&beta,"/new",&device,FS_CLEAN) && mounts==2);
+    spare=false;
     struct fs_volume v;
     assert(fs_mount_at(0,&v)==&alpha && !strcmp(v.source,"one"));
     assert(fs_mount_at(2,&v)==&alpha && !strcmp(v.path,"/ro") && !v.writable);
     assert(fs_mount_at(3,&v)==&beta && !strcmp(v.path,"/other/fs"));
     assert(!fs_mount_at(4,&v) && !fs_mount_at(0,NULL));
+    spare=true;
     probes=0;
     claimed=true;assert(!fs_mount_request(NULL,"/new",&device));claimed=false;
     assert(!fs_mount_request(NULL,"/pending",&device));
@@ -119,6 +125,7 @@ int main(void) {
     a=b=FS_NO_MATCH;
     assert(!fs_probe(&device) && !backups);
     assert(fs_mount_request(NULL,"/new",&device)==&beta && backups==1);
+    spare=false;
     assert(fs_is_writable("/vol") && !fs_is_writable("/vol/x"));
     assert(!fs_is_writable("/pending") && !fs_same_mount("/pending","/pending/x"));
     assert(!fs_same_mount("/vol/x","/volume/x") && !fs_same_mount("/vol","/vol2"));

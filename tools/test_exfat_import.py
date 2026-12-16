@@ -36,7 +36,7 @@ def main():
     command=compiler+['-DSRVROS_EXFAT_HOST_TEST','-idirafter',str(ROOT/'userspace/lib/include'),'-std=c11','-O1','-g','-Wall','-Wextra','-Werror',
         '-ffunction-sections','-fdata-sections','-I',str(ROOT/'shared/include'),'-I',str(ROOT/'kernel/include'),
         str(ROOT/files[0]),str(ROOT/files[2]),str(ROOT/'kernel/src/vfs_namespace.c'),'-Wl,-dead_strip' if platform.system()=='Darwin' else '-Wl,--gc-sections','-o',str(exe)]
-    core=["kernel/src/fs/filesystem.c","kernel/src/fs/registry.c"]
+    core=["kernel/src/fs/filesystem.c","kernel/src/fs/registry.c", "kernel/src/fs/fat.c"]
     files+=core
     command.extend(str(ROOT/source) for source in core)
     if args.process or args.workspace_writeback or args.workspace_salvage:

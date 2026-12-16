@@ -507,6 +507,10 @@ static void open_flags_regression(void) {
     clear_process(&subject);memset(write_files,0,sizeof(write_files));
     opening=fixture_exists=true;memcpy(saved,"seed",4);saved_size=4;saves=0;
     assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_CREATE|SRV_OPEN_EXCL)==SRV_ERR_EXIST && saves==0);
+    fixture_node.immutable=true;
+    assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE)==SRV_ERR_ACCES);
+    assert(process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE|SRV_OPEN_TRUNC)==SRV_ERR_ACCES && !saves);
+    fixture_node.immutable=false;
     long fd=process_file_open_write(&subject,"/test/output",SRV_OPEN_WRITE);assert(fd==3);
     uint8_t byte;assert(process_file_read(&subject,fd,&byte,1)<0);
     assert(process_file_write(&subject,fd,(const uint8_t *)"X",1)==1 && process_file_close(&subject,fd)==0);

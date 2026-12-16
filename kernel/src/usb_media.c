@@ -1,4 +1,4 @@
-#include <srvros/filesystem.h>
+#include <srvros/fs_driver.h>
 #include <srvros/usb_media.h>
 #include <srvros/console.h>
 #include <srvros/process.h>
@@ -25,7 +25,7 @@ static bool equal(const char *a,const char *b) {
 static bool candidate(struct removable *m,struct block_device *d) {
     const struct fs_driver *driver=fs_probe(d);
     if(!driver)return false;
-    bool writable=usb_storage_enable_volume_writes(d);
+    bool writable=driver->removable_writes && usb_storage_enable_volume_writes(d);
     if(!fs_mount_block(driver,m->path,d,FS_REMOVABLE)) {
         if(writable)usb_storage_disable_volume_writes(d);
         return false;

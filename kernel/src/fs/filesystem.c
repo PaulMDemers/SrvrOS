@@ -84,11 +84,13 @@ static bool mountpoint_free(const char *path) {
         if(!path[i]) break;
         start=i+1;
     }
+    unsigned used=0;
     for(unsigned i=0;fs_drivers[i];i++) {
         const struct fs_driver *d=fs_drivers[i];
         for(unsigned j=0;j<d->slots;j++) {
             struct fs_volume v;
-            if(d->volume(j,&v) && (under(path,v.path) || under(v.path,path))) return false;
+            if(!d->volume(j,&v)) continue;
+            if(++used>=SRV_MOUNT_VOLUME_MAX || under(path,v.path) || under(v.path,path)) return false;
         }
     }
     return true;

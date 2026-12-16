@@ -1,7 +1,7 @@
 # Filesystem drivers
 
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
-The first registered disk format is exFAT. Lookup, directory enumeration and
+The registry includes exFAT and read-only FAT12, FAT16 and FAT32. Lookup, directory enumeration and
 ordinary reads still use VFS nodes. User programs keep their syscall numbers,
 stream tokens, mount snapshot layout and paths.
 
@@ -41,6 +41,42 @@ original signature and removable-media policy.
 Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
 the workspace owner's sync, unmount and write-disable sequence. Use
 `workspace mount UUID` to activate a workspace.
+
+## Read-only FAT media
+
+Use `mount usb0 /vol` for automatic selection or specify `fat12`, `fat16` or
+`fat32` between `mount` and the device. The explicit format must agree with
+the data cluster count computed from the BIOS parameter block. See section 3.5
+of the [Microsoft FAT specification](https://www.scs.stanford.edu/~zyedidia/docs/_other/fat.pdf)
+for the FAT type calculation. A volume label is never used to choose a driver.
+
+This first implementation accepts ordinary and removable block mounts. It
+supports fixed FAT12/16 roots, FAT32 root chains, nested directories, empty and
+fragmented files, ASCII 8.3 names, and checksum-matched VFAT long names decoded
+to UTF-8. Use the displayed spelling for lookups. The VFS exposes one name per
+entry. A malformed or oversized long name falls back to the short name when
+possible. Legacy OEM code pages and case-insensitive lookup are outside this
+version.
+
+The driver validates volume bounds, table capacity, mirrored copies or the
+selected FAT32 active table, and cluster ownership before publishing nodes.
+It rejects cycles, shared clusters and file chains inconsistent with their
+length. Validation covers reachable objects and does not repair lost chains.
+Allocation counts come from the retained table. `df` reports zero available
+blocks because files cannot be written. Driver-specific `fsck` and stream
+handles are unavailable. Use VFS whole-file reads such as `cat`.
+
+The shared four-volume budget includes exFAT. Each FAT volume supports up to
+4,096 nodes including its root, 65,536 scanned directory slots, a 16 MiB
+allocation table and 64 KiB clusters. Whole-file reads are limited to 64 MiB
+and available heap. A mountpoint must fit 159 bytes, a component 255 bytes and
+a full VFS path 1,023 bytes. The filesystem has no trusted local account
+metadata, so the access guard denies non-root access. Boot, installed root and
+managed workspace selection remain exFAT-specific.
+
+The USB manager enables write callbacks only for a driver that opts in.
+FAT drivers never request them, even on a write-capable device. The existing
+exFAT driver retains its own write admission, quarantine and recovery rules.
 
 ## Mounting a volume
 
@@ -104,6 +140,11 @@ The dispatcher keeps no second copy of the mount table.
   requires its own image fixtures, corruption cases and admission tests.
 
 ## Verification
+
+For FAT fixtures install dosfstools, mtools and exfatprogs. Run
+`tools/host-env.sh make test-fat` for generated images and malformed variants.
+With a built ISO tree, run `tools/host-env.sh python3 tools/fat_volume_smoke.py`
+for USB mount, read, write-refusal, exFAT check, sync and remount in QEMU.
 
 Run `tools/host-env.sh make -j2 test-filesystem test-exfat-metadata-restore
 test-file-stream test-process-writeback test-usb-retire-block`. The dispatcher
