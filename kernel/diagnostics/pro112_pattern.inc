@@ -4,7 +4,7 @@
 #include <srvros/vmm.h>
 enum { PATTERN_WORDS=DISPLAY_FRAMES*(PMM_FRAME_SIZE/8) };
 _Static_assert(PATTERN_WORDS*8==11776*1800,"full pitched Retina span");
-static bool pattern_written;
+static bool pattern_written, shadow_mode;
 
 static uint64_t pattern_word(unsigned index) {
     /* An odd multiplier gives distinct 64-bit words at distinct offsets. */
@@ -33,6 +33,7 @@ static unsigned pattern_compare(const volatile uint64_t *data,bool zero) {
     return i;
 }
 static void pattern_start(uint64_t base) {
+    shadow_mode=false;
     pattern_written=pattern_mapping(base);
     unsigned checked=0;
     if (pattern_written) {
@@ -44,8 +45,31 @@ static void pattern_start(uint64_t base) {
     console_printf("pro112-pattern: phase=fill base=%x mapped=%u checked=%u gpu_writes=0\n",
         base,(uint64_t)pattern_written,(uint64_t)checked);
 }
+/* Transfer only the visible columns to the private CPU presenter. */
+void *pro112_shadow_memory(void) {
+    uint64_t base=desktop_ticket.base;
+    if (!pattern_written || failed_sample || !base || !pattern_mapping(base)) return NULL;
+    shadow_mode=true;
+    return pmm_phys_to_virt(base);
+}
+static unsigned check_padding(const volatile uint64_t *data) {
+    unsigned checked=0;
+    for (unsigned y=0;y<1800;y++) {
+        for (unsigned x=1440;x<1472;x++) {
+            unsigned i=y*1472+x;
+            if (data[i]!=pattern_word(i)) return checked;
+            checked++;
+        }
+    }
+    return checked;
+}
 static bool pattern_check(uint64_t base,const char *phase,uint64_t sample) {
     bool mapped=pattern_written && pattern_mapping(base);
+    if (shadow_mode) {
+        unsigned padding=mapped ? check_padding(pmm_phys_to_virt(base)) : 0;
+        console_printf("pro112-padding: phase=%s sample=%u checked=%u\n",phase,sample,(uint64_t)padding);
+        return padding==1800*32;
+    }
     unsigned checked=mapped ? pattern_compare(pmm_phys_to_virt(base),false) : 0;
     console_printf("pro112-pattern: phase=%s base=%x sample=%u mapped=%u checked=%u\n",
         phase,base,sample,(uint64_t)mapped,(uint64_t)checked);

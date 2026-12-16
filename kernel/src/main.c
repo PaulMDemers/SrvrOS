@@ -1238,6 +1238,8 @@ static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_DISPLAY
     extern void pro112_hold_check(bool);
     extern bool pro112_hold_finish(bool);
+    extern void pro112_shadow_start(struct limine_framebuffer_response *);
+    extern bool pro112_shadow_stop(void);
     bool hold_clean=true;
 #endif
     /* An untimed trial needs rolling snapshots after the boot log wraps. */
@@ -1250,11 +1252,12 @@ static void retina_desktop_trial(const char *cmdline) {
             cmdline_has_token(cmdline,"srvros.retina-screenshot=1") ? "--retina-screenshot" : "--retina-trial";
 #ifdef SRVROS_PRO112_DISPLAY
         pro112_hold_check(false);
+        pro112_shadow_start(framebuffer_request.response);
 #endif
         bool returned = process_run_elf_args("/fat/bin/deskd", args);
 #ifdef SRVROS_PRO112_DISPLAY
         /* Drain the periodic reader before clearing or releasing its RAM. */
-        hold_clean=workspace_log_quiesce(10000) && pro112_hold_finish(returned);
+        hold_clean=workspace_log_quiesce(10000) && pro112_shadow_stop() && pro112_hold_finish(returned);
 #endif
         if (sound_trial) audio_print_status();
         xhci_print_input_summary();

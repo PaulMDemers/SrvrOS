@@ -1104,8 +1104,9 @@ build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(ad
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Private Pro11,2 kernel with read-only GPU observation. Ordinary images never link this probe.
-PRO112_OBJ := build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o build/pro112-display/workspace_log.o
+PRO112_OBJ := build/pro112-display/shadow.o build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o build/pro112-display/workspace_log.o
 build/pro112-display/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-display/shadow.o: kernel/diagnostics/pro112_shadow.c
 build/pro112-display/pmm.o: kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc
 build/pro112-display/main.o: kernel/src/main.c
 build/pro112-display/display.o: kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc
@@ -2462,6 +2463,13 @@ test-pmm: build/tests/pmm-host$(HOST_EXE)
 build/tests/pmm-host$(HOST_EXE): tools/test_pmm.c kernel/src/memory/pmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+test-core: test-pro112-shadow
+.PHONY: test-pro112-shadow
+test-pro112-shadow: build/tests/pro112-shadow$(HOST_EXE)
+	$<
+build/tests/pro112-shadow$(HOST_EXE): tools/test_pro112_shadow.c kernel/diagnostics/pro112_shadow.c kernel/src/display_present.c kernel/src/display_access.c kernel/src/drivers/pro112_surface.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/src/drivers/pro112_surface.c -o $@
 test-core: test-pro112-reserve
 .PHONY: test-pro112-reserve
 test-pro112-reserve: build/tests/pro112-reserve$(HOST_EXE)

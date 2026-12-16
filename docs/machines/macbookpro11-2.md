@@ -335,6 +335,17 @@ clear and release receipts. All 32 prior files were unchanged, offline
 exFAT was clean, both EFI images matched their archives and Ubuntu
 remained default with both one-shot selectors clear.
 
+#### CPU shadow presentation trial
+
+Base `10f4d7654`. Reuse the shared desktop compositor and
+`display_present_prepare_session` path used by the Pro8,1. Adapt the
+Air7,2 and Pro8,1 128 × 8 damage masks to 23 columns, including a
+64-pixel final column. Use one pitched RAM shadow. Keep the firmware
+framebuffer visible with CPU copies. This trial measures copy integrity,
+not vblank timing. No GPU programming or publication of the shadow.
+Check padding during desktop activity, retire the display session, then
+verify zeroing and release. The common desktop and other Macs stay unchanged.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
