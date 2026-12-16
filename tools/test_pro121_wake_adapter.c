@@ -10,9 +10,9 @@
 #include <srvros/intel_gt_preflight.h>
 #include <srvros/intel_gt_firmware.h>
 #include <srvros/intel_ggtt_invalidate.h>
-static uint32_t pages[15][1024];
+static uint32_t pages[17][1024];
 #define BACKING_VA ((uintptr_t)pages)
-static uint64_t phys[15],flags[15],clock_us;
+static uint64_t phys[17],flags[17],clock_us;
 static unsigned fault_case;
 static uint64_t now(void *ctx){(void)ctx;return ++clock_us;}
 static bool p121_irq_off(void){return true;}
@@ -111,7 +111,13 @@ int main(int argc,char **argv) {
     if(fault_case==10)pages[P_TLB+1][0x260/4]=2;
     if(fault_case==11)pages[P_SA+1][2]=1;
     if(fault_case==12)pages[P_PIPE+1][0x180/4]=UINT32_MAX;
+    if(fault_case==14)pages[P_MSG+1][0x38/4]=UINT32_MAX;
     if(fault_case==13) {
+        pages[P_TLB+1][0xd0/4]=pages[P_MSG+1][0x28/4]=0x5f;
+        for(unsigned i=0;i<6;i++)pages[P_MSG+1][i]=0x10;
+        pages[P_MSG+1][0x40/4]=1;
+        pages[P_RESET+1][0x120/4]=3<<25;
+        pages[P_THREAD+1][0x64/4]=3;
         pages[P_TLB+1][0x270/4]=1;
         pages[P_ENGINE+5][0x2d0/4]=2;
         pages[P_ENGINE+1][0x9c/4]=512;
@@ -127,10 +133,10 @@ int main(int argc,char **argv) {
     else {
         assert(!g.uncertain && w.maps==w.retired && display_access_release(&g.token,true));
         if(!fault_case || fault_case==8 || fault_case>=10) {
-            assert(w.maps==14 && w.released && w.lease.writes==3 && w.phase==8);
+            assert(w.maps==16 && w.released && w.lease.writes==3 && w.phase==8);
             assert(fault_case==8?!w.observed:(w.observed && w.engines.reads==60));
             if(!fault_case || fault_case==13) {
-                assert(w.completion.complete && w.completion.reads==92 && w.readers.samples==2);
+                assert(w.packets==2 && w.completion.complete && w.completion.reads==92 && w.readers.samples==2);
                 assert(p121_pa(&w,P_TLB)==0xc0004000 && p121_pa(&w,P_SA)==0xc0101000);
                 assert(p121_pa(&w,P_PIPE+2)==0xc0072000);
                 if(fault_case==13) {

@@ -586,6 +586,33 @@ def pro121_gt(text,page):
                 queue_state='unobserved',firmware_excluded=False,exclusive_owner=False)
 
 
+def pro121_traffic(text):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-traffic:')]
+    if len(rows)!=11 or rows[0]!='pro121-traffic: passes=2 words=23 requests=0 grants=0':
+        raise ValueError('incomplete Pro traffic baseline')
+    samples=[]
+    for n in range(2):
+        v=[]
+        for j in range(5):
+            chunks=3 if j==4 else 5
+            pattern=rf'pro121-traffic: pass={n} first={5*j} data='+','.join([r'([0-9]+)']*chunks)
+            match=re.fullmatch(pattern,rows[1+5*n+j])
+            if not match or any(int(x)>=0xffffffff for x in match.groups()):
+                raise ValueError('invalid traffic register group')
+            v.extend(map(int,match.groups()))
+        reset=bool((v[0]|v[20])&0xff00 or (v[2]|v[22])&0xdf4 or v[18]&0x41 or v[19]&0xa0)
+        arbiter=all((v[i]&0x5f)==0x5f for i in (0,1,20,21))
+        engines=all((x&0x30)==0x10 for x in v[3:8])
+        widi=bool(v[8]&v[10]&0x10)
+        samples.append(dict(raw=v, reset_overlap=reset, arbiter_open=arbiter, engines_open=engines,
+                            widi_open=widi, l3_quiet=not (v[9]&3), gam_idle=bool(v[15]&1),
+                            media_outstanding=[(x>>16)&255 for x in v[11:15]],
+                            slice_mask=(v[16]>>25)&7, powered_mask=v[17]&7,
+                            bracket_stable=v[:3]==v[20:] and v[8]==v[10]))
+    return dict(samples=samples,stable=samples[0]==samples[1],traffic_held=False,
+                memory_retired=False,invalidation_issued=False,mapping_allowed=False)
+
+
 def pro121_retirement(text, wake):
     rows=[line for line in text.splitlines() if line.startswith('pro121-retire:')]
     if len(rows)!=15 or rows[0]!=('pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 '
@@ -622,7 +649,7 @@ def pro121_retirement(text, wake):
 
 def pro121_wake(text):
     rows=[line for line in text.splitlines() if line.startswith(('pro121-wake:', 'pro121-queue:'))]
-    count=14 if 'pro121-retire:' in text else 9
+    count=16 if 'pro121-traffic:' in text else 14 if 'pro121-retire:' in text else 9
     if len(rows)!=12 or rows[0]!=f'pro121-wake: phase=8 maps={count} retired={count} writes=3 reason=0 released=1 mapping_writes=0':
         raise ValueError('missing clean Pro wake release or complete census')
     m=re.fullmatch(r'pro121-wake: request=(\d+) ack=0 thread=(\d+) polls=(\d+) elapsed_us=(\d+) '
@@ -653,7 +680,7 @@ def pro121_wake(text):
 
 
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -671,7 +698,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
-    retirement=require_retirement or "pro121-retire:" in text
+    traffic=require_traffic or "pro121-traffic:" in text
+    retirement=traffic or require_retirement or "pro121-retire:" in text
     wake=retirement or require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
     if wake:
         from hardware_boot import limine_config
@@ -715,6 +743,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['wake']=pro121_wake(text)
     if retirement:
         result['retirement_observation']=pro121_retirement(text,result['wake'])
+    if traffic:
+        result['traffic_observation']=pro121_traffic(text)
     return result
 
 
@@ -1167,6 +1197,7 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-traffic',action='store_true',help='require both read-only Pro traffic samples')
     parser.add_argument('--require-retirement',action='store_true',help='require Pro reader and TLB observations, without ownership')
     parser.add_argument('--require-wake',action='store_true',help='require clean Pro wake release and both engine samples')
     parser.add_argument('--require-pair',action='store_true',help='require two Pro12,1 buffers and complete RAM-only mapping rollback')
@@ -1177,11 +1208,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

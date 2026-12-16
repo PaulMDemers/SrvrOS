@@ -16,12 +16,15 @@ extern volatile struct limine_executable_cmdline_request executable_cmdline_requ
 __attribute__((used,section(".limine_requests")))
 static volatile struct limine_firmware_type_request p121_efi={.id=LIMINE_FIRMWARE_TYPE_REQUEST_ID};
 
-enum {P_FW,P_ACK,P_THREAD,P_ENGINE,P_TLB=P_ENGINE+INTEL_ENGINE_COUNT,P_SA,P_PIPE,P_REQ=P_PIPE+3,P_COUNT};
+enum {P_FW,P_ACK,P_THREAD,P_ENGINE,P_TLB=P_ENGINE+INTEL_ENGINE_COUNT,P_SA,P_MSG,P_RESET,P_PIPE,P_REQ=P_PIPE+3,P_COUNT};
 struct p121_readers {
     uint32_t plane[2][3][INTEL_READER_WORDS],tp[2],sa[2];
     unsigned samples,primary,cursor,sprite,mismatch,changed,drift;
 };
+#define P121_PACKET_WORDS 23u
 struct p121_wake {
+    uint32_t packet[2][P121_PACKET_WORDS];
+    unsigned packets;
     struct intel_completion_result completion;
     struct p121_readers readers;
     struct pro121_gt *g;
@@ -36,7 +39,7 @@ static uint64_t p121_pa(struct p121_wake *w,unsigned i) {
     if(i==P_FW)return w->g->asls&~4095ull;
     unsigned reg=i==P_ACK?INTEL_GT_ACK:i==P_THREAD?INTEL_GT_THREAD:
                  i==P_REQ?INTEL_GT_REQUEST:i==P_TLB?0x4000:
-                 i==P_SA?P121_SA_STATUS:
+                 i==P_SA?P121_SA_STATUS:i==P_MSG?0x8000:i==P_RESET?0x9000:
                  i>=P_PIPE?0x70000+(i-P_PIPE)*4096:intel_engine_pages[i-P_ENGINE];
     return 0xc0000000ull+(reg&~4095u);
 }
@@ -117,6 +120,7 @@ static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
     return intel_gt_access_check(&w->lease);
 }
 #include "pro121_completion.inc"
+#include "pro121_traffic.inc"
 static bool p121_loader(void) {
     const struct limine_bootloader_info_response *b=bootloader_info_request.response;
     if(!b || b->revision || !b->name || !b->version)return false;
@@ -160,7 +164,10 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     w->phase=6;
     w->observed=intel_engine_observe(&w->engines,&w->lease,
         (struct intel_engine_io){w,p121_held,p121_queue,now});
-    if(w->observed)p121_completion(w);
+    if(w->observed && p121_packet(w,0)) {
+        p121_completion(w);
+        if(w->readers.samples==2)(void)p121_packet(w,1);
+    }
     w->phase=7;
     if(intel_gt_access_close(&w->lease) && w->lease.writes==3 && p121_held(w) &&
        !(p121_load(P_REQ,INTEL_GT_REQUEST)&65535) && !p121_load(P_ACK,INTEL_GT_ACK)) {
@@ -195,4 +202,5 @@ static void p121_report_wake(const struct p121_wake *w) {
             (uint64_t)v[2],(uint64_t)v[3],(uint64_t)v[4],(uint64_t)v[5]);
     }
     p121_completion_report(w);
+    p121_packet_report(w);
 }

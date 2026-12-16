@@ -2181,3 +2181,60 @@ Both AHCI samples had command-list and FIS reception running, both
 reservations held, and the Wi-Fi command stayed at 2 with live requests
 disabled. All four new USB files matched their collected hashes.
 Only filesystem metadata changed among the 194 previous files.
+
+### Bounded pipeline procedure and traffic baseline
+
+This follow-up to `3f25183757be0e3c` has separate host and machine
+parts. It reuses the shared Broadwell traffic checks, completion register
+list and existing cooperative EFI wake lifetime. No changes to the Air
+admission rules, normal desktop, USB timing, AHCI state, BCM43602 fence
+or submodule pins are required.
+
+#### Synthetic procedure
+
+Run `make test-pro121-pipeline`. The hosted specification
+`kernel/diagnostics/pro121_pipeline.h` cannot be built into a freestanding
+kernel. Its callbacks model a future independent owner of firmware,
+peer DMA, display proxies, submissions and the full original scanout
+including the fetch tail. The native Pro has no such provider. A provider
+must preserve these holds even across short gaps between samples.
+
+1. Bind a single epoch and check the original Pipe A source, control,
+   stride, queued address, offset and live address from the Pro capture.
+   Check that the arbiter, five engines and WiDi are open. Apply a single
+   10 ms model budget from admission through reopening, with at most 256
+   polls per transition. Require bounded callbacks and clock progress.
+2. Acquire one traffic ticket. Require fresh closure of requests and
+   replies, five flush acknowledgements, WiDi closure and quiet media
+   queues. Require independent peer destination completion and a subsequent
+   low then rising L3 acknowledgement under the same ticket. Verify the
+   eight bank policies with both slices powered and restore the selector.
+3. Revalidate the blocked state, Pipe A and independent memory retirement
+   at each request. Check all five [translation controls](../intel-bdw-tlb-protocol.md)
+   before issuing any request. Model a single request per engine and
+   require fresh self-clear before the next engine. Order the separate
+   [System Agent trigger](../intel-ggtt-invalidation.md) with a posting read.
+   Zero there is never an acknowledgement. No page-table operation exists
+   in this procedure.
+4. Return the ticket once and verify full reopening and the original
+   display. Faults after a possible block retain the transaction for
+   diagnosis without retry. Even a successful simulated return grants no
+   mapping authority. The model does not establish that the Pro can
+   perform those transitions within the budget or invalidate under a hold.
+
+#### Attended machine observation
+
+The dedicated wake image adds two read-only UC CPU views (BAR0 offsets
+0x8000 and 0x9000). It reads 23 words before and after the existing
+completion census. Capture GAM requests/replies and reset flow at both
+ends, engine and WiDi GO, L3, media queues, GAM idle, fuse and slice
+power, global reset and prepare signals. The two samples may differ.
+They have no ownership semantics. The only three stores remain the
+previously qualified wake sequence. No L3 steering, traffic block, reset,
+translation or GPU mapping write is enabled.
+
+Use the same wake target and staging recipe. On return require all 16
+temporary views removed, a clean wake release, complete reader and
+completion records and both packets with
+`tools/intel_display_capture.py --pro121 --release RELEASE --require-traffic --log BOOT_LOG`.
+Review the raw values even when the verifier accepts their structure.
