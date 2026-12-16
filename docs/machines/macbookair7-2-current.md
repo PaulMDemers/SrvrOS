@@ -309,15 +309,23 @@ Disconnect and policy restoration were unconfirmed. SrvrOS cleared the
 proof state, stopped RX, fenced PCI and retired 491 RX and five TX
 mappings. Ubuntu recovered wl on 5805 MHz.
 
-The action frame's length fits an ADDBA request. The old receipt lacks
-the category and action code. The next proof trial checks for this
-specific request and suppresses automatic TX aggregation setup before
-starting the private STA instance. It must read the setting back again
-after association, send only the checked WPA2 response and verify
-message 3 before disconnecting. No key installation, IP traffic or
-ordinary Home integration yet. Keep the tested `4c6372139` baseline
-and companion pins for comparison. Recheck USB logging, filesystems
-and shared boot changes through `500dbcc54` before merging.
+Release `b81a19e182009b55` from `c48610c6c` tried to suppress automatic
+block-ack setup. Both `ampdu_tx` and `ampdu_manual_mode` returned
+unsupported (-23) on the Air. Startup stopped before radio up or PCI
+bus mastering. There were zero mappings, zero transmissions and a
+clean detach. SrvrOS cleared the proof state. Ubuntu recovered wl on
+5805 MHz. This run did not test the password.
+
+The earlier action frame's length fits an ADDBA request. The receipt
+lacks the category and action code. The next trial handles the request
+and its matching QoS WPA2 response in one STA callback without relying
+on either unsupported control. It checks both descriptors before
+transmitting either, including when both occupy queue 3. It must
+verify message 3 and disconnect before reporting success. No key
+installation, IP traffic or ordinary Home integration yet. Keep the
+tested `4c6372139` baseline and companion pins for comparison. Recheck
+shared boot, USB, filesystem and device changes through `fef6d69cf`
+before merging.
 
 ## USB hot-plug and removable media
 

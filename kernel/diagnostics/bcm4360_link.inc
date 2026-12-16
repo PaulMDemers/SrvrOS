@@ -62,6 +62,38 @@ static bool link_elements(const uint8_t *f,unsigned n,bool assoc) {
  * receive a single departure during the explicit disconnect call. */
 enum { STA_DEAUTH_LEAVING=3, STA_DISASSOC_LEAVING=8 };
 
+/* STA 6.30 dot11_addba_req. One immediate Block Ack request may
+ * precede a matching QoS M2. Its presence alone cannot publish TX. */
+static bool proof_addba(const uint8_t *f,unsigned n,unsigned seq) {
+    struct sta_link *l=bus->link;
+    l->ba_check=1;
+    if(!bus->proof || !l->sending || !l->associated || l->ba_sent || l->m2 ||
+       bus->hold->phase!=2 || l->queue!=3 || seq!=l->published+1 ||
+       n!=33 || f[0]!=0xd0 || f[1] || (f[22]&15))return false;
+    l->ba_check=2;
+    if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
+       osl_memcmp(f+16,bus->join+36,6))return false;
+    l->ba_check=3;
+    if(f[24]!=3 || f[25])return false;
+    /* Report only which check failed. Never print the action body. */
+    unsigned params=link16(f+27),tid=(params>>2)&15,window=params>>6;
+    if(!f[26]) { l->ba_check=5;return false; }
+    if(!(params&2)) { l->ba_check=6;return false; }
+    if(tid>7) { l->ba_check=7;return false; }
+    if(!window || window>64) { l->ba_check=8;return false; }
+    if(f[31]&15) { l->ba_check=9;return false; }
+    l->ba_check=10;
+    if(l->ba_seq) {
+        if(l->ba_seq!=seq || osl_memcmp(l->ba_body,f+24,sizeof l->ba_body))return false;
+    } else {
+        if(!firing || l->proof_step!=3)return false;
+        l->ba_seq=seq;l->ba_tid=tid;l->ba_window=window;
+        osl_memcpy(l->ba_body,f+24,sizeof l->ba_body);
+    }
+    l->ba_check=4;
+    return true;
+}
+
 /* Accept only STA's unencrypted, unfragmented ToDS encoding of our
  * exact M2. No other Ethernet payload or destination can be published. */
 static bool proof_frame(const uint8_t *f,unsigned n) {
@@ -70,17 +102,14 @@ static bool proof_frame(const uint8_t *f,unsigned n) {
     unsigned h=f[0]==0x88?26:24;
     l->m2_length=n;l->m2_kind=f[0];l->m2_queue=l->queue;
     l->m2_check=1;
-    /* Recognize a directed Block Ack setup request for diagnosis only.
-     * Never publish it in place of the authorized EAPOL response. */
-    if(n==33 && f[0]==0xd0 && !f[1] && f[24]==3 && f[25]==0 &&
-       !osl_memcmp(f+4,bus->join+36,6) && !osl_memcmp(f+10,bus->scan->station,6) &&
-       !osl_memcmp(f+16,bus->join+36,6))l->addba=true;
     if(!bus->proof || !l->sending || !l->associated || l->m2 || bus->hold->phase!=2 ||
        (f[0]!=8 && f[0]!=0x88) || f[1]!=1 || (f[22]&15) ||
        n!=h+sizeof snap+sizeof bus->proof->reply)return false;
     l->m2_check=2;
     if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
        osl_memcmp(f+16,bus->join+36,6) || (h==26 && ((f[24]&0xf8) || f[25])))return false;
+    l->m2_tid=h==26?f[24]:0;
+    if(l->ba_seq && (h!=26 || l->m2_tid!=l->ba_tid))return false;
     l->m2_check=3;
     if(osl_memcmp(f+h,snap,sizeof snap) ||
        osl_memcmp(f+h+sizeof snap,bus->proof->reply,sizeof bus->proof->reply))return false;
@@ -90,26 +119,35 @@ static bool proof_frame(const uint8_t *f,unsigned n) {
 
 /* Re-read the next descriptor after the guarded callback returns. The
  * pinned rev 42 STA uses a 128-byte D11 header on this management queue. */
-static bool link_frame(void) {
+static bool link_frame(unsigned seq) {
     struct sta_link *l=bus->link;
     const struct sta_scan *s=bus->scan;
     if(l->queue>=4 || (!l->sending && l->queue!=3))return false;
-    unsigned slot=l->done[l->queue],base=s->tx_base[l->queue],room=(slot+2)*16;
+    /* A second descriptor can occupy the otherwise empty sentinel
+     * only on a shared queue. It must pass its own full check, including
+     * the empty slot following it, before either producer moves. */
+    bool pair=l->sending && l->ba_seq==l->published+1 && l->queued==l->published+2;
+    bool first=pair && seq==l->ba_seq;
+    bool adjacent=pair && (first?l->m2_queue:l->queue)==3;
+    unsigned slot=l->done[l->queue]+(adjacent && !first);
+    unsigned base=s->tx_base[l->queue],room=(slot+2)*16;
     l->check=1;
-    if(!holding() || l->blocked_stage || l->published>=STA_LINK_MAX || l->published!=l->finished || l->queued!=l->published+1 ||
+    if(!holding() || l->blocked_stage || l->published>=STA_LINK_MAX || l->published!=l->finished ||
+       seq<=l->published || seq>l->queued || l->queued!=l->published+1+pair ||
        l->queued!=bus->hold->maps || bus->hold->requests!=l->queued || result->refused ||
        !s->policy_verified || s->policy_restored || !s->live_peer || !bus->probe->matching ||
        s->tx_paused || s->tx_min_bytes<room || !inside(base,bus->physical,bus->capacity,room))return false;
     l->check=2;
     struct buffer *b=NULL;
-    for(unsigned i=0;i<MAX_BUFFERS;i++)if(buffers[i].tx_sequence==l->queued)b=&buffers[i];
+    for(unsigned i=0;i<MAX_BUFFERS;i++)if(buffers[i].tx_sequence==seq)b=&buffers[i];
     if(!b || b->direction!=1 || !b->pkt || b->pkt->next || b->mapping.length<152 ||
        b->mapping.length>2048 || !inside(b->mapping.pa,bus->physical,bus->capacity,b->mapping.length))return false;
     l->length=b->mapping.length;
     const volatile uint32_t *desc=(const void *)(bus->pool+(base-bus->physical)+slot*16);
     l->check=3;
     if(desc[0]!=0xe0000000 || desc[1]!=l->length || desc[2]!=b->mapping.pa ||
-       desc[3]!=0x80000000 || desc[4] || desc[5] || desc[6] || desc[7])return false;
+       desc[3]!=0x80000000 ||
+       (!(first && adjacent) && (desc[4] || desc[5] || desc[6] || desc[7])))return false;
     l->check=4;
     l->header=128;
     const uint8_t *f=bus->pool+(b->mapping.pa-bus->physical)+l->header;
@@ -118,6 +156,7 @@ static bool link_frame(void) {
     link_tx_header(f,false);
     if(l->sending) {
         l->check=5;
+        if(l->ba_seq==seq || f[0]==0xd0)return proof_addba(f,n,seq);
         return proof_frame(f,n);
     }
     if((f[1]&~8u) || (f[22]&15) || osl_memcmp(f+10,s->station,6))return false;
@@ -150,14 +189,15 @@ static bool link_frame(void) {
 static bool link_queue(unsigned off,unsigned width,unsigned value) {
     struct sta_link *l=bus->link;
     l->check=0;
+    bool second=awaiting_proof_data(l);
     if(width!=4 || off<0x204 || off>0x2c4 || (off-0x204)%64 ||
-       l->queued!=l->published || l->published>=STA_LINK_MAX)return false;
+       (!second && l->queued!=l->published) || l->queued>=STA_LINK_MAX)return false;
     l->queue=(off-0x204)/64;
     if((!l->sending && l->queue!=3) ||
-       value!=bus->scan->tx_base[l->queue]+(l->done[l->queue]+1)*16 ||
+       value!=bus->scan->tx_base[l->queue]+(l->done[l->queue]+1+(second && l->queue==3))*16 ||
        !live_queue((void *)bus->regs))return false;
     l->queued++;
-    if(link_frame())return true;
+    if(link_frame(l->queued))return true;
     /* A rejected frame on an intact, idle queue can stay held while
      * STA cancels. A queue or mapping failure still ends service now. */
     if(l->check!=5 || (bus->hold->phase!=2 && bus->hold->phase!=3))return false;
@@ -228,13 +268,13 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
     return CHANNEL_MATCH;
 }
 
-static bool link_publish(volatile uint32_t *d,void *iface) {
+static bool link_validate(volatile uint32_t *d,void *iface,unsigned seq) {
     struct sta_link *l=bus->link;
-    if(!link_frame())return false;
+    if(!link_frame(seq))return false;
     unsigned kind=l->kind,tx_spec=l->tx_spec,tx_bytes=l->tx_bytes,flags=l->header_flags;
     enum channel_result status=link_channel(d,iface);
     if(status==CHANNEL_FAULT || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
-    if(!link_frame())return false;
+    if(!link_frame(seq))return false;
     if(status==CHANNEL_MISMATCH || kind!=l->kind || tx_spec!=l->tx_spec ||
        tx_bytes!=l->tx_bytes || flags!=l->header_flags) {
         l->check=6;
@@ -243,6 +283,11 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
         l->blocked_stage=l->stage;
         return true;
     }
+    return true;
+}
+
+static bool link_commit(volatile uint32_t *d) {
+    struct sta_link *l=bus->link;
     unsigned queue=l->queue;
     volatile uint32_t *q=d+0x200/4+16*queue;
     unsigned base=bus->scan->tx_base[queue],tail=base+16*(l->done[queue]+1);
@@ -263,7 +308,8 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
             l->channel_checks++;
             if(l->width>20 && l->live_spec!=l->tx_spec)l->home_checks++;
         }
-        if(l->sending)l->m2++;
+        if(l->sending && l->kind==0xd0)l->ba_sent++;
+        else if(l->sending)l->m2++;
         else if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;
         else if(!l->kind)l->assoc++;
@@ -271,6 +317,14 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
         return true;
     }
     abandon_probe();
+}
+
+static bool link_publish(volatile uint32_t *d,void *iface) {
+    struct sta_link *l=bus->link;
+    if(l->queued!=l->published+1 || !link_validate(d,iface,l->queued))return false;
+    if(l->blocked_stage)return true;
+    if(l->sending && l->kind==0xd0)return false;
+    return link_commit(d);
 }
 
 static bool link_service(volatile uint32_t *d) {

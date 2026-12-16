@@ -4,7 +4,6 @@ static int proof_submit(void *iface) {
     struct sta_link *l=bus->link;
     if(!holding() || !servicing || !firing || !l || !l->sending || !bus->proof ||
        l->queued!=l->finished || l->freed!=l->finished || bus->scan->query)return -1;
-    if(l->agg_checks!=2 || l->agg_live_error)return -1;
     unsigned n=14+sizeof bus->proof->reply;
     struct packet *p=osl_pktget(session_os,n+128);
     if(!p || !osl_pktpull(session_os,p,128))return -1;
@@ -16,6 +15,34 @@ static int proof_submit(void *iface) {
     osl_pktsetprio(p,7);
     (void)wlc_sendpkt(controller,p,iface);
     return 0;
+}
+
+/* Validate both proposals before moving either producer. They may
+ * share queue 3. Advance only one descriptor at a time, and validate
+ * the data frame again after the first reader has caught up. */
+static bool publish_proof(volatile uint32_t *d,void *iface) {
+    struct sta_link *l=bus->link;
+    if(l->blocked_stage || l->queued==l->published)return true;
+    if(l->ba_seq) {
+        if(l->queued!=l->ba_seq+1 || l->m2_check!=4 || l->ba_seq!=l->published+1) {
+            l->blocked_stage=l->stage;
+            return true;
+        }
+        unsigned data_queue=l->m2_queue;
+        l->queue=3;
+        if(!link_validate(d,iface,l->ba_seq))return false;
+        if(l->blocked_stage)return true;
+        unsigned spec=l->tx_spec,bytes=l->tx_bytes;
+        l->queue=data_queue;
+        if(!link_validate(d,iface,l->queued))return false;
+        if(l->blocked_stage)return true;
+        if(l->tx_spec!=spec || l->m2_check!=4)return false;
+        l->queue=3;
+        if(!link_frame(l->ba_seq) || l->tx_spec!=spec || l->tx_bytes!=bytes ||
+           l->header_flags || !link_commit(d))return false;
+        l->queue=data_queue;
+    }
+    return link_publish(d,iface);
 }
 
 static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
@@ -31,21 +58,13 @@ static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
     }
     if(l->freed!=l->published || bus->now()-start>=2000000)return true;
     if(!live_queue(d) || d[MAC_CTL]!=listening_control() || l->blocked_stage || result->refused)return false;
-    /* A successful pre-up write is insufficient if the association
-     * changed the setting. A normal read error still allows departure. */
-    int actual=-1;
-    if(!guarded_query(d,iface,STA_AGG_STATE,&actual,sizeof actual,&l->agg_live_error))return false;
-    if(l->agg_live_error || l->agg_checks!=1)return true;
-    if(actual!=(l->agg_mode==AGG_MANUAL)) { l->agg_live_error=~0u;return true; }
-    l->agg_checks++;
-    if(bus->now()-start>=2000000)return true;
     l->proof_step=3;
     l->sending=true;
     unsigned rc=0;
     if(!guarded_query(d,iface,STA_M2,NULL,0,&rc) || rc ||
        !keep_listening(d,d[MAC_CTL],&bus->scan->refreshes,true))return false;
     l->proof_step=4;
-    if(!l->blocked_stage && l->queued==l->published+1 && !link_publish(d,iface))return false;
+    if(!publish_proof(d,iface))return false;
     l->sending=false;
     if(!l->m2 || l->blocked_stage)return true;
     l->proof_step=5;

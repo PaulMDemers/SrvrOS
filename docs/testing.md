@@ -2019,7 +2019,7 @@ or two minutes without completing entry skips the check. Never enter
 credentials in chat, the launch command, the serial monitor or a log.
 The Air should return to Ubuntu automatically.
 
-For builds reporting `agg_mode`, the private STA instance must disable
+For the earlier build reporting `agg_mode`, the private STA instance must disable
 TX aggregation (`ampdu_tx=0`, mode 1) or require manual block-ack setup
 (`ampdu_manual_mode=1`, mode 2). Both controls require the interface
 down. The setting belongs to this instance until detach. Check for
@@ -2030,9 +2030,26 @@ sets this diagnostic. All action frames remain blocked. If the live
 read fails, expect cancellation without message 2. If neither control
 can be verified before startup, the radio should stay down.
 
+Builds reporting `ba_sequence` instead allow one immediate Block Ack
+setup request (ADDBA) from the same send call as message 2. Require
+queue 3, a directed 33-byte action frame for the selected peer, category
+3, action 0, a nonzero dialog token, no fragmentation and a window of
+1 to 64. The traffic identifier must match the QoS response. Both
+descriptors must pass frame and channel checks before either is sent.
+When sharing a ring, the data descriptor immediately follows the
+request. The producer advances one slot at a time. On rejection the
+Block Ack check distinguishes frame shape (1), addresses (2), action
+type (3), dialog token (5), policy (6), traffic identifier (7), window
+(8), fragment (9) and a changed proposal or unexpected stage (10).
+
 Require all association and teardown checks, plus one extra TX mapping,
-channel check and release for the EAPOL response. Count up to 13 TX
-packets. Only queue 3 and the recorded response queue may have used
+channel check and release per additional frame. Without ADDBA, require
+zero sequence, check, tid, window and sent fields and at most 13 TX
+packets. With ADDBA, require sequence equal to probes plus authentication
+and association requests plus one, `check=4`, `sent=1`, and `tid` equal
+to `m2_tid` in 0 through 7. Count up to 14 TX packets. Both releases
+must precede verification, even if message 3 arrived earlier.
+Only queue 3 and the recorded response queue may have used
 heads. Check the per-queue completions when they differ. Require
 `proof_step=7 rx_result=1 m2=1`, queue 0 through 3, kind 8 with 153
 bytes or QoS kind 0x88 with 155 bytes, `check=4` and 1 to 10000 polls.

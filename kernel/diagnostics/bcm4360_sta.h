@@ -11,7 +11,7 @@ struct sta_revision {
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
 enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE, STA_ASSOCIATE };
-enum { STA_LINK_MAX=13 };
+enum { STA_LINK_MAX=14 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
 struct sta_proof {
@@ -23,8 +23,8 @@ struct sta_link {
     unsigned stage,check,kind,header,length,queued,published,finished,freed;
     unsigned queue,done[4],proof_step,proof_error,m2,m2_queue,m2_length,m2_kind,m2_check,m2_polls;
     bool sending,m2_released,m3,verified;
-    unsigned agg_mode,agg_checks,agg_tx_error,agg_manual_error,agg_live_error;
-    bool addba;
+    unsigned ba_seq,ba_check,ba_tid,ba_window,ba_sent,m2_tid;
+    uint8_t ba_body[9];
     unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;

@@ -380,6 +380,15 @@ static struct buffer *owner(struct packet *p) {
     return NULL;
 }
 
+/* wlc_sendpkt may propose an immediate Block Ack request just before
+ * the corresponding QoS EAPOL frame, within the same callback. Only a
+ * checked, still parked request can reserve a second descriptor. */
+static bool awaiting_proof_data(const struct sta_link *l) {
+    return bus->proof && l && l->sending && firing && l->stage==8 && l->proof_step==3 &&
+        !l->blocked_stage && l->ba_seq==l->queued && l->queued==l->published+1 &&
+        l->ba_check==4 && !l->ba_sent && !l->m2 && bus->hold->phase==2;
+}
+
 /* No DMA address may point outside a live packet's own data area. The
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
@@ -392,7 +401,9 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     }
     if(tx && (bus->hold->phase>(follow?3u:2u) || result->refused || !bus->scan->live_peer ||
               !bus->scan->policy_verified || bus->scan->policy_restored ||
-              (follow?(result->tx_maps>=STA_LINK_MAX || bus->link->queued!=bus->link->published ||
+              (follow?(result->tx_maps>=STA_LINK_MAX ||
+                       (bus->link->queued!=bus->link->published &&
+                        !(n==128+26+8+sizeof bus->proof->reply && awaiting_proof_data(bus->link))) ||
                        result->tx_maps!=bus->link->queued || bus->scan->query):result->tx_maps!=0) ||
               !b || b->tx_sequence || !pkt || n<24 || n>2048 || b->pkt->length!=n ||
               b->pkt->start>b->pkt->capacity || va!=b->pkt->data+b->pkt->start ||
