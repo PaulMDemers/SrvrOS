@@ -71,6 +71,10 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
   uint64_t elapsed=timer_monotonic_us()-desk_begin_us;
   if(elapsed>motion_slowest)motion_slowest=elapsed;
   motion_copies++;
+#ifndef SRVROS_PLATFORM_HOST_TEST
+  /* The first frame after idle also needs protection at the pre-arm yield. */
+  if(air61_session)air61_presented();
+#endif
   /* flip_one rechecks live state and every PTE after the checkpoint. */
   if(!desk_checkpoint())return false;
  }

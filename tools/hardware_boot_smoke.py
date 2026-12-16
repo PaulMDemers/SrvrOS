@@ -367,6 +367,8 @@ def main():
     parser.add_argument("--keyboard-timeout", action="store_true", help="send no keys and verify the guided trial deadline")
     parser.add_argument("--keyboard-fail", action="store_true", help="inject wrong keys before correct keys in the guided typing rehearsal")
     parser.add_argument("--probe-check", action="store_true")
+    parser.add_argument("--air61-sustained-drag", action="store_true",
+                        help="Exercise Home logging across a long drag and idle period")
     parser.add_argument("--probe-missing-workspace", action="store_true")
     parser.add_argument("--probe-no-framebuffer", action="store_true",
                         help="Remove QEMU's display adapter and verify the Intel capture's serial and USB recovery path")
@@ -428,6 +430,8 @@ def main():
         parser.error("--desktop-no-headroom requires an ordinary desktop stage without audio checking")
     session_run="0123456789abcdef"
     air61_session = boot.AIR61_HOME_RE.fullmatch(manifest.get("config_version", ""))
+    if args.air61_sustained_drag and (not air61_session or args.probe_missing_workspace):
+        parser.error("--air61-sustained-drag requires Air6,1 Home with its workspace")
     probe=air61_session or boot.LAPTOP_PROBE_RE.fullmatch(manifest.get("config_version", ""))
     if bool(probe) != args.probe_check or (args.probe_missing_workspace and not probe):
         parser.error("Automatic laptop probe stages require --probe-check")
@@ -877,7 +881,7 @@ def main():
                             assert "Hold the power button until off" in text
                         print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if expect_return else "halts without reboot"))
                         return
-                    if air61_session:
+                    if air61_session and not args.air61_sustained_drag:
                         wait_for(serial, lambda s: "deskd: gfx-present begin" in s, process, args.boot_wait)
                         # Exercise an idle interval past both old desktop and wake deadlines.
                         time.sleep(30)
@@ -889,9 +893,11 @@ def main():
                             qmp_command(qmp, {"execute":"qmp_capabilities"})
                             qmp_command(qmp, {"execute":"human-monitor-command",
                                              "arguments":{"command-line":"sendkey ctrl-alt-esc"}})
-                    if manifest["config_version"].startswith(("ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")):
+                    if args.air61_sustained_drag or manifest["config_version"].startswith(("ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")):
                         home_trial=manifest["config_version"].startswith("ram-usb-v21-hsw-")
                         marker="air61-home-ready:" if home_trial else "air61-drag-ready:"
+                        if args.air61_sustained_drag:
+                            marker="stage=first-publish edge=event"
                         startup=wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
                             qmp.settimeout(5)
@@ -902,6 +908,11 @@ def main():
                                 qmp_command(qmp, {"execute":"input-send-event", "arguments":{
                                     "events":[{"type":kind,"data":data}]}})
                                 time.sleep(0.05)
+                            if args.air61_sustained_drag:
+                                # Fresh workspace, default Text title bar. Verify actual motion from deskd below.
+                                time.sleep(.5)
+                                for axis, distance in (("x", 80), ("x", 76), ("y", 26)):
+                                    pointer_event("rel",axis=axis,value=distance)
                             if home_trial:
                                 rect=re.search(r"air61-home-ready: x=(\d+) y=(\d+) width=(\d+)",startup)
                                 assert rect
@@ -912,9 +923,14 @@ def main():
                                         pointer_event("rel",axis=axis,value=step)
                                         distance-=step
                             pointer_event("btn", button="left", down=True)
-                            for delta in ([9]*12 + [-9]*12)*(8 if home_trial else 1):
+                            cycles = 16 if args.air61_sustained_drag else 8 if home_trial else 1
+                            for delta in ([9]*12 + [-9]*12)*cycles:
                                 pointer_event("rel", axis="x", value=delta)
                             pointer_event("btn", button="left", down=False)
+                            if args.air61_sustained_drag:
+                                time.sleep(12)
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                 "arguments":{"command-line":"sendkey ctrl-alt-esc"}})
                     if keyboard_capture:
                         wait_for(serial, lambda s: "keyboard-test: step=1 " in s, process, args.boot_wait)
                         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
@@ -1134,6 +1150,17 @@ def main():
                             assert "srvros.desktop=session" in exit_log
                             assert "deskd: gfx-present end" in exit_log
                             assert "air61-home:" not in exit_log
+                            if args.air61_sustained_drag:
+                                intervals = [(int(a), int(b)) for a,b in re.findall(
+                                    r"^desktop-drag-range: .* first_us=(\d+) last_us=(\d+)$", exit_log, re.M)]
+                                saves = [(int(a), int(b)) for a,b in re.findall(
+                                    r"^workspace-cost: version=3 name=session-[ab].log start_us=(\d+) end_us=(\d+)", exit_log, re.M)]
+                                assert len(intervals)==1 and intervals[0][1]-intervals[0][0]>15000000, intervals
+                                assert len(saves)>=2 and saves[0][0]>=intervals[0][1]+300000, saves
+                                assert saves[1][0]-saves[0][0]>9500000, saves
+                                stats=re.search(r"workspace-home: deferred_checks=(\d+) periodic_attempts=(\d+)",exit_log)
+                                assert stats and int(stats[1])>40 and int(stats[2])==len(saves)
+                                assert "forced=1" not in exit_log
                             assert re.search(r"air61-fixture: prepared=1 frames=[1-9]\d* exited=1 clean=1", exit_log)
                             assert re.search(r"air61-system-end: services=\d+ retired=1", exit_log)
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
