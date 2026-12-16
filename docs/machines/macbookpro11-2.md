@@ -1078,6 +1078,16 @@ The recurring xHCI descriptor failures on slots 4 and 5 did not prevent
 automatic save and return. exFAT clean, Ubuntu default, firmware order
 `0000,0080`, both one-shot selections empty, recovery `b9104e58fb899f42`.
 
+### December 16 · Pro11,2 blitter qualification
+
+Unit #616 from b22cc016c. Reviewed main cf5e97b5e (ext3), Air #567
+and Broadwell #627. Pins unchanged. Extend the private Pro wake observer
+and replay tests with the Pro ring profile, backing and alias checks,
+FIFO debug and capacity and four engine fault registers. Keep the Air
+path unchanged. Compare independent boots of one qualified image with
+one temporary request per boot. No fault clearing, engine control,
+GGTT changes, display programming or ownership transfer.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
