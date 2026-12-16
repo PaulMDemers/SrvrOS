@@ -1825,3 +1825,16 @@ Four pointer samples per run measured mean consume-to-final-blit times
 of 556 and 1268 microseconds respectively (maxima 757 and 2847). These
 exclude waiting for input and display scanout. Native latency and energy
 remain pending. Host test-pro121-events and test-bcm43602-probe passed.
+
+### Additional keyboard trial return · 2026-12-16
+
+EFI and the new session both identified dffdd0db44fb0b48. The operator
+reported the desktop looked good. The strict keyboard decoder confirmed
+a nonzero peak of 144, nine increases, two decreases, one automatic off
+command, zero write errors and clean quiescence. Four F5 presses at the
+lower limit were refused. Visual confirmation of shutoff was not explicit.
+Boot inventory passed the SSD pin and Wi-Fi fence checks. All four new
+logs matched. The later snapshots had rolled past the boot inventory.
+The original desktop had 6055 quiet sleeps out of 8916. In the interval
+from 63.22 to 73.22 seconds bootstrap recorded 1000 timer wakeups.
+The event-driven release 0b8effc6810fec23 still awaits a native boot.
