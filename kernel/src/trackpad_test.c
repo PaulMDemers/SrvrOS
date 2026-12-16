@@ -28,7 +28,7 @@ static bool measure_io,measure_policy,measure_scroll,regular_apps;
 static struct srv_thermal_status temps;
 static struct srv_smc_status fan;
 static uint64_t sensor_end;
-static bool sensor_trial;
+static bool sensor_trial,keyboard_light_trial;
 static bool light_trial,power_trial,power_started,power_stopped;
 static struct smc_power_trace trace;
 static struct battery_service_status power;
@@ -218,6 +218,17 @@ static void build_report(const char *run,const char *release,const struct xhci_t
             fan_fresh && fan.fan_count==1 && power_stopped && (power.flags&BATTERY_CACHE_FRESH) &&
             trace.keyboard_match && keys.kbd_dim && keys.kbd_raise && desktop_exit==0;
         field("sensor_trial",complete?"EXERCISED":"INCOMPLETE");
+        if(keyboard_light_trial) {
+            number("kbd_baseline",trace.light_baseline);
+            number("kbd_up",trace.light_up);number("kbd_down",trace.light_down);
+            number("kbd_peak",trace.light_peak);number("kbd_level",trace.light_level);
+            number("kbd_refused",trace.light_refused);number("kbd_errors",trace.light_errors);
+            number("kbd_auto_off",trace.light_auto_off);number("kbd_off",trace.light_off);
+            bool done=complete && trace.light_baseline && trace.light_peak==64 &&
+                trace.light_up>=2 && trace.light_down>=2 && !trace.light_errors &&
+                !trace.light_level && trace.light_off && !trace.light_auto_off;
+            field("keyboard_light_trial",done?"EXERCISED":"INCOMPLETE");
+        }
     }
     if(power_trial) {
         bool fresh=(power.flags&BATTERY_CACHE_FRESH)!=0;
@@ -336,9 +347,9 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
             panel=laptop_air62_brightness_start();
             if(power_trial) {
                 if(sensor_trial) {
-                    gui_light_sensors();
+                    if(keyboard_light_trial) gui_light_keyboard();else gui_light_sensors();
                     thermal_init();
-                    power_started=smc_air62_sensors_init();
+                    power_started=keyboard_light_trial?smc_air62_light_init():smc_air62_sensors_init();
                 } else {
                     gui_light_desktop(true);
                     power_started=smc_air62_battery_init();
@@ -447,6 +458,10 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     bool keyboard=(light_trial?(keys.dim && keys.raise):equal(input,"AaZz09")) &&
         snapshot.keyboard_reports>before && !dropped;
     if(light_trial) {
+        if(keyboard_light_trial)
+            console_printf("Keyboard F5=%u F6=%u up=%u down=%u off command=%u errors=%u. Check keys are dark.\n",
+                (uint64_t)keys.kbd_dim,(uint64_t)keys.kbd_raise,(uint64_t)trace.light_up,(uint64_t)trace.light_down,
+                (uint64_t)trace.light_off,(uint64_t)trace.light_errors);
         console_printf("Backlight sampled=%u enabled=%u writes=%u restored=%u mappings released=%u\n",
             (uint64_t)panel.sampled,(uint64_t)panel.bound,(uint64_t)light.writes,(uint64_t)light.restored,(uint64_t)panel.released);
         console_printf("F1=%u F2=%u dimmed=%u brightened=%u\n",
@@ -491,7 +506,11 @@ void trackpad_test_boot(const char *cmdline) {
             power_trial=battery==1;
             char sensor_run[17]; int sensors=option(cmdline,"srvros.trackpad-sensors=",sensor_run);
             sensor_trial=sensors==1;
-            if(sensors<0 || (sensors && (battery!=1 || !equal(run,sensor_run))))
+            char keys_run[17]; int keyboard=option(cmdline,"srvros.trackpad-keys=",keys_run);
+            keyboard_light_trial=keyboard==1;
+            if(keyboard<0 || (keyboard && (sensors!=1 || !equal(run,keys_run))))
+                console_write("trackpad-test: invalid keyboard light trial identity\n");
+            else if(sensors<0 || (sensors && (battery!=1 || !equal(run,sensor_run))))
                 console_write("trackpad-test: invalid sensor trial identity\n");
             else if(battery<0 || (battery && (brightness!=1 || !equal(run,power_run))))
                 console_write("trackpad-test: invalid battery trial identity\n");

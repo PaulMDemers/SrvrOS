@@ -4,6 +4,7 @@
 #include <srvros/backlight.h>
 #include <srvros/brightness_keys.h>
 #include <srvros/keyboard.h>
+#include <srvros/smc.h>
 #include <srvros/mouse.h>
 #include <srvros/heap.h>
 #ifdef SRVROS_GUI_HOST_TEST
@@ -238,6 +239,10 @@ void gui_light_sensors(void) {
     gui_light_desktop(true);
     if(light_active) light_active=SRV_LIGHT_SENSOR_TRIAL;
 }
+void gui_light_keyboard(void) {
+    gui_light_sensors();
+    if(light_active) light_active=SRV_LIGHT_KEYBOARD_TRIAL;
+}
 struct gui_light_stats gui_light_stop(void) {
     light_active=false;
     return light_stats;
@@ -247,12 +252,13 @@ int64_t gui_brightness(uint64_t percent) {
     if(p && server_pid && process_pid(p)==server_pid) {
         if(percent==0 || (percent>=5 && percent<=100)) result=backlight_percent((unsigned)percent);
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
-        else if(light_active==SRV_LIGHT_SENSOR_TRIAL &&
+        else if((light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL) &&
                 (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
-            /* Physical key discovery only. Never issue an SMC command here. */
+            /* Record the physical event even if the worker refuses it. */
             if(percent==SRV_LIGHT_KBD_DIM) light_stats.kbd_dim++;
             else light_stats.kbd_raise++;
-            result=0;
+            result=light_active==SRV_LIGHT_KEYBOARD_TRIAL?
+                smc_air62_light_key(percent==SRV_LIGHT_KBD_RAISE):0;
         }
         else if(light_active && (percent==SRV_LIGHT_DIM || percent==SRV_LIGHT_RAISE)) {
             bool dim=percent==SRV_LIGHT_DIM;

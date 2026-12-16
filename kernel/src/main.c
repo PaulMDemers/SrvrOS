@@ -4148,7 +4148,10 @@ void kmain(void) {
      * Capture sessions own their mappings and finish before reaching here. */
     if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe")) {
         if(laptop_air62_brightness_start().bound) gui_light_desktop(false);
-        if(timer_running && init_ready) smc_air62_battery_init();
+        if(timer_running && init_ready) {
+            thermal_init();
+            smc_air62_sensors_init();
+        }
     }
     if (ehci_s3_regular) {
         const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :

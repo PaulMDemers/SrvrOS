@@ -40,7 +40,54 @@ bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *ar
 bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg) { (void)q;(void)fn;(void)arg;assert(0);return false; }
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *arg,uint64_t deadline) { (void)q;(void)fn;(void)arg;(void)deadline;assert(0);return false; }
 void console_printf(const char *fmt,...) { (void)fmt; }
+void scheduler_wake_all(struct scheduler_wait_queue *q) {assert(q==&wake);}
+void scheduler_yield(void) {clock_us+=10000;step();}
 static struct model m;
+static uint8_t light_wire[7];
+static unsigned light_index,light_commands;
+static bool reject_light;
+static uint8_t light_status(void *ctx) {
+    (void)ctx;return reject_light?1:light_index<7?4:0;
+}
+static void light_command(void *ctx,uint8_t cmd) {
+    (void)ctx;assert(cmd==0x11 && light_index==7);
+    light_index=0;light_commands++;
+}
+static void light_byte(void *ctx,uint8_t byte) {
+    (void)ctx;assert(light_index<7);light_wire[light_index++]=byte;
+}
+static void check_light(unsigned value) {
+    step();
+    assert(light_index==7 && !memcmp(light_wire,"LKSB",4));
+    assert(light_wire[4]==2 && light_wire[5]==value && !light_wire[6]);
+}
+static void exercise_keys(void) {
+    assert(smc_air62_light_key(false)<0 && !light_commands);
+    light_enabled=true;
+    assert(smc_air62_light_key(false)<0); /* wrong attributes */
+    power_trace.keyboard_attributes=0x50;
+    light_index=7;
+    transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+    assert(smc_air62_light_key(true)==-3 && !light_commands);
+    assert(smc_air62_light_key(false)==0 && smc_air62_light_key(true)==-2);
+    check_light(0);assert(power_trace.light_baseline);
+    assert(smc_air62_light_key(true)==32);check_light(32);
+    assert(smc_air62_light_key(true)==64);check_light(64);
+    assert(smc_air62_light_key(true)==-4);
+    assert(smc_air62_light_key(false)==32);check_light(32);
+    assert(smc_air62_light_key(false)==0);check_light(0);
+    assert(smc_air62_light_key(false)==-4 && light_commands==5);
+    assert(power_trace.light_up==2 && power_trace.light_down==2 && power_trace.light_off);
+    assert(smc_air62_light_key(true)==32);check_light(32);
+    assert(smc_quiesce() && power_trace.light_auto_off==1 && power_trace.light_off);
+    assert(!light_wire[5] && light_commands==7 && !working);
+    stopping=false;working=true;reject_light=true;
+    assert(smc_air62_light_key(true)==32);step();
+    assert(!working && power_trace.light_errors==1 && !power_trace.light_off && light_commands==7);
+    assert(smc_air62_light_key(true)<0);
+    reject_light=false;light_enabled=false;working=true;
+    snapshot.state=SRV_SMC_ACTIVE;battery.value.state=BATTERY_SERVICE_ACTIVE;
+}
 static void reply(const uint8_t *data,unsigned length) {
     m=(struct model){.length=length};memcpy(m.reply,data,length);
     transport.io=(struct smc_io){&m,model_status,model_read,model_command,model_argument};
@@ -180,6 +227,7 @@ int main(void) {
     assert(power_trace.keyboard_match && sensor_phase==AIR_BATTERY);
     battery_sample(air);reply(rpm,2);assert(snapshot.samples==2 && sensor_phase==AIR_BATTERY);
     assert(battery.value.attempts==2 && !battery.value.rejected);
+    exercise_keys();
     fan_ready=false;power_trace.keyboard_checked=0;
     battery_sample(air);reply(count_info,6);count[0]=2;reply(count,1);
     assert(sensor_phase==AIR_LIGHT_INFO && snapshot.state==SRV_SMC_UNAVAILABLE);

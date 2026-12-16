@@ -33,6 +33,8 @@ static struct smc_power_trace power_trace;
 enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO };
 static enum air_sensor_phase sensor_phase;
 static bool air_sensors,fan_ready;
+static bool light_enabled,light_pending,light_busy;
+static unsigned light_target;
 static const char *sensor_key(void) {
     if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
     if(sensor_phase==AIR_COUNT_INFO || sensor_phase==AIR_COUNT) return "FNum";
@@ -188,13 +190,13 @@ static void fault(unsigned error) {
         if(air_sensors) {
             snapshot.state=SRV_SMC_FAULT;snapshot.flags=0;snapshot.error=error;snapshot.failures++;
         }
-        power_trace.fault_key=sensor_phase?AC_END+1+sensor_phase:battery_key+1;
+        power_trace.fault_key=error==0x107?16:sensor_phase?AC_END+1+sensor_phase:battery_key+1;
         power_trace.fault_code=error;
         battery.value.state=BATTERY_SERVICE_FAULTED;
         battery.value.error=BATTERY_SERVICE_CONTAINMENT;
         working=false;unlock(f);
         console_printf("smc-battery: fault=%u key=%s metadata=%u phase=%u status=%x\n",
-            (uint64_t)error,sensor_phase?sensor_key():battery_keys[battery_key].name,(uint64_t)battery_metadata,
+            (uint64_t)error,error==0x107?"LKSB":sensor_phase?sensor_key():battery_keys[battery_key].name,(uint64_t)battery_metadata,
             (uint64_t)transport.failed_phase,(uint64_t)transport.status);
         return;
     }
@@ -290,7 +292,7 @@ static void sensor_reply(void) {
     default: break;
     }
     if(sensor_phase==AIR_LIGHT_INFO && !fan_ready) snapshot.state=SRV_SMC_UNAVAILABLE;
-    if(sensor_phase==AIR_BATTERY) due=timer_ticks()+150;
+    if(sensor_phase==AIR_BATTERY) due=timer_ticks()+(light_pending?1:150);
     unlock(f);
 }
 bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
@@ -357,8 +359,7 @@ static void probe_step(void) {
     }
     unlock(f);
 }
-#if defined(SRVROS_SMC_KEYBOARD_VM_FIXTURE) || defined(SRVROS_SMC_FAN_VM_FIXTURE)
-/* VM-only word writer. Each byte is admitted through the same separate
+/* Serialized word writer. Each byte is admitted through the same separate
  * input-open/busy observations as the read transport. A timed-out command is
  * never followed by restore until idle is observed independently. */
 static bool trial_wait(bool input) {
@@ -388,7 +389,64 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
     }
     return trial_wait(false);
 }
-#endif
+
+/* Only the attended Air6,2 profile admits a command. F5 explicitly sets
+ * the off baseline. The write-only key cannot confirm physical output. */
+int smc_air62_light_key(bool raise) {
+    uint64_t f=lock();
+    int result=-1;
+    if(!light_enabled || !working || stopping || !power_trace.keyboard_match ||
+       power_trace.keyboard_attributes!=0x50 || snapshot.state!=SRV_SMC_ACTIVE ||
+       snapshot.fan_count!=1 || power_trace.light_errors) goto refused;
+    if(light_pending || light_busy) {result=-2;goto refused;}
+    if(!power_trace.light_baseline && raise) {result=-3;goto refused;}
+    unsigned level=power_trace.light_level;
+    if(power_trace.light_baseline && ((raise && level==64) || (!raise && !level))) {
+        result=-4;goto refused;
+    }
+    light_target=raise?level+32:level?level-32:0;
+    light_pending=true;
+    due=timer_ticks();
+    scheduler_wake_all(&wake);
+    result=(int)light_target;
+    unlock(f);
+    return result;
+refused:
+    power_trace.light_refused++;
+    unlock(f);
+    return result;
+}
+
+static void air_light_step(void) {
+    uint64_t f=lock();
+    bool restore=stopping;
+    unsigned target=restore?0:light_target;
+    light_pending=false;light_busy=true;
+    unlock(f);
+    const uint8_t bytes[2]={(uint8_t)target,0};
+    bool ok=target<=64 && !(target%32) && trial_write("LKSB",bytes);
+    /* After an ambiguous command, retry only off, with a fresh idle check.
+     * Quarantine the worker if command completion was uncertain. */
+    bool recovered=!ok && trial_write("LKSB",(const uint8_t[2]){0,0});
+    f=lock();
+    light_busy=false;
+    if(ok) {
+        if(restore) power_trace.light_auto_off++;
+        else if(!power_trace.light_baseline) power_trace.light_baseline=1;
+        else if(target>power_trace.light_level) power_trace.light_up++;
+        else power_trace.light_down++;
+        if(target>power_trace.light_peak) power_trace.light_peak=target;
+        power_trace.light_level=target;
+        power_trace.light_off=target==0;
+    } else {
+        power_trace.light_errors++;
+        power_trace.light_off=recovered;
+        if(recovered) power_trace.light_level=0;
+    }
+    due=timer_ticks()+1;
+    unlock(f);
+    if(!ok) fault(0x107);
+}
 #ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
 static bool keyboard_write(void *unused,const uint8_t bytes[2]) {
     (void)unused;return trial_write("LKSB",bytes);
@@ -532,6 +590,12 @@ static void stop_at_boundary(void) {
     working=false;
 }
 static void step(void) {
+    if(light_enabled && transaction_boundary()) {
+        if(stopping && power_trace.light_level) { air_light_step();return; }
+        if(!stopping && light_pending && !sensor_phase && battery_key==AC_BEGIN) {
+            air_light_step();return;
+        }
+    }
     if(stopping && transaction_boundary()) { stop_at_boundary();return; }
 #ifdef SRVROS_SMC_FAN_VM_FIXTURE
     if(fan_trial.state==SMC_FAN_PENDING &&
@@ -634,6 +698,11 @@ bool smc_air62_sensors_init(void) {
     snapshot.state=SRV_SMC_UNAVAILABLE;
     return false;
 }
+bool smc_air62_light_init(void) {
+    if(!smc_air62_sensors_init()) return false;
+    light_enabled=true;
+    return true;
+}
 void smc_power_trace_read(struct smc_power_trace *out) {
     uint64_t f=lock();
     *out=power_trace;
@@ -646,7 +715,8 @@ void smc_status(struct srv_smc_status *out) { if(out) { uint64_t f=lock();*out=s
 bool smc_quiesce(void) {
     uint64_t f=lock();
     stopping=true;
-    if(transaction_boundary()) stop_at_boundary();
+    if(light_pending) {light_pending=false;power_trace.light_refused++;}
+    if(transaction_boundary() && !light_busy && !power_trace.light_level) stop_at_boundary();
     if(working) { due=timer_ticks();scheduler_wake_all(&wake); }
     unlock(f);
     uint64_t start=timer_monotonic_us();

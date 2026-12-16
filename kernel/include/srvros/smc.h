@@ -32,9 +32,13 @@ void smc_battery_init(void);
 struct smc_power_trace {
     unsigned ac_samples, battery_samples, phase, fault_key, fault_code;
     unsigned keyboard_checked, keyboard_match, keyboard_attributes;
+    unsigned light_baseline,light_up,light_down,light_peak,light_level;
+    unsigned light_errors,light_refused,light_auto_off,light_off;
 };
 bool smc_air62_battery_init(void);
 bool smc_air62_sensors_init(void);
+bool smc_air62_light_init(void);
+int smc_air62_light_key(bool raise);
 void smc_power_trace_read(struct smc_power_trace *out);
 /* Exclusive, read-only MSLD probe for the isolated Pro8,1 lid trial. */
 bool smc_lid_probe_start(void);

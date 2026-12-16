@@ -601,3 +601,36 @@ the report and completion CRCs, and archived the recovered return.
 Only the request and workspace metadata changed among existing files.
 Verified the installed, battery and recovery payloads, Ubuntu EFI hashes,
 default boot order and empty one-shot selection. The request is consumed.
+
+## Regular sensors and attended keyboard illumination
+
+Starting at `9e31974dc` with integration `cf3f14639` and unchanged pins.
+PR 616 concerns a separate Pro11,2 allocation. Scope is normal Air6,2
+CPU and fan reporting and an attended F5/F6 trial on the existing SMC
+worker. No fan control, charging changes or other SMC writes.
+
+Normal boot starts the thermal service and the shared battery and fan
+worker. The preceding v153 trial remains a key-discovery profile. Only the
+new v154 trial enables LKSB requests, after the matching USB request,
+board and SMC identity, one live fan and exact LKSB metadata (two bytes,
+type `{lkb`, attributes 0x50). The compositor queues single F5/F6 events.
+The worker serializes them between samples and writes only LKSB. The
+[Linux applesmc driver](https://github.com/torvalds/linux/blob/v6.12/drivers/hwmon/applesmc.c)
+uses the brightness byte followed by zero. There is no state readback.
+
+Check the Linux keyboard LED in dim light from off through 32, 64, 32
+and off. Require a visible change and leave it off. Prepare using
+`tools/hardware_trackpad.py prepare --air62 --keys --uuid 2E52-FFE0` and
+rehearse the exact release with a disposable GPT workspace. Install only
+after confirming the Linux check. Keep AC and USB connected. In SrvrOS
+wait ten seconds and only if the keyboard is dark press F5 to issue a
+known off command. Without that command F6 is refused. Press F6 twice and
+F5 twice at two-second intervals. Look for a rise and fall in actual light,
+ending dark. Compare F1/F2, battery and System > Sensors. Finish from the
+menu or F12 and wait for unmount and halt.
+
+Normal trial exit requests off if the last commanded level was nonzero.
+An ambiguous write permits only a bounded off attempt after an independent
+idle check, then stops the worker. A failed controller, lost power or forced
+reset can interrupt cleanup. Check the keyboard visually and lower it in
+Ubuntu if needed. Verify both command counts and operator observations.

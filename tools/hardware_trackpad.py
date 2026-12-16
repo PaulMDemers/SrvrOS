@@ -33,7 +33,8 @@ def folder_for(volume):
 AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171, report_type=3)
 
 
-def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False,brightness=False,power=False,sensors=False):
+def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False,brightness=False,power=False,sensors=False,keys=False):
+    if keys: sensors=True
     if sensors: power=True
     if power: brightness=True
     if brightness: regular=True
@@ -57,7 +58,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     if request.exists() or request.is_symlink() or any((folder/f'trackpad-{run}{suffix}').exists() or
             (folder/f'trackpad-{run}{suffix}').is_symlink() for suffix in ('.txt','.done')):
         raise ValueError('Run identity collision')
-    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,air62_light=brightness,air62_power=power,air62_sensors=sensors,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
+    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,air62_light=brightness,air62_power=power,air62_sensors=sensors,air62_keys=keys,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
     manifest = boot.verify(boot.STAGE/release)
     host.sync_file(request,f'SRVROS-TRACKPAD-V1 {run}\n'.encode(),exclusive=True)
     target = RUNS/run; target.mkdir(parents=True)
@@ -66,6 +67,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
         metadata['model'] = 'MacBookAir6,2'
         if tap_typing: metadata['vertical_study']=True
         if regular: metadata['regular_desktop']=True
+        if keys: metadata['keyboard_light']=True
         if sensors: metadata['sensors']=True
         if power: metadata['power']=True
         if brightness: metadata['brightness']=True
@@ -74,6 +76,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     os.sync()
     print(f'Prepared trackpad capture {run}, release {release}')
     if desktop_io: print('Desktop waits for Space before starting USB work; follow the on-screen checklist.')
+    elif keys: print('Only with the keyboard dark, press F5, F6, F6, F5, F5 two seconds apart. Finish via F12 or the menu.')
     elif brightness: print('Use F1 and F2, then F12 to finish and save automatically.')
     elif regular: print('Follow the checklist in Text. Choose SrvrOS > Return to console for the save checks.')
     elif air62 and tap_typing: print('Test one- and two-finger taps, two-finger press, typing suppression, scrolling and dragging.')
@@ -99,7 +102,7 @@ def launch(run):
     release = metadata['release']; run = metadata['run']
     manifest = boot.verify(boot.STAGE/release)
     if manifest != metadata['boot_manifest'] or manifest['config_version'] != \
-            f"ram-usb-v{153 if metadata.get('sensors') else 152 if metadata.get('power') else 151 if metadata.get('brightness') else 150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
+            f"ram-usb-v{154 if metadata.get('keyboard_light') else 153 if metadata.get('sensors') else 152 if metadata.get('power') else 151 if metadata.get('brightness') else 150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
         raise ValueError('Staged payload does not match the capture request')
     folder = folder_for(metadata['volume'])
     request = folder/f'trackpad-{run}.req'
@@ -201,6 +204,26 @@ def validate_result(metadata,data,completion):
                   and s['key_f5'] and s['key_f6'] and fields.get('desktop_exit')=='PASS')
         if fields.get('sensor_trial')!=('EXERCISED' if complete else 'INCOMPLETE'):
             raise ValueError('Inconsistent sensor evidence')
+    if metadata.get('keyboard_light'):
+        if not metadata.get('sensors'): raise ValueError('Missing keyboard sensor profile')
+        items=('baseline','up','down','level','peak','errors','refused','auto_off','off')
+        if any(not re.fullmatch('[0-9]{1,10}',fields.get('kbd_'+k,'')) for k in items):
+            raise ValueError('Missing keyboard light counters')
+        kbd={k:int(fields['kbd_'+k]) for k in items}
+        if (max(kbd[k] for k in ('baseline','auto_off','off','errors'))>1 or
+                kbd['peak'] not in (0,32,64) or kbd['level'] not in (0,32,64) or
+                kbd['level']>kbd['peak'] or kbd['up']>s['key_f6'] or
+                kbd['down']+kbd['baseline']>s['key_f5'] or
+                (kbd['baseline'] and (not s['lksb_match'] or s['lksb_attributes']!=80)) or
+                (not kbd['baseline'] and any(kbd[k] for k in ('up','down','peak','auto_off'))) or
+                (kbd['off'] and kbd['level']) or (kbd['peak']==64 and kbd['up']<2) or
+                (not kbd['auto_off'] and not kbd['errors'] and
+                 (kbd['up']-kbd['down'])*32!=kbd['level'])):
+            raise ValueError('Invalid keyboard light counters')
+        done=(complete and kbd['baseline'] and kbd['peak']==64 and kbd['up']>=2 and kbd['down']>=2
+              and not kbd['errors'] and not kbd['level'] and kbd['off'] and not kbd['auto_off'])
+        if fields.get('keyboard_light_trial')!=('EXERCISED' if done else 'INCOMPLETE'):
+            raise ValueError('Inconsistent keyboard light result')
     if metadata.get('brightness'):
         names=('pwm_sampled','pwm_bound','pwm_cpu','pwm_cpu_duty','pwm_pch','pwm_pch_duty',
                'brightness_initial','brightness_final','brightness_writes','brightness_restored','pwm_released',
@@ -362,6 +385,9 @@ def collect(run):
             print(f"Power {fields['power_trial']} AC samples={fields['power_ac_samples']} battery samples={fields['power_dc_samples']} fresh={fields['power_fresh']} SOC={fields['power_soc']}")
             if metadata.get('sensors'):
                 print(f"Sensors {fields['sensor_trial']} fan_millirpm={fields['fan_millirpm']} LKSB={fields['lksb_match']} F5={fields['key_f5']} F6={fields['key_f6']}")
+                if metadata.get('keyboard_light'):
+                    print(f"Keyboard light {fields['keyboard_light_trial']} peak={fields['kbd_peak']} off command={fields['kbd_off']} errors={fields['kbd_errors']}")
+                    return fields['brightness_trial']==fields['keyboard_light_trial']=='EXERCISED'
                 return fields['brightness_trial']==fields['sensor_trial']=='EXERCISED'
             return fields['brightness_trial']==fields['power_trial']=='EXERCISED'
         return fields['brightness_trial']=='EXERCISED'
@@ -376,6 +402,7 @@ if __name__=='__main__':
     parser.add_argument('action',choices=('prepare','run','collect'))
     parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer, scrolling or tap/typing capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
+    parser.add_argument('--keys',action='store_true',help='Attended Air6,2 keyboard illumination from off')
     parser.add_argument('--sensors',action='store_true',help='Air6,2 CPU, fan and keyboard illumination discovery')
     parser.add_argument('--power',action='store_true',help='Air6,2 read-only battery and AC cycle')
     parser.add_argument('--brightness',action='store_true',help='Air6,2 guarded backlight and physical keys with automatic report')
@@ -386,11 +413,11 @@ if __name__=='__main__':
     parser.add_argument('--uuid'); parser.add_argument('--run')
     args=parser.parse_args()
     try:
-        if (args.air62 or args.regular_desktop or args.brightness or args.power or args.sensors) and args.action != 'prepare':
-            parser.error('--air62, --sensors, --power, --brightness and --regular-desktop are only valid with prepare')
+        if (args.air62 or args.regular_desktop or args.brightness or args.power or args.sensors or args.keys) and args.action != 'prepare':
+            parser.error('--air62, --keys, --sensors, --power, --brightness and --regular-desktop are only valid with prepare')
         if args.action=='prepare':
             if not args.uuid: parser.error('prepare requires --uuid')
-            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop,brightness=args.brightness,power=args.power,sensors=args.sensors)
+            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop,brightness=args.brightness,power=args.power,sensors=args.sensors,keys=args.keys)
         elif args.action=='run': launch(args.run)
         elif not collect(args.run): raise SystemExit(2)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.CalledProcessError) as error:
