@@ -18,12 +18,38 @@ static void proof_ba_reply(struct sta_link *l,const uint8_t *f,unsigned n) {
     l->ba_reply=5;
 }
 
+/* At RX unmap, identify only directed, FCS-checked, unprotected
+ * FromDS frames. The STA can filter EAPOL before Ethernet delivery.
+ * The supplicant still checks the full message including its MIC. */
+static void proof_rx(const uint8_t *f,unsigned n) {
+    static const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
+    struct sta_link *l=bus->link;
+    if(!bus->proof || !l->assoc_reply || l->assoc_status || bus->hold->phase!=2 ||
+       n<30 || (f[22]&15) || osl_memcmp(f+4,bus->scan->station,6) ||
+       osl_memcmp(f+10,bus->join+36,6) || osl_memcmp(f+16,bus->join+36,6))return;
+    if(f[0]==0xa0 || f[0]==0xc0) {
+        if(n==30 && !(f[1]&~8u) && valid_fcs(f,n)) {
+            l->peer_exit=f[0];
+            l->peer_reason=link16(f+24);
+        }
+        return;
+    }
+    unsigned h=f[0]==0x88?26:24;
+    if((f[0]!=8 && f[0]!=0x88) || (f[1]&~0x28u)!=2 || (h==26 && (f[24]&0x80)) ||
+       n<h+sizeof snap+99+4 || osl_memcmp(f+h,snap,sizeof snap) || !valid_fcs(f,n))return;
+    const uint8_t *key=f+h+sizeof snap;
+    unsigned bytes=n-h-sizeof snap-4;
+    if(bus->valid_m1(key,bytes))l->raw_m1++;
+    else proof_m3(key,bytes,true);
+}
+
 static void link_rx(const uint8_t *data) {
     struct sta_link *l=bus->link;
     unsigned n=link16(data),offset=(result->rx_ctl&0xfe)>>1;
     if(!l->auth || n>2048-offset)return;
     for(unsigned skip=6;skip<=8;skip+=2) {
         const uint8_t *f=data+offset+skip;
+        if(n>=skip+30)proof_rx(f,n-skip);
         if(n<skip+34 || (f[0]!=0xb0 && f[0]!=0x10 && f[0]!=0xd0) || (f[1]&~8u) || (f[22]&15) ||
            osl_memcmp(f+4,bus->scan->station,6) || osl_memcmp(f+10,bus->join+36,6) ||
            osl_memcmp(f+16,bus->join+36,6) || !valid_fcs(f,n-skip))continue;
@@ -67,6 +93,17 @@ static bool link_elements(const uint8_t *f,unsigned n,bool assoc) {
             name=true;
         } else if(f[pos]==48) {
             if(!assoc || rsn || !bus->station_rsn || !bus->station_rsn(f+pos,size+2))return false;
+            /* Keep the actual station IE stable across descriptor
+             * rechecks and retries. The AP's advertisement is distinct. */
+            if(bus->proof) {
+                struct sta_link *l=bus->link;
+                unsigned bytes=size+2;
+                if(bytes>sizeof bus->proof->station_ie)return false;
+                if(l->station_bytes && (l->station_bytes!=bytes ||
+                   osl_memcmp(bus->proof->station_ie,f+pos,bytes)))return false;
+                osl_memcpy(bus->proof->station_ie,f+pos,bytes);
+                l->station_bytes=bytes;
+            }
             rsn=true;
         } else if(f[pos]==221 && size>=4 && !f[pos+2] && f[pos+3]==0x50 &&
                   f[pos+4]==0xf2 && f[pos+5]==1)return false;
@@ -122,7 +159,8 @@ static bool proof_frame(const uint8_t *f,unsigned n) {
     l->m2_check=1;
     if(!bus->proof || !l->sending || !l->associated || l->m2 || bus->hold->phase!=2 ||
        (f[0]!=8 && f[0]!=0x88) || f[1]!=1 || (f[22]&15) ||
-       n!=h+sizeof snap+sizeof bus->proof->reply)return false;
+       bus->proof->reply_size>sizeof bus->proof->reply ||
+       bus->proof->reply_size!=99+l->station_bytes || n!=h+sizeof snap+bus->proof->reply_size)return false;
     l->m2_check=2;
     if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
        osl_memcmp(f+16,bus->join+36,6) || (h==26 && ((f[24]&0xf8) || f[25])))return false;
@@ -130,7 +168,7 @@ static bool proof_frame(const uint8_t *f,unsigned n) {
     if(l->ba_seq && (h!=26 || l->m2_tid!=l->ba_tid))return false;
     l->m2_check=3;
     if(osl_memcmp(f+h,snap,sizeof snap) ||
-       osl_memcmp(f+h+sizeof snap,bus->proof->reply,sizeof bus->proof->reply))return false;
+       osl_memcmp(f+h+sizeof snap,bus->proof->reply,bus->proof->reply_size))return false;
     l->m2_check=4;
     return true;
 }

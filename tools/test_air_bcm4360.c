@@ -65,6 +65,10 @@ static bool bar_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbar";
     return !strncmp(scenario,prefix,sizeof prefix-1);
 }
+static bool wire_case(void) {
+    const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbarwire";
+    return !strncmp(scenario,prefix,sizeof prefix-1);
+}
 static bool wide_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwide";
     return !strncmp(scenario,prefix,sizeof prefix-1);
@@ -190,6 +194,22 @@ static void link_device(uint32_t *regs) {
     memcpy(f+4,scan.station,6);memcpy(f+10,live_join.peer.aa,6);memcpy(f+16,live_join.peer.aa,6);
     if(IS("rxscanfocustxprobelinkpeer"))f[16]^=1;
     unsigned length=30;
+    if(wire_case() && l->kind==0x84) {
+        unsigned h=PROOF("pairbarwireplain")?24:26;
+        const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
+        f[0]=h==26?0x88:8;f[1]=2;
+        memcpy(f+h,snap,8);
+        memcpy(f+h+8,hs_m3,sizeof hs_m3);
+        length=h+8+sizeof hs_m3;
+        if(PROOF("pairbarwirepeer"))f[16]^=2;
+        if(PROOF("pairbarwireds"))f[1]=1;
+        if(PROOF("pairbarwirefragment"))f[22]=1;
+        if(PROOF("pairbarwireamsdu"))f[24]=128;
+        if(PROOF("pairbarwiremic") || PROOF("pairbarwireconflict"))f[h+8+81]^=1;
+        if(PROOF("pairbarwireexit")) {
+            f[0]=0xc0;f[1]=0;f[24]=17;f[25]=0;length=26;
+        }
+    }
     if(bar_case() && l->sending && l->kind==0x88) {
         length=33;
         f[0]=0xd0;f[24]=3;f[25]=1;f[26]=1;
@@ -208,6 +228,7 @@ static void link_device(uint32_t *regs) {
     }
     for(unsigned i=0;i<4;i++)f[length+i]=(uint8_t)(~crc>>(8*i));
     if(IS("rxscanfocustxprobelinkcrc") || (length==33 && PROOF("pairbarcrc")))f[length]^=1;
+    if(PROOF("pairbarwirecrc") && l->kind==0x84)f[length]^=1;
     *(uint16_t *)data=length+10;
     regs[0x230/4]=0x20008000+16*((index+1)%model_slots());
     regs[MAC_IRQ]=0x8000;regs[RX_IRQ]=0x10000;
@@ -525,6 +546,8 @@ static void released_packet(void *ctx,void *pkt,unsigned status) {
 static void propose_link(void *core,unsigned kind) {
     assert(!outgoing && servicing && watching && holding() && link_result.stage);
     unsigned n=kind==0x40?141:kind==0xb0?(vendor_case()?41:30):kind?26:28+2+AIR_HOME_SSID_SIZE+22;
+    if(!kind && PROOF("pairbarrsneshort"))n-=2;
+    if(!kind && PROOF("pairbarrsnelong"))n+=2;
     outgoing=osl_pktget(core,n+128);
     uint8_t *bytes=osl_pktdata(core,outgoing),*f=bytes+128;
     model_header(bytes,kind,n);
@@ -551,7 +574,12 @@ static void propose_link(void *core,unsigned kind) {
     } else if(!kind) {
         f[24]=17;f[29]=AIR_HOME_SSID_SIZE;
         memcpy(f+30,AIR_HOME_SSID,AIR_HOME_SSID_SIZE);
-        assert(mt76_rsn_station_ie(f+30+AIR_HOME_SSID_SIZE,22)==22);
+        uint8_t ie[22];
+        assert(mt76_rsn_station_ie(ie,22)==22);
+        unsigned bytes=n-30-AIR_HOME_SSID_SIZE;
+        ie[1]=bytes-2;
+        if(PROOF("pairbarrsne"))ie[20]=12;
+        memcpy(f+30+AIR_HOME_SSID_SIZE,ie,bytes<22?bytes:22);
         if(IS("rxscanfocustxprobelinkrsn"))f[n-3]^=1;
     } else {
         f[24]=kind==0xa0?8:3;
@@ -636,9 +664,13 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     assert(proof_case() && core==controller && iface==core && !outgoing && servicing && firing && watching);
     struct packet *p=packet;
     uint8_t *eth=osl_pktdata(core,p);
-    assert(p->length==135 && p->pri==7 && !memcmp(eth,hs_aa,6) && !memcmp(eth+6,hs_spa,6));
+    unsigned ie_size=PROOF("pairbarrsneshort")?20:PROOF("pairbarrsnelong")?24:22;
+    assert(p->length==14+99+ie_size && p->pri==7 && !memcmp(eth,hs_aa,6) && !memcmp(eth+6,hs_spa,6));
     assert(eth[12]==0x88 && eth[13]==0x8e);
-    if(!PROOF("badkey"))assert(!memcmp(eth+14,hs_m2,sizeof hs_m2));
+    if(ie_size!=22 || PROOF("pairbarrsne")) {
+        assert(eth[14+98]==ie_size && eth[14+100]==ie_size-2 && !link_result.default_ie);
+        if(ie_size>=22)assert(eth[14+119]==(PROOF("pairbarrsne")?12:0));
+    } else if(!PROOF("badkey"))assert(!memcmp(eth+14,hs_m2,sizeof hs_m2));
     if(pair_case()) {
         propose_addba(core);
         if(link_result.blocked_stage || PROOF("pairalone")) {
@@ -649,7 +681,7 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     unsigned queue=(PROOF("shared") || PROOF("pairshared") || bar_case())?3:1,h=PROOF("plain")?24:26;
     uint8_t *bytes=osl_pktpush(core,p,128+h+8-14),*f=bytes+128;
     memset(bytes,0,128+h+8);
-    model_header(bytes,8,h+8+121);
+    model_header(bytes,8,h+8+99+ie_size);
     f[0]=h==24?8:0x88;f[1]=1;
     memcpy(f+4,hs_aa,6);memcpy(f+10,hs_spa,6);memcpy(f+16,hs_aa,6);
     if(h==26)f[24]=7;
@@ -1007,6 +1039,9 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
         else if(bar_case() && link_result.m2 && !link_result.bar_sent && !PROOF("pairbarsame"))propose_bar(core);
         else if(PROOF("pairbarsame") && link_result.bar_sent && !received)assert(secret.wire.size && !outgoing);
         else if(PROOF("pairlate") && link_result.m2 && !received)assert(!ba_packet);
+        else if(wire_case() && link_result.bar_sent && !PROOF("pairbarwireboth") && !PROOF("pairbarwireconflict")) {
+            /* No Ethernet callback from STA for these RX frames. */
+        }
         else if(link_result.assoc_reply && (link_result.associated || !IS("rxscanfocustxprobelinkleavelate"))) {
             bool third=proof_case() && link_result.m2;
             struct packet *pkt=osl_pktget(core,14+(third?sizeof hs_m3:99));
@@ -1414,7 +1449,9 @@ int main(int argc,char **argv) {
     if(proof_case()) {
         bool ok=PROOF("") || PROOF("plain") || PROOF("shared") ||
                 PROOF("pair") || PROOF("pairshared") || PROOF("pairreverse") || PROOF("pairlate") ||
-                PROOF("pairbar") || PROOF("pairbarsame") || PROOF("pairbarwrap");
+                PROOF("pairbar") || PROOF("pairbarsame") || PROOF("pairbarwrap") ||
+                PROOF("pairbarrsne") || PROOF("pairbarrsneshort") || PROOF("pairbarrsnelong") ||
+                PROOF("pairbarwire") || PROOF("pairbarwireboth") || PROOF("pairbarwireplain");
         struct sta_link *l=&link_result;
         if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u proof=%u code=%u m2check=%u published=%u refused=%u detail=%x\n",
             phase,l->stage,l->check,l->proof_step,l->proof_error,l->m2_check,l->published,radio_result.refused,radio_result.detail);
@@ -1431,6 +1468,13 @@ int main(int argc,char **argv) {
                 l->ba_reply==5 && l->ba_accepted==32 && l->bar_check==6 &&
                 l->bar_advance==PROOF("pairbarwrap"));
             if(pair_case())assert(l->ba_seq==5 && l->ba_check==4 && l->ba_tid==7 && l->ba_window==64);
+            assert(l->raw_m3==wire_case() && l->sta_m3==(!wire_case() || PROOF("pairbarwireboth")));
+        } else if(wire_case()) {
+            assert(l->m2_released && l->bar_released && !l->verified && l->disconnected && scan.policy_restored);
+            if(PROOF("pairbarwireconflict"))assert(l->rx_conflict && !l->m3);
+            else if(PROOF("pairbarwireexit"))assert(l->peer_exit==0xc0 && l->peer_reason==17 && !l->m3);
+            else if(PROOF("pairbarwiremic"))assert(l->m3 && l->proof_error==WPA2_HS_RX_MIC);
+            else assert(!l->raw_m3 && !l->sta_m3 && !l->m3 && l->m2_polls==10000);
         } else if(bar_case()) {
             assert(l->ba_sent && l->m2 && !l->verified && !l->bar_released && !outgoing);
             assert(l->published==6u+PROOF("pairbarrepeat") && l->bar_sent==PROOF("pairbarrepeat"));

@@ -413,7 +413,7 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
               !bus->scan->policy_verified || bus->scan->policy_restored ||
               (follow?(result->tx_maps>=STA_LINK_MAX ||
                        (bus->link->queued!=bus->link->published &&
-                        !(n==128+26+8+sizeof bus->proof->reply && awaiting_proof_data(bus->link))) ||
+                        !(awaiting_proof_data(bus->link) && n==128+26+8+bus->proof->reply_size)) ||
                        result->tx_maps!=bus->link->queued || bus->scan->query):result->tx_maps!=0) ||
               !b || b->tx_sequence || !pkt || n<24 || n>2048 || b->pkt->length!=n ||
               b->pkt->start>b->pkt->capacity || va!=b->pkt->data+b->pkt->start ||
@@ -647,8 +647,24 @@ void wl_event_sync(void *wl,char *name,void *event) {}
 void wl_txflowcontrol(void *wl,void *iface,bool active,int pri) {}
 void wl_set_monitor(void *wl,int enabled) { if(enabled)refuse(UNEXPECTED_IO,4); }
 void wl_monitor(void *wl,void *rx,void *pkt) { refuse(UNEXPECTED_IO,5); }
-/* This association-only client has no network provider or key owner.
- * Check the peer and first-message shape without retaining any packet. */
+/* The native RX tap and the STA Ethernet callback can report the same
+ * message in one interrupt. Consume one copy only. A mismatch cannot
+ * advance the handshake. Neither path authorizes keys or IP traffic. */
+static void proof_m3(const uint8_t *key,unsigned bytes,bool raw) {
+    struct sta_proof *p=bus->proof;
+    struct sta_link *l=bus->link;
+    if(!p || !l->associated || !l->m2 || l->m3 || l->proof_step!=5 || bus->hold->phase!=2 ||
+       bytes<99 || bytes>sizeof p->rx || key[1]!=3 || key[5]!=0x13 || key[6]!=0xca)return;
+    if(raw)l->raw_m3++;else l->sta_m3++;
+    if(p->size) {
+        if(p->size!=bytes || osl_memcmp(p->rx,key,bytes))l->rx_conflict=true;
+        return;
+    }
+    p->size=bytes;
+    osl_memcpy(p->rx,key,bytes);
+}
+
+/* Only an Ethernet delivery from the selected peer can start M1. */
 void wl_sendup(void *wl,void *iface,void *pkt,int count) {
     struct packet *p=pkt;
     struct buffer *b=owner(p);
@@ -665,11 +681,11 @@ void wl_sendup(void *wl,void *iface,void *pkt,int count) {
         struct sta_proof *proof=bus->proof;
         if(proof && !proof->size && bus->hold->phase==2 && bus->link->assoc_reply &&
            !bus->link->assoc_status && p->length>=14+99 && p->length<=14+sizeof proof->rx &&
-           ((!bus->link->proof_step && bus->valid_m1(f+14,p->length-14)) ||
-            (bus->link->m2 && !bus->link->m3 && f[15]==3 && f[19]==0x13 && f[20]==0xca))) {
+           !bus->link->proof_step && bus->valid_m1(f+14,p->length-14)) {
             proof->size=p->length-14;
             osl_memcpy(proof->rx,f+14,proof->size);
         }
+        if(proof)proof_m3(f+14,p->length-14,false);
     }
     osl_pktfree(NULL,p,false);
 }

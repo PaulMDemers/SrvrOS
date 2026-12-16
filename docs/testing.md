@@ -2067,12 +2067,26 @@ traffic identifier, and window checks. BAR checks 1 through 5 identify
 frame type or queue, addresses, control bits, missing setup response
 and sequence checks. Never use packet length alone to identify a BAR.
 
-Only queue 3 and the recorded response queue may have used
-heads. Check the per-queue completions when they differ. Require
-`proof_step=7 rx_result=1 m2=1`, queue 0 through 3, kind 8 with 153
-bytes or QoS kind 0x88 with 155 bytes, `check=4` and 1 to 10000 polls.
-The lengths exclude the 128-byte TX header and FCS. Require at least
-one valid first message and two delivered EAPOL frames. The supplicant
+Only queue 3 and the recorded response queue may have used heads.
+Check the per-queue completions when they differ. Require
+`proof_step=7 rx_result=1 m2=1`, queue 0 through 3, `check=4` and
+1 to 10000 polls. With the original 22-byte station IE the expected
+length is 153 bytes for kind 8 or 155 for QoS kind 0x88. The lengths
+exclude the 128-byte TX header and FCS.
+
+Builds reporting `station_ie` bind the actual association RSNE to the
+message 2 MIC. Require a stable, single-suite PSK/CCMP station IE of
+20, 22, 24 or 28 bytes. Add 131 or 133 bytes respectively for plain
+or QoS framing. The default IE indicator can only be set for 22 bytes.
+Keep the AP advertisement separate for message 3 verification. Check
+`make test-wpa2-handshake-differential` for independent synthetic MICs.
+
+Require at least one valid first message via STA and one third message
+via STA or the native RX path. Earlier trials require both via STA.
+The native path checks FCS, FromDS addresses, frame type, fragmentation
+and LLC/SNAP before accepting a candidate. If both paths deliver message
+3, require identical bytes. Reject conflicts or peer departure before
+verification. A peer departure reason is diagnostic only. The supplicant
 checks the third message against the selected peer, nonce, replay
 counter, MIC, wrapped key data and negotiated RSN parameters.
 

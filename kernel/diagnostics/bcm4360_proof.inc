@@ -4,14 +4,16 @@ static int proof_submit(void *iface) {
     struct sta_link *l=bus->link;
     if(!holding() || !servicing || !firing || !l || !l->sending || !bus->proof ||
        l->queued!=l->finished || l->freed!=l->finished || bus->scan->query)return -1;
-    unsigned n=14+sizeof bus->proof->reply;
+    if(bus->proof->reply_size!=99+l->station_bytes || l->station_bytes<20 ||
+       bus->proof->reply_size>sizeof bus->proof->reply)return -1;
+    unsigned n=14+bus->proof->reply_size;
     struct packet *p=osl_pktget(session_os,n+128);
     if(!p || !osl_pktpull(session_os,p,128))return -1;
     uint8_t *f=osl_pktdata(session_os,p);
     osl_memcpy(f,bus->join+36,6);
     osl_memcpy(f+6,bus->scan->station,6);
     f[12]=0x88;f[13]=0x8e;
-    osl_memcpy(f+14,bus->proof->reply,sizeof bus->proof->reply);
+    osl_memcpy(f+14,bus->proof->reply,bus->proof->reply_size);
     osl_pktsetprio(p,7);
     (void)wlc_sendpkt(controller,p,iface);
     return 0;
@@ -49,14 +51,14 @@ static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
     struct sta_link *l=bus->link;
     struct sta_proof *p=bus->proof;
     l->stage=8;l->proof_step=1;
-    if(!l->m1 || !p->size || !p->advance(false))return true;
+    if(l->peer_exit || !l->m1 || !p->size || !p->advance(false))return true;
     l->proof_step=2;
     /* Drain any separate association TX completion first. */
     while(l->freed<l->published && l->m2_polls<200 && bus->now()-start<2000000) {
         l->m2_polls++;
         if(!link_service(d) || !bus->delay(100))return false;
     }
-    if(l->freed!=l->published || bus->now()-start>=2000000)return true;
+    if(l->peer_exit || l->freed!=l->published || bus->now()-start>=2000000)return true;
     if(!live_queue(d) || d[MAC_CTL]!=listening_control() || l->blocked_stage || result->refused)return false;
     l->proof_step=3;
     l->sending=true;
@@ -82,6 +84,7 @@ static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
         bool drained=l->freed==l->published && bus->hold->unmaps==l->published;
         l->m2_released=drained;
         l->bar_released=l->bar_sent && drained;
+        if(drained && (l->peer_exit || l->rx_conflict))break;
         if(drained && p->size) {
             l->proof_step=6;
             l->m3=true;

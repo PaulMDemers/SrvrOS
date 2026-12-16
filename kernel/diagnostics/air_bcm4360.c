@@ -231,7 +231,13 @@ static bool advance_proof(bool third) {
     erase_private(w->rx,sizeof w->rx);
     w->size=0;
     if(third)return ok && hs->phase==WPA2_HS_KEYS_READY && !hs->keys_may_live;
-    return ok && wpa2_hs_emit(hs,1,w->reply,sizeof w->reply)==sizeof w->reply;
+    if(!ok)return false;
+    uint8_t standard[22];
+    unsigned bytes=link_result.station_bytes;
+    link_result.default_ie=bytes==sizeof standard &&
+        mt76_rsn_station_ie(standard,sizeof standard)==bytes && bytes_equal(standard,w->station_ie,bytes);
+    w->reply_size=wpa2_hs_emit_assoc_m2(hs,1,w->station_ie,bytes,w->reply,sizeof w->reply);
+    return w->reply_size==99+bytes;
 }
 
 static void clear_proof(void) {
@@ -411,6 +417,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                         ((!l->bar_seq && !l->bar_check && !l->bar_sent) ||
                          (l->ba_sent && l->ba_reply==5 && l->bar_sent==1 && l->bar_released &&
                           l->bar_seq==l->ba_seq+2 && l->bar_check==6)) &&
+                        !l->rx_conflict && !l->peer_exit && (l->sta_m3 || l->raw_m3) &&
                         l->m1 && l->m2==1 && l->m2_released && l->m3 &&
                         l->verified && l->proof_step==7 && proof_erased;
                     phase=passed?"peer-verified":"proof-incomplete";
@@ -560,6 +567,8 @@ void air_bcm4360_result(void) {
                                 U(l->ba_seq),U(l->ba_check),U(l->ba_tid),U(l->ba_window),U(l->ba_sent),U(l->m2_tid));
                             console_printf("air-bcm4360: bar_sequence=%u check=%u reply=%u window=%u advance=%u sent=%u released=%u\n",
                                 U(l->bar_seq),U(l->bar_check),U(l->ba_reply),U(l->ba_accepted),U(l->bar_advance),U(l->bar_sent),U(l->bar_released));
+                            console_printf("air-bcm4360: station_ie=%u default_ie=%u raw_m1=%u raw_m3=%u sta_m3=%u conflict=%u peer_exit=%x reason=%u\n",
+                                U(l->station_bytes),U(l->default_ie),U(l->raw_m1),U(l->raw_m3),U(l->sta_m3),U(l->rx_conflict),U(l->peer_exit),U(l->peer_reason));
                             console_printf("air-bcm4360: proof_step=%u rx_result=%u m2=%u queue=%u kind=%x length=%u check=%u polls=%u\n",
                                 U(l->proof_step),U(l->proof_error),U(l->m2),U(l->m2_queue),U(l->m2_kind),U(l->m2_length),U(l->m2_check),U(l->m2_polls));
                             console_printf("air-bcm4360: proof_released=%u m3=%u verified=%u erased=%u installed=0\n",

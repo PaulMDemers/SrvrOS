@@ -329,13 +329,27 @@ policy restoration remain unconfirmed. The driver cleared the proof
 state, stopped RX, fenced PCI and retired all 482 RX and six TX
 mappings. Ubuntu recovered wl on 5805 MHz.
 
-The next trial checks the peer's ADDBA response independently and
-allows one matching compressed BAR. It must verify message 3 only
-after all transmitted frames are released, then disconnect and restore
-the station. No key installation, IP traffic or ordinary Home integration
-yet. Keep the tested `4c6372139` baseline and companion pins for
-comparison. Recheck shared boot, USB, filesystem and device changes
-through `64dce9ecf` before merging.
+Release `1a168006ff50b42a` from `7d7fd4299` verified the peer's
+ADDBA response with a 64-frame window. The following request was a
+compressed BAR advancing by one. All seven frames completed and were
+released, including the QoS WPA2 message 2 and the BAR. In 7,717 polls
+the STA Ethernet callback delivered no message 3. The earlier build
+cannot distinguish a missing response from one filtered by STA or
+establish password validity. The Air confirmed disconnected state
+without transmitting a departure. Policy, station and channel were
+restored. RX stopped, PCI was fenced and 777 RX and seven TX mappings
+retired with no refusals. Ubuntu recovered wl on 5805 MHz.
+
+The next trial binds WPA2 message 2 to the exact station RSNE in the
+association request. The earlier supplicant always emitted a default
+station IE. Whether it differed on the Air is unknown. The new shared
+supplicant entry point leaves existing callers unchanged. The Air
+compares directed EAPOL delivery at RX unmap and at the STA Ethernet
+callback and records peer departure reasons without logging frames.
+No key installation, IP traffic or ordinary Home integration yet.
+Keep the tested `4c6372139` baseline and companion pins for comparison.
+Recheck shared boot, USB, filesystem and device changes through
+`f718fc22d` before merging.
 
 ## USB hot-plug and removable media
 

@@ -17,7 +17,8 @@ enum { STA_LINK_MAX=15, STA_BAR_BYTES=128+16+4 };
 struct sta_proof {
     bool (*advance)(bool third);
     unsigned size;
-    uint8_t rx[1123],reply[121];
+    unsigned reply_size;
+    uint8_t rx[1123],reply[127],station_ie[28];
 };
 struct sta_link {
     unsigned stage,check,kind,header,length,queued,published,finished,freed;
@@ -27,6 +28,8 @@ struct sta_link {
     uint8_t ba_body[9];
     unsigned ba_reply,ba_accepted,bar_seq,bar_check,bar_advance,bar_sent;
     bool bar_released;
+    unsigned station_bytes,raw_m1,raw_m3,sta_m3,peer_exit,peer_reason;
+    bool default_ie,rx_conflict;
     unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;

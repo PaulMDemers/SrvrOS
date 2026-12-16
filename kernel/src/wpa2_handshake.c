@@ -81,20 +81,35 @@ bool wpa2_hs_receive(struct wpa2_handshake *s,uint64_t g,const uint8_t src[6],co
  for(unsigned i=0;i<6;i++)s->group_rsc[i]=p[65+i];
  s->replay=be64(p+9);s->phase=WPA2_HS_KEYS_READY;s->last_rx=WPA2_HS_RX_ACCEPTED;return true;
 }
-size_t wpa2_hs_emit(struct wpa2_handshake *s,uint64_t g,uint8_t *out,size_t cap){
- if(!same(s,g) || !out || !cap || cap>121 || overlaps(s,sizeof *s,out,cap))return 0;
- scrub(out,cap);bool m2=s->phase==WPA2_HS_M2_READY;size_t n=m2?121:99;
+static size_t emit(struct wpa2_handshake *s,uint64_t g,const uint8_t *ie,size_t bytes,uint8_t *out,size_t cap){
+ if(!same(s,g) || !out || !cap || cap>(ie?127u:121u) || overlaps(s,sizeof *s,out,cap))return 0;
+ if(ie && (overlaps(s,sizeof *s,ie,bytes) || overlaps(ie,bytes,out,cap)))return 0;
+ scrub(out,cap);bool m2=s->phase==WPA2_HS_M2_READY;
+ if(ie){
+  struct mt76_rsn_profile profile;
+  if(!m2 || bytes<20 || bytes>28 || mt76_rsn_psk_ccmp(ie,bytes,&profile)!=MT76_RSN_OK ||
+     ie[8]!=1 || ie[9] || ie[14]!=1 || ie[15]){fail(s);return 0;}
+ }
+ size_t n=m2?99+bytes:99;
  if((!m2 && s->phase!=WPA2_HS_M4_READY) || cap<n || s->emissions!=(m2?0u:1u)){fail(s);return 0;}
  out[0]=s->version;out[1]=3;put16(out+2,(unsigned)n-4);out[4]=2;put16(out+5,m2?0x010a:0x030a);put64(out+9,s->replay);
  /* RSN replies use zero Key Length. Only M2 carries SNonce and station RSNE. */
  if(m2){
   for(unsigned i=0;i<32;i++)out[17+i]=s->snonce[i];
-  put16(out+97,22);if(mt76_rsn_station_ie(out+99,22)!=22){scrub(out,cap);fail(s);return 0;}
+  put16(out+97,(unsigned)bytes);
+  if(ie){for(size_t i=0;i<bytes;i++)out[99+i]=ie[i];}
+  else if(mt76_rsn_station_ie(out+99,22)!=22){scrub(out,cap);fail(s);return 0;}
  }
  uint8_t mic[16]={0};bool ok=wpa2_eapol_mic(s->ptk,out,n,mic);
  if(ok)for(unsigned i=0;i<16;i++)out[81+i]=mic[i];
  scrub(mic,sizeof mic);if(!ok){scrub(out,cap);fail(s);return 0;}
  s->emissions++;s->phase=m2?WPA2_HS_M2_PENDING:WPA2_HS_M4_PENDING;return n;
+}
+size_t wpa2_hs_emit(struct wpa2_handshake *s,uint64_t g,uint8_t *out,size_t cap){
+ return emit(s,g,NULL,22,out,cap);
+}
+size_t wpa2_hs_emit_assoc_m2(struct wpa2_handshake *s,uint64_t g,const uint8_t *ie,size_t bytes,uint8_t *out,size_t cap){
+ return ie?emit(s,g,ie,bytes,out,cap):0;
 }
 bool wpa2_hs_tx_result(struct wpa2_handshake *s,uint64_t g,enum wpa2_hs_result r){
  if(!same(s,g))return false;
