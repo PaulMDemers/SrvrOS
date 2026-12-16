@@ -1,5 +1,30 @@
 # MacBookAir6,1 — local bring-up
 
+## Isolated Home idle trial (pending native verification)
+
+Build `make air61-idle` and stage with `--desktop-volume <uuid>
+--air61-idle-trial` on this board. The v3 trial kernel requires
+`srvros.hsw-wake=home-idle-trial` and the Home services profile.
+Ordinary v2 Home continues to hold wake. Both use the same Home
+RAM image and run the normal input, battery, sensor, audio and
+background workspace services.
+
+After two verified private latches the broker can release wake at
+the end of a frame. It starts at most 256 gaps in the first 120 s
+of client time. No timer wakes the GPU. A gap can extend beyond
+that window until the next frame or exit. The broker checks device
+identity and CPU mappings before reacquisition and checks the live
+surface, engine and graphics mappings before writing another frame
+or restoring the inherited surface. An uncertain transition stops
+the trial and requires a power cycle. No fallback or retry.
+
+Use `make test-air61-idle` for host coverage. On return, check
+`air61_idle.wake_gaps` against the exit log, including 2 + 2 × gaps
+wake writes. Compare RC6 and quiet package power with the earlier
+Home baseline. The reported maximum resume time includes wake and
+verification and excludes rendering. The VM exercises services and
+unsupported-device refusal only.
+
 ## Three stationary wake cycles verified
 
 Release `fb1e22c29720f556` on `6de811ca8`, session

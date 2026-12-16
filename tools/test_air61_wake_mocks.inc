@@ -2,6 +2,9 @@
 static unsigned cycle_fault;
 #define EXPECTED_WAKE_STORES (air61_stationary_three?8u:4u)
 static unsigned fault_store=2;
+#elif defined(SRVROS_AIR61_HOME_IDLE)
+static unsigned idle_case;
+#define EXPECTED_WAKE_STORES (2u+2*HOME_MAX_GAPS)
 #else
 enum { EXPECTED_WAKE_STORES=2 };
 #endif
@@ -76,6 +79,13 @@ static uint32_t hsw_wake_read(unsigned off) {
  if(wake_stores==fault_store+1 && cycle_fault==3 && off==HSW_ACK)return 0;
  if(wake_stores==fault_store+1 && cycle_fault==4 && off==HSW_THREAD)return 7;
 #endif
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(wake_stores && !(wake_stores&1))assert(off==HSW_REQ || off==HSW_ACK);
+ if(wake_stores==2 && off==HSW_ACK && idle_case==1)return 1;
+ if(wake_stores==2 && home_idle.pending && idle_case==2)return 2;
+ if(wake_stores==3 && off==HSW_ACK && idle_case==3)return 0;
+ if(wake_stores==3 && off==HSW_THREAD && idle_case==4)return 7;
+#endif
  if(off==HSW_ACK && wake_fault==9 && mock_disables)return 0;
  if(off==0x120000)return wake_fault==7;
  if(off==0x120008)return wake_fault==6?20:32;
@@ -145,6 +155,9 @@ static void flip_store(uint32_t to) {
 #ifdef SRVROS_AIR61_DESKTOP
  last=air61_session?2004:air61_home?128:motion_target()+1;
  if(flip_fault==10)last=4;
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(idle_case==7)last=3;
+#endif
 #endif
  assert(to==(flip_arms==last?0:FLIP_PRIVATE+((flip_arms-1)&1)*0x800000));
  assert(to!=sim_live);

@@ -41,6 +41,16 @@ bool air61_desktop_client(void) {
   desk_pixels[0]=i;
   display_present_damage(0,0,1,1);
   if(!display_present_frame(7)){hsw_test_space=0x1000;return false;}
+#ifdef SRVROS_AIR61_HOME_IDLE
+  if(i==2) {
+   assert(home_idle.pending && wake_stores==2 && hsw_test_space==0x4000);
+   if(idle_case==5)rh_mock[RH_STEP+50]^=4096;
+   if(idle_case==6)sim_live=0;
+   if(idle_case==7)break;
+   test_ticks+=idle_case==8?121000000:200000;
+   if(idle_case==9)test_ticks=1;
+  }
+#endif
  }
  desk_servicing=false;
  if(air61_session){test_ticks+=3600000000ull;sim_frame+=216000;}
@@ -140,6 +150,10 @@ int main(int argc,char **argv) {
   if(argc==3 && !strcmp(argv[2],"12"))flip_fault=12;
   if(argc==3 && !strcmp(argv[2],"13"))flip_fault=13;
   air61_session=argc==4 && !strcmp(argv[3],"session");
+#ifdef SRVROS_AIR61_HOME_IDLE
+  assert(air61_session);
+  idle_case=argv[2][0]-'0';
+#endif
   air61_home=air61_session || (argc==4 && !strcmp(argv[3],"home"));
   if(air61_session){sim_frame=UINT32_MAX-500;sim_count=UINT32_MAX-900;}
   air61_sustained=air61_home || (argc==4 && !strcmp(argv[3],"sustained"));
@@ -212,7 +226,24 @@ int main(int argc,char **argv) {
    if(rh_fault==7)hsw_slots[0][0]^=4096;
 #ifdef SRVROS_AIR61_FLIP_ONCE
 #ifdef SRVROS_AIR61_MOTION
+#ifdef SRVROS_AIR61_HOME_IDLE
+   bool fault=(idle_case>=1 && idle_case<=6) || idle_case==9;
+   assert(air61_wake_once()==!fault && !air61_wake_once());
+   if(fault) {
+    assert(home_idle.failed && !home_idle.completed && flip_arms==2 && flip_latches==2);
+    assert(wake_stores==((idle_case<=2 || idle_case==9)?2u:3u));
+    assert(wake_mapped==65535 && !rh_restored && rh_flushes==1);
+    return 0;
+   }
+   assert(!home_idle.failed && !home_idle.pending && desk_clean && desk_exited && !sim_live);
+   assert(home_idle.completed==(idle_case?1u:HOME_MAX_GAPS));
+   assert(wake_stores==2+2*home_idle.completed && !wake_mapped && rh_restored==2112 && rh_done);
+   assert(flip_latches==(idle_case==7?3u:2004u));
+   puts("laptop-capture: completed=yes");
+   return 0;
+#else
    assert(air61_wake_once()==!flip_fault && !air61_wake_once());
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
    assert(!desk_service && !desk_service_arg);
    if(!flip_fault)assert(desk_checkpoints==2*(air61_session?2003u:air61_home?127u:motion_target()));

@@ -22,6 +22,49 @@ def residency(before, after):
     return result
 
 
+def wake_gaps(text):
+    """Verify the isolated Home trial's release pairs and final handback."""
+    def fields(name):
+        rows = [line for line in text.splitlines() if line.startswith(name + ": ")]
+        if len(rows) != 1:
+            raise ValueError("Missing or duplicate " + name)
+        values = {}
+        for item in rows[0].split()[1:]:
+            key, value = item.split("=")
+            if key in values:
+                raise ValueError("Duplicate " + key)
+            values[key] = value
+        return values
+
+    idle = fields("hsw-home-idle")
+    session = fields("hsw-session")
+    power = fields("hsw-power")
+    bind = fields("hsw-bind")
+    desktop = fields("hsw-desktop")
+    try:
+        stats = {key: int(value) for key, value in idle.items()}
+        n = stats["gaps"]
+        frames = int(desktop["frames"])
+        ok = (1 <= n <= min(256, frames-1) and stats["pending"] == stats["failed"] == 0
+              and 0 < stats["longest_us"] <= stats["total_us"] <= int(session["client_us"])
+              and stats["max_resume_us"] >= 0
+              and all(n <= stats[k] <= 4096*n for k in ("on_polls", "off_polls"))
+              and int(session["latches"]) == frames+1 and int(session["checkpoints"]) == frames*2
+              and desktop["exited"] == desktop["clean"] == desktop["guards"] == "1"
+              and bind["bound"] == bind["restored"] == "2112" and bind["checked"] == "1"
+              and bind["invalidations"] == "2" and power["ggtt_writes"] == "4224"
+              and int(bind["display_writes"]) == int(power["display_writes"]) == frames+1
+              and power["v"] == "7" and power["stage"] == "observed"
+              and power["maps"] == power["retired"] == "16" and int(power["writes"]) == 2*n+2
+              and power["acked"] == power["stable"] == power["released"] == power["restored"] == "1"
+              and power["uncertain"] == power["ownership"] == power["req"] == power["ack"] == "0")
+    except KeyError as exc:
+        raise ValueError("Incomplete Home wake records") from exc
+    if not ok:
+        raise ValueError("Inconsistent Home wake records")
+    return stats
+
+
 def rc6_delta(text):
     """Raw modulo counter change only. No conversion to a residency percentage."""
     hits = re.findall(r"^air61-rc6: samples=2 start=(\d+) end=(\d+) client_us=(\d+)$", text, re.M)

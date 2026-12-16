@@ -255,6 +255,11 @@ report: ;
   console_printf("air61-rc6: samples=%u start=%u end=%u client_us=%u\n",
       (uint64_t)desk_rc6_count,(uint64_t)desk_rc6[0],(uint64_t)desk_rc6[1],r.client_us);
 #endif
+#ifdef SRVROS_AIR61_HOME_IDLE
+ console_printf("hsw-home-idle: gaps=%u total_us=%u longest_us=%u max_resume_us=%u off_polls=%u on_polls=%u pending=%u failed=%u\n",
+  (uint64_t)home_idle.completed,home_idle.total,home_idle.longest,home_idle.max_resume,
+  (uint64_t)home_idle.off_polls,(uint64_t)home_idle.on_polls,(uint64_t)home_idle.pending,(uint64_t)home_idle.failed);
+#endif
  if(air61_session)console_printf("hsw-session: client_us=%u latches=%u late=%u checkpoints=%u\n",
     r.client_us,flip_latches,flip_late,desk_checkpoints);
  console_printf("air61-service: checkpoints=%u\n",(uint64_t)desk_checkpoints);

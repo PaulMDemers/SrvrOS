@@ -1,0 +1,37 @@
+import subprocess
+import unittest
+
+from air61_idle import wake_gaps
+from hardware_boot import ROOT
+
+
+class HomeIdleTests(unittest.TestCase):
+    def run_case(self, case):
+        return subprocess.check_output([ROOT/"build/tests/air61-idle-adapter",
+                                        "opregion", str(case), "session"], text=True)
+
+    def test_limits_and_exit(self):
+        for case, count in ((0, 256), (7, 1), (8, 1)):
+            with self.subTest(case=case):
+                evidence = wake_gaps(self.run_case(case))
+                self.assertEqual(evidence["gaps"], count)
+                if case:
+                    self.assertGreater(evidence["longest_us"], 120_000_000)
+
+    def test_containment(self):
+        for case in (1, 2, 3, 4, 5, 6, 9):
+            with self.subTest(case=case):
+                text = self.run_case(case)
+                self.assertIn("failed=1", text)
+                with self.assertRaises(ValueError):
+                    wake_gaps(text)
+
+    def test_reject_inconsistent_evidence(self):
+        text = self.run_case(7)
+        for old,new in (("writes=4 ", "writes=2 "), ("off_polls=1", "off_polls=0"),
+                        ("pending=0", "pending=1"), ("gaps=1 ", "gaps=257 "),
+                        ("restored=2112", "restored=0"), ("retired=16", "retired=15"),
+                        ("checkpoints=4", "checkpoints=2"), ("released=1", "released=0")):
+            self.assertIn(old, text)
+            with self.assertRaises(ValueError):
+                wake_gaps(text.replace(old, new))

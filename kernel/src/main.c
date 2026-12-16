@@ -4425,6 +4425,9 @@ void kmain(void) {
 #endif
 #ifdef SRVROS_AIR61_STATIONARY
                 (air61_stationary_three!=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-cycle")) &&
+#elif defined(SRVROS_AIR61_HOME_IDLE)
+                air61_laptop_services && air61_sustained && air61_home &&
+                cmdline_has_token(cmdline,"srvros.hsw-wake=home-idle-trial") &&
 #else
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
 #endif
