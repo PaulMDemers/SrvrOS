@@ -224,7 +224,7 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_DESKTOP
    expected=air61_session?2003u:air61_home?127u:motion_target();
 #endif
-   assert(sim_surf==0 && sim_live==0 && flip_latches==expected+1 && sim_count==(air61_session?UINT32_MAX-900:7u)+expected+1);
+   assert(sim_surf==0 && sim_live==0 && flip_latches==expected+1 && sim_count==(FLIP_SESSION?UINT32_MAX-900:7u)+expected+1);
    assert(motion_copies==expected && flush_calls==expected+12 && motion_guards());
 #else
    assert(copy_ram[0][0]==0xffffff && copy_ram[0][32*AIR_STRIDE+8*128]==0x008888);
