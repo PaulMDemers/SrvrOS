@@ -3316,3 +3316,28 @@ root port 5 and the workspace is directly connected on USB 3. Compare
 the original idle and load cadence with a five-tick recovery interval.
 Retain worker timing, timeouts, hotplug and completion handling. Keep
 other machines, production builds and Wi-Fi support unchanged.
+
+Use the same v35 staging command and add `cpu-hub:` to the USB trial
+receipts. During the first 60 seconds of capture, observe the original
+cadence. After observing all three ports, space new asynchronous worker
+requests by at least five 100 Hz ticks until capture ends or 95 seconds
+elapse. This normally scans three ports in about 150 ms. The first
+reply per port seeds its history. Compare subsequent full 32-bit
+status words against the last reply for that port. Count connection
+bit transitions separately. Count replies carrying change flags even
+when those flags stay set. A changed word, error or timeout disables
+the slowdown for the rest of capture. Pending insertion bypasses it.
+
+Each retained row includes cumulative requests, requests under the
+slower policy, deferred opportunities, valid replies, changed words,
+connection transitions, flagged replies, failed completions and timeouts.
+The port mask and three latest words follow. Replies include other
+event consumers, unlike worker-only USB receipts. Accept a comparison
+only with stable status and a measured lower recovery request rate.
+Idle and post-load recovery differ thermally. This comparison cannot
+establish energy savings or justify skipping the worker deadline.
+
+Leave the charger and workspace attached, lid open, with no input or
+device changes during the 90-second unattended diagnostic. Use the
+existing USB host fixture and the ordinary xHCI integration lifecycle
+check for removal, transfer errors and timeout containment.

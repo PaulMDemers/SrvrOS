@@ -452,6 +452,71 @@ def air71_usb_result(text, cpu):
     return dict(phases=phases, scope="CPU0 timer deadlines and completed worker passes, no causal pairing.")
 
 
+@capture_input
+def air71_hub_result(text, cpu):
+    """All internal hub status completions, including other event consumers."""
+    if not cpu.get("usb"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-hub:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(entries) <= 24:
+        return None
+    keys = ("requests", "slowed", "deferred", "replies", "changed", "connection",
+            "flagged", "errors", "timeouts")
+    previous = (0,)*len(keys)
+    seen = 0
+    ports = (0,0,0)
+    samples = []
+    for i, (row, entry) in enumerate(zip(rows, entries)):
+        m = re.fullmatch(r'cpu-hub: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){8}) '
+                         r'ports=([0-7]),([0-9]{1,10}(?:,[0-9]{1,10}){2})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        mask = int(m[3])
+        current = tuple(map(int, m[4].split(',')))
+        delta = [v-old for v,old in zip(counts, previous)]
+        if min(delta) < 0 or max(counts) >= 2**64 or max(current) >= 2**32 or seen & ~mask:
+            return None
+        requests, slowed, deferred, replies, changed, connection, flagged, errors, timeouts = delta
+        # At most one outstanding asynchronous status transaction per hub.
+        if slowed > requests or abs(requests-replies-errors) > 1 or abs(counts[0]-counts[3]-counts[7]) > 1:
+            return None
+        if connection > changed or changed+(mask^seen).bit_count() > replies or flagged > replies:
+            return None
+        if sum(a!=b for j,(a,b) in enumerate(zip(ports,current)) if seen & (1<<j)) > changed:
+            return None
+        if any(v and not mask & (1<<j) for j,v in enumerate(current)):
+            return None
+        if (slowed or deferred) and (mask!=7 or previous[4] or previous[7] or previous[8]):
+            return None
+        stamp = int(entry.split("sample_us=")[1].split()[0])
+        samples.append((stamp, counts))
+        previous, seen, ports = counts, mask, current
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [(t,v) for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        start, first = selected[0]
+        end, last = selected[-1]
+        if end <= start:
+            return None
+        values = {key: b-a for key,a,b in zip(keys, first, last)}
+        values["covered_us"] = end-start
+        phases[phase["name"]] = values
+    idle, recovery = phases["idle"], phases["recovery"]
+    # Five 100 Hz ticks per request. Allow endpoint rounding and clock skew.
+    lower_rate = (recovery["requests"] * idle["covered_us"] < idle["requests"] * recovery["covered_us"]
+                  and recovery["requests"] <= 1 + recovery["covered_us"] // 49000)
+    compared = (seen == 7 and lower_rate and
+                all(not phases[p][k] for p in ("idle","load") for k in ("slowed","deferred")) and
+                recovery["slowed"] == recovery["requests"] > 0 and recovery["deferred"] > 0 and
+                not previous[4] and not previous[7] and not previous[8])
+    return dict(phases=phases, totals=dict(zip(keys, previous)), seen=seen, last_status=ports,
+                comparison_complete=compared)
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

@@ -21,6 +21,10 @@ static void wake_report(unsigned index) {
     const uint64_t *v=wake_samples[index].lines;
     const struct tick_counts *t=&wake_samples[index].ticks;
     const struct usb_counts *u=&wake_samples[index].usb;
+    const struct hub_counts *h=&wake_samples[index].hub;
+    console_printf("cpu-hub: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u ports=%u,%u,%u,%u\n",
+        (uint64_t)index,h->requests,h->slowed,h->deferred,h->replies,h->changed,h->connection,
+        h->flagged,h->errors,h->timeouts,h->seen,h->status[0],h->status[1],h->status[2]);
     console_printf("cpu-usb: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         (uint64_t)index,u->due,u->alone,u->with_sleep,u->passes,u->quiet,u->events,u->transfers,
         u->hid,u->pad,u->storage,u->hub,u->submits,u->hub_requests,u->repeat_armed,u->repeat_due,u->guarded);
@@ -182,6 +186,7 @@ static bool capture_start(bool mwait,bool deep) {
     capture_count=0;capture_overflow=false;capture_last=timer_monotonic_us();
 #ifdef SRVROS_AIR71_CPU_WAKE
     air71_wakes=(struct wake_counts){0};
+    air71_wakes.hub.start_us=capture_last;
     air71_counting=idle_auditing && !mwait;
 #endif
     capturing=true;unlock(f);return true;

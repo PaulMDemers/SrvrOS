@@ -3397,14 +3397,63 @@ static bool reset_connected_hub_port(struct xhci_device *,uint8_t,uint32_t,uint3
 static uint8_t hub_status_speed(uint32_t);
 #include "xhci_rtl8822bu_firmware.inc"
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+/* This Air's internal Bluetooth hub only. All access is under the event
+ * IRQ lock. A completion can be drained by someone other than the worker. */
+static bool air71_internal_hub(const struct xhci_device *d) {
+    return air71_counting && d->vendor_id==0x0a5c && d->product_id==0x4500 &&
+        d->port_id==3 && !d->parent_slot_id && !d->route_string && d->hub_ports==3;
+}
+
+static void air71_hub_reply(const struct xhci_device *d,uint32_t status) {
+    if (!air71_internal_hub(d)) return;
+    struct hub_counts *h=&air71_wakes.hub;
+    if (!d->hub_poll_port || d->hub_poll_port>3) { h->errors++; return; }
+    unsigned port=d->hub_poll_port-1;
+    uint64_t bit=1u<<port;
+    h->replies++;
+    h->flagged+=(status>>16)!=0;
+    if (h->seen & bit) {
+        uint32_t delta=h->status[port]^status;
+        h->changed+=delta!=0;
+        h->connection+=(delta & USB_HUB_PORT_CONNECTION)!=0;
+    }
+    h->status[port]=status;
+    h->seen|=bit;
+}
+
+/* Restrict only new asynchronous status requests. Never delay draining,
+ * port handling, synchronous checks, or the outstanding TD timeout. */
+static bool air71_defer_hub(const struct xhci_device *d,uint64_t now) {
+    if (!air71_internal_hub(d)) return false;
+    struct hub_counts *h=&air71_wakes.hub;
+    uint64_t tick=timer_ticks();
+    uint64_t age=now-h->start_us;
+    if (worker_pass && age>=60000000 && age<95000000 && h->seen==7 &&
+        !h->changed && !h->errors && !h->timeouts && !d->hub_insertions) {
+        if (tick-h->last_tick<5) { h->deferred++; return true; }
+        h->slowed++;
+    }
+    h->last_tick=tick;
+    h->requests++;
+    return false;
+}
+#endif
+
 static void hub_status_event(struct xhci_device *d,const struct xhci_trb *event) {
     if(event->control&4)return;
     int result=control_event_result(d,event);
     if(!result)return;
     d->hub_status_pending=d->control_pending=false;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (result<0 && air71_internal_hub(d)) air71_wakes.hub.errors++;
+#endif
     if(result<0) {d->control_failed=true;quarantine_subtree(d);return;}
     uint32_t status=(uint32_t)d->descriptor_buffer[0]|((uint32_t)d->descriptor_buffer[1]<<8)|
         ((uint32_t)d->descriptor_buffer[2]<<16)|((uint32_t)d->descriptor_buffer[3]<<24);
+#ifdef SRVROS_AIR71_CPU_WAKE
+    air71_hub_reply(d,status);
+#endif
     apply_hub_port_status(d,d->hub_poll_port,status);
     if(++d->hub_poll_port>d->hub_ports)d->hub_poll_port=1;
 }
@@ -3414,6 +3463,9 @@ static void service_hub_changes(void) {
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_device *d=&xhci.devices[i];
         if(d->hub_status_pending && now-d->hub_status_since>=2000000) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+            if (!d->control_failed && air71_internal_hub(d)) air71_wakes.hub.timeouts++;
+#endif
             /* An unanswered TD is not reusable. Stop admission to all children. */
             d->control_failed=true;quarantine_subtree(d);
         }
@@ -3425,6 +3477,9 @@ static void service_hub_changes(void) {
         if(!d->present || !d->configured || !d->hub_ports || device_removed(d) ||
            d->control_failed || d->control_pending || d->tt_cleanup_owner ||
            (d->hub_insertions && now>=d->hub_insert_after))continue;
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if (air71_defer_hub(d,now)) continue;
+#endif
         if(!d->hub_poll_port)d->hub_poll_port=1;
         struct usb_setup_packet setup={.request_type=0xa3,.request=USB_REQ_GET_STATUS,
             .index=d->hub_poll_port,.length=4};

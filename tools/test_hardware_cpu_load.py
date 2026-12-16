@@ -136,6 +136,19 @@ class LoadCaptureTests(unittest.TestCase):
                     usb.replace('counts=1,1,0,4', 'counts=1,1,0,1'),
                     usb.replace('counts=1,1,0,4,2,1,1', 'counts=1,1,0,4,2,1,0')):
             self.assertIsNone(air71_usb_result(bad, cpu))
+        from hardware_cpu_load import air71_hub_result
+        cpu["usb"] = air71_usb_result(usb, cpu)
+        hub = usb + ''.join(f'cpu-hub: v=1 i={i} counts={i+3},{max(0,i-5)},{max(0,i-5)*4},'
+                            f'{i+3},0,0,0,0,0 ports=7,3,0,3\n' for i in range(9))
+        self.assertFalse(air71_hub_result(hub, cpu)["comparison_complete"])
+        hub = hub.replace("counts=5,0,0,5,", "counts=6,0,0,6,")
+        self.assertTrue(air71_hub_result(hub, cpu)["comparison_complete"])
+        fallback = hub.replace('11,0,0,0,0,0 ports=7,3,0,3', '11,1,1,1,0,0 ports=7,65538,0,3')
+        self.assertFalse(air71_hub_result(fallback, cpu)["comparison_complete"])
+        for bad in (usb, hub+hub, hub.replace("ports=7,", "ports=1,"),
+                    hub.replace("11,3,12,", "11,5,12,"), hub.replace("11,0,0,0,0,0 ports", "11,0,1,0,0,0 ports"),
+                    hub.replace("11,0,0,0,0,0 ports=7,3", "11,0,0,0,0,0 ports=7,2")):
+            self.assertIsNone(air71_hub_result(bad, cpu))
         for invalid in (text, ticks.replace('i=1 counts=', 'i=2 counts='),
                         ticks.replace('counts=500,','counts=501,'),
                         ticks.replace('counts=500,0,0,0,','counts=499,0,0,1,'),

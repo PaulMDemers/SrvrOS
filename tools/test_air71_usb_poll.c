@@ -7,6 +7,80 @@
 struct wake_counts air71_wakes;
 bool air71_counting;
 
+static struct xhci_device *internal_fixture(void) {
+    struct xhci_device *d=control_fixture();
+    xhci.port_count=3;
+    *(uint32_t *)(registers+xhci.op_base+XHCI_OP_PORTS+32)=XHCI_PORTSC_CCS|XHCI_PORTSC_PED;
+    d->port_id=3;
+    d->hub_ports=3;
+    d->vendor_id=0x0a5c;
+    d->product_id=0x4500;
+    control_model=d;
+    test_time=1000000;
+    test_time_step=0;
+    air71_wakes=(struct wake_counts){0};
+    air71_wakes.hub.start_us=test_time;
+    air71_counting=true;
+    return d;
+}
+
+static void hub_cycle(struct xhci_device *d,uint32_t status) {
+    hub_model_status=status;
+    service_hub_changes();
+    assert(d->hub_status_pending);
+    struct xhci_trb event;
+    assert(poll_event(&event));
+    dispatch_transfer_event(&event);
+    assert(!d->hub_status_pending);
+}
+
+static void test_internal_hub(void) {
+    struct xhci_device *d=internal_fixture();
+    struct hub_counts *h=&air71_wakes.hub;
+    struct usb_counts pass={0};
+    worker_pass=&pass;
+    d->product_id++;
+    assert(!air71_internal_hub(d));
+    d->product_id--;
+    assert(air71_internal_hub(d));
+    hub_cycle(d,3);
+    hub_cycle(d,0);
+    hub_cycle(d,3);
+    assert(h->seen==7 && !h->changed && !h->deferred);
+    test_time=60990000;
+    hub_cycle(d,3);
+    assert(h->requests==4 && !h->slowed);
+    for (unsigned i=1;i<5;i++) {
+        test_time+=10000;
+        service_hub_changes();
+        assert(!d->hub_status_pending && h->deferred==i && d->hub_poll_port==2);
+    }
+    test_time+=10000;
+    hub_cycle(d,3|(1u<<16));
+    assert(h->slowed==1 && h->changed==1 && h->connection==1 && h->flagged==1);
+    /* An observed change restores full cadence, even on the same tick. */
+    hub_cycle(d,3);
+    assert(h->requests==6 && h->replies==6 && h->slowed==1);
+    d=internal_fixture();
+    h->seen=7;
+    test_time=61000000;
+    control_model=NULL;
+    service_hub_changes();
+    assert(d->control_pending && h->slowed==1);
+    test_time+=2000000;
+    service_hub_changes();
+    service_hub_changes();
+    assert(h->timeouts==1 && d->removed && d->control_pending);
+    d=internal_fixture();
+    control_model_cc=6;
+    hub_cycle(d,3);
+    assert(h->errors==1 && !h->replies && d->removed);
+    air71_counting=false;
+    assert(!air71_internal_hub(d));
+    worker_pass=NULL;
+    puts("PASS internal hub port history, cadence, change fallback, timeout and error quarantine");
+}
+
 int main(void) {
     reset_test();
     static struct xhci_trb events[XHCI_EVENT_TRB_COUNT];
@@ -63,5 +137,6 @@ int main(void) {
     tick.other_wait=true;
     usb_deadline_record(u,&tick);
     assert(u->due==2 && !u->alone && u->with_sleep==1);
+    test_internal_hub();
     puts("PASS Air7,1 quiet USB, storage drain, maintenance and competing waits");
 }

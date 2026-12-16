@@ -47,7 +47,16 @@ struct usb_counts {
     uint64_t passes, quiet, events, transfers, hid, pad, storage, hub;
     uint64_t submits, hub_requests, repeat_armed, repeat_due, guarded;
 };
-struct wake_counts { uint64_t lines[17]; struct tick_counts ticks; struct usb_counts usb; };
+struct hub_counts {
+    uint64_t start_us, last_tick, seen, status[3];
+    uint64_t requests, slowed, deferred, replies, changed, connection, flagged, errors, timeouts;
+};
+struct wake_counts {
+    uint64_t lines[17];
+    struct tick_counts ticks;
+    struct usb_counts usb;
+    struct hub_counts hub;
+};
 static inline void usb_deadline_record(struct usb_counts *u, const struct tick_observation *o) {
     if (!o->timer || !o->usb_due) return;
     u->due++;
