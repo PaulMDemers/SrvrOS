@@ -1976,3 +1976,20 @@ now use the same checkpoint completion routine through fill, rehearsal
 and return. Require both scan-end records, including CPU alias checks,
 phase 3 after the first checkpoint and phase 6 after the second. Keep the
 earlier one-surface decoder independent.
+
+### Paired RAM rehearsal on 976df2dee4274910
+
+Session 000662c570b76662-00 on 861704ddbf passed both checkpoint
+transitions. Four full 1,048,576-entry GGTT walks found no drift and no
+references to the six private bands. Both images passed CPU verification
+(8,192,000 pixels). The software reservations covered 4,160 pages each
+starting at 65,536 and 69,760. All 8,320 shadow entries were checked and
+restored, the loans retired and all six allocations returned. SSD buffer
+pins and the BCM43602 fence verified. The four saved logs repeat one
+startup observation.
+
+The inherited display fence still reported reason 6 with auxiliary mask 4
+and PSR status 0x04000000. The shared aliases still resolve to the first
+active tile. The passive GT check retired all six views without observing
+engine queues or proving firmware exclusion. No GPU translation or plane
+was written. Hardware takeover and page flipping remain unqualified.
