@@ -1630,3 +1630,30 @@ bounded read-only NX temporary alias. GPU MMIO still requires zero prior
 aliases. The new `pro121-gt: view=` record reports the prior view and
 specific access refusal, without logging addresses. Even successful reads
 do not establish firmware exclusion.
+
+### Native firmware view result, release `69423eeb698a3d1c`
+
+The quiet-boot observer validated the unique supervisor write-back direct
+map of the ACPI NVS header page (view 2, refusal 0). Two matching firmware
+samples reported OpRegion major version 2 and mailbox mask 0x1f. DRDY,
+CSTS, CEVT, SCIC, ARDY and ASLC were all actually read and zero. This
+distinguishes the result from the previous inaccessible header. Both GT
+samples gave request 0x00010000 (no active low bits), ACK 0 and SWSCI low
+word 0x8000. All four register views and both firmware views retired.
+No wake request, SCI invocation, engine register read or GPU write occurred.
+
+Boot, periodic and exit logs carried identical validated startup evidence.
+These are copies of the same audit. The two samples do not establish
+continued firmware exclusion. The immutable observer has no wake lease.
+All five engine queues remain unobserved, and the shared backing still
+covers the first active tile. No mapping or flip is authorized. The next
+design step is to specify how a boot owner could obtain exclusive requester
+control, exclude firmware reentry and release a bounded wake lease before
+attempting an engine census. Preserve the SSD and Wi-Fi constraints.
+
+Both AHCI engines remained running in both samples with two pages pinned.
+BCM43602 command stayed at 2 and live requests remained disabled. The
+three USB log hashes matched, and all prior file contents except filesystem
+metadata were unchanged. EFI current and recovery verified. Ubuntu restored
+the same five-engine i915 topology and brcmfmac. GRUB reported its device
+lookup warning and an empty next_entry.
