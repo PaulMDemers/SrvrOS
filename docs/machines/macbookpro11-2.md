@@ -532,6 +532,33 @@ contents, upper-table changes, the mapping registry, firmware and cache
 evidence. Compare it with the later observations in `boot.log` and the
 matching reference in `exit.log`. Keep Air v5 and Pro v6 separate.
 
+**Native result.** Release `713673338e2e23ac` from `c8426a462`,
+session `session-000662c454730814-00`, passed ECAM adoption. All five
+logs matched their archived copies. The v6 decoder verified eight CPUs,
+78 large pages, 39,936 equivalent 4 KiB pages and 56,606 µs elapsed.
+The CPU shadow completed 3,049 frames with zero comparison faults and
+returned all 5,175 pages cleanly. No VT-d reads or GPU writes occurred.
+The full alias census remains open. Exit was verified, exFAT was clean,
+Ubuntu remained first with no pending selection and recovery
+`b9104e58fb899f42` was verified.
+
+**Open resize regression.** Heavy bottom-edge resizing left Text's
+contents apparently unresponsive while window resizing and close still
+worked. The last logged main-window commit was generation 130 at
+823 × 240. The final 802 × 837 outer frame needed 800 × 792 content.
+The desktop released 155 stale commits for PID 8 across the run.
+Text still opened a child dialog and exited normally. The log cannot
+distinguish unsent input from edits hidden by a stale front buffer.
+
+There were 69 process page-map failures in one address space at
+`0x2f200000`, a 2 MiB boundary 249 spans above USER_MMAP_BASE.
+The log does not associate that address space with a PID. Test repeated
+surface replacement with and without ECAM, recording PID, table count,
+mapping failure reason and requested versus committed generation.
+Check the 256-table limit and empty tables retained after unmap before
+changing memory policy. Require typing and clicking to work after the
+last resize and verify the final content size.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
