@@ -236,20 +236,56 @@ static void link_device(uint32_t *regs) {
         bool retry=PROOF("pairbarleaseretry") || PROOF("pairbarleasewrong") ||
             PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
         const uint8_t *tx=memory+(tx_mapping-0x1000000)+128;
-        assert(l->data_length==sizeof lease_discover && tx[0]==0x88 && tx[1]==0x41 && tx[26]==attempt+1);
-        if(!attempt || !retry)assert(!memcmp(tx,attempt?lease_request:lease_discover,sizeof lease_discover));
-        if(PROOF("pairbarleasetimeout"))return;
-        if((!attempt && PROOF("pairbarleaseretry")) || (attempt && retry)) {
-            regs[MAC_IRQ]=regs[0x12c/4]=0x80;
-            return;
+        assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]==attempt+1);
+        bool routed=PROOF("pairbarleasegateway");
+        if(PROOF("pairbarleasemax")) {
+            /* Lose the first Discover and two DNS replies. Verify every
+             * retransmission against a fresh independent CCMP vector. */
+            const uint8_t *wire[]={lease_discover,lease_discover2,lease_request3,
+                lease_arp4,lease_query5,lease_query6,lease_query7};
+            const uint8_t *rx[]={NULL,lease_offer,lease_ack,lease_reply,NULL,NULL,lease_third};
+            unsigned size=attempt<3?sizeof lease_discover:attempt==3?sizeof lease_arp:sizeof lease_query;
+            assert(attempt<7 && l->data_length==size && !memcmp(tx,wire[attempt],size));
+            if(!rx[attempt]) {
+                regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                return;
+            }
+            length=attempt<3?sizeof lease_offer:attempt==3?sizeof lease_reply:sizeof lease_third;
+            memcpy(f,rx[attempt],length);
+        } else if(attempt==2) {
+            assert(l->data_length==sizeof lease_arp && !memcmp(tx,routed?lease_gateway:lease_arp,sizeof lease_arp));
+            length=sizeof lease_reply;
+            memcpy(f,routed?lease_router:PROOF("pairbarleasearp")?lease_mismatch:lease_reply,length);
+        } else if(attempt>=3) {
+            assert(l->data_length==sizeof lease_query);
+            if(attempt==3)assert(!memcmp(tx,routed?lease_external:lease_query,sizeof lease_query));
+            if(attempt==4)assert(!memcmp(tx,lease_retry,sizeof lease_retry));
+            if(attempt>3 && !PROOF("pairbarleasednsretry")) {
+                regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                return;
+            }
+            const uint8_t *answer=routed || PROOF("pairbarleasednspeer")?lease_routed:
+                PROOF("pairbarleasednsretry")?(attempt==3?lease_stale:lease_second):lease_answer;
+            length=sizeof lease_answer;
+            memcpy(f,answer,length);
+            if(PROOF("pairbarleasednsmic"))f[length-1]^=1;
+        } else {
+            assert(l->data_length==sizeof lease_discover);
+            if(!attempt || !retry)assert(!memcmp(tx,attempt?lease_request:lease_discover,sizeof lease_discover));
+            if(PROOF("pairbarleasetimeout"))return;
+            if((!attempt && PROOF("pairbarleaseretry")) || (attempt && retry)) {
+                regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                return;
+            }
+            const uint8_t *packet=attempt?lease_ack:lease_offer;
+            if(!attempt && PROOF("pairbarleasegroup"))packet=lease_group;
+            if(!attempt && PROOF("pairbarleasewrong"))packet=lease_wrong;
+            if(attempt && routed)packet=lease_remote;
+            if(attempt && PROOF("pairbarleasereplay"))packet=lease_offer;
+            length=sizeof lease_offer;
+            memcpy(f,packet,length);
+            if(PROOF("pairbarleasemic"))f[length-1]^=1;
         }
-        const uint8_t *packet=attempt?lease_ack:lease_offer;
-        if(!attempt && PROOF("pairbarleasegroup"))packet=lease_group;
-        if(!attempt && PROOF("pairbarleasewrong"))packet=lease_wrong;
-        if(attempt && PROOF("pairbarleasereplay"))packet=lease_offer;
-        length=sizeof lease_offer;
-        memcpy(f,packet,length);
-        if(PROOF("pairbarleasemic"))f[length-1]^=1;
     } else if(l->sending && l->installed) {
         assert(l->verified && l->m2_released && !l->active && !l->m4_released);
         if(PROOF("pairbarfourexit")) {
@@ -720,8 +756,8 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     unsigned ie_size=PROOF("pairbarrsneshort")?20:PROOF("pairbarrsnelong")?24:22;
     bool fourth=link_result.installed;
     bool data=link_result.data_mode;
-    if(fourth)ie_size=data?STA_LEASE_BODY-8-99:0;
-    assert(p->length==14+99+ie_size && p->pri==7 && !memcmp(eth,hs_aa,6) && !memcmp(eth+6,hs_spa,6));
+    unsigned payload=data?secret.wire.data.tx_size-26-8:fourth?99:99+ie_size;
+    assert(p->length==14+payload && p->pri==7 && !memcmp(eth,hs_aa,6) && !memcmp(eth+6,hs_spa,6));
     assert(eth[12]==0x88 && eth[13]==0x8e);
     if(data) {
         assert(secret.ccmp.phase==WPA2_CCMP_ACTIVE);
@@ -747,7 +783,7 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     unsigned queue=(PROOF("shared") || PROOF("pairshared") || bar_case())?3:1,h=PROOF("plain")?24:26;
     uint8_t *bytes=osl_pktpush(core,p,128+h+8-14),*f=bytes+128;
     memset(bytes,0,128+h+8);
-    model_header(bytes,8,h+8+99+ie_size);
+    model_header(bytes,8,h+8+payload);
     f[0]=h==24?8:0x88;f[1]=1;
     memcpy(f+4,hs_aa,6);memcpy(f+10,hs_spa,6);memcpy(f+16,hs_aa,6);
     if(h==26)f[24]=7;
@@ -1533,7 +1569,7 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(proof_case()) {
-        bool ok=PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||
+        bool ok=PROOF("pairbarleasemax") || PROOF("pairbarleasegateway") || PROOF("pairbarleasednsretry") || PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||
                 PROOF("pair") || PROOF("pairshared") || PROOF("pairreverse") || PROOF("pairlate") ||
                 PROOF("pairbar") || PROOF("pairbarsame") || PROOF("pairbarwrap") ||
                 PROOF("pairbarrsne") || PROOF("pairbarrsneshort") || PROOF("pairbarrsnelong") ||
@@ -1553,16 +1589,27 @@ int main(int argc,char **argv) {
         if(!l->verified)assert(!l->installed && !l->m4 && !l->active);
         if(lease_case()) {
             assert(l->m4_released && l->installed && l->removed && l->active && lease.admitted && lease.retired);
-            assert(lease.configured==ok && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
+            bool failed_dns=PROOF("pairbarleasearp") || PROOF("pairbarleasednsmic") || PROOF("pairbarleasednspeer");
+            assert(lease.configured==(ok || failed_dns) && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
             if(PROOF("pairbarleasestall")) {
                 assert(pump_abandoned && l->data_fault && !l->data_tx && !l->data_released && !stops);
                 assert(l->published==l->finished+1 && !lease.ack && !lease.offer);
                 assert(outgoing && !session_os);
             } else assert(!outgoing);
             if(ok) {
-                assert(lease.cleared && lease.discover==1 && lease.offer==1 && lease.request==1 && lease.ack==1);
-                assert(lease.received==2 && lease.delivered==2 && l->protected_valid && l->data_check==5);
-                assert(l->data_tx==2 && l->data_released==2 && l->finished==11 && l->freed==11);
+                assert(lease.cleared && lease.discover==1u+PROOF("pairbarleasemax") && lease.offer==1 && lease.request==1 && lease.ack==1);
+                unsigned rx=4+PROOF("pairbarleasednsretry");
+                unsigned n=PROOF("pairbarleasemax")?7:rx;
+                assert(lease.received==rx && lease.delivered==rx && l->protected_valid && l->data_check==5);
+                assert(l->data_tx==n && l->data_released==n && l->finished==9+n && l->freed==9+n);
+                assert(lease.answer && lease.resolved && lease.queries==n-lease.discover-2 && lease.arp==1);
+                assert(lease.gateway==PROOF("pairbarleasegateway") && lease.dns_end==NET_DNS_ANSWER);
+                assert(l->leave_released && l->disconnected && scan.policy_restored);
+            } else if(failed_dns) {
+                bool arp=PROOF("pairbarleasearp");
+                assert(!lease.answer && lease.cleared && lease.arp==1 && lease.resolved!=arp);
+                assert(lease.queries==(arp?0:3) && l->data_tx==l->data_released);
+                assert(lease.dns_end==(arp?NET_DNS_ARP_WAIT_LIMIT:NET_DNS_QUERY_WAIT_LIMIT));
                 assert(l->leave_released && l->disconnected && scan.policy_restored);
             } else if(pump_abandoned)assert(PROOF("pairbarleasestall"));
             else if(l->blocked_stage) {

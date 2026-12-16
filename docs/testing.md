@@ -2136,9 +2136,8 @@ Do not collect packet dumps. Network access requires separate testing.
 #### Air BCM4360 encrypted DHCP
 
 Builds reporting `dhcp_registered` extend the same opt-in WPA2 recipe.
-After automatic or manual input, the guest requests a lease, clears its IP
-configuration and returns to Ubuntu. No gateway or Internet request is
-sent. The stack must defer its first device selection until the radio
+The DHCP-only build requests a lease, clears its IP configuration and
+returns to Ubuntu. The stack must defer its first device selection until the radio
 has completed message 4. The two-second DHCP window allows one Discover
 retry. Use `make test-air72-bcm4360 test-wpa2-ccmp test-net-dhcp-retry`
 and `make test-wpa2-ccmp-differential`. The fixture generator
@@ -2165,6 +2164,34 @@ deliveries than decryptions, checks or protected RX candidates.
 Only the network stack can accept a lease. A valid CCMP frame alone
 does not prove DHCP success. Keep network identities and packets out
 of saved logs.
+
+#### Air BCM4360 encrypted ARP and DNS
+
+Builds reporting `route_arp` extend the isolated DHCP trial before
+disconnect. Require the same WPA2 and DHCP receipts, including cleanup.
+The seven-second network budget covers DHCP, one ARP request for the
+next hop and up to three DNS queries for the A record of `example.com`.
+Only the DHCP-supplied resolver may answer. The ARP reply must come
+from the claimed sender MAC and match the solicited IP and local target.
+A local resolver can be distinct from the gateway. Only claim gateway
+resolution when `gateway=1`. The test sends no HTTP traffic.
+
+Require `route_arp=1 resolved=1`, one to three queries, `answer=1 dns_end=8`
+and `phase=dns-complete retired=1 ready=1`. Count at least four authenticated
+deliveries. All protected transmissions must be released. Their count
+must equal Discovers plus Request, ARP and DNS query counts, at most
+seven and at most 23 total transmissions including disconnect. Excluding
+the D11 header and FCS, the protected ARP request is 76 or 78 bytes and
+the final DNS query is 105 or 107 bytes for plain or QoS data headers.
+Check the same queue, TID, packet number progression and descriptor
+readback as for DHCP. Keep network addresses and answers out of logs.
+
+Run `make test-air72-bcm4360 test-air72-bcm4360-input test-air72-bcm4360-local`.
+The synthetic peer covers direct and routed DNS, mismatched ARP, wrong
+DNS source, invalid MIC, stale transaction ID and all seven sends with
+the first Discover and two DNS replies lost. Regenerate the independent
+vectors with `python3 -B tools/air_bcm4360_dhcp_fixture.py` and compare
+against `tools/fixtures/air-bcm4360-dhcp.h`.
 
 ### USB hot-plug and Files
 

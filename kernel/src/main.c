@@ -3425,7 +3425,7 @@ void kmain(void) {
                     uint8_t pmk[32],nonce[32];
                     enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
                     if(input==BCM_AUTOMATIC)
-                        console_write("BCM4360  Automatic Wi-Fi input consumed. Testing WPA2 and DHCP.\n");
+                        console_write("BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP and DNS.\n");
                     if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
                         __asm__ volatile("cli" ::: "memory");
                         air_bcm4360_prove(pmk,nonce,true);

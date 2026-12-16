@@ -458,8 +458,10 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                     if(lease.requested) {
                         passed=passed && lease.configured && lease.cleared && lease.retired &&
                             !l->data_fault && l->data_tx==l->data_released &&
-                            l->data_tx==lease.discover+lease.request && lease.offer && lease.ack;
-                        phase=passed?"dhcp-complete":"dhcp-incomplete";
+                            l->data_tx==lease.discover+lease.request+lease.arp+lease.queries &&
+                            lease.offer && lease.ack && lease.arp==1 && lease.resolved &&
+                            lease.queries && lease.answer && lease.dns_end==NET_DNS_ANSWER;
+                        phase=passed?"dns-complete":lease.configured?"dns-incomplete":"dhcp-incomplete";
                     } else phase=passed?"handshake-complete":"proof-incomplete";
                 }
             } else phase=passed?"probe-reply":"probe-incomplete";

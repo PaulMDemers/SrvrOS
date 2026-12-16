@@ -362,14 +362,23 @@ Release `708242dbb8cb1aef` from `164e7a310` deferred network selection
 until CCMP activation. The two-minute input window elapsed after clean
 attach. The Air returned to Ubuntu before WPA2 or DHCP started.
 
-The next isolated trial uses [automatic input](../testing.md#air-bcm4360-wpa2-peer-verification).
-Verify removal of the wrapped record before radio startup. Check that the
-production DHCP client receives an offer and acknowledgment, then clears
-its IPv4 configuration and retires the provider and radio. STA prepares
-a same-size TX descriptor for software-encrypted frames. No application
-traffic or ordinary Home integration yet. Keep the tested `4c6372139`
-baseline and companion pins for comparison. Recheck shared startup, boot,
-USB, filesystem and device changes through `63fea3e62` before merging.
+Release `6ab9b2edac7730ad` from `ee77140fb` passed the isolated
+[automatic input](../testing.md#air-bcm4360-wpa2-peer-verification) and
+encrypted DHCP trial. The Air consumed the wrapped input before radio
+startup. The read-only return mount confirmed removal. WPA2 completed,
+then the SrvrOS DHCP client sent two Discovers, accepted an Offer, sent
+one Request and accepted the ACK. Six protected frames decrypted and two
+were delivered to DHCP. The driver released all three data transmissions,
+cleared the IPv4 configuration, retired the provider, erased the keys
+and disconnected. All 723 RX and 12 TX mappings were released. Ubuntu
+recovered the wl interface. This trial did not exercise DNS or HTTP.
+
+The next isolated trial uses [ARP and DNS](../testing.md#air-bcm4360-encrypted-arp-and-dns).
+Check the next hop selected for the DHCP resolver, the unicast DNS response
+and cleanup before moving on to TCP and ordinary Home. Keep the tested
+`4c6372139` baseline and companion pins for comparison. Recheck shared
+startup, boot, USB, filesystem and device changes through `21be5df47`
+before merging.
 
 ## USB hot-plug and removable media
 

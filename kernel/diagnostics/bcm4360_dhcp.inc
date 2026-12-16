@@ -1,4 +1,4 @@
-/* One early-boot network provider. The stack constructs and checks DHCP.
+/* One early-boot network provider. The stack constructs and checks DHCP, ARP and DNS.
  * The provider owns all 802.11 framing and keeps keys and cleartext out of
  * the STA arena. Polling never recursively calls the guarded radio service. */
 #include <srvros/net.h>
@@ -7,7 +7,14 @@
 static struct {
     bool requested,registered,admitted,configured,cleared,retired;
     unsigned discover,offer,request,ack,end,reject,received,delivered;
+    unsigned arp,queries,dns_end;
+    bool resolved,gateway,answer;
 } lease;
+/* Only retain these addresses while the production resolver owns the link. */
+static struct {
+    uint32_t local,router,server,target;
+    uint8_t mac[6];
+} route;
 static struct net_bounded_probe lease_probe;
 static uint8_t lease_frame[NET_DEVICE_FRAME_MAX],lease_plain[WPA2_CCMP_DATA_MAX];
 static const uint8_t lease_snap[]={0xaa,0xaa,3,0,0,0,8,0};
@@ -28,28 +35,51 @@ static bool lease_link(void *ctx,struct net_device_link *link) {
     return true;
 }
 
+static uint32_t lease_ip(const uint8_t *f) {
+    return (uint32_t)f[0]<<24 | (uint32_t)f[1]<<16 | (uint32_t)f[2]<<8 | f[3];
+}
+
 static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     static const uint8_t broadcast[]={255,255,255,255,255,255};
     static const uint8_t ports[]={0,68,0,67};
+    static const uint8_t arp[]={8,6,0,1,8,0,6,4,0,1};
+    static const uint8_t question[]={7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
     struct sta_data *a=ctx;
     const struct sta_link *l=&link_result;
-    if(!lease_idle(ctx,1) || l->data_tx>=STA_LEASE_TX_MAX || !f || n!=STA_LEASE_PLAIN+6 ||
-       !bytes_equal(f,broadcast,6) || !bytes_equal(f+6,scan.station,6) || f[12]!=8 || f[13] ||
-       f[14]!=0x45 || f[23]!=17 || !bytes_equal(f+34,ports,4) ||
-       !bytes_equal(f+30,broadcast,4) || f[42]!=1 || !bytes_equal(f+70,scan.station,6) ||
-       f[282]!=53 || f[283]!=1 || (f[284]!=1 && f[284]!=3))return false;
+    if(!lease_idle(ctx,1) || l->data_tx>=STA_LEASE_TX_MAX || !f || n<42 ||
+       !bytes_equal(f+6,scan.station,6))return false;
+    if(!lease.configured) {
+        if(n!=STA_LEASE_PLAIN+6 || !bytes_equal(f,broadcast,6) || f[12]!=8 || f[13] ||
+           f[14]!=0x45 || f[23]!=17 || !bytes_equal(f+34,ports,4) ||
+           !bytes_equal(f+30,broadcast,4) || f[42]!=1 || !bytes_equal(f+70,scan.station,6) ||
+           f[282]!=53 || f[283]!=1 || (f[284]!=1 && f[284]!=3))return false;
+    } else if(n==42) {
+        uint32_t target=lease_ip(f+38);
+        if(route.target || !target || (target!=route.router && target!=route.server) ||
+           !bytes_equal(f,broadcast,6) || !bytes_equal(f+12,arp,sizeof arp) ||
+           !bytes_equal(f+22,scan.station,6) || lease_ip(f+28)!=route.local)return false;
+        route.target=target;
+        lease.gateway=target==route.router;
+        lease.arp++;
+    } else {
+        if(n!=71 || !lease.resolved || lease.queries>=3 || !bytes_equal(f,route.mac,6) ||
+           f[12]!=8 || f[13] || f[14]!=0x45 || f[23]!=17 || lease_ip(f+26)!=route.local ||
+           lease_ip(f+30)!=route.server || lease_ip(f+34)!=(53000u<<16 | 53u) ||
+           !bytes_equal(f+54,question,sizeof question))return false;
+        lease.queries++;
+    }
     bool qos=l->m4_kind==0x88;
     uint8_t h[26]={l->m4_kind,1};
     for(unsigned i=0;i<6;i++) {
         h[i+4]=live_join.peer.aa[i];h[i+10]=scan.station[i];h[i+16]=f[i];
-        lease_plain[i]=lease_snap[i];
+        a->destination[i]=f[i];lease_plain[i]=lease_snap[i];
     }
     h[24]=l->m2_tid;
     for(unsigned i=12;i<n;i++)lease_plain[i-6]=f[i];
     a->tx_size=qos?wpa2_ccmp_seal_qos(&secret.ccmp,1,h,lease_plain,n-6,a->tx,sizeof a->tx):
         wpa2_ccmp_seal(&secret.ccmp,1,h,lease_plain,n-6,a->tx,sizeof a->tx);
     erase_private(lease_plain,sizeof lease_plain);
-    return a->tx_size==(qos?26:24)+STA_LEASE_BODY;
+    return a->tx_size==(qos?26u:24u)+n-6+16;
 }
 
 static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
@@ -68,18 +98,33 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
     if(!n)return 0;
     l->protected_valid=true;
     lease.received++;
-    bool dhcp=n>=36 && n<=NET_DEVICE_FRAME_MAX-6 && bytes_equal(lease_plain,lease_snap,8) &&
-        lease_plain[8]==0x45 && lease_plain[17]==17 && !(lease_plain[14]&0x3f) && !lease_plain[15] &&
-        !lease_plain[28] && lease_plain[29]==67 && !lease_plain[30] && lease_plain[31]==68;
-    if(dhcp) {
+    bool deliver=false;
+    if(n>=36 && n<=NET_DEVICE_FRAME_MAX-6 && bytes_equal(lease_plain,lease_snap,6)) {
         for(unsigned i=0;i<6;i++) {
             lease_frame[i]=f[i+4];
             lease_frame[i+6]=f[i+16];
         }
         for(unsigned i=6;i<n;i++)lease_frame[i+6]=lease_plain[i];
+        const uint8_t *e=lease_frame;
+        bool local=bytes_equal(e,scan.station,6);
+        bool udp=e[12]==8 && !e[13] && e[14]==0x45 && e[23]==17 && !(e[20]&0x3f) && !e[21];
+        if(!lease.configured)deliver=udp && lease_ip(e+34)==(67u<<16 | 68u);
+        else if(local && route.target && !lease.resolved) {
+            static const uint8_t reply[]={8,6,0,1,8,0,6,4,0,2};
+            deliver=bytes_equal(e+12,reply,sizeof reply) && bytes_equal(e+6,e+22,6) &&
+                lease_ip(e+28)==route.target && bytes_equal(e+32,scan.station,6) &&
+                lease_ip(e+38)==route.local;
+            if(deliver) {
+                for(unsigned i=0;i<6;i++)route.mac[i]=e[6+i];
+                lease.resolved=true;
+            }
+        } else if(local && lease.queries) {
+            deliver=udp && bytes_equal(e+6,route.mac,6) && lease_ip(e+26)==route.server &&
+                lease_ip(e+30)==route.local && lease_ip(e+34)==(53u<<16 | 53000u);
+        }
     }
     erase_private(lease_plain,sizeof lease_plain);
-    if(!dhcp)return 0;
+    if(!deliver) { erase_private(lease_frame,sizeof lease_frame);return 0; }
     lease.delivered++;
     net_handle_ethernet_frame(lease_frame,n+6);
     erase_private(lease_frame,sizeof lease_frame);
@@ -94,7 +139,7 @@ static void lease_network(struct sta_data *a) {
     struct net_bounded_probe *p=&lease_probe;
     lease.registered=net_device_registry_empty() && net_device_register(&provider);
     if(!lease.registered)return;
-    lease.admitted=net_bounded_probe_init_connection(p,&io,&provider,1,timer_monotonic_us()+2500000);
+    lease.admitted=net_bounded_probe_init_connection(p,&io,&provider,1,timer_monotonic_us()+7000000);
     if(lease.admitted) {
         int64_t ip=net_dhcp_request_bounded(p);
         struct srv_net_status_info info;
@@ -104,7 +149,16 @@ static void lease_network(struct sta_data *a) {
         lease.end=o->end_reason;lease.reject=o->last_reject;
         lease.configured=ip>0 && o->success && lease_idle(a,1) &&
             net_status_info(&info)==0 && info.dhcp_configured && info.local_ip==(uint32_t)ip;
-        bool closed=ip>0?net_bounded_probe_disconnect(p):net_bounded_connection_abort_bootstrap(p);
+        if(lease.configured && info.dns_ip && info.router_ip) {
+            route.local=info.local_ip;route.router=info.router_ip;route.server=info.dns_ip;
+            uint32_t answer=0;
+            lease.answer=net_dns_resolve_bounded(p,"example.com",&answer)==0 && answer &&
+                p->arp_resolutions==1 && p->dns_queries==lease.queries && lease_idle(a,1);
+            lease.dns_end=p->dns_observation.end_reason;
+            erase_private(&answer,sizeof answer);
+            erase_private(&route,sizeof route);
+        }
+        bool closed=p->failed?net_bounded_connection_abort_bootstrap(p):net_bounded_probe_disconnect(p);
         lease.cleared=closed && net_status_info(&info)==0 && !info.dhcp_configured &&
             !info.local_ip && !info.router_ip && !info.dns_ip;
     }
@@ -121,4 +175,7 @@ static void lease_report(const struct sta_link *l) {
         (uint64_t)lease.request,(uint64_t)lease.ack,(uint64_t)lease.configured,(uint64_t)lease.cleared,(uint64_t)lease.retired);
     console_printf("air-bcm4360: dhcp_end=%u reject=%u decrypted=%u delivered=%u\n",
         (uint64_t)lease.end,(uint64_t)lease.reject,(uint64_t)lease.received,(uint64_t)lease.delivered);
+    console_printf("air-bcm4360: route_arp=%u resolved=%u gateway=%u queries=%u answer=%u dns_end=%u\n",
+        (uint64_t)lease.arp,(uint64_t)lease.resolved,(uint64_t)lease.gateway,
+        (uint64_t)lease.queries,(uint64_t)lease.answer,(uint64_t)lease.dns_end);
 }
