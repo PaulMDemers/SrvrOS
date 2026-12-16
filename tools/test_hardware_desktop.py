@@ -172,6 +172,16 @@ class CollectionTests(unittest.TestCase):
         restored2=restored.replace('0x189c','0x189e').replace('0x40','0x04')
         multiple='\n'.join([held,held2]+rows+[restored,restored2]+tail)
         self.assertEqual(len(desktop.battery_diagnostic(multiple)['foreign_events']),2)
+        parked="laptop-capture: battery media parked=yes fault-reset=armed"
+        matched=("battery-native: matched Air7,1 EC=0x0062/0x0066 SCI=9 GPE=0x004e "
+                 "IGDM=0x000000008ad03190 mode=0; foreign GPE66/GPE72 retained")
+        native='\n'.join([parked,matched,multiple,'laptop-capture: completed=yes'])
+        self.assertTrue(desktop.air71_battery_diagnostic(native)['runtime_complete'])
+        for bad in (native.replace('Air7,1','Air7,2'), native.replace('ac_present=1','ac_present=0',1),
+                    native.replace('0x189e','0x189d'),native.replace('8ad03190','8ad03194'),
+                    native.replace(parked,''),native.replace(held,'')+'\n'+held,
+                    native.replace('completed=yes','completed=NO'),native+'\n'+matched):
+            self.assertIsNone(desktop.air71_battery_diagnostic(bad))
         for bad in (multiple.replace(restored2,''),multiple.replace(held2,held),
                     multiple.replace(restored2,restored),multiple.replace(restored2,restored2.replace('0x04','0x40'))):
             self.assertIsNone(desktop.battery_diagnostic(bad),bad)

@@ -2728,3 +2728,45 @@ automatic return. A missing completion marker or a refusal on this unit
 leaves physical qualification pending. The Linux baseline on AC reported
 3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design capacity.
 The reported 72% is distinct from remaining divided by learned full capacity.
+
+### First live battery capture
+
+Passive release `208845b26f7dce78` passed on AC. The saved 16 rows showed
+only enable byte 12 mask 40 and byte 14 mask 04 (hex). PM1 control and
+enable and EC status were zero. The 36 reads made no writes. Both copies
+replayed identically and offline inspection passed for all 288 files.
+
+The next checkpoint on `device/macbookair7-1/power` at `ae4747c39` is
+an isolated five-sample diagnostic. Scope includes the uACPI native
+adapter in SrvrPorts, kernel build selection, capture staging, VM refusal,
+the installer allowlist and evidence checks. Keep Home, sustained service,
+charger transitions and CPU policy changes outside this trial.
+
+The runtime uses SrvrPorts `33e9789a7a926f8a6c27d20ef908f2db7f156651`.
+The Air7,1 DSDT matches the Air7,2 digest. Seven SSDT fingerprints
+match. Cpu0Ist (SSDT7) has FNV-1a
+`0fd16d4f28752315` on this unit. Its CPU performance packages introduce
+no EC operation region. GNVS is `8ad28a90/282`, PNVS is `8ad2af90/53`
+and the captured ASLS is `8ad03190` (hex). PCI identities 1626, 160c,
+9cc3 and 9ca2 match. Linux exported an 8 KiB IntelGraphicsMem OpRegion
+with version 2 and mailbox 1. Native admission must independently verify
+the live NVS ranges and ASLB, FACS lock, interrupt route and event state.
+
+The offline uACPI replay used this unit's AML, PCI configuration and
+OpRegion snapshots with modeled NVS, GPIO, HPTC and EC data. Zeroed PNVS
+left IO_D and IO_P empty, so the model supplied nonempty synthetic
+descriptors without backing I/O permissions. EC byte 60 values 0–3 each
+passed connection, initialization, and disconnect with and without the
+seven allowed queries. All eight runs reported zero errors, denials or
+outstanding allocations. The 14 initialization writes and six additional
+query writes stayed within the modeled GNVS and CLID fields. GPIO writes
+set the captured-profile bits only. These are model results.
+
+Build `acpi-air71-battery-kernel` and stage with
+`python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-capture`.
+This opt-in command parks the workspace before hardware ownership. The
+trial requires AC throughout, five fresh samples, restoration of both
+foreign event enables, balanced detach and saved exit evidence. A refused
+or incomplete capture is not a pass. Compare charge, voltage, current and
+temperature to the independent Ubuntu baseline. Relative state of charge
+and the Linux capacity field can have different denominators.

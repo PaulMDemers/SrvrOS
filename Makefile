@@ -4366,6 +4366,16 @@ build/acpi-air61-battery/battery_native_platform.o: ports/srvros/uacpi/runtime/b
 	$(CC) $(CFLAGS) -I ports/upstream/uacpi/include -DUACPI_NATIVE_MMIO -DSRVROS_BATTERY_AIR61 -c $< -o $@
 -include build/acpi-air61-battery/battery_native_platform.d
 
+# First Air7,1 diagnostic shares the runtime but has a separate platform gate.
+.PHONY: acpi-air71-battery-kernel
+acpi-air71-battery-kernel: build/acpi-air71-battery/srvros.elf
+build/acpi-air71-battery/srvros.elf: $(filter-out $(UACPI_KERNEL_OBJ),$(KERNEL_OBJ)) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-air71-battery/battery_native_platform.o kernel/linker.ld
+	$(LD) -m elf_x86_64 -nostdlib -static -z max-page-size=0x1000 --gc-sections -T kernel/linker.ld $(filter-out kernel/linker.ld,$^) -o $@
+build/acpi-air71-battery/battery_native_platform.o: ports/srvros/uacpi/runtime/battery_native_platform.c $(ZIG) $(UACPI_HEADERS) $(KERNEL_HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -I ports/upstream/uacpi/include -DUACPI_NATIVE_MMIO -DSRVROS_BATTERY_AIR71 -c $< -o $@
+-include build/acpi-air71-battery/battery_native_platform.d
+
 .PHONY: test-air61-battery-policy
 test-core: test-air61-battery-policy
 test-air61-battery-policy: build/tests/air61-battery-policy$(HOST_EXE)
@@ -4378,9 +4388,14 @@ build/tests/air61-battery-policy$(HOST_EXE): tools/test_battery_native_policy.c 
 test-core: test-air61-battery-profile
 test-air61-battery-profile: build/tests/air61-battery-profile$(HOST_EXE)
 	$<
-build/tests/air61-battery-profile$(HOST_EXE): tools/test_air61_battery_profile.c ports/srvros/uacpi/runtime/battery_native_platform.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+test-core: test-air71-battery-profile
+.PHONY: test-air71-battery-profile
+test-air71-battery-profile: build/tests/air71-battery-profile$(HOST_EXE)
+	$<
+build/tests/air71-battery-profile$(HOST_EXE): private AIR_BATTERY_FLAGS := -DSRVROS_BATTERY_AIR71
+build/tests/air71-battery-profile$(HOST_EXE) build/tests/air61-battery-profile$(HOST_EXE): tools/test_air61_battery_profile.c ports/srvros/uacpi/runtime/battery_native_platform.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I ports/upstream/uacpi/include $< -Wl,--gc-sections -o $@
+	$(HOST_CC) $(AIR_BATTERY_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I ports/upstream/uacpi/include $< -Wl,--gc-sections -o $@
 
 .PHONY: test-battery-failure-display
 test-core: test-battery-failure-display

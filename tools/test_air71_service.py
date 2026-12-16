@@ -160,7 +160,13 @@ class ServiceTests(unittest.TestCase):
                 (folder/'manifest.json').write_text(json.dumps(dict(data, config_version=profile)))
                 service.verify_trial(folder, self.new)
             check(service.POWER_PROFILE)
-            verify.assert_called_once()
+            check(service.SAMPLE_PROFILE)
+            self.assertEqual(verify.call_count,2)
+            for wrong in (service.SAMPLE_PROFILE.replace('6ada85bb','12345678'),
+                          service.SAMPLE_PROFILE.removesuffix('-auto-return'),
+                          service.SAMPLE_PROFILE.replace('air71-battery','air71-battery-service')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
             for wrong in ('v60', 'v61', 'v31'):
                 with self.assertRaises(ValueError):
                     check(service.POWER_PROFILE.replace('v1-air71-power',wrong))

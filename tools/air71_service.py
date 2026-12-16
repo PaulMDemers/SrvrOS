@@ -32,7 +32,8 @@ EFI_RING_PROFILE = boot.AIR_RING_CHECK + 'laptop-probe-6ada85bb-auto-return'
 EFI_CENSUS = {EFI_WAKE_PROFILE: 1, EFI_RING_PROFILE: 3}
 EFI_SCANOUT_PROFILE = boot.AIR_PROGRESS + 'laptop-probe-6ada85bb-auto-return'
 EFI_DESKTOP_PROFILE = boot.AIR_DESKTOP_PACED + 'laptop-probe-6ada85bb-auto-return'
-# Passive preflight only. Live battery services stay excluded.
+# Separate passive and automatic five-sample diagnostics. No battery Home.
+SAMPLE_PROFILE = 'ram-usb-v1-air71-battery-laptop-probe-6ada85bb-auto-return'
 POWER_PROFILE = 'ram-usb-v1-air71-power-laptop-probe-6ada85bb-auto-return'
 EFI_HOME_PROFILE = boot.AIR71_HOME + 'v22-desktop-6ada85bb'
 EFI_PROFILES = (EFI_PROFILE, EFI_SCANOUT_PROFILE, EFI_DESKTOP_PROFILE, EFI_HOME_PROFILE, *EFI_CENSUS)
@@ -120,7 +121,7 @@ def verify_trial(folder, release):
                 re.fullmatch('[0-9a-f]{40}', manifest.get('git_head', '')), 'missing diagnostic source binding')
     require(set(manifest) == fields
             and manifest['release'] == release
-            and (manifest['config_version'] in (EFI_HOME_PROFILE, POWER_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
+            and (manifest['config_version'] in (EFI_HOME_PROFILE, POWER_PROFILE, SAMPLE_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
             and set(manifest['sha256']) == set(payload_limits(manifest)) - {'manifest.json'}
             and manifest['sha256']['loader/BOOTX64.EFI'] == LOADER_HASH,
             'only pinned-loader diagnostics and standard Home for this workspace are allowed')

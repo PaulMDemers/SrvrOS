@@ -115,6 +115,36 @@ def battery_diagnostic(exit_text):
             'queries':int(complete[0][1]),'notifications':int(complete[0][0]),'foreign_event':handoffs[0] if len(handoffs)==1 else None,'foreign_events':handoffs}
 
 
+def air71_battery_diagnostic(text):
+    """First AC-connected run. Never infer gauge accuracy from completion."""
+    result = battery_diagnostic(text)
+    if not result or not all(sample['ac'] == 1 for sample in result['samples']):
+        return None
+    enables = {event['enable_port']: event['original_enable'] for event in result['foreign_events']}
+    if enables != {0x189c: 0x40, 0x189e: 4}:
+        return None
+    lines = text.splitlines()
+    identity = [line for line in lines if line.startswith("battery-native: matched ")]
+    if len(identity) != 1 or not re.fullmatch(
+            r"battery-native: matched Air7,1 EC=0x0*62/0x0*66 SCI=9 GPE=0x0*4e "
+            r"IGDM=0x0*8ad03190 mode=0; foreign GPE66/GPE72 retained", identity[0]):
+        return None
+    parked = "laptop-capture: battery media parked=yes fault-reset=armed"
+    done = "laptop-capture: completed=yes"
+    if lines.count(parked) != 1 or lines.count(done) != 1:
+        return None
+    if any(line.startswith(("battery-native: REFUSED", "laptop-capture: completed=NO")) for line in lines):
+        return None
+    events = [lines.index(parked), lines.index(identity[0])]
+    for prefix in ("battery: foreign-event held ", "battery: sample=", "battery: foreign-event restored ",
+                   "battery: PASS ", "battery-capture: returned="):
+        events.extend(i for i, line in enumerate(lines) if line.startswith(prefix))
+    events.append(lines.index(done))
+    if len(events) != 14 or events != sorted(events):
+        return None
+    return result
+
+
 def battery_transitions(exit_text):
     """Compact end-of-run proof survives a long human wait and bounded log tail."""
     lines=exit_text.splitlines()
