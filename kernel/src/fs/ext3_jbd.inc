@@ -1,5 +1,5 @@
-/* Classic big-endian JBD v2, 32-bit tags, one outstanding metadata
- * transaction. Never reuse journal space until checkpoint is durable. */
+/* Classic big-endian JBD v2, 32-bit tags and optional revoke
+ * records. Never reuse journal space until checkpoint is durable. */
 #define JBD_MAGIC 0xc03b3998u
 #define JBD_ESCAPE 1u
 #define JBD_SAME_UUID 2u
@@ -45,55 +45,104 @@ static bool jbd_checkpoint(struct volume *v) {
         if(!payload(v,p->home,p->new)) return false;
     }
     if(!barrier(v)) return false;
-    v->sequence++;
     if(!jbd_tail(v,0) || !recovery_flag(v,false)) return false;
-    v->pending=false;j->count=0;
+    v->pending=false;v->outstanding=0;j->count=0;
+    return true;
+}
+/* Retiring a logged directory block cancels its older images before the
+ * allocator can reuse it for unjournaled data. Keep buffer ownership when
+ * removing the page from the cumulative in-memory view. */
+static bool jbd_revoke(struct volume *v,unsigned b) {
+    struct ext_log *j=v->log;
+    struct log_page *p=log_lookup(v,b);
+    if(!p) return true;
+    if(!v->revokes || j->revoked_count>=LOG_MAX || p==j->pages) return false;
+    j->revoked[j->revoked_count++]=b;
+    struct log_page tmp=*p;
+    *p=j->pages[--j->count];
+    j->pages[j->count]=tmp;
     return true;
 }
 static bool jbd_commit(struct volume *v) {
     struct ext_log *j=v->log;
     uint8_t *desc=j->entries,*buf=j->scratch;
+    unsigned start=v->outstanding?v->cursor:1,pos=start+1,off=12,last=0;
+    /* Eight maximal transactions fit even in a 1024-block journal. */
+    if(start+j->count+3>=v->journal->count || !j->pages[0].dirty) return false;
     jbd_header(v,desc,1);
-    unsigned off=12;
     for(unsigned i=0;i<j->count;i++) {
         struct log_page *p=j->pages+i;
+        if(!p->dirty) continue;
         unsigned flags=i?JBD_SAME_UUID:0;
         if(!i) p->new[1024%v->unit+96]|=EXT_RECOVER;
         if(be32(p->new)==JBD_MAGIC) {
             flags|=JBD_ESCAPE;
             big32(p->new,0);
         }
-        if(i+1==j->count) flags|=JBD_LAST;
+        last=off+7;
         big32(desc+off,p->home);big32(desc+off+4,flags);off+=8;
         if(!i) for(unsigned k=0;k<16;k++) desc[off++]=v->uuid[k];
-        if(!jbd_write(v,i+2,p->new)) return false;
+        if(!jbd_write(v,pos++,p->new)) return false;
         if(flags&JBD_ESCAPE) big32(p->new,JBD_MAGIC);
+        p->dirty=false;
     }
-    /* While the log is inactive, invalidate stale commit and next descriptor
-     * slots. Order fresh file data and the entire descriptor before activation. */
+    desc[last]|=JBD_LAST;
+    if(j->revoked_count) {
+        jbd_header(v,buf,5);
+        big32(buf+12,16+4*j->revoked_count);
+        for(unsigned k=0;k<j->revoked_count;k++) big32(buf+16+4*k,j->revoked[k]);
+        if(!jbd_write(v,pos++,buf)) return false;
+        j->revoked_count=0;
+    }
+    /* During append keep the previous zero end header until the tags, data,
+     * revokes, empty commit and next end marker are durable. Publish only
+     * the first sector's header, then commit behind a separate barrier. */
     zero(buf,v->unit);
-    unsigned commit=j->count+2;
-    if(!jbd_write(v,1,desc) || !jbd_write(v,commit,buf) || !jbd_write(v,commit+1,buf) ||
-       !barrier(v) || !recovery_flag(v,true) || !jbd_tail(v,1)) return false;
+    if(v->outstanding) zero(desc,12);
+    if(!jbd_write(v,start,desc) || !jbd_write(v,pos,buf) ||
+       !jbd_write(v,pos+1,buf) || !barrier(v)) return false;
+    if(v->outstanding) {
+        big32(desc,JBD_MAGIC);big32(desc+4,1);big32(desc+8,v->sequence);
+        if(!jbd_write(v,start,desc) || !barrier(v)) return false;
+    } else if(!recovery_flag(v,true) || !jbd_tail(v,1)) return false;
     jbd_header(v,buf,2);
-    return jbd_write(v,commit,buf) && barrier(v) && jbd_checkpoint(v);
+    if(!jbd_write(v,pos,buf) || !barrier(v)) return false;
+    v->cursor=pos+1;v->outstanding++;v->sequence++;
+    if(v->revokes && v->outstanding<8 && j->count<LOG_MAX/2) return true;
+    return jbd_checkpoint(v);
 }
 
-/* The initial pass uses only structural locations and the journal map.
- * Replay is staged in memory, then geometry and ownership are checked again
- * against the resulting tree before the first write. */
-static bool jbd_scan(struct volume *v,unsigned start) {
-    struct ext_log *j=v->log;
-    uint8_t *desc=j->entries,*buf=j->scratch;
-    if(!start) return true;
-    if(!jbd_read(v,start,desc) || be32(desc)!=JBD_MAGIC || be32(desc+4)!=1 ||
-       be32(desc+8)!=v->sequence) return false;
-    unsigned off=12,pos=start;
+/* Keep positions, not data, until the committed prefix is known. Staged
+ * changes never affect earlier transactions until their own commit. */
+#define JBD_TARGETS 4096u
+#define JBD_SCAN_LIMIT 16384u
+struct jbd_target {
+    unsigned home,image,staged;
+    bool escape,staged_escape,revoke;
+};
+struct jbd_scan_state {
+    unsigned count,pos,left,records;
+    struct jbd_target targets[JBD_TARGETS];
+};
+static struct jbd_target *jbd_target(struct volume *v,struct jbd_scan_state *s,unsigned home) {
+    /* Revoke lists can pack thousands of repeated references into a few
+     * blocks. Bound lookup work independently of the ring length. */
+    if(home<v->first || home>=v->blocks || ++s->records>JBD_SCAN_LIMIT) return NULL;
+    for(unsigned i=0;i<s->count;i++) if(s->targets[i].home==home) return s->targets+i;
+    if(s->count==JBD_TARGETS) return NULL;
+    struct jbd_target *t=s->targets+s->count++;
+    t->home=home;
+    return t;
+}
+static bool jbd_tags(struct volume *v,struct jbd_scan_state *s,const uint8_t *desc) {
+    unsigned off=12;
     for(;;) {
-        if(j->count==LOG_MAX || off+8>v->unit) return false;
-        unsigned home=be32(desc+off),flags=be32(desc+off+4);off+=8;
-        if(home<v->first || home>=v->blocks || log_lookup(v,home) ||
-           (flags&~(JBD_ESCAPE|JBD_SAME_UUID|JBD_LAST))) return false;
+        if(!s->left || off+8>v->unit) return false;
+        struct jbd_target *t=jbd_target(v,s,be32(desc+off));
+        unsigned flags=be32(desc+off+4);
+        if(!t || t->staged || (flags&~(JBD_ESCAPE|JBD_SAME_UUID|JBD_LAST)) ||
+           (off==12 && (flags&JBD_SAME_UUID))) return false;
+        off+=8;
         if(!(flags&JBD_SAME_UUID)) {
             if(off+16>v->unit) return false;
             bool empty=true,match=true;
@@ -104,27 +153,92 @@ static bool jbd_scan(struct volume *v,unsigned start) {
             /* debugfs emits a zero tag UUID for private internal journals. */
             if(!empty && !match) return false;
             off+=16;
-        } else if(!j->count) return false;
-        struct log_page *p=j->pages+j->count++;
-        p->home=home;pos=advance(v,pos);
-        if(!jbd_read(v,pos,p->new)) return false;
-        if(flags&JBD_ESCAPE) {
-            if(be32(p->new)) return false;
-            big32(p->new,JBD_MAGIC);
         }
-        if(flags&JBD_LAST) break;
+        t->staged=s->pos;t->staged_escape=flags&JBD_ESCAPE;
+        s->pos=advance(v,s->pos);s->left--;
+        if(flags&JBD_LAST) return true;
     }
-    pos=advance(v,pos);
-    if(!jbd_read(v,pos,buf)) return false;
-    if(be32(buf)!=JBD_MAGIC) {
-        /* The writer primes this slot with zeroes before publishing s_start. */
-        for(unsigned k=0;k<v->unit;k++) if(buf[k]) return false;
-        j->count=0;
-        return true;
+}
+static bool jbd_revokes(struct volume *v,struct jbd_scan_state *s,const uint8_t *buf) {
+    unsigned end=be32(buf+12);
+    if(!v->revokes || end<16 || end>v->unit || end%4) return false;
+    for(unsigned k=16;k<end;k+=4) {
+        struct jbd_target *t=jbd_target(v,s,be32(buf+k));
+        if(!t) return false;
+        t->revoke=true;
     }
-    if(be32(buf+4)!=2 || be32(buf+8)!=v->sequence ||
-       !jbd_read(v,advance(v,pos),buf)) return false;
-    if(be32(buf)==JBD_MAGIC && be32(buf+8)==v->sequence+1) return false;
+    return true;
+}
+static bool jbd_prefix(struct volume *v,struct jbd_scan_state *s) {
+    uint8_t *buf=v->log->scratch;
+    unsigned seq=v->sequence;
+    bool active=false,committed=false;
+    while(s->left) {
+        if(!jbd_read(v,s->pos,buf)) return false;
+        s->pos=advance(v,s->pos);s->left--;
+        if(be32(buf)!=JBD_MAGIC) {
+            /* Between commits the descriptor may be primed behind a zero
+             * header. Inside a transaction only a zero commit slot is safe. */
+            if(!committed && !active) return false;
+            for(unsigned i=0;i<(active?v->unit:12);i++) if(buf[i]) return false;
+            v->sequence=seq;
+            return true;
+        }
+        unsigned id=be32(buf+8);
+        if(id!=seq) {
+            /* A previously used ring may have an older transaction at end. */
+            if(!active && committed && (v->sequence-id)<0x80000000u && id!=v->sequence) {
+                v->sequence=seq;
+                return true;
+            }
+            return false;
+        }
+        switch(be32(buf+4)) {
+        case 1:
+            if(!jbd_tags(v,s,buf)) return false;
+            active=true;
+            break;
+        case 5:
+            if(!jbd_revokes(v,s,buf)) return false;
+            active=true;
+            break;
+        case 2:
+            if(!active) return false;
+            for(unsigned i=0;i<s->count;i++) {
+                struct jbd_target *t=s->targets+i;
+                if(t->revoke) t->image=0;
+                else if(t->staged) { t->image=t->staged;t->escape=t->staged_escape; }
+                t->staged=0;t->revoke=false;
+            }
+            active=false;committed=true;seq++;
+            break;
+        default: return false;
+        }
+    }
+    return false; /* Never circle back to the tail or accept a truncated scan. */
+}
+static bool jbd_scan(struct volume *v,unsigned start) {
+    if(!start) return true;
+    struct ext_log *j=v->log;
+    struct jbd_scan_state *s=kcalloc(1,sizeof(*s));
+    if(!s) return false;
+    s->pos=start;s->left=v->journal->count-1;
+    if(s->left>JBD_SCAN_LIMIT) s->left=JBD_SCAN_LIMIT;
+    bool ok=jbd_prefix(v,s);
+    for(unsigned i=0;ok && i<s->count;i++) {
+        struct jbd_target *t=s->targets+i;
+        if(!t->image) continue;
+        if(j->count==LOG_MAX) { ok=false;break; }
+        struct log_page *p=j->pages+j->count++;
+        p->home=t->home;
+        ok=jbd_read(v,t->image,p->new);
+        if(ok && t->escape) {
+            if(be32(p->new)) ok=false;
+            else big32(p->new,JBD_MAGIC);
+        }
+    }
+    kfree(s);
+    if(!ok) return false;
     for(unsigned i=0;i<j->count;i++) {
         struct log_page *p=j->pages+i;
         if(!block_read(v->device,(uint64_t)p->home*v->unit,p->old,v->unit)) return false;

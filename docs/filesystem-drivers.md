@@ -210,20 +210,39 @@ The ext2 writable admission and file operation limits apply, including
 whole-file replacement, directory moves and replacement renames.
 The driver journals metadata in the existing internal journal. It uses
 fresh blocks for new contents, indirect blocks and directory growth.
-It flushes these and the journal images before activating the log,
-then flushes the commit before writing any metadata to its final location.
-It flushes those writes before retiring the transaction and clearing
-the filesystem recovery flag. A failed operation can be committed even
-if the caller did not receive success. Unmount and recover before retrying.
+The driver flushes fresh data and journal images before publishing a
+commit. Each successful mutation has a durable commit even if its
+metadata still resides in the journal.
 
-When recovery is required, the driver reads the transaction into memory.
-It validates the resulting allocation counts, journal map, metadata
-targets and directory tree before writing. An empty journal or a prepared
-transaction with a zero commit slot leaves the existing tree in place.
-A committed transaction is reapplied in full. Recovery can be interrupted
-and repeated. The console reports `journal=replayed` after successful
-recovery. If recovery is refused, preserve a copy and use an ext3-aware
-offline recovery tool. SrvrOS does not perform general filesystem repair.
+When the journal already advertises the JBD revoke feature, SrvrOS can
+keep up to eight transactions outstanding. Reads see the latest committed
+metadata. Deleting a directory whose blocks are still logged adds revoke
+records so replay cannot overwrite a file that later reuses those blocks.
+The driver writes the accumulated metadata to its final locations at eight
+commits, at 40 or more retained metadata blocks after a commit, or on clean
+unmount. It flushes those writes before retiring the log and clearing the
+recovery flag. Without the revoke feature, SrvrOS checkpoints each mutation
+immediately and leaves the journal feature flags unchanged.
+
+`sync` flushes the device. Always unmount before moving the disk to another
+system. A failed operation can be committed even if the caller did not
+receive success. Unmount and recover before retrying.
+
+### Multiple transactions and revokes
+
+Recovery follows consecutive transaction sequences from the journal tail
+across ring and sequence-number wraparound. It collects descriptor and
+revoke records until each commit. A committed revoke cancels images for
+that block from the same or earlier transactions. A later committed image
+can replace it. Changes in a prepared transaction ending in a zero commit
+slot are ignored, including revokes.
+
+SrvrOS loads only the surviving images, then validates allocation counts,
+journal ownership, metadata targets and the resulting directory tree
+before writing. Recovery can be interrupted and repeated. The console
+reports `journal=replayed` after successful recovery. If recovery is
+refused, preserve a copy and use an ext3-aware offline recovery tool.
+SrvrOS does not perform general filesystem repair.
 
 ### Supported ext3 layout
 
@@ -236,20 +255,23 @@ The ext2 recovery log is never scanned or replayed on ext3.
 
 The supported [journal format](https://docs.kernel.org/filesystems/ext4/journal.html)
 is an internal JBD v2 superblock on inode 8, with a matching UUID and
-block size, a single user, first log block 1 and no optional journal
-features. The journal must contain at least 1,024 blocks without holes
+block size, a single user and first log block 1. The only supported
+optional feature is `JBD_FEATURE_INCOMPAT_REVOKE`. The journal must contain
+at least 1,024 blocks without holes
 and fit through double indirection. Journal errors, pending orphan
 lists, external journals, extents and unsupported features prevent admission.
 
-Recovery supports one outstanding transaction with one descriptor and
-up to 80 distinct metadata blocks. It supports 32-bit tags, escaped magic
-values and wraparound. Multiple transactions, revoke records, journaled
-file data and optional checksums are unsupported. This classic journal
-format has no integrity checksum. Use trusted, exclusively owned media
+The scanner supports multiple descriptors per transaction, 32-bit tags
+and escaped magic values. It examines at most one ring traversal and
+16,384 log blocks, with at most 16,384 combined tags and revoke entries
+and 4,096 distinct targets. The final metadata view and writable batches
+are limited to 80 distinct blocks. Exceeding the limits fails the operation.
+Journaled file data and optional checksums are unsupported. This classic
+journal format has no integrity checksum. Use trusted, exclusively owned media
 with reliable flushes and atomic writes of the sectors containing the
-journal header, commit header and recovery flag.
+journal header, descriptor header, commit header and recovery flag.
 
-Run `tools/host-env.sh make test-ext3 test-ext3-write` with e2fsprogs
+Run `tools/host-env.sh make test-ext3 test-ext3-write test-ext3-revokes` with e2fsprogs
 installed. These tests exercise interrupted writes and replay and exchange
 journal records with `debugfs` and `e2fsck`. With a staged ISO tree and
 the host test binary built, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`

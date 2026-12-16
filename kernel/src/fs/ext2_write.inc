@@ -85,6 +85,7 @@ static bool reserve_blocks(struct volume *v,unsigned *out,unsigned n) {
 static bool retire(struct volume *v,struct inode *f,bool remove) {
     for(unsigned i=0;i<f->count+f->indirect;i++) {
         if(!f->map[i]) continue;
+        if(v->outstanding && f->directory && !jbd_revoke(v,f->map[i])) return false;
         unsigned index=f->map[i]-v->first;
         struct group *g=v->group+index/v->bpg;
         if(!take(g->allocated,index%v->bpg)) return false;
@@ -320,7 +321,7 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
        (!insert.block && (!v->free || v->mapped==MAP_LIMIT)) ||
        (reparent && !locate(v,f,"..",parent->inode->number,buf,&up))) return false;
     uint8_t *raw=buf+v->unit;
-    if(old && !block_read(v->device,inode_pos(v,old->number),raw,v->isize)) return false;
+    if(old && !meta_read(v,inode_pos(v,old->number),raw,v->isize)) return false;
 
     /* Install the destination before removing the source. A replacement
      * reuses the occupied record, even when no directory space is free. */
@@ -394,7 +395,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
         fresh->links=old?old->links:(dir?2:1);
     }
     uint8_t *raw=buf+v->unit;
-    if(old && !block_read(v->device,inode_pos(v,old->number),raw,v->isize)) {
+    if(old && !meta_read(v,inode_pos(v,old->number),raw,v->isize)) {
         kfree(fresh);kfree(added);return false;
     }
     /* Only fresh blocks may reach disk before journal_commit. */

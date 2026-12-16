@@ -151,7 +151,7 @@ def check(driver, folder, block, legacy, kind):
         clean()
 
         # A valid directory record redirected to file data or the log itself
-        # must never reach disk. Also refuse a second outstanding transaction.
+        # must never reach disk. Also refuse a malformed following descriptor.
         target = struct.unpack_from("<I", baseline, table+(ino-1)*inode+40)[0]
         seq = struct.unpack_from(">I", foreign, jbd+24)[0]
         for offset, patch in [

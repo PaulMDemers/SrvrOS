@@ -9,6 +9,7 @@ import tempfile
 from displayd_resolution_smoke import build_iso
 from lower_device_smoke import run_guest
 from test_ext2 import create
+from test_ext3_revokes import enable_revokes
 
 
 def main():
@@ -73,7 +74,29 @@ def main():
         for path, expected in [("/data", b"lower"), ("/Hello", b"changed"), ("/nested/new", b"durable")]:
             assert subprocess.check_output(["debugfs", "-R", "cat "+path, disk],
                                            stderr=subprocess.DEVNULL) == expected
-        print("ext3 guest replay, writes, remount and external checks PASS")
+        print("ext3 guest replay, writes, remount and external checks PASS", flush=True)
+
+        disk.unlink()
+        create(Path(folder)/"chain", disk, 1024, kind="ext3")
+        enable_revokes(disk, 1024)
+        result = subprocess.run([root/"build/tests/ext2-write-host", disk,
+                                 "flush-cut", "19", "batch", "ext3"])
+        assert result.returncode == 78
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount usb0 /vol", "mount: failed"),
+            ("mount -w ext3 usb0 /vol", "type=ext3 mode=rw"),
+            ("cat /vol/reused", b"replacement payload\r\n"),
+            ("cat /vol/data", b"lower\r\n"),
+            ("write /vol/Hello first", "write: /vol/Hello 5 bytes"),
+            ("write /vol/Hello final", "write: /vol/Hello 5 bytes"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext3 mode=ro"),
+            ("cat /vol/nested/link", b"final\r\n"),
+            ("unmount /vol", b""),
+        ], out/"revokes.log")
+        assert "journal=replayed" in (out/"revokes.log").read_text(errors="replace")
+        subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
+        print("ext3 guest multi-transaction replay, revoked directory reuse and checkpoint PASS")
 
 
 if __name__ == "__main__":

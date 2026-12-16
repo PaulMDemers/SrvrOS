@@ -12,10 +12,12 @@ static bool transport(struct volume *v) {
 #define PROBES 32u
 struct log_page {
     unsigned home,prior,redo;
+    bool dirty;
     uint8_t *old,*new;
 };
 struct ext_log {
     unsigned count,locator,index,identity;
+    unsigned revoked[LOG_MAX],revoked_count;
     struct log_page pages[LOG_MAX];
     uint8_t *scratch,*entries;
     uint8_t memory[];
@@ -82,12 +84,13 @@ static bool store(struct volume *v,uint64_t pos,const uint8_t *data,unsigned n) 
         if(!block_read(v->device,(uint64_t)b*v->unit,p->old,v->unit)) return false;
         for(unsigned k=0;k<v->unit;k++) p->new[k]=p->old[k];
     }
+    p->dirty=true;
     for(unsigned k=0;k<n;k++) p->new[off+k]=data[k];
     return true;
 }
 static bool journal_begin(struct volume *v) {
     const uint8_t state[2]={1,0};
-    return !v->log->count && store(v,1082,state,2);
+    return (!v->log->count || v->outstanding) && store(v,1082,state,2);
 }
 static bool payload(struct volume *v,unsigned b,const uint8_t *data) {
     return v->writable && transport(v) && b<v->blocks &&

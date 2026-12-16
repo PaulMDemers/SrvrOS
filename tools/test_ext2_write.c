@@ -156,6 +156,17 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     free(big);
 }
 
+/* Six commits. The directory becomes journaled, is revoked, and its block
+ * is reused as regular file data before the first checkpoint. */
+static bool batch(void) {
+    return fs_create_directory("/vol/tmp") &&
+        fs_write_file("/vol/tmp/item",NULL,0) &&
+        fs_delete_file("/vol/tmp/item") &&
+        fs_delete_directory("/vol/tmp") &&
+        fs_write_file("/vol/reused",payload,sizeof payload-1) &&
+        fs_rename("/vol/hello","/vol/data");
+}
+
 int main(int argc,char **argv) {
     assert(argc==5 || argc==6);
     const char *mode=argv[2],*op=argv[4];
@@ -190,8 +201,18 @@ int main(int argc,char **argv) {
     } else if(ro || replay) {
         assert(ok && fs_is_writable("/vol")==!ro);
         if(ro) assert(!writes && !flushes);
-        bool after;
-        if(!strcmp(op,"tree") || !strcmp(op,"dir-replace")) {
+        unsigned after;
+        if(!strcmp(op,"batch")) {
+            bool reused=vfs_lookup("/vol/reused")!=NULL;
+            bool moved=!vfs_lookup("/vol/hello");
+            assert(!moved || reused);
+            if(reused) {
+                assert(!vfs_lookup("/vol/tmp"));
+                equal("/vol/reused",payload,sizeof payload-1);
+            }
+            equal(moved?"/vol/data":"/vol/hello",(const uint8_t *)"lower",5);
+            after=moved?6:reused?5:vfs_lookup("/vol/tmp/item")?2:vfs_lookup("/vol/tmp")?1:0;
+        } else if(!strcmp(op,"tree") || !strcmp(op,"dir-replace")) {
             after=!vfs_lookup("/vol/nested");
             const char *dest=!strcmp(op,"tree")?"/vol/lost+found/moved/link":"/vol/lost+found/link";
             assert(!!vfs_lookup(dest)==after);
@@ -217,7 +238,15 @@ int main(int argc,char **argv) {
         assert(!ok && !writes && !flushes);
     } else {
         assert(ok && fs_is_writable("/vol") && !writes && !flushes);
-        if(!strcmp(mode,"exercise")) exercise(&d,driver);
+        if(!strcmp(op,"batch")) {
+            bool done=batch();
+            if(!done) assert(failed && !fs_is_writable("/vol"));
+            if(!fs_unmount("/vol")) {
+                assert(failed && !fs_is_writable("/vol"));
+                assert(fs_unmount("/vol"));
+            }
+            assert(failed==!!at);
+        } else if(!strcmp(mode,"exercise")) exercise(&d,driver);
         else if(!strcmp(mode,"moves")) moves(&d,driver);
         else if(!strcmp(mode,"full")) {
             assert(!fs_rename("/vol/hello","/vol/new") && !writes && !flushes);
@@ -248,7 +277,7 @@ int main(int argc,char **argv) {
                 assert(!vfs_read_all(vfs_lookup("/vol/data"),&data,&size));
             }
         }
-        assert(fs_unmount("/vol"));
+        if(strcmp(op,"batch")) assert(fs_unmount("/vol"));
     }
     assert(!io_depth && block_claim_available(&d,NULL) && !vfs_lookup("/vol") && live_bytes==base);
     printf("%u %u\n",writes,flushes);
