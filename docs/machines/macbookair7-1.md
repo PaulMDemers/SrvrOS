@@ -3112,7 +3112,7 @@ The consumed selection was cleared and Ubuntu remained the default.
 The same installed release `c0567a16c37f6f58` completed all phases in
 90.012 seconds in session `session-000662c7738a7297-00`. Ubuntu showed
 AC online before and after the reboot. The v35 logs do not track the
-charger continuously.
+charger continuously. The operator confirmed uninterrupted AC power.
 
 | Phase | Package mean | Coverage | Active CPU0 | Package temperature |
 | --- | ---: | ---: | ---: | ---: |
