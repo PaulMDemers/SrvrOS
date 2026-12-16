@@ -160,6 +160,35 @@ class TrialTest(unittest.TestCase):
         self.assertIsNone(report["air71_ac"])
         self.assertFalse(complete)
 
+    def test_air71_home_ac_panel_sequence(self):
+        import struct
+        from test_battery_home_desktop_records import transitions_fixture
+
+        folder = self.session()
+        shots = folder / "Screenshots"
+        shots.mkdir()
+        identity = ("battery-native: matched Air7,1 EC=0x62/0x66 SCI=9 GPE=0x4e "
+                    "IGDM=0x8ad03190 mode=0; foreign GPE66/GPE72 retained\n")
+        text = "laptop-capture: boot options=srvros.capture=battery-home-transitions\n" + transitions_fixture().decode()
+        text = text.replace("0x62f", "0x189c").replace("0x62e", "0x189e").replace("queries=2100", "queries=2104")
+        text = text.replace("battery-home-return:", identity+"battery-home-return:")
+        text = text.replace("width=2 height=2", "width=1366 height=768").replace("tail_limit=65536", "tail_limit=524288")
+        data = dict.fromkeys(("boot.log", "session-a.log", "session-b.log"), b"snapshot")
+        data["exit.log"] = text.encode()
+        raw = bytearray(54+1366*768*4)
+        struct.pack_into("<2sI4xIIiiHHI", raw, 0, b"BM", len(raw), 54, 40, 1366, 768, 1, 32, 0)
+        for i in range(3):
+            self.assertIsNone(trial.monitor_evidence(folder, data, transitions=True))
+            raw[54] = i
+            (shots / f"Screen-{i}.bmp").write_bytes(raw)
+        result = trial.monitor_evidence(folder, data, transitions=True)
+        self.assertEqual([p["label"] for p in result["phases"]], ["AC · 86%", "86%", "AC · 86%"])
+        with patch.object(trial.boot, "ROOT", self.root):
+            saved = trial.save(dict(release=RELEASE, air71_home_ac=result), data)
+        self.assertEqual(trial.monitor_evidence(saved, data, transitions=True), result)
+        (shots / "Screen-0.bmp").write_bytes(raw)
+        self.assertIsNone(trial.monitor_evidence(folder, data, transitions=True))
+
     def test_air71_monitor_saves_exact_panel_screenshot(self):
         import struct
         folder = self.session()

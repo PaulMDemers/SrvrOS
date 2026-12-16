@@ -124,8 +124,8 @@ def air71_battery_identity(lines):
     return identity[0]
 
 
-def air71_monitor_result(text):
-    result = battery_home_desktop_result(text)
+def air71_monitor_result(text, *, transitions=False):
+    result = battery_home_transitions_result(text) if transitions else battery_home_desktop_result(text)
     identity = air71_battery_identity(text.splitlines())
     if not result or not identity or "battery-native: REFUSED" in text:
         return None

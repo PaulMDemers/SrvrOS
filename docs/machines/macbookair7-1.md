@@ -2941,3 +2941,42 @@ service verified Ubuntu as default, recovery intact and no request armed.
 
 This accepts the timed idle session on AC. Next verify the Home indicator
 during unplug, discharge and reconnect before enabling ordinary startup.
+
+### Home charger transition objective
+
+Extend the held desktop monitor to the guided AC, battery and AC
+capture. Verify three fresh readings and a separate screenshot per
+phase, enforce the existing current and label checks and preserve
+the mount through retirement. Scope includes the uACPI owner, log
+capacity, VM, staging, installer and trial collector. Ordinary startup,
+interactive workloads and charge control remain outside this trial.
+
+Use `--air71-battery-home-transitions` with the exact workspace UUID.
+Start on AC with the lid open and USB attached. Watch the notice above
+the Dock. At 2/3 disconnect only the charger. Wait for 3/3 to reconnect
+it, then leave it attached. No keyboard or pointer input is needed.
+Let GRUB select both boots. Photograph a halt or a stall lasting over
+three minutes within one phase, restore AC and restart into Ubuntu.
+
+Three fresh readings per phase must show AC with nonnegative current,
+battery with negative current and AC with nonnegative current again.
+Home saves one screenshot per phase. Review the labels against the
+logged charge and power state. Preserve the four snapshots and the
+Screenshots directory in the session archive. Require successful client,
+monitor, logger and mount retirement, unchanged prior files and clean
+offline allocation. A partial set of screenshots is incomplete.
+
+The guided test uses the existing 512 KiB non-rolling log to cover
+three possible two-minute phases. The complete VM run needed 67,310
+bytes before the last footer, already beyond the previous 64 KiB budget.
+Older complete guided logs remain readable. The monitor is limited to
+4,096 events and retains the eight-minute watchdog. Uncertain mounted
+failures must halt without releasing the workspace or resetting.
+
+SrvrPorts `af0051b9c532ff75d6ae2c0bdd733537d4e90d54` passed the guided
+Air7,1 disposable model. The screenshots showed AC · 86%, 86%, AC · 86%
+with current 0, −250 and +250 mA. Profile and query refusals retired
+cleanly. Uncertain acknowledgement halted with the mount held. The
+no-disconnect VM case was interrupted on its first run. A complete rerun
+timed out in phase two, saved one image and returned as incomplete.
+These are synthetic results. Native Home indicator changes remain pending.

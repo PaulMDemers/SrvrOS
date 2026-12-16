@@ -21,7 +21,7 @@ def main():
     models.add_argument('--air61',action='store_true')
     parser.add_argument('--transitions',action='store_true')
     parser.add_argument('--work',action='store_true');args=parser.parse_args()
-    if args.air71 and (args.transitions or args.work):parser.error('Air7,1 supports the idle desktop capture only')
+    if args.air71 and args.work:parser.error('Air7,1 supports only idle and guided AC captures')
     assert not (args.work and args.transitions)
     assert args.work or args.case not in ('early-exit','work-overrun')
     assert args.transitions or args.case!='no-transition'
