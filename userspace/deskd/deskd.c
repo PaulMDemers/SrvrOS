@@ -4327,6 +4327,9 @@ int main(int argc,char **argv) {
             air_visible=(uint64_t)srv_monotonic_us();
             srv_puts("air61-drag-ready: click, drag left and right, then release\n");
         }
+        /* RAM publication has no hardware latch wait. Allow the VM's
+         * separate button-up event to arrive before the frame limit. */
+        if(air_drag && air_ram && painted && !failed && frames<180)srv_sleep_ticks(1);
         if(air_sweep && (!painted || failed || frames==180)) {
             if(!painted)failed=1;
             break;
