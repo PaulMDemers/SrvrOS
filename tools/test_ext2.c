@@ -1,0 +1,76 @@
+/* Real mount dispatch and VFS with read-only file descriptors. Any attempt
+ * to write or flush is observable even on an error path. */
+#define main exfat_fixture_main
+#include "exfat_host_driver.c"
+#undef main
+#include <srvros/fs_driver.h>
+#include <srvros/mount_snapshot.h>
+
+static void retired(struct block_device *d,uint64_t baseline) {
+    assert(!vfs_lookup("/vol") && !vfs_lookup("/vol/Hello") && !fs_same_mount("/vol","/vol"));
+    assert(!writes && !flushes && !io_depth && live_bytes==baseline && block_claim_available(d,NULL));
+}
+
+int main(int argc,char **argv) {
+    assert(argc==4);
+    fd=open(argv[1],O_RDONLY);
+    struct stat st;
+    assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
+    struct block_device d={.used=true,.name="ext2-test",.block_size=512,.block_count=st.st_size/512,
+        .read=block_read,.write=block_write,.flush=flush};
+    const struct fs_driver *driver=fs_driver_named("ext2");
+    assert(driver && !driver->removable_writes && vfs_register_directory("/"));
+    uint64_t base=live_bytes;
+    if(!strcmp(argv[2],"reject")) {
+        assert(!fs_mount_request(NULL,"/vol",&d));
+        assert(!fs_mount_request("ext2","/vol",&d));
+        retired(&d,base);close(fd);return 0;
+    }
+    assert(fs_probe(&d)==driver);
+    assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+    assert(!fs_mount_block(driver,"/vol",&d,FS_BOOT_IMAGE));
+    assert(!fs_mount_block(driver,"/vol",&d,FS_AUTHENTICATED));
+    for(unsigned i=1;i<=12;i++) {
+        fail_alloc_at=alloc_calls+i;
+        assert(!fs_mount_request(NULL,"/vol",&d));
+        retired(&d,base);
+    }
+    fail_alloc_at=0;
+    assert(fs_mount_request(NULL,"/vol",&d)==driver && !fs_is_writable("/vol"));
+    assert(!fs_mount_request("ext2","/alias",&d));
+    struct fs_info info;
+    assert(fs_statfs("/vol/Hello",&info) && !strcmp(info.filesystem,"ext2"));
+    assert(info.block_size==strtoul(argv[3],NULL,10) && info.blocks>info.blocks_free &&
+           info.blocks_free && !info.blocks_available);
+    struct srv_mount_snapshot snap={.version=SRV_MOUNT_SNAPSHOT_VERSION};
+    assert(!fs_mount_snapshot(&snap,0,0) && snap.count==2);
+    assert(snap.entries[1].filesystem==SRV_MOUNT_EXT2 && snap.entries[1].flags==SRV_MOUNT_READONLY);
+    equal("/vol/Hello",(const uint8_t *)"hello",5);
+    equal("/vol/hello",(const uint8_t *)"lower",5);
+    equal("/vol/nested/link",(const uint8_t *)"hello",5);
+    equal("/vol/nested/empty",NULL,0);
+    equal("/vol/nested/Long name.txt",(const uint8_t *)"nested",6);
+    assert(!vfs_lookup("/vol/HELLO"));
+    unsigned n=5*1024*1024+27;
+    uint8_t *expected=malloc(n);
+    assert(expected);
+    for(unsigned i=0;i<n;i++) expected[i]=(i*13+7)&255;
+    equal("/vol/data",expected,n);
+    memset(expected,0,n);expected[n-1]=42;
+    equal("/vol/sparse",expected,n);
+    free(expected);
+    const struct vfs_node *node=vfs_lookup("/vol/Hello");
+    assert(node && node->immutable && !vfs_update_file_size(node->path,0));
+    assert(!vfs_chmod(node->path,0777) && !vfs_chmod("/vol/nested",0777));
+    assert(!fs_write_file(node->path,NULL,0) && !fs_delete_file(node->path));
+    assert(!fs_create_directory("/vol/new") && !fs_rename(node->path,"/vol/change"));
+    d.offline=true;
+    const uint8_t *data;uint64_t size;
+    assert(!vfs_read_all(node,&data,&size));
+    assert(fs_unmount("/vol"));
+    d.offline=false;
+    retired(&d,base);
+    assert(fs_mount_block(driver,"/vol",&d,FS_REMOVABLE));
+    assert(!fs_is_writable("/vol") && fs_unmount("/vol"));
+    retired(&d,base);close(fd);
+}

@@ -22,7 +22,7 @@ from test_storage_leases import empty_image
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = [
     "tools/test_reserved_append_driver.c", "tools/test_sync_commit_boundary.c",
-    "kernel/src/fs/exfat.c", "kernel/src/fs/filesystem.c", "kernel/src/fs/registry.c", "kernel/src/fs/fat.c", "kernel/src/vfs.c", "kernel/src/vfs_namespace.c",
+    "kernel/src/fs/exfat.c", "kernel/src/fs/filesystem.c", "kernel/src/fs/registry.c", "kernel/src/fs/fat.c", "kernel/src/fs/ext2.c", "kernel/src/vfs.c", "kernel/src/vfs_namespace.c",
     "kernel/src/autotest_storage.c", "kernel/src/file_verify.c",
 ]
 
