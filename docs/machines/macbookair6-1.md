@@ -1,6 +1,33 @@
 # MacBookAir6,1 — local bring-up
 
-## Quiet-time USB saves (2026-12-16, awaiting hardware)
+## Quiet-time USB saves (native return, 2026-12-16)
+
+Release `02a24f5498427370` on `4129985a6`, session
+`session-000662c482dab55a-00`, ran for 58.76 seconds. All 2,308
+changes including handback latched on the next refresh. Text exited
+cleanly, the system services retired and the kernel restored all
+2,112 entries and released GPU wake. All 80 pre-existing file hashes
+matched. One tap suppression marked physical was flagged for review.
+The trackpad reported eight button transitions, zero errors, no
+malformed reports and no overflow.
+
+| Home run | Frames | Periodic saves during motion / total | Longest adjacent drag interval | Longest gap while held |
+| --- | ---: | ---: | ---: | ---: |
+| Previous forced saves | 2,253 | 3 / 7 | 82.742 ms | 100.027 ms |
+| Quiet saves | 2,307 | 0 / 3 | 17.014 ms | 33.390 ms |
+
+After 317 deferrals, the three verified periodic writes started
+443 ms, 10.443 s and 662 ms after the preceding movements. Each took
+about 65 ms. No write overlapped any of the four recorded drag ranges.
+The three approximately 82 ms USB-associated pauses did not recur.
+
+The adjacent-loop metric covered 2,194 intervals. A poll without a
+paint resets that metric. The separate held-button trace retained six
+gaps of 33.277–33.390 ms, with no dropped trace rows. None overlapped
+a periodic write. The trace cannot distinguish a pause in physical
+movement from input delivery or scheduling delays. A drag beginning
+while a save is already in progress remains untested.
+
 
 The default Air6,1 Home session coalesces overdue periodic log writes.
 A due save waits while frames are active and retries every 100 ms.
