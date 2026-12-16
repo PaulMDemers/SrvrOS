@@ -221,15 +221,41 @@ archives. The offline exFAT check found a clean filesystem. GRUB
 verification confirmed Ubuntu remains the default. Firmware boot order
 was unchanged and both one-shot selectors were clear.
 
-#### Reversible RAM reservation trial
+#### Native reversible RAM reservation · December 15
 
-Base `5be2d5425`. The private Pro11,2 display kernel uses a separate
-build of the physical allocator. Recheck the full GGTT and PMM on each
-boot, retire the read-only windows, then attempt an exact 5,175-frame
-reservation under the boot CPU's interrupt guard. Require bitmap, tag
-and count agreement while held and after release. No writes to the
-payload pages, GPU programming, DMA publication or flip. This short
-boot-only test cannot establish a scanout lifetime or SMP exclusion.
+**The private Pro11,2 allocator held and released all 5,175 frames.**
+Source `eb6ccfc8a`, release `e7f387583da2314d`, session
+`session-000662b50a442dcd-00`. Host conflict, overlap, stale ticket,
+release and reuse tests passed, including the sanitizer run. Both
+exact-image Retina VM cases passed. The actual reservation ran on the Mac.
+
+Two identical reads of all 524,288 GGTT entries produced five runs
+and hash `7c94dca12f76e8e5`. The 5,064-page mapping starting at index
+16,385 moved from `0x6bb3e000` to `0x6bb4c000` since the preceding
+boot. Select RAM afresh every time. No decoded entry overlapped the
+selected range `[0x00800000, 0x01c37000)`. All 522 temporary mappings
+were retired before the allocator trial.
+
+| Phase | Free 4 KiB frames | Change from baseline |
+| --- | ---: | ---: |
+| Before | 4,051,052 | 0 |
+| Held | 4,045,877 | −5,175 |
+| Released | 4,051,052 | 0 |
+
+The allocator checked bitmap, tags and counts under a single boot CPU
+interrupt guard. The trial wrote no payload bytes or GPU registers.
+The reservation ended before desktop startup. This establishes a
+short-lived allocator transaction only. Next, test a reservation across
+ordinary allocation activity with interrupts enabled and verified cleanup
+on failure and exit. Keep GPU programming out of that trial. SMP safety,
+DMA reachability, GGTT ownership and flips remain unverified.
+
+All four archived logs agreed. Live and offline collection verified the
+exit. All 24 prior files and both EFI payloads matched. The trackpad
+reported 693 packets with no malformed reports or errors. The two
+previously observed hub child enumeration failures recurred.
+Ubuntu returned with both one-shot selectors clear. The privileged
+GRUB and offline exFAT checks remain pending.
 
 ### December 1 Wi-Fi handoff
 
