@@ -6,6 +6,7 @@ bool workspace_log_start(void);
 /* Only routine background snapshots can wait. The predicate has static
  * lifetime, reads cached state and must never block or initiate I/O. */
 bool workspace_log_start_home(bool (*recent_frame)(void));
+bool workspace_log_start_present_capture(bool (*recent_frame)(void));
 /* Firmware bring-up only: retain a larger startup proof. Refuse lost prefix. */
 bool workspace_log_start_capture(void);
 /* Explicit full RF-table receipt capture, 256KiB; same lost-prefix refusal. */

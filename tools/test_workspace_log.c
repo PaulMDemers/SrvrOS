@@ -432,6 +432,22 @@ count=0;snapshot_bytes=8;
     assert(writes==old_writes+1 && checkpoint==1 && due==ticks+1000);
     presenting=true;ticks=due;periodic_attempt();
     assert(workspace_log_stop() && writes==old_writes+2 && strstr(path,"exit.log"));
+    count=0;
+    assert(!workspace_log_start_present_capture(NULL));
+    assert(workspace_log_start_present_capture(recent_frame));
+    old_writes=writes;
+    for(unsigned i=0;i<40;i++) {
+        ticks=due;periodic_attempt();
+        assert(defer_retries==i+1 && due==ticks+10 && !busy && !checkpoint && writes==old_writes);
+    }
+    ticks=due;periodic_attempt();
+    assert(!defer_retries && writes==old_writes+1 && checkpoint==1 && due==ticks+1000);
+    ticks=due;periodic_attempt();
+    assert(defer_retries==1 && writes==old_writes+1);
+    presenting=false;ticks=due;periodic_attempt();
+    assert(!defer_retries && writes==old_writes+2 && checkpoint==2 && due==ticks+1000);
+    assert(workspace_log_stop() && writes==old_writes+3);
+    count=0;
     assert(workspace_log_start() && !defer_snapshot && !deferred_checks);
     ticks=due;periodic_attempt();
     assert(checkpoint==1 && workspace_log_stop());

@@ -55,6 +55,15 @@ bool desktop_home_session_run(void) {
     return desktop_home_session_managed(NULL,NULL);
 }
 
+/* The Air capture already owns the display and the log. Share the Home
+ * launch path without starting another logger or acquiring a second lease. */
+bool desktop_home_run_logged(bool bounded) {
+    if(!bounded)return process_run_elf_args("/fat/bin/deskd","--home-apps");
+    if(!ready() || !workspace_log_active())return false;
+    unsigned status=1;
+    return process_run_elf_args_status("/fat/bin/deskd","--home-apps --air61-limit",&status) && !status;
+}
+
 bool desktop_home_session_managed(bool (*run)(void *),void *context) {
     if (!ready()) return false;
     bool logging=run ? workspace_log_start_cal5_capture() :
@@ -67,7 +76,7 @@ bool desktop_home_session_managed(bool (*run)(void *),void *context) {
     }
     console_write("desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor\n");
     bool opened=!provider || provider->open();
-    bool ok=opened && (run ? run(context) : process_run_elf_args("/fat/bin/deskd","--home-apps"));
+    bool ok=opened && (run ? run(context) : desktop_home_run_logged(false));
     if (opened && provider) ok=provider->close() && ok;
     console_printf("desktop-home: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
     if (logging && !workspace_log_stop()) console_write("desktop-home: log save failed\n");

@@ -800,6 +800,11 @@ def needs_attention(line):
             return True
     # App tracing emits accounting on normal admission/retirement. Match the
     # entire schema so refusal reasons or appended error details stay visible.
+    if re.fullmatch(
+        r"app-phase-sched: pid=[0-9]+ role=[0-9]+ window=[0-9]+ stage=[a-z0-9-]+ "
+        r"start_us=[0-9]+ end_us=[0-9]+ blocked_us=[0-9]+ ready_us=[0-9]+ "
+        r"blocks=[0-9]+ dispatches=[0-9]+ exclusions=[0-9]+ invalid=0 max_ready_us=[0-9]+ reason=0", line):
+        return False
     if re.fullmatch(r"deskd: resources reason=(?:opened|retired) clients=\d+ children=\d+ clipboard_peers=\d+ window_capacity=\d+ cache_bytes=\d+ cache_budget=\d+ gui_queue_budget=\d+ gui_queue_depth=\d+ gui_surface_record_budget=\d+ gui_surface_pixel_budget=\d+", line):
         return False
     if line.startswith(("desktop-capacity: result=FAIL", "document-capacity: result=FAIL", "chooser-capture: FAIL")):

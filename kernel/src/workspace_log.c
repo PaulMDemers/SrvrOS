@@ -33,6 +33,7 @@ static unsigned stolen_progress_saves;
 static uint64_t due;
 static bool (*defer_snapshot)(void);
 static uint64_t deferred_checks;
+static unsigned defer_retries;
 static struct scheduler_wait_queue wake;
 static uint64_t lock(void) {
 #ifdef SRVROS_WORKSPACE_LOG_HOST_TEST
@@ -426,10 +427,20 @@ static void periodic_attempt(void) {
     /* On the Air the verified USB write can occupy the storage gate for
      * several refreshes. Coalesce while presenting, then save once after
      * motion subsides. No busy wait and no filesystem work on a retry. */
-    if (defer_snapshot && defer_snapshot() && start<=UINT64_MAX-10) {
+    /* A capture must still save during uninterrupted activity. Limit
+     * retries to four seconds without changing ordinary Home policy. */
+    bool bounded=defer_snapshot && snapshot_limit==BOOTLOG_LARGE_CAPTURE_CAPACITY;
+    if (defer_snapshot && (!bounded || defer_retries<40) &&
+        defer_snapshot() && start<=UINT64_MAX-10) {
+        if(bounded)defer_retries++;
         ++deferred_checks;
         due=start+10;
         return;
+    }
+    if(bounded) {
+        console_printf("workspace-present: retries=%u forced=%u\n",
+            (uint64_t)defer_retries,(uint64_t)(defer_retries==40));
+        defer_retries=0;
     }
     busy=true;
     healthy=periodic_save();
@@ -483,7 +494,7 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
     if(!healthy) return false;
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
     defer_snapshot=recent_frame;
-    deferred_checks=0;
+    deferred_checks=0;defer_retries=0;
     enabled=started;due=periodic_deadline(capture_start,timer_ticks());scheduler_wake_all(&wake);
     if(!started) console_write("workspace-log: worker unavailable; boot/exit snapshots only\n");
     return started;
@@ -491,6 +502,9 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
 bool workspace_log_start(void) { return start(SRVROS_BOOTLOG_CAPACITY,false,false,NULL); }
 bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false,NULL); }
 bool workspace_log_start_large_capture(void) { return start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,NULL); }
+bool workspace_log_start_present_capture(bool (*recent_frame)(void)) {
+    return recent_frame && start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,recent_frame);
+}
 bool workspace_log_start_full_capture(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,false,NULL); }
 /* Sound is untimed. Once the initial snapshot is durable, retain a tail
  * even past the larger buffer's capacity. */
