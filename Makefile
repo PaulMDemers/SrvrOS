@@ -9779,7 +9779,10 @@ build/air71-desktop/capture.o build/intel-gt-air71-desktop/capture.o: kernel/src
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -c $< -o $@
 INTEL_AIR71_DESKTOP_DEPS := build/intel-gt-air71-desktop/capture.o $(foreach obj,$(filter-out build/kernel/src/drivers/intel_display_capture.c.o,$(INTEL_GT_AIR71_QUALIFIED)),$(if $(filter main.o access.o probe.o boot.o,$(notdir $(obj))),$(subst intel-gt-air71-scanout/,intel-gt-air71-desktop/,$(obj)),$(obj)))
-build/air71-desktop/srvros.elf: $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-air71-desktop/,air71-desktop/,$(INTEL_AIR71_DESKTOP_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
+AIR71_HOME_OBJ := $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-air71-desktop/,air71-desktop/,$(INTEL_AIR71_DESKTOP_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ)
+build/air71-desktop/vm.elf: $(AIR71_HOME_OBJ) build/acpi-air71-battery/battery_vm_platform.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/air71-desktop/srvros.elf: $(AIR71_HOME_OBJ) build/acpi-air71-battery/battery_native_platform.o
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-air71-desktop/srvros.elf: $(INTEL_AIR71_DESKTOP_DEPS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@

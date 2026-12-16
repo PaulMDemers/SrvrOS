@@ -76,7 +76,7 @@ def workspace(root, recipe):
         stream.write(fixture.data)
 
 
-def verify_saved(root, expected, desktop):
+def verify_saved(root, expected, desktop, battery=False):
     volume = root / "volume.exfat"
     with (root / "stick.img").open("rb") as stream:
         stream.seek(2048*512)
@@ -97,7 +97,7 @@ def verify_saved(root, expected, desktop):
         for session in sessions:
             final = fixture.read(f"{base}/{session}/exit.log")
             assert RELEASE.encode() in final and b"deskd: exited" in final
-            assert b"desktop-home: returned complete=yes" in final
+            assert (b"desktop-session: returned complete=yes" if battery else b"desktop-home: returned complete=yes") in final
         return
     assert len(sessions) == 1, sessions
     saved = fixture.read(f"{base}/{sessions[0]}/boot.log")
@@ -138,12 +138,12 @@ def exercise_home_usb(root, serial, vm, ui, generation):
     print("PASS live Home USB cycle", generation, flush=True)
 
 
-def exercise_home(root, serial, vm, usb_hotplug=False):
+def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=False):
     ui = QMP(root/"qmp")
     try:
         for count in (1, 2):
             wait_for(serial, lambda s: s.count("deskd: ready;") == count, vm, 100)
-            time.sleep(1)
+            time.sleep(12 if model else 1)
             if usb_hotplug:
                 exercise_home_usb(root, serial, vm, ui, count)
             ui.mouse(60, 45)
@@ -164,13 +164,55 @@ def exercise_home(root, serial, vm, usb_hotplug=False):
     log = serial.read_text(errors="replace")
     assert "init: readiness=ready" in log and "init: deferred=" not in log
     assert log.count(HOME) == 2 and "workspace: unmounted; USB writes disabled" in log
-    assert log.count("desktop-home: returned complete=yes") == log.count("deskd: exited") == 2
+    if model:
+        from battery_home_monitor_smoke import check_rollups
+        check_rollups(serial.read_bytes(), 2)
+        assert log.count("battery-home-return: idle=1 held=1") == 2
+    elif battery:
+        assert log.count("battery-native: REFUSED check=pci-gpu") == 2
+        assert "battery: phase=sample" not in log and "battery-service: retired" not in log
+    assert log.count("desktop-session: returned complete=yes" if battery else "desktop-home: returned complete=yes") == log.count("deskd: exited") == 2
     assert log.count("intel-desktop: v=1 step=1 sessions=0 frames=0 retired=0 tiles=0 stores=0 invalidations=0") == 2
     assert "laptop-capture:" not in log and "deskd: gfx-present begin" not in log
     assert "intel-bootstrap-reset:" not in log and "intel-gfx: intel-" not in log
 
 
+def run_battery_model(root, recipe):
+    # Pass the model DSDT as data so OVMF retains its own DSDT.
+    from displayd_resolution_smoke import build_iso
+    kernel = BUILD / "air71-desktop/vm.elf"
+    iso = build_iso(str(boot.ROOT), str(root), 1280, 800, os.environ.copy(),
+                    kernel, BUILD / "initramfs.tar", recipe)
+    workspace(root, recipe)
+    serial = root / "serial"
+    extra = []
+    fixture = boot.ROOT / "tools/fixtures/acpi/battery-runtime.asl"
+    (root / "battery.asl").write_text("#define BATTERY_AIR61 1\n#define BATTERY_FAULT 83\n" + fixture.read_text())
+    subprocess.run(["iasl", "-p", root / "battery", root / "battery.asl"], check=True)
+    extra.extend(["-acpitable", f"sig=BTST,data={root}/battery.aml"])
+    cmd = [os.getenv("QEMU", "qemu-system-x86_64"), "-M", "q35",
+           "-drive", f"if=pflash,format=raw,readonly=on,file={os.environ['OVMF_CODE']}",
+           "-m", "2G", "-cdrom", iso, "-boot", "d", "-nic", "none",
+           "-device", "qemu-xhci,id=xhci", "-drive",
+           f"if=none,id=stick,format=raw,file={root / 'stick.img'}",
+           "-device", "usb-storage,drive=stick,bus=xhci.0",
+           "-qmp", f"unix:{root / 'qmp'},server=on,wait=off",
+           "-serial", f"file:{serial}", "-display", "none", "-monitor", "none", "-no-reboot", *extra]
+    with subprocess.Popen(cmd) as vm:
+        try:
+            exercise_home(root, serial, vm, battery=True, model=True)
+        finally:
+            if vm.poll() is None:
+                vm.terminate()
+            if serial.exists():
+                (BUILD / "review").mkdir(exist_ok=True)
+                shutil.copy(serial, BUILD / "review/air71-model.log")
+    verify_saved(root, HOME, False, True)
+    print("PASS two monitored Home sessions and saved exits")
+
+
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
+    battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
     auto = home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
@@ -244,7 +286,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
                 terminal = "air-edimax-auto: saved=1 unmounted=1"
                 assert vm.wait(timeout=90) == 0
             elif home:
-                exercise_home(root, serial, vm, usb_hotplug)
+                exercise_home(root, serial, vm, usb_hotplug, battery)
                 if usb_hotplug:
                     check_clean_image(root / "spare.img")
                 terminal = "workspace: unmounted"
@@ -313,7 +355,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
         else:
             assert result["grub"] == "load-failed" and not result["probe"], result
         if helper or home:
-            verify_saved(root, expected, "gt-desktop-v" in recipe)
+            verify_saved(root, expected, "gt-desktop-v" in recipe, battery)
         if stage:
             (review / ("efi-helper.json" if helper else "efi-fallback.json")).write_text(
                 json.dumps(result, indent=2) + "\n")
@@ -321,6 +363,12 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
 
 
 if __name__ == "__main__":
+    combined = boot.AIR71_HOME + "v54-desktop-6ada85bb"
+    if sys.argv[1:] == ["--air71-battery-model"]:
+        RECIPE = boot.limine_config(RELEASE, combined).split("cmdline: ")[1].splitlines()[0]
+        with tempfile.TemporaryDirectory(prefix="home-model-") as tmp:
+            run_battery_model(Path(tmp), RECIPE)
+        sys.exit(0)
     check_usb = len(sys.argv) == 4 and sys.argv[1] == "--release" and sys.argv[3] == "--usb-hotplug"
     if check_usb or (len(sys.argv) == 3 and sys.argv[1] == "--release"):
         RELEASE = sys.argv[2]
@@ -336,7 +384,7 @@ if __name__ == "__main__":
         home = manifest["config_version"].startswith(boot.AIR_HOME_PREFIXES)
         if check_usb and (not home or "srvros.usb-network=edimax5" in RECIPE):
             raise ValueError("Use an ordinary offline Home release for USB testing")
-        if home and "srvros.battery=on" in RECIPE:
+        if home and "srvros.battery=on" in RECIPE and manifest["config_version"] != combined:
             raise ValueError("The physical battery provider needs a supported ACPI machine")
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:

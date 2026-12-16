@@ -105,17 +105,17 @@ class ServiceTests(unittest.TestCase):
                     receive()
             with patch.dict(hashes,{service.boot.AIR_HANDOFF:'0'*64}), self.assertRaises(ValueError):
                 receive()
-            with patch.dict(data, config_version=service.EFI_HOME_PROFILE):
-                receive()
-                home = service.EFI_HOME_PROFILE
-                for bad in (dict(config_version=home.replace('air71', 'air72')),
-                            dict(config_version=home.replace('6ada85bb', '37d8c5d0')),
-                            dict(config_version=home.replace('v22', 'v55')),
-                            dict(config_version=home.replace('v22', 'v53')),
-                            dict(native_scanout_version=3), dict(desktop_present_version=3),
-                            dict(source_bound=False), dict(efi_config_handoff=0)):
-                    with patch.dict(data, bad), self.assertRaises(ValueError):
-                        receive()
+            for version, home in (("v22", service.EFI_HOME_PROFILE), ("v54", service.EFI_BATTERY_HOME_PROFILE)):
+                with patch.dict(data, config_version=home):
+                    receive()
+                    for bad in (dict(config_version=home.replace('air71', 'air72')),
+                                dict(config_version=home.replace('6ada85bb', '37d8c5d0')),
+                                dict(config_version=home.replace(version, 'v55')),
+                                dict(config_version=home.replace(version, 'v53')),
+                                dict(native_scanout_version=3), dict(desktop_present_version=3),
+                                dict(source_bound=False), dict(efi_config_handoff=0)):
+                        with patch.dict(data, bad), self.assertRaises(ValueError):
+                            receive()
             with patch.dict(data, config_version=service.EFI_SCANOUT_PROFILE):
                 with self.assertRaises(ValueError):
                     receive()

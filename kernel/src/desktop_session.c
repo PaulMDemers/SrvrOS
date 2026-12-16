@@ -33,7 +33,9 @@ __attribute__((weak)) bool battery_home_desktop_power_session_run(void *r,struct
 /* Boot installs the platform backend once. The session owns preparation
  * and teardown, deskd owns the shorter presentation lease. */
 static const struct desktop_display *provider;
-void desktop_session_set_display(const struct desktop_display *display) {
+static bool home_battery;
+void desktop_session_set_display(const struct desktop_display *display,bool battery_home) {
+    home_battery=display && battery_home;
     provider=display;
 }
 
@@ -52,6 +54,7 @@ static bool ready(void) {
 }
 
 bool desktop_home_session_run(void) {
+    if(home_battery)return desktop_battery_session_run();
     return desktop_home_session_managed(NULL,NULL);
 }
 
@@ -82,8 +85,28 @@ bool desktop_home_session_managed(bool (*run)(void *),void *context) {
     return ok;
 }
 
+__attribute__((weak)) bool battery_home_display_session_run(void *rsdp,struct limine_memmap_response *map) {
+    (void)rsdp;(void)map;return false;
+}
+
+/* The display brackets the entire battery lifetime. Save the final snapshot
+ * only after both the controller and the panel have been handed back. */
+static bool run_battery_home(void) {
+    if(!workspace_log_start_home(provider->recent_frame))return false;
+    bool opened=provider->open(),ok=false;
+    if(opened) {
+        console_write("desktop-session: requested battery=on; Ctrl+Alt+Esc returns to monitor\n");
+        ok=battery_home_display_session_run(rsdp_request.response?rsdp_request.response->address:NULL,
+            memmap_request.response);
+        ok=provider->close() && ok;
+    }
+    console_printf("desktop-session: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
+    return workspace_log_stop() && ok;
+}
+
 static bool run(unsigned diagnostic) {
     if (!ready()) return false;
+    if(!diagnostic && home_battery)return run_battery_home();
     const struct desktop_display *display=diagnostic ? NULL : provider;
     if (display && !display->open()) return false;
     console_write("desktop-session: requested battery=on; Ctrl+Alt+Esc returns to monitor\n");

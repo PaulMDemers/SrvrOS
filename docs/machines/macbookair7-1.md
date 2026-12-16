@@ -3004,3 +3004,26 @@ cleared and the service verified Ubuntu as default and recovery intact.
 This accepts the guided indicator transitions. Reconnection at zero
 current leaves active charging untested. The displayed percentage stayed
 at 97% throughout. Ordinary Home startup remains unchanged.
+
+### Normal Home with battery and tear-free presentation
+
+Combine the qualified Air7,1 display provider with the unit's native
+battery adapter in ordinary v54 Home. Cover startup and monitor reopen
+on the same mount, retaining the fallback framebuffer and disabled
+charger control. Scope includes Home session and log ownership, uACPI,
+the Air7,1 build, EFI service allowlist and VM tests.
+
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --desktop-battery`.
+The unit service admits this v54 profile and v22 basic Home. The battery
+option persists across `desktop home` entries. Each entry brackets the
+battery lifetime with the normal display provider and saves the exit
+snapshot after display handback. No timed capture, charger control or
+extra network profile is selected.
+
+SrvrPorts 7f70a16 supplies the owned entry and a VM-only fixture for EFI.
+After building `air71-desktop build/air71-desktop/vm.elf`, run
+`tools/test_intel_gt_early_q35.py --air71-battery-model` under OVMF.
+Both VM epochs sampled six times with clean retirement and saved exits.
+Use `--release RELEASE` separately for the native adapter's refusal on
+Q35, including the missing-helper path. Hardware acceptance needs two
+logged display sessions with independent battery epochs on the same boot.

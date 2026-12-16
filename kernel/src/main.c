@@ -2616,7 +2616,11 @@ void kmain(void) {
     home_options=cmdline;
     console_printf("desktop-home: options=%s\n",home_options);
     bool reserved=intel_air_desktop_reserve();
-    desktop_session_set_display(&home_display);
+#ifdef SRVROS_AIR71_HOME
+    desktop_session_set_display(&home_display,cmdline_has_token(cmdline,"srvros.battery=on"));
+#else
+    desktop_session_set_display(&home_display,false);
+#endif
     console_printf("desktop-home: reserved=%u early=%s\n",(uint64_t)reserved,early_stop);
 #elif defined(SRVROS_INTEL_GT_DESKTOP)
     bool desktop_reserved=intel_air_desktop_reserve();
