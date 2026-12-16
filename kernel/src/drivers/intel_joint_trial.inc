@@ -42,8 +42,13 @@ static bool joint_read(void *ctx,unsigned off,unsigned width,uint32_t *out) {
  return hda_read(&j->h,off,width,out);
 }
 static bool joint_inspect(void *ctx,struct intel_hda_result *r) {
- return intel_hda_observe(r,true,(struct intel_hda_io){ctx,joint_endpoint,joint_inspection_guard,
-  joint_inspection_map,joint_read,joint_inspection_return,now});
+ struct intel_hda_io io={ctx,joint_endpoint,joint_inspection_guard,
+  joint_inspection_map,joint_read,joint_inspection_return,now};
+#if defined(SRVROS_AIR71_RING_ENTRY) || defined(SRVROS_AIR71_JOINT) || defined(SRVROS_AIR71_EFI_WAKE)
+ if(result.after.subsystem==0x011a106b)
+  return air71_wake_recipe() && intel_hda_air71_observe(r,true,io);
+#endif
+ return intel_hda_observe(r,true,io);
 }
 static bool joint_command16(void *ctx,uint16_t value) {
  struct joint_adapter *j=ctx;struct hda_adapter *h=&j->h;
@@ -98,7 +103,7 @@ static bool joint_open(struct wake_adapter *w,struct intel_gt_access *g,
   const struct pci_device *d=pci_device_at(i);
   if(d && !d->bus && d->device==3 && !d->function){if(joint.h.device){joint.admission=3;return false;}joint.h.device=d;}
  }
- if(!hda_endpoint(&joint.h,&joint.h.initial) || !intel_hda_endpoint_valid(&joint.h.initial) ||
+ if(!hda_endpoint(&joint.h,&joint.h.initial) || !hda_profile_valid(&joint.h.initial) ||
     joint.h.initial.command!=6){joint.admission=4;return false;}
  if(!hda_guard(&joint.h)){joint.admission=5;return false;}
  if(!hda_map(&joint.h)){joint.admission=6;return false;}

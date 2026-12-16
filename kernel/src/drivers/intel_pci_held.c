@@ -24,8 +24,11 @@ static bool guard(struct intel_pci_held_result *r,struct intel_pci_held_io io) {
  if(!live(r))return fail(r,IPH_PARENT);
  return ok?true:fail(r,IPH_GUARD);
 }
-bool intel_pci_held_observe(struct intel_pci_held_result *r,
- const struct intel_engine_prepare_result *p,struct intel_pci_held_io io) {
+static bool valid_prefix(const uint32_t *words,unsigned count,bool air71) {
+ return air71?intel_pci_requester_air71_prefix(words,count):intel_pci_requester_prefix(words,count);
+}
+static bool observe(struct intel_pci_held_result *r,
+ const struct intel_engine_prepare_result *p,struct intel_pci_held_io io,bool air71) {
  if(!r || r->object)return false;
  *r=(struct intel_pci_held_result){.object=r,.preparation=p};
  if(!p || !io.guard || !io.read || !io.now)return fail(r,IPH_INPUT);
@@ -36,12 +39,12 @@ bool intel_pci_held_observe(struct intel_pci_held_result *r,
  r->begin_us=r->last_us;
  for(unsigned n=0;n<2;n++) {
   for(unsigned i=0;i<INTEL_PCI_REQUESTER_WORDS;i++) {
-   if(!intel_pci_requester_prefix(r->words[n],r->counts[n])){fail(r,IPH_PROFILE);goto done;}
+   if(!valid_prefix(r->words[n],r->counts[n],air71)){fail(r,IPH_PROFILE);goto done;}
    if(!guard(r,io))goto done;
    ++r->attempts;
    bool read=io.read(io.ctx,intel_pci_requester_offsets[i],&r->words[n][i]);
    if(read){++r->counts[n];++r->reads;if(r->counts[n]==INTEL_PCI_REQUESTER_WORDS)++r->samples;}
-   bool profiled=read && intel_pci_requester_prefix(r->words[n],r->counts[n]);
+   bool profiled=read && valid_prefix(r->words[n],r->counts[n],air71);
    bool guarded=guard(r,io);
    if(!read)fail(r,IPH_READ);
    else if(!profiled)fail(r,IPH_PROFILE);
@@ -66,4 +69,12 @@ done:
  }
  r->complete=!r->reason && r->attempts==18 && r->reads==18 && r->samples==2 && r->profiles==2;
  return r->complete;
+}
+bool intel_pci_held_observe(struct intel_pci_held_result *r,
+ const struct intel_engine_prepare_result *p,struct intel_pci_held_io io) {
+ return observe(r,p,io,false);
+}
+bool intel_pci_held_air71_observe(struct intel_pci_held_result *r,
+ const struct intel_engine_prepare_result *p,struct intel_pci_held_io io) {
+ return observe(r,p,io,true);
 }

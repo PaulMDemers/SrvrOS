@@ -12,6 +12,11 @@ static bool requester_sample(void *ctx,uint32_t out[INTEL_PCI_REQUESTER_WORDS],u
   out[i]=pci_read_config32(a->fw.gt.a.common.gpu,(uint8_t)intel_pci_requester_offsets[i]);
 #endif
   ++*count;
+#ifdef SRVROS_AIR71_REQUESTER
+  if(result.air71_recipe==AIR71_REQUESTER) {
+   if(!intel_pci_requester_air71_prefix(out,*count))return false;
+  } else
+#endif
   if(!intel_pci_requester_prefix(out,*count))return false;
  }
  /* Preserve the read prefix. A lost full exit poisons native ownership rather

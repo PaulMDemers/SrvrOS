@@ -93,4 +93,9 @@ size_t intel_peer_dma_build_air_scanout_identity(const struct intel_peer_dma_lay
                                              uint64_t firmware, uint64_t interrupt);
 bool intel_peer_dma_check_air_scanout(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
                                              uint64_t firmware, uint64_t interrupt);
+/* Separate fixed span for the Air7,1 primary, including its fetch tail. */
+size_t intel_peer_dma_build_air71_scanout_identity(const struct intel_peer_dma_layout *, uint64_t ram,
+                                                   uint64_t firmware, uint64_t interrupt);
+bool intel_peer_dma_check_air71_scanout(const uint64_t *, uint64_t physical, size_t used, uint64_t ram,
+                                     uint64_t firmware, uint64_t interrupt);
 #endif

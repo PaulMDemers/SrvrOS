@@ -8,6 +8,41 @@ FAULTS=('reader-cache','reader-cap','reader-pending','reader-change','reader-flo
 ADAPTER=LEASE_MODES+FAULTS
 def adapter(mode):return subprocess.check_output([str(ROOT/'build/tests/intel-readers-adapter'),mode],text=True)
 class ReaderTests(unittest.TestCase):
+ def test_air71_isolated_readers(self):
+  from hardware_boot import limine_config
+  from intel_display_capture import air71_trial_result
+  profile='ram-usb-v1-intel-readers-laptop-probe-6ada85bb-auto-return'
+  command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+  cache=subprocess.check_output([str(ROOT/'build/tests/intel-cache-probe'),'fresh-uc'],text=True)
+  handoff=subprocess.check_output([str(ROOT/'build/tests/intel-handoff-probe'),'0'],text=True)
+  prefix='bootloader: Limine 11.4.1\n'+cache+'intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'+handoff
+  def collect(text,checkpoint):
+   data={'boot.log':('cmdline: '+command).encode(),'session-a.log':checkpoint.encode(),'exit.log':text.encode()}
+   return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,readers=True)
+  for mode in ('normal','active','sibling','no-handoff','d3','bar','cache','reader-pending','reader-change'):
+   raw=subprocess.check_output([str(ROOT/'build/tests/intel-readers-adapter'),'--air71-readers',mode,command],text=True)
+   good=mode=='normal'
+   text=prefix+raw+'laptop-capture: completed='+('yes' if good else 'NO')+'\n'
+   pre=text.partition('intel-hda-lease: preflight checkpoint saved')[0]+'workspace-log: snapshot=session-a.log\n'
+   proof=collect(text,pre)
+   self.assertEqual(proof['observation_complete'],good)
+   lease=proof['readers']['lease']
+   self.assertFalse(lease['dma_retirement'])
+   if good:
+    self.assertTrue(proof['readers']['native_trial_complete'])
+    self.assertEqual([p['command'] for p in lease['phases']],[6,2,2,6])
+    self.assertEqual(lease['lifetime']['blocked_closes'],1)
+    with self.assertRaises(ValueError):reader_result(text)
+    with self.assertRaises(ValueError):collect(text.replace('blocked_closes=1','blocked_closes=0'),pre)
+    with self.assertRaises(ValueError):collect(text,'')
+    with self.assertRaises(ValueError):collect(text.replace('subsystem=0x11a106b','subsystem=0x11b106b'),pre)
+    self.assertTrue(proof['readers']['nonposted_clear'])
+    self.assertEqual(proof['readers']['summary']['reads'],90)
+   elif mode.startswith('reader-'):
+    self.assertTrue(lease['summary']['retained'])
+    self.assertEqual(lease['summary']['writes'],1)
+   else:self.assertEqual(lease['summary']['attempts'],0)
+
  def test_core_faults_and_inherited_reader_observations(self):
   for mode in CORE:
    with self.subTest(mode=mode):subprocess.check_call([str(ROOT/'build/tests/intel-readers-core'),mode],stdout=subprocess.DEVNULL)

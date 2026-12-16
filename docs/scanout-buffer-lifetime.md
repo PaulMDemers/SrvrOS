@@ -48,7 +48,7 @@ object merely because a caller exits.
 
 ## Native shadow trial
 
-`--intel-lifetime-capture` first runs the exact Air7,2 display/backing readouts.
+`--intel-lifetime-capture` first runs the exact Air7,2 or Air7,1 display/backing readouts.
 It then uses actual private PMM buffers, the same transition core and a read-only
 native guard. The guard checks PCI/firmware/CPU translations, inherited plane
 and well endpoints and samples the real frame counter. A frame advance paces
@@ -65,6 +65,12 @@ They are software fault injections on private RAM, not physical GPU failures.
 No per-frame allocation occurs. Copy work checkpoints every64KiB inside the
 existing kernel service window. Each wait has a clock deadline and finite
 fallback count; the entire trial has a30-second bound.
+
+On Air7,1 the exact v1 shadow command additionally requires the
+[observed fence and all 1,056 PTEs](machines/macbookair7-1.md#backing-return-and-shadow-trial-scope).
+The general scanout profile stays closed on this unit. At 1366×768 and
+pitch 5632 the eight cases allocate 16,896 frames, release 10,560 and
+retain 6,336 until reboot for the three injected failures.
 
 At1440×900/pitch6144 the trial allocates21600 frames across eight lifetimes,
 releases13500 and retains8100 (about31.6MiB) on the three expected faults. It

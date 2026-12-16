@@ -92,8 +92,9 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
         if(!verb(c,1,0xf20,0,&c->subsystem)) return false;
         bool pro=profile==HDA_PRO11_2 && c->vendor==0x10134208 && c->subsystem==0x106b5e00;
         bool air61=profile==HDA_AIR6_1 && c->vendor==0x10134208 && c->subsystem==0x106b7100;
+        bool air71=profile==HDA_AIR7 && address==0 && c->vendor==0x10134208 && c->subsystem==0x106b7d00;
         c->pro81=profile==HDA_PRO8_1 && address==0 && c->vendor==0x10134206 && c->subsystem==0x106b1c00;
-        c->apple=air61 || pro || (profile==HDA_AIR7_2 && c->vendor==0x10134208 && c->subsystem==0x106b7e00);
+        c->apple=air71 || air61 || pro || (profile==HDA_AIR7 && c->vendor==0x10134208 && c->subsystem==0x106b7e00);
         bool qemu=profile==HDA_GENERIC && (c->vendor==0x1af40012||c->vendor==0x1af40022||c->vendor==0x1af40032);
         if(!c->apple&&!c->pro81&&!qemu) continue;
         c->pin[0]=c->apple?0x12:3; c->dac[0]=c->apple?3:2;
@@ -108,13 +109,13 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
             c->pin[2]=0x0a;c->dac[2]=3;
             if(!pro81_identity(c)) return false;
         }
-        if(pro || air61) {
+        if(pro || air61 || air71) {
             uint32_t value;
             if(!parameter(c,0,2,&value)||value!=0x100300) return false;
             uint32_t defaults[3];
             for(unsigned r=0;r<c->routes;r++)
                 if(!verb(c,c->pin[r],0xf1c,0,&defaults[r])) return false;
-            if(air61) {
+            if(air61 || air71) {
                 /* This unit's Linux init_pin_configs and live codec dump.
                  * Accept complete observed pairs, never a guessed hybrid. */
                 bool firmware=defaults[0]==0x90100110 && defaults[1]==0x002b4020;
@@ -124,6 +125,16 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
                       defaults[2]!=0x90100112) return false;
         }
         for(unsigned r=0;r<c->routes;r++) if(!validate_route(c,r)) return false;
+        /* Air7,1: match the complete captured output widgets before power,
+         * coefficient or GPIO writes. The other raw speaker pins stay idle. */
+        if(air71) {
+            uint32_t gpio;
+            if(!parameter(c,c->afg,0x11,&gpio) || (gpio&0xffffff)!=0x206 ||
+               c->pin_caps[0]!=0x400501 || c->pin_caps[1]!=0x40058d ||
+               c->dac_caps[0]!=0xd043d || c->dac_caps[1]!=0xd043d ||
+               c->dac_amp[0]!=0x80017f7f || c->dac_amp[1]!=0x80017f7f ||
+               c->pin_amp[1]!=0x80034242) return false;
+        }
         if(c->pro81) {
             if(!pro81_initialize(c)) return false;
         } else if(c->apple) {

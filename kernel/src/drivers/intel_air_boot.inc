@@ -209,8 +209,16 @@ static bool air_valid_record(const struct air_gpu_boot *r)
         const struct air_boot_scanout *s=&r->scanout;
         if (s->reserved) return false;
         if (r->state==AIR_BOOT_CAPTURED) {
-            if (s->pages!=AIR_BOOT_SCANOUT_PAGES || s->first_pte<=1 || (s->first_pte&4095)!=1 ||
-                s->first_pte>UINT32_MAX-4096ull*(AIR_BOOT_SCANOUT_PAGES-1)) return false;
+            unsigned pages=AIR_BOOT_SCANOUT_PAGES;
+#if defined(SRVROS_AIR71_EFI_WAKE) || (defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY))
+            if (r->subsystem==0x011a106b) {
+                if (r->plane!=0x98000400 || r->surface || r->layout.source!=0x055502ff ||
+                    r->layout.stride!=5632 || r->layout.offset) return false;
+                pages=AIR71_OBSERVER_PAGES;
+            }
+#endif
+            if (s->pages!=pages || s->first_pte<=1 || (s->first_pte&4095)!=1 ||
+                s->first_pte>UINT32_MAX-4096ull*(pages-1)) return false;
         } else if (s->pages || s->first_pte) return false;
     }
     for (unsigned j=0;j<r->length;j++) sum+=((const uint8_t *)r)[j];

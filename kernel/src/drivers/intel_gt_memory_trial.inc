@@ -171,10 +171,42 @@ static bool memory_load(unsigned i,uint32_t off,uint32_t *out) {
  if(ok)++gt_memory.d.reads;
  return ok && memory_identity();
 }
+#ifdef SRVROS_AIR71_SCANOUT
+/* Show the last sampled word before the core interprets it. W marks
+ * entry to the single write path, never proof of a store. No additional
+ * remapper reads, no painting on error, and only the first poll is shown. */
+static bool memory_vtd_progress(char op,uint32_t off,uint32_t value)
+{
+ const struct intel_vtd_drain *r=&gt_memory.vtd;
+ if(present_step!=72 || memory_part!=3 || !memory_identity() ||
+    !gt_device_memory_held() || !memory_sources(0) || r->p.uncertain ||
+    r->p.reads>=10000 || off>0xfff || gt_memory.d.last<gt_bootstrap_native.hda_origin)return false;
+ if(r->p.state==VTD_DRAIN_POLLING && r->p.polls)return true;
+ const char hex[]="0123456789ABCDEF";
+ char label[]="R0000 000 00000000 H0000ms";
+ unsigned reads=r->p.reads+(op=='R');
+ uint64_t ms=(gt_memory.d.last-gt_bootstrap_native.hda_origin)/1000;
+ if(ms>9999 || reads>9999)return false;
+ label[0]=op;
+ for(unsigned i=0;i<4;i++,reads/=10,ms/=10) {
+  label[4-i]='0'+reads%10;
+  label[23-i]='0'+ms%10;
+ }
+ for(unsigned i=0;i<3;i++,off>>=4)label[8-i]=hex[off&15];
+ for(unsigned i=0;i<8;i++,value>>=4)label[17-i]=hex[value&15];
+ return present_paint_checked(72,label,3) && memory_identity() &&
+        gt_device_memory_held() && memory_sources(0);
+}
+#endif
 static bool memory_vtd_read(void *ctx,uint32_t off,uint32_t *out) {
  if(ctx!=&gt_memory || !(off==0 || off==8 || off==12 || off==16 || off==20 || off==28 || off==32 || off==36 || off==40 || off==44 || off==52 || off==0x508 || off==0x50c) ||
  !memory_vtd_guard(ctx,&gt_memory.vs))return false;
- return memory_load(0,off,out);
+ if(!memory_load(0,off,out))return false;
+#ifdef SRVROS_AIR71_SCANOUT
+ return memory_vtd_progress('R',off,*out);
+#else
+ return true;
+#endif
 }
 static bool memory_ggtt_read(void *ctx,uint32_t off,uint32_t *out) {
  return ctx==&gt_memory && off==0x101008 && memory_ggtt_guard(ctx,&gt_memory.gs) && memory_load(1,8,out);
@@ -201,6 +233,9 @@ static enum intel_gt_write memory_vtd_write(void *ctx,uint32_t off,uint32_t valu
  const struct intel_vtd_drain *r=&gt_memory.vtd;
  if(ctx!=&gt_memory || off!=0x50c || value!=INTEL_VTD_DRAIN_REQUEST || !r->busy || r->complete || r->retained || r->reason ||
  r->p.state!=VTD_DRAIN_REQUESTING || r->p.attempts!=1 || r->p.writes || r->p.uncertain || !memory_vtd_guard(ctx,&gt_memory.vs))return GT_WRITE_NONE;
+#ifdef SRVROS_AIR71_SCANOUT
+ if(!memory_vtd_progress('W',off,value))return GT_WRITE_NONE;
+#endif
  return memory_store(0,off,value);
 }
 static enum intel_gt_write memory_ggtt_write(void *ctx,uint32_t off,uint32_t value) {
@@ -276,6 +311,7 @@ static bool bootstrap_memory_returned(void) {
  return true;
 }
 static bool bootstrap_memory_run(void) {
+ if(!memory_progress(1,"Mapping registers"))return memory_fail(32);
  if(!memory_identity() || !gt_bootstrap_native.post_bound || !memory_tick())return memory_fail(32);
  for(unsigned i=0;i<2;i++) {
   uint64_t physical;if(memory_translation(i,&physical) || !memory_policy(i) || !memory_tick() || !bootstrap_guard())return memory_fail(32);
@@ -289,21 +325,40 @@ static bool bootstrap_memory_run(void) {
   if(!memory_guard(i))return memory_fail(32);
  }
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(!memory_progress(2,"Pinning registers"))return memory_fail(32);
  if(!gt_device_memory_pin(true))return memory_fail(32);
+#endif
+#ifdef SRVROS_AIR71_SCANOUT
+ /* Show elapsed milliseconds from the original clock origins before
+  * entering the drain. Never sample a new clock or paint on failure. */
+ char label[]="VT-d P0000 G0000 O0000 ms";
+ const uint64_t origins[]={gt_bootstrap_native.begin,gt_bootstrap_native.gt_origin,
+                           gt_bootstrap_native.outer_origin};
+ for(unsigned i=0;i<3;i++) {
+  if(gt_bootstrap_native.last<origins[i])return memory_fail(64);
+  uint64_t ms=(gt_bootstrap_native.last-origins[i])/1000;
+  if(ms>9999)return memory_fail(64);
+  for(unsigned j=0;j<4;j++,ms/=10)label[9+6*i-j]='0'+ms%10;
+ }
+ if(!memory_progress(3,label))return memory_fail(64);
 #endif
  gt_memory.vs.object=&gt_memory.vs;
  gt_memory.vs.binding=(struct intel_vtd_drain_binding){gt_bootstrap_native.g,&gt_memory,&gt_bootstrap_native.borrow,gt_memory.d.root,gt_memory.d.epoch,1,INTEL_DMA_DMAR_HASH,INTEL_VTD_DRAIN_UNIT,
  gt_bootstrap_native.begin,gt_bootstrap_native.gt_origin,gt_bootstrap_native.hda_origin,gt_bootstrap_native.outer_origin,0x8086,0x1626};
  if(!intel_vtd_drain_run(&gt_memory.vtd,&gt_memory.vs,(struct intel_vtd_drain_io){&gt_memory,memory_vtd_guard,memory_vtd_read,memory_vtd_write,memory_now,memory_pause}))return memory_fail(64);
+ if(!memory_progress(4,"Invalidating GGTT"))return memory_fail(64);
  gt_memory.gs.object=&gt_memory.gs;
  gt_memory.gs.binding=(struct intel_ggtt_invalidate_binding){gt_bootstrap_native.g,&gt_memory,&gt_bootstrap_native.borrow,gt_memory.d.root,gt_memory.d.epoch,1,result.mmio_base,0x200000,
  gt_bootstrap_native.begin,gt_bootstrap_native.gt_origin,gt_bootstrap_native.hda_origin,gt_bootstrap_native.outer_origin,0x8086,0x1626};
  if(!intel_ggtt_invalidate_run(&gt_memory.ggtt,&gt_memory.gs,(struct intel_ggtt_invalidate_io){&gt_memory,memory_ggtt_guard,memory_ggtt_read,memory_ggtt_write,memory_now}) || !memory_records())return memory_fail(64);
+ if(!memory_progress(5,"Checking completion"))return memory_fail(128);
  if(!intel_completion_observe(&gt_memory.post,gt_bootstrap_native.g,(struct intel_completion_io){gt_bootstrap_native.a,engine_guard,completion_group,completion_context,now,COMPLETION_SAMPLE}) ||
  !memory_maintain(1))return memory_fail(128);
 #ifdef SRVROS_INTEL_GT_PAGE
+ if(!memory_progress(6,"Releasing register pins"))return memory_fail(128);
  if(!gt_device_memory_pin(false))return memory_fail(128);
 #endif
+ if(!memory_progress(7,"Unmapping registers"))return memory_fail(128);
  for(unsigned n=0;n<2;n++) {
   unsigned i=1-n;uint64_t physical;
   if(!memory_guard(i) || !memory_now(&gt_memory) || !bootstrap_guard() || !memory_alias(i) || !memory_identity())return memory_fail(128);
@@ -316,6 +371,7 @@ static bool bootstrap_memory_run(void) {
   gt_memory.d.mapped[i]=false;++gt_memory.d.retired;
   if(memory_translation(i,&physical) || !memory_policy(i) || !memory_tick() || !bootstrap_guard())return memory_fail(128);
  }
+ if(!memory_progress(8,"Checking memory records"))return memory_fail(256);
  if(!memory_records() || !memory_tick() || !bootstrap_guard() || !memory_tick())return memory_fail(256);
  gt_memory.d.end=gt_memory.d.last;gt_memory.d.state=2;gt_bootstrap_native.memory_child=NULL;++gt_bootstrap_native.memory_returns;
  return bootstrap_memory_returned()?true:memory_fail(256);

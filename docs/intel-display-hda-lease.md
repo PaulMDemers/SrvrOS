@@ -7,6 +7,14 @@ This boot-only lease retains the same exact endpoint, cooperative EFI policy,
 CPU0 exclusion, D0/resources/UC checks and400ms core/500ms full bounds. It grants
 no outstanding-DMA completion, firmware/SMM retirement or managed GPU memory.
 
+The [Air7,1 owner trial](machines/macbookair7-1.md#display-hda-owner-return--c5955ef8f6f30f65)
+verified the same command sequence on subsystem 011a:106b. For the lease
+image the exact Air7,1 recipe requires `srvros.intel-hda=lease-trial`.
+The firmware, CPU handoff and GPU identity checks remain in force. A
+successful receipt must show 011a:106b in all four phases, one blocked
+close, one dependent check and zero remaining pins. The Air7,2 profile
+continues to require 011b:106b.
+
 ## Owner and dependent lifetimes
 
 `intel_hda_owner_open` captures the I/O descriptor once, consumes a zeroed owner

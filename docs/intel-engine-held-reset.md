@@ -297,3 +297,22 @@ include the actual helper with both image configurations; exact-stage and native
 collection must additionally bind the deferred marker and absence of init
 creation to this source. Successful startup isolation alone accepts no native
 reset timing, GPU ownership, managed range or physical tear-free behavior.
+
+## Air7,1 qualification
+
+The Air7,1 v17 diagnostic uses the exact held-reset command before user
+services start. It reuses the 106b:011a display layout, paired backing
+checks and PCI prefix verifier from the v16 observation. Only the
+dedicated v17 image can select this recipe on Air7,1. The requester
+verifier selects the subsystem from the observed display profile for
+v16 and v17. The other profiles retain their existing checks.
+
+The Air7,1 collector requires the deferred-init marker in the checkpoint
+and the exit log, no user init, an admission report and the complete
+reset and preparation records. The fixture with no additional polls
+accounts for 274 reads across the initial and final censuses, takeover,
+preparation, PCI and reset. It verifies both pulses and one epoch advance.
+An enabled engine blocks entry. Missing handoff, invalid firmware memory
+or a changed final PTE prevents wake writes. Native time and preservation
+remain subject to the original limits. A retained or uncertain result
+requires inspection before another trial.

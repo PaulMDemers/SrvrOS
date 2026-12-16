@@ -34,4 +34,6 @@ struct intel_pci_held_io {
  * Failure returns false so the enclosing preparation retains uncertainty. */
 bool intel_pci_held_observe(struct intel_pci_held_result *,
  const struct intel_engine_prepare_result *,struct intel_pci_held_io);
+bool intel_pci_held_air71_observe(struct intel_pci_held_result *,
+ const struct intel_engine_prepare_result *,struct intel_pci_held_io);
 #endif

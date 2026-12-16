@@ -1988,23 +1988,24 @@ static _Alignas(4096) uint32_t private_image[BDW_PRIVATE_PAGES][1024];
 static struct bdw_private_result private_report;
 static const char *private_case;
 
+static unsigned private_pages;
 static bool private_held(void *ctx)
 {
     assert(ctx == &private_report);
     if (!strcmp(private_case, "lost")) return private_report.copied < 16;
-    if (!strcmp(private_case, "late")) return private_report.verified < BDW_PRIVATE_PAGES;
+    if (!strcmp(private_case, "late")) return private_report.verified < private_pages;
     return strcmp(private_case, "refused") != 0;
 }
 
 static bool private_flush(void *ctx, void *address, uint32_t bytes)
 {
-    assert(ctx == &private_report && private_report.copied == BDW_PRIVATE_PAGES);
+    assert(ctx == &private_report && private_report.copied == private_pages);
     assert(address == private_image[private_report.flushed]);
     assert(bytes && bytes <= 65536 && !(bytes % 4096));
     if (private_report.flushed == 0) {
         if (!strcmp(private_case,"pixel")) private_image[0][8] ^= 1;
-        if (!strcmp(private_case,"padding")) private_image[11][32] ^= 1;
-        if (!strcmp(private_case,"tail")) private_image[1483][1023] ^= 1;
+        if (!strcmp(private_case,"padding")) private_image[private_pages==1184?10:11][86] ^= 1;
+        if (!strcmp(private_case,"tail")) private_image[private_pages-1][1023] ^= 1;
     }
     return strcmp(private_case, "flush") != 0;
 }
@@ -2012,45 +2013,54 @@ static bool private_flush(void *ctx, void *address, uint32_t bytes)
 static int private_test(const char *mode)
 {
     private_case = mode + strlen("private-frame-");
-    memset(private_image, 0xa5, sizeof(private_image));
+    bool small = !strncmp(private_case,"air71-",6);
+    if (small) private_case+=6;
+    private_pages=small ? BDW_AIR71_PRIVATE_PAGES : BDW_PRIVATE_PAGES;
+    const size_t image_bytes=private_pages*4096u;
+    bool (*draw)(struct bdw_private_result *,uint32_t *,void *,uint64_t,void *,bool (*)(void *),
+                 bool (*)(void *,void *,uint32_t))=small ? intel_bdw_air71_private_frame : intel_bdw_private_frame;
+    bool (*verify)(struct bdw_private_result *,const void *,uint64_t,void *,bool (*)(void *))=
+        small ? intel_bdw_air71_private_verify : intel_bdw_private_verify;
+    memset(private_image, 0xa5, sizeof private_image);
     uint32_t *src = &staging[0][0];
     assert(sizeof(staging) >= BDW_PRIVATE_PIXELS * 4);
-    assert(!intel_bdw_private_frame(&private_report, src, private_image, sizeof(private_image)-4096,
+    assert(!draw(&private_report, src, private_image, image_bytes-4096,
                                     &private_report, private_held, private_flush));
-    assert(!intel_bdw_private_frame(&private_report, &private_image[0][0], private_image, sizeof(private_image),
+    assert(!draw(&private_report, &private_image[0][0], private_image, image_bytes,
                                     &private_report, private_held, private_flush));
-    bool ok = intel_bdw_private_frame(&private_report, src, private_image, sizeof(private_image),
+    bool ok = draw(&private_report, src, private_image, image_bytes,
                                        &private_report, private_held, private_flush);
     assert(ok == !strcmp(private_case,"good"));
     if (ok) {
-        assert(private_report.digest == UINT64_C(0xf71421456a483ba5));
-        assert(private_report.verified == BDW_PRIVATE_PAGES);
+        assert(private_report.digest == (small ? UINT64_C(0x838140d40161c1a5) : UINT64_C(0xf71421456a483ba5)));
+        assert(private_report.verified == private_pages);
         struct bdw_private_result check = {0};
-        assert(intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
-        assert(check.digest == private_report.digest && check.verified == BDW_PRIVATE_PAGES);
-        assert(!intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
-        const unsigned locations[][2] = {{0,8},{11,32},{1483,1023}};
+        assert(verify(&check, private_image, image_bytes, &private_report, private_held));
+        assert(check.digest == private_report.digest && check.verified == private_pages);
+        assert(!verify(&check, private_image, image_bytes, &private_report, private_held));
+        const unsigned locations[][2] = {{0,8},{small?10u:11u,86},{private_pages-1,1023}};
         for (unsigned i = 0; i < 3; ++i) {
             unsigned page = locations[i][0], word = locations[i][1];
             private_image[page][word] ^= 1;
             check = (struct bdw_private_result){0};
-            assert(!intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
+            assert(!verify(&check, private_image, image_bytes, &private_report, private_held));
             assert(check.verified == page && !check.digest);
             private_image[page][word] ^= 1;
         }
         check = (struct bdw_private_result){0};
         private_case = "refused";
-        assert(!intel_bdw_private_verify(&check, private_image, sizeof private_image, &private_report, private_held));
+        assert(!verify(&check, private_image, image_bytes, &private_report, private_held));
         private_case = "good";
-        assert(!intel_bdw_private_frame(&private_report, src, private_image, sizeof(private_image),
+        assert(!draw(&private_report, src, private_image, image_bytes,
                                         &private_report, private_held, private_flush));
     } else assert(!private_report.digest);
     if (!strcmp(private_case,"lost"))
         assert(private_report.copied == 16 && private_image[16][0] == 0xa5a5a5a5);
     if (!strcmp(private_case,"refused")) assert(!private_report.copied && private_image[0][0] == 0xa5a5a5a5);
     if (!strcmp(private_case,"flush")) assert(!private_report.flushed && !private_report.verified);
-    if (!strcmp(private_case,"tail")) assert(private_report.verified == 1483);
-    if (!strcmp(private_case,"late")) assert(private_report.verified == 1484);
+    if (!strcmp(private_case,"tail")) assert(private_report.verified == private_pages-1);
+    if (!strcmp(private_case,"late")) assert(private_report.verified == private_pages);
+    if (small) assert(private_image[private_pages][0]==0xa5a5a5a5);
     printf("PASS %s\n",mode);
     return 0;
 }

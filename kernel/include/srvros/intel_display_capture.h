@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Exact Air7,2 observation, not a display owner. No write callback exists. */
+/* Broadwell observation, not a display owner. No write callback exists. */
 #define INTEL_CAPTURE_PAGES 9u
 #define INTEL_CAPTURE_PIPES 3u
 #define INTEL_CAPTURE_TRANS 4u
@@ -31,6 +31,9 @@ struct intel_capture_sample {
     uint32_t trans[INTEL_CAPTURE_TRANS][INTEL_CAPTURE_TRANS_WORDS];
     uint32_t reads;
 };
+enum intel_air71_recipe {
+    AIR71_NONE, AIR71_DISPLAY, AIR71_BACKING, AIR71_SHADOW, AIR71_DMA, AIR71_WINDOW, AIR71_HANDOFF, AIR71_GT_PREFLIGHT, AIR71_FIRMWARE, AIR71_WAKE, AIR71_ENGINES, AIR71_BLITTER, AIR71_HDA, AIR71_HDA_OWNER, AIR71_HDA_LEASE, AIR71_READERS, AIR71_COMPLETION, AIR71_RESET_READY, AIR71_SHUTDOWN, AIR71_BCS_RESET, AIR71_TAKEOVER, AIR71_PREPARE, AIR71_REQUESTER, AIR71_HELD, AIR71_RING_ENTRY, AIR71_HELD_RESET, AIR71_INTERVAL, AIR71_REHOLD, AIR71_JOINT, AIR71_GPU_HOLD, AIR71_EFI, AIR71_EFI_WAKE, AIR71_EFI_RING, AIR71_EFI_SCANOUT
+};
 struct intel_capture_result {
     enum intel_capture_status status;
     struct intel_capture_identity before, after;
@@ -38,6 +41,7 @@ struct intel_capture_result {
     struct intel_capture_sample sample[2];
     uint64_t mmio_base;
     uint32_t active_planes, linear_relation, mapped, retained;
+    enum intel_air71_recipe air71_recipe;
 };
 struct intel_capture_io {
     void *ctx;
@@ -53,9 +57,22 @@ extern const uint32_t intel_capture_trans_offsets[INTEL_CAPTURE_TRANS_WORDS];
 bool intel_capture_offset_allowed(uint32_t offset);
 bool intel_display_capture(struct intel_capture_result *, const struct intel_capture_fb *,
                            const struct intel_capture_io *);
+/* Only the exact read-only v1 profiles may observe Air7,1. */
+bool intel_display_capture_boot(struct intel_capture_result *, const struct intel_capture_fb *,
+                                const struct intel_capture_io *, const char *cmdline);
+/* Optional read-only measurement while the original capture pages are held. */
+#define INTEL_AIR71_EDGES 5u
+struct intel_air71_timing {
+    uint64_t timestamp[INTEL_AIR71_EDGES];
+    uint32_t frame[INTEL_AIR71_EDGES], line[INTEL_AIR71_EDGES];
+    unsigned edges, polls;
+};
+bool intel_display_capture_timed(struct intel_capture_result *, const struct intel_capture_fb *,
+                                 const struct intel_capture_io *, const char *, struct intel_air71_timing *);
 const char *intel_capture_status_name(enum intel_capture_status);
 struct limine_framebuffer;
 void intel_display_probe_boot(struct limine_framebuffer *);
+void intel_display_probe_cmdline(struct limine_framebuffer *, const char *cmdline);
 bool intel_display_probe_report(void);
 #ifdef SRVROS_INTEL_PEER_DMA
 /* Positive completion, zero safe refusal, or negative retained owner. */

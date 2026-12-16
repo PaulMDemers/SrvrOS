@@ -15,8 +15,15 @@ void service_window_test_irq_restore(uint64_t flags) { interrupts=!!(flags&512);
 #define NATIVE_DUMMY UINT64_C(0x8c001001)
 #include "../kernel/src/drivers/intel_bdw_desktop.inc"
 
+#ifdef SRVROS_AIR71_SCANOUT
+_Static_assert(DESK_SOURCE==0x055502ff && DESK_CONTROL==0x98000400 && DESK_STRIDE==5632 &&
+               DESK_TILES==1056 && DESK_PAGES==1184,"Air7,1 panel");
+#else
+_Static_assert(DESK_SOURCE==0x059f0383 && DESK_CONTROL==0xd8000400 && DESK_STRIDE==6144 &&
+               DESK_TILES==1356 && DESK_PAGES==1484,"Air7,2 panel");
+#endif
 static unsigned checkpoints,arms,flushes,waits;
-static uint64_t ticks,table[2][BDW_PRIVATE_PAGES];
+static uint64_t ticks,table[2][DESK_PAGES];
 static uint32_t programmed,live,frame=UINT32_MAX-1,latch;
 static uint32_t images[2][DESK_BYTES/4],original=0xdeadbeef;
 enum { NORMAL, TIMEOUT, UNCERTAIN, DRIFT, LOST, READER, PARTIAL, INVALIDATE, RETURN, STALL_RETIRE,
@@ -69,7 +76,7 @@ static bool desk_guard(void) {
 static bool desk_readers(void) { return error!=READER; }
 static bool desk_vector(bool bound) {
     assert(desk_guard());
-    for (unsigned b=0;b<2;b++) for (unsigned i=0;i<BDW_PRIVATE_PAGES;i++)
+    for (unsigned b=0;b<2;b++) for (unsigned i=0;i<DESK_PAGES;i++)
         if (table[b][i]!=desk_entry(b,i,bound)) return false;
     return true;
 }
@@ -86,9 +93,9 @@ static uint32_t desk_load(uint32_t reg) {
         case DESK_IMR:return imr;
         case DESK_IER:return ier;
         case DESK_IIR:return iir;
-        case 0x70180:return 0xd8000400;
-        case 0x70188:return 6144;
-        case 0x6001c:return 0x059f0383;
+        case 0x70180:return DESK_CONTROL;
+        case 0x70188:return DESK_STRIDE;
+        case 0x6001c:return DESK_SOURCE;
         case 0x701a4:return 0;
         case 0x7019c:return programmed|8;
         case 0x701ac:return live;
@@ -126,11 +133,14 @@ static void desk_flush(uint32_t *p) {
 static void desk_fence(void) {}
 static void check_image(uint32_t *pixels) {
     assert(desk.front<2 && live==desk_gpu[desk.front] && original==0xdeadbeef);
-    for (unsigned y=0;y<900;y++) for (unsigned x=0;x<1440;x++) {
-        unsigned offset=(y/8*12+x/128)*1024+(y%8)*128+x%128;
-        assert(images[desk.front][offset]==pixels[y*1440+x]);
+    for (unsigned y=0;y<DESK_HEIGHT;y++) for (unsigned x=0;x<DESK_WIDTH;x++) {
+        unsigned offset=(y/8*DESK_COLS+x/128)*1024+(y%8)*128+x%128;
+        assert(images[desk.front][offset]==pixels[y*DESK_WIDTH+x]);
     }
-    for (unsigned i=DESK_TILES*1024-512;i<DESK_BYTES/4;i++) assert(!images[desk.front][i]);
+    for (unsigned y=0;y<DESK_ROWS*8;y++)
+        for (unsigned x=y<DESK_HEIGHT ? DESK_WIDTH : 0;x<DESK_COLS*128;x++)
+            assert(!images[desk.front][(y/8*DESK_COLS+x/128)*1024+(y%8)*128+x%128]);
+    for (unsigned i=DESK_TILES*1024;i<DESK_BYTES/4;i++) assert(!images[desk.front][i]);
 }
 
 int main(int argc,char **argv) {
@@ -142,13 +152,13 @@ int main(int argc,char **argv) {
     desk_count_run(0,200001);
     assert(!desk.streak && desk.longest==1);
     desk.previous_rotation=false;
-    struct limine_framebuffer fb={.address=&original,.width=1440,.height=900,.pitch=6144,
+    struct limine_framebuffer fb={.address=&original,.width=DESK_WIDTH,.height=DESK_HEIGHT,.pitch=DESK_STRIDE,
         .bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,
         .green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
     desk.root=root;
     for (unsigned b=0;b<2;b++) {
         desk.image[b]=images[b];desk.physical[b]=0x2000000+b*0x1000000;
-        for (unsigned i=0;i<BDW_PRIVATE_PAGES;i++) table[b][i]=desk_entry(b,i,false);
+        for (unsigned i=0;i<DESK_PAGES;i++) table[b][i]=desk_entry(b,i,false);
     }
     interrupts=false;
     assert(display_access_acquire(1,&desk.token) && display_access_pin(&desk.token));
@@ -167,7 +177,7 @@ int main(int argc,char **argv) {
         assert(display_present_begin(7) && !display_present_begin(8) && !display_present_frame(8));
         uint32_t *pixels=display_present_owned_staging(7)->address;
         assert(!display_present_owned_staging(8) && !display_access_enter());
-        for (unsigned i=0;i<1440*900;i++) pixels[i]=i;
+        for (unsigned i=0;i<DESK_WIDTH*DESK_HEIGHT;i++) pixels[i]=i;
         assert(display_present_frame(7) && flushes==DESK_TILES && frame==1);
         check_image(pixels);
         assert(display_present_frame(7) && arms==1);
@@ -185,8 +195,8 @@ int main(int argc,char **argv) {
         } else {
             for (unsigned n=1;n<=101;n++) {
                 if (n==50) ticks+=10000; /* input gap after steady motion */
-                unsigned x=n==1?1439:(n*137)%1440,y=n==1?899:(n*19)%900;
-                pixels[y*1440+x]=0xff000000+n;
+                unsigned x=n==1?DESK_WIDTH-1:(n*137)%DESK_WIDTH,y=n==1?DESK_HEIGHT-1:(n*19)%DESK_HEIGHT;
+                pixels[y*DESK_WIDTH+x]=0xff000000+n;
                 display_present_damage(x,y,n==1?UINT64_MAX:1,n==1?UINT64_MAX:1);
                 unsigned before=flushes;
                 uint32_t previous=frame;
@@ -229,7 +239,7 @@ int main(int argc,char **argv) {
                 if (mode==NO_EVENT || mode==LATE_LOSS) assert(mask_stores==4 && desk.fallback==2);
                 else assert(!mask_stores && !desk.acknowledgements);
             }
-            assert(desk.stores==8*BDW_PRIVATE_PAGES && desk.invalidations==4);
+            assert(desk.stores==8*DESK_PAGES && desk.invalidations==4);
             assert(display_present_unprepare_owned(&desk.token) && display_access_unpin(&desk.token));
             assert(display_access_release(&desk.token,true) && display_present_handoff_idle());
         }

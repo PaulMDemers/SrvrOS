@@ -13,7 +13,7 @@ def phase_needs_attention(line):
   p=_fields(line,'intel-hda-lease-phase:',PHASE,tuple(k for k in ENDPOINT if k not in ('state','reserved')))
  except ValueError:return True
  return not (p['phase']<=3 and p['command']==(2 if p['phase'] in (1,2) else 6) and
-  p['id']==0x160c8086 and p['class_rev']==0x04030009 and p['subsystem']==0x011b106b and
+  p['id']==0x160c8086 and p['class_rev']==0x04030009 and p['subsystem'] in (0x011a106b,0x011b106b) and
   p['flags']&1 and p['pm']&3==0 and p['state']==p['reserved']==1 and p['bar']==0xc1610004 and p['bar_high']==0 and
   p['maps']==p['retired']==p['stable']==p['complete']==1 and p['samples']==2 and p['reads']==58 and
   p['retained']==p['run']==p['dma']==p['reason']==0 and 0<p['begin_us']<p['end_us']<=p['begin_us']+200000)
@@ -25,7 +25,7 @@ def lease_summary(line):
  complete=all(s[k] for k in BOOL if k!='retained') and not s['reason'] and not s['retained'] and s['phases']==4 and s['attempts']==s['writes']==2 and s['cache_checks']==28 and s['guards']>=270 and 0<s['begin_us']<s['core_begin_us']<s['core_end_us']<s['end_us']<=s['begin_us']+500000 and s['core_end_us']<=s['core_begin_us']+400000
  if s['complete'] and not complete:raise ValueError('HDA owner completion')
  return s
-def lease_result(text):
+def lease_result(text, *, air71=False):
  phases=[];globals=[];streams=[];summaries=[];lifetimes=[];order=[]
  for line in text.splitlines():
   if line.startswith('intel-hda-lease-phase:'):
@@ -61,7 +61,7 @@ def lease_result(text):
   q=False
   if p['complete']:
    if p['samples']!=2 or gs[0]['streams']!=gs[1]['streams'] or gs[0]['g0']!=gs[1]['g0'] or p['reads']!=2*(11+6*gs[0]['streams']) or p['maps']!=p['retired'] or p['maps']!=1 or p['retained'] or p['reason'] or not 0<p['begin_us']<p['end_us']<=p['begin_us']+200000:raise ValueError('HDA phase completion')
-   if not(p['id']==0x160c8086 and p['class_rev']==0x04030009 and p['subsystem']==0x011b106b and p['command'] in (2,6) and p['state']==1 and p['flags']&1 and not p['pm']&3 and p['bar']==0xc1610004 and not p['bar_high'] and p['reserved']):raise ValueError('HDA phase endpoint')
+   if not(p['id']==0x160c8086 and p['class_rev']==0x04030009 and p['subsystem']==(0x011a106b if air71 else 0x011b106b) and p['command'] in (2,6) and p['state']==1 and p['flags']&1 and not p['pm']&3 and p['bar']==0xc1610004 and not p['bar_high'] and p['reserved']):raise ValueError('HDA phase endpoint')
    ns=gs[0]['streams'];stable=all(gs[0][k]==gs[1][k] for k in G) and all(ws[i][k]==ws[i+ns][k] for i in range(ns) for k in W)
    run=dma=0
    for w in ws:
@@ -81,11 +81,15 @@ def lease_result(text):
   if not s['core_begin_us']<phases[0]['begin_us']<phases[0]['end_us']<phases[1]['begin_us']<phases[1]['end_us']<phases[2]['begin_us']<phases[2]['end_us']<phases[3]['begin_us']<phases[3]['end_us']<s['core_end_us']:raise ValueError('HDA owner phase timing')
   if any(any(p[k]!=phases[0][k] for k in ENDPOINT if k!='command') for p in phases):raise ValueError('HDA owner endpoint drift')
  return dict(complete=bool(s['complete']),native_trial_complete=False,cooperative_policy=1,inhibit_verified=bool(s['inhibited']),original_command_restored=bool(s['restored']),dma_retirement=False,firmware_retirement=False,managed_range=False,physical_tearfree=False,summary=s,phases=phases,globals=globals,streams=streams,lifetime=life)
-def native_lease_result(text):
- r=lease_result(text)
+def native_lease_result(text, *, air71=False):
+ r=lease_result(text,air71=air71)
  if not r or not r['complete']:return r
  from intel_gt_firmware import native_firmware_result
  fw=native_firmware_result(text)
+ if air71:
+  from intel_display_capture import capture_result
+  if 'air71_layout' not in (capture_result(text) or {}) or not {'srvros.intel-hda=lease-trial','srvros.intel-hda-policy=cooperative-efi-v1'}.issubset(text.split()):
+   raise ValueError('Air7,1 display-HDA lease binding')
  if not fw or not fw['native_observation_complete'] or fw['rows']['sample'][1]['end_us']>r['summary']['begin_us']:raise ValueError('HDA owner native prerequisites')
  if [l for l in text.splitlines() if l.startswith('bootloader:')]!=['bootloader: Limine 11.4.1']:raise ValueError('HDA owner loader')
  checkpoint='intel-hda-lease: preflight checkpoint saved'

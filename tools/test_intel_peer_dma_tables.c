@@ -306,6 +306,18 @@ static void scanout_image(void)
     l.scanout_begin=0x8c001000;
     l.scanout_end=0x8c5cd000;
     const uint64_t firmware=0x8afa8000, interrupt=0x8afa7000;
+    const unsigned small=AIR_SCANOUT_TABLE_PAGES+1184;
+    assert(!intel_peer_dma_build_air71_scanout_identity(&l,PRIVATE_BEGIN,firmware,interrupt));
+    l.scanout_end=l.scanout_begin+1184*PAGE;
+    assert(!intel_peer_dma_build_air_scanout_identity(&l,PRIVATE_BEGIN,firmware,interrupt));
+    size_t air71=intel_peer_dma_build_air71_scanout_identity(&l,PRIVATE_BEGIN,firmware,interrupt);
+    assert(air71 && intel_peer_dma_check_air71_scanout(arena,l.arena_physical,air71,PRIVATE_BEGIN,firmware,interrupt));
+    assert(!intel_peer_dma_check_air_scanout(arena,l.arena_physical,air71,PRIVATE_BEGIN,firmware,interrupt));
+    for(unsigned i=0;i<small;i++) assert(!lookup(0xa0,l.arena_physical+i*PAGE,1,air71));
+    uint64_t next=l.arena_physical+small*PAGE;
+    assert(lookup(0xa0,next,1,air71)==(next|3));
+    assert(!intel_peer_dma_build_air71_scanout_identity(&l,next-PAGE,firmware,interrupt));
+    l.scanout_end=0x8c5cd000;
     const unsigned span=AIR_SCANOUT_TABLE_PAGES+1484;
     const uint64_t end=l.arena_physical+span*PAGE;
     assert(!intel_peer_dma_build_air_scanout_identity(&l,end-PAGE,firmware,interrupt));

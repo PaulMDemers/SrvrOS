@@ -92,9 +92,12 @@ class Drain(unittest.TestCase):
     def test_native_image_is_explicit_and_old_images_stay_isolated(self):
         references = [line for line in (ROOT / 'Makefile').read_text().splitlines() if CORE in line]
         self.assertTrue(references)
-        self.assertTrue(all(any(x in line for x in ('build/tests/intel-vtd-drain', 'build/tests/intel-vtd-native', 'build/tests/intel-ggtt-native', 'build/tests/intel-command-native', 'build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter', 'build/intel-vtd-drain/drain.o', 'build/intel-gt-memory/','build/intel-gt-arena/vtd.o:','build/intel-bcs-context/vtd.o:', '$(HOST_CC)'))
+        adapters = ' '.join('build/tests/intel-gt-' + name + '-adapter$(HOST_EXE)' for name in (
+            'page', 'primary', 'aux', 'flush', 'seed', 'early', 'air71-scanout',
+            'scanout', 'ring-check', 'entry-check', 'wake-check')) + ':'
+        self.assertTrue(all(line.startswith(adapters) or any(x in line for x in ('build/tests/intel-vtd-drain', 'build/tests/intel-vtd-native', 'build/tests/intel-ggtt-native', 'build/tests/intel-command-native', 'build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter', 'build/intel-vtd-drain/drain.o', 'build/intel-gt-memory/','build/intel-gt-arena/vtd.o:','build/intel-bcs-context/vtd.o:', '$(HOST_CC)'))
                             or line.startswith(("BDW_EDP_HOST_SOURCES := ", "BDW_EDP_RECOVERY_SOURCES := ",
-                                                "build/intel-edp-span-drain/vtd.o:",
+                                                "build/intel-edp-span-drain/vtd.o:", "build/intel-gt-air71-scanout/vtd.o:",
                                             "build/tests/intel-dual-drain$(HOST_EXE):",
                                                 "build/tests/intel-gt-range-adapter$(HOST_EXE):",
                                                 "build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-seed-adapter$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE):")) for line in references))

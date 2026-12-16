@@ -212,6 +212,19 @@ def wait_for(log, predicate, process, seconds):
     raise RuntimeError(f"Timed out; see {log}")
 
 
+def settings_closed(text):
+    if "exited role=settings failure=0" in text:
+        return True
+    # The compositor can print its retirement message mid-write. Require
+    # the same process to exit successfully before accepting that case.
+    for match in re.finditer(r"deskd: retired pid=(\d+)\n", text):
+        pid = match[1]
+        if (f"deskd: child-exit pid={pid} status=0 " in text[match.end():] and
+                "exited role=settings failure=0" in text[:match.start()] + text[match.end():]):
+            return True
+    return False
+
+
 def workspace_preferences(ui, serial, process, logs, restored=False, expanded=False):
     """Use Settings beside the initial Help window; exercise the real USB writer."""
     def shortcut(keys):
@@ -227,7 +240,7 @@ def workspace_preferences(ui, serial, process, logs, restored=False, expanded=Fa
     def click(x,y):
         ui.mouse(x-pointer[0],y-pointer[1]);pointer[:]=[x,y]
         ui.mouse(0,0,1);ui.mouse(0,0,0)
-    if "desktools: settings pages=4" in serial.read_text(errors="replace"):
+    if "settings pages=4" in serial.read_text(errors="replace"):
         click(535,164)  # Devices tab.
         if not restored:
             click(545,252)
@@ -246,7 +259,27 @@ def workspace_preferences(ui, serial, process, logs, restored=False, expanded=Fa
     shortcut("ctrl-w")
     # Independent process logs can split the prefix ("desktools:"), while the
     # exit payload still identifies the exact role and successful result.
-    wait_for(serial, lambda s: "exited role=settings failure=0" in s[before:], process, 30)
+    wait_for(serial, lambda s: settings_closed(s[before:]), process, 30)
+
+
+def workspace_preferences_bytes(header, acceleration):
+    versions = {f"srvros-desktop-v{v}".encode(): v for v in (2, 3, 4, 8)}
+    if header not in versions:
+        raise ValueError("Unsupported desktop preferences version")
+    version = versions[header]
+    expected = header + (
+        "\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\n"
+        f"wallpaper=0\npointer_speed=5\npointer_acceleration={acceleration}\n"
+    ).encode()
+    if version >= 3:
+        expected += b"disable_while_typing=0\n"
+    if version >= 4:
+        expected += b"tap_to_click=1\ntwo_finger_tap=1\n"
+    if version == 8:
+        expected += (b"theme_accent=0\nglass_level=1\ntheme_style=0\n"
+                     b"display_scale=1\ndisplay_width=0\ndisplay_height=0\n"
+                     b"cursor_icon=0\ncursor_scale=100\n")
+    return expected
 
 
 def verify_workspace(stick, volume, acceleration):
@@ -255,13 +288,8 @@ def verify_workspace(stick, volume, acceleration):
         stream.seek(2048*512);saved=stream.read(128*1024*1024)
     volume.write_bytes(saved);check_clean_image(volume)
     fixture=ExfatFixture(saved)
-    expected=("srvros-desktop-v2\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\n"
-              f"wallpaper=0\npointer_speed=5\npointer_acceleration={acceleration}\n").encode()
     actual=fixture.read("srvros-work/desktop.conf")
-    if actual.startswith((b"srvros-desktop-v3\n",b"srvros-desktop-v4\n")):
-        expected=expected.replace(b"srvros-desktop-v2",b"srvros-desktop-v3")+b"disable_while_typing=0\n"
-    if actual.startswith(b"srvros-desktop-v4\n"):
-        expected=expected.replace(b"srvros-desktop-v3",b"srvros-desktop-v4")+b"tap_to_click=1\ntwo_finger_tap=1\n"
+    expected=workspace_preferences_bytes(actual.split(b"\n", 1)[0], acceleration)
     assert actual==expected, (actual,expected)
     return fixture
 
@@ -372,6 +400,8 @@ def main():
     else:
         (logs/"hardware-grub-result.json").unlink(missing_ok=True)
         (logs/"hardware-grub-pcm.json").unlink(missing_ok=True)
+    release = args.release if args.release is not None else (boot.STAGE / "latest").read_text().strip()
+    if not boot.RELEASE_RE.fullmatch(release):
         parser.error("Invalid staged release")
     source = boot.STAGE / release
     manifest=boot.verify(source, release)
@@ -844,7 +874,7 @@ def main():
                         if wifi_firmware and not auto_return:
                             assert "wifi-held: logging=0" in text
                             assert "Hold the power button until off" in text
-                        print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if auto_return else "halts without reboot"))
+                        print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if expect_return else "halts without reboot"))
                         return
                     if keyboard_capture:
                         wait_for(serial, lambda s: "keyboard-test: step=1 " in s, process, args.boot_wait)

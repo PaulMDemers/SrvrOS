@@ -1,9 +1,12 @@
-/* Air7,2 only. No boot-time forcewake, PCI or DMA lease is extended into
+/* Fixed Air7,1 or Air7,2 profile. No boot-time forcewake, PCI or DMA lease is extended into
  * the scheduler. Normal device drivers own their DMA allocations. This
  * backend is the sole graphics client and never submits an engine job. */
 #include "intel_bdw_desktop.inc"
 #include <srvros/service_window.h>
 
+_Static_assert(DESK_PAGES==NATIVE_FRAME_PAGES && DESK_CONTROL==NATIVE_PLANE &&
+               DESK_SOURCE==NATIVE_SOURCE && DESK_STRIDE==NATIVE_STRIDE,
+               "Desktop must match the qualified panel");
 #define DESK_BASE (CAPTURE_VA+0x300000ull)
 static const uint32_t desk_pages[]={
     0x70000,0x71000,0x72000,0x60000,0x41000,0x43000,0x6f000,0x7f000,
@@ -64,7 +67,7 @@ static void desk_flush(uint32_t *p)
 
 static struct scanout_space_range desk_span(unsigned i)
 {
-    return (struct scanout_space_range){desk_gpu[i]/4096,BDW_PRIVATE_PAGES};
+    return (struct scanout_space_range){desk_gpu[i]/4096,DESK_PAGES};
 }
 
 static bool desk_guard(void)
@@ -130,11 +133,11 @@ static bool desk_vector(bool bound)
     volatile const uint64_t *original=(volatile const uint64_t *)desk_va(DESK_BOOT);
     volatile const uint64_t *fences=(volatile const uint64_t *)desk_va(8);
     for (unsigned i=0;i<32;i++) if (fences[i]!=backing.sample[1].fence[i]) return false;
-    for (unsigned i=0;i<BDW_PRIVATE_PAGES;i++)
+    for (unsigned i=0;i<DESK_PAGES;i++)
         if (original[i]!=NATIVE_DUMMY+4096ull*i) return false;
     for (unsigned b=0;b<2;b++) {
-        if (!pmm_frames_have_tag(desk.physical[b],BDW_PRIVATE_PAGES,PMM_FRAME_DMA)) return false;
-        for (unsigned i=0;i<BDW_PRIVATE_PAGES;i++) {
+        if (!pmm_frames_have_tag(desk.physical[b],DESK_PAGES,PMM_FRAME_DMA)) return false;
+        for (unsigned i=0;i<DESK_PAGES;i++) {
             uint64_t actual=desk_table(b)[i],expected=desk_entry(b,i,bound);
             if (actual!=expected) {
                 air_display.mismatch=desk_span(b).first+i;
@@ -171,25 +174,25 @@ static bool desk_reserve(void)
     if (desk.root || !wake_irq_off() || !context_wp() || !native.measured ||
         !intel_early_seed_returned() || !trial_adapter(&air_display.adapter) ||
         result.mmio_base!=0xc0000000 || backing.ggtt_bytes!=0x800000 ||
-        backing.count!=1356 || backing.pte[0]!=NATIVE_DUMMY || !gt_primary.complete ||
+        backing.count!=DESK_TILES || backing.pte[0]!=NATIVE_DUMMY || !gt_primary.complete ||
         !gt_aux_stable() || !slot_widi.closed || !display_present_handoff_idle()) return false;
     desk.root=vmm_kernel_address_space();
     if (desk.root!=gt_bootstrap_native.root || desk.root!=vmm_current_address_space()) return false;
     air_display.step=2;
     desk.physical[0]=native.physical;
-    desk.physical[1]=pmm_alloc_frames_tagged(BDW_PRIVATE_PAGES,PMM_FRAME_DMA);
+    desk.physical[1]=pmm_alloc_frames_tagged(DESK_PAGES,PMM_FRAME_DMA);
     struct vmm_alias_span ram[2];
     for (unsigned b=0;b<2;b++) {
         uint64_t pa=desk.physical[b];
-        if (!intel_scanout_trial_ram(pa,BDW_PRIVATE_PAGES) ||
-            !pmm_frames_have_tag(pa,BDW_PRIVATE_PAGES,PMM_FRAME_DMA)) return false;
+        if (!intel_scanout_trial_ram(pa,DESK_PAGES) ||
+            !pmm_frames_have_tag(pa,DESK_PAGES,PMM_FRAME_DMA)) return false;
         desk.image[b]=pmm_phys_to_virt(pa);
-        ram[b]=(struct vmm_alias_span){(uintptr_t)desk.image[b],pa,BDW_PRIVATE_PAGES};
+        ram[b]=(struct vmm_alias_span){(uintptr_t)desk.image[b],pa,DESK_PAGES};
         struct vmm_alias_observation a;
         unsigned m,p,e,checks;
-        if (!vmm_diagnostic_kernel_alias(desk.root,ram[b].virtual_base,pa,BDW_PRIVATE_PAGES,39,&a,NULL) ||
-            a.user || !a.writable || a.pages!=BDW_PRIVATE_PAGES ||
-            !x86_cache_range(&gt_bootstrap_native.cache,pa,BDW_PRIVATE_PAGES,a.pat_index,
+        if (!vmm_diagnostic_kernel_alias(desk.root,ram[b].virtual_base,pa,DESK_PAGES,39,&a,NULL) ||
+            a.user || !a.writable || a.pages!=DESK_PAGES ||
+            !x86_cache_range(&gt_bootstrap_native.cache,pa,DESK_PAGES,a.pat_index,
                 &m,&p,&e,&checks) || m!=6 || p!=6 || e!=6) return false;
     }
     air_display.step=3;
@@ -208,7 +211,7 @@ static bool desk_reserve(void)
         air_display.serial[b]=air_display.range[b].serial;
         ++air_display.claims;
         __builtin_memset(desk.image[b],0,DESK_BYTES);
-        for (unsigned i=0;i<BDW_PRIVATE_PAGES;i++) desk_flush(desk.image[b]+1024*i);
+        for (unsigned i=0;i<DESK_PAGES;i++) desk_flush(desk.image[b]+1024*i);
     }
     desk_fence();
     air_display.step=5;
@@ -244,8 +247,8 @@ static bool desk_dispose(void)
         --air_display.claims;
     }
     if (desk.physical[1]) {
-        if (!pmm_frames_have_tag(desk.physical[1],BDW_PRIVATE_PAGES,PMM_FRAME_DMA)) return desk_fail();
-        pmm_free_frame_range(desk.physical[1],BDW_PRIVATE_PAGES);
+        if (!pmm_frames_have_tag(desk.physical[1],DESK_PAGES,PMM_FRAME_DMA)) return desk_fail();
+        pmm_free_frame_range(desk.physical[1],DESK_PAGES);
         desk.physical[1]=0;
     }
     desk.image[0]=desk.image[1]=NULL;

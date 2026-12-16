@@ -29,6 +29,10 @@ static struct {
 #ifdef SRVROS_INTEL_GT_SCANOUT
     uint32_t power[6][3];
     unsigned power_samples;
+#ifdef SRVROS_AIR71_SCANOUT
+    uint64_t opening_us;
+    bool closing;
+#endif
 #endif
 } page_traffic;
 
@@ -100,8 +104,15 @@ static bool page_power_sample(unsigned index,bool (*live)(void))
 #ifdef SRVROS_INTEL_GT_SCANOUT
     if (index!=page_traffic.power_samples || index>=8) return false;
     if (!index || index==7) {
+#ifdef SRVROS_AIR71_SCANOUT
+        if (!page_clock_live()) return false;
+        uint64_t start=gt_bootstrap_native.last;
+#endif
         if (!boot_driver_powered(live) || !page_clock_live() ||
             !bootstrap_smi_check(BOOT_SMI_PIPE)) return false;
+#ifdef SRVROS_AIR71_SCANOUT
+        if (!index) page_traffic.opening_us=gt_bootstrap_native.last-start;
+#endif
     } else {
         struct wake_adapter *a=gt_bootstrap_native.a;
         uint32_t *v=page_traffic.power[index-1];

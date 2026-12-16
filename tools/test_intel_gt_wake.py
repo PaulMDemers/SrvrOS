@@ -13,6 +13,28 @@ class WakeTests(unittest.TestCase):
   cls.claim='intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'
   cls.loader='bootloader: Limine 11.4.1\n'
   cls.checkpoint='intel-wake: preflight checkpoint saved\n'
+ def test_air71_wake(self):
+  import os
+  from hardware_boot import limine_config
+  from intel_display_capture import air71_trial_result
+  profile='ram-usb-v1-intel-wake-laptop-probe-6ada85bb-auto-return'
+  command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+  args=[str(ROOT/'build/tests/intel-wake-adapter'),'--air71-backing',command]
+  for flag in ('TEST_NO_HANDOFF','TEST_BAD_NVS'):
+   refused=subprocess.check_output(args,env={**os.environ,flag:'1'},text=True)
+   self.assertEqual(wake_result(refused)['summary']['attempts'],0)
+  text=self.loader+self.cache+self.claim+self.handoff+subprocess.check_output(args,text=True)
+  pre=text.partition(self.checkpoint)[0]+'workspace-log: snapshot=session-a.log\n'
+  def collect(log,checkpoint=pre):
+   data={'boot.log':('cmdline: '+command).encode(),'session-a.log':checkpoint.encode(),
+         'exit.log':(log+'laptop-capture: completed=yes\n').encode()}
+   return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,wake=True)
+  proof=collect(text)
+  self.assertTrue(proof['observation_complete'] and proof['wake']['native_wake_complete'])
+  self.assertFalse(proof['wake']['hardware_ownership'] or proof['wake']['physical_tearfree'])
+  with self.assertRaises(ValueError):collect(text,'')
+  for bad in (text.replace('intel-wake-summary:', 'missing:'),text.replace('srvros.intel-firmware=read-only ',''),text.replace(self.checkpoint,'')):
+   with self.assertRaises(ValueError):collect(bad)
  def test_lease_and_native_protocol_binding(self):
   r=wake_result(self.text);self.assertTrue(r['lease_complete']);self.assertFalse(r['native_wake_complete'])
   self.assertEqual(r['summary']['writes'],3);self.assertFalse(r['smm_retirement'] or r['hardware_ownership'] or r['managed_range'] or r['physical_tearfree'])

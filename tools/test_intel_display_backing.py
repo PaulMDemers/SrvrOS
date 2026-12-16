@@ -10,6 +10,28 @@ class BackingTests(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         cls.text=subprocess.check_output([str(root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))),'--backing-report'],text=True)
 
+    def test_air71_backing(self):
+        from hardware_boot import limine_config
+        from intel_display_capture import air71_trial_result
+        profile = 'ram-usb-v1-intel-backing-laptop-probe-6ada85bb-auto-return'
+        config = limine_config('0123456789abcdef', profile)
+        cmd = config.split('cmdline: ')[1].splitlines()[0]
+        root = Path(__file__).resolve().parents[1]
+        binary = root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
+        text = subprocess.check_output([str(binary),'--air71-backing',cmd],text=True)
+        data = {'boot.log': ('cmdline: '+cmd).encode(),
+                'exit.log': (text+'laptop-capture: completed=yes\n').encode()}
+        proof = air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True)
+        r = proof['backing']
+        self.assertTrue(proof['observation_complete'] and r['backing_relationship_observed'])
+        self.assertFalse(r['scanout_ownership'] or r['physical_tearfree'])
+        self.assertEqual((r['layout'],len(r['ptes']),r['matching_fences']),('x-tiled',1056,[0]))
+        self.assertLess(len(text.encode())+24*1024,65536)
+        for bad in (text.replace('srvros.intel-backing=read-only ', ''),
+                    text.replace('0x98000400','0xd8000400'),text.replace('0x82200000','0x82200001')):
+            with self.assertRaises(ValueError):
+                backing_result(bad)
+
     def test_producer_and_retention_budget(self):
         r=backing_result(self.text)
         self.assertTrue(r['observation_complete'])

@@ -5,6 +5,13 @@ software from restoring bus mastering while a dependent is pinned. This separate
 Air7,2 diagnostic adds a useful outstanding-request check and expands display
 surface coverage. It does not grant DMA retirement or reusable GPU memory.
 
+The [Air7,1 lease return](machines/macbookair7-1.md#display-hda-lease-return--6e81ef6f37e8a013)
+established the four-phase inhibit sequence on subsystem 011a:106b.
+The reader image pairs that endpoint with the Air7,1 GPU, display layout,
+firmware region and completed CPU handoff. Its collector requires the
+reader token alongside the lease policy and compares each pipe with that
+machine's inherited state. The Air7,2 path retains subsystem 011b:106b.
+
 ## Documented completion scope
 
 Intel's [330835-003 processor datasheet, volume2](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf),

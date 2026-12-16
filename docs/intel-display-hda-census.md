@@ -5,16 +5,28 @@ class040300/rev09, Apple011b, in D0 with PCI command0006. Bus mastering remains
 enabled. Stable config, zero GPU ring controls and inactive visible planes do
 not establish that HDA has relinquished DMA or firmware memory.
 
+## Air7,1 observer
+
+The [Air7,1 blitter sessions](machines/macbookair7-1.md) also reported
+D0 and PCI command 6. Ubuntu identified 8086:160c rev09 on function
+00:03.0, subsystem 011a:106b, BAR 0xc1610000 through 0xc1613fff. The
+isolated observer requires this subsystem together with the exact Air7,1
+display and firmware profile, CPU exclusion and HDA recipe. The Air7,2
+ownership path still requires 011b:106b. The separate
+[cooperative owner trial](intel-display-hda-ownership.md) binds the Air7,1
+path to 011a:106b before allowing a command change. Neither
+the bus-master bit nor stable stream samples establish DMA retirement.
+
 ## Current contract
 
 A separate CPU0-only image and exact12-token recipe select this read-only census.
 The image requests EFI firmware type, requires EFI64/Limine11.4.1 and omits GT
 wake and BCS writers. Ordinary/AP/AML images cannot invoke the native adapter.
-Existing Air7,2 firmware/GPU/cache/backing/handoff qualifications must complete;
+Unit-specific firmware/GPU/cache/backing/handoff qualifications must complete;
 missing prerequisites refuse before HDA mapping or MMIO. The HDA observer needs
 no new cooperative write/ownership assumption and grants no retirement.
 
-The exact local endpoint is8086:160c rev09, subsystem011b:106b, BAR0c1610004 /
+The Air7,2 endpoint is 8086:160c rev09, subsystem011b:106b, BAR0c1610004 /
 BAR1=0 (64-bit memory BAR atc1610000), matching the Linux resource capture's
 16KiB extent. No BAR-size probing is performed. D0, valid PM capability,
 memory decode and no I/O decode are required. Every access checks the current

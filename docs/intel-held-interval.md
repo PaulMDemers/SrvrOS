@@ -125,3 +125,16 @@ the mixed post-reset3/3/3/3/0 state is not five-engine exclusion. Source`f2a6c11
 re-arm/child/restore trial: scope358us/child234us, preparation97,758/100,000us,
 full preservation and14 aliases retired. Original deadlines remain unchanged;
 no GPU interval or completion assurance is supplied.
+
+## Air7,1 qualification
+
+The v18 diagnostic admits the Air7,1 layout only with its exact held
+reset command and trailing interval option. The original profile and
+PCI identity stay bound to the selected display. The extra read-only
+alias covers the candidate entry at index 8704. The Air7,1 collector
+requires a matching preinit checkpoint, the same original window,
+both reset acknowledgments and two high/low/high samples. It checks
+all six loads against the original entry and includes them in the
+wake read total. The original 100 ms preparation deadline still applies.
+The entry remains populated and unowned. No page table update or
+aperture data access is allowed by this observation.

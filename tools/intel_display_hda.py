@@ -13,7 +13,7 @@ def summary_result(line):
  if s['complete'] and not complete:raise ValueError('HDA completion')
  return s
 
-def hda_result(text):
+def hda_result(text, *, air71=False):
  endpoints=[];globals=[];streams=[];summaries=[]
  for line in text.splitlines():
   if line.startswith('intel-hda-endpoint:'):endpoints.append(_fields(line,'intel-hda-endpoint:',['v']+ENDPOINT,tuple(k for k in ENDPOINT if k not in ('state','reserved'))))
@@ -31,7 +31,7 @@ def hda_result(text):
  if any(r[k]>=((1<<24)-1 if k=='control' else 65535 if k=='lvi' else 0xffffffff) for r in streams for k in STREAM):raise ValueError('HDA stream width')
  if any((r['control']&65535)==65535 or r['control']>>16==255 for r in streams):raise ValueError('HDA split control width')
  if s['complete']:
-  if not(e['id']==0x160c8086 and e['class_rev']==0x04030009 and e['subsystem']==0x011b106b and e['command']&3==2 and e['state']==1 and e['flags']&1 and not e['pm']&3 and e['bar']==0xc1610004 and not e['bar_high'] and e['reserved']):raise ValueError('HDA endpoint')
+  if not(e['id']==0x160c8086 and e['class_rev']==0x04030009 and e['subsystem']==(0x011a106b if air71 else 0x011b106b) and e['command']&3==2 and e['state']==1 and e['flags']&1 and not e['pm']&3 and e['bar']==0xc1610004 and not e['bar_high'] and e['reserved']):raise ValueError('HDA endpoint')
   if any(g['gcap']!=s['gcap'] or ((g['gcap']>>12)&15)+((g['gcap']>>8)&15)+((g['gcap']>>3)&31)!=ns or g['gcap']&6==6 for g in globals):raise ValueError('HDA stream topology')
   stable=all(globals[0][k]==globals[1][k] for k in GLOBALS) and all(streams[i][k]==streams[i+ns][k] for i in range(ns) for k in STREAM)
   run=dma=0
@@ -44,11 +44,15 @@ def hda_result(text):
   if (int(stable),run,dma)!=(s['stable'],s['run'],s['dma']):raise ValueError('HDA derived state')
  return dict(complete=bool(s['complete']),native_observation_complete=False,bus_master_enabled=bool(e['command']&4),stable=bool(s['stable']),run_mask=s['run'],command_dma_mask=s['dma'],dma_retirement=False,reader_retirement=False,managed_range=False,physical_tearfree=False,summary=s,endpoint=e,globals=globals,streams=streams)
 
-def native_hda_result(text):
- r=hda_result(text)
+def native_hda_result(text, *, air71=False):
+ r=hda_result(text,air71=air71)
  if not r or not r['complete']:return r
  from intel_gt_firmware import native_firmware_result
  fw=native_firmware_result(text)
+ if air71:
+  from intel_display_capture import capture_result
+  if 'air71_layout' not in (capture_result(text) or {}) or 'srvros.intel-hda=read-only' not in text.split():
+   raise ValueError('Air7,1 display-HDA binding')
  if not fw or not fw['native_observation_complete'] or fw['rows']['sample'][1]['end_us']>r['summary']['begin_us']:raise ValueError('HDA native prerequisites/ordering')
  if [l for l in text.splitlines() if l.startswith('bootloader:')]!=['bootloader: Limine 11.4.1']:raise ValueError('HDA loader')
  checkpoint='intel-hda: preflight checkpoint saved'

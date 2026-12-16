@@ -46,7 +46,8 @@ bool intel_window_handoff_revalidate(const struct scanout_handoff_snapshot *s){a
 bool intel_window_handoff_clean(void){return mode!=5;}
 int main(int argc,char **argv) {
     mode=argc>1?(unsigned)atoi(argv[1]):0;
-    bool ok=intel_handoff_probe_report();assert(ok==(mode==0));
+    assert(!intel_handoff_probe_complete());
+    bool ok=intel_handoff_probe_report();assert(intel_handoff_probe_complete()==ok);assert(ok==(mode==0));
     assert(calls==(mode==1 || mode==2?0:7));
     assert(display_access_allowed()==(mode!=5));
     assert(flushes==(mode==1 || mode==5?0:1));

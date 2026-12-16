@@ -112,3 +112,15 @@ of posted writes or prefetch, GPU cache/reader retirement, a full reset or an
 exclusive GGTT interval. The quiescent bit grants no hardware or memory authority;
 all 255 obligations remain open, managed pages are zero and native tear-free is
 unaccepted. See the [machine record](machines/macbookair7-2.md).
+
+## Air7,1 diagnostic scope
+
+The isolated preflight also recognizes the exact Air7,1 command and
+1366×768 backing layout under that machine's own firmware and handoff
+checks. The [Air7,1 record](machines/macbookair7-1.md) documents enabled
+BCS even after power-off. The observer can collect both six-word samples
+in that state. A complete readout with enabled BCS must report
+`quiescent=0`. The collector checks the v13 wake checkpoint and binds
+the 92 completion reads and 12 reset-control reads to the same lease.
+This grants no reset permission, GPU memory ownership or display switch.
+Air7,2 native results apply only to that device.

@@ -39,5 +39,5 @@ int main(void) {
  }
  assert(tokens==BOOT_TOKENS);normal(NULL);normal("");normal("srvros.desktop=session");
  snprintf(bad,sizeof bad,"%s unknown=yes",recipe);assert(!BOOT_RECIPE_CHECK(bad));normal(bad);
- puts("boot-rehold: PASS exact20-token preinit isolation, old/missing/duplicate/foreign recipes and ordinary readiness");
+ printf("boot: PASS exact %u-token preinit isolation, old/missing/duplicate/foreign recipes and ordinary readiness\n",tokens);
 }

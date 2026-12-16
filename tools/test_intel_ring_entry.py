@@ -16,6 +16,45 @@ def summary(t):return entry_summary(next(l for l in t.splitlines() if l.startswi
 def field(t,p,k,v):
  s,n=re.subn(r'(^'+re.escape(p)+r':.*?\b'+k+r'=)[^\s]+',lambda m:m[1]+str(v),t,count=1,flags=re.M);assert n==1
  return s
+class Air71EntryTests(unittest.TestCase):
+ def test_air71_ring_entry(self):
+  from intel_gt_wake import wake_result
+  import os
+  cache=subprocess.check_output([str(Path('build/tests/intel-cache-probe')),'fresh-uc'],text=True)
+  handoff=subprocess.check_output([str(Path('build/tests/intel-handoff-probe')),'0'],text=True)
+  claim='intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'
+  checkpoint='intel-wake: preflight checkpoint saved\n'
+  loader='bootloader: Limine 11.4.1\n'
+  from hardware_boot import limine_config
+  from intel_display_capture import air71_trial_result
+  profile='ram-usb-v1-intel-ring-entry-laptop-probe-6ada85bb-auto-return'
+  command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+  args=[str(EXE),'--air71-backing',command]
+  for flag in ('TEST_NO_HANDOFF','TEST_BAD_NVS'):
+   refused=subprocess.check_output(args,env={**os.environ,flag:'1'},text=True)
+   self.assertEqual(wake_result(refused)['summary']['attempts'],0)
+  prefix=loader+cache+claim+handoff
+  prefix+='init: deferred=ring-entry-preinit; terminal automatic capture, no user services\n'
+  for kind in (1,2):
+   env={**os.environ}
+   if kind==2:env['TEST_AIR71_DISABLED']='1'
+   text=prefix+subprocess.check_output(args,env=env,text=True)
+   pre=text.partition(checkpoint)[0]+'workspace-log: snapshot=session-a.log\n'
+   def collect(log):
+    data={'boot.log':('cmdline: '+command).encode(),'session-a.log':pre.encode(),
+     'exit.log':(log+'laptop-capture: completed=yes\n').encode()}
+    return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,wake=True,engines=True,completion_audit=True,ring_entry=True)
+   proof=collect(text)
+   r=proof['ring_entry']
+   self.assertTrue(proof['observation_complete'] and r['native_complete'])
+   self.assertEqual(r['summary']['kind'],kind)
+   self.assertEqual(r['native_enabled_writer_complete'],kind==1)
+   self.assertEqual(r['summary']['bcs_writes'],int(kind==1))
+   self.assertEqual(proof['wake']['summary']['engine_reads'],216)
+   for bad in (text.replace('intel-ring-entry-summary:', 'missing:'),text.replace('ring-entry-preinit','other'),
+               text.replace(','+str(0x011a106b)+',6,',','+str(0x011b106b)+',6,',1)):
+    with self.assertRaises(ValueError):collect(bad)
+
 class EntryTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
