@@ -71,8 +71,18 @@ static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
     while(l->m2_polls<10000 && bus->now()-start<2000000) {
         l->m2_polls++;
         if(!link_service(d))return false;
-        l->m2_released=l->freed==l->published && bus->hold->unmaps==l->published;
-        if(l->m2_released && p->size) {
+        /* An accepted ADDBA response can cause STA to queue a BAR in
+         * the same interrupt as message 3. Wait for the guard to exit
+         * before checking the channel or publishing this control frame. */
+        if(l->blocked_stage)return false;
+        if(l->queued!=l->published) {
+            if(!bar_window(l) || l->bar_seq!=l->queued || !link_publish(d,iface) ||
+               l->blocked_stage || l->bar_sent!=1)return false;
+        }
+        bool drained=l->freed==l->published && bus->hold->unmaps==l->published;
+        l->m2_released=drained;
+        l->bar_released=l->bar_sent && drained;
+        if(drained && p->size) {
             l->proof_step=6;
             l->m3=true;
             l->verified=p->advance(true);

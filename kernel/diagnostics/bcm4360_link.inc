@@ -1,16 +1,34 @@
 /* Private bounded station association. Only the selected Home peer can
  * advance the exchange. The opt-in proof allows exactly one EAPOL reply. */
 
+/* STA 6.30 dot11_addba_resp. The address and FCS checks below run
+ * before this parser. Latch the negotiated window, not the peer frame. */
+static void proof_ba_reply(struct sta_link *l,const uint8_t *f,unsigned n) {
+    if(!bar_window(l) || n<37 || f[24]!=3 || f[25]!=1 || l->ba_accepted)return;
+    l->ba_reply=1;
+    if(f[26]!=l->ba_body[2])return;
+    l->ba_reply=2;
+    if(link16(f+27))return;
+    unsigned params=link16(f+29),window=params>>6;
+    l->ba_reply=3;
+    if(!(params&2) || ((params>>2)&15)!=l->ba_tid)return;
+    l->ba_reply=4;
+    if(!window || window>l->ba_window)return;
+    l->ba_accepted=window;
+    l->ba_reply=5;
+}
+
 static void link_rx(const uint8_t *data) {
     struct sta_link *l=bus->link;
     unsigned n=link16(data),offset=(result->rx_ctl&0xfe)>>1;
     if(!l->auth || n>2048-offset)return;
     for(unsigned skip=6;skip<=8;skip+=2) {
         const uint8_t *f=data+offset+skip;
-        if(n<skip+34 || (f[0]!=0xb0 && f[0]!=0x10) || (f[1]&~8u) || (f[22]&15) ||
+        if(n<skip+34 || (f[0]!=0xb0 && f[0]!=0x10 && f[0]!=0xd0) || (f[1]&~8u) || (f[22]&15) ||
            osl_memcmp(f+4,bus->scan->station,6) || osl_memcmp(f+10,bus->join+36,6) ||
            osl_memcmp(f+16,bus->join+36,6) || !valid_fcs(f,n-skip))continue;
-        if(f[0]==0xb0 && !link16(f+24) && link16(f+26)==2) {
+        if(f[0]==0xd0)proof_ba_reply(l,f,n-skip);
+        else if(f[0]==0xb0 && !link16(f+24) && link16(f+26)==2) {
             l->auth_status=link16(f+28);
             if(!l->auth_status)l->auth_reply++;
         } else if(f[0]==0x10 && l->auth_reply && l->assoc) {
@@ -117,6 +135,27 @@ static bool proof_frame(const uint8_t *f,unsigned n) {
     return true;
 }
 
+/* The 16-byte control header has no BSSID or management sequence
+ * field. Never read those offsets from a 20-byte Block Ack Request. */
+static bool proof_bar(const uint8_t *f,unsigned seq) {
+    struct sta_link *l=bus->link;
+    l->bar_check=1;
+    if(!bar_window(l) || l->queue!=3 || seq!=l->ba_seq+2 ||
+       f[0]!=0x84 || (f[1]&~8u))return false;
+    l->bar_check=2;
+    if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6))return false;
+    l->bar_check=3;
+    /* Single TID, compressed bitmap, normal acknowledgment policy. */
+    if(link16(f+16)!=((l->ba_tid<<12)|4) || (f[18]&15))return false;
+    l->bar_check=4;
+    if(l->ba_reply!=5 || !l->ba_accepted)return false;
+    unsigned advance=((link16(f+18)>>4)-(link16(l->ba_body+7)>>4))&4095;
+    l->bar_check=5;
+    if(advance>=l->ba_accepted || (l->bar_seq && (l->bar_seq!=seq || l->bar_advance!=advance)))return false;
+    l->bar_seq=seq;l->bar_advance=advance;l->bar_check=6;
+    return true;
+}
+
 /* Re-read the next descriptor after the guarded callback returns. The
  * pinned rev 42 STA uses a 128-byte D11 header on this management queue. */
 static bool link_frame(unsigned seq) {
@@ -140,7 +179,9 @@ static bool link_frame(unsigned seq) {
     l->check=2;
     struct buffer *b=NULL;
     for(unsigned i=0;i<MAX_BUFFERS;i++)if(buffers[i].tx_sequence==seq)b=&buffers[i];
-    if(!b || b->direction!=1 || !b->pkt || b->pkt->next || b->mapping.length<152 ||
+    bool bar=bar_window(l);
+    if(!b || b->direction!=1 || !b->pkt || b->pkt->next ||
+       (bar?b->mapping.length!=STA_BAR_BYTES:b->mapping.length<152) ||
        b->mapping.length>2048 || !inside(b->mapping.pa,bus->physical,bus->capacity,b->mapping.length))return false;
     l->length=b->mapping.length;
     const volatile uint32_t *desc=(const void *)(bus->pool+(base-bus->physical)+slot*16);
@@ -154,6 +195,10 @@ static bool link_frame(unsigned seq) {
     unsigned n=l->length-l->header;
     l->kind=f[0];
     link_tx_header(f,false);
+    if(bar) {
+        l->check=5;
+        return proof_bar(f,seq);
+    }
     if(l->sending) {
         l->check=5;
         if(l->ba_seq==seq || f[0]==0xd0)return proof_addba(f,n,seq);
@@ -231,7 +276,7 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
     l->width=l->primary=l->live_spec=l->spec_error=0;
     if(first[2])return CHANNEL_MISMATCH;
     if(first[0]==161) {
-        if(l->sending) {
+        if(l->sending || l->kind==0x84) {
             unsigned bytes=bus->hold->length-bus->hold->header;
             if(l->header_flags || l->tx_spec!=0xd0a1 || l->probe_spec!=l->tx_spec ||
                (l->probe_bytes!=bytes && l->probe_bytes!=bytes+4) ||
@@ -310,6 +355,7 @@ static bool link_commit(volatile uint32_t *d) {
         }
         if(l->sending && l->kind==0xd0)l->ba_sent++;
         else if(l->sending)l->m2++;
+        else if(l->kind==0x84)l->bar_sent++;
         else if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;
         else if(!l->kind)l->assoc++;

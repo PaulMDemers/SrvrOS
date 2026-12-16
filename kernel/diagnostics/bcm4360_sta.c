@@ -389,6 +389,15 @@ static bool awaiting_proof_data(const struct sta_link *l) {
         l->ba_check==4 && !l->ba_sent && !l->m2 && bus->hold->phase==2;
 }
 
+/* Only the receive service for this ADDBA/M2 exchange may propose a
+ * short control packet. Mapping it does not move the hardware producer. */
+static bool bar_window(const struct sta_link *l) {
+    return bus->proof && l && l->stage==8 && l->proof_step==5 &&
+        !l->sending && !l->blocked_stage && l->associated && bus->hold->phase==2 &&
+        l->ba_sent==1 && l->m2==1 && l->ba_tid==l->m2_tid && !l->bar_sent &&
+        l->published==l->ba_seq+1 && l->finished==l->published;
+}
+
 /* No DMA address may point outside a live packet's own data area. The
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
@@ -396,7 +405,8 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     bool tx=dir==1 && servicing && holding();
     if(dir==1 && bus->hold && !tx) { refuse(BAD_MAP,n);return 0; }
     bool follow=tx && bus->link && bus->link->stage && bus->link->published;
-    if(follow && bus->link->associated && !bus->link->sending && bus->hold->phase!=3) {
+    if(follow && bus->link->associated && !bus->link->sending && bus->hold->phase!=3 &&
+       !(n==STA_BAR_BYTES && !firing && bar_window(bus->link) && !bus->link->bar_seq)) {
         refuse(BAD_QUEUE,n);return 0;
     }
     if(tx && (bus->hold->phase>(follow?3u:2u) || result->refused || !bus->scan->live_peer ||

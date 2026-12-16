@@ -2047,8 +2047,26 @@ channel check and release per additional frame. Without ADDBA, require
 zero sequence, check, tid, window and sent fields and at most 13 TX
 packets. With ADDBA, require sequence equal to probes plus authentication
 and association requests plus one, `check=4`, `sent=1`, and `tid` equal
-to `m2_tid` in 0 through 7. Count up to 14 TX packets. Both releases
-must precede verification, even if message 3 arrived earlier.
+to `m2_tid` in 0 through 7. Count up to 14 TX packets before any
+Block Ack Request (BAR).
+
+Builds reporting `bar_sequence` can send one additional 20-byte BAR
+on queue 3, taking the maximum to 15 TX packets. Require the peer's
+ADDBA response with valid FCS, matching addresses and dialog token,
+success status, immediate policy, same traffic identifier and a window
+of 1 through the requested size. A published BAR requires `reply=5`,
+`check=6`, a sequence two after the outgoing ADDBA request, an advance
+smaller than the negotiated window and `sent=1 released=1`. The advance
+uses 12-bit sequence arithmetic. Require zero BAR sequence, check,
+advance, sent and released fields when no BAR was proposed. The driver
+must wait for all releases before verifying message 3, even if it
+arrived in the same interrupt as the setup response.
+
+On failure, reply steps 1 through 4 identify token, status, policy or
+traffic identifier, and window checks. BAR checks 1 through 5 identify
+frame type or queue, addresses, control bits, missing setup response
+and sequence checks. Never use packet length alone to identify a BAR.
+
 Only queue 3 and the recorded response queue may have used
 heads. Check the per-queue completions when they differ. Require
 `proof_step=7 rx_result=1 m2=1`, queue 0 through 3, kind 8 with 153

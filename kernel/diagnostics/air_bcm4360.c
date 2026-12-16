@@ -400,14 +400,17 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
-                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->m2 &&
+                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2 &&
                     l->queued==total && l->published==total && l->finished==total && l->freed==total &&
                     (!l->leave || l->leave_released) &&
-                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->m2==total;
+                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2==total;
                 phase=passed?"associated":"association-incomplete";
                 if(prove_mode) {
                     passed=passed && ((!l->ba_seq && !l->ba_check && !l->ba_sent) ||
                         (l->ba_seq && l->ba_check==4 && l->ba_sent==1)) &&
+                        ((!l->bar_seq && !l->bar_check && !l->bar_sent) ||
+                         (l->ba_sent && l->ba_reply==5 && l->bar_sent==1 && l->bar_released &&
+                          l->bar_seq==l->ba_seq+2 && l->bar_check==6)) &&
                         l->m1 && l->m2==1 && l->m2_released && l->m3 &&
                         l->verified && l->proof_step==7 && proof_erased;
                     phase=passed?"peer-verified":"proof-incomplete";
@@ -555,6 +558,8 @@ void air_bcm4360_result(void) {
                         if(prove_mode) {
                             console_printf("air-bcm4360: ba_sequence=%u check=%u tid=%u window=%u sent=%u m2_tid=%u\n",
                                 U(l->ba_seq),U(l->ba_check),U(l->ba_tid),U(l->ba_window),U(l->ba_sent),U(l->m2_tid));
+                            console_printf("air-bcm4360: bar_sequence=%u check=%u reply=%u window=%u advance=%u sent=%u released=%u\n",
+                                U(l->bar_seq),U(l->bar_check),U(l->ba_reply),U(l->ba_accepted),U(l->bar_advance),U(l->bar_sent),U(l->bar_released));
                             console_printf("air-bcm4360: proof_step=%u rx_result=%u m2=%u queue=%u kind=%x length=%u check=%u polls=%u\n",
                                 U(l->proof_step),U(l->proof_error),U(l->m2),U(l->m2_queue),U(l->m2_kind),U(l->m2_length),U(l->m2_check),U(l->m2_polls));
                             console_printf("air-bcm4360: proof_released=%u m3=%u verified=%u erased=%u installed=0\n",

@@ -316,16 +316,26 @@ bus mastering. There were zero mappings, zero transmissions and a
 clean detach. SrvrOS cleared the proof state. Ubuntu recovered wl on
 5805 MHz. This run did not test the password.
 
-The earlier action frame's length fits an ADDBA request. The receipt
-lacks the category and action code. The next trial handles the request
-and its matching QoS WPA2 response in one STA callback without relying
-on either unsupported control. It checks both descriptors before
-transmitting either, including when both occupy queue 3. It must
-verify message 3 and disconnect before reporting success. No key
-installation, IP traffic or ordinary Home integration yet. Keep the
-tested `4c6372139` baseline and companion pins for comparison. Recheck
-shared boot, USB, filesystem and device changes through `fef6d69cf`
-before merging.
+Release `ca552a32653bf149` from `58b60da42` confirmed the extra
+action frame was an immediate ADDBA request. The Air associated,
+received WPA2 message 1 and transmitted the ADDBA request and the
+155-byte QoS message 2 on queue 3. Both used traffic identifier 7.
+The requested block-ack window was 64. The hardware reader advanced
+over all six transmissions. The first interrupt after message 2
+triggered a 148-byte mapping request, refused before publication.
+The length fits a Block Ack Request (BAR). The log cannot establish
+its contents. WPA2 message 3, in-session release, disconnect and
+policy restoration remain unconfirmed. The driver cleared the proof
+state, stopped RX, fenced PCI and retired all 482 RX and six TX
+mappings. Ubuntu recovered wl on 5805 MHz.
+
+The next trial checks the peer's ADDBA response independently and
+allows one matching compressed BAR. It must verify message 3 only
+after all transmitted frames are released, then disconnect and restore
+the station. No key installation, IP traffic or ordinary Home integration
+yet. Keep the tested `4c6372139` baseline and companion pins for
+comparison. Recheck shared boot, USB, filesystem and device changes
+through `64dce9ecf` before merging.
 
 ## USB hot-plug and removable media
 
