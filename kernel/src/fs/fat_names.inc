@@ -145,7 +145,9 @@ static unsigned allocate_directory(struct volume *v,const struct entry *parent) 
     unsigned c=2;
     while(c<=v->g.clusters+1 && link_at(v,c)) c++;
     if(c>v->g.clusters+1) return 0;
-    uint8_t block[512]={0};
+    /* The commit header is unused until all new clusters are initialized. */
+    uint8_t *block=v->journal->header;
+    journal_zero(block,v->g.sector);
     if(parent) {
         for(unsigned i=0;i<2;i++) {
             uint8_t *d=block+i*32;
@@ -154,8 +156,8 @@ static unsigned allocate_directory(struct volume *v,const struct entry *parent) 
             put_first(v,d,i?(parent->parent?parent->first:0):c);
         }
     }
-    for(unsigned i=0;i<v->g.unit;i+=512) {
-        if(!store_data(v,offset(v,c)+i,block,512)) return 0;
+    for(unsigned i=0;i<v->g.unit;i+=v->g.sector) {
+        if(!store_data(v,offset(v,c)+i,block,v->g.sector)) return 0;
         if(!i && parent) for(unsigned j=0;j<64;j++) block[j]=0;
     }
     set_link(v,c,end_marker(v));v->free--;

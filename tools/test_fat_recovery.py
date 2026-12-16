@@ -10,9 +10,14 @@ from mk_journal_fat import create_image
 from test_fat import run
 
 
-def fixture(image, bits, ordinary=False):
+def fixture(image, bits, ordinary=False, sector=512, copies=2):
     kib = {12: 1440, 16: 16384, 32: 40960}[bits]
-    if ordinary:
+    if (sector, copies) != (512, 2):
+        assert ordinary
+        kib = {12: 2048, 16: 8192, 32: 69632}[bits]*sector//1024
+        run("mkfs.fat", "-C", "-F", str(bits), "-f", str(copies), "-S", str(sector),
+            "-s", "1", str(image), str(kib))
+    elif ordinary:
         run("mkfs.fat", "-C", "-F", str(bits), str(image), str(kib))
     else:
         create_image(image, bits, kib)
@@ -60,22 +65,24 @@ def locator(image):
         b = f.read(512)
     if b[3:11] == b"SRVRJ001":
         return 9 * 512
+    sector = int.from_bytes(b[11:13], "little")
     spc = b[13]
     total = int.from_bytes(b[19:21], "little") or int.from_bytes(b[32:36], "little")
     size = int.from_bytes(b[22:24], "little") or int.from_bytes(b[36:40], "little")
-    data = int.from_bytes(b[14:16], "little") + b[16]*size + (int.from_bytes(b[17:19], "little")+15)//16
-    return 512 * (data + ((total-data)//spc-1)*spc)
+    roots = int.from_bytes(b[17:19], "little")*32
+    data = int.from_bytes(b[14:16], "little") + b[16]*size + (roots+sector-1)//sector
+    return sector * (data + ((total-data)//spc-1)*spc)
 
 
-def scratch_corruptions(pending, marker):
-    index = struct.unpack_from("<I", pending, marker+28)[0]*512
-    for offset in (marker+16, marker+28, index, index+512):
+def scratch_corruptions(pending, marker, sector):
+    index = struct.unpack_from("<I", pending, marker+28)[0]*sector
+    for offset in (marker+16, marker+28, marker+sector-1, index, index+sector, index+2*sector-1):
         bad = bytearray(pending)
         bad[offset] ^= 1
         yield bad
     # CRC-consistent redirected extent into the boot sector.
     bad = bytearray(pending)
-    for h in (marker, marker+256):
+    for h in (marker, marker+sector//2):
         struct.pack_into("<I", bad, h+28, 0)
         struct.pack_into("<I", bad, h+252, zlib.crc32(bad[h:h+252]))
     yield bad
@@ -156,29 +163,32 @@ def check_space(driver, folder, bits):
     print(f"fat{bits} full disk, alternate locator and fragmented journal PASS", flush=True)
 
 
-def check(driver, folder, bits, ordinary):
+def check(driver, folder, bits, ordinary, sector=512, copies=2):
     label = "ordinary" if ordinary else "reserved"
+    extended = (sector, copies) != (512, 2)
+    if extended:
+        label = f"{sector}B-{copies}fat"
     image = folder / f"fat{bits}-{label}.img"
-    fixture(image, bits, ordinary)
+    fixture(image, bits, ordinary, sector, copies)
     position = locator(image)
     # Leave five slots after the two dot entries, the two-slot directory
     # and three-slot file. A 255-byte move now has to extend every variant.
     with image.open("rb") as f:
-        slots = f.read(14)[13] * 16
+        slots = f.read(14)[13] * sector//32
     empty = folder / "empty"
     empty.write_bytes(b"")
     for i in range(slots-12):
         run("mcopy", "-i", image, empty, f"::NEST/X{i:06d}")
     # Home sectors and journal body are near the beginning of the
     # fixture. An ordinary image also uses the last cluster as locator.
-    prefix = min(image.stat().st_size, 2*1024*1024)
+    prefix = min(image.stat().st_size, (1024 if bits==32 else 256)*1024)
     marker = min(prefix, position)
     def snapshot():
         with image.open("rb") as f:
             data = f.read(prefix)
             if position >= prefix:
                 f.seek(position)
-                data += f.read(512)
+                data += f.read(sector)
             return data
 
     def restore(data):
@@ -190,8 +200,9 @@ def check(driver, folder, bits, ordinary):
 
     baseline = snapshot()
 
-    def attempt(mode, fault="none", at=0, status=0):
-        result = subprocess.run([driver, image, f"fat{bits}", mode, op, fault, str(at)], stdout=subprocess.PIPE)
+    def attempt(mode, fault="none", at=0, status=0, block=sector):
+        result = subprocess.run([driver, image, f"fat{bits}", mode, op, fault, str(at), str(block)],
+                                stdout=subprocess.PIPE)
         assert result.returncode == status, (bits, op, mode, fault, at, result.returncode)
         if not status:
             return tuple(map(int, result.stdout.split()))
@@ -203,13 +214,42 @@ def check(driver, folder, bits, ordinary):
         writes, flushes, recovered = attempt("recover")
         assert visible == recovered
         clean = snapshot()
-        assert not any(clean[marker:marker+512])
+        assert not any(clean[marker:marker+sector])
         assert attempt("recover") == (0, 0, recovered)
         assert snapshot() == clean
         run("fsck.fat", "-n", image)
         return writes, flushes, recovered
 
-    for op in ("replace", "rename", "growth", "move", "write", "mkdir", "delete"):
+    op = "replace"
+    if extended:
+        # A device block must not straddle logical sectors.
+        attempt("reject", block=sector*2)
+        assert snapshot() == baseline
+        if bits == 32:
+            # A real single FAT may select table zero explicitly. A pair
+            # with mirroring disabled must never become a single-FAT writer.
+            selected = bytearray(baseline)
+            for boot in (0, 6*sector):
+                struct.pack_into("<H", selected, boot+40, 0x80)
+            restore(selected)
+            attempt("txn" if copies == 1 else "reject")
+            if copies == 1:
+                assert verify() == (0, 0, 1)
+            else:
+                assert snapshot() == selected
+            restore(baseline)
+            if sector > 512:
+                damaged = bytearray(baseline)
+                damaged[7*sector-1] ^= 1
+                restore(damaged)
+                attempt("reject")
+                assert snapshot() == damaged
+                restore(baseline)
+
+    operations = ("replace", "rename", "growth", "move", "write", "mkdir", "delete")
+    if extended and (sector, copies) != (4096, 1):
+        operations = ("replace", "growth")
+    for op in operations:
         restore(baseline)
         writes, flushes, _ = attempt("txn")
         assert verify() == (0, 0, 1)
@@ -220,13 +260,13 @@ def check(driver, folder, bits, ordinary):
             restore(baseline)
             attempt("txn", fault, at, status)
             interrupted = snapshot()
-            if pending is None and any(interrupted[marker:marker+512]):
+            if pending is None and any(interrupted[marker:marker+sector]):
                 pending = interrupted
             _, _, committed = verify()
             if committed:
                 assert snapshot() == complete, (bits, op, fault, at)
             else:
-                assert not any(interrupted[marker:marker+512])
+                assert not any(interrupted[marker:marker+sector])
             count += 1
         assert pending is not None
         restore(pending)
@@ -237,15 +277,27 @@ def check(driver, folder, bits, ordinary):
             attempt("recover", fault, at, status)
             assert verify()[2] and snapshot() == complete
             count += 1
+        if op == "replace" and sector > 512:
+            # Either 512-byte block containing a marker copy can survive.
+            # Replay on a smaller device block size than the original writer.
+            for offset in (0, sector//2):
+                mixed = bytearray(pending)
+                mixed[marker+offset:marker+offset+512] = bytes(512)
+                restore(mixed)
+                assert attempt("read", block=512) == (0, 0, 1) and snapshot() == mixed
+                assert attempt("recover", block=512)[2] and snapshot() == complete
+                count += 1
         if op == "replace":
-            for damaged in (scratch_corruptions(pending, marker) if ordinary else corruptions(pending)):
+            for damaged in (scratch_corruptions(pending, marker, sector) if ordinary else corruptions(pending)):
                 restore(damaged)
                 attempt("reject")
                 assert snapshot() == damaged
         print(f"fat{bits} {label} {op}: {count} interruption and replay cases PASS", flush=True)
     with image.open("rb") as f:
         f.seek(prefix)
-        assert not any(f.read())
+        while chunk := f.read(1024*1024):
+            assert chunk.count(0) == len(chunk)
+    image.unlink()
 
 
 if __name__ == "__main__":
@@ -258,3 +310,8 @@ if __name__ == "__main__":
                 check(args.driver, Path(tmp), width, ordinary)
                 if ordinary:
                     check_space(args.driver, Path(tmp), width)
+        for sector in (512, 1024, 2048, 4096):
+            for copies in (1, 2):
+                if (sector, copies) != (512, 2):
+                    for width in (12, 16, 32):
+                        check(args.driver, Path(tmp), width, True, sector, copies)
