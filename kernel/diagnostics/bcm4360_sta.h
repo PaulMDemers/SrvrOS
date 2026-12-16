@@ -161,6 +161,7 @@ struct sta_result {
     unsigned irq_mask,stopped_reader;
     unsigned rounds,dpc_calls,processed,consumed,refill_requests,refill_target,refilled,live_tail;
     unsigned first_count,first_refill,service_gate,service_ticks;
+    unsigned idle_requests,idle_suppressed,idle_value,idle_readback,idle_refilled;
     unsigned ring_slots,ring_bytes,recycled,cached_peak,timer_calls,elapsed_us;
     unsigned timer_requests,timer_repeats,timer_value,timer_expected,timer_readback,timer_refilled,timer_mac;
     unsigned filter_refreshes,timer_return;

@@ -458,6 +458,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                     if(lease.requested) {
                         passed=passed && lease.configured && lease.cleared && lease.retired &&
                             !l->data_fault && l->data_tx==l->data_released &&
+                            radio_result.idle_requests==radio_result.idle_suppressed &&
+                            radio_result.idle_suppressed<=l->tx_only &&
                             l->data_rx==l->protected_checked+l->data_pending+l->data_drops &&
                             l->data_rx<=l->protected_rx && l->data_peak<=STA_DATA_RX &&
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
@@ -557,6 +559,8 @@ void air_bcm4360_result(void) {
             console_printf("air-bcm4360: rounds=%u dpc=%u processed=%u consumed=%u requests=%u target=%x refilled=%u live_tail=%x\n",
                 U(x->rounds),U(x->dpc_calls),U(x->processed),U(x->consumed),U(x->refill_requests),
                 U(x->refill_target),U(x->refilled),U(x->live_tail));
+            console_printf("air-bcm4360: idle_refills=%u suppressed=%u value=%x readback=%x at_refill=%u\n",
+                U(x->idle_requests),U(x->idle_suppressed),U(x->idle_value),U(x->idle_readback),U(x->idle_refilled));
             console_printf("air-bcm4360: first_count=%u first_refill=%u service_gate=%u more=%u service_ticks=%u\n",
                 U(x->first_count),U(x->first_refill),U(x->service_gate),U(x->service_more),U(x->service_ticks));
             console_printf("air-bcm4360: ring_slots=%u available_bytes=%u recycled=%u cache_peak=%u timer_calls=%u elapsed_us=%u\n",

@@ -2292,6 +2292,23 @@ allocation failure, same-thread service, starvation and a dropped reset
 completion. It checks that a stopped worker parks without polling again.
 Physical evidence is required for real scheduler and interrupt behavior.
 
+An `idle_refills` build also checks the RX producer when STA requests
+a refill during link service with no new completion or buffer consumed.
+Allow one request per such service only if the full address equals the
+previous target. Check the live register against the full address or
+its low 16 bits, the reader against the posted window, and all 256 live
+descriptors against the current mappings. Never publish the repeat.
+Count these requests separately from watchdog repeats and require
+`suppressed` to equal `idle_refills`. The count cannot exceed the
+number of link services without RX consumption. Total requests must
+cover both real refill rounds and suppressed requests. A zero count
+does not exercise the fix on hardware.
+
+The host model separates the DNS response from its TX completion and
+checks full and 16-bit readback, then tests a repeat during scheduled
+TCP service. It refuses stale, advanced, wrong-high-word or multiple
+requests, a changed descriptor and a reader rewind.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

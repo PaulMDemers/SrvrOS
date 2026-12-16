@@ -423,12 +423,26 @@ disconnect confirmed. All 609 RX and 19 TX mappings were released, with
 no packets or allocations left. Ubuntu recovered wl and confirmed
 removal of the temporary credential record.
 
-The next trial hands TCP service to the ordinary scheduled network
-worker on the same provider and checks worker shutdown before removing
-keys or releasing the radio. Scope includes the Air provider, network
-client and local return checks. Home and companion pins are unchanged.
-Keep the tested `4c6372139` baseline. Review changes through `e04eadaa9`
-in shared startup, boot, USB, filesystem and device code before merging.
+Release `e746ab4c333f2801` from `3a7776e14` stopped during DNS before
+the scheduled network worker started. WPA2, DHCP and gateway ARP passed.
+All four protected transmissions were released. The driver rejected a
+receive update at service gate 2. The reader, consumption and refill
+counts all stood at 256 with 246 rounds, 247 refill requests and an
+unchanged full producer matching the hardware readback. The client
+cleared IPv4 and retired the provider. The radio was fenced with all
+512 RX and 13 TX mappings released. One packet and 538 allocated bytes
+remained charged at the fence. Disconnect was unconfirmed. Ubuntu
+recovered wl and confirmed removal of the wrapped input.
+
+A simulated TX completion with a repeated receive request before the
+DNS reply reproduced the stage 8 fault and refusal detail `0x505`.
+The next [scheduled TCP trial](../testing.md#air-bcm4360-scheduled-tcp)
+verifies idle requests without rewriting the hardware producer. Check
+the new counters and require a distinct worker, matching TCP delivery
+totals and clean shutdown. Scope is the Air queue guard, host model
+and return checks. Home and companion pins are unchanged. Keep the
+tested `4c6372139` baseline and review shared startup, boot, USB,
+filesystem and device changes through `6fd6a369d` before merging.
 
 ## USB hot-plug and removable media
 

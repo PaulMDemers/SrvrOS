@@ -1330,7 +1330,7 @@ int bcm4360_rx_service(void *core) {
 /* Only the owner can publish a verified replacement span. */
 static bool replenish(volatile uint32_t *d) {
     struct sta_result *r=result;
-    unsigned previous=r->refill_requests;
+    unsigned previous=r->refill_requests,prior_target=r->refill_target;
     struct sta_link *l=holding()?bus->link:NULL;
     unsigned before=r->processed,dpcs=r->dpc_calls;
     if(r->completed>MAX_CONSUMED || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
@@ -1353,14 +1353,28 @@ static bool replenish(volatile uint32_t *d) {
     if(l && l->stage) {
         l->services++;
         l->processed+=r->processed-before;
-        if(r->consumed==r->refilled && r->completed==r->consumed && r->refill_requests==previous) {
-            /* Interrupt contained only TX status. No RX advance is due. */
+        if(r->consumed==r->refilled && r->completed==r->consumed) {
+            /* STA can request an unchanged full RX producer when TX
+             * status races an RX interrupt. No buffer was consumed.
+             * Never publish here, even if the request is identical. */
+            unsigned repeats=r->refill_requests-previous,done;
+            if(repeats) {
+                r->idle_requests+=repeats;
+                r->idle_value=r->refill_target;
+                r->idle_readback=d[0x224/4];
+                r->idle_refilled=r->refilled;
+                if(repeats!=1 || r->idle_value!=prior_target ||
+                   (r->idle_readback!=prior_target && r->idle_readback!=(prior_target&0xffff)) ||
+                   !reader_count(d[0x230/4],&done))return false;
+            }
+            if(!live_queue(d) || !valid_span(r->initial_base,prior_target,r->refilled) ||
+               !keep_listening(d,d[MAC_CTL],&bus->scan->refreshes,true))return false;
+            r->idle_suppressed+=repeats;
             r->dpc_calls=dpcs;
             r->processed=before;
             l->tx_only++;
             r->service_gate=6;
-            return live_queue(d) && valid_span(r->initial_base,r->refill_target,r->refilled) &&
-                keep_listening(d,d[MAC_CTL],&bus->scan->refreshes,true);
+            return true;
         }
         if(r->processed-before<r->consumed-r->refilled)return false;
         r->processed=before+(r->consumed-r->refilled);

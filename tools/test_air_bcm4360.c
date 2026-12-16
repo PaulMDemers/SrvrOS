@@ -74,6 +74,12 @@ static bool lease_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbarlease";
     return !strncmp(scenario,prefix,sizeof prefix-1);
 }
+static bool repeat_refill_case(void) {
+    const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbarleaserefill";
+    return !strncmp(scenario,prefix,sizeof prefix-1);
+}
+static bool waiting_dns;
+static unsigned repeated_tail,repeated_at;
 static bool rxba_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbarleaserxba";
     return !strncmp(scenario,prefix,sizeof prefix-1);
@@ -216,7 +222,10 @@ static void link_device(uint32_t *regs) {
             regs[MAC_IRQ]=regs[0x12c/4]=0x80;
             return;
         }
-        if(l->associated && IS("rxscanfocustxprobelinkleavelate") && l->listen_polls==3) {
+        if(waiting_dns) {
+            assert(l->data_mode && !l->sending && l->data_released==4);
+            assert(radio_result.refilled==repeated_at && regs[0x224/4]==repeated_tail);
+        } else if(l->associated && IS("rxscanfocustxprobelinkleavelate") && l->listen_polls==3) {
             assert(proposal.phase==2 && !l->eapol);
         } else if(!delayed || !l->tx_only)return;
         delayed=false;
@@ -271,7 +280,11 @@ static void link_device(uint32_t *regs) {
     memcpy(f+4,scan.station,6);memcpy(f+10,live_join.peer.aa,6);memcpy(f+16,live_join.peer.aa,6);
     if(IS("rxscanfocustxprobelinkpeer"))f[16]^=1;
     unsigned length=30;
-    if(wire_case() && l->kind==0x84) {
+    if(waiting_dns) {
+        waiting_dns=false;
+        length=sizeof lease_answer;
+        memcpy(f,lease_answer,length);
+    } else if(wire_case() && l->kind==0x84) {
         unsigned h=PROOF("pairbarwireplain")?24:26;
         const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
         f[0]=h==26?0x88:8;f[1]=2;
@@ -371,6 +384,15 @@ static void link_device(uint32_t *regs) {
             assert(l->data_length==sizeof lease_query);
             if(attempt==3)assert(!memcmp(tx,routed?lease_external:lease_query,sizeof lease_query));
             if(attempt==4)assert(!memcmp(tx,lease_retry,sizeof lease_retry));
+            if(attempt==3 && repeat_refill_case() && !PROOF("pairbarleaserefillworker")) {
+                /* A TX status and RX interrupt precede the DNS frame.
+                 * STA asks to refill without consuming a descriptor. */
+                waiting_dns=true;
+                regs[MAC_IRQ]=0xc000;
+                regs[RX_IRQ]=0x10000;
+                regs[0x12c/4]=0x8000;
+                return;
+            }
             if(attempt>3 && !PROOF("pairbarleasednsretry")) {
                 regs[MAC_IRQ]=regs[0x12c/4]=0x80;
                 return;
@@ -500,6 +522,10 @@ bool timer_delay_us(uint64_t n) {
         uint32_t *regs=(void *)(bars+(REG-RAM));
         if(n==100 && probe_case() && probe_result.sent) {
             simulated_us+=100;
+            if(PROOF("pairbarleaserefilllow") || PROOF("pairbarleaserefillworker")) {
+                assert(regs[0x224/4]==radio_result.live_tail);
+                radio_result.live_tail=regs[0x224/4]&=0xffff;
+            }
             if(link_result.stage)link_device(regs);
             else probe_device(regs);
             return true;
@@ -1349,6 +1375,20 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
             }
         }
     }
+    if(linking && (waiting_dns || (PROOF("pairbarleaserefillworker") && lease.worker &&
+                                  lease.acks==1 && !lease.get && !received))) {
+        assert(!received && !outgoing && radio_result.live_tail==old);
+        repeated_tail=old;
+        repeated_at=radio_result.refilled;
+        unsigned value=radio_result.refill_target;
+        if(PROOF("pairbarleaserefilladvance"))value+=16;
+        if(PROOF("pairbarleaserefillstale"))value-=16;
+        if(PROOF("pairbarleaserefillhigh"))value^=0x10000;
+        if(PROOF("pairbarleaserefillmixed"))osl_writel(old+16,regs+0x224/4);
+        osl_writel(value,regs+0x224/4);
+        if(PROOF("pairbarleaserefilldesc"))descriptors[4*(repeated_at%model_slots())+2]^=16;
+        if(PROOF("pairbarleaserefillreader"))regs[0x230/4]-=16;
+    }
     if(received && !IS("rxlivemissing"))
         osl_writel(ring_pa+16*((256+radio_result.consumed)%model_slots())+
             IS("rxlivewrong")+(IS("rxwrapwrong") && radio_result.consumed==256?16:0),regs+0x224/4);
@@ -1729,7 +1769,8 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(proof_case()) {
-        bool ok=peer_early() || (rxba_case() && peer_tid()) || PROOF("pairbarleaserxba") || PROOF("pairbarleasemax") || PROOF("pairbarleasegateway") || PROOF("pairbarleasednsretry") || PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||
+        bool ok=PROOF("pairbarleaserefill") || PROOF("pairbarleaserefilllow") ||
+                PROOF("pairbarleaserefillworker") || peer_early() || (rxba_case() && peer_tid()) || PROOF("pairbarleaserxba") || PROOF("pairbarleasemax") || PROOF("pairbarleasegateway") || PROOF("pairbarleasednsretry") || PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||
                 PROOF("pair") || PROOF("pairshared") || PROOF("pairreverse") || PROOF("pairlate") ||
                 PROOF("pairbar") || PROOF("pairbarsame") || PROOF("pairbarwrap") ||
                 PROOF("pairbarrsne") || PROOF("pairbarrsneshort") || PROOF("pairbarrsnelong") ||
@@ -1758,7 +1799,7 @@ int main(int argc,char **argv) {
                 assert(lease.stopped && !eligible(NULL) && !lease.dispatch && !running_service);
                 run_service(2);
             }
-            assert(lease.configured==(ok || failed_http || failed_dns || failed_worker || rxba_case()) && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
+            assert(lease.configured==(ok || repeat_refill_case() || failed_http || failed_dns || failed_worker || rxba_case()) && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
             if(PROOF("pairbarleasestall")) {
                 assert(pump_abandoned && l->data_fault && !l->data_tx && !l->data_released && !stops);
                 assert(l->published==l->finished+1 && !lease.ack && !lease.offer);
@@ -1770,6 +1811,13 @@ int main(int argc,char **argv) {
                 unsigned n=PROOF("pairbarleasemax")?7:rx;
                 unsigned queries=n-lease.discover-2;
                 assert(lease.worker && lease.stopped && lease.service==2 && lease.supervisor==1);
+                if(repeat_refill_case()) {
+                    assert(!waiting_dns && radio_result.idle_requests==1 && radio_result.idle_suppressed==1);
+                    unsigned expected=ring_pa+16*((POSTED+repeated_at)%model_slots());
+                    assert(radio_result.idle_refilled==repeated_at && radio_result.idle_value==expected);
+                    assert(repeated_tail==(PROOF("pairbarleaserefill")?expected:(expected&0xffff)));
+                    assert(radio_result.idle_readback==repeated_tail && radio_result.refilled>repeated_at);
+                }
                 assert(lease.turns>=6 && lease.packets==3);
                 assert(lease.http_status==200 && lease.http_end==NET_HTTP_ANSWER && lease.http_resolved);
                 assert(lease.syn==1 && lease.get==1 && lease.acks==3 && lease.reset==1 && lease.tcp_rx==3);
@@ -1804,6 +1852,12 @@ int main(int argc,char **argv) {
                     assert(l->rxba_check==5 && l->queued==l->published+1 && l->finished==l->published);
                 } else assert(l->rxba_mapped==1 && l->blocked_stage==8);
                 assert(l->rxba_type==(PROOF("pairbarleaserxbaaction")?1u:2u));
+            } else if(repeat_refill_case()) {
+                assert(lease.queries==1 && !lease.answer && !lease.worker && lease.cleared && l->data_fault);
+                assert(radio_result.refilled==repeated_at && radio_result.live_tail==repeated_tail);
+                assert(radio_result.idle_requests==1u+PROOF("pairbarleaserefillmixed"));
+                assert(!radio_result.idle_suppressed && radio_result.fenced);
+                assert(radio_result.consumed==repeated_at && radio_result.service_gate==2 && !l->leave);
             } else if(failed_worker) {
                 assert(lease.cleared && !lease.http_status && !lease.service && !lease.packets && !lease.get);
                 if(PROOF("pairbarleaseworkerspawn"))assert(!lease.worker && !lease.syn && !l->data_fault);
