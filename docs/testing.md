@@ -1764,19 +1764,34 @@ Check the first 32 bytes of each of the four TX descriptor queues before
 enabling DMA and after fencing. Require four distinct coherent allocations
 separate from the main RX ring, enough room for two descriptors and all
 eight words zero in each. The minimum available bytes describe allocation
-space only. Require `station_identity=3`, infrastructure mode and open
-system authentication before and after the policy check. Verify a stable
-unicast station address distinct from the AP.
+space only. Older focused builds required `station_identity=3` and
+combined three query outcomes into one error field.
 
-After retirement, parse the two lists independently. Require an exact
-SSID match on the configured channel, no conflicting advertisements,
-and a supported RSN element that fits the WPA2 handshake peer. Pick the
-strongest eligible filtered result. The wildcard list may omit that AP
-but any matching BSSID must agree. Require `join_prepared=1`. Test the
-50-byte single-channel request against the local STA 6.30
-`wl_join_params_t` layout, excluding tail padding. Erase both lists,
-the station address and the request without calling SET_SSID. This
-test cannot establish association or authentication.
+For builds with `station_samples`, configure infrastructure mode and
+open system 802.11 authentication with bus mastering off. Both setters
+must succeed. Use the pinned AMD64 `wlc_pub.h` prefix and verify pool
+bounds, owner, unit and D11 revision. Require three stable unicast
+address samples before, during and after the WPA2 PSK/AES trial.
+`station_identity=7` requires all three samples. In `sources`, bits 0
+through 3 describe successful GET_INFRA, GET_AUTH, named auth and
+cur_etheraddr reads. Check each return code separately. Only -23
+(unsupported) permits a missing optional read. Require at least one
+authentication getter, agreement among supported reads, and the same
+source mask on each pass. The public address is mandatory. A successful
+infrastructure setter establishes the configured mode when its legacy
+getter is missing. The mode alone cannot establish an association.
+
+Use only CPU-owned copies of both lists for the live preparation.
+Require an exact SSID match on the configured channel, no conflicting
+advertisements, and a supported RSN element that fits the WPA2 handshake
+peer. Pick the strongest eligible filtered result. The wildcard list
+may omit that AP but any matching BSSID must agree. Require
+`live_peer=1` with the policy installed. After retirement, independently
+rebuild and compare both addresses, RSN element and 50-byte request.
+Require `join_prepared=1`. Check the local STA 6.30 `wl_join_params_t`
+layout without tail padding. Erase both lists, the station address and
+the request without calling SET_SSID. Only the retired owner may publish
+the read-only list.
 
 Keep a private copy of the first eight completions before processing.
 Stop RX, fence PCI, check pending transactions and restore MAC control

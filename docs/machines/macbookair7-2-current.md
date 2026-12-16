@@ -196,15 +196,24 @@ was unassociated before and after applying, reading and restoring WPA2
 PSK and AES. All 344 mappings retired, with no TX. Ubuntu reconnected
 on its built-in wl interface.
 
-The next trial integrates main `4c6372139` with SrvrApps `1de274664`,
-SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. The Air6,2 and Air7,2
-board checks share the bounded SMBIOS matcher. USB and PCI trials share
-the configured Home network. The BCM4360 client runs an SSID-filtered
-passive survey before the wildcard survey, checks station identity and
-prepares a single-AP request offline. Both surveys share the receive
-deadline. The WPA2 handshake and preparation path share peer validation.
-Transmit descriptor publication, association, key exchange, IP and Home
-integration remain open.
+Release `450efac76ddc784c` from `b71bc5b50` integrates main
+`4c6372139` with SrvrApps `1de274664`, SrvrUI `4c05fc09c` and
+SrvrPorts `6c30b9a75`. The filtered passive scan found one eligible
+Home AP after 38 channel visits. The partial wildcard list held 32
+APs per band. Both checks of the four empty TX queue heads passed
+with at least 16 KiB of descriptor storage per queue. The station
+check returned -23 and did not build a join. Its single error field
+cannot identify which getter was unsupported. The WPA2 policy and
+rollback passed. All 480 RX mappings retired without TX and Ubuntu
+reconnected.
+
+The next trial uses the local STA public interface to read the active
+station address and records separate outcomes for each getter. It
+configures infrastructure mode and open system authentication before
+radio startup. Prepare the exact Home request from CPU-owned results
+during the WPA2 policy check and compare it with a second preparation
+after fencing. The trial keeps TX disabled. Association, key exchange,
+IP and Home integration remain open.
 
 ## USB hot-plug and removable media
 

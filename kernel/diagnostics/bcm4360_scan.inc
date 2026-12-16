@@ -1,10 +1,12 @@
 /* Private STA 6.30 passive discovery. The command list is closed, the
  * optional SSID filter never enables probes or transmit DMA. */
-enum { SCAN_GET_INFRA=19, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23, SCAN_GET_CHANNEL=29, SCAN_GET_PASSIVE=48, SCAN_SET_PASSIVE=49,
+enum { SCAN_GET_INFRA=19, SCAN_SET_INFRA=20, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23, SCAN_GET_CHANNEL=29, SCAN_GET_PASSIVE=48, SCAN_SET_PASSIVE=49,
        SCAN_START=50, SCAN_RESULTS=51, SCAN_GET_WSEC=133, SCAN_SET_WSEC=134,
        SCAN_GET_VAR=262, SCAN_SET_VAR=263, SCAN_NOTASSOCIATED=-17,
        STA_WPA2_PSK=0x80, STA_AES=4,
-       SCAN_SHORT=-14, SCAN_BUSY=-16, SCAN_NOTREADY=-25 };
+       SCAN_SHORT=-14, SCAN_BUSY=-16, SCAN_UNSUPPORTED=-23, SCAN_NOTREADY=-25,
+       /* Internal calls, never forwarded as ioctl numbers. */
+       STA_PUBLIC=0x10000, STA_NAMED_AUTH, STA_CONFIGURE };
 struct scan_call {
     void *iface;
     unsigned command;
@@ -12,9 +14,41 @@ struct scan_call {
     unsigned bytes;
 };
 
+/* Public AMD64 wlc_pub_t prefix from the pinned STA wlc_pub.h.
+ * Use only the active adapter's allocation and verify its backpointer
+ * and D11 revision before copying the address. */
+struct sta_public_prefix {
+    void *wlc;
+    uint8_t address[6];
+    unsigned unit,corerev;
+};
+_Static_assert(offsetof(struct sta_public_prefix,address)==8 &&
+               offsetof(struct sta_public_prefix,corerev)==20,"STA public ABI");
+
+static int public_address(const void *p,void *out) {
+    struct sta_public_prefix pub;
+    if(!inside((uintptr_t)p,(uintptr_t)bus->pool,used,sizeof pub))return 1;
+    osl_memcpy(&pub,p,sizeof pub);
+    if(pub.wlc!=controller || pub.unit || pub.corerev!=result->rev.core)return 2;
+    osl_memcpy(out,pub.address,6);
+    return 0;
+}
+
 int bcm4360_scan_service(void *ctx) {
     const struct scan_call *call=ctx;
-    if(!servicing || !firing || !controller || !call || !bus->scan)return -1;
+    if(!controller || !call || !bus->scan)return -1;
+    if(call->command==STA_CONFIGURE) {
+        if(!starting || servicing || result->step!=6 || result->active ||
+           (bus->read(4)&0x406)!=0x402)return -1;
+        bus->scan->set_infra=wlc_set(controller,SCAN_SET_INFRA,1);
+        if(result->refused || (bus->read(4)&0x406)!=0x402)return -1;
+        bus->scan->set_auth=wlc_iovar_setint(controller,"auth",0);
+        return 0;
+    }
+    if(!servicing || !firing)return -1;
+    if(call->command==STA_PUBLIC)return call->bytes==6?public_address(wlc_pub(controller),call->data):-1;
+    if(call->command==STA_NAMED_AUTH)
+        return call->bytes==4?wlc_iovar_getint(controller,"auth",call->data):-1;
     return wlc_ioctl(controller,call->command,call->data,call->bytes,call->iface);
 }
 
@@ -97,6 +131,55 @@ static bool policy_io(volatile uint32_t *d,void *iface,bool write,bool auth,
     return true;
 }
 
+static void check_station_sample(struct sta_scan *s,unsigned bit,unsigned infra,
+                                 unsigned auth,int named,const uint8_t *addr,const uint8_t *pub) {
+    s->station_samples++;
+    const unsigned errors[]={s->read_infra,s->read_auth,s->named_auth,s->read_addr};
+    unsigned sources=0;
+    for(unsigned i=0;i<4;i++) {
+        if(!errors[i])sources|=1u<<i;
+        else if(errors[i]!=(unsigned)SCAN_UNSUPPORTED && !s->station_error)s->station_error=errors[i];
+    }
+    if(!s->station_error) {
+        if(s->set_infra)s->station_error=s->set_infra;
+        else if(s->set_auth)s->station_error=s->set_auth;
+        else if(s->read_public)s->station_error=s->read_public;
+        else if(!(sources&6))s->station_error=(unsigned)SCAN_UNSUPPORTED;
+        else if((!s->read_infra && infra!=1) || (!s->read_auth && auth) ||
+                (!s->named_auth && named))s->station_error=3;
+        else if(!(pub[0]|pub[1]|pub[2]|pub[3]|pub[4]|pub[5]) || (pub[0]&1) ||
+                (!s->read_addr && osl_memcmp(pub,addr,6)))s->station_error=4;
+        else if(bit!=1 && (s->station_sources!=sources || osl_memcmp(pub,s->station,6)))s->station_error=5;
+    }
+    if(!s->station_error) {
+        if(bit==1) {
+            osl_memcpy(s->station,pub,6);
+            s->station_sources=sources;
+            s->infra=1;
+            s->auth=0;
+        }
+        s->station_ready|=bit;
+    }
+}
+
+/* Collect each result independently. A missing legacy getter is distinct
+ * from a successful but inconsistent response. Only BCME_UNSUPPORTED
+ * permits an alternate source, and the source set must remain stable. */
+static bool station_identity(volatile uint32_t *d,void *iface,unsigned bit) {
+    struct sta_scan *s=bus->scan;
+    unsigned infra=UINT32_MAX,auth=UINT32_MAX;
+    int named=-1;
+    uint8_t pub[6]={0};
+    _Alignas(4) uint8_t addr[32]="cur_etheraddr";
+    if(!guarded_query(d,iface,SCAN_GET_INFRA,&infra,4,&s->read_infra) ||
+       !guarded_query(d,iface,SCAN_GET_AUTH,&auth,4,&s->read_auth) ||
+       !guarded_query(d,iface,STA_NAMED_AUTH,&named,4,&s->named_auth) ||
+       !guarded_query(d,iface,SCAN_GET_VAR,addr,sizeof addr,&s->read_addr) ||
+       !guarded_query(d,iface,STA_PUBLIC,pub,sizeof pub,&s->read_public))return false;
+    check_station_sample(s,bit,infra,auth,named,addr,pub);
+    return true;
+}
+
 static bool station_policy(volatile uint32_t *d,void *iface) {
     struct sta_scan *s=bus->scan;
     unsigned *err=&s->policy_error,*restore=&s->restore_error;
@@ -114,6 +197,11 @@ static bool station_policy(volatile uint32_t *d,void *iface) {
            !policy_io(d,iface,false,false,STA_AES,err))return false;
         s->policy_verified=!*err;
     }
+    if(s->policy_verified && s->station_ready==1) {
+        if(!station_identity(d,iface,2))return false;
+        if(s->station_ready==3 && bus->prepare_peer)
+            s->live_peer=bus->prepare_peer();
+    }
     /* Restore both controls even if a failed write changed the device. */
     if(!policy_io(d,iface,true,false,s->prior_wsec,restore) ||
        !policy_io(d,iface,true,true,s->prior_auth,restore) ||
@@ -126,27 +214,6 @@ static bool station_policy(volatile uint32_t *d,void *iface) {
     }
     s->policy_restored=!*restore;
     return s->policy_restored;
-}
-
-/* Read the station address twice, straddling the policy trial. Do not
- * assume that the factory address is the active interface address. */
-static bool station_identity(volatile uint32_t *d,void *iface,bool confirm) {
-    struct sta_scan *s=bus->scan;
-    unsigned infra=0,auth=UINT32_MAX,rc=0;
-    _Alignas(4) uint8_t addr[32]="cur_etheraddr";
-    if(!guarded_query(d,iface,SCAN_GET_INFRA,&infra,4,&rc))return false;
-    if(!rc && !guarded_query(d,iface,SCAN_GET_AUTH,&auth,4,&rc))return false;
-    if(!rc && !guarded_query(d,iface,SCAN_GET_VAR,addr,sizeof addr,&rc))return false;
-    if(rc) { s->station_error=rc;return true; }
-    s->infra=infra;s->auth=auth;
-    unsigned any=0,diff=0;
-    for(unsigned i=0;i<6;i++) {
-        any|=addr[i];diff|=addr[i]^s->station[i];
-    }
-    if(!any || (addr[0]&1) || infra!=1 || auth!=0 || (confirm && diff))return true;
-    if(!confirm)osl_memcpy(s->station,addr,6);
-    s->station_ready|=confirm?2:1;
-    return true;
 }
 
 static bool station_queries(volatile uint32_t *d,void *iface) {
@@ -163,9 +230,9 @@ static bool station_queries(volatile uint32_t *d,void *iface) {
     s->probes++;
     if(!s->supp_error)s->readable|=4;
     if((s->readable&3)!=3)return true;
-    if(bus->focused && bus->focused->complete && !station_identity(d,iface,false))return false;
+    if(bus->focused && bus->focused->complete && !station_identity(d,iface,1))return false;
     if(!station_policy(d,iface))return false;
-    return !s->station_ready || station_identity(d,iface,true);
+    return s->station_error || !s->station_ready || station_identity(d,iface,4);
 }
 
 /* Match the local STA wrapper's 16 KiB initial buffer. Retry only

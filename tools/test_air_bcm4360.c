@@ -226,6 +226,7 @@ static void set_mute(uint32_t *regs,bool mute) {
         assert(q[4]==(0x20000000|ptr));
     }
 }
+static struct sta_public_prefix *model_pub;
 static unsigned scans,auth_mask=0x40,wsec_mask=2,policy_writes,idle_reads;
 static void test_home_results(uint32_t *data) {
     unsigned n=AIR_HOME_SSID_SIZE,stride=128+2+n+22;
@@ -343,9 +344,10 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         }
         if(cmd==19 || cmd==21 || (cmd==262 && !strcmp(data,"cur_etheraddr"))) {
             assert(focus_case() && scans==2 && scan.probes==3 && scan.phase==5 && scan.query);
+            if(IS("rxscanfocusunsupported"))return -23;
             if(cmd==19) { *v=1;return 0; }
             if(cmd==21) { *v=IS("rxscanfocusauth");return 0; }
-            if(IS("rxscanfocusunsupported"))return -23;
+            if(IS("rxscanfocusecho"))return -23;
             uint8_t addr[]={2,0,0,0,0,8};
             if(IS("rxscanfocusmac") && policy_writes)addr[5]++;
             if(IS("rxscanfocussame"))addr[5]=9;
@@ -417,14 +419,43 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         .radio=0x42069000,.board=0x117,.boardrev=0x2205};
     return 0;
 }
-unsigned wlc_detach(void *core) { detaches++;return IS("pending"); }
+unsigned wlc_detach(void *core) {
+    if(model_pub) {
+        osl_mfree(core,model_pub,sizeof *model_pub);
+        model_pub=NULL;
+    }
+    detaches++;return IS("pending");
+}
 
 static struct packet *receive, *extra[255];
 static unsigned extra_pa[255], extra_count;
 static unsigned rx_pa,ring_length,starts,stops;
 static unsigned long ring_pa;
 static uint32_t *descriptors;
+int wlc_set(void *core,int cmd,int value) {
+    assert(core==controller && focus_case() && cmd==20 && value==1 && !(cfg[1]&MASTER));
+    assert(!model_pub);
+    model_pub=osl_malloc(core,sizeof *model_pub);
+    assert(model_pub);
+    *model_pub=(struct sta_public_prefix){.wlc=core,.corerev=42,.address={2,0,0,0,0,8}};
+    if(IS("rxscanfocussame"))model_pub->address[5]=9;
+    if(IS("rxscanfocuszero"))memset(model_pub->address,0,6);
+    return 0;
+}
+void *wlc_pub(void *core) {
+    assert(core==controller && model_pub && scan.query && servicing && firing);
+    return model_pub;
+}
+int wlc_iovar_getint(void *core,const char *name,int *value) {
+    assert(core==controller && scan.query && servicing && firing && !strcmp(name,"auth"));
+    *value=0;
+    return 0;
+}
 int wlc_iovar_setint(void *core,const char *name,int value) {
+    if(!strcmp(name,"auth")) {
+        assert(core==controller && model_pub && !value && !(cfg[1]&MASTER));
+        return 0;
+    }
     assert(!strcmp(name,"mpc") && !value);return 0;
 }
 bool wlc_isr(void *core,bool *deferred) {
@@ -486,7 +517,9 @@ bool bcm4360_watch_test(void) { return !IS("noirq"); }
 void bcm4360_watch_stop(void) { watching=false; }
 bool bcm4360_watch_run(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r) {
     assert(!watching && (fn==bcm4360_scan_service || fn==bcm4360_timer_service || ctx==controller));
-    if(fn==bcm4360_scan_service) {
+    if(fn==bcm4360_scan_service && starting) {
+        assert(!servicing && !(cfg[1]&MASTER) && ((struct scan_call *)ctx)->command==STA_CONFIGURE);
+    } else if(fn==bcm4360_scan_service) {
         assert(servicing && firing && (cfg[1]&MASTER));
         if(IS("rxscanwatch"))return false;
     } else if(fn==bcm4360_timer_service) {
@@ -695,22 +728,63 @@ static void test_rank(void) {
     assert(discovery.ap[0].rssi==-69 && discovery.ap[1].rssi==-128);
     assert(candidate(0) && !candidate(2) && !candidate(4));
 }
+static void test_station_samples(void) {
+    struct sta_public_prefix prefix={.wlc=&scan,.corerev=42,.address={2,1,2,3,4,5}};
+    struct sta_bus ops={.pool=(uint8_t *)&prefix};
+    struct sta_result r={.rev.core=42};
+    bus=&ops;controller=&scan;result=&r;used=sizeof prefix;
+    uint8_t out[6]={0};
+    assert(!public_address(&prefix,out) && !memcmp(out,prefix.address,6));
+    assert(public_address(NULL,out) && public_address((uint8_t *)&prefix+1,out));
+    prefix.unit=1;assert(public_address(&prefix,out));
+    prefix.unit=0;prefix.corerev=43;assert(public_address(&prefix,out));
+    prefix.corerev=42;prefix.wlc=NULL;assert(public_address(&prefix,out));
+    bus=NULL;controller=NULL;result=NULL;used=0;
+    /* All getter combinations. The two auth paths cannot both be missing. */
+    for(unsigned mask=0;mask<16;mask++) {
+        static struct sta_scan sample;
+        memset(&sample,0,sizeof sample);
+        sample.read_infra=mask&1?0:SCAN_UNSUPPORTED;
+        sample.read_auth=mask&2?0:SCAN_UNSUPPORTED;
+        sample.named_auth=mask&4?0:SCAN_UNSUPPORTED;
+        sample.read_addr=mask&8?0:SCAN_UNSUPPORTED;
+        check_station_sample(&sample,1,1,0,0,out,out);
+        assert(!!sample.station_ready==!!(mask&6));
+        if(!(mask&6))continue;
+        assert(sample.station_sources==mask);
+        check_station_sample(&sample,2,1,0,0,out,out);
+        assert(sample.station_ready==3);
+        sample.read_addr=sample.read_addr?0:SCAN_UNSUPPORTED;
+        check_station_sample(&sample,4,1,0,0,out,out);
+        assert(sample.station_error && sample.station_ready==3);
+    }
+    scan.read_infra=(unsigned)-1;
+    check_station_sample(&scan,1,1,0,0,out,out);
+    assert(scan.station_error==(unsigned)-1 && !scan.station_ready);
+    memset(&scan,0,sizeof scan);
+    scan.set_auth=(unsigned)-23;
+    check_station_sample(&scan,1,1,0,0,out,out);
+    assert(scan.station_error==(unsigned)-23 && !scan.station_ready);
+    memset(&scan,0,sizeof scan);
+}
+
 static void test_join_wire(void) {
+    test_station_samples();
     uint32_t data[128]={0};
     test_home_results(data);
     assert(scan_row((uint8_t *)data+12,data[0]-12,161));
     scan.allowed[161]=true;scan.policy_verified=true;scan.policy_restored=true;
     scan.tx_empty_before=scan.tx_empty_after=15;
-    scan.station_ready=3;scan.station[0]=2;scan.station[5]=8;
+    scan.station_ready=7;scan.station[0]=2;scan.station[5]=8;
     struct air_join join;
-    assert(build_join(0,&join) && wpa2_hs_peer_valid(&join.peer));
+    assert(build_join(0,&join,false) && wpa2_hs_peer_valid(&join.peer));
     assert(scan32(join.request)==AIR_HOME_SSID_SIZE && !memcmp(join.request+4,AIR_HOME_SSID,AIR_HOME_SSID_SIZE));
     assert(!memcmp(join.request+36,join.peer.aa,6) && join.peer.aa[5]==9 && join.peer.spa[5]==8);
     assert(scan32(join.request+44)==1 && scan16(join.request+48)==0xd0a1 && sizeof join.request==50);
     for(unsigned i=4+AIR_HOME_SSID_SIZE;i<36;i++)assert(!join.request[i]);
     assert(!join.request[42] && !join.request[43]);
-    scan.policy_restored=false;assert(!build_join(0,&join));
-    scan.policy_restored=true;scan.allowed[161]=false;assert(!build_join(0,&join));
+    scan.policy_restored=false;assert(!build_join(0,&join,false));
+    scan.policy_restored=true;scan.allowed[161]=false;assert(!build_join(0,&join,false));
     assert(!wpa2_hs_peer_valid(NULL));
 }
 int main(int argc,char **argv) {
@@ -787,7 +861,10 @@ int main(int argc,char **argv) {
             for(unsigned i=0;i<6;i++)assert(!scan.station[i]);
             if(focus_case()) {
                 assert(focused.complete && focused.partials==1 && focused.home_reads==2 && focused.visits==2);
-                assert(binding.ready==(IS("rxscanfocus") || IS("rxscanfocusecho")));
+                assert(binding.ready==(IS("rxscanfocus") || IS("rxscanfocusecho") || IS("rxscanfocusunsupported")));
+                if(binding.ready)assert(scan.station_ready==7 && scan.station_samples==3 && scan.live_peer);
+                if(IS("rxscanfocusdirty"))assert(scan.live_peer && !binding.ready);
+                for(unsigned j=0;j<sizeof live_join;j++)assert(!((uint8_t *)&live_join)[j]);
                 assert(binding.conflict==IS("rxscanfocusconflict"));
                 if(IS("rxscanfocusecho"))assert(binding.echoes==1 && networks.count==1);
                 if(IS("rxscanfocusabort"))assert(!scan.complete && !scan.probes && !networks.published);
@@ -795,7 +872,9 @@ int main(int argc,char **argv) {
                 assert(scan.tx_empty_before==15 && scan.tx_min_bytes==4096);
                 assert(scan.tx_empty_after==(IS("rxscanfocusdirty")?7u:15u));
                 if(IS("rxscanfocusmac"))assert(scan.station_ready==1);
-                if(IS("rxscanfocusunsupported"))assert(scan.station_error==(unsigned)-23);
+                if(IS("rxscanfocusunsupported"))assert(!scan.station_error && scan.station_sources==4);
+                if(IS("rxscanfocusecho"))assert(scan.station_sources==7);
+                if(IS("rxscanfocus"))assert(scan.station_sources==15);
             }
             if(IS("rxscanmuteheld")) {
                 assert(scan.tx_paused==15 && scan.tx_stops==4 && !scan.tx_resumes && !scan.complete);

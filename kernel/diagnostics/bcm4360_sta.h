@@ -24,6 +24,9 @@ struct sta_scan {
     unsigned tx_offset,tx_width,tx_wanted,tx_before,tx_after,tx_state;
     bool complete,query;
     unsigned infra,auth,station_ready,station_error;
+    unsigned set_infra,set_auth,read_infra,read_auth,named_auth,read_addr,read_public;
+    unsigned station_sources,station_samples;
+    bool live_peer;
     uint8_t station[6];
     uint32_t data[16384];
 };
@@ -44,6 +47,7 @@ struct sta_bus {
     struct sta_scan *scan,*focused;
     const char *target;
     unsigned target_size,target_channel;
+    bool (*prepare_peer)(void);
     void (*beacon)(const uint8_t *,unsigned,unsigned);
 };
 struct sta_result {

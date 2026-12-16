@@ -216,6 +216,7 @@ static void attach(void) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .prepare_peer=passive?prepare_live_peer:NULL,
             .focused=passive?&focused:NULL,.target=AIR_HOME_SSID,
             .target_size=AIR_HOME_SSID_SIZE,.target_channel=AIR_HOME_CHANNEL,
             .beacon=receiving && !passive?observe_beacon:NULL
@@ -322,6 +323,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         erase_private(scan.data,sizeof scan.data);
         erase_private(focused.data,sizeof focused.data);
         erase_private(scan.station,sizeof scan.station);
+        erase_private(&live_join,sizeof live_join);
     }
     if(receiving)discovery_trial();
 }
@@ -416,6 +418,10 @@ void air_bcm4360_result(void) {
                 console_printf("air-bcm4360: focus_records=%u bytes=%u version=%u attempts=%u capacity=%u retries=%u parsed=%u\n",
                     U(focused.count),U(focused.bytes),U(focused.version),U(focused.fetches),U(focused.capacity),
                     U(focused.retries),U(binding.parsed));
+                console_printf("air-bcm4360: station_samples=%u sources=%x set_infra=%x set_auth=%x live_peer=%u\n",
+                    U(scan.station_samples),U(scan.station_sources),U(scan.set_infra),U(scan.set_auth),U(scan.live_peer));
+                console_printf("air-bcm4360: get_infra=%x get_auth=%x named_auth=%x get_addr=%x get_public=%x\n",
+                    U(scan.read_infra),U(scan.read_auth),U(scan.named_auth),U(scan.read_addr),U(scan.read_public));
                 console_printf("air-bcm4360: station_identity=%u infra=%u auth=%u error=%x matches=%u eligible=%u echoes=%u conflict=%u join_prepared=%u\n",
                     U(scan.station_ready),U(scan.infra),U(scan.auth),U(scan.station_error),U(binding.matches),
                     U(binding.eligible),U(binding.echoes),U(binding.conflict),U(binding.ready));

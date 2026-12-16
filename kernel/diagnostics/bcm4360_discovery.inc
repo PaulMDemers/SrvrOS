@@ -137,7 +137,8 @@ static bool scan_row(const uint8_t *p,unsigned length,unsigned ch) {
 }
 
 static bool decode_scan(const struct sta_scan *s) {
-    if(!s->complete || s->version!=109 || s->bytes<12 || s->bytes>sizeof s->data)return false;
+    if(s->version!=109 || s->bytes<12 || s->bytes>sizeof s->data ||
+       s->data[0]!=s->bytes || s->data[1]!=109 || s->data[2]!=s->count)return false;
     unsigned pos=12;
     for(unsigned i=0;i<s->count;i++) {
         if(s->bytes-pos<128)return false;
@@ -179,9 +180,13 @@ static void erase_private(void *data,size_t length) {
     while(length--)*p++=0;
 }
 
-static bool build_join(unsigned i,struct air_join *join) {
-    if(scan.tx_empty_before!=15 || scan.tx_empty_after!=15 || i>=networks.count || !candidate(i) || scan.station_ready!=3 ||
-       !scan.policy_verified || !scan.policy_restored || scan.station_error)return false;
+static struct air_join live_join;
+static bool build_join(unsigned i,struct air_join *join,bool live) {
+    if(scan.tx_empty_before!=15 || i>=networks.count || !candidate(i) ||
+       !scan.policy_verified || scan.station_error)return false;
+    if(live) {
+        if(scan.station_ready!=3 || scan.policy_restored)return false;
+    } else if(scan.station_ready!=7 || !scan.policy_restored || scan.tx_empty_after!=15)return false;
     const struct wifi_observation *r=&discovery.rows[i];
     const struct air_ap *ap=&discovery.ap[i];
     if(r->channel!=AIR_HOME_CHANNEL || !scan.allowed[r->channel] ||
@@ -207,8 +212,7 @@ static bool build_join(unsigned i,struct air_join *join) {
 /* The 64-entry wildcard list may omit the configured peer. A second
  * observation of the same BSSID must agree. Never substitute an unrelated
  * AP, including a stronger AP with an incompatible security profile. */
-static bool decode_surveys(void) {
-    struct air_join join={0};
+static bool bind_surveys(struct air_join *join,bool live) {
     unsigned best=WIFI_OBSERVATION_MAX;
     if(focused.complete) {
         binding.parsed=focused.count?decode_scan(&focused):focused.bytes==12;
@@ -217,26 +221,51 @@ static bool decode_surveys(void) {
             if(r->size!=AIR_HOME_SSID_SIZE || !bytes_equal(r->ssid,(const uint8_t *)AIR_HOME_SSID,r->size))continue;
             binding.matches++;
             if(!candidate(i) || r->channel!=AIR_HOME_CHANNEL ||
-               discovery.ap[i].bytes>sizeof join.peer.rsne)continue;
+               discovery.ap[i].bytes>sizeof join->peer.rsne)continue;
             binding.eligible++;
             if(best==WIFI_OBSERVATION_MAX || discovery.ap[i].rssi>discovery.ap[best].rssi)best=i;
         }
-        if(best!=WIFI_OBSERVATION_MAX)binding.ready=build_join(best,&join);
+        if(best!=WIFI_OBSERVATION_MAX)binding.ready=build_join(best,join,live);
         erase_private(&discovery,sizeof discovery);
         erase_private(&networks,sizeof networks);
     }
     bool ok=decode_scan(&scan);
     if(ok && binding.ready)for(unsigned i=0;i<networks.count;i++) {
         const struct air_ap *ap=&discovery.ap[i];
-        if(!bytes_equal(ap->bssid,join.peer.aa,6))continue;
+        if(!bytes_equal(ap->bssid,join->peer.aa,6))continue;
         binding.echoes++;
         const struct wifi_observation *r=&discovery.rows[i];
-        if(!candidate(i) || r->channel!=join.request[48] || r->size!=join.request[0] ||
-           !bytes_equal(r->ssid,join.request+4,r->size) || ap->bytes!=join.peer.rsne_size ||
-           !bytes_equal(ap->rsne,join.peer.rsne,ap->bytes))binding.conflict=true;
+        if(!candidate(i) || r->channel!=join->request[48] || r->size!=join->request[0] ||
+           !bytes_equal(r->ssid,join->request+4,r->size) || ap->bytes!=join->peer.rsne_size ||
+           !bytes_equal(ap->rsne,join->peer.rsne,ap->bytes))binding.conflict=true;
     }
     binding.ready=binding.ready && ok && !binding.conflict;
-    erase_private(&join,sizeof join);
+    return ok;
+}
+
+/* Only copied STA results enter the CPU-only preparation path. No
+ * provider, transmit operation or STA callback can escape this pass. */
+static bool prepare_live_peer(void) {
+    if(!focused.complete || scan.phase!=5 || scan.complete || scan.delta || scan.tx_paused ||
+       scan.scan_channel || scan.hw_channel!=radio_result.channel || !radio_result.published ||
+       radio_result.tx_maps || radio_result.fenced)return false;
+    bool ready=bind_surveys(&live_join,true) && binding.ready;
+    erase_private(&discovery,sizeof discovery);
+    erase_private(&networks,sizeof networks);
+    erase_private(&binding,sizeof binding);
+    return ready;
+}
+
+static bool decode_surveys(void) {
+    struct air_join replay={0};
+    bool ok=scan.complete && bind_surveys(&replay,false);
+    binding.ready=binding.ready && scan.live_peer &&
+        bytes_equal(live_join.request,replay.request,sizeof replay.request) &&
+        bytes_equal(live_join.peer.spa,replay.peer.spa,6) &&
+        bytes_equal(live_join.peer.aa,replay.peer.aa,6) &&
+        live_join.peer.rsne_size==replay.peer.rsne_size &&
+        bytes_equal(live_join.peer.rsne,replay.peer.rsne,replay.peer.rsne_size);
+    erase_private(&replay,sizeof replay);
     return ok;
 }
 

@@ -17,6 +17,9 @@ extern bool wlc_intrsupd(void *);
 extern void wlc_intrson(void *);
 extern unsigned wlc_intrsoff(void *);
 extern void wlc_intrsrestore(void *,unsigned);
+extern void *wlc_pub(void *);
+extern int wlc_set(void *,int,int);
+extern int wlc_iovar_getint(void *,const char *,int *);
 extern int wlc_iovar_setint(void *,const char *,int);
 extern unsigned wlc_detach(void *);
 extern int wlc_ioctl(void *,int,void *,int,void *);
@@ -1292,6 +1295,22 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     controller=core;
     step(6,"Setting radio power policy");
     result->mpc_error=wlc_iovar_setint(core,"mpc",0);
+    /* Initialize the private STA instance before enabling DMA. Like the
+     * platform adapter, request infrastructure mode explicitly. Open
+     * system authentication here is the 802.11 step preceding WPA2. */
+    if(bus->scan && filtering() && !result->refused) {
+        struct scan_call setup={.command=STA_CONFIGURE};
+        int rc=-1;
+        began=bus->now();
+        starting=true;
+        if(!bus->watch || !bus->watch_stop ||
+           !bus->watch(bcm4360_scan_service,&setup,&rc,result))timeout(POLL_TIMEOUT,6);
+        starting=false;
+        if(rc || result->refused || result->active || (bus->read(4)&0x406)!=0x402) {
+            controller=NULL;
+            return;
+        }
+    }
     step(7,"Starting the radio with PCI DMA disabled");
     result->up_error=wl_up(wl);
     if(!result->up_error) {
