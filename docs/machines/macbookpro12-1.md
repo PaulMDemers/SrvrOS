@@ -1697,3 +1697,28 @@ test-bcm43602-probe. The exact Q35 stage refused native SMC, CPU power
 and Wi-Fi access and completed desktop exit and clean USB unmount.
 The kernel was rebuilt with the unchanged initramfs verified against
 69423eeb698a3d1c. Native lighting and CPU power results remain pending.
+
+### Native illumination returns · dfb235ce0124fe7d
+
+Two separate sessions saved boot, both periodic logs and exit. All eight
+files matched USB. The strict BCM43602 pin decoder agreed across all four
+copies in each session. Both AHCI reservations held and Wi-Fi stayed
+fenced. Both SMC workers quiesced with zero reported fan failures.
+The first desktop logged a surface-copy close after a close request and
+the child exited with status zero. The second recorded one policy-rejected
+tap. These observations do not establish general desktop acceptance.
+
+LKSB reported two bytes, type {lkb and flags 0x50 on both boots. There
+is no readable original command. Keep native writes disabled. ALV0
+reported ten bytes, type {alv and flags 0xd0. Offset 2 stayed at 147
+for the first 15 samples. The second session recorded 18 readings,
+145 dropping through 63 to 53 and recovering to 137. Accept raw response
+only. The existing shifted summary cannot distinguish these conditions.
+
+The second session's first two ten-second intervals had 98.9% and 99.3%
+idle ticks. One-second package samples at their ends were 5965 and
+5884 mW at 60 and 59 C. The later interval dropped to 70.7% idle.
+The fan fell from 6199 to 5855 RPM. These short runs with a fast fan
+do not establish steady-state cooling. Over the second session xhci-hid
+had 3912 timeout wakes and zero sampled ticks. Measure before changing
+polling or drawing energy conclusions. No power or fan policy changed.
