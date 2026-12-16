@@ -53,7 +53,7 @@ def main():
                 ("unmount /vol", b""),
                 ("mount usb0 /vol", f"type={kind} mode=ro"),
                 ("cat /vol/NEW.TXT", b"durable\r\n"),
-                ("cat /vol/NEST/QuarterlyReport.txt", b"saved\r\n"),
+                ("cat /vol/nest/QUARTERLYreport.TXT", b"saved\r\n"),
                 ("cat /vol/DATA.BIN", b"changed\r\n"),
                 ("fsck /fat", "errors=0 ok"),
                 ("unmount /vol", b""),

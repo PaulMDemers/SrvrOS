@@ -5955,13 +5955,12 @@ int64_t process_rename_file(const char *old_path,const char *new_path) {
         if(path_under_prefix(new_path,old_path)) return SRV_ERR_INVAL;
         if(vfs_namespace_system_protects(old_path) || vfs_namespace_system_protects(new_path)) return SRV_ERR_BUSY;
         if(process_has_open_vfs_prefix(old_path) || process_has_open_vfs_prefix(new_path)) return SRV_ERR_BUSY;
-        /* Directory subtree/replacement transactions are a separate backend
-         * contract. Preserve the existing empty, unused directory operation. */
-        if(target) return SRV_ERR_NOTSUP;
+        if(target && target!=source && !fs_can_replace_directory(old_path)) return SRV_ERR_NOTSUP;
         return fs_rename(old_path,new_path)?0:SRV_ERR_IO;
     }
     if(target && target->type==VFS_NODE_DIRECTORY) return SRV_ERR_ISDIR;
     if(vfs_namespace_system_protects(old_path) || vfs_namespace_system_protects(new_path)) return SRV_ERR_BUSY;
+    if(source==target) return fs_rename(old_path,new_path)?0:SRV_ERR_IO;
     uint64_t source_inode=source->metadata.inode;
     struct vfs_metadata target_metadata=target?target->metadata:(struct vfs_metadata){0};
     struct process_file_content *source_content=content_find(old_path),*target_content=content_find(new_path);

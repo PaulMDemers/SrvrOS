@@ -1942,7 +1942,10 @@ static int64_t syscall_rename(const char *user_old_path, const char *user_new_pa
     char new_path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_old_path,old_path,sizeof(old_path),false);
     if(error) return error;
-    error=copy_storage_path(user_new_path,new_path,sizeof(new_path),false);
+    char requested[MAX_PATH_LENGTH],logical[MAX_PATH_LENGTH];
+    error=copy_exec_string(user_new_path,requested,sizeof(requested),SRV_ERR_NAMETOOLONG);
+    if(!error) error=process_path_context(SRV_PATH_RESOLVE,requested,logical,sizeof(logical));
+    if(!error) error=vfs_namespace_rename_destination(logical,new_path,sizeof(new_path),old_path);
     if(error) return error;
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {

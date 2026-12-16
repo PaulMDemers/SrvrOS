@@ -20,6 +20,7 @@ static bool rename_fixture,rename_fail_after_publish;
 static unsigned rename_calls;
 static struct vfs_node rename_source,rename_target;
 static char rename_path[160];
+bool fs_can_replace_directory(const char *path) { (void)path;return false; }
 bool fs_same_mount(const char *a,const char *b) {
     if(namespace_fixture) return path_under_prefix(a,"/fat") && path_under_prefix(b,"/fat");
     return !strncmp(a,"/test/",6) && !strncmp(b,"/test/",6);

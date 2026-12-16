@@ -16,18 +16,8 @@ static bool utf16_name(const char *name,struct insertion *p) {
     if(!n || n>SRV_NAME_MAX || name[n-1]=='.' || name[n-1]==' ') return false;
     const uint8_t *s=(const uint8_t *)name;
     while(*s) {
-        unsigned c=*s++,extra=0;
-        if(c>=128) {
-            if(c<194 || c>244) return false;
-            extra=c<224?1:c<240?2:3;
-            c&=0x7f>>(extra+1);
-            for(unsigned i=0;i<extra;i++) {
-                if((*s&192)!=128) return false;
-                c=(c<<6)|(*s++&63);
-            }
-            if((extra==2 && c<2048) || (extra==3 && c<65536)) return false;
-        }
-        if(!valid_char(c) || (c>=0xd800 && c<=0xdfff) || c==0xffff || c>0x10ffff) return false;
+        unsigned c;
+        if(!next_scalar(&s,&c) || !valid_char(c) || c==0xffff) return false;
         if(c>=65536) {
             c-=65536;
             p->units[used++]=0xd800+(c>>10);
@@ -122,7 +112,7 @@ static bool plan_name(struct volume *v,struct insertion *p,const char *path,
     unsigned n=length(path),start=n;
     if(n>=SRV_PATH_MAX) return false;
     while(start && path[start-1]!='/') start--;
-    if(!start || start==n || vfs_lookup(path)) return false;
+    if(!start || start==n || (vfs_lookup(path) && (!source || !same_name(source->path,path)))) return false;
     copy(p->path,path);
     for(struct entry *e=v->head;e;e=e->next) {
         if(e!=source && same_name(e->path,path)) return false;

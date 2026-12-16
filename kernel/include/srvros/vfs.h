@@ -80,6 +80,9 @@ uint64_t vfs_count(void);
 uint64_t vfs_free_nodes(void);
 bool vfs_reserve_nodes(uint64_t additional);
 const struct vfs_node *vfs_node_at(uint64_t index);
+/* Exact paths have priority. A resolver may return a borrowed stored spelling
+ * for an existing name inside its own mounts. No I/O or recursion. */
+void vfs_set_spelling_resolver(const char *(*resolve)(const char *));
 const struct vfs_node *vfs_lookup(const char *path);
 bool vfs_read_all(const struct vfs_node *node, const uint8_t **data, uint64_t *size);
 void vfs_note_read(const struct vfs_node *node);

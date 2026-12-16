@@ -54,10 +54,21 @@ for the FAT type calculation. A volume label is never used to choose a driver.
 The driver accepts ordinary and removable block mounts. It
 supports fixed FAT12/16 roots, FAT32 root chains, nested directories, empty and
 fragmented files, ASCII 8.3 names, and checksum-matched VFAT long names decoded
-to UTF-8. Use the displayed spelling for lookups. The VFS exposes one name per
-entry. On read-only mounts a malformed or oversized long name falls back to the short name when
-possible. Legacy OEM code pages and case-insensitive lookup are outside this
-version.
+to UTF-8. The VFS exposes the stored spelling of each name. On read-only
+mounts a malformed or oversized long name falls back to the short name when
+possible. Legacy OEM code pages remain unsupported.
+
+Within a FAT mount, lookup, creation and rename comparisons use Unicode 17
+default full case folding. For example, `Straße` and `STRASSE` refer to the
+same entry. Mountpoint spelling is exact. Folding does not apply Unicode
+normalization or locale-specific Turkic mappings. Mounts reject ambiguous
+folded names. External FAT implementations may use different comparisons.
+
+The generated table uses the common and full mappings from
+[Unicode CaseFolding.txt](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt).
+To reproduce it, run `python3 tools/generate_fat_fold.py CaseFolding.txt`
+and redirect stdout to `kernel/src/fs/fat_fold_data.inc`. The generator checks
+the source digest. Ordinary builds and tests work offline.
 
 The driver validates volume bounds, table capacity, mirrored copies or the
 selected FAT32 active table, and cluster ownership before publishing nodes.
@@ -95,21 +106,22 @@ The switch leaves device policy and exFAT admission and recovery unchanged.
 
 Root can create, overwrite, truncate and delete regular files, create and
 remove empty directories, and rename files or whole directory trees within
-one mount. Moves require an unused destination and a separate run of slots.
+one mount. A regular file can replace another regular file. A directory can
+replace an empty directory. Replacement retains the destination spelling and
+short alias and reuses its directory slots, including in a full fixed root.
+The source inode follows the move. New destinations and case-only renames
+need a separate run of slots. The desktop's guarded file-change operation
+continues to refuse an occupied destination. Use the rename syscall for
+replacement.
 Moving into a descendant or moving or deleting a busy tree is refused.
 The driver updates the parent link on a directory move. Subdirectories and
 the FAT32 root grow on demand. The FAT12/16 root has a fixed slot count.
 
-Use the displayed spelling for paths. The driver stores simple names in
-8.3 form where possible. For mixed case, spaces and longer names it writes
+The driver stores simple names in 8.3 form where possible. For mixed case, spaces and longer names it writes
 VFAT UTF-16 entries and a checksum-linked numbered short alias. Components
 may contain up to 255 UTF-8 bytes. Trailing spaces, trailing periods, invalid
-UTF-8 and FAT-reserved characters are rejected. Collision checks fold ASCII
-letters only. Avoid names differing only by Unicode case or normalization
-when sharing media with other systems.
-
-Read-only attributes are honored. Replacing an existing destination during
-rename, POSIX metadata persistence and stream handles remain unsupported.
+UTF-8 and FAT-reserved characters are rejected. Read-only attributes
+are honored. POSIX metadata persistence and stream handles remain unsupported.
 Timestamps are not updated.
 
 Whole-file writes need enough free space for a separate replacement chain
@@ -120,8 +132,11 @@ A failed mutation or barrier stops further file I/O on the mount. Unmount
 and inspect the volume offline. Interruptions can leave lost clusters, stale
 counts, orphaned name records or divergent tables. A move publishes its new
 name before retiring the old one. A cut between those steps can leave two
-names pointing to the same chain. Inspect both before attempting repair. There is no journal or guarantee against torn
-sectors or devices that ignore flushes.
+names pointing to the same chain. Inspect both before attempting repair.
+Replacement releases the displaced chain only after the destination switch
+and source retirement have been flushed. A later failure can leave the new
+name visible and the volume quarantined. There is no journal or guarantee
+against torn sectors or devices that ignore flushes.
 
 ## Mounting a volume
 
@@ -189,6 +204,8 @@ The dispatcher keeps no second copy of the mount table.
 
 For FAT fixtures install dosfstools, mtools and exfatprogs. Run
 `tools/host-env.sh make test-fat` for generated images and malformed variants.
+It includes `test-fat-fold`, which compares the folding iterator across all
+Unicode scalar values against the digest of the Unicode 17 mapping list.
 Run `tools/host-env.sh make test-fat-write` for mutation, external readback,
 write and flush failure injection and interruption at whole callback boundaries.
 With a built ISO tree, run `tools/host-env.sh python3 tools/fat_volume_smoke.py`

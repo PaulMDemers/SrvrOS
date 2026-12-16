@@ -212,6 +212,10 @@ static struct binding pair(const char *from,const char *to) {
 bool fs_same_mount(const char *from,const char *to) {
     return pair(from,to).driver!=NULL;
 }
+bool fs_can_replace_directory(const char *path) {
+    const struct fs_driver *d=writer(path);
+    return d && d->replace_empty_directory;
+}
 bool fs_rename(const char *from,const char *to) {
     struct binding b=pair(from,to);
     return b.driver && b.volume.writable && b.driver->rename && b.driver->rename(from,to);
