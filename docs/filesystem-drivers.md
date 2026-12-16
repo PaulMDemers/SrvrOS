@@ -1,7 +1,7 @@
 # Filesystem drivers
 
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
-The registry includes exFAT, FAT12, FAT16, FAT32 and ext2. Lookup, directory enumeration and
+The registry includes exFAT, FAT12, FAT16, FAT32, ext2 and ext3. Lookup, directory enumeration and
 ordinary reads still use VFS nodes. User programs keep their syscall numbers,
 stream tokens, mount snapshot layout and paths.
 
@@ -161,8 +161,8 @@ If the log cannot fit, the operation fails without publishing changes.
 The protocol assumes exclusive access, reliable flush ordering and
 atomic writes of the sectors containing the commit copies. CRCs detect
 damage but provide no authentication. Other ext2 implementations may
-reuse the free blocks and do not understand the log. This does not add
-ext3, ext4 or JBD support.
+reuse the free blocks and do not understand the log. The ext2 log is independent of the
+internal journal on ext3 volumes.
 
 Run `tools/host-env.sh make test-ext2 test-ext2-write` with e2fsprogs installed. The tests
 build disposable filesystems, verify them with `e2fsck -fn`, then check
@@ -177,6 +177,43 @@ test adds its guest program to a temporary copy of the initramfs.
 tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf build/tests/ext2-write-host
 tools/host-env.sh python3 tools/ext2_volume_smoke.py
 ```
+
+## Read-only ext3 media
+
+Use automatic detection with `mount usb0 /vol` or select ext3 explicitly.
+
+```text
+mount ext3 usb0 /vol
+df /vol
+cat /vol/README
+unmount /vol
+```
+
+Normal and removable mounts always report `type=ext3 mode=ro`.
+The mount snapshot uses `SRV_MOUNT_EXT3` and `SRV_MOUNT_READONLY`.
+Writable requests fail even on a write-enabled device. There is no journal
+replay, repair or writeback. A volume that needs recovery must be recovered
+elsewhere and cleanly unmounted before SrvrOS can read it.
+
+The driver accepts clean revision 1 filesystems using classic block maps
+and 1, 2 or 4 KiB blocks. It shares the ext2 reader's file types, name
+rules, size limits and four-volume budget. The hidden journal counts
+toward the mapped block limit. Its data and indirect blocks are checked
+for allocation and exclusive ownership before the visible tree is read.
+The ext2 recovery log is never scanned or replayed on ext3.
+
+The supported [journal format](https://docs.kernel.org/filesystems/ext4/journal.html)
+is an internal JBD v2 superblock on inode 8, with a matching UUID and
+block size, a single user, first log block 1 and no optional journal
+features. The journal must contain at least 1,024 blocks without holes
+and fit through double indirection. A nonzero log start or journal error,
+pending orphan list, recovery flag, external journal, extents or unsupported
+features prevent admission.
+
+Run `tools/host-env.sh make test-ext3` with e2fsprogs installed. With a
+staged ISO tree, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`
+checks clean and recovery-required USB images in QEMU and verifies that
+both disk hashes stay unchanged.
 
 ## FAT media
 

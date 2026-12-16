@@ -14,6 +14,7 @@
 #define SRV_MOUNT_FAT16 4u
 #define SRV_MOUNT_FAT32 5u
 #define SRV_MOUNT_EXT2 6u
+#define SRV_MOUNT_EXT3 7u
 #define SRV_MOUNT_READONLY 1u
 #define SRV_MOUNT_PROJECTION 2u
 
