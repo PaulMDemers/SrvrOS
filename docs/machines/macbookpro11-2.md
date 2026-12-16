@@ -710,6 +710,25 @@ Preserve window.log with the other five logs. Run
 receipt against the earlier ECAM, graph, firmware and cache samples.
 A retired window alone cannot establish translation state or GPU ownership.
 
+#### Temporary graphics VT-d mapping result · December 16
+
+Source `be43425c6`, release `710e9bfb982c9fbc`, session
+`session-000662c5a4827c6b-00`. Both exact-image VM checks passed.
+The initial post-PCI census found no aliases of either DRHD in the
+managed kernel root. The fresh mapping census covered 41 tables and
+20,992 entries per traversal with matching 4,419-byte passes.
+The complete operation took 64,582 µs within the 100,000 µs limit.
+The retained proof verifies one parent link, one unlink, two TLB
+invalidations, both private table frames freed and the claim released.
+No target reads or writes. Translation state and DMA ownership remain
+unknown. Any subsequent sample requires fresh admission.
+
+All six logs matched and replay verified the exit snapshot. The sole
+attention line was `hsw-window-failure: reason=none gate=none words=52165`.
+The CPU shadow path completed 917 frames with zero faults and released
+5,175 pages cleanly. All 72 prior workspace files were unchanged.
+Ubuntu remained first with no pending boot, recovery verified and exFAT clean.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
