@@ -27,7 +27,9 @@ int main(int argc,char **argv) {
         retired(&d,base);close(fd);return 0;
     }
     assert(fs_probe(&d)==driver);
+    d.write=NULL;
     assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+    d.write=block_write;
     assert(!fs_mount_block(driver,"/vol",&d,FS_BOOT_IMAGE));
     assert(!fs_mount_block(driver,"/vol",&d,FS_AUTHENTICATED));
     for(unsigned i=1;i<=12;i++) {

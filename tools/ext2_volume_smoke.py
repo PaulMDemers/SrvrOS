@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 
 from displayd_resolution_smoke import build_iso
@@ -23,7 +24,6 @@ def main():
         devices = ["-drive", f"if=none,id=card,file={disk},format=raw,cache=writethrough",
                    "-device", "usb-storage,drive=card"]
         cases = [
-            ("mount -w ext2 usb0 /vol", "mount: failed"),
             ("mount usb0 /vol", "mount: usb0 on /vol type=ext2 mode=ro"),
             ("df /vol/Hello", "df: /vol type=ext2 device=usb0 mode=ro"),
             ("cat /vol/Hello", b"hello\r\n"),
@@ -40,7 +40,28 @@ def main():
         ]
         run_guest("qemu-system-x86_64", iso, devices, cases, out/"ext2.log")
         assert hashlib.sha256(disk.read_bytes()).digest() == before
-        print("ext2 guest read-only USB, remount and unchanged disk PASS")
+        print("ext2 guest read-only USB, remount and unchanged disk PASS", flush=True)
+        cases = [
+            ("mount -w ext2 usb0 /vol", "type=ext2 mode=rw"),
+            ("df /vol", "df: /vol type=ext2 device=usb0 mode=rw"),
+            ("write /vol/Hello changed", "write: /vol/Hello 7 bytes"),
+            ("cat /vol/nested/link", b"changed\r\n"),
+            ("write /vol/nested/New.txt durable", "write: /vol/nested/New.txt 7 bytes"),
+            ("sync", "sync: complete"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext2 mode=ro"),
+            ("cat /vol/nested/New.txt", b"durable\r\n"),
+            ("write /vol/Hello refused", "write: failed"),
+            ("fsck /fat", "errors=0 ok"),
+            ("unmount /vol", b""),
+        ]
+        run_guest("qemu-system-x86_64", iso, devices, cases, out/"ext2-write.log")
+        subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
+        for path, expected in [("/Hello", b"changed"), ("/nested/link", b"changed"),
+                               ("/nested/New.txt", b"durable"), ("/hello", b"lower")]:
+            assert subprocess.check_output(["debugfs", "-R", "cat "+path, disk],
+                                           stderr=subprocess.DEVNULL) == expected
+        print("ext2 guest writable USB, sync, read-only remount and external checks PASS")
 
 
 if __name__ == "__main__":
