@@ -3027,11 +3027,13 @@ int main(int argc,char **argv) {
     int wifi_managed_trial=wifi_netgear_replug_check || wifi_netgear_replug_trial || wifi_netgear_trial || wifi_realtek_trial || wifi_active_remove_trial || wifi_replug_trial || wifi_reattach_trial || wifi_reconnect_trial || (argc==2 && !strcmp(argv[1],"--wifi-managed-trial"));
     int network_trial=argc==2 && !strcmp(argv[1],"--network-trial");
     /* The emulated RAM path runs without the native wake lease. */
-    int air_ram=argc==2 && !strcmp(argv[1],"--air61-window-ram");
-    int air_window=air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
+    int air_drag=argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram"));
+    int air_ram=argc==2 && (!strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram"));
+    int air_window=air_drag || air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
     int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
     uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
-    unsigned air_moves=0;
+    unsigned air_moves=0,air_releases=0;
+    uint64_t air_visible=0;
     if(air_sweep && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
@@ -3198,7 +3200,9 @@ int main(int argc,char **argv) {
     else if(air_sweep) {
         s.scene.automatic_test=1;
         if(air_window) {
-            strcpy(s.scene.notice,"Watch the moving window for tears or trails. No input needed.");
+            strcpy(s.scene.notice,air_drag?
+                "Click and hold the title bar, drag left and right, then release. Automatic return.":
+                "Watch the moving window for tears or trails. No input needed.");
             spawn_client(&s);
         } else strcpy(s.scene.notice,"Automatic display check. Watch the pointer sweep across the desktop. No input needed.");
     }
@@ -4117,6 +4121,7 @@ int main(int argc,char **argv) {
             if (!(e.buttons&MOUSE_LEFT)) {
                 if(drag>=0) {
                     capture_releases++;
+                    if(air_drag && drag==0 && drag_moved && !(e.flags&MOUSE_CANCEL))air_releases++;
                     if(pro81_present) desk_log("pro81-release: drag=%u poll_us=%llu moved=%u snap=%u\n",
                         capture_starts,(unsigned long long)poll_time,(unsigned)drag_moved,s.scene.snap_preview);
                 }
@@ -4235,16 +4240,35 @@ int main(int argc,char **argv) {
             if(w->minimized || w->frame.w>canvas.width-700 || w->frame.h>canvas.height-200) {
                 failed=1;break;
             }
-            cursor_damage(&s);
-            damage_window(&s,0);
-            int x=48+7*(frames<=90?frames:180-frames);
-            if(frames && x!=w->frame.x) {window_moved=1;air_moves++;}
-            w->frame.x=x;
-            w->frame.y=144;
-            damage_window(&s,0);
-            s.scene.cursor_x=x+128;
-            s.scene.cursor_y=w->frame.y+18;
-            cursor_damage(&s);
+            if(air_drag) {
+                /* Position once, then leave movement entirely to mouse_scan.
+                 * Hold the first frame briefly while waiting for input. */
+                if(!frames) {
+                    damage_window(&s,0);
+                    w->frame.x=380;
+                    w->frame.y=144;
+                    damage_window(&s,0);
+                    s.scene.cursor_x=680;
+                    s.scene.cursor_y=162;
+                } else if(!s.damage.count && !air_moves && !buttons &&
+                          (uint64_t)srv_monotonic_us()-air_visible<(air_ram?5000000u:1500000u)) {
+                    srv_sleep_ticks(1);
+                    continue;
+                }
+                if(window_moved)air_moves++;
+                cursor_damage(&s);
+            } else {
+                cursor_damage(&s);
+                damage_window(&s,0);
+                int x=48+7*(frames<=90?frames:180-frames);
+                if(frames && x!=w->frame.x) {window_moved=1;air_moves++;}
+                w->frame.x=x;
+                w->frame.y=144;
+                damage_window(&s,0);
+                s.scene.cursor_x=x+128;
+                s.scene.cursor_y=w->frame.y+18;
+                cursor_damage(&s);
+            }
         } else if(air_sweep) {
             cursor_damage(&s);
             s.scene.cursor_x=48+14*(frames<=90?frames:180-frames);
@@ -4299,6 +4323,10 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(air_drag && frames==1 && painted && !failed) {
+            air_visible=(uint64_t)srv_monotonic_us();
+            srv_puts("air61-drag-ready: click, drag left and right, then release\n");
+        }
         if(air_sweep && (!painted || failed || frames==180)) {
             if(!painted)failed=1;
             break;
@@ -4785,7 +4813,13 @@ int main(int argc,char **argv) {
     }
     }
     for(int i=0;i<session_capacity(&s);i++)if(session_client(&s,i)->pid)forget(&s,i);
-    if(air_window) {
+    if(air_drag) {
+        /* No input still permits a clean hardware return. Score the
+         * operator exercise separately from the presentation lease. */
+        if(s.child_reaped!=1 || s.child_errors)failed=1;
+        desk_log("air61-drag: frames=%llu moves=%u releases=%u reaped=%u errors=%u\n",
+            (unsigned long long)frames,air_moves,air_releases,s.child_reaped,s.child_errors);
+    } else if(air_window) {
         if(air_moves!=179 || s.child_reaped!=1 || s.child_errors)failed=1;
         desk_log("air61-window: frames=%llu moves=%u reaped=%u errors=%u\n",
             (unsigned long long)frames,air_moves,s.child_reaped,s.child_errors);

@@ -1353,6 +1353,7 @@ struct limine_framebuffer *air61_desktop_fb(void) {
     struct limine_framebuffer_response *r=framebuffer_request.response;
     return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
 }
+bool air61_drag_trial;
 static bool air61_run_desktop(const char *args) {
     if(!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()))return false;
     __asm__ volatile("sti" ::: "memory");
@@ -1361,7 +1362,7 @@ static bool air61_run_desktop(const char *args) {
     __asm__ volatile("cli" ::: "memory");
     return ok && !status;
 }
-bool air61_desktop_client(void) {return air61_run_desktop("--air61-window");}
+bool air61_desktop_client(void) {return air61_run_desktop(air61_drag_trial?"--air61-drag":"--air61-window");}
 #include "../diagnostics/air61_client_fixture.inc"
 #endif
 
@@ -3368,6 +3369,8 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.hsw-bind=two-private") &&
         cmdline_has_token(cmdline,"srvros.hsw-flip=desktop-and-return") &&
         cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
+    air61_drag_trial=air61_preinit && cmdline_has_token(cmdline,"srvros.hsw-client=drag") &&
+        cmdline_has_token(cmdline,"srvros.trackpad=gestures");
     if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
 #else
     const bool air61_preinit=false;
@@ -4004,6 +4007,21 @@ void kmain(void) {
 #ifdef SRVROS_AIR61_WAKE_ONCE
 #ifdef SRVROS_AIR61_DESKTOP
             if(!sampled)air61_client_fixture();
+            if(sampled && air61_drag_trial) {
+                struct xhci_trackpad_capture pad;
+                xhci_trackpad_snapshot(&pad);
+                sampled=pad.found && pad.ready && pad.pointer_enabled && pad.gestures_enabled;
+                console_printf("air61-input: ready=%u slot=%u\n",(uint64_t)sampled,(uint64_t)pad.slot);
+                if(sampled) {
+                    console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
+                        "When Type study appears, the pointer starts on its title bar.\n"
+                        "Click and hold, drag left and right for 1-2 seconds, then release.\n"
+                        "Watch for tearing or pauses. Ubuntu returns automatically.\n");
+                    console_sync();
+                    uint64_t start=timer_monotonic_us();
+                    while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                }
+            }
 #endif
             extern bool air61_wake_once(void);
             sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
@@ -4028,6 +4046,15 @@ void kmain(void) {
 #endif
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
                 cmdline_has_token(cmdline,"srvros.capture-failure=reboot") && air61_wake_once();
+#ifdef SRVROS_AIR61_DESKTOP
+            if(air61_drag_trial && display_profile_is_air61_board()) {
+                struct xhci_trackpad_capture pad;
+                xhci_trackpad_snapshot(&pad);
+                console_printf("air61-input-end: ready=%u slot=%u motion=%u buttons=%u errors=%u malformed=%u overflows=%u\n",
+                    (uint64_t)pad.ready,(uint64_t)pad.slot,pad.pointer_motion,pad.pointer_buttons,
+                    pad.errors,pad.malformed,pad.pointer_queue_overflows);
+            }
+#endif
 #endif
 #else
             console_write("hsw-backing: ordinary-kernel refused\n");sampled=false;

@@ -1,5 +1,44 @@
 # MacBookAir6,1 — local bring-up
 
+## Native window sweep verified (2026-12-15)
+
+Release `1b7ebc5a773d2803` on `e57bae9d6`, session
+`session-000662b6271552c2-00`, completed on the internal panel.
+The operator reported smooth window motion. Type study ran as PID 3,
+moved 179 times and exited with status zero. The compositor uploaded
+168,443,172 bytes over 180 frames. Each frame latched on the next
+refresh, consecutively from 776 through 955. The inherited surface
+returned on 956 and stayed live through 959. No refresh was missed.
+The slowest pack and flush took 4,579 µs. The whole transaction took
+3,398,701 µs.
+
+The collector verified the guards, both invalidations, restoration of
+all 2,112 graphics entries, full table comparison, wake release and
+retirement of all 16 temporary CPU mappings. Both EFI payloads and
+all 48 previous workspace files matched the archived copies.
+Ubuntu returned with no pending GRUB boot. This verifies scripted
+motion in one bounded desktop session. Normal boot is unchanged.
+
+## Attended trackpad check (awaiting native validation)
+
+Use the dedicated v19 profile with `--haswell-desktop --haswell-drag`.
+Keep AC and USB attached. The guest displays the checklist for five
+seconds before wake. When Type study appears, the pointer starts on
+the title bar. Physically click and hold, drag left and right for
+one or two seconds and release. Watch for tears, trails and pauses.
+Return is automatic. Power cycle if stalled for two minutes and
+collect in Ubuntu before considering another boot.
+
+Only the initial position is scripted. After that the mouse event
+loop owns the window. The first frame can wait for input for up to
+1.5 seconds on the Air. The 180 submissions include idle cursor
+damage. Report input-driven moves, release and trackpad errors
+separately from hardware completion. The first latch interval can
+include intentional waiting. Keep the eight-second wake guard and
+the native 5.5-second client cutoff. The VM injects relative motion
+and button events on RAM surfaces with a longer software timeout.
+VM input cannot qualify the physical trackpad or display.
+
 ## First native deskd sweep verified (2026-12-15)
 
 Release `89fc1d4307682b12` on `387ae1cdb`, session
@@ -21,19 +60,6 @@ entry after Ubuntu returned.
 This accepts a single automatic cursor sweep with the normal init
 service deferred. Ordinary boot remains unchanged. No live application
 window, physical drag, second lease or suspend was tested in this run.
-
-## Moving client window trial (awaiting native validation)
-
-The next desktop build starts a real Type study client and waits for
-its first surface. It moves the window and cursor across the panel and
-back, damaging the old and new areas on each update. It uses the same
-two surfaces, 180 presentations and one return. The scripted path
-does not test trackpad delivery. Keep AC and USB connected and leave
-input alone. Watch the window edges and lettering for tears, trails,
-flicker and pauses. The trial returns to Ubuntu automatically.
-A successful run requires 179 moves, one clean child retirement, a
-successful compositor exit and the same hardware restoration checks.
-Record refresh gaps separately from visible artifacts.
 
 ## Desktop startup failure and RAM-backed reproduction (2026-12-15)
 

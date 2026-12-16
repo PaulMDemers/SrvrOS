@@ -413,7 +413,7 @@ def opregion_observation(text):
                 reads_per_pass=reads, writes=0, ownership=False, hardware_authority=False)
 
 
-def desktop_window_observation(text):
+def desktop_window_observation(text, *, drag=False):
     """Validate the client separately from the simulated or native display."""
     lines = text.splitlines()
     def one(prefix):
@@ -424,16 +424,40 @@ def desktop_window_observation(text):
 
     opened, start = one("deskd: opened ")
     closed, end = one("deskd: child-exit ")
-    summary, result = one("air61-window:")
+    summary, result = one("air61-drag:" if drag else "air61-window:")
+    moves, releases = 179, 0
+    if drag:
+        match = re.fullmatch(r"air61-drag: frames=180 moves=([0-9]{1,3}) releases=([0-9]{1,3}) reaped=1 errors=0", result)
+        if not match or not 2 <= int(match[1]) <= 179 or not int(match[2]):
+            raise ValueError("no completed window drag")
+        moves, releases = map(int, match.groups())
     done, output = one("deskd: exited ")
     client = re.fullmatch(r"deskd: opened pid=([1-9][0-9]{0,19}) window=0 id=[0-9]+ parent=0", start)
     upload = re.fullmatch(r"deskd: exited frames=180 fb_bytes=([0-9]{1,12})", output)
     if (not client or not re.fullmatch(rf"deskd: child-exit pid={client[1]} status=0 tick=[0-9]+", end)
-            or result != "air61-window: frames=180 moves=179 reaped=1 errors=0"
-            or not upload or int(upload[1]) < 180 * 600 * 320 * 4
+            or (not drag and result != "air61-window: frames=180 moves=179 reaped=1 errors=0")
+            or not upload or int(upload[1]) < (moves+1) * 600 * 320 * 4
             or not opened < closed < summary < done):
         raise ValueError("incomplete desktop window sweep")
-    return dict(pid=int(client[1]), moves=179, bytes_uploaded=int(upload[1]), reaped=True)
+    return dict(pid=int(client[1]), moves=moves, releases=releases, bytes_uploaded=int(upload[1]), reaped=True)
+
+
+def desktop_trackpad_observation(text):
+    """Require native controller evidence as well as compositor input."""
+    lines = text.splitlines()
+    rows = [row for row in lines if row.startswith("air61-input")]
+    if len(rows) != 2:
+        raise ValueError("missing or duplicate trackpad snapshots")
+    before = re.fullmatch(r"air61-input: ready=1 slot=([1-9][0-9]?)", rows[0])
+    after = re.fullmatch(r"air61-input-end: ready=1 slot=([1-9][0-9]?) motion=([1-9][0-9]{0,9}) "
+                         r"buttons=([0-9]{1,10}) errors=0 malformed=0 overflows=0", rows[1])
+    if (not before or not after or before[1] != after[1] or int(after[3]) < 2
+            or "air61-fixture:" in text or not lines.index(rows[0]) <
+            lines.index("air61-drag-ready: click, drag left and right, then release") <
+            lines.index(rows[1])):
+        raise ValueError("invalid native trackpad drag")
+    return dict(desktop_window_observation(text, drag=True), slot=int(after[1]),
+                motion=int(after[2]), buttons=int(after[3]))
 
 
 def wake_observation(text):
@@ -445,7 +469,10 @@ def wake_observation(text):
         raise ValueError("wake preflight mismatch")
     lines = text.splitlines()
     rows = [line for line in lines if line.startswith(("hsw-power","hsw-engine","hsw-arb"))]
-    if (len(rows) != 12 or rows[0] != "hsw-power-progress: one temporary kernel wake request, no input required"
+    drag = "hsw-bind-progress: click the title bar, drag left and right, release" in lines
+    power_progress = ("hsw-power-progress: wait for the window before dragging" if drag else
+                      "hsw-power-progress: one temporary kernel wake request, no input required")
+    if (len(rows) != 12 or rows[0] != power_progress
             or not lines.index(next(x for x in lines if x.startswith("hsw-opregion:"))) < lines.index(rows[0])
             or lines.index(rows[-1]) >= lines.index("laptop-capture: completed=yes")):
         raise ValueError("missing or misplaced wake records")
@@ -550,6 +577,8 @@ def wake_observation(text):
             if desktop:
                 progress = "hsw-bind-progress: watch the desktop pointer sweep, no input needed"
                 window_progress = "hsw-bind-progress: watch the moving Type study window, no input needed"
+                if drag:
+                    window_progress = "hsw-bind-progress: click the title bar, drag left and right, release"
                 if window_progress in lines:
                     progress = window_progress
                 metric = re.fullmatch(r"hsw-desktop: v=1 second=343932928 pa=([0-9]{1,10}) frames=180 "
@@ -566,7 +595,7 @@ def wake_observation(text):
             if desktop:
                 sequence.update(desktop=True, exited=True, clean=True)
                 if progress == window_progress:
-                    sequence.update(window_trial=True)
+                    sequence.update(window_trial=True, drag_trial=drag)
             else:
                 sequence.update(tiles=35904)
         if (copy["released"] != 3-retained or pa & 0x7fffff or not 0x10000000 <= pa <= 0x80000000 - 1184*4096

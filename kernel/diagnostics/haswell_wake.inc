@@ -129,6 +129,11 @@ bool air61_wake_once(void) {
     intel_boot_policy()!=INTEL_BOOT_BLOCKED || intel_boot_claimed_client() ||
     !hsw_wake_route() || gpu_base!=0xb0000000 || !hsw_safe_range(gpu_base,0x400000,false) ||
     !hsw_copy_recheck())goto report;
+#if defined(SRVROS_AIR61_DESKTOP) && !defined(SRVROS_PLATFORM_HOST_TEST)
+ extern bool air61_drag_trial;
+ if(air61_drag_trial)console_write("hsw-power-progress: wait for the window before dragging\n");
+ else
+#endif
  console_write("hsw-power-progress: one temporary kernel wake request, no input required\n");
 #ifdef SRVROS_AIR61_PARK_ONCE
  stage="command-pages";
@@ -140,6 +145,10 @@ bool air61_wake_once(void) {
  if(!rh_ready())goto report;
 #ifdef SRVROS_AIR61_MOTION
 #ifdef SRVROS_AIR61_DESKTOP
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ if(air61_drag_trial)console_write("hsw-bind-progress: click the title bar, drag left and right, release\n");
+ else
+#endif
  console_write("hsw-bind-progress: watch the moving Type study window, no input needed\n");
 #else
  console_write("hsw-bind-progress: watch the orange bar for horizontal breaks or stutter\n");

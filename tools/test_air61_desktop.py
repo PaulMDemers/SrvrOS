@@ -2,7 +2,7 @@ import subprocess
 import unittest
 
 import hardware_boot as boot
-from hardware_haswell_backing import desktop_window_observation, wake_observation
+from hardware_haswell_backing import desktop_window_observation, desktop_trackpad_observation, wake_observation
 
 
 class DesktopTests(unittest.TestCase):
@@ -15,6 +15,11 @@ class DesktopTests(unittest.TestCase):
         config = boot.limine_config("a"*16, version)
         self.assertIn("srvros.hsw-bind=two-private srvros.hsw-flip=desktop-and-return",config)
         self.assertNotIn("pattern-and-return", config)
+        drag = boot.limine_config("a"*16,version.replace("v18-", "v19-"))
+        self.assertIn("srvros.hsw-client=drag srvros.trackpad=gestures",drag)
+        self.assertNotIn("srvros.hsw-client=drag",config)
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd",haswell_drag=True)
         for single in (True, False):
             with self.assertRaises(ValueError):
                 boot.stage(laptop_probe_volume="1234abcd",haswell_desktop=True,haswell_flip_once=single)
@@ -24,6 +29,13 @@ class DesktopTests(unittest.TestCase):
         result = wake_observation(text)
         self.assertTrue(result["motion"]["desktop"])
         self.assertTrue(result["motion"]["window_trial"])
+        drag = text.replace("watch the moving Type study window, no input needed",
+                            "click the title bar, drag left and right, release")
+        with self.assertRaises(ValueError):
+            wake_observation(drag)
+        drag = drag.replace("one temporary kernel wake request, no input required",
+                            "wait for the window before dragging")
+        self.assertTrue(wake_observation(drag)["motion"]["drag_trial"])
         cursor = text.replace("watch the moving Type study window","watch the desktop pointer sweep")
         self.assertNotIn("window_trial",wake_observation(cursor)["motion"])
         self.assertTrue(result["motion"]["consecutive"])
@@ -54,6 +66,23 @@ deskd: exited frames=180 fb_bytes=168000000"""
                 desktop_window_observation(text.replace(before,after))
         with self.assertRaises(ValueError):
             desktop_window_observation(text+"\n"+text)
+
+    def test_native_drag(self):
+        text = """air61-input: ready=1 slot=6
+deskd: opened pid=3 window=0 id=1 parent=0
+air61-drag-ready: click, drag left and right, then release
+deskd: child-exit pid=3 status=0 tick=606
+air61-drag: frames=180 moves=23 releases=1 reaped=1 errors=0
+deskd: exited frames=180 fb_bytes=27337472
+air61-input-end: ready=1 slot=6 motion=30 buttons=2 errors=0 malformed=0 overflows=0"""
+        self.assertEqual(desktop_trackpad_observation(text)["moves"],23)
+        for old,new in (("motion=30","motion=0"),("buttons=2","buttons=1"),("moves=23","moves=0"),
+                        ("releases=1","releases=0"),("slot=6 motion","slot=5 motion"),
+                        ("overflows=0","overflows=1"),("malformed=0","malformed=1")):
+            with self.assertRaises(ValueError):
+                desktop_trackpad_observation(text.replace(old,new))
+        with self.assertRaises(ValueError):
+            desktop_trackpad_observation("air61-fixture: RAM only\n"+text)
 
     def test_early_exit(self):
         text = self.capture(11)
