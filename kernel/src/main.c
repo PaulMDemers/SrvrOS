@@ -1245,7 +1245,12 @@ static void retina_desktop_trial(const char *cmdline) {
     /* An untimed trial needs rolling snapshots after the boot log wraps. */
     if (!workspace_active()) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
+#ifdef SRVROS_PRO112_ECAM
+    } else if (!(display_profile_is_pro112_board() && !sound_trial ?
+                 workspace_log_start_capture() : workspace_log_start())) {
+#else
     } else if (!(sound_trial ? workspace_log_start_sound_trial() : workspace_log_start())) {
+#endif
         console_write("retina-trial: logging unavailable; desktop skipped\n");
     } else {
         const char *args = sound_trial ? "--sound-trial --scale=2" :
@@ -3022,7 +3027,31 @@ void kmain(void) {
 #elif defined(SRVROS_INTEL_GT_EARLY)
     bool intel_display_capture_requested=true;
 #else
+#ifdef SRVROS_PRO112_ECAM
+    bool retina_ecam=display_profile_is_pro112_board() &&
+        cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") &&
+        !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+    if(retina_ecam) {
+        bootlog_extend_capture();
+        boot_status("Pro11,2: checking large PCI configuration pages before enumeration");
+        bool prepared=haswell_ecam_boot_prepare();
+        if((prepared && !haswell_ecam_boot_handoff()) ||
+           vmm_ecam_boot_result()->state==ECAM_POISONED)
+            haswell_ecam_boot_fail_closed("Pro11,2 ECAM publication failed");
+    }
+#endif
     pci_init();
+#ifdef SRVROS_PRO112_ECAM
+    if(retina_ecam) {
+        const struct ecam_boot_result *r=vmm_ecam_boot_result();
+        if(r->state==ECAM_ACTIVE && r->adoptions!=1)
+            haswell_ecam_boot_fail_closed("Pro11,2 missing PCI adoption");
+        console_printf("pro112-ecam: state=%u adopted=%u invalidations=%u vt_d_reads=0 gpu_writes=0\n",
+            (uint64_t)r->state,(uint64_t)r->adoptions,(uint64_t)r->invalidations);
+        if(r->state!=ECAM_ACTIVE)haswell_ecam_boot_failure_report();
+    }
+#endif
     if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
         bool copy=cmdline_has_token(cmdline,"srvros.bcm43602-fw=copy");
         bool start=cmdline_has_token(cmdline,"srvros.bcm43602-fw=start");

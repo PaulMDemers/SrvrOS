@@ -1,4 +1,7 @@
 #include <srvros/filesystem.h>
+#ifdef SRVROS_PRO112_ECAM
+#include <srvros/ecam_boot.h>
+#endif
 #include <srvros/sync_timing.h>
 #include <srvros/commit_wait_timing.h>
 /* Ordinary scheduled worker: filesystem work uses the storage service gate. */
@@ -510,6 +513,15 @@ static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_f
     sidecar_pcm.owner=sidecar_pcm.handle=sidecar_pcm.first.at=sidecar_pcm.last.at=0;
     healthy=save("boot.log");
     if(!healthy) return false;
+#ifdef SRVROS_PRO112_ECAM
+    /* Preserve the boot snapshot before emitting the large ECAM proof. */
+    if(vmm_ecam_boot_result()->state!=ECAM_NEW) {
+        bool proof=haswell_ecam_boot_report(directory);
+        bool saved=workspace_log_ecam_snapshot();
+        haswell_ecam_boot_reference(directory,saved);
+        if(!saved || (vmm_ecam_boot_result()->state==ECAM_ACTIVE && !proof))return false;
+    }
+#endif
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
     defer_snapshot=recent_frame;
     timed_capture=force_during_motion;

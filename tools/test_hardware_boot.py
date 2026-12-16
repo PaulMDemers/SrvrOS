@@ -3881,6 +3881,22 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-display/srvros.elf")
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
+    def test_pro112_ecam_private_kernel(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-ecam/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.dict(boot.os.environ, {"SRVROS_PRO112_ECAM": "1"}), patch.object(
+                boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                boot.stage(workspace_volume="0e535900")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_DISPLAY": "1"}):
+                with self.assertRaisesRegex(ValueError, "Choose one"):
+                    boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+        self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-ecam/srvros.elf")
+        self.assertEqual(boot.verify(self.stage / release)["release"], release)
+
     def test_retina_trial_uses_firmware_default(self):
         version = "ram-usb-v1-retina-desktop-0e535900"
         release = self.payload("retina", version)

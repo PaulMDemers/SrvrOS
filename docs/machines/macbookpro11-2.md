@@ -516,6 +516,22 @@ with no VT-d window, GPU mapping or scanout programming. Require stable
 pre-PCI checks, one adoption and a clean desktop return. The complete
 alias census remains a separate checkpoint.
 
+Build `build/pro112-ecam/srvros.elf` and use only `SRVROS_PRO112_ECAM=1`
+with the Retina qualification. The ordinary and previous private ELFs
+do not request multiprocessor information. The dedicated image checks
+this board, BSP 0, IDs 0–7, parked secondary CPUs, the exact DMAR and
+MCFG and both cache snapshots. A refusal before publication leaves the
+ordinary PCI mapper available. An uncertain publication or failed
+adoption halts before USB. Photograph the halt and restart into Ubuntu.
+A normal desktop alone cannot establish that PCI used large pages.
+
+Run `make test-ecam-boot test-pro112-ecam` for both profiles. After
+collection run `python3 tools/pro112_ecam.py SESSION_DIRECTORY`. The v6
+receipt in `ecam.log` records eight processor IDs, full page-directory
+contents, upper-table changes, the mapping registry, firmware and cache
+evidence. Compare it with the later observations in `boot.log` and the
+matching reference in `exit.log`. Keep Air v5 and Pro v6 separate.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

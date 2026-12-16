@@ -1122,6 +1122,23 @@ $(PRO112_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 build/pro112-display/srvros.elf: $(PRO112_OBJ) $(filter-out build/kernel/src/main.c.o build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+# Only this Retina ELF requests Limine MP information and the early ECAM mapper.
+PRO112_ECAM_OBJ := $(addprefix build/pro112-ecam/,main.o workspace_log.o requests.o pci.o vmm.o gate.o report.o)
+build/pro112-ecam/main.o: kernel/src/main.c
+build/pro112-ecam/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-ecam/requests.o: kernel/src/limine_requests.c
+build/pro112-ecam/pci.o: kernel/src/arch/x86_64/pci.c
+build/pro112-ecam/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc
+build/pro112-ecam/gate.o: kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-ecam/report.o: kernel/diagnostics/haswell_ecam_report.c
+$(PRO112_ECAM_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -c $(filter %.c,$^) -o $@
+-include $(PRO112_ECAM_OBJ:.o=.d)
+PRO112_ECAM_BASE := $(filter-out build/kernel/src/arch/x86_64/pci.c.o build/kernel/src/memory/vmm.c.o build/kernel/src/main.c.o build/kernel/src/limine_requests.c.o build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o,$(KERNEL_OBJ))
+build/pro112-ecam/srvros.elf: $(PRO112_ECAM_OBJ) $(filter-out build/pro112-display/main.o build/pro112-display/workspace_log.o,$(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
 PRO81_BASE := $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/pro81_display_probe.c.o,$(KERNEL_OBJ))
 PRO81_DIRS := build/pro81-own build/pro81-flip build/pro81-wake build/pro81-ring build/pro81-present build/pro81-motion build/pro81-desktop
@@ -6648,6 +6665,16 @@ test-wifi-peer5-log:
 test-haswell-alias-context: test-haswell-ecam-proposal
 test-haswell-ecam-proposal: test-haswell-alias-layout
 	$(PYTHON) -m unittest discover -s tools -p test_haswell_ecam_proposal.py
+
+test-core: test-pro112-ecam
+.PHONY: test-pro112-ecam
+test-pro112-ecam: build/tests/pro112-boot_gate$(HOST_EXE) build/tests/pro112-pci$(HOST_EXE) build/tests/pro112-profile$(HOST_EXE)
+	build/tests/pro112-boot_gate$(HOST_EXE)
+	build/tests/pro112-pci$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_ecam.py
+build/tests/pro112-boot_gate$(HOST_EXE) build/tests/pro112-pci$(HOST_EXE) build/tests/pro112-profile$(HOST_EXE): build/tests/pro112-%$(HOST_EXE): tools/test_ecam_%.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/arch/x86_64/pci.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
 
 .PHONY: test-ecam-boot
 test-core: test-ecam-boot
