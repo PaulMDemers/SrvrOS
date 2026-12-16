@@ -20,7 +20,7 @@ struct fs_info {
 /* The caller selects admission. A failed policy is never retried as a
  * weaker one. Boot images require a read-only block device. */
 enum fs_admission {
-    FS_NORMAL, FS_BOOT_IMAGE, FS_CLEAN, FS_AUTHENTICATED, FS_REMOVABLE
+    FS_NORMAL, FS_BOOT_IMAGE, FS_CLEAN, FS_AUTHENTICATED, FS_REMOVABLE, FS_REQUIRE_WRITE
 };
 
 /* Driver descriptors are immutable for the life of the kernel. Probing is

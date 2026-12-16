@@ -4806,6 +4806,7 @@ static bool exfat_admit(const char *path,struct block_device *device,enum fs_adm
         case FS_CLEAN: return exfat_mount_block_device_clean(path,device);
         case FS_AUTHENTICATED: return exfat_mount_block_device_auth(path,device);
         case FS_REMOVABLE: return exfat_mount_removable(path,device);
+        case FS_REQUIRE_WRITE: return false; /* Keep existing exFAT admission. */
     }
     return false;
 }
