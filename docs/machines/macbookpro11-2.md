@@ -435,6 +435,21 @@ VT-d register reads, mapping changes for VT-d or new GPU writes on Pro.
 Next checkpoint is two stable PAT/MTRR snapshots and page-table walks
 bracketed by matching firmware observations.
 
+The Pro uses CPUID `0x40661` and the Air6,1 uses `0x40651`. Both
+use a 39-bit physical address check and the same two reserved neighbors
+around the firmware-declared graphics and peer VT-d units. The gap
+remains a candidate only. The probe walks the CPU direct map at
+`HHDM + 0xfed90000` and a proposed unused window before and after
+each cache sample. It reads page-table RAM only and never dereferences
+the target. An absent direct path does not exclude other aliases.
+
+Run `python3 tools/haswell_inventory.py CAPTURE` on a Linux export from
+each machine. An unpinned Air6,2 result is inventory only. For this Pro's
+private Retina boot use `python3 tools/pro112_binding.py BOOT_LOG --require-cache`
+to check firmware, PAT, MTRRs, the page walks and the offline rollback.
+Keep the ordinary Retina kernel and Air6,1 takeover build independent.
+`make test-pro112-cache test-haswell-cache-context` exercises both decoders.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

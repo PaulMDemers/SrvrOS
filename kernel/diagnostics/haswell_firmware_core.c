@@ -1,4 +1,5 @@
 #include <srvros/haswell_firmware.h>
+#include "haswell_observer_profile.h"
 #include <stddef.h>
 static uint32_t rotr(uint32_t v,unsigned n){return (v>>n)|(v<<(32-n));}
 /* Fixed136-byte input: exactly three SHA256 blocks, no dynamic allocation. */
@@ -44,11 +45,7 @@ bool hfw_capture(struct hfw_result *r,const struct hfw_io *io,const uint8_t pin[
  if(!r)return false;
  *r=(struct hfw_result){.status=2};
  if(!io || !pin || !io->identity || !io->catalog || !io->table || !io->now)return false;
-#ifdef SRVROS_PRO112_DISPLAY
- const uint32_t expected[5]={0x0d268086,0x03000008,0x012e106b,0x0d048086,0x8c4b8086};
-#else
- const uint32_t expected[5]={0x0a268086,0x03000009,0x011a106b,0x0a048086,0x9c438086};
-#endif
+ const uint32_t expected[5]=HFW_PCI_IDS;
  for(unsigned p=0;p<2;p++) {
   struct hfw_sample *s=&r->sample[p];if(io->progress)io->progress(io->ctx,p);
   s->begin=io->now(io->ctx);

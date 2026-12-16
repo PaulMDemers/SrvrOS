@@ -18,16 +18,34 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def firmware(text):
+def firmware(text, *, completion=DONE):
     lines = [line for line in text.splitlines()
              if line.startswith(('pro112-firmware', 'pro112-preflight:'))]
-    require(lines and lines[-1] == DONE and
+    require(lines and lines[-1] == completion and
             sum(line.startswith('pro112-preflight:') for line in lines) == 1, 'completion')
     packet = ''.join(line.replace('pro112-firmware', 'hsw-firmware', 1) + '\n'
                      for line in lines)
-    result = _parse(packet, IDENTITY, PIN, DONE)
+    result = _parse(packet, IDENTITY, PIN, completion)
     require(result and result['status'] == 'OBSERVED', 'firmware refused')
     return result
+
+
+CACHE_DONE = 'pro112-preflight: cache=1 dma=0 slots=0 gpu_writes=0'
+
+
+def cache_proof(text):
+    """Verify both firmware endpoints, raw CPU samples and eight RAM walks."""
+    from hardware_haswell_cache import _parse as parse_cache
+
+    def decode(packet):
+        return firmware(packet, completion=CACHE_DONE)
+
+    require(not any(line.startswith('hsw-firmware:') for line in text.splitlines()),
+            'mixed firmware profiles')
+    proof = parse_cache(text, decode=decode, signature=0x40661, completion='pro112-preflight:',
+                        prefix='pro112-firmware')
+    require(proof and proof['status'] == 'OBSERVED_CONTEXT', 'cache refused')
+    return proof
 
 
 def digest(data):
@@ -108,10 +126,15 @@ def audit(text):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('boot_log', type=Path)
-    parser.add_argument('--require-firmware', action='store_true')
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument('--require-firmware', action='store_true')
+    checks.add_argument('--require-cache', action='store_true')
     args = parser.parse_args()
     text = args.boot_log.read_text()
     result = audit(text)
     if args.require_firmware:
         result['firmware'] = firmware(text)
+    if args.require_cache:
+        result['cache'] = cache_proof(text)
+        result['firmware'] = firmware(text, completion=CACHE_DONE)
     print(json.dumps(result, indent=2))

@@ -3075,10 +3075,9 @@ void kmain(void) {
     }
 #ifdef SRVROS_PRO112_DISPLAY
     if (pro112_observe) {
-        extern bool haswell_firmware_run(void);
         /* Independent measurement. A refusal still permits the CPU-only trial. */
-        bool captured=haswell_firmware_run();
-        console_printf("pro112-preflight: firmware=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
+        bool captured=timer_reference_ready() && haswell_cache_context_run();
+        console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
         extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
         if (!pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
             boot_set_framebuffer_quiet(false);

@@ -27,7 +27,7 @@ static bool hcc_read_cpu(void *ctx,struct x86_cache_cpu *cpu) {
  hcc_cpuid(0x80000000,&a,&b,&c,&d);if(a<0x80000008)return false;
  hcc_cpuid(0x80000008,&a,&b,&c,&d);cpu->physical_bits=a&255;
  __asm__ volatile("mov %%cr0,%0":"=r"(cpu->cr0));
- return cpu->signature==0x40651 && cpu->physical_bits==39 && (cpu->features&0x20);
+ return cpu->signature==HFW_SIGNATURE && cpu->physical_bits==39 && (cpu->features&0x20);
 }
 static bool hcc_read_msr(void *ctx,uint32_t n,uint64_t *v) {
  (void)ctx;if(n!=0xfe && n!=0x277 && n!=0x2ff && !(n>=0x200 && n<=0x21f) && n!=0x250 && n!=0x258 && n!=0x259 && !(n>=0x268 && n<=0x26f))return false;
@@ -97,25 +97,28 @@ static void hcc_report(unsigned status) {
   }
  }
 }
+#ifndef SRVROS_PRO112_DISPLAY
 #include "haswell_alias_adapter.inc"
-static bool hcc_prepared,hcc_reported;
-static unsigned hcc_saved_status;
+static bool hcc_reported;
 static uint64_t hcc_pre_begin,hcc_pre_end;
-static bool hcc_run(bool alias,bool deferred) {
+#endif
+static bool hcc_prepared;
+static unsigned hcc_saved_status;
+static bool hcc_run(bool (*alias)(void),bool deferred) {
  unsigned status=2;const struct hfw_io fw_io={.identity=identity,.catalog=catalog,.table=table,.now=now,.progress=progress};
- console_write("hsw-cache-progress: read-only Air6,1 CPU/cache and page-table RAM; VT-d target never dereferenced\n");
+ console_write("hsw-cache-progress: read-only Haswell CPU/cache and page-table RAM; VT-d target never dereferenced\n");
  if(!hfw_capture(&hcc_fw[0],&fw_io,pin))goto done;
  if(!deferred)hfw_report(&hcc_fw[0]);
  status=3;
  if(!hcc_resource_catalog())goto done;
  for(unsigned phase=0;phase<2;phase++) {
   console_printf("hsw-cache-progress: context=%u/2 no mappings or policy writes\n",(uint64_t)phase+1);
-  if(alias && phase==1 && !hac_run())goto done;
+  if(alias && phase==1 && !alias())goto done;
   hcc_bounds[phase][0]=timer_monotonic_us();
   if(phase && (hcc_bounds[phase][0]<hcc_bounds[0][1] || hcc_bounds[phase][0]-hcc_bounds[0][1]>100000))goto done;
   hcc_cr3[phase]=hcc_root();hcc_cr4[phase]=hcc_control();hcc_hhdm[phase]=pmm_hhdm_offset();
   if(hcc_cr3[phase]!=vmm_kernel_address_space() || hcc_cr4[phase]&(1ull<<12) || !hcc_hhdm[phase] || hcc_hhdm[phase]>UINT64_MAX-HCC_UNIT)goto done;
-  struct x86_cache_cpu cpu={0};if(!hcc_read_cpu(NULL,&cpu) || cpu.signature!=0x40651 || cpu.physical_bits!=39 || (cpu.features&0x11020)!=0x11020)goto done;
+  struct x86_cache_cpu cpu={0};if(!hcc_read_cpu(NULL,&cpu) || cpu.signature!=HFW_SIGNATURE || cpu.physical_bits!=39 || (cpu.features&0x11020)!=0x11020)goto done;
   hcc_table_reads=0;
   for(unsigned edge=0;edge<2;edge++) {
    if(edge){const struct x86_cache_io io={.cpu=hcc_read_cpu,.msr=hcc_read_msr,.now=now};if(!x86_cache_snapshot(&hcc_cpu[phase],&io))goto done;}
@@ -133,17 +136,23 @@ static bool hcc_run(bool alias,bool deferred) {
  if(!deferred)hfw_report_named(&hcc_fw[1],"hcache-firmware-post");
  status=1;
  done: hcc_saved_status=status;
- if(!deferred){if(status==2)hfw_report(&hcc_fw[0]);hcc_report(status);if(alias)hac_report(status==1);}
+ if(!deferred){if(status==2)hfw_report(&hcc_fw[0]);hcc_report(status);}
  return status==1;
 }
 
-bool haswell_cache_context_run(void){return !hcc_prepared && hcc_run(false,false);}
-bool haswell_alias_context_run(void){return !hcc_prepared && hcc_run(true,false);}
+bool haswell_cache_context_run(void){return !hcc_prepared && hcc_run(NULL,false);}
+#ifndef SRVROS_PRO112_DISPLAY
+bool haswell_alias_context_run(void){
+ if(hcc_prepared)return false;
+ bool ok=hcc_run(hac_run,false);
+ hac_report(ok);
+ return ok;
+}
 bool haswell_alias_context_prepare(void) {
  if(hcc_prepared)return false;
  hcc_prepared=true;hcc_pre_begin=timer_monotonic_us();
  console_write("hsw-alias-progress: capturing before the first user root; raw report deferred until logger startup\n");
- bool ok=hcc_run(true,true);hcc_pre_end=timer_monotonic_us();return ok;
+ bool ok=hcc_run(hac_run,true);hcc_pre_end=timer_monotonic_us();return ok;
 }
 bool haswell_alias_context_report(void) {
  if(!hcc_prepared || hcc_reported)return false;
@@ -154,3 +163,5 @@ bool haswell_alias_context_report(void) {
  console_printf("hsw-alias-epoch: v=1 phase=pre-user-init begin=%u end=%u report=%u attempted=1\n",hcc_pre_begin,hcc_pre_end,timer_monotonic_us());
  return hcc_saved_status==1;
 }
+
+#endif

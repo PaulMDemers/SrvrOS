@@ -18,8 +18,8 @@ def unpack(text, fmt):
     return list(struct.unpack(fmt, raw))
 
 
-def cpu_record(v, *, msr_only=False):
-    if v[:4] != [0x756e6547, 0x49656e69, 0x6c65746e, 0x40651] or v[4] & 0x11020 != 0x11020 or v[5] != 39 or v[6] & (3 << 29):
+def cpu_record(v, *, msr_only=False, signature=0x40651):
+    if v[:4] != [0x756e6547, 0x49656e69, 0x6c65746e, signature] or v[4] & 0x11020 != 0x11020 or v[5] != 39 or v[6] & (3 << 29):
         raise ValueError('exact Haswell CPU/features/cache mode')
     cr0, pat, cap, default, begin, end, root, cr4, hhdm, outer0, outer1 = v[6:17]
     reads, count, fixed, ptes = v[17:21]
@@ -110,7 +110,7 @@ def cache_result(text):
     except (ValueError,KeyError,IndexError,struct.error):return None
 
 
-def _parse(text):
+def _parse(text, *, decode=firmware_result, signature=0x40651, completion="laptop-capture: completed=", prefix="hsw-firmware"):
     summaries=[x for x in text.splitlines() if x.startswith('hsw-cache:')]
     if len(summaries)!=1:return None
     m=re.fullmatch(r'hsw-cache: v=1 status=([1-4]) samples=([02]) msr_cap=49 pte_cap=16 limit_us=100000 mappings=0 writes=0 ownership=0',summaries[0])
@@ -120,9 +120,9 @@ def _parse(text):
         if count or 'laptop-capture: completed=yes' in text or any(x.startswith(('hsw-cache-cpu:','hsw-cache-walk:')) for x in text.splitlines()):return None
         return dict(status='REFUSED' if status==2 else 'FAILED',source_status=status,hardware_authority=False,mappings=0,ownership=False)
     if count!=2:return None
-    fw=firmware_result(text)
-    post_text='\n'.join(x.replace('hcache-firmware-post','hsw-firmware') for x in text.splitlines() if x.startswith(('hcache-firmware-post','laptop-capture: completed=')))+'\n'
-    post=firmware_result(post_text)
+    fw=decode(text)
+    post_text='\n'.join(x.replace('hcache-firmware-post',prefix) for x in text.splitlines() if x.startswith(('hcache-firmware-post',completion)))+'\n'
+    post=decode(post_text)
     if not fw or not post or fw['status']!='OBSERVED' or post['status']!='OBSERVED':return None
     candidate_resource(fw['samples'][0]['catalog'])
     if any(b<UNIT+8192 and UNIT<b+n for b,n,_ in fw['samples'][0]['catalog']):raise ValueError('declared unit overlaps catalog')
@@ -133,7 +133,7 @@ def _parse(text):
         if line.startswith('hsw-cache-cpu:'):
             m=re.fullmatch(r'hsw-cache-cpu: v=1 phase=([01]) data=([A-Za-z0-9+/]*={0,2})',line)
             if not m or int(m[1]) in cpus:raise ValueError('CPU record')
-            cpus[int(m[1])]=cpu_record(unpack(m[2],'<6I11Q4I43Q'))
+            cpus[int(m[1])]=cpu_record(unpack(m[2],'<6I11Q4I43Q'),signature=signature)
         elif line.startswith('hsw-cache-walk:'):
             m=re.fullmatch(r'hsw-cache-walk: v=1 phase=([01]) edge=([01]) alias=([01]) data=([A-Za-z0-9+/]*={0,2})',line)
             if not m:raise ValueError('walk record')
