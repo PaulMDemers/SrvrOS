@@ -1051,6 +1051,33 @@ Replay `python3 tools/pro112_wake.py SESSION`. A successful observation
 can include enabled rings. Equal head and tail offsets do not establish
 engine quiescence, backing ownership or permission to change the GGTT.
 
+Native result for `dbdfd1715de588e5` at `9c171b447`, session
+`session-000662c89af18d36-00`. Both exact-image VM cases passed on
+repeat. The first workspace-present run split the Settings focus marker
+across serial messages and timed out. Four archived snapshots replayed
+successfully, with all 123 prior workspace files unchanged.
+
+The single transaction took 233 µs. Request and ACK went from 0/0 to
+1/1 and back to 0/0 (72 acquire polls, one release poll). Both 22-word
+observations matched. Both surrounding checks passed, all eight wake
+mappings retired and the 5,175 RAM pages returned cleanly. No engine,
+GGTT or display writes. RCS, VCS and VECS ring registers were zero.
+BCS remained enabled with control `0xf001`, mode `0x200` (idle),
+head, tail and ACTHD all `0x868`. Its 64 KiB ring starts at GGTT
+`0x03ef0000`, unlike the Air6,1 address `0x01ef0000`.
+
+Offline reconstruction of the two-pass boot GGTT found exactly 16 valid
+entries for those physical pages, each at its expected index, with raw
+words `0x7f8f0001` through `0x7f8ff001` in 4 KiB steps. No other valid
+GGTT entry aliased those pages. The RAM-only trial slot at `0x14000000`
+is disjoint. Require a fresh live check before any future handoff.
+Next, validate the Pro-specific ring and backing profile with repeat
+observations and read-only FIFO and fault checks. Leave BCS enabled.
+
+The recurring xHCI descriptor failures on slots 4 and 5 did not prevent
+automatic save and return. exFAT clean, Ubuntu default, firmware order
+`0000,0080`, both one-shot selections empty, recovery `b9104e58fb899f42`.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
