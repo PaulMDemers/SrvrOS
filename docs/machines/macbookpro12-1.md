@@ -1963,3 +1963,16 @@ After a native return run `python3 tools/intel_display_capture.py --pro121
 an older one-surface receipt. No model result supplies a wake lease, requester
 drain, firmware exclusion, visibility or TLB retirement proof. Live binding,
 scanout and flipping remain blocked on those separate requirements.
+
+The first paired run (a7513ed212229470, session 000662c54a63ea2a-00)
+stopped in phase 3. All six CPU fills verified and the four GGTT walks
+found no hits or drift. The second checkpoint incremented the completed
+scan count to two, but the rehearsal still required one. It could never
+start. No entries were modeled, no allocations were released before reset
+and the GT audit was skipped. SSD pins and the Wi-Fi fence verified.
+
+The retry requires two completed scans. The host fixture and native path
+now use the same checkpoint completion routine through fill, rehearsal
+and return. Require both scan-end records, including CPU alias checks,
+phase 3 after the first checkpoint and phase 6 after the second. Keep the
+earlier one-surface decoder independent.

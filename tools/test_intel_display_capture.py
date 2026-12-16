@@ -235,10 +235,15 @@ pro121-private: phase=6 reason=0 created=3 scans=2 verified=3 released=3 fenced=
               'mapped=8320 checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0')
         paired=text.replace('created=3','created=6').replace('verified=3 released=3','verified=6 released=6')
         report=paired.replace('pro121-private: phase=',pair+'\npro121-private: phase=')
+        first='pro121-scan-end: checkpoint=0 views=1 completed=1 phase=3 ok=1'
+        second='pro121-scan-end: checkpoint=1 views=1 completed=2 phase=6 ok=1'
+        report=report.replace('pro121-private: checkpoint=1',first+'\npro121-private: checkpoint=1')
+        report=report.replace(pair,second+'\n'+pair)
         result=pro121_private(report,cpu,True)
         self.assertEqual((result['surfaces'],result['driver_pages'],result['shadow_entries_restored']),(2,8320,8320))
         self.assertFalse(result['gpu_bound'] or result['ownership_verified'] or result['flip_allowed'])
-        for invalid in (text,paired,report+pair,report.replace('69760','65536'),report.replace('retired=1','retired=0'),
+        for invalid in (text,paired,report+pair,report.replace(second,''),report.replace('completed=2','completed=1'),
+                        report.replace('views=1','views=0'),report.replace('69760','65536'),report.replace('retired=1','retired=0'),
                         report.replace('restored=8320','restored=8319'),report.replace('released=6','released=3'),
                         report.replace('hardware_owner=0','hardware_owner=1'),report.replace('flips=0','flips=1')):
             with self.assertRaises(ValueError):

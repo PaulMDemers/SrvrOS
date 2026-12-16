@@ -64,7 +64,7 @@ static uint64_t pair_word(const struct private_trial *t,unsigned i) {
 
 static bool pair_begin(struct private_trial *t,uint64_t base,uint64_t end) {
     const struct pro121_watch *w=&t->watch;
-    if(pair.owner || t->phase!=3 || t->scanned!=1 || t->verified!=P121_PRIVATE_BANDS ||
+    if(pair.owner || t->phase!=3 || t->scanned!=2 || t->verified!=P121_PRIVATE_BANDS ||
        w->hits || w->drift || w->passes!=4 || w->entries!=P121_MAX_TABLE || !w->baseline ||
        !base || end<=base || end>0xb0000000 || end-base!=0x4000000)return false;
     uint64_t ref=w->baseline[0];

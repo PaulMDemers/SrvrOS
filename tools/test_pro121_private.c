@@ -143,31 +143,41 @@ int main(int argc,char **argv) {
     }
     reset();assert(private_create(&t) && !private_create(&t));
     assert(!private_fill(&t,0) && !private_return(&t));
-    struct private_band *b=&t.band[0];
-    assert(scanout_memory_hold_begin(&b->memory,&b->token,&b->hold[0]));
-    t.phase=3;t.scanned=1;
-    assert(!private_fill(&t,0) && scanout_memory_hold_end(&b->hold[0]));
+    for(unsigned i=0;i<6;i++) {
+        struct private_band *b=&t.band[i];
+        assert(scanout_memory_hold_begin(&b->memory,&b->token,&b->hold[0]));
+    }
     memset(storage,0xcc,sizeof(storage));
-    for(unsigned n=0;n<6;n++)assert(private_fill(&t,n) && !private_fill(&t,n));
+    t.watch.passes=2;
+    assert(!private_finish_scan(&t,1,true,lo,hi));
+    assert(private_finish_scan(&t,0,true,lo,hi));
+    assert(t.scanned==1 && t.phase==3 && t.verified==6);
+    assert(!private_finish_scan(&t,0,true,lo,hi) && !private_fill(&t,0));
     assert(storage[2][1200*1024-1]==private_pattern(4095999));
     assert(!storage[2][1360*1024-1] && storage[2][1360*1024]==0xcccccccc);
     assert(!private_return(&t));
     assert(storage[3][0]==private_pattern(4096000) && storage[5][1200*1024-1]==private_pattern(8191999));
     assert(!storage[5][1360*1024-1] && storage[5][1360*1024]==0xcccccccc);
     prepare();
+    /* A complete table and all six holds cannot substitute for scan two. */
+    assert(!pair_begin(&t,lo,hi) && !pair.owner);
     if(argc==2) {
+        t.scanned=2; /* Isolated fault injection at the pair boundary. */
         negative(argv[1]);
         t.phase=4;t.scanned=2;
         assert(!private_return(&t) && !frees);
         return 0;
     }
-    assert(pair_rehearse(&t,lo,hi) && pair_retired(&t));
+    t.watch.hits=1;
+    assert(!private_finish_scan(&t,1,true,lo,hi) && !pair.owner && !frees);
+    t.watch.hits=0;
+    assert(private_finish_scan(&t,1,true,lo,hi) && pair_retired(&t));
+    assert(t.scanned==2 && t.phase==6 && t.returned==6 && frees==6);
     for(unsigned i=0;i<P121_MAX_TABLE;i++)assert(table[i]==((lo+(i<16383?4096ull*i:0))|1));
     assert(!pair_restore(&t) && !pair_registered(&pair.parent[0],0) && !pair_registered(&pair.parent[1],1));
     assert(!scanout_boot_gate_held(&t,pair.gate));
-    for(unsigned i=0;i<6;i++)assert(scanout_memory_hold_end(&t.band[i].hold[1]));
-    t.phase=4;t.scanned=2;t.watch.hits=1;assert(!private_return(&t));
-    t.watch.hits=0;assert(private_return(&t) && !private_return(&t) && frees==6);
+    for(unsigned i=0;i<6;i++)assert(!t.band[i].hold[1].active);
+    assert(!private_finish_scan(&t,1,true,lo,hi) && !private_return(&t) && frees==6);
     assert(!private_fill(&t,0) && !private_create(&t));
     puts("Pro12,1 private RAM PASS 8320 shadow entries restored, allocation failures, holds, pixels, tail, exposure refusal and single release");
 }

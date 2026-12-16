@@ -115,6 +115,22 @@ static bool private_return(struct private_trial *t) {
     return true;
 }
 
+/* Each checkpoint contains two complete walks. Count the completed
+ * checkpoint before deciding whether the paired rehearsal can start. */
+static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,uint64_t base,uint64_t end) {
+    if(n>=2 || t->scanned!=n || t->phase!=2+n || t->watch.passes!=2*(n+1) ||
+       t->watch.drift || t->watch.hits)return false;
+    ++t->scanned;
+    if(!views || (n && !pair_rehearse(t,base,end)))return false;
+    for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
+        if(!scanout_memory_hold_end(&t->band[j].hold[n]))return false;
+    ++t->phase;
+    if(n)return private_return(t);
+    for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
+        if(!private_fill(t,j))return false;
+    return true;
+}
+
 /* Preserve aperture positions before private_classify groups the saved
  * words in place. Only a uniform, present interior in the stolen range
  * identifies a candidate. No target dereference or physical address log. */
@@ -285,20 +301,13 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
         (uint64_t)n,(uint64_t)l.passes,(uint64_t)l.maps,(uint64_t)l.retained,(uint64_t)t->watch.hits);
     if(!ok || t->watch.drift || !private_requester(t,a,2*n+1) || !pro121_cpu_layout(&l,&pro->audit) || t->watch.hits || !a->fenced() ||
        !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))return false;
-    ++t->scanned;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
-    ok=private_cpu_views(t,cpu,a->common.cr3);
-    if(ok && n)ok=pair_rehearse(t,pro->audit.stolen_base,pro->audit.stolen_end);
-    for(unsigned j=0;ok && j<P121_PRIVATE_BANDS;j++)
-        ok=scanout_memory_hold_end(&t->band[j].hold[n]);
-    if(ok) {
-        ++t->phase;
-        if(!n) {
-            for(unsigned j=0;j<P121_PRIVATE_BANDS && ok;j++)ok=private_fill(t,j);
-        } else ok=private_return(t);
-    }
+    bool views=private_cpu_views(t,cpu,a->common.cr3);
+    ok=private_finish_scan(t,n,views,pro->audit.stolen_base,pro->audit.stolen_end);
     if(flags&512)__asm__ volatile("sti":::"memory");
+    console_printf("pro121-scan-end: checkpoint=%u views=%u completed=%u phase=%u ok=%u\n",
+        (uint64_t)n,(uint64_t)views,(uint64_t)t->scanned,(uint64_t)t->phase,(uint64_t)ok);
     return ok;
 }
 

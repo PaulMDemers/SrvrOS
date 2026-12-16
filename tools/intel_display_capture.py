@@ -421,7 +421,7 @@ def pro121_cpu(text, scan, psr):
 
 
 def pro121_private(text, cpu, require_pair=False):
-    rows=[line for line in text.splitlines() if line.startswith(('pro121-private:', 'pro121-pair:'))]
+    rows=[line for line in text.splitlines() if line.startswith(('pro121-private:', 'pro121-pair:', 'pro121-scan-end:'))]
     paired=require_pair or 'pro121-pair:' in text
     expected=['pro121-private: begin unbound RAM',
               'pro121-private: checkpoint=0 passes=2 maps=4136 retained=0 hits=0',
@@ -432,6 +432,8 @@ def pro121_private(text, cpu, require_pair=False):
         expected[-1]=expected[-1].replace('created=3','created=6').replace('verified=3 released=3','verified=6 released=6')
         expected.insert(3,'pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 '
                         'mapped=8320 checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0')
+        expected.insert(2,'pro121-scan-end: checkpoint=0 views=1 completed=1 phase=3 ok=1')
+        expected.insert(4,'pro121-scan-end: checkpoint=1 views=1 completed=2 phase=6 ok=1')
     if (rows!=expected or not cpu['temporary_exclusion_closed'] or
             not 0<=text.find('pro121-cpu: result=0 ')<text.find(expected[0])):
         raise ValueError('incomplete private RAM lifecycle, alias conflict or uncertain teardown')
