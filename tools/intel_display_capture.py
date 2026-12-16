@@ -420,18 +420,25 @@ def pro121_cpu(text, scan, psr):
                 ownership_verified=False,flip_allowed=False)
 
 
-def pro121_private(text, cpu):
-    rows=[line for line in text.splitlines() if line.startswith('pro121-private:')]
+def pro121_private(text, cpu, require_pair=False):
+    rows=[line for line in text.splitlines() if line.startswith(('pro121-private:', 'pro121-pair:'))]
+    paired=require_pair or 'pro121-pair:' in text
     expected=['pro121-private: begin unbound RAM',
               'pro121-private: checkpoint=0 passes=2 maps=4136 retained=0 hits=0',
               'pro121-private: checkpoint=1 passes=2 maps=4136 retained=0 hits=0',
               'pro121-private: phase=6 reason=0 created=3 scans=2 verified=3 released=3 '
               'fenced=1 bound=0 gpu_writes=0 ownership=ram-only']
+    if paired:
+        expected[-1]=expected[-1].replace('created=3','created=6').replace('verified=3 released=3','verified=6 released=6')
+        expected.insert(3,'pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 '
+                        'mapped=8320 checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0')
     if (rows!=expected or not cpu['temporary_exclusion_closed'] or
             not 0<=text.find('pro121-cpu: result=0 ')<text.find(expected[0])):
         raise ValueError('incomplete private RAM lifecycle, alias conflict or uncertain teardown')
-    return dict(driver_pages=4160,pixels_checked=4096000,translation_and_padding_pages=160,
-                bands_released=3,ggtt_passes=4,private_cache='WB',gpu_bound=False,
+    count=2 if paired else 1
+    return dict(driver_pages=count*4160,pixels_checked=count*4096000,translation_and_padding_pages=count*160,
+                surfaces=count,shadow_entries_restored=8320 if paired else 0,
+                bands_released=count*3,ggtt_passes=4,private_cache='WB',gpu_bound=False,
                 ownership_verified=False,flip_allowed=False)
 
 
@@ -578,7 +585,7 @@ def pro121_gt(text,page):
 
 
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -595,7 +602,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
-    gt=require_gt or "pro121-gt:" in text
+    pair=require_pair or "pro121-pair:" in text
+    gt=pair or require_gt or "pro121-gt:" in text
     shared=gt or require_shared or "pro121-shared:" in text
     classify=shared or require_classification or "pro121-class:" in text
     page=classify or require_page or "pro121-page:" in text
@@ -618,7 +626,7 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     if cpu:
         result['cpu_observation']=pro121_cpu(text,result['fence_observation'],result['psr_observation'])
     if private:
-        result['private_ram']=pro121_private(text,result['cpu_observation'])
+        result['private_ram']=pro121_private(text,result['cpu_observation'],pair)
     if page:
         result['page_observation']=pro121_page(text)
     if classify:
@@ -1079,6 +1087,7 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-pair',action='store_true',help='require two Pro12,1 buffers and complete RAM-only mapping rollback')
     parser.add_argument('--require-page',action='store_true')
     parser.add_argument('--require-private',action='store_true')
     parser.add_argument('--require-cpu',action='store_true')
@@ -1086,11 +1095,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

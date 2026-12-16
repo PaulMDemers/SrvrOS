@@ -15,7 +15,7 @@ struct private_band {
 };
 struct private_trial {
     struct scanout_memory_pool pool;
-    struct private_band band[P121_BANDS];
+    struct private_band band[P121_PRIVATE_BANDS];
     struct pro121_watch watch;
     uint32_t pci[11];
     unsigned samples;
@@ -48,12 +48,13 @@ static bool private_create(struct private_trial *t) {
        p.band_rows*8!=P121_ROWS || p.bands!=P121_BANDS || p.pages!=P121_SPAN ||
        p.rows*p.columns!=PRO121_IMAGE)return false;
     t->phase=1;
-    for(unsigned n=0;n<P121_BANDS;n++) {
+    for(unsigned n=0;n<P121_PRIVATE_BANDS;n++) {
         struct private_band *b=&t->band[n];
         struct scanout_memory_layout layout;
-        unsigned rows=n+1==p.bands?p.height-n*P121_ROWS:P121_ROWS;
+        unsigned local=n%P121_BANDS;
+        unsigned rows=local+1==p.bands?p.height-local*P121_ROWS:P121_ROWS;
         if(!scanout_memory_layout(p.width,rows,p.columns*512,true,&layout))return false;
-        b->pages=bdw_band_pages(BDW_PANEL_PRO121,n);
+        b->pages=bdw_band_pages(BDW_PANEL_PRO121,local);
         if(b->pages<layout.pages)return false;
         unsigned tail=b->pages-layout.pages;
         struct scanout_memory_io io={b,private_allocate,private_validate,private_release};
@@ -74,14 +75,16 @@ static uint32_t private_pattern(unsigned pixel) {
 }
 /* Inverse readback is deliberately independent of the forward tile helper. */
 static bool private_fill(struct private_trial *t,unsigned n) {
-    if(t->phase!=3 || t->verified!=n || n>=P121_BANDS)return false;
+    if(t->phase!=3 || t->verified!=n || n>=P121_PRIVATE_BANDS)return false;
     struct private_band *b=&t->band[n];
     struct scanout_memory_cpu lease;
     if(!scanout_memory_cpu_begin(&b->memory,&b->token,&lease))return false;
     volatile uint32_t *p=pmm_phys_to_virt(lease.physical);
-    unsigned rows=n==2?480:P121_ROWS,words=rows*2560,offset=n*P121_ROWS*2560;
+    unsigned local=n%P121_BANDS;
+    unsigned rows=local==2?480:P121_ROWS,words=rows*2560;
+    unsigned offset=(n/P121_BANDS*1600+local*P121_ROWS)*2560;
     bool ok=p && lease.physical==b->base && lease.bytes==4096ull*b->pages &&
-            lease.bytes/4==words+(n==2?160*1024:0);
+            lease.bytes/4==words+(local==2?160*1024:0);
     if(ok) {
         for(unsigned y=0;y<rows;y++)for(unsigned x=0;x<2560;x++)
             p[pro121_tile_word(x,y)]=private_pattern(offset+2560*y+x);
@@ -97,10 +100,12 @@ static bool private_fill(struct private_trial *t,unsigned n) {
     return true;
 }
 
+#include "pro121_pair.inc"
+
 static bool private_return(struct private_trial *t) {
-    if(t->phase!=4 || t->scanned!=2 || t->verified!=3 || t->watch.hits || t->returned)return false;
+    if(t->phase!=4 || t->scanned!=2 || t->verified!=P121_PRIVATE_BANDS || !pair_retired(t) || t->watch.hits || t->returned)return false;
     t->phase=5;
-    for(unsigned i=P121_BANDS;i;i--) {
+    for(unsigned i=P121_PRIVATE_BANDS;i;i--) {
         struct private_band *b=&t->band[i-1];
         b->returning=true;
         if(!scanout_memory_close(&b->memory,&b->token))return false;
@@ -221,7 +226,7 @@ static bool private_cpu_views(const struct private_trial *t,const struct pro121_
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
     if(!vmm_diagnostic_sole_kernel_root(root) || !x86_cache_snapshot(&fresh,&io) ||
        !x86_cache_equal(&fresh,&cpu->before))return false;
-    for(unsigned n=0;n<P121_BANDS;n++) {
+    for(unsigned n=0;n<P121_PRIVATE_BANDS;n++) {
         const struct private_band *b=&t->band[n];
         uint64_t va=(uintptr_t)pmm_phys_to_virt(b->base);
         struct vmm_alias_span span={va,b->base,b->pages};
@@ -267,8 +272,8 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
                                struct backing_adapter *a,const struct pro121_backing *pro,
                                struct pro121_scan *work,const struct intel_backing_io *io) {
     unsigned n=t->scanned;
-    if(n>=2 || t->phase!=2+n || (n && t->verified!=3) || !a->fenced())return false;
-    for(unsigned j=0;j<P121_BANDS;j++) {
+    if(n>=2 || t->phase!=2+n || (n && t->verified!=P121_PRIVATE_BANDS) || !a->fenced())return false;
+    for(unsigned j=0;j<P121_PRIVATE_BANDS;j++) {
         struct private_band *b=&t->band[j];
         if(!scanout_memory_hold_begin(&b->memory,&b->token,&b->hold[n]))return false;
     }
@@ -278,17 +283,19 @@ static bool private_checkpoint(struct private_trial *t,const struct pro121_cpu *
     a->fence_entries=0;
     console_printf("pro121-private: checkpoint=%u passes=%u maps=%u retained=%u hits=%u\n",
         (uint64_t)n,(uint64_t)l.passes,(uint64_t)l.maps,(uint64_t)l.retained,(uint64_t)t->watch.hits);
-    if(!ok || !private_requester(t,a,2*n+1) || !pro121_cpu_layout(&l,&pro->audit) || t->watch.hits || !a->fenced() ||
+    if(!ok || t->watch.drift || !private_requester(t,a,2*n+1) || !pro121_cpu_layout(&l,&pro->audit) || t->watch.hits || !a->fenced() ||
        !intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu))return false;
-    for(unsigned j=0;j<P121_BANDS;j++)if(!scanout_memory_hold_end(&t->band[j].hold[n]))return false;
     ++t->scanned;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
     ok=private_cpu_views(t,cpu,a->common.cr3);
+    if(ok && n)ok=pair_rehearse(t,pro->audit.stolen_base,pro->audit.stolen_end);
+    for(unsigned j=0;ok && j<P121_PRIVATE_BANDS;j++)
+        ok=scanout_memory_hold_end(&t->band[j].hold[n]);
     if(ok) {
         ++t->phase;
         if(!n) {
-            for(unsigned j=0;j<P121_BANDS && ok;j++)ok=private_fill(t,j);
+            for(unsigned j=0;j<P121_PRIVATE_BANDS && ok;j++)ok=private_fill(t,j);
         } else ok=private_return(t);
     }
     if(flags&512)__asm__ volatile("sti":::"memory");
@@ -305,6 +312,7 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     if(!private_create(&t))t.reason=1;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=2;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=3;
+    pair_report(&t);
     const struct pro121_watch *w=&t.watch;
     console_printf("pro121-page: slot=%u samples=%u changed=%u zero=%u,%u,%u,%u client=%u writes=0\n",
         (uint64_t)w->slot,(uint64_t)w->samples,(uint64_t)w->changed,(uint64_t)w->zeros[0],

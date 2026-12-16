@@ -1929,3 +1929,37 @@ CPU memory. The Pro still needs independent exclusion of other readers and
 writers, two non-overlapping GPU ranges, verified bind/restore and a qualified
 primary-plane transition. Current Air slots are only 6 MiB apart. A single
 Pro allocation spans 16.25 MiB. Do not reuse those slot addresses.
+
+### Pro12,1 paired private surfaces and GPU addresses
+
+Scope on the Broadwell family branch is six simultaneous private memory
+leases, two disjoint software GPU reservations and reversible translation
+planning. Keep the existing observer, inherited framebuffer and its aliases,
+SSD pins, Wi-Fi fence and USB service schedule. A successful software loan
+does not exclude firmware, engines or peer requesters. The native observer
+may exercise the plan in a RAM copy only. It has no hardware writer.
+
+The existing opt-in `--pro121-private` diagnostic now checks two complete
+surfaces. Each has 4,000 image pages, 128 fetch-tail pages and 32 alignment
+pages. Hold all six bands simultaneously, check four complete table walks
+for conflicting mappings and drift, and verify each CPU alias, WB cache
+policy, PMM owner, image pattern and padding. Keep all allocations on
+uncertain evidence.
+
+With the inherited 8,704-page fence protected, acquire the CPU0 boot gate,
+two address reservations and two child loans. Use half-open GPU page ranges
+[65536, 69696) and [69760, 73920), separated by 64 pages. Both exclude
+the aperture and final guard. The registry only excludes cooperating OS
+clients. The inherited entries still alias live display memory. Model the
+two replacements in ordinary RAM, verify every entry against the held
+physical bands, restore in reverse order and compare all 8,320 words with
+the saved baseline before returning the loans and allocations. Never
+dereference the inherited backing or publish the modeled words to hardware.
+
+Run `make test-pro121-private test-pro121-mapping test-intel-display-backing`
+for the paired RAM model, the separate single-page model and the observer.
+After a native return run `python3 tools/intel_display_capture.py --pro121
+--release RELEASE --require-pair --log SESSION/boot.log`. The decoder rejects
+an older one-surface receipt. No model result supplies a wake lease, requester
+drain, firmware exclusion, visibility or TLB retirement proof. Live binding,
+scanout and flipping remain blocked on those separate requirements.

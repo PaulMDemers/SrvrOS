@@ -231,6 +231,19 @@ pro121-private: phase=6 reason=0 created=3 scans=2 verified=3 released=3 fenced=
         with self.assertRaises(ValueError):
             pro121_private(text,dict(temporary_exclusion_closed=False))
 
+        pair=('pro121-pair: ram_model=1 first=65536 second=69760 pages=4160 '
+              'mapped=8320 checked=8320 restored=8320 retired=1 gpu_writes=0 hardware_owner=0 flips=0')
+        paired=text.replace('created=3','created=6').replace('verified=3 released=3','verified=6 released=6')
+        report=paired.replace('pro121-private: phase=',pair+'\npro121-private: phase=')
+        result=pro121_private(report,cpu,True)
+        self.assertEqual((result['surfaces'],result['driver_pages'],result['shadow_entries_restored']),(2,8320,8320))
+        self.assertFalse(result['gpu_bound'] or result['ownership_verified'] or result['flip_allowed'])
+        for invalid in (text,paired,report+pair,report.replace('69760','65536'),report.replace('retired=1','retired=0'),
+                        report.replace('restored=8320','restored=8319'),report.replace('released=6','released=3'),
+                        report.replace('hardware_owner=0','hardware_owner=1'),report.replace('flips=0','flips=1')):
+            with self.assertRaises(ValueError):
+                pro121_private(invalid,cpu,True)
+
     def test_pro121_ggtt(self):
         root=Path(__file__).resolve().parents[1]
         exe=root/'build/tests'/('intel-display-probe'+('.exe' if os.name=='nt' else ''))
