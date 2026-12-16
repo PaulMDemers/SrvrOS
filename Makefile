@@ -10314,6 +10314,30 @@ build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro1
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+# A separate compositor and kernel keep unattended return out of manual trials.
+PRO121_AUTO_DESK := $(filter-out build/userspace/deskd/deskd.c.o,$(DESKD_OBJ))
+PRO121_AUTO_APPS := $(addprefix build/userspace/,$(addsuffix .elf,$(filter-out deskd,$(PRO81_RAM_APPS))))
+build/pro121-auto/deskd.o: userspace/deskd/deskd.c $(ZIG) $(USER_SYSROOT_HEADERS) $(DESK_WIDGETS_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(USER_CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -DSRVROS_PRO121_AUTO -c $< -o $@
+build/pro121-auto/deskd.elf: build/pro121-auto/deskd.o $(USER_CRT0_OBJ) $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) userspace/app.ld
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) $< $(PRO121_AUTO_DESK) $(DESK_WIDGETS_A) $(CJSON_OBJ) $(USER_LIB_OBJ) -o $@
+build/pro121-auto/initramfs.tar: build/pro121-auto/deskd.elf $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(PRO121_AUTO_APPS) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) deskd=$< $(foreach app,$(filter-out deskd,$(PRO81_RAM_APPS)),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+build/pro121-auto/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -c $< -o $@
+build/pro121-auto/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_AUTO -c $< -o $@
+-include build/pro121-auto/main.d build/pro121-auto/probe.d build/pro121-auto/deskd.d
+build/pro121-auto/srvros.elf: build/pro121-auto/main.o build/pro121-auto/probe.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -c $< -o $@

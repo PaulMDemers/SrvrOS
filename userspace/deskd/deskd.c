@@ -3094,7 +3094,12 @@ int main(int argc,char **argv) {
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
     bool event_trial=argc==2 && !strcmp(argv[1],"--pro121-events");
-    int hardware_trial=event_trial || presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
+#ifdef SRVROS_PRO121_AUTO
+    bool gpu_cycle=argc==2 && !strcmp(argv[1],"--pro121-cycle");
+#else
+    const bool gpu_cycle=false;
+#endif
+    int hardware_trial=gpu_cycle || event_trial || presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
     int capacity_capture=argc==2 && !strcmp(argv[1],"--capacity-capture");
     int navigation_trial=argc==2 && !strcmp(argv[1],"--navigation-trial");
     int lifecycle_trial=argc==2 && !strcmp(argv[1],"--lifecycle-trial");
@@ -3286,6 +3291,10 @@ int main(int argc,char **argv) {
     else if(regular_lid_trial)strcpy(s.scene.notice,"Sleep 1 of 2. Close the lid for 25 seconds, then reopen it.");
     else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
     if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)s.scene.automatic_test=1;
+    if(gpu_cycle) {
+        s.scene.automatic_test=1;
+        strcpy(s.scene.notice,"GPU diagnostics. Help will close automatically after 15 seconds. No input needed.");
+    }
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
@@ -3407,7 +3416,23 @@ int main(int argc,char **argv) {
     uint64_t home_begin=air_home?(uint64_t)srv_monotonic_us():0;
     unsigned home_moves=0,home_drops=0;
     bool home_ready=false;
+    uint64_t cycle_start=gpu_cycle?(uint64_t)srv_monotonic_us():0,cycle_ready=0;
+    bool cycle_done=false;
     while (!quit) {
+        if(gpu_cycle) {
+            uint64_t t=(uint64_t)srv_monotonic_us();
+            if(t<cycle_start || t-cycle_start>=60000000u) {
+                desk_log("pro121-cycle: desktop timeout\n");
+                failed=1;break;
+            }
+            if(!s.exiting && ((cycle_ready && t-cycle_ready>=15000000u) ||
+                             (!cycle_ready && t-cycle_start>=30000000u))) {
+                cycle_done=cycle_ready!=0;
+                desk_log("pro121-cycle: requesting normal exit ready=%u dwell_us=%llu\n",
+                    (unsigned)cycle_done,(unsigned long long)(cycle_ready?t-cycle_ready:0));
+                global_menu_action(&s,GLOBAL_EXIT);
+            }
+        }
         if(air_home) {
             uint64_t age=(uint64_t)srv_monotonic_us()-home_begin;
             if(frames>=900 || age>=17500000u){failed=1;break;}
@@ -4499,6 +4524,13 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(gpu_cycle && painted && !failed && !cycle_ready) {
+            struct desktop_window *w=desktop_window_at(&s.scene,0);
+            if(w && w->pixels && w->application==DESK_APP_HELP) {
+                cycle_ready=(uint64_t)srv_monotonic_us();
+                desk_log("pro121-cycle: Help rendered, waiting 15 seconds\n");
+            }
+        }
         if(air_home && painted && !failed) {
             if(window_moved)home_moves++;
             struct desktop_window *w=desktop_window_at(&s.scene,0);
@@ -4901,6 +4933,7 @@ int main(int argc,char **argv) {
     if(pro121_keys || event_trial) desk_log("pro121-wait: sleeps=%llu quiet=%llu\n",
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
 
+    if(gpu_cycle && (!cycle_done || !s.exiting || s.child_errors || !frames))failed=1;
     if(air_sweep && frames!=air_limit)failed=1;
     if(air_home) {
         if(!home_ready || !frames || frames>900 || !s.exiting)failed=1;

@@ -2867,6 +2867,31 @@ class InstallTests(unittest.TestCase):
             self.assertNotIn('srvros.bcm43602-fw=',cmd)
             self.assertNotIn('srvros.capture=',cmd)
 
+    def test_pro121_auto(self):
+        for extra in ('pro121_wake','pro121_private','pro121_wifi_start','pro121_audio','desktop_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_auto=True,**{extra:True})
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_auto=True)
+        for name in ('limine-binary/BOOTX64.EFI','pro121-auto/srvros.elf','pro121-auto/initramfs.tar'):
+            path=self.root/'build'/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text('pro121-traffic: passes= pro121-cycle: USB clean' if name.endswith('.elf') else name)
+        with tarfile.open(self.root/'build/pro121-auto/initramfs.tar', 'w') as image:
+            for name in ('./init','./srvros.exfat'):
+                image.addfile(tarfile.TarInfo(name))
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_auto=True)
+            with patch.object(boot,'PRO121_WAKE_LOADER',boot.digest(self.root/'build/limine-binary/BOOTX64.EFI')):
+                r=boot.stage(desktop_volume='8adf57e0',pro121_auto=True)
+                v=boot.verify(self.stage/r)['config_version']
+                self.assertEqual(v,'ram-usb-v1-pro121-auto-desktop-8adf57e0')
+                manual=boot.limine_config(r,v.replace('-auto-', '-wake-'))
+                self.assertEqual(boot.limine_config(r,v),manual.replace(
+                    'cooperative-efi','cooperative-efi srvros.pro121-cycle=auto'))
+
     def test_pro121_wake(self):
         for extra in ('pro121_private','pro121_wifi_start','pro121_audio','desktop_audio'):
             with self.assertRaises(ValueError):

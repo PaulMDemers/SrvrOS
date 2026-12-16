@@ -2238,3 +2238,26 @@ temporary views removed, a clean wake release, complete reader and
 completion records and both packets with
 `tools/intel_display_capture.py --pro121 --release RELEASE --require-traffic --log BOOT_LOG`.
 Review the raw values even when the verifier accepts their structure.
+
+### One-shot GPU observation
+
+Build the separate `build/pro121-auto/srvros.elf` and
+`build/pro121-auto/initramfs.tar` targets and stage with
+`tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-auto`.
+This keeps the cooperative EFI wake and traffic observation recipe. It adds
+no mapping writes, pipeline commands, USB timing changes or storage takeover.
+The exact command line selects the automatic kernel and dedicated desktop.
+
+Help opens without input. The first painted Help window starts a 15 second
+dwell. A missing window after 30 seconds requests a failed exit. A 60 second
+loop deadline bounds normal desktop progress. Neither deadline recovers a
+hung kernel. Check the saved exit log with `pro121_cycle.verify_exit` and
+validate the GPU records separately with `intel_display_capture.py`.
+An orderly reboot requires successful log save, workspace unmount and
+cleanup checks. A failed desktop can return with failure logs.
+
+Use `pro121_cycle.arm_and_reboot` only after exact-stage VM validation,
+recovery verification, workspace checks and confirmation that Ubuntu is
+the generated default. It requests the current entry once, verifies GRUB
+readback and clears its request on reboot failure. Leave the workspace and
+power attached. Collect the matching session in Ubuntu before any retry.

@@ -698,12 +698,14 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
-    traffic=require_traffic or "pro121-traffic:" in text
+    auto='srvros.pro121-cycle=auto' in cmd
+    traffic=auto or require_traffic or "pro121-traffic:" in text
     retirement=traffic or require_retirement or "pro121-retire:" in text
     wake=retirement or require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
     if wake:
         from hardware_boot import limine_config
-        expected=limine_config(release,'ram-usb-v1-pro121-wake-desktop-8adf57e0').split('cmdline: ')[1].splitlines()[0]
+        profile='auto' if auto else 'wake'
+        expected=limine_config(release,f'ram-usb-v1-pro121-{profile}-desktop-8adf57e0').split('cmdline: ')[1].splitlines()[0]
         if cmd!=['cmdline:']+expected.split():
             raise ValueError('unexpected wake recipe')
     pair=wake or require_pair or "pro121-pair:" in text
