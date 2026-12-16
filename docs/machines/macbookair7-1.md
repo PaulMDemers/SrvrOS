@@ -3209,3 +3209,32 @@ preceding tick is a comparison horizon, not a scheduling guarantee.
 Account for the 24-bit reference clock extension, latency sampling,
 preemption quantum, driver polling and interrupt races before suppressing
 any ticks. No timer programming changes are part of this trial.
+
+#### Native deadline attribution
+
+Release `ec3991355e0de450` (16dec4a10) completed all three phases in
+session `session-000662c7feb7fd53-00`. The last retained checkpoint
+classified all 5,878 IRQ0 HLT returns as other due. No clear, sleep-only
+or veto cases appeared. This includes simultaneous or overdue waits.
+These buckets do not identify individual owners.
+
+| Phase | Coverage | Timer HLT returns | Other due | Package mean |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 24 s | 2,385 | 2,385 | 5.980 W |
+| Load | 24 s | 0 | 0 | 7.173 W |
+| Recovery | 24 s | 2,384 | 2,384 | 6.076 W |
+
+All seven deeper idle counters again showed zero residency in the
+covered intervals. No ticks were suppressed. The worker snapshots
+bracketing idle (2.017–32.009 s) show xhci-hid timeouts rising from
+65 to 3,065 and usb-hotplug from 0 to 596. During recovery (62.018–92.018 s)
+xhci-hid rose from 4,568 to 7,565. The xHCI polling worker requests a
+one-tick deadline and also drains transfer completions. Hotplug requests
+five ticks. These counts strongly implicate input polling but do not
+prove that every wake serviced USB or that a poll was empty. Next measure
+deadline ownership, empty passes, events, transfers and key repeat before
+considering longer waits. Retain input and storage completion coverage.
+
+Archive replay matched. The 230 prior files were unchanged. Offline
+inspection reported 337 files and 682 clusters with no errors. The used
+request was cleared and Ubuntu remains the default.
