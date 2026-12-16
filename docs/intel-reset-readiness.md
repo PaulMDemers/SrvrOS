@@ -7,6 +7,14 @@ completion. A command-flush path first needs a private ring/context, completion
 backing and maintained translation/cache ownership. This diagnostic instead
 qualifies the reset request/ready/cancel handshake, without performing a reset.
 
+The [Air7,1 audit](machines/macbookair7-1.md#engine-and-translation-return--4f7a8d6ffe89b786)
+found an idle but enabled BCS. Earlier Air7,1 boots also observed the
+disabled state. The dedicated Air7,1 image requires its own exact command,
+firmware region, CPU handoff and fresh completion audit. It retains the
+zero-geometry entry requirement. If the enabled state recurs, the trial
+must report no readiness borrow, reads or stores. Record the refusal
+separately from successful request and cancellation evidence.
+
 ## Register contract and limits
 
 Intel's [Broadwell PRM Volume 2c](https://cdrdv2.intel.com/v1/dl/getcontent/690789),

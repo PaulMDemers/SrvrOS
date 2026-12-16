@@ -15,6 +15,11 @@ def run(mode):
     return p.stdout
 def field(text,key,value):
     return re.sub(r'(^intel-held-interval-summary:.*?\b'+key+r'=)[^\s]+',lambda m:m[1]+str(value),text,count=1,flags=re.M)
+class Air71IntervalTests(unittest.TestCase):
+    def test_air71_interval(self):
+        from test_intel_held_reset_receipts import check_air71_held
+        check_air71_held(self,EXE,True)
+
 class NativeIntervalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):cls.text=run('report')

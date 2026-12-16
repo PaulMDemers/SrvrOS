@@ -4,6 +4,20 @@ from pathlib import Path
 import hardware_desktop as desktop
 
 class CollectionTests(unittest.TestCase):
+    def test_scheduler_phase_attention(self):
+        row = ("app-phase-sched: pid=8 role=5 window=1 stage=first-draw "
+               "start_us=4085258 end_us=4101749 blocked_us=0 ready_us=6044 "
+               "blocks=0 dispatches=1 exclusions=0 invalid=0 max_ready_us=6044 reason=0")
+        self.assertFalse(desktop.needs_attention(row))
+        wake = row.replace("blocks=0", "blocks=1")
+        for reason in (1, 2):
+            self.assertFalse(desktop.needs_attention(wake.replace("reason=0", f"reason={reason}")))
+        self.assertTrue(desktop.needs_attention(wake.replace("reason=0", "reason=3")))
+        for field in ("invalid", "reason", "exclusions"):
+            self.assertTrue(desktop.needs_attention(row.replace(field+"=0", field+"=1")))
+        for bad in (row+" SAVE FAILED", row.replace("4101749", "1"), row.replace("pid=8", "pid=?")):
+            self.assertTrue(desktop.needs_attention(bad))
+
     def test_admission_attention_decodes_the_entire_observation(self):
         from test_intel_admission import line
         for queries in (0, 924):

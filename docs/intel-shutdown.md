@@ -14,6 +14,15 @@ and length/control `0xf000`; these are different states. This separate milestone
 qualifies shutdown before changing reset admission. It performs no reset and
 never clears the ring start, releases backing or claims DMA/cache retirement.
 
+The [Air7,1 cold-start comparison](machines/macbookair7-1.md#cold-start-readiness-return--c0b8f868073714a4)
+recorded both entry layouts across different boots. The isolated Air7,1
+adapter requires its own exact recipe, CPU handoff and firmware profile.
+Before borrowing the GPU, both BCS census samples must have zero head and
+tail, execlist 1/0, and either zero start/control or the previously observed
+0x03eef000/0xf001. Fresh core checks still govern the optional disable.
+The earlier Air7,1 blitter receipt cannot substitute for the second engine
+census in this image.
+
 ## Separate authority and image
 
 `--intel-shutdown-trial` stages `build/intel-shutdown/srvros.elf` with its own
@@ -22,7 +31,7 @@ firmware request and exact15-token recipe. It adds
 [blitter diagnostic](intel-blitter-retirement.md), [reset image](intel-bcs-reset.md),
 read-only observers, ordinary desktop and Air6,1 sampler retain their recipes.
 The explicit cooperative EFI requester and BCS submission handoff policies,
-exact captured Air7,2 profile, CPU0/IRQ exclusion, fresh backing/resource/cache
+exact captured profile for the selected model, CPU0/IRQ exclusion, fresh backing/resource/cache
 validation and committed preflight remain mandatory. Opaque SMM is not excluded.
 
 All11 NX/effective-UC aliases are prepared before wake. Only the requester and

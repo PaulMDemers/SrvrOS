@@ -1,0 +1,27 @@
+[Unit]
+Description=Check or install one SrvrOS Air7,1 trial
+RequiresMountsFor=/boot/efi
+
+[Service]
+ExecStart=/usr/bin/python3 -ISB /usr/local/lib/srvros-air71/tools/air71_service.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+Environment=PATH=/usr/sbin:/usr/bin LC_ALL=C GRUB_DISABLE_OS_PROBER=true
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/grub.d /boot/grub /boot/efi
+ReadOnlyPaths=/boot/efi/EFI/BOOT /boot/efi/EFI/ubuntu
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_CHOWN
+MemoryMax=768M
+TasksMax=64
+RuntimeMaxSec=5min

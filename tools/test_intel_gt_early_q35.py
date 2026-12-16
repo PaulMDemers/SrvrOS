@@ -328,12 +328,12 @@ if __name__ == "__main__":
             raise ValueError("Invalid release")
         stage = boot.STAGE / RELEASE
         manifest = boot.verify(stage, RELEASE)
-        if not manifest["config_version"].startswith((boot.AIR_HOME, boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
+        if not manifest["config_version"].startswith((*boot.AIR_HOME_PREFIXES, boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
             raise ValueError("Expected a scanout or handoff observation release")
         RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
         present = manifest["config_version"].startswith((boot.AIR_PROGRESS, boot.AIR_PRESENT))
         observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
-        home = manifest["config_version"].startswith(boot.AIR_HOME)
+        home = manifest["config_version"].startswith(boot.AIR_HOME_PREFIXES)
         if check_usb and (not home or "srvros.usb-network=edimax5" in RECIPE):
             raise ValueError("Use an ordinary offline Home release for USB testing")
         if home and "srvros.battery=on" in RECIPE:

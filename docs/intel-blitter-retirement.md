@@ -6,6 +6,13 @@ front-end. This does not retire all graphics memory readers or grant a managed
 GPU interval. Ordinary boot, wake-only and read-only census images cannot enter
 this writer.
 
+The [Air7,1](machines/macbookair7-1.md) separately observed the enabled
+BCS endpoint in release `5e22ea82e1f23a33`. Its dedicated blitter image
+requires the Air7,1 display and firmware prerequisites and checks the
+current ring geometry in the engine census before the fresh BCS checks.
+The ordinary, wake-only and engine census images do not admit this trial.
+The physical blitter results below apply to Air7,2.
+
 ## Register authority and eligibility
 
 Intel's [Broadwell PRM index](https://www.intel.com/content/www/us/en/docs/graphics-for-linux/developer-reference/1-0/broadwell.html)
@@ -22,7 +29,7 @@ trusted conforming firmware yields BCS command submission after the pinned
 EFI64/Limine boot handoff and does not submit during this isolated trial. This
 is additional to the wake-requester policy, not inferred from empty queues or
 idle samples. It does not prove opaque SMM absence. A dedicated compiled image,
-exact14-token recipe, exact Air7,2 profile, CPU0/IRQ exclusion and all current
+exact 14-token recipe, exact unit profile, CPU0/IRQ exclusion and all current
 native wake/firmware/cache/backing prerequisites must hold. The caller also
 requires a complete stable five-engine census, enabled mask16 and pending mask0.
 

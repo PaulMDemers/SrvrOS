@@ -180,12 +180,15 @@ static bool intel_display_test_engine_read(unsigned e,unsigned w,uint32_t *v) {
 #ifdef SRVROS_INTEL_BLITTER_TRIAL
  if(e==4 && w==2)*v=bcs_entry_disabled?0:0x3eef000;
  if(e==4 && w==3)*v=bcs_ctl;
+#if defined(SRVROS_AIR71_BLITTER) || defined(SRVROS_AIR71_SHUTDOWN)
+ if(e==4 && w==2 && !strcmp(engine_mode,"blit-census-drift"))*v+=4096;
+#endif
 #endif
 #if defined(SRVROS_INTEL_RING_TRANSITION) || defined(SRVROS_INTEL_RING_RESET)
  if(e==4 && w==2)*v=(!ring_ctl || !strcmp(engine_mode,"ring-zero"))?0:0x3eef000;
  if(e==4 && w==3)*v=ring_ctl;
 #endif
-#ifdef SRVROS_INTEL_JOINT_ADMIT
+#if defined(SRVROS_INTEL_JOINT_ADMIT) || defined(SRVROS_AIR71_RESET_READY) || defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_TAKEOVER) || defined(SRVROS_AIR71_REQUESTER) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
  if(!strcmp(engine_mode,"entry-enabled") && e==4 && w==3)*v=0xf001;
  if((!strcmp(engine_mode,"entry-enabled") || !strcmp(engine_mode,"entry-geometry")) && e==4 && w==2)*v=0x3eef000;
 #endif
@@ -247,6 +250,15 @@ static bool intel_display_test_completion_context(unsigned reg,uint32_t *out) {
 #endif
 static bool fw_mode,fw_bad_signature,fw_changed,fw_cache_fail,fw_map_fail,fw_retire_fail;
 static unsigned fw_reads;
+static bool air71_fixture;
+#if defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+static bool air71_batch_drift;
+#endif
+#if defined(SRVROS_AIR71_EFI_WAKE) || defined(SRVROS_AIR71_RING_ENTRY) || defined(SRVROS_AIR71_WAKE) || defined(SRVROS_AIR71_ENGINES) || defined(SRVROS_AIR71_BLITTER) || defined(SRVROS_AIR71_SHUTDOWN) || defined(SRVROS_AIR71_COMPLETION) || defined(SRVROS_AIR71_RESET_READY) || defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_TAKEOVER) || defined(SRVROS_AIR71_REQUESTER) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+static bool fixture_qualified;
+bool intel_handoff_probe_complete(void) {return fixture_qualified;}
+#endif
+static uint64_t fixture_fw_page(void) {return air71_fixture?0x8ad03000:0x12345000;}
 static bool intel_display_test_fw_wb(uint64_t);
 static bool intel_display_test_fw_read(uint32_t,uint32_t *);
 static bool gt_mode,gt_cache_fail,gt_map_fail,gt_retire_fail,gt_changed,gt_bad_pci,gt_float;
@@ -436,7 +448,7 @@ static enum intel_gt_write intel_display_test_blitter_write(uint32_t value) {
 }
 static bool intel_display_test_reader_read(unsigned p,unsigned w,uint32_t *out) {
  assert(p<3 && w<9 && wake_irq && !display_access_allowed() && wake_ack==1);reader_calls++;
- *out=!p && !w?0xd8000400:0;
+ *out=!p && !w?(air71_fixture?0x98000400:0xd8000400):0;
 #ifdef SRVROS_INTEL_SHUTDOWN_TRIAL
  if(!strcmp(engine_mode,"blit-reader-primary") && !p && !w)*out=0x98000400;
 #endif
@@ -448,7 +460,7 @@ bool console_sync(void){return true;}
 void console_flush(void){assert(display_access_allowed());}
 bool display_present_handoff_idle(void){return true;}
 static bool intel_display_test_gt_uc(uint64_t p,uint32_t offset){assert((offset==0xa000 || offset==0x130000) && p==0xc0000000ull+offset);return !gt_cache_fail;}
-static bool intel_display_test_fw_wb(uint64_t physical){assert(physical==0x12345000);return !fw_cache_fail;}
+static bool intel_display_test_fw_wb(uint64_t physical){assert(physical==fixture_fw_page());return !fw_cache_fail;}
 static bool intel_display_test_fw_read(uint32_t offset,uint32_t *v){
  assert(!display_access_allowed());fw_reads++;
  const uint32_t values[]={0x65746e49,0x6172476c,0x63696870,0x6d654d73,8,0x02000000,wake_mode?31:7,0,0,0,0,0,0};
@@ -503,7 +515,7 @@ static bool intel_display_test_prepare_reader(uint32_t reg,uint32_t *out) {
  static const uint32_t offsets[9]={0x180,0x19c,0x1ac,0x80,0x84,0xac,0x280,0x29c,0x2ac};
  unsigned p=(reg-0x70000)/4096,i=prepare_reader_calls++%9;
  assert(p<3 && reg==0x70000+p*4096+offsets[i] && wake_irq && wake_ack==1 && !display_access_allowed());
- *out=(!p && !i)?0xd8000400u:0;
+ *out=(!p && !i)?(air71_fixture?0x98000400u:0xd8000400u):0;
  if(prepare_stores==10 && !strcmp(engine_mode,"prep-plane") && i==8)*out=1;
  return !(prepare_stores==10 && !strcmp(engine_mode,"prep-plane-read"));
 }
@@ -522,6 +534,7 @@ static void census_fault(unsigned e,unsigned i) {
  }
 }
 #endif
+
 
 static bool firmware_ok,clock_ok,alias,malformed,reporting,backing_mode,translation_gap,dma_unmap_fail;
 static struct pci_device devices[4];
@@ -575,7 +588,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
 #ifdef SRVROS_INTEL_BLITTER_TRIAL
     if(d==&devices[3]){switch(off){case 0:return 0x160c8086;case 4:return 0x00100006;case 8:return 0x04030001;case 0x34:return 0x40;case 0x40:return 0x00030001;case 0x44:return reader_calls>27 && (!strcmp(engine_mode,"blit-audio-change") || !strcmp(engine_mode,"blit-off-audio-change"))?0:3;default:return 0;}}
 #endif
-    if(d==&devices[2]){switch(off){case 0:return 0x16048086;case 0x50:return window_mode?0x2c0:0x140;case 0xb0:return window_mode?0x8c000001:0x90000001;case 0xb4:return window_mode?0x8b800001:0x8fe00001;case 0xbc:return window_mode?0x90000001:0x92000001;default:return 0;}}
+    if(d==&devices[2]){switch(off){case 0:return 0x16048086;case 0x50:return air71_fixture?0x2c1:window_mode?0x2c0:0x140;case 0xb0:return (window_mode || air71_fixture)?0x8c000001:0x90000001;case 0xb4:return (window_mode || air71_fixture)?0x8b800001:0x8fe00001;case 0xbc:return (window_mode || air71_fixture)?0x90000001:0x92000001;default:return 0;}}
     if(d==&devices[1])return off==0?0x9cc38086:0;
     switch(off) {
     case 0:return 0x16268086;case 4:return 0x00100006;case 8:return 0x03000009;
@@ -595,9 +608,9 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off) {
 #ifdef SRVROS_INTEL_ENGINE_PREPARE
         if(prepare_exit_fault("prep-exit-endpoint") || prepare_post_exit_fault("prep-post-exit-endpoint"))return 1;
 #endif
-        return gt_bad_pci?UINT32_MAX:gt_mode?0x12345000:0;case 0xe8:return gt_mode?0x8000:0;
-    case 0x10:return 0xc0000004;case 0x18:return 0xb000000c;case 0x2c:return 0x011b106b;
-    case 0x50:return window_mode?0x2c0:0x140;case 0x5c:return window_mode?0x8c000001:0x90000001;
+        return gt_bad_pci?UINT32_MAX:gt_mode?(air71_fixture?0x8ad03190:0x12345000):0;case 0xe8:return gt_mode?0x8000:0;
+    case 0x10:return 0xc0000004;case 0x18:return 0xb000000c;case 0x2c:return air71_fixture?0x011a106b:0x011b106b;
+    case 0x50:return air71_fixture?0x2c1:window_mode?0x2c0:0x140;case 0x5c:return (window_mode || air71_fixture)?0x8c000001:0x90000001;
 #if defined(SRVROS_INTEL_REQUESTER_AUDIT) || defined(SRVROS_INTEL_HELD_REQUESTER) || defined(SRVROS_INTEL_SOURCE_REQUESTER)
     case 0x34:return 0x90;case 0x90:return 0x0000d005;case 0xd0:return 0x0002a401;
     case 0xa4:return 0x03060013;
@@ -635,6 +648,14 @@ static void test_prepare_boot(void) {
         .layout={.source=0x059f0383,.stride=6144},
         .scanout={.first_pte=0x8c001001ull+test_efi_scanout_delta,.pages=AIR_BOOT_SCANOUT_PAGES}};
 #ifdef SRVROS_INTEL_GT_EARLY
+#ifdef SRVROS_AIR71_SCANOUT
+    test_boot_record.subsystem=FIX_SUBSYSTEM;
+    test_boot_record.framebuffer_bytes=FIX_STRIDE*FIX_HEIGHT;
+    test_boot_record.plane=FIX_PLANE;
+    test_boot_record.layout.source=FIX_SOURCE;
+    test_boot_record.layout.stride=FIX_STRIDE;
+    test_boot_record.scanout.pages=FIX_PAGES;
+#endif
     test_boot_record.oem_revision=10;
     test_boot_record.render_frames=AIR_RENDER_FRAMES;
     test_boot_record.ggtt_surveys=2;
@@ -828,12 +849,12 @@ bool vmm_map_page_in_space(uint64_t space,uint64_t v,uint64_t p,uint64_t flags) 
     if(v==WAKE_VA+7*4096)writable=true;
     if(v>=WAKE_VA+3*4096 && v<WAKE_VA+14*4096 && v!=WAKE_VA+7*4096)assert(!writable && !(flags&VMM_PAGE_WRITABLE));
 #endif
-    assert(space==0x1000 && flags==(writable?(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE):(fw_mode && p==0x12345000)?VMM_PAGE_NO_EXECUTE:(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE)));unsigned n=index_of(v);
+    assert(space==0x1000 && flags==(writable?(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE):(fw_mode && p==fixture_fw_page())?VMM_PAGE_NO_EXECUTE:(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE)));unsigned n=index_of(v);
     assert(!pa[n]);if(n>=INTEL_CAPTURE_PAGES)assert((p>=0xc0000000 && p<0xc1000000)
 #if defined(SRVROS_INTEL_HDA_OBSERVER) || defined(SRVROS_INTEL_HDA_OWNER) || (defined(SRVROS_INTEL_JOINT) || defined(SRVROS_INTEL_HDA_SHUTDOWN) || defined(SRVROS_INTEL_RING_TRANSITION))
  || (p==INTEL_HDA_BASE && v==HDA_VA)
 #endif
- || p==0xfed90000 || p==0xfed91000 || (fw_mode && p==0x12345000));else assert(p==0xc0000000ull+intel_capture_pages[n]);pa[n]=p;map_calls++;
+ || p==0xfed90000 || p==0xfed91000 || (fw_mode && p==fixture_fw_page()));else assert(p==0xc0000000ull+intel_capture_pages[n]);pa[n]=p;map_calls++;
 #ifdef SRVROS_INTEL_READER_TRIAL
  if(v==READER_VA && !intel_display_test_pinned_map())return false;
 #endif
@@ -937,6 +958,7 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
 #endif
     if(gt_mode && (off==INTEL_GT_REQUEST || off==INTEL_GT_ACK)) {
         assert(!display_access_allowed());gt_word_count++;*value=gt_float?UINT32_MAX:wake_mode?(off==INTEL_GT_REQUEST?(wake_foreign?0x10002:0x10000):0):2;
+        if(air71_fixture)*value=off==INTEL_GT_REQUEST?0x10000:0;
         if(gt_changed && gt_word_count==4)*value=3;
         mmio_reads++;return true;
     }
@@ -947,13 +969,14 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
 #ifdef SRVROS_INTEL_BCS_CONTEXT
         if(!i)entry=0x180000001ull;
 #endif
+        if(air71_fixture)entry=0x8e201001ull+i*4096;
         if(handoff_drift && i==15)entry^=4096;
         *value=(uint32_t)(entry>>((off&4)?32:0));mmio_reads++;return true;
     }
     if(backing_mode && (off>=0x100000 || !intel_capture_offset_allowed(off))) {
         *value=0;
-        if(off>=0x100000 && off<0x100100){unsigned i=(off-0x100000)/8;uint64_t f=i?0:cache_mode?0x021ff02f00000001ull:((uint64_t)(5554176-4096+47)<<32)|1;*value=(uint32_t)(f>>((off&4)?32:0));}
-        else if(off>=0x800000 && off<0x803000){unsigned i=(off-0x800000)/8;*value=(uint32_t)(((window_mode?0x8c001001ull:0x90000001ull)+4096ull*i)>>((off&4)?32:0));}
+        if(off>=0x100000 && off<0x100100){unsigned i=(off-0x100000)/8;uint64_t f=i?0:air71_fixture?0x021ff02b00000001ull:cache_mode?0x021ff02f00000001ull:((uint64_t)(5554176-4096+47)<<32)|1;*value=(uint32_t)(f>>((off&4)?32:0));}
+        else if(off>=0x800000 && off<0x803000){unsigned i=(off-0x800000)/8;*value=(uint32_t)((((window_mode || air71_fixture)?0x8c001001ull:0x90000001ull)+4096ull*i)>>((off&4)?32:0));}
         else assert(0);
 #ifdef SRVROS_INTEL_GT_FLUSH
         if(test_park_census_drift && off==0x800000)*value^=4096;
@@ -971,7 +994,13 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
         if(!strncmp(engine_mode,"req-exit-backing:",17) && requester_reads==9u*(unsigned)atoi(engine_mode+17) && off>=0x800000 && !(off&7))*value^=4096;
 #endif
 #ifdef SRVROS_INTEL_BCS_SHUTDOWN_TRIAL
+#ifdef SRVROS_AIR71_BCS_RESET
+        if(air71_batch_drift && wake_irq && off==0x8020f8)*value^=4096;
+#endif
         if((bcs_exit_fault("bcs-exit-backing") || bcs_post_exit_fault("bcs-post-exit-backing")) && off>=0x800000 && !(off&7))*value^=4096;
+#endif
+#if defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+        if(air71_batch_drift && wake_irq && off==0x8020f8)*value^=4096;
 #endif
 #ifdef SRVROS_INTEL_ENGINE_PREPARE
         if((prepare_exit_fault("prep-exit-backing") || prepare_post_exit_fault("prep-post-exit-backing")) && off>=0x800000 && !(off&7))*value^=4096;
@@ -991,6 +1020,15 @@ static bool intel_display_test_read(uint32_t off,uint32_t *value) {
     if(backing_mode && off==0x6f400)*value=0x82200000;
     if(backing_mode && off==0x7f008)*value=0xc0000000;
 #endif
+    if(air71_fixture) {
+        if(off==0x70180)*value=0x98000400;
+        if(off==0x70188)*value=5632;
+        if(off==0x6001c)*value=0x055502ff;
+        if(off==0x6f000)*value=0x05db0555;
+        if(off==0x6f00c || off==0x6f010)*value=0x031f02ff;
+        if(off==0x6f400)*value=0x82200000;
+        if(off==0x7f008)*value=0xc0000000;
+    }
     if(off==0x70000)*value=(uint32_t)ticks%926;
     if(off==0x70040)*value=(uint32_t)(ticks/16667);
     return true;
@@ -1032,6 +1070,224 @@ static void reset(void) {
         .memory_model=LIMINE_FRAMEBUFFER_RGB,.red_mask_size=8,.red_mask_shift=16,.green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
 }
 int main(int argc,char **argv) {
+    bool air71_dma=argc==4 && !strcmp(argv[1],"--air71-dma");
+    if(air71_dma || (argc==3 && !strcmp(argv[1],"--air71-backing"))) {
+        reset();air71_fixture=backing_mode=true;memory.entry_count=3;
+#if defined(SRVROS_AIR71_RING_ENTRY) || defined(SRVROS_AIR71_WAKE) || defined(SRVROS_AIR71_ENGINES) || defined(SRVROS_AIR71_BLITTER) || defined(SRVROS_AIR71_SHUTDOWN) || defined(SRVROS_AIR71_COMPLETION) || defined(SRVROS_AIR71_RESET_READY) || defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_TAKEOVER) || defined(SRVROS_AIR71_REQUESTER) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+        wake_mode=strstr(argv[2],"srvros.intel-wake=trial")!=NULL;
+        if(wake_mode) {
+            wake_cmd.cmdline=argv[2];
+#if defined(SRVROS_AIR71_BLITTER) || defined(SRVROS_AIR71_SHUTDOWN)
+            engine_mode=getenv("TEST_AIR71_BCS");
+            if(!engine_mode)engine_mode="blit-report";
+            bcs_entry_disabled=!strcmp(engine_mode,"blit-off-report");
+            if(bcs_entry_disabled)bcs_ctl=0;
+#endif
+#ifdef SRVROS_AIR71_ENGINES
+            assert(!air71_wake_recipe());
+#endif
+#if defined(SRVROS_AIR71_RESET_READY) || defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_TAKEOVER) || defined(SRVROS_AIR71_REQUESTER) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+            if(getenv("TEST_AIR71_ENABLED"))engine_mode="entry-enabled";
+#endif
+            fixture_qualified=!getenv("TEST_NO_HANDOFF");
+        }
+#endif
+        fw_mode=strstr(argv[2],"srvros.intel-firmware=read-only")!=NULL;
+        if(fw_mode) {
+            firmware_region=(struct limine_memmap_entry){.base=fixture_fw_page(),.length=0x3000,.type=3};
+            if(wake_mode) {
+                firmware_region.base=0x8ad01000;firmware_region.length=0x48000;
+                if(getenv("TEST_BAD_NVS"))firmware_region.length-=4096;
+            }
+            memory.entry_count=4;
+        }
+        gt_mode=strstr(argv[2],"srvros.intel-gt-preflight=read-only")!=NULL;
+        window_mode=strstr(argv[2],"srvros.intel-window=read-only")!=NULL;
+        frame.width=1366;frame.height=768;frame.pitch=5632;
+        aperture.length=5632*768;stolen_region.base=0x8b000000;stolen_region.length=0x5000000;
+        intel_display_probe_cmdline(&frame,argv[2]);
+        assert(result.status==INTEL_CAPTURE_OBSERVED && result.air71_recipe!=AIR71_NONE);
+        struct intel_capture_result original=result;
+        for(unsigned i=0;i<8;i++) {
+            result=original;backing_attempted=false;
+            switch(i) {
+            case 0:result.air71_recipe=AIR71_DISPLAY;break;
+            case 1:result.sample[1].pipe[0][2]=0xd8000400;break;
+            case 2:result.sample[0].trans[3][3]++;break;
+            case 3:result.fb.physical+=4096;break;
+            case 4:result.sample[1].pipe[0][1]=result.sample[0].pipe[0][1];break;
+            case 5:result.sample[0].source[0]++;break;
+            case 6:result.sample[1].pipe[0][6]=4096;break;
+            case 7:result.fb.pitch=6144;break;
+            }
+            intel_display_backing_probe_boot(&frame);
+            assert(backing.status==2 && map_calls==9 && mmio_reads==116);
+        }
+        result=original;backing_attempted=false;reporting=true;
+        printf("laptop-capture: boot options=%s\n",argv[2]);
+        intel_display_backing_probe_boot(&frame);
+        assert(backing.status==1 && backing.count==1056 && backing.tiled && backing.fence_matches==1);
+        assert(map_calls==unmap_calls && !backing.retained);
+        assert(intel_display_probe_report() && intel_display_backing_probe_report());
+        struct scanout_profile profile;assert(!intel_scanout_trial_profile(&profile));
+        assert(dma_observation_profile()==air71_dma);
+        uint64_t pages[3];
+        assert(intel_scanout_trial_cache_pages(pages)==window_mode);
+        if(window_mode) {
+            bool handoff=strstr(argv[2],"srvros.intel-handoff=qualify")!=NULL;
+            bool engines=strstr(argv[2],"srvros.intel-engines=read-only")!=NULL;
+            bool blitter=strstr(argv[2],"srvros.intel-blitter=retire")!=NULL;
+            bool completion=strstr(argv[2],"srvros.intel-completion=read-only")!=NULL;
+            bool ready=strstr(argv[2],"srvros.intel-reset-ready=request-cancel")!=NULL;
+            bool shutdown=strstr(argv[2],"srvros.intel-shutdown=qualify")!=NULL;
+            bool ring_entry=strstr(argv[2],"srvros.intel-ring=entry-v1")!=NULL;
+            bool gpu_hold_mode=strstr(argv[2],"srvros.intel-gpu-requester=hold")!=NULL;
+            bool joint_mode=strstr(argv[2],"srvros.intel-joint=hda-claim")!=NULL;
+    bool rehold=strstr(argv[2],"srvros.intel-rehold=request-cancel")!=NULL;
+            bool interval=strstr(argv[2],"srvros.intel-interval=read-only")!=NULL;
+            bool held_reset=strstr(argv[2],"srvros.intel-bcs-reset=held-blitter-only")!=NULL;
+            bool held_requester=strstr(argv[2],"srvros.intel-held-requester=read-only")!=NULL;
+            bool requester=strstr(argv[2],"srvros.intel-requester=read-only")!=NULL;
+            bool prepare=strstr(argv[2],"srvros.intel-engines-prepare=request-cancel")!=NULL;
+            bool takeover=strstr(argv[2],"srvros.intel-takeover=preflight")!=NULL;
+            bool bcs_reset=strstr(argv[2],"srvros.intel-bcs-reset=blitter-only")!=NULL;
+            assert(result.air71_recipe==(gpu_hold_mode?AIR71_GPU_HOLD:joint_mode?AIR71_JOINT:rehold?AIR71_REHOLD:interval?AIR71_INTERVAL:held_reset?AIR71_HELD_RESET:ring_entry?AIR71_RING_ENTRY:held_requester?AIR71_HELD:requester?AIR71_REQUESTER:prepare?AIR71_PREPARE:takeover?AIR71_TAKEOVER:bcs_reset?AIR71_BCS_RESET:shutdown?AIR71_SHUTDOWN:ready?AIR71_RESET_READY:completion?AIR71_COMPLETION:blitter?AIR71_BLITTER:engines?AIR71_ENGINES:wake_mode?AIR71_WAKE:fw_mode?AIR71_FIRMWARE:gt_mode?AIR71_GT_PREFLIGHT:handoff?AIR71_HANDOFF:AIR71_WINDOW) && pages[0]==0xc0101000 &&
+                   pages[1]==0xc0811000 && pages[2]==0xb2200000);
+            backing.sample[1].fence[0]=0x021ff02f00000001ull;
+            assert(!intel_scanout_trial_cache_pages(pages));
+            backing.sample[1].fence[0]=0x021ff02b00000001ull;
+            backing.sample[1].fence[1]=2;assert(!intel_scanout_trial_cache_pages(pages));
+            backing.sample[1].fence[1]=0;
+            backing.pte[1055]^=4096;assert(!intel_scanout_trial_cache_pages(pages));backing.pte[1055]^=4096;
+            assert(intel_ggtt_window_probe_report());
+            struct scanout_handoff_snapshot snapshot;
+            assert(intel_window_handoff_snapshot(&snapshot)==handoff);
+            if(handoff) {
+                assert(!snapshot.assurances && snapshot.pages==16 && snapshot.first==8704);
+                for(unsigned n=0;n<2;n++) {
+                    window_result.sample[n].entry[15]^=4096;
+                    assert(!intel_window_handoff_snapshot(&snapshot));
+                    window_result.sample[n].entry[15]^=4096;
+                }
+                config_reads=0;
+                assert(intel_window_handoff_revalidate(&snapshot));
+                config_reads=0;handoff_drift=true;
+                assert(!intel_window_handoff_revalidate(&snapshot));
+                handoff_drift=false;
+                assert(intel_window_handoff_clean());
+                config_reads=0;
+                if(gt_mode) {
+                    assert(intel_gt_preflight_probe_report());
+                    assert(gt_word_count==4 && display_access_allowed());
+                    if(fw_mode) {
+                        assert(air71_fw_ready());
+                        gt_saved.sample[1].ack=1;assert(!air71_fw_ready());gt_saved.sample[1].ack=0;
+                        gt_saved.sample[0].requests^=1;assert(!air71_fw_ready());gt_saved.sample[0].requests^=1;
+                        gt_saved.endpoint.asls+=4;assert(!air71_fw_ready());gt_saved.endpoint.asls-=4;
+                        config_reads=0;
+                        if(wake_mode && getenv("TEST_BAD_NVS")) {
+                            assert(!intel_gt_firmware_probe_report() && !fw_reads && display_access_allowed());
+                        } else assert(intel_gt_firmware_probe_report() && fw_reads==26 && display_access_allowed());
+#if defined(SRVROS_AIR71_RING_ENTRY) || defined(SRVROS_AIR71_WAKE) || defined(SRVROS_AIR71_ENGINES) || defined(SRVROS_AIR71_BLITTER) || defined(SRVROS_AIR71_SHUTDOWN) || defined(SRVROS_AIR71_COMPLETION) || defined(SRVROS_AIR71_RESET_READY) || defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_TAKEOVER) || defined(SRVROS_AIR71_REQUESTER) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+                        if(wake_mode) {
+                            assert(air71_wake_recipe());
+                            enum intel_air71_recipe saved_recipe=result.air71_recipe;
+                            result.air71_recipe=gpu_hold_mode?AIR71_JOINT:joint_mode?AIR71_REHOLD:rehold?AIR71_INTERVAL:interval?AIR71_HELD_RESET:held_reset?AIR71_HELD:ring_entry?AIR71_COMPLETION:held_requester?AIR71_PREPARE:requester?AIR71_TAKEOVER:prepare?AIR71_TAKEOVER:takeover?AIR71_COMPLETION:bcs_reset?AIR71_RESET_READY:shutdown?AIR71_BLITTER:ready?AIR71_COMPLETION:blitter?AIR71_ENGINES:engines?AIR71_WAKE:AIR71_ENGINES;
+                            assert(!air71_wake_recipe());
+                            result.air71_recipe=saved_recipe;
+                            bool ok=fixture_qualified && !getenv("TEST_BAD_NVS");
+                            console_write("intel-wake: preflight checkpoint saved\n");
+#ifdef SRVROS_AIR71_RING_ENTRY
+                            assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==ok);
+                            assert(ring_writes==(ok && !ring_fixture_disabled?1u:0u));
+#elif defined(SRVROS_AIR71_REQUESTER)
+                            bool wrong=getenv("TEST_AIR71_WRONG_SUBSYSTEM")!=NULL;
+                            if(wrong)engine_mode="req-other-air";
+                            assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==(ok && !wrong));
+                            assert(requester_reads==(ok?(wrong?4u:18u):0u));
+#elif defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+                            air71_batch_drift=getenv("TEST_AIR71_PTE_DRIFT")!=NULL;
+                            ok=ok && !air71_batch_drift;
+                            bool eligible=ok && !strcmp(engine_mode,"report");
+                            assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==eligible);
+                            assert(prepare_stores==(eligible?10u:0u));
+#if defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+                            assert(rehold_stores==(eligible?2u:0u));
+#endif
+#if defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+                            assert(interval_reads==(eligible?(joint_mode?12u:6u):0u));
+#endif
+#if defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+                            assert(held_reset_writes==(eligible?2u:0u) && held_reset_boundary==(eligible?2u:0u));
+#endif
+#if defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+                            assert(held_reads==(eligible?18u:0u) && held_boundary==(eligible?2u:0u));
+#endif
+                            if(eligible)assert(prepare_reader_calls==54 && completion_context_reads==24);
+#elif defined(SRVROS_AIR71_BCS_RESET)
+                            air71_batch_drift=getenv("TEST_AIR71_PTE_DRIFT")!=NULL;
+                            ok=ok && !air71_batch_drift;
+                            bool eligible=ok && !strcmp(engine_mode,"report");
+                            assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==eligible);
+                            assert(ready_writes==(eligible?2u:0u) && bcs_reset_writes==(eligible?2u:0u));
+                            if(eligible)assert(bcs_plane_calls==54 && completion_context_reads==24);
+#elif defined(SRVROS_AIR71_RESET_READY)
+                            bool eligible=ok && !strcmp(engine_mode,"report");
+                            assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==eligible);
+                            assert(ready_writes==(eligible?2u:0u));
+                            if(!eligible)assert(!ready_reads && !ready_group_words);
+#elif defined(SRVROS_AIR71_BLITTER) || defined(SRVROS_AIR71_SHUTDOWN)
+                            bool eligible=ok && (!strcmp(engine_mode,"blit-report") || bcs_entry_disabled);
+                            assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==eligible);
+                            assert(bcs_writes==(eligible && !bcs_entry_disabled?1u:0u));
+#else
+                            assert(intel_gt_wake_probe_report(INTEL_GT_PARK_DEFAULT)==ok);
+#endif
+                            assert(wake_writes==(ok?3u:0u) && !wake_irq && display_access_allowed());
+                        }
+#endif
+                    } else {
+                        reporting=false;
+                        assert(!intel_gt_firmware_probe_report() && !fw_reads);
+                        reporting=true;
+                    }
+                } else {
+                    reporting=false;
+                    assert(!intel_gt_preflight_probe_report() && !gt_word_count);
+                    reporting=true;
+                }
+            }
+            assert(map_calls==unmap_calls && !window_result.retained);
+        }
+        if(air71_dma) {
+            assert(!intel_scanout_lifetime_profile(&profile));
+            backing.pte[1]^=4096;assert(!dma_observation_profile());backing.pte[1]^=4096;
+            FILE *f=fopen(argv[3],"rb");assert(f);
+            assert(fread(extra_bytes,1,sizeof(extra_bytes),f)==sizeof(extra_bytes) && fgetc(f)==EOF);assert(!fclose(f));
+            extra_dmar=(struct acpi_table_info){.physical_address=(uint64_t)(uintptr_t)extra_bytes,.length=136};
+            memcpy(extra_dmar.signature,"DMAR",4);extra_table=true;
+            struct limine_memmap_entry lo={.base=0xfed1c000,.length=0x4000,.type=LIMINE_MEMMAP_RESERVED};
+            struct limine_memmap_entry hi={.base=0xffd70000,.length=0x30000,.type=LIMINE_MEMMAP_RESERVED};
+            struct limine_memmap_entry *map[]={&ram,&aperture,&stolen_region,&lo,&hi};
+            memory.entries=map;memory.entry_count=5;
+            unsigned maps=map_calls,reads=mmio_reads;
+            extra_bytes[9]^=1;assert(!dma_table_current());extra_bytes[9]^=1;
+            lo.length-=4096;assert(!dma_resource());lo.length+=4096;
+            assert(map_calls==maps && mmio_reads==reads);
+            intel_dma_probe_boot();
+            assert(intel_dma_probe_report() && dma_preserved && dma_result.maps==2 && !dma_result.retained);
+            assert(map_calls==unmap_calls);
+        }
+        if(strstr(argv[2],"srvros.intel-lifetime=shadow")) {
+            assert(intel_scanout_lifetime_profile(&profile) && profile.mode==SCANOUT_SHADOW);
+            assert(profile.bytes==5632*768 && profile.pitch==5632 && !profile.assured);
+            assert(intel_scanout_trial_revalidate());
+            backing.pte[512]^=4096;assert(!intel_scanout_lifetime_profile(&profile));backing.pte[512]^=4096;
+            backing.sample[1].fence[1]=1;assert(!intel_scanout_lifetime_profile(&profile));backing.sample[1].fence[1]=0;
+            backing.sample[1].endpoint.stolen_entry_type=0;assert(!intel_scanout_lifetime_profile(&profile));
+        } else assert(!intel_scanout_lifetime_profile(&profile));
+        return 0;
+    }
 #if defined(SRVROS_INTEL_PREPARE_RESET) || defined(SRVROS_INTEL_SOURCE_AUDIT)
     if(argc==2 && !strcmp(argv[1],"--admission-witness")) {
         reset();backing_mode=true;memory.entry_count=3;
@@ -1306,13 +1562,26 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_INTEL_GT_FLUSH
     test_prepare_boot();
 #endif
+#ifdef SRVROS_AIR71_SCANOUT
+    air71_fixture=fixture_qualified=true;
+    firmware_region.base=0x8ad01000;firmware_region.length=0x48000;
+    frame.width=FIX_WIDTH;frame.height=FIX_HEIGHT;frame.pitch=FIX_STRIDE;
+    aperture.length=FIX_STRIDE*FIX_HEIGHT;stolen_region.base=0x8b000000;stolen_region.length=0x5000000;
+    intel_display_probe_cmdline(&frame,"srvros.storage=ram srvros.workspace-volume=6ada85bb "
+        "srvros.desktop-release=0123456789abcdef srvros.capture=intel-display srvros.intel-backing=read-only "
+        "srvros.intel-cache=read-only srvros.intel-window=read-only srvros.intel-handoff=qualify "
+        "srvros.intel-gt-preflight=read-only srvros.intel-firmware=read-only srvros.intel-wake=trial "
+        "srvros.intel-engines=read-only srvros.intel-completion=read-only srvros.capture-failure=reboot "
+        "srvros.intel-ring=gt-bootstrap-scanout-v3");
+#else
     intel_display_probe_boot(&frame);
+#endif
 #ifdef SRVROS_INTEL_GT_EARLY
     assert(intel_early_seed_imported());
 #endif
     assert(result.status==INTEL_CAPTURE_OBSERVED && map_calls==9 && unmap_calls==9 && mmio_reads==116);
     assert(intel_display_probe_report());unsigned old_reads=mmio_reads;intel_display_probe_boot(&frame);assert(mmio_reads==old_reads);
-    if(backing_mode){intel_display_backing_probe_boot(&frame);assert(backing.status==1 && backing.count==1356 && backing.sample[0].present==1356 && backing.fence_matches==1 && !backing.retained && map_calls==unmap_calls);struct scanout_profile profile;struct intel_scanout_clock clock;assert(intel_scanout_trial_profile(&profile) && !profile.assured && !profile.physical[1]);assert(intel_scanout_trial_ram(0x1000000,1350));assert(!intel_scanout_trial_ram(0x8c000000,1350));assert(!intel_scanout_trial_ram(0xb0000000,1350));assert(intel_scanout_trial_clock(&clock));assert(intel_scanout_trial_revalidate());uint64_t pages[3]={0};assert(intel_scanout_trial_cache_pages(pages)==cache_mode);if(cache_mode)assert(pages[0]==0xc0101000 && pages[1]==0xc0811000 && pages[2]==0xb2200000);assert(intel_display_backing_probe_report());if(window_mode){assert(intel_ggtt_window_probe_report()==!(window_map_fail || window_retire_fail || window_cache_fail));assert((pa[INTEL_CAPTURE_PAGES]!=0)==(window_map_fail || window_retire_fail));if(!window_map_fail && !window_retire_fail && !window_cache_fail){struct scanout_handoff_snapshot s;assert(intel_window_handoff_snapshot(&s) && !s.assurances);config_reads=0;assert(intel_window_handoff_revalidate(&s) && intel_window_handoff_clean());unsigned old=config_reads;s.original[15]^=1;assert(!intel_window_handoff_revalidate(&s) && config_reads==old);s.original[15]^=1;config_reads=0;handoff_drift=true;assert(!intel_window_handoff_revalidate(&s) && intel_window_handoff_clean() && !pa[INTEL_CAPTURE_PAGES]);handoff_drift=false;config_reads=0;window_cache_fail=true;assert(!intel_window_handoff_revalidate(&s) && intel_window_handoff_clean() && !pa[INTEL_CAPTURE_PAGES]);window_cache_fail=false;}}if(gt_mode){config_reads=0;bool ok=intel_gt_preflight_probe_report();assert(ok==!(gt_cache_fail || gt_map_fail || gt_retire_fail || gt_changed || gt_bad_pci || gt_float));assert((pa[INTEL_CAPTURE_PAGES]!=0)==(gt_map_fail || gt_retire_fail));assert(display_access_allowed()==!(gt_map_fail || gt_retire_fail));}if(fw_mode){config_reads=0;assert(intel_gt_firmware_probe_report()==!(fw_bad_signature || fw_changed || fw_cache_fail || fw_map_fail || fw_retire_fail || !strcmp(argv[1],"--fw-usable") || !strcmp(argv[1],"--fw-short")));assert((pa[INTEL_CAPTURE_PAGES]!=0)==(fw_map_fail || fw_retire_fail));assert(display_access_allowed()==!(fw_map_fail || fw_retire_fail));}
+    if(backing_mode){intel_display_backing_probe_boot(&frame);assert(backing.status==1 && backing.count==(air71_fixture?1056:1356) && backing.sample[0].present==backing.count && backing.fence_matches==1 && !backing.retained && map_calls==unmap_calls);struct scanout_profile profile;struct intel_scanout_clock clock;assert(intel_scanout_trial_profile(&profile) && !profile.assured && !profile.physical[1]);assert(intel_scanout_trial_ram(0x1000000,1350));assert(!intel_scanout_trial_ram(0x8c000000,1350));assert(!intel_scanout_trial_ram(0xb0000000,1350));assert(intel_scanout_trial_clock(&clock));assert(intel_scanout_trial_revalidate());uint64_t pages[3]={0};assert(intel_scanout_trial_cache_pages(pages)==cache_mode);if(cache_mode)assert(pages[0]==0xc0101000 && pages[1]==0xc0811000 && pages[2]==0xb2200000);assert(intel_display_backing_probe_report());if(window_mode){assert(intel_ggtt_window_probe_report()==!(window_map_fail || window_retire_fail || window_cache_fail));assert((pa[INTEL_CAPTURE_PAGES]!=0)==(window_map_fail || window_retire_fail));if(!window_map_fail && !window_retire_fail && !window_cache_fail){struct scanout_handoff_snapshot s;assert(intel_window_handoff_snapshot(&s) && !s.assurances);config_reads=0;assert(intel_window_handoff_revalidate(&s) && intel_window_handoff_clean());unsigned old=config_reads;s.original[15]^=1;assert(!intel_window_handoff_revalidate(&s) && config_reads==old);s.original[15]^=1;config_reads=0;handoff_drift=true;assert(!intel_window_handoff_revalidate(&s) && intel_window_handoff_clean() && !pa[INTEL_CAPTURE_PAGES]);handoff_drift=false;config_reads=0;window_cache_fail=true;assert(!intel_window_handoff_revalidate(&s) && intel_window_handoff_clean() && !pa[INTEL_CAPTURE_PAGES]);window_cache_fail=false;}}if(gt_mode){config_reads=0;bool ok=intel_gt_preflight_probe_report();assert(ok==!(gt_cache_fail || gt_map_fail || gt_retire_fail || gt_changed || gt_bad_pci || gt_float));assert((pa[INTEL_CAPTURE_PAGES]!=0)==(gt_map_fail || gt_retire_fail));assert(display_access_allowed()==!(gt_map_fail || gt_retire_fail));}if(fw_mode){config_reads=0;assert(intel_gt_firmware_probe_report()==!(fw_bad_signature || fw_changed || fw_cache_fail || fw_map_fail || fw_retire_fail || !strcmp(argv[1],"--fw-usable") || !strcmp(argv[1],"--fw-short")));assert((pa[INTEL_CAPTURE_PAGES]!=0)==(fw_map_fail || fw_retire_fail));assert(display_access_allowed()==!(fw_map_fail || fw_retire_fail));}
 #ifdef SRVROS_INTEL_WAKE_TRIAL
  if(wake_mode){config_reads=0;if(!strcmp(argv[1],"--wake-loader"))wake_loader.version="unknown";if(!strcmp(argv[1],"--wake-efi"))wake_firmware.firmware_type=1;if(!strcmp(argv[1],"--wake-recipe"))wake_cmd.cmdline="srvros.intel-wake=trial";bool good=!(wake_cache_fail || wake_map_fail || wake_retire_fail || wake_uncertain || wake_no_ack || wake_foreign || wake_busy || wake_thread_stuck || wake_late_foreign || wake_fw_after || !strcmp(argv[1],"--wake-loader") || !strcmp(argv[1],"--wake-efi") || !strcmp(argv[1],"--wake-recipe"));
 #ifdef SRVROS_INTEL_ENGINE_TRIAL
@@ -1574,7 +1843,7 @@ static bool intel_display_test_bcs_read(uint32_t reg,uint32_t *out) {
  if(reg==0x941c){if(!strcmp(engine_mode,"step-domain-read") && bcs_reset_writes)return false;++bcs_domain_observations;if(!strcmp(engine_mode,"bcs-float")){*out=UINT32_MAX;return true;}*out=!strcmp(engine_mode,"bcs-initial")?8:!strcmp(engine_mode,"bcs-foreign")?2:((!strcmp(engine_mode,"bcs-timeout") && bcs_reset_writes) || (!strcmp(engine_mode,"bcs-second-timeout") && bcs_reset_writes==2))?8:0;return strcmp(engine_mode,"bcs-read")!=0;}
  static const uint32_t offsets[9]={0x180,0x19c,0x1ac,0x80,0x84,0xac,0x280,0x29c,0x2ac};
  unsigned p=(reg-0x70000)/4096,i=bcs_plane_calls++%9;assert(p<3 && reg==0x70000+p*4096+offsets[i]);
- *out=(!p && !i)?0xd8000400u:0;
+ *out=(!p && !i)?(air71_fixture?0x98000400u:0xd8000400u):0;
  if(bcs_reset_writes && !strcmp(engine_mode,"bcs-plane") && i==8)*out=1;
  return !(bcs_reset_writes && !strcmp(engine_mode,"bcs-plane-read"));
 }
@@ -1615,6 +1884,7 @@ static bool intel_display_test_requester_read(unsigned i,uint32_t reg,uint32_t *
  ++requester_reads;
  if(!strncmp(engine_mode,"req-read:",9) && requester_reads==(unsigned)atoi(engine_mode+9))return false;
  *out=pci_read_config32(&devices[0],(uint8_t)reg);
+ if(!strcmp(engine_mode,"req-other-air") && i==3)*out=0x011b106b;
  if(!strcmp(engine_mode,"req-status-reserved") && i==8)*out|=512;
  if(!strncmp(engine_mode,"req-float:",10) && requester_reads==(unsigned)atoi(engine_mode+10))*out=UINT32_MAX;
  if(!strncmp(engine_mode,"req-profile:",12) && i==(unsigned)atoi(engine_mode+12))*out^=1;

@@ -291,7 +291,7 @@ static void audio_init_profile(enum hda_profile requested) {
     }
     console_printf("audio: controller=%x bar=%x\n",(uint64_t)device->device_id,physical);
     enum hda_profile profile=(pro81||pro121)?requested:device->device_id==0x9c20?((air62_trial || air62_speakers)?HDA_AIR6_2:HDA_AIR6_1):
-        device->device_id==0x8c20?HDA_PRO11_2:device->device_id==0x9ca0?HDA_AIR7_2:HDA_GENERIC;
+        device->device_id==0x8c20?HDA_PRO11_2:device->device_id==0x9ca0?HDA_AIR7:HDA_GENERIC;
     bool ok=hda_core_reset(&controller,(struct hda_io){NULL,read_reg,write_reg,now,relax}) &&
         hda_codec_discover(&codec,&controller,profile);
     if(!ok) { if(controller.error==HDA_OK) controller.error=HDA_UNSUPPORTED_CODEC;publish();audio_print_status();return; }

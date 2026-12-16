@@ -72,6 +72,15 @@ startup still cannot enter it.
 
 ## Native preflight
 
+The [Air7,1](machines/macbookair7-1.md) passed the read-only preflight
+on `63645e49dabe6066`. Its separate command requires the Air7,1 panel,
+1,056 backing entries, full fence set and exact populated window.
+The Air7,1 firmware census additionally requires a fresh completed GT
+preflight with both raw requests 0x10000, both ACKs zero, ASLS 0x8ad03190
+and SWSCI 0x8000. Every endpoint check compares the current PCI values
+to that observation. The firmware and wake results elsewhere in this
+document apply to Air7,2.
+
 `--intel-gt-preflight-capture` creates a distinct version1 recipe. It includes
 the accepted display/backing/cache/window and CPU-handoff qualification, then
 acquires a fresh CPU exclusion lease for the new observations. It brackets the
@@ -214,6 +223,16 @@ requester retirement and kernel-bit grants remain absent, and the wake writer
 remains unlinked. Quiet firmware words are not a runtime firmware/SMM exclusion
 contract; this acceptance does not permit forcewake, engine inspection, GPU
 range transfer or physical tear-free flips.
+
+### Air7,1 firmware and wake boundary
+
+Both [Air7,1 firmware sessions](machines/macbookair7-1.md) on
+`99596860d8abf418` matched the reference NVS resource, header and six quiet
+words. The dedicated version 1 wake image also requires the Air7,1 CPU
+handoff result, observed GT endpoint, exact NVS bounds and fresh quiet
+samples. It uses the cooperative EFI assumption below. No engine or
+presentation trial inherits this admission. The native lease result
+reported below is for Air7,2.
 
 ## Opt-in cooperative EFI wake contract
 

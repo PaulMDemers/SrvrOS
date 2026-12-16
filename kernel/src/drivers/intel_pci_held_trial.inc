@@ -32,8 +32,14 @@ static bool eheld_action(void *ctx,const struct intel_engine_prepare_result *r) 
  if(!eprepare_enter(p))return false;
  p->trial->held_provider_enter=true;
  struct held_requester_adapter h={.p=p};
- bool captured=intel_pci_held_observe(&p->trial->requester,r,
-  (struct intel_pci_held_io){&h,eheld_guard,eheld_read,eheld_now});
+ struct intel_pci_held_io io={&h,eheld_guard,eheld_read,eheld_now};
+ bool captured;
+#if defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
+ if(air71_wake_recipe())
+  captured=intel_pci_held_air71_observe(&p->trial->requester,r,io);
+ else
+#endif
+  captured=intel_pci_held_observe(&p->trial->requester,r,io);
  /* A synchronous full census brackets the entire action, never cached across
   * callbacks. Per-load guards remain fresh without36 full backing censuses. */
  #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST

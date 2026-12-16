@@ -20,6 +20,13 @@ class ReservedGuard(unittest.TestCase):
         p=subprocess.run([str(ROOT/TARGET)],check=True,capture_output=True,text=True,timeout=120)
         self.assertIn('actual-mutators=1 in-flight=1 tags=1 retained=1 target-loads=0 hardware-rights=0',p.stdout)
         print(p.stdout.strip(),flush=True)
+    def test_air71_scanout_selector_walk(self):
+        cc,flags,sources=recipe(TARGET)
+        with tempfile.TemporaryDirectory(prefix='air71-writer-') as d:
+            binary=Path(d)/'fixture'
+            compile_fixture(TARGET,output=binary,declaration=(cc,[*flags,'-DSRVROS_AIR71_SCANOUT'],sources))
+            subprocess.run([str(binary)],check=True,capture_output=True,timeout=120)
+
     def test_foreign_root_switch_fails_visibly(self):
         p=subprocess.run([str(ROOT/TARGET),'foreign-switch'],capture_output=True,timeout=120)
         self.assertNotEqual(p.returncode,0)

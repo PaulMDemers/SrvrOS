@@ -24,12 +24,72 @@ def write_json(path, obj):
     path.write_text(json.dumps(obj))
 
 
-def framed(name, body, limit=65536):
-    footer = f"workspace-log: snapshot={name} monotonic_us=100 total_before={len(body)} tail_limit={limit}\n"
+def framed(name, body, limit=65536, stamp=100):
+    footer = f"workspace-log: snapshot={name} monotonic_us={stamp} total_before={len(body)} tail_limit={limit}\n"
     return (body + footer.encode())[-limit:]
 
 
 class TrialTest(unittest.TestCase):
+    def test_air71_banner(self):
+        line = ("intel-panel-banner: width=960 rows=32 writes=402 checked=402 "
+                "max_line=779 max_us=230 restored=1 complete=1")
+        self.assertEqual(trial.air71_motion_result([line], [line], 1, banner=True)["positions"], 401)
+        for key in ("960", "32", "402", "restored=1", "complete=1"):
+            bad = [line.replace(key, "0")]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                trial.air71_motion_result(bad, bad, 1, banner=True)
+        with self.assertRaises(ValueError):
+            trial.air71_motion_result([line], [line], 1)
+
+    def test_air71_motion(self):
+        line = "intel-panel-motion: writes=121 checked=121 max_line=775 max_us=120 restored=1 complete=1"
+        self.assertEqual(trial.air71_motion_result([line]*2, [line]*2, 2)["positions"], 120)
+        for old, new in (("775", "800"), ("775", "766"), ("120", "501"), ("checked=121", "checked=120"),
+                         ("restored=1", "restored=0"), ("complete=1", "complete=0")):
+            bad = [line.replace(old, new)]
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                trial.air71_motion_result(bad, bad, 1)
+        with self.assertRaises(ValueError):
+            trial.air71_motion_result([line], [], 1)
+
+    def test_air71_timing_and_links(self):
+        block = [f"intel-panel-edge: index={i} frame={(2**32-2+i)%2**32} line=768 us={1000+i*16667}"
+                 for i in range(5)]
+        block.append("intel-panel-pcie: passes=2 index=25 storage_cap=0x26010 storage_ctl=0x810 writes=0")
+        self.assertEqual(trial.air71_timing_result(block*2, block*2, 2)["periods_us"], [16667]*4)
+        for old, new in (("line=768", "line=800"), ("frame=0", "frame=1"), ("us=1000", "us=9000"),
+                         ("passes=2", "passes=1"), ("0x26010", "0x26110"), ("0x810", "0x1000810")):
+            bad = [line.replace(old, new) for line in block]
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                trial.air71_timing_result(bad, bad, 1)
+        with self.assertRaises(ValueError):
+            trial.air71_timing_result(block*2, block, 2)
+
+    def test_air71_private_frame(self):
+        row = ("intel-panel-frame: geometry=1 reason=0 width=1366 height=768 stride=5632 "
+               "copied=1184 flushed=1184 verified=1184 digest=0x838140d40161c1a5 rechecked=1184 "
+               "repeat=0x838140d40161c1a5 complete=1 gpu_maps=0 flip=0")
+        self.assertTrue(trial.air71_frame_result([row]*2, [row]*2, 2)["verified_twice"])
+        for old, new in (("stride=5632", "stride=6144"), ("1184", "1183"), ("gpu_maps=0", "gpu_maps=1"),
+                         ("repeat=0x8", "repeat=0x9"), ("geometry=1", "geometry=0"), ("flip=0", "flip=1")):
+            bad = row.replace(old, new)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                trial.air71_frame_result([bad], [bad], 1)
+        with self.assertRaises(ValueError):
+            trial.air71_frame_result([row]*2, [row], 2)
+
+    def test_air71_peer_inventory(self):
+        line = ("intel-panel-peers: passes=2 reads=52 index=25 id=0x00000000156a8086 "
+                "storage=0x000000002001106b masters=0x0000000003fffffc hold_us=3000100 writes=0")
+        self.assertEqual(trial.air71_peer_result([line]*2, [line]*2, 2)["hold_us"], 3000100)
+        for old, new in (("2001106b", "a801144d"), ("3000100", "2999999"), ("reads=52", "reads=51"),
+                         ("writes=0", "writes=1"), ("3fffffc", "7fffffc"), ("3fffffc", "3fffff8")):
+            bad = line.replace(old, new)
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                trial.air71_peer_result([bad], [bad], 1)
+        with self.assertRaises(ValueError):
+            trial.air71_peer_result([line]*2, [line], 2)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -51,6 +111,307 @@ class TrialTest(unittest.TestCase):
 
     def report(self):
         return trial.collect(self.root, True)
+
+    def test_air71_observer(self):
+        import air_efi_trace as trace
+        profile = trial.boot.AIR_OBSERVER + "laptop-probe-abcd0123-auto-return"
+        command = trial.boot.limine_config(RELEASE, profile).split("cmdline: ")[1].splitlines()[0]
+        header = "intel-handoff-check: stop=before-wake import=ready transport=uefi display=observed backing=1 window=1 wake=0 reset=0 flip=0"
+        boot = ["cmdline: " + command, "intel-efi-exit: transferred=1 gpu_grant=0",
+                "intel-efi-transport: via=uefi verified_pages=51", "intel-efi-boot: imported=1 backing=1",
+                "intel-cache-summary: v=1 cpu_complete=1 native_pages=3 preserved=1 equal=1 queries=1 writes=0 candidate_mappings=0 authority=none",
+                "intel-efi-layout: v=1 source=0x00000000055502ff stride=0x0000000000001600 offset=0x0000000000000000 matched=1",
+                "intel-efi-scanout: v=1 first=0x000000008c001001 pages=1184", header]
+        boot.extend(f"intel-efi-imported-slot: slot={11744+i} word=0x{0x8ede1001+4096*i:016x}" for i in range(7))
+        seed = trace.seed(RELEASE)
+        nonce = trace.decode(seed[trace.GRUB], seed[trace.PROBE], RELEASE)["nonce"]
+        self.run.update(model="MacBookAir7,1", profile=profile, efi_trace_nonce=nonce)
+        write_json(self.root / "run.json", self.run)
+        env = seed[trace.GRUB].replace(b"prepared", b"loaded##")
+        env = env.replace(b"loaded##\n", b"loaded\n##")
+        (self.logs.parent / trace.GRUB).write_bytes(env)
+        probe = bytearray(seed[trace.PROBE])
+        for n, phase in enumerate(trace.STAGES, 1):
+            value = dict(entered=10, locate=0x800000000000000e, capture=(2 << 32) | 6).get(phase, 0)
+            probe[64*n:64*(n+1)] = f"{phase} {value:016x}\n".encode().ljust(64, b'\0')
+        (self.logs.parent / trace.PROBE).write_bytes(probe)
+        folder = self.session()
+        (folder / "exit.log").write_bytes(framed("exit.log", f"fixture: complete\n{header}\nlaptop-capture: boot options={command}\nlaptop-capture: completed=yes\n".encode()))
+        payload = "\n".join(boot)
+        (folder / "boot.log").write_text(payload)
+        report, _, ok = self.report()
+        self.assertTrue(ok, report)
+        locate = trace.STAGES.index("locate") + 1
+        probe[64*locate:64*(locate+1)] = b"locate 0000000000000000\n".ljust(64, b'\0')
+        (self.logs.parent / trace.PROBE).write_bytes(probe)
+        self.assertFalse(self.report()[2])
+        (folder / "boot.log").write_text(payload.replace("uefi", "acpi"))
+        (folder / "exit.log").write_bytes((folder / "exit.log").read_bytes().replace(b"uefi", b"acpi"))
+        self.assertTrue(self.report()[2])
+        (folder / "exit.log").write_bytes((folder / "exit.log").read_bytes().replace(b"acpi", b"uefi"))
+        probe[64*locate:64*(locate+1)] = b"locate 800000000000000e\n".ljust(64, b'\0')
+        (self.logs.parent / trace.PROBE).write_bytes(probe)
+        for key in ("1184", "preserved=1", "wake=0", "slot=11744", "verified_pages=51", "matched=1", "wake=disabled"):
+            (folder / "boot.log").write_text(payload.replace(key, "wrong"))
+            with self.subTest(key=key):
+                self.assertFalse(self.report()[2])
+        (folder / "boot.log").write_text(payload)
+        (self.logs.parent / trace.GRUB).write_bytes(trace.seed(RELEASE)[trace.GRUB])
+        self.assertFalse(self.report()[2])
+
+    def test_versioned_receipt(self):
+        marker = "intel-display-observe: v=1"
+        for line, expected in (("intel-display-observe: v=1 status=observed", True),
+                               ("intel-display-observe: v=10", False), ("echo " + marker, False)):
+            self.assertEqual(trial.observed_receipts([marker], {"exit.log": line.encode()})[marker], expected)
+
+    def test_air71_verified_snapshot_still_requires_display_observation(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-display-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        report, data, complete = self.report()
+        self.assertEqual(report["exit_snapshot"], "verified")
+        self.assertTrue(all(report["observed_receipts"].values()))
+        self.assertFalse(complete)
+        self.assertIn("command mismatch", report["intel_display"]["error"])
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": True}) as check:
+            self.assertTrue(self.report()[2])
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=False, shadow=False, dma=False, window=False, handoff=False, gt=False, firmware=False, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_dma_requires_separate_verified_observation(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-dma-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            self.assertEqual(report["exit_snapshot"], "verified")
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=True, window=False, handoff=False, gt=False, firmware=False, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_window_checks_both_observations(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-window-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=False, gt=False, firmware=False, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_handoff_requires_window(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-handoff-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=False, firmware=False, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_gt_requires_handoff(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-gt-preflight-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=False, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_firmware_requires_gt(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-gt-firmware-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_hda_excludes_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-hda-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=False, engines=False, blitter=False, hda=True, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_hda_owner_excludes_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-hda-owner-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=False, engines=False, blitter=False, hda=False, hda_owner=True, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_hda_lease_excludes_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-hda-lease-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=True, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_readers_excludes_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-readers-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=False, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=True, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_wake_requires_firmware(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-wake-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=False, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_engines_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-engines-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_completion_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-completion-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_takeover_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-takeover-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_requester_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-requester-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=False, requester=True, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_prepare_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-engine-prepare-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=True, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_held_requester_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-held-requester-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=True, requester=False, held_requester=True, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_held_reset_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-held-reset-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=True, requester=False, held_requester=True, ring_entry=False, held_reset=True, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_held_interval_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-held-interval-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=True, requester=False, held_requester=True, ring_entry=False, held_reset=True, held_interval=True, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_gpu_hold_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-gpu-hold-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=True, requester=False, held_requester=True, ring_entry=False, held_reset=True, held_interval=True, rehold=True, joint=True, gpu_hold=True)
+
+    def test_air71_joint_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-joint-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=True, requester=False, held_requester=True, ring_entry=False, held_reset=True, held_interval=True, rehold=True, joint=True, gpu_hold=False)
+
+    def test_air71_rehold_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-rehold-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=True, prepare=True, requester=False, held_requester=True, ring_entry=False, held_reset=True, held_interval=True, rehold=True, joint=False, gpu_hold=False)
+
+    def test_air71_ring_entry_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-ring-entry-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=True, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_reset_ready_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-reset-ready-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=True, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_bcs_reset_requires_wake(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-bcs-shutdown-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=False, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=True, reset_ready=False, shutdown=False, bcs_reset=True, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_blitter_requires_engines(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-blitter-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=True, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=False, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
+
+    def test_air71_shutdown_requires_engines(self):
+        self.run.update(model="MacBookAir7,1", profile="ram-usb-v1-intel-shutdown-laptop-probe-abcd0123-auto-return")
+        write_json(self.root / "run.json", self.run)
+        self.session()
+        with patch("intel_display_capture.air71_trial_result", return_value={"observation_complete": False}) as check:
+            report, data, complete = self.report()
+            self.assertFalse(complete)
+            check.assert_called_once_with(data, RELEASE, "abcd0123", backing=True, shadow=False, dma=False, window=True, handoff=True, gt=True, firmware=True, wake=True, engines=True, blitter=True, hda=False, hda_owner=False, hda_lease=False, readers=False, completion_audit=False, reset_ready=False, shutdown=True, bcs_reset=False, takeover=False, prepare=False, requester=False, held_requester=False, ring_entry=False, held_reset=False, held_interval=False, rehold=False, joint=False, gpu_hold=False)
 
     def test_netgear_retirement_uses_only_matching_session_and_verified_exit(self):
         session = self.session()
@@ -176,6 +537,37 @@ class TrialTest(unittest.TestCase):
         report, _, complete = self.report()
         self.assertFalse(complete)
         self.assertFalse(report["observed_receipts"]["fixture:"])
+
+    def test_wrapped_exit_requires_exact_line_boundary_and_overlap(self):
+        name = "session-a.log"
+        earlier = framed(name, (b"a" * 126 + b"\n") * 450)
+        receipt = b"workspace-log: durable snapshot=session-a.log monotonic_us=100\n"
+        tail = framed("exit.log", earlier + receipt + b"new line\n" * 1500, stamp=200)
+        raw = tail.split(b"\n", 1)[1]
+        self.assertEqual(trial.exit_snapshot({name: earlier, "exit.log": raw}), "verified")
+        for damaged in (raw[1:], raw.split(b"\n", 1)[1], b"x" + raw[1:],
+                        raw.replace(b"durable", b"missing"), raw[:-1]):
+            self.assertEqual(trial.exit_snapshot({name: earlier, "exit.log": damaged}), "incomplete")
+        self.assertEqual(trial.exit_snapshot({"exit.log": raw}), "incomplete")
+
+    def test_wrapped_gt_exit_requires_boot_evidence_and_exact_overlap(self):
+        limit = 98304
+        boot = framed("boot.log", b"intel-wake-summary: v=37 compiled=1\n"
+                      b"intel-bootstrap-summary: v=12 state=2\n", limit)
+        name = "session-b.log"
+        earlier = framed(name, (b"a" * 126 + b"\n") * 900, limit)
+        receipt = b"workspace-log: durable snapshot=session-b.log monotonic_us=100\n"
+        # Preserve the original absolute offsets for a wrapped periodic file.
+        body = (b"a" * 126 + b"\n") * 900 + earlier.splitlines(keepends=True)[-1]
+        tail = framed("exit.log", body + receipt + b"new line\n" * 1500, limit, stamp=200)
+        raw = tail.split(b"\n", 1)[1]
+        data = {"boot.log": boot, name: earlier, "exit.log": raw}
+        self.assertEqual(trial.exit_snapshot(data), "verified")
+        for bad in (raw[1:], raw.split(b"\n", 1)[1], b"x" + raw[1:],
+                    raw.replace(b"durable", b"missing"), raw[:-1]):
+            self.assertEqual(trial.exit_snapshot({**data, "exit.log": bad}), "incomplete")
+        for bad in ({"boot.log": b""}, {name: b""}, {name: earlier.replace(b"98304", b"65536")}):
+            self.assertEqual(trial.exit_snapshot({**data, **bad}), "incomplete")
 
     def test_wrapped_snapshot_and_replug_continuation(self):
         self.assertEqual(trial.exit_snapshot({"exit.log": framed("exit.log", b"line\n"*100, 128)}), "verified")

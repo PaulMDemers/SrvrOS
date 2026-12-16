@@ -3,6 +3,9 @@ const std = @import("std");
 const efi = std.os.uefi;
 const wire = @cImport(@cInclude("srvros/air_gpu_boot.h"));
 const Record = wire.struct_air_gpu_boot;
+const air71 = @hasDecl(wire, "SRVROS_AIR71_OBSERVER");
+const subsystem: u32 = if (air71) 0x011a106b else 0x011b106b;
+const scanout_pages = if (air71) wire.AIR71_OBSERVER_PAGES else wire.AIR_BOOT_SCANOUT_PAGES;
 const cc = efi.cc;
 const Services = efi.tables.BootServices;
 const Status = efi.Status;
@@ -109,21 +112,23 @@ fn planeLayout(p: *Pci) !wire.struct_air_boot_plane_layout {
     };
 }
 fn scanoutBacking(p: *Pci, plane: u32, surface: u32, layout: wire.struct_air_boot_plane_layout) !wire.struct_air_boot_scanout {
-    if (plane != 0xd8000400 or surface != 0 or layout.source != 0x059f0383 or layout.stride != 6144 or layout.offset != 0)
+    if (plane != @as(u32, if (air71) 0x98000400 else 0xd8000400) or surface != 0 or
+        layout.source != @as(u32, if (air71) 0x055502ff else 0x059f0383) or
+        layout.stride != @as(u32, if (air71) 5632 else 6144) or layout.offset != 0)
         return error.ForeignScanoutLayout;
     const base = 0x800000;
     const first = try p.word(base);
-    const bytes = (wire.AIR_BOOT_SCANOUT_PAGES - 1) * 4096;
+    const bytes = (scanout_pages - 1) * 4096;
     if (first <= 1 or first & 4095 != 1 or first > std.math.maxInt(u32) - bytes)
         return error.ForeignScanoutBacking;
-    for (0..wire.AIR_BOOT_SCANOUT_PAGES) |i| {
+    for (0..scanout_pages) |i| {
         const offset = base + 8 * @as(u64, i);
         const high = try p.word(offset + 4);
         const low = try p.word(offset);
         if (high != 0 or low != first + 4096 * @as(u64, i) or try p.word(offset + 4) != high)
             return error.ScanoutBackingChanged;
     }
-    return .{ .first_pte = first, .pages = wire.AIR_BOOT_SCANOUT_PAGES, .reserved = 0 };
+    return .{ .first_pte = first, .pages = scanout_pages, .reserved = 0 };
 }
 const early = @hasField(Record, "seed_entries");
 
@@ -618,7 +623,7 @@ fn capture(bs: *Services, r: *Record, clients: *?Eg2Clients) !void {
         var dev: usize = 0;
         var func: usize = 0;
         if (p.location(p, &seg, &bus, &dev, &func) != .success or seg != 0 or bus != 0 or dev != 2 or func != 0) continue;
-        if (try p.cfg(0) != 0x16268086 or try p.cfg(0x2c) != 0x011b106b) continue;
+        if (try p.cfg(0) != 0x16268086 or try p.cfg(0x2c) != subsystem) continue;
         r.state = wire.AIR_BOOT_PROBING;
         r.step = 1;
         r.pci_id = try p.cfg(0);

@@ -46,7 +46,12 @@ int main(int argc,char **argv) {
    assert(gpu_admissions==point && gpu_reads+gpu_attempts==point-1);
   }
   const struct intel_gpu_requester_hold *r=&gpu_hold_native.result;
-  if(!strcmp(engine_mode,"report") || !strcmp(engine_mode,"gpu-pending"))assert(r->complete && gpu_stores==2 && gpu_command==7 && joint.scope.complete);
+  bool expect_hold=!strcmp(engine_mode,"report") || !strcmp(engine_mode,"gpu-pending");
+#ifdef SRVROS_AIR71_GPU_HOLD
+  if(air71_fixture && (!fixture_qualified || getenv("TEST_BAD_NVS") || getenv("TEST_AIR71_PTE_DRIFT")))
+   expect_hold=false;
+#endif
+  if(expect_hold)assert(r->complete && gpu_stores==2 && gpu_command==7 && joint.scope.complete);
   printf("gpu-fixture: reads=%u attempts=%u stores=%u admissions=%u polls=%u live_checks=%u\n",gpu_reads,gpu_attempts,gpu_stores,gpu_admissions,r->polls,gpu_hold_native.p?gpu_hold_native.p->trial->live_checks:0);
  }
  return code;

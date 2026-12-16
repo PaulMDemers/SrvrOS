@@ -11,6 +11,29 @@ class LifetimeTests(unittest.TestCase):
         native=subprocess.check_output([str(root/'build/tests'/('intel-scanout-trial'+suffix)),'--report'],text=True)
         backing=subprocess.check_output([str(root/'build/tests'/('intel-display-probe'+suffix)),'--backing-report'],text=True)
         cls.native=backing+native
+    def test_air71_shadow(self):
+        from hardware_boot import limine_config
+        from intel_display_capture import air71_trial_result
+        root=Path(__file__).resolve().parents[1]/'build/tests'
+        suffix='.exe' if os.name=='nt' else ''
+        config=limine_config('0123456789abcdef','ram-usb-v1-intel-lifetime-laptop-probe-6ada85bb-auto-return')
+        command=config.split('cmdline: ')[1].splitlines()[0]
+        display=subprocess.check_output([str(root/('intel-display-probe'+suffix)),'--air71-backing',command],text=True)
+        lifetime=subprocess.check_output([str(root/('intel-scanout-trial'+suffix)),'--air71-report'],text=True)
+        text=display+lifetime
+        data={'boot.log':('cmdline: '+command).encode(),'exit.log':(text+'laptop-capture: completed=yes\n').encode()}
+        proof=air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,shadow=True)
+        r=proof['lifetime']
+        self.assertTrue(r['complete'] and proof['observation_complete'])
+        self.assertFalse(r['hardware_ownership'] or r['physical_tearfree'])
+        self.assertEqual(r['summary']['frames_per_buffer'],1056)
+        self.assertEqual(r['summary']['retained'],6336)
+        self.assertLess(len(text.encode())+24*1024,65536)
+        for bad in (text.replace('srvros.intel-lifetime=shadow ',''),text.replace('retained=6336','retained=0'),
+                    text.replace('hardware_completion=0','hardware_completion=1')):
+            with self.assertRaises(ValueError):
+                lifetime_result(bad)
+
     def test_real_producers(self):
         for text,kind in [(self.fixture,'fixture'),(self.native,'native')]:
             r=lifetime_result(text);self.assertTrue(r['complete']);self.assertEqual(r['kind'],kind)

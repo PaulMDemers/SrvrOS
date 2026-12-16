@@ -817,8 +817,10 @@ On a first install there is no SrvrOS recovery release. On subsequent installs,
 the old current becomes previous by default. If **previous already is the
 accepted recovery**, add `--keep-previous` to retain it; that option fails on a
 first install. Do not promote an untested current build over the last accepted
-recovery. Keep an independently verified copy of accepted artifacts: future
-installs can remove the obsolete previous release. ESP space must cover the new
+recovery. After GRUB validation and state publication a successful install
+retires the superseded current release with `--keep-previous`, or the obsolete
+previous release with ordinary rotation. Keep independently verified copies
+of accepted artifacts. ESP space must cover the new
 payload plus 32 MiB; archive and verify unreferenced payloads before freeing any
 space, never another OS loader or an active recovery entry.
 

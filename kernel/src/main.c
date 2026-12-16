@@ -994,8 +994,13 @@ static bool home_open(void) {
     if (home_attached) return false;
     home_attached=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
     bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
+#ifdef SRVROS_AIR71_HOME
+    const char *backend="air71";
+#else
+    const char *backend="air72";
+#endif
     console_printf("desktop-home: display=%s early=%s\n",
-        home_attached?"air72":clean?"framebuffer":"blocked",early_stop);
+        home_attached?backend:clean?"framebuffer":"blocked",early_stop);
     return clean;
 }
 
@@ -2709,7 +2714,7 @@ void kmain(void) {
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
     if(intel_display_capture_requested) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
-        intel_display_probe_boot(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL);
+        intel_display_probe_cmdline(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL,cmdline);
         if(cmdline_has_token(cmdline,"srvros.intel-backing=read-only"))
             intel_display_backing_probe_boot(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL);
     }

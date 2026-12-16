@@ -4,6 +4,7 @@ import sys
 
 from intel_gt_scanout import receipt
 from intel_gt_flush import flush_summary
+from intel_scanout_faults import check_faults
 
 
 def run(name="pass", index=0, *args):
@@ -121,19 +122,6 @@ for mode in ("unchanged", "return"):
     except ValueError:
         continue
     raise AssertionError(mode)
-
-for fault, step, commands, pulses in (("command-ram-alias", 27, 0, 0), ("device-me", 35, 0, 0),
-                                      ("write-none", 45, 1, 0), ("device-inventory", 51, 1, 0),
-                                      ("device-map", 52, 1, 0), ("device-guard", 53, 1, 0),
-                                      ("device-read", 53, 1, 0), ("device-write", 53, 1, 0),
-                                      ("device-dma-alloc", 54, 1, 0), ("device-dma-high", 55, 1, 0),
-                                      ("device-dma-tree", 56, 1, 0), ("device-dma-write", 57, 1, 0),
-                                      ("device-down-pending", 58, 1, 0), ("device-down-lost", 59, 1, 0),
-                                      ("device-memory", 72, 1, 2)):
-    halted = run(fault, 1)
-    assert f"progress-fixture step={step} " in halted, fault
-    assert f"commands={commands} pulses={pulses} arms=0" in halted
-    assert "intel-present:" not in halted and "intel-native-return:" not in halted
 
 assert fixtures["air-enabled"].count("vga=0x80002900 fbc=0 fbc_status2=0 ddi=0x82200000 psr=0x100001 psr_status=0x4000000") == 2
 for fault, index, step in (
@@ -265,25 +253,4 @@ for fault, index, part, writes in (
     assert f"progress-fixture step=94 updates={56+part} commands=1 pulses=2 arms=0" in halted
     assert "intel-native-return:" not in halted and "intel-present:" not in halted
 
-cases = {
-    "map": [(0, 0)] * 6,
-    "partial": [(0, 500), (2, 1984)],
-    "timeout": [(1, 1484), (2, 1484)],
-    "foreign": [(0, 0)],
-    "changed": [(0, 0)],
-    "invalidate": [(0, 1484), (2, 2968)],
-    "stride": [(0, 0), (1, 1484)],
-    "post": [(1, 1484), (2, 1484)],
-    "latch": [(1, 1484), (2, 1484)],
-    "mutate": [(2, 1484)],
-}
-for mode, stops in cases.items():
-    for number, (arms, stores) in enumerate(stops, 1):
-        log = run("device-scanout-" + mode, number)
-        step = {"map": 96, "foreign": 97}.get(mode, 99)
-        assert f"progress-fixture step={step} " in log, (mode, number)
-        if step < 99:
-            assert "commands=1 pulses=2 arms=0" in log
-        assert f"scanout retained arms={arms} stores={stores}" in log, (mode, number)
-        assert "intel-native-scanout: stage=9" not in log and "released=1 bar_retired=" not in log
-print("PASS Air peer isolation, scanout round trip, frame wrap and", sum(map(len, cases.values())), "display faults")
+check_faults(run, 1484)

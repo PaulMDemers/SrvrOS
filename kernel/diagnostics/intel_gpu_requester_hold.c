@@ -44,16 +44,16 @@ static bool guard(struct intel_gpu_requester_hold *r) {
  if(!intel_interval_borrow_check(&r->borrow))return fail(r,IGH_SOURCE);
  return tick(r);
 }
-static bool profile(struct intel_gpu_requester_hold *r,unsigned n) {
+static bool profile(struct intel_gpu_requester_hold *r,unsigned n,bool air71) {
  const uint32_t *w=r->words[n];
- if(!intel_pci_requester_prefix(w,INTEL_PCI_REQUESTER_WORDS) || (w[1]&65535)!=(n==1?3u:7u))return false;
+ if(!(air71?intel_pci_requester_air71_prefix:intel_pci_requester_prefix)(w,INTEL_PCI_REQUESTER_WORDS) || (w[1]&65535)!=(n==1?3u:7u))return false;
  if(n)for(unsigned i=0;i<8;i++) {
   uint32_t mask=i==1?~4u:UINT32_MAX;
   if((w[i]&mask)!=(r->words[0][i]&mask))return false;
  }
  return n!=2 || !w[8];
 }
-static bool sample(struct intel_gpu_requester_hold *r,unsigned n) {
+static bool sample(struct intel_gpu_requester_hold *r,unsigned n,bool air71) {
  r->phase=n;
  if(!guard(r))return false;
  r->sample_begin[n]=r->last_us;
@@ -63,7 +63,7 @@ static bool sample(struct intel_gpu_requester_hold *r,unsigned n) {
  if(!tick(r))return false;
  r->sample_end[n]=r->last_us;
  if(!ok || r->counts[n]!=INTEL_PCI_REQUESTER_WORDS)return fail(r,IGH_READ);
- return profile(r,n) || fail(r,IGH_PROFILE);
+ return profile(r,n,air71) || fail(r,IGH_PROFILE);
 }
 static bool command(struct intel_gpu_requester_hold *r,uint16_t value) {
  if(!guard(r))return false;
@@ -74,7 +74,7 @@ static bool command(struct intel_gpu_requester_hold *r,uint16_t value) {
  if(result!=GT_WRITE_DONE)return fail(r,IGH_WRITE);
  return tick(r);
 }
-bool intel_gpu_requester_hold_run(struct intel_gpu_requester_hold *r,struct intel_interval_claim *c,struct intel_gpu_hold_io io) {
+static bool run_hold(struct intel_gpu_requester_hold *r,struct intel_interval_claim *c,struct intel_gpu_hold_io io,bool air71) {
  if(!r || r->object || !c || c->object!=c || !io.sample || !io.pending || !io.command16 || !io.now || !io.pause ||
     overlap(r,sizeof(*r),c,sizeof(*c)) || !c->child || !c->rehold || !c->reset || !c->parent ||
     overlap(r,sizeof(*r),c->child,sizeof(*c->child)) || overlap(r,sizeof(*r),c->rehold,sizeof(*c->rehold)) ||
@@ -84,9 +84,9 @@ bool intel_gpu_requester_hold_run(struct intel_gpu_requester_hold *r,struct inte
   .origin_us=c->origin_us,.owner_origin_us=c->owner_origin_us,.last_us=c->last_us};
  if(!intel_interval_borrow_open(c,&r->borrow))return fail(r,IGH_SOURCE);
  r->last_us=c->last_us;r->begin_us=r->last_us;
- if(!sample(r,0))goto done;
+ if(!sample(r,0,air71))goto done;
  r->state=IGH_INHIBITING;
- if(!command(r,3) || !sample(r,1))goto done;
+ if(!command(r,3) || !sample(r,1,air71))goto done;
  r->state=IGH_INHIBITED;r->drain_begin_us=r->last_us;
  uint32_t pending=r->words[1][8];
  while(pending) {
@@ -106,10 +106,17 @@ bool intel_gpu_requester_hold_run(struct intel_gpu_requester_hold *r,struct inte
   if(pending) {io.pause(io.ctx);if(!tick(r))goto done;}
  }
  r->state=IGH_RESTORING;
- if(!command(r,7) || !sample(r,2))goto done;
+ if(!command(r,7) || !sample(r,2,air71))goto done;
  r->restored=true;
  if(!intel_interval_borrow_return(&r->borrow)){fail(r,IGH_RETURN);goto done;}
  r->last_us=c->last_us;r->returned=true;r->state=IGH_CLOSED;r->complete=true;
 done:
  r->end_us=r->last_us;r->busy=false;return r->complete;
+}
+
+bool intel_gpu_requester_hold_run(struct intel_gpu_requester_hold *r,struct intel_interval_claim *c,struct intel_gpu_hold_io io) {
+ return run_hold(r,c,io,false);
+}
+bool intel_gpu_requester_hold_air71_run(struct intel_gpu_requester_hold *r,struct intel_interval_claim *c,struct intel_gpu_hold_io io) {
+ return run_hold(r,c,io,true);
 }

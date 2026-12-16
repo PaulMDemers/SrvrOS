@@ -112,3 +112,19 @@ This accepts one bounded re-arm/child/restore lifetime. The2,242us preparation
 margin is one-run evidence. QEMU did not establish that acceptance, and the native
 pass supplies no other-client exclusion, GPU range, command/PTE permission,
 DMA/cache/reader retirement or completion bit. All eight obligations remain open.
+
+## Air7,1 diagnostic profile
+
+The dedicated v19 image appends `srvros.intel-rehold=request-cancel`
+to the Air7,1 v18 diagnostic recipe. Its model-specific checks retain
+the 106b:011a PCI endpoint, display layout and original window. A fresh
+census must show zero ring geometry. The post-reset controls must be
+3/3/3/3/0 before the extra blitter request. Require all five ready
+through the two original-entry samples, one child return and restoration
+of the mixed state before outer cancellation.
+
+The collector verifies the preinit checkpoint, both extra acknowledgments,
+all live control reads, the original six mapping reads and the complete
+outer lifetime. It rejects missing rehold records and foreign recipes.
+The fixture without extra polls accounts for 401 reads. No timing
+limit or GPU memory permission changes.

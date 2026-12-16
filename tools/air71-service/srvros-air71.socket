@@ -1,0 +1,14 @@
+[Unit]
+Description=Local SrvrOS Air7,1 trial requests
+
+[Socket]
+ListenStream=/run/srvros-air71.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=paul
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

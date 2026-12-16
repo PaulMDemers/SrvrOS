@@ -46,6 +46,21 @@ class Primary(unittest.TestCase):
   data['first']=1484
   self.assertFalse(raw(ROOT/TARGET,data)['classified'])
 
+ def test_air71_synthetic_primary_envelope(self):
+  data=json.loads(FIXTURE.read_text())
+  data.pop('provenance')
+  data['pages']=1
+  for sample in data['samples']:
+   sample['source'][0]=0x055502ff
+   sample['pipe'][0][2:4]=[0x98000400,5632]
+   sample['reader'][0][0]=0x98000400
+  r=raw(ROOT/TARGET,data)
+  self.assertTrue(r['classified'])
+  self.assertEqual((r['width'],r['height'],r['stride'],r['tiled']),(1366,768,5632,1))
+  self.assertEqual((r['begin'],r['end'],r['pte_end']),(0,1056*4096,1184*4096))
+  data['samples'][1]['pipe'][0][3]=6144
+  self.assertFalse(raw(ROOT/TARGET,data)['classified'])
+
  def test_bad_packets_do_not_become_classifications(self):
   data=packet(json.loads(FIXTURE.read_text()))
   for bad in (data[:-1],data+b'x',b'XXXX'+data[4:]):

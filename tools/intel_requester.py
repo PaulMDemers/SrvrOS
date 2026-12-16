@@ -11,8 +11,8 @@ def requester_summary(line):
  if (s['clock_at'] or s['clock_prev']) and not s['reason']&2:raise ValueError('requester unexplained clock')
  return s
 
-def _profile(w):
- return len(w)==9 and all(v!=0xffffffff for v in w) and w[0]==0x16268086 and w[2]==0x03000009 and w[3]==0x011b106b and bool(w[1]&(1<<20)) and bool(w[1]&2) and w[4]&255==0x90 and w[5]&65535==0xd005 and w[6]&65535==0xa401 and (w[6]>>16)&7==2 and w[7]==0x03060013 and not w[8]&~0x100
+def _profile(w, subsystem=0x011b106b):
+ return len(w)==9 and all(v!=0xffffffff for v in w) and w[0]==0x16268086 and w[2]==0x03000009 and w[3]==subsystem and bool(w[1]&(1<<20)) and bool(w[1]&2) and w[4]&255==0x90 and w[5]&65535==0xd005 and w[6]&65535==0xa401 and (w[6]>>16)&7==2 and w[7]==0x03060013 and not w[8]&~0x100
 
 def requester_result(text):
  rows=[];sums=[];order=[]
@@ -33,7 +33,11 @@ def requester_result(text):
  if order!=['r']*s['attempts']+['s'] or [r['sample'] for r in rows]!=list(range(s['attempts'])) or sum(len(r['words']) for r in rows)!=s['reads'] or sum(len(r['words'])==9 for r in rows)!=s['samples']:raise ValueError('requester coverage/order')
  if any(0xffffffff in r['words'] for r in rows) and not s['reason']&16:raise ValueError('requester unreported floating read')
  valid=rows[:s['profiles']]
- if any(not _profile(r['words']) for r in valid):raise ValueError('requester accepted profile')
+ # Only the exact Air7,1 display capture can select the 011a profile.
+ from intel_display_capture import capture_result
+ display=capture_result(text)
+ subsystem=0x011a106b if display and 'air71_layout' in display else 0x011b106b
+ if any(not _profile(r['words'],subsystem) for r in valid):raise ValueError('requester accepted profile')
  if s['bus_master']!=sum(((r['words'][1]>>2)&1)<<n for n,r in enumerate(valid)) or s['pending']!=sum(((r['words'][8]>>8)&1)<<n for n,r in enumerate(valid)):raise ValueError('requester derived masks')
  if s['profiles']<2 and s['stable'] or s['profiles']==2 and bool(s['stable'])!=(rows[0]['words']==rows[1]['words']):raise ValueError('requester raw stability')
  from intel_gt_wake import wake_result

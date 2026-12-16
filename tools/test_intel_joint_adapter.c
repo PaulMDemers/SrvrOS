@@ -47,7 +47,7 @@ static uint32_t intel_display_test_hda_config(unsigned off) {
  case 0:return jf("joint-endpoint",hda_endpoints)?0xffffffff:0x160c8086;
  case 4:return 0x00100000|hda_command;
  case 8:return 0x04030009;
- case 0x2c:return 0x011b106b;
+ case 0x2c:return air71_fixture?0x011a106b:0x011b106b;
  case 0x10:return 0xc1610004;
  case 0x34:return 0x40;
  case 0x40:return 0x00030001;
@@ -126,7 +126,12 @@ int INTEL_JOINT_FIXTURE_MAIN(int argc,char **argv) {
     assert(p && p->g==g && p->a==joint.wake && &p->trial->claim==joint.scope.claim);
    }
   }
-  if(!strcmp(engine_mode,"report"))assert(joint.scope.complete && hda_stores==2 && hda_reads==232 &&
+  bool expect_complete=!strcmp(engine_mode,"report");
+#ifdef SRVROS_AIR71_JOINT
+  if(air71_fixture && (!fixture_qualified || getenv("TEST_BAD_NVS") || getenv("TEST_AIR71_PTE_DRIFT")))
+   expect_complete=false;
+#endif
+  if(expect_complete)assert(joint.scope.complete && hda_stores==2 && hda_reads==232 &&
    joint.maps==1 && joint.retired==1 && joint.borrows==4 && joint.returns==4 && interval_reads==12 && reentered);
   printf("joint-fixture: reads=%u endpoints=%u cache=%u attempts=%u stores=%u claims=%u\n",hda_reads,hda_endpoints,hda_cache,hda_attempts,hda_stores,interval_reads);
  }

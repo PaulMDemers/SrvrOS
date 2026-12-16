@@ -20,7 +20,16 @@ provide the trusted boot-chain context, with the same limits as the cooperative
 [GT wake policy](intel-gt-access.md#opt-in-cooperative-efi-wake-contract).
 EFI64/Limine11.4.1, exact13-token recipe, CPU0/IRQ serialization, participating
 display-client exclusion, native firmware/cache/backing/window prerequisites,
-exact Air7,2 endpoint and fresh UC qualification are all mandatory.
+the exact model-specific endpoint and fresh UC qualification are mandatory.
+
+The [Air7,1 census](machines/macbookair7-1.md) also found three idle output
+streams with PCI command 6. Only the isolated owner build enables the Air7,1
+path. It pairs GPU and HDA subsystem 011a:106b with the Air7,1 display
+layout, firmware region and completed handoff qualification. The Air7,2
+path still requires 011b:106b. The collector checks the model, recipe and
+saved checkpoint before accepting the three phases. On Air7,1 expect 58
+reads per phase and command values 6, 2 and 6. No wake or engine trial
+runs in this profile.
 
 Intel's [330835-003 processor datasheet, volume2](https://cdrdv2-public.intel.com/330835/5th-gen-core-family-datasheet-vol-2.pdf),
 section3.3.3, printed page89, defines the16-bit PCI command at offset4 for

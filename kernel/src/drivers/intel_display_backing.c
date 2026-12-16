@@ -66,6 +66,33 @@ static bool expired(struct reader *a,uint64_t start) {
     uint64_t now=a->io->now(a->io->ctx);
     return now<start || now-start>100000;
 }
+/* Air7,1 native d51398acf3150f9a. Refuse drift before any backing access. */
+static bool air71_backing_layout(const struct intel_capture_result *c) {
+    const struct intel_capture_identity *id=&c->after;
+    if(c->air71_recipe!=AIR71_BACKING && c->air71_recipe!=AIR71_SHADOW &&
+       c->air71_recipe!=AIR71_DMA && c->air71_recipe!=AIR71_WINDOW &&
+       c->air71_recipe!=AIR71_HANDOFF && c->air71_recipe!=AIR71_GT_PREFLIGHT &&
+       c->air71_recipe!=AIR71_EFI_SCANOUT && c->air71_recipe!=AIR71_EFI_RING && c->air71_recipe!=AIR71_EFI_WAKE && c->air71_recipe!=AIR71_EFI && c->air71_recipe!=AIR71_FIRMWARE && c->air71_recipe!=AIR71_WAKE &&
+       c->air71_recipe!=AIR71_COMPLETION && c->air71_recipe!=AIR71_RESET_READY &&
+       c->air71_recipe!=AIR71_BCS_RESET && c->air71_recipe!=AIR71_TAKEOVER &&
+       c->air71_recipe!=AIR71_PREPARE && c->air71_recipe!=AIR71_REQUESTER &&
+       c->air71_recipe!=AIR71_RING_ENTRY && c->air71_recipe!=AIR71_GPU_HOLD && c->air71_recipe!=AIR71_JOINT && c->air71_recipe!=AIR71_REHOLD && c->air71_recipe!=AIR71_INTERVAL && c->air71_recipe!=AIR71_HELD_RESET && c->air71_recipe!=AIR71_HELD &&
+       c->air71_recipe!=AIR71_SHUTDOWN && c->air71_recipe!=AIR71_ENGINES && c->air71_recipe!=AIR71_BLITTER &&
+       c->air71_recipe!=AIR71_HDA && c->air71_recipe!=AIR71_HDA_OWNER &&
+       c->air71_recipe!=AIR71_HDA_LEASE && c->air71_recipe!=AIR71_READERS)return false;
+    if(!identity_equal(&c->before,id) ||
+       id->bar[0]!=0xc0000004 || id->bar[2]!=0xb000000c ||
+       c->fb.physical!=0xb0000000 || c->fb.width!=1366 || c->fb.height!=768 ||
+       c->fb.pitch!=5632 || c->mapped!=INTEL_CAPTURE_PAGES || c->linear_relation)return false;
+    for(unsigned n=0;n<2;n++) {
+        const struct intel_capture_sample *s=&c->sample[n];
+        const uint32_t *p=s->pipe[0],*t=s->trans[3];
+        if(s->reads!=58 || s->source[0]!=0x055502ff || p[2]!=0x98000400 ||
+           p[3]!=5632 || p[4] || p[5] || p[6] || t[0]!=0x05db0555 ||
+           t[1]!=0x031f02ff || t[2]!=0x031f02ff || t[3]!=0x82200000 || t[4]!=0xc0000000)return false;
+    }
+    return c->sample[0].pipe[0][1]!=c->sample[1].pipe[0][1];
+}
 bool intel_display_backing_batched(struct intel_backing_result *r,const struct intel_capture_result *c,const struct intel_backing_io *io,intel_backing_pairs pairs) {
     if(!r)return false;
     *r=(struct intel_backing_result){.status=2};
@@ -74,7 +101,10 @@ bool intel_display_backing_batched(struct intel_backing_result *r,const struct i
     const struct intel_capture_identity *id=&c->after;
     /* Repeat exact admission; the caller cannot turn a synthetic result into
      * authority on another GPU. Full range safety is supplied by the adapter. */
-    if(id->id!=0x16268086 || id->class_rev!=0x03000009 || id->subsystem!=0x011b106b || id->pch!=0x9cc38086 ||
+    if(id->id!=0x16268086 || id->class_rev!=0x03000009 || id->pch!=0x9cc38086 ||
+       (id->subsystem!=0x011b106b && (id->subsystem!=0x011a106b ||
+        (pairs && c->air71_recipe!=AIR71_EFI_SCANOUT && c->air71_recipe!=AIR71_EFI_RING && c->air71_recipe!=AIR71_EFI_WAKE && c->air71_recipe!=AIR71_EFI && c->air71_recipe!=AIR71_BCS_RESET && c->air71_recipe!=AIR71_PREPARE &&
+         c->air71_recipe!=AIR71_RING_ENTRY && c->air71_recipe!=AIR71_GPU_HOLD && c->air71_recipe!=AIR71_JOINT && c->air71_recipe!=AIR71_REHOLD && c->air71_recipe!=AIR71_INTERVAL && c->air71_recipe!=AIR71_HELD_RESET && c->air71_recipe!=AIR71_HELD) || !air71_backing_layout(c))) ||
        !id->firmware_match || !id->power_valid || !id->mmio_safe || (id->pm&3) || !(id->command&2) ||
        (id->bar[0]&0xffffff)!=4 || id->bar[1] || !(id->bar[0]&~15u) ||
        (id->bar[2]&0xfffffff)!=12 || id->bar[3] || !((id->bar[2]&~15u)))return false;
