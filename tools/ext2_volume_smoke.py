@@ -30,14 +30,18 @@ def main():
                         cmdline="srvros.storage=ram srvros.usb-storage=rw")
         disk = Path(folder)/"ext2.img"
         create(Path(folder)/"tree", disk, 1024)
+        # Stop after the commit flush, before any metadata reaches its home.
+        result = subprocess.run([root/"build/tests/ext2-write-host", disk,
+                                 "flush-cut", "2", "replace"])
+        assert result.returncode == 78
         before = hashlib.sha256(disk.read_bytes()).digest()
         devices = ["-drive", f"if=none,id=card,file={disk},format=raw,cache=writethrough",
                    "-device", "usb-storage,drive=card"]
         cases = [
             ("mount usb0 /vol", "mount: usb0 on /vol type=ext2 mode=ro"),
+            ("cat /vol/data", b"lower\r\n"),
             ("df /vol/Hello", "df: /vol type=ext2 device=usb0 mode=ro"),
             ("cat /vol/Hello", b"hello\r\n"),
-            ("cat /vol/hello", b"lower\r\n"),
             ("write /vol/Hello refuse", "write: failed"),
             ("write /vol/new refuse", "write: failed"),
             ("fsck /fat", "errors=0 ok"),
@@ -50,7 +54,20 @@ def main():
         ]
         run_guest("qemu-system-x86_64", iso, devices, cases, out/"ext2.log")
         assert hashlib.sha256(disk.read_bytes()).digest() == before
+        assert "journal=pending-read-only" in (out/"ext2.log").read_text(errors="replace")
         print("ext2 guest read-only USB, remount and unchanged disk PASS", flush=True)
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount -w ext2 usb0 /vol", "type=ext2 mode=rw"),
+            ("cat /vol/data", b"lower\r\n"),
+            ("unmount /vol", b""),
+        ], out/"ext2-replay.log")
+        assert "journal=replayed" in (out/"ext2-replay.log").read_text(errors="replace")
+        subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
+        assert subprocess.check_output(["debugfs", "-R", "cat /data", disk],
+                                       stderr=subprocess.DEVNULL) == b"lower"
+        print("ext2 guest committed replacement replay PASS", flush=True)
+        disk.unlink()
+        create(Path(folder)/"clean", disk, 1024)
         cases = [
             ("mount -w ext2 usb0 /vol", "type=ext2 mode=rw"),
             ("df /vol", "df: /vol type=ext2 device=usb0 mode=rw"),

@@ -158,7 +158,9 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
 
 int main(int argc,char **argv) {
     assert(argc==5);
-    fd=open(argv[1],O_RDWR);
+    const char *mode=argv[2],*op=argv[4];
+    bool ro=!strcmp(mode,"read");
+    fd=open(argv[1],ro?O_RDONLY:O_RDWR);
     struct stat st;
     assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
     struct block_device d={.used=true,.name="ext2-test",.block_size=512,.block_count=st.st_size/512,
@@ -169,27 +171,57 @@ int main(int argc,char **argv) {
     d.flush=NULL;
     assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
     d.flush=flush;
-    const char *mode=argv[2];
-    bool ok=fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE);
-    if(!strcmp(mode,"reject")) {
+    bool replay=!strncmp(mode,"replay-",7);
+    if(replay) mode+=7;
+    unsigned at=strtoul(argv[3],NULL,10);
+    if(!strcmp(mode,"write")) fail_at=at;
+    if(!strcmp(mode,"flush")) fail_flush_at=at;
+    if(!strcmp(mode,"cut")) crash_at=at;
+    if(!strcmp(mode,"flush-cut")) crash_flush_at=at;
+    if(!strcmp(mode,"tear")) tear_at=at;
+    bool ok=fs_mount_block(driver,"/vol",&d,ro?FS_NORMAL:FS_REQUIRE_WRITE);
+    if(replay && at) {
+        assert(!ok && failed);
+    } else if(ro || replay) {
+        assert(ok && fs_is_writable("/vol")==!ro);
+        if(ro) assert(!writes && !flushes);
+        bool after;
+        if(!strcmp(op,"tree") || !strcmp(op,"dir-replace")) {
+            after=!vfs_lookup("/vol/nested");
+            const char *dest=!strcmp(op,"tree")?"/vol/lost+found/moved/link":"/vol/lost+found/link";
+            assert(!!vfs_lookup(dest)==after);
+            equal(after?dest:"/vol/nested/link",(const uint8_t *)"hello",5);
+        } else if(!strcmp(op,"create") || !strcmp(op,"mkdir")) {
+            after=vfs_lookup("/vol/new")!=NULL;
+            if(after && !strcmp(op,"create")) equal("/vol/new",payload,sizeof payload-1);
+        } else if(!strcmp(op,"overwrite")) {
+            after=vfs_lookup("/vol/hello")->size==sizeof payload-1;
+            if(after) equal("/vol/hello",payload,sizeof payload-1);
+            else equal("/vol/hello",(const uint8_t *)"lower",5);
+        } else {
+            after=!vfs_lookup("/vol/hello");
+            if(!strcmp(op,"move")) assert(!!vfs_lookup("/vol/nested/moved")==after);
+            if(!after || strcmp(op,"unlink"))
+                equal(!after?"/vol/hello":!strcmp(op,"move")?"/vol/nested/moved":"/vol/data",
+                      (const uint8_t *)"lower",5);
+        }
+        equal("/vol/Hello",(const uint8_t *)"hello",5);
+        assert(fs_unmount("/vol"));
+        printf("%u ",after);
+    } else if(!strcmp(mode,"reject")) {
         assert(!ok && !writes && !flushes);
     } else {
         assert(ok && fs_is_writable("/vol") && !writes && !flushes);
         if(!strcmp(mode,"exercise")) exercise(&d,driver);
         else if(!strcmp(mode,"moves")) moves(&d,driver);
-        else if(!strcmp(mode,"protected")) {
+        else if(!strcmp(mode,"full")) {
+            assert(!fs_rename("/vol/hello","/vol/new") && !writes && !flushes);
+        } else if(!strcmp(mode,"protected")) {
             assert(!fs_rename("/vol/hello","/vol/data"));
             assert(!fs_rename("/vol/data","/vol/hello"));
             assert(!fs_write_file("/vol/data",payload,sizeof payload-1));
             assert(!fs_delete_file("/vol/data") && !writes && !flushes);
         } else {
-            unsigned at=strtoul(argv[3],NULL,10);
-            if(!strcmp(mode,"write")) fail_at=at;
-            if(!strcmp(mode,"flush")) fail_flush_at=at;
-            if(!strcmp(mode,"cut")) crash_at=at;
-            if(!strcmp(mode,"flush-cut")) crash_flush_at=at;
-            if(!strcmp(mode,"tear")) tear_at=at;
-            const char *op=argv[4];
             bool changed;
             if(!strcmp(op,"mkdir")) changed=fs_create_directory("/vol/new");
             else if(!strcmp(op,"move")) changed=fs_rename("/vol/hello","/vol/nested/moved");

@@ -87,7 +87,7 @@ in 1,023 bytes. The four-volume budget is shared across all drivers.
 ### Opt-in ext2 writes
 
 Use a disposable volume on a device with writes enabled and reliable parent
-flushes. Mounting alone does not modify the disk.
+flushes. A writable mount replays a pending SrvrOS transaction before use.
 
 ```text
 mount -w ext2 usb0 /vol
@@ -121,27 +121,60 @@ Directory moves update `..` and both parent link counts as needed. VFS nodes
 keep their identities and receive new paths together. A writable mount
 reserves 1,024 bytes per node for these paths. Moves reject busy subtrees,
 type mismatches, nonempty target directories, cycles and any move that would
-make a descendant path too long. The destination is flushed before the
-source name is removed. Displaced blocks are released only after both steps.
+make a descendant path too long.
 
-**After an interruption or write error, inspect the volume offline with
-`e2fsck` before reuse.** The driver flushes a dirty superblock before changing
-the volume. It persists new data and allocation records before publishing
-references, retires old storage after the switch and flushes the clean state
-last. A failed write or barrier stops further file I/O on the mount. Ext2 has
-no journal here. Power loss can leave orphaned allocations, stale counts or
-both names of a move on disk. There is no automatic recovery.
+### Ext2 recovery after interruption
+
+**Reopen the disk in this version of SrvrOS before using another writer,
+repair tool or discard operation.** A normal mount shows the committed
+tree without modifying the disk. If the console reports
+`journal=pending-read-only`, unmount it and run
+`mount -w ext2 usb0 /vol` with the appropriate device and path.
+`journal=replayed` means the committed metadata has been flushed and
+the log cleared. Unmount before checking with `e2fsck -fn`.
+
+Each mutation uses a temporary SrvrOS redo log on ordinary classic ext2.
+No formatting or reserved partition is required. The log covers both
+parents, the moved directory's `..`, displaced inode, link counts,
+bitmaps and free counts in a single rename. New data, pointer blocks
+and directory growth use fresh space. The driver flushes these blocks,
+the index and both metadata images before publishing a duplicated commit
+record. Before commit the old tree remains intact. Once a valid record
+is present the new tree wins, even if the call never returned success.
+The driver marks the primary superblock dirty, applies the metadata,
+flushes it, flushes the clean superblock and finally clears the record.
+Replay can itself be interrupted and repeated.
+
+The driver checks CRCs, volume identity and current metadata against
+the logged images. It validates ownership and traverses both trees before
+replay. Log storage must be free in both views. Home blocks must be
+metadata in both. Conflicting records, failed validation or a dirty
+volume without a valid log prevent mounting. Preserve a copy for offline
+diagnosis if recovery is refused. A failed transaction stops further
+file I/O on that mount until unmounted.
+
+A transaction can touch up to 80 existing metadata blocks. For N such
+blocks it needs one free locator among 32 probe positions, plus 1 + 2N
+free non-probe blocks for the index and images. New allocations skip the
+probes. Free space reported by `df` includes this temporary space.
+If the log cannot fit, the operation fails without publishing changes.
+The protocol assumes exclusive access, reliable flush ordering and
+atomic writes of the sectors containing the commit copies. CRCs detect
+damage but provide no authentication. Other ext2 implementations may
+reuse the free blocks and do not understand the log. This does not add
+ext3, ext4 or JBD support.
 
 Run `tools/host-env.sh make test-ext2 test-ext2-write` with e2fsprogs installed. The tests
 build disposable filesystems, verify them with `e2fsck -fn`, then check
 readback, error cleanup and unchanged read-only disk hashes. Writable tests
-also use `debugfs`, check remounts and inject write and flush interruptions.
+also use `debugfs`, check remounts and inject failures, torn writes and
+power cuts during both mutation and replay.
 With a staged ISO tree, run the following to exercise the rename syscall
 and a write-enabled USB device with an exFAT system in QEMU. The smoke
 test adds its guest program to a temporary copy of the initramfs.
 
 ```sh
-tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf
+tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf build/tests/ext2-write-host
 tools/host-env.sh python3 tools/ext2_volume_smoke.py
 ```
 

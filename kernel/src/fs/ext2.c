@@ -1,6 +1,7 @@
 /* Classic ext2. Validate the reachable tree under a block claim,
  * then publish files backed by retained, checked block numbers. */
 #include <srvros/block.h>
+#include <srvros/console.h>
 #include <srvros/fs_driver.h>
 #include <srvros/heap.h>
 #include <srvros/mount_snapshot.h>
@@ -39,6 +40,8 @@ struct volume {
     struct block_device *device;
     uint64_t claim;
     bool ready,active,types,writable,failed;
+    struct ext_log *log;
+    bool pending,before;
     unsigned unused;
     unsigned unit,blocks,free,inodes,first,bpg,ipg,isize,groups;
     unsigned nodes,files,mapped,dir_bytes;
@@ -61,6 +64,7 @@ static bool same(const char *a,const char *b) {
     return *a==*b;
 }
 static bool bit(const uint8_t *map,unsigned i) { return map[i/8]&(1u<<(i%8)); }
+#include "ext2_journal.inc"
 static bool take(uint8_t *map,unsigned i) {
     if(!bit(map,i)) return false;
     map[i/8]&=~(1u<<(i%8));
@@ -76,9 +80,9 @@ static bool power(unsigned n,unsigned base) {
     return n==1;
 }
 static bool read_block(struct volume *v,unsigned b,uint8_t *buf) {
-    return b<v->blocks && block_read(v->device,(uint64_t)b*v->unit,buf,v->unit);
+    return b<v->blocks && meta_read(v,(uint64_t)b*v->unit,buf,v->unit);
 }
-static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
+static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uint8_t *buf) {
     uint8_t s[256];
     if(block_device_size(d)<2048) return FS_NO_MATCH;
     if(!block_read(d,1024,s,sizeof s)) return FS_PROBE_ERROR;
@@ -96,12 +100,15 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
     unsigned groups=1+(blocks-first-1)/bpg;
     if(groups>GROUP_LIMIT || le32(s)!=groups*ipg || ipg<11) return FS_NO_MATCH;
     if(v) {
-        if(le16(s+58)!=1 || le32(s+232) || le32(s+12)>blocks) return FS_NO_MATCH;
-        v->unit=unit;v->first=first;v->blocks=blocks;v->free=le32(s+12);
+        v->unit=unit;v->first=first;v->blocks=blocks;
         v->bpg=bpg;v->ipg=ipg;v->isize=isize;v->groups=groups;v->inodes=le32(s);
+        if(!v->before && !discover(v,s,buf)) return FS_PROBE_ERROR;
+        if(v->pending && !meta_read(v,1024,s,sizeof s)) return FS_PROBE_ERROR;
+        if(le16(s+58)!=1 || le32(s+232) || le32(s+12)>blocks) return FS_NO_MATCH;
+        v->free=le32(s+12);
         v->types=le32(s+96)&2;
         v->unused=le32(s+16);
-        if(v->writable && (le32(s+72)!=0 || le16(s+90) || bpg%8 || ipg%8 ||
+        if((v->writable || v->pending) && (le32(s+72)!=0 || le16(s+90) || bpg%8 || ipg%8 ||
            v->device->block_size<512 || unit%v->device->block_size)) return FS_NO_MATCH;
         v->group=kcalloc(groups,sizeof(*v->group));
         if(!v->group) return FS_PROBE_ERROR;
@@ -110,7 +117,7 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
         unsigned free=0;
         for(unsigned i=0;i<groups;i++) {
             uint8_t desc[32];
-            if(!block_read(d,(uint64_t)(first+1)*unit+32*i,desc,32)) return FS_PROBE_ERROR;
+            if(!meta_read(v,(uint64_t)(first+1)*unit+32*i,desc,32)) return FS_PROBE_ERROR;
             struct group *g=v->group+i;
             unsigned start=first+i*bpg,n=blocks-start;
             if(n>bpg) n=bpg;
@@ -120,7 +127,7 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
             g->blocks=kmalloc(unit);g->inodes=kmalloc(unit);
             if(!g->blocks || !g->inodes || !read_block(v,bm,g->blocks) ||
                !read_block(v,im,g->inodes)) return FS_PROBE_ERROR;
-            if(v->writable) {
+            if(v->writable || v->pending) {
                 g->bm=bm;g->im=im;g->dirs=le16(desc+16);
                 g->allocated=kmalloc(unit);
                 if(!g->allocated) return FS_PROBE_ERROR;
@@ -143,14 +150,14 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
         if(le32(s+92)&16) {
             /* Resize inode 7 owns an additional double-indirect block. */
             uint8_t ptr[4];
-            if(!block_read(d,(uint64_t)v->group[0].table*unit+6*isize+92,ptr,4) ||
+            if(!meta_read(v,(uint64_t)v->group[0].table*unit+6*isize+92,ptr,4) ||
                (le32(ptr) && !claim(v,le32(ptr)))) return FS_NO_MATCH;
         }
     }
     return FS_MATCH;
 }
 
-static enum fs_probe_result probe(struct block_device *d) { return geometry(d,NULL); }
+static enum fs_probe_result probe(struct block_device *d) { return geometry(d,NULL,NULL); }
 
 /* The 64 MiB whole-file limit fits the direct, single and double indirect
  * ranges even at 1 KiB. Missing subtrees represent zero-filled holes. */
@@ -188,7 +195,7 @@ static struct inode *load_inode(struct volume *v,unsigned number) {
     struct group *g=v->group+(number-1)/v->ipg;
     uint8_t raw[128];
     if(!bit(g->inodes,i) ||
-       !block_read(v->device,(uint64_t)g->table*v->unit+i*v->isize,raw,sizeof raw)) return NULL;
+       !meta_read(v,(uint64_t)g->table*v->unit+i*v->isize,raw,sizeof raw)) return NULL;
     unsigned mode=le16(raw)&0170000,size=le32(raw+4),links=le16(raw+26);
     bool dir=mode==VFS_MODE_IFDIR;
     if((!dir && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) ||
@@ -199,7 +206,7 @@ static struct inode *load_inode(struct volume *v,unsigned number) {
     if(count>MAP_LIMIT-v->mapped) return NULL;
     struct inode *f=new_map(v,count,dir);
     if(!f) return NULL;
-    if(v->writable) {
+    if(v->writable || v->pending) {
         f->protected=(le32(raw+32)&0x30)!=0;
         if(dir) g->found++;
     }
@@ -325,7 +332,7 @@ static void free_groups(struct volume *v) {
     kfree(v->group);v->group=NULL;
 }
 static void discard(struct volume *v) {
-    free_groups(v);
+    free_groups(v);kfree(v->log);
     while(v->head) {
         struct entry *e=v->head;v->head=e->next;
         if(e->owner) kfree(e->inode);
@@ -341,6 +348,10 @@ static bool publish(struct volume *v) {
            (node->type!=VFS_NODE_DIRECTORY && under(v->path,node->path))) return false;
     }
     if(!vfs_reserve_nodes(v->nodes)) return false;
+    if(v->pending) {
+        if(v->writable && !journal_apply(v)) return false;
+        console_printf("ext2: %s journal=%s\n",v->path,v->writable?"replayed":"pending-read-only");
+    }
     for(struct entry *e=v->head;e;e=e->next)
         if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
     fs_bind_vfs();v->ready=true;
@@ -359,9 +370,17 @@ static bool mount_ext2(const char *path,struct block_device *d,enum fs_admission
         v->writable=policy==FS_REQUIRE_WRITE;
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
-        ok=v->claim && buf && geometry(d,v)==FS_MATCH && walk(v,buf);
+        ok=v->claim && buf && geometry(d,v,buf)==FS_MATCH && walk(v,buf);
+        if(ok && (v->writable || v->pending)) ok=admit_writes(v);
+        if(ok && v->pending) {
+            struct volume old={.device=d,.log=v->log,.pending=true,.before=true};
+            copy(old.path,path);
+            ok=checked_log(v) && geometry(d,&old,buf)==FS_MATCH && walk(&old,buf) &&
+               admit_writes(&old) && checked_log(&old);
+            old.log=NULL;
+            discard(&old);
+        }
         kfree(buf);
-        if(ok && v->writable) ok=admit_writes(v);
         if(!v->writable) free_groups(v);
         if(ok) ok=block_device_online(d) && publish(v);
         if(!ok) discard(v);
