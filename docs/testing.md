@@ -1717,12 +1717,31 @@ For a passive scan, set passive mode and require readback of one before
 submitting the empty wildcard SSID. Run each STA ioctl under the timer
 guard. Poll the scan channel, require a visit to an allowed channel
 followed by return to idle and check any completion event for errors.
-Require `passive=1 scan_phase=6`, zero scan error and status, at least
-two distinct channel visits for the multi-channel hardware test and
-`scan_complete=1`. Validate the version 109 list length, count and each
+Require `passive=1 scan_phase=6`, zero scan error, at least two distinct
+channel visits and `scan_complete=1`. The last marker describes retrieval
+of a bounded list. It does not establish coverage of every channel.
+STA 6.30 defines scan event status 8 as PARTIAL in `bcmevent.h`.
+Preserve that observation even if a later event reports success.
+When `partial_events` is nonzero, label results partial and require at
+least two consecutive idle polls on the home channel with the original
+control state. Every event status other than 0 or 8 ends the attempt.
+Neither a partial event nor a successful event alone permits publication.
+
+Begin result retrieval with 16 KiB. Double the buffer on an explicit
+short-buffer response up to 64 KiB. Permit up to eight busy or not-ready
+retries. Recheck the home channel before each attempt within the original
+deadline and clear all previous bytes. Validate the version 109 list length, count and each
 variable-length record before using its information elements. Reject
 cached rows, invalid identifiers, unsupported channels and inconsistent
-SSID or channel information. Clear the scan buffer after use.
+SSID or channel information. Clear the scan buffer after use. Require
+the stale, unlisted, invalid and excess counts to sum to the rejected
+count. Sum the two band visit counts separately from access point counts.
+
+The three read-only station queries check `WLC_GET_WSEC`, `wpa_auth` and
+`sup_wpa`, in that order. Match bits 0 through 2 of `readable` to zero
+return codes. A missing setting is recorded separately from scan failure.
+These checks never install a key or request a connection. A readable
+setting alone cannot establish WPA support.
 
 Keep a private copy of the first eight completions before processing.
 Stop RX, fence PCI, check pending transactions and restore MAC control

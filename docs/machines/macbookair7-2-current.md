@@ -168,11 +168,22 @@ its filter while leaving WAKE to STA. All 264 mappings retired with
 zero TX mappings. Ubuntu reconnected. Full MAC restoration and passive
 discovery did not pass.
 
-The next trial records the request and restricts changes to the suspend
-bit of a verified empty TX queue during passive scanning. This tests
-whether STA mutes queues for channel changes. No transmit buffers or
-producer writes are permitted. Multi-channel discovery, association,
-IP and Home integration remain open.
+Release `51c374672e1982bd` (source `af9e9d7b4`, session
+`session-000662b66c5095c7-00`) visited 19 channels in 2.18 seconds.
+The first and last observed channels were 1 and 157. STA repeated
+77 existing TX control words, with zero suspends or resumes. The
+owner processed 93 frames, reused 92 buffers and verified eight beacon
+checksums. The scan event reported status 8 (PARTIAL). The old error
+check stopped before another channel poll or result retrieval. MAC
+control returned to its original value and all 349 mappings retired
+without TX. Ubuntu reconnected. No scan list or return to channel 1
+was verified.
+
+The next trial reports partial events separately. It requires two idle
+observations on the starting channel after a partial event and a valid
+STA list before publishing any observations. It also checks read access
+to station security settings without supplying credentials. Scan list
+publication, association, IP and Home integration remain open.
 
 ## USB hot-plug and removable media
 

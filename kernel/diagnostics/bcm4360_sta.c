@@ -514,16 +514,27 @@ int wl_osl_pcie_rc(void *wl,unsigned op,int param) { return 0; }
 bool wl_alloc_dma_resources(void *wl,unsigned width) { return width>=32; }
 char *wl_ifname(void *wl,void *iface) { return "wl0"; }
 void wl_dump_ver(void *wl,void *buf) {}
+/* Host event codes from the local STA bcmevent.h. A partial list
+ * may be usable. Preserve real failures across subsequent events. */
+enum { SCAN_EVENT=26, SCAN_PARTIAL=8 };
+static bool scan_failed(const struct sta_scan *s) {
+    return s->status && s->status!=SCAN_PARTIAL;
+}
 void wl_event(void *wl,char *name,void *event) {
     /* wlc_event starts with the host-order wl_event_msg header. */
     if(!event || !bus || !bus->scan || !servicing)return;
     uint32_t type,status;
     osl_memcpy(&type,(uint8_t *)event+4,4);
     osl_memcpy(&status,(uint8_t *)event+8,4);
-    if(type==26) {
-        bus->scan->events++;
-        bus->scan->status|=status;
+    if(type!=SCAN_EVENT)return;
+    struct sta_scan *s=bus->scan;
+    if(s->phase<3 || s->phase>5) { refuse(UNEXPECTED_IO,type);return; }
+    s->events++;
+    if(status==SCAN_PARTIAL) {
+        s->partials++;
+        s->home_reads=0;
     }
+    if(!scan_failed(s))s->status=status;
 }
 void wl_event_sync(void *wl,char *name,void *event) {}
 void wl_txflowcontrol(void *wl,void *iface,bool active,int pri) {}

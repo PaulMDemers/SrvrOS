@@ -15,6 +15,7 @@ static struct {
 } discovery;
 static struct {
     unsigned decoded,rejected,count,visible,conflicts,rsn,psk,channels,low,high;
+    unsigned stale,unlisted,excess,invalid;
     bool published,verified,removed;
 } networks;
 
@@ -27,6 +28,7 @@ static void record_ap(struct mt76_rx_beacon b,const uint8_t *rsne,unsigned bytes
     unsigned i=0;
     while(i<networks.count && !bytes_equal(discovery.ap[i].bssid,b.bssid,6))i++;
     if(i>=SRV_WIFI_ROWS) {
+        networks.excess++;
         networks.rejected++;
         return;
     }
@@ -84,11 +86,11 @@ static void observe_beacon(const uint8_t *frame,unsigned size,unsigned channel) 
  * remains in the service, even on a malformed later record. */
 static unsigned scan16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
 static unsigned scan32(const uint8_t *p) { return scan16(p)|(scan16(p+2)<<16); }
-static bool scan_row(const struct sta_scan *s,const uint8_t *p,unsigned length) {
-    unsigned caps=scan16(p+16),n=p[18],ch=p[88]?p[88]:p[72];
+static bool scan_row(const uint8_t *p,unsigned length,unsigned ch) {
+    unsigned caps=scan16(p+16),n=p[18];
     unsigned offset=scan16(p+116),bytes=scan32(p+120);
-    if(offset<128 || offset>length || bytes>length-offset || !ch || ch>=197 || !s->allowed[ch] ||
-       (caps&3)!=1 || (p[8]&1) || n>32 || (p[96]&2))return false;
+    if(offset<128 || offset>length || bytes>length-offset ||
+       (caps&3)!=1 || (p[8]&1) || n>32)return false;
     struct mt76_rx_beacon b={.channel=ch,.privacy=!!(caps&16),.ssid_size=n,.hidden=true};
     unsigned any=0;
     for(unsigned i=0;i<6;i++)any|=b.bssid[i]=p[8+i];
@@ -135,9 +137,13 @@ static bool decode_scan(const struct sta_scan *s) {
         const uint8_t *p=(const uint8_t *)s->data+pos;
         unsigned length=scan32(p+4);
         if(scan32(p)!=109 || length<128 || length>s->bytes-pos)return false;
-        if(!scan_row(s,p,length))networks.rejected++;
+        unsigned ch=p[88]?p[88]:p[72];
+        if(p[96]&2)networks.stale++;
+        else if(!ch || ch>=197 || !s->allowed[ch])networks.unlisted++;
+        else if(!scan_row(p,length,ch))networks.invalid++;
         pos+=length;
     }
+    networks.rejected+=networks.stale+networks.unlisted+networks.invalid;
     return networks.count && networks.decoded+networks.rejected==s->count;
 }
 

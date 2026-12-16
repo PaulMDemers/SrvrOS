@@ -397,6 +397,12 @@ void air_bcm4360_result(void) {
                     U(scan.tx_stops),U(scan.tx_resumes),U(scan.tx_repeats),U(scan.tx_seen),U(scan.tx_paused));
                 console_printf("air-bcm4360: tx_offset=%x width=%u wanted=%x before=%x after=%x state=%x\n",
                     U(scan.tx_offset),U(scan.tx_width),U(scan.tx_wanted),U(scan.tx_before),U(scan.tx_after),U(scan.tx_state));
+                console_printf("air-bcm4360: partial_events=%u home_reads=%u fetches=%u capacity=%u retries=%u\n",
+                    U(scan.partials),U(scan.home_reads),U(scan.fetches),U(scan.capacity),U(scan.retries));
+                console_printf("air-bcm4360: visits_low=%u visits_high=%u stale=%u unlisted=%u invalid=%u excess=%u\n",
+                    U(scan.visits_low),U(scan.visits-scan.visits_low),U(networks.stale),U(networks.unlisted),U(networks.invalid),U(networks.excess));
+                console_printf("air-bcm4360: station_queries=%u readable=%x wsec_error=%x auth_error=%x supp_error=%x\n",
+                    U(scan.probes),U(scan.readable),U(scan.wsec_error),U(scan.auth_error),U(scan.supp_error));
                 console_printf("air-bcm4360: scan_complete=%u bytes=%u version=%u records=%u channels=%u low_band=%u high_band=%u\n",
                     U(scan.complete),U(scan.bytes),U(scan.version),U(scan.count),U(networks.channels),U(networks.low),U(networks.high));
             }
