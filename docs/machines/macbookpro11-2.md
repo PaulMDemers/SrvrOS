@@ -568,6 +568,35 @@ and exercise input and save after replacement with the desktop VM tests.
 Scope the correction to the failing allocation or desktop path. Retest
 the same ECAM configuration before continuing the alias census.
 
+**Reproduction and fix.** The ordinary VM with temporary failure logging
+identified Text PID 8 at the limit of 256 tracked page tables. Its first
+failed page was `0x2f200000`, matching the native failure address. The
+slower VM drag rolled back to 720 × 768, so it reproduced exhaustion
+without reproducing the complete input symptom. A separate desktop
+fixture reproduced an ignored refusal after a stale frame release.
+The refused client retained a different canvas from the displayed one.
+
+`22b4b7704` preserves an available mmap gap when growing past a live
+buffer. The 601-size host sequence reached 31 MiB instead of 1,535 MiB
+of virtual span. The page-table limit is unchanged. `d83573e9d` retries
+the displayed geometry on an overlapping resize refusal and bounds
+that retry. The process service, desktop session and desk app host
+tests passed. The temporary logging was removed.
+
+`f5c1522b5` adds the VM stress case in [testing](../testing.md). With
+Apps `1de274664`, UI `4c05fc09c` and Ports `6c30b9a75`, the 1920 × 1080
+drag reached generation 366 (720 × 845) without mapping failure or
+rollback. Clicking below the former content area and typing worked.
+Both files matched exactly. The 800 × 600 arrangement test also passed.
+
+Release `ce034ef7637d3a4c` from the clean stress-test commit passed both
+Retina VM workspace cases using the same Pro ECAM option. Native
+acceptance is pending. At 2×, type a line, grow and shrink Text
+repeatedly by its bottom edge and finish with a tall window. Check
+clicks below the former boundary, text changes and toolbar interaction.
+Watch for map failures, forced restores and missing final commits.
+Compare observed edits with the exit receipt before accepting this path.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
