@@ -23,6 +23,23 @@ static void link_rx(const uint8_t *data) {
     }
 }
 
+/* The pinned 6.30 STA proto/802.11.h defines an eleven-byte brcm_ie.
+ * Accept only its v2 layout after an open-system request. The remaining
+ * five bytes are capability fields, never another variable-length IE. */
+static unsigned link_auth_format(const uint8_t *f,unsigned n,unsigned *check) {
+    *check=1;
+    if(n<30 || link16(f+24) || link16(f+26)!=1 || link16(f+28))return 0;
+    if(n==30) { *check=5;return 1; }
+    *check=2;
+    if(n!=41 || f[30]!=221 || f[31]!=9)return 0;
+    *check=3;
+    if(f[32] || f[33]!=0x10 || f[34]!=0x18)return 0;
+    *check=4;
+    if(f[35]!=2)return 0;
+    *check=5;
+    return 2;
+}
+
 static bool link_elements(const uint8_t *f,unsigned n,bool assoc) {
     bool name=false,rsn=false;
     for(unsigned pos=assoc?28:24;pos<n;) {
@@ -48,7 +65,7 @@ static bool link_frame(void) {
     const struct sta_scan *s=bus->scan;
     unsigned slot=l->published,base=s->tx_base[3],room=(slot+2)*16;
     l->check=1;
-    if(!holding() || slot>=STA_LINK_MAX || slot!=l->finished || l->queued!=slot+1 ||
+    if(!holding() || l->blocked_stage || slot>=STA_LINK_MAX || slot!=l->finished || l->queued!=slot+1 ||
        l->queued!=bus->hold->maps || bus->hold->requests!=l->queued || result->refused ||
        !s->policy_verified || s->policy_restored || !s->live_peer || !bus->probe->matching ||
        s->tx_paused || s->tx_min_bytes<room || !inside(base,bus->physical,bus->capacity,room))return false;
@@ -80,8 +97,11 @@ static bool link_frame(void) {
             !osl_memcmp(f+16,broadcast,6))) && link_elements(f,n,false);
     }
     if(!peer)return false;
-    if(f[0]==0xb0)return !l->assoc && l->auth<3 && n==30 && !link16(f+24) &&
-        link16(f+26)==1 && !link16(f+28);
+    if(f[0]==0xb0) {
+        if(l->assoc || l->auth>=3)return false;
+        l->auth_format=link_auth_format(f,n,&l->auth_check);
+        return l->auth_format!=0;
+    }
     return !f[0] && l->auth_reply && !l->auth_status && l->assoc<3 && n>=28 &&
         (f[24]&19)==17 && link_elements(f,n,true);
 }
@@ -92,7 +112,12 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     if(width!=4 || off!=0x2c4 || l->queued!=l->published || l->published>=STA_LINK_MAX ||
        value!=bus->scan->tx_base[3]+(l->published+1)*16 || !live_queue((void *)bus->regs))return false;
     l->queued++;
-    return link_frame();
+    if(link_frame())return true;
+    /* A rejected frame on an intact, idle queue can stay held while
+     * STA cancels. A queue or mapping failure still ends service now. */
+    if(l->check!=5 || bus->hold->phase!=2)return false;
+    l->blocked_stage=l->stage;
+    return true;
 }
 
 static bool link_publish(volatile uint32_t *d,void *iface) {
@@ -158,6 +183,7 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
             l->stage=3;
             if(!service_timers(d))return false;
         }
+        if(l->blocked_stage)break;
         if(l->queued!=l->published) {
             l->stage=4;
             if(!link_publish(d,iface))return false;

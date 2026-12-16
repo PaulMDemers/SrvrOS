@@ -355,7 +355,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                 probe_result.matching && proposal.queue==3 && proposal.kind==0x40;
             if(association_mode) {
                 const struct sta_link *l=&link_result;
-                passed=passed && l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
+                passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
+                    l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
                     l->queued==total && l->published==total && l->freed==total &&
                     l->probes+l->auth+l->assoc+l->leave==total;
@@ -477,6 +478,8 @@ void air_bcm4360_result(void) {
                             U(l->scan_channel),U(l->mac),U(l->irq),U(l->rx_irq));
                         console_printf("air-bcm4360: link_queued=%u published=%u finished=%u freed=%u probes=%u auth=%u assoc=%u leave=%u\n",
                             U(l->queued),U(l->published),U(l->finished),U(l->freed),U(l->probes),U(l->auth),U(l->assoc),U(l->leave));
+                        console_printf("air-bcm4360: link_auth_format=%u auth_check=%u blocked_stage=%u\n",
+                            U(l->auth_format),U(l->auth_check),U(l->blocked_stage));
                         console_printf("air-bcm4360: link_auth_reply=%u status=%u assoc_reply=%u status=%u read_error=%x associated=%u disconnected=%u\n",
                             U(l->auth_reply),U(l->auth_status),U(l->assoc_reply),U(l->assoc_status),U(l->read_error),U(l->associated),U(l->disconnected));
                         console_printf("air-bcm4360: link_services=%u tx_only=%u processed=%u callbacks=%u delivered=%u eapol=%u\n",

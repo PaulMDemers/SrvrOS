@@ -230,7 +230,8 @@ static bool hold_join(volatile uint32_t *d,void *iface) {
     osl_memcpy(reason+1,bus->join+36,6);
     if(!guarded_query(d,iface,STA_CANCEL,reason,sizeof reason,&h->cancel) ||
        (h->cancel && h->cancel!=(unsigned)SCAN_NOTASSOCIATED))return false;
-    if(bus->link && bus->link->queued!=bus->link->published && !link_publish(d,iface))return false;
+    if(bus->link && !bus->link->blocked_stage && bus->link->queued!=bus->link->published &&
+       !link_publish(d,iface))return false;
     h->phase=4;
     unsigned ch[3]={0},home=r->channel;
     if(!scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return false;

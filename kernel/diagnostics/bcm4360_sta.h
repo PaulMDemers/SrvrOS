@@ -17,6 +17,7 @@ struct sta_link {
     unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;
+    unsigned auth_format,auth_check,blocked_stage;
     bool associated,disconnected;
 };
 struct sta_probe {

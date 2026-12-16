@@ -441,8 +441,14 @@ void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
     for(unsigned i=0;i<MAX_BUFFERS;i++) {
         struct buffer *b=&buffers[i];
         if(b->pkt && n && b->mapping.pa==pa && b->mapping.length==n && b->direction==(unsigned)dir) {
-            if(tx && bus->link && (!b->tx_sequence ||
-               (!result->fenced && b->tx_sequence>bus->link->finished))) { refuse(BAD_MAP,n);return; }
+            if(tx && bus->link) {
+                const struct sta_link *l=bus->link;
+                bool cancelled=l->blocked_stage && bus->hold->phase==3 &&
+                    b->tx_sequence==l->queued && l->queued==l->finished+1 && l->finished==l->published;
+                if(!b->tx_sequence || (!result->fenced && b->tx_sequence>l->finished && !cancelled)) {
+                    refuse(BAD_MAP,n);return;
+                }
+            }
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             if(!tx && servicing && holding() && bus->link && bus->link->stage)
                 link_rx(bus->pool+(pa-bus->physical));

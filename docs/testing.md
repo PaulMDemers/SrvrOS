@@ -1925,6 +1925,18 @@ authentication requests, three association requests with PSK/CCMP
 and one optional departure frame. Stop after two seconds of service
 or 20,000 polls. Interrupts with only TX status must leave RX unchanged.
 
+For builds reporting `link_auth_format`, require either format 1 (30-byte
+open system request) or 2 (the same request followed by the pinned STA
+v2 Broadcom element). Both require algorithm 0, transaction 1 and status
+0. After the 128-byte hardware header, allow exactly one optional 11-byte
+element with tag 221, length 9, OUI 00:10:18 and version 2. Reject legacy
+versions, other elements, truncated data and trailing bytes. Require
+`auth_check=5 blocked_stage=0`. Checks 1 to 4 identify a mismatch in
+fixed fields, element framing, vendor or version respectively. A blocked
+frame on a verified idle queue stays unpublished during cancellation.
+The attempt still fails even if policy and channel restoration succeed.
+Descriptor or DMA ownership failures retain the immediate stop and fence.
+
 Require valid, successful peer authentication and association responses,
 a matching STA GET_BSSID and a disconnected readback after cancellation.
 Require `link_stage=7`, `check=8`, equal queued, published, finished,

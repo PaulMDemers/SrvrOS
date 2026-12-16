@@ -236,12 +236,24 @@ matching network name and RSN element. The driver cancelled, returned
 to channel 1, restored policy and retired all 473 RX and one TX mapping.
 Ubuntu recovered wl. No association or key exchange was attempted.
 
-The next isolated association trial adds bounded queue 3 service, peer
-response validation, STA link readback and disconnect. No keys, IP
-traffic or ordinary Home integration yet. The branch keeps the tested
-`4c6372139` integration baseline and companion pins for this comparison.
-Recheck USB logging with the filesystem and mount changes through
-`a23c6fbcb` before merging.
+Release `db591ca4e0a81765` from `bd1e473c5` received a matching Home
+probe reply. Two probes were published and consumed on queue 3, including
+a separate TX completion interrupt. At poll 80 the guarded timer proposed
+a 169-byte authentication request. The owner rejected it at frame check
+5 before publication (refusal 12 at 0x2c4). Its 128-byte hardware header
+left 41 bytes where the validator required exactly 30. The log does not
+identify the extra bytes. No authentication or association request was
+sent. Cancellation and policy rollback were incomplete and MAC control
+still differed by WAKE and GMODE. RX stopped, PCI was fenced, all 475 RX
+and three TX mappings retired, and Ubuntu recovered wl.
+
+The next association trial checks for the 11-byte Broadcom v2 information
+element defined by the local STA headers. It reports the format without
+logging frame contents. A rejected frame on a verified idle queue remains
+unpublished through cancellation and rollback. No keys, IP traffic or
+ordinary Home integration yet. The branch keeps the tested `4c6372139`
+baseline and companion pins for comparison. Recheck USB logging with
+the filesystem and mount changes through `fd6a2f5b7` before merging.
 
 ## USB hot-plug and removable media
 
