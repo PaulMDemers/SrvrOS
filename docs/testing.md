@@ -2019,6 +2019,17 @@ or two minutes without completing entry skips the check. Never enter
 credentials in chat, the launch command, the serial monitor or a log.
 The Air should return to Ubuntu automatically.
 
+For builds reporting `agg_mode`, the private STA instance must disable
+TX aggregation (`ampdu_tx=0`, mode 1) or require manual block-ack setup
+(`ampdu_manual_mode=1`, mode 2). Both controls require the interface
+down. The setting belongs to this instance until detach. Check for
+`checks=2` from pre-up readback and the live pre-send readback,
+zero manual and live errors, and a TX error only in mode 2. Require
+`addba=0`. A directed 33-byte action frame with category 3 and action 0
+sets this diagnostic. All action frames remain blocked. If the live
+read fails, expect cancellation without message 2. If neither control
+can be verified before startup, the radio should stay down.
+
 Require all association and teardown checks, plus one extra TX mapping,
 channel check and release for the EAPOL response. Count up to 13 TX
 packets. Only queue 3 and the recorded response queue may have used

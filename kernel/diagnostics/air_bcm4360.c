@@ -406,7 +406,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                     l->probes+l->auth+l->assoc+l->leave+l->m2==total;
                 phase=passed?"associated":"association-incomplete";
                 if(prove_mode) {
-                    passed=passed && l->m1 && l->m2==1 && l->m2_released && l->m3 &&
+                    passed=passed && l->agg_checks==2 && !l->agg_live_error && !l->addba &&
+                        l->m1 && l->m2==1 && l->m2_released && l->m3 &&
                         l->verified && l->proof_step==7 && proof_erased;
                     phase=passed?"peer-verified":"proof-incomplete";
                 }
@@ -551,6 +552,8 @@ void air_bcm4360_result(void) {
                         console_printf("air-bcm4360: link_auth_format=%u auth_check=%u blocked_stage=%u\n",
                             U(l->auth_format),U(l->auth_check),U(l->blocked_stage));
                         if(prove_mode) {
+                            console_printf("air-bcm4360: agg_mode=%u checks=%u tx_error=%x manual_error=%x live_error=%x addba=%u\n",
+                                U(l->agg_mode),U(l->agg_checks),U(l->agg_tx_error),U(l->agg_manual_error),U(l->agg_live_error),U(l->addba));
                             console_printf("air-bcm4360: proof_step=%u rx_result=%u m2=%u queue=%u kind=%x length=%u check=%u polls=%u\n",
                                 U(l->proof_step),U(l->proof_error),U(l->m2),U(l->m2_queue),U(l->m2_kind),U(l->m2_length),U(l->m2_check),U(l->m2_polls));
                             console_printf("air-bcm4360: proof_released=%u m3=%u verified=%u erased=%u installed=0\n",

@@ -4,6 +4,7 @@ static int proof_submit(void *iface) {
     struct sta_link *l=bus->link;
     if(!holding() || !servicing || !firing || !l || !l->sending || !bus->proof ||
        l->queued!=l->finished || l->freed!=l->finished || bus->scan->query)return -1;
+    if(l->agg_checks!=2 || l->agg_live_error)return -1;
     unsigned n=14+sizeof bus->proof->reply;
     struct packet *p=osl_pktget(session_os,n+128);
     if(!p || !osl_pktpull(session_os,p,128))return -1;
@@ -30,6 +31,14 @@ static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
     }
     if(l->freed!=l->published || bus->now()-start>=2000000)return true;
     if(!live_queue(d) || d[MAC_CTL]!=listening_control() || l->blocked_stage || result->refused)return false;
+    /* A successful pre-up write is insufficient if the association
+     * changed the setting. A normal read error still allows departure. */
+    int actual=-1;
+    if(!guarded_query(d,iface,STA_AGG_STATE,&actual,sizeof actual,&l->agg_live_error))return false;
+    if(l->agg_live_error || l->agg_checks!=1)return true;
+    if(actual!=(l->agg_mode==AGG_MANUAL)) { l->agg_live_error=~0u;return true; }
+    l->agg_checks++;
+    if(bus->now()-start>=2000000)return true;
     l->proof_step=3;
     l->sending=true;
     unsigned rc=0;

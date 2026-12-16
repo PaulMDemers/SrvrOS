@@ -70,6 +70,11 @@ static bool proof_frame(const uint8_t *f,unsigned n) {
     unsigned h=f[0]==0x88?26:24;
     l->m2_length=n;l->m2_kind=f[0];l->m2_queue=l->queue;
     l->m2_check=1;
+    /* Recognize a directed Block Ack setup request for diagnosis only.
+     * Never publish it in place of the authorized EAPOL response. */
+    if(n==33 && f[0]==0xd0 && !f[1] && f[24]==3 && f[25]==0 &&
+       !osl_memcmp(f+4,bus->join+36,6) && !osl_memcmp(f+10,bus->scan->station,6) &&
+       !osl_memcmp(f+16,bus->join+36,6))l->addba=true;
     if(!bus->proof || !l->sending || !l->associated || l->m2 || bus->hold->phase!=2 ||
        (f[0]!=8 && f[0]!=0x88) || f[1]!=1 || (f[22]&15) ||
        n!=h+sizeof snap+sizeof bus->proof->reply)return false;

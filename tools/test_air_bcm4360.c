@@ -52,6 +52,7 @@ void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     if(IS("restore") && calls && v==COMMON+4096)return;
     cfg[off/4]=v;writes++;
 }
+static unsigned agg_set,agg_read,agg_choice;
 static bool proof_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwideparkproof";
     return !strncmp(scenario,prefix,sizeof prefix-1);
@@ -539,6 +540,7 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     assert(proof_case() && core==controller && iface==core && !outgoing && servicing && firing && watching);
     struct packet *p=packet;
     uint8_t *eth=osl_pktdata(core,p);
+    assert(agg_choice && agg_read>=2 && link_result.agg_checks==2 && !link_result.agg_live_error);
     assert(p->length==135 && p->pri==7 && !memcmp(eth,hs_aa,6) && !memcmp(eth+6,hs_spa,6));
     assert(eth[12]==0x88 && eth[13]==0x8e);
     if(!PROOF("badkey"))assert(!memcmp(eth+14,hs_m2,sizeof hs_m2));
@@ -557,6 +559,14 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     if(PROOF("payload"))f[h+8+81]^=1;
     if(PROOF("ds"))f[1]=2;
     if(PROOF("channel"))bytes[11]=0xe2;
+    if(PROOF("addba") || PROOF("action")) {
+        queue=3;
+        osl_pktsetlen(core,p,161);
+        model_header(bytes,0xd0,33);
+        f[0]=0xd0;f[1]=0;
+        memset(f+24,0,9);
+        f[24]=3;f[25]=PROOF("action")?1:0;
+    }
     outgoing=p;
     tx_mapping=osl_dma_map(core,bytes,p->length,1,p,NULL);
     assert(tx_mapping);
@@ -797,6 +807,18 @@ void *wlc_pub(void *core) {
     return model_pub;
 }
 int wlc_iovar_getint(void *core,const char *name,int *value) {
+    if(!strcmp(name,"ampdu_tx") || !strcmp(name,"ampdu_manual_mode")) {
+        bool manual=!strcmp(name,"ampdu_manual_mode");
+        assert(proof_case() && core==controller && watching && agg_choice==(manual?2u:1u));
+        assert(starting?(!servicing && !(cfg[1]&MASTER)):
+            (scan.query && servicing && firing && (cfg[1]&MASTER) && link_result.associated && !outgoing));
+        agg_read++;
+        if(!starting && PROOF("livefail"))return -23;
+        *value=manual;
+        if((!starting && PROOF("drift")) || (starting && !manual && PROOF("mismatch")) ||
+           PROOF("bothwrong"))*value=!manual;
+        return 0;
+    }
     assert(core==controller && scan.query && servicing && firing);
     if(!strcmp(name,"chanspec")) {
         assert(link_case() && holding() && watching);
@@ -827,6 +849,15 @@ int wlc_iovar_getint(void *core,const char *name,int *value) {
     return 0;
 }
 int wlc_iovar_setint(void *core,const char *name,int value) {
+    if(!strcmp(name,"ampdu_tx") || !strcmp(name,"ampdu_manual_mode")) {
+        bool manual=!strcmp(name,"ampdu_manual_mode");
+        assert(proof_case() && core==controller && watching && starting && !servicing);
+        assert(!(cfg[1]&MASTER) && !starts && value==manual && agg_set==(unsigned)manual);
+        agg_set++;
+        if(PROOF("nosupport") || (!manual && PROOF("manual")))return -23;
+        agg_choice=agg_set;
+        return 0;
+    }
     if(!strcmp(name,"auth")) {
         assert(core==controller && model_pub && !value && !(cfg[1]&MASTER));
         return 0;
@@ -1280,13 +1311,25 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(proof_case()) {
-        bool ok=PROOF("") || PROOF("plain") || PROOF("shared");
+        bool ok=PROOF("") || PROOF("plain") || PROOF("shared") || PROOF("manual") || PROOF("mismatch");
         struct sta_link *l=&link_result;
         if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u proof=%u code=%u m2check=%u published=%u refused=%u detail=%x\n",
             phase,l->stage,l->check,l->proof_step,l->proof_error,l->m2_check,l->published,radio_result.refused,radio_result.detail);
         assert(passed==ok && retired && !maps && !bus && !session_os && !(cfg[1]&MASTER));
+        if(PROOF("nosupport") || PROOF("bothwrong")) {
+            assert(agg_set==2 && !starts && !l->agg_mode && !l->agg_checks && !l->m2 &&
+                   l->agg_tx_error && l->agg_manual_error && !radio_result.tx_maps && !radio_result.rx_maps);
+            printf("PASS BCM4360 %s\n",scenario);
+            return 0;
+        }
         assert(l->m1==1 && l->associated && radio_result.stopped && radio_result.fenced);
-        if(ok) {
+        assert(l->agg_mode==agg_choice && l->agg_mode==((PROOF("manual") || PROOF("mismatch"))?2u:1u));
+        assert(l->addba==PROOF("addba"));
+        if(PROOF("livefail") || PROOF("drift")) {
+            assert(l->agg_checks==1 && l->agg_live_error && !l->m2 && !l->m3 && !l->blocked_stage &&
+                   l->published==5 && l->disconnected && l->leave_released && scan.policy_restored);
+        } else if(ok) {
+            assert(l->agg_checks==2 && !l->agg_live_error && !l->agg_manual_error);
             assert(l->m2==1 && l->m2_released && l->m3 && l->verified && l->proof_step==7);
             assert(l->m2_queue==(PROOF("shared")?3:1) && l->done[3]==5u+PROOF("shared"));
             assert(l->leave_released && l->disconnected && scan.policy_restored && l->finished==6);

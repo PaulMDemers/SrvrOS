@@ -23,6 +23,8 @@ struct sta_link {
     unsigned stage,check,kind,header,length,queued,published,finished,freed;
     unsigned queue,done[4],proof_step,proof_error,m2,m2_queue,m2_length,m2_kind,m2_check,m2_polls;
     bool sending,m2_released,m3,verified;
+    unsigned agg_mode,agg_checks,agg_tx_error,agg_manual_error,agg_live_error;
+    bool addba;
     unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;

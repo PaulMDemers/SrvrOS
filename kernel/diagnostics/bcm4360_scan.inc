@@ -6,7 +6,7 @@ enum { SCAN_GET_INFRA=19, SCAN_SET_INFRA=20, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23
        STA_WPA2_PSK=0x80, STA_AES=4,
        SCAN_SHORT=-14, SCAN_BUSY=-16, SCAN_UNSUPPORTED=-23, SCAN_NOTREADY=-25,
        /* Internal calls, never forwarded as ioctl numbers. */
-       STA_PUBLIC=0x10000, STA_NAMED_AUTH, STA_CONFIGURE, STA_CHANSPEC, STA_M2 };
+       STA_PUBLIC=0x10000, STA_NAMED_AUTH, STA_CONFIGURE, STA_CHANSPEC, STA_M2, STA_AGG_STATE };
 static int proof_submit(void *iface);
 struct scan_call {
     void *iface;
@@ -35,6 +35,41 @@ static int public_address(const void *p,void *out) {
     return 0;
 }
 
+/* Both Boolean controls are SET_DOWN in the pinned STA. Configure only
+ * the private proof instance, before wlc_up and before any DMA. Its
+ * lifetime ends at detach. Keep WME, RX aggregation and the station
+ * security policy independent of TX block-ack initiation. */
+enum { AGG_TX_OFF=1, AGG_MANUAL=2 };
+static const char *agg_name(unsigned mode) {
+    return mode==AGG_TX_OFF?"ampdu_tx":"ampdu_manual_mode";
+}
+static bool agg_setup_safe(void) {
+    return starting && !servicing && !result->refused && !result->active &&
+           result->step==6 && (bus->read(4)&0x406)==0x402;
+}
+static int proof_aggregation(void) {
+    struct sta_link *l=bus->link;
+    if(!l || l->agg_mode || !agg_setup_safe())return -1;
+    for(unsigned mode=AGG_TX_OFF;mode<=AGG_MANUAL;mode++) {
+        int expected=mode==AGG_MANUAL,actual=-1;
+        unsigned *error=mode==AGG_TX_OFF?&l->agg_tx_error:&l->agg_manual_error;
+        int rc=wlc_iovar_setint(controller,agg_name(mode),expected);
+        if(!agg_setup_safe())return -1;
+        if(!rc) {
+            rc=wlc_iovar_getint(controller,agg_name(mode),&actual);
+            if(!agg_setup_safe())return -1;
+            if(!rc && actual!=expected)rc=-1;
+        }
+        *error=(unsigned)rc;
+        if(!rc) {
+            l->agg_mode=mode;
+            l->agg_checks=1;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 int bcm4360_scan_service(void *ctx) {
     const struct scan_call *call=ctx;
     if(!controller || !call || !bus->scan)return -1;
@@ -44,9 +79,16 @@ int bcm4360_scan_service(void *ctx) {
         bus->scan->set_infra=wlc_set(controller,SCAN_SET_INFRA,1);
         if(result->refused || (bus->read(4)&0x406)!=0x402)return -1;
         bus->scan->set_auth=wlc_iovar_setint(controller,"auth",0);
+        if(bus->proof)return proof_aggregation();
         return 0;
     }
     if(!servicing || !firing)return -1;
+    if(call->command==STA_AGG_STATE) {
+        struct sta_link *l=bus->link;
+        if(!bus->proof || !l || !holding() || !bus->scan->query || !call->data ||
+           call->bytes!=sizeof(int) || (l->agg_mode!=AGG_TX_OFF && l->agg_mode!=AGG_MANUAL))return -1;
+        return wlc_iovar_getint(controller,agg_name(l->agg_mode),call->data);
+    }
     if(call->command==STA_M2)
         return !call->data && !call->bytes && bus->proof?proof_submit(call->iface):-1;
     if(call->command==STA_PUBLIC)return call->bytes==6?public_address(wlc_pub(controller),call->data):-1;

@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-15 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-16 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Internal Wi-Fi on the 2017 Air
@@ -298,13 +298,26 @@ released the packet at drain poll 44 before retuning. The BSSID cleared,
 the station address, policy and channel 1 returned, and all 479 RX and
 five TX mappings retired. Ubuntu recovered the built-in radio.
 
-The next trial uses the existing SrvrOS supplicant since this STA build
-reports unsupported for `sup_wpa`. It accepts a password locally, sends
-one checked WPA2 response and verifies message 3 before disconnecting.
-No key installation, IP traffic or ordinary Home integration yet. Keep
-the tested `4c6372139` baseline and companion pins for comparison. Recheck
-USB logging, filesystems and shared boot changes through `0c66cbb85`
-before merging.
+Release `cab56e525173488f` from `481c0dd1a` exercised the local password
+prompt and SrvrOS supplicant. STA reports unsupported for `sup_wpa`.
+The Air associated, accepted message 1 and built message 2. During
+submission STA queued a 33-byte action frame (0xd0) on queue 3 first.
+The gate rejected it at stage 8. The next 283-byte mapping was refused
+with the previous descriptor still held. Only the four earlier management
+frames reached the radio. This run cannot establish password validity.
+Disconnect and policy restoration were unconfirmed. SrvrOS cleared the
+proof state, stopped RX, fenced PCI and retired 491 RX and five TX
+mappings. Ubuntu recovered wl on 5805 MHz.
+
+The action frame's length fits an ADDBA request. The old receipt lacks
+the category and action code. The next proof trial checks for this
+specific request and suppresses automatic TX aggregation setup before
+starting the private STA instance. It must read the setting back again
+after association, send only the checked WPA2 response and verify
+message 3 before disconnecting. No key installation, IP traffic or
+ordinary Home integration yet. Keep the tested `4c6372139` baseline
+and companion pins for comparison. Recheck USB logging, filesystems
+and shared boot changes through `500dbcc54` before merging.
 
 ## USB hot-plug and removable media
 
