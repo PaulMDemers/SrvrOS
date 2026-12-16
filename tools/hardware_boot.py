@@ -2869,20 +2869,21 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     pro_ecam = os.environ.get("SRVROS_PRO112_ECAM") == "1"
+    pro_gt = os.environ.get("SRVROS_PRO112_GT") == "1"
     pro_bind = os.environ.get("SRVROS_PRO112_BIND") == "1"
     pro_series = os.environ.get("SRVROS_PRO112_SERIES") == "1"
     pro_sample = os.environ.get("SRVROS_PRO112_SAMPLE") == "1"
     pro_window = os.environ.get("SRVROS_PRO112_WINDOW") == "1"
     pro_alias = os.environ.get("SRVROS_PRO112_ALIAS") == "1"
     pro_display = os.environ.get("SRVROS_PRO112_DISPLAY") == "1"
-    if pro_bind or pro_series or pro_sample or pro_window or pro_alias or pro_ecam or pro_display:
-        if sum((pro_bind, pro_series, pro_sample, pro_window, pro_alias, pro_ecam, pro_display)) != 1:
+    if pro_gt or pro_bind or pro_series or pro_sample or pro_window or pro_alias or pro_ecam or pro_display:
+        if sum((pro_gt, pro_bind, pro_series, pro_sample, pro_window, pro_alias, pro_ecam, pro_display)) != 1:
             raise ValueError("Choose one Pro11,2 diagnostic")
         if not desktop_retina or version != f"ram-usb-v1-retina-desktop-{desktop_volume}":
             raise ValueError("Pro11,2 display observation requires the dedicated Retina trial")
-        if pro_bind or pro_series or pro_sample:
+        if pro_gt or pro_bind or pro_series or pro_sample:
             version = f"ram-usb-v1-retina-pro112-{'sample' if pro_sample else 'series'}-desktop-{desktop_volume}"
-        image = ("pro112-bind" if pro_bind else "pro112-series" if pro_series else "pro112-sample" if pro_sample else "pro112-window" if pro_window else "pro112-alias" if pro_alias else
+        image = ("pro112-gt" if pro_gt else "pro112-bind" if pro_bind else "pro112-series" if pro_series else "pro112-sample" if pro_sample else "pro112-window" if pro_window else "pro112-alias" if pro_alias else
                  "pro112-ecam" if pro_ecam else "pro112-display")
         sources["srvros.elf"] = ROOT / "build" / image / "srvros.elf"
     elif ap_platform_audit and version == "ram-usb-v1-ap-platform-laptop-probe-6ada85bb":

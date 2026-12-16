@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #define SRVROS_PRO112_BIND
+#define SRVROS_PRO112_GT
 #define PRO112_HOST
 #include "../kernel/diagnostics/pro112_display.c"
 
@@ -36,6 +37,8 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
         }
     }
     assert(p==&gpu);
+    if(reg==0xfc)return 0x7fa00190;
+    if(reg==0xe8)return 0x8000;
     if(reg==0x50)return 0x211;
     if(reg==0x5c)return STOLEN|1;
     switch(reg) {
@@ -60,7 +63,7 @@ bool vmm_virt_to_phys_in_space(uint64_t cr3,uint64_t va,uint64_t *pa) {
 }
 bool vmm_map_page_in_space(uint64_t cr3,uint64_t va,uint64_t pa,uint64_t flags) {
     unsigned i=index_of(cr3,va);
-    assert(!slot[i] && pa==page_pa(i) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
+    assert(!slot[i] && (pa==page_pa(i) || (!i && (pa==BASE+0xa000 || pa==BASE+0x130000))) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
     if (i+1==fail_map) return false;
     slot[i]=pa;return true;
 }
@@ -204,6 +207,46 @@ static void bind_test(void) {
     assert(pro112_bind_end(base,7) && matches112(0) && !lease112.generation);
 }
 
+static unsigned gt_reads,gt_bad;
+uint32_t pro112_test_gt(uint32_t reg) {
+    assert(reg==(gt_reads%2 ? INTEL_GT_ACK : INTEL_GT_REQUEST));
+    assert(slot[0]==BASE+(reg&~4095u));
+    gt_reads++;
+    return gt_reads==gt_bad ? UINT32_MAX : 0;
+}
+static void gt_test(void) {
+    struct observation o={.gpu=&gpu,.cr3=0x1000};
+    struct gt112 g={.o=&o};
+    struct intel_gt_preflight_result a,b;
+    uint32_t word;
+    assert(!gt_map(&g,0x22000) && !gt_read(&g,INTEL_GT_THREAD,&word));
+    assert(gt_probe(&g,&a,0) && gt_probe(&g,&b,1) && gt_equal(&a,&b));
+    assert(gt_reads==8 && g.retired==8 && !slot[0]);
+    b.endpoint.asls++;
+    assert(!gt_equal(&a,&b));
+    b=a;b.sample[0].begin_us=a.sample[1].end_us;b.sample[0].ack=1;
+    assert(!gt_equal(&a,&b));
+    for (gt_bad=1;gt_bad<=4;gt_bad++) {
+        gt_reads=0;
+        assert(!gt_probe(&g,&a,0) && a.status==GTP_READ && gt_reads==gt_bad && !slot[0]);
+    }
+    gt_reads=gt_bad=0;
+    wrong=true;assert(!gt_probe(&g,&a,0));wrong=false;
+    slot[0]=123;assert(!gt_probe(&g,&a,0) && slot[0]==123);slot[0]=0;
+    fail_map=1;assert(!gt_probe(&g,&a,0) && !g.reg && !gt_reads);fail_map=0;
+    frozen=true;assert(!gt_probe(&g,&a,0) && a.status==GTP_CLOCK && !slot[0]);frozen=false;
+    fail_unmap=1;
+    assert(!gt_probe(&g,&a,0) && g.poison && a.retained && slot[0]);
+    assert(!gt_probe(&g,&b,1));
+    fail_unmap=0;slot[0]=0;
+    struct limine_memmap_entry e={.base=0x7fa00000,.length=12288,.type=LIMINE_MEMMAP_ACPI_NVS};
+    entries[0]=&e;
+    assert(gt_nvs(&map,0x7fa00190) && !gt_nvs(&map,0xfffffff0));
+    e.length=8192;assert(!gt_nvs(&map,0x7fa00190));
+    e.length=12288;e.type=LIMINE_MEMMAP_USABLE;assert(!gt_nvs(&map,0x7fa00190));
+    entries[0]=&region;
+}
+
 int main(void) {
     bind_test();
     struct ggtt_audit a={.passes=2,.runs=5,.reserved_ram=true,.reserved_table=true,
@@ -232,6 +275,7 @@ int main(void) {
     route=7;run("edp",10);
     for(route=4;route<=6;route++)run("observed",10);
     route=0;run("observed",10);
+    gt_test();
     struct limine_memmap_entry memory={.base=TABLE,.length=TOP-TABLE,.type=LIMINE_MEMMAP_RESERVED};
     entries[0]=&memory;
     assert(covered(&map,TABLE,STOLEN) && covered(&map,STOLEN,TOP));

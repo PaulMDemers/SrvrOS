@@ -153,6 +153,9 @@ static const char *map_until(struct observation *o,unsigned limit) {
 #include "pro112_ggtt.inc"
 #ifdef SRVROS_PRO112_BIND
 #include "pro112_bind.inc"
+#ifdef SRVROS_PRO112_GT
+#include "pro112_gt.inc"
+#endif
 #endif
 
 static const char *observe(struct observation *o,const struct limine_framebuffer *fb,
@@ -242,5 +245,17 @@ bool pro112_display_boot(const struct limine_framebuffer_response *r,const struc
     if (!clean || !plan112(&audit,&o.s[1]))
         console_write("pro112-bind: v=1 status=refused ownership=0 gpu_writes=0\n");
 #endif
+#ifdef SRVROS_PRO112_GT
+    struct gt112 g={.o=&o};
+    struct intel_gt_preflight_result a={0},b={0};
+    bool first=clean && lease112.candidate && gt_probe(&g,&a,0);
+    if (g.poison || g.reg || !reserve_after_retirement(&audit,clean)) return false;
+    bool stable=first && lease112.generation && gt_probe(&g,&b,1) && gt_equal(&a,&b);
+    console_printf("pro112-gt-end: v=1 stable=%u retired=%u nvs=%u retained=%u engine_reads=0 writes=0 ownership=0\n",
+        (uint64_t)stable,(uint64_t)g.retired,(uint64_t)(stable && gt_nvs(mem,a.endpoint.asls)),
+        (uint64_t)(g.poison || g.reg));
+    return !g.poison && !g.reg;
+#else
     return reserve_after_retirement(&audit,clean);
+#endif
 }

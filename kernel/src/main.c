@@ -1279,9 +1279,14 @@ static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_SERIES
         extern bool xhci_pro112_trial_input_ready(void);
         if(display_profile_is_pro112_board() && !sound_trial) {
+#ifdef SRVROS_PRO112_GT
+            launch=false;
+            console_write("pro112-gt-auto: desktop=0 saving=1\n");
+#else
             launch=xhci_pro112_trial_input_ready();
             console_printf("pro112-input: topcase_ready=%u launch=%u\n",(uint64_t)launch,(uint64_t)launch);
             if(!launch)console_write("retina-trial: built-in input unavailable; desktop skipped\n");
+#endif
         }
 #endif
 #ifdef SRVROS_PRO112_DISPLAY
@@ -3167,8 +3172,16 @@ void kmain(void) {
         console_printf("pro112-window: attempted=%u retired=%u target_reads=0 target_writes=0\n",
             (uint64_t)captured,(uint64_t)retired);
 #endif
+#ifdef SRVROS_PRO112_GT
+        boot_set_framebuffer_quiet(false);
+        console_write("Pro11,2 automatic GT inspection. Saving to USB then returning to Ubuntu. No input needed.\n");
+        console_sync();
+        bool display_allowed=qualified;
+#else
+        bool display_allowed=true;
+#endif
         extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
-        if (!pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
+        if (display_allowed && !pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
             boot_set_framebuffer_quiet(false);
             console_write("Pro11,2: display trial cleanup failed. Halted before USB.\n");
             console_sync();

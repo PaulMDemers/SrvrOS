@@ -904,6 +904,17 @@ the OpRegion extent without following firmware pointers and return
 automatically. Exercise engine capture on host fixtures only. No forcewake,
 engine, plane, GGTT or firmware writes. Preserve Ubuntu and recovery.
 
+Build `make build/pro112-gt/srvros.elf test-pro112-display test-intel-gt-preflight test-air61-wake`.
+Use `SRVROS_PRO112_GT=1 tools/trial qualify retina --uuid 0e535900` and
+verify the private ELF digest. Only the Pro skips the desktop. The GT
+trial uses the series configuration with VT-d loads compiled out.
+After successful qualification and display retirement it samples
+0xa188 and 0x130044 twice per phase through separate read-only mappings.
+Replay `python3 tools/pro112_gt.py SESSION`. Expect boot, ECAM, window
+and exit evidence. No periodic snapshot or scale change is required.
+Even stable zero values do not authorize engine access. Check the Pro's
+own ASLS and memory catalog before considering an OpRegion header read.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

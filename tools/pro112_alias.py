@@ -25,12 +25,12 @@ def census(text):
     return result
 
 
-def inspect_graph(proof, cpu):
+def inspect_graph(proof, cpu, *, extra=()):
     # Preserve each canonical virtual path even when several parents share
     # the same table. Bound expansion independently of the raw table count.
     pages = {p['physical']: p for p in proof['raw_pages']}
     paths = [(proof['root'], 0)]
-    hits = {hex(UNIT): [], hex(UNIT+4096): []}
+    hits = {hex(unit): [] for unit in (UNIT, UNIT+4096, *extra)}
     leaves = {12: 0, 21: 0, 30: 0}
     visited = 0
     while paths:
@@ -49,7 +49,7 @@ def inspect_graph(proof, cpu):
                 continue
             leaves[shift] += 1
             base = (word & ADDR) >> shift << shift
-            for unit in (UNIT, UNIT+4096):
+            for unit in (UNIT, UNIT+4096, *extra):
                 if base <= unit < base+(1 << shift):
                     pat = ((word >> (7 if level == 3 else 12)) & 1)*4 + ((word >> 3) & 3)
                     canonical = va | (0xffff << 48 if va & (1 << 47) else 0)

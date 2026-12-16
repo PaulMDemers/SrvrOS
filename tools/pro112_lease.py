@@ -25,7 +25,7 @@ def plan(text):
                 upper_live_aliases=FULL-APERTURE, hardware_owned=False)
 
 
-def verify(boot, exit_log):
+def verify(boot, exit_log, *, automatic=False):
     def row(tag, text=exit_log):
         prefix = 'pro112-'+tag+': '
         line, = [x for x in text.splitlines() if x.startswith(prefix)]
@@ -44,14 +44,21 @@ def verify(boot, exit_log):
             bound=f"{proof['bound']:#018x}", ownership='0', gpu_writes='0'), 'bind')
     require(row('unbind') == dict(mode='ram', ticket=str(ticket), restored=str(PAGES),
             checked=str(WORDS+2), hash=f"{proof['restored']:#018x}", gpu_writes='0'), 'restore')
-    order = [exit_log.index('pro112-'+tag+': ') for tag in
-             ('hold', 'bind', 'input', 'shadow-end', 'unbind', 'release')]
-    require(order == sorted(order) and row('input') == dict(topcase_ready='1', launch='1'), 'launch')
-    end = row('shadow-end')
-    require(end['faults'] == '0' and end['idle'] == '1' and int(end['frames']) > 0, 'shadow')
+    if automatic:
+        phases = ('hold', 'bind', 'gt-auto', 'unbind', 'release')
+        require(row('gt-auto') == dict(desktop='0', saving='1') and
+                'pro112-shadow:' not in exit_log and 'pro112-input:' not in exit_log, 'automatic')
+    else:
+        phases = ('hold', 'bind', 'input', 'shadow-end', 'unbind', 'release')
+        require(row('input') == dict(topcase_ready='1', launch='1'), 'launch')
+        end = row('shadow-end')
+        require(end['faults'] == '0' and end['idle'] == '1' and int(end['frames']) > 0, 'shadow')
+    order = [exit_log.index('pro112-'+tag+': ') for tag in phases]
+    require(order == sorted(order), 'lease order')
     released = row('release')
     require(int(released['base'], 0) == base and int(released['after'])-int(released['before']) == PAGES
-            and all(released[k] == '1' for k in ('returned', 'intact', 'released', 'clean')), 'release')
+            and released['returned'] == ('0' if automatic else '1')
+            and all(released[k] == '1' for k in ('intact', 'released', 'clean')), 'release')
     return proof
 
 
