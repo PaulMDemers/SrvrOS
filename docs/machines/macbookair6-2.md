@@ -696,3 +696,25 @@ output separately from counters for limits, busy, first-key requirements,
 unavailable hardware and merged requests.
 Matched SrvrApps commit `c81e2660b2d709bb35ca258fd8046b45d34fdf3f`. Host tests
 covered 560×480 and 280×240 Settings layouts and burst input. The guest rehearsal checked unavailable controls, focus, exit and workspace reporting.
+
+### Physical return, 2026-12-15
+
+Release `44e1432df3a1b24c` at `d918a5a61`, run `cf1eda9a2fc3dbb8`.
+The operator reported that dimming and brightness worked. The display
+handled four F1 and seven F2 events and restored the initial brightness
+on exit. The keyboard reached 255 with 41 F5 events, 31 F6 events and
+156 slider requests. The controller completed 38 increases and 32
+decreases without errors. All 33 refusals were range limits. The worker
+merged 124 requests while processing rapid changes.
+
+The desktop exit passed. The controller accepted an automatic off command
+during shutdown. The v155 result remains `INCOMPLETE` because it requires
+a manual return to zero before exit. The command records cannot confirm
+physical darkness.
+The operator did not recall the last setting. The final USB unmount and
+halt messages remain unconfirmed.
+
+The matching launcher, report and completion marker were verified and
+archived. Only the request and workspace metadata changed among existing
+files. The installed release, console recovery and Ubuntu EFI hashes
+matched. Ubuntu remains first with no one-time selection pending.
