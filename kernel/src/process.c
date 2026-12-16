@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 #include <srvros/session_scope.h>
 #include <srvros/sync_timing.h>
 #include <srvros/commit_wait_timing.h>
@@ -9,7 +10,6 @@
 #include "arch/x86_64/fpu_trap.h"
 #include "process_signal.h"
 #include <srvros/console.h>
-#include <srvros/exfat.h>
 #include <srvros/fpu.h>
 #include <srvros/gui.h>
 #include <srvros/heap.h>
@@ -20,7 +20,6 @@
 #include <srvros/pmm.h>
 #include <srvros/process.h>
 #include <srvros/file_stream_kernel.h>
-#include <srvros/exfat_stream.h>
 #include <srvros/pty.h>
 #include <srvros/scheduler.h>
 #include <srvros/syscall_numbers.h>
@@ -901,7 +900,7 @@ static bool process_stream_busy(const char *path,bool subtree) {
 #if defined(SRVROS_PROCESS_HOST_TEST) && !defined(SRVROS_STREAM_PROCESS_HOST_TEST)
     (void)path;(void)subtree;return false;
 #else
-    return exfat_stream_busy(path,subtree);
+    return fs_stream_busy(path,subtree);
 #endif
 }
 
@@ -5244,7 +5243,7 @@ static int64_t content_flush_observed(struct process_file_content *content,uint6
      * waiting, then return CLI. Restoring an IF1 kernel caller here would let
      * a queued last close run after fs_leave but before active is cleared. */
     bool retryable=false;
-    bool ok=exfat_write_file_retryable(content->path,data,size,&retryable);
+    bool ok=fs_write_file_retryable(content->path,data,size,&retryable);
     (void)process_irq_save();
     if(!ok) {
         /* A clean refusal retains dirty data for a later explicit flush/close.
@@ -5933,7 +5932,7 @@ int64_t process_unlink_file(const char *path) {
         struct process_write_file temporary={.content=content};
         if(!ensure_write_capacity(&temporary,content->size)) return SRV_ERR_NOMEM;
     }
-    bool ok=exfat_delete_file(path);
+    bool ok=fs_delete_file(path);
     /* Metadata/flush can fail after the backend removes the live name. Do not
      * leave that content indexed by a pathname which can now be reused. */
     if(content && !vfs_lookup(path)) {
@@ -5948,7 +5947,7 @@ int64_t process_rename_file(const char *old_path,const char *new_path) {
     const struct vfs_node *source=vfs_lookup(old_path),*target=vfs_lookup(new_path);
     if(!source) return SRV_ERR_NOENT;
     if(process_path_equal(old_path,new_path)) return 0;
-    if(!exfat_same_mount(old_path,new_path)) return SRV_ERR_XDEV;
+    if(!fs_same_mount(old_path,new_path)) return SRV_ERR_XDEV;
     if(source->type==VFS_NODE_DIRECTORY) {
         if(target && target->type!=VFS_NODE_DIRECTORY) return SRV_ERR_NOTDIR;
         if(path_under_prefix(new_path,old_path)) return SRV_ERR_INVAL;
@@ -5957,7 +5956,7 @@ int64_t process_rename_file(const char *old_path,const char *new_path) {
         /* Directory subtree/replacement transactions are a separate backend
          * contract. Preserve the existing empty, unused directory operation. */
         if(target) return SRV_ERR_NOTSUP;
-        return exfat_rename(old_path,new_path)?0:SRV_ERR_IO;
+        return fs_rename(old_path,new_path)?0:SRV_ERR_IO;
     }
     if(target && target->type==VFS_NODE_DIRECTORY) return SRV_ERR_ISDIR;
     if(vfs_namespace_system_protects(old_path) || vfs_namespace_system_protects(new_path)) return SRV_ERR_BUSY;
@@ -5976,7 +5975,7 @@ int64_t process_rename_file(const char *old_path,const char *new_path) {
     }
     if(source_content && content_flush(source_content)<0) return SRV_ERR_IO;
     bool published=false;
-    bool ok=target?exfat_replace_file(old_path,new_path,&published):exfat_rename(old_path,new_path);
+    bool ok=target?fs_replace_file(old_path,new_path,&published):fs_rename(old_path,new_path);
     const struct vfs_node *renamed=vfs_lookup(new_path);
     if(!target) published=!vfs_lookup(old_path) && renamed && renamed->metadata.inode==source_inode;
     if(published) {
@@ -6129,8 +6128,8 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
         mode=creation_mode_for(process,path,0666);
     if(process->credentials.uid && mode!=UINT64_MAX) mode&=0777;
     if(ensure_empty && !(process->credentials.uid && !exists ?
-        exfat_write_file_owned(path,NULL,0,mode,process->credentials.uid,process->credentials.gid) :
-        exfat_write_file_mode(path,NULL,0,mode))) {
+        fs_write_file_owned(path,NULL,0,mode,process->credentials.uid,process->credentials.gid) :
+        fs_write_file_mode(path,NULL,0,mode))) {
         (void)content_release(write->content);*write=(struct process_write_file){0};return SRV_ERR_IO;
     }
     if(ensure_empty) {

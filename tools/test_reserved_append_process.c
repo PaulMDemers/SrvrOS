@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <srvros/file_verify_kernel.h>
+#include <srvros/exfat.h>
 #include "test_reserved_append_io.h"
 static uint64_t reserved_process_flags;
 static uint64_t process_test_irq_save(void) {uint64_t f=reserved_process_flags;reserved_process_flags=0;return f;}

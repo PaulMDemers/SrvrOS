@@ -30,7 +30,7 @@ bool pty_ref(uint64_t h,bool master) {(void)h;(void)master;assert(0);return fals
 int64_t net_close(uint64_t h) {(void)h;assert(0);return SRV_ERR_IO;}
 void pty_close(uint64_t h,bool master) {(void)h;(void)master;assert(0);}
 void vfs_release_data(const struct vfs_node *node,const uint8_t *data) {(void)node;(void)data;assert(0);}
-bool exfat_write_file_retryable(const char *path,const uint8_t *data,uint64_t bytes,bool *retryable) {
+bool fs_write_file_retryable(const char *path,const uint8_t *data,uint64_t bytes,bool *retryable) {
     assert(!irq_flags && !strcmp(path,"/test/irq") && bytes==4 && !memcmp(data,"ABCD",4));
     assert(file_contents[0].refs==1 && file_contents[0].writeback.active &&
         file_contents[0].writeback.data==data && file_contents[0].writeback.size==bytes);

@@ -25,7 +25,7 @@ void test_process_writeback(const char *path) {
     assert(content_flush(content)==SRV_ERR_IO);
     assert(content->dirty && !content->failed && !memcmp(content->data,"new",3));
     assert(content_flush(content)==SRV_ERR_IO && !content->failed);
-    assert(exfat_delete_file("/vol/filler"));
+    assert(fs_delete_file("/vol/filler"));
     assert(content_flush(content)==0 && !content->dirty && !content->failed);
     assert(content_release(content)==0 && !content_find(path));
 }
@@ -50,7 +50,7 @@ void test_workspace_exercise(struct block_device *device,bool close_first,bool f
      * here to isolate failure/retirement without mocking writeback or sync. */
     active=device;failed=false;
     if(barrier) {
-        assert(!workspace_sync() && failed && exfat_is_writable("/work"));
+        assert(!workspace_sync() && failed && fs_is_writable("/work"));
         assert(!workspace_sync() && !workspace_unmount() && !test_disables);
         assert(active==device && vfs_lookup("/work/source"));
         active=NULL;return;
@@ -68,7 +68,7 @@ void test_workspace_exercise(struct block_device *device,bool close_first,bool f
     if(clean) {
         test_workspace_arm_clean();
         assert(!workspace_sync() && failed && content->dirty && !content->failed);
-        assert(exfat_is_writable("/work") && !memcmp(content->data,"workspace-new",13));
+        assert(fs_is_writable("/work") && !memcmp(content->data,"workspace-new",13));
         test_workspace_clean_unchanged();
         /* Explicit content retry remains valid after a pre-mutation refusal,
          * but does not silently reset the managed workspace failure latch. */
@@ -81,7 +81,7 @@ void test_workspace_exercise(struct block_device *device,bool close_first,bool f
     test_workspace_counts();
     if(fault) {
         assert(result<0 && content->dirty && content->failed);
-        assert(!memcmp(content->data,"workspace-new",13) && !exfat_is_writable("/work"));
+        assert(!memcmp(content->data,"workspace-new",13) && !fs_is_writable("/work"));
         assert(process_file_sync_all()<0 && !workspace_sync() && failed);
         if(!close_first) assert(write_file_close(1)==SRV_ERR_IO);
         assert(content->refs==1 && content->dirty && content->failed);

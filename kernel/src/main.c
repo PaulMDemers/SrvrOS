@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 #include "drivers/bcm43602_probe.h"
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
@@ -733,7 +734,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
     bool copy_ram = diagnostic_ram || live_ram;
     struct block_device *disk = copy_ram ? NULL : block_find("ahci0");
     if (!disk && !copy_ram) disk=block_find("virtio0");
-    if (disk != NULL && exfat_mount_block_device("/fat", disk)) {
+    if (disk != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", disk, FS_NORMAL)) {
         return;
     }
     if (disk != NULL) {
@@ -748,7 +749,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
             char name[16];
             partition_name(name, sizeof(name), disk->name, order[i]);
             struct block_device *partition = block_find(name);
-            if (partition != NULL && exfat_mount_block_device("/fat", partition)) {
+            if (partition != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", partition, FS_NORMAL)) {
                 return;
             }
         }
@@ -769,10 +770,10 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
         struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
-            if (!ram || !exfat_mount_block_device("/fat", ram)) console_write("exfat: fallback block mount failed\n");
+            if (!ram || !fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_NORMAL)) console_write("exfat: fallback block mount failed\n");
             return;
         }
-        if (ram && exfat_mount_block_device_clean("/fat", ram)) {
+        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_CLEAN)) {
             console_write("storage: writable RAM system volume; changes are volatile\n");
             return;
         }
@@ -783,14 +784,14 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
         console_write("exfat: fallback block registration failed\n");
         return;
     }
-    if (!exfat_mount_boot_image("/fat", device)) {
+    if (!fs_mount_block(fs_driver_named("exfat"), "/fat", device, FS_BOOT_IMAGE)) {
         console_write("exfat: fallback block mount failed\n");
     }
 }
 
 static void persist_bootlog(void) {
-    exfat_create_directory("/fat/var");
-    exfat_create_directory("/fat/var/log");
+    fs_create_directory("/fat/var");
+    fs_create_directory("/fat/var/log");
     if (bootlog_persist("/fat/var/log/boot.log")) {
         console_write("bootlog: persisted /fat/var/log/boot.log\n");
     } else {
@@ -2128,7 +2129,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     const uint8_t *seed = NULL;
     uint64_t seed_size = 0;
     bool seeded = file_trial && checkpoint_saved && checklist && checklist->size <= 1024 && !vfs_lookup(path) &&
-        vfs_read_all(checklist, &seed, &seed_size) && exfat_write_file(path, seed, seed_size) && workspace_flush_committed();
+        vfs_read_all(checklist, &seed, &seed_size) && fs_write_file(path, seed, seed_size) && workspace_flush_committed();
     if (ethernet_trial && !wired_trial && checkpoint_saved && timer_running) {
         bool network = bcm57765_desktop_start();
         console_printf("ehci-desktop-ethernet: network_started=%u\n", (uint64_t)network);
@@ -3095,12 +3096,12 @@ void kmain(void) {
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
         bool mounted = authenticated_boot
-            ? exfat_mount_block_device_auth("/fat", installed_volume)
-            : exfat_mount_block_device_clean("/fat", installed_volume);
+            ? fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_AUTHENTICATED)
+            : fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_CLEAN);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
-        } else if (!exfat_is_writable("/fat")) {
+        } else if (!fs_is_writable("/fat")) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
         } else {
@@ -3320,7 +3321,7 @@ void kmain(void) {
                 unsigned status = 1;
                 (void)process_run_elf_args_status("/fat/bin/local-signin", "--desktop", &status);
                 if (trial_flash && (status == SRV_LOCAL_AUTH_SHUTDOWN || status == SRV_LOCAL_AUTH_RESTART)) {
-                    if (process_file_sync_all() < 0 || !block_flush_all() || !exfat_unmount("/fat") ||
+                    if (process_file_sync_all() < 0 || !block_flush_all() || !fs_unmount("/fat") ||
                         !usb_storage_disable_volume_writes(installed_volume) || !ehci_desktop_workspace_stop()) {
                         boot_set_framebuffer_quiet(false);
                         console_write("installed-root: USB shutdown incomplete. Power transition stopped.\n");
