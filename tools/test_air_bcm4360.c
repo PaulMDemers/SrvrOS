@@ -307,9 +307,12 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned u,bool pio,void *
     assert(cfg[WINDOW/4]==COMMON);
     unsigned n;
     unsigned long pa;
-    void *dma=osl_dma_alloc_consistent(os,4096,13,&n,&pa);
-    assert(dma && n==4096 && !(pa&8191));
-    osl_dma_free_consistent(os,dma,n,pa);
+    unsigned retries=IS("rxringdirect")?0:IS("rxringretry")?2:1;
+    for(unsigned i=0;i<retries;i++) {
+        void *dma=osl_dma_alloc_consistent(os,4096,13,&n,&pa);
+        assert(dma && n==4096 && !(pa&8191));
+        osl_dma_free_consistent(os,dma,n,pa);
+    }
     struct packet *p=osl_pktget(os,256);
     assert(p && osl_pktpull(os,p,16) && osl_pktpush(os,p,16) && osl_pktlen(os,p)==256);
     osl_pktfree(os,p,false);
@@ -932,7 +935,8 @@ void wlc_init(void *core) {
         if(IS("rxpad") || IS("rxwrapinherited"))regs[MAC_CTL]|=BEACON_FILTER;
         if(IS("rxstale"))*(uint16_t *)(memory+(extra_pa[5]-0x1000000))=1;
         regs[0x230/4]=IS("rxreader")?0x20008010:0x20008000;
-        for(unsigned i=0;i<5;i++) {
+        unsigned allocations=IS("rxscanfocustxprobelinkvendorwidesix")?4:5;
+        for(unsigned i=0;i<allocations;i++) {
             tx_mem[i]=osl_dma_alloc_consistent(core,4096,12,tx_len+i,tx_pa+i);
             assert(tx_mem[i]);
             if(i>=4)continue;
@@ -966,6 +970,19 @@ void wlc_init(void *core) {
     else if(!IS("missing"))osl_writel(ptr,regs+0x224/4);
     /* A hardware-visible update before BME is the failure being modeled. */
     assert(osl_readl(regs+0x224/4)==initial && !regs[0x264/4] && regs[0x204/4]==(tx_pa[0]&0xffff));
+    if(!strncmp(scenario,"rxring",6)) {
+        uint32_t *head=regs+0x200/4;
+        if(IS("rxringalias"))head[2]=tx_pa[1]+32;
+        if(IS("rxringreceive"))head[2]=ring_pa+4096;
+        if(IS("rxringshort"))head[2]=tx_pa[0]+tx_len[0]-16;
+        if(IS("rxringdirty"))((uint32_t *)tx_mem[0])[7]=1;
+        if(IS("rxringfreed")) {
+            osl_dma_free_consistent(core,tx_mem[0],tx_len[0],tx_pa[0]);
+            tx_mem[0]=NULL;
+        }
+        head[1]=head[2]&0xffff;
+        head[4]=0x20000000|head[1];
+    }
     if(IS("rxholedrift"))regs[0x2e8/4]=0;
     if(IS("drift"))regs[0x224/4]=ptr;
     if(IS("corrupt") || IS("rxcorrupt"))descriptors[2]++;
@@ -1142,7 +1159,7 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(link_case()) {
-        bool ok=IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
+        bool ok=IS("rxscanfocustxprobelinkvendorwidesix") || IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
             IS("rxscanfocustxprobelinkvendor") || IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
         struct sta_link *l=&link_result;
         if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u maps=%u unmaps=%u rx=%u status=%u detail=%x service=%u\n",
@@ -1157,6 +1174,10 @@ int main(int argc,char **argv) {
             assert(binding.ready && scan.policy_restored && networks.removed);
             assert(l->primary==161 && l->channel_checks==l->auth+l->assoc+l->leave);
             if(wide_case()) {
+                if(IS("rxscanfocustxprobelinkvendorwidesix")) {
+                    assert(radio_result.ring_count==6 && radio_result.ring_frees==6 && radio_result.ring_live==5);
+                    assert(radio_result.ring_prior==1 && radio_result.ring_heads==15);
+                }
                 assert(spec_reads==2 && l->peer_spec==0xe39b && l->probe_center==155);
                 assert(l->width==(IS("rxscanfocustxprobelinkvendorwideforty")?40:80));
             } else assert(!spec_reads && l->width==20);
@@ -1232,7 +1253,7 @@ int main(int argc,char **argv) {
         IS("rxscanpartgap") || IS("rxscanpartdone");
     bool denied=IS("rxscanpolicydeny") || IS("rxscancipherdeny") || IS("rxscanreadback");
     bool scanned=(focus_case() && !IS("rxscanfocusabort")) || partial_ok || denied || IS("rxscannoauth") || IS("rxscandense") || IS("rxscannosupp") || IS("rxscanmutedpc") || IS("rxscanmuteentry") || IS("rxscanwake") || IS("rxscanband") || IS("rxscanfilter") || IS("rxscansparse") || IS("rxscan") || IS("rxscannoevent") || IS("rxscanskip");
-    bool rx_success=scanned || wrapped || twice || discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
+    bool rx_success=IS("rxringdirect") || IS("rxringretry") || scanned || wrapped || twice || discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
         IS("rxfcs") || IS("rxtruncated");
     assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || rx_success));
     assert(!watching);
@@ -1242,6 +1263,14 @@ int main(int argc,char **argv) {
             IS("rxrewind") || IS("rxmacdrift") || IS("rxlatebad");
         assert(grants==expected && exposed==expected && frees==2-grants && !(cfg[1]&MASTER));
         assert(!grants || radio_result.fenced);
+        if(IS("rxringdirect") || IS("rxringretry")) {
+            unsigned retries=IS("rxringretry")?2:0;
+            assert(radio_result.ring_live==6 && radio_result.ring_prior==retries && radio_result.ring_heads==15);
+            assert(radio_result.ring_count==6+retries && radio_result.ring_frees==6+retries);
+        }
+        if(IS("rxringalias") || IS("rxringreceive") || IS("rxringshort") || IS("rxringdirty"))
+            assert(!grants && radio_result.rx_gate==3 && radio_result.ring_heads!=15);
+        if(IS("rxringfreed"))assert(!grants && radio_result.rx_gate==2 && radio_result.tx_fault==1);
         if(IS("rxstuck"))assert(!radio_result.stopped && !stops && detaches==1);
         if(IS("rxholes"))assert(radio_result.aux_holes==0x3c && radio_result.aux_ones==0x3c);
         if(IS("rxholewrite"))assert(radio_result.aux_writes==0x20);

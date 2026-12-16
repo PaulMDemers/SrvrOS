@@ -1634,6 +1634,14 @@ beacon checks remain in the host model.
 Require idle, empty transmit queues with registered ring addresses,
 no other active RX channel, a matching 16-bit idle position and a full
 producer address exactly 4096 bytes above the validated RX ring base.
+For builds reporting `ring_live`, verify five to 32 live coherent
+allocations, including one covering all 256 RX descriptors and one per
+active TX queue. Require `tx_heads=0xf` before enabling DMA. Each TX
+head needs two empty descriptors in its own registered allocation.
+The `rings` counter counts successful allocations over the session,
+including retries. It must equal `ring_live + prior_frees` at startup
+and `total_frees` after detach. The absolute count can vary.
+
 Read all six words of each secondary RX bank at the held producer and
 again after startup. Require stable readings and disabled queues.
 The matched rev 42 Air also allows a candidate unmapped suffix only

@@ -255,10 +255,21 @@ cannot distinguish the four possible 80 MHz primary channels. Policy
 restoration was incomplete. RX stopped, PCI was fenced, all 480 RX and
 three TX mappings retired, and Ubuntu recovered wl.
 
-The next association trial reads the live STA chanspec between two
-channel samples when the center changes to 155 or 159. Require primary
-161 and independent peer evidence before publishing. A mismatch on an
-idle queue keeps the frame parked through cancellation and rollback.
+Release `5bfbe2ccccbd1e13` from `b13fc03b7` stopped at receive gate
+1 before PCI bus mastering. All 256 staged buffers verified, the idle
+reader matched the producer at 0xc000 and the four TX engines were
+enabled. The STA allocator reported six coherent allocations. The gate
+required seven, counting even allocations subsequently freed. This log
+cannot distinguish live allocations from retries. All 256 mappings
+retired, no TX was mapped and Ubuntu recovered wl. The wide channel
+check has not run on the Air yet.
+
+The next association trial checks live coherent ownership of the RX
+ring and four independent empty TX heads before enabling DMA. It then
+reads the live STA chanspec between two channel samples when the center
+changes to 155 or 159. Require primary 161 and independent peer evidence
+before publishing. A mismatch on an idle queue keeps the frame parked
+through cancellation and rollback.
 No keys, IP traffic or ordinary Home integration yet. The branch keeps
 the tested `4c6372139` baseline and companion pins for comparison.
 Recheck USB logging with the filesystem and mount changes through

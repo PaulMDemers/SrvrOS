@@ -213,6 +213,7 @@ void osl_dma_free_consistent(void *os,void *va,unsigned n,unsigned long pa) {
         if(rings[i].pa==pa && rings[i].length==n &&
            pa==bus->physical+((uintptr_t)va-(uintptr_t)bus->pool)) {
             rings[i]=(struct region){0};
+            result->ring_frees++;
             osl_mfree(os,va,n);
             return;
         }
@@ -999,19 +1000,40 @@ static bool idle_at(volatile uint32_t *q,unsigned advance) {
     return false;
 }
 
-/* Inspect the first two descriptors while all TX queues are idle.
- * Allocation bounds do not imply a ring wrap size. */
-static unsigned empty_tx_heads(struct sta_scan *s) {
+/* Broadcom can discard a coherent allocation and retry during attach.
+ * Count live registrations at the DMA boundary, independently of how
+ * many allocation calls were needed. The arena never reuses a span. */
+static bool ring_inventory(void) {
+    struct sta_result *r=result;
+    r->ring_prior=r->ring_frees;
+    r->ring_live=0;
+    for(unsigned i=0;i<MAX_RINGS;i++) {
+        const struct region *a=&rings[i];
+        if(!a->length)continue;
+        if(a->pa<=bus->physical || (a->pa&4095) ||
+           !inside(a->pa,bus->physical,used,a->length))return false;
+        const uint32_t *p=(const void *)(bus->pool+(a->pa-bus->physical));
+        if(p[-1]!=a->length)return false;
+        r->ring_live++;
+    }
+    return r->ring_live>=5 && r->ring_count==r->ring_live+r->ring_prior;
+}
+
+/* Reserve the allocation covering all staged RX descriptors. Each TX
+ * head must occupy a different live allocation, even when two hardware
+ * addresses point at disjoint offsets in the same allocation. */
+static unsigned owned_tx_heads(const unsigned bases[4],unsigned *minimum) {
     unsigned empty=0,allocations=0;
     for(unsigned j=0;j<MAX_RINGS;j++)
-        if(inside(result->initial_base,rings[j].pa,rings[j].length,16))allocations|=1u<<j;
+        if(inside(result->initial_base,rings[j].pa,rings[j].length,POSTED*16))allocations|=1u<<j;
+    if(!allocations)return 0;
     for(unsigned i=0;i<4;i++) {
-        unsigned base=s->tx_base[i],j=0;
+        unsigned base=bases[i],j=0;
         while(j<MAX_RINGS && !inside(base,rings[j].pa,rings[j].length,32))j++;
         if(j==MAX_RINGS || (allocations&(1u<<j)))continue;
         allocations|=1u<<j;
         unsigned room=rings[j].length-(base-rings[j].pa);
-        if(!s->tx_min_bytes || room<s->tx_min_bytes)s->tx_min_bytes=room;
+        if(!*minimum || room<*minimum)*minimum=room;
         const volatile uint32_t *p=(const void *)(bus->pool+(base-bus->physical));
         unsigned bits=0;
         for(unsigned k=0;k<8;k++)bits|=p[k];
@@ -1020,25 +1042,29 @@ static unsigned empty_tx_heads(struct sta_scan *s) {
     return empty;
 }
 
+static unsigned empty_tx_heads(struct sta_scan *s) {
+    return owned_tx_heads(s->tx_base,&s->tx_min_bytes);
+}
+
 static bool queues_ready(volatile uint32_t *d) {
+    unsigned bases[4]={0},minimum=0;
     struct sta_result *r=result;
     r->rx_gate=1;
     if(!r->powered || r->refused || !r->ring_valid || r->held!=1 || r->staged!=256 ||
        r->requested!=r->initial_base+4096 || r->rx_ctl!=0x036c0851 ||
-       r->tx_enabled!=15 || r->ring_count!=7 || r->tx_maps || !idle_queue(d+0x220/4))return false;
+       r->tx_enabled!=15 || r->tx_maps || !idle_queue(d+0x220/4) || !ring_inventory())return false;
     r->rx_gate=2;
     sample_secondary(d,false);
     for(unsigned i=0;i<6;i++) {
         volatile uint32_t *tx=d+(0x200+64*i)/4;
         if(tx[0]&1) {
-            if(!idle_queue(tx) || (tx[0]&0x30004) || tx[2]==r->initial_base) {
+            if(i>=4 || !idle_queue(tx) || (tx[0]&(0x30004|TX_SUSPEND|TX_FLUSH)) || tx[2]==r->initial_base) {
                 r->tx_fault=i+1;r->tx_index=tx[1];r->tx_status=tx[4];
                 return false;
             }
+            bases[i]=tx[2];
             if(bus->scan) {
-                if(i>=4 || (tx[0]&(TX_SUSPEND|TX_FLUSH)))return false;
-                for(unsigned j=0;j<i;j++)if(bus->scan->tx_base[j]==tx[2])return false;
-                bus->scan->tx_base[i]=tx[2];
+                bus->scan->tx_base[i]=bases[i];
                 bus->scan->tx_control[i]=tx[0];
             }
             r->tx_idle|=1u<<i;
@@ -1056,6 +1082,12 @@ static bool queues_ready(volatile uint32_t *d) {
     }
     if(r->other_rx)return false;
     r->rx_gate=3;
+    r->ring_heads=owned_tx_heads(bases,&minimum);
+    if(bus->scan) {
+        bus->scan->tx_min_bytes=minimum;
+        bus->scan->tx_empty_before=r->ring_heads;
+    }
+    if(r->ring_heads!=15)return false;
     return d[0x220/4]==r->rx_ctl && d[0x228/4]==r->initial_base &&
         d[0x224/4]==r->initial_index && valid_fill(r->initial_base,r->requested);
 }
@@ -1307,7 +1339,6 @@ static void receive_batch(void *iface) {
     volatile uint32_t *d=(void *)bus->regs;
     step(20,"Checking idle transmit and receive queues");
     if(!queues_ready(d))return;
-    if(bus->scan)bus->scan->tx_empty_before=empty_tx_heads(bus->scan);
     if(bus->scan && (!r->channel || r->channel>=197 || !bus->scan->allowed[r->channel]))return;
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
     const uint8_t *samples[SAMPLE_LIMIT];
@@ -1554,7 +1585,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
     }
     out->packets=packets;
     session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
-    return out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
+    return out->ring_count==out->ring_frees && out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
         !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&
         (!prepare || !ops->master || out->received) &&
         (!prepare || (out->up && out->powered && out->ring_valid && out->map_count==out->unmaps));

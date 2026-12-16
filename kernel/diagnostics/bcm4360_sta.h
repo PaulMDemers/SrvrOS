@@ -84,6 +84,7 @@ struct sta_result {
     bool timed_out;
     unsigned bands,channels,radio,init_calls,reset_calls,up_error,mpc_error,down_pending;
     unsigned ring_count,map_count,unmaps,active,rx_maps,tx_maps,packets;
+    unsigned ring_live,ring_prior,ring_frees,ring_heads;
     unsigned rx_ctl,rx_index,rx_high,rx_status,tx_enabled,ring_valid,staged;
     unsigned held,requested,initial_index,initial_base,verified;
     unsigned fill_check,fill_slot,fill_bytes,fill_flags,fill_high;

@@ -404,6 +404,8 @@ void air_bcm4360_result(void) {
         console_printf("air-bcm4360: base=%x expected16=%x channel=%u tune_error=%x\n",
             U(x->initial_base),U(x->initial_base&0xffff),U(x->channel),U(x->tune_error));
         if(receiving) {
+            console_printf("air-bcm4360: ring_live=%u prior_frees=%u tx_heads=%x total_frees=%u\n",
+                U(x->ring_live),U(x->ring_prior),U(x->ring_heads),U(x->ring_frees));
             console_printf("air-bcm4360: aux_ones=%x aux_changed=%x aux_writes=%x aux_holes=%x pcie_status=%x\n",
                 U(x->aux_ones),U(x->aux_changed),U(x->aux_writes),U(x->aux_holes),U(x->pcie_status));
             if(x->rx_gate>=2)for(unsigned i=0;i<5;i++) {
