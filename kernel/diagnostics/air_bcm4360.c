@@ -403,6 +403,10 @@ void air_bcm4360_result(void) {
                     U(scan.visits_low),U(scan.visits-scan.visits_low),U(networks.stale),U(networks.unlisted),U(networks.invalid),U(networks.excess));
                 console_printf("air-bcm4360: station_queries=%u readable=%x wsec_error=%x auth_error=%x supp_error=%x\n",
                     U(scan.probes),U(scan.readable),U(scan.wsec_error),U(scan.auth_error),U(scan.supp_error));
+                console_printf("air-bcm4360: policy_step=%u policy_error=%x policy_verified=%u restore_error=%x policy_restored=%u\n",
+                    U(scan.policy_step),U(scan.policy_error),U(scan.policy_verified),U(scan.restore_error),U(scan.policy_restored));
+                console_printf("air-bcm4360: catalog_pages=%u first_low=%u first_high=%u first_psk=%u\n",
+                    U(networks.pages),U(networks.first_low),U(networks.first_high),U(networks.first_psk));
                 console_printf("air-bcm4360: scan_complete=%u bytes=%u version=%u records=%u channels=%u low_band=%u high_band=%u\n",
                     U(scan.complete),U(scan.bytes),U(scan.version),U(scan.count),U(networks.channels),U(networks.low),U(networks.high));
             }

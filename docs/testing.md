@@ -1743,6 +1743,16 @@ return codes. A missing setting is recorded separately from scan failure.
 These checks never install a key or request a connection. A readable
 setting alone cannot establish WPA support.
 
+For builds with `policy_step`, require WSEC and wpa_auth read access and
+an explicit NOTASSOCIATED result from GET_BSSID. Under the same guard,
+apply WPA2 PSK (0x80) and AES (4), then read both back. Restore both
+original values in reverse order even on an ordinary ioctl error. Verify
+both originals and require NOTASSOCIATED again. A guard refusal stops
+STA calls immediately and requires hardware teardown. Require step 4,
+zero policy and restore errors and both verification bits set. A failed
+policy with verified rollback can still produce a valid discovery list.
+The probe uses no SSID, key or transmit mapping.
+
 Keep a private copy of the first eight completions before processing.
 Stop RX, fence PCI, check pending transactions and restore MAC control
 before parsing the sample. A timeout during service must stop and fence
@@ -1772,7 +1782,13 @@ beacon reception or association.
 
 For passive discovery, use the STA scan records only after clean
 retirement. Check that the two band counts sum to the published row
-count. The raw FCS sample is independent. For fixed-channel discovery,
+count. For `catalog_pages`, check every 24-row page against one immutable
+owner and require no overflow. The 64 KiB result buffer holds at most
+511 minimum-size records. The first page prioritizes distinct visible
+names, WPA2 PSK/CCMP compatibility and stronger RSSI, with space for
+each observed band. Additional pages are kernel-only. Check the first
+page band and candidate counts against the entire list and require a
+stale read after removal. The raw FCS sample is independent. For fixed-channel discovery,
 verify that only FCS-valid beacons reach the common decoder. Count distinct access points by BSSID. Preserve hidden
 names and flag conflicting observations, including changed RSN elements.
 The `psk_ccmp` count covers visible, nonconflicting advertisements that

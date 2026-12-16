@@ -225,7 +225,7 @@ static void set_mute(uint32_t *regs,bool mute) {
         assert(q[4]==(0x20000000|ptr));
     }
 }
-static unsigned scans;
+static unsigned scans,auth_mask=0x40,wsec_mask=2,policy_writes,idle_reads;
 static void test_scan_results(uint32_t *data) {
     /* Two unaligned records, each with a distinct binary SSID. */
     data[0]=12+2*155;data[1]=109;data[2]=2;
@@ -245,12 +245,15 @@ static void test_scan_results(uint32_t *data) {
         if(IS("rxscaninvalid"))p[88]=44;
         if(IS("rxscanskip") && i)p[129]=255;
         if(IS("rxscandense") && !i) {
-            data[0]=12+27*155;data[2]=27;
-            for(unsigned j=1;j<27;j++) {
+            data[0]=12+66*155;data[2]=66;
+            for(unsigned j=1;j<66;j++) {
                 uint8_t *entry=p+155*j;
                 memcpy(entry,p,155);entry[13]=j+1;
-                if(j==25)entry[96]|=2;
-                if(j==26)entry[88]=44;
+                entry[21]=entry[132]=j;
+                entry[78]=(uint8_t)(-90+(int)j);entry[79]=255;
+                if(j>=48) { entry[88]=149;entry[78]=(uint8_t)-100; }
+                if(j==64)entry[96]|=2;
+                if(j==65)entry[88]=44;
             }
             return;
         }
@@ -312,17 +315,41 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             }
             return 0;
         }
-        if(cmd==133) {
-            assert(n==4 && scan.phase==5 && !scan.probes && scan.query);
-            *v=0;
-            return 0;
-        }
-        if(cmd==262) {
-            assert(scan.phase==5 && scan.query && (scan.probes==1 || scan.probes==2));
-            assert(!strcmp(data,scan.probes==1?"wpa_auth":"sup_wpa") && n==(int)strlen(data)+1);
-            if(IS("rxscanquerytx"))osl_writel(3,(void *)(bars+(REG-RAM)+0x240));
-            if(IS("rxscannosupp") && scan.probes==2)return -23;
-            memset(data,0,4);
+        if(cmd==23 || cmd==133 || cmd==134 || cmd==262 || cmd==263) {
+            assert(scan.phase==5 && scan.query);
+            if(cmd==23) {
+                assert(n==6 && scan.probes==3 && idle_reads<2);
+                idle_reads++;
+                return IS("rxscanlinked") || (IS("rxscanrelink") && idle_reads==2)?0:-17;
+            }
+            if(cmd==133) {
+                assert(n==4);
+                *v=wsec_mask;
+                return 0;
+            }
+            if(cmd==262) {
+                assert(!strcmp(data,scan.probes==2?"sup_wpa":"wpa_auth") && n==(int)strlen(data)+1);
+                if(IS("rxscanquerytx"))osl_writel(3,(void *)(bars+(REG-RAM)+0x240));
+                if(IS("rxscannosupp") && scan.probes==2)return -23;
+                if(IS("rxscannoauth") && scan.probes==1)return -23;
+                unsigned val=IS("rxscanreadback") && policy_writes==2?0:auth_mask;
+                memcpy(data,&val,4);
+                return 0;
+            }
+            assert(idle_reads==1 && scan.probes==3 && policy_writes<4);
+            policy_writes++;
+            if(cmd==263) {
+                assert(n==13 && !strcmp(data,"wpa_auth"));
+                memcpy(&auth_mask,(uint8_t *)data+9,4);
+                assert(auth_mask==(policy_writes==1?0x80:0x40));
+                if(IS("rxscanpolicytx"))osl_writel(3,(void *)(bars+(REG-RAM)+0x240));
+                if(IS("rxscanpolicydeny") && policy_writes==1)return -23;
+            } else {
+                assert(n==4 && (*v==4 || *v==2));
+                if(IS("rxscanrestore") && policy_writes==3)return -1;
+                wsec_mask=*v;
+                if(IS("rxscancipherdeny") && policy_writes==2)return -23;
+            }
             return 0;
         }
         assert(cmd==51 && *v==(unsigned)n && scan.phase==5 && scan.polls>=4 && scan.query);
@@ -609,8 +636,31 @@ unsigned wlc_down(void *core) {
     return IS("downpending");
 }
 
+static void test_rank(void) {
+    uint32_t input[4096]={0};
+    test_scan_results(input);
+    uint8_t *first=(uint8_t *)input+12;
+    for(unsigned i=0;i<6;i++) {
+        uint8_t *p=first+155*i;
+        p[78]=(uint8_t)(-70+(int)i);p[79]=255;
+        if(i==1)p[21]=p[132]=first[21]; /* Same SSID, stronger AP. */
+        if(i==3)p[79]=0; /* Invalid positive RSSI. */
+        if(i==4)p[16]=1; /* No privacy. */
+        if(i==5)p[13]=3; /* Conflicting SSID for AP 3. */
+        assert(scan_row(p,155,6));
+    }
+    rank_catalog();
+    assert(networks.count==5 && networks.decoded==6);
+    unsigned order[]={2,4,5,1,3};
+    for(unsigned i=0;i<5;i++)assert(discovery.ap[i].bssid[5]==order[i]);
+    assert(discovery.rows[4].conflict && discovery.rows[4].observations==2);
+    assert(discovery.ap[0].rssi==-69 && discovery.ap[1].rssi==-128);
+    assert(candidate(0) && !candidate(2) && !candidate(4));
+}
 int main(int argc,char **argv) {
-    assert(argc==2);scenario=argv[1];rx_mode=strncmp(scenario,"rx",2)==0;
+    assert(argc==2);scenario=argv[1];
+    if(IS("rank")) { scenario="rxscandense";test_rank();puts("PASS BCM4360 rank");return 0; }
+    rx_mode=strncmp(scenario,"rx",2)==0;
     aperture=(uintptr_t)bars;
     cfg[0]=0x43a014e4;cfg[1]=0x100006;cfg[2]=0x02800003;
     cfg[4]=REG|4;cfg[6]=RAM|4;cfg[11]=0x0117106b;
@@ -641,7 +691,8 @@ int main(int argc,char **argv) {
     unsigned finish=(model_slots()+16+burst_size()-1)/burst_size()*burst_size();
     bool partial_ok=IS("rxscanparttwice") || IS("rxscanpartial") || IS("rxscanpartretry") || IS("rxscanpartgrow") ||
         IS("rxscanpartgap") || IS("rxscanpartdone");
-    bool scanned=partial_ok || IS("rxscandense") || IS("rxscannosupp") || IS("rxscanmutedpc") || IS("rxscanmuteentry") || IS("rxscanwake") || IS("rxscanband") || IS("rxscanfilter") || IS("rxscansparse") || IS("rxscan") || IS("rxscannoevent") || IS("rxscanskip");
+    bool denied=IS("rxscanpolicydeny") || IS("rxscancipherdeny") || IS("rxscanreadback");
+    bool scanned=partial_ok || denied || IS("rxscannoauth") || IS("rxscandense") || IS("rxscannosupp") || IS("rxscanmutedpc") || IS("rxscanmuteentry") || IS("rxscanwake") || IS("rxscanband") || IS("rxscanfilter") || IS("rxscansparse") || IS("rxscan") || IS("rxscannoevent") || IS("rxscanskip");
     bool rx_success=scanned || wrapped || twice || discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
         IS("rxfcs") || IS("rxtruncated");
     assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || rx_success));
@@ -702,13 +753,21 @@ int main(int argc,char **argv) {
                 assert(scan.partials==(unsigned)partial_ok+IS("rxscanparttwice") && scan.status==(partial_ok && !IS("rxscanpartdone")?8u:0));
                 assert(scan.fetches==(IS("rxscanpartretry") || IS("rxscanpartgrow")?3u:1));
                 assert(scan.capacity==(IS("rxscanpartgrow")?65536u:16384));
-                assert(scan.probes==3 && scan.readable==(IS("rxscannosupp")?3u:7));
+                assert(scan.probes==3 && scan.readable==(IS("rxscannosupp")?3u:IS("rxscannoauth")?5u:7));
+                if(IS("rxscannoauth"))assert(!policy_writes && !idle_reads && !scan.policy_step);
+                else {
+                    assert(scan.policy_restored && !scan.restore_error && idle_reads==2);
+                    assert(auth_mask==0x40 && wsec_mask==2 && policy_writes==(IS("rxscanpolicydeny")?3u:4u));
+                    assert(scan.policy_verified==!denied && !!scan.policy_error==denied);
+                }
                 assert(scan.supp_error==(IS("rxscannosupp")?(unsigned)-23:0));
                 assert(networks.published && networks.verified && networks.removed);
                 assert(scan.visits_low==1 && networks.psk==networks.count);
                 if(IS("rxscandense")) {
-                    assert(networks.count==24 && networks.rejected==3 && networks.channels==1);
-                    assert(networks.stale==1 && networks.unlisted==1 && networks.excess==1 && !networks.invalid);
+                    assert(networks.count==64 && networks.rejected==2 && networks.channels==2);
+                    assert(networks.stale==1 && networks.unlisted==1 && !networks.excess && !networks.invalid);
+                    assert(networks.pages==3 && networks.first_low==23 && networks.first_high==1);
+                    assert(networks.first_psk==24 && networks.low==48 && networks.high==16);
                 } else {
                     assert(networks.low==1 && networks.high==!IS("rxscanskip") && networks.channels==networks.count);
                     assert(networks.rejected==IS("rxscanskip") && networks.rejected==networks.invalid);
@@ -720,6 +779,10 @@ int main(int argc,char **argv) {
                 assert(radio_result.unmaps==256+radio_result.refilled && radio_result.beacon_fcs==8);
                 assert(radio_result.first_count==burst_size() && radio_result.rounds==rounds);
             } else assert(!networks.published);
+            if(IS("rxscanlinked"))assert(idle_reads==1 && !policy_writes && !scan.complete);
+            if(IS("rxscanrelink"))assert(idle_reads==2 && !scan.policy_restored && !scan.complete);
+            if(IS("rxscanpolicytx"))assert(policy_writes==1 && radio_result.refused && !scan.complete);
+            if(IS("rxscanrestore"))assert(policy_writes==4 && scan.restore_error && !scan.policy_restored && auth_mask==0x40);
             if(IS("rxscanpartaway") || IS("rxscanpartfail") || IS("rxscanerror"))assert(!scan.fetches);
             if(IS("rxscanpartfail") || IS("rxscanpartlate"))assert(scan.status==4 && !scan.probes);
             if(IS("rxscanquerytx"))assert(scan.probes==1 && !scan.tx_stops && radio_result.refused);

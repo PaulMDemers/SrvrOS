@@ -179,11 +179,20 @@ control returned to its original value and all 349 mappings retired
 without TX. Ubuntu reconnected. No scan list or return to channel 1
 was verified.
 
-The next trial reports partial events separately. It requires two idle
-observations on the starting channel after a partial event and a valid
-STA list before publishing any observations. It also checks read access
-to station security settings without supplying credentials. Scan list
-publication, association, IP and Home integration remain open.
+Release `514a6f6e6174a64c` from `2c1e5fbff` returned to channel 1
+after visiting 11 low-band and eight high-band channels. The partial
+list held 64 records in 25,480 bytes after one buffer expansion. All 64
+passed input checks. The service kept the first 24, all on 2.4 GHz,
+including nine visible WPA2 PSK/CCMP candidates. Readback and removal
+passed. Both WSEC and wpa_auth were readable. The sup_wpa query returned
+-23 (unsupported). The owner released all 369 mappings without TX and
+Ubuntu reconnected.
+
+The next trial covers all pages of one immutable Wi-Fi service list
+and a reversible station policy check on the unassociated radio. The
+service change is limited to read-only discovery. The 24-row userspace
+ABI, connection owners and submodule pins stay unchanged. Association,
+key exchange, IP and Home integration remain open.
 
 ## USB hot-plug and removable media
 

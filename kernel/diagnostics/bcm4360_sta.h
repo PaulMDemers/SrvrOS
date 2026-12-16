@@ -17,6 +17,8 @@ struct sta_scan {
     unsigned start_mac,delta,changed,transitions,hw_channel,scan_channel;
     unsigned partials,home_reads,fetches,capacity,retries,probes,readable,visits_low;
     unsigned wsec_error,auth_error,supp_error;
+    unsigned policy_step,policy_error,restore_error,prior_auth,prior_wsec;
+    bool policy_verified,policy_restored;
     unsigned tx_base[4],tx_control[4],tx_paused,tx_seen,tx_stops,tx_resumes,tx_repeats;
     unsigned tx_offset,tx_width,tx_wanted,tx_before,tx_after,tx_state;
     bool complete,query;
