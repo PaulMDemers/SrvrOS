@@ -423,7 +423,7 @@ static bool publish(struct volume *v) {
     if(vfs_namespace_set_spelling)
 #endif
         vfs_namespace_set_spelling(canonical_spelling);
-    if(v->g.journaled)
+    if(v->g.journaled || v->journal)
         console_printf("%s: %s journal=%s\n",v->name,v->path,
             !pending?"clean":v->writable?"replayed":"pending-read-only");
     v->ready=true;
@@ -454,7 +454,10 @@ static bool mount_fat(const char *path,struct block_device *d,enum fs_admission 
         v->spare_slots=budget;
         if(ok && (v->writable || v->pending)) ok=admit_writes(v,scratch);
         kfree(scratch);
-        kfree(v->seen);v->seen=NULL;
+        if(ok && v->writable && !v->g.journaled && v->journal) {
+            /* Reuse ownership bits to track this transaction's retirements. */
+            for(unsigned b=0;b<(v->g.clusters+7)/8;b++) v->seen[b]=0;
+        } else { kfree(v->seen);v->seen=NULL; }
         if(ok) ok=block_device_online(d) && publish(v);
         if(!ok) discard(v);
         break;

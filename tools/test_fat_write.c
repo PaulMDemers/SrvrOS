@@ -152,6 +152,11 @@ int main(int argc,char **argv) {
     assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
     d.flush=flush;
     bool admitted=fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE);
+    if(!strcmp(argv[3],"recover")) {
+        assert(admitted && fs_is_writable("/vol") && fs_unmount("/vol"));
+        assert(block_claim_available(&d,NULL) && !io_depth);
+        close(fd);return 0;
+    }
     assert(!writes && !flushes);
     if(!strcmp(argv[3],"reject")) {
         assert(!admitted && block_claim_available(&d,NULL) && !vfs_lookup("/vol"));

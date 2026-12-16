@@ -176,15 +176,13 @@ def check(driver, folder, bits):
             for at in range(1, count + 1):
                 image.write_bytes(baseline)
                 attempt(mode, at, status, operation)
+                # Pending metadata is interpreted by the FAT driver. Both
+                # mirrors must be clean without running an external repair.
+                attempt("recover")
                 check_interrupted(image, bits, original, replacement, operation)
-                # Rename cuts may leave two names sharing a chain. Do not
-                # assume an offline repair tool will choose a particular one.
-                if operation != "replace":
-                    continue
-                repaired = subprocess.run(["fsck.fat", "-a", image], stdout=subprocess.DEVNULL)
-                assert repaired.returncode in (0, 1), (mode, at)
                 run("fsck.fat", "-n", image)
-                assert read(image, "DATA.BIN") in (original, replacement)
+                if operation == "replace":
+                    assert read(image, "DATA.BIN") in (original, replacement)
                 assert read(image, "LOCKED.TXT") == b"anchor"
             print(f"fat{bits}: {operation} {mode} {count} boundaries PASS", flush=True)
 
