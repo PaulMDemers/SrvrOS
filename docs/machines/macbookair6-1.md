@@ -1,5 +1,28 @@
 # MacBookAir6,1 — local bring-up
 
+## Three stationary wake cycles verified
+
+Release `fb1e22c29720f556` on `6de811ca8`, session
+`session-000662c7c4120faf-00`, completed all three gaps during
+one 60-frame hold. The operator saw no flicker or blanking.
+
+| Gap | Released (µs) | RC6 ticks gained | Release polls | Reacquire polls |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 200,047 | 156,153 | 1 | 59 |
+| 2 | 200,066 | 156,168 | 1 | 60 |
+| 3 | 200,051 | 156,161 | 1 | 60 |
+
+The 468,482 ticks represent nominally 599.657 ms across 600.164 ms
+of released time. Counter reads bracket the handshakes. Both flips
+latched on the next frame. All eight wake writes completed, all
+1,056 entries were restored and all 14 CPU mappings retired.
+Request and acknowledgement ended clear. The collector matched all
+110 prior workspace files and flagged no attention records.
+
+This verifies repeated releases on a stationary private surface.
+The probe kept interrupts masked. It does not establish desktop
+responsiveness, safe interaction with services or battery savings.
+
 ## Single stationary wake return and repeated test
 
 Release `fd68a1f0ae20c3ee` on `a6c05ed52`, session
@@ -13,7 +36,7 @@ flicker or blanking. All 1,056 entries were restored, 14 mappings
 retired, and request and acknowledgement ended clear. All 108 prior
 workspace files matched and the collector flagged no attention records.
 
-The next isolated test uses `--haswell-stationary-three` in place
+The three-cycle test uses `--haswell-stationary-three` in place
 of `--haswell-stationary`. It requires a separate boot token, keeps
 the same 60-frame hold and 1.5 s budget, and verifies the stationary
 surface, engines and bindings between three 200 ms gaps. Validate
