@@ -5713,17 +5713,17 @@ test-intel-display-capture: build/tests/intel-display-capture$(HOST_EXE) build/t
 .PHONY: test-air71-home
 test-air71-home: build/tests/air71-home-capture$(HOST_EXE) build/tests/air71-desktop-capture$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air71_home.py $^
-build/tests/air71-home-capture$(HOST_EXE): tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+build/tests/air71-home-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_AIR71_HOME_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 .PHONY: test-air71-desktop-admission
 test-air71-desktop-admission: build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE)
 	$(PYTHON) tools/test_air71_desktop_admission.py $^
 build/tests/air71-desktop-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_DESKTOP_TRIAL
-build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE): tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/include/srvros/intel_display_capture.h
+build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/include/srvros/intel_display_capture.h
 	mkdir -p $(dir $@)
 	$(HOST_CC) $(CAPTURE_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c -o $@
-build/tests/intel-display-probe$(HOST_EXE): kernel/src/drivers/intel_gt_wake.inc tools/test_intel_display_probe.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/intel-display-probe$(HOST_EXE): kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_backing.h kernel/src/drivers/pro121_display.h kernel/src/drivers/intel_gt_wake.inc tools/test_intel_display_probe.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p $(dir $@)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c -o $@
 
@@ -5732,7 +5732,7 @@ test-core: test-intel-display-backing
 test-intel-display-backing: build/tests/intel-display-backing$(HOST_EXE) build/tests/intel-display-probe$(HOST_EXE)
 	build/tests/intel-display-backing$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_display_backing.py
-build/tests/intel-display-backing$(HOST_EXE): tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c kernel/include/srvros/intel_display_backing.h
+build/tests/intel-display-backing$(HOST_EXE): kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_backing.h tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c kernel/include/srvros/intel_display_backing.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c -o $@
 # The session fixture includes display transaction implementation directly.
@@ -10263,6 +10263,60 @@ test-air72-recovery:
 AIR72_FLASHROM ?= $(if $(wildcard build/air72/flashrom/usr/sbin/flashrom),$(abspath build/air72/flashrom/usr/sbin/flashrom),flashrom)
 test-air72-rehearsal: test-air72-recovery
 	$(PYTHON) tools/test_air72_recovery.py --dummy "$(AIR72_FLASHROM)"
+
+# Linux-only non-PIE fixture uses host addresses as synthetic 39-bit table frames.
+.PHONY: test-pro121-owner
+test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O0 -fno-pie -no-pie -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_pro121_owner.c kernel/src/x86_cache.c -Wl,--gc-sections -o build/tests/pro121-owner
+	build/tests/pro121-owner
+
+.PHONY: test-pro121-private
+test-pro121-private: build/tests/pro121-private$(HOST_EXE)
+	$<
+build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+# Pro12,1: simulated hardware only. Fresh process per case isolates retained faults.
+.PHONY: test-pro121-mapping
+test-core: test-pro121-mapping
+test-pro121-mapping: build/tests/pro121-mapping$(HOST_EXE)
+	@set -e; for mode in roundtrip wrong-restore no-post guard-drift no-reader stale-loan peer-pending plane-moved uncertain lost-epoch foreign stale-forward stale-restore lost-post middle-corrupt; do $< $$mode; done
+build/tests/pro121-mapping$(HOST_EXE): tools/test_pro121_mapping.c kernel/src/scanout_memory.c kernel/src/scanout_publish.c kernel/src/scanout_space.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_boot_scanout.c kernel/diagnostics/intel_bdw_ggtt.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_SERVICE_WINDOW_HOST_TEST -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-gt
+test-core: test-pro121-gt
+test-pro121-gt: build/tests/pro121-gt$(HOST_EXE)
+	$<
+build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro121_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-illumination
+test-core: test-pro121-illumination
+test-pro121-illumination: test-smc test-power
+	python3 tools/test_pro121_illumination.py
+
+# Reuse the ordinary compact desktop app set without any Air trial options.
+build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	cp build/pro81-regular/srvros.exfat $(@D)/ram/srvros.exfat
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+.PHONY: test-pro121-events
+test-core: test-pro121-events
+test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test-gui-wait build/tests/gui-host$(HOST_EXE)
+	$<
+	build/tests/gui-host$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_illumination.py
+build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 
 # Dedicated idle BCS disable. Keep both writers out of the ordinary image.
 AIR61_PARK_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-park/main.o build/air61-park/platform.o

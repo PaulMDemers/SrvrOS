@@ -1,4 +1,5 @@
 #include "power_trial.h"
+#include "trial_wait.h"
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
 #include <srvros/desk_log.h>
@@ -3092,7 +3093,8 @@ int main(int argc,char **argv) {
     int ehci_topcase_trial=ehci_lid_trial || ehci_gesture_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial || ehci_sdxc_trial || ehci_cursor_trial ||
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
-    int hardware_trial=presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
+    bool event_trial=argc==2 && !strcmp(argv[1],"--pro121-events");
+    int hardware_trial=event_trial || presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
     int capacity_capture=argc==2 && !strcmp(argv[1],"--capacity-capture");
     int navigation_trial=argc==2 && !strcmp(argv[1],"--navigation-trial");
     int lifecycle_trial=argc==2 && !strcmp(argv[1],"--lifecycle-trial");
@@ -3163,6 +3165,9 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
+    bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
+    uint64_t trial_sleeps=0,quiet_sleeps=0;
+    struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
     s.speaker_keys=ordinary_desktop && light_mode==SRV_LIGHT_DESKTOP && bar_audio.codec_vendor==0x10134208 &&
         bar_audio.codec_subsystem==0x106b7200 && !(bar_audio.capabilities&SRV_AUDIO_CAP_HEADPHONES);
@@ -3878,11 +3883,12 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
                 continue;
             }
-            if(s.light_keys && !(key.flags&SRV_KEY_CANCEL) &&
+            if((s.light_keys || (pro121_keys && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6))) &&
+               !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
                (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && !s.audio_trial && key.usage==SRV_KEY_F12) ||
-                ((s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
-                bool repeating_light=s.keyboard_range && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
+                ((pro121_keys || s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
+                bool repeating_light=(s.keyboard_range || pro121_keys) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F12) {
                     desk_log("air62-light: finish requested\n");
@@ -3891,10 +3897,10 @@ int main(int argc,char **argv) {
                 if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
                     bool down=key.usage==SRV_KEY_F5;
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
-                    if(s.keyboard_light_trial || s.keyboard_range) {
+                    if(pro121_keys || s.keyboard_light_trial || s.keyboard_range) {
                         const char *key_name=down?"F5":"F6";
-                        desk_log("air62-keys: received %s result=%d\n",key_name,level);
-                        if(s.keyboard_range && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
+                        desk_log("%s: received %s result=%d\n",pro121_keys?"pro121-keys":"air62-keys",key_name,level);
+                        if((pro121_keys || s.keyboard_range) && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
                         else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard light requested %d / 255    Check keys",key_name,level);
@@ -4861,8 +4867,22 @@ int main(int argc,char **argv) {
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
+        bool quiet=sleep && (event_trial || pro121_keys) &&
+            trial_quiet(quit,painted,buttons,drag,resize,pending_key,s.wallpaper_job.busy,
+                        session_quiescent(&s));
+        if(event_trial && quiet) {
+            /* Same atomic readiness check as the regular desktop. A
+             * failed wait falls back to the original one-tick sleep. */
+            uint64_t begin=(uint64_t)srv_ticks();
+            long result=gui_server_wait(10);
+            sleep=!trial_wait_complete(&waits,result,begin,(uint64_t)srv_ticks());
+        }
         if(sleep) {
             if(wait)wait->sleep_begin=(uint64_t)srv_monotonic_us();
+            if(pro121_keys || event_trial) {
+                trial_sleeps++;
+                if(quiet)quiet_sleeps++;
+            }
             long result=srv_sleep_ticks(1);
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
         }
@@ -4874,6 +4894,13 @@ int main(int argc,char **argv) {
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
     }
+    if(event_trial) desk_log("pro121-events: ready=%llu timeouts=%llu errors=%llu ticks=%llu max_ticks=%llu\n",
+        (unsigned long long)waits.ready,(unsigned long long)waits.timeouts,
+        (unsigned long long)waits.errors,(unsigned long long)waits.elapsed_ticks,
+        (unsigned long long)waits.max_ticks);
+    if(pro121_keys || event_trial) desk_log("pro121-wait: sleeps=%llu quiet=%llu\n",
+        (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
+
     if(air_sweep && frames!=air_limit)failed=1;
     if(air_home) {
         if(!home_ready || !frames || frames>900 || !s.exiting)failed=1;

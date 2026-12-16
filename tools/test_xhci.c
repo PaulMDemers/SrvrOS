@@ -9914,11 +9914,15 @@ static void test_retired_event_drain(void) {
     events[0]=(struct xhci_trb){.parameter_low=0xa000,.status=1u<<24,
         .control=1|(32u<<10)|(1u<<24)|(3u<<16)};
     unsigned before=injected;
+    xhci_pro121_poll_audit(true);
     flood_dequeues=0;event_flood=true;
     poll_hid_events_once();
     assert(flood_dequeues==XHCI_EVENT_TRB_COUNT && !xhci.event_dequeue && !xhci.event_cycle);
     poll_hid_events_once();event_flood=false;
     assert(flood_dequeues==2*XHCI_EVENT_TRB_COUNT && xhci.event_cycle);
+    assert(poll_audit.passes==2 && poll_audit.events==2*XHCI_EVENT_TRB_COUNT &&
+           poll_audit.events==poll_audit.transfers && !poll_audit.empty);
+    xhci_pro121_poll_audit(false);assert(!poll_audit.active);
     assert(xhci.transfer_events==2*XHCI_EVENT_TRB_COUNT && injected==before && !freed);
     assert(!xhci.devices[0].interrupt_enqueue && !xhci.devices[0].interrupt_pending);
     puts("xhci-event-retire: PASS bounded continuous stale-event drain across event-ring cycles");

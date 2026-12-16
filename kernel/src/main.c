@@ -1,5 +1,6 @@
 #include <srvros/filesystem.h>
 #include "drivers/bcm43602_probe.h"
+#include "drivers/pro121_display.h"
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
@@ -2702,7 +2703,8 @@ void kmain(void) {
                            requesters?BCM43602_REQUESTERS:engines?BCM43602_ENGINES:BCM43602_NONE);
     }
     bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
-    unsigned intel_client=(intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
+    bool pro121_panel=cmdline_has_token(cmdline,"srvros.pro121-display=observe");
+    unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
 #ifdef SRVROS_PRO81_PRIVATE
@@ -2713,6 +2715,19 @@ void kmain(void) {
     if (regular_display) intel_client = INTEL_BOOT_PRO81;
 #endif
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
+    if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
+        struct limine_framebuffer_response *r=framebuffer_request.response;
+        if(cmdline_has_token(cmdline,"srvros.storage=ram") &&
+           cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines") &&
+           bcm43602_engine_fenced() && laptop_pro121_identity() &&
+           r && r->framebuffer_count==1 && r->framebuffers && r->framebuffers[0]) {
+            console_write("pro121-display: observing inherited scanout\n");
+            pro121_display_observe(r->framebuffers[0],laptop_pro121_identity,
+                cmdline_has_token(cmdline,"srvros.pro121-ggtt=read-only")?bcm43602_engine_fenced:NULL,
+                cmdline_has_token(cmdline,"srvros.pro121-fences=read-only"),
+                cmdline_has_token(cmdline,"srvros.pro121-private=ram"));
+        } else console_write("pro121-display: refused prerequisites\n");
+    }
     if(intel_display_capture_requested) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
         intel_display_probe_cmdline(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL,cmdline);
@@ -3554,12 +3569,19 @@ void kmain(void) {
     if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
        cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
-    bool pro121_power=cmdline_has_token(cmdline,"srvros.smc=read-only") &&
+    bool pro121_keys=cmdline_has_token(cmdline,"srvros.smc=pro121-keys") &&
+        !cmdline_has_token(cmdline,"srvros.smc=read-only") &&
+        cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only");
+    bool pro121_power=(pro121_keys || cmdline_has_token(cmdline,"srvros.smc=read-only")) &&
         cmdline_has_token(cmdline,"srvros.desktop=trial") && cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
     bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
         !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
     if(pro121_brightness) laptop_pro121_brightness_init();
-    if(pro121_power) smc_pro121_power_init();
+    bool pro121_controls=false;
+    if(pro121_power) {
+        pro121_controls=smc_pro121_power_init(cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only"),pro121_keys);
+        if(pro121_controls) gui_light_pro121();
+    }
     else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
     if(cmdline_has_token(cmdline,"srvros.capture-write-timing=on")) {
         console_printf("capture-write-timing: enabled=%s capacity=8\n",process_capture_write_timing_enable()?"yes":"NO");
@@ -4485,7 +4507,9 @@ void kmain(void) {
         } else {
             console_write("desktop-trial: opening the native desktop checklist; no timed exit.\n");
             console_printf("desktop-trial: boot options=%s\n",cmdline);
-            if(!workspace_log_start()) {
+            bool event_trial=pro121_power && pro121_keys &&
+                cmdline_has_token(cmdline,"srvros.pro121-wait=events");
+            if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start())) {
                 console_write("desktop-trial: NOT STARTED; diagnostics unavailable. Archive old logs in Ubuntu and retry.\n");
                 bool unmounted=workspace_unmount();
                 console_printf("desktop-trial: USB unmounted=%s\n",unmounted?"yes":"NO");
@@ -4496,8 +4520,10 @@ void kmain(void) {
                 bool network_trial=cmdline_has_token(cmdline,"srvros.usb-network=ecm") &&
                     !cmdline_has_token(cmdline,"srvros.desktop-check=devices");
                 bool scaled=cmdline_has_token(cmdline,"srvros.desktop-scale=2");
+                if(pro121_controls) xhci_pro121_poll_audit(true);
                 bool exited = process_run_elf_args("/fat/bin/deskd", network_trial ?
                     (scaled?"--network-trial --scale=2":"--network-trial") :
+                    event_trial ? (scaled?"--pro121-events --scale=2":"--pro121-events") :
                     (scaled?"--hardware-trial --scale=2":"--hardware-trial"));
                 audio_print_status();
                 thermal_print_status();
@@ -4508,6 +4534,16 @@ void kmain(void) {
                         (uint64_t)light.low,(uint64_t)light.high,(uint64_t)light.restored);
                 }
                 if(pro121_power) console_printf("pro121-power: quiesced=%u\n",(uint64_t)smc_quiesce());
+                if(pro121_controls) {
+                    gui_light_stop();
+                    struct smc_power_trace t;
+                    smc_power_trace_read(&t);
+                    console_printf("pro121-keys: matched=%u baseline=%u up=%u down=%u peak=%u level=%u off=%u auto_off=%u errors=%u refused=%u\n",
+                        (uint64_t)t.keyboard_match,(uint64_t)t.light_baseline,(uint64_t)t.light_up,
+                        (uint64_t)t.light_down,(uint64_t)t.light_peak,(uint64_t)t.light_level,(uint64_t)t.light_off,
+                        (uint64_t)t.light_auto_off,(uint64_t)t.light_errors,(uint64_t)t.light_refused);
+                    xhci_pro121_poll_audit(false);
+                }
                 smc_print_status();
                 xhci_print_input_summary(); /* Include gesture counters in the saved exit snapshot. */
                 bool logs_saved=workspace_log_stop();

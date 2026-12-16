@@ -225,6 +225,10 @@ int64_t gui_audio_request(uint64_t operation,uint64_t value) {
 }
 static unsigned light_active;
 static struct gui_light_stats light_stats;
+void gui_light_pro121(void) {
+    light_stats=(struct gui_light_stats){0};
+    light_active=SRV_LIGHT_PRO121_KEYS;
+}
 void gui_light_start(void) {
     light_stats=(struct gui_light_stats){0};
     light_active=display_profile_is_air62_board();
@@ -263,7 +267,7 @@ int64_t gui_brightness(uint64_t percent) {
         else if((light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
             result=smc_air62_slider(percent==SRV_LIGHT_KBD_QUERY?-1:(int)(percent-SRV_LIGHT_KBD_SET));
-        else if((light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
+        else if((light_active==SRV_LIGHT_PRO121_KEYS || light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
                  light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
             /* Record the physical event even if the worker refuses it. */
@@ -272,7 +276,7 @@ int64_t gui_brightness(uint64_t percent) {
             result=light_active!=SRV_LIGHT_SENSOR_TRIAL?
                 smc_air62_light_key(percent==SRV_LIGHT_KBD_RAISE):0;
         }
-        else if(light_active && (percent==SRV_LIGHT_DIM || percent==SRV_LIGHT_RAISE)) {
+        else if(light_active && light_active!=SRV_LIGHT_PRO121_KEYS && (percent==SRV_LIGHT_DIM || percent==SRV_LIGHT_RAISE)) {
             bool dim=percent==SRV_LIGHT_DIM;
             if(dim) light_stats.dim++; else light_stats.raise++;
             int old=backlight_percent(0);

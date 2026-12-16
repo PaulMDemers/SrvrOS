@@ -43,7 +43,7 @@ bool smc_air62_range_init(bool attended);
 int smc_air62_slider(int level);
 int smc_air62_light_key(bool raise);
 void smc_power_trace_read(struct smc_power_trace *out);
-void smc_pro121_power_init(void);
+bool smc_pro121_power_init(bool read_light, bool keyboard);
 /* Exclusive, read-only MSLD probe for the isolated Pro8,1 lid trial. */
 bool smc_lid_probe_start(void);
 bool smc_lid_probe_read(uint8_t *closed);
