@@ -10460,9 +10460,17 @@ build/air61-desktop/initramfs.tar: Makefile $(USER_INIT) $(addprefix build/users
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 # Home uses the normal app bundles and service tree in a disposable RAM image.
-AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS))
+AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS) playwav)
 .PHONY: air61-home-probe
 air61-home-probe: build/air61-desktop/srvros.elf build/air61-home/initramfs.tar
+build/air61-services/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_SERVICES -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
+AIR61_SERVICES_OBJ := $(filter-out build/air61-desktop/main.o $(UACPI_KERNEL_OBJ),$(AIR61_DESKTOP_OBJ) $(AP_PROBE_BASE)) build/air61-services/main.o $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-air61-battery/battery_native_platform.o
+.PHONY: air61-services
+air61-services: build/air61-services/srvros.elf build/air61-home/initramfs.tar
+build/air61-services/srvros.elf: $(AIR61_SERVICES_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_SERVICES_OBJ) -o $@
 build/air61-home/initramfs.tar: Makefile $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init

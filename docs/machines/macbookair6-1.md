@@ -1,5 +1,23 @@
 # MacBookAir6,1 — local bring-up
 
+## Integrated laptop services (native validation pending)
+
+Build with `tools/host-env.sh make air61-services` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume 839F-12D0` on
+this board. Home v2 uses the normal untimed session, plus the supervised
+battery monitor from SrvrPorts `c388606d8ef0d7df71f8e1fa14570f045c087f7a`.
+The monitor borrows the Home logger. Its controls must retire before
+display handback and the final USB save. Only the pinned Air6,1 display
+owner can lend PWM access to the desktop during presentation.
+
+Keep AC and the USB workspace attached for the first check. Verify a
+fresh battery sample, temperature and fan readings, a modest brightness
+change and restoration, and low-volume speaker playback during dragging.
+Fan control remains with firmware. Exit with Ctrl+Alt+Esc and inspect
+the saved log for service retirement, display restoration and save
+timing. A virtual session only checks the software path. Keep the v1
+release `02a24f5498427370` available for rollback.
+
 ## Quiet-time USB saves (native return, 2026-12-16)
 
 Release `02a24f5498427370` on `4129985a6`, session
@@ -93,7 +111,7 @@ shows 82,029, 82,006 and 82,742 µs gaps overlapping the three forced
 USB saves. A next-refresh latch only accounts for time after arming.
 These runs do not establish uninterrupted 60 Hz or all-day stability.
 
-On this unit, build with `make air61-home-probe` and stage with
+On this unit, build with `make air61-services` and stage with
 `python3 tools/hardware_boot.py stage --desktop-volume UUID`. The
 ordinary desktop selector checks the local model and board. The
 kernel independently checks the board, panel, inherited graphics

@@ -1150,6 +1150,13 @@ def main():
                             assert "srvros.desktop=session" in exit_log
                             assert "deskd: gfx-present end" in exit_log
                             assert "air61-home:" not in exit_log
+                            if manifest["config_version"].startswith("ram-usb-v2-air61-home-"):
+                                assert "srvros.air61-services=home" in exit_log
+                                assert "battery-monitor: auto_start=1 native=explicit-session" in exit_log
+                                assert "battery-workspace-controls: complete=yes" in exit_log
+                                assert "revoked=yes retired=yes mounted=yes native=explicit" in exit_log
+                                assert "air61-services: completed=1" in exit_log
+                                assert "air61-services: pwm_lease=" not in exit_log
                             if args.air61_sustained_drag:
                                 intervals = [(int(a), int(b)) for a,b in re.findall(
                                     r"^desktop-drag-range: .* first_us=(\d+) last_us=(\d+)$", exit_log, re.M)]

@@ -1364,7 +1364,7 @@ struct limine_framebuffer *air61_desktop_fb(void) {
     return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
 }
 bool air61_drag_trial,air61_sustained;
-bool air61_home,air61_session;
+bool air61_home,air61_session,air61_laptop_services;
 static uint64_t air61_last_present;
 void air61_presented(void) {
     __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
@@ -1422,7 +1422,18 @@ static bool air61_run_desktop(const char *args) {
         console_printf("air61-system: pid=%u services=%u ready=%u start_us=%u\n",
             (uint64_t)pid,(uint64_t)mask,(uint64_t)ready,timer_monotonic_us());
     }
-    bool ok=ready && (air61_home ? desktop_home_run_logged(!air61_session) :
+    bool ok;
+#ifdef SRVROS_AIR61_SERVICES
+    if(air61_laptop_services) {
+        ok=ready && battery_home_desktop_logged_session_run(
+            rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
+        struct battery_service_status battery;
+        battery_service_status(&battery);
+        console_printf("air61-services: completed=%u battery_state=%u error=%u attempts=%u rejected=%u\n",
+            (uint64_t)ok,(uint64_t)battery.state,(uint64_t)battery.error,battery.attempts,battery.rejected);
+    } else
+#endif
+    ok=ready && (air61_home ? desktop_home_run_logged(!air61_session) :
                       process_run_elf_args_status("/fat/bin/deskd",args,&status));
     if(air61_sustained) {
         uint64_t end=timer_monotonic_us();
@@ -3607,6 +3618,9 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.trackpad=gestures");
     air61_sustained=air61_drag_trial && cmdline_has_token(cmdline,"srvros.hsw-services=system");
     air61_home=air61_session || (air61_sustained && cmdline_has_token(cmdline,"srvros.hsw-session=home"));
+#ifdef SRVROS_AIR61_SERVICES
+    air61_laptop_services=air61_session && cmdline_has_token(cmdline,"srvros.air61-services=home");
+#endif
     if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
 #else
     const bool air61_preinit=false;
@@ -3681,6 +3695,14 @@ void kmain(void) {
     bool return_on_failure=cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
     if(automatic_probe && cmdline_has_token(cmdline,"srvros.battery-preflight=air61")) laptop_battery_preflight();
     else if(automatic_probe || cmdline_has_token(cmdline,"srvros.laptop-services=probe")) laptop_probe();
+#ifdef SRVROS_AIR61_SERVICES
+    if(air61_laptop_services && display_profile_is_air61_board()) {
+        thermal_init();
+        laptop_brightness_init();
+        audio_init();
+        smc_init();
+    }
+#endif
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
     if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
         audio_init_pro121();

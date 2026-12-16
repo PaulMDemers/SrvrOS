@@ -15,6 +15,8 @@ static void (*desk_service)(void *);
 static void *desk_service_arg;
 static uint64_t desk_checkpoints;
 #ifndef SRVROS_PLATFORM_HOST_TEST
+#include <srvros/backlight.h>
+extern bool air61_laptop_services;
 extern bool air61_drag_trial;
 extern void air61_presented(void);
 #endif
@@ -104,7 +106,14 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
   uint64_t begin=io->now();
   if(begin<r->last || !hsw_wake_in_budget(r,begin,0))return false;
   r->interactive=air61_session;
+#ifndef SRVROS_PLATFORM_HOST_TEST
+  if(air61_laptop_services)
+   console_printf("air61-services: pwm_lease=%u\n",(uint64_t)backlight_air61_open(&desk_token));
+#endif
   desk_exited=air61_desktop_client();
+#ifndef SRVROS_PLATFORM_HOST_TEST
+  if(air61_laptop_services)backlight_air61_close();
+#endif
   r->interactive=false;
   uint64_t end=io->now();
   if(end<begin || end<r->last)return false;
