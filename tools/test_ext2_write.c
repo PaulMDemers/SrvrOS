@@ -96,7 +96,7 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(fs_statfs("/vol",&info) && info.blocks_available && info.blocks_free==info.blocks_available);
     struct srv_mount_snapshot snap={.version=SRV_MOUNT_SNAPSHOT_VERSION};
     assert(!fs_mount_snapshot(&snap,0,0) && snap.count==2 &&
-           snap.entries[1].filesystem==SRV_MOUNT_EXT2 && !snap.entries[1].flags);
+           snap.entries[1].filesystem==driver->filesystem && !snap.entries[1].flags);
     assert(!fs_write_file("/vol/nested/../bad",NULL,0));
     assert(!fs_write_file_owned("/vol/bad",NULL,0,0644,1000,1000));
     assert(!fs_write_file("/vol/nested",NULL,0));
@@ -157,7 +157,7 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc==5);
+    assert(argc==5 || argc==6);
     const char *mode=argv[2],*op=argv[4];
     bool ro=!strcmp(mode,"read");
     fd=open(argv[1],ro?O_RDONLY:O_RDWR);
@@ -165,7 +165,7 @@ int main(int argc,char **argv) {
     assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
     struct block_device d={.used=true,.name="ext2-test",.block_size=512,.block_count=st.st_size/512,
         .read=block_read,.write=block_write,.flush=flush};
-    const struct fs_driver *driver=fs_driver_named("ext2");
+    const struct fs_driver *driver=fs_driver_named(argc==6?argv[5]:"ext2");
     assert(driver && vfs_register_directory("/"));
     uint64_t base=live_bytes;
     d.flush=NULL;
@@ -180,7 +180,12 @@ int main(int argc,char **argv) {
     if(!strcmp(mode,"flush-cut")) crash_flush_at=at;
     if(!strcmp(mode,"tear")) tear_at=at;
     bool ok=fs_mount_block(driver,"/vol",&d,ro?FS_NORMAL:FS_REQUIRE_WRITE);
-    if(replay && at) {
+    if(ro && !ok) {
+        uint8_t incompat;
+        assert(driver->filesystem==SRV_MOUNT_EXT3 && pread(fd,&incompat,1,1120)==1 &&
+               (incompat&4) && !writes && !flushes);
+        printf("2 ");
+    } else if(replay && at) {
         assert(!ok && failed);
     } else if(ro || replay) {
         assert(ok && fs_is_writable("/vol")==!ro);

@@ -29,7 +29,6 @@ def main():
             assert hashlib.sha256(disk.read_bytes()).digest() == before
 
         check([
-            ("mount -w ext3 usb0 /vol", "mount: failed"),
             ("mount -w ext2 usb0 /vol", "mount: failed"),
             ("mount usb0 /vol", "type=ext3 mode=ro"),
             ("df /vol/Hello", "df: /vol type=ext3 device=usb0 mode=ro"),
@@ -46,15 +45,35 @@ def main():
         ], "clean.log")
         subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
         print("ext3 guest read-only USB, remount and unchanged disk PASS", flush=True)
-        with disk.open("r+b") as f:
-            f.seek(1024+96)
-            f.write(b"\x06")  # FILETYPE | RECOVER
+        result = subprocess.run([root/"build/tests/ext2-write-host", disk,
+                                 "flush-cut", "4", "replace", "ext3"])
+        assert result.returncode == 78
         check([
             ("mount usb0 /vol", "mount: failed"),
             ("mount ext3 usb0 /vol", "mount: failed"),
             ("df /vol", "df: not mounted"),
         ], "recovery.log")
-        print("ext3 guest recovery refusal and unchanged disk PASS")
+        print("ext3 guest read-only recovery refusal and unchanged disk PASS", flush=True)
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount -w ext3 usb0 /vol", "type=ext3 mode=rw"),
+            ("df /vol", "df: /vol type=ext3 device=usb0 mode=rw"),
+            ("cat /vol/data", b"lower\r\n"),
+            ("write /vol/Hello changed", "write: /vol/Hello 7 bytes"),
+            ("write /vol/nested/new durable", "write: /vol/nested/new 7 bytes"),
+            ("sync", "sync: complete"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext3 mode=ro"),
+            ("cat /vol/nested/link", b"changed\r\n"),
+            ("cat /vol/nested/new", b"durable\r\n"),
+            ("unmount /vol", b""),
+            ("fsck /fat", "errors=0 ok"),
+        ], out/"write.log")
+        assert "journal=replayed" in (out/"write.log").read_text(errors="replace")
+        subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
+        for path, expected in [("/data", b"lower"), ("/Hello", b"changed"), ("/nested/new", b"durable")]:
+            assert subprocess.check_output(["debugfs", "-R", "cat "+path, disk],
+                                           stderr=subprocess.DEVNULL) == expected
+        print("ext3 guest replay, writes, remount and external checks PASS")
 
 
 if __name__ == "__main__":

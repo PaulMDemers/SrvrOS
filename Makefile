@@ -363,7 +363,7 @@ USER_SYSROOT := build/sysroot/srvros
 USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type f 2>/dev/null | LC_ALL=C sort)
 FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c kernel/src/fs/ext2.c
 # Host recipes compile the registry and its built-in drivers together.
-FS_HEADERS := kernel/src/fs/ext2_journal.inc kernel/src/fs/ext2_write.inc kernel/src/fs/fat_scratch.inc kernel/src/fs/fat_journal.inc kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
+FS_HEADERS := kernel/src/fs/ext3_jbd.inc kernel/src/fs/ext2_journal.inc kernel/src/fs/ext2_write.inc kernel/src/fs/fat_scratch.inc kernel/src/fs/fat_journal.inc kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc kernel/src/fs/fat_fold.inc kernel/src/fs/fat_fold_data.inc
 KERNEL_HEADERS := kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
@@ -6243,6 +6243,10 @@ build/userspace/test_ext2_rename_guest.elf: tools/test_ext2_rename_guest.c $(USE
 	mkdir -p build/userspace/ext2-rename
 	$(CC) $(USER_CFLAGS) -c tools/test_ext2_rename_guest.c -o build/userspace/ext2-rename/probe.o
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/ext2-rename/probe.o $(USER_LIB_OBJ) -o $@
+
+.PHONY: test-ext3-write
+test-ext3-write: build/tests/ext2-write-host$(HOST_EXE)
+	$(PYTHON) tools/test_ext2_write.py --driver $< --ext3
 
 .PHONY: test-ext2-write
 test-ext2-write: build/tests/ext2-write-host$(HOST_EXE)

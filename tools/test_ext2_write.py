@@ -32,13 +32,20 @@ def forge_payload(pending, block, marker, index, target):
     return data
 
 
-def check(driver, folder, block, legacy):
+def check(driver, folder, block, legacy, kind):
+    ext3 = kind == "ext3"
     image = folder/"disk.img"
-    create(folder/"tree", image, block, legacy)
+    create(folder/"tree", image, block, legacy, kind)
+    # At larger block sizes the superblock shares a block with boot bytes.
+    # Force a JBD escape and verify replay preserves those bytes exactly.
+    magic = bytes.fromhex("c03b3998")
+    if ext3 and block > 1024:
+        with image.open("r+b") as disk:
+            disk.write(magic)
     baseline = image.read_bytes()
 
     def attempt(mode, at=0, status=0, op="overwrite"):
-        result = subprocess.run([driver, image, mode, str(at), op], stdout=subprocess.PIPE)
+        result = subprocess.run([driver, image, mode, str(at), op, kind], stdout=subprocess.PIPE)
         assert result.returncode == status, (op, mode, at, result.returncode)
         if not status:
             return tuple(map(int, result.stdout.split()))
@@ -47,6 +54,9 @@ def check(driver, folder, block, legacy):
         return subprocess.check_output(["debugfs", "-R", f'cat "{path}"', image], stderr=subprocess.DEVNULL)
 
     def clean():
+        if ext3 and block > 1024:
+            with image.open("rb") as disk:
+                assert disk.read(4) == magic
         subprocess.run(["e2fsck", "-fn", image], check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
 
@@ -55,7 +65,7 @@ def check(driver, folder, block, legacy):
     assert read("/archive/tree/Long name.txt") == b"nested"
     assert read("/archive/tree/link") == read("/data") == b"replacement payload"
     assert read("/Hello") == b"lower"
-    print(f"ext2 {block} directory moves, replacement, hard links and remount PASS", flush=True)
+    print(f"{kind} {block} directory moves, replacement, hard links and remount PASS", flush=True)
     image.write_bytes(baseline)
     attempt("exercise")
     clean()
@@ -64,7 +74,7 @@ def check(driver, folder, block, legacy):
     for path in ("/data", "/nested/link", "/nested/empty"):
         assert read(path) == b"replacement payload"
     assert read("/hello") == b"lower"
-    print(f"ext2 {block} revision {int(not legacy)} writes, remount, debugfs and e2fsck PASS", flush=True)
+    print(f"{kind} {block} revision {int(not legacy)} writes, remount, debugfs and e2fsck PASS", flush=True)
     if legacy:
         image.write_bytes(baseline)
         attempt("flush-cut", 2, 78, "tree")
@@ -91,7 +101,7 @@ def check(driver, folder, block, legacy):
         image.write_bytes(damaged)
         attempt(mode)
         assert image.read_bytes() == damaged
-    if block == 1024:
+    if not ext3 and block == 1024:
         # Leave only two free blocks, accounting for the indirect map.
         free = struct.unpack_from("<I", baseline, 1024+12)[0]
         n = free-2
@@ -108,15 +118,66 @@ def check(driver, folder, block, legacy):
         attempt("full")
         assert image.read_bytes() == full
         print("ext2 insufficient log space refuses rename without writes PASS", flush=True)
+    if ext3:
+        # e2fsprogs -> SrvrOS. Change one directory entry without changing
+        # record lengths, ownership or any other metadata.
+        home = baseline[root:root+block]
+        assert home.count(b"hello") == 1
+        (folder/"directory").write_bytes(home.replace(b"hello", b"other"))
+        image.write_bytes(baseline)
+        commands = f"journal_open\njournal_write -b {root//block} directory\njournal_close\n"
+        subprocess.run(["debugfs", "-w", image.resolve()], input=commands.encode(),
+                       cwd=folder, check=True, stdout=subprocess.DEVNULL)
+        assert attempt("read", op="unlink") == (2, 0, 0)
+        foreign = image.read_bytes()
+        assert attempt("replay-ok", op="unlink")[0] == 1
+        assert read("/other") == b"lower"
+        clean()
+        print(f"ext3 {block} replay of debugfs transaction PASS", flush=True)
+
+        jbd, descriptor, contents, commit, following = (
+            b*block for b in struct.unpack_from("<5I", foreign, table+7*inode+40))
+        last = struct.unpack_from(">I", foreign, jbd+16)[0]-1
+        tail = int(subprocess.check_output(["debugfs", "-R", f"bmap <8> {last}", image],
+                                           stderr=subprocess.DEVNULL))*block
+        wrapped = bytearray(foreign)
+        for src, dst in [(descriptor, tail), (contents, descriptor), (commit, contents)]:
+            wrapped[dst:dst+block] = foreign[src:src+block]
+        wrapped[commit:commit+block] = bytes(block)
+        struct.pack_into(">I", wrapped, jbd+28, last)
+        image.write_bytes(wrapped)
+        assert attempt("replay-ok", op="unlink")[0] == 1
+        assert read("/other") == b"lower"
+        clean()
+
+        # A valid directory record redirected to file data or the log itself
+        # must never reach disk. Also refuse a second outstanding transaction.
+        target = struct.unpack_from("<I", baseline, table+(ino-1)*inode+40)[0]
+        seq = struct.unpack_from(">I", foreign, jbd+24)[0]
+        for offset, patch in [
+            (descriptor+12, struct.pack(">I", target)),
+            (descriptor+12, struct.pack(">I", jbd//block)),
+            (commit+8, struct.pack(">I", seq+1)),
+            (following, struct.pack(">III", 0xc03b3998, 1, seq+1)),
+            (contents+4, bytes(2)),
+        ]:
+            damaged = bytearray(foreign)
+            damaged[offset:offset+len(patch)] = patch
+            image.write_bytes(damaged)
+            attempt("reject")
+            assert image.read_bytes() == damaged
+        print(f"ext3 {block} wraparound and unsafe journal refusal PASS", flush=True)
+
     operations = ["overwrite", "replace", "tree", "dir-replace"]
     if block == 1024:
         operations.extend(["create", "mkdir", "move", "unlink"])
     for op in operations:
         image.write_bytes(baseline)
-        trace = subprocess.check_output([driver, image, "normal", "0", op],
+        trace = subprocess.check_output([driver, image, "normal", "0", op, kind],
                                         env={**os.environ, "SRVROS_TRACE_WRITES": "1"})
         writes, flushes = map(int, trace.splitlines()[-1].split())
-        commit = trace.split(b"flush-trace: call=1")[0].count(b"write-trace:")+1
+        commit_flush = 4 if ext3 else 2
+        commit = trace.split(f"flush-trace: call={commit_flush-1}".encode())[0].count(b"write-trace:")+1
         touched = {int(pos)//block*block for pos in re.findall(rb"offset=(\d+)", trace)}
         clean()
 
@@ -135,10 +196,16 @@ def check(driver, folder, block, legacy):
                     restore(snapshot)
                     attempt(("replay-" if replay else "")+mode, at, status, op)
                     if replay or mode.startswith("flush"):
-                        after = replay or at >= 2
+                        after = replay or at >= commit_flush
                     else:
                         after = at > commit or (at == commit and mode != "write")
-                    assert attempt("read", op=op) == (after, 0, 0), (mode, at, op)
+                    visible = after
+                    if ext3:
+                        with image.open("rb") as disk:
+                            disk.seek(1024+96)
+                            if disk.read(1)[0] & 4:
+                                visible = 2  # refuse read-only when recovery is required
+                    assert attempt("read", op=op) == (visible, 0, 0), (mode, at, op)
                     assert attempt("replay-ok", op=op)[0] == after
                     clean()
                     assert attempt("replay-ok", op=op) == (after, 0, 0)
@@ -146,13 +213,32 @@ def check(driver, folder, block, legacy):
 
         cases = matrix(baseline, writes, flushes, False)
         restore(baseline)
-        attempt("flush-cut", 2, 78, op)
+        attempt("flush-cut", commit_flush, 78, op)
         pending = image.read_bytes()
-        assert attempt("read", op=op) == (1, 0, 0) and image.read_bytes() == pending
+        assert attempt("read", op=op) == (2 if ext3 else 1, 0, 0) and image.read_bytes() == pending
         after, nw, nf = attempt("replay-ok", op=op)
         assert after and nw and nf
         cases += matrix(pending, nw, nf, True)
-        if op == "tree":
+        if ext3 and op == "replace":
+            # SrvrOS -> e2fsprogs. Only replay the log, no general repair.
+            image.write_bytes(pending)
+            result = subprocess.run(["e2fsck", "-fy", "-E", "journal_only", image],
+                                    stdout=subprocess.DEVNULL)
+            assert result.returncode in (0, 1)
+            assert read("/data") == b"lower"
+            clean()
+            print(f"ext3 {block} independent journal replay PASS", flush=True)
+        if ext3 and op == "tree":
+            journal = table+7*inode
+            jbd, descriptor = struct.unpack_from("<II", pending, journal+40)
+            for offset in (jbd*block+24, descriptor*block, descriptor*block+16,
+                           descriptor*block+20, descriptor*block+8):
+                damaged = bytearray(pending)
+                damaged[offset] ^= 128
+                image.write_bytes(damaged)
+                attempt("reject")
+                assert image.read_bytes() == damaged
+        if not ext3 and op == "tree":
             marker = pending.index(b"SRVRE201")
             index = struct.unpack_from("<I", pending, marker+20)[0]*block
             prior, redo = struct.unpack_from("<II", pending, index+4)
@@ -167,13 +253,17 @@ def check(driver, folder, block, legacy):
             image.write_bytes(forged)
             attempt("reject")
             assert image.read_bytes() == forged
-        print(f"ext2 {block} {op} {cases} interruption and replay cases PASS", flush=True)
+        print(f"{kind} {block} {op} {cases} interruption and replay cases PASS", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver", required=True)
+    parser.add_argument("--ext3", action="store_true")
     args = parser.parse_args()
+    kind = "ext3" if args.ext3 else "ext2"
     for size, legacy in ((1024, False), (2048, False), (4096, False), (1024, True)):
-        with tempfile.TemporaryDirectory(prefix="srvros-ext2-write-") as tmp:
-            check(args.driver, Path(tmp), size, legacy)
+        if legacy and args.ext3:
+            continue
+        with tempfile.TemporaryDirectory(prefix=f"srvros-{kind}-write-") as tmp:
+            check(args.driver, Path(tmp), size, legacy, kind)
