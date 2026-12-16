@@ -1657,3 +1657,43 @@ three USB log hashes matched, and all prior file contents except filesystem
 metadata were unchanged. EFI current and recovery verified. Ubuntu restored
 the same five-engine i915 topology and brcmfmac. GRUB reported its device
 lookup warning and an empty next_entry.
+
+### Pro12,1 illumination and idle baseline · 2026-12-15
+
+Scope is an opt-in diagnostic on the existing serialized Pro12,1 SMC
+worker and a scheduler/thermal baseline from workspace logs. Keep the Air
+profiles, GPU, fan controls and normal desktop unchanged. Retain AHCI pins
+and the firmware-free BCM43602 engine inventory. No SMC key writes.
+
+Linux exposed smc::kbd_backlight at 0 of 255 and a two-byte {lkb LKSB.
+No original command bytes were readable. The Linux LED setting alone
+cannot establish the command to restore after a firmware handoff. Leave
+F5/F6 and native SMC writes disabled. ALV0 was ten-byte {alv. With the
+sensor uncovered, covered and uncovered, the big-endian word at offset
+2 was 218, 24, 200 and at offset 4 was 90, 5, 81. The existing shifted
+level and Linux light summary stayed zero. Retain those additional raw
+words without inferring lux or changing panel brightness.
+
+Stage with --pro121-illumination and --desktop-volume. The worker checks
+LKSB metadata only after the first accepted generation and samples ALV0
+after accepted even generations through 50. It accepts only readable
+ten-byte {alv data on this profile. Each probe follows the trailing AC
+reply and retains the next fan deadline. A failed transport quarantines
+the worker. A refused ALS format ends further light sampling.
+
+This trial also opts into the existing read-only CPU power sampler.
+There is no MWAIT trial or power policy change. In the preceding GT
+session, the first 9.994 seconds between checkpoints had 98.9% idle
+ticks, 459.8 switches/s, ending at 63 C and 1307 RPM. The final 8.375
+seconds included desktop exit. No CPU energy counters were enabled then.
+Run python3 tools/pro121_illumination.py on one complete exit.log for
+intervals, worker activity and raw light data. --baseline-only also works
+for earlier logs. Power is a recent CPU package sample. It is not averaged
+over the scheduler interval. Compare worker lifetimes and light readings
+against the attended sequence before drawing conclusions.
+
+Release dfb235ce0124fe7d passed test-pro121-illumination and
+test-bcm43602-probe. The exact Q35 stage refused native SMC, CPU power
+and Wi-Fi access and completed desktop exit and clean USB unmount.
+The kernel was rebuilt with the unchanged initramfs verified against
+69423eeb698a3d1c. Native lighting and CPU power results remain pending.

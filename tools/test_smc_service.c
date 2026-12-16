@@ -208,11 +208,11 @@ int main(void) {
     assert(p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA && !working);
     assert(m.commands==1 && m.args==0 && m.reads==0);
     /* Pro12,1 opt-in uses one transport and keeps fan reads between samples. */
-    initialized=stopping=false;smc_pro121_power_init();
+    initialized=stopping=false;smc_pro121_power_init(false);
     assert(!working && battery.value.state==BATTERY_SERVICE_UNAVAILABLE);
     devices[0].device_id=0x162b;devices[1].device_id=0x9cc3;
     initialized=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
-    smc_pro121_power_init();
+    smc_pro121_power_init(false);
     assert(working && combined && !battery_mode && pro121);
     reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
     assert(battery_mode && !memcmp(m.key,"F0Ac",4));
@@ -231,6 +231,36 @@ int main(void) {
     assert(power.error==BATTERY_SERVICE_AC_CHANGED && power.rejected==1 && (power.flags&BATTERY_CACHE_STALE));
     clock_us+=1000000;reply(fan,2);on_ac[AC_BEGIN]=0;battery_sample(on_ac);
     smc_battery_status(&power);assert(power.flags==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH));
+    assert(probe.state!=SMC_PROBE_PENDING);
+    stopping=true;step();assert(!working);
+    initialized=stopping=false;stage=0;battery_generation=0;
+    snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+    smc_pro121_power_init(true);
+    assert(working && pro121 && illumination);
+    reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);
+        reply(info,6);
+    }
+    battery_sample(on_ac);
+    assert(!battery_mode && probe.kind==SMC_PROBE_KEYBOARD && probe.state==SMC_PROBE_PENDING);
+    uint64_t next_fan=resume_due;
+    m=(struct model){.status=2,.length=6,.reply={2,'{','l','k','b',0xc0}};
+    step();assert(probe_inflight && !probe_stage && !m.commands);
+    m.status=0;step();assert(!probe_inflight && m.reads==6);
+    assert(m.command==0x13 && !memcmp(m.key,"LKSB",4) && probe.state==SMC_PROBE_DONE && due==next_fan);
+    assert(!smc_keyboard_trial_request(60) && !smc_probe_request(SMC_PROBE_ALS,0));
+    reply(fan,2);battery_sample(on_ac);
+    assert(probe.kind==SMC_PROBE_ALS && probe.state==SMC_PROBE_PENDING);
+    reply(als_info,6);assert(m.command==0x13 && !memcmp(m.key,"ALV0",4));
+    reply(als_value,10);assert(m.command==0x10 && !memcmp(m.key,"ALV0",4));
+    assert(probe.als_valid && probe.alv0_raw_level==385 && due==resume_due);
+    reply(fan,2);battery_sample(on_ac);
+    assert(probe.state==SMC_PROBE_DONE);
+    reply(fan,2);battery_sample(on_ac);
+    reply((uint8_t[]){10,'{','a','l','v',0x40},6);
+    assert(probe.state==SMC_PROBE_REFUSED && !illumination && !probe.als_valid);
     clock_us+=1000000;reply(fan,2);
     fault(SMC_DEADLINE);smc_battery_status(&power);
     assert(!working && snapshot.state==SRV_SMC_FAULT && !snapshot.flags && power.state==BATTERY_SERVICE_FAULTED);

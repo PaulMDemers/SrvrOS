@@ -10153,3 +10153,8 @@ test-pro121-gt: build/tests/pro121-gt$(HOST_EXE)
 build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro121_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-illumination
+test-core: test-pro121-illumination
+test-pro121-illumination: test-smc test-power
+	python3 tools/test_pro121_illumination.py

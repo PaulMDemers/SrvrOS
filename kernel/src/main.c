@@ -3455,7 +3455,7 @@ void kmain(void) {
     bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
         !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
     if(pro121_brightness) laptop_pro121_brightness_init();
-    if(pro121_power) smc_pro121_power_init();
+    if(pro121_power) smc_pro121_power_init(cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only"));
     else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
     if(cmdline_has_token(cmdline,"srvros.capture-write-timing=on")) {
         console_printf("capture-write-timing: enabled=%s capacity=8\n",process_capture_write_timing_enable()?"yes":"NO");

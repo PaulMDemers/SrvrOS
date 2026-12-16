@@ -36,6 +36,8 @@ extern bool smc_vm_fixture_io(struct smc_io *io,unsigned *fans);
 #endif
 static struct smc_probe_result probe;
 static unsigned probe_stage;
+static bool illumination,probe_inflight;
+static uint64_t resume_due;
 static char probe_key[4];
 #ifdef SRVROS_SMC_FAN_VM_FIXTURE
 #define SMC_FAN_TRIAL_UNCONFIRMED 0x106u
@@ -216,6 +218,18 @@ static void battery_reply(void) {
          * ACIN reply, never in the middle of a battery transaction. */
         battery_mode=false;
         due=timer_ticks()+100;
+        /* Schedule only after the trailing ACIN. Leave the next fan
+         * deadline intact and bound discovery to 50 generations. */
+        if(illumination && published && !stopping && sample.generation<=50 &&
+           (sample.generation==1 || !(sample.generation%2))) {
+            resume_due=due;
+            f=lock();
+            probe=(struct smc_probe_result){.kind=sample.generation==1?SMC_PROBE_KEYBOARD:SMC_PROBE_ALS,
+                                            .state=SMC_PROBE_PENDING};
+            probe_stage=0;
+            due=timer_ticks()+1;
+            unlock(f);
+        }
         console_printf("pro121-power: generation=%u accepted=%u ac_start=%u ac_end=%u soc=%u voltage_uv=%u current_ua=%d remaining_uah=%u full_uah=%u error=%u\n",
             sample.generation,(uint64_t)published,(uint64_t)words[AC_BEGIN],(uint64_t)words[AC_END],
             (uint64_t)sample.relative_soc,sample.voltage_uv,sample.current_ua,
@@ -245,7 +259,7 @@ static bool probe_metadata_ok(void) {
     if(probe.kind==SMC_PROBE_KEYBOARD)
         return p[0]==2 && p[1]=='{' && p[2]=='l' && p[3]=='k' && p[4]=='b' && (p[5]&0x40);
     if(probe.kind==SMC_PROBE_ALS)
-        return (p[0]==6 || p[0]==10) && p[1]=='{' && p[2]=='a' && p[3]=='l' && p[4]=='v' && (p[5]&0x80);
+        return ((!illumination && p[0]==6) || p[0]==10) && p[1]=='{' && p[2]=='a' && p[3]=='l' && p[4]=='v' && (p[5]&0x80);
     if(probe.kind==SMC_PROBE_FAN_MODE)return metadata(p,2,"ui16");
     return metadata(p,2,"fpe2");
 }
@@ -470,7 +484,31 @@ static void step(void) {
     if(keyboard_trial.state==SMC_KEYBOARD_PENDING &&
        (transport.phase==SMC_IDLE || transport.phase==SMC_DONE)) { keyboard_step();return; }
 #endif
-    if(probe.state==SMC_PROBE_PENDING && (probe_stage || transport.phase==SMC_IDLE || transport.phase==SMC_DONE)) { probe_step();return; }
+    /* A metadata transaction can span worker slices before probe_stage
+     * changes. Never let the fan or battery decoder consume that reply. */
+    if(probe.state==SMC_PROBE_PENDING && (probe_inflight || transaction_boundary())) {
+        probe_inflight=true;
+        probe_step();
+        if(probe.state!=SMC_PROBE_PENDING) {
+            probe_inflight=false;
+            if(illumination) {
+                const uint8_t *m=probe.metadata;
+                console_printf("pro121-light: generation=%u key=%s state=%u size=%u type=%x flags=%x valid=%u raw=%u word2=%u word4=%u word6=%u word8=%u us=%u error=%u\n",
+                    battery_generation,probe.kind==SMC_PROBE_KEYBOARD?"LKSB":"ALV0",
+                    (uint64_t)probe.state,(uint64_t)m[0],
+                    ((uint64_t)m[1]<<24)|((uint64_t)m[2]<<16)|((uint64_t)m[3]<<8)|m[4],
+                    (uint64_t)m[5],(uint64_t)probe.als_valid,(uint64_t)probe.alv0_raw_level,
+                    ((uint64_t)probe.value[2]<<8)|probe.value[3],
+                    ((uint64_t)probe.value[4]<<8)|probe.value[5],
+                    ((uint64_t)probe.value[6]<<8)|probe.value[7],
+                    ((uint64_t)probe.value[8]<<8)|probe.value[9],
+                    probe.sampled_us,(uint64_t)probe.error);
+                due=resume_due;
+                if(probe.kind==SMC_PROBE_ALS && !probe.als_valid)illumination=false;
+            }
+        }
+        return;
+    }
     if(transaction_boundary()) {
         const char *key=battery_mode?battery_keys[battery_key].name:stage<2?"FNum":(stage==3 || stage==5)?"F1Ac":"F0Ac";
         bool info=battery_mode?battery_metadata:stage==0 || stage==2 || stage==3;
@@ -550,7 +588,11 @@ static void smc_start(bool read_battery,bool with_power) {
     if(!battery_mode)smc_print_status();
 }
 void smc_init(void) { smc_start(false,false); }
-void smc_pro121_power_init(void) { smc_start(false,true); }
+void smc_pro121_power_init(bool read_light) {
+    if(initialized)return;
+    illumination=read_light;
+    smc_start(false,true);
+}
 void smc_battery_init(void) { smc_start(true,false); }
 void smc_battery_status(struct battery_service_status *out) {
     if(out) { uint64_t f=lock();battery_cache_read(&battery,timer_monotonic_us(),out);unlock(f); }
