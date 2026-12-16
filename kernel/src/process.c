@@ -6088,6 +6088,7 @@ static int64_t process_file_open_write_raw(struct process *process, const char *
 
     if(exists && (flags & SRV_OPEN_CREATE) && (flags & SRV_OPEN_EXCL)) return SRV_ERR_EXIST;
     if(exists && node->type==VFS_NODE_DIRECTORY) return SRV_ERR_ISDIR;
+    if(exists && node->immutable && (flags&SRV_OPEN_WRITE)) return SRV_ERR_ACCES;
     if (!exists && (flags & SRV_OPEN_CREATE) == 0) return SRV_ERR_NOENT;
 
     if (exists && !content_find(path) && !vfs_read_all(node, &old_data, &old_size)) {

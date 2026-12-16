@@ -14,7 +14,7 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output',type=Path,default=ROOT/'build/review/exfat-io-stack')
 p.add_argument('--pass-count',type=int,choices=[2,3],default=3)
 a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
-sources=['tools/test_exfat_io_stack.c','kernel/src/fs/exfat.c','kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/vfs.c','kernel/src/autotest_storage.c']
+sources=['tools/test_exfat_io_stack.c','kernel/src/fs/exfat.c','kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/fs/fat.c', 'kernel/src/vfs.c','kernel/src/autotest_storage.c']
 deps=sources+['kernel/src/fs/exfat_stream.inc','kernel/src/block.c','kernel/src/block_claim.c','tools/exfat_host_driver.c','tools/test_exfat_io_stack.py']
 source_hash={n:hashlib.sha256((ROOT/n).read_bytes()).hexdigest() for n in deps}
 variants=[('before',['-DSRVROS_EXFAT_BITMAP_CLUSTER_READS','-DSRVROS_EXFAT_FAT_WINDOW_OFF','-DSRVROS_EXFAT_PREFIX_CACHE_ON']),('bitmap',['-DSRVROS_EXFAT_FAT_WINDOW_OFF','-DSRVROS_EXFAT_PREFIX_CACHE_ON']),('current',[])][:a.pass_count]

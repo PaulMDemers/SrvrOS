@@ -32,6 +32,7 @@ struct fs_driver {
     const char *name;
     uint32_t filesystem; /* Stable SRV_MOUNT_* snapshot ID. */
     unsigned slots;
+    bool removable_writes; /* Explicit opt-in before USB write enablement. */
     bool (*volume)(unsigned slot,struct fs_volume *out);
     enum fs_probe_result (*probe)(struct block_device *);
     /* Optional backup recognition for operator requests only. */

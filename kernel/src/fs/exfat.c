@@ -4816,7 +4816,7 @@ static const struct fs_stream_ops exfat_streams={
     .sync=exfat_stream_sync, .close=exfat_stream_close, .busy=exfat_stream_busy
 };
 const struct fs_driver exfat_driver={
-    .name="exfat", .filesystem=SRV_MOUNT_EXFAT, .slots=EXFAT_MAX_VOLUMES,
+    .name="exfat", .removable_writes=true, .filesystem=SRV_MOUNT_EXFAT, .slots=EXFAT_MAX_VOLUMES,
     .volume=exfat_volume_at, .probe=exfat_probe, .mount=exfat_admit,
     .recognize_backup=exfat_recognize_backup, .check_print=exfat_check_print,
     .mount_image=exfat_mount_image, .unmount=exfat_unmount, .statfs=exfat_statfs,
