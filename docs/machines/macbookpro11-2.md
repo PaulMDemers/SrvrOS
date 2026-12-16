@@ -944,6 +944,26 @@ recipe now also requires two stable samples through the existing supervisor
 `python3 tools/pro112_opregion.py SESSION` on the four logs. Skipped
 mailboxes are unknown. Even a full Air idle-field match grants no ownership.
 
+Native `5203b820d12c1ffc` from 45cd8a96c, `retina-n18w7t2w`,
+session `session-000662c7a8190d50-00`. Automatic return verified. Both
+13-word observations (111 and 102 us) matched, version 0x02000000,
+mailbox mask 0x1f and six zero status fields. All three cache checks
+passed, both direct-map views closed, no new firmware mapping. Four
+request/ack pairs were zero, all eight GT mappings retired. RAM-only
+rollback verified 6,146 words and returned all 5,175 cleared frames.
+No engine reads, GPU writes, forcewake request or ownership grant.
+All four logs matched on replay, 111 prior files intact. Hub child
+descriptor failures on ports 1 and 2 recurred. Clean exFAT, Ubuntu
+first, both one-shot selectors empty, recovery b9104e58fb899f42 verified.
+
+The Air's firmware idle fields match, but its display route does not.
+Of the 26 controls in `hsw_wake_route`, the Pro snapshot covers four.
+Pro/Air values differ at 0x7f008 (0xc0000008/0xc0000018), 0x6f400
+(0x82010006/0x82200000) and 0x70180 (0x98000400/0x98004400).
+Cursor A control is zero on both. Capture all 26 controls twice with
+the shared well guards before defining a Pro-specific route check.
+Keep engine inspection gated on a separate bounded wake transaction.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
