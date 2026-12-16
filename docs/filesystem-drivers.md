@@ -1,7 +1,7 @@
 # Filesystem drivers
 
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
-The registry includes exFAT and FAT12, FAT16 and FAT32. Lookup, directory enumeration and
+The registry includes exFAT, FAT12, FAT16, FAT32 and ext2. Lookup, directory enumeration and
 ordinary reads still use VFS nodes. User programs keep their syscall numbers,
 stream tokens, mount snapshot layout and paths.
 
@@ -43,6 +43,53 @@ Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
 the workspace owner's sync, unmount and write-disable sequence. Use
 `workspace mount UUID` to activate a workspace.
 
+## Read-only ext2 media
+
+Use automatic detection or name the driver explicitly. For example, on a
+device containing an ext2 filesystem, run
+
+```text
+mount ext2 usb0 /vol
+df /vol
+ls /vol
+cat /vol/README
+unmount /vol
+```
+
+Both normal and removable mounts are read-only, including on write-enabled
+devices. A request for `mount -w ext2` fails. The driver provides no mutation,
+repair, stream, boot-image or workspace hooks. The mount snapshot reports
+`SRV_MOUNT_EXT2` and `SRV_MOUNT_READONLY`. Free blocks come from the volume
+and available blocks are zero.
+
+The driver accepts clean revision 0 and 1 filesystems with 1, 2 or 4 KiB
+blocks. See the [ext2 layout reference](https://cdn.kernel.org/doc/html/latest/filesystems/ext2.html)
+for the on-disk structures. It reads regular files, nested directories, hard-linked names
+and sparse files using direct, single-indirect and double-indirect blocks.
+Names are case-sensitive. The VFS presents synthetic read-only metadata,
+including separate VFS nodes for names sharing an ext2 inode. It does not
+import Linux permissions, ownership, timestamps or extended attributes.
+
+Admission checks group layout, allocation bitmaps for referenced objects,
+block ownership, directory records, parent links and link counts before
+publishing the tree. A failed read or inconsistent tree aborts the mount.
+These checks cover reachable entries and do not replace an offline
+`e2fsck`. The driver declines journaled filesystems, extents, unsupported
+features, indexed directory inodes, external attribute blocks, symbolic
+links, special files and names containing control bytes. Encountering any
+of these in the reachable tree refuses the entire mount.
+
+Each mount supports at most 1,024 block groups, 4,096 nodes, 16 MiB of
+directory data, 1,048,576 mapped logical blocks including holes and 64 MiB
+per file. The mountpoint must fit in 159 bytes and complete paths must fit
+in 1,023 bytes. The four-volume budget is shared across all drivers.
+
+Run `tools/host-env.sh make test-ext2` with e2fsprogs installed. The tests
+build disposable filesystems, verify them with `e2fsck -fn`, then check
+readback, error cleanup and unchanged disk hashes. With a staged ISO tree,
+run `tools/host-env.sh python3 tools/ext2_volume_smoke.py` to exercise a
+write-enabled USB device with an exFAT system in QEMU.
+
 ## FAT media
 
 Use `mount usb0 /vol` for automatic selection or specify `fat12`, `fat16` or
@@ -78,7 +125,7 @@ Allocation counts come from the retained table. On read-only mounts `df`
 reports zero available blocks. Driver-specific `fsck` and stream
 handles are unavailable. Use VFS whole-file reads such as `cat`.
 
-The shared four-volume budget includes exFAT. Each FAT volume supports up to
+The shared four-volume budget includes exFAT and ext2. Each FAT volume supports up to
 4,096 nodes including its root, 65,536 scanned directory slots, a 16 MiB
 allocation table and 64 KiB clusters. Whole-file reads are limited to 64 MiB
 and available heap. A mountpoint must fit 159 bytes, a component 255 bytes and

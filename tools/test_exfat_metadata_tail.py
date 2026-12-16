@@ -32,7 +32,7 @@ def main():
     if not fsck:
         parser.error("exfatprogs fsck.exfat is required")
     sources = ["tools/exfat_host_driver.c", "kernel/src/fs/exfat.c",
-               "kernel/src/fs/filesystem.c", "kernel/src/fs/registry.c", "kernel/src/fs/fat.c", "kernel/src/vfs.c", "kernel/src/autotest_storage.c"]
+               "kernel/src/fs/filesystem.c", "kernel/src/fs/registry.c", "kernel/src/fs/fat.c", "kernel/src/fs/ext2.c", "kernel/src/vfs.c", "kernel/src/autotest_storage.c"]
     dependencies = sources + ["tools/test_exfat_metadata_tail.c", "tools/test_exfat_metadata_tail.py",
         "tools/test_populated_save.py", "kernel/src/fs/exfat_stream.inc","kernel/src/fs/sidecar_audit.inc"]
     source_hashes = {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
