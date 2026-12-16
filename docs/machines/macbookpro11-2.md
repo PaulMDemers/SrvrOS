@@ -729,6 +729,18 @@ The CPU shadow path completed 917 frames with zero faults and released
 5,175 pages cleanly. All 72 prior workspace files were unchanged.
 Ubuntu remained first with no pending boot, recovery verified and exFAT clean.
 
+#### Graphics DRHD read-only scope · December 16
+
+Keep the tested Pro base and matched submodules. Reviewed main through
+`0ec80b77f` (FAT changes) and open work including #567 and #627.
+Reuse the Air read-only VMM, two fresh gates, serializer and host
+decoder in an isolated Retina image. Require the Pro topology, cache,
+firmware and managed-root evidence on this boot. Read only graphics
+DRHD0 VER, CAP, ECAP, GSTS and RTADDR twice with the existing brackets.
+No DRHD1 access, writes, root dereference, GPU programming or ownership.
+Verify both retirements and the same-session evidence independently.
+Keep the Air profile, ordinary kernels and recovery unchanged.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
