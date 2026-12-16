@@ -18,7 +18,7 @@
 #include <srvros/e1000.h>
 #include <srvros/ehci.h>
 #include <srvros/elf.h>
-#include <srvros/exfat.h>
+#include <srvros/fs_driver.h>
 #include <srvros/heap.h>
 #include <srvros/semaphore.h>
 #include <srvros/acpi_work_test.h>
@@ -593,7 +593,8 @@ static void render_stress(void) {
 }
 
 static void print_help(void) {
-    console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block mount unmount usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
+    console_write("commands: help clear bootinfo hwdiag dmesg mem memstat ticks renderstat renderbench [serial] renderstress fpustress latency [reset|off] heap workers semaphoretest acpiworktest scitest [arm|status|stop] block filesystems mount unmount df sync usbmedia eject workspace fsck pci gpu spi spiregs acpiinput xhci xhcireset <slot> <dci> xhciintrcheck <1..255> xhciep0check <1..255> xhciep0 <1..255> xhcislot <1..255> xhcistop xhcireclaim audio [test|stop|speakers|headphones] thermal smc smc-probe smc-keyboard-trial smc-fan-trial power charger-policy sdhci camera net ps bg kill echo ls [dir] cat write elf run [args]\n");
+    console_write("storage: mount [[type|auto] device /path] | unmount /path | df [path] | fsck [/path] | sync\n");
     console_write("workspace: status | mount <UUID> | shell | sync | unmount\n");
     console_write("desktop home: open the desktop on mounted Home; Ctrl+Alt+Esc exits\n");
     console_write("desktop battery: ordinary Home session with opt-in battery monitoring; Ctrl+Alt+Esc exits\n");
@@ -634,6 +635,8 @@ static void command_bootinfo(void) {
     block_print_status();
 }
 
+static void storage_command(const char *command,char *args);
+
 static void command_hwdiag(void) {
     console_write("hwdiag: begin\n");
     console_write("== bootinfo ==\n");
@@ -653,9 +656,10 @@ static void command_hwdiag(void) {
     e1000_print_status();
     net_print_status();
     console_write("== mounts ==\n");
-    exfat_print_mounts();
+    storage_command("mount",NULL);
     console_write("== fsck ==\n");
-    exfat_check_print("/fat");
+    char root[]="/fat";
+    storage_command("fsck",root);
     console_write("== processes ==\n");
     command_ps();
     console_write("== dmesg tail ==\n");
@@ -903,43 +907,6 @@ static void command_pci(void) {
     }
 }
 
-static void command_mount(char *args) {
-    if (args == NULL || args[0] == '\0') {
-        exfat_print_mounts();
-        return;
-    }
-
-    char *cursor = args;
-    char *first = next_token(&cursor);
-    char *device_name = NULL;
-    char *mountpoint = NULL;
-
-    if (first != NULL && streq(first, "exfat")) {
-        device_name = next_token(&cursor);
-        mountpoint = next_token(&cursor);
-    } else {
-        device_name = first;
-        mountpoint = next_token(&cursor);
-    }
-
-    if (device_name == NULL || mountpoint == NULL) {
-        console_write("usage: mount [exfat] <block-device> /mountpoint\n");
-        return;
-    }
-
-    struct block_device *device = block_find(device_name);
-    if (device == NULL) {
-        console_printf("mount: no such block device: %s\n", device_name);
-        return;
-    }
-
-    if (!fs_mount_block(fs_driver_named("exfat"), mountpoint, device, FS_NORMAL)) {
-        console_write("mount: failed\n");
-        return;
-    }
-    console_printf("mount: %s on %s type=exfat\n", device_name, mountpoint);
-}
-
 static void command_unmount(const char *mountpoint) {
     if (mountpoint == NULL || mountpoint[0] == '\0') {
         console_write("usage: unmount /mountpoint\n");
@@ -1128,6 +1095,97 @@ static void monitor_fs_end(struct monitor_fs_scope scope) {
     if(scope.held) scheduler_io_end();
     if(scope.flags & (1ull<<9)) __asm__ volatile("sti" : : : "memory");
 }
+/* The storage owner pins the enumerated mount and its borrowed strings
+ * through printing, checking and any intervening device service windows. */
+static void storage_list(const char *command,const char *path) {
+    bool check=streq(command,"fsck"), space=streq(command,"df");
+    char resolved[SRV_PATH_MAX];
+    if(space && path && !vfs_namespace_system_resolve(path,resolved,sizeof resolved)) {
+        console_write("df: invalid path\n");
+        return;
+    }
+    if(space && path) path=resolved;
+    unsigned shown=0;
+    for(unsigned i=0;;i++) {
+        struct fs_volume v;
+        const struct fs_driver *d=fs_mount_at(i,&v);
+        if(!d) break;
+        if(path && !(space ? fs_same_mount(path,v.path) : streq(path,v.path))) continue;
+        shown++;
+        if(check) {
+            console_printf("fsck: %s type=%s\n",v.path,d->name);
+            if(d->check_print) d->check_print(v.path);
+            else console_printf("fsck: unsupported for %s\n",d->name);
+        } else if(space) {
+            struct fs_info info;
+            if(!fs_statfs(v.path,&info)) {
+                console_printf("df: statistics unavailable for %s\n",v.path);
+                continue;
+            }
+            console_printf("df: %s type=%s device=%s mode=%s blocks=%u available=%u block_size=%u\n",
+                v.path,d->name,v.source,v.writable?"rw":"ro",info.blocks,info.blocks_available,info.block_size);
+        } else {
+            console_printf("%s: %s device=%s",d->name,v.path,v.source);
+            if(v.allocation_unit) console_printf(" files=%u cluster=%u",v.files,v.allocation_unit);
+            console_printf(" write=%s\n",v.writable?"yes":"no");
+        }
+    }
+    if(!shown) console_printf("%s: %s\n",command,path?"not mounted":"no mounts");
+}
+
+static void command_mount(char *args) {
+    char *first=next_token(&args);
+    if(!first) { storage_list("mount",NULL);return; }
+    char *second=next_token(&args), *third=next_token(&args);
+    const char *type=third && !streq(first,"auto") ? first : NULL;
+    const char *name=third ? second : first;
+    const char *path=third ? third : second;
+    if(!path || path[0]!='/' || next_token(&args)) {
+        console_write("usage: mount [type|auto] <block-device> /mountpoint\n");
+        return;
+    }
+    if(type && !fs_driver_named(type)) {
+        console_printf("mount: unknown filesystem: %s\n",type);
+        return;
+    }
+    struct block_device *device=block_find(name);
+    if(!device) {
+        console_printf("mount: no such block device: %s\n",name);
+        return;
+    }
+    char resolved[SRV_PATH_MAX];
+    if(!vfs_namespace_system_resolve(path,resolved,sizeof resolved) || !streq(path,resolved)) {
+        console_write("mount: failed: invalid or projected path\n");
+        return;
+    }
+    const struct fs_driver *d=fs_mount_request(type,path,device);
+    if(!d) { console_write("mount: failed\n");return; }
+    console_printf("mount: %s on %s type=%s mode=%s\n",name,path,d->name,fs_is_writable(path)?"rw":"ro");
+}
+
+static void storage_command(const char *command,char *args) {
+    struct monitor_fs_scope scope=monitor_fs_begin();
+    if(!scope.held) console_write("filesystem: storage admission failed\n");
+    else if(streq(command,"mount")) command_mount(args);
+    else {
+        char *path=next_token(&args);
+        if(next_token(&args) || (path && (streq(command,"filesystems") || streq(command,"sync"))))
+            console_printf("%s: unexpected argument\n",command);
+        else if(streq(command,"filesystems")) {
+            for(unsigned i=0;fs_drivers[i];i++) {
+                const struct fs_driver *d=fs_drivers[i];
+                console_printf("filesystem: %s probe=%s check=%s\n",d->name,d->probe?"yes":"no",d->check_print?"yes":"no");
+            }
+        } else if(streq(command,"sync")) {
+            int64_t files=process_file_sync_all();
+            bool devices=block_flush_all();
+            console_write(files>=0 && devices?"sync: complete\n":"sync: failed\n");
+        } else if(streq(command,"unmount")) command_unmount(path);
+        else storage_list(command,path);
+    }
+    monitor_fs_end(scope);
+}
+
 static void monitor_file_command(const char *command,char *args) {
     struct monitor_fs_scope scope=monitor_fs_begin();
     if(!scope.held) console_write("filesystem: storage admission failed\n");
@@ -1390,10 +1448,9 @@ static void run_command(char *line) {
         usb_media_print();
     } else if (streq(command,"eject")) {
         console_write(args && usb_media_eject(args)?"eject: queued\n":"eject: unknown USB volume\n");
-    } else if (streq(command, "mount")) {
-        command_mount(args);
-    } else if (streq(command, "unmount")) {
-        command_unmount(args);
+    } else if (streq(command,"mount") || streq(command,"unmount") || streq(command,"filesystems") ||
+               streq(command,"df") || streq(command,"sync") || streq(command,"fsck")) {
+        storage_command(command,args);
     } else if (streq(command, "workspace")) {
         command_workspace(args);
     } else if (streq(command, "desktop")) {
@@ -1404,8 +1461,6 @@ static void run_command(char *line) {
         monitor_poweroff();
     } else if (streq(command, "reboot")) {
         monitor_restart();
-    } else if (streq(command, "fsck")) {
-        exfat_check_print(args);
     } else if (streq(command, "pci")) {
         command_pci();
     } else if (streq(command, "virtio")) {

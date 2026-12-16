@@ -1,4 +1,5 @@
 #include <srvros/fs_driver.h>
+#include <srvros/block.h>
 #include <srvros/mount_snapshot.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/vfs.h>
@@ -32,7 +33,7 @@ const struct fs_driver *fs_driver_named(const char *name) {
     return NULL;
 }
 
-const struct fs_driver *fs_probe(struct block_device *device) {
+static const struct fs_driver *probe(struct block_device *device,bool recovery) {
     if(!device) return NULL;
     const struct fs_driver *match=NULL;
     for(unsigned i=0;fs_drivers[i];i++) {
@@ -43,11 +44,37 @@ const struct fs_driver *fs_probe(struct block_device *device) {
         if(result!=FS_MATCH || match) return NULL;
         match=d;
     }
+    /* Preserve manual read-only recovery from a damaged primary. A failed
+     * read or ambiguous primary match has already returned above. */
+    if(!match && recovery) for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_driver *d=fs_drivers[i];
+        if(!d->mount || !d->recognize_backup || !d->recognize_backup(device)) continue;
+        if(match) return NULL;
+        match=d;
+    }
     return match;
 }
 
-static bool can_mount(const struct fs_driver *driver,const char *path) {
-    if(!driver || !path || path[0]!='/' || !path[1]) return false;
+const struct fs_driver *fs_probe(struct block_device *device) {
+    return probe(device,false);
+}
+
+const struct fs_driver *fs_mount_at(unsigned index,struct fs_volume *volume) {
+    if(!volume) return NULL;
+    for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_driver *d=fs_drivers[i];
+        for(unsigned j=0;j<d->slots;j++) {
+            struct fs_volume v;
+            if(!d->volume(j,&v) || !v.ready) continue;
+            if(!index) { *volume=v;return d; }
+            index--;
+        }
+    }
+    return NULL;
+}
+
+static bool mountpoint_free(const char *path) {
+    if(!path || path[0]!='/' || !path[1]) return false;
     unsigned start=1;
     for(unsigned i=1;;i++) {
         if(i>=SRV_PATH_MAX) return false;
@@ -57,22 +84,33 @@ static bool can_mount(const struct fs_driver *driver,const char *path) {
         if(!path[i]) break;
         start=i+1;
     }
-    bool registered=false;
     for(unsigned i=0;fs_drivers[i];i++) {
         const struct fs_driver *d=fs_drivers[i];
-        if(d==driver) registered=true;
         for(unsigned j=0;j<d->slots;j++) {
             struct fs_volume v;
             if(d->volume(j,&v) && (under(path,v.path) || under(v.path,path))) return false;
         }
     }
-    return registered;
+    return true;
+}
+
+static bool can_mount(const struct fs_driver *driver,const char *path) {
+    if(!driver) return false;
+    for(unsigned i=0;fs_drivers[i];i++)
+        if(fs_drivers[i]==driver) return mountpoint_free(path);
+    return false;
 }
 
 bool fs_mount_block(const struct fs_driver *d,const char *path,struct block_device *device,
                     enum fs_admission policy) {
     return device && (unsigned)policy<=FS_REMOVABLE && can_mount(d,path) &&
            d->mount && d->mount(path,device,policy);
+}
+
+const struct fs_driver *fs_mount_request(const char *type,const char *path,struct block_device *device) {
+    if(!device || !mountpoint_free(path) || !block_claim_available(device,NULL)) return NULL;
+    const struct fs_driver *d=type ? fs_driver_named(type) : probe(device,true);
+    return fs_mount_block(d,path,device,FS_NORMAL) ? d : NULL;
 }
 
 bool fs_mount_image(const struct fs_driver *d,const char *path,const uint8_t *image,uint64_t size) {
@@ -231,14 +269,12 @@ int64_t fs_mount_snapshot(struct srv_mount_snapshot *out,uint64_t uid,uint64_t g
     if(!fs_scope_enter(&scope)) return SRV_ERR_AGAIN;
     int64_t result=SRV_ERR_OVERFLOW;
     if(!snapshot_add(out,"/","/",NULL,0)) goto done;
-    for(unsigned i=0;fs_drivers[i];i++) {
-        const struct fs_driver *d=fs_drivers[i];
-        for(unsigned j=0;j<d->slots;j++) {
-            struct binding b={.driver=d,.slot=j};
-            if(!d->volume(j,&b.volume) || !b.volume.ready ||
-               vfs_check_access(b.volume.path,uid,gid,5u)<0) continue;
-            if(!snapshot_add(out,b.volume.path,"/",&b,0)) goto done;
-        }
+    for(unsigned i=0;;i++) {
+        struct binding b={0};
+        b.driver=fs_mount_at(i,&b.volume);
+        if(!b.driver) break;
+        if(vfs_check_access(b.volume.path,uid,gid,5u)<0) continue;
+        if(!snapshot_add(out,b.volume.path,"/",&b,0)) goto done;
     }
     for(unsigned i=0;;i++) {
         char path[SRV_PATH_MAX];

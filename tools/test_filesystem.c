@@ -15,8 +15,8 @@ static bool persist(const char *path,const struct vfs_metadata *metadata) {
     return allow(path) && metadata->uid==4;
 }
 static struct fs_volume volumes[]={
-    {"/vol","one",true,true}, {"/volume","two",true,true},
-    {"/pending","three",false,false}, {"/ro","four",true,false}
+    {"/vol","one",true,true,0,0}, {"/volume","two",true,true,0,0},
+    {"/pending","three",false,false,0,0}, {"/ro","four",true,false,0,0}
 };
 static bool volume(unsigned i,struct fs_volume *out) {
     assert(i<4);
@@ -25,18 +25,27 @@ static bool volume(unsigned i,struct fs_volume *out) {
 }
 static bool other_volume(unsigned i,struct fs_volume *out) {
     assert(!i);
-    *out=(struct fs_volume){"/other/fs","other",true,true};
+    *out=(struct fs_volume){"/other/fs","other",true,true,0,0};
     return true;
 }
 static struct block_device device;
 static enum fs_probe_result a,b;
-static unsigned mounts,writes,renames;
-static enum fs_probe_result first(struct block_device *d) { assert(d==&device);return a; }
+static unsigned mounts,writes,renames,probes,backups;
+static bool claimed;
+bool block_claim_available(struct block_device *d,struct block_device *except) {
+    assert(d==&device && !except);
+    return !claimed;
+}
+static bool backup(struct block_device *d) {
+    assert(d==&device);backups++;
+    return true;
+}
+static enum fs_probe_result first(struct block_device *d) { assert(d==&device);probes++;return a; }
 static enum fs_probe_result second(struct block_device *d) { assert(d==&device);return b; }
 static bool mount_fixture(const char *path,struct block_device *d,enum fs_admission policy) {
     assert(!strcmp(path,"/new") && d==&device);
     mounts++;
-    return policy==FS_CLEAN;
+    return policy==FS_CLEAN || policy==FS_NORMAL;
 }
 static bool write_fixture(const char *path,const uint8_t *data,uint64_t n,uint64_t mode,
                           uint64_t uid,uint64_t gid,bool *retryable) {
@@ -64,7 +73,7 @@ static const struct fs_driver alpha={
 };
 static const struct fs_driver beta={
     .name="beta",.slots=1,.volume=other_volume,.probe=second,.mount=mount_fixture,
-    .streams=&streams
+    .recognize_backup=backup,.streams=&streams
 };
 const struct fs_driver *const fs_drivers[]={&alpha,&beta,NULL};
 
@@ -93,6 +102,23 @@ int main(void) {
     assert(!mounts);
     assert(!fs_mount_block(&alpha,"/new",&device,FS_AUTHENTICATED) && mounts==1);
     assert(fs_mount_block(&beta,"/new",&device,FS_CLEAN) && mounts==2);
+    struct fs_volume v;
+    assert(fs_mount_at(0,&v)==&alpha && !strcmp(v.source,"one"));
+    assert(fs_mount_at(2,&v)==&alpha && !strcmp(v.path,"/ro") && !v.writable);
+    assert(fs_mount_at(3,&v)==&beta && !strcmp(v.path,"/other/fs"));
+    assert(!fs_mount_at(4,&v) && !fs_mount_at(0,NULL));
+    probes=0;
+    claimed=true;assert(!fs_mount_request(NULL,"/new",&device));claimed=false;
+    assert(!fs_mount_request(NULL,"/pending",&device));
+    assert(!fs_mount_request("unknown","/new",&device));
+    assert(fs_mount_request("beta","/new",&device)==&beta && !probes);
+    assert(fs_mount_request(NULL,"/new",&device)==&alpha && probes==1);
+    b=FS_MATCH;assert(!fs_mount_request(NULL,"/new",&device));
+    b=FS_PROBE_ERROR;assert(!fs_mount_request(NULL,"/new",&device));
+    assert(!backups && mounts==4);
+    a=b=FS_NO_MATCH;
+    assert(!fs_probe(&device) && !backups);
+    assert(fs_mount_request(NULL,"/new",&device)==&beta && backups==1);
     assert(fs_is_writable("/vol") && !fs_is_writable("/vol/x"));
     assert(!fs_is_writable("/pending") && !fs_same_mount("/pending","/pending/x"));
     assert(!fs_same_mount("/vol/x","/volume/x") && !fs_same_mount("/vol","/vol2"));
