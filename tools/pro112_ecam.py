@@ -24,14 +24,21 @@ def early(text, exit_text, session):
     return proof, stamp
 
 
-def verified_receipt(folder):
+def check_return(text, *, automatic_gt=False):
+    prefix = 'retina-trial: desktop returned='
+    events = [line for line in text.splitlines() if line.startswith((prefix, 'pro112-gt-auto:'))]
+    expected = ['pro112-gt-auto: desktop=0 saving=1', prefix+'0'] if automatic_gt else [prefix+'1']
+    require(events == expected, 'desktop return')
+
+
+def verified_receipt(folder, *, automatic_gt=False):
     boot = (folder/'boot.log').read_text()
     exit_text = (folder/'exit.log').read_text()
     receipt = (folder/'ecam.log').read_text()
     proof, stamp = early(receipt, exit_text, folder.name)
     require(boot.splitlines().count('pro112-ecam: state=3 adopted=1 invalidations=39936 vt_d_reads=0 gpu_writes=0') == 1,
             'missing PCI adoption')
-    require('retina-trial: desktop returned=1' in exit_text, 'desktop return')
+    check_return(exit_text, automatic_gt=automatic_gt)
     late = cache_proof(boot)
     fw = firmware(boot, completion=CACHE_DONE)['samples'][0]
     require(proof['end'] <= fw['pm_us'][0] and late['cpu_samples'][1]['context_us'][1] < stamp,

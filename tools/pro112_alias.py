@@ -75,10 +75,10 @@ def continuity(proof, early):
         require(actual == expected or (expected != 0 and actual == expected | 32), 'ECAM leaf changed')
 
 
-def verify(folder):
+def verify(folder, *, automatic_gt=False):
     boot = (folder/'boot.log').read_text()
     proof = census(boot)
-    early = pro112_ecam.verified_receipt(folder)
+    early = pro112_ecam.verified_receipt(folder, automatic_gt=automatic_gt)
     continuity(proof, early)
     cpu, second = cache_proof(boot)['cpu_samples']
     graph = inspect_graph(proof, cpu)

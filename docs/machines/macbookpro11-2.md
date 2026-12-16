@@ -915,6 +915,27 @@ and exit evidence. No periodic snapshot or scale change is required.
 Even stable zero values do not authorize engine access. Check the Pro's
 own ASLS and memory catalog before considering an OpRegion header read.
 
+Release `b2d52650d9cfdf7e` from 32069df1f, run `retina-xwpnkx26`,
+session `session-000662c772f54077-00`. Both VM cases passed. Both native
+phases took 48 us and read two zero request/ack pairs each. Eight
+mappings retired. ASLS 0x7ad18190 and SWSCI 0x8000 matched. The nominal
+8 KiB region fits in ACPI NVS [0x7ad14000,0x7ad53000). All three pages
+shared a single 2 MiB direct-map leaf with write-back policy. No prior
+aliases for the eight candidate GT pages. No engine reads or GPU writes.
+RAM pattern, restore and 5,175-page release passed. All four logs matched,
+107 prior files intact. The initial offline ECAM check incorrectly
+required a desktop exit. Replayed the unchanged logs with explicit
+automatic-mode validation. The two hub child descriptor failures recurred.
+Clean exFAT, Ubuntu first, no pending one-shot, recovery verified.
+
+### December 16 · Pro11,2 firmware readiness
+
+Continue #616 with the same pins, private GT image and automatic return.
+Add the shared Intel OpRegion observer behind exact Pro endpoint, catalog,
+direct-map and cache checks. Read only fixed header and advertised status
+words twice. No mailbox call, additional firmware mapping, forcewake,
+engine access or hardware writes. Verify replay against the GT evidence.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

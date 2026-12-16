@@ -1,9 +1,23 @@
 import unittest
 
 from pro112_gt import observations
+from pro112_ecam import check_return
 
 
 class GT(unittest.TestCase):
+    def test_unattended_exit(self):
+        marker = 'pro112-gt-auto: desktop=0 saving=1\n'
+        skipped = 'retina-trial: desktop returned=0\n'
+        attended = 'retina-trial: desktop returned=1\n'
+        check_return(attended)
+        check_return(marker+skipped, automatic_gt=True)
+        for log in (skipped, marker+skipped, marker+attended):
+            with self.assertRaises(ValueError):
+                check_return(log)
+        for log in (skipped, attended, marker+attended, skipped+marker, marker*2+skipped):
+            with self.assertRaises(ValueError):
+                check_return(log, automatic_gt=True)
+
     def test_observations(self):
         sample = ('pro112-gt: phase={} status=1 maps=4 reads=4 request=0x0000000000000000 '
                   'ack=0x0000000000000000 asls=0x000000007fa00190 swsci=0x0000000000008000 '

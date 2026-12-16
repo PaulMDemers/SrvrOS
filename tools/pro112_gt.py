@@ -47,7 +47,7 @@ def observations(boot, final, catalog):
 
 
 def verify(folder):
-    pro112_sample.verify(folder, qualification=True)
+    pro112_sample.verify(folder, qualification=True, automatic_gt=True)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     lease = pro112_lease.verify(boot, final, automatic=True)
     base = lease['base']

@@ -13,8 +13,9 @@ DONE = 'pro112-sample: attempted=1 complete=1 unit=0 target_writes=0'
 DRY = 'pro112-series: attempted=1 complete=1 target_reads=0 target_writes=0'
 
 
-def verify(folder, *, qualification=False):
-    baseline = pro112_alias.verify(folder)
+def verify(folder, *, qualification=False, automatic_gt=False):
+    require(not automatic_gt or qualification, "GT requires no-read qualification")
+    baseline = pro112_alias.verify(folder, automatic_gt=automatic_gt)
     boot = (folder/'boot.log').read_text()
     require(not baseline['drhd_aliases']['0xfed90000'], 'prior graphics alias')
     require([x for x in boot.splitlines() if x.startswith(('pro112-sample:', 'pro112-series:'))]
