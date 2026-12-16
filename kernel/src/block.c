@@ -175,6 +175,7 @@ static bool partition_write(struct block_device *device, uint64_t offset, const 
 void block_init(void) {
     device_count = 0;
     partition_count = 0;
+    for (unsigned i=0;i<BLOCK_MAX_PARTITIONS;i++) partition_devices[i].parent=NULL;
     cache_clock = 0;
     cache_hits = 0;
     cache_misses = 0;
@@ -192,6 +193,18 @@ void block_init(void) {
         (uint64_t)BLOCK_CACHE_ENTRIES);
 }
 
+static unsigned free_device_slot(void) {
+    unsigned i=0;
+    while (i<BLOCK_MAX_DEVICES && devices[i].used) i++;
+    return i;
+}
+
+static unsigned free_partition_slot(void) {
+    unsigned i=0;
+    while (i<BLOCK_MAX_PARTITIONS && partition_devices[i].parent) i++;
+    return i;
+}
+
 struct block_device *block_register_memory(const char *name,
     const uint8_t *data,
     uint64_t size,
@@ -204,7 +217,7 @@ struct block_device *block_register_memory(const char *name,
         return 0;
     }
 
-    uint64_t index = device_count;
+    uint64_t index = free_device_slot();
     memory_devices[index] = (struct memory_block_device) {
         .data = data,
         .size = size,
@@ -244,7 +257,8 @@ struct block_device *block_register(const char *name,
         return 0;
     }
 
-    uint64_t index = device_count++;
+    uint64_t index = free_device_slot();
+    device_count++;
     devices[index] = (struct block_device) {
         .used = true,
         .name = name,
@@ -258,7 +272,13 @@ struct block_device *block_register(const char *name,
 }
 
 struct block_device *block_device_at(uint64_t index) {
-    return index < device_count ? &devices[index] : NULL;
+    if (index>=device_count) return NULL;
+    for (unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
+        if (!devices[i].used) continue;
+        if (!index) return &devices[i];
+        index--;
+    }
+    return NULL;
 }
 
 struct block_device *block_parent(struct block_device *device) {
@@ -305,7 +325,7 @@ struct block_device *block_find(const char *name) {
         return 0;
     }
 
-    for (uint64_t i = 0; i < device_count; i++) {
+    for (uint64_t i = 0; i < BLOCK_MAX_DEVICES; i++) {
         if (devices[i].used && streq(devices[i].name, name)) {
             return &devices[i];
         }
@@ -421,14 +441,15 @@ static uint64_t gpt_scan(struct block_device *device, struct block_gpt_map *map,
 
     for (unsigned i = 0; i < used; i++) {
         if (views[i]) continue;
-        uint64_t slot = partition_count++;
+        uint64_t slot = free_partition_slot();
+        partition_count++;
         uint64_t blocks = ranges[i].last - ranges[i].first + 1;
         partition_devices[slot] = (struct partition_block_device){.parent = device,
             .offset = ranges[i].first * device->block_size, .size = blocks * device->block_size};
         make_partition_name(partition_names[slot], sizeof(partition_names[slot]), device->name, ranges[i].index);
         struct block_device *partition = block_register(partition_names[slot], device->block_size,
             blocks, partition_read, device->write ? partition_write : NULL, &partition_devices[slot]);
-        if (!partition) { partition_count--; return i; }
+        if (!partition) { partition_devices[slot].parent=NULL; partition_count--; return i; }
         partition->backing=device;partition->backing_offset=partition_devices[slot].offset;
         views[i] = partition;
         console_printf("block: registered GPT partition %s offset=%u size=%u\n", partition->name,
@@ -477,14 +498,14 @@ uint64_t block_register_mbr_partitions(struct block_device *device) {
     for(unsigned i=0;i<4 && partition_count<BLOCK_MAX_PARTITIONS;i++) {
         uint8_t type=mbr[446+i*16+4];
         if(!count[i] || type==5 || type==0xf || type==0x85) continue;
-        uint64_t slot=partition_count;
+        uint64_t slot=free_partition_slot();
         make_partition_name(partition_names[slot],sizeof(partition_names[slot]),device->name,i+1);
         if(block_find(partition_names[slot])) continue;
         partition_devices[slot]=(struct partition_block_device){.parent=device,
             .offset=first[i]*device->block_size,.size=count[i]*device->block_size};
         struct block_device *p=block_register(partition_names[slot],device->block_size,count[i],
             partition_read,device->write?partition_write:NULL,&partition_devices[slot]);
-        if(!p) break;
+        if(!p) {partition_devices[slot].parent=NULL;break;}
         p->backing=device;p->backing_offset=partition_devices[slot].offset;
         partition_count++; added++;
         console_printf("block: registered MBR partition %s offset=%u size=%u\n",p->name,
@@ -729,7 +750,7 @@ bool block_write(struct block_device *device, uint64_t offset, const void *buffe
 
 bool block_flush_all(void) {
     bool success = true;
-    for (uint64_t i = 0; i < device_count; i++) {
+    for (uint64_t i = 0; i < BLOCK_MAX_DEVICES; i++) {
         struct block_device *device = &devices[i];
         if (!device->used || device->write == NULL || device->read == partition_read) continue;
         if (!block_device_online(device) || device->flush == NULL || !device->flush(device)) success = false;
@@ -762,7 +783,7 @@ const uint8_t *block_memory_data(struct block_device *device, uint64_t *size_out
 
 void block_print_status(void) {
     console_printf("block: devices=%u\n", device_count);
-    for (uint64_t i = 0; i < device_count; i++) {
+    for (uint64_t i = 0; i < BLOCK_MAX_DEVICES; i++) {
         if (devices[i].used) {
             char fs_name[9];
             for (uint64_t j = 0; j < sizeof(fs_name); j++) {
@@ -791,4 +812,39 @@ void block_print_status(void) {
         cache_misses,
         cache_write_throughs,
         service_windows);
+}
+
+/* Never compact live descriptors. Owners of unrelated mounts retain their
+ * addresses. Discard cached aliases before reusing a detached disk's slots. */
+bool block_release_removable(struct block_device *root) {
+    uint64_t flags=irq_save();
+    bool found=false;
+    if (!root || !root->used || !root->offline || root->private_data ||
+        root->backing || !block_claims_retired(root)) goto done;
+    for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
+        struct block_device *d=&devices[i],*raw;
+        uint64_t offset;
+        if (!d->used) continue;
+        if (d==root) found=true;
+        else if (!block_raw_range(d,0,block_device_size(d),&raw,&offset) ||
+                 (raw==root && (d->read!=partition_read || d->backing!=root || !d->private_data))) {
+            found=false;
+            goto done;
+        }
+    }
+    if (!found) goto done;
+    block_forget(root);
+    for(unsigned i=0;i<BLOCK_MAX_DEVICES;i++) {
+        struct block_device *d=&devices[i];
+        if (!d->used || d->backing!=root) continue;
+        ((struct partition_block_device *)d->private_data)->parent=NULL;
+        *d=(struct block_device){0};
+        partition_count--;
+        device_count--;
+    }
+    *root=(struct block_device){0};
+    device_count--;
+done:
+    irq_restore(flags);
+    return found;
 }

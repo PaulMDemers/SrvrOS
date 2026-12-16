@@ -148,6 +148,8 @@ static void (*native_boundary_mmio_hook)(uint64_t,uint32_t);
 static void (*native_boundary_clock_hook)(void);
 static bool disable_auto,disable_wrong_slot,start_status_model;
 static struct xhci_device *control_model;
+static const uint8_t *mouse_descriptor;
+static unsigned mouse_protocol;
 static unsigned control_model_cc=1,control_model_stage=2;
 static uint32_t hub_model_status=3;
 static bool recovery_auto,recovery_bad_dequeue,recovery_wrong_slot,control_fail_clear;
@@ -241,7 +243,16 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         }
         uint64_t ptr=d->control_td[cc==1 || control_model_stage>=d->control_td_count?d->control_td_count-1u:control_model_stage];
         if(cc==6)context_write32(d->output_context,1,0,2);
-        if(d->hub_ports)for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=hub_model_status>>(i*8);
+        if(mouse_descriptor) {
+            if(request==USB_REQ_GET_DESCRIPTOR) {
+                assert(setup->parameter_low==0x22000681 && setup->parameter_high==(64u<<16));
+                memcpy(d->descriptor_buffer,mouse_descriptor,64);
+            } else {
+                assert(request==USB_REQ_SET_PROTOCOL && (setup->parameter_low&0xffff)==0x0b21);
+                assert(!setup->parameter_high);
+                mouse_protocol=setup->parameter_low>>16;
+            }
+        } else if(d->hub_ports)for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=hub_model_status>>(i*8);
         else {d->descriptor_buffer[0]=18;d->descriptor_buffer[1]=1;}
         xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){.parameter_low=(uint32_t)ptr,
             .parameter_high=ptr>>32,.status=cc<<24,
@@ -296,7 +307,10 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         assert(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL) && xhci.command_enqueue==index);
     }
     if (mode_device && offset==xhci.db_base+4 && value==1) {
-        if (!mode_doorbells) for (unsigned i=0;i<8;i++) mode_device->descriptor_buffer[i]=0x80+i;
+        if (mode_device->trackpad.report_type==4) {
+            if (!mode_doorbells) mode_device->descriptor_buffer[0]=2;
+            else assert(mode_device->descriptor_buffer[0]==2 && mode_device->descriptor_buffer[1]==1);
+        } else if (!mode_doorbells) for (unsigned i=0;i<8;i++) mode_device->descriptor_buffer[i]=0x80+i;
         else {
             assert(mode_device->descriptor_buffer[0]==1);
             for (unsigned i=1;i<8;i++) assert(mode_device->descriptor_buffer[i]==0x80+i);
@@ -446,7 +460,31 @@ static void reset_test(void) {
     xhci.page_size = 1;
 }
 
+static unsigned pro121_seen;
+static bool pro121_count_page(uint64_t pa,uint64_t n) {
+    assert(n==1 && pa>=(uint64_t)pool && pa<(uint64_t)pool+pool_used*PMM_FRAME_SIZE);
+    pro121_seen++;
+    return true;
+}
+static void test_pro121_pages(void) {
+    reset_test();
+    struct pci_device port={.device=20,.vendor_id=0x8086,.device_id=0x9cb1};
+    xhci.pci=&port;
+    xhci.controller_owned=xhci.operational=true;
+    xhci.hcs_params2=16u<<27;
+    assert(allocate_runtime_structures());
+    pro121_seen=0;
+    assert(pro121_xhci_pages(pro121_count_page) && pro121_seen==21);
+    xhci.devices[0].retired_interrupt_ring_phys=pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    xhci.devices[0].trackpad.buffer_phys=pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    pro121_seen=0;
+    assert(pro121_xhci_pages(pro121_count_page) && pro121_seen==23);
+    xhci.stopping=true;
+    assert(!pro121_xhci_pages(pro121_count_page));
+    reset_test();
+}
 static void test_scratchpads(void) {
+    test_pro121_pages();
     assert(required_scratchpads(0) == 0);
     assert(required_scratchpads(2u << 27) == 2);
     assert(required_scratchpads((1u << 21) | (3u << 27)) == 35);
@@ -732,7 +770,9 @@ void keyboard_inject_hid_report(const uint8_t report[8], struct keyboard_hid_sta
     if(!memcmp(report,(uint8_t[8]){0},8))keyboard_release_reports++;
 }
 void mouse_inject_event(int32_t x,int32_t y,uint8_t buttons) { (void)x;(void)y;(void)buttons; }
-void mouse_inject_usb(unsigned source,int32_t x,int32_t y,uint8_t buttons) {
+static int32_t last_usb_wx,last_usb_wy;
+void mouse_inject_usb(unsigned source,int32_t x,int32_t y,int32_t wx,int32_t wy,uint8_t buttons) {
+    last_usb_wx=wx;last_usb_wy=wy;
     usb_mouse_events++;last_usb_dx=x;last_usb_dy=y;last_usb_mouse=source;usb_mouse_buttons=buttons;
 }
 void mouse_cancel_usb(unsigned source) {last_usb_mouse=source;usb_mouse_buttons=0;usb_mouse_cancels++;}
@@ -1067,6 +1107,106 @@ static void test_storage_wait(void) {
     assert(xhci_storage_wait_policy(20000,&old));
     test_io_active=false;test_time_step=1000;
     puts("xhci-storage-wait: PASS fast path, delayed completion/HID, wake, bounded deadline, no retry and refusal fallback");
+}
+
+static void test_pro121_trackpad(void) {
+    reset_test();
+    uint8_t descriptor[4096]={0},config=0;
+    FILE *file=fopen("tools/fixtures/apple-05ac-0273-config.bin","rb");
+    assert(file && fread(descriptor,1,sizeof(descriptor),file)==141);
+    fclose(file);
+    struct xhci_device d={.present=true,.slot_id=1,.vendor_id=0x05ac,.product_id=0x0273,
+        .speed=1,.device_bcd=0x0622,.descriptor_buffer=descriptor,
+        .descriptor_buffer_phys=(uintptr_t)descriptor};
+    assert(parse_hid_input_config(&d,141,&config));
+    assert(d.hid_boot_keyboard && d.interface_number==1 && d.interrupt_dci==5);
+    xhci_set_trackpad_capture(false);
+    assert(!parse_trackpad_config(&d,141));
+    xhci_set_trackpad_capture(true);
+    xhci_set_trackpad_pointer(true);
+    assert(!parse_trackpad_config(&d,141));
+    xhci_set_trackpad_gestures(true);
+    xhci_set_trackpad_pointer(false);
+    assert(!parse_trackpad_config(&d,141)); /* capture plus gestures */
+    xhci_set_trackpad_capture(false);
+    assert(!parse_trackpad_config(&d,141)); /* gestures without pointing */
+    xhci_set_trackpad_pointer(true);
+    assert(parse_trackpad_config(&d,141) && d.trackpad.report_type==4);
+    xhci_set_trackpad_gestures(false);
+    assert(parse_trackpad_config(&d,141) && d.trackpad.report_type==4);
+    xhci_set_trackpad_pointer(false);
+    xhci_set_trackpad_capture(true);
+    d.device_bcd++; assert(!parse_trackpad_config(&d,141)); d.device_bcd--;
+    d.product_id++; assert(!parse_trackpad_config(&d,141)); d.product_id--;
+    for(unsigned n=0;n<141;n++) assert(!parse_trackpad_config(&d,n));
+    descriptor[79]=0x82; assert(!parse_trackpad_config(&d,141)); descriptor[79]=0x83;
+    assert(parse_trackpad_config(&d,141));
+    assert(d.trackpad.report_type==4 && d.trackpad.dci==7 && d.trackpad.interval==1);
+    for(unsigned fail=0;fail<3;fail++) {
+        struct xhci_trb ring[64]={0},events[64]={0};
+        d.control_failed=d.control_pending=d.ep0_quarantined=false;
+        d.ep0_ring=ring; d.ep0_ring_phys=0x9000; d.ep0_enqueue=0; d.ep0_cycle=true;
+        xhci.db_base=0x1000; xhci.rt_base=0x2000; xhci.event_ring=events;
+        xhci.event_cycle=true; xhci.event_dequeue=0;
+        for(unsigned i=0;i<2;i++) events[i]=(struct xhci_trb){.parameter_low=0x9020+48*i,
+            .status=((fail==i+1)?6u:1u)<<24,.control=(32u<<10)|(1u<<24)|(1u<<16)|1};
+        mode_device=&d; mode_doorbells=0;
+        assert(enable_trackpad_mode(&d)==(fail==0));
+        assert(mode_doorbells==(fail==1?1u:2u));
+        assert(ring[0].parameter_low==0x030201a1 && ring[0].parameter_high==0x00020002);
+        if (fail!=1) assert(ring[3].parameter_low==0x03020921 && ring[3].parameter_high==0x00020002);
+        mode_device=NULL;
+    }
+    xhci_set_trackpad_capture(false);
+    /* Reproduce a Type 4 press, held movement and lift on the keyboard's sibling endpoint. */
+    reset_test();
+    xhci_set_trackpad_pointer(true);
+    struct xhci_trb ring[64]={0};
+    uint8_t data[APPLE_TRACKPAD_TYPE4_MAX]={0};
+    struct xhci_device *pad=&xhci.devices[0];
+    pad->present=true; pad->slot_id=1;
+    struct xhci_trackpad_endpoint *t=&pad->trackpad;
+    t->candidate=true; t->report_type=4; t->dci=7; t->ready=true;
+    t->ring=ring; t->ring_phys=0xb000; t->cycle=true;
+    t->buffer=data; t->buffer_phys=(uintptr_t)data;
+    submit_trackpad_poll(pad);
+    assert(t->pending && ring[0].status==526);
+    for (unsigned i=0;i<3;i++) {
+        if (i<2) { data[31]=1; data[50]=20+64*i; data[52]=100-32*i; data[64]=181; }
+        struct xhci_trb event={.parameter_low=(uint32_t)t->trb,.status=(13u<<24)|(526u-(i==2?46:76)),
+            .control=(32u<<10)|(1u<<24)|(7u<<16)};
+        dispatch_transfer_event(&event);
+        assert(last_pointer.buttons==(i<2));
+        if(i==1) assert(last_pointer.dx>0 && last_pointer.dy>0);
+    }
+    assert(t->reports==3 && t->pointer_motion==1 && t->pointer_buttons==2 && t->lifts==1);
+    /* Type 4 uses a 46-byte header and two prefixed 30-byte contacts.
+     * Identical motion must scroll only in the explicit gesture profile. */
+    for(unsigned gestures=0;gestures<2;gestures++) {
+        xhci_set_trackpad_gestures(gestures);
+        test_pointer_options=SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING;
+        unsigned before=pointer_injected,taps=tap_injected;
+        for (unsigned i=0;i<4;i++) {
+            if (i<3) {
+                data[50]=32; data[80]=128;
+                data[52]=data[82]=i==1?192:32;
+                data[64]=181; data[94]=94;
+            }
+            struct xhci_trb event={.parameter_low=(uint32_t)t->trb,
+                .status=(13u<<24)|(526u-(i==3?46:106)),.control=(32u<<10)|(1u<<24)|(7u<<16)};
+            dispatch_transfer_event(&event);
+            if(gestures && (i==1 || i==2)) {
+                assert(last_pointer.wheel_y==(i==1?10:-10));
+                assert(!last_pointer.dx && !last_pointer.dy && !last_pointer.buttons);
+            }
+        }
+        assert(pointer_injected==before+2*gestures && t->scroll_events==2*gestures);
+        assert(tap_injected==taps && !t->malformed && !t->errors);
+    }
+    test_pointer_options=0;
+    xhci_set_trackpad_gestures(false);
+    xhci_set_trackpad_pointer(false);
+    puts("pro121-trackpad: PASS mode gating, keyboard selection, Type 4 drag, lift and two-finger scroll");
 }
 
 static void test_pro_trackpad(const char *fixture) {
@@ -9264,7 +9404,99 @@ static void complete_hid_report(struct xhci_device *d,unsigned actual) {
         .status=((actual<8?13u:1u)<<24)|(8-actual),.control=(32u<<10)|(1u<<24)|(3u<<16)};
     dispatch_transfer_event(&event);
 }
+static void test_relative_mouse_layout(void) {
+    /* Air7,2 external YSPRINGTECH 10c4:0005, interface 0. */
+    static const uint8_t config[] = {
+        9,2,34,0,1,1,0,0xa0,50, 9,4,0,0,1,3,1,2,0,
+        9,0x21,0x11,1,0,1,0x22,64,0, 7,5,0x81,3,8,0,10
+    };
+    static const uint8_t descriptor[] = {
+        0x05,1,0x09,2,0xa1,1,0x09,1,0xa1,0,0x05,9,0x19,1,0x29,5,
+        0x15,0,0x25,1,0x95,5,0x75,1,0x81,2,0x95,1,0x75,3,0x81,1,
+        0x05,1,0x09,0x30,0x09,0x31,0x16,1,0x80,0x26,0xff,0x7f,0x75,16,0x95,2,
+        0x81,6,0x09,0x38,0x15,0x81,0x25,0x7f,0x75,8,0x95,1,0x81,6,0xc0,0xc0
+    };
+    struct xhci_device *d=hid_report_fixture(1);
+    assert(hid_mouse_report_size(config,sizeof config,0)==sizeof descriptor);
+    assert(!hid_mouse_report_size(config,sizeof config,1));
+    assert(!hid_mouse_report_size(config,26,0));
+    for(unsigned i=0;i<sizeof descriptor;i++)
+        assert(!hid_mouse_parse(descriptor,i,8,&d->mouse_layout));
+    assert(!hid_mouse_parse(descriptor,sizeof descriptor,5,&d->mouse_layout));
+    uint8_t configuration=0;
+    memcpy(d->descriptor_buffer,config,sizeof config);
+    assert(parse_hid_input_config(d,sizeof config,&configuration) && d->hid_boot_mouse);
+    control_model=d;
+    mouse_descriptor=descriptor;
+    mouse_protocol=99;
+    assert(select_hid_protocol(d,sizeof config) && mouse_protocol==1);
+    mouse_descriptor=NULL;
+    control_model=NULL;
+    assert(d->mouse_layout.width==16 && d->mouse_layout.bytes==6 &&
+           d->mouse_layout.x==8 && d->mouse_layout.y==24);
+    const int32_t moves[][2]={{-1,0},{-1,0},{320,0},{0,-513},{0,513},{-32767,32767},{0,0}};
+    for(unsigned i=0;i<sizeof moves/sizeof moves[0];i++) {
+        uint16_t x=moves[i][0],y=moves[i][1];
+        uint8_t packet[6]={0x19,x,x>>8,y,y>>8,0xff};
+        memcpy(d->interrupt_buffer,packet,sizeof packet);
+        complete_hid_report(d,sizeof packet);
+        assert(last_usb_dx==moves[i][0] && last_usb_dy==moves[i][1] && usb_mouse_buttons==1);
+    }
+    assert(d->mouse_directions==15 && d->mouse_reports==7);
+    assert(d->mouse_layout.wheel.offset==40 && d->mouse_layout.wheel.width==8);
+    assert(last_usb_wy==48 && !last_usb_wx);
+    complete_hid_report(d,5);
+    assert(!usb_mouse_buttons && d->mouse_reports==7 && d->interrupt_pending);
+    /* Wheel-only input must scroll repeatedly without moving the cursor. */
+    const int steps[]={1,1,-2,0,127,-127};
+    for(unsigned i=0;i<sizeof steps/sizeof steps[0];i++) {
+        d->interrupt_buffer[5]=(uint8_t)steps[i];
+        complete_hid_report(d,6);
+        assert(!last_usb_dx && !last_usb_dy && !usb_mouse_buttons && !last_usb_wx);
+        assert(last_usb_wy==-48*steps[i]);
+    }
+    assert(d->wheel_directions==3);
+    /* One report ID, packed 12-bit axes and a trailing wheel. */
+    uint8_t packed[sizeof descriptor+2]={0x85,7};
+    memcpy(packed+2,descriptor,sizeof descriptor);
+    packed[2+45]=12;
+    assert(hid_mouse_parse(packed,sizeof packed,8,&d->mouse_layout));
+    uint8_t packet[]={7,2,0xff,0x1f,0x80,0};
+    memcpy(d->interrupt_buffer,packet,sizeof packet);
+    complete_hid_report(d,sizeof packet);
+    assert(last_usb_dx==-1 && last_usb_dy==-2047 && usb_mouse_buttons==2);
+    complete_hid_report(d,sizeof packet);
+    assert(d->mouse_reports==14 && !last_usb_wy);
+    /* A fourth byte can be an unrelated field. Decode only declared wheels. */
+    uint8_t other[sizeof descriptor+2];
+    memcpy(other,descriptor,50);
+    other[50]=0x05;other[51]=0x0c;
+    memcpy(other+52,descriptor+50,sizeof descriptor-50);
+    assert(hid_mouse_parse(other,sizeof other,8,&d->mouse_layout));
+    assert(!d->mouse_layout.wheel.width && !d->mouse_layout.pan.width);
+    uint8_t pan[sizeof other+1];
+    memcpy(pan,other,52);
+    pan[52]=0x0a;pan[53]=0x38;pan[54]=2;
+    memcpy(pan+55,other+54,sizeof other-54);
+    assert(hid_mouse_parse(pan,sizeof pan,8,&d->mouse_layout));
+    d->interrupt_buffer[5]=0xfe;
+    complete_hid_report(d,6);
+    assert(last_usb_wx==-96 && !last_usb_wy && !last_usb_dx && !last_usb_dy);
+    packed[2+49]=2; /* Absolute fields cannot feed relative motion. */
+    assert(!hid_mouse_parse(packed,sizeof packed,8,&d->mouse_layout));
+    d=hid_report_fixture(1);
+    memcpy(d->descriptor_buffer,config,sizeof config);
+    assert(parse_hid_input_config(d,sizeof config,&configuration));
+    control_model=d;
+    mouse_descriptor=packed+2;
+    assert(select_hid_protocol(d,sizeof config) && mouse_protocol==0 && !d->mouse_layout.bytes);
+    mouse_descriptor=NULL;
+    control_model=NULL;
+    puts("xhci-relative: PASS 10c4:0005 signed 16-bit axes, vertical wheel, AC Pan, no drift, packed 12-bit, ID and short input");
+}
+
 static void test_short_hid_recovery(void) {
+    test_relative_mouse_layout();
     for(unsigned kind=0;kind<3;kind++) {
         unsigned minimum=kind==0?8:kind==1?3:5;
         for(unsigned short_length=0;short_length<minimum;short_length++) {
@@ -9886,6 +10118,7 @@ int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"--rtl8188cu-identity")){test_rtl8188cu_probe();return 0;}
     if(argc==3 && !strcmp(argv[1],"--rtl8188cu-firmware")){test_rtl8188cu_firmware(argv[2]);return 0;}
     if(argc==4 && !strcmp(argv[1],"--rtl8188cu-passive")){test_rtl8188cu_passive(argv[2],argv[3]);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--pro121-trackpad")){test_pro121_trackpad();return 0;}
     if(argc==2 && !strcmp(argv[1],"--uvc-adapter")){test_uvc_adapter();return 0;}
 #ifdef SRVROS_UVC_CAPTURE_HOST_TEST
     if(argc==4 && !strcmp(argv[1],"--uvc-capture")){test_uvc_capture(argv[2],argv[3]);return 0;}
@@ -10080,6 +10313,7 @@ int main(int argc, char **argv) {
     test_keyboard_context(argv[1], 1, 5, 64);
     test_keyboard_context(argv[2], 0, 7, 10);
     test_pro_trackpad(argv[2]);
+    test_pro121_trackpad();
     test_trackpad(argv[1],false,false,0x0291);
     test_keyboard_context(argv[3],1,5,64);
     test_trackpad(argv[3],false,false,0x0290);

@@ -2659,6 +2659,188 @@ class InstallTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 boot.stage(desktop_basic=True, **kwargs)
 
+    def test_basic_telemetry_profile(self):
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',desktop_basic=True,desktop_sensors=True)
+        version='ram-usb-v1-telemetry-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        basic=boot.limine_config(release,'ram-usb-v53-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         basic.replace('srvros.desktop-release='+release,
+                                       'srvros.desktop-release='+release+' srvros.sensors=cpu srvros.smc=read-only'))
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',desktop_sensors=True)
+
+    def test_basic_pro121_power_profile(self):
+        for kwargs in ({}, {'desktop_volume':'6ada85bb','desktop_audio':True},
+                       {'desktop_volume':'6ada85bb','desktop_battery':True},
+                       {'desktop_volume':'6ada85bb','desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(pro121_power=True,**kwargs)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_power=True)
+        version='ram-usb-v1-pro121-power-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        sensors=boot.limine_config(release,'ram-usb-v1-telemetry-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         sensors.replace('srvros.smc=read-only','srvros.smc=read-only srvros.pro121-power=read-only'))
+
+    def test_basic_pro121_brightness_profile(self):
+        for args in ({'pro121_power':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_brightness=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_brightness=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_brightness=True)
+        version='ram-usb-v1-pro121-brightness-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        power=boot.limine_config(release,'ram-usb-v1-pro121-power-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         power.replace('srvros.pro121-power=read-only','srvros.pro121-power=read-only srvros.pro121-brightness=trial'))
+
+    def test_basic_pro121_wifi_start_profile(self):
+        for args in ({'pro121_wifi_halted':True},{'pro121_wifi_layout':True},{'pro121_wifi_inventory':True},{'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_start=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_start=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_isolation=True)
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_isolation=True)
+            version='ram-usb-v1-pro121-wifi-isolation-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=observe',cmd)
+            self.assertNotIn('bcm43602-fw',cmd)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_requesters=True)
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_requesters=True)
+            version='ram-usb-v1-pro121-wifi-requesters-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=requesters',cmd)
+            self.assertNotIn('bcm43602-fw',cmd)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_engines=True)
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_engines=True)
+            version='ram-usb-v1-pro121-wifi-engines-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines',cmd)
+            self.assertNotIn('bcm43602-fw',cmd)
+        data = b'x' * 635449
+        with self.assertRaises(ValueError):
+            boot.check_bcm43602(data)
+        self.enterContext(patch.object(boot, 'BCM43602_SHA256', hashlib.sha256(data).hexdigest()))
+        self.enterContext(patch.object(boot.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, data)))
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_start=True,pro121_wifi_copy=True)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_start=True,pro121_wifi_rings=True)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_rings=True)
+        for mode in ('copy', 'start', 'rings', 'control'):
+            with self.subTest(mode=mode), patch.object(boot,'ROOT',self.root), patch.object(
+                    boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+                release=boot.stage(desktop_volume='6ada85bb',**{'pro121_wifi_'+mode:True})
+                version=f'ram-usb-v1-pro121-wifi-{mode}-desktop-6ada85bb'
+                self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+                audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+                self.assertNotIn('bcm43602',audio)
+                self.assertEqual(boot.limine_config(release,version),
+                                 audio.replace('srvros.audio=pro121',
+                                               'srvros.audio=pro121 srvros.bcm43602=inventory srvros.bcm43602-fw='+mode))
+
+    def test_basic_pro121_wifi_halted_profile(self):
+        for args in ({'pro121_wifi_layout':True},{'pro121_wifi_inventory':True},{'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_halted=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_halted=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_halted=True)
+        version='ram-usb-v1-pro121-wifi-halted-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+        self.assertNotIn('bcm43602',audio)
+        self.assertEqual(boot.limine_config(release,version),
+                         audio.replace('srvros.audio=pro121','srvros.audio=pro121 srvros.bcm43602=inventory srvros.bcm43602-layout=halted'))
+
+    def test_basic_pro121_wifi_layout_profile(self):
+        for args in ({'pro121_wifi_inventory':True},{'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_layout=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_layout=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_layout=True)
+        version='ram-usb-v1-pro121-wifi-layout-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+        self.assertNotIn('bcm43602',audio)
+        self.assertEqual(boot.limine_config(release,version),
+                         audio.replace('srvros.audio=pro121','srvros.audio=pro121 srvros.bcm43602=inventory srvros.bcm43602-layout=trial'))
+
+    def test_basic_pro121_wifi_inventory_profile(self):
+        for args in ({'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_inventory=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_inventory=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_inventory=True)
+        version='ram-usb-v1-pro121-wifi-inventory-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+        self.assertNotIn('bcm43602',audio)
+        self.assertEqual(boot.limine_config(release,version),
+                         audio.replace('srvros.audio=pro121','srvros.audio=pro121 srvros.bcm43602=inventory'))
+
+    def test_basic_pro121_audio_profile(self):
+        for args in ({'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_audio=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_audio=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_audio=True)
+        version='ram-usb-v1-pro121-audio-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        panel=boot.limine_config(release,'ram-usb-v1-pro121-brightness-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         panel.replace('srvros.pro121-brightness=trial','srvros.pro121-brightness=trial srvros.audio=pro121'))
+
     def test_basic_brightness_profile(self):
         version='ram-usb-v56-desktop-6ada85bb'
         self.assertIsNotNone(boot.DESKTOP_RE.fullmatch(version))

@@ -20,7 +20,7 @@ int64_t xhci_device_snapshot(uint64_t index,struct srv_device_info *out);
 #define XHCI_TRACKPAD_SAMPLES 5
 struct xhci_trackpad_sample {
     uint32_t length;
-    uint8_t data[APPLE_TRACKPAD_REPORT_MAX];
+    uint8_t data[APPLE_TRACKPAD_TYPE4_MAX];
 };
 struct xhci_trackpad_capture {
     bool found, ready, pending, pointer_enabled, gestures_enabled;
@@ -260,6 +260,7 @@ void xhci_set_vertical_study(bool enabled);
 void xhci_set_trackpad_gestures(bool enabled);
 /* Exclusive boot-owner entry: repeated calls preserve existing DMA records. */
 void xhci_init(void);
+void xhci_hotplug_start(void);
 /* Terminal CPU0/kernel-CR3 shutdown. Blocks admission immediately; retry false
  * after synchronous callers/provider callbacks unwind or unproven hardware halt.
  * True verifies R/S clear, halted controller and drained software event ring.

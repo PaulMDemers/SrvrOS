@@ -90,7 +90,8 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
         if(groups!=0x10001 || !parameter(c,1,5,&type)||(type&255)!=1) continue;
         c->afg=1;
         if(!verb(c,1,0xf20,0,&c->subsystem)) return false;
-        bool pro=profile==HDA_PRO11_2 && c->vendor==0x10134208 && c->subsystem==0x106b5e00;
+        bool pro121=profile==HDA_PRO12_1 && address==0 && c->vendor==0x10134208 && c->subsystem==0x106b7b00;
+        bool pro=pro121 || (profile==HDA_PRO11_2 && c->vendor==0x10134208 && c->subsystem==0x106b5e00);
         bool air6=c->vendor==0x10134208 &&
             ((profile==HDA_AIR6_1 && c->subsystem==0x106b7100) ||
              (profile==HDA_AIR6_2 && address==0 && c->afg==1 && c->subsystem==0x106b7200));
@@ -130,6 +131,15 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
             uint32_t hp;
             if(!parameter(c,0x10,12,&hp) || hp!=0x1c || c->pin_amp[1]!=0x80034242 ||
                c->dac_amp[0]!=0x80017f7f || c->dac_amp[1]!=0x80017f7f) return false;
+        }
+        if(pro121) {
+            /* Captured main and bass pins, stereo DACs and a sense-capable headphone jack.
+             * Validate all three paths before the first codec mutation. */
+            for(unsigned r=0;r<3;r++) {
+                uint32_t caps;
+                if(c->pin_caps[r]!=(r==1?0x40058du:0x400501u) || c->dac_caps[r]!=0xd043d ||
+                   !parameter(c,c->pin[r],12,&caps) || caps!=(r==1?0x1cu:0x50u)) return false;
+            }
         }
         if(c->pro81) {
             if(!pro81_initialize(c)) return false;

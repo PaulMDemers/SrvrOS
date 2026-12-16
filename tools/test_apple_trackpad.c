@@ -4,7 +4,7 @@
 #include <srvros/apple_trackpad.h>
 
 static void put16(uint8_t *p,int value) { p[0]=(uint16_t)value; p[1]=(uint16_t)value>>8; }
-static void captured_frame(const char *path,const char *key,struct apple_trackpad_frame *frame,size_t expected_length) {
+static void captured_type(unsigned type,const char *path,const char *key,struct apple_trackpad_frame *frame,size_t expected_length) {
     FILE *file=fopen(path,"rb");
     assert(file);
     char line[1024]; unsigned found=0;
@@ -20,11 +20,26 @@ static void captured_frame(const char *path,const char *key,struct apple_trackpa
             assert(sscanf(hex+2*i,"%2x",&value)==1);
             unaligned[i+1]=(uint8_t)value;
         }
-        assert(apple_trackpad_decode(unaligned+1,length/2,frame)==1);
+        assert(apple_trackpad_decode_type(type,unaligned+1,length/2,frame)==1);
         found++;
     }
     assert(!ferror(file) && found==1);
     fclose(file);
+}
+static void captured_frame(const char *path,const char *key,struct apple_trackpad_frame *frame,size_t length) {
+    captured_type(3,path,key,frame,length);
+}
+static void pro121_samples(void) {
+    const char *path="tools/fixtures/apple-05ac-0273-capture.txt";
+    struct apple_trackpad_frame f;
+    captured_type(4,path,"sample_touch",&f,76);
+    assert(f.count==1 && !f.button && f.contacts[0].x==-2293 && f.contacts[0].y==4192);
+    assert(f.contacts[0].touch_major==181 && f.contacts[0].touch_minor==224);
+    captured_type(4,path,"sample_multi",&f,106);
+    assert(f.count==2 && !f.button && f.contacts[0].x==-3088 && f.contacts[0].y==5330);
+    assert(f.contacts[1].x==-3823 && f.contacts[1].y==3212 && f.contacts[1].touch_major==94);
+    captured_type(4,path,"sample_button",&f,76);
+    assert(f.count==1 && f.button && f.contacts[0].x==-874 && f.contacts[0].y==3669);
 }
 static void physical_samples(void) {
     struct apple_trackpad_frame f;
@@ -80,7 +95,32 @@ static void test_type2(void) {
     put16(b+46,-1);previous=f;
     assert(apple_trackpad_decode_type(2,b,58,&f)==-1 && !memcmp(&f,&previous,sizeof(f)));
 }
+static void test_type4(void) {
+    uint8_t bytes[APPLE_TRACKPAD_TYPE4_MAX+2]={0};
+    uint8_t *b=bytes+1;
+    struct apple_trackpad_frame f={0};
+    assert(apple_trackpad_decode_type(4,b,46,&f)==1 && !f.count && !f.button);
+    b[31]=1;
+    put16(b+46,0x7777);
+    put16(b+48,8); put16(b+50,-400); put16(b+52,1024); put16(b+64,80);
+    put16(b+80,222); put16(b+94,60);
+    assert(apple_trackpad_decode_type(4,b,106,&f)==1 && f.button && f.count==2);
+    assert(f.contacts[0].origin==8 && f.contacts[0].x==-400 && f.contacts[0].y==1024);
+    assert(f.contacts[1].x==222 && f.contacts[1].touch_major==60);
+    struct apple_trackpad_frame previous=f;
+    for (size_t n=0;n<=APPLE_TRACKPAD_TYPE4_MAX+1;n++) {
+        if (n>=46 && n<=APPLE_TRACKPAD_TYPE4_MAX && (n-46)%30==0) continue;
+        assert(apple_trackpad_decode_type(4,b,n,&f)==(n==2?0:-1));
+        assert(!memcmp(&f,&previous,sizeof(f)));
+    }
+    put16(b+94,-1);
+    assert(apple_trackpad_decode_type(4,b,106,&f)==-1 && !memcmp(&f,&previous,sizeof(f)));
+    for(unsigned i=0;i<APPLE_TRACKPAD_CONTACTS;i++) put16(b+64+30*i,1);
+    assert(apple_trackpad_decode_type(4,b,526,&f)==1 && f.count==16);
+    assert(apple_trackpad_decode_type(3,b,526,&f)==-1);
+}
 int main(void) {
+    test_type4();
     test_type2();
     uint8_t bytes[APPLE_TRACKPAD_REPORT_MAX+2]={0};
     uint8_t *p=bytes+1; /* Deliberately unaligned USB buffer. */
@@ -111,6 +151,7 @@ int main(void) {
     assert(apple_trackpad_decode(p,38,NULL)==-1);
     physical_samples();
     air61_samples();
-    puts("apple-trackpad: PASS Type 2 synthetic and Type 3 framing, signed coordinates, contacts, release, bounds; physical capture fixtures");
+    pro121_samples();
+    puts("apple-trackpad: PASS Type 2 synthetic and Type 3/4 framing, signed coordinates, contacts, release, bounds; physical capture fixtures");
     return 0;
 }

@@ -7,6 +7,7 @@
 #include <srvros/file_stream_kernel.h>
 #include <srvros/file_verify_kernel.h>
 #include <srvros/mount_snapshot.h>
+#include <srvros/usb_media.h>
 #include <srvros/monitor.h>
 #include <srvros/pro81_sdxc.h>
 #include <srvros/sdxc.h>
@@ -4495,6 +4496,12 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         frame->rax=(uint64_t)(gui_server_is_owner(process_pid(process_current())) &&
             !scheduler_current_user_thread_context()?pro81_desktop_lid_state():-1);
         return;
+    case SYS_USB_VOLUME: {
+        uint64_t flags=irq_save();
+        frame->rax=(uint64_t)usb_media_control(frame->rdi,frame->rsi);
+        irq_restore(flags);
+        return;
+    }
     case SYS_PRO81_SDXC: {
         uint64_t flags = irq_save();
         frame->rax = frame->rdi <= SRV_SDXC_EJECT ?

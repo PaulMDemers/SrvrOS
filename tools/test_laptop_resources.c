@@ -92,6 +92,16 @@ int main(int argc,char **argv) {
         checksum(d,n);assert(!laptop_pro_display_match(0x0d26,0x8c4b,d,n));free(d);
         puts("laptop-resources: Pro capture matches; wrong chipset, length and modified firmware refused");
     }
+    if(argc==3 && !strcmp(argv[2],"pro121")) {
+        size_t n;unsigned char *d=load(argv[1],"DSDT",&n);
+        assert(laptop_pro121_firmware_match(0x162b,0x9cc3,d,n));
+        assert(!laptop_pro121_firmware_match(0x162b,0x9c43,d,n));
+        assert(!laptop_pro121_firmware_match(0x1626,0x9cc3,d,n));
+        assert(!laptop_pro121_firmware_match(0x162b,0x9cc3,d,n-1));
+        d[n-1]^=1;checksum(d,n);
+        assert(!laptop_pro121_firmware_match(0x162b,0x9cc3,d,n));free(d);
+        puts("laptop-resources: Pro12,1 captured SMC firmware identity and refusal gates verified");
+    }
     if(argc==3 && !strcmp(argv[2],"pro81")) {
         size_t n;unsigned char *d=load(argv[1],"DSDT",&n);
         assert(laptop_pro81_firmware_match(0x0126,0x1c49,d,n));

@@ -1,0 +1,340 @@
+# MacBookPro12,1 VT-d initialization plan
+
+**Keep translation unchanged and BCM43602 bus mastering off.** This is
+a design and an offline test. No native root switch is authorized by an
+inventory result. The first milestone is a fully translated desktop with
+Wi-Fi still fenced. A live Wi-Fi command is a later, separate milestone.
+
+## What has been observed
+
+Release `039be5d1adf4f9dc` saw GSTS `0x41000000` twice, a nonzero
+root register, translation off, and 23 other functions with the PCI
+command bus-master bit set. This count excluded the card and graphics.
+It does not identify traffic. A bridge can forward transactions from a
+downstream requester, and an enabled function may be idle.
+
+Ubuntu identified 26 functions in segment zero. Graphics has a separate
+DRHD at `0xfed90000` and the graphics RMRR. The remaining 25 functions
+share `0xfed91000` in 21 Linux groups. Of its 24 peers, 11 are PCI-to-PCI
+bridges. Ubuntu had bus mastering set for all of those peers except
+`00:1f.3`. The later native snapshots confirmed the matching set of peers.
+
+The table gives Linux group numbers for this capture. Compare membership
+on subsequent boots. Group numbers can change. See the [PCI identity
+fixture](../../tools/fixtures/bcm43602-pro121-pci.tsv) for vendor, device,
+class, revision, header type and bridge bus ranges. The [Linux group
+model](https://docs.kernel.org/driver-api/vfio.html) is a starting point
+for identifying aliases and paths that bypass a remapper.
+
+| PCI function | Linux group | Function and proposed treatment |
+|---|---|---|
+| 00:00.0 | 0 | Host bridge. Resolve platform ownership. Do not clear bridge command bits generically. |
+| 00:02.0 | separate | Iris graphics. Preserve its DRHD, reserved memory and scanout. |
+| 00:03.0 | 1 | Display audio. Verify idle and ownership separately from speaker HDA. |
+| 00:14.0 | 2 | xHCI. Dedicated domain for keyboard, trackpad, hub and workspace storage. |
+| 00:15.0, 00:15.4 | 3 | Serial IO DMA and SPI. Treat as one isolation boundary. Check outstanding channels before handoff. |
+| 00:16.0 | 4 | Management Engine interface. Establish firmware ownership and DMA use. |
+| 00:1b.0 | 5 | Speaker HDA. Dedicated domain for descriptor and sample storage. |
+| 00:1c.0, .1, .2, .4, .5 | 6–10 | Root ports to buses 01, 02, 03, 05–9b and 04 respectively. Preserve forwarding and check aliases. |
+| 00:1f.0, .3, .6 | 11 | LPC, SMBus and thermal controller. Preserve platform services. Linux reports a direct-relaxable range below 16 MiB for the group. Resolve its use before assigning any domain. |
+| 02:00.0 | 12 | FaceTime camera. No Linux driver bound in the snapshot. Require a verified idle state. |
+| 03:00.0 | 13 | BCM43602. Keep requester 0300 blocked until independent admission. |
+| 04:00.0 | 20 | Samsung AHCI SSD. RAM-only SrvrOS skips AHCI initialization. Verify firmware handoff and engine inactivity without touching disk contents. |
+| 05:00.0 | 14 | Thunderbolt upstream bridge. Preserve bus hierarchy. |
+| 06:00.0, 07:00.0 | 15 | Thunderbolt bridge and NHI share a group. Resolve management traffic and external routing together. |
+| 06:03.0–06:06.0 | 16–19 | Thunderbolt ports. Empty ranges grant no access. A topology change invalidates the plan. |
+
+## Capture and acceptance
+
+Run `python3 tools/bcm43602_requesters.py` on Ubuntu to read the common
+64-byte PCI headers and sysfs group membership. Save the JSON outside
+the checkout. The attended `--pro121-wifi-requesters` profile contains no
+station firmware. It checks the original isolation observation and
+samples PCI configuration after the Wi-Fi fence and again after xHCI
+and audio initialization. It issues no new configuration writes to
+peers. Ordinary driver initialization still runs.
+
+Replay both saved logs with `tools/bcm43602_inventory.py` using
+`--require-requesters` and the release ID. Both logs carry the same
+startup observation. Check every function against the fixture, reconcile
+early counts, and review enabled and disabled lists. An absent function,
+new bridge, changed route, read failure or missing fence invalidates the
+capture. Preserve the raw records. The PCI cache is an enumeration
+snapshot, so a fresh hardware rescan and hotplug exclusion are required
+before any future live transition.
+
+## Native requester return · 469934d802196454
+
+The [native trace](../../tools/fixtures/bcm43602-pro121-requesters.txt)
+matched all 26 Ubuntu PCI identities and bridge bus ranges. Both saved
+logs replayed identically. The same 23 of 24 peers had bus mastering
+enabled after the Wi-Fi fence and after driver startup. This includes
+11 PCI-to-PCI bridges and 12 other functions, including the host and LPC
+bridges. Only SMBus (00:1f.3) had that bit clear among the peers.
+The BCM43602 stayed at command 0x0002 in both samples. Graphics remained
+on its separate unit. Both VT-d status samples were 0x41000000.
+
+The sole command difference was speaker HDA (00:1b.0), 0x0006 to 0x0406.
+This matches the INTx disable in `kernel/src/drivers/audio.c`. The xHCI
+command remained 0x0006. Both controllers already had bus mastering
+enabled before SrvrOS driver initialization. The snapshots neither measure
+transfers nor rule out intermediate command changes. In particular the
+SSD and camera had the bit set even though the RAM-only trial skipped
+AHCI initialization and did not exercise the camera.
+
+Prioritize an audit of inherited engine state and the xHCI and HDA buffer
+lifetimes before any switch. Verify that every allocation, including
+temporary command and data buffers, has a device owner, a direction and
+a completion or reset path. Treat the remaining peers as unresolved until
+their owners can demonstrate bounded mappings or verified inactivity.
+
+## Proposed initialization sequence
+
+1. **Acquire ownership early.** Run after PCI discovery and before xHCI,
+   audio, secondary CPUs or other clients can start DMA. Validate DMAR,
+   the register resource, version, address widths, walk levels and
+   capabilities. Resolve inherited root, interrupt remapping, protected
+   regions, fault state and invalidation queue ownership. Do not infer
+   ownership from translation being off. Stop before writes if firmware
+   state or any active engine is unexplained.
+2. **Account for every requester.** Verify source IDs, aliases, PCIe
+   peer routing and ACS, interrupt delivery, ATS and device caches. Resolve
+   firmware dependencies and shared groups. A bridge does not receive a
+   broad RAM mapping on behalf of its children. Each endpoint must have
+   an owner and a bounded mapping plan, or device-specific proof that it
+   cannot initiate DMA. If one cannot be classified, retain the current
+   boot path with Wi-Fi fenced. Do not globally clear bus mastering.
+3. **Prepare ownership in software.** Add a per-device allocation and
+   map/unmap ledger with page lifetime, direction and invalidation
+   completion. PMM DMA tags alone cannot establish device ownership.
+   For xHCI include DCBAA, scratchpads, contexts, rings, ERST, transfer
+   descriptors and all USB data buffers including dynamically added
+   devices. For HDA cover BDL and PCM plus any enabled position or
+   command rings. Map before publishing addresses. Use driver-specific
+   teardown before recycling pages. Verify the USB firmware handoff and
+   HDA reset sequence can run without permitting premature DMA. Both
+   current drivers enable bus mastering early and need this work first.
+4. **Construct an unpublished deny-by-default root.** Reserve private
+   table pages outside device mappings. Use confined 4 KiB leaves and
+   unique domain IDs for independent owners. Validate every effective
+   translation and exclude MMIO, reserved memory, scanout, page tables,
+   and other owners' buffers. Avoid the Air-wide identity templates.
+   Keep graphics on its original unit. Leave the Wi-Fi context absent
+   through the first desktop regression test.
+5. **Rehearse the switch.** Require simulated fault injection, independent
+   diagnostics and a recoverable boot path. Quiesce and drain affected
+   devices, freeze new submissions and topology changes, and recheck
+   ownership. Follow the [Intel VT-d specification](https://cdrdv2-public.intel.com/671081/vt-directed-io-spec.pdf)
+   for visibility, root selection, status completion, context-cache and
+   IOTLB invalidations, required drains and translation enable. Preserve
+   unrelated global state, especially interrupt remapping. Use bounded
+   waits and fault checks at every transition. Resume each validated
+   driver with its own mapping and verify keyboard, trackpad, workspace
+   save/unmount, speaker audio, display and clean Ubuntu recovery.
+6. **Admit Wi-Fi separately.** Only after desktop acceptance, prepare
+   four separate pages for 0300. Device reads submission and input, and
+   writes completion and reply. Confirm device and remapper support for
+   those permissions. Four-byte message limits remain software checks
+   within a mapped page. Require verified invalidation and an independent
+   walk before enabling the requester. On teardown stop the device,
+   clear bus mastering, drain, remove the context and invalidate caches
+   before scrubbing or freeing. Preserve the other domains throughout.
+
+Before publication, failures discard unpublished tables. After an
+uncertain root change, retain all potentially reachable pages, keep
+unverified endpoints quiesced and use the recovery boot path. Never
+turn off translation as a shortcut while requesters are running.
+
+## Offline evidence
+
+`test_pro121_requesters` in [the host table tests](../../tools/test_intel_peer_dma_tables.c)
+builds three separate unpublished images with representative USB and
+HDA pages. It checks all 65,536 source IDs against the six synthetic
+pages before Wi-Fi admission, during admission and after removal. It
+also checks Wi-Fi denial at adjacent pages, the table arena, display
+memory, register and interrupt ranges. This exercises the encoder and
+a software walk only. It cannot establish a safe live transition,
+complete driver buffer coverage, invalidation behavior or hardware
+fault containment.
+
+## Inherited engine and buffer ownership audit
+
+Use the separate RAM desktop stage `--pro121-wifi-engines`. It excludes
+the Wi-Fi image, takes the same fenced requester snapshots and adds two
+observations. The first precedes SrvrOS controller initialization. The
+second checks the driver records after xHCI and speaker audio startup.
+Only the inventory code is observational. The normal desktop drivers
+still perform their regular handoff, resets and initialization.
+
+For the first observation, the probe verifies each enumerated identity,
+subsystem and fixed BAR. It reads conventional PCI capabilities for the
+power state and, where available, PCIe Transactions Pending. A value of
+4 for power or 2 for pending means unavailable. It skips device MMIO if
+memory decode is off, D0 cannot be established, or the target is the camera.
+A skipped device has unknown activity. Each eligible controller gets one
+temporary read-only, cache-disabled, NX register page and two samples
+1 ms apart. There is no BAR sizing, power transition, acknowledgement,
+engine stop, disk command or dereference of inherited DMA pointers.
+The EFI loader or firmware could have used other buffers before this
+observation. The samples cannot establish that such buffers may be reused.
+
+| Function | Inherited status | Driver allocation and retirement review |
+|---|---|---|
+| xHCI 00:14.0 | Run, halted, reset, controller not ready and command ring running. | The driver enables memory and bus mastering before firmware handoff. It halts and resets before programming new rings. Reclaim checks stop, references, workers, storage retirement and bus-master readback. A future translated path needs completed invalidations before freeing pages, including replaced rings. |
+| HDA 00:1b.0 | Link reset state, CORB/RIRB DMA enables, position buffer enable and a running stream mask. | The driver enables bus mastering before link reset, stops command rings and uses immediate codec commands. It retains the BDL and PCM storage for the worker. Playback stop alone does not retire those pages. |
+| SSD 04:00.0 | AHCI enable, implemented ports, command start, FIS receive enable, command list and receive engine running bits, and issued or active slots. All port fields are masks. | RAM mode skips `ahci_init`. There are no new SrvrOS AHCI allocations on this path. In a storage boot, `allocate_port_memory` reserves four pages per port for the command list, received FIS, command table and I/O buffer. Firmware ownership is unresolved even if no command is issued. FIS reception alone can write memory. |
+| FaceTime 02:00.0 | PCI command, power and pending indication only. No camera BAR is mapped. | No SrvrOS driver identified, no Ubuntu driver bound at capture. Both the engine state and any inherited buffers remain unknown. A clear pending bit cannot prove inactivity. Require a documented controller-specific handoff or an independently verified containment path before changing translation. |
+
+The [xHCI](../../kernel/src/drivers/xhci.c) page census covers
+the four controller pages, a scratchpad array and 16 scratchpad pages,
+then retained per-device contexts, endpoint rings, descriptor buffers,
+interrupt, trackpad and storage buffers, and retired rings. Optional
+network and firmware paths are outside this profile. The audio census
+checks one BDL page and 188 PCM pages for 768000 bytes and verifies
+the two 384000-byte BDL entries. Device access would require read access
+to the BDL and playback data. USB device contexts, scratchpads, event
+and input buffers need direction-specific review before mapping.
+
+The visitor bounds and aligns every nonempty host range, verifies PMM
+DMA tags, and rejects duplicate pages within and between the two drivers.
+It checks only driver-held ranges, never assumes a tag identifies an
+owner, and never prints buffer addresses. An error makes the affected
+count partial. Only compare totals if both visitors succeed and the
+system DMA page count is stable. Residual tagged pages require independent
+attribution. Matching totals cannot prove that all device-visible pointers
+are accounted for, or that a transfer completed.
+
+Replay both logs with `tools/bcm43602_inventory.py --require-engines` and
+the release ID. Check the individual samples and the ownership results,
+including skipped targets. A decoded report never grants live DMA.
+The camera, undocumented firmware state, other PCI functions, and the
+driver mapping and teardown work remain prerequisites for a root switch.
+
+Register references include Linux [xHCI](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.h),
+[HD Audio](https://github.com/torvalds/linux/blob/master/include/sound/hda_register.h)
+and [AHCI](https://github.com/torvalds/linux/blob/master/drivers/ata/ahci.h).
+
+### Native engine return · e590921306be5fd6
+
+The [boot trace](../../tools/fixtures/bcm43602-pro121-engines.txt) shows
+two matching observations per mapped device. All four devices were in
+D0 with bus mastering enabled. The three temporary aliases were removed.
+
+| Device | Before driver startup | After startup |
+|---|---|---|
+| xHCI | Halted, Run clear, command ring stopped, no reset or not-ready indication | 57 distinct tagged pages, including 21 controller and scratchpad pages |
+| Speaker HDA | Link out of reset, CORB, RIRB and position DMA off, none of eight streams running | Valid BDL and 188 PCM pages, 189 distinct tagged pages total |
+| Samsung AHCI | Port 0 ST, FRE, CR and FR all set. CI and SACT clear in both samples | RAM-only profile skipped AHCI. No later engine sample or firmware buffer attribution |
+| FaceTime | PCIe pending clear. No device register access | Engine state and buffers unknown |
+
+The two visitors accounted for all 246 PMM DMA-tagged pages at the census.
+Inherited firmware memory is outside this accounting. All 23 other bus-master
+bits remained set across the two PCI snapshots. Only HDA INTx disable changed.
+Wi-Fi command remained 0x0002, translation remained off in both VT-d samples,
+and no live request ran. The desktop session lasted about 369 seconds.
+Its 64 KiB exit tail contained shutdown evidence and lacked the boot records.
+
+**Keep the root switch blocked.** Prioritize a read-only check of the SSD's
+inherited command-list and FIS receive buffer ranges against the boot memory
+map, including overlap with allocator-managed memory. Do not follow device
+pointers, issue storage commands, stop the port or reclaim its memory based
+on empty command slots. The camera still needs independent ownership evidence.
+
+### Read-only SSD range audit
+
+This extends the RAM-only engine profile. The pre-driver probe uses the
+existing read-only AHCI register page for Samsung 144d:a801 at 04:00.0.
+It requires observed VT-d translation off, AHCI enabled, no global reset,
+and only port zero implemented. Two samples must agree on address width,
+bases and receive-buffer size. Upper dwords are bracketed around the lower
+read when the HBA supports 64-bit addresses. Zero, torn, misaligned and
+out-of-range values leave the audit incomplete.
+
+The [AHCI 1.3.1 specification, sections 3.3 and 9.3.3](https://www.intel.la/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=31)
+defines a 1024-byte command list and a 256-byte receive area, expanded to
+4096 bytes for FIS-based switching. Natural alignment keeps each extent
+inside a single page. The offline report distinguishes byte overlap from
+two nonoverlapping buffers in the same 4096-byte frame.
+
+After removing the register alias, the probe compares each containing
+page with the Limine memory map and queries PMM metadata. It rechecks
+the same frame numbers against allocator tags and the xHCI/HDA census
+after driver startup. This second check does not resample the controller.
+A usable or free page may be reused by the allocator. An allocated page
+needs owner review. A reserved tag, a gap in the map or an unmatched
+driver census cannot establish exclusive firmware ownership. Treat mixed
+pages and unavailable tags as unresolved. No result authorizes reuse,
+port shutdown, remapping or Wi-Fi DMA.
+
+The routine never converts either device address to a CPU pointer,
+inspects command headers or FIS payloads, writes the SSD controller,
+changes its power state, issues storage commands or reserves pages.
+Keep the register addresses and map boundaries in the local trial
+archive. Decode the startup capture with `--require-ssd` and the exact
+release. An exit snapshot may have rolled past the startup records.
+
+### Native SSD range return · 7fefb109a746b0d8
+
+Boot and exit logs preserved the same startup observations. The two
+64-bit base samples agreed. The 1024-byte command list and 256-byte
+receive area began at the starts of consecutive, separate 4 KiB frames
+inside one Limine bootloader-reclaimable region. PMM marked both reserved
+before and after driver initialization. Neither appeared among the 57 USB
+or 189 HDA frames. The register alias was removed. Port zero's command
+list and FIS receive engines were running with no issued or active slots
+at both samples. Wi-Fi remained fenced and translation stayed off.
+
+PMM initialization frees only usable memory. Preserve both frames if
+bootloader memory reclamation is introduced. Discover them on each boot
+and exclude them before any such reclamation. No command tables or data
+pointers were inspected. The sample cannot establish exclusive ownership,
+safe retirement or a complete list of SSD DMA targets.
+
+### Boot-lifetime SSD reservations
+
+The RAM-only engine trial can strengthen existing reservations. From
+PMM initialization through PCI discovery, all bootloader-reclaimable
+memory stays reserved. This also remains the fallback on ordinary boots
+and on any failed or missing observation. No bootloader reclamation is
+enabled. A future reclaimer must keep this hold until discovery and
+verification succeed and all other bootloader dependencies are resolved.
+
+After the two stable port samples, register unmap and PCI checks, derive
+the enclosing pages anew. Require two distinct nonzero pages, each wholly
+covered by exactly one bootloader-reclaimable entry. Natural alignment
+keeps each supported extent inside its page. Under the PMM interrupt
+guard both frames must already be busy and tagged reserved. Latch the
+ordered pair together. An identical request is idempotent. Reject a
+replacement without dropping either pin. No tag, free count or buffer
+contents change. There is no release API. Bulk marking skips both pages
+on release and a free spanning either halts before freeing or poisoning
+any prefix. PMM reinitialization with live pins is forbidden.
+
+After driver startup, check the pair, map, bitmap and tags again using
+the saved snapshot. This does not resample live SSD registers. Decode
+both private logs with the exact release and `--require-pins`. Require
+ordered installation and retention receipts, reserved tags and no match
+in either driver census. Older observations alone cannot pass. A later
+failure leaves the pins in place and blocks acceptance of the evidence.
+
+The pins exclude CPU allocation for this boot only. They confer no DMA
+permissions and cannot establish what other addresses the controller
+might reach. Keep the inherited SSD running, leave VT-d unchanged and
+keep BCM43602 bus mastering disabled. Do not use this evidence alone to
+activate translation or issue live messages.
+
+### Native reservation result · 2026-12-15
+
+Release `4aa8c5928ceaef19` passed the strict reservation decoder on
+both the boot and exit logs of the second return. The first return had
+no new session and contributes no evidence. Two distinct bootloader
+pages were pinned and still reserved after driver startup. Neither
+appeared among 57 xHCI and 189 HDA pages, accounting for all 246 tagged
+DMA pages. AHCI command and receive engines were running in both early
+samples, with no issued or active slots observed. No SSD buffers were read.
+
+All 26 PCI identities and routes agreed with the Linux comparison.
+No bus master changed between SrvrOS snapshots. The BCM43602 remained
+fenced and translation remained off. This closes the two-page allocator
+reservation task only. Camera DMA, other possible SSD targets and shared
+unit ownership remain open. No VT-d initialization or live request follows.

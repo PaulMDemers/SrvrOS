@@ -109,7 +109,8 @@ void display_profile_init(const struct limine_smbios_response *smbios,
                           const struct limine_memmap_response *memmap, uint64_t hhdm) {
     static const char pro_board[] = "Mac-94245B3640C91C81";
     static const char air_board[] = "Mac-7DF21CB3ED6977E5";
-    retina_pro = probe_model(smbios, memmap, hhdm, "MacBookPro11,2", sizeof("MacBookPro11,2") - 1, NULL, 0);
+    retina_pro = probe_model(smbios, memmap, hhdm, "MacBookPro11,2", sizeof("MacBookPro11,2") - 1, NULL, 0) ||
+        probe_model(smbios, memmap, hhdm, "MacBookPro12,1", sizeof("MacBookPro12,1") - 1, NULL, 0);
     air61 = probe_model(smbios, memmap, hhdm, "MacBookAir6,1", sizeof("MacBookAir6,1") - 1, NULL, 0);
     air62 = probe_model(smbios, memmap, hhdm, "MacBookAir6,2", sizeof("MacBookAir6,2") - 1, NULL, 0);
     /* Conflicting SMBIOS 2/3 entries cannot grant either Air profile. */

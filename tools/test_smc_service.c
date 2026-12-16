@@ -33,6 +33,9 @@ bool laptop_pro_display_match(uint16_t gpu,uint16_t pch,const uint8_t *data,size
 bool laptop_air61_display_match(uint16_t gpu,uint16_t pch,const uint8_t *data,size_t size) {
     assert(data==(uint8_t*)&table && size==35034);return firmware && gpu==0x0a26 && pch==0x9c43;
 }
+bool laptop_pro121_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *data,size_t size) {
+    assert(data==(uint8_t*)&table && size==35034);return firmware && gpu==0x162b && pch==0x9cc3;
+}
 bool laptop_pro81_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *data,size_t size) {
     assert(data==(uint8_t*)&table && size==35034);return firmware && gpu==0x0126 && pch==0x1c49;
 }
@@ -161,6 +164,13 @@ int main(void) {
     struct srv_smc_status cached;unsigned commands=m.commands;smc_status(&cached);
     assert(cached.samples==1 && m.commands==commands);
     clock_us+=1000000;reply(fan,2);assert(snapshot.samples==2 && !memcmp(m.key,"F0Ac",4));
+    init();count[0]=2;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
+    devices[0].device_id=0x162b;devices[1].device_id=0x9cc3;
+    firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE && !expected_fans);
+    firmware=true;init();assert(pro121 && !pro81 && expected_fans==1);
+    count[0]=1;reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    assert(snapshot.state==SRV_SMC_ACTIVE && snapshot.fan_millirpm==1202000);
+    assert(m.command==0x10 && !memcmp(m.key,"F0Ac",4) && !smc_probe_request(SMC_PROBE_ALS,0));
     init();count[0]=2;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
     devices[0].device_id=0x0126;devices[1].device_id=0x1c49;
     firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE && !expected_fans);
@@ -307,5 +317,32 @@ int main(void) {
     m.status=1;step();smc_probe_status(&p);
     assert(p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA && !working);
     assert(m.commands==1 && m.args==0 && m.reads==0);
+    /* Pro12,1 opt-in uses one transport and keeps fan reads between samples. */
+    initialized=stopping=false;smc_pro121_power_init();
+    assert(!working && battery.value.state==BATTERY_SERVICE_UNAVAILABLE);
+    devices[0].device_id=0x162b;devices[1].device_id=0x9cc3;
+    initialized=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+    smc_pro121_power_init();
+    assert(working && combined && !battery_mode && pro121);
+    reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+    assert(battery_mode && !memcmp(m.key,"F0Ac",4));
+    for(unsigned i=0;i<AC_END;i++) {
+        uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+        memcpy(info+1,battery_keys[i].type,4);
+        reply(info,6);assert(m.command==0x13 && !memcmp(m.key,battery_keys[i].name,4));
+    }
+    uint16_t on_ac[]={1,1,(uint16_t)-428,12585,6588,6600,100,1};
+    battery_sample(on_ac);smc_battery_status(&power);
+    assert(!battery_mode && (power.flags&BATTERY_CACHE_AC_PRESENT) && (power.flags&BATTERY_CACHE_FRESH));
+    assert(power.sample.current_ua==-428000 && power.sample.relative_soc==100);
+    clock_us+=1000000;reply(fan,2);
+    assert(snapshot.samples==2 && battery_mode && !memcmp(m.key,"F0Ac",4));
+    on_ac[AC_END]=0;battery_sample(on_ac);smc_battery_status(&power);
+    assert(power.error==BATTERY_SERVICE_AC_CHANGED && power.rejected==1 && (power.flags&BATTERY_CACHE_STALE));
+    clock_us+=1000000;reply(fan,2);on_ac[AC_BEGIN]=0;battery_sample(on_ac);
+    smc_battery_status(&power);assert(power.flags==(BATTERY_CACHE_VALID|BATTERY_CACHE_FRESH));
+    clock_us+=1000000;reply(fan,2);
+    fault(SMC_DEADLINE);smc_battery_status(&power);
+    assert(!working && snapshot.state==SRV_SMC_FAULT && !snapshot.flags && power.state==BATTERY_SERVICE_FAULTED);
     puts("smc-service: PASS exact-target gate, worker failure, metadata/count checks, cached fan samples, zero RPM and fault invalidation without control writes");
 }

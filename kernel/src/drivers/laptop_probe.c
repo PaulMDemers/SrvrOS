@@ -29,14 +29,28 @@ static uint32_t pwm_read(void *context,unsigned reg) {
 static void pwm_write(void *context,uint32_t value) {
     *(volatile uint32_t *)((uintptr_t)context+4096+0x254)=value;
 }
-static uint32_t pro81_pwm_read(void *context,unsigned reg) {
+static uint32_t panel_pwm_read(void *context,unsigned reg) {
     if(reg==3) return *(volatile uint32_t *)((uintptr_t)context+0x254);
     return pwm_read(context,reg);
 }
 static void pro81_pwm_write(void *context,uint32_t value) {
     *(volatile uint32_t *)((uintptr_t)context+0x254)=value;
 }
-void laptop_pro81_brightness_init(void) {
+bool laptop_pro121_identity(void) {
+    uint16_t gpu=0,pch=0;
+    for(uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if(p->bus || p->function || p->vendor_id!=0x8086) continue;
+        if(p->device==2 && p->class_code==3 && !p->subclass) gpu=p->device_id;
+        if(p->device==31 && p->class_code==6 && p->subclass==1) pch=p->device_id;
+    }
+    size_t n;
+    const uint8_t *d=find("DSDT",&n);
+    return laptop_pro121_firmware_match(gpu,pch,d,n);
+}
+
+static void panel_brightness_init(bool pro121) {
+    const char *model=pro121?"pro121":"pro81";
     const struct pci_device *gpu=NULL,*pch=NULL;
     for(uint64_t i=0;i<pci_device_count();i++) {
         const struct pci_device *p=pci_device_at(i);
@@ -46,40 +60,45 @@ void laptop_pro81_brightness_init(void) {
     }
     size_t n;
     const uint8_t *d=find("DSDT",&n);
-    if(!gpu || !pch || !laptop_pro81_firmware_match(gpu->device_id,pch->device_id,d,n) ||
-       gpu->revision!=9 || pci_read_config16(gpu,0x2c)!=0x106b || pci_read_config16(gpu,0x2e)!=0x00db) {
-        console_write("pro81-backlight: provider=unavailable identity mismatch\n");
+    if(!gpu || !pch || !(pro121?laptop_pro121_firmware_match:laptop_pro81_firmware_match)(gpu->device_id,pch->device_id,d,n) ||
+       gpu->revision!=9 || pci_read_config16(gpu,0x2c)!=0x106b || pci_read_config16(gpu,0x2e)!=(pro121?0x013f:0x00db)) {
+        console_printf("%s-backlight: provider=unavailable identity mismatch\n",model);
         return;
     }
     uint64_t bar=gpu->bar[0] | ((uint64_t)gpu->bar[1]<<32),base=bar&~15ull;
     if((bar&15)!=4 || !base || base>0x000ffffffff00000ull || !(pci_read_config16(gpu,4)&2)) {
-        console_write("pro81-backlight: provider=unavailable MMIO unavailable\n");
+        console_printf("%s-backlight: provider=unavailable MMIO unavailable\n",model);
         return;
     }
     const uint64_t va=0xffffc001f3100000ull;
     const uint64_t flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE;
-    if(!vmm_map_page(va,base+0x48000,flags|VMM_PAGE_WRITABLE)) {
-        console_write("pro81-backlight: provider=unavailable CPU register mapping failed\n");
+    if(!vmm_map_page(va,base+0x48000,flags|(pro121?0:VMM_PAGE_WRITABLE))) {
+        console_printf("%s-backlight: provider=unavailable CPU register mapping failed\n",model);
         return;
     }
-    if(!vmm_map_page(va+4096,base+0xc8000,flags)) {
+    if(!vmm_map_page(va+4096,base+0xc8000,flags|(pro121?VMM_PAGE_WRITABLE:0))) {
         vmm_unmap_page(va,NULL);
-        console_write("pro81-backlight: provider=unavailable PCH register mapping failed\n");
+        console_printf("%s-backlight: provider=unavailable PCH register mapping failed\n",model);
         return;
     }
     void *ctx=(void *)(uintptr_t)va;
-    console_printf("pro81-backlight: cpu_ctl=%x cpu_duty=%x pch_ctl=%x pch_period_duty=%x\n",
-        (uint64_t)pro81_pwm_read(ctx,0),(uint64_t)pro81_pwm_read(ctx,3),
-        (uint64_t)pro81_pwm_read(ctx,1),(uint64_t)pro81_pwm_read(ctx,2));
-    bool ready=backlight_bind_profile((struct backlight_io){ctx,pro81_pwm_read,pro81_pwm_write},BACKLIGHT_PRO8_1);
+    console_printf("%s-backlight: cpu_ctl=%x cpu_duty=%x pch_ctl=%x pch_period_duty=%x\n",model,
+        (uint64_t)panel_pwm_read(ctx,0),(uint64_t)panel_pwm_read(ctx,3),
+        (uint64_t)panel_pwm_read(ctx,1),(uint64_t)panel_pwm_read(ctx,2));
+    /* The Pro12,1 panel uses the PCH override. Only its duty page is writable. */
+    bool ready=backlight_bind_profile((struct backlight_io){ctx,panel_pwm_read,pro121?pwm_write:pro81_pwm_write},
+                                      pro121?BACKLIGHT_PRO12_1:BACKLIGHT_PRO8_1);
     if(!ready) {
         vmm_unmap_page(va+4096,NULL);
         vmm_unmap_page(va,NULL);
     }
     int initial=backlight_percent(0);
-    console_printf("pro81-backlight: provider=%s initial_percent=%u\n",ready?"ready":"unavailable",
+    console_printf("%s-backlight: provider=%s initial_percent=%u\n",model,ready?"ready":"unavailable",
         initial<0?0:(uint64_t)initial);
 }
+void laptop_pro81_brightness_init(void) { panel_brightness_init(false); }
+void laptop_pro121_brightness_init(void) { panel_brightness_init(true); }
+
 static bool pro_display_probe(bool brightness) {
     const struct pci_device *display=NULL;uint16_t pch=0;
     for(uint64_t i=0;i<pci_device_count();i++) {

@@ -6,6 +6,30 @@ MBR primary partition 1 starting at LBA 2048, exFAT UUID `37D8-C5D0`.
 Linux's `/dev/sdc` name is only an observation, never a write target in these
 tools. The internal SATA SSD remains disabled in the hardware boot profile.
 
+## Runtime insertion on xHCI
+
+Ordinary boots start the USB worker after workspace selection. Devices already
+present at boot keep their boot policy. For new bulk-only disks the worker
+tries the first mountable exFAT volume on GPT, primary MBR or a whole disk.
+Open Files and click **USB N** to browse `/usbN`. **Next** cycles through
+multiple devices. An insertion receives a new number even on the same port.
+Four media records are available, subject to free filesystem mount slots.
+
+Clean portable volumes can be written. Filesystem recovery flags, conflicting
+SrvrOS metadata or a missing write/flush path prevent writable admission.
+Portable volumes neither import account metadata nor create path-dependent
+SrvrOS sidecars. The driver does not format disks. Other formats and UAS
+are outside this path. The workspace is never a removable Files row.
+
+Close files and leave the drive's directory in any shell before clicking
+**Eject**. Wait for **Safe to remove**. If the drive is in use, close the
+remaining handles and retry. A failed flush is not a successful eject.
+Unexpected removal invalidates the transport and all cached aliases.
+Unsaved data can be lost. A current directory or open file can delay reuse
+until its owner releases it. At the monitor use `usbmedia` and `eject /usbN`.
+For boot-only diagnostics use `srvros.usb-hotplug=off`. See the
+[guest checks](testing.md#usb-hot-plug-and-files).
+
 ## Implementation
 
 - xHCI selects a complete alternate-zero BOT interface and configures its bulk
@@ -93,7 +117,7 @@ Evidence is under `build/review/usb-storage-*.log`, `build/usb-smoke.log`,
 
 ## First laptop check
 
-Leave the flash drive plugged in before boot; runtime hotplug is not implemented.
+For this boot-time workflow, attach the flash drive before startup.
 Install the staged candidate and request a one-shot boot when ready:
 
 ```sh
@@ -131,7 +155,7 @@ flushes, ACPI reset, one-shot GRUB return and validated result collection.
 Its end-to-end QEMU and failure tests pass; physical write persistence and reset
 are the next laptop check. Hard hangs still require separate watchdog work.
 
-The current driver intentionally omits UAS, multiple LUNs, runtime hotplug,
+The current driver intentionally omits UAS, multiple LUNs,
 transport reset recovery, capacities needing READ CAPACITY(16), and USB GPT or
 extended-partition discovery. These limits do not conflict with the captured
 flash-drive layout. SuperSpeed hub enumeration and general composite-device

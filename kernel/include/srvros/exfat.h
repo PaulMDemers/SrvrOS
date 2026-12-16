@@ -51,6 +51,7 @@ bool exfat_mount_block_device_clean(const char *mountpoint, struct block_device 
 bool exfat_mount_block_device_auth(const char *mountpoint, struct block_device *device);
 /* Refuses active backend operations and linked process files/directories/cwds.
  * Mount lifecycle is serialized through the CPU0 storage owner. */
+bool exfat_mount_removable(const char *path, struct block_device *device);
 bool exfat_unmount(const char *mountpoint);
 bool exfat_is_writable(const char *mountpoint);
 struct srv_mount_snapshot;
