@@ -2463,3 +2463,40 @@ exclude changes between reads or establish pipeline retirement.
 
 Wake released after 107.103 ms with all 16 temporary views removed.
 SSD reservations and the Wi-Fi fence held at the recorded checks.
+
+### Comparing inherited graphics state across boots
+
+Run `python3 tools/pro121_inheritance.py BOOT_LOG_1 BOOT_LOG_2` with one
+original boot snapshot per session. The comparison requires successful
+Pro session checks and a stable, released wake census. It ignores the
+moving scanline, frame count and sample durations in the pre-wake
+configuration comparison. It keeps the first available BCS observation
+separate from the census. Run `PYTHONPATH=tools python3 -m unittest
+test_pro121_inheritance` to exercise the range and comparison checks.
+
+Six independent sessions through `55a8856be40f84fd` passed the full
+comparison. The two older `3fd97f3eb7313334` boots remain excluded because
+their passive view and refusal records conflict. The six accepted boots
+agreed on GPU identity, display layout, panel status, translation and
+fence summaries, GT request and acknowledgement, and observed OpRegion
+fields. All reported major version 2, mailbox mask 31, six zero sampled
+readiness and command fields, and SWSCI low bits 0x8000. These are
+selected observations, not a complete firmware trace. Of the five
+automatic launches, all five preceding Ubuntu journals reached the reboot
+target with Apple EFI 1.1, BIOS 186.0.0.0.0 and kernel 7.0.0-48-generic.
+
+Only BCS differed among the five queues. Three accepted boots had zero
+start and control, and three had start 0x03eef000 and control 0xf001.
+The [Broadwell register reference, printed pp. 1345–1347 and 1352](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf#page=1387)
+defines the length in bits 20–12 as pages minus one. The enabled ring
+therefore occupies GGTT pages [16111, 16127), the final 16 pages of the
+observed run [8704, 16127). It does not intersect the shorter candidate
+[8704, 12864). Treat the ring range as potentially firmware-owned across
+boots. A disabled queue does not release that memory.
+
+Both states occurred after Ubuntu reboot requests. The three enabled
+images sampled the queues before the extra guard series was introduced.
+Only the latest image measured BCS immediately after wake. These records
+cannot distinguish boot variation from changes in diagnostic order.
+Repeat the identical installed image before attributing the difference
+to firmware or extending the hardware procedure.
