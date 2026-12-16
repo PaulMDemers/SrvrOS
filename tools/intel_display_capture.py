@@ -432,11 +432,17 @@ def pro121_shared(text,census,scan,psr):
 
 def pro121_gt(text,page):
     lines=[line for line in text.splitlines() if line.startswith(('pro121-gt:', 'pro121-private: phase='))]
-    if len(lines)!=3 or not lines[0].startswith('pro121-private: phase=6 '):
+    for line in lines:
+        if line.startswith(('pro121-gt: refused ', 'pro121-gt: retained')):
+            raise ValueError(line)
+    if len(lines)!=4 or not lines[0].startswith('pro121-private: phase=6 '):
         raise ValueError('missing or misplaced passive GT audit')
-    gt=re.fullmatch(r'pro121-gt: status=1 maps=4 request=([0-9]+) ack=([0-9]+) swsci=([0-9]+) nvs=([01])',lines[1])
+    entry=re.fullmatch(r'pro121-gt: enter quiet=([01])',lines[1])
+    if not entry:
+        raise ValueError('missing GT console admission')
+    gt=re.fullmatch(r'pro121-gt: status=1 maps=4 request=([0-9]+) ack=([0-9]+) swsci=([0-9]+) nvs=([01])',lines[2])
     fw=re.fullmatch(r'pro121-gt: fw=([0-5]) maps=([012]) major=([012]) boxes=([0-9]+) nonzero=([0-9]+) '
-                    r'retired=([456]) fenced=1 engine_reads=0 writes=0 grant=0',lines[2])
+                    r'retired=([456]) fenced=1 engine_reads=0 writes=0 grant=0',lines[3])
     if not gt or not fw:
         raise ValueError('GT preflight incomplete, unstable, retained or outside observer scope')
     request,ack,swsci,nvs=map(int,gt.groups())
@@ -451,7 +457,7 @@ def pro121_gt(text,page):
     nonzero=[name for i,name in enumerate(names) if mask & (1<<i)]
     if mask>63 or not set(nonzero).issubset(fields):
         raise ValueError('unadvertised firmware mailbox')
-    return dict(request=request,ack=ack,swsci_low16=swsci,opregion_nvs=bool(nvs),
+    return dict(console_muted=entry[1]=='1',request=request,ack=ack,swsci_low16=swsci,opregion_nvs=bool(nvs),
                 firmware_status=('refused','observed','access','read','clock','changed')[status],
                 major=major or None,mailboxes=boxes if status==1 else None,
                 sampled_fields=fields,nonzero_fields=nonzero,retired=retired,

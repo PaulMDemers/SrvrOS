@@ -77,6 +77,14 @@ static bool policy(unsigned index,unsigned *m,unsigned *p,unsigned *e) {
 #define backing_range_reserved(pa,n) true
 #define read_cpu NULL
 #define read_msr NULL
+static bool mock_muted,can_sync;
+static unsigned sync_calls,attempts,refusals;
+static bool mock_sync(void){sync_calls++;return !mock_muted && can_sync;}
+static void mock_print(const char *format,...){(void)format;attempts++;}
+#define console_framebuffer_muted() mock_muted
+#define console_sync() mock_sync()
+#define console_printf mock_print
+#define console_write(message) ((void)(message),refusals++)
 #include "../kernel/src/drivers/pro121_gt.inc"
 
 int main(void) {
@@ -89,7 +97,19 @@ int main(void) {
     struct intel_gt_preflight_io io={&g,p121_gt_guard,p121_gt_endpoint,p121_gt_map,p121_gt_read,p121_gt_unmap,now};
     struct intel_fw_io fio={&g,p121_gt_guard,p121_fw_endpoint,p121_fw_map,p121_gt_read,p121_gt_unmap,now};
     assert(!intel_gt_preflight(&gt,&io));
-    assert(display_access_acquire(121,&g.token));
+    assert(!p121_gt_acquire(&g) && sync_calls==1);
+    can_sync=true;
+    assert(p121_gt_acquire(&g) && sync_calls==2);
+    assert(display_access_release(&g.token,true));
+    mock_muted=true;
+    fenced=false;
+    assert(!p121_gt_acquire(&g));
+    fenced=true;
+    assert(display_access_enter());
+    assert(!p121_gt_acquire(&g));
+    display_access_leave();
+    assert(p121_gt_acquire(&g) && display_access_held(&g.token));
+    assert(attempts==5 && refusals==3 && sync_calls==2 && mock_muted);
     assert(!p121_gt_map(&g,0x2000) && !p121_gt_map(&g,0x22000));
     fenced=false;assert(!intel_gt_preflight(&gt,&io));fenced=true;
     alias=true;assert(!intel_gt_preflight(&gt,&io));alias=false;
@@ -110,5 +130,5 @@ int main(void) {
     assert(!p121_gt_read(&g,0x204,&v) && !p121_gt_read(&g,0xa188,&v));
     fenced=false;assert(!p121_gt_read(&g,0x100,&v));
     assert(p121_gt_unmap(&g) && !physical && display_access_release(&g.token,true));
-    puts("PASS Pro12,1 passive GT, firmware containment, allowlists, fence loss and retirement");
+    puts("PASS Pro12,1 passive GT, quiet and verbose admission, firmware containment, allowlists, fence loss and retirement");
 }

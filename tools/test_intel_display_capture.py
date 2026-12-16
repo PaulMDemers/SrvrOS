@@ -120,10 +120,18 @@ class CaptureTests(unittest.TestCase):
 
     def test_passive_gt(self):
         text="""pro121-private: phase=6 reason=0
+pro121-gt: enter quiet=1
 pro121-gt: status=1 maps=4 request=0 ack=0 swsci=32768 nvs=1
 pro121-gt: fw=1 maps=2 major=2 boxes=31 nonzero=33 retired=6 fenced=1 engine_reads=0 writes=0 grant=0"""
         page=dict(asls_nonzero=1,swsci_nonzero=1)
         result=pro121_gt(text,page)
+        self.assertTrue(result['console_muted'])
+        self.assertFalse(pro121_gt(text.replace('quiet=1','quiet=0'),page)['console_muted'])
+        for reason in ('sync','fence','display busy','prerequisites'):
+            with self.assertRaisesRegex(ValueError,'refused '+reason):
+                pro121_gt('pro121-gt: refused '+reason,page)
+        with self.assertRaises(ValueError):
+            pro121_gt(text.replace('pro121-gt: enter quiet=1',''),page)
         self.assertFalse(result['exclusive_owner'])
         self.assertEqual(result['nonzero_fields'],['DRDY','ASLC'])
         refused=text.replace('fw=1 maps=2 major=2 boxes=31 nonzero=33 retired=6',

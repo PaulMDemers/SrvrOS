@@ -111,12 +111,26 @@ static bool p121_gt_unmap(void *ctx) {
     g->retired++;
     return true;
 }
+/* Early boot only, before any GUI client. A muted console cannot present
+ * or sync. Preserve the mute and require the same exclusive token either
+ * way: an in-flight presenter still blocks acquisition. */
+static bool p121_gt_acquire(struct pro121_gt *g) {
+    bool quiet=console_framebuffer_muted();
+    console_printf("pro121-gt: enter quiet=%u\n",(uint64_t)quiet);
+    if(!g->a->fenced()){console_write("pro121-gt: refused fence\n");return false;}
+    if(!quiet && !console_sync()){console_write("pro121-gt: refused sync\n");return false;}
+    if(!display_access_acquire(0x1214754,&g->token)) {
+        console_write("pro121-gt: refused display busy\n");
+        return false;
+    }
+    return true;
+}
 static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *cpu,
                             uint32_t asls,uint32_t swsci) {
     struct pro121_gt g={.a=a,.cpu=cpu,.asls=asls,.swsci=swsci};
     struct intel_gt_preflight_result gt={0};
     struct intel_fw_result fw={0};
-    if(!a->fenced() || !console_sync() || !display_access_acquire(0x1214754,&g.token))return;
+    if(!p121_gt_acquire(&g))return;
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
     if(intel_gt_preflight(&gt,&(struct intel_gt_preflight_io){

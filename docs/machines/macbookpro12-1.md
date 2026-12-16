@@ -1568,3 +1568,28 @@ independent display and proxy exclusion, and a GPU translation reader.
 Keep the mapping protocol host-only. Leave the SSD running and the BCM43602
 fenced. Do not use a global reset, peer shutdown or a write-based wake
 trial to fill gaps in a read-only audit.
+
+### Passive GT trial return and quiet boot admission
+
+All three quiet boots of release `729900acdc5a92e4` saved exit logs. Ten
+snapshots passed the SSD pin and shared-page checks. None recorded the
+passive GT samples. The private RAM trial completed, the page observation
+was valid, and the Wi-Fi fence was held. The boot console was muted.
+`console_sync()` returns false on a muted console, so the original short
+circuit skipped display acquisition and all GT and OpRegion reads. No
+request, ACK, mailbox or engine state can be inferred from this release.
+
+The correction keeps the boot console muted. Only a presenting console
+needs a sync. Both paths still require the Wi-Fi fence, exclusive CPU
+display token and every original adapter check. A competing presenter
+blocks acquisition. Record the console mode and any admission refusal.
+The host regression uses the actual admission helper and display exclusion
+with a simulated muted console, sync failure and competing presenter.
+Require the new entry record and both result records for validation.
+
+Across the three sessions the current framebuffer retained 1,032,194
+references to its first tile. Both AHCI engines were running and both pages
+reserved. BCM43602 command stayed at 2. All ten USB hashes matched the
+copies, with no prior payload changes outside filesystem metadata. Ubuntu
+returned with the same i915 topology and brcmfmac loaded. EFI current and
+recovery verified. No new hardware ownership or write access was granted.

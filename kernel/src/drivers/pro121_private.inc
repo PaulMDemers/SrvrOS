@@ -329,7 +329,8 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     console_printf("pro121-private: phase=%u reason=%u created=%u scans=%u verified=%u released=%u fenced=%u bound=0 gpu_writes=0 ownership=ram-only\n",
         (uint64_t)t.phase,(uint64_t)t.reason,(uint64_t)t.created,(uint64_t)t.scanned,
         (uint64_t)t.verified,(uint64_t)t.returned,(uint64_t)a->fenced());
-    if(t.phase==6 && !t.reason && shared.valid && t.samples==4 && a->fenced())
+    if(t.phase==6 && !t.reason && shared.valid && t.samples==4)
         pro121_gt_audit(a,cpu,t.pci[9],t.pci[10]);
+    else console_write("pro121-gt: refused prerequisites\n");
 }
 #endif
