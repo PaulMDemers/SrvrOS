@@ -1,0 +1,180 @@
+/* Private bounded station association. Only the selected Home peer can
+ * advance the exchange. No data or key frame can be published here. */
+static unsigned link16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
+
+static void link_rx(const uint8_t *data) {
+    struct sta_link *l=bus->link;
+    unsigned n=link16(data),offset=(result->rx_ctl&0xfe)>>1;
+    if(!l->auth || n>2048-offset)return;
+    for(unsigned skip=6;skip<=8;skip+=2) {
+        const uint8_t *f=data+offset+skip;
+        if(n<skip+34 || (f[0]!=0xb0 && f[0]!=0x10) || (f[1]&~8u) || (f[22]&15) ||
+           osl_memcmp(f+4,bus->scan->station,6) || osl_memcmp(f+10,bus->join+36,6) ||
+           osl_memcmp(f+16,bus->join+36,6) || !valid_fcs(f,n-skip))continue;
+        if(f[0]==0xb0 && !link16(f+24) && link16(f+26)==2) {
+            l->auth_status=link16(f+28);
+            if(!l->auth_status)l->auth_reply++;
+        } else if(f[0]==0x10 && l->auth_reply && l->assoc) {
+            l->assoc_status=link16(f+26);
+            unsigned aid=link16(f+28)&0x3fff;
+            if(!l->assoc_status && aid && aid<=2007 && (f[24]&19)==17)l->assoc_reply++;
+        }
+        return;
+    }
+}
+
+static bool link_elements(const uint8_t *f,unsigned n,bool assoc) {
+    bool name=false,rsn=false;
+    for(unsigned pos=assoc?28:24;pos<n;) {
+        if(n-pos<2 || f[pos+1]>n-pos-2)return false;
+        unsigned size=f[pos+1];
+        if(!f[pos]) {
+            if(name || size!=bus->target_size || osl_memcmp(f+pos+2,bus->target,size))return false;
+            name=true;
+        } else if(f[pos]==48) {
+            if(!assoc || rsn || !bus->station_rsn || !bus->station_rsn(f+pos,size+2))return false;
+            rsn=true;
+        } else if(f[pos]==221 && size>=4 && !f[pos+2] && f[pos+3]==0x50 &&
+                  f[pos+4]==0xf2 && f[pos+5]==1)return false;
+        pos+=2+size;
+    }
+    return name && rsn==assoc;
+}
+
+/* Re-read the next descriptor after the guarded callback returns. The
+ * pinned rev 42 STA uses a 128-byte D11 header on this management queue. */
+static bool link_frame(void) {
+    struct sta_link *l=bus->link;
+    const struct sta_scan *s=bus->scan;
+    unsigned slot=l->published,base=s->tx_base[3],room=(slot+2)*16;
+    l->check=1;
+    if(!holding() || slot>=STA_LINK_MAX || slot!=l->finished || l->queued!=slot+1 ||
+       l->queued!=bus->hold->maps || bus->hold->requests!=l->queued || result->refused ||
+       !s->policy_verified || s->policy_restored || !s->live_peer || !bus->probe->matching ||
+       s->tx_paused || s->tx_min_bytes<room || !inside(base,bus->physical,bus->capacity,room))return false;
+    l->check=2;
+    struct buffer *b=NULL;
+    for(unsigned i=0;i<MAX_BUFFERS;i++)if(buffers[i].tx_sequence==l->queued)b=&buffers[i];
+    if(!b || b->direction!=1 || !b->pkt || b->pkt->next || b->mapping.length<152 ||
+       b->mapping.length>2048 || !inside(b->mapping.pa,bus->physical,bus->capacity,b->mapping.length))return false;
+    l->length=b->mapping.length;
+    const volatile uint32_t *desc=(const void *)(bus->pool+(base-bus->physical)+slot*16);
+    l->check=3;
+    if(desc[0]!=0xe0000000 || desc[1]!=l->length || desc[2]!=b->mapping.pa ||
+       desc[3]!=0x80000000 || desc[4] || desc[5] || desc[6] || desc[7])return false;
+    l->check=4;
+    l->header=128;
+    const uint8_t *f=bus->pool+(b->mapping.pa-bus->physical)+l->header;
+    unsigned n=l->length-l->header;
+    l->kind=f[0];
+    if((f[1]&~8u) || (f[22]&15) || osl_memcmp(f+10,s->station,6))return false;
+    bool peer=!osl_memcmp(f+4,bus->join+36,6) && !osl_memcmp(f+16,bus->join+36,6);
+    l->check=5;
+    if(bus->hold->phase==3)
+        return peer && l->associated && !l->leave && (f[0]==0xa0 || f[0]==0xc0) &&
+            n==26 && link16(f+24)==3;
+    if(bus->hold->phase!=2 || l->associated)return false;
+    if(f[0]==0x40) {
+        const uint8_t broadcast[6]={255,255,255,255,255,255};
+        return !l->auth && l->probes<5 && (peer || (!osl_memcmp(f+4,broadcast,6) &&
+            !osl_memcmp(f+16,broadcast,6))) && link_elements(f,n,false);
+    }
+    if(!peer)return false;
+    if(f[0]==0xb0)return !l->assoc && l->auth<3 && n==30 && !link16(f+24) &&
+        link16(f+26)==1 && !link16(f+28);
+    return !f[0] && l->auth_reply && !l->auth_status && l->assoc<3 && n>=28 &&
+        (f[24]&19)==17 && link_elements(f,n,true);
+}
+
+static bool link_queue(unsigned off,unsigned width,unsigned value) {
+    struct sta_link *l=bus->link;
+    l->check=0;
+    if(width!=4 || off!=0x2c4 || l->queued!=l->published || l->published>=STA_LINK_MAX ||
+       value!=bus->scan->tx_base[3]+(l->published+1)*16 || !live_queue((void *)bus->regs))return false;
+    l->queued++;
+    return link_frame();
+}
+
+static bool link_publish(volatile uint32_t *d,void *iface) {
+    struct sta_link *l=bus->link;
+    unsigned ch[3]={0};
+    if(!link_frame() || !scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return false;
+    l->channel=ch[0];l->scan_channel=ch[2];
+    l->check=6;
+    if(ch[0]!=161 || (ch[2] && (ch[2]!=161 || l->kind!=0x40)) ||
+       !live_queue(d) || d[MAC_CTL]!=listening_control() || !link_frame())return false;
+    volatile uint32_t *q=d+0x2c0/4;
+    unsigned base=bus->scan->tx_base[3],tail=base+16*l->queued;
+    l->check=7;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    q[1]=tail;
+    result->writes++;
+    l->published++;
+    for(unsigned i=0;i<500;i++) {
+        if(!bus->delay(100) || bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x406 ||
+           q[2]!=base || q[3]!=0x80000000 || q[0]!=bus->scan->tx_control[3] ||
+           q[1]!=(tail&0xffff) || (q[5]>>28) || (q[4]>>28)>2)abandon_probe();
+        if(q[4]!=(0x20000000u|(tail&0xffff)))continue;
+        l->finished++;
+        if(!live_queue(d))abandon_probe();
+        l->check=8;
+        if(l->kind==0x40)l->probes++;
+        else if(l->kind==0xb0)l->auth++;
+        else if(!l->kind)l->assoc++;
+        else l->leave++;
+        return true;
+    }
+    abandon_probe();
+}
+
+/* Service shared RX and TX status under the same interrupt guard.
+ * Only a successful association response AND matching STA readback
+ * establish the link. A timeout still proceeds to cancellation. */
+static bool link_exchange(volatile uint32_t *d,void *iface) {
+    struct sta_link *l=bus->link;
+    struct sta_probe *p=bus->probe;
+    struct sta_result *r=result;
+    if(p->gate!=6 || !p->consumed)return true;
+    /* This span is complete, still mapped and cannot be recycled until
+     * the first DPC. Check it before letting STA reuse those buffers. */
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    inspect_responses();
+    if(p->gate!=7 || !p->matching)return true;
+    l->stage=1;
+    l->queued=l->published=l->finished=l->probes=1;
+    step(24,"Checking Home association");
+    uint64_t start=bus->now();
+    for(;l->polls<20000 && bus->now()-start<2000000;l->polls++) {
+        l->mac=d[MAC_CTL];l->irq=d[MAC_IRQ];l->rx_irq=d[RX_IRQ];
+        r->rx_after=d[0x230/4];r->rx_error|=d[0x234/4]&0xf0000000;
+        if(r->rx_error || !reader_count(r->rx_after,&r->completed) ||
+           r->completed>MAX_CONSUMED || !live_queue(d))return false;
+        bool rx=r->completed>r->refilled && (l->irq&0x8000) && (l->rx_irq&0x10000);
+        if(rx || (l->irq&d[0x12c/4])) {
+            l->stage=2;
+            if(!replenish(d))return false;
+        }
+        if(l->queued==l->published && !(l->polls&7)) {
+            l->stage=3;
+            if(!service_timers(d))return false;
+        }
+        if(l->queued!=l->published) {
+            l->stage=4;
+            if(!link_publish(d,iface))return false;
+        }
+        if(l->assoc_reply) {
+            l->stage=5;
+            uint8_t peer[6]={0};
+            if(!guarded_query(d,iface,SCAN_GET_BSSID,peer,sizeof peer,&l->read_error))return false;
+            if(!l->read_error) {
+                l->associated=!osl_memcmp(peer,bus->join+36,6);
+                break;
+            }
+            if(l->read_error!=(unsigned)SCAN_NOTASSOCIATED)break;
+        }
+        if(l->auth_status || l->assoc_status)break;
+        if(!bus->delay(100))return false;
+    }
+    l->stage=6;
+    return true;
+}

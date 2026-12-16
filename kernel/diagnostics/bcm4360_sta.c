@@ -304,11 +304,23 @@ static unsigned packets;
 struct buffer {
     struct packet *pkt;
     struct region mapping;
-    unsigned direction;
+    unsigned direction,tx_sequence;
     bool completed;
 };
 static struct buffer buffers[MAX_BUFFERS];
 static struct buffer *held_buffer;
+/* The local OSL public prefix can register a packet completion hook.
+ * Keep its lifetime strictly inside the synchronous STA session. */
+struct sta_os {
+    bool tags,mmio;
+    void (*tx_fn)(void *,void *,unsigned);
+    void *tx_ctx,*reserved[3];
+};
+_Static_assert(offsetof(struct sta_os,tx_fn)==8 && offsetof(struct sta_os,tx_ctx)==16,
+               "STA AMD64 OSL completion layout");
+static struct sta_os *session_os;
+static void link_rx(const uint8_t *data);
+static bool link_queue(unsigned off,unsigned width,unsigned value);
 static bool live_queue(volatile uint32_t *d);
 
 static unsigned held_count(void) {
@@ -372,9 +384,12 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     struct buffer *b=owner(pkt);
     bool tx=dir==1 && servicing && holding();
     if(dir==1 && bus->hold && !tx) { refuse(BAD_MAP,n);return 0; }
-    if(tx && (bus->hold->phase>2 || result->refused || !bus->scan->live_peer ||
+    bool follow=tx && bus->link && bus->link->stage && bus->link->published;
+    if(tx && (bus->hold->phase>(follow?3u:2u) || result->refused || !bus->scan->live_peer ||
               !bus->scan->policy_verified || bus->scan->policy_restored ||
-              result->tx_maps || !b || !pkt || n<24 || n>2048 || b->pkt->length!=n ||
+              (follow?(result->tx_maps>=STA_LINK_MAX || bus->link->queued!=bus->link->published ||
+                       result->tx_maps!=bus->link->queued || bus->scan->query):result->tx_maps!=0) ||
+              !b || b->tx_sequence || !pkt || n<24 || n>2048 || b->pkt->length!=n ||
               b->pkt->start>b->pkt->capacity || va!=b->pkt->data+b->pkt->start ||
               !live_queue((void *)bus->regs))) {
         refuse(BAD_MAP,n);return 0;
@@ -388,9 +403,11 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     }
     unsigned pa=bus->physical+((uint8_t *)va-bus->pool);
     if(tx) {
-        held_buffer=b;
-        bus->hold->maps++;
-        bus->hold->length=n;
+        if(!follow) {
+            held_buffer=b;
+            bus->hold->length=n;
+        }
+        b->tx_sequence=++bus->hold->maps;
     } else if(servicing)posted_rx[result->rx_maps%POSTED]=pa;
     b->mapping=(struct region){pa,n};b->direction=dir;b->completed=false;
     milestone(7,"Mapping the first packet");
@@ -405,7 +422,10 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
 }
 void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
     bool tx=dir==1 && bus->hold;
-    if(tx) {
+    if(tx && bus->link) {
+        if(!held_count() || (!result->fenced && (!servicing || !holding() ||
+           !live_queue((void *)bus->regs)))) { refuse(BAD_MAP,n);return; }
+    } else if(tx) {
         if(!held_buffer || held_buffer->mapping.pa!=pa || held_buffer->mapping.length!=n ||
            held_count()!=1 || (!result->fenced && (!servicing || !bus->hold->held ||
            !live_queue((void *)bus->regs)))) { refuse(BAD_MAP,n);return; }
@@ -421,7 +441,11 @@ void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
     for(unsigned i=0;i<MAX_BUFFERS;i++) {
         struct buffer *b=&buffers[i];
         if(b->pkt && n && b->mapping.pa==pa && b->mapping.length==n && b->direction==(unsigned)dir) {
+            if(tx && bus->link && (!b->tx_sequence ||
+               (!result->fenced && b->tx_sequence>bus->link->finished))) { refuse(BAD_MAP,n);return; }
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if(!tx && servicing && holding() && bus->link && bus->link->stage)
+                link_rx(bus->pool+(pa-bus->physical));
             /* A scan can deliver one frame per channel. Copy each sample
              * on confirmed completion, before STA may reuse its storage. */
             if(servicing && !tx && bus->scan && result->consumed<SAMPLE_LIMIT)
@@ -449,11 +473,21 @@ struct packet *osl_pktget(void *os,unsigned n) {
     return p;
 }
 void osl_pktfree(void *os,struct packet *p,bool send) {
-    if(send && (!bus->hold || !p || !held_buffer || held_buffer->pkt!=p ||
-                !bus->hold->unmaps || p->next))refuse(UNEXPECTED_IO,3);
+    if(send && bus->link) {
+        struct buffer *b=owner(p);
+        if(!p || !b || !b->tx_sequence || b->mapping.length || p->next ||
+           (!result->fenced && (!servicing || !holding()))) { refuse(UNEXPECTED_IO,3);return; }
+        if(servicing && !result->refused && session_os->tx_fn) {
+            bus->link->callbacks++;
+            session_os->tx_fn(session_os->tx_ctx,p,0);
+        }
+    } else if(send && (!bus->hold || !p || !held_buffer || held_buffer->pkt!=p ||
+                       !bus->hold->unmaps || p->next))refuse(UNEXPECTED_IO,3);
     while(p && packets) {
         struct buffer *b=owner(p);
         if(!b || b->mapping.length) { refuse(BAD_PACKET,1);return; }
+        if(b->tx_sequence && bus->link)bus->link->freed++;
+        b->tx_sequence=0;
         if(b==held_buffer) {
             held_buffer=NULL;
             bus->hold->cleared=true;
@@ -581,7 +615,20 @@ void wl_event_sync(void *wl,char *name,void *event) {}
 void wl_txflowcontrol(void *wl,void *iface,bool active,int pri) {}
 void wl_set_monitor(void *wl,int enabled) { if(enabled)refuse(UNEXPECTED_IO,4); }
 void wl_monitor(void *wl,void *rx,void *pkt) { refuse(UNEXPECTED_IO,5); }
-void wl_sendup(void *wl,void *iface,void *p,int count) { refuse(UNEXPECTED_IO,6); }
+/* This association-only client has no network provider or key owner.
+ * Record only the presence of EAPOL from our peer and release the skb. */
+void wl_sendup(void *wl,void *iface,void *pkt,int count) {
+    struct packet *p=pkt;
+    struct buffer *b=owner(p);
+    if(!holding() || !bus->link || !servicing || count!=1 || !p || !b ||
+       b->mapping.length || b->tx_sequence || p->next || p->start>p->capacity ||
+       p->length>p->capacity-p->start || p->length<14) { refuse(UNEXPECTED_IO,6);return; }
+    const uint8_t *f=p->data+p->start;
+    bus->link->delivered++;
+    if(f[12]==0x88 && f[13]==0x8e && !osl_memcmp(f,bus->scan->station,6) &&
+       !osl_memcmp(f+6,bus->join+36,6))bus->link->eapol++;
+    osl_pktfree(NULL,p,false);
+}
 int wl_up(void *wl) {
     if(!controller || starting || stopping || servicing) { refuse(UNEXPECTED_IO,7);return -1; }
     starting=true;
@@ -736,7 +783,8 @@ static bool scan_tx_idle(volatile uint32_t *d) {
     for(unsigned i=0;i<4;i++) {
         volatile uint32_t *q=d+0x200/4+16*i;
         unsigned expected=s->tx_control[i]|((s->tx_paused&(1u<<i))?TX_SUSPEND:0);
-        unsigned advance=bus->probe && bus->probe->consumed && i==3?16:0;
+        unsigned done=bus->link && bus->link->finished?bus->link->finished:1;
+        unsigned advance=bus->probe && bus->probe->consumed && i==3?16*done:0;
         if(q[0]!=expected || q[2]!=s->tx_base[i] || !idle_at(q,advance)) {
             result->tx_fault=i+1;result->tx_index=q[1];result->tx_status=q[4];
             return false;
@@ -835,6 +883,7 @@ static bool hold_producer(unsigned off,unsigned width,unsigned value) {
     volatile uint32_t *d=(void *)bus->regs;
     unsigned q=(off-0x204)/64;
     h->requests++;
+    if(bus->link && bus->link->stage)return link_queue(off,width,value);
     if(result->refused || h->held || width!=4 || q>=4 || h->phase>2 ||
        !held_buffer || held_count()!=1 || !live_queue(d))return false;
     unsigned base=s->tx_base[q];
@@ -1161,6 +1210,8 @@ int bcm4360_rx_service(void *core) {
 static bool replenish(volatile uint32_t *d) {
     struct sta_result *r=result;
     unsigned previous=r->refill_requests;
+    struct sta_link *l=holding()?bus->link:NULL;
+    unsigned before=r->processed,dpcs=r->dpc_calls;
     if(r->completed>MAX_CONSUMED || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     for(unsigned i=r->consumed;i<r->completed;i++) {
@@ -1177,6 +1228,21 @@ static bool replenish(volatile uint32_t *d) {
     servicing=false;
     if(rc!=1 || r->refused || r->service_more)return false;
     r->service_gate=2;
+    if(l && l->stage) {
+        l->services++;
+        l->processed+=r->processed-before;
+        if(r->consumed==r->refilled && r->completed==r->consumed && r->refill_requests==previous) {
+            /* Interrupt contained only TX status. No RX advance is due. */
+            r->dpc_calls=dpcs;
+            r->processed=before;
+            l->tx_only++;
+            r->service_gate=6;
+            return live_queue(d) && valid_span(r->initial_base,r->refill_target,r->refilled) &&
+                keep_listening(d,d[MAC_CTL],&bus->scan->refreshes,true);
+        }
+        if(r->processed-before<r->consumed-r->refilled)return false;
+        r->processed=before+(r->consumed-r->refilled);
+    }
     if(r->consumed<r->completed || r->consumed<=r->refilled || r->consumed>MAX_CONSUMED || r->active!=r->staged+held_count() ||
        r->refill_requests==previous)return false;
     r->service_gate=3;
@@ -1458,13 +1524,11 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         timers=NULL;controller=NULL;starting=stopping=false;
         osl_memset(rings,0,sizeof rings);
         osl_memset(buffers,0,sizeof buffers);
-        held_buffer=NULL;bus=NULL;result=NULL;
+        session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
         return false;
     }
-    struct {
-        bool tags,mmio;
-        void *tx_fn,*tx_ctx,*reserved[3];
-    } os={.tags=true,.mmio=true};
+    struct sta_os os={.tags=true,.mmio=true};
+    session_os=&os;
     unsigned unit=0;
     step(2,"Attaching the driver");
     void *core=wlc_attach(&unit,0x14e4,0x43a0,0,false,&os,(void *)ops->regs,PCI,(void *)ops,&out->error);
@@ -1483,7 +1547,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         out->reclaimed++;
     }
     out->packets=packets;
-    held_buffer=NULL;bus=NULL;result=NULL;
+    session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
     return out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
         !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&
         (!prepare || !ops->master || out->received) &&

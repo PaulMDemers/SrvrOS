@@ -10,7 +10,15 @@ struct sta_revision {
     uint32_t vendor, device, radio, chiprev, core, board, board_vendor, boardrev;
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
-enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE };
+enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE, STA_ASSOCIATE };
+enum { STA_LINK_MAX=12 };
+struct sta_link {
+    unsigned stage,check,kind,header,length,queued,published,finished,freed;
+    unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;
+    unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
+    unsigned callbacks,delivered,eapol,mac,irq,rx_irq;
+    bool associated,disconnected;
+};
 struct sta_probe {
     unsigned gate,channel,scan_channel,initial,producer,reader,fault,polls;
     unsigned check,before,after,frames,candidates,responses,addressed,matching;
@@ -60,6 +68,8 @@ struct sta_bus {
     bool (*prepare_peer)(void);
     struct sta_hold *hold;
     struct sta_probe *probe;
+    struct sta_link *link;
+    bool (*station_rsn)(const uint8_t *,unsigned);
     bool (*match_rsn)(const uint8_t *,unsigned);
     const uint8_t *join;
     void (*beacon)(const uint8_t *,unsigned,unsigned);

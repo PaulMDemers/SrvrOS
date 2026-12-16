@@ -1621,7 +1621,7 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
-The receive, held TX and single-probe profiles request PCI bus
+The receive, held TX, single-probe and association profiles request PCI bus
 mastering. Select `--air-bcm4360-receive` for passive discovery.
 Stage each separately and verify both paths on the exact release. Q35
 must refuse before opening the receive window. The Air repeats the
@@ -1904,6 +1904,43 @@ header, frame flags and element bounds in steps 1 through 6. Step 7
 means the format passed. Candidates count possible frame offsets,
 responses count valid checksums and addressed responses also require
 the expected peer and station. Only aggregate evidence is logged.
+
+#### Air BCM4360 association and disconnect
+
+Stage the private desktop volume with `--air-bcm4360-associate`.
+Require the association banner and missing-board refusal on both VM
+paths. Ordinary Home must reject the token. Keep the Air near the
+configured Home AP on channel 161. This unattended trial can transmit
+the network name and management frames, then disconnects without
+installing keys or bringing up IP.
+
+Use the same initial directed probe and verify the reply in the
+completed, still-mapped span before the first deferred service can
+recycle it. The single-probe trial inspects that span after shutdown.
+Do not advance the association if the peer, station, SSID, RSN element
+or checksum differs. Recheck the descriptor, packet and channel before
+each publication. Only queue 3 can advance, one descriptor at a time.
+Permit up to five probes including the first, three open system
+authentication requests, three association requests with PSK/CCMP
+and one optional departure frame. Stop after two seconds of service
+or 20,000 polls. Interrupts with only TX status must leave RX unchanged.
+
+Require valid, successful peer authentication and association responses,
+a matching STA GET_BSSID and a disconnected readback after cancellation.
+Require `link_stage=7`, `check=8`, equal queued, published, finished,
+freed and TX mapping counts, complete RX retirement and
+`phase=associated retired=1 ready=1`. Compare the initial probe interval
+against the later refills. Check channel return, policy restoration and
+the public station address again. Received EAPOL frames are counted and
+released without retaining contents or replying. Association alone
+does not establish WPA2 authentication or network access.
+
+On failure, link stages 1 through 5 cover the initial response, deferred
+service, timers, TX publication and BSSID verification. Stage 6 starts
+cancellation. The frame checks cover the active policy, mapping,
+descriptor, header, permitted frame type, channel and hardware readback.
+Record the last check and verify that PCI mastering was disabled before
+any new trial.
 
 ### USB hot-plug and Files
 

@@ -115,7 +115,8 @@ static bool peer_response(const uint8_t *f,unsigned n) {
 }
 
 /* Parse only the descriptors completed between the two reader samples.
- * RX DMA has stopped, PCI is fenced and this span is still mapped. */
+ * The span is still mapped. Inspect after fencing or before the first
+ * association DPC while these completed slots are owned by the CPU. */
 static void inspect_responses(void) {
     struct sta_probe *p=bus->probe;
     unsigned offset=(result->rx_ctl&0xfe)>>1;

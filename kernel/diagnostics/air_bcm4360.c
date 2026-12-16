@@ -19,7 +19,8 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
 static struct sta_scan scan,focused;
-static bool passive,tx_hold,probe_once_mode;
+static bool passive,tx_hold,probe_once_mode,association_mode;
+static struct sta_link link_result;
 static struct sta_probe probe_result;
 static struct sta_hold proposal;
 static bool preparing, probe_passed, probed, receiving, exposed;
@@ -207,6 +208,11 @@ static void progress(unsigned step,const char *name) {
 
 #include "bcm4360_discovery.inc"
 
+static bool station_rsn_valid(const uint8_t *ie,unsigned bytes) {
+    struct mt76_rsn_profile security;
+    return mt76_rsn_psk_ccmp(ie,bytes,&security)==MT76_RSN_OK;
+}
+
 static bool match_peer_rsn(const uint8_t *ie,unsigned bytes) {
     return bytes==live_join.peer.rsne_size && bytes_equal(ie,live_join.peer.rsne,bytes);
 }
@@ -222,6 +228,7 @@ static void attach(void) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .link=association_mode?&link_result:NULL,.station_rsn=station_rsn_valid,
             .probe=probe_once_mode?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold?&proposal:NULL,.join=tx_hold?live_join.request:NULL,
             .prepare_peer=passive?prepare_live_peer:NULL,
@@ -323,7 +330,8 @@ bool air_bcm4360_probe(void) {
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
     preparing=true;receiving=mode!=STA_PREPARE;
-    probe_once_mode=mode==STA_PROBE_ONCE;
+    association_mode=mode==STA_ASSOCIATE;
+    probe_once_mode=association_mode || mode==STA_PROBE_ONCE;
     tx_hold=probe_once_mode || mode==STA_TX_HOLD;
     passive=tx_hold || mode==STA_PASSIVE;
     run_stage();
@@ -338,13 +346,21 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     }
     if(receiving)discovery_trial();
     if(tx_hold && passed) {
+        unsigned total=association_mode?link_result.finished:1;
         passed=binding.ready && networks.verified && networks.removed &&
             proposal.phase==5 && !proposal.error && proposal.verified && proposal.idle &&
-            proposal.maps==1 && proposal.unmaps==1 && proposal.requests==1 && proposal.cleared;
+            proposal.maps==total && proposal.unmaps==total && proposal.requests==total && proposal.cleared;
         if(probe_once_mode) {
             passed=passed && probe_result.gate==7 && probe_result.sent && probe_result.consumed &&
                 probe_result.matching && proposal.queue==3 && proposal.kind==0x40;
-            phase=passed?"probe-reply":"probe-incomplete";
+            if(association_mode) {
+                const struct sta_link *l=&link_result;
+                passed=passed && l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
+                    l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
+                    l->queued==total && l->published==total && l->freed==total &&
+                    l->probes+l->auth+l->assoc+l->leave==total;
+                phase=passed?"associated":"association-incomplete";
+            } else phase=passed?"probe-reply":"probe-incomplete";
         } else phase=passed?"tx-held":"tx-incomplete";
     }
 }
@@ -453,6 +469,18 @@ void air_bcm4360_result(void) {
                             U(p->check),U(p->candidates),U(p->addressed));
                         console_printf("air-bcm4360: probe_before=%u after=%u frames=%u responses=%u matching=%u\n",
                             U(p->before),U(p->after),U(p->frames),U(p->responses),U(p->matching));
+                    }
+                    if(association_mode) {
+                        const struct sta_link *l=&link_result;
+                        console_printf("air-bcm4360: link_stage=%u check=%u kind=%x header=%u length=%u polls=%u channel=%u scanning=%u mac=%x irq=%x rx_irq=%x\n",
+                            U(l->stage),U(l->check),U(l->kind),U(l->header),U(l->length),U(l->polls),U(l->channel),
+                            U(l->scan_channel),U(l->mac),U(l->irq),U(l->rx_irq));
+                        console_printf("air-bcm4360: link_queued=%u published=%u finished=%u freed=%u probes=%u auth=%u assoc=%u leave=%u\n",
+                            U(l->queued),U(l->published),U(l->finished),U(l->freed),U(l->probes),U(l->auth),U(l->assoc),U(l->leave));
+                        console_printf("air-bcm4360: link_auth_reply=%u status=%u assoc_reply=%u status=%u read_error=%x associated=%u disconnected=%u\n",
+                            U(l->auth_reply),U(l->auth_status),U(l->assoc_reply),U(l->assoc_status),U(l->read_error),U(l->associated),U(l->disconnected));
+                        console_printf("air-bcm4360: link_services=%u tx_only=%u processed=%u callbacks=%u delivered=%u eapol=%u\n",
+                            U(l->services),U(l->tx_only),U(l->processed),U(l->callbacks),U(l->delivered),U(l->eapol));
                     }
                     console_printf(probe_once_mode?
                         "air-bcm4360: tx_intercepted=%u checked=%u idle_after=%u maps=%u unmaps=%u released=%u\n":

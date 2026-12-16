@@ -227,14 +227,21 @@ recovered wl. All 461 RX mappings and the single TX mapping retired.
 No outgoing frame was released. The two passive surveys found one
 eligible Home peer and a partial list of 64 APs with 15 WPA2 candidates.
 
-The single-probe profile retains the existing Air kernel, board,
-workspace and companion pins. It can publish that one directed probe
-on channel 161. Require both idle DMA readback and a separate matching
-response after fencing. This trial has no password, association, key
-exchange or IP traffic. Ordinary Home remains unchanged. The branch
-retains the tested `4c6372139` integration baseline for this comparison.
-Recheck workspace logging with the filesystem driver changes in
-`e906492aa` before merging.
+Release `9f033c4ca5f882c3` from `c1e998ef7` completed the first native
+two-way exchange on the Air. The radio was on channel 161. Queue 3
+advanced from 0x4000 to 0x4010 and the reader reached 0x20004010.
+Two RX descriptors completed in the reply window. One held an FCS-valid
+probe response addressed to this station from the selected AP with the
+matching network name and RSN element. The driver cancelled, returned
+to channel 1, restored policy and retired all 473 RX and one TX mapping.
+Ubuntu recovered wl. No association or key exchange was attempted.
+
+The next isolated association trial adds bounded queue 3 service, peer
+response validation, STA link readback and disconnect. No keys, IP
+traffic or ordinary Home integration yet. The branch keeps the tested
+`4c6372139` integration baseline and companion pins for this comparison.
+Recheck USB logging with the filesystem and mount changes through
+`a23c6fbcb` before merging.
 
 ## USB hot-plug and removable media
 

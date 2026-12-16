@@ -51,6 +51,7 @@ void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     if(IS("restore") && calls && v==COMMON+4096)return;
     cfg[off/4]=v;writes++;
 }
+static bool link_case(void) {return !strncmp(scenario,"rxscanfocustxprobelink",22);}
 static bool probe_case(void) {return !strncmp(scenario,"rxscanfocustxprobe",18);}
 static bool tx_case(void) {return !strncmp(scenario,"rxscanfocustx",13);}
 static bool focus_case(void) { return !strncmp(scenario,"rxscanfocus",11); }
@@ -92,6 +93,52 @@ static void test_advertisement(uint8_t *p,unsigned prefix,unsigned slot) {
 static bool live_case(void) { return !strncmp(scenario,"rxlive",6); }
 static bool discovery_case(void) {
     return IS("rxlist") || IS("rxchannel") || IS("rxconflict") || IS("rxhidden") || IS("rxunclaimed");
+}
+static void link_device(uint32_t *regs) {
+    struct sta_link *l=&link_result;
+    assert(!servicing && l->published>=l->finished);
+    static bool delayed;
+    if(l->published==l->finished) {
+        if(!delayed || !l->tx_only)return;
+        delayed=false;
+    } else {
+        uint32_t *q=regs+0x2c0/4;
+        unsigned tail=tx_pa[3]+16*l->published;
+        if(IS("rxscanfocustxprobelinkstall")) { q[1]=tail&65535;return; }
+        assert(q[1]==tail && q[4]==(0x20000000|((tail-16)&65535)));
+        q[1]=tail&65535;
+        q[4]=0x20000000|q[1];
+        if(proposal.phase==3 || IS("rxscanfocustxprobelinksilent"))return;
+        if(IS("rxscanfocustxprobelinksplit") && l->published==2) {
+            delayed=true;
+            regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+            return;
+        }
+    }
+    unsigned index=radio_result.refilled;
+    uint8_t *data=memory+(posted_rx[index%POSTED]-0x1000000);
+    memset(data,0,2048);
+    uint8_t *f=data+46;
+    if(l->kind==0xb0) {
+        f[0]=0xb0;f[26]=2;
+        if(IS("rxscanfocustxprobelinkdenied"))f[28]=13;
+    } else {
+        assert(!l->kind);
+        f[0]=0x10;f[24]=17;f[28]=7;f[29]=0xc0;
+        if(IS("rxscanfocustxprobelinkreject"))f[26]=17;
+    }
+    memcpy(f+4,scan.station,6);memcpy(f+10,live_join.peer.aa,6);memcpy(f+16,live_join.peer.aa,6);
+    if(IS("rxscanfocustxprobelinkpeer"))f[16]^=1;
+    uint32_t crc=UINT32_MAX;
+    for(unsigned i=0;i<30;i++) {
+        crc^=f[i];
+        for(unsigned j=0;j<8;j++)crc=crc&1?(crc>>1)^0xedb88320u:crc>>1;
+    }
+    for(unsigned i=0;i<4;i++)f[30+i]=(uint8_t)(~crc>>(8*i));
+    if(IS("rxscanfocustxprobelinkcrc"))f[30]^=1;
+    *(uint16_t *)data=40;
+    regs[0x230/4]=0x20008000+16*((index+1)%model_slots());
+    regs[MAC_IRQ]=0x8000;regs[RX_IRQ]=0x10000;
 }
 static void probe_device(uint32_t *regs) {
     assert(!servicing && proposal.held && proposal.verified && proposal.queue==3 && proposal.phase==2);
@@ -139,7 +186,8 @@ bool timer_delay_us(uint64_t n) {
         uint32_t *regs=(void *)(bars+(REG-RAM));
         if(n==100 && probe_case() && probe_result.sent) {
             simulated_us+=100;
-            probe_device(regs);
+            if(link_result.stage)link_device(regs);
+            else probe_device(regs);
             return true;
         }
         if(n==100) {
@@ -368,6 +416,35 @@ static void propose_tx(void *core) {
     if(IS("rxscanfocustxrepeat"))osl_writel(tx_pa[1]+16,q+1);
     assert(q[1]==ptr && q[4]==(0x20000000|ptr));
 }
+static void released_packet(void *ctx,void *pkt,unsigned status) {
+    assert(ctx==controller && pkt==outgoing && !status && servicing);
+}
+static void propose_link(void *core,unsigned kind) {
+    assert(!outgoing && servicing && watching && holding() && link_result.stage);
+    unsigned n=kind==0xb0?30:kind?26:28+2+AIR_HOME_SSID_SIZE+22;
+    outgoing=osl_pktget(core,n+128);
+    uint8_t *bytes=osl_pktdata(core,outgoing),*f=bytes+128;
+    f[0]=kind;
+    memcpy(f+10,scan.station,6);memcpy(f+4,live_join.peer.aa,6);memcpy(f+16,live_join.peer.aa,6);
+    if(kind==0xb0)f[26]=1;
+    else if(!kind) {
+        f[24]=17;f[29]=AIR_HOME_SSID_SIZE;
+        memcpy(f+30,AIR_HOME_SSID,AIR_HOME_SSID_SIZE);
+        assert(mt76_rsn_station_ie(f+30+AIR_HOME_SSID_SIZE,22)==22);
+        if(IS("rxscanfocustxprobelinkrsn"))f[n-3]^=1;
+    } else f[24]=3;
+    if(IS("rxscanfocustxprobelinkwrong"))f[4]^=1;
+    if(IS("rxscanfocustxprobelinkdata"))f[0]=8;
+    tx_mapping=osl_dma_map(core,bytes,n+128,1,outgoing,NULL);
+    assert(tx_mapping);
+    unsigned slot=link_result.published;
+    uint32_t *desc=(uint32_t *)tx_mem[3]+slot*4;
+    desc[0]=0xe0000000;desc[1]=n+128;desc[2]=tx_mapping;desc[3]=0x80000000;
+    uint32_t *q=(void *)(bars+(REG-RAM)+0x2c0);
+    unsigned ptr=q[1];
+    osl_writel(tx_pa[3]+16*(slot+1),q+1);
+    assert(q[1]==ptr);
+}
 int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
     assert(iface==core);
     if(cmd==140) { *(unsigned *)data=2;return 0; }
@@ -382,16 +459,26 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         if(cmd==26) {
             assert(tx_case() && n==50 && !memcmp(data,live_join.request,50) &&
                    auth_mask==0x80 && wsec_mask==4 && !scan.query && idle_reads==1);
+            if(link_case()) { session_os->tx_fn=released_packet;session_os->tx_ctx=core; }
             if(IS("rxscanfocustxdenied"))return -23;
             if(!IS("rxscanfocustxlate") && !IS("rxscanfocustxdrop"))propose_tx(core);
             return 0;
         }
         if(cmd==52) {
             assert(tx_case() && n==12 && *v==3 && !memcmp(v+1,live_join.peer.aa,6));
+            if(link_case() && link_result.associated) {
+                if(IS("rxscanfocustxprobelinkleave"))propose_link(core,0xa0);
+                return 0;
+            }
             return IS("rxscanfocustxcancel")?-1:IS("rxscanfocustxreturn")?0:-17;
         }
         if(cmd==29 && holding()) {
             assert(n==12);
+            if(link_result.stage && (proposal.phase==2 || proposal.phase==3)) {
+                v[0]=IS("rxscanfocustxprobelinkaway")?149:161;
+                if(IS("rxscanfocustxprobelinkswap"))((uint32_t *)tx_mem[3])[6]+=4;
+                return 0;
+            }
             if(probe_case() && proposal.phase==2) {
                 if(IS("rxscanfocustxprobechanged"))((uint32_t *)tx_mem[3])[2]+=16;
                 v[0]=v[2]=IS("rxscanfocustxprobechannel")?149:161;
@@ -471,6 +558,12 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             assert(scan.phase==5 && scan.query);
             if(cmd==23) {
                 assert(n==6 && scan.probes==3 && idle_reads<2);
+                if(link_case() && holding()) {
+                    assert(link_result.assoc_reply);
+                    memcpy(data,live_join.peer.aa,6);
+                    if(IS("rxscanfocustxprobelinkread"))((uint8_t *)data)[2]^=1;
+                    return 0;
+                }
                 idle_reads++;
                 return IS("rxscanlinked") || (IS("rxscanrelink") && idle_reads==2)?0:-17;
             }
@@ -589,7 +682,13 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
     if(IS("rxlivecfg")) { osl_pci_write_config(core,WINDOW,4,COMMON);return false; }
     if(IS("rxlivectl")) { osl_writel(0,regs+0x220/4);assert(regs[0x220/4]);return false; }
     unsigned old=regs[0x224/4];
-    for(unsigned i=0;i<burst_size();i++) {
+    bool linking=link_case() && link_result.stage;
+    if(linking && outgoing) {
+        osl_dma_unmap(core,tx_mapping,outgoing->length,1);
+        osl_pktfree(core,outgoing,true);outgoing=NULL;
+    }
+    unsigned received=linking?radio_result.completed-radio_result.consumed:burst_size();
+    for(unsigned i=0;i<received;i++) {
         unsigned slot=radio_result.consumed,owner_index=slot%256;
         struct packet **pkt=owner_index?&extra[owner_index-1]:&receive;
         unsigned *pa=owner_index?&extra_pa[owner_index-1]:&rx_pa;
@@ -610,7 +709,18 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
         if(IS("rxwrapalias") && slot==256)next[2]=extra_pa[0];
         info->processed++;
     }
-    if(!IS("rxlivemissing"))
+    if(linking) {
+        regs[MAC_IRQ]=regs[RX_IRQ]=0;
+        if(!link_result.auth)propose_link(core,0xb0);
+        else if(link_result.auth_reply && !link_result.assoc)propose_link(core,0);
+        else if(link_result.assoc_reply) {
+            struct packet *pkt=osl_pktget(core,128);
+            uint8_t *f=osl_pktdata(core,pkt);
+            memcpy(f,scan.station,6);memcpy(f+6,live_join.peer.aa,6);f[12]=0x88;f[13]=0x8e;
+            wl_sendup(NULL,NULL,pkt,1);
+        }
+    }
+    if(received && !IS("rxlivemissing"))
         osl_writel(ring_pa+16*((256+radio_result.consumed)%model_slots())+
             IS("rxlivewrong")+(IS("rxwrapwrong") && radio_result.consumed==256?16:0),regs+0x224/4);
     if(IS("rxscanfilter"))regs[MAC_CTL]&=~BEACON_FILTER;
@@ -926,7 +1036,7 @@ int main(int argc,char **argv) {
     if(IS("cycle"))cfg[0xac/4]=0x4810;
     if(IS("busy"))cfg[0xb4/4]=32<<16;
     if(IS("silicon"))cc[0]=0x4331;
-    enum sta_mode mode=probe_case()?STA_PROBE_ONCE:tx_case()?STA_TX_HOLD:
+    enum sta_mode mode=link_case()?STA_ASSOCIATE:probe_case()?STA_PROBE_ONCE:tx_case()?STA_TX_HOLD:
         scan_case()?STA_PASSIVE:rx_mode?STA_RECEIVE:STA_PREPARE;
     air_bcm4360_prepare(mode);
     assert(!calls && !writes);
@@ -939,6 +1049,26 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(mode);
     }
     assert(!air_bcm4360_probe());
+    if(link_case()) {
+        bool ok=IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
+        struct sta_link *l=&link_result;
+        if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u maps=%u unmaps=%u rx=%u status=%u detail=%x service=%u\n",
+            phase,l->stage,l->check,proposal.maps,proposal.unmaps,radio_result.consumed,radio_result.refused,radio_result.detail,radio_result.service_gate);
+        assert(passed==ok && retired && !maps && !bus && !held_buffer && !session_os && !(cfg[1]&MASTER));
+        assert(probe_result.matching==1 && radio_result.stopped && radio_result.fenced);
+        if(ok) {
+            assert(l->associated && l->disconnected && l->auth_reply && l->assoc_reply && l->callbacks==3);
+            assert(l->eapol==1 && l->published==3+IS("rxscanfocustxprobelinkleave") && l->freed==l->published);
+            assert(l->tx_only==IS("rxscanfocustxprobelinksplit") && l->services==3+l->tx_only && binding.ready && scan.policy_restored && networks.removed);
+        } else if(IS("rxscanfocustxprobelinkstall"))assert(!stops && l->published==2 && l->finished==1);
+        else if(IS("rxscanfocustxprobelinkrsn"))assert(l->published==2 && !l->assoc);
+        else if(IS("rxscanfocustxprobelinkread") || IS("rxscanfocustxprobelinkreject"))assert(l->published==3 && !l->associated);
+        else if(IS("rxscanfocustxprobelinkcrc") || IS("rxscanfocustxprobelinkpeer") ||
+                IS("rxscanfocustxprobelinkdenied") || IS("rxscanfocustxprobelinksilent"))assert(l->published==2 && !l->auth_reply);
+        else assert(l->published==1 && !l->auth);
+        printf("PASS BCM4360 %s\n",scenario);
+        return 0;
+    }
     if(probe_case()) {
         bool ok=IS("rxscanfocustxprobe") || IS("rxscanfocustxprobepad");
         bool blocked=IS("rxscanfocustxprobebad") || IS("rxscanfocustxprobechanged") || IS("rxscanfocustxprobechannel");
