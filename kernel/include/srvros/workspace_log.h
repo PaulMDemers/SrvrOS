@@ -7,6 +7,9 @@ bool workspace_log_start_pro121_events(void);
 /* Only routine background snapshots can wait. The predicate has static
  * lifetime, reads cached state and must never block or initiate I/O. */
 bool workspace_log_start_home(bool (*recent_frame)(void));
+/* Rolling desktop history. Coalesce due saves until presentation is idle. */
+bool workspace_log_start_present_home(bool (*recent_frame)(void));
+/* Timed diagnostics still force a checkpoint after four seconds. */
 bool workspace_log_start_present_capture(bool (*recent_frame)(void));
 /* Firmware bring-up only: retain a larger startup proof. Refuse lost prefix. */
 bool workspace_log_start_capture(void);

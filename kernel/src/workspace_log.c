@@ -35,6 +35,7 @@ static uint64_t due;
 static bool (*defer_snapshot)(void);
 static uint64_t deferred_checks;
 static unsigned defer_retries;
+static bool timed_capture;
 static struct scheduler_wait_queue wake;
 static uint64_t lock(void) {
 #ifdef SRVROS_WORKSPACE_LOG_HOST_TEST
@@ -438,9 +439,9 @@ static void periodic_attempt(void) {
     /* On the Air the verified USB write can occupy the storage gate for
      * several refreshes. Coalesce while presenting, then save once after
      * motion subsides. No busy wait and no filesystem work on a retry. */
-    /* A capture must still save during uninterrupted activity. Limit
-     * retries to four seconds without changing ordinary Home policy. */
-    bool bounded=defer_snapshot && snapshot_limit==BOOTLOG_LARGE_CAPTURE_CAPACITY;
+    /* Only a timed diagnostic needs a sample before its deadline. A normal
+     * desktop can keep one pending save across a drag of any duration. */
+    bool bounded=timed_capture;
     if (defer_snapshot && (!bounded || defer_retries<40) &&
         defer_snapshot() && start<=UINT64_MAX-10) {
         if(bounded)defer_retries++;
@@ -466,7 +467,8 @@ static void worker(void *arg) {
         periodic_attempt();
     }
 }
-static bool start_session(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void),bool pro121_idle) {
+static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void),
+                         bool force_during_motion,bool pro121_idle) {
     if(enabled || busy || wifi_capture_parked || !workspace_active()) return false;
     if(limit>SRVROS_BOOTLOG_CAPACITY && !bootlog_extend_capture_to(limit)) {
         console_write("workspace-log: REFUSED extended capture prefix lost\n");
@@ -506,16 +508,17 @@ static bool start_session(uint64_t limit,bool retain,bool rolling,bool (*recent_
     if(!healthy) return false;
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
     defer_snapshot=recent_frame;
+    timed_capture=force_during_motion;
     deferred_checks=0;defer_retries=0;
     enabled=started;due=periodic_deadline(capture_start,timer_ticks());scheduler_wake_all(&wake);
     if(!started) console_write("workspace-log: worker unavailable; boot/exit snapshots only\n");
     return started;
 }
 static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void)) {
-    return start_session(limit,retain,rolling,recent_frame,false);
+    return start_policy(limit,retain,rolling,recent_frame,false,false);
 }
 bool workspace_log_start_pro121_events(void) {
-    if(!start_session(SRVROS_BOOTLOG_CAPACITY,false,false,NULL,true)) return false;
+    if(!start_policy(SRVROS_BOOTLOG_CAPACITY,false,false,NULL,false,true)) return false;
     /* Only the admitted Broadwell power provider can own this audit.
      * Refusal leaves desktop diagnostics running without a capture. */
     struct power_snapshot power;
@@ -529,7 +532,10 @@ bool workspace_log_start(void) { return start(SRVROS_BOOTLOG_CAPACITY,false,fals
 bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false,NULL); }
 bool workspace_log_start_large_capture(void) { return start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,NULL); }
 bool workspace_log_start_present_capture(bool (*recent_frame)(void)) {
-    return recent_frame && start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,recent_frame);
+    return recent_frame && start_policy(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,recent_frame,true,false);
+}
+bool workspace_log_start_present_home(bool (*recent_frame)(void)) {
+    return recent_frame && start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,true,recent_frame);
 }
 bool workspace_log_start_full_capture(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,false,NULL); }
 /* Sound is untimed. Once the initial snapshot is durable, retain a tail

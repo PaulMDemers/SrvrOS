@@ -453,6 +453,28 @@ count=0;snapshot_bytes=8;
     assert(!defer_retries && writes==old_writes+2 && checkpoint==2 && due==ticks+1000);
     assert(workspace_log_stop() && writes==old_writes+3);
     count=0;
+    assert(!workspace_log_start_present_home(NULL));
+    assert(workspace_log_start_present_home(recent_frame));
+    old_writes=writes;
+    presenting=true;
+    for(unsigned i=0;i<600;i++) {
+        ticks=due;periodic_attempt();
+        assert(due==ticks+10 && enabled && healthy && !busy && writes==old_writes && !checkpoint);
+    }
+    assert(deferred_checks==600 && !defer_retries);
+    presenting=false;
+    snapshot_bytes=BOOTLOG_LARGE_CAPTURE_CAPACITY+123;total=snapshot_bytes;
+    ticks=due;periodic_attempt();
+    assert(checkpoint==1 && writes==old_writes+1 && due==ticks+1000 && strstr(path,"session-a.log"));
+    assert(find(path)->node.size==BOOTLOG_LARGE_CAPTURE_CAPACITY);
+    ticks=due;periodic_attempt();
+    assert(checkpoint==2 && writes==old_writes+2 && strstr(path,"session-b.log"));
+    presenting=true;ticks=due;periodic_attempt();
+    assert(writes==old_writes+2 && workspace_log_stop() && writes==old_writes+3 && strstr(path,"exit.log"));
+    assert(find(path)->node.size==BOOTLOG_LARGE_CAPTURE_CAPACITY);
+    snapshot_bytes=8;total=100;
+    puts("workspace-log: PASS sustained presentation defers until idle, rolling saves and pending exit");
+    count=0;
     assert(workspace_log_start() && !defer_snapshot && !deferred_checks);
     ticks=due;periodic_attempt();
     assert(checkpoint==1 && workspace_log_stop());
