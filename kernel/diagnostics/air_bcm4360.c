@@ -1,6 +1,6 @@
 /* A one-shot internal radio client. Runs on the boot CPU after the display
- * handoff, before the first user address space. Only the bounded radio
- * startup and receive service enable timer delivery. Device INTx stays masked. */
+ * handoff, before the first user address space. The scheduled network
+ * worker services TCP after bootstrap. Device INTx stays masked. */
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
 #include <srvros/wpa2_ccmp.h>
@@ -468,8 +468,11 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                             lease.queries && lease.answer && lease.dns_end==NET_DNS_ANSWER &&
                             lease.http_resolved && lease.http_arp==!lease.gateway && lease.syn==1 &&
                             lease.acks>=2 && lease.get==1 && lease.reset==1 && lease.tcp_rx>=2 &&
+                            lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
+                            lease.turns>=lease.packets && lease.packets==lease.tcp_rx &&
                             lease.http_end==NET_HTTP_ANSWER && lease.http_status>=200 && lease.http_status<400;
-                        phase=passed?"http-complete":lease.answer?"http-incomplete":
+                        phase=passed?"worker-complete":lease.worker?"worker-incomplete":
+                            lease.answer?"handoff-incomplete":
                             lease.configured?"dns-incomplete":"dhcp-incomplete";
                     } else phase=passed?"handshake-complete":"proof-incomplete";
                 }

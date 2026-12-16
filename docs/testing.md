@@ -2266,6 +2266,32 @@ A reply from another endpoint, bad CCMP tag, partial response timeout,
 these cases and checks the encrypted handshake, GET, split response
 acknowledgments and reset against independent AESCCM fixtures.
 
+#### Air BCM4360 scheduled TCP
+
+The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the
+boot supervisor. It hands the same configured provider to the ordinary
+`net-wifi` worker before the SYN. The client sleeps between checks.
+Only the worker can enter the radio poll function after handoff. Timer
+interrupts during a guarded radio call cannot reenter the provider
+through TCP maintenance. The worker may queue an ACK while delivering
+a segment. Wait up to 250 ms for the transmit slot to become idle before
+continuing, including after queuing the reset.
+
+Require `phase=worker-complete retired=1 ready=1` with all the HTTP
+checks above and `net_worker=1 distinct=1`. The poller must keep one
+thread identity different from the supervisor. Worker packet count
+must equal `tcp_rx`, and the worker poll count must be at least that
+large. Require `stopped=1`, an empty TCP table and cleared configuration
+before retiring the provider. The worker parks for later reuse. No Home
+session, long-running traffic or second association is tested here.
+
+Run `make test-air72-bcm4360 test-net-worker test-net-prepared-worker`
+with the other network checks. The host model runs the real worker loop
+with simulated scheduling and verifies refusal of an early stop, worker
+allocation failure, same-thread service, starvation and a dropped reset
+completion. It checks that a stopped worker parks without polling again.
+Physical evidence is required for real scheduler and interrupt behavior.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

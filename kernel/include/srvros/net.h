@@ -293,6 +293,12 @@ int64_t net_dns_resolve_bounded(struct net_bounded_probe *probe,const char *name
  * DHCP and DNS, before any worker takes over the connection. Returns
  * the final response status and releases its private TCP slot on all paths. */
 int64_t net_http_status_bounded(struct net_bounded_probe *probe,uint32_t remote_ip);
+/* After route preparation and handoff to the normal connection worker.
+ * CPU0 supervisor, IRQs masked. Only the worker polls. Wait for each TX
+ * release across scheduled turns, including the final reset. The original
+ * connection must remain pinned until stop, even after request failure. */
+int64_t net_http_status_worker(struct net_bounded_probe *probe,uint32_t remote_ip,
+    const struct net_bounded_probe_io *io);
 int64_t net_ping_bounded(struct net_bounded_probe *probe,uint32_t remote_ip,
     uint16_t sequence,uint64_t *elapsed_ticks_out);
 /* Final owner/clock check,then clear callback/context/MAC references and close

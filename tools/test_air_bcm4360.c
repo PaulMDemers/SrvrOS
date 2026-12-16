@@ -1,5 +1,6 @@
 /* Host-only model. The hardware client runs once per kernel boot. */
 #include <assert.h>
+#include <setjmp.h>
 #include <stdlib.h>
 #include <srvros/scheduler.h>
 #include "fixtures/air-bcm4360-dhcp.h"
@@ -117,11 +118,46 @@ void *kmalloc(size_t size) { return malloc(size); }
 void kfree(void *ptr) { free(ptr); }
 void process_file_poll_wake(void) {}
 bool process_should_exit_current(void) { return false; }
-uint64_t scheduler_current_thread_id(void) { return 1; }
+/* Run the actual production worker until its next sleep. A worker
+ * turn cannot resume the supervisor through any radio escape. */
+static scheduler_thread_fn net_service;
+static scheduler_wait_condition_fn eligible;
+static jmp_buf net_sleep;
+static bool running_service;
+uint64_t scheduler_current_thread_id(void) {
+    return running_service && !PROOF("pairbarleaseworkersame")?2:1;
+}
+bool scheduler_spawn(const char *name,scheduler_thread_fn fn,void *arg) { abort(); }
+bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *arg,scheduler_wait_condition_fn ready) {
+    assert(!strcmp(name,"net-wifi") && !net_service && !arg && fn && ready && !ready(arg));
+    if(PROOF("pairbarleaseworkerspawn"))return false;
+    net_service=fn;
+    eligible=ready;
+    return true;
+}
+bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn ready,void *arg) {
+    assert(running_service && !ready(arg));
+    longjmp(net_sleep,2);
+}
 void scheduler_yield(void) { assert(0); }
 void scheduler_wake_all(struct scheduler_wait_queue *q) {}
+static void run_service(int expected) {
+    running_service=true;
+    int reason=setjmp(net_sleep);
+    if(!reason)net_service(NULL);
+    assert(reason==expected);
+    running_service=false;
+}
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *a,uint64_t end) {
-    assert(0);return false;
+    assert(end==timer_ticks()+1 && net_service && lease.worker && !lease.stopped);
+    if(running_service)longjmp(net_sleep,1);
+    assert(eligible(NULL) && !lease.dispatch);
+    assert(!net_bounded_connection_stop_worker(&lease_probe));
+    simulated_us+=10000;
+    net_timer_tick();
+    if(PROOF("pairbarleaseworkerstarve"))return true;
+    run_service(1);
+    return true;
 }
 bool timer_reference_ready(void) { return true; }
 uint64_t timer_monotonic_us(void) {
@@ -1716,7 +1752,13 @@ int main(int argc,char **argv) {
             bool failed_dns=PROOF("pairbarleasearp") || PROOF("pairbarleasednsmic") || PROOF("pairbarleasednspeer");
             bool failed_http=PROOF("pairbarleasehttppeer") || PROOF("pairbarleasehttpmic") ||
                 PROOF("pairbarleasehttpbad") || PROOF("pairbarleasehttpstall") || PROOF("pairbarleasehttprelease");
-            assert(lease.configured==(ok || failed_http || failed_dns || rxba_case()) && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
+            bool failed_worker=PROOF("pairbarleaseworkerspawn") || PROOF("pairbarleaseworkersame") ||
+                PROOF("pairbarleaseworkerstarve");
+            if(lease.worker) {
+                assert(lease.stopped && !eligible(NULL) && !lease.dispatch && !running_service);
+                run_service(2);
+            }
+            assert(lease.configured==(ok || failed_http || failed_dns || failed_worker || rxba_case()) && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
             if(PROOF("pairbarleasestall")) {
                 assert(pump_abandoned && l->data_fault && !l->data_tx && !l->data_released && !stops);
                 assert(l->published==l->finished+1 && !lease.ack && !lease.offer);
@@ -1727,6 +1769,8 @@ int main(int argc,char **argv) {
                 unsigned rx=4+PROOF("pairbarleasednsretry");
                 unsigned n=PROOF("pairbarleasemax")?7:rx;
                 unsigned queries=n-lease.discover-2;
+                assert(lease.worker && lease.stopped && lease.service==2 && lease.supervisor==1);
+                assert(lease.turns>=6 && lease.packets==3);
                 assert(lease.http_status==200 && lease.http_end==NET_HTTP_ANSWER && lease.http_resolved);
                 assert(lease.syn==1 && lease.get==1 && lease.acks==3 && lease.reset==1 && lease.tcp_rx==3);
                 assert(lease.http_arp==!lease.gateway);
@@ -1760,8 +1804,12 @@ int main(int argc,char **argv) {
                     assert(l->rxba_check==5 && l->queued==l->published+1 && l->finished==l->published);
                 } else assert(l->rxba_mapped==1 && l->blocked_stage==8);
                 assert(l->rxba_type==(PROOF("pairbarleaserxbaaction")?1u:2u));
+            } else if(failed_worker) {
+                assert(lease.cleared && !lease.http_status && !lease.service && !lease.packets && !lease.get);
+                if(PROOF("pairbarleaseworkerspawn"))assert(!lease.worker && !lease.syn && !l->data_fault);
+                else assert(lease.worker && l->data_fault && lease.http_end==NET_HTTP_GUARD_FAILED);
             } else if(PROOF("pairbarleasehttprelease")) {
-                assert(lease.cleared && lease.reset && lease.http_end==NET_HTTP_ANSWER && !lease.http_status);
+                assert(lease.cleared && lease.reset && lease.http_end==NET_HTTP_GUARD_FAILED && !lease.http_status);
                 assert(l->data_fault && l->data_tx==l->data_released+1 && !l->leave);
             } else if(failed_http) {
                 assert(lease.answer && lease.cleared && lease.syn && lease.http_resolved && !l->data_fault);

@@ -3255,7 +3255,7 @@ done:
 
 static bool bounded_stop_worker(struct net_bounded_probe *p,bool lost) {
     uint64_t flags=bounded_connection_lock();
-    bool good=p && p->identity==(uintptr_t)p && p->closed && p->connection_scope &&
+    bool good=p && p->identity==(uintptr_t)p && p->closed && p->connection_scope && !p->busy &&
         !p->failed && !p->disconnected && !p->source && !p->io.context && !p->io_guard.context &&
         bounded_connection.active && !bounded_connection.failed && bounded_connection.resident &&
         bounded_connection.scope_identity==(uintptr_t)p && bounded_connection.epoch==p->epoch && p->epoch==p->epoch_guard &&
@@ -3969,29 +3969,77 @@ static int http_probe_status(const uint8_t *bytes,size_t length) {
     return 0;
 }
 
-int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) {
-    enum { HTTP_POLL_LIMIT=40000 };
+/* A resident client borrows the closed bootstrap identity. It cannot
+ * re-enter the old provider callbacks or turn a failed request into a
+ * second connection. The normal worker is the only RX poller. */
+static bool http_worker_current(struct net_bounded_probe *p,const struct net_bounded_probe_io *io) {
+    if(!p || p->identity!=(uintptr_t)p || !p->closed || !p->connection_scope ||
+       p->failed || p->disconnected || !bounded_connection.active || !bounded_connection.resident ||
+       bounded_connection.failed || bounded_connection.scope_identity!=(uintptr_t)p ||
+       p->epoch!=bounded_connection.epoch || p->epoch_guard!=p->epoch ||
+       p->deadline_us!=p->deadline_guard || !worker_started || !normal_worker_connection ||
+       !bounded_connection_adapter() || !io->context || io->context!=bounded_connection.provider.context ||
+       !io->current || !io->retry_ready || !io->current(io->context,p->epoch) ||
+       process_should_exit_current())return false;
+    uint64_t now=timer_monotonic_us(),tick=timer_ticks();
+    if(now<p->last_us || now>=p->deadline_us || tick<p->last_tick || tick-p->start_tick>=1500)return false;
+    p->last_us=now;
+    p->last_tick=tick;
+    return true;
+}
+
+static bool http_current(struct net_bounded_probe *p,const struct net_bounded_probe_io *io) {
+    if(!io)return bounded_probe_check(p);
+    if(p->http_observation.end_reason==NET_HTTP_GUARD_FAILED)return false;
+    if(http_worker_current(p,io))return true;
+    p->http_observation.end_reason=NET_HTTP_GUARD_FAILED;
+    return false;
+}
+
+static bool http_progress(struct net_bounded_probe *p,const struct net_bounded_probe_io *io,unsigned *polls) {
+    if(!io)return bounded_probe_progress(p,polls,40000);
+    /* A received segment may itself have queued an ACK. Yield through
+     * its release before allowing the next send on a single-slot NIC. */
+    uint64_t start=p->last_us;
+    do {
+        if(++*polls>40000)break;
+        net_wait_tick();
+        if(!http_current(p,io))return false;
+        if(io->retry_ready(io->context,p->epoch))return true;
+    } while(p->last_us-start<250000);
+    p->http_observation.end_reason=NET_HTTP_GUARD_FAILED;
+    return false;
+}
+
+static int64_t http_status(struct net_bounded_probe *p,uint32_t remote_ip,
+                           const struct net_bounded_probe_io *io) {
     static const uint8_t request[]=NET_HTTP_PROBE_REQUEST;
-    if(!bounded_probe_enter(p))return -1;
+    if(io) {
+        if(!http_worker_current(p,io) || p->busy || p->http_observation.end_reason!=NET_HTTP_NOT_STARTED ||
+           !io->retry_ready(io->context,p->epoch))return -1;
+        p->busy=true;
+    } else if(!bounded_probe_enter(p))return -1;
     struct net_http_observation *o=&p->http_observation;
     *o=(struct net_http_observation){.end_reason=NET_HTTP_SETUP_FAILED};
     struct tcp_connection *c=NULL;
     unsigned polls=0;
     uint8_t mac[6]={0};
     int status=-1;
-    if(p->connection_scope && (probe_worker.attempted || bounded_connection.resident ||
+    if(p->connection_scope && (probe_worker.attempted ||
        !p->dhcp_observation.success || p->dns_observation.end_reason!=NET_DNS_ANSWER))goto done;
-    if(!remote_ip || worker_started || !dhcp_configured || !probe_worker_table_empty() ||
-       !bounded_resolve_mac(p,route_next_hop(remote_ip),mac,&polls,10000u,NULL))goto done;
+    if(!remote_ip || !dhcp_configured || !probe_worker_table_empty())goto done;
+    if(io) {
+        if(!arp_cache_lookup(route_next_hop(remote_ip),mac))goto done;
+    } else if(worker_started || !bounded_resolve_mac(p,route_next_hop(remote_ip),mac,&polls,10000u,NULL))goto done;
     c=alloc_client_connection_owned(remote_ip,80,mac,NULL,true);
     if(!c || !send_tcp_segment(c,c->local_port,TCP_SYN,NULL,0))goto done;
     uint64_t start=p->last_us;
     unsigned before=polls;
     while(c->state==TCP_STATE_SYN_SENT && !c->reset && p->last_us-start<2000000u) {
-        if(!bounded_probe_progress(p,&polls,HTTP_POLL_LIMIT))break;
+        if(!http_progress(p,io,&polls))break;
     }
     o->syn_polls=polls-before;
-    if(!bounded_probe_check(p))goto done;
+    if(!http_current(p,io))goto done;
     if(c->state!=TCP_STATE_ESTABLISHED || c->reset) {
         o->end_reason=c->state==TCP_STATE_SYN_SENT && !c->reset?NET_HTTP_SYN_TIMEOUT:NET_HTTP_PEER_FAILED;
         goto done;
@@ -4000,7 +4048,7 @@ int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) 
     start=p->last_us;
     before=polls;
     o->end_reason=NET_HTTP_RESPONSE_TIMEOUT;
-    while(bounded_probe_check(p)) {
+    while(http_current(p,io)) {
         if(c->reset) {o->end_reason=NET_HTTP_PEER_FAILED;break;}
         int received=http_probe_status((const uint8_t *)c->rx_data,c->rx_length);
         if(received) {
@@ -4009,7 +4057,7 @@ int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) 
             break;
         }
         if(c->peer_closed || c->rx_length>=TCP_RX_WINDOW) {o->end_reason=NET_HTTP_PEER_FAILED;break;}
-        if(p->last_us-start>=3000000u || !bounded_probe_progress(p,&polls,HTTP_POLL_LIMIT))break;
+        if(p->last_us-start>=3000000u || !http_progress(p,io,&polls))break;
     }
     o->response_polls=polls-before;
 done:
@@ -4017,14 +4065,28 @@ done:
         /* This private probe consumes only the headers. Terminate any
          * established connection before dropping the slot and its body. */
         if(tcp_state_can_read(c->state) && !c->reset && !p->failed &&
-           !send_tcp_segment(c,c->local_port,TCP_RST|TCP_ACK,NULL,0))status=-1;
+           o->end_reason!=NET_HTTP_GUARD_FAILED) {
+            if(!send_tcp_segment(c,c->local_port,TCP_RST|TCP_ACK,NULL,0) ||
+               (io && !http_progress(p,io,&polls)))status=-1;
+        }
         close_connection(c);
     }
     bounded_probe_scrub(mac,sizeof mac);
     if(p->failed)o->end_reason=NET_HTTP_GUARD_FAILED;
-    if(status<200)bounded_probe_protocol_fail(p);
+    if(!io && status<200)bounded_probe_protocol_fail(p);
     p->busy=false;
     return status>=200?status:-1;
+}
+
+int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) {
+    return http_status(p,remote_ip,NULL);
+}
+
+int64_t net_http_status_worker(struct net_bounded_probe *p,uint32_t remote_ip,
+                               const struct net_bounded_probe_io *io) {
+    if(!io)return -1;
+    struct net_bounded_probe_io local=*io;
+    return http_status(p,remote_ip,&local);
 }
 
 int64_t net_ping_bounded(struct net_bounded_probe *p,uint32_t remote_ip,uint16_t sequence,uint64_t *elapsed_ticks_out) {

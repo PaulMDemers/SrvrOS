@@ -411,11 +411,24 @@ erased keys and confirmed disconnect with reason 8. All 545 RX and 14 TX
 mappings were released with no outstanding packets or allocations.
 Ubuntu recovered wl and confirmed removal of the wrapped input.
 
-The next [HTTP trial](../testing.md#air-bcm4360-http) reuses the same
-provider for one TCP connection before disconnect. Ordinary Home remains
-unchanged. Keep the tested `4c6372139` baseline and companion pins.
-Review shared network, startup, boot, USB, filesystem and device changes
-through `5900c25cf` before merging.
+Release `62690e5383c4ee23` from `c04d923ff` received HTTP 200 from
+the first GET over the internal radio. The boot client completed WPA2,
+DHCP, gateway ARP and DNS, then sent a SYN, two ACKs, the GET and a
+final reset on a single TCP connection. Three TCP segments reached the
+stack. The AP requested immediate Block Ack on TID 0 and the response
+was released on FIFO 1. All nine protected transmissions completed.
+Of 12 protected candidates, 11 authenticated and seven reached the stack.
+The FIFO peaked at one with no drops. IPv4 was cleared, keys erased and
+disconnect confirmed. All 609 RX and 19 TX mappings were released, with
+no packets or allocations left. Ubuntu recovered wl and confirmed
+removal of the temporary credential record.
+
+The next trial hands TCP service to the ordinary scheduled network
+worker on the same provider and checks worker shutdown before removing
+keys or releasing the radio. Scope includes the Air provider, network
+client and local return checks. Home and companion pins are unchanged.
+Keep the tested `4c6372139` baseline. Review changes through `e04eadaa9`
+in shared startup, boot, USB, filesystem and device code before merging.
 
 ## USB hot-plug and removable media
 

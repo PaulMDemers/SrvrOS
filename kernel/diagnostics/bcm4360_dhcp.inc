@@ -3,12 +3,16 @@
  * the STA arena. Polling never recursively calls the guarded radio service. */
 #include <srvros/net.h>
 #include <srvros/net_device.h>
+#include <srvros/scheduler.h>
 
 static struct {
     bool requested,registered,admitted,configured,cleared,retired;
     unsigned discover,offer,request,ack,end,reject,received,delivered;
     unsigned arp,queries,dns_end;
     bool resolved,gateway,answer,http_resolved;
+    bool worker,stopped;
+    volatile bool dispatch;
+    uint64_t supervisor,service,turns,packets;
     unsigned http_arp,syn,acks,get,reset,tcp_rx,http_status,http_end;
 } lease;
 /* Only retain these addresses while the production stack owns the link. */
@@ -66,18 +70,6 @@ static bool lease_tcp(const uint8_t *f,unsigned n) {
     return true;
 }
 
-/* The SYN ACK and the response can each cause a synchronous stack ACK
- * immediately followed by GET or RST. Drain after dispatch, outside the
- * TCP callback. Only service STA here, never recursively dispatch RX. */
-static bool lease_drain(struct sta_data *a) {
-    for(unsigned i=0;i<2000 && !lease_idle(a,1);i++) {
-        if(!lease_current(a,1) || timer_monotonic_us()>=lease_probe.deadline_us || !a->pump())break;
-    }
-    if(lease_idle(a,1))return true;
-    link_result.data_fault=true;
-    return false;
-}
-
 static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     static const uint8_t broadcast[]={255,255,255,255,255,255};
     static const uint8_t ports[]={0,68,0,67};
@@ -128,7 +120,7 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     return a->tx_size==(qos?26u:24u)+n-6+16;
 }
 
-static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
+static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
     (void)verbose;
     struct sta_data *a=ctx;
     struct sta_link *l=&link_result;
@@ -182,13 +174,34 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
     lease.delivered++;
     net_handle_ethernet_frame(lease_frame,n+6);
     erase_private(lease_frame,sizeof lease_frame);
-    if(route.http_ip && !lease_drain(a))return 0;
     return 1;
+}
+
+/* IRQ0 still runs during guarded vendor calls. Never let the timer's
+ * TCP maintenance reenter this provider while the worker owns it. */
+static bool lease_serviceable(void) {
+    return lease.worker && !lease.stopped && !lease.dispatch &&
+        lease_current(&secret.wire.data,1);
+}
+
+static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
+    if(!lease.worker)return lease_receive(ctx,budget,verbose);
+    if(!lease_serviceable())return 0;
+    uint64_t id=scheduler_current_thread_id();
+    if(!id || id==lease.supervisor || (lease.service && id!=lease.service)) {
+        link_result.data_fault=true;
+        return 0;
+    }
+    lease.service=id;
+    lease.dispatch=true;
+    uint64_t received=lease_receive(ctx,budget,verbose);
+    lease.dispatch=false;
+    return received;
 }
 
 /* Reject local, private, shared, link-local and multicast destinations.
  * A separate LAN resolver may have populated only its own ARP entry. */
-static void lease_http(struct sta_data *a,struct net_bounded_probe *p,uint32_t ip) {
+static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_probe *p,uint32_t ip) {
     unsigned first=ip>>24,second=(ip>>16)&255;
     if(!first || first==10 || first==127 || first>=224 || (first==169 && second==254) ||
        (first==100 && second>=64 && second<=127) || (first==172 && second>=16 && second<=31) ||
@@ -199,12 +212,18 @@ static void lease_http(struct sta_data *a,struct net_bounded_probe *p,uint32_t i
         route.target=0;
         erase_private(route.mac,sizeof route.mac);
     }
-    int64_t status=net_http_status_bounded(p,ip);
+    lease.supervisor=scheduler_current_thread_id();
+    if(!lease.supervisor || net_prepare_route_bounded(p,ip)!=0 ||
+       !lease.http_resolved || !lease_idle(io->context,1))return;
+    /* CPU0 remains IRQ-masked across publication and stop. Between
+     * them the supervisor sleeps and the network worker services STA. */
+    lease.worker=net_bounded_connection_start_worker(p,lease_serviceable);
+    if(!lease.worker)return;
+    int64_t status=net_http_status_worker(p,ip,io);
     lease.http_end=p->http_observation.end_reason;
-    /* The RST is queued outside poll. A lost release invalidates the
-     * adapter guard even if the TCP headers already arrived. */
-    if(!lease_drain(a)) {
-        (void)net_bounded_probe_current(p);
+    lease.stopped=net_bounded_connection_stop_worker(p);
+    if(!lease.stopped || !lease_idle(io->context,1)) {
+        link_result.data_fault=true;
         return;
     }
     if(status>0)lease.http_status=status;
@@ -234,14 +253,19 @@ static void lease_network(struct sta_data *a) {
             lease.answer=net_dns_resolve_bounded(p,"example.com",&answer)==0 && answer &&
                 p->arp_resolutions==1 && p->dns_queries==lease.queries && lease_idle(a,1);
             lease.dns_end=p->dns_observation.end_reason;
-            if(lease.answer && lease.resolved)lease_http(a,p,answer);
+            if(lease.answer && lease.resolved)lease_http(&io,p,answer);
             erase_private(&answer,sizeof answer);
             erase_private(&route,sizeof route);
         }
-        bool closed=p->failed && !p->protocol_failed?net_bounded_connection_discard_failed(p):
+        bool closed=lease.worker?lease.stopped:
+            p->failed && !p->protocol_failed?net_bounded_connection_discard_failed(p):
             p->failed?net_bounded_connection_abort_bootstrap(p):net_bounded_probe_disconnect(p);
         lease.cleared=closed && net_status_info(&info)==0 && !info.dhcp_configured &&
-            !info.tcp_connection_count && !info.local_ip && !info.router_ip && !info.dns_ip;
+            !info.worker_started && !info.tcp_connection_count && !info.local_ip && !info.router_ip && !info.dns_ip;
+        if(lease.worker && lease.cleared) {
+            lease.turns=info.rx_worker_polls;
+            lease.packets=info.rx_worker_packets;
+        }
     }
     lease.retired=net_device_retire(&provider);
     if(lease.retired)erase_private(p,sizeof *p);
@@ -268,6 +292,9 @@ static void lease_report(const struct sta_link *l) {
     console_printf("air-bcm4360: route_arp=%u resolved=%u gateway=%u queries=%u answer=%u dns_end=%u\n",
         (uint64_t)lease.arp,(uint64_t)lease.resolved,(uint64_t)lease.gateway,
         (uint64_t)lease.queries,(uint64_t)lease.answer,(uint64_t)lease.dns_end);
+    console_printf("air-bcm4360: net_worker=%u distinct=%u turns=%u packets=%u stopped=%u\n",
+        (uint64_t)lease.worker,(uint64_t)(lease.service && lease.service!=lease.supervisor),
+        lease.turns,lease.packets,(uint64_t)lease.stopped);
     console_printf("air-bcm4360: http_status=%u end=%u arp=%u resolved=%u syn=%u acks=%u get=%u reset=%u tcp_rx=%u\n",
         (uint64_t)lease.http_status,(uint64_t)lease.http_end,(uint64_t)lease.http_arp,(uint64_t)lease.http_resolved,
         (uint64_t)lease.syn,(uint64_t)lease.acks,(uint64_t)lease.get,(uint64_t)lease.reset,(uint64_t)lease.tcp_rx);
