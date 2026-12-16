@@ -282,6 +282,9 @@ int main(int argc,char **argv) {
             assert(!fs_delete_file("/vol/data") && !writes && !flushes);
         } else {
             bool changed;
+            if(!strcmp(mode,"capacity") && at) fail_alloc_at=alloc_calls+at;
+            if(!strcmp(op,"metadata-chain"))
+                assert(fs_write_file("/vol/other",payload,sizeof payload-1));
             if(length) {
                 if(!strcmp(op,"large-chain")) {
                     assert(fs_write_file(target,pattern,length/2));
@@ -307,7 +310,7 @@ int main(int argc,char **argv) {
             else if(!strcmp(op,"move")) changed=fs_rename("/vol/hello","/vol/nested/moved");
             else if(!strcmp(op,"tree")) changed=fs_rename("/vol/nested","/vol/lost+found/moved");
             else if(!strcmp(op,"dir-replace")) changed=fs_rename("/vol/nested","/vol/lost+found");
-            else if(!strcmp(op,"replace")) {
+            else if(!strcmp(op,"replace") || !strcmp(op,"metadata-chain")) {
                 bool published=false;
                 changed=fs_replace_file("/vol/hello","/vol/data",&published);
                 assert(changed==published);
@@ -315,7 +318,10 @@ int main(int argc,char **argv) {
             else if(!strcmp(op,"unlink")) changed=fs_delete_file("/vol/hello");
             else if(!strcmp(op,"create")) changed=fs_write_file("/vol/new",payload,sizeof payload-1);
             else changed=fs_write_file("/vol/hello",payload,sizeof payload-1);
-            if(!at) assert(changed);
+            if(!strcmp(mode,"capacity")) {
+                assert(!at || alloc_calls==fail_alloc_at);
+                assert(!changed && !writes && !flushes && !fs_is_writable("/vol"));
+            } else if(!at) assert(changed);
             else {
                 assert(!changed && !fs_is_writable("/vol"));
                 assert(!fs_write_file("/vol/new",NULL,0));

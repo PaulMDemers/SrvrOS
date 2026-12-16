@@ -12,6 +12,7 @@ from test_ext2 import create
 from test_ext3_revokes import enable_revokes
 from test_ext3_data import configure
 from test_ext3_large import pattern
+from test_ext3_metadata import volume as metadata_volume
 
 
 def main():
@@ -130,6 +131,30 @@ def main():
                 assert subprocess.check_output(["debugfs", "-R", "cat "+path, disk],
                                                stderr=subprocess.DEVNULL) == expected
             print(f"ext3 guest large write recovery at barrier {barrier} PASS", flush=True)
+
+        for barrier in (3, 4):
+            disk.unlink()
+            metadata_volume(Path(folder)/f"metadata-{barrier}", disk, 1024, 3)
+            result = subprocess.run([root/"build/tests/ext2-write-host", disk,
+                                     "flush-cut", str(barrier), "replace", "ext3"])
+            assert result.returncode == 78
+            log = out/f"metadata-{barrier}.log"
+            # Before commit the guest itself must retire the large /data
+            # map. After commit, recovery has already retired those blocks.
+            source = "/vol/hello" if barrier == 3 else "/vol/data"
+            run_guest("qemu-system-x86_64", iso, devices, [
+                ("mount usb0 /vol", "mount: failed"),
+                ("mount -w ext3 usb0 /vol", "type=ext3 mode=rw"),
+                ("cat "+source, b"lower\r\n"),
+                ("write /vol/data updated", "write: /vol/data 7 bytes"),
+                ("unmount /vol", b""),
+                ("mount usb0 /vol", "type=ext3 mode=ro"),
+                ("cat /vol/data", b"updated\r\n"),
+                ("unmount /vol", b""),
+            ], log)
+            assert "journal=replayed" in log.read_text(errors="replace")
+            subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
+            print(f"ext3 guest multi-descriptor metadata recovery at barrier {barrier} PASS", flush=True)
 
 
 if __name__ == "__main__":

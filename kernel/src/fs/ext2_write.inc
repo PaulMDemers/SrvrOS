@@ -396,7 +396,6 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     }
     struct inode *old=e?e->inode:NULL;
     bool flagged=old?old->journal_data:parent->inode->journal_data;
-    bool journal_data=v->journal_data || flagged;
     bool staging=staged_write(v,count,flagged);
     if(v->mapped+count+grow-(op==WRITE && old?old->count:0)>MAP_LIMIT ||
        v->dir_bytes+(grow+(op==MKDIR))*v->unit>DIRECTORY_LIMIT ||
@@ -422,8 +421,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     }
     /* Only fresh blocks may reach disk before journal_commit. */
     bool ok=true;
-    if(v->outstanding && (staging || (journal_data && v->log->count+count+extra+12>LOG_MAX)))
-        ok=jbd_checkpoint(v);
+    if(staging && v->outstanding) ok=jbd_checkpoint(v);
     if(ok && !staging) ok=journal_begin(v);
     if(ok && fresh) {
         if(create) {
