@@ -1763,3 +1763,26 @@ pro121-trackpad and uvc-adapter checks. The full xHCI suite was stopped
 during unrelated radio tests to limit host heat. Q35 refused unsupported
 hardware and passed desktop System and Settings, exit and USB checks.
 Native LED behavior, ambient UI and poll attribution remain pending.
+
+### Native keyboard and ambient returns · dffdd0db44fb0b48
+
+The operator confirmed visible keyboard brightness control and live
+ambient updates. Both sessions matched LKSB and quiesced without write
+errors. There were 13 increases and 13 decreases to peak 112 in the first
+and 8 each to peak 128 in the second. Three additional F5 requests at
+zero returned the limit result. Both reached zero through F5 before exit.
+The strict --keys check correctly failed its automatic-off requirement
+on both (auto_off=0). Leave the keys visibly lit on a future normal exit
+to verify automatic off. No acceptance of the untested upper range.
+Second-session ALV0 changed from 137 to 35 and 29 then 141 and 142.
+
+Only 9 of 1545 and 14 of 2875 xHCI passes drained no event. All 1803
+and 4283 events were transfer completions. This does not establish the
+endpoint or whether the payload changed. Keep the shared poll period.
+Desktop quiet sleeps were 1338/1499 and 1679/2628. Evaluate the existing
+event-driven desktop wait first, with input latency and exit checks.
+These counts measure opportunities only. End package temperatures
+were 59 and 69 C. All seven new log hashes matched USB. The strict
+pin decoder agreed within each session, both SSD reservations held and
+BCM43602 remained fenced. Only prior filesystem metadata changed.
+EFI current and recovery verified. Ubuntu returned with no pending boot.
