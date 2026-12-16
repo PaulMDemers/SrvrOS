@@ -20,6 +20,10 @@ static struct wake_counts wake_samples[POWER_CAPTURE_CAPACITY];
 static void wake_report(unsigned index) {
     const uint64_t *v=wake_samples[index].lines;
     const struct tick_counts *t=&wake_samples[index].ticks;
+    const struct usb_counts *u=&wake_samples[index].usb;
+    console_printf("cpu-usb: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        (uint64_t)index,u->due,u->alone,u->with_sleep,u->passes,u->quiet,u->events,u->transfers,
+        u->hid,u->pad,u->storage,u->hub,u->submits,u->hub_requests,u->repeat_armed,u->repeat_due,u->guarded);
     console_printf("cpu-tick: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         (uint64_t)index,t->clear,t->sleep_only,t->other_due,t->veto,t->ready,t->net,t->io,
         t->clear_long,t->sleep_long);

@@ -402,6 +402,56 @@ def air71_tick_result(text, cpu):
     return dict(phases=phases, scope="Observed waits at HLT timer returns only. No ticks skipped.")
 
 
+@capture_input
+def air71_usb_result(text, cpu):
+    """Worker turns are independent of timer returns, including under load."""
+    if not cpu.get("ticks"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-usb:")]
+    ticks = [s for s in text.splitlines() if s.startswith("cpu-tick:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(ticks) == len(entries) <= 24:
+        return None
+    keys = ("due", "alone", "with_sleep", "passes", "quiet", "events", "transfers",
+            "hid", "pad", "storage", "hub", "submits", "hub_requests", "repeat_armed",
+            "repeat_due", "guarded")
+    previous = (0,)*len(keys)
+    last_other = last_veto = 0
+    samples = []
+    for i, (row, tick, entry) in enumerate(zip(rows, ticks, entries)):
+        m = re.fullmatch(r'cpu-usb: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){15})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        delta = [v-old for v,old in zip(counts, previous)]
+        if min(delta) < 0 or max(counts) >= 2**64:
+            return None
+        due, alone, shared, passes, quiet, events, transfers = delta[:7]
+        # Validated by air71_tick_result. USB can coincide with a veto.
+        other, veto = map(int, tick.split("counts=")[1].split(",")[2:4])
+        if not alone+shared <= due <= other-last_other + veto-last_veto or alone+shared > other-last_other:
+            return None
+        if not sum(delta[7:11]) <= transfers <= events or delta[14] > delta[13]:
+            return None
+        active = passes-quiet
+        if not max(delta[12], delta[15]) <= active <= events+sum(delta[11:]):
+            return None
+        if not active and (events or any(delta[11:])):
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), counts))
+        previous, last_other, last_veto = counts, other, veto
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        values = {key: b-a for key,a,b in zip(keys, selected[0], selected[-1])}
+        if not values["passes"]:
+            return None
+        phases[phase["name"]] = values
+    return dict(phases=phases, scope="CPU0 timer deadlines and completed worker passes, no causal pairing.")
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

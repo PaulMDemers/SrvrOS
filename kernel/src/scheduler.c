@@ -56,7 +56,7 @@ struct thread {
     scheduler_wait_condition_fn io_eligible;
     bool process_entry_pending;
 #ifdef SRVROS_AIR71_CPU_WAKE
-    bool one_tick_sleep;
+    bool one_tick_sleep, usb_wait;
 #endif
     void *arg;
     void *user_context;
@@ -1293,6 +1293,7 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
     thread->memory_park_queue = queue;
     thread->blocked_deadline_ticks = deadline_ticks;
 #ifdef SRVROS_AIR71_CPU_WAKE
+    thread->usb_wait = air71_usb_wait(condition);
     thread->one_tick_sleep = air71_counting && air71_short_sleep(condition,arg);
 #endif
     queue->waiters++;
@@ -1342,8 +1343,14 @@ static void wake_expired_waits(void) {
         struct thread *thread = thread_at(i);
 #ifdef SRVROS_AIR71_CPU_WAKE
         if (air71_tick.timer) {
-            if (thread->state==THREAD_BLOCKED)
-                tick_deadline(&air71_tick, now, thread->blocked_deadline_ticks, thread->one_tick_sleep);
+            if (thread->state==THREAD_BLOCKED) {
+                uint64_t deadline=thread->blocked_deadline_ticks;
+                tick_deadline(&air71_tick, now, deadline, thread->one_tick_sleep);
+                if (deadline && deadline<=now) {
+                    if (thread->usb_wait) air71_tick.usb_due=true;
+                    else if (!thread->one_tick_sleep || deadline<now) air71_tick.other_wait=true;
+                }
+            }
             /* No extra eligibility calls: those can change gate accounting. */
             if (i!=idle_thread && (thread->state==THREAD_READY || thread->state==THREAD_RUNNING))
                 air71_tick.ready=true;
@@ -1374,6 +1381,7 @@ static void preempt_tick(bool user_return) {
     if (air71_tick.timer) {
         air71_tick.io=io_depth!=0 || current_thread!=idle_thread;
         tick_classify(&air71_wakes.ticks,&air71_tick);
+        usb_deadline_record(&air71_wakes.usb,&air71_tick);
         air71_tick.timer=false;
     }
 #endif

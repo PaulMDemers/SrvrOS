@@ -13,6 +13,7 @@ struct tick_counts {
 };
 struct tick_observation {
     bool timer, net, ready, io, sleep_due, other_due, near;
+    bool usb_due, other_wait;
 };
 extern struct tick_observation air71_tick;
 bool air71_short_sleep(bool (*condition)(void *), void *arg);
@@ -40,7 +41,20 @@ static inline void tick_classify(struct tick_counts *c, const struct tick_observ
         if (!o->near) c->clear_long++;
     }
 }
-struct wake_counts { uint64_t lines[17]; struct tick_counts ticks; };
+bool air71_usb_wait(bool (*condition)(void *));
+struct usb_counts {
+    uint64_t due, alone, with_sleep;
+    uint64_t passes, quiet, events, transfers, hid, pad, storage, hub;
+    uint64_t submits, hub_requests, repeat_armed, repeat_due, guarded;
+};
+struct wake_counts { uint64_t lines[17]; struct tick_counts ticks; struct usb_counts usb; };
+static inline void usb_deadline_record(struct usb_counts *u, const struct tick_observation *o) {
+    if (!o->timer || !o->usb_due) return;
+    u->due++;
+    if (o->other_wait || o->ready || o->net || o->io) return;
+    if (o->sleep_due) u->with_sleep++;
+    else u->alone++;
+}
 extern struct wake_counts air71_wakes;
 extern bool air71_counting;
 extern const char air71_after_hlt[];

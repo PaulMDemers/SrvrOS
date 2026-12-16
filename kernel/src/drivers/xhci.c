@@ -1,4 +1,13 @@
 #include <srvros/usb_control.h>
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../air71_cpu_wake.h"
+/* Only set inside the CPU0 worker's IRQ-masked drain. Other event consumers
+ * (including synchronous storage and probe polling) do not own these counts. */
+static struct usb_counts *worker_pass;
+#define USB_OBSERVE(field) do { if (worker_pass) worker_pass->field++; } while (0)
+#else
+#define USB_OBSERVE(field) ((void)0)
+#endif
 #include <srvros/device_abi.h>
 #include <srvros/wifi_service.h>
 #include <srvros/heap.h>
@@ -2687,6 +2696,7 @@ static void submit_trackpad_poll(struct xhci_device *device) {
         .parameter_high=(uint32_t)(t->buffer_phys>>32),.status=apple_trackpad_request_bytes(t->report_type),
         .control=(XHCI_TRB_TYPE_NORMAL<<10)|XHCI_TRB_IOC|XHCI_TRB_ISP};
     t->trb=ring_push(t->ring,t->ring_phys,&t->enqueue,&t->cycle,&trb);
+    USB_OBSERVE(submits);
     t->pending=true;
     db_write32(device->slot_id,t->dci);
 }
@@ -2816,6 +2826,7 @@ static void submit_interrupt_poll(struct xhci_device *device) {
         &device->interrupt_enqueue,
         &device->interrupt_cycle,
         &trb);
+    USB_OBSERVE(submits);
     device->interrupt_pending = true;
     db_write32(device->slot_id, device->interrupt_dci);
 }
@@ -3417,6 +3428,7 @@ static void service_hub_changes(void) {
         if(!d->hub_poll_port)d->hub_poll_port=1;
         struct usb_setup_packet setup={.request_type=0xa3,.request=USB_REQ_GET_STATUS,
             .index=d->hub_poll_port,.length=4};
+        USB_OBSERVE(hub_requests);
         d->hub_status_pending=true;d->hub_status_since=now;
         queue_control_transfer(d,&setup,d->descriptor_buffer_phys,4,true);
         break; /* One asynchronous request per worker turn; no busy wait. */
@@ -3837,10 +3849,11 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
     if(wifi_mcu_event(device,event)) return;
     if(wifi_firmware_event(device,event)) return;
     if (!device || device_removed(device)) return;
-    if(dci==1 && device->hub_status_pending) {hub_status_event(device,event);return;}
+    if(dci==1 && device->hub_status_pending) {USB_OBSERVE(hub);hub_status_event(device,event);return;}
     if(network_event(device,dci,pointer,completion,remaining)) return;
     struct xhci_trackpad_endpoint *t=&device->trackpad;
     if (t->pending && dci==t->dci && pointer==t->trb) {
+        USB_OBSERVE(pad);
         t->pending=false; t->last_completion=completion;
         if (!t->ready) return; /* Late completion after endpoint shutdown. */
         if ((completion!=1 && completion!=13) || remaining>apple_trackpad_request_bytes(t->report_type)) {
@@ -3915,6 +3928,9 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
             device->bulk_failed=true;
             return;
         }
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if (xhci.storage_sync_owner==device) USB_OBSERVE(storage);
+#endif
         device->bulk_completion = completion;
         device->bulk_remaining = remaining;
         if(device->bulk_timed) {
@@ -3928,6 +3944,7 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
         return;
     }
     if (device->interrupt_failed || !device->interrupt_pending || dci != device->interrupt_dci || pointer != device->interrupt_trb) return;
+    USB_OBSERVE(hid);
     device->interrupt_pending = false;
     device->last_interrupt_completion = completion;
     device->last_interrupt_remaining = remaining;
@@ -3985,6 +4002,14 @@ static void poll_hid_events_once(void) {
         if(((event.control>>10)&0x3f)==XHCI_TRB_TYPE_TRANSFER_EVENT) transfers++;
         dispatch_transfer_event(&event);
     }
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (worker_pass) {
+        worker_pass->events=events;
+        worker_pass->transfers=transfers;
+        worker_pass->guarded=network_count || xhci.sync_users || xhci.storage_sync_owner ||
+            xhci.command_pending || xhci.stopping;
+    }
+#endif
     if(poll_audit.active) {
         poll_audit.passes++;
         poll_audit.empty+=!events;
@@ -4009,13 +4034,47 @@ static bool retire_poll_worker(void) {
 }
 static bool input_poll_due(void *arg) { return timer_ticks()>=*(uint64_t *)arg; }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+bool air71_usb_wait(bool (*condition)(void *)) { return condition==input_poll_due; }
+
+static void record_worker_pass(const struct usb_counts *p) {
+    uint64_t flags=event_irq_save();
+    if (air71_counting) {
+        struct usb_counts *u=&air71_wakes.usb;
+        u->passes++;
+        u->quiet+=!p->events && !p->submits && !p->hub_requests && !p->repeat_armed && !p->guarded;
+        u->events+=p->events;
+        u->transfers+=p->transfers;
+        u->hid+=p->hid;
+        u->pad+=p->pad;
+        u->storage+=p->storage;
+        u->hub+=p->hub;
+        u->submits+=p->submits;
+        u->hub_requests+=p->hub_requests;
+        u->repeat_armed+=p->repeat_armed;
+        u->repeat_due+=p->repeat_due;
+        u->guarded+=p->guarded;
+    }
+    event_irq_restore(flags);
+}
+#endif
+
 static void xhci_poll_worker(void *arg) {
     (void)arg;
     struct scheduler_wait_queue wake={0};
     for (;;) {
         if(retire_poll_worker())return;
         if (xhci.operational && !xhci_input_probe_active && (hotplug_enabled || xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen)) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+            struct usb_counts pass={0};
+            uint64_t poll_flags=event_irq_save();
+            worker_pass=&pass;
+#endif
             poll_hid_events_once();
+#ifdef SRVROS_AIR71_CPU_WAKE
+            worker_pass=NULL;
+            event_irq_restore(poll_flags);
+#endif
             uint64_t now = timer_monotonic_us();
             latency_input_poll(now);
             for (uint64_t i = 0; i < XHCI_MAX_DEVICES; i++) {
@@ -4024,9 +4083,19 @@ static void xhci_poll_worker(void *arg) {
                     uint32_t portsc = op_read32(XHCI_OP_PORTS + (d->port_id - 1) * 0x10);
                     if (portsc & XHCI_PORTSC_CCS) {
                         if(poll_audit.active && d->keyboard_state.repeat_usage) poll_audit.repeat_armed++;
+#ifdef SRVROS_AIR71_CPU_WAKE
+                        uint64_t before=d->keyboard_state.repeat_due_us;
+                        pass.repeat_armed+=d->keyboard_state.repeat_usage!=0;
+#endif
                         keyboard_repeat_hid(&d->keyboard_state, now);
+#ifdef SRVROS_AIR71_CPU_WAKE
+                        pass.repeat_due+=before!=d->keyboard_state.repeat_due_us;
+#endif
                     }
                     else {
+#ifdef SRVROS_AIR71_CPU_WAKE
+                        pass.guarded=1;
+#endif
                         d->keyboard_state.repeat_usage = 0;
                         uint64_t flags=event_irq_save();
                         if (d->trackpad.ready) {
@@ -4037,6 +4106,9 @@ static void xhci_poll_worker(void *arg) {
                     }
                 }
             }
+#ifdef SRVROS_AIR71_CPU_WAKE
+            record_worker_pass(&pass);
+#endif
         }
         /* The controller is still polled, at most one timer tick apart when
          * otherwise idle. Storage callers also dispatch transfer events; a slow caller may sleep

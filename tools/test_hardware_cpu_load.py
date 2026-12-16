@@ -124,6 +124,18 @@ class LoadCaptureTests(unittest.TestCase):
                                for i in range(9))
         idle = air71_tick_result(ticks, cpu)["phases"]["idle"]
         self.assertEqual((idle["clear"], idle["clear_long"]), (1998,2))
+        from hardware_cpu_load import air71_usb_result
+        busy = text + ''.join(f'cpu-tick: v=1 i={i} counts=0,0,{500+999*i},0,0,0,0,0,0\n'
+                              for i in range(9))
+        cpu["ticks"] = air71_tick_result(busy, cpu)
+        usb = busy + ''.join(f'cpu-usb: v=1 i={i} counts={i},{i},0,{4*i},{2*i},{i},{i},0,0,{i},0,0,0,{i},{i},0\n'
+                             for i in range(9))
+        sample = air71_usb_result(usb, cpu)["phases"]["idle"]
+        self.assertEqual((sample["alone"], sample["quiet"], sample["storage"]), (2,4,2))
+        for bad in (busy, usb + usb, usb.replace('counts=1,1,0,4', 'counts=1,2,0,4'),
+                    usb.replace('counts=1,1,0,4', 'counts=1,1,0,1'),
+                    usb.replace('counts=1,1,0,4,2,1,1', 'counts=1,1,0,4,2,1,0')):
+            self.assertIsNone(air71_usb_result(bad, cpu))
         for invalid in (text, ticks.replace('i=1 counts=', 'i=2 counts='),
                         ticks.replace('counts=500,','counts=501,'),
                         ticks.replace('counts=500,0,0,0,','counts=499,0,0,1,'),

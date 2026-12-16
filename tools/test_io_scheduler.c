@@ -1526,6 +1526,7 @@ static void test_launch_gate_trace(void) {
 
 #ifdef SRVROS_AIR71_CPU_WAKE
 struct wake_counts air71_wakes;
+bool air71_usb_wait(bool (*condition)(void *)) { (void)condition; return false; }
 bool air71_counting;
 bool air71_short_sleep(bool (*condition)(void *),void *arg) {
     (void)condition;(void)arg;return false;
@@ -1549,6 +1550,12 @@ static void test_tick_attribution(void) {
     preempt_tick(false);
     assert(air71_wakes.ticks.veto==1 && air71_wakes.ticks.ready==1 && air71_wakes.ticks.net==1);
     assert(threads[3].blocked_deadline_ticks==13);
+    preempt_tick_accumulator=0;
+    threads[2].state=THREAD_BLOCKED;threads[2].usb_wait=true;
+    threads[2].one_tick_sleep=false;threads[2].blocked_deadline_ticks=10;
+    air71_tick=(struct tick_observation){.timer=true};
+    preempt_tick(false);
+    assert(air71_wakes.usb.due==1 && air71_wakes.usb.alone==1);
     puts("PASS timer observation preserves due and pending waits");
 }
 #endif

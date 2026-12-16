@@ -3248,3 +3248,31 @@ over idle, load and recovery. Limit scheduler and xHCI instrumentation
 to the Air7,1 wake build. Preserve all timer, USB, power and input
 policies and the matched userspace. Require a new cpu-usb receipt for
 this trial only. No changes to the shared USB Wi-Fi paths or other units.
+
+Use the previous wake build and staging commands. Add `cpu-usb:` to
+the existing wake and tick receipts. The v1 row follows each retained
+power sample index. Counters are cumulative, with phase deltas computed
+between the same in-phase samples as the timer diagnostic.
+
+- Due counts IRQ0 idle returns with the xHCI worker deadline expired.
+  Alone excludes any other due wait and all vetoes. With sleep permits
+  only simultaneous on-time one-tick sleep calls and no veto.
+- Passes count completed worker turns independently of IRQ0. Quiet
+  excludes ring events, new HID or pad submissions, hub status requests,
+  armed repeats, observed disconnects and guarded service activity
+  (network, synchronous users, storage owner, pending command or stop).
+- HID, pad, tracked storage and hub are matched transfer paths, including
+  failures. Repeat due counts advances of the repeat deadline. None of
+  these guarantees visible input. Other consumers can also drain events.
+
+Keep AC connected and leave input untouched for all three 30-second
+phases. Compare quiet turns and isolated deadlines as separate bounds.
+Neither proves a particular timer interrupt was dispensable. A device
+can need prompt service even after many quiet turns.
+
+Host coverage uses `test-xhci` plus the same host compile and link
+command with `tools/test_air71_usb_poll.c` as the translation unit in
+place of `tools/test_xhci.c`, a separate output binary and no arguments.
+The diagnostic fixture includes the original MMIO model. Run the
+scheduler fixture with `-DSRVROS_AIR71_CPU_WAKE` and the CPU load
+parser tests as for the previous trial.

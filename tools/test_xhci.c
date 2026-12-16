@@ -10326,4 +10326,5 @@ int main(int argc, char **argv) {
     test_trackpad(argv[1],true,false,0x0291);
     test_trackpad(argv[1],true,true,0x0291);
     puts("xhci-host-test: PASS (delayed root ports, reset handshake/timeouts, scratchpads, ownership, Apple HID, BOT descriptors/contexts, HID/bulk demultiplexing, quarantine, short packets)");
+    return 0;
 }
