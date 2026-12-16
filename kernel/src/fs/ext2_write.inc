@@ -10,9 +10,9 @@ static unsigned group_size(struct volume *v,unsigned index) {
     unsigned left=v->blocks-v->first-index*v->bpg;
     return left<v->bpg?left:v->bpg;
 }
-static bool admit_writes(struct volume *v) {
+static bool validate_ownership(struct volume *v) {
     if(v->writable && !transport(v)) return false;
-    unsigned free=0,used=9; /* reserved inodes 1..10 excluding root */
+    unsigned free=0,used=9+(v->orphan!=0); /* reserved inodes 1..10 excluding root */
     for(unsigned k=0;k<10;k++) if(!bit(v->group[0].inodes,k)) return false;
     for(struct entry *e=v->head;e;e=e->next) if(e->owner) used++;
     for(unsigned i=0;i<v->groups;i++) {

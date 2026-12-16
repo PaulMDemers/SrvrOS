@@ -1,7 +1,7 @@
 # Filesystem drivers
 
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
-The registry includes exFAT, FAT12, FAT16, FAT32, ext2 and ext3. Lookup, directory enumeration and
+The registry includes exFAT, FAT12, FAT16, FAT32, ext2, ext3 and ext4. Lookup, directory enumeration and
 ordinary reads still use VFS nodes. User programs keep their syscall numbers,
 stream tokens, mount snapshot layout and paths.
 
@@ -329,6 +329,55 @@ with e2fsprogs installed. These tests exercise interrupted writes and replay and
 journal records with `debugfs` and `e2fsck`. With a staged ISO tree and
 the host test binary built, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`
 checks read-only disk hashes, recovery, writes and remounts in QEMU.
+
+## Ext4 media
+
+SrvrOS mounts clean ext4 volumes read-only. Select the driver with
+`mount ext4 usb0 /vol` or use automatic detection with `mount usb0 /vol`.
+
+```text
+mount ext4 usb0 /vol
+df /vol
+ls /vol
+cat /vol/README
+unmount /vol
+```
+
+Normal and removable mounts stay read-only on write-enabled devices.
+The driver rejects `mount -w`, boot images and authenticated workspace
+requests. Mount snapshots report `SRV_MOUNT_EXT4` and `SRV_MOUNT_READONLY`.
+Available blocks are zero. The driver never replays a journal or repairs a
+volume. Recover unclean media with an ext4-aware system before mounting.
+
+### Supported layouts
+
+The reader accepts revision 1 extent-based filesystems with directory
+file types, sparse superblocks and 1, 2 or 4 KiB blocks. It supports
+32-byte and 64-byte group descriptors, flexible block groups, lazy bitmap
+initialization, an optional clean internal journal and an empty orphan
+file. Block counts and physical addresses must fit in 32 bits.
+
+Regular files, linear directories, case-sensitive names and hard links
+share the ext2 reader's VFS representation and size limits. Holes and
+unwritten extents read as zeroes. The driver validates the extent tree,
+allocation maps, block ownership, directory entries and link counts
+before publishing any paths. When enabled, it verifies
+[ext4 metadata checksums](https://docs.kernel.org/filesystems/ext4/checksums.html)
+using the stored checksum seed or the filesystem UUID. These checks do
+not cover ordinary file data.
+
+The entire mount fails on unsupported layouts, including indexed
+directories, symbolic links, device nodes, legacy block maps in visible
+files, external extended attribute blocks, inline data, preallocation
+beyond the end of a file, bigalloc, encryption and case folding. A
+filesystem with the directory indexing feature can mount if all
+directories still use the linear format. Use a dedicated data volume
+containing supported file types.
+
+Run `tools/host-env.sh make test-ext4` with e2fsprogs installed. With a
+staged ISO tree, `tools/host-env.sh python3 tools/ext4_volume_smoke.py`
+checks normal and dirty media in QEMU and compares the complete USB
+image before and after each boot.
 
 ## FAT media
 

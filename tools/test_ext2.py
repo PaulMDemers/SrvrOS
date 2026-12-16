@@ -123,7 +123,7 @@ def check(driver, folder, block, legacy, kind):
     if block == 4096:
         image.unlink()
         subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", image, "32M"], check=True)
-        attempt("reject")
+        attempt("ext4-only")
     print(f"{kind} {block} damaged and unsupported media refusal PASS", flush=True)
 
 

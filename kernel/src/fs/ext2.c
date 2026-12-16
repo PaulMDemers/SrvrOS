@@ -19,13 +19,14 @@
 struct group {
     unsigned table,bm,im,free,unused,dirs,found;
     bool changed;
+    bool uninit;
     uint8_t *allocated;
     uint8_t *blocks,*inodes;
 };
 struct inode {
     unsigned number,links,refs,size,count;
     bool directory,protected,journal_data;
-    unsigned indirect;
+    unsigned indirect,seed;
     uint32_t map[];
 };
 struct entry {
@@ -40,6 +41,8 @@ struct volume {
     struct block_device *device;
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
+    bool ext4,wide,metadata_csum,has_journal,resize;
+    unsigned ext4_seed,orphan;
     uint8_t uuid[16];
     bool recover,revokes,journal_data;
     unsigned csum_version,csum_seed;
@@ -210,7 +213,10 @@ static struct inode *new_map(struct volume *v,unsigned count,bool dir) {
     return kcalloc(1,sizeof(struct inode)+sizeof(uint32_t)*slots);
 }
 
+#include "ext4_read.inc"
+
 static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
+    if(v->ext4) return ext4_inode(v,number,false);
     if(!number || number>v->inodes || (!journal && number!=2 && number<11)) return NULL;
     unsigned i=(number-1)%v->ipg;
     struct group *g=v->group+(number-1)/v->ipg;
@@ -323,11 +329,16 @@ static bool walk(struct volume *v,uint8_t *buf) {
         unsigned dots=0;
         for(unsigned b=0;b<f->count;b++) {
             if(!read_block(v,f->map[b],buf)) return false;
-            for(unsigned pos=0;pos<v->unit;) {
+            unsigned end=v->unit;
+            if(v->ext4 && v->metadata_csum) {
+                if(!ext4_directory_tail(v,f,buf)) return false;
+                end-=12;
+            }
+            for(unsigned pos=0;pos<end;) {
                 const uint8_t *d=buf+pos,*name=d+8;
-                if(v->unit-pos<8) return false;
+                if(end-pos<8) return false;
                 unsigned ino=le32(d),rec=le16(d+4),len=d[6],type=d[7];
-                if(rec<8 || rec%4 || rec>v->unit-pos || len>rec-8) return false;
+                if(rec<8 || rec%4 || rec>end-pos || len>rec-8) return false;
                 pos+=rec;
                 if(!ino) continue;
                 if(!len || (!v->types && type)) return false;
@@ -413,7 +424,9 @@ static bool publish(struct volume *v) {
     fs_bind_vfs();v->ready=true;
     return true;
 }
-static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,bool ext3) {
+static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,unsigned kind) {
+    bool ext3=kind==SRV_MOUNT_EXT3,ext4=kind==SRV_MOUNT_EXT4;
+    if(ext4 && policy==FS_REQUIRE_WRITE) return false;
     if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
         return false;
     struct fs_scope scope;
@@ -422,24 +435,25 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(v->device) continue;
-        v->device=d;v->ext3=ext3;copy(v->path,path);
+        v->device=d;v->ext3=ext3;v->ext4=ext4;copy(v->path,path);
         v->writable=policy==FS_REQUIRE_WRITE;
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
-        ok=v->claim && buf && geometry(d,v,buf,ext3)==FS_MATCH &&
-           (!ext3 || open_jbd(v,buf));
+        ok=v->claim && buf;
+        if(ok && ext4) ok=ext4_geometry(d,v)==FS_MATCH && ext4_hidden(v,buf);
+        else if(ok) ok=geometry(d,v,buf,ext3)==FS_MATCH && (!ext3 || open_jbd(v,buf));
         if(ok && v->recover) {
             free_groups(v);v->mapped=0;v->pending=true;
             ok=geometry(d,v,buf,true)==FS_MATCH && open_jbd(v,buf);
         }
         if(ok) ok=walk(v,buf);
-        if(ok && (v->writable || v->pending)) ok=admit_writes(v);
+        if(ok && (ext4 || v->writable || v->pending)) ok=validate_ownership(v);
         if(ok && v->pending && ext3) ok=checked_log(v);
         if(ok && v->pending && !ext3) {
             struct volume old={.device=d,.log=v->log,.pending=true,.before=true};
             copy(old.path,path);
             ok=checked_log(v) && geometry(d,&old,buf,false)==FS_MATCH && walk(&old,buf) &&
-               admit_writes(&old) && checked_log(&old);
+               validate_ownership(&old) && checked_log(&old);
             old.log=NULL;
             discard(&old);
         }
@@ -453,10 +467,13 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
     return ok;
 }
 static bool mount_ext2(const char *path,struct block_device *d,enum fs_admission policy) {
-    return mount_classic(path,d,policy,false);
+    return mount_classic(path,d,policy,SRV_MOUNT_EXT2);
 }
 static bool mount_ext3(const char *path,struct block_device *d,enum fs_admission policy) {
-    return mount_classic(path,d,policy,true);
+    return mount_classic(path,d,policy,SRV_MOUNT_EXT3);
+}
+static bool mount_ext4(const char *path,struct block_device *d,enum fs_admission policy) {
+    return mount_classic(path,d,policy,SRV_MOUNT_EXT4);
 }
 static bool unmount_classic(const char *path) {
     struct fs_scope scope;
@@ -477,15 +494,17 @@ static bool unmount_classic(const char *path) {
     fs_scope_leave(&scope);
     return ok;
 }
-static bool describe(unsigned i,struct fs_volume *out,bool ext3) {
-    if(i>=SRV_MOUNT_VOLUME_MAX || !mounts[i].device || mounts[i].ext3!=ext3) return false;
+static bool describe(unsigned i,struct fs_volume *out,unsigned kind) {
+    if(i>=SRV_MOUNT_VOLUME_MAX || !mounts[i].device ||
+       mounts[i].ext3!=(kind==SRV_MOUNT_EXT3) || mounts[i].ext4!=(kind==SRV_MOUNT_EXT4)) return false;
     struct volume *v=mounts+i;
     *out=(struct fs_volume){.path=v->path,.source=v->device->name,.ready=v->ready,
         .files=v->files,.allocation_unit=v->unit,.writable=can_write(v)};
     return true;
 }
-static bool describe_ext2(unsigned i,struct fs_volume *out) { return describe(i,out,false); }
-static bool describe_ext3(unsigned i,struct fs_volume *out) { return describe(i,out,true); }
+static bool describe_ext2(unsigned i,struct fs_volume *out) { return describe(i,out,SRV_MOUNT_EXT2); }
+static bool describe_ext3(unsigned i,struct fs_volume *out) { return describe(i,out,SRV_MOUNT_EXT3); }
+static bool describe_ext4(unsigned i,struct fs_volume *out) { return describe(i,out,SRV_MOUNT_EXT4); }
 static bool stat_classic(const char *path,struct fs_info *info) {
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
@@ -493,7 +512,7 @@ static bool stat_classic(const char *path,struct fs_info *info) {
         if(v->failed || v->active) return false;
         *info=(struct fs_info){.block_size=v->unit,.blocks=v->blocks,.blocks_free=v->free,
             .blocks_available=can_write(v)?v->free:0,.files=v->files};
-        copy(info->filesystem,v->ext3?"ext3":"ext2");
+        copy(info->filesystem,v->ext4?"ext4":v->ext3?"ext3":"ext2");
         copy(info->mountpoint,v->path);
         return true;
     }
@@ -511,4 +530,9 @@ const struct fs_driver ext3_driver={
     .volume=describe_ext3,.probe=probe_ext3,.mount=mount_ext3,.unmount=unmount_classic,.statfs=stat_classic,
     .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
+};
+
+const struct fs_driver ext4_driver={
+    .name="ext4",.filesystem=SRV_MOUNT_EXT4,.slots=SRV_MOUNT_VOLUME_MAX,
+    .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic
 };
