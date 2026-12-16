@@ -12,6 +12,7 @@ struct vfs_metadata;
 struct fs_volume {
     const char *path, *source;
     bool ready, writable;
+    uint64_t files, allocation_unit; /* Retained counts, zero unit if unavailable. */
 };
 
 /* Handles belong to one driver. Its leases must block unmount until close. */
@@ -33,6 +34,9 @@ struct fs_driver {
     unsigned slots;
     bool (*volume)(unsigned slot,struct fs_volume *out);
     enum fs_probe_result (*probe)(struct block_device *);
+    /* Optional backup recognition for operator requests only. */
+    bool (*recognize_backup)(struct block_device *);
+    bool (*check_print)(const char *mountpoint);
     bool (*mount)(const char *,struct block_device *,enum fs_admission);
     bool (*mount_image)(const char *,const uint8_t *,uint64_t);
     bool (*unmount)(const char *);
@@ -58,6 +62,9 @@ struct fs_driver {
 /* Bind the VFS hooks inside the storage window before publishing a slot.
  * Rebind after a VFS reset. All drivers share these dispatchers. */
 void fs_bind_vfs(void);
+
+/* Enumerate published slots under storage ownership. No device I/O. */
+const struct fs_driver *fs_mount_at(unsigned index,struct fs_volume *volume);
 
 /* Built-in registry, NULL terminated. Only the storage owner changes mounts. */
 extern const struct fs_driver *const fs_drivers[];

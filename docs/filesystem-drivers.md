@@ -5,6 +5,43 @@ The first registered disk format is exFAT. Lookup, directory enumeration and
 ordinary reads still use VFS nodes. User programs keep their syscall numbers,
 stream tokens, mount snapshot layout and paths.
 
+## Storage commands at the `srv>` monitor
+
+Run `block` to find a device and `filesystems` to see registered driver names,
+probe support and consistency checks. For a disposable card named `sd0`, a
+typical session is
+
+```text
+mount sd0 /sd
+mount
+df /sd
+fsck /sd
+sync
+unmount /sd
+```
+
+| Command | Behavior |
+| --- | --- |
+| `mount` | List ready volumes with source, write status and any retained file count and allocation unit. Listing does no disk I/O. |
+| `mount sd0 /sd` or `mount auto sd0 /sd` | Request automatic identification and normal driver admission. |
+| `mount exfat sd0 /sd` | Select exFAT explicitly. An unknown name fails without trying another driver. |
+| `df` or `df /sd/path` | Report total and available blocks, bytes per block and current mode for all volumes or the volume containing a storage path. Installed namespace aliases resolve to their backing volume. |
+| `fsck` or `fsck /sd` | Run each ready volume's diagnostic or check one exact mountpoint. Unsupported checks are reported. No repair is requested. |
+| `sync` | Write back process files and flush block devices. Either failure makes the command fail. |
+| `unmount /sd` | Retire an exact mountpoint. Open references and stream leases can prevent retirement. |
+
+The monitor uses the storage owner throughout each command. It rejects projected
+mount targets and conflicting claims. Automatic selection stops on ambiguous
+primary signatures or probe I/O errors. If all primary probes report no match,
+a manual request can recognize a validated exFAT backup boot region. Recovery
+from a damaged primary remains read-only. Automatic USB insertion keeps its
+original signature and removable-media policy.
+
+`sync` does not eject media. For a managed USB volume, `unmount` queues an eject.
+Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
+the workspace owner's sync, unmount and write-disable sequence. Use
+`workspace mount UUID` to activate a workspace.
+
 ## Mounting a volume
 
 1. Select a driver. Boot, installation, workspace and diagnostic paths that
@@ -37,6 +74,11 @@ The exFAT driver retains boot-region selection, allocation, sidecars, dirty
 state, media error handling, recovery, diagnostics and flush ordering.
 
 ## Implementing a driver
+
+The monitor and userspace snapshot share `fs_mount_at` enumeration. It omits
+reserved slots and returns borrowed metadata. Do not retain the strings beyond
+the storage window. Keep detailed filesystem diagnostics in the driver's
+optional `check_print` callback.
 
 Define an immutable [driver descriptor](../kernel/include/srvros/fs_driver.h)
 and register it in [registry.c](../kernel/src/fs/registry.c). Choose a unique
@@ -74,3 +116,7 @@ For additional coverage run `make test-exfat-import test-exfat-hardening
 test-exfat-boot test-exfat-growth test-exfat-retirement test-exfat-crash
 test-exfat-stream`. Use disposable VM media for boot and workspace testing.
 See the [testing guide](testing.md) for the broader suite.
+
+After building the normal ISO, run `python3 tools/sdhci_volume_smoke.py` to
+exercise monitor commands against disposable QEMU media. The test hashes the
+card before and after read-only access and a simulated controller failure.

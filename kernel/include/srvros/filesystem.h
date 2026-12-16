@@ -30,6 +30,9 @@ const struct fs_driver *fs_probe(struct block_device *device);
 bool fs_mount_block(const struct fs_driver *driver,const char *path,
                     struct block_device *device,enum fs_admission policy);
 bool fs_mount_image(const struct fs_driver *driver,const char *path,const uint8_t *image,uint64_t size);
+/* Manual mounts only. NULL type requests read-only identification followed
+ * by normal admission. Never overrides device policy or existing claims. */
+const struct fs_driver *fs_mount_request(const char *type,const char *path,struct block_device *device);
 bool fs_unmount(const char *mountpoint);
 bool fs_is_writable(const char *mountpoint);
 bool fs_statfs(const char *path,struct fs_info *info);

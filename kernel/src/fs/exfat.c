@@ -3373,30 +3373,6 @@ static struct exfat_mount *alloc_mount(void) {
     return NULL;
 }
 
-void exfat_print_mounts(void) {
-    uint64_t count = 0;
-    for (uint64_t i = 0; i < EXFAT_MAX_VOLUMES; i++) {
-        if (!mounts[i].used) {
-            continue;
-        }
-        count++;
-        const char *device_name = "image";
-        bool writable = false;
-        if (mounts[i].volume.device != NULL) {
-            device_name = mounts[i].volume.device->name;
-            writable = mounts[i].volume.device->write != NULL && !mounts[i].volume.write_blocked;
-        }
-        console_printf("exfat: %s device=%s files=%u cluster=%u write=%s\n",
-            mounts[i].mountpoint,
-            device_name,
-            mounts[i].file_count,
-            mounts[i].volume.cluster_size,
-            writable ? "yes" : "no");
-    }
-    if (count == 0) {
-        console_write("exfat: no mounts\n");
-    }
-}
 
 static void check_error(struct exfat_check_result *result, const char *mountpoint, const char *message) {
     if (result != NULL) {
@@ -3813,7 +3789,7 @@ bool exfat_check(const char *mountpoint,struct exfat_check_result *result) {
     bool ok=check_impl(mountpoint,result);fs_leave(&scope);return ok;
 }
 
-void exfat_check_print(const char *mountpoint) {
+static bool exfat_check_print(const char *mountpoint) {
     struct exfat_check_result result;
     bool ok = exfat_check(mountpoint, &result);
     console_printf("exfat-check: mounts=%u files=%u clusters=%u leaks=%u fat=%u errors=%u %s\n",
@@ -3824,6 +3800,7 @@ void exfat_check_print(const char *mountpoint) {
         result.fat_bitmap_mismatches,
         result.errors,
         ok ? "ok" : "failed");
+    return ok;
 }
 
 static bool mount_is_writable(const struct exfat_mount *mount) {
@@ -4803,7 +4780,8 @@ static bool exfat_volume_at(unsigned i,struct fs_volume *out) {
     struct exfat_mount *m=&mounts[i];
     *out=(struct fs_volume){
         .path=m->mountpoint, .source=m->volume.device?m->volume.device->name:"srvros-image",
-        .ready=m->ready, .writable=m->ready && mount_is_writable(m)
+        .ready=m->ready, .writable=m->ready && mount_is_writable(m),
+        .files=m->file_count, .allocation_unit=m->volume.cluster_size
     };
     return true;
 }
@@ -4814,6 +4792,11 @@ static enum fs_probe_result exfat_probe(struct block_device *device) {
     for(unsigned i=0;i<sizeof signature;i++)
         if(signature[i]!="EXFAT   "[i]) return FS_NO_MATCH;
     return FS_MATCH;
+}
+
+static bool exfat_recognize_backup(struct block_device *device) {
+    struct exfat_volume source={.device=device,.image_size=block_device_size(device)},volume;
+    return select_boot(&source,&volume) && volume.write_blocked;
 }
 
 static bool exfat_admit(const char *path,struct block_device *device,enum fs_admission policy) {
@@ -4835,6 +4818,7 @@ static const struct fs_stream_ops exfat_streams={
 const struct fs_driver exfat_driver={
     .name="exfat", .filesystem=SRV_MOUNT_EXFAT, .slots=EXFAT_MAX_VOLUMES,
     .volume=exfat_volume_at, .probe=exfat_probe, .mount=exfat_admit,
+    .recognize_backup=exfat_recognize_backup, .check_print=exfat_check_print,
     .mount_image=exfat_mount_image, .unmount=exfat_unmount, .statfs=exfat_statfs,
     .write=write_file_mode_result, .mkdir=exfat_create_directory_owned,
     .unlink=exfat_delete_file, .rmdir=exfat_delete_directory, .rename=exfat_rename,

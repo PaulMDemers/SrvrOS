@@ -106,7 +106,21 @@ def main():
         before = sha256_file(image)
         media = [*host, "-drive", f"if=none,id=sdmedia,file={image},format=raw,cache=writethrough",
                  "-device", "sd-card,drive=sdmedia"]
-        run_guest(qemu, iso, media, [attach, mount, read,
+        run_guest(qemu, iso, media, [attach,
+            ("filesystems", "filesystem: exfat probe=yes check=yes"),
+            ("mount missing sd0 /sd", "mount: unknown filesystem: missing"),
+            ("mount sd0 /sd extra", "usage: mount"),
+            ("mount auto sd0 /sd", "mount: sd0 on /sd type=exfat mode=ro"),
+            ("mount", "exfat: /sd device=sd0"),
+            ("mount sd0 /alias", "mount: failed"),
+            ("df /sd/sdproof/known.txt", "df: /sd type=exfat device=sd0 mode=ro"),
+            ("df /sd2", "df: not mounted"),
+            ("fsck /sd", "errors=0 ok"),
+            ("fsck /sd/sdproof", "fsck: not mounted"),
+            ("sync", "sync: complete"),
+            ("unmount /sd extra", "unmount: unexpected argument"), read, unmount,
+            ("df /sd", "df: not mounted"),
+            ("mount exfat sd0 /sd", "mount: sd0 on /sd type=exfat mode=ro"), read,
             ("write /sd/sdproof/known.txt MUTATION", "write: failed"), read,
             ("sdhci detach", "sdhci: detach refused"), unmount,
             ("sdhci detach", "sdhci: sd0 offline retired=1"), unreadable,
@@ -145,7 +159,7 @@ def main():
         "file_bytes": len(payload), "file_sha256": hashlib.sha256(payload).hexdigest(),
         "image_before": before, "image_after_read_only": after_normal,
         "image_after_fault": after_fault, "injected_sdhci_status": injected,
-        "cases": ["empty-slot", "read-only", "controller-data-timeout"],
+        "cases": ["empty-slot", "storage-commands", "read-only", "controller-data-timeout"],
     }, indent=2) + "\n")
     print(f"SDHC volume smoke: PASS, see {receipt}")
 

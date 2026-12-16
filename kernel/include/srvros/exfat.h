@@ -76,8 +76,6 @@ bool exfat_same_mount(const char *first, const char *second);
 bool exfat_creation_capacity(const char *path, uint64_t files, uint64_t dirs);
 bool exfat_statfs(const char *path, struct fs_info *info);
 bool exfat_check(const char *mountpoint, struct exfat_check_result *result);
-void exfat_check_print(const char *mountpoint);
-void exfat_print_mounts(void);
 /* Four longest completed mutations, with actual block I/O phase costs. */
 void exfat_print_costs(void);
 /* Cached counters; caller must select the explicit sync diagnostic profile. */
