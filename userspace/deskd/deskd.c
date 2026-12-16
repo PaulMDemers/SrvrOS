@@ -1,4 +1,5 @@
 #include "power_trial.h"
+#include "trial_wait.h"
 #include <srvros/desk_battery.h>
 #include "battery_trial.h"
 #include <srvros/desk_log.h>
@@ -3076,7 +3077,8 @@ int main(int argc,char **argv) {
     int ehci_topcase_trial=ehci_lid_trial || ehci_gesture_trial || ehci_wifi_trial || ehci_file_trial || ehci_settings_trial || ehci_telemetry_trial || ehci_battery_trial || ehci_ethernet_trial || ehci_sdxc_trial || ehci_cursor_trial ||
         (argc==2 && !strcmp(argv[1],"--ehci-topcase-trial"));
     int ehci_trial=ehci_topcase_trial || (argc==2 && !strcmp(argv[1],"--ehci-trackpad-trial"));
-    int hardware_trial=presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
+    bool event_trial=argc==2 && !strcmp(argv[1],"--pro121-events");
+    int hardware_trial=event_trial || presentation_trial || retina_trial || sound_trial || wifi_trial || wifi_managed_trial || network_trial || (argc==2 && !strcmp(argv[1],"--hardware-trial"));
     int capacity_capture=argc==2 && !strcmp(argv[1],"--capacity-capture");
     int navigation_trial=argc==2 && !strcmp(argv[1],"--navigation-trial");
     int lifecycle_trial=argc==2 && !strcmp(argv[1],"--lifecycle-trial");
@@ -3149,6 +3151,7 @@ int main(int argc,char **argv) {
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
     bool pro121_keys=light_mode==SRV_LIGHT_PRO121_KEYS;
     uint64_t trial_sleeps=0,quiet_sleeps=0;
+    struct trial_wait_stats waits={0};
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
     s.speaker_keys=ordinary_desktop && light_mode==SRV_LIGHT_DESKTOP && bar_audio.codec_vendor==0x10134208 &&
         bar_audio.codec_subsystem==0x106b7200 && !(bar_audio.capabilities&SRV_AUDIO_CAP_HEADPHONES);
@@ -4729,14 +4732,21 @@ int main(int argc,char **argv) {
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
+        bool quiet=sleep && (event_trial || pro121_keys) &&
+            trial_quiet(quit,painted,buttons,drag,resize,pending_key,s.wallpaper_job.busy,
+                        session_quiescent(&s));
+        if(event_trial && quiet) {
+            /* Same atomic readiness check as the regular desktop. A
+             * failed wait falls back to the original one-tick sleep. */
+            uint64_t begin=(uint64_t)srv_ticks();
+            long result=gui_server_wait(10);
+            sleep=!trial_wait_complete(&waits,result,begin,(uint64_t)srv_ticks());
+        }
         if(sleep) {
             if(wait)wait->sleep_begin=(uint64_t)srv_monotonic_us();
-            /* Observe opportunities for the ordinary event-driven wait.
-             * Keep the hardware trial's input and repaint timing unchanged. */
-            if(pro121_keys) {
+            if(pro121_keys || event_trial) {
                 trial_sleeps++;
-                if(!quit && !painted && !buttons && drag<0 && resize<0 && !pending_key &&
-                   !s.wallpaper_job.busy && session_quiescent(&s))quiet_sleeps++;
+                if(quiet)quiet_sleeps++;
             }
             long result=srv_sleep_ticks(1);
             if(wait) {wait->sleep_end=(uint64_t)srv_monotonic_us();wait->sleep_result=result;}
@@ -4749,7 +4759,11 @@ int main(int argc,char **argv) {
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
     }
-    if(pro121_keys) desk_log("pro121-wait: sleeps=%llu quiet=%llu\n",
+    if(event_trial) desk_log("pro121-events: ready=%llu timeouts=%llu errors=%llu ticks=%llu max_ticks=%llu\n",
+        (unsigned long long)waits.ready,(unsigned long long)waits.timeouts,
+        (unsigned long long)waits.errors,(unsigned long long)waits.elapsed_ticks,
+        (unsigned long long)waits.max_ticks);
+    if(pro121_keys || event_trial) desk_log("pro121-wait: sleeps=%llu quiet=%llu\n",
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
     control_trace_abort(&loop_trace);
     if(present_lease) {

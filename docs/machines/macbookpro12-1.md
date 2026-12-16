@@ -1786,3 +1786,42 @@ were 59 and 69 C. All seven new log hashes matched USB. The strict
 pin decoder agreed within each session, both SSD reservations held and
 BCM43602 remained fenced. Only prior filesystem metadata changed.
 EFI current and recovery verified. Ubuntu returned with no pending boot.
+
+### Event-driven desktop trial · Pro12,1
+
+Scope is an opt-in desktop wait comparison against dffdd0db44fb0b48.
+Reuse the keys trial, its compact app set, CPU power samples and USB
+audit. Leave xHCI, SSD reservations and Wi-Fi fencing unchanged.
+
+Build build/kernel/srvros.elf and build/pro121-keys/initramfs.tar.
+Stage --pro121-events with --desktop-volume. The keys boot configuration
+gets one extra srvros.pro121-wait=events token. The launcher selects the
+new compositor argument only on that trial. The original keys image and
+ordinary desktop behavior remain available. Keyboard light control still
+requires F5 to establish off before F6, and turns off on normal exit.
+
+On a quiet iteration gui_server_wait(10) blocks until keyboard, pointer,
+client queue readiness or the housekeeping deadline. The kernel checks
+again during scheduler registration. Keep the original one-tick sleep
+after paints, during active input, while handling outstanding client or
+background work, and on error. The ten ticks bound the requested timeout,
+not the scheduling delay before userspace resumes. Check the exit log
+with tools/pro121_illumination.py EXIT_LOG --events. A longer idle poll
+gap is expected. Check interaction timing and the operator's experience
+separately. The F5/F6 sweep check remains optional.
+
+### VM comparison · dffdd0db44fb0b48 and 0b8effc6810fec23
+
+Using the second to third checkpoint in each Q35 run (about ten seconds
+idle after Help opened), desktop bootstrap timeout wakes and switches
+each dropped from 98.91/s to 9.99/s. Total scheduler switches were
+427.6/s and 337.5/s. xhci-hid stayed at 99.11/s and 98.91/s, and
+usb-hotplug at 19.84/s and 19.78/s. These are CPU0 thread counters.
+No claim about physical package energy or hardware wakeups follows.
+The new run had 67 ready returns, 276 timeouts, zero errors and a longest
+elapsed wait of 11 ticks including dispatch. Both ran pointer motion,
+keyboard input, System, Settings, saved exit and clean workspace unmount.
+Four pointer samples per run measured mean consume-to-final-blit times
+of 556 and 1268 microseconds respectively (maxima 757 and 2847). These
+exclude waiting for input and display scanout. Native latency and energy
+remain pending. Host test-pro121-events and test-bcm43602-probe passed.

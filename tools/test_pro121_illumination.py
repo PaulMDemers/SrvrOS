@@ -1,7 +1,7 @@
 import unittest
 
 import hardware_boot as boot
-from pro121_illumination import baseline, illumination, key_trial
+from pro121_illumination import baseline, illumination, key_trial, event_trial
 
 
 def capture():
@@ -22,6 +22,10 @@ class LightingTests(unittest.TestCase):
             return boot.limine_config('a'*16, f'ram-usb-v1-pro121-{profile}-desktop-12345678')
         self.assertEqual(config('illumination'), config('wifi-engines').replace(
             'srvros.bcm43602-dma=engines', 'srvros.bcm43602-dma=engines srvros.pro121-illumination=read-only srvros.power=read-only'))
+        self.assertEqual(config('events'), config('keys').replace(
+            'srvros.smc=pro121-keys', 'srvros.smc=pro121-keys srvros.pro121-wait=events'))
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_events=True, pro121_keys=True, desktop_volume='12345678')
         self.assertEqual(config('keys'), config('illumination').replace(
             'srvros.smc=read-only', 'srvros.smc=pro121-keys'))
         with self.assertRaises(ValueError):
@@ -53,6 +57,17 @@ pro121-wait: sleeps=2800 quiet=2100
                         ('quiet=2100','quiet=2801'), ('quiesced=1','quiesced=0')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 key_trial(text.replace(old,new))
+
+    def test_event_trial(self):
+        sample = ("pro121-events: ready=21 timeouts=80 errors=0 ticks=860 max_ticks=11\n"
+                  "pro121-wait: sleeps=45 quiet=0\n")
+        self.assertEqual(event_trial(sample)['events']['ticks'], 860)
+        for bad in [sample + sample, sample.replace('quiet=0','quiet=1'),
+                    sample.replace('ready=21','ready=0'), sample.replace('errors=0','errors=1'),
+                    sample.replace('ticks=860','ticks=799'),sample.replace('max_ticks=11','max_ticks=9'),
+                    sample.replace('timeouts=80','timeouts=0')]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                event_trial(bad)
 
     def test_intervals(self):
         text = ('workspace-scheduler: sampled_ticks=46 idle_ticks=5 switches=150 monotonic_us=5495588\n'

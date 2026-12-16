@@ -4316,9 +4316,12 @@ void kmain(void) {
                 bool network_trial=cmdline_has_token(cmdline,"srvros.usb-network=ecm") &&
                     !cmdline_has_token(cmdline,"srvros.desktop-check=devices");
                 bool scaled=cmdline_has_token(cmdline,"srvros.desktop-scale=2");
+                bool event_trial=pro121_power && pro121_keys &&
+                    cmdline_has_token(cmdline,"srvros.pro121-wait=events");
                 if(pro121_controls) xhci_pro121_poll_audit(true);
                 bool exited = process_run_elf_args("/fat/bin/deskd", network_trial ?
                     (scaled?"--network-trial --scale=2":"--network-trial") :
+                    event_trial ? (scaled?"--pro121-events --scale=2":"--pro121-events") :
                     (scaled?"--hardware-trial --scale=2":"--hardware-trial"));
                 audio_print_status();
                 thermal_print_status();

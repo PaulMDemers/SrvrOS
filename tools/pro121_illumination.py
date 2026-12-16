@@ -89,28 +89,42 @@ def illumination(text):
     return dict(keyboard_metadata=True, keyboard_flags=light[0]['flags'], ambient=samples)
 
 
+def record(text, prefix, fields):
+    matches = [r for r in rows(text, prefix) if fields[0] in r]
+    if len(matches) != 1 or set(matches[0]) != set(fields):
+        raise ValueError('missing or duplicate ' + prefix + ' summary')
+    values = {k:int(v) for k,v in matches[0].items()}
+    if min(values.values()) < 0:
+        raise ValueError('negative counter')
+    return values
+
+
+def event_trial(text):
+    """Validate desktop wait counters independently of the keyboard sweep."""
+    events = record(text, 'pro121-events', 'ready timeouts errors ticks max_ticks'.split())
+    wait = record(text, 'pro121-wait', ['sleeps','quiet'])
+    if events['errors'] or wait['quiet'] or not events['ready'] or not events['timeouts']:
+        raise ValueError('need event and timeout coverage without fallbacks')
+    if not 10 <= events['max_ticks'] <= events['ticks'] or events['ticks'] < 10 * events['timeouts']:
+        raise ValueError('inconsistent event duration')
+    if events['ticks'] > events['max_ticks'] * (events['ready'] + events['timeouts']):
+        raise ValueError('inconsistent maximum wait')
+    return dict(events=events, desktop=wait)
+
+
 def key_trial(text):
     """Check the attended sweep command history, not the physical LEDs."""
-    def record(prefix, fields):
-        matches = [r for r in rows(text, prefix) if fields[0] in r]
-        if len(matches) != 1 or set(matches[0]) != set(fields):
-            raise ValueError('missing or duplicate ' + prefix + ' summary')
-        values = {k:int(v) for k,v in matches[0].items()}
-        if min(values.values()) < 0:
-            raise ValueError('negative counter')
-        return values
-
-    keys = record('pro121-keys', 'matched baseline up down peak level off auto_off errors refused'.split())
+    keys = record(text, 'pro121-keys', 'matched baseline up down peak level off auto_off errors refused'.split())
     if (keys['matched'] != 1 or keys['baseline'] != 1 or keys['errors'] or keys['level'] or
             keys['off'] != 1 or keys['auto_off'] != 1 or not keys['up'] or not keys['down'] or
             not 0 < keys['peak'] <= 255 or 'pro121-power: quiesced=1' not in text.splitlines()):
         raise ValueError('keyboard sweep or automatic off unconfirmed')
-    usb = record('pro121-usb', 'us passes empty events transfers repeat_armed'.split())
+    usb = record(text, 'pro121-usb', 'us passes empty events transfers repeat_armed'.split())
     busy = usb['passes'] - usb['empty']
     if (not usb['us'] or not usb['passes'] or busy < 0 or usb['transfers'] > usb['events'] or
             busy > usb['events'] or (not busy and usb['events'])):
         raise ValueError('inconsistent USB counters')
-    wait = record('pro121-wait', ['sleeps','quiet'])
+    wait = record(text, 'pro121-wait', ['sleeps','quiet'])
     if not wait['sleeps'] or wait['quiet'] > wait['sleeps']:
         raise ValueError('inconsistent desktop counters')
     return dict(keys=keys, usb=usb, desktop=wait,
@@ -122,12 +136,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('exit_log', type=Path)
     parser.add_argument('--baseline-only', action='store_true')
+    parser.add_argument('--events', action='store_true', help='require quiet waits and client or input wakeups')
     parser.add_argument('--keys', action='store_true', help='require F5/F6 sweep and off on normal exit')
     args = parser.parse_args()
     text = args.exit_log.read_text()
     report = dict(intervals=baseline(text), activity=worker_activity(text, 0, 2**64 - 1))
     if not args.baseline_only:
         report.update(illumination(text))
+    if args.events:
+        report.update(event_trial(text))
     if args.keys:
         report.update(key_trial(text))
     print(json.dumps(report, indent=2))

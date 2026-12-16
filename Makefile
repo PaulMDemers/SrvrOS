@@ -10185,3 +10185,13 @@ build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat t
 	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
 	cp build/pro81-regular/srvros.exfat $(@D)/ram/srvros.exfat
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+.PHONY: test-pro121-events
+test-core: test-pro121-events
+test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test-gui-wait build/tests/gui-host$(HOST_EXE)
+	$<
+	build/tests/gui-host$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_illumination.py
+build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
