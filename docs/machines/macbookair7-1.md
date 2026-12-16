@@ -3027,3 +3027,24 @@ Both VM epochs sampled six times with clean retirement and saved exits.
 Use `--release RELEASE` separately for the native adapter's refusal on
 Q35, including the missing-helper path. Hardware acceptance needs two
 logged display sessions with independent battery epochs on the same boot.
+
+#### Native combined startup, 2026-12-16
+
+Release `ac1e8b1330f36b8d` (33ca27380) produced one recorded Home
+session, `session-000662c6f4e0fa49-00`. The internal panel restored and
+the Air7,1 battery profile matched. The screenshot showed **AC · 97%**.
+Epoch 1 completed 25 samples with no rejections, drained 375 events and
+handled all 25 active SCI deliveries. Retirement reported no heap use,
+errors or denied accesses. The display presented 2,519 frames and logged
+2,520 acknowledgements including handback, no polling, fallback or fault,
+and a released display. The exit snapshot recorded a complete return.
+
+The generic collector matched the session but did not recognize the
+free-text receipt markers. The archived `single.py` checked those lines
+against the reconstructed stream, including the two rotating snapshots
+in timestamp order, and verified the EFI nonce. Archive replay matched.
+The 205 earlier workspace files were unchanged. Offline USB inspection
+found 313 files, 652 allocated clusters and no errors. The one-time
+request was consumed and cleared. Ubuntu remains the default.
+Same-boot reopen with monitoring still needs native evidence.
+The two existing USB hub enumeration failures on ports 1 and 2 persist.
