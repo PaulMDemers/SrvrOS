@@ -1,6 +1,7 @@
 /* FAT12/16/32. Validate the allocation graph before publishing any VFS
  * nodes. Only explicit write admission permits changes to the retained FAT. */
 #include <srvros/block.h>
+#include <srvros/console.h>
 #include <srvros/fs_driver.h>
 #include <srvros/heap.h>
 #include <srvros/mount_snapshot.h>
@@ -19,6 +20,7 @@
 #define READ_LIMIT (64u*1024*1024)
 
 struct layout {
+    bool journaled;
     unsigned bits,unit,clusters,roots,root,media,sector,reserved;
     uint64_t table,mirror,table_bytes,fixed,data;
 };
@@ -40,7 +42,8 @@ struct volume {
     uint64_t claim;
     const char *name;
     unsigned bits,nodes,files,free,active,spare_slots;
-    bool ready,writable,failed;
+    bool ready,writable,failed,pending;
+    struct fat_journal *journal;
     uint8_t *table,*seen,*changed;
     uint8_t label[11];
     struct entry *head,*tail;
@@ -89,7 +92,10 @@ static enum fs_probe_result geometry(struct block_device *d,struct layout *g) {
         if(flags&128) { active=flags&15;mirror=false; }
         if(active>=copies) return FS_NO_MATCH;
     } else if(!small || !roots) return FS_NO_MATCH;
+    unsigned tag=0;
+    while(tag<8 && boot[3+tag]=="SRVRJ001"[tag]) tag++;
     *g=(struct layout){
+        .journaled=tag==8,
         .bits=bits,.sector=sector,.reserved=reserved,.unit=sector*spc,.clusters=clusters,.media=media,
         .table=(reserved+active*fat)*sector,.mirror=mirror?(reserved+fat)*sector:0,
         .table_bytes=needed,.roots=roots,.root=root,.fixed=fixed*sector,.data=data*sector
@@ -108,6 +114,7 @@ static unsigned link_at(const struct volume *v,unsigned c) {
 static uint64_t offset(const struct volume *v,unsigned c) {
     return v->g.data+(uint64_t)(c-2)*v->g.unit;
 }
+static bool metadata_read(struct volume *,uint64_t,uint8_t *,unsigned);
 static bool load_table(struct volume *v,uint8_t *scratch) {
     const struct layout *g=&v->g;
     if(g->table_bytes>TABLE_LIMIT) return false;
@@ -116,9 +123,9 @@ static bool load_table(struct volume *v,uint8_t *scratch) {
     if(!v->table || !v->seen) return false;
     for(uint64_t i=0;i<g->table_bytes;) {
         unsigned n=g->table_bytes-i>4096?4096:g->table_bytes-i;
-        if(!block_read(v->device,g->table+i,v->table+i,n)) return false;
+        if(!metadata_read(v,g->table+i,v->table+i,n)) return false;
         if(g->mirror) {
-            if(!block_read(v->device,g->mirror+i,scratch,n)) return false;
+            if(!metadata_read(v,g->mirror+i,scratch,n)) return false;
             for(unsigned j=0;j<n;j++) if(scratch[j]!=v->table[i+j]) return false;
         }
         i+=n;
@@ -288,6 +295,7 @@ static bool add(struct volume *v,const struct entry *parent,const char *name,
 }
 
 static bool scan_directory(struct volume *v,struct entry *dir,uint8_t *buf,unsigned *budget) {
+    bool strict=v->writable || v->pending;
     struct long_name l={0};
     char name[SRV_NAME_MAX+1];
     unsigned c=dir->first;
@@ -296,39 +304,39 @@ static bool scan_directory(struct volume *v,struct entry *dir,uint8_t *buf,unsig
         unsigned remaining=c?v->g.unit:v->g.roots*32;
         while(remaining) {
             unsigned n=remaining>4096?4096:remaining;
-            if(!block_read(v->device,pos,buf,n)) return false;
+            if(!metadata_read(v,pos,buf,n)) return false;
             for(unsigned i=0;i<n;i+=32) {
                 uint8_t *d=buf+i;
                 if(!*budget) return false;
                 (*budget)--;dir->scanned++;
-                if(v->writable && dir->parent && pos==offset(v,dir->first) && i<64) {
+                if(strict && dir->parent && pos==offset(v,dir->first) && i<64) {
                     if(d[0]!='.' || d[1]!=(i?'.':' ') || d[2]!=' ' ||
                        !(d[11]&16) || (d[11]&8)) return false;
                 }
-                if(v->writable && l.slots && (!d[0] || d[0]==0xe5 ||
+                if(strict && l.slots && (!d[0] || d[0]==0xe5 ||
                    (d[11]==15 && (d[0]&64)))) return false;
                 if(!d[0]) return true;
                 if(d[0]==0xe5) { l.slots=l.left=0;continue; }
                 if(d[11]==15) {
                     fragment(&l,d,pos+i);
-                    if(v->writable && !l.slots) return false;
+                    if(strict && !l.slots) return false;
                     continue;
                 }
                 unsigned has_lfn=l.slots;
                 bool long_ok=decode_long(&l,d,name);
-                if(v->writable && has_lfn && !long_ok) return false;
+                if(strict && has_lfn && !long_ok) return false;
                 l.slots=l.left=0;
                 uint32_t first=le16(d+26);
                 if(v->bits==32) first|=(uint32_t)le16(d+20)<<16;
-                if(v->writable && (d[11]&0xc0)) return false;
+                if(strict && (d[11]&0xc0)) return false;
                 if(d[11]&8) {
-                    if(v->writable && (dir->parent || has_lfn || (d[11]&16) ||
+                    if(strict && (dir->parent || has_lfn || (d[11]&16) ||
                                        first || le32(d+28) || v->label[0])) return false;
                     for(unsigned j=0;j<11;j++) v->label[j]=d[j];
                     continue;
                 }
                 if(d[0]=='.' && (d[1]==' ' || (d[1]=='.' && d[2]==' '))) {
-                    if(v->writable) {
+                    if(strict) {
                         if(!dir->parent || has_lfn || !(d[11]&16) || le32(d+28)) return false;
                         unsigned up=dir->parent->parent?dir->parent->first:0;
                         if(pos+i!=offset(v,dir->first)+(d[1]=='.'?32:0)) return false;
@@ -350,7 +358,7 @@ static bool scan_directory(struct volume *v,struct entry *dir,uint8_t *buf,unsig
         c=link_at(v,c);
         if(c>v->g.clusters+1) break; /* Already validated EOC. */
     }
-    return !v->writable || !l.slots;
+    return !strict || !l.slots;
 }
 
 static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
@@ -385,6 +393,7 @@ static void discard(struct volume *v) {
         struct entry *e=v->head;
         v->head=e->next;kfree(e);
     }
+    kfree(v->journal);
     kfree(v->table);kfree(v->seen);kfree(v->changed);
     if(v->claim) (void)block_claim_release(v->claim);
     *v=(struct volume){0};
@@ -400,6 +409,8 @@ static bool publish(struct volume *v) {
            (node->type!=VFS_NODE_DIRECTORY && under(v->path,node->path))) return false;
     }
     if(!vfs_reserve_nodes(v->nodes)) return false;
+    bool pending=v->pending;
+    if(!journal_recover(v)) return false;
     const struct vfs_metadata directory={.mode=VFS_MODE_IFDIR|(v->writable?0755:0555),.nlink=2};
     for(struct entry *e=v->head;e;e=e->next) {
         bool ok=e->directory ? vfs_register_directory_with_metadata(e->path,&directory) :
@@ -412,6 +423,9 @@ static bool publish(struct volume *v) {
     if(vfs_namespace_set_spelling)
 #endif
         vfs_namespace_set_spelling(canonical_spelling);
+    if(v->g.journaled)
+        console_printf("%s: %s journal=%s\n",v->name,v->path,
+            !pending?"clean":v->writable?"replayed":"pending-read-only");
     v->ready=true;
     return true;
 }
@@ -431,13 +445,14 @@ static bool mount_fat(const char *path,struct block_device *d,enum fs_admission 
         copy(v->path,path);
         uint8_t *scratch=kmalloc(4096);
         ok=v->claim && scratch && geometry(d,&v->g)==FS_MATCH && v->g.bits==bits &&
-           load_table(v,scratch) && add(v,NULL,path,true,v->g.root,0);
-        /* Appending to the same list gives a bounded, nonrecursive walk. */
+           journal_open(v,scratch) && load_table(v,scratch) && add(v,NULL,path,true,v->g.root,0);
+        /* A pending read-only view gets the same bounded directory walk
+         * and strict allocation checks as writable admission. */
         unsigned budget=SLOT_LIMIT;
         for(struct entry *e=v->head;ok && e;e=e->next)
             if(e->directory) ok=scan_directory(v,e,scratch,&budget);
         v->spare_slots=budget;
-        if(ok && v->writable) ok=admit_writes(v,scratch);
+        if(ok && (v->writable || v->pending)) ok=admit_writes(v,scratch);
         kfree(scratch);
         kfree(v->seen);v->seen=NULL;
         if(ok) ok=block_device_online(d) && publish(v);
