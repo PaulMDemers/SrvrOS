@@ -208,6 +208,18 @@ were archived. Of 1,162 prior workspace files, only `.srvros/meta`
 changed. Pre-boot filesystem and allocation checks passed. Post-return
 offline allocation remains unchecked.
 
+#### December 16 integration
+
+The hardware result above applies to the code in `b131379a7`. Integration
+commit `bd47ed82e` includes main through `500dbcc54`, SrvrApps `9515e4cdb`,
+SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. It preserves the other Macs'
+codec and panel checks, coordinates the lid reader with the updated SMC
+worker and uses the shared filesystem unmount path. The integrated image
+`0bd6b13cb6b8e808` passed QEMU boot and return, two UI sessions and the
+same-kernel Q35 suspend/resume fixture. The physical trial covered
+the Ethernet RAM desktop with an empty SD slot. The operator reported
+overall success without specifying audibility separately for each wake.
+
 ### December 15 trackpad drag investigation
 
 Branch `device/macbookpro8-1/trackpad-drag` starts at `d485e18e6` after
