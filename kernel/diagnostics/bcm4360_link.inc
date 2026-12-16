@@ -120,14 +120,64 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     return true;
 }
 
+/* STA 6.30 bcmwifi_channels.h encodes the 5 GHz center, bandwidth
+ * and primary sideband. These are the three contiguous layouts for
+ * the pinned Home primary. A center alone does not identify a peer. */
+unsigned sta_home_width(unsigned spec) {
+    switch(spec) {
+    case 0xd0a1: return 20; /* primary 161 */
+    case 0xd99f: return 40; /* upper half of center 159 */
+    case 0xe39b: return 80; /* uppermost quarter of center 155 */
+    default: return 0;
+    }
+}
+
+enum channel_result { CHANNEL_FAULT, CHANNEL_MISMATCH, CHANNEL_MATCH };
+static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
+    struct sta_link *l=bus->link;
+    unsigned first[3]={0},last[3]={0};
+    if(!scan_command(d,iface,SCAN_GET_CHANNEL,first,sizeof first))return CHANNEL_FAULT;
+    l->channel=first[0];l->scan_channel=first[2];
+    l->check=6;
+    if(bus->target_channel!=161 || !bus->scan->allowed[161] || l->center_conflict)return CHANNEL_MISMATCH;
+    /* Probe requests stay on the verified 20 MHz scan channel. */
+    if(l->kind==0x40)
+        return first[0]==161 && (!first[2] || first[2]==161)?CHANNEL_MATCH:CHANNEL_MISMATCH;
+    l->width=l->primary=l->live_spec=l->spec_error=0;
+    if(first[2])return CHANNEL_MISMATCH;
+    if(first[0]==161) {
+        l->primary=161;l->width=20;
+        return CHANNEL_MATCH;
+    }
+    if(first[0]!=155 && first[0]!=159)return CHANNEL_MISMATCH;
+    /* Bracket the live sideband read with stable hardware and target
+     * channels. A scan record or an advertisement alone is insufficient. */
+    int spec=0;
+    if(!guarded_query(d,iface,STA_CHANSPEC,&spec,sizeof spec,&l->spec_error))return CHANNEL_FAULT;
+    l->live_spec=(unsigned)spec;
+    if(!scan_command(d,iface,SCAN_GET_CHANNEL,last,sizeof last))return CHANNEL_FAULT;
+    if(first[0]!=last[0] || first[1]!=last[1] || last[2] || l->spec_error ||
+       (l->live_spec&255)!=first[0])return CHANNEL_MISMATCH;
+    unsigned width=sta_home_width(l->live_spec),advertised=sta_home_width(l->peer_spec);
+    if(!width || (l->peer_spec && !advertised) || (l->probe_center && l->probe_center!=155) ||
+       (advertised<width && l->probe_center!=155))return CHANNEL_MISMATCH;
+    l->width=width;l->primary=161;
+    return CHANNEL_MATCH;
+}
+
 static bool link_publish(volatile uint32_t *d,void *iface) {
     struct sta_link *l=bus->link;
-    unsigned ch[3]={0};
-    if(!link_frame() || !scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return false;
-    l->channel=ch[0];l->scan_channel=ch[2];
-    l->check=6;
-    if(ch[0]!=161 || (ch[2] && (ch[2]!=161 || l->kind!=0x40)) ||
-       !live_queue(d) || d[MAC_CTL]!=listening_control() || !link_frame())return false;
+    if(!link_frame())return false;
+    enum channel_result status=link_channel(d,iface);
+    if(status==CHANNEL_FAULT || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
+    if(status==CHANNEL_MISMATCH) {
+        /* Keep the proposal parked and allow the normal cancellation
+         * only when the guarded reads and queue checks succeeded. */
+        if(bus->hold->phase!=2)return false;
+        l->blocked_stage=l->stage;
+        return true;
+    }
+    if(!link_frame())return false;
     volatile uint32_t *q=d+0x2c0/4;
     unsigned base=bus->scan->tx_base[3],tail=base+16*l->queued;
     l->check=7;
@@ -143,6 +193,7 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
         l->finished++;
         if(!live_queue(d))abandon_probe();
         l->check=8;
+        if(l->kind!=0x40)l->channel_checks++;
         if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;
         else if(!l->kind)l->assoc++;
@@ -187,6 +238,7 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
         if(l->queued!=l->published) {
             l->stage=4;
             if(!link_publish(d,iface))return false;
+            if(l->blocked_stage)break;
         }
         if(l->assoc_reply) {
             l->stage=5;

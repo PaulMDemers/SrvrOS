@@ -51,6 +51,11 @@ void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     if(IS("restore") && calls && v==COMMON+4096)return;
     cfg[off/4]=v;writes++;
 }
+static bool wide_case(void) {
+    const char prefix[]="rxscanfocustxprobelinkvendorwide";
+    return !strncmp(scenario,prefix,sizeof prefix-1);
+}
+static unsigned spec_reads;
 static bool vendor_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendor";
     return !strncmp(scenario,prefix,sizeof prefix-1);
@@ -174,6 +179,12 @@ static void probe_device(uint32_t *regs) {
     unsigned pos=38+AIR_HOME_SSID_SIZE;
     memcpy(f+pos,live_join.peer.rsne,live_join.peer.rsne_size);
     pos+=live_join.peer.rsne_size;
+    if(wide_case() && !IS("rxscanfocustxprobelinkvendorwidenoreply")) {
+        f[pos]=61;f[pos+1]=22;f[pos+2]=161;f[pos+3]=3;pos+=24;
+        f[pos]=192;f[pos+1]=5;f[pos+2]=1;
+        f[pos+3]=IS("rxscanfocustxprobelinkvendorwideconflict")?42:155;
+        pos+=7;
+    }
     if(IS("rxscanfocustxprobeaddr"))f[16]^=1;
     if(IS("rxscanfocustxprobersn"))f[pos-1]^=1;
     if(IS("rxscanfocustxprobessid"))f[38]^=1;
@@ -339,6 +350,10 @@ static void test_home_results(uint32_t *data) {
     if(IS("rxscanfocusempty")) { data[0]=12;data[2]=0;return; }
     uint8_t *p=(uint8_t *)data+12;
     p[0]=109;p[4]=stride;p[8]=2;p[13]=9;p[16]=17;p[18]=n;
+    if(wide_case()) {
+        p[72]=155;p[73]=IS("rxscanfocustxprobelinkvendorwidesurvey")?0xe2:0xe3;
+        if(IS("rxscanfocustxprobelinkvendorwidenoreply")) { p[72]=161;p[73]=0xd0; }
+    }
     p[88]=AIR_HOME_CHANNEL;p[96]=1;p[116]=128;p[120]=stride-128;
     if(IS("rxscanfocusstale"))p[96]|=2;
     if(IS("rxscanfocusbad"))p[7]=128;
@@ -509,6 +524,11 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             if(link_result.stage && (proposal.phase==2 || proposal.phase==3)) {
                 v[0]=IS("rxscanfocustxprobelinkaway")?149:161;
                 if(vendor_case() && link_result.kind==0x40)v[2]=161;
+                if(wide_case() && link_result.kind!=0x40) {
+                    v[0]=IS("rxscanfocustxprobelinkvendorwideforty")?159:155;
+                    if(IS("rxscanfocustxprobelinkvendorwideretune") && spec_reads)v[0]=159;
+                    if(IS("rxscanfocustxprobelinkvendorwidescan"))v[2]=161;
+                }
                 if(IS("rxscanfocustxprobelinkswap"))((uint32_t *)tx_mem[3])[6]+=4;
                 return 0;
             }
@@ -686,7 +706,20 @@ void *wlc_pub(void *core) {
     return model_pub;
 }
 int wlc_iovar_getint(void *core,const char *name,int *value) {
-    assert(core==controller && scan.query && servicing && firing && !strcmp(name,"auth"));
+    assert(core==controller && scan.query && servicing && firing);
+    if(!strcmp(name,"chanspec")) {
+        assert(wide_case() && holding() && watching && link_result.kind!=0x40);
+        spec_reads++;
+        if(IS("rxscanfocustxprobelinkvendorwideunsupported"))return -23;
+        *value=IS("rxscanfocustxprobelinkvendorwideforty")?0xd99f:0xe39b;
+        if(IS("rxscanfocustxprobelinkvendorwidelow"))*value=0xe09b;
+        if(IS("rxscanfocustxprobelinkvendorwidemid"))*value=0xe19b;
+        if(IS("rxscanfocustxprobelinkvendorwidehigh"))*value=0xe29b;
+        if(IS("rxscanfocustxprobelinkvendorwideband"))*value=0x239b;
+        if(IS("rxscanfocustxprobelinkvendorwidecenter"))*value=0xd99f;
+        return 0;
+    }
+    assert(!strcmp(name,"auth"));
     *value=0;
     return 0;
 }
@@ -1055,6 +1088,12 @@ static void test_join_wire(void) {
 }
 int main(int argc,char **argv) {
     assert(argc==2);scenario=argv[1];
+    if(IS("homewidth")) {
+        for(unsigned v=0;v<65536;v++)
+            assert(sta_home_width(v)==(v==0xd0a1?20u:v==0xd99f?40u:v==0xe39b?80u:0u));
+        assert(!sta_home_width(0xffffe39b));
+        puts("PASS BCM4360 homewidth");return 0;
+    }
     if(IS("authwire")) {
         uint8_t f[53]={0};
         unsigned check;
@@ -1103,7 +1142,8 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(link_case()) {
-        bool ok=IS("rxscanfocustxprobelinkvendor") || IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
+        bool ok=IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
+            IS("rxscanfocustxprobelinkvendor") || IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
         struct sta_link *l=&link_result;
         if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u maps=%u unmaps=%u rx=%u status=%u detail=%x service=%u\n",
             phase,l->stage,l->check,proposal.maps,proposal.unmaps,radio_result.consumed,radio_result.refused,radio_result.detail,radio_result.service_gate);
@@ -1115,6 +1155,16 @@ int main(int argc,char **argv) {
             assert(l->eapol==1 && l->published==3u+vendor_case()+IS("rxscanfocustxprobelinkleave") && l->freed==l->published);
             assert(l->tx_only==(vendor_case() || IS("rxscanfocustxprobelinksplit")) && l->services==3+l->tx_only);
             assert(binding.ready && scan.policy_restored && networks.removed);
+            assert(l->primary==161 && l->channel_checks==l->auth+l->assoc+l->leave);
+            if(wide_case()) {
+                assert(spec_reads==2 && l->peer_spec==0xe39b && l->probe_center==155);
+                assert(l->width==(IS("rxscanfocustxprobelinkvendorwideforty")?40:80));
+            } else assert(!spec_reads && l->width==20);
+        } else if(wide_case()) {
+            assert(l->blocked_stage==4 && l->check==6 && l->auth_format==2);
+            assert(l->published==2 && l->finished==2 && l->freed==3 && !l->auth);
+            assert(proposal.phase==5 && proposal.idle && scan.policy_restored && radio_result.filter_restored);
+            assert(!radio_result.refused && !l->channel_checks && !l->associated);
         } else if(vendor_case()) {
             assert(l->blocked_stage==3 && !l->auth_format && l->auth_check>0 && l->auth_check<5);
             assert(l->probes==2 && !l->auth && l->published==2 && l->queued==3 && l->freed==3);

@@ -96,7 +96,8 @@ static bool peer_response(const uint8_t *f,unsigned n) {
        osl_memcmp(f+4,bus->scan->station,6) || osl_memcmp(f+10,bus->join+36,6) ||
        osl_memcmp(f+16,bus->join+36,6))return false;
     bus->probe->addressed++;
-    bool ssid=false,rsn=false;
+    bool ssid=false,rsn=false,ht=false,vht=false;
+    unsigned center=0;
     for(unsigned pos=36;pos<n-4;) {
         if(n-4-pos<2 || f[pos+1]>n-4-pos-2)return false;
         unsigned id=f[pos],size=f[pos+1];
@@ -108,8 +109,21 @@ static bool peer_response(const uint8_t *f,unsigned n) {
             rsn=true;
         } else if(id==3 || id==61) {
             if(!size || f[pos+2]!=bus->target_channel)return false;
+            if(bus->link && id==61) {
+                if(ht || size!=22)return false;
+                ht=true;
+            }
+        } else if(bus->link && id==192) {
+            if(vht || size!=5)return false;
+            vht=true;
+            if(f[pos+2]==1 && !f[pos+4])center=f[pos+3];
         }
         pos+=2+size;
+    }
+    if(ssid && rsn && ht && center) {
+        struct sta_link *l=bus->link;
+        if(l->probe_center && l->probe_center!=center)l->center_conflict=true;
+        l->probe_center=center;
     }
     return ssid && rsn;
 }

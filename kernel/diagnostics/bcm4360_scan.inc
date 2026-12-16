@@ -6,7 +6,7 @@ enum { SCAN_GET_INFRA=19, SCAN_SET_INFRA=20, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23
        STA_WPA2_PSK=0x80, STA_AES=4,
        SCAN_SHORT=-14, SCAN_BUSY=-16, SCAN_UNSUPPORTED=-23, SCAN_NOTREADY=-25,
        /* Internal calls, never forwarded as ioctl numbers. */
-       STA_PUBLIC=0x10000, STA_NAMED_AUTH, STA_CONFIGURE };
+       STA_PUBLIC=0x10000, STA_NAMED_AUTH, STA_CONFIGURE, STA_CHANSPEC };
 struct scan_call {
     void *iface;
     unsigned command;
@@ -47,6 +47,9 @@ int bcm4360_scan_service(void *ctx) {
     }
     if(!servicing || !firing)return -1;
     if(call->command==STA_PUBLIC)return call->bytes==6?public_address(wlc_pub(controller),call->data):-1;
+    if(call->command==STA_CHANSPEC)
+        return holding() && bus->link && bus->link->stage && call->bytes==4?
+            wlc_iovar_getint(controller,"chanspec",call->data):-1;
     if(call->command==STA_NAMED_AUTH)
         return call->bytes==4?wlc_iovar_getint(controller,"auth",call->data):-1;
     return wlc_ioctl(controller,call->command,call->data,call->bytes,call->iface);

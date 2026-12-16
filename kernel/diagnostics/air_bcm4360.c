@@ -358,6 +358,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
+                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave &&
                     l->queued==total && l->published==total && l->freed==total &&
                     l->probes+l->auth+l->assoc+l->leave==total;
                 phase=passed?"associated":"association-incomplete";
@@ -478,6 +479,9 @@ void air_bcm4360_result(void) {
                             U(l->scan_channel),U(l->mac),U(l->irq),U(l->rx_irq));
                         console_printf("air-bcm4360: link_queued=%u published=%u finished=%u freed=%u probes=%u auth=%u assoc=%u leave=%u\n",
                             U(l->queued),U(l->published),U(l->finished),U(l->freed),U(l->probes),U(l->auth),U(l->assoc),U(l->leave));
+                        console_printf("air-bcm4360: link_primary=%u width=%u survey=%x reply_center=%u live=%x spec_error=%x checks=%u conflict=%u\n",
+                            U(l->primary),U(l->width),U(l->peer_spec),U(l->probe_center),U(l->live_spec),U(l->spec_error),
+                            U(l->channel_checks),U(l->center_conflict));
                         console_printf("air-bcm4360: link_auth_format=%u auth_check=%u blocked_stage=%u\n",
                             U(l->auth_format),U(l->auth_check),U(l->blocked_stage));
                         console_printf("air-bcm4360: link_auth_reply=%u status=%u assoc_reply=%u status=%u read_error=%x associated=%u disconnected=%u\n",

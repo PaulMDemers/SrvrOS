@@ -247,13 +247,22 @@ sent. Cancellation and policy rollback were incomplete and MAC control
 still differed by WAKE and GMODE. RX stopped, PCI was fenced, all 475 RX
 and three TX mappings retired, and Ubuntu recovered wl.
 
-The next association trial checks for the 11-byte Broadcom v2 information
-element defined by the local STA headers. It reports the format without
-logging frame contents. A rejected frame on a verified idle queue remains
-unpublished through cancellation and rollback. No keys, IP traffic or
-ordinary Home integration yet. The branch keeps the tested `4c6372139`
-baseline and companion pins for comparison. Recheck USB logging with
-the filesystem and mount changes through `fd6a2f5b7` before merging.
+Release `6854865c02ce723c` from `2def7978d` confirmed the 11-byte
+Broadcom v2 element at poll 80. After two completed probes and one
+matching response, the channel check blocked authentication before TX.
+The idle radio reported 155 after probing on 161. The center alone
+cannot distinguish the four possible 80 MHz primary channels. Policy
+restoration was incomplete. RX stopped, PCI was fenced, all 480 RX and
+three TX mappings retired, and Ubuntu recovered wl.
+
+The next association trial reads the live STA chanspec between two
+channel samples when the center changes to 155 or 159. Require primary
+161 and independent peer evidence before publishing. A mismatch on an
+idle queue keeps the frame parked through cancellation and rollback.
+No keys, IP traffic or ordinary Home integration yet. The branch keeps
+the tested `4c6372139` baseline and companion pins for comparison.
+Recheck USB logging with the filesystem and mount changes through
+`fd6a2f5b7` before merging.
 
 ## USB hot-plug and removable media
 

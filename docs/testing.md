@@ -1937,6 +1937,19 @@ frame on a verified idle queue stays unpublished during cancellation.
 The attempt still fails even if policy and channel restoration succeed.
 Descriptor or DMA ownership failures retain the immediate stop and fence.
 
+For builds reporting `link_primary`, require 161 and one check per
+published authentication, association and departure frame. The initial
+and repeated probes stay on channel 161. After probing, require an idle
+scan. Accept 161 directly at 20 MHz or require a live STA chanspec of
+`0xd99f` for center 159 at 40 MHz or `0xe39b` for center 155 at 80 MHz.
+The hardware and target channel samples must remain stable across the
+read. Reject unsupported reads, other primary sidebands and conflicts.
+Corroborate wider channels with the selected survey record at that width
+or wider, or a matching probe reply advertising HT primary 161 and VHT
+center 155. Check `spec_error=0`, `conflict=0` and compare the final
+width and live word against the reported center. A blocked proposal at
+check 6 must never count as a successful transmission.
+
 Require valid, successful peer authentication and association responses,
 a matching STA GET_BSSID and a disconnected readback after cancellation.
 Require `link_stage=7`, `check=8`, equal queued, published, finished,

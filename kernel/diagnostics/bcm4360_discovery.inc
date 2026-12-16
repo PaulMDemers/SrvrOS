@@ -7,7 +7,7 @@
 
 struct air_ap {
     uint8_t bssid[6],rsne[257];
-    unsigned bytes;
+    unsigned bytes,chanspec;
     int rssi;
     bool psk,repeat;
 };
@@ -28,7 +28,7 @@ static bool bytes_equal(const uint8_t *a,const uint8_t *b,unsigned n) {
     return true;
 }
 
-static void record_ap(struct mt76_rx_beacon b,const uint8_t *rsne,unsigned bytes,int rssi) {
+static void record_ap(struct mt76_rx_beacon b,const uint8_t *rsne,unsigned bytes,int rssi,unsigned spec) {
     unsigned i=0;
     while(i<networks.count && !bytes_equal(discovery.ap[i].bssid,b.bssid,6))i++;
     if(i>=WIFI_OBSERVATION_MAX) {
@@ -51,12 +51,12 @@ static void record_ap(struct mt76_rx_beacon b,const uint8_t *rsne,unsigned bytes
         for(unsigned j=0;j<n;j++)row->ssid[j]=b.ssid[j];
         for(unsigned j=0;j<6;j++)ap->bssid[j]=b.bssid[j];
         ap->rssi=rssi;
-        ap->bytes=bytes;
+        ap->bytes=bytes;ap->chanspec=spec;
         for(unsigned j=0;j<bytes;j++)ap->rsne[j]=rsne[j];
         struct mt76_rsn_profile security;
         ap->psk=b.privacy && !b.wpa_present && rsne &&
             mt76_rsn_psk_ccmp(rsne,bytes,&security)==MT76_RSN_OK;
-    } else if(row->size!=n || !bytes_equal(row->ssid,b.ssid,n) || row->channel!=b.channel ||
+    } else if(ap->chanspec!=spec || row->size!=n || !bytes_equal(row->ssid,b.ssid,n) || row->channel!=b.channel ||
               row->privacy!=b.privacy || row->rsn!=b.rsn_present || row->wpa!=b.wpa_present ||
               ap->bytes!=bytes || !bytes_equal(ap->rsne,rsne,bytes)) {
         row->conflict=true;
@@ -84,7 +84,7 @@ static void observe_beacon(const uint8_t *frame,unsigned size,unsigned channel) 
             break;
         }
     }
-    record_ap(b,rsne,bytes,-128);
+    record_ap(b,rsne,bytes,-128,0);
 }
 
 /* Native STA v109 results use lengths rather than a fixed BSS stride.
@@ -132,7 +132,7 @@ static bool scan_row(const uint8_t *p,unsigned length,unsigned ch) {
     }
     if(!ssid)return false;
     int rssi=(int16_t)scan16(p+78);
-    record_ap(b,rsne,rsne?2+rsne[1]:0,rssi<0 && rssi>=-127?rssi:-128);
+    record_ap(b,rsne,rsne?2+rsne[1]:0,rssi<0 && rssi>=-127?rssi:-128,scan16(p+72));
     return true;
 }
 
@@ -168,6 +168,7 @@ static bool candidate(unsigned i) {
  * The wire size ends at the last chanspec, excluding C tail padding. */
 struct air_join {
     struct wpa2_hs_peer peer;
+    unsigned chanspec;
     _Alignas(4) uint8_t request[50];
 };
 static struct {
@@ -197,7 +198,7 @@ static bool build_join(unsigned i,struct air_join *join,bool live) {
     if(r->channel!=AIR_HOME_CHANNEL || !scan.allowed[r->channel] ||
        r->size!=AIR_HOME_SSID_SIZE || !bytes_equal(r->ssid,(const uint8_t *)AIR_HOME_SSID,r->size) ||
        ap->bytes>sizeof join->peer.rsne)return false;
-    *join=(struct air_join){0};
+    *join=(struct air_join){.chanspec=ap->chanspec};
     for(unsigned k=0;k<6;k++) {
         join->peer.aa[k]=ap->bssid[k];
         join->peer.spa[k]=scan.station[k];
@@ -255,6 +256,7 @@ static bool prepare_live_peer(void) {
        scan.scan_channel || scan.hw_channel!=radio_result.channel || !radio_result.published ||
        radio_result.tx_maps || radio_result.fenced)return false;
     bool ready=bind_surveys(&live_join,true) && binding.ready;
+    if(ready && association_mode)link_result.peer_spec=live_join.chanspec;
     erase_private(&discovery,sizeof discovery);
     erase_private(&networks,sizeof networks);
     erase_private(&binding,sizeof binding);
@@ -264,7 +266,7 @@ static bool prepare_live_peer(void) {
 static bool decode_surveys(void) {
     struct air_join replay={0};
     bool ok=scan.complete && bind_surveys(&replay,false);
-    binding.ready=binding.ready && scan.live_peer &&
+    binding.ready=binding.ready && scan.live_peer && live_join.chanspec==replay.chanspec &&
         bytes_equal(live_join.request,replay.request,sizeof replay.request) &&
         bytes_equal(live_join.peer.spa,replay.peer.spa,6) &&
         bytes_equal(live_join.peer.aa,replay.peer.aa,6) &&

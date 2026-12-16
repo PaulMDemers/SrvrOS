@@ -18,6 +18,8 @@ struct sta_link {
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;
     unsigned auth_format,auth_check,blocked_stage;
+    unsigned peer_spec,probe_center,live_spec,spec_error,width,primary,channel_checks;
+    bool center_conflict;
     bool associated,disconnected;
 };
 struct sta_probe {
@@ -109,6 +111,7 @@ int bcm4360_rx_service(void *);
 bool bcm4360_watch_test(void);
 bool bcm4360_watch_run(int (*fn)(void *),void *,int *,struct sta_result *);
 void bcm4360_watch_stop(void);
+unsigned sta_home_width(unsigned spec);
 bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
