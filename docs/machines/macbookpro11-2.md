@@ -612,6 +612,24 @@ lack complete log evidence. The USB was clean, recovery verified,
 Ubuntu first and no one-shot selection pending. Preserve this run
 separately from the shorter close/reopen check.
 
+**Short return verified.** On the same release, session
+`session-000662c4c5856d6a-00` saved all five logs. Live collection
+and archive replay verified the 115,234-byte exit snapshot. Text
+committed 720 × 900 at generation 15 after bottom-edge growth.
+The two Text processes closed documents of 36 and 7 bytes and both
+exited with status 0. No page-map failures or resize rollbacks appeared.
+This confirms nonempty input after reopen. The log does not time
+individual keystrokes against the resize. The collector flagged two
+tap rejections classified as physical clicks.
+
+The decoder verified all 78 ECAM leaves, 1,027 shadow frames with zero
+faults and clean release of 5,175 pages. No VT-d reads or GPU writes.
+The 57 prior workspace files were unchanged, exFAT clean, recovery
+verified, Ubuntu first and no one-shot selection pending. Together
+with the operator's stress result this closes the observed Text resize
+regression on this unit. The longer run still lacks its own exit log.
+Next graphics checkpoint is the full memory-alias census.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
