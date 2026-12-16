@@ -797,6 +797,24 @@ release the reservation, persist a failed return and reboot to Ubuntu.
 Add Apple descriptor failure detail without retrying or accepting a short
 transfer. Repeat the zero-load trial before considering register reads.
 
+#### Two-pass mapping qualification passed · December 16
+
+Source `1536fb912`, release `adceb47e78450528`, session
+`session-000662c6e4dd4260-00`. Strict replay matched both 42-table
+graphs, all 24 slot paths and both retirements. Lifetimes were 71,255
+and 69,074 µs with a 68,560 µs slot gap and no register access.
+The integrated keyboard registered with zero reports, so typing remains
+untested. The trackpad delivered 1,952 reports with no errors. This
+boot did not reproduce the intermittent descriptor failure. The desktop
+returned cleanly after 680 shadow frames with zero faults and released
+5,175 pages. Six logs matched, all 89 prior files were unchanged, exFAT
+was clean, Ubuntu first, no next boot selected and recovery verified.
+
+Reviewed main through `63fea3e62` (ext2). Retain the tested base and
+input guard for the separately qualified Pro read-only sampler. Require
+fresh live checks on both graphics DRHD0 windows and retain the raw
+bracketed values. No other unit, root traversal, command or GPU write.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
