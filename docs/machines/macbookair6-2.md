@@ -748,3 +748,27 @@ rehearsal uses an emulated ICH9 controller, checks the saved report and
 analyzes stereo PCM from a muted and unmuted test. A VM cannot verify
 the native amplifier or jack. Keep the operator's observations separate
 from route counts. No AC transition or keyboard light sequence required.
+
+### First audio return
+
+Run `ec51b6eac8067888` on `1b3a1d1947e22f0c` at `11b137d5b`.
+The operator heard the built-in speakers. The CS4208 reported the
+expected 106b:7200 subsystem. One speaker tone started and completed
+at the initial 10% setting with no pending commands or controller
+errors. Desktop exit passed. No mute, volume or jack changes were
+recorded. Headphone testing was explicitly deferred. The combined
+trial is incomplete. No final unmount or halt observation was supplied.
+
+The launcher receipt was absent. The standard collector refused the
+run. Recovered the USB report using both checksums, the matching
+archived installation, changed Ubuntu boot ID and consumed request.
+Verified the installed release, previous keyboard build, recovery,
+Ubuntu EFI hashes, boot order and empty one-time selection. Only the
+request and workspace metadata changed among existing files. The
+physical archive records the missing receipt.
+
+### Regular desktop speaker scope
+
+Continue from the verified tone with the same pins and integration
+baseline. Limit changes to the Air6,2 board's ordinary startup, HDA
+service, desktop keys and tests. Keep the attended jack trial separate.
