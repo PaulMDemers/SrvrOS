@@ -3382,7 +3382,7 @@ void kmain(void) {
         console_set_framebuffer_muted(false);
         console_clear();
         console_write("SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
-        if(bcm_receive)console_write("BCM4360  Receive-only trial. Checking queue wrap and timer service for up to 45 seconds.\n");
+        if(bcm_receive)console_write("BCM4360  Receive-only trial. Listening for networks on enabled channels for up to 15 seconds.\n");
         console_write("BCM4360  0  Saving the startup log before checking the card.\n");
         console_sync();
         bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
@@ -3397,7 +3397,7 @@ void kmain(void) {
                 logging=workspace_log_pause();
                 if(logging) {
                     __asm__ volatile("cli" ::: "memory");
-                    air_bcm4360_prepare(bcm_receive);
+                    air_bcm4360_prepare(bcm_receive?STA_PASSIVE:STA_PREPARE);
                     __asm__ volatile("sti" ::: "memory");
                 }
             }

@@ -28,8 +28,9 @@ static struct sta_result *result;
 static unsigned used,window;
 static void *controller;
 static bool starting,stopping,servicing,firing;
-enum { POSTED=256, MAX_SLOTS=2048, MAX_CONSUMED=MAX_SLOTS+POSTED };
+enum { SAMPLE_LIMIT=8, POSTED=256, MAX_SLOTS=2048, MAX_CONSUMED=MAX_SLOTS+POSTED };
 static unsigned posted_rx[POSTED];
+static uint8_t saved_rx[SAMPLE_LIMIT][2048] __attribute__((aligned(16)));
 enum { MAX_RINGS=32, MAX_BUFFERS=512 };
 struct region { unsigned pa,length; };
 static struct region rings[MAX_RINGS];
@@ -397,6 +398,10 @@ void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
         struct buffer *b=&buffers[i];
         if(b->pkt && n && b->mapping.pa==pa && b->mapping.length==n && b->direction==(unsigned)dir) {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            /* A scan can deliver one frame per channel. Copy each sample
+             * on confirmed completion, before STA may reuse its storage. */
+            if(servicing && bus->scan && result->consumed<SAMPLE_LIMIT)
+                osl_memcpy(saved_rx[result->consumed],bus->pool+(pa-bus->physical),2048);
             b->mapping=(struct region){0};b->direction=0;
             b->completed=servicing;
             if(servicing)result->consumed++;
@@ -515,7 +520,17 @@ int wl_osl_pcie_rc(void *wl,unsigned op,int param) { return 0; }
 bool wl_alloc_dma_resources(void *wl,unsigned width) { return width>=32; }
 char *wl_ifname(void *wl,void *iface) { return "wl0"; }
 void wl_dump_ver(void *wl,void *buf) {}
-void wl_event(void *wl,char *name,void *event) {}
+void wl_event(void *wl,char *name,void *event) {
+    /* wlc_event starts with the host-order wl_event_msg header. */
+    if(!event || !bus || !bus->scan || !servicing)return;
+    uint32_t type,status;
+    osl_memcpy(&type,(uint8_t *)event+4,4);
+    osl_memcpy(&status,(uint8_t *)event+8,4);
+    if(type==26) {
+        bus->scan->events++;
+        bus->scan->status|=status;
+    }
+}
 void wl_event_sync(void *wl,char *name,void *event) {}
 void wl_txflowcontrol(void *wl,void *iface,bool active,int pri) {}
 void wl_set_monitor(void *wl,int enabled) { if(enabled)refuse(UNEXPECTED_IO,4); }
@@ -618,7 +633,7 @@ static bool valid_span(unsigned low,unsigned tail,unsigned skipped) {
         result->fill_high=desc[3];
         unsigned bytes=desc[1]&0x7fff;
         result->fill_bytes=bytes;
-        if(skipped && (bytes!=2048 || desc[2]!=posted_rx[seq%POSTED]))return false;
+        if((skipped || (bus->scan && result->published)) && (bytes!=2048 || desc[2]!=posted_rx[seq%POSTED]))return false;
         if(!!(desc[0]&(1u<<28))!=(slots && slot+1==slots) || (desc[1]&0x30000) || desc[3]!=0x80000000 || !bytes)return false;
         result->fill_check=5;
         unsigned j=0;
@@ -680,7 +695,7 @@ static bool timer_repeat(unsigned value) {
     r->timer_refilled=r->refilled;
     r->timer_expected=r->initial_base+16*slot;
     r->timer_readback=UINT32_MAX;
-    if(r->refused || r->rounds<2 || r->staged!=POSTED || r->active!=POSTED ||
+    if(r->refused || (!bus->scan && r->rounds<2) || r->staged!=POSTED || r->active!=POSTED ||
        r->refilled!=r->consumed || r->refill_target!=r->timer_expected || !live_queue(d))return false;
     r->timer_readback=d[0x224/4];
     if(r->timer_readback!=r->live_tail ||
@@ -810,7 +825,7 @@ static bool queues_ready(volatile uint32_t *d) {
 /* D11 maccontrol, as in brcmsmac/d11.h. Where possible leave the
  * original register untouched. No general promiscuous or monitor mode. */
 enum { MAC_CTL=0x120/4, MAC_IRQ=0x128/4, TSF_LOW=0x180/4, RX_IRQ=0x20/4,
-       BEACON_FILTER=1u<<20, SAMPLE_LIMIT=8 };
+       BEACON_FILTER=1u<<20 };
 
 static bool restore_filter(volatile uint32_t *d) {
     struct sta_result *r=result;
@@ -855,9 +870,20 @@ int bcm4360_timer_service(void *context) {
     return 0;
 }
 
-/* The STA watchdog can restore its cached station MAC control, dropping
- * our temporary beacon filter. Only the polling owner may put it back,
- * after the callback is gone and its entire live RX span checks out. */
+/* The watchdog and channel transitions can restore cached station
+ * control. Only the owner may refresh the beacon bit, after checking the
+ * entire live RX span and confirming no other MAC bit changed. */
+static bool keep_listening(volatile uint32_t *d,unsigned raw,unsigned *refreshes) {
+    struct sta_result *r=result;
+    if(raw==r->mac_listen)return true;
+    if(raw!=r->mac_before || (raw^r->mac_listen)!=BEACON_FILTER ||
+       !live_queue(d) || d[MAC_CTL]!=raw)return false;
+    d[MAC_CTL]=r->mac_listen;
+    if(d[MAC_CTL]!=r->mac_listen)return false;
+    (*refreshes)++;
+    return true;
+}
+
 static bool finish_timer(volatile uint32_t *d,int rc) {
     struct sta_result *r=result;
     unsigned done;
@@ -867,15 +893,10 @@ static bool finish_timer(volatile uint32_t *d,int rc) {
        !valid_span(r->initial_base,r->refill_target,r->refilled)) {
         refuse(BAD_TIMER,6);return false;
     }
-    if(r->timer_return==r->mac_listen)return true;
-    if(r->timer_return!=r->mac_before || (r->timer_return^r->mac_listen)!=BEACON_FILTER ||
-       !live_queue(d) || d[MAC_CTL]!=r->timer_return) {
+    if(!keep_listening(d,r->timer_return,&r->filter_refreshes)) {
         refuse(BAD_QUEUE,0x120);return false;
     }
-    d[MAC_CTL]=r->mac_listen;
-    r->timer_mac=d[MAC_CTL];
-    if(r->timer_mac!=r->mac_listen) { refuse(BAD_QUEUE,0x120);return false; }
-    r->filter_refreshes++;
+    r->timer_mac=r->mac_listen;
     return true;
 }
 
@@ -955,10 +976,12 @@ static bool replenish(volatile uint32_t *d) {
     r->service_gate=3;
     if(!valid_span(r->initial_base,r->refill_target,r->consumed))return false;
     r->service_gate=4;
-    if(!live_queue(d) || d[MAC_CTL]!=r->mac_listen)return false;
+    if(!live_queue(d))return false;
     unsigned status=d[0x230/4];
     if(!reader_count(status,&r->completed))return false;
     r->rx_after=status;
+    unsigned mac=d[MAC_CTL];
+    if(mac!=r->mac_listen && (!bus->scan || !keep_listening(d,mac,&bus->scan->refreshes)))return false;
     r->service_gate=5;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     d[0x224/4]=r->refill_target;
@@ -993,13 +1016,14 @@ static bool close_receive(void) {
 
 /* Preserve a CPU-only sample before STA consumes the completed packets.
  * Parse it only after shutdown. It is scrubbed on all session exits. */
-static uint8_t saved_rx[SAMPLE_LIMIT][2048] __attribute__((aligned(16)));
 static void clear_sample(void) {
     volatile uint8_t *p=(volatile uint8_t *)saved_rx;
     for(unsigned i=0;i<sizeof saved_rx;i++)p[i]=0;
 }
 
-static void receive_batch(void) {
+#include "bcm4360_scan.inc"
+
+static void receive_batch(void *iface) {
     struct sta_result *r=result;
     volatile uint32_t *d=(void *)bus->regs;
     step(20,"Checking idle transmit and receive queues");
@@ -1016,7 +1040,7 @@ static void receive_batch(void) {
     }
     if(r->refused || r->timed_out)return;
     r->rx_gate=4;
-    step(21,"Listening for beacons and servicing the live queue");
+    step(21,bus->scan?"Starting passive network discovery":"Listening for beacons and servicing the live queue");
     r->mac_before=d[MAC_CTL];
     /* Running MAC and microcode. Reject AP mode and broad capture. */
     if((r->mac_before&3)!=3 || (r->mac_before&((1u<<18)|(1u<<24))))return;
@@ -1040,11 +1064,20 @@ static void receive_batch(void) {
         r->rx_tail=d[0x224/4];
         r->published=r->rx_tail==(r->requested&0xffff) || r->rx_tail==r->requested;
         r->live_tail=r->rx_tail;
+        struct sta_scan *scan=bus->scan;
+        if(scan && r->published) {
+            r->refill_target=r->requested;
+            if(!start_scan(d,iface))refuse(BAD_QUEUE,0x500+scan->phase);
+        }
         unsigned idle_polls=0;
-        for(unsigned i=0;r->published && i<360000 && idle_polls<8000;i++) {
+        for(unsigned i=0;r->published && !r->refused && i<360000 && (scan || idle_polls<8000);i++) {
             if(!(i&63)) {
-                if(bus->now()-live_start>=45000000)break;
-                if(r->rounds>=2 && !service_timers(d))break;
+                if(bus->now()-live_start>=(scan?15000000u:45000000u))break;
+                if((scan || r->rounds>=2) && !service_timers(d))break;
+                if(scan && !(i&255)) {
+                    if(!poll_scan(d,iface)) { refuse(BAD_QUEUE,0x500+scan->phase);break; }
+                    if(scan->complete)break;
+                }
             }
             idle_polls++;
             r->polls++;
@@ -1055,15 +1088,19 @@ static void receive_batch(void) {
                 r->completed=0;
                 break;
             }
-            if(r->completed>=r->refilled+SAMPLE_LIMIT) {
+            if(r->completed>=r->refilled+(scan?1:SAMPLE_LIMIT)) {
                 r->mac_irq=d[MAC_IRQ];
                 r->rx_irq=d[RX_IRQ];
-                if(!(r->mac_irq&0x8000) || !(r->rx_irq&0x10000) ||
-                   r->mac_irq==UINT32_MAX || r->rx_irq==UINT32_MAX)break;
+                if(r->mac_irq==UINT32_MAX || r->rx_irq==UINT32_MAX)break;
+                if(!(r->mac_irq&0x8000) || !(r->rx_irq&0x10000)) {
+                    /* With a single completion the IRQ may trail the reader. */
+                    if(scan && bus->delay(100))continue;
+                    break;
+                }
                 if(!r->rounds) {
                     __atomic_thread_fence(__ATOMIC_ACQUIRE);
                     for(unsigned k=0;k<SAMPLE_LIMIT;k++) {
-                        osl_memcpy(saved_rx[k],samples[k],2048);
+                        if(!scan)osl_memcpy(saved_rx[k],samples[k],2048);
                         samples[k]=saved_rx[k];
                     }
                     r->first_count=r->completed;
@@ -1074,13 +1111,14 @@ static void receive_batch(void) {
                 }
                 if(r->rounds==1)r->first_refill=r->refilled;
                 idle_polls=0;
-                if(r->ring_slots && r->refilled>=r->ring_slots+16)break;
+                if(!scan && r->ring_slots && r->refilled>=r->ring_slots+16)break;
             }
             if(!bus->delay(100)) {
                 r->completed=0;
                 break;
             }
         }
+        if(scan && !scan->complete)refuse(BAD_QUEUE,0x500+scan->phase);
         r->tsf_delta=d[TSF_LOW]-tsf;
         r->elapsed_us=bus->now()-live_start;
         if(!r->irq_polled) {
@@ -1109,7 +1147,8 @@ static void receive_batch(void) {
         }
     }
     unsigned expected=r->completed<SAMPLE_LIMIT?r->completed:SAMPLE_LIMIT;
-    r->received=r->published && r->stopped && r->nonempty && r->checked_frames==expected;
+    r->received=r->published && r->stopped && r->nonempty && r->checked_frames==expected &&
+        (!bus->scan || (bus->scan->complete && r->rounds && r->refilled==r->consumed));
     step(22,"Receive window closed");
     clear_sample();
     drain_packets();
@@ -1126,7 +1165,13 @@ static void prepare_radio(void *wl,void *core,void *iface) {
         result->channels=channels[0];
     /* Prefer the locally observed 5 GHz channel only when listed by
      * the radio's board policy. Otherwise leave the default tuning. */
-    if(bus->master && !result->refused) {
+    if(bus->scan) {
+        if(!result->channels)return;
+        for(unsigned i=1;i<=result->channels;i++) {
+            unsigned ch=channels[i];
+            if(ch && ch<197)bus->scan->allowed[ch]=true;
+        }
+    } else if(bus->master && !result->refused) {
         for(unsigned i=1;i<=result->channels;i++)if(channels[i]==161) {
             unsigned channel=161;
             result->tune_error=wlc_ioctl(core,SET_CHANNEL,&channel,sizeof channel,iface);
@@ -1151,7 +1196,7 @@ static void prepare_radio(void *wl,void *core,void *iface) {
         }
         step(11,"Verifying receive buffers");
         inspect_rings();
-        if(bus->master)receive_batch();
+        if(bus->master)receive_batch(iface);
     }
     step(12,"Stopping the radio");
     wl_intrsoff(wl);

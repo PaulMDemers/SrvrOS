@@ -88,10 +88,10 @@ bool bcm4360_watch_run(int (*fn)(void *),void *ctx,int *rc,struct sta_result *r)
         if(!call)return false;
         target=(uintptr_t)call->fn;
     }
-    if(fn!=bcm4360_rx_service &&
+    if(fn!=bcm4360_rx_service && fn!=bcm4360_scan_service &&
        (target<(uintptr_t)__bcm4360_start || target>=(uintptr_t)__bcm4360_end))return false;
     bool ok=guarded(fn,ctx,rc,false);
-    if(fn==bcm4360_rx_service || fn==bcm4360_timer_service)r->service_ticks+=ticks;
+    if(fn==bcm4360_rx_service || fn==bcm4360_timer_service || fn==bcm4360_scan_service)r->service_ticks+=ticks;
     else r->irq_ticks=ticks;
     if(!ok && stopped_at!=UINTPTR_MAX)r->irq_offset=stopped_at;
     return ok;

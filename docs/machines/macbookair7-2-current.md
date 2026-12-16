@@ -139,11 +139,21 @@ clearing only the beacon filter. The trial stopped at 0.97 seconds
 before wrap. All 296 mappings retired, with no TX mappings or pending
 callbacks. Ubuntu reconnected.
 
-The next receive-only trial rechecks the queue and descriptors after the
-timer and restores the temporary filter only for that exact transition.
-It checks the readback and tracks how many times this was necessary.
-Physical ring wrap, long-running service, association, IP and Home
-integration remain open.
+Release `80ecf4071a220f9c` (source `c9827ad0d`, session
+`session-000662b5c838cdcf-00`) completed a full 1,024-slot receive
+circuit and 16 more packets in 32.47 seconds. Across 130 rounds it
+reused 1,032 buffers. The driver suppressed all 32 repeated producer
+requests and verified 32 beacon filter refreshes. Eight sampled beacons
+passed FCS. The service snapshot contained three access points including
+two visible WPA2 PSK/CCMP candidates. The provider withdrew, all 1,296
+mappings retired with no TX, and Ubuntu reconnected.
+
+The next receive image requests a passive scan through the STA interface
+using the card's channel policy. It services even isolated completions,
+checks scan progress and decodes native BSS records for the read-only
+Wi-Fi service. The fixed-channel sample is no longer the network source.
+Multi-channel discovery, association, IP and Home integration await
+hardware evidence.
 
 ## USB hot-plug and removable media
 

@@ -14,13 +14,47 @@ static struct {
     struct srv_wifi_snapshot view;
 } discovery;
 static struct {
-    unsigned decoded,rejected,count,visible,conflicts,rsn,psk;
+    unsigned decoded,rejected,count,visible,conflicts,rsn,psk,channels,low,high;
     bool published,verified,removed;
 } networks;
 
 static bool bytes_equal(const uint8_t *a,const uint8_t *b,unsigned n) {
     for(unsigned i=0;i<n;i++)if(a[i]!=b[i])return false;
     return true;
+}
+
+static void record_ap(struct mt76_rx_beacon b,const uint8_t *rsne,unsigned bytes) {
+    unsigned i=0;
+    while(i<networks.count && !bytes_equal(discovery.ap[i].bssid,b.bssid,6))i++;
+    if(i>=SRV_WIFI_ROWS) {
+        networks.rejected++;
+        return;
+    }
+    networks.decoded++;
+    struct wifi_observation *row=&discovery.rows[i];
+    struct air_ap *ap=&discovery.ap[i];
+    unsigned n=b.hidden?0:b.ssid_size;
+    if(i==networks.count) {
+        bool first=true;
+        for(unsigned j=0;j<i;j++)if(discovery.rows[j].channel==b.channel)first=false;
+        if(first)networks.channels++;
+        if(b.channel<=14)networks.low++;else networks.high++;
+        networks.count++;
+        *row=(struct wifi_observation){.size=n,.channel=b.channel,.hidden=b.hidden,
+            .privacy=b.privacy,.rsn=b.rsn_present,.wpa=b.wpa_present};
+        for(unsigned j=0;j<n;j++)row->ssid[j]=b.ssid[j];
+        for(unsigned j=0;j<6;j++)ap->bssid[j]=b.bssid[j];
+        ap->bytes=bytes;
+        for(unsigned j=0;j<bytes;j++)ap->rsne[j]=rsne[j];
+        struct mt76_rsn_profile security;
+        ap->psk=b.privacy && !b.wpa_present && rsne &&
+            mt76_rsn_psk_ccmp(rsne,bytes,&security)==MT76_RSN_OK;
+    } else if(row->size!=n || !bytes_equal(row->ssid,b.ssid,n) || row->channel!=b.channel ||
+              row->privacy!=b.privacy || row->rsn!=b.rsn_present || row->wpa!=b.wpa_present ||
+              ap->bytes!=bytes || !bytes_equal(ap->rsne,rsne,bytes)) {
+        row->conflict=true;
+    }
+    row->observations++;
 }
 
 /* Called only on an FCS-verified broadcast beacon, with FCS stripped.
@@ -42,33 +76,69 @@ static void observe_beacon(const uint8_t *frame,unsigned size,unsigned channel) 
             break;
         }
     }
-    unsigned i=0;
-    while(i<networks.count && !bytes_equal(discovery.ap[i].bssid,b.bssid,6))i++;
-    if(i>=SRV_WIFI_ROWS) {
-        networks.rejected++;
-        return;
+    record_ap(b,rsne,bytes);
+}
+
+/* Native STA v109 results use lengths rather than a fixed BSS stride.
+ * Read unaligned fields explicitly. No pointer into the result list
+ * remains in the service, even on a malformed later record. */
+static unsigned scan16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
+static unsigned scan32(const uint8_t *p) { return scan16(p)|(scan16(p+2)<<16); }
+static bool scan_row(const struct sta_scan *s,const uint8_t *p,unsigned length) {
+    unsigned caps=scan16(p+16),n=p[18],ch=p[88]?p[88]:p[72];
+    unsigned offset=scan16(p+116),bytes=scan32(p+120);
+    if(offset<128 || offset>length || bytes>length-offset || !ch || ch>=197 || !s->allowed[ch] ||
+       (caps&3)!=1 || (p[8]&1) || n>32 || (p[96]&2))return false;
+    struct mt76_rx_beacon b={.channel=ch,.privacy=!!(caps&16),.ssid_size=n,.hidden=true};
+    unsigned any=0;
+    for(unsigned i=0;i<6;i++)any|=b.bssid[i]=p[8+i];
+    if(!any)return false;
+    for(unsigned i=0;i<n;i++) {
+        b.ssid[i]=p[19+i];
+        if(b.ssid[i])b.hidden=false;
     }
-    networks.decoded++;
-    struct wifi_observation *row=&discovery.rows[i];
-    struct air_ap *ap=&discovery.ap[i];
-    unsigned n=b.hidden?0:b.ssid_size;
-    if(i==networks.count) {
-        networks.count++;
-        *row=(struct wifi_observation){.size=n,.channel=b.channel,.hidden=b.hidden,
-            .privacy=b.privacy,.rsn=b.rsn_present,.wpa=b.wpa_present};
-        for(unsigned j=0;j<n;j++)row->ssid[j]=b.ssid[j];
-        for(unsigned j=0;j<6;j++)ap->bssid[j]=b.bssid[j];
-        ap->bytes=bytes;
-        for(unsigned j=0;j<bytes;j++)ap->rsne[j]=rsne[j];
-        struct mt76_rsn_profile security;
-        ap->psk=b.privacy && !b.wpa_present && rsne &&
-            mt76_rsn_psk_ccmp(rsne,bytes,&security)==MT76_RSN_OK;
-    } else if(row->size!=n || !bytes_equal(row->ssid,b.ssid,n) || row->channel!=b.channel ||
-              row->privacy!=b.privacy || row->rsn!=b.rsn_present || row->wpa!=b.wpa_present ||
-              ap->bytes!=bytes || !bytes_equal(ap->rsne,rsne,bytes)) {
-        row->conflict=true;
+    const uint8_t *rsne=NULL;
+    bool ssid=false,ds=false,ht=false;
+    for(unsigned pos=offset;pos<offset+bytes;) {
+        if(offset+bytes-pos<2)return false;
+        unsigned id=p[pos],size=p[pos+1];
+        if(size>offset+bytes-pos-2)return false;
+        const uint8_t *ie=p+pos+2;
+        if(id==0) {
+            if(ssid || size!=n || !bytes_equal(ie,b.ssid,n))return false;
+            ssid=true;
+        } else if(id==3) {
+            if(ds || size!=1 || ie[0]!=ch)return false;
+            ds=true;
+        } else if(id==61) {
+            if(ht || size!=22 || ie[0]!=ch)return false;
+            ht=true;
+        } else if(id==48) {
+            if(rsne || size<2 || scan16(ie)!=1)return false;
+            b.rsn_present=true;
+            rsne=p+pos;
+        } else if(id==221 && size>=4 && scan32(ie)==0x01f25000) {
+            b.wpa_present=true;
+        }
+        pos+=2+size;
     }
-    row->observations++;
+    if(!ssid)return false;
+    record_ap(b,rsne,rsne?2+rsne[1]:0);
+    return true;
+}
+
+static bool decode_scan(const struct sta_scan *s) {
+    if(!s->complete || s->version!=109 || s->bytes<12 || s->bytes>sizeof s->data)return false;
+    unsigned pos=12;
+    for(unsigned i=0;i<s->count;i++) {
+        if(s->bytes-pos<128)return false;
+        const uint8_t *p=(const uint8_t *)s->data+pos;
+        unsigned length=scan32(p+4);
+        if(scan32(p)!=109 || length<128 || length>s->bytes-pos)return false;
+        if(!scan_row(s,p,length))networks.rejected++;
+        pos+=length;
+    }
+    return networks.count && networks.decoded+networks.rejected==s->count;
 }
 
 static bool discovery_present(void *ctx) {
@@ -81,7 +151,7 @@ static bool discovery_present(void *ctx) {
 static void discovery_trial(void) {
     const struct wifi_service_provider ops={&discovery,"Broadcom BCM4360",discovery_present};
     uint64_t id=0;
-    if(discovery_present(&discovery) && networks.decoded+networks.rejected==radio_result.beacon_fcs)
+    if(discovery_present(&discovery) && networks.decoded+networks.rejected==(passive?scan.count:radio_result.beacon_fcs))
         id=wifi_service_publish_observations(&ops,discovery.rows,networks.count);
     if(id) {
         networks.published=true;

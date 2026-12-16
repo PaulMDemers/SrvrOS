@@ -1625,9 +1625,10 @@ Only `--air-bcm4360-receive` requests PCI bus mastering. Stage this
 profile separately and verify both paths on the exact release. Q35
 must refuse before opening the receive window. The Air repeats the
 attach and radio checks above, initially holding the receive producer.
-It tries channel 161 (observed locally at 5805 MHz) only if listed by
-the radio. Otherwise it retains the default channel. It never requests
-a scan, transmit submission or association.
+The current receive build requests a passive network scan, with no
+transmit mappings, credentials or association. Earlier fixed-channel
+builds tried channel 161 when listed by the board. Their wrap and
+beacon checks remain in the host model.
 
 Require idle, empty transmit queues with registered ring addresses,
 no other active RX channel, a matching 16-bit idle position and a full
@@ -1644,8 +1645,10 @@ status before mastering. Review the five `secondary=` records on failure.
 Require a running station MAC without general promiscuous capture. Set
 only the beacon filter bit (bit 20 in D11 MAC control), verify readback
 and enable PCI bus mastering with 256 verified packets. Poll at most
-360000 times with 100 microsecond delays, with a 45-second time limit
-and an 8000-poll idle limit between rounds. After eight new completions,
+360000 times with 100 microsecond delays. Passive scans have a 15-second
+limit including quiet channels. Fixed-channel wrap tests have a 45-second
+limit and an 8000-poll idle limit between rounds. After one new completion
+during scanning or eight during the fixed-channel test,
 poll the interrupt routine and run at most four deferred calls under
 the startup watchdog. PCI INTx stays masked. Require in-order unmaps
 of completed packets. Hold refill requests until the entire live span
@@ -1656,8 +1659,9 @@ the last descriptor. A backwards reader must not exceed the number
 of outstanding packets when interpreted as a wrap.
 
 Only completed, unmapped and released receive packets from earlier
-rounds qualify for reuse. Clear each packet before reuse. After two
-rounds service due timers on the same guarded owner, with at most
+rounds qualify for reuse. Clear each packet before reuse. Service due
+timers from the beginning of a scan or after two fixed-channel rounds.
+Run these on the same guarded owner, with at most
 eight callbacks per pass. Never advance queues from timer callbacks.
 Suppress a 32-bit RX producer repeat only when the count of posted
 packets, last published address and hardware readback agree. Require
@@ -1680,8 +1684,19 @@ and at least one refresh must have succeeded. The final stop still
 restores the original control after fencing the device.
 
 No transmit or PCI configuration changes by STA are permitted during
-live service. Stop after at least 16 replacements beyond a complete
-reader circuit, or on timeout, refusal or incomplete evidence.
+live service. In fixed-channel mode stop after at least 16 replacements
+beyond a complete reader circuit. Always stop on timeout or refusal.
+
+For a passive scan, set passive mode and require readback of one before
+submitting the empty wildcard SSID. Run each STA ioctl under the timer
+guard. Poll the scan channel, require a visit to an allowed channel
+followed by return to idle and check any completion event for errors.
+Require `passive=1 scan_phase=6`, zero scan error and status, at least
+two distinct channel visits for the multi-channel hardware test and
+`scan_complete=1`. Validate the version 109 list length, count and each
+variable-length record before using its information elements. Reject
+cached rows, invalid identifiers, unsupported channels and inconsistent
+SSID or channel information. Clear the scan buffer after use.
 
 Keep a private copy of the first eight completions before processing.
 Stop RX, fence PCI, check pending transactions and restore MAC control
@@ -1690,12 +1705,15 @@ the device without reentering the interrupted driver. Exposed memory
 remains reserved until reboot. A silent channel is inconclusive.
 
 Require `phase=received retired=1 ready=1` for the receive path. For live
-service require at least eight new completions per round, one to four
+service require at least one new completion per scan round or eight per
+fixed-channel round, one to four
 deferred calls per round, `service_gate=6 more=0`, equal consumed and
 refilled counts and 256 plus the refills in both mappings and unmaps.
-Require `ring_slots` of 512, 1024 or 2048, sufficient `available_bytes`,
-nonzero `recycled` and `timer_calls`, and at least `ring_slots + 16`
-consumed. Check the final producer at the base plus 16 times
+Require sufficient `available_bytes`. Before a scan producer wraps,
+`ring_slots=0` and both positions use absolute counts without modulo.
+For a wrap require `ring_slots` of 512, 1024 or 2048. A fixed-channel
+wrap test also requires nonzero `recycled` and `timer_calls` and at
+least `ring_slots + 16` consumed. Check the final producer at the base plus 16 times
 `(256 + refilled) % ring_slots` and the reader at the low 16 bits of
 the base plus 16 times `completed % ring_slots`.
 Require zero RX errors and `stopped=1 fenced=1 reserved=1`.
@@ -1707,8 +1725,10 @@ Check lengths against buffer space after the receive offset. A nonzero
 with a matching checksum. DMA completion alone does not establish
 beacon reception or association.
 
-For the discovery check, verify that only FCS-valid beacons reach the
-common decoder. Count distinct access points by BSSID. Preserve hidden
+For passive discovery, use the STA scan records only after clean
+retirement. Check that the two band counts sum to the published row
+count. The raw FCS sample is independent. For fixed-channel discovery,
+verify that only FCS-valid beacons reach the common decoder. Count distinct access points by BSSID. Preserve hidden
 names and flag conflicting observations, including changed RSN elements.
 The `psk_ccmp` count covers visible, nonconflicting advertisements that
 meet the existing WPA2 PSK/CCMP policy. It does not confirm a connection.
@@ -1716,7 +1736,8 @@ No SSIDs, BSSIDs, raw information elements or credentials enter the logs.
 
 Require `irq_polled=1 claimed=1 deferred=1` for live service.
 After detach and PCI restoration require a nonempty cache,
-`decoded + rejected == beacon_fcs`, `networks <= decoded` and
+`decoded + rejected == records` (or `beacon_fcs` for fixed-channel
+discovery), `networks <= decoded` and
 `service=1 snapshot=1 removed=1`. Verify the read-only snapshot through
 the same service as Settings, then require a stale owner after removal.
 This profile returns automatically without launching Home.

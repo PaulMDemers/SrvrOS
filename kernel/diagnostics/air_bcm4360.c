@@ -18,6 +18,8 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 #endif
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
+static struct sta_scan scan;
+static bool passive;
 static bool preparing, probe_passed, probed, receiving, exposed;
 static const char *phase="not-run";
 static unsigned chip, erom, command, cap_pm, cap_pcie, power, config_refused, refused_value;
@@ -213,7 +215,8 @@ static void attach(void) {
             .base=REG,.ram_base=RAM,.pool=pmm_phys_to_virt(pool),.physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
-            .master=receiving?receive_master:NULL,.beacon=receiving?observe_beacon:NULL
+            .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .beacon=receiving && !passive?observe_beacon:NULL
         };
         if(preparing) {
             passed=sta_prepare(&ops,&radio_result);
@@ -306,10 +309,17 @@ bool air_bcm4360_probe(void) {
     return probe_passed;
 }
 
-void air_bcm4360_prepare(bool receive) {
+void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
-    preparing=true;receiving=receive;
+    preparing=true;receiving=mode!=STA_PREPARE;passive=mode==STA_PASSIVE;
     run_stage();
+    if(passive) {
+        if(passed && retired && radio_result.fenced && radio_result.filter_restored)
+            passed=decode_scan(&scan);
+        if(!passed && scan.complete)phase="scan";
+        volatile uint32_t *words=scan.data;
+        for(unsigned i=0;i<sizeof scan.data/sizeof *words;i++)words[i]=0;
+    }
     if(receiving)discovery_trial();
 }
 
@@ -378,6 +388,12 @@ void air_bcm4360_result(void) {
                 U(x->timer_readback),U(x->timer_refilled),U(x->timer_mac));
             console_printf("air-bcm4360: filter_refreshes=%u timer_return=%x\n",
                 U(x->filter_refreshes),U(x->timer_return));
+            if(passive) {
+                console_printf("air-bcm4360: passive=%u scan_phase=%u scan_error=%x scan_polls=%u visits=%u events=%u status=%x scan_mac=%x scan_refreshes=%u\n",
+                    U(scan.passive),U(scan.phase),U(scan.error),U(scan.polls),U(scan.visits),U(scan.events),U(scan.status),U(scan.mac),U(scan.refreshes));
+                console_printf("air-bcm4360: scan_complete=%u bytes=%u version=%u records=%u channels=%u low_band=%u high_band=%u\n",
+                    U(scan.complete),U(scan.bytes),U(scan.version),U(scan.count),U(networks.channels),U(networks.low),U(networks.high));
+            }
             console_printf("air-bcm4360: decoded=%u rejected=%u networks=%u visible=%u conflicts=%u rsn=%u psk_ccmp=%u service=%u snapshot=%u removed=%u\n",
                 U(networks.decoded),U(networks.rejected),U(networks.count),U(networks.visible),U(networks.conflicts),
                 U(networks.rsn),U(networks.psk),U(networks.published),U(networks.verified),U(networks.removed));

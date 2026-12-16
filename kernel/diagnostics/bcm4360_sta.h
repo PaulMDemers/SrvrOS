@@ -10,6 +10,13 @@ struct sta_revision {
     uint32_t vendor, device, radio, chiprev, core, board, board_vendor, boardrev;
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
+enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE };
+struct sta_scan {
+    bool allowed[197],visited[197];
+    unsigned passive,phase,error,polls,visits,events,status,mac,refreshes,bytes,version,count;
+    bool complete;
+    uint32_t data[16384];
+};
 struct sta_result;
 struct sta_bus {
     volatile uint8_t *regs, *ram;
@@ -24,6 +31,7 @@ struct sta_bus {
     bool (*watch)(int (*fn)(void *),void *,int *,struct sta_result *);
     void (*watch_stop)(void);
     bool (*master)(bool);
+    struct sta_scan *scan;
     void (*beacon)(const uint8_t *,unsigned,unsigned);
 };
 struct sta_result {
@@ -55,6 +63,7 @@ struct sta_result {
 };
 struct sta_timer_call { void (*fn)(void *); void *arg; };
 int bcm4360_timer_service(void *);
+int bcm4360_scan_service(void *);
 int bcm4360_rx_service(void *);
 bool bcm4360_watch_test(void);
 bool bcm4360_watch_run(int (*fn)(void *),void *,int *,struct sta_result *);
@@ -63,7 +72,7 @@ bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
 bool air_bcm4360_probe(void);
-void air_bcm4360_prepare(bool receive);
+void air_bcm4360_prepare(enum sta_mode mode);
 void air_bcm4360_result(void);
 bool air_bcm4360_retired(void);
 #endif

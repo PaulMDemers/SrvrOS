@@ -11,7 +11,11 @@ static uint64_t now(void) { static uint64_t t;return t+=50; }
 static _Alignas(4096) uint8_t pool[4194304],ram[2097152],regs[32768];
 
 int main(void) {
-    const struct sta_bus ops={regs,ram,0xc1200000,0xc1000000,pool,0x1000000,sizeof pool,absent,reject,now,delay,NULL,NULL,NULL,NULL,NULL};
+    const struct sta_bus ops={
+        .regs=regs,.ram=ram,.base=0xc1200000,.ram_base=0xc1000000,
+        .pool=pool,.physical=0x1000000,.capacity=sizeof pool,
+        .read=absent,.write=reject,.now=now,.delay=delay
+    };
     memset(regs,255,sizeof regs);
     memset(ram,255,sizeof ram);
     assert(sta_matches(0x14e4,0x43a0));
