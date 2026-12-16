@@ -876,6 +876,24 @@ firmware or engine retirement. Require a separate ownership decision,
 cache and invalidation protocol, and retention on uncertain publication
 before any live bind. This trial intentionally releases only unpublished RAM.
 
+Native result for `7eb8f152676fadbd` from `0bf523626` in
+`retina-cnl1bnpn`, session `session-000662c7455d5c48-00`. Both exact-image
+VM cases passed. The two full GGTT reads matched (hash `5fe7baed76f08d3a`).
+Every upper slot still aliased live page zero. Ticket 1 held 5,175 pages
+at `0x800000`. The RAM trial undid 2,587 entries, then held the full
+mapping at slot 81,920 (hash `9122d378ddd1abc8`). After 1,557 shadow
+frames with zero faults it restored 5,175 entries, checked 6,146 words
+(hash `8ad6521562b2ca65`) and returned exactly 5,175 cleared frames.
+Both no-read VT-d windows retired. No device binding or display switch.
+
+Keyboard and trackpad logged 109 and 2,662 reports respectively with zero
+errors. Hub slot 2 ports 1 and 2 again failed descriptor reads as on the
+preceding sample. No operator assessment recorded. All six logs matched
+on replay, exit verified and all 101 prior files were unchanged. Clean
+offline exFAT, Ubuntu first, no pending selector, recovery `b9104e58fb899f42`
+verified. Next inspect Pro-specific GT wake state and firmware consumers
+before considering the Air's engine parking or device writes.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
