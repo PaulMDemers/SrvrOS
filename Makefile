@@ -6211,6 +6211,11 @@ build/tests/ext2-host$(HOST_EXE): tools/test_ext2.c tools/exfat_host_driver.c $(
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
 
+build/userspace/test_ext2_rename_guest.elf: tools/test_ext2_rename_guest.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/ext2-rename
+	$(CC) $(USER_CFLAGS) -c tools/test_ext2_rename_guest.c -o build/userspace/ext2-rename/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/ext2-rename/probe.o $(USER_LIB_OBJ) -o $@
+
 .PHONY: test-ext2-write
 test-ext2-write: build/tests/ext2-write-host$(HOST_EXE)
 	$(PYTHON) tools/test_ext2_write.py --driver $<

@@ -103,14 +103,26 @@ or inodes. The driver refuses mutations of immutable and append-only inodes.
 Only root-owned creation requests are supported. There is no chmod, chown
 or general metadata writeback.
 
-Root can create, replace the contents of, truncate and unlink regular files,
-move regular files to unused names on the same volume, and create and remove
-empty directories. Updating a hard-linked file updates all its names.
-Directory moves and replacement of occupied destinations are unsupported.
+Root can create, overwrite, truncate and unlink regular files, create and
+remove empty directories and rename files or entire directory trees within
+one mount. Updating a hard-linked file updates all its names.
 New names reuse directory slack or grow a directory up to 12 direct blocks.
 Existing larger directories may use available slots. A whole-file rewrite
 requires free space for the entire replacement and its indirect blocks.
 Writing a sparse file materializes its holes.
+
+A regular file can replace a regular file. A directory can replace an empty
+directory. Replacement reuses the destination record and drops only that
+name of the displaced inode. Renaming two names of the same inode succeeds
+without changing either name. The rename syscall supports replacement.
+The desktop file-change operation continues to refuse occupied destinations.
+
+Directory moves update `..` and both parent link counts as needed. VFS nodes
+keep their identities and receive new paths together. A writable mount
+reserves 1,024 bytes per node for these paths. Moves reject busy subtrees,
+type mismatches, nonempty target directories, cycles and any move that would
+make a descendant path too long. The destination is flushed before the
+source name is removed. Displaced blocks are released only after both steps.
 
 **After an interruption or write error, inspect the volume offline with
 `e2fsck` before reuse.** The driver flushes a dirty superblock before changing
@@ -123,9 +135,15 @@ both names of a move on disk. There is no automatic recovery.
 Run `tools/host-env.sh make test-ext2 test-ext2-write` with e2fsprogs installed. The tests
 build disposable filesystems, verify them with `e2fsck -fn`, then check
 readback, error cleanup and unchanged read-only disk hashes. Writable tests
-also use `debugfs`, check remounts and inject write and flush interruptions. With a staged ISO tree,
-run `tools/host-env.sh python3 tools/ext2_volume_smoke.py` to exercise a
-write-enabled USB device with an exFAT system in QEMU.
+also use `debugfs`, check remounts and inject write and flush interruptions.
+With a staged ISO tree, run the following to exercise the rename syscall
+and a write-enabled USB device with an exFAT system in QEMU. The smoke
+test adds its guest program to a temporary copy of the initramfs.
+
+```sh
+tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf
+tools/host-env.sh python3 tools/ext2_volume_smoke.py
+```
 
 ## FAT media
 

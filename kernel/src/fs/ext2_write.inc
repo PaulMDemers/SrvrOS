@@ -128,7 +128,7 @@ static void record(struct volume *v,uint8_t *p,unsigned span,const char *name,un
     for(unsigned i=0;i<n;i++) p[8+i]=name[i];
 }
 struct slot {
-    unsigned block,offset,split;
+    unsigned block,offset,split,expected;
 };
 static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned existing,
                    uint8_t *buf,struct slot *slot) {
@@ -146,7 +146,7 @@ static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned 
                 for(unsigned k=0;k<len;k++) if(p[8+k]!=(uint8_t)name[k]) match=false;
             }
             if(match || (!existing && span-used>=record_size(len))) {
-                *slot=(struct slot){dir->map[i],pos,existing?0:used};
+                *slot=(struct slot){dir->map[i],pos,existing?0:used,ino};
                 return true;
             }
             pos+=span;
@@ -157,8 +157,9 @@ static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned 
     *slot=(struct slot){0};
     return true;
 }
+enum edit { INSERT, REMOVE, REPLACE };
 static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct inode *child,
-                     struct slot slot,bool remove,uint8_t *buf) {
+                     struct slot slot,enum edit action,uint8_t *buf) {
     bool grow=!slot.block;
     if(grow) {
         if(!reserve_blocks(v,&slot.block,1)) return false;
@@ -167,8 +168,10 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
     uint8_t *p=buf+slot.offset;
     unsigned span=le16(p+4);
     if(span>v->unit-slot.offset || span<slot.split+record_size(length(name))) return false;
-    if(remove) {
-        if(le32(p)!=child->number) return false;
+    if(le32(p)!=slot.expected) return false;
+    if(action==REPLACE) {
+        put32(p,child->number);
+    } else if(action==REMOVE) {
         zero(p,span);put16(p+4,span);
     } else {
         if(slot.split) put16(p+4,slot.split);
@@ -184,8 +187,9 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
         put32(buf+4,dir->size);put32(buf+28,dir->size/512);
         v->dir_bytes+=v->unit;v->mapped++;
     }
-    if(child->directory) {
-        if(remove) dir->links--;
+    /* A replaced directory already contributed one parent link. */
+    if(child->directory && action!=REPLACE) {
+        if(action==REMOVE) dir->links--;
         else dir->links++;
         put16(buf+26,dir->links);
     }
@@ -258,24 +262,133 @@ static void drop(struct volume *v,struct entry *e) {
     if(!e->inode->directory) v->files--;
     v->nodes--;kfree(e);
 }
-static bool mutate(struct volume *v,enum operation op,const char *path,const char *to,
+static bool empty_dir(struct volume *v,const struct inode *dir) {
+    for(struct entry *e=v->head;e;e=e->next)
+        if(e->parent==dir->number) return false;
+    return true;
+}
+static bool last_link(const struct inode *f) {
+    return f->directory || f->links==1;
+}
+/* Both unlink and replacement retire an inode only after its directory
+ * record is durably gone. Other names retain the original allocation. */
+static bool unlink_inode(struct volume *v,struct inode *f,uint8_t *raw) {
+    bool last=last_link(f);
+    put16(raw+26,last?0:f->links-1);
+    if(last) put32(raw+20,now());
+    put32(raw+12,now());
+    return store(v,inode_pos(v,f->number),raw,v->isize) && barrier(v) &&
+           (!last || retire(v,f,true));
+}
+static void forget(struct volume *v,struct entry *e) {
+    struct inode *f=e->inode;
+    bool last=last_link(f);
+    if(last) {
+        if(f->directory) v->dir_bytes-=f->size;
+        v->mapped-=f->count;
+    } else {
+        f->links--;
+        if(e->owner) for(struct entry *a=v->head;a;a=a->next)
+            if(a!=e && a->inode==f) { a->owner=true;break; }
+    }
+    drop(v,e);
+    if(last) kfree(f);
+}
+
+/* Writable entries own full-capacity paths borrowed by the VFS. Rewrite
+ * descendants before their root so even a borrowed source remains valid. */
+static void rebase(struct volume *v,struct entry *root,const char *to) {
+    unsigned a=length(root->path),b=length(to);
+    for(struct entry *e=v->head;e;e=e->next) {
+        if(e==root || !under(e->path,root->path)) continue;
+        unsigned n=length(e->path)-a;
+        if(b>a) {
+            for(unsigned i=n+1;i;i--) e->path[b+i-1]=e->path[a+i-1];
+        } else {
+            for(unsigned i=0;i<=n;i++) e->path[b+i]=e->path[a+i];
+        }
+        for(unsigned i=0;i<b;i++) e->path[i]=to[i];
+    }
+    copy(root->path,to);
+}
+
+static bool move_entry(struct volume *v,const char *path,const char *to,bool *published,uint8_t *buf) {
+    struct entry *e=lookup(v,path),*victim=lookup(v,to);
+    if(!e || e==v->head || victim==v->head || e->inode->protected ||
+       (published && (!victim || e->inode->directory))) return false;
+    /* Renaming two names of the same inode is a successful no-op. */
+    if(victim && victim->inode==e->inode) return true;
+    if(under(to,path) || under(path,to) || process_has_open_vfs_prefix(path) ||
+       process_has_open_vfs_prefix(to)) return false;
+    struct inode *f=e->inode,*old=victim?victim->inode:NULL;
+    if(old) {
+        if(old->protected || old->directory!=f->directory ||
+           (old->directory && !empty_dir(v,old))) return false;
+    } else if(vfs_lookup(to)) return false;
+    const char *name,*dest;
+    struct entry *parent=parent_of(v,path,&name),*target=parent_of(v,to,&dest);
+    if(!parent || !target) return false;
+    unsigned a=length(path),b=length(to);
+    for(struct entry *child=v->head;child;child=child->next)
+        if(under(child->path,path) && length(child->path)-a+b>=SRV_PATH_MAX) return false;
+
+    struct slot from,insert,up={0};
+    bool reparent=f->directory && parent!=target;
+    if(!locate(v,parent->inode,name,f->number,buf,&from) ||
+       !locate(v,target->inode,dest,old?old->number:0,buf,&insert) ||
+       (!insert.block && (!v->free || v->mapped==MAP_LIMIT)) ||
+       (reparent && !locate(v,f,"..",parent->inode->number,buf,&up))) return false;
+    uint8_t *raw=buf+v->unit;
+    if(old && !block_read(v->device,inode_pos(v,old->number),raw,v->isize)) return false;
+
+    /* Install the destination before removing the source. A replacement
+     * reuses the occupied record, even when no directory space is free. */
+    bool ok=clean_flag(v,false) &&
+        edit_dir(v,target->inode,dest,f,insert,old?REPLACE:INSERT,buf);
+    if(ok && reparent) {
+        ok=read_block(v,up.block,buf) && le32(buf+up.offset)==parent->inode->number;
+        if(ok) {
+            put32(buf+up.offset,target->inode->number);
+            ok=store_block(v,up.block,buf) && barrier(v);
+        }
+    }
+    if(ok) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf);
+    if(ok) {
+        uint8_t stamp[4];
+        put32(stamp,now());
+        ok=store(v,inode_pos(v,f->number)+12,stamp,4) && barrier(v);
+    }
+    if(ok && old) ok=unlink_inode(v,old,raw);
+    if(ok) ok=clean_flag(v,true);
+    if(ok) {
+        uint64_t flags=vfs_view_write_begin();
+        if(victim) ok=vfs_unregister_path(victim->path);
+        if(ok) {
+            rebase(v,e,to);
+            e->parent=target->inode->number;
+            if(victim) forget(v,victim);
+            if(published) *published=true;
+        }
+        vfs_view_write_end(flags);
+    }
+    if(!ok) v->failed=true;
+    return ok;
+}
+
+static bool mutate(struct volume *v,enum operation op,const char *path,
                    const uint8_t *data,unsigned size,unsigned mode,bool *retryable,uint8_t *buf) {
     struct entry *e=lookup(v,path);
-    bool move=op==RENAME,remove=op==UNLINK || op==RMDIR,dir=op==MKDIR || op==RMDIR;
+    bool remove=op==UNLINK || op==RMDIR,dir=op==MKDIR || op==RMDIR;
     bool create=!e;
-    if((create && (remove || move)) || (e && (e==v->head || e->inode->protected ||
+    if((create && remove) || (e && (e==v->head || e->inode->protected ||
        e->inode->directory!=dir || op==MKDIR))) return false;
-    if((move || remove) && process_has_open_vfs_prefix(path)) return false;
-    if(move && (lookup(v,to) || vfs_lookup(to))) return false;
-    if(op==RMDIR) for(struct entry *a=v->head;a;a=a->next)
-        if(a->parent==e->inode->number) return false;
-    const char *name=NULL,*dest=NULL;
-    struct entry *parent=parent_of(v,path,&name),*target=move?parent_of(v,to,&dest):parent;
-    if(!parent || !target) return false;
-    struct slot from={0},insert={0};
-    if(e && !locate(v,parent->inode,name,e->inode->number,buf,&from)) return false;
-    if((create || move) && !locate(v,target->inode,move?dest:name,0,buf,&insert)) return false;
-    bool grow=(create || move) && !insert.block;
+    if(remove && process_has_open_vfs_prefix(path)) return false;
+    if(op==RMDIR && !empty_dir(v,e->inode)) return false;
+    const char *name;
+    struct entry *parent=parent_of(v,path,&name);
+    struct slot slot;
+    if(!parent || !locate(v,parent->inode,name,e?e->inode->number:0,buf,&slot)) return false;
+    bool grow=!slot.block;
     unsigned count=op==MKDIR?1:(size+v->unit-1)/v->unit,extra=pointer_blocks(count,v->unit/4);
     if(count+extra+grow>v->free || (create && !v->unused)) {
         if(retryable) *retryable=true;
@@ -286,14 +399,13 @@ static bool mutate(struct volume *v,enum operation op,const char *path,const cha
        v->dir_bytes+(grow+(op==MKDIR))*v->unit>DIRECTORY_LIMIT ||
        (create && (v->nodes>=NODE_LIMIT || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
     struct entry *added=NULL;
-    if(create || move) {
-        const char *end=move?to:path;
-        added=kcalloc(1,sizeof(*added)+length(end)+1);
+    if(create) {
+        added=kcalloc(1,sizeof(*added)+SRV_PATH_MAX);
         if(!added) return false;
-        copy(added->path,end);added->volume=v;added->parent=target->inode->number;
+        copy(added->path,path);added->volume=v;added->parent=parent->inode->number;
     }
     struct inode *fresh=NULL;
-    if(!remove && !move) {
+    if(!remove) {
         fresh=new_map(v,count,dir);
         if(!fresh) { kfree(added);return false; }
         fresh->size=dir?v->unit:size;fresh->directory=dir;
@@ -321,21 +433,12 @@ static bool mutate(struct volume *v,enum operation op,const char *path,const cha
            store(v,inode_pos(v,fresh->number),raw,v->isize) && barrier(v);
         if(ok && old) ok=retire(v,old,false);
     }
-    if(ok && (create || move))
-        ok=edit_dir(v,target->inode,move?dest:name,move?old:fresh,insert,false,buf);
-    if(ok && (move || remove)) ok=edit_dir(v,parent->inode,name,old,from,true,buf);
-    bool last=remove && (dir || old->links==1);
-    if(ok && (move || remove)) {
-        if(remove) put16(raw+26,last?0:old->links-1);
-        if(last) put32(raw+20,now());
-        put32(raw+12,now());
-        ok=store(v,inode_pos(v,old->number),raw,v->isize) && barrier(v);
-        if(ok && last) ok=retire(v,old,true);
-    }
+    if(ok && create) ok=edit_dir(v,parent->inode,name,fresh,slot,INSERT,buf);
+    if(ok && remove) ok=edit_dir(v,parent->inode,name,old,slot,REMOVE,buf) && unlink_inode(v,old,raw);
     if(ok) ok=clean_flag(v,true);
-    if(ok && (move || remove)) ok=vfs_unregister_path(path);
+    if(ok && remove) ok=vfs_unregister_path(path);
     if(ok && added) {
-        added->inode=move?old:fresh;added->owner=move?e->owner:true;
+        added->inode=fresh;added->owner=true;
         ok=publish_entry(added);
         if(ok) {
             v->tail->next=added;v->tail=added;v->nodes++;
@@ -343,17 +446,8 @@ static bool mutate(struct volume *v,enum operation op,const char *path,const cha
             added=NULL;
         }
     }
-    if(ok && (move || remove)) {
-        if(last) {
-            if(dir) v->dir_bytes-=old->size;
-            v->mapped-=old->count;
-        } else if(remove) {
-            old->links--;
-            if(e->owner) for(struct entry *a=v->head;a;a=a->next)
-                if(a!=e && a->inode==old) { a->owner=true;break; }
-        }
-        drop(v,e);
-        if(last) kfree(old);
+    if(ok && remove) {
+        forget(v,e);
     } else if(ok && fresh) {
         v->mapped+=count;
         if(dir) v->dir_bytes+=v->unit;
@@ -373,7 +467,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,const cha
 }
 
 static bool change(enum operation op,const char *path,const char *to,const uint8_t *data,
-                   uint64_t size,uint64_t mode,bool *retryable) {
+                   uint64_t size,uint64_t mode,bool *retryable,bool *published) {
     if(!path || length(path)>=SRV_PATH_MAX || size>READ_LIMIT || (!data && size) ||
        (op==RENAME && (!to || length(to)>=SRV_PATH_MAX))) return false;
     if(mode==UINT64_MAX) mode=op==MKDIR?0755:0644;
@@ -386,7 +480,8 @@ static bool change(enum operation op,const char *path,const char *to,const uint8
         if(!can_write(v) || v->active || !under(path,v->path) || (to && !under(to,v->path))) continue;
         v->active=true;
         uint8_t *buf=kmalloc(2*v->unit);
-        if(buf) ok=mutate(v,op,path,to,data,size,mode,retryable,buf);
+        if(buf) ok=op==RENAME?move_entry(v,path,to,published,buf):
+                              mutate(v,op,path,data,size,mode,retryable,buf);
         kfree(buf);v->active=false;break;
     }
     fs_scope_leave(&scope);
@@ -394,11 +489,14 @@ static bool change(enum operation op,const char *path,const char *to,const uint8
 }
 static bool write_ext2(const char *path,const uint8_t *data,uint64_t size,uint64_t mode,
                        uint64_t uid,uint64_t gid,bool *retryable) {
-    return !uid && !gid && change(WRITE,path,NULL,data,size,mode,retryable);
+    return !uid && !gid && change(WRITE,path,NULL,data,size,mode,retryable,NULL);
 }
 static bool mkdir_ext2(const char *path,uint64_t mode,uint64_t uid,uint64_t gid) {
-    return !uid && !gid && change(MKDIR,path,NULL,NULL,0,mode,NULL);
+    return !uid && !gid && change(MKDIR,path,NULL,NULL,0,mode,NULL,NULL);
 }
-static bool unlink_ext2(const char *path) { return change(UNLINK,path,NULL,NULL,0,0,NULL); }
-static bool rmdir_ext2(const char *path) { return change(RMDIR,path,NULL,NULL,0,0,NULL); }
-static bool rename_ext2(const char *path,const char *to) { return change(RENAME,path,to,NULL,0,0,NULL); }
+static bool unlink_ext2(const char *path) { return change(UNLINK,path,NULL,NULL,0,0,NULL,NULL); }
+static bool rmdir_ext2(const char *path) { return change(RMDIR,path,NULL,NULL,0,0,NULL,NULL); }
+static bool rename_ext2(const char *path,const char *to) { return change(RENAME,path,to,NULL,0,0,NULL,NULL); }
+static bool replace_ext2(const char *path,const char *to,bool *published) {
+    return published && change(RENAME,path,to,NULL,0,0,NULL,published);
+}

@@ -1,12 +1,96 @@
 /* Writable tests only operate on disposable regular-file images. */
+#define process_has_open_vfs_prefix fixture_busy
 #define main exfat_fixture_main
 #include "exfat_host_driver.c"
 #undef main
+#undef process_has_open_vfs_prefix
+static const char *busy;
+bool process_has_open_vfs_prefix(const char *path) {
+    size_t n=strlen(path);
+    return busy && !strncmp(path,busy,n) && (!busy[n] || busy[n]=='/');
+}
 #include <srvros/fs_driver.h>
 #include <srvros/mount_snapshot.h>
 
 static const uint8_t payload[]="replacement payload";
 static const char *large="/vol/folder/moved file";
+static void moves(struct block_device *d,const struct fs_driver *driver) {
+    const struct vfs_node *root=vfs_lookup("/vol/nested");
+    const struct vfs_node *leaf=vfs_lookup("/vol/nested/Long name.txt");
+    assert(root && leaf && fs_can_replace_directory("/vol"));
+    uint64_t inode=leaf->metadata.inode;
+    bool published=true;
+    assert(!fs_replace_file("/vol/data","/vol/missing",&published) && !published);
+    assert(!fs_replace_file("/vol/nested","/vol/lost+found",&published) && !published);
+    assert(fs_replace_file("/vol/Hello","/vol/nested/link",&published) && !published);
+    assert(fs_rename("/vol/nested","/vol/nested"));
+    assert(!fs_rename("/vol/nested","/vol/nested/loop"));
+    assert(!fs_rename("/vol/nested","/vol/hello"));
+    assert(!fs_rename("/vol/data","/vol/nested"));
+    assert(!fs_rename("/vol","/vol/new"));
+    assert(!fs_rename("/vol/nested","/vol"));
+    assert(!fs_rename("/vol/lost+found","/vol/nested"));
+    busy="/vol/nested/empty";
+    assert(!fs_rename("/vol/nested","/vol/nested/tree"));
+    busy="/vol/hello";
+    assert(!fs_replace_file("/vol/data","/vol/hello",&published) && !published);
+    busy=NULL;
+    assert(!writes && !flushes);
+    assert(fs_create_directory("/vol/archive"));
+    assert(fs_create_directory("/vol/archive/old"));
+    assert(fs_create_directory("/vol/nested/sub"));
+    assert(fs_write_file("/vol/nested/sub/item",payload,sizeof payload-1));
+    assert(fs_rename(root->path,"/vol/archive/longer name"));
+    assert(!vfs_lookup("/vol/nested") && vfs_lookup("/vol/archive/longer name")==root);
+    assert(fs_rename(root->path,"/vol/archive/old"));
+    assert(fs_create_directory("/vol/new"));
+    assert(fs_rename(root->path,"/vol/new"));
+    assert(fs_rename("/vol/new","/vol/archive/tree"));
+    assert(vfs_lookup("/vol/archive/tree/Long name.txt")==leaf && leaf->metadata.inode==inode);
+    equal("/vol/archive/tree/sub/item",payload,sizeof payload-1);
+    assert(fs_write_file("/vol/archive/tree/sub/item",payload,sizeof payload-1));
+    assert(fs_create_directory("/vol/empty"));
+    assert(fs_rename(root->path,"/vol/empty"));
+    assert(fs_rename(root->path,"/vol/archive/tree"));
+    assert(!fs_rename("/vol/archive/tree","/vol/archive"));
+    assert(!fs_rename("/vol/archive","/vol/archive/tree/sub"));
+
+    /* A replaced hard link must not lose the other name. */
+    const struct vfs_node *source=vfs_lookup("/vol/hello");
+    assert(fs_replace_file(source->path,vfs_lookup("/vol/Hello")->path,&published) && published);
+    assert(vfs_lookup("/vol/Hello")==source && !vfs_lookup("/vol/hello"));
+    equal("/vol/archive/tree/link",(const uint8_t *)"hello",5);
+    equal("/vol/Hello",(const uint8_t *)"lower",5);
+    assert(fs_write_file("/vol/archive/tree/link",payload,sizeof payload-1));
+    struct fs_info before,after;
+    assert(fs_statfs("/vol",&before));
+    assert(fs_rename("/vol/archive/tree/sub/item","/vol/data"));
+    assert(fs_statfs("/vol",&after) && after.blocks_free>before.blocks_free &&
+           after.files+1==before.files);
+    equal("/vol/data",payload,sizeof payload-1);
+    assert(fs_delete_directory("/vol/archive/tree/sub"));
+
+    /* Destination would fit, but a descendant would exceed SRV_PATH_MAX. */
+    char prefix[SRV_PATH_MAX]="/vol";
+    for(unsigned i=0;i<4;i++) {
+        unsigned pos=strlen(prefix);
+        prefix[pos]='/';
+        memset(prefix+pos+1,'a'+i,250);
+        prefix[pos+251]=0;
+        assert(fs_create_directory(prefix));
+    }
+    strcat(prefix,"/dest");
+    unsigned prior=writes;
+    assert(!fs_rename(root->path,prefix) && writes==prior && fs_is_writable("/vol"));
+    assert(fs_unmount("/vol"));
+    assert(fs_mount_block(driver,"/vol",d,FS_REQUIRE_WRITE));
+    assert(!vfs_lookup("/vol/nested") && !vfs_lookup("/vol/archive/old"));
+    equal("/vol/archive/tree/Long name.txt",(const uint8_t *)"nested",6);
+    equal("/vol/archive/tree/link",payload,sizeof payload-1);
+    equal("/vol/data",payload,sizeof payload-1);
+    equal("/vol/Hello",(const uint8_t *)"lower",5);
+}
+
 static void exercise(struct block_device *d,const struct fs_driver *driver) {
     struct fs_info info;
     assert(fs_statfs("/vol",&info) && info.blocks_available && info.blocks_free==info.blocks_available);
@@ -17,8 +101,8 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(!fs_write_file_owned("/vol/bad",NULL,0,0644,1000,1000));
     assert(!fs_write_file("/vol/nested",NULL,0));
     assert(!fs_delete_directory("/vol/nested") && !fs_delete_directory("/vol"));
-    assert(!fs_rename("/vol/data","/vol/hello"));
-    assert(!fs_rename("/vol/nested","/vol/tree"));
+    assert(!fs_rename("/vol/data","/vol/nested"));
+    assert(!fs_rename("/vol/nested","/vol/nested/tree"));
     bool retry=false;
     assert(!fs_write_file_retryable("/vol/data",payload,info.blocks_free*info.block_size+1,&retry) && retry);
     assert(!writes && !flushes);
@@ -92,7 +176,10 @@ int main(int argc,char **argv) {
     } else {
         assert(ok && fs_is_writable("/vol") && !writes && !flushes);
         if(!strcmp(mode,"exercise")) exercise(&d,driver);
+        else if(!strcmp(mode,"moves")) moves(&d,driver);
         else if(!strcmp(mode,"protected")) {
+            assert(!fs_rename("/vol/hello","/vol/data"));
+            assert(!fs_rename("/vol/data","/vol/hello"));
             assert(!fs_write_file("/vol/data",payload,sizeof payload-1));
             assert(!fs_delete_file("/vol/data") && !writes && !flushes);
         } else {
@@ -106,6 +193,13 @@ int main(int argc,char **argv) {
             bool changed;
             if(!strcmp(op,"mkdir")) changed=fs_create_directory("/vol/new");
             else if(!strcmp(op,"move")) changed=fs_rename("/vol/hello","/vol/nested/moved");
+            else if(!strcmp(op,"tree")) changed=fs_rename("/vol/nested","/vol/lost+found/moved");
+            else if(!strcmp(op,"dir-replace")) changed=fs_rename("/vol/nested","/vol/lost+found");
+            else if(!strcmp(op,"replace")) {
+                bool published=false;
+                changed=fs_replace_file("/vol/hello","/vol/data",&published);
+                assert(changed==published);
+            }
             else if(!strcmp(op,"unlink")) changed=fs_delete_file("/vol/hello");
             else if(!strcmp(op,"create")) changed=fs_write_file("/vol/new",payload,sizeof payload-1);
             else changed=fs_write_file("/vol/hello",payload,sizeof payload-1);

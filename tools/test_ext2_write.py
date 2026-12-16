@@ -25,6 +25,13 @@ def check(driver, folder, block, legacy):
     def clean():
         subprocess.run(["e2fsck", "-fn", image], check=True, stdout=subprocess.DEVNULL)
 
+    attempt("moves")
+    clean()
+    assert read("/archive/tree/Long name.txt") == b"nested"
+    assert read("/archive/tree/link") == read("/data") == b"replacement payload"
+    assert read("/Hello") == b"lower"
+    print(f"ext2 {block} directory moves, replacement, hard links and remount PASS", flush=True)
+    image.write_bytes(baseline)
     attempt("exercise")
     clean()
     pattern = bytes((i*19+5) & 255 for i in range(256))
@@ -55,7 +62,7 @@ def check(driver, folder, block, legacy):
         image.write_bytes(damaged)
         attempt(mode)
         assert image.read_bytes() == damaged
-    operations = ["overwrite"]
+    operations = ["overwrite", "replace", "tree", "dir-replace"]
     if block == 1024:
         operations.extend(["create", "mkdir", "move", "unlink"])
     for op in operations:
@@ -64,7 +71,7 @@ def check(driver, folder, block, legacy):
         clean()
         faults = [("write", writes, 0), ("cut", writes, 77),
                   ("flush", flushes, 0), ("flush-cut", flushes, 78)]
-        if op == "overwrite":
+        if op in ("overwrite", "replace", "tree", "dir-replace"):
             faults.append(("tear", writes, 79))
         for mode, count, status in faults:
             for at in range(1, count+1):
