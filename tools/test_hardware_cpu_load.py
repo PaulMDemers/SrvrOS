@@ -143,6 +143,16 @@ class LoadCaptureTests(unittest.TestCase):
         self.assertFalse(air71_hub_result(hub, cpu)["comparison_complete"])
         hub = hub.replace("counts=5,0,0,5,", "counts=6,0,0,6,")
         self.assertTrue(air71_hub_result(hub, cpu)["comparison_complete"])
+        from hardware_cpu_load import air71_wait_result
+        cpu["hub"] = air71_hub_result(hub, cpu)
+        waits = hub + "cpu-sleeps: v=1 idle_ticks=1 recovery_ticks=5 calls=2990,0,599\n"
+        waits += "".join(f"cpu-waits: v=1 i={i} counts={i},{i},{max(0,i-5)},{max(0,i-5)},0,0\n"
+                         for i in range(9))
+        self.assertTrue(air71_wait_result(waits, cpu)["comparison_complete"])
+        for bad in (hub, waits+waits, waits.replace("recovery_ticks=5", "recovery_ticks=1"),
+                    waits.replace("counts=8,8,3,3", "counts=8,8,3,4"),
+                    waits.replace("counts=8,8,3,3", "counts=8,9,3,3")):
+            self.assertIsNone(air71_wait_result(bad, cpu))
         fallback = hub.replace('11,0,0,0,0,0 ports=7,3,0,3', '11,1,1,1,0,0 ports=7,65538,0,3')
         self.assertFalse(air71_hub_result(fallback, cpu)["comparison_complete"])
         for bad in (usb, hub+hub, hub.replace("ports=7,", "ports=1,"),

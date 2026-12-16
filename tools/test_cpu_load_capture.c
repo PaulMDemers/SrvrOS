@@ -5,6 +5,9 @@
 #include <string.h>
 #include <srvros/sys.h>
 int cpu_load_capture(void);
+int air71_idle_waits(void);
+static int experiment;
+static unsigned short_calls,long_calls;
 static long now;
 static int scenario,reads;
 static unsigned phase_receipts,headers;
@@ -18,7 +21,11 @@ long srv_monotonic_us(void) {
     if(scenario==9 && now>1000000) return -1;
     now+=100000;return now;
 }
-long srv_sleep_ticks(uint64_t ticks) { assert(ticks==1);return scenario==10?-1:0; }
+long srv_sleep_ticks(uint64_t ticks) {
+    if (experiment && now>=60100000) { assert(ticks==5);long_calls++; }
+    else { assert(ticks==1);short_calls++; }
+    return scenario==10?-1:0;
+}
 long srv_thermal_status(struct srv_thermal_status *s) {
     reads++;
     *s=(struct srv_thermal_status){.version=SRV_THERMAL_VERSION,.state=SRV_THERMAL_ACTIVE,
@@ -42,12 +49,14 @@ long srv_smc_status(struct srv_smc_status *s) {
     return 0;
 }
 int main(void) {
-    for(scenario=0;scenario<=13;scenario++) {
+    for(experiment=0;experiment<2;experiment++) for(scenario=0;scenario<=13;scenario++) {
         now=0;reads=0;phase_receipts=0;headers=0;
-        int rc=cpu_load_capture();
+        short_calls=long_calls=0;
+        int rc=experiment ? air71_idle_waits() : cpu_load_capture();
+        if (!rc) assert(short_calls && (long_calls!=0)==experiment);
         assert(rc==((scenario==0 || scenario==13)?0:1));
         if(!rc) assert(now>=90000000 && reads>=900 && phase_receipts==3 && headers==1);
         else assert(now<90000000 && !phase_receipts && !headers);
     }
-    puts("cpu-load fixtures: PASS normal Air/Pro completion and 12 refusal/stop paths");
+    puts("cpu-load fixtures: PASS ordinary and extended recovery with 12 refusal/stop paths each");
 }

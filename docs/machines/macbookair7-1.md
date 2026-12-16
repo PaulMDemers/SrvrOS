@@ -3381,3 +3381,29 @@ in the diagnostic kernel and an explicit threadstress capture mode.
 Measure requested sleeps, scheduler deadlines, USB intervals and the
 existing hub counters. Keep the periodic timer, normal applications,
 ordinary CPU workload, firmware and service permissions unchanged.
+
+Build the wake ELF and matched threadstress in both initramfs and
+its embedded exFAT volume. The wake kernel passes `--air71-idle-waits`
+to threadstress. Ordinary `--cpu-load-capture` retains its original
+one-tick sleeps. Use the existing v35 wake staging and collection flow
+with `cpu-sleeps:` and `cpu-waits:` added to the hub run's receipts.
+
+The diagnostic sleeps one tick during idle and five during recovery.
+Load work, clock and sensor checks and the three 30-second phases stay
+in place. The sleep receipt counts completed calls by phase. At each
+power checkpoint the wait row counts system-wide one-tick sleep blocks,
+those due on IRQ0 idle returns, two-tick USB waits requested, and their
+on-time, late and early returns. A snapshot can straddle one worker wait.
+
+After a quiet pass under the reduced internal hub cadence, the worker
+can request two ticks if the next hub check allows it. Pending control
+or bulk transfers, contacts, key repeat, network or synchronous work
+keep the short interval. Storage callers retain their independent
+one-tick recheck. Newly arriving input could wait one extra tick plus
+scheduling latency. Do not infer desktop latency from an unattended run.
+
+Use the same AC-only, no-input procedure as the hub trial. Compare
+recovery against that trial as well as the current idle window. Report
+worker passes, quiet turns, timer deadlines and power separately.
+The two recovery changes can interact. No periodic interrupts are
+suppressed. Clear classifications are candidates for further analysis.

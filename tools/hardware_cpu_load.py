@@ -517,6 +517,52 @@ def air71_hub_result(text, cpu):
                 comparison_complete=compared)
 
 
+@capture_input
+def air71_wait_result(text, cpu):
+    """Separate whole-workload sleep calls from sampled system-wide deadlines."""
+    if not cpu.get("hub") or not cpu.get("usb"):
+        return None
+    workload = [s for s in text.splitlines() if s.startswith("cpu-sleeps:")]
+    if len(workload) != 1:
+        return None
+    m = re.fullmatch(r'cpu-sleeps: v=1 idle_ticks=1 recovery_ticks=5 calls=([1-9][0-9]{0,4}),0,([1-9][0-9]{0,4})', workload[0])
+    if not m:
+        return None
+    idle_calls, recovery_calls = map(int, m.groups())
+    rows = [s for s in text.splitlines() if s.startswith("cpu-waits:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    usb = [s for s in text.splitlines() if s.startswith("cpu-usb:")]
+    if not 0 < len(rows) == len(entries) == len(usb) <= 24:
+        return None
+    keys = ("short_blocks", "short_due", "extended", "on_time", "late", "early")
+    previous = (0,)*len(keys)
+    samples = []
+    for i, (row, entry, worker) in enumerate(zip(rows, entries, usb)):
+        m = re.fullmatch(r'cpu-waits: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){5})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        if max(counts) >= 2**64 or any(a>b for a,b in zip(previous, counts)):
+            return None
+        quiet = int(worker.split("counts=")[1].split(",")[4])
+        if counts[1] > counts[0] or not 0 <= counts[2]-sum(counts[3:]) <= 1 or counts[2] > quiet:
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), counts))
+        previous = counts
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        phases[phase["name"]] = {k: b-a for k,a,b in zip(keys, selected[0], selected[-1])}
+    idle, recovery = phases["idle"], phases["recovery"]
+    compared = (cpu["hub"]["comparison_complete"] and idle_calls > recovery_calls and
+                idle["short_due"] > 0 and not idle["extended"] and not phases["load"]["extended"] and
+                recovery["extended"] > 0 and recovery["on_time"] > 0 and not previous[5])
+    return dict(phases=phases, idle_calls=idle_calls, recovery_calls=recovery_calls,
+                comparison_complete=compared)
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

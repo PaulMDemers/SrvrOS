@@ -718,6 +718,10 @@ def collect(run_dir, archive):
             from hardware_cpu_load import air71_hub_result
             cpu["hub"] = air71_hub_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
             complete = complete and cpu["hub"] is not None and cpu["hub"]["comparison_complete"]
+        if "cpu-waits:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_wait_result
+            cpu["waits"] = air71_wait_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["waits"] is not None and cpu["waits"]["comparison_complete"]
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

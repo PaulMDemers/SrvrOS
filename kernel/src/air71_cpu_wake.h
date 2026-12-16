@@ -51,11 +51,15 @@ struct hub_counts {
     uint64_t start_us, last_tick, seen, status[3];
     uint64_t requests, slowed, deferred, replies, changed, connection, flagged, errors, timeouts;
 };
+struct wait_counts {
+    uint64_t short_blocks, short_due, extended, on_time, late, early;
+};
 struct wake_counts {
     uint64_t lines[17];
     struct tick_counts ticks;
     struct usb_counts usb;
     struct hub_counts hub;
+    struct wait_counts waits;
 };
 static inline void usb_deadline_record(struct usb_counts *u, const struct tick_observation *o) {
     if (!o->timer || !o->usb_due) return;

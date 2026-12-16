@@ -1545,6 +1545,7 @@ static void test_tick_attribution(void) {
     assert(!air71_tick.timer && threads[2].state==THREAD_READY);
     assert(threads[3].state==THREAD_BLOCKED && air71_wakes.ticks.sleep_only==1);
     assert(!air71_wakes.ticks.sleep_long && !air71_wakes.ticks.clear);
+    assert(air71_wakes.waits.short_due==1);
     preempt_tick_accumulator=0;
     air71_tick=(struct tick_observation){.timer=true,.net=true};
     preempt_tick(false);

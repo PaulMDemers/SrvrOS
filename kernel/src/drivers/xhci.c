@@ -4092,12 +4092,37 @@ static bool input_poll_due(void *arg) { return timer_ticks()>=*(uint64_t *)arg; 
 #ifdef SRVROS_AIR71_CPU_WAKE
 bool air71_usb_wait(bool (*condition)(void *)) { return condition==input_poll_due; }
 
+static bool quiet_worker_pass(const struct usb_counts *p) {
+    return !p->events && !p->submits && !p->hub_requests && !p->repeat_armed && !p->guarded;
+}
+
+/* Called with interrupts masked. Do not push a hub check past its fifth
+ * tick. The first input after a quiet pass can wait one additional tick. */
+static bool air71_extend_wait(const struct usb_counts *p,uint64_t tick,uint64_t now) {
+    const struct hub_counts *h=&air71_wakes.hub;
+    uint64_t age=now-h->start_us;
+    if (!air71_counting || age<60000000 || age>=95000000 || !quiet_worker_pass(p) ||
+        h->seen!=7 || !h->slowed || h->changed || h->errors || h->timeouts ||
+        tick-h->last_tick>=4 || !xhci.operational || xhci.stopping || xhci_input_probe_active ||
+        xhci.hubs_seen!=1 || xhci.sync_users || xhci.storage_sync_owner || network_count ||
+        xhci.command_pending || xhci.command_failed || xhci.diagnostic_users) return false;
+    bool found=false;
+    for (unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        const struct xhci_device *d=&xhci.devices[i];
+        if (!d->present || d->removed) continue;
+        if (d->bulk_pending || d->control_pending || d->hub_status_pending || d->hub_insertions ||
+            d->keyboard_state.repeat_usage || d->trackpad.frame.count || d->network) return false;
+        if (air71_internal_hub(d) && d->configured && !d->control_failed) found=true;
+    }
+    return found;
+}
+
 static void record_worker_pass(const struct usb_counts *p) {
     uint64_t flags=event_irq_save();
     if (air71_counting) {
         struct usb_counts *u=&air71_wakes.usb;
         u->passes++;
-        u->quiet+=!p->events && !p->submits && !p->hub_requests && !p->repeat_armed && !p->guarded;
+        u->quiet+=quiet_worker_pass(p);
         u->events+=p->events;
         u->transfers+=p->transfers;
         u->hid+=p->hid;
@@ -4119,9 +4144,12 @@ static void xhci_poll_worker(void *arg) {
     struct scheduler_wait_queue wake={0};
     for (;;) {
         if(retire_poll_worker())return;
+#ifdef SRVROS_AIR71_CPU_WAKE
+        struct usb_counts pass={.guarded=1};
+#endif
         if (xhci.operational && !xhci_input_probe_active && (hotplug_enabled || xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen)) {
 #ifdef SRVROS_AIR71_CPU_WAKE
-            struct usb_counts pass={0};
+            pass=(struct usb_counts){0};
             uint64_t poll_flags=event_irq_save();
             worker_pass=&pass;
 #endif
@@ -4165,11 +4193,29 @@ static void xhci_poll_worker(void *arg) {
             record_worker_pass(&pass);
 #endif
         }
-        /* The controller is still polled, at most one timer tick apart when
-         * otherwise idle. Storage callers also dispatch transfer events; a slow caller may sleep
-         * for one tick and is woken by a matching completion drained here. */
+        /* Storage callers independently bound their own waits to one tick. */
+#ifdef SRVROS_AIR71_CPU_WAKE
+        uint64_t flags=event_irq_save(),tick=timer_ticks();
+        bool extended=air71_counting && air71_extend_wait(&pass,tick,timer_monotonic_us());
+        uint64_t due=tick+(extended?2:1);
+        if (extended) air71_wakes.waits.extended++;
+        event_irq_restore(flags);
+#else
         uint64_t due=timer_ticks()+1;
+#endif
         if(!scheduler_wait_timeout(&wake,input_poll_due,&due,due)) scheduler_yield();
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if (extended) {
+            flags=event_irq_save();
+            uint64_t returned=timer_ticks();
+            if (air71_counting) {
+                if (returned==due) air71_wakes.waits.on_time++;
+                else if (returned>due) air71_wakes.waits.late++;
+                else air71_wakes.waits.early++;
+            }
+            event_irq_restore(flags);
+        }
+#endif
     }
 }
 

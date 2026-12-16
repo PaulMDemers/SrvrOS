@@ -4391,7 +4391,11 @@ void kmain(void) {
 #endif
             bool captured=owned && (deep?power_capture_deep_start():mwait?power_capture_mwait_start():power_capture_start());
             if(mwait && !captured) console_printf("cpu-mwait: v=%u admitted=0 fallback=hlt\n",(uint64_t)(deep?2:1));
+#ifdef SRVROS_AIR71_CPU_WAKE
+            sampled=process_run_elf_args("/fat/bin/threadstress","--air71-idle-waits");
+#else
             sampled=process_run_elf_args("/fat/bin/threadstress","--cpu-load-capture");
+#endif
             power_capture_stop();
 #ifdef SRVROS_AP_PROBE
             if(coord){bool retired=ap_c3_stop();sampled=sampled && retired;}

@@ -1295,6 +1295,7 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
 #ifdef SRVROS_AIR71_CPU_WAKE
     thread->usb_wait = air71_usb_wait(condition);
     thread->one_tick_sleep = air71_counting && air71_short_sleep(condition,arg);
+    if (thread->one_tick_sleep) air71_wakes.waits.short_blocks++;
 #endif
     queue->waiters++;
     irq_restore(flags);
@@ -1347,6 +1348,7 @@ static void wake_expired_waits(void) {
                 uint64_t deadline=thread->blocked_deadline_ticks;
                 tick_deadline(&air71_tick, now, deadline, thread->one_tick_sleep);
                 if (deadline && deadline<=now) {
+                    if (thread->one_tick_sleep) air71_wakes.waits.short_due++;
                     if (thread->usb_wait) air71_tick.usb_due=true;
                     else if (!thread->one_tick_sleep || deadline<now) air71_tick.other_wait=true;
                 }

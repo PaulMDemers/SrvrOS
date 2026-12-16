@@ -22,6 +22,9 @@ static void wake_report(unsigned index) {
     const struct tick_counts *t=&wake_samples[index].ticks;
     const struct usb_counts *u=&wake_samples[index].usb;
     const struct hub_counts *h=&wake_samples[index].hub;
+    const struct wait_counts *w=&wake_samples[index].waits;
+    console_printf("cpu-waits: v=1 i=%u counts=%u,%u,%u,%u,%u,%u\n",
+        (uint64_t)index,w->short_blocks,w->short_due,w->extended,w->on_time,w->late,w->early);
     console_printf("cpu-hub: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u ports=%u,%u,%u,%u\n",
         (uint64_t)index,h->requests,h->slowed,h->deferred,h->replies,h->changed,h->connection,
         h->flagged,h->errors,h->timeouts,h->seen,h->status[0],h->status[1],h->status[2]);
