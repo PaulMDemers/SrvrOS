@@ -924,7 +924,12 @@ def main():
                                         distance-=step
                             pointer_event("btn", button="left", down=True)
                             cycles = 16 if args.air61_sustained_drag else 8 if home_trial else 1
-                            for delta in ([9]*12 + [-9]*12)*cycles:
+                            for step, delta in enumerate(([9]*12 + [-9]*12)*cycles):
+                                # Hold still beyond Home's quiet interval while a save
+                                # is due. Resuming must remain in the same drag range.
+                                if (args.air61_sustained_drag and step == 288 and
+                                        manifest["config_version"].startswith("ram-usb-v2-air61-home-")):
+                                    time.sleep(1.5)
                                 pointer_event("rel", axis="x", value=delta)
                             pointer_event("btn", button="left", down=False)
                             if args.air61_sustained_drag:

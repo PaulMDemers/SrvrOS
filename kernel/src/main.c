@@ -1370,6 +1370,8 @@ void air61_presented(void) {
     __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
 }
 static bool air61_recent(void) {
+    /* A long frame or stationary hold is still part of a drag. */
+    if(air61_session && mouse_primary_held())return true;
     uint64_t last=__atomic_load_n(&air61_last_present,__ATOMIC_ACQUIRE);
     uint64_t now=timer_monotonic_us();
     /* Leave room for a short pause or re-grip before starting synchronous I/O. */

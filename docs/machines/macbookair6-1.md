@@ -1,5 +1,15 @@
 # MacBookAir6,1 — local bring-up
 
+## Held pointer during quiet-time saves
+
+The v2 VM run `f58a0dcd6f38f35b` exposed a save at 23.558 s before the
+drag ended at 24.308 s. A gap in presentation alone cannot establish
+that the user released the button. Untimed Air6,1 Home now defers a
+pending periodic save while the primary button is held, even when the
+input queue is empty. Cancellation and overflow use the input driver's
+existing button suppression. The sustained v2 VM check pauses movement
+for 1.5 s with the button down after the first save becomes due.
+
 ## First integrated Home return (2026-12-16)
 
 Release `c7c3d35dc8899684` at `a3186e8c9`, session
