@@ -97,6 +97,7 @@ static bool barrier(struct volume *v) {
     struct block_device *d=block_parent(v->device);
     return transport(v) && d->flush(d) && transport(v);
 }
+#include "ext3_jbd.inc"
 static unsigned candidate(struct volume *v,unsigned i) {
     unsigned range=v->blocks-v->first;
     return v->blocks-1-(i<8?i:(unsigned)((uint64_t)range*(i-7)/25));
@@ -152,6 +153,7 @@ static bool journal_apply(struct volume *v) {
 }
 static const uint8_t signature[]="SRVRE201";
 static bool journal_commit(struct volume *v) {
+    if(v->ext3) return jbd_commit(v);
     struct ext_log *j=v->log;
     if(!plan(v)) return false;
     zero(j->entries,v->unit);
@@ -248,11 +250,11 @@ static bool discover(struct volume *v,const uint8_t *s,uint8_t *buf) {
  * scratch block as free. Never replay into file payload or indirect maps. */
 static bool checked_log(struct volume *v) {
     struct ext_log *j=v->log;
-    if(!available(v,j->locator) || !available(v,j->index)) return false;
+    if(!v->ext3 && (!available(v,j->locator) || !available(v,j->index))) return false;
     for(unsigned i=0;i<j->count;i++) {
         struct log_page *p=j->pages+i;
         unsigned b=p->home;
-        if(!available(v,p->prior) || !available(v,p->redo)) return false;
+        if(!v->ext3 && (!available(v,p->prior) || !available(v,p->redo))) return false;
         if(b>=v->first && b<=v->first+(v->groups*32+v->unit-1)/v->unit) continue;
         if(b<v->first) return false;
         struct group *g=v->group+(b-v->first)/v->bpg;

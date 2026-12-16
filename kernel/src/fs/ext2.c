@@ -1,4 +1,4 @@
-/* Classic ext2 and read-only ext3. Validate the reachable tree under a block claim,
+/* Classic ext2 and ext3. Validate the reachable tree under a block claim,
  * then publish files backed by retained, checked block numbers. */
 #include <srvros/block.h>
 #include <srvros/console.h>
@@ -41,6 +41,9 @@ struct volume {
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
     uint8_t uuid[16];
+    bool recover;
+    unsigned sequence;
+    struct inode *journal;
     struct ext_log *log;
     bool pending,before;
     unsigned unused;
@@ -89,9 +92,9 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
     if(!block_read(d,1024,s,sizeof s)) return FS_PROBE_ERROR;
     unsigned shift=le32(s+24),rev=le32(s+76);
     /* Allow ext_attr, resize_inode, dir_index, filetype, sparse_super
-     * and large_file. Only ext3 accepts HAS_JOURNAL. Refuse RECOVER and extents. */
+     * and large_file. Only ext3 accepts HAS_JOURNAL. Only explicit writable ext3 can recover. */
     if(le16(s+56)!=0xef53 || rev>1 || shift>2 || le32(s+28)!=shift ||
-       (le32(s+92)&~0x38u)!=(ext3?4u:0u) || (le32(s+96)&~2u) || (le32(s+100)&~3u)) return FS_NO_MATCH;
+       (le32(s+92)&~0x38u)!=(ext3?4u:0u) || (le32(s+96)&~(ext3?6u:2u)) || (le32(s+100)&~3u)) return FS_NO_MATCH;
     /* A damaged HAS_JOURNAL bit must not route a journal to ext2. */
     if(!ext3 && rev && (le32(s+224) || le32(s+228))) return FS_NO_MATCH;
     if(ext3) {
@@ -110,11 +113,14 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
     if(v) {
         v->unit=unit;v->first=first;v->blocks=blocks;
         v->bpg=bpg;v->ipg=ipg;v->isize=isize;v->groups=groups;v->inodes=le32(s);
+        bool bootstrap=ext3 && (le32(s+96)&EXT_RECOVER) && !v->pending;
+        if(bootstrap && !v->writable) return FS_NO_MATCH;
         if(ext3) {
+            v->recover=bootstrap;
             for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
         } else if(!v->before && !discover(v,s,buf)) return FS_PROBE_ERROR;
         if(v->pending && !meta_read(v,1024,s,sizeof s)) return FS_PROBE_ERROR;
-        if(le16(s+58)!=1 || le32(s+232) || le32(s+12)>blocks) return FS_NO_MATCH;
+        if(le16(s+58)!=1 || le32(s+232) || (!bootstrap && le32(s+12)>blocks)) return FS_NO_MATCH;
         v->free=le32(s+12);
         v->types=le32(s+96)&2;
         v->unused=le32(s+16);
@@ -137,7 +143,7 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
             g->blocks=kmalloc(unit);g->inodes=kmalloc(unit);
             if(!g->blocks || !g->inodes || !read_block(v,bm,g->blocks) ||
                !read_block(v,im,g->inodes)) return FS_PROBE_ERROR;
-            if(v->writable || v->pending) {
+            if(!bootstrap && (v->writable || v->pending)) {
                 g->bm=bm;g->im=im;g->dirs=le16(desc+16);
                 g->allocated=kmalloc(unit);
                 if(!g->allocated) return FS_PROBE_ERROR;
@@ -156,7 +162,7 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
             for(unsigned k=0;k<span;k++) if(!take(g->blocks,table-start+k)) return FS_NO_MATCH;
             free+=le16(desc+12);
         }
-        if(free!=v->free) return FS_NO_MATCH;
+        if(!bootstrap && free!=v->free) return FS_NO_MATCH;
         if(le32(s+92)&16) {
             /* Resize inode 7 owns an additional double-indirect block. */
             uint8_t ptr[4];
@@ -236,24 +242,34 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
     return f;
 }
 
-static uint32_t be32(const uint8_t *p) {
-    return ((uint32_t)p[0]<<24) | ((uint32_t)p[1]<<16) | ((uint32_t)p[2]<<8) | p[3];
-}
-/* Consume the hidden journal's entire map before walking the visible tree.
- * A clean filesystem flag alone is insufficient. Never replay JBD here. */
-static bool clean_jbd(struct volume *v,uint8_t *buf) {
+/* Reserve the hidden journal before walking visible files. On recovery,
+ * verify the overlay preserves the same journal inode and block map. */
+static bool open_jbd(struct volume *v,uint8_t *buf) {
     struct inode *j=load_inode(v,8,true);
     if(!j) return false;
     bool ok=true;
     for(unsigned i=0;i<j->count;i++) if(!j->map[i]) ok=false;
-    if(ok) ok=read_block(v,j->map[0],buf) &&
-        be32(buf)==0xc03b3998u && be32(buf+4)==4 && be32(buf+12)==v->unit &&
-        be32(buf+16)==j->count && be32(buf+20)==1 && !be32(buf+28) &&
-        !be32(buf+32) && !be32(buf+36) && !be32(buf+40) && !be32(buf+44) &&
-        be32(buf+64)==1;
-    for(unsigned i=0;ok && i<16;i++) if(buf[48+i]!=v->uuid[i]) ok=false;
-    kfree(j);
-    return ok;
+    if(v->pending) {
+        ok=ok && j->count==v->journal->count;
+        for(unsigned i=0;ok && i<j->count;i++) if(j->map[i]!=v->journal->map[i]) ok=false;
+        unsigned offset=7*v->isize;
+        struct log_page *p=log_lookup(v,v->group[0].table+offset/v->unit);
+        if(p) for(unsigned k=offset%v->unit;k<offset%v->unit+v->isize;k++)
+            if(p->old[k]!=p->new[k]) ok=false;
+        kfree(j);
+        return ok;
+    }
+    v->journal=j;
+    if(!ok || !jbd_read(v,0,buf) || be32(buf)!=JBD_MAGIC || be32(buf+4)!=4 ||
+       be32(buf+12)!=v->unit || be32(buf+16)!=j->count || be32(buf+20)!=1 ||
+       be32(buf+32) || be32(buf+36) || be32(buf+40) || be32(buf+44) || be32(buf+64)!=1)
+        return false;
+    for(unsigned i=0;i<16;i++) if(buf[48+i]!=v->uuid[i]) return false;
+    v->sequence=be32(buf+24);
+    unsigned start=be32(buf+28);
+    if(!v->recover && start) return false;
+    if(!v->writable) { kfree(v->journal);v->journal=NULL;return true; }
+    return log_alloc(v) && (!v->recover || jbd_scan(v,start));
 }
 
 static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned type,
@@ -365,7 +381,7 @@ static void free_groups(struct volume *v) {
     kfree(v->group);v->group=NULL;
 }
 static void discard(struct volume *v) {
-    free_groups(v);kfree(v->log);
+    free_groups(v);kfree(v->log);kfree(v->journal);
     while(v->head) {
         struct entry *e=v->head;v->head=e->next;
         if(e->owner) kfree(e->inode);
@@ -382,8 +398,8 @@ static bool publish(struct volume *v) {
     }
     if(!vfs_reserve_nodes(v->nodes)) return false;
     if(v->pending) {
-        if(v->writable && !journal_apply(v)) return false;
-        console_printf("ext2: %s journal=%s\n",v->path,v->writable?"replayed":"pending-read-only");
+        if(v->writable && !(v->ext3?jbd_checkpoint(v):journal_apply(v))) return false;
+        console_printf("%s: %s journal=%s\n",v->ext3?"ext3":"ext2",v->path,v->writable?"replayed":"pending-read-only");
     }
     for(struct entry *e=v->head;e;e=e->next)
         if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
@@ -391,7 +407,6 @@ static bool publish(struct volume *v) {
     return true;
 }
 static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,bool ext3) {
-    if(ext3 && policy==FS_REQUIRE_WRITE) return false;
     if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
         return false;
     struct fs_scope scope;
@@ -405,9 +420,15 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
         ok=v->claim && buf && geometry(d,v,buf,ext3)==FS_MATCH &&
-           (!ext3 || clean_jbd(v,buf)) && walk(v,buf);
+           (!ext3 || open_jbd(v,buf));
+        if(ok && v->recover) {
+            free_groups(v);v->mapped=0;v->pending=true;
+            ok=geometry(d,v,buf,true)==FS_MATCH && open_jbd(v,buf);
+        }
+        if(ok) ok=walk(v,buf);
         if(ok && (v->writable || v->pending)) ok=admit_writes(v);
-        if(ok && v->pending) {
+        if(ok && v->pending && ext3) ok=checked_log(v);
+        if(ok && v->pending && !ext3) {
             struct volume old={.device=d,.log=v->log,.pending=true,.before=true};
             copy(old.path,path);
             ok=checked_log(v) && geometry(d,&old,buf,false)==FS_MATCH && walk(&old,buf) &&
@@ -474,5 +495,7 @@ const struct fs_driver ext2_driver={
 
 const struct fs_driver ext3_driver={
     .name="ext3",.filesystem=SRV_MOUNT_EXT3,.slots=SRV_MOUNT_VOLUME_MAX,
-    .volume=describe_ext3,.probe=probe_ext3,.mount=mount_ext3,.unmount=unmount_classic,.statfs=stat_classic
+    .volume=describe_ext3,.probe=probe_ext3,.mount=mount_ext3,.unmount=unmount_classic,.statfs=stat_classic,
+    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .replace=replace_ext2,.replace_empty_directory=true
 };

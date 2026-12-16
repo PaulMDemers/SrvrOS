@@ -74,7 +74,7 @@ static bool reserve_blocks(struct volume *v,unsigned *out,unsigned n) {
         struct group *g=v->group+i;
         if(!g->free) continue;
         for(unsigned k=0;k<group_size(v,i) && n;k++) if(!bit(g->allocated,k)) {
-            if(probe_block(v,v->first+i*v->bpg+k)) continue;
+            if(!v->ext3 && probe_block(v,v->first+i*v->bpg+k)) continue;
             g->allocated[k/8]|=1u<<(k%8);
             g->changed=true;g->free--;v->free--;
             *out++=v->first+i*v->bpg+k;n--;

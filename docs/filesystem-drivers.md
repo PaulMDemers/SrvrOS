@@ -178,7 +178,7 @@ tools/host-env.sh make build/userspace/test_ext2_rename_guest.elf build/tests/ex
 tools/host-env.sh python3 tools/ext2_volume_smoke.py
 ```
 
-## Read-only ext3 media
+## Ext3 media
 
 Use automatic detection with `mount usb0 /vol` or select ext3 explicitly.
 
@@ -190,12 +190,44 @@ unmount /vol
 ```
 
 Normal and removable mounts always report `type=ext3 mode=ro`.
-The mount snapshot uses `SRV_MOUNT_EXT3` and `SRV_MOUNT_READONLY`.
-Writable requests fail even on a write-enabled device. There is no journal
-replay, repair or writeback. A volume that needs recovery must be recovered
-elsewhere and cleanly unmounted before SrvrOS can read it.
+They never replay or clear a journal. If the volume needs recovery,
+they refuse the mount. The mount snapshot uses `SRV_MOUNT_EXT3` and
+sets `SRV_MOUNT_READONLY` for read-only mounts.
 
-The driver accepts clean revision 1 filesystems using classic block maps
+### Opt-in writes and recovery
+
+On a write-enabled device use an explicit writable mount to allow
+recovery and mutation. This may change the disk during the mount.
+
+```text
+mount -w ext3 usb0 /vol
+write /vol/Note.txt hello
+sync
+unmount /vol
+```
+
+The ext2 writable admission and file operation limits apply, including
+whole-file replacement, directory moves and replacement renames.
+The driver journals metadata in the existing internal journal. It uses
+fresh blocks for new contents, indirect blocks and directory growth.
+It flushes these and the journal images before activating the log,
+then flushes the commit before writing any metadata to its final location.
+It flushes those writes before retiring the transaction and clearing
+the filesystem recovery flag. A failed operation can be committed even
+if the caller did not receive success. Unmount and recover before retrying.
+
+When recovery is required, the driver reads the transaction into memory.
+It validates the resulting allocation counts, journal map, metadata
+targets and directory tree before writing. An empty journal or a prepared
+transaction with a zero commit slot leaves the existing tree in place.
+A committed transaction is reapplied in full. Recovery can be interrupted
+and repeated. The console reports `journal=replayed` after successful
+recovery. If recovery is refused, preserve a copy and use an ext3-aware
+offline recovery tool. SrvrOS does not perform general filesystem repair.
+
+### Supported ext3 layout
+
+The driver accepts revision 1 filesystems using classic block maps
 and 1, 2 or 4 KiB blocks. It shares the ext2 reader's file types, name
 rules, size limits and four-volume budget. The hidden journal counts
 toward the mapped block limit. Its data and indirect blocks are checked
@@ -206,14 +238,22 @@ The supported [journal format](https://docs.kernel.org/filesystems/ext4/journal.
 is an internal JBD v2 superblock on inode 8, with a matching UUID and
 block size, a single user, first log block 1 and no optional journal
 features. The journal must contain at least 1,024 blocks without holes
-and fit through double indirection. A nonzero log start or journal error,
-pending orphan list, recovery flag, external journal, extents or unsupported
-features prevent admission.
+and fit through double indirection. Journal errors, pending orphan
+lists, external journals, extents and unsupported features prevent admission.
 
-Run `tools/host-env.sh make test-ext3` with e2fsprogs installed. With a
-staged ISO tree, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`
-checks clean and recovery-required USB images in QEMU and verifies that
-both disk hashes stay unchanged.
+Recovery supports one outstanding transaction with one descriptor and
+up to 80 distinct metadata blocks. It supports 32-bit tags, escaped magic
+values and wraparound. Multiple transactions, revoke records, journaled
+file data and optional checksums are unsupported. This classic journal
+format has no integrity checksum. Use trusted, exclusively owned media
+with reliable flushes and atomic writes of the sectors containing the
+journal header, commit header and recovery flag.
+
+Run `tools/host-env.sh make test-ext3 test-ext3-write` with e2fsprogs
+installed. These tests exercise interrupted writes and replay and exchange
+journal records with `debugfs` and `e2fsck`. With a staged ISO tree and
+the host test binary built, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`
+checks read-only disk hashes, recovery, writes and remounts in QEMU.
 
 ## FAT media
 

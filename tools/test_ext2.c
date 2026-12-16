@@ -31,8 +31,8 @@ int main(int argc,char **argv) {
     assert(fs_probe(&d)==driver);
     assert(!fs_mount_request(ext3?"ext2":"ext3","/vol",&d));
     if(ext3) {
-        assert(!driver->write && !driver->rename && !driver->unlink && !driver->mkdir && !driver->replace);
-        assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+        assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+        assert(fs_is_writable("/vol") && fs_unmount("/vol"));
         assert(!fs_mount_block(fs_driver_named("ext2"),"/vol",&d,FS_REQUIRE_WRITE));
         retired(&d,base);
     }
