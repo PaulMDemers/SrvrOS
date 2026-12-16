@@ -2310,3 +2310,25 @@ To distinguish time-dependent changes from changes associated with the
 audit, compare repeated time-stamped idle reads across a matched quiet
 interval and the completion audit under the same bounded wake budget.
 Keep the wake release and DMA exit checks independent of the result.
+
+### Time-matched MSG_IDLE observations
+
+The automatic image records three sets of five sequential reads during
+the completion census, just before the first engine group and after the
+context reads of each pass. Each set has start and end timestamps in
+microseconds relative to the existing wake lease. After the second
+traffic packet, the same lease covers a second series at the measured
+offsets. This quiet interval omits the completion census. Wake, device,
+firmware and mapping guards remain active. Output is deferred until
+after the release attempt.
+
+The audit span must fit 40 ms. The quiet interval can start only within
+150 ms of wake, with a spin cap, a 200 ms sampling deadline and the
+existing 300 ms total wake limit. No extra wake request is issued.
+Use `tools/intel_display_capture.py --pro121 --require-timeline --release RELEASE --log LOG`.
+The strict comparison requires all six sets, a verified release and
+quiet sample starts no more than 1 ms late relative to the first point
+in each series. Inspect `engine_timeline` for actual offsets, individual
+engine states and changes between adjacent samples. The two windows are
+ordered, so elapsed time, sampling activity and firmware remain possible
+confounders. Neither outcome grants permission to modify GPU mappings.

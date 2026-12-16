@@ -3,6 +3,9 @@
 static bool p121_completion_group(void *ctx,unsigned e,uint32_t *out) {
     struct p121_wake *w=ctx;
     if(e>=INTEL_ENGINE_COUNT || !intel_gt_access_check(&w->lease))return false;
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!e && !w->completion.groups && !p121_stamp(w,0))return false;
+#endif
     for(unsigned i=0;i<INTEL_ENGINE_WORDS;i++)
         out[i]=p121_load(P_ENGINE+e,intel_engine_offsets[i]);
     out[6]=p121_load(P_ENGINE+e,0x2d0);
@@ -15,6 +18,9 @@ static bool p121_context(void *ctx,uint32_t *out) {
     if(n>=2 || !intel_gt_access_check(&w->lease))return false;
     for(unsigned i=0;i<INTEL_COMPLETION_CONTEXT;i++)
         out[i]=p121_load(P_ENGINE+(i<3?0:4),intel_completion_context[i]);
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!p121_stamp(w,n+1))return false;
+#endif
     return intel_gt_access_check(&w->lease);
 }
 static bool p121_readers(struct p121_wake *w,unsigned n) {

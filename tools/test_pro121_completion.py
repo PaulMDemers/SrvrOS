@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 from hardware_boot import limine_config
-from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic
+from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline
 
 
 class ProCompletion(unittest.TestCase):
@@ -29,6 +29,10 @@ class ProCompletion(unittest.TestCase):
                 self.assertEqual(result['mismatch'], 1 if case else 0)
                 self.assertFalse(result['mapping_allowed'] or result['invalidation_issued'])
 
+                trace=pro121_timeline(text,pro121_wake(text),result)
+                self.assertTrue(trace['timing_matched'])
+                self.assertFalse(trace['mapping_allowed'])
+                self.assertEqual(trace['engine_ack_open'],case==13)
                 traffic=pro121_traffic(text)
                 self.assertTrue(traffic['stable'])
                 self.assertFalse(traffic['traffic_held'] or traffic['mapping_allowed'])
@@ -83,3 +87,32 @@ class ProCompletion(unittest.TestCase):
             self.assertFalse(result['idle_message_only'] or result['stable'])
             self.assertEqual(result['engine_ack_stable'],mask not in (16,32))
             self.assertFalse(result['mapping_allowed'] or result['traffic_held'])
+
+    def test_timeline(self):
+        def parse(starts,edit=None):
+            rows=['pro121-time: samples=6 complete=1']
+            for i,t in enumerate(starts):
+                value=31 if i!=1 else 16
+                rows.append(f'pro121-time: window={i//3} point={i%3} start_us={t} end_us={t+2} idle={value},31,31,31,31')
+            log='\n'.join(rows)
+            if edit:
+                log=log.replace(*edit,1)
+            return pro121_timeline(log,dict(elapsed_us=100000),dict(elapsed_us=30000))
+
+        times=[1000,11000,21000,40000,50400,60500]
+        result=parse(times)
+        self.assertTrue(result['timing_matched'])
+        self.assertEqual(result['quiet_lag_us'],[0,400,500])
+        self.assertEqual(result['audit_xor'],[[15,0,0,0,0]]*2)
+        self.assertEqual(result['quiet_xor'],[[0]*5]*2)
+        self.assertFalse(parse(times[:-1]+[61001])['timing_matched'])
+        self.assertFalse(parse(times,('idle=31','idle=63'))['engine_ack_open'])
+        for bad in (times[:-1],times[:-1]+[59999],times[:-1]+[100000],
+                    [1000,11000,31002,40000,50400,70600]):
+            with self.assertRaises(ValueError):
+                parse(bad)
+        for edit in [('complete=1','complete=0'),('point=1','point=0'),
+                     ('idle=31','idle=4294967295'),('end_us=1002','end_us=999'),
+                     ('start_us=11000','start_us=1002')]:
+            with self.assertRaises(ValueError):
+                parse(times,edit)

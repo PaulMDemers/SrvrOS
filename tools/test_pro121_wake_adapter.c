@@ -46,6 +46,7 @@ static void mock_printf(const char *fmt,...) {
 volatile struct limine_bootloader_info_request bootloader_info_request;
 volatile struct limine_executable_cmdline_request executable_cmdline_request;
 #define pci_read_config32(gpu,reg) ((reg)==0xa4?0x03060013u:fault_case==13?256u:0u)
+#define SRVROS_PRO121_TIMELINE
 #include "../kernel/src/drivers/pro121_wake.inc"
 _Static_assert(P121_SA_STATUS==INTEL_GGTT_INVALIDATE_REGISTER,"wrong System Agent offset");
 
@@ -136,6 +137,7 @@ int main(int argc,char **argv) {
             assert(w.maps==16 && w.released && w.lease.writes==3 && w.phase==8);
             assert(fault_case==8?!w.observed:(w.observed && w.engines.reads==60));
             if(!fault_case || fault_case==13) {
+                assert(w.quiet_complete && w.stamps==6);
                 assert(w.packets==2 && w.completion.complete && w.completion.reads==92 && w.readers.samples==2);
                 assert(p121_pa(&w,P_TLB)==0xc0004000 && p121_pa(&w,P_SA)==0xc0101000);
                 assert(p121_pa(&w,P_PIPE+2)==0xc0072000);

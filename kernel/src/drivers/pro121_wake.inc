@@ -21,10 +21,18 @@ struct p121_readers {
     uint32_t plane[2][3][INTEL_READER_WORDS],tp[2],sa[2];
     unsigned samples,primary,cursor,sprite,mismatch,changed,drift;
 };
+#ifdef SRVROS_PRO121_AUTO
+#define SRVROS_PRO121_TIMELINE
+#endif
 #define P121_PACKET_WORDS 23u
 struct p121_wake {
     uint32_t packet[2][P121_PACKET_WORDS];
     unsigned packets;
+#ifdef SRVROS_PRO121_TIMELINE
+    struct p121_stamp {uint64_t start,end;uint32_t word[5];} timeline[6];
+    unsigned stamps;
+    bool quiet_complete;
+#endif
     struct intel_completion_result completion;
     struct p121_readers readers;
     struct pro121_gt *g;
@@ -119,6 +127,9 @@ static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
     for(unsigned i=0;i<INTEL_ENGINE_WORDS;i++)words[i]=p121_load(P_ENGINE+e,intel_engine_offsets[i]);
     return intel_gt_access_check(&w->lease);
 }
+#ifdef SRVROS_PRO121_TIMELINE
+#include "pro121_timeline.inc"
+#endif
 #include "pro121_completion.inc"
 #include "pro121_traffic.inc"
 static bool p121_loader(void) {
@@ -166,7 +177,11 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
         (struct intel_engine_io){w,p121_held,p121_queue,now});
     if(w->observed && p121_packet(w,0)) {
         p121_completion(w);
-        if(w->readers.samples==2)(void)p121_packet(w,1);
+        if(w->readers.samples==2 && p121_packet(w,1)) {
+#ifdef SRVROS_PRO121_TIMELINE
+            p121_quiet(w);
+#endif
+        }
     }
     w->phase=7;
     if(intel_gt_access_close(&w->lease) && w->lease.writes==3 && p121_held(w) &&
@@ -203,4 +218,7 @@ static void p121_report_wake(const struct p121_wake *w) {
     }
     p121_completion_report(w);
     p121_packet_report(w);
+#ifdef SRVROS_PRO121_TIMELINE
+    p121_timeline_report(w);
+#endif
 }

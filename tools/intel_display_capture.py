@@ -594,7 +594,7 @@ def pro121_idle_messages(words):
                  primary_gate_allowed=bool(word & 4),
                  secondary_gate_allowed=bool(word & 8) if i==0 else None,
                  go_ack=bool(word & 16), flush_block_ack=bool(word & 32))
-            for i,(name,word) in enumerate(zip(('CS','VCS0','VCS1','BCS','VECS'),words[3:8]))]
+            for i,(name,word) in enumerate(zip(('CS','VCS0','VCS1','BCS','VECS'),words))]
 
 
 def pro121_traffic(text):
@@ -615,7 +615,7 @@ def pro121_traffic(text):
         arbiter=all((v[i]&0x5f)==0x5f for i in (0,1,20,21))
         engines=all((x&0x30)==0x10 for x in v[3:8])
         widi=bool(v[8]&v[10]&0x10)
-        samples.append(dict(raw=v, idle_messages=pro121_idle_messages(v), reset_overlap=reset, arbiter_open=arbiter, engines_open=engines,
+        samples.append(dict(raw=v, idle_messages=pro121_idle_messages(v[3:8]), reset_overlap=reset, arbiter_open=arbiter, engines_open=engines,
                             widi_open=widi, l3_quiet=not (v[9]&3), gam_idle=bool(v[15]&1),
                             media_outstanding=[(x>>16)&255 for x in v[11:15]],
                             slice_mask=(v[16]>>25)&7, powered_mask=v[17]&7,
@@ -630,6 +630,41 @@ def pro121_traffic(text):
                 engine_ack_stable=all(not (x&0x30) for x in delta[3:8]),
                 traffic_held=False,
                 memory_retired=False,invalidation_issued=False,mapping_allowed=False)
+
+
+def pro121_timeline(text, wake, retirement):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-time:')]
+    if len(rows)!=7 or rows[0]!='pro121-time: samples=6 complete=1':
+        raise ValueError('missing or incomplete Pro engine timeline')
+    windows=[[],[]]
+    last=0
+    for k,line in enumerate(rows[1:]):
+        window,point=divmod(k,3)
+        pattern=(rf'pro121-time: window={window} point={point} start_us=(\d+) end_us=(\d+) idle='
+                 + ','.join([r'(\d+)']*5))
+        match=re.fullmatch(pattern,line)
+        if not match:
+            raise ValueError('invalid Pro engine sample order or width')
+        start,end,*words=map(int,match.groups())
+        if (not last<start<=end<=wake['elapsed_us'] or start>200000 or end-start>1000
+                or any(word>=0xffffffff for word in words)):
+            raise ValueError('invalid Pro engine timestamp or read')
+        last=end
+        windows[window].append(dict(start_us=start,end_us=end,raw=words,
+                                    engines=pro121_idle_messages(words)))
+    audit,quiet=windows
+    offsets=[[s['start_us']-w[0]['start_us'] for s in w] for w in windows]
+    if offsets[0][2]>40000 or audit[-1]['end_us']-audit[0]['start_us']>retirement['elapsed_us']:
+        raise ValueError('engine timeline exceeds completion interval')
+    lag=[q-a for a,q in zip(*offsets)]
+    if min(lag)<0:
+        raise ValueError('quiet sample precedes target')
+    def changes(w):
+        return [[x^y for x,y in zip(a['raw'],b['raw'])] for a,b in zip(w,w[1:])]
+    return dict(audit=audit,quiet=quiet,audit_xor=changes(audit),quiet_xor=changes(quiet),
+                offsets_us=offsets,quiet_lag_us=lag,timing_matched=max(lag)<=1000,
+                engine_ack_open=all((x&0x30)==0x10 for w in windows for s in w for x in s['raw']),
+                mapping_allowed=False)
 
 
 def pro121_retirement(text, wake):
@@ -699,7 +734,7 @@ def pro121_wake(text):
 
 
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -718,7 +753,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
     auto='srvros.pro121-cycle=auto' in cmd
-    traffic=auto or require_traffic or "pro121-traffic:" in text
+    timeline=require_timeline or "pro121-time:" in text
+    traffic=timeline or auto or require_traffic or "pro121-traffic:" in text
     retirement=traffic or require_retirement or "pro121-retire:" in text
     wake=retirement or require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
     if wake:
@@ -766,6 +802,13 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['retirement_observation']=pro121_retirement(text,result['wake'])
     if traffic:
         result['traffic_observation']=pro121_traffic(text)
+    if timeline:
+        if not auto:
+            raise ValueError('unexpected timeline outside automatic Pro trial')
+        comparison=pro121_timeline(text,result['wake'],result['retirement_observation'])
+        if require_timeline and not comparison['timing_matched']:
+            raise ValueError('quiet interval missed the 1 ms comparison tolerance')
+        result['engine_timeline']=comparison
     return result
 
 
@@ -1218,6 +1261,7 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-timeline',action='store_true',help='require matched Pro audit and quiet samples')
     parser.add_argument('--require-traffic',action='store_true',help='require both read-only Pro traffic samples')
     parser.add_argument('--require-retirement',action='store_true',help='require Pro reader and TLB observations, without ownership')
     parser.add_argument('--require-wake',action='store_true',help='require clean Pro wake release and both engine samples')
@@ -1229,11 +1273,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')
