@@ -2865,14 +2865,16 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     pro_ecam = os.environ.get("SRVROS_PRO112_ECAM") == "1"
+    pro_window = os.environ.get("SRVROS_PRO112_WINDOW") == "1"
     pro_alias = os.environ.get("SRVROS_PRO112_ALIAS") == "1"
     pro_display = os.environ.get("SRVROS_PRO112_DISPLAY") == "1"
-    if pro_alias or pro_ecam or pro_display:
-        if sum((pro_alias, pro_ecam, pro_display)) != 1:
+    if pro_window or pro_alias or pro_ecam or pro_display:
+        if sum((pro_window, pro_alias, pro_ecam, pro_display)) != 1:
             raise ValueError("Choose one Pro11,2 diagnostic")
         if not desktop_retina or version != f"ram-usb-v1-retina-desktop-{desktop_volume}":
             raise ValueError("Pro11,2 display observation requires the dedicated Retina trial")
-        image = "pro112-alias" if pro_alias else "pro112-ecam" if pro_ecam else "pro112-display"
+        image = ("pro112-window" if pro_window else "pro112-alias" if pro_alias else
+                 "pro112-ecam" if pro_ecam else "pro112-display")
         sources["srvros.elf"] = ROOT / "build" / image / "srvros.elf"
     elif ap_platform_audit and version == "ram-usb-v1-ap-platform-laptop-probe-6ada85bb":
         sources["srvros.elf"] = ROOT / "build/air71-platform/srvros.elf"

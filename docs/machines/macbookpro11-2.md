@@ -698,6 +698,18 @@ invalidation and both frees before continuing. No register access.
 A failed or uncertain cleanup must halt before USB. Preserve earlier
 images and the Air's smaller receipt limits.
 
+Build with `make test-pro112-window build/pro112-window/srvros.elf` and
+qualify with `SRVROS_PRO112_WINDOW=1 tools/trial qualify retina --uuid 0e535900`.
+Only this private kernel attempts the temporary 4 KiB supervisor RO/NX
+PAT3 mapping of 0xfed90000. It rejects a shared parent and reserves
+time for cleanup before publication within the 100 ms limit. No
+register sampler is linked. Photograph any `WINDOW BOOT HALTED` or
+`ECAM BOOT HALTED` screen and restart into Ubuntu without retrying.
+Preserve window.log with the other five logs. Run
+`python3 tools/pro112_window.py SESSION_DIRECTORY` to check the Pro
+receipt against the earlier ECAM, graph, firmware and cache samples.
+A retired window alone cannot establish translation state or GPU ownership.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

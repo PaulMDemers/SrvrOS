@@ -1163,6 +1163,30 @@ build/tests/pro112-alias$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/d
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -DSRVROS_HAC_HOST_TEST -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ALIAS -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+# Private lifetime-only test. Never link the register sampler.
+PRO112_WINDOW_FLAGS := -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_WINDOW
+PRO112_WINDOW_OBJ := $(addprefix build/pro112-window/,main.o workspace_log.o vmm.o window-gate.o window-report.o)
+build/pro112-window/main.o: kernel/src/main.c
+build/pro112-window/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-window/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_window.inc
+build/pro112-window/vmm.o: CFLAGS += -DSRVROS_AIR61_WINDOW
+build/pro112-window/window-gate.o: kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-window/window-report.o: kernel/diagnostics/air61_window_report.c
+$(PRO112_WINDOW_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_WINDOW_FLAGS) -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_WINDOW_OBJ:.o=.d)
+build/pro112-window/srvros.elf: $(PRO112_WINDOW_OBJ) $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-pro112-window
+test-core: test-pro112-window
+test-pro112-window: build/tests/pro112-window$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_window.py
+build/tests/pro112-window$(HOST_EXE): tools/test_air61_window_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_ecam_report.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(PRO112_WINDOW_FLAGS) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
 PRO81_BASE := $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/pro81_display_probe.c.o,$(KERNEL_OBJ))
 PRO81_DIRS := build/pro81-own build/pro81-flip build/pro81-wake build/pro81-ring build/pro81-present build/pro81-motion build/pro81-desktop

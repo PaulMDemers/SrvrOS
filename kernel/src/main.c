@@ -3122,6 +3122,13 @@ void kmain(void) {
         bool captured=timer_reference_ready() && haswell_cache_context_run();
 #endif
         console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
+#ifdef SRVROS_PRO112_WINDOW
+        /* Sole pre-display owner, before USB/user roots. The window gate
+         * repeats admission with IRQs masked and retires without a load. */
+        bool retired=captured && haswell_air61_window_run();
+        console_printf("pro112-window: attempted=%u retired=%u target_reads=0 target_writes=0\n",
+            (uint64_t)captured,(uint64_t)retired);
+#endif
         extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
         if (!pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
             boot_set_framebuffer_quiet(false);
