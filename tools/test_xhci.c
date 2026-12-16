@@ -1209,7 +1209,32 @@ static void test_pro121_trackpad(void) {
     puts("pro121-trackpad: PASS mode gating, keyboard selection, Type 4 drag, lift and two-finger scroll");
 }
 
+static void test_pro112_trial_input(void) {
+    bool pointer=trackpad_pointer_enabled,gestures=trackpad_gestures;
+    reset_test();
+    xhci_set_trackpad_pointer(true);
+    xhci_set_trackpad_gestures(true);
+    struct xhci_device *d=&xhci.devices[0];
+    *d=(struct xhci_device){.present=true,.addressed=true,.port_id=12,.slot_id=7,
+        .vendor_id=0x05ac,.product_id=0x0262,.control_failed=true};
+    assert(!xhci_pro112_trial_input_ready());
+    d->control_failed=false;d->configured=true;d->hid_keyboard=true;
+    d->interrupt_ready=true;d->interrupt_dci=7;
+    assert(!xhci_pro112_trial_input_ready());
+    d->trackpad=(struct xhci_trackpad_endpoint){.ready=true,.candidate=true,.dci=3,.report_type=2};
+    assert(xhci_pro112_trial_input_ready());
+    d->interrupt_failed=true;assert(!xhci_pro112_trial_input_ready());d->interrupt_failed=false;
+    d->removed=true;assert(!xhci_pro112_trial_input_ready());d->removed=false;
+    d->trackpad.ready=false;xhci.devices[1]=*d;xhci.devices[1].trackpad.ready=true;
+    xhci.devices[1].port_id=3;
+    assert(!xhci_pro112_trial_input_ready());
+    xhci_set_trackpad_pointer(pointer);
+    xhci_set_trackpad_gestures(gestures);
+    reset_test();
+}
+
 static void test_pro_trackpad(const char *fixture) {
+    test_pro112_trial_input();
     reset_test();
     uint8_t descriptor[4096]={0},input[4096]={0},output[4096]={0};
     FILE *file=fopen(fixture,"rb");assert(file && fread(descriptor,1,84,file)==84);fclose(file);

@@ -1936,6 +1936,10 @@ static bool wait_transfer_completion(struct xhci_device *d,uint64_t *completion_
         if(result) {
             xhci.transfer_events++;xhci.last_completion_code=d->control_completion;
             xhci.last_slot_id=d->slot_id;
+            if(result<0 && d->vendor_id==0x05ac && d->product_id==0x0262 && !d->configured)
+                console_printf("xhci: topcase EP0 slot=%u port=%u stage=%s cc=%u short=%u residual=%u\n",
+                    (uint64_t)d->slot_id,(uint64_t)d->port_id,d->stage?d->stage:"unknown",
+                    (uint64_t)d->control_completion,(uint64_t)d->control_short,(uint64_t)(event.status&0xffffff));
             if(completion_out)*completion_out=d->control_completion;
             return result>0;
         }
@@ -4648,6 +4652,10 @@ static bool read_device_descriptors(struct xhci_device *device,uint16_t *config_
         ((uint16_t)device->descriptor_buffer[3] << 8);
     if (total_length < 9 || total_length > PMM_FRAME_SIZE) return false;
     if (!get_descriptor(device, USB_DESC_CONFIGURATION, 0, 0, total_length)) {
+        if(device->vendor_id==0x05ac && device->product_id==0x0262)
+            console_printf("xhci: topcase config bytes=%u removed=%u pending=%u short=%u\n",
+                (uint64_t)total_length,(uint64_t)device->removed,(uint64_t)device->control_pending,
+                (uint64_t)device->control_short);
         console_printf("xhci: slot=%u config descriptor failed\n", (uint64_t)device->slot_id);
         return false;
     }
@@ -5034,6 +5042,26 @@ void xhci_init(void) {
 
 bool xhci_is_present(void) {
     return xhci.present;
+}
+
+/* A Bluetooth mouse or an external keyboard cannot establish that the
+ * integrated Pro11,2 top case was configured. Snapshot one slot atomically. */
+bool xhci_pro112_trial_input_ready(void) {
+    uint64_t flags=event_irq_save();
+    bool ready=false;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        const struct xhci_device *d=&xhci.devices[i];
+        if(!d->present || d->port_id!=12 || d->parent_slot_id ||
+           d->vendor_id!=0x05ac || d->product_id!=0x0262)continue;
+        ready=!xhci.stopping && d->addressed && d->configured && !d->removed &&
+            !d->retiring && !d->slot_disabled && !d->ep0_quarantined && !d->control_failed &&
+            d->hid_keyboard && d->interrupt_dci==7 && d->interrupt_ready && !d->interrupt_failed &&
+            d->trackpad.candidate && d->trackpad.ready && d->trackpad.dci==3 &&
+            d->trackpad.report_type==2 && trackpad_pointer_enabled && trackpad_gestures;
+        break;
+    }
+    event_irq_restore(flags);
+    return ready;
 }
 
 uint64_t xhci_keyboard_count(void) {

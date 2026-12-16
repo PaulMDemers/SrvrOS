@@ -1275,11 +1275,21 @@ static void retina_desktop_trial(const char *cmdline) {
     } else {
         const char *args = sound_trial ? "--sound-trial --scale=2" :
             cmdline_has_token(cmdline,"srvros.retina-screenshot=1") ? "--retina-screenshot" : "--retina-trial";
+        bool launch=true;
+#ifdef SRVROS_PRO112_SERIES
+        extern bool xhci_pro112_trial_input_ready(void);
+        if(display_profile_is_pro112_board() && !sound_trial) {
+            launch=xhci_pro112_trial_input_ready();
+            console_printf("pro112-input: topcase_ready=%u launch=%u\n",(uint64_t)launch,(uint64_t)launch);
+            if(!launch)console_write("retina-trial: built-in input unavailable; desktop skipped\n");
+        }
+#endif
 #ifdef SRVROS_PRO112_DISPLAY
         pro112_hold_check(false);
-        pro112_shadow_start(framebuffer_request.response);
+        /* A skipped desktop cannot consume the presentation handoff. */
+        if(launch)pro112_shadow_start(framebuffer_request.response);
 #endif
-        bool returned = process_run_elf_args("/fat/bin/deskd", args);
+        bool returned = launch && process_run_elf_args("/fat/bin/deskd", args);
 #ifdef SRVROS_PRO112_DISPLAY
         /* Drain the periodic reader before clearing or releasing its RAM. */
         hold_clean=workspace_log_quiesce(10000) && pro112_shadow_stop() && pro112_hold_finish(returned);
