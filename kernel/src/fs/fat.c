@@ -24,7 +24,9 @@ struct entry {
     const struct entry *parent;
     uint64_t slot;
     uint8_t raw[32];
-    bool directory,lfn;
+    bool directory;
+    unsigned lfn,scanned;
+    uint64_t fragments[20];
     char path[];
 };
 struct volume {
@@ -35,6 +37,7 @@ struct volume {
     unsigned bits,nodes,files,free,active,spare_slots;
     bool ready,writable,failed;
     uint8_t *table,*seen,*changed;
+    uint8_t label[11];
     struct entry *head,*tail;
     char path[sizeof(((struct fs_info *)0)->mountpoint)];
 };
@@ -153,22 +156,27 @@ static bool same_name(const char *a,const char *b) {
 struct long_name {
     uint16_t chars[260];
     unsigned left,slots,sum;
+    uint64_t offsets[20];
 };
-static void fragment(struct long_name *l,const uint8_t *d) {
-    static const unsigned positions[]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+static const unsigned positions[]={1,3,5,7,9,14,16,18,20,22,24,28,30};
+static void fragment(struct long_name *l,const uint8_t *d,uint64_t pos) {
     unsigned n=d[0]&63;
     if(d[0]&64) { l->slots=l->left=n;l->sum=d[13]; }
     if((d[0]&128) || !n || n>20 || n!=l->left || d[13]!=l->sum || d[12] || le16(d+26)) {
         l->slots=l->left=0;return;
     }
+    l->offsets[l->slots-n]=pos;
     l->left--;
     for(unsigned i=0;i<13;i++) l->chars[(n-1)*13+i]=le16(d+positions[i]);
 }
-static bool decode_long(const struct long_name *l,const uint8_t *d,char *out) {
-    if(!l->slots || l->left) return false;
+static uint8_t alias_sum(const uint8_t *d) {
     uint8_t sum=0;
     for(unsigned i=0;i<11;i++) sum=((sum>>1)|(sum<<7))+d[i];
-    if(sum!=l->sum) return false;
+    return sum;
+}
+static bool decode_long(const struct long_name *l,const uint8_t *d,char *out) {
+    if(!l->slots || l->left) return false;
+    if(alias_sum(d)!=l->sum) return false;
     unsigned n=0;
     for(unsigned i=0;i<13*l->slots;i++) {
         unsigned c=l->chars[i];
@@ -216,7 +224,7 @@ static bool add(struct volume *v,const struct entry *parent,const char *name,
                 bool directory,uint32_t first,uint32_t size) {
     unsigned prefix=parent?length(parent->path)+1:0,n=prefix+length(name);
     if(n>=SRV_PATH_MAX || v->nodes>=NODE_LIMIT || (directory && size)) return false;
-    struct entry *e=kmalloc(sizeof(*e)+n+1);
+    struct entry *e=kmalloc(sizeof(*e)+(v->writable?SRV_PATH_MAX:n+1));
     if(!e) return false;
     *e=(struct entry){.volume=v,.parent=parent,.first=first,.size=size,.directory=directory};
     if(parent) { copy(e->path,parent->path);e->path[prefix-1]='/'; }
@@ -232,7 +240,7 @@ static bool add(struct volume *v,const struct entry *parent,const char *name,
     return true;
 }
 
-static bool scan_directory(struct volume *v,const struct entry *dir,uint8_t *buf,unsigned *budget) {
+static bool scan_directory(struct volume *v,struct entry *dir,uint8_t *buf,unsigned *budget) {
     struct long_name l={0};
     char name[SRV_NAME_MAX+1];
     unsigned c=dir->first;
@@ -245,17 +253,21 @@ static bool scan_directory(struct volume *v,const struct entry *dir,uint8_t *buf
             for(unsigned i=0;i<n;i+=32) {
                 uint8_t *d=buf+i;
                 if(!*budget) return false;
-                (*budget)--;
+                (*budget)--;dir->scanned++;
+                if(v->writable && dir->parent && pos==offset(v,dir->first) && i<64) {
+                    if(d[0]!='.' || d[1]!=(i?'.':' ') || d[2]!=' ' ||
+                       !(d[11]&16) || (d[11]&8)) return false;
+                }
                 if(v->writable && l.slots && (!d[0] || d[0]==0xe5 ||
                    (d[11]==15 && (d[0]&64)))) return false;
                 if(!d[0]) return true;
                 if(d[0]==0xe5) { l.slots=l.left=0;continue; }
                 if(d[11]==15) {
-                    fragment(&l,d);
+                    fragment(&l,d,pos+i);
                     if(v->writable && !l.slots) return false;
                     continue;
                 }
-                bool has_lfn=l.slots!=0;
+                unsigned has_lfn=l.slots;
                 bool long_ok=decode_long(&l,d,name);
                 if(v->writable && has_lfn && !long_ok) return false;
                 l.slots=l.left=0;
@@ -264,13 +276,15 @@ static bool scan_directory(struct volume *v,const struct entry *dir,uint8_t *buf
                 if(v->writable && (d[11]&0xc0)) return false;
                 if(d[11]&8) {
                     if(v->writable && (dir->parent || has_lfn || (d[11]&16) ||
-                                       first || le32(d+28))) return false;
+                                       first || le32(d+28) || v->label[0])) return false;
+                    for(unsigned j=0;j<11;j++) v->label[j]=d[j];
                     continue;
                 }
                 if(d[0]=='.' && (d[1]==' ' || (d[1]=='.' && d[2]==' '))) {
                     if(v->writable) {
                         if(!dir->parent || has_lfn || !(d[11]&16) || le32(d+28)) return false;
                         unsigned up=dir->parent->parent?dir->parent->first:0;
+                        if(pos+i!=offset(v,dir->first)+(d[1]=='.'?32:0)) return false;
                         if(first!=(d[1]=='.'?up:dir->first)) return false;
                         for(unsigned j=2;j<11;j++) if(d[j]!=' ') return false;
                     }
@@ -279,7 +293,8 @@ static bool scan_directory(struct volume *v,const struct entry *dir,uint8_t *buf
                 if(!long_ok && !short_name(d,name)) return false;
                 if(!add(v,dir,name,(d[11]&16)!=0,first,le32(d+28))) return false;
                 v->tail->slot=pos+i;
-                v->tail->lfn=long_ok;
+                v->tail->lfn=long_ok?has_lfn:0;
+                for(unsigned j=0;j<v->tail->lfn;j++) v->tail->fragments[j]=l.offsets[j];
                 for(unsigned j=0;j<32;j++) v->tail->raw[j]=d[j];
             }
             remaining-=n;pos+=n;
@@ -433,7 +448,7 @@ static enum fs_probe_result identify(unsigned bits,struct block_device *d) {
     const struct fs_driver fat##N##_driver={ \
         .name="fat" #N,.filesystem=SRV_MOUNT_FAT##N,.slots=SRV_MOUNT_VOLUME_MAX, \
         .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat, \
-        .write=write_fat,.unlink=unlink_fat \
+        .write=write_fat,.unlink=unlink_fat,.mkdir=mkdir_fat,.rmdir=rmdir_fat,.rename=rename_fat \
     }
 FAT_DRIVER(12);
 FAT_DRIVER(16);

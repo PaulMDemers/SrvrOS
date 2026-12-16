@@ -8,21 +8,29 @@ static const uint8_t update[]="replacement payload";
 static void exercise(struct block_device *d,const struct fs_driver *driver) {
     struct fs_info before,after;
     assert(fs_statfs("/vol",&before) && before.blocks_free==before.blocks_available);
-    assert(!fs_create_directory("/vol/SUB"));
+    assert(!fs_create_directory("/vol/NEST"));
     assert(!fs_write_file_owned("/vol/OWNER.TXT",NULL,0,0600,1000,1000));
-    assert(!fs_write_file("/vol/Mixed.txt",NULL,0));
+    assert(!fs_write_file("/vol/bad?.txt",NULL,0));
     uint64_t too_big=before.blocks_free*before.block_size+1;
     uint8_t *oversize=calloc(1,too_big);
     bool retry=false;
     assert(oversize && !fs_write_file_retryable("/vol/DATA.BIN",oversize,too_big,&retry) && retry);
     free(oversize);
-    assert(!fs_write_file("/vol/too-long-name.txt",NULL,0));
+    assert(!fs_write_file("/vol/trailing. ",NULL,0));
     assert(!fs_write_file("/vol/data.bin",NULL,0));
     assert(!fs_write_file("/vol/NEST/LONGFI~1.TXT",NULL,0));
     assert(!fs_write_file("/vol/LOCKED.TXT",NULL,0));
     assert(!fs_delete_file("/vol/LOCKED.TXT"));
-    assert(!fs_delete_file("/vol/NEST/Long File Name.txt"));
+    assert(!fs_delete_file("/vol/NEST"));
     assert(!fs_write_file("/vol/NEST/../X",NULL,0));
+    assert(!writes && !flushes);
+    assert(!fs_delete_directory("/vol/NEST"));
+    assert(!fs_delete_directory("/vol"));
+    assert(!fs_rename("/vol/LOCKED.TXT","/vol/OTHER"));
+    assert(!fs_rename("/vol/NEST","/vol/NEST/sub"));
+    assert(!fs_rename("/vol/DATA.BIN","/vol/LOCKED.TXT"));
+    assert(!fs_write_file("/vol/\xc0\x80",NULL,0));
+    assert(!fs_write_file("/vol/\xed\xa0\x80",NULL,0));
     assert(!writes && !flushes);
     const struct vfs_node *original=vfs_lookup("/vol/DATA.BIN");
     assert(original && !original->immutable);
@@ -35,6 +43,35 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(fs_write_file("/vol/ZERO.TXT",NULL,0));
     assert(fs_write_file("/vol/DELETE.BIN",update,sizeof update-1));
     assert(fs_delete_file("/vol/DELETE.BIN") && !vfs_lookup("/vol/DELETE.BIN"));
+    assert(fs_create_directory("/vol/Project files"));
+    assert(fs_create_directory("/vol/Project files/Year 2026"));
+    assert(fs_write_file("/vol/Project files/Year 2026/Original copy.txt",update,sizeof update-1));
+    const struct vfs_node *moved=vfs_lookup("/vol/Project files/Year 2026/Original copy.txt");
+    assert(moved);
+    uint64_t inode=moved->metadata.inode;
+    assert(fs_rename("/vol/Project files","/vol/NEST/Archive"));
+    assert(!vfs_lookup("/vol/Project files"));
+    equal("/vol/NEST/Archive/Year 2026/Original copy.txt",update,sizeof update-1);
+    assert(fs_rename("/vol/NEST/Archive/Year 2026/Original copy.txt","/vol/Mixed.txt"));
+    assert(fs_rename("/vol/Mixed.txt","/vol/mixed.txt"));
+    assert(vfs_lookup("/vol/mixed.txt")==moved && moved->metadata.inode==inode);
+    assert(fs_delete_directory("/vol/NEST/Archive/Year 2026"));
+    assert(fs_rename("/vol/NEST/Archive","/vol/Archive 2026"));
+    assert(fs_delete_file("/vol/NEST/Empty File.txt"));
+    assert(fs_create_directory("/vol/Temporary directory"));
+    assert(fs_delete_directory("/vol/Temporary directory"));
+    assert(fs_write_file("/vol/Archive 2026/café 🌎.txt",update,sizeof update-1));
+    char path[300]="/vol/Archive 2026/";
+    unsigned prefix=strlen(path);
+    memset(path+prefix,'a',255);
+    path[prefix+255]=0;
+    assert(fs_write_file(path,update,sizeof update-1));
+    for(int i=0;i<20;i++) {
+        char name[96];
+        snprintf(name,sizeof name,"/vol/Archive 2026/Weekly report %02d.txt",i);
+        assert(fs_write_file(name,update,sizeof update-1));
+    }
+    assert(fs_write_file("/vol/1234567890123",update,sizeof update-1));
     /* Cross packed FAT12 entry 341 and several sectors in all variants. */
     uint8_t *data=malloc(400123);
     assert(data);
@@ -42,6 +79,13 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(fs_write_file("/vol/BIG.BIN",data,400123));
     assert(fs_statfs("/vol",&after) && after.blocks_free<before.blocks_free);
     assert(fs_unmount("/vol") && fs_mount_block(driver,"/vol",d,FS_REQUIRE_WRITE));
+    equal(path,update,sizeof update-1);
+    equal("/vol/Archive 2026/café 🌎.txt",update,sizeof update-1);
+    equal("/vol/Archive 2026/Weekly report 19.txt",update,sizeof update-1);
+    equal("/vol/1234567890123",update,sizeof update-1);
+    equal("/vol/mixed.txt",update,sizeof update-1);
+    assert(!vfs_lookup("/vol/NEST/Empty File.txt"));
+
     equal("/vol/BIG.BIN",data,400123);free(data);
     equal("/vol/NEST/new.txt",update,sizeof update-1);
     equal("/vol/NEST/Long File Name.txt",update,sizeof update-1);
@@ -49,10 +93,15 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     equal("/vol/LOCKED.TXT",(const uint8_t *)"anchor",6);
     assert(!vfs_lookup("/vol/DELETE.BIN"));
     assert(fs_statfs("/vol",&before) && before.blocks_free==after.blocks_free);
+    assert(fs_delete_file(path));
+    assert(fs_create_directory("/vol/Another parent"));
+    assert(fs_rename("/vol/Archive 2026","/vol/Another parent/Archive 2026"));
+    assert(fs_unmount("/vol") && fs_mount_block(driver,"/vol",d,FS_REQUIRE_WRITE));
+    equal("/vol/Another parent/Archive 2026/Weekly report 19.txt",update,sizeof update-1);
 }
 
 int main(int argc,char **argv) {
-    assert(argc==5);
+    assert(argc==5 || argc==6);
     fd=open(argv[1],O_RDWR);
     struct stat st;
     assert(fd>=0 && fstat(fd,&st)==0 && S_ISREG(st.st_mode));
@@ -71,14 +120,27 @@ int main(int argc,char **argv) {
     assert(admitted && fs_is_writable("/vol"));
     unsigned at=strtoul(argv[4],NULL,10);
     if(!strcmp(argv[3],"exercise")) exercise(&d,driver);
-    else {
+    else if(!strcmp(argv[3],"full")) {
+        bool expandable=!strcmp(argv[2],"fat32");
+        assert(fs_create_directory("/vol/More directory space")==expandable);
+        if(!expandable) {
+            assert(!writes && !flushes && fs_is_writable("/vol"));
+            assert(!fs_rename("/vol/DATA.BIN","/vol/Not enough slots.txt"));
+            assert(!writes && !flushes);
+        }
+    } else {
         if(!strcmp(argv[3],"write")) fail_at=at;
         if(!strcmp(argv[3],"flush")) fail_flush_at=at;
         if(!strcmp(argv[3],"cut")) crash_at=at;
         if(!strcmp(argv[3],"flush-cut")) crash_flush_at=at;
-        bool retry=true;
-        bool ok=fs_write_file_retryable("/vol/DATA.BIN",update,sizeof update-1,&retry);
-        assert(!retry);
+        bool ok;
+        if(argc==6 && !strcmp(argv[5],"rename")) ok=fs_rename("/vol/DATA.BIN","/vol/Yearly totals.txt");
+        else if(argc==6 && !strcmp(argv[5],"mkdir")) ok=fs_create_directory("/vol/Yearly reports");
+        else {
+            bool retry=true;
+            ok=fs_write_file_retryable("/vol/DATA.BIN",update,sizeof update-1,&retry);
+            assert(!retry);
+        }
         if(at) {
             assert(!ok && !fs_is_writable("/vol"));
             unsigned w=writes,f=flushes;

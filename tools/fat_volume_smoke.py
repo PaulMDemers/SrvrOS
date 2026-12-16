@@ -47,18 +47,21 @@ def main():
                 ("mount -w auto usb0 /vol", "usage: mount"),
                 (f"mount -w {kind} usb0 /vol", f"type={kind} mode=rw"),
                 ("write /vol/NEW.TXT durable", "write: /vol/NEW.TXT 7 bytes"),
+                ("write /vol/NEST/QuarterlyReport.txt saved", "write: /vol/NEST/QuarterlyReport.txt 5 bytes"),
                 ("write /vol/DATA.BIN changed", "write: /vol/DATA.BIN 7 bytes"),
                 ("sync", "sync: complete"),
                 ("unmount /vol", b""),
                 ("mount usb0 /vol", f"type={kind} mode=ro"),
                 ("cat /vol/NEW.TXT", b"durable\r\n"),
+                ("cat /vol/NEST/QuarterlyReport.txt", b"saved\r\n"),
                 ("cat /vol/DATA.BIN", b"changed\r\n"),
                 ("fsck /fat", "errors=0 ok"),
                 ("unmount /vol", b""),
             ]
             run_guest("qemu-system-x86_64", iso, devices, cases, out / f"{kind}-rw.log")
             run("fsck.fat", "-n", disk)
-            for name, expected in [("NEW.TXT", b"durable"), ("DATA.BIN", b"changed")]:
+            for name, expected in [("NEW.TXT", b"durable"), ("DATA.BIN", b"changed"),
+                                   ("NEST/QuarterlyReport.txt", b"saved")]:
                 if subprocess.check_output(["mtype", "-i", disk, "::" + name]) != expected:
                     raise RuntimeError(f"{kind} incorrect contents of {name}")
             print(f"{kind} guest: PASS, writes verified after remount and offline", flush=True)
