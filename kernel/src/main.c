@@ -4535,7 +4535,7 @@ void kmain(void) {
 #ifdef SRVROS_PRO121_AUTO
                 unsigned cycle_status=1;
                 bool exited=process_run_elf_args_status("/fat/bin/deskd","--pro121-cycle",&cycle_status);
-                bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_engine_fenced();
+                bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced();
                 console_printf("pro121-cycle: desktop_returned=%u status=%u safe=%u\n",
                     (uint64_t)exited,(uint64_t)cycle_status,(uint64_t)cycle_safe);
 #else
@@ -4586,7 +4586,7 @@ void kmain(void) {
                 console_printf("desktop-trial: desktop returned=%s USB unmounted=%s\n", exited?"yes":"NO", unmounted?"yes":"NO");
 #ifdef SRVROS_PRO121_AUTO
                 if(logs_saved && unmounted && cycle_safe &&
-                   ((!cycle_pro && !laptop_pro121_identity()) || bcm43602_engine_fenced())) {
+                   ((!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced())) {
                     console_write("pro121-cycle: USB clean, returning to Ubuntu\n");
                     console_sync();
                     arch_reboot_unattended();

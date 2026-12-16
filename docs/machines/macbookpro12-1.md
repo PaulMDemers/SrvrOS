@@ -2261,3 +2261,14 @@ recovery verification, workspace checks and confirmation that Ubuntu is
 the generated default. It requests the current entry once, verifies GRUB
 readback and clears its request on reboot failure. Leave the workspace and
 power attached. Collect the matching session in Ubuntu before any retry.
+
+The first native automatic trial (`e8f76a6cf730f6c8`) saved three matching
+snapshots. Both 23-word traffic samples agreed, with no reset overlap,
+no outstanding media requests and both slices powered. Wake was released.
+No traffic hold, reader retirement, invalidation or mapping was attempted.
+The desktop requested exit after 15.004 seconds and returned status zero.
+Automatic return was blocked because the ownership audit had consumed the
+early GPU guard. The exit check now requires a completed ownership audit
+with full USB and audio DMA page accounting. It rechecks the SSD buffer
+pins and Wi-Fi PCI fence at desktop exit and after unmount. It cannot
+authorize early GPU operations. Native reset confirmation remains pending.
