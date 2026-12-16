@@ -2443,3 +2443,23 @@ the fields that changed between consecutive samples. A change brackets
 a time interval. It does not identify the writer. Equal endpoints can
 miss transient activity. Even an empty disabled queue gives no authority
 to retire GPU readers or modify mappings.
+
+#### Native blitter observations on release `55a8856be40f84fd`
+
+All three saved logs agreed. The first BCS read began in the same
+recorded microsecond as verified wake. Relative to that point the five
+groups started at 0, 14.101, 22.862, 31.621 and 103.407 ms. Each had
+zero head, tail, start and control, with execution list status low 1
+and high 0. The queue was already disabled before the early checks.
+No pending work was indicated in any group.
+
+The separate MSG_IDLE_BCS indication alternated between busy and idle
+during both check sequences. A busy indication alone cannot establish
+a ring submission. Across eight saved boots with queue records, the
+two census passes agreed within every boot. Three boots showed the
+blitter enabled and five showed it disabled. Only this release sampled
+at wake. The data cannot locate a transition before verified wake,
+exclude changes between reads or establish pipeline retirement.
+
+Wake released after 107.103 ms with all 16 temporary views removed.
+SSD reservations and the Wi-Fi fence held at the recorded checks.
