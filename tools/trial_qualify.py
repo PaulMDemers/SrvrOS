@@ -35,6 +35,8 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
         manifest = boot.verify(stage / release, release)
         profile = next(("-pro112-"+name for name in ("series","sample")
                         if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
+        if os.environ.get("SRVROS_PRO112_BIND") == "1":
+            profile = "-pro112-series"
         if manifest["config_version"] != f"ram-usb-v1-retina{profile}-desktop-{volume}":
             raise ValueError("Staged configuration differs from the requested Retina recipe")
         write_json(run / "stage.json", dict(release=release, manifest=manifest,

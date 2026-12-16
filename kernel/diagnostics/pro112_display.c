@@ -151,6 +151,9 @@ static const char *map_until(struct observation *o,unsigned limit) {
 }
 
 #include "pro112_ggtt.inc"
+#ifdef SRVROS_PRO112_BIND
+#include "pro112_bind.inc"
+#endif
 
 static const char *observe(struct observation *o,const struct limine_framebuffer *fb,
                            const struct limine_memmap_response *mem) {
@@ -235,5 +238,9 @@ bool pro112_display_boot(const struct limine_framebuffer_response *r,const struc
     bool clean=!o.mapped || retire(&o);
     report(&o,clean ? status : "retirement");
     report_ggtt(&audit,clean ? result : "retirement");
+#ifdef SRVROS_PRO112_BIND
+    if (!clean || !plan112(&audit,&o.s[1]))
+        console_write("pro112-bind: v=1 status=refused ownership=0 gpu_writes=0\n");
+#endif
     return reserve_after_retirement(&audit,clean);
 }

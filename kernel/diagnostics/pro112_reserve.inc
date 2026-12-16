@@ -86,6 +86,10 @@ bool pro112_reservation_trial(uint64_t base) {
     console_printf("pro112-hold: v=2 status=%s base=%x pages=%u before=%u during=%u gpu_writes=0\n",
         !clean ? "cleanup" : held ? "held" : claimed ? "verification" : "refused",
         base,(uint64_t)DISPLAY_FRAMES,before,during);
+#ifdef SRVROS_PRO112_BIND
+    extern bool pro112_bind_begin(uint64_t,uint64_t);
+    if (held && !pro112_bind_begin(base,desktop_ticket.generation)) return false;
+#endif
     if (held) pattern_start(base);
     return clean;
 }
@@ -122,6 +126,10 @@ bool pro112_hold_finish(bool returned) {
     bool safe=display_intact();
     irq_restore(flags);
     if (!safe || !pattern_finish(base)) return false;
+#ifdef SRVROS_PRO112_BIND
+    extern bool pro112_bind_end(uint64_t,uint64_t);
+    if (!pro112_bind_end(base,desktop_ticket.generation)) return false;
+#endif
     flags=irq_save();
     uint64_t before=free_count,reserved=tag_counts[PMM_FRAME_RESERVED];
     bool intact=display_intact() && !failed_sample;

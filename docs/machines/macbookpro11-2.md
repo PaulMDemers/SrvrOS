@@ -863,6 +863,19 @@ before release. Keep all device slots unowned. No GGTT, GT, VT-d or plane
 stores and no scanout switch. Use the no-read VT-d profile and input guard.
 Collect the full session and check Ubuntu recovery before escalating.
 
+Build with `make build/pro112-bind/srvros.elf test-pro112-display` and
+qualify via `SRVROS_PRO112_BIND=1 tools/trial qualify retina --uuid 0e535900`.
+This uses the series no-read configuration. Verify the staged ELF digest
+against the bind build. Replay with `python3 tools/pro112_lease.py SESSION`.
+The 15 prior complete boot logs with PMM holds all reconstruct the same
+458,752 upper aliases of live page zero. Five earlier captures lack required
+records. Slot 81,920 is a RAM fixture only. Its 5,175 entries span six PTE
+pages. Compare all 6,146 words including both neighbors and page padding.
+Neither alias repetition nor a disabled graphics translation sample proves
+firmware or engine retirement. Require a separate ownership decision,
+cache and invalidation protocol, and retention on uncertain publication
+before any live bind. This trial intentionally releases only unpublished RAM.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

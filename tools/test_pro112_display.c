@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#define SRVROS_PRO112_BIND
 #define PRO112_HOST
 #include "../kernel/diagnostics/pro112_display.c"
 
@@ -163,7 +164,48 @@ bool pro112_reservation_trial(uint64_t base) {
     return false; /* A cleanup failure must reach the boot caller. */
 }
 void console_write(const char *text) { (void)text; }
+static void bind_test(void) {
+    struct snapshot plane={.ddi=0x82010006,.conf=0xc0000008,.source=0x0b3f0707,
+        .plane={0x98000400,0,11776},.fence={1,0x021ff05b}};
+    uint64_t base=0x800000;
+    struct ggtt_audit a={.rechecked=true,.candidate=base,.passes=2,.runs=3,
+        .reserved_ram=true,.reserved_table=true};
+    for (unsigned i=0;i<FULL;i++) entries112[i]=STOLEN+1+(i<FENCED ? i*4096 : 0);
+    a.hash=hash112(entries112,FULL);
+    plane.plane[6]=1; assert(!plan112(&a,&plane)); plane.plane[6]=0;
+    plane.fence[4]=1; assert(!plan112(&a,&plane)); plane.fence[4]=0;
+    for (unsigned i=0;i<3;i++) {
+        unsigned index=i==0 ? APERTURE-1 : FULL-1;
+        entries112[index]=i==0 ? base+4096*(LIVE-1)+1 : i==1 ? 0 : STOLEN+4097;
+        a.hash=hash112(entries112,FULL);
+        assert(!plan112(&a,&plane));
+        entries112[index]=STOLEN+1;
+    }
+    assert(!plan112(&a,&plane));
+    a.hash=hash112(entries112,FULL);
+    assert(plan112(&a,&plane) && !plan112(&a,&plane));
+    assert(!apply112(0,LIVE) && !apply112(1,LIVE+1));
+    unsigned prefixes[]={0,1,1023,1024,LIVE/2,LIVE-1,LIVE};
+    for (unsigned i=0;i<COUNT(prefixes);i++) {
+        assert(apply112(5,prefixes[i]) && !apply112(6,LIVE) && !undo112(4));
+        assert(undo112(5) && !undo112(5) && matches112(0));
+    }
+    assert(!pro112_bind_begin(base+4096,7) && pro112_bind_begin(base,7));
+    assert(!pro112_bind_end(base,6) && !pro112_bind_end(base+4096,7));
+    unsigned corrupt[]={0,1,LIVE,LIVE+1,WORDS112+1};
+    for (unsigned i=0;i<COUNT(corrupt);i++) {
+        lease112.copy[corrupt[i]]^=1;
+        assert(!pro112_bind_end(base,7) && lease112.generation==7);
+        lease112.copy[corrupt[i]]^=1;
+    }
+    entries112[1]^=1;
+    assert(!pro112_bind_end(base,7));
+    entries112[1]^=1;
+    assert(pro112_bind_end(base,7) && matches112(0) && !lease112.generation);
+}
+
 int main(void) {
+    bind_test();
     struct ggtt_audit a={.passes=2,.runs=5,.reserved_ram=true,.reserved_table=true,
         .candidate=0x600000,.rechecked=true};
     assert(!reserve_after_retirement(&a,false) && !reservation_calls);

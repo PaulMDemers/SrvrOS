@@ -2772,7 +2772,7 @@ build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/
 test-core: test-pro112-display
 test-pro112-display: build/tests/pro112-display$(HOST_EXE)
 	$<
-build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 
@@ -7117,6 +7117,17 @@ $(PRO112_SAMPLE_OBJ) $(PRO112_DRY_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(K
 	$(CC) $(CFLAGS) $(SERIES_FLAGS) -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
 -include $(PRO112_SAMPLE_OBJ:.o=.d) $(PRO112_DRY_OBJ:.o=.d)
 build/pro112-sample/srvros.elf: $(PRO112_SAMPLE_OBJ)
+# Private RAM-only binding trial. Reuse the no-read series and input guard.
+PRO112_BIND_OBJ := build/pro112-bind/display.o build/pro112-bind/pmm.o
+build/pro112-bind/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-bind/pmm.o: kernel/src/memory/pmm.c
+$(PRO112_BIND_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_BIND -c $(filter %.c,$^) -o $@
+-include $(PRO112_BIND_OBJ:.o=.d)
+build/pro112-bind/srvros.elf: $(PRO112_DRY_OBJ) $(PRO112_BIND_OBJ) $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o build/pro112-display/display.o build/pro112-display/pmm.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 build/pro112-series/srvros.elf: $(PRO112_DRY_OBJ)
 build/pro112-sample/srvros.elf build/pro112-series/srvros.elf: $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
