@@ -1021,6 +1021,19 @@ exFAT clean, Ubuntu first, both one-shot selectors clear, recovery verified.
 The installed observer only captures evidence. The profile check was
 replayed on the host and grants no forcewake, engine or GGTT authority.
 
+### December 16 · Pro11,2 temporary GT wake and four-engine observation
+
+Unit #616 from faebe7741. Reviewed main 6fd6a369d, #567 and #627,
+retaining the matched companion pins. Private unattended image and
+dedicated command line only. Reuse the Air Haswell wake core under
+Pro-specific PCI, cache, firmware, root, mapping and route guards.
+Allow a single masked kernel request and withdrawal. Sample the four
+engine register sets and blitter context twice while acknowledged.
+No engine, GGTT, plane, firmware or VT-d programming. Never retry an
+uncertain release. Halt visibly on uncertainty. Keep Ubuntu first and
+the known-good recovery image. Replay both VM cases and host faults
+before a native attempt.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
