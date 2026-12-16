@@ -24,7 +24,7 @@ struct group {
 };
 struct inode {
     unsigned number,links,refs,size,count;
-    bool directory,protected;
+    bool directory,protected,journal_data;
     unsigned indirect;
     uint32_t map[];
 };
@@ -41,7 +41,8 @@ struct volume {
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
     uint8_t uuid[16];
-    bool recover,revokes;
+    bool recover,revokes,journal_data;
+    unsigned csum_version,csum_seed;
     unsigned sequence,outstanding,cursor;
     struct inode *journal;
     struct ext_log *log;
@@ -116,6 +117,9 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
         bool bootstrap=ext3 && (le32(s+96)&EXT_RECOVER) && !v->pending;
         if(bootstrap && !v->writable) return FS_NO_MATCH;
         if(ext3) {
+            uint8_t opts[4];
+            if(!block_read(d,1024+256,opts,sizeof opts)) return FS_PROBE_ERROR;
+            v->journal_data=(le32(opts)&0x60)==0x20;
             v->recover=bootstrap;
             for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
         } else if(!v->before && !discover(v,s,buf)) return FS_PROBE_ERROR;
@@ -219,7 +223,7 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
                    size/v->unit<1024 || size/v->unit>12+v->unit/4+(v->unit/4)*(v->unit/4))) return NULL;
     if((!dir && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) ||
        le32(raw+104) || le32(raw+108) || le32(raw+112) || le32(raw+96) ||
-       (le32(raw+32)&~0x100f8u) || (!journal && size>READ_LIMIT) ||
+       (le32(raw+32)&~(v->ext3?0x140f8u:0x100f8u)) || (!journal && size>READ_LIMIT) ||
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) return NULL;
     unsigned count=(size+v->unit-1)/v->unit;
     if(count>MAP_LIMIT-v->mapped) return NULL;
@@ -229,6 +233,7 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
         f->protected=(le32(raw+32)&0x30)!=0;
         if(dir) g->found++;
     }
+    f->journal_data=v->ext3 && (le32(raw+32)&0x4000);
     f->number=number;f->directory=dir;f->size=size;f->count=count;f->links=links;
     f->refs=dir?2:1;
     unsigned used=0;
@@ -262,7 +267,7 @@ static bool open_jbd(struct volume *v,uint8_t *buf) {
     v->journal=j;
     if(!ok || !jbd_read(v,0,buf) || be32(buf)!=JBD_MAGIC || be32(buf+4)!=4 ||
        be32(buf+12)!=v->unit || be32(buf+16)!=j->count || be32(buf+20)!=1 ||
-       be32(buf+32) || be32(buf+36) || (be32(buf+40)&~1u) || be32(buf+44) || be32(buf+64)!=1)
+       be32(buf+32) || be32(buf+44) || be32(buf+64)!=1 || !jbd_features(v,buf))
         return false;
     for(unsigned i=0;i<16;i++) if(buf[48+i]!=v->uuid[i]) return false;
     v->revokes=be32(buf+40)&1;
@@ -359,7 +364,7 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
             if(!f->map[i]) continue;
             unsigned n=f->size-i*v->unit;
             if(n>v->unit) n=v->unit;
-            ok=block_read(v->device,(uint64_t)f->map[i]*v->unit,out+i*v->unit,n);
+            ok=meta_read(v,(uint64_t)f->map[i]*v->unit,out+i*v->unit,n);
         }
         ok=ok && block_device_online(v->device);
         if(ok) { *data=out;*size=f->size; }

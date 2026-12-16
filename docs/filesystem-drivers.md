@@ -208,21 +208,38 @@ unmount /vol
 
 The ext2 writable admission and file operation limits apply, including
 whole-file replacement, directory moves and replacement renames.
-The driver journals metadata in the existing internal journal. It uses
-fresh blocks for new contents, indirect blocks and directory growth.
-The driver flushes fresh data and journal images before publishing a
-commit. Each successful mutation has a durable commit even if its
-metadata still resides in the journal.
+SrvrOS uses the existing internal journal. Each successful mutation has
+a durable commit even if its contents still reside in the journal.
 
-When the journal already advertises the JBD revoke feature, SrvrOS can
-keep up to eight transactions outstanding. Reads see the latest committed
-metadata. Deleting a directory whose blocks are still logged adds revoke
-records so replay cannot overwrite a file that later reuses those blocks.
-The driver writes the accumulated metadata to its final locations at eight
-commits, at 40 or more retained metadata blocks after a commit, or on clean
-unmount. It flushes those writes before retiring the log and clearing the
-recovery flag. Without the revoke feature, SrvrOS checkpoints each mutation
-immediately and leaves the journal feature flags unchanged.
+### Ordered writes and full data journaling
+
+By default SrvrOS writes new contents, indirect blocks and directory
+growth to fresh blocks. It flushes those blocks and the journaled metadata
+before publishing the commit.
+
+SrvrOS honors the ext3 superblock default `journal_data` and the per-inode
+`EXT3_JOURNAL_DATA_FL` flag. New files and directories inherit the flag
+from their parent. These settings are independent of checksum selection.
+For example, to enable full data journaling on a disposable, unmounted
+ext3 image from Linux, use `tune2fs -o journal_data volume.img`. Mount it
+with the same `mount -w ext3` command in SrvrOS.
+
+In full data mode, new contents and pointer blocks go into the journal
+with the metadata. They reach their final locations only after commit.
+A whole-file write can contain up to 64 filesystem blocks (64, 128 or
+256 KiB depending on block size) and must fit the overall transaction
+limit below. Larger writes fail without switching to ordered mode.
+Reading larger existing files still uses the ordinary reader limits.
+
+When the journal advertises the JBD revoke feature, SrvrOS can keep up
+to eight transactions outstanding. Reads see the latest committed data
+and metadata, including through hard links. Retiring a logged block adds
+a revoke record so replay cannot overwrite a file that reuses it.
+SrvrOS checkpoints at eight commits, at 40 or more retained blocks after
+a commit, before a large data write when space is tight, or on clean
+unmount. It flushes those writes before retiring the log and clearing
+the recovery flag. Without the revoke feature, SrvrOS checkpoints each
+mutation immediately.
 
 `sync` flushes the device. Always unmount before moving the disk to another
 system. A failed operation can be committed even if the caller did not
@@ -237,12 +254,28 @@ that block from the same or earlier transactions. A later committed image
 can replace it. Changes in a prepared transaction ending in a zero commit
 slot are ignored, including revokes.
 
-SrvrOS loads only the surviving images, then validates allocation counts,
-journal ownership, metadata targets and the resulting directory tree
-before writing. Recovery can be interrupted and repeated. The console
-reports `journal=replayed` after successful recovery. If recovery is
-refused, preserve a copy and use an ext3-aware offline recovery tool.
-SrvrOS does not perform general filesystem repair.
+SrvrOS validates the surviving images, allocation counts, journal ownership
+and resulting directory tree before replay writes begin. File payload
+and pointer blocks must belong to an inode using full data journaling.
+Recovery can be interrupted and repeated. The console reports
+`journal=replayed` after successful recovery. If recovery is refused,
+preserve a copy and use an ext3-aware offline recovery tool. SrvrOS does
+not perform general filesystem repair.
+
+### Optional journal checksums
+
+SrvrOS preserves the journal feature flags. It supports unchecked journals
+and these mutually exclusive checksum formats.
+
+| Journal feature | Protection |
+| --- | --- |
+| Compatible checksum v1 | CRC32 over each transaction's descriptors and logged images. Revoke records and the journal superblock are outside this checksum. |
+| Incompatible checksum v2 | CRC32C for the journal superblock, descriptors, revokes and commits, with 16-bit truncated CRC32C image tags. |
+| Incompatible checksum v3 | The same control block checks with full 32-bit CRC32C image tags. |
+
+The scanner checks logged images before applying revokes or accepting a
+transaction. A checksum mismatch refuses recovery. Checksums do not
+authenticate the disk or protect file contents after checkpoint.
 
 ### Supported ext3 layout
 
@@ -255,24 +288,22 @@ The ext2 recovery log is never scanned or replayed on ext3.
 
 The supported [journal format](https://docs.kernel.org/filesystems/ext4/journal.html)
 is an internal JBD v2 superblock on inode 8, with a matching UUID and
-block size, a single user and first log block 1. The only supported
-optional feature is `JBD_FEATURE_INCOMPAT_REVOKE`. The journal must contain
-at least 1,024 blocks without holes
-and fit through double indirection. Journal errors, pending orphan
+block size, a single user and first log block 1. Revoke records and journal
+checksums are optional. The journal must contain at least 1,024 blocks
+without holes and fit through double indirection. Journal errors, pending orphan
 lists, external journals, extents and unsupported features prevent admission.
 
 The scanner supports multiple descriptors per transaction, 32-bit tags
 and escaped magic values. It examines at most one ring traversal and
 16,384 log blocks, with at most 16,384 combined tags and revoke entries
-and 4,096 distinct targets. The final metadata view and writable batches
-are limited to 80 distinct blocks. Exceeding the limits fails the operation.
-Journaled file data and optional checksums are unsupported. This classic
-journal format has no integrity checksum. Use trusted, exclusively owned media
+and 4,096 distinct targets. The final replay view and writable batches
+are limited to 80 distinct blocks including metadata and file data.
+Exceeding the limits fails the operation. Use trusted, exclusively owned media
 with reliable flushes and atomic writes of the sectors containing the
 journal header, descriptor header, commit header and recovery flag.
 
-Run `tools/host-env.sh make test-ext3 test-ext3-write test-ext3-revokes` with e2fsprogs
-installed. These tests exercise interrupted writes and replay and exchange
+Run `tools/host-env.sh make test-ext3 test-ext3-write test-ext3-revokes test-ext3-data`
+with e2fsprogs installed. These tests exercise interrupted writes and replay and exchange
 journal records with `debugfs` and `e2fsck`. With a staged ISO tree and
 the host test binary built, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`
 checks read-only disk hashes, recovery, writes and remounts in QEMU.

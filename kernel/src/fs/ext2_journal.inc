@@ -249,8 +249,8 @@ static bool discover(struct volume *v,const uint8_t *s,uint8_t *buf) {
     }
     return digest(v)==expected;
 }
-/* Both validated trees must classify every target as metadata and every
- * scratch block as free. Never replay into file payload or indirect maps. */
+/* Ext2 requires metadata in both trees. Ext3 also permits the mapped
+ * contents and pointers of inodes that opt into full data journaling. */
 static bool checked_log(struct volume *v) {
     struct ext_log *j=v->log;
     if(!v->ext3 && (!available(v,j->locator) || !available(v,j->index))) return false;
@@ -262,10 +262,15 @@ static bool checked_log(struct volume *v) {
         if(b<v->first) return false;
         struct group *g=v->group+(b-v->first)/v->bpg;
         if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) continue;
-        bool directory=false;
-        for(struct entry *e=v->head;e;e=e->next) if(e->inode->directory)
-            for(unsigned k=0;k<e->inode->count;k++) if(e->inode->map[k]==b) directory=true;
-        if(!directory) return false;
+        bool found=false;
+        for(struct entry *e=v->head;e && !found;e=e->next) {
+            struct inode *f=e->inode;
+            bool full=v->ext3 && (v->journal_data || f->journal_data);
+            if(!e->owner || (!f->directory && !full)) continue;
+            unsigned n=f->count+(full?f->indirect:0);
+            for(unsigned k=0;k<n;k++) if(f->map[k]==b) { found=true;break; }
+        }
+        if(!found) return false;
     }
     return true;
 }
