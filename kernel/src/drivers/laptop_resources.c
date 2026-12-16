@@ -108,13 +108,25 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t subsystem,const
     return display_profile_is_air62_board() && subsystem==0x011b106b && air6_firmware_match(gpu,pch,b,n);
 }
 
-/* Independent Air6,1 passive power-register gate. No runtime ownership granted. */
-bool laptop_air61_power_resources(uint16_t gpu,uint16_t pch,const uint8_t *d,size_t dn,const uint8_t *e,size_t en,const uint8_t *f,size_t fn) {
+/* Both captures use the same passive PM1, EC status and GPE ports. */
+static bool passive_power_ports(const uint8_t *e,size_t en,const uint8_t *f,size_t fn) {
     struct laptop_resources r;
-    if(!laptop_air61_display_match(gpu,pch,d,dn)||!laptop_resources_parse(&r,e,en,f,fn))return false;
+    if(!laptop_resources_parse(&r,e,en,f,fn))return false;
     /* Captured FADT legacy/extended agreement for the exact read-only domains.
      * PM1 status/enable are 16 bits each; GPE0 is 16 status + 16 enable bytes. */
     return fn==244 && f[46]==9 && !f[47] && le32(f+56)==0x1800 && !le32(f+60) &&
         f[88]==4 && !le32(f+84) && !f[93] &&
         (f[148]==1 && f[149]==32 && !f[150] && f[151]<=3 && le32(f+152)==0x1800 && !le32(f+156)) && gas(f+160,0,0) && gas(f+232,0,0);
+}
+
+bool laptop_air61_power_resources(uint16_t gpu,uint16_t pch,const uint8_t *d,size_t dn,const uint8_t *e,size_t en,const uint8_t *f,size_t fn) {
+    return laptop_air61_display_match(gpu,pch,d,dn) && passive_power_ports(e,en,f,fn);
+}
+
+/* Air7,2 shares this DSDT. Require the captured Air7,1 graphics subsystem
+ * before reading status. This gate never grants runtime EC ownership. */
+bool laptop_air71_power_resources(uint16_t gpu, uint16_t pch, uint32_t subsystem,
+    const uint8_t *d, size_t dn, const uint8_t *e, size_t en, const uint8_t *f, size_t fn) {
+    return gpu==0x1626 && pch==0x9cc3 && subsystem==0x011a106b &&
+        laptop_firmware_match(d,dn) && passive_power_ports(e,en,f,fn);
 }

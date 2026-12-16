@@ -105,17 +105,17 @@ class ServiceTests(unittest.TestCase):
                     receive()
             with patch.dict(hashes,{service.boot.AIR_HANDOFF:'0'*64}), self.assertRaises(ValueError):
                 receive()
-            with patch.dict(data, config_version=service.EFI_HOME_PROFILE):
-                receive()
-                home = service.EFI_HOME_PROFILE
-                for bad in (dict(config_version=home.replace('air71', 'air72')),
-                            dict(config_version=home.replace('6ada85bb', '37d8c5d0')),
-                            dict(config_version=home.replace('v22', 'v55')),
-                            dict(config_version=home.replace('v22', 'v53')),
-                            dict(native_scanout_version=3), dict(desktop_present_version=3),
-                            dict(source_bound=False), dict(efi_config_handoff=0)):
-                    with patch.dict(data, bad), self.assertRaises(ValueError):
-                        receive()
+            for version, home in (("v22", service.EFI_HOME_PROFILE), ("v54", service.EFI_BATTERY_HOME_PROFILE)):
+                with patch.dict(data, config_version=home):
+                    receive()
+                    for bad in (dict(config_version=home.replace('air71', 'air72')),
+                                dict(config_version=home.replace('6ada85bb', '37d8c5d0')),
+                                dict(config_version=home.replace(version, 'v55')),
+                                dict(config_version=home.replace(version, 'v53')),
+                                dict(native_scanout_version=3), dict(desktop_present_version=3),
+                                dict(source_bound=False), dict(efi_config_handoff=0)):
+                        with patch.dict(data, bad), self.assertRaises(ValueError):
+                            receive()
             with patch.dict(data, config_version=service.EFI_SCANOUT_PROFILE):
                 with self.assertRaises(ValueError):
                     receive()
@@ -148,6 +148,56 @@ class ServiceTests(unittest.TestCase):
             with patch.dict(data, config_version=service.EFI_PROFILE, wake_census_version=1):
                 with self.assertRaises(ValueError):
                     receive()
+
+    def test_power_preflight_is_exact(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(service.boot, 'verify') as verify:
+            folder = Path(tmp)
+            hashes = dict.fromkeys(service.boot.FILES, 'b'*64)
+            hashes['loader/BOOTX64.EFI'] = service.LOADER_HASH
+            data = dict(release=self.new, sha256=hashes, git_head='a'*40, git_dirty=True,
+                        config_version=service.POWER_PROFILE)
+            def check(profile):
+                (folder/'manifest.json').write_text(json.dumps(dict(data, config_version=profile)))
+                service.verify_trial(folder, self.new)
+            check(service.POWER_PROFILE)
+            check(service.SAMPLE_PROFILE)
+            check(service.SMBUS_PROFILE)
+            check(service.AC_PROFILE)
+            check(service.MONITOR_PROFILE)
+            check(service.HOME_AC_PROFILE)
+            self.assertEqual(verify.call_count,6)
+            for wrong in (service.HOME_AC_PROFILE.replace('6ada85bb','12345678'),
+                          service.HOME_AC_PROFILE.removesuffix('-auto-return'),
+                          service.HOME_AC_PROFILE.replace('home-ac','home-work')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
+            for wrong in (service.MONITOR_PROFILE.replace('6ada85bb','12345678'),
+                          service.MONITOR_PROFILE.removesuffix('-auto-return'),
+                          service.MONITOR_PROFILE.replace('monitor','monitor-work')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
+            for wrong in (service.AC_PROFILE.replace('6ada85bb','12345678'),
+                          service.AC_PROFILE.removesuffix('-auto-return'),
+                          service.AC_PROFILE.replace('air71-ac','air71-ac-files')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
+            for wrong in (service.SMBUS_PROFILE.replace('6ada85bb','12345678'),
+                          service.SMBUS_PROFILE.removesuffix('-auto-return'),
+                          service.SMBUS_PROFILE.replace('smbus','smbus-files')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
+            for wrong in (service.SAMPLE_PROFILE.replace('6ada85bb','12345678'),
+                          service.SAMPLE_PROFILE.removesuffix('-auto-return'),
+                          service.SAMPLE_PROFILE.replace('air71-battery','air71-battery-service')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
+            for wrong in ('v60', 'v61', 'v31'):
+                with self.assertRaises(ValueError):
+                    check(service.POWER_PROFILE.replace('v1-air71-power',wrong))
+            for wrong in (service.POWER_PROFILE.replace('6ada85bb','12345678'),
+                          service.POWER_PROFILE.removesuffix('-auto-return')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
 
     def test_engine_prepare_requires_bound_source(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(service.boot, 'verify') as verify:

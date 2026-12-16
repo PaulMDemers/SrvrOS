@@ -68,6 +68,23 @@ desktop-work: completed=yes elapsed_us=301000000 keys=40 pointer_events=5 screen
 
 
 class Records(unittest.TestCase):
+    def test_idle_log_budget(self):
+        for limit in (b'65536', b'262144'):
+            check_capture(fixture().replace(b'tail_limit=65536',b'tail_limit='+limit),vm=True)
+        with self.assertRaises(AssertionError):
+            check_capture(fixture().replace(b'tail_limit=65536',b'tail_limit=999999'),vm=True)
+
+    def test_air71_monitor(self):
+        from hardware_desktop import air71_monitor_result
+        identity='battery-native: matched Air7,1 EC=0x62/0x66 SCI=9 GPE=0x4e IGDM=0x8ad03190 mode=0; foreign GPE66/GPE72 retained\n'
+        text='laptop-capture: boot options=srvros.capture=battery-home-desktop\n'+fixture().decode().replace(
+            '0x62f','0x189c').replace('0x62e','0x189e').replace('queries=2100','queries=2104').replace(
+            'battery-home-return:',identity+'battery-home-return:')
+        self.assertEqual(air71_monitor_result(text)['last_generation'],66)
+        for a,b in ((identity,''),(identity,identity*2),('Air7,1','Air7,2'),('held=1','held=0'),('screenshot=yes','screenshot=no')):
+            self.assertIsNone(air71_monitor_result(text.replace(a,b)))
+
+
     def test_work_requires_duration_input_io_and_normal_exit(self):
         data=work_fixture();check_capture(data,vm=True,work=True)
         for old,new in ((b'elapsed_us=301000000',b'elapsed_us=299000000'),(b'elapsed_us=302000000',b'elapsed_us=480000000'),

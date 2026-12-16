@@ -3461,6 +3461,52 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
         self.assertEqual((self.stage/release/'srvros.elf').read_text(),'acpi-air61-battery/srvros.elf')
 
+    def test_air71_automatic_samples(self):
+        self.check_air71_automatic_capture('air71','battery','v31')
+
+    def test_air71_automatic_smbus(self):
+        self.check_air71_automatic_capture('air71-smbus','smbus','v46')
+
+    def test_air71_ac_transitions(self):
+        self.check_air71_automatic_capture('air71-ac','ac','v63')
+
+    def test_air71_monitor(self):
+        self.check_air71_automatic_capture('air71-monitor','monitor','v67')
+
+    def test_air71_home_ac(self):
+        self.check_air71_automatic_capture('air71-home-ac','home-ac','v68')
+
+    def check_air71_automatic_capture(self, option, profile, version_number):
+        version=f'ram-usb-v1-air71-{profile}-laptop-probe-6ada85bb-auto-return'
+        for other in ('battery_smbus_files','battery_smbus','battery_air61','battery_service','battery_preflight','battery_transitions',
+                      'desktop_battery','aml_capture','hold_on_failure','power_telemetry','keyboard_capture'):
+            with self.assertRaises(ValueError):
+                boot.stage(laptop_probe_volume='6ada85bb',battery_capture=option,**{other:True})
+        with self.assertRaises(ValueError):
+            boot.stage(battery_capture=option)
+        with self.assertRaises(ValueError):
+            boot.limine_config('0'*16,version.removesuffix('-auto-return'))
+        for name in ('limine-binary/BOOTX64.EFI','acpi-air71-battery/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(laptop_probe_volume='6ada85bb',battery_capture=option)
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'acpi-air71-battery/srvros.elf')
+        self.assertEqual(boot.limine_config(release,version),boot.limine_config(release,version.replace(f'v1-air71-{profile}',version_number)))
+
+    def test_air71_battery_preflight(self):
+        for option in ('battery_capture','hold_on_failure','aml_capture','power_telemetry','keyboard_capture'):
+            with self.assertRaises(ValueError):
+                boot.stage(laptop_probe_volume='6ada85bb',battery_preflight='air71',**{option:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(laptop_probe_volume='6ada85bb',battery_preflight='air71')
+        version=boot.verify(self.stage/release)['config_version']
+        self.assertEqual(version,'ram-usb-v1-air71-power-laptop-probe-6ada85bb-auto-return')
+        reference=boot.limine_config(release,version.replace('v1-air71-power-', 'v60-'))
+        self.assertEqual(boot.limine_config(release,version),reference.replace('battery-preflight=air61','battery-preflight=air71'))
+
     def test_air61_battery_preflight(self):
         version="ram-usb-v60-laptop-probe-6ada85bb-auto-return"
         release=self.payload("preflight",version)

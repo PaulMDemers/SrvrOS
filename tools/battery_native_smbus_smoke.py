@@ -17,17 +17,20 @@ FATAL={c:('namespace/EC connection' if c.startswith('bad-') else 'query policy' 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--air61',action='store_true',help='exercise bounded Air6,1 admission in disposable model')
-    parser.add_argument('--transitions',action='store_true',help='attended parked Air6,1 transition model')
+    models=parser.add_mutually_exclusive_group()
+    models.add_argument('--air71',action='store_true',help='exercise bounded Air7,1 admission in disposable model')
+    models.add_argument('--air61',action='store_true',help='exercise bounded Air6,1 admission in disposable model')
+    parser.add_argument('--transitions',action='store_true',help='attended parked Air transition model')
     parser.add_argument('--files',action='store_true')
     parser.add_argument('--case',choices=(*CASES,'incoherent','timeout','sustained','stop-read','stop-ack','stop-uncertain','event-limit'),default='completion');args=parser.parse_args()
+    if args.air71 and args.files:parser.error('Air7,1 requires parked storage without file access')
     if args.case not in CASES and not args.files and not args.transitions:parser.error('case requires --files')
     cases=dict(CASES);fatal=dict(FATAL)
     if args.files:
         cases.update(completion=80,sustained=76,**{'stop-read':77,'stop-ack':78,'stop-uncertain':79,'event-limit':81})
         fatal.update({'stop-uncertain':'SMBus event','event-limit':'SMBus capture event limit'})
     if args.transitions:
-        if not args.air61 or args.files:parser.error('transition model requires --air61 and parked storage')
+        if not (args.air61 or args.air71) or args.files:parser.error('transition model requires --air61 or --air71 and parked storage')
         cases={'completion':85,'incoherent':86,'timeout':87,'unsupported':88,'alarm-darwin':89,'native-refusal':85,'profile-refusal':15}
         if args.case not in cases:parser.error('unsupported transition case')
     checker=check_files if args.files else check
@@ -35,7 +38,7 @@ def main():
         from battery_smbus_transition_records import check as checker
     capture=b'battery-smbus-files-capture' if args.files else b'battery-smbus-capture'
     if args.transitions:capture=b'battery-smbus-transitions-capture'
-    root=Path(__file__).resolve().parents[1];out=root/'build/review'/('battery-native-smbus-'+('transitions-' if args.transitions else '')+('air61-' if args.air61 else '')+('files-' if args.files else '')+args.case)
+    root=Path(__file__).resolve().parents[1];out=root/'build/review'/('battery-native-smbus-'+('transitions-' if args.transitions else '')+('air61-' if args.air61 else 'air71-' if args.air71 else '')+('files-' if args.files else '')+args.case)
     out.mkdir(parents=True,exist_ok=True);(out/'result.json').unlink(missing_ok=True);output=bytearray()
     with tempfile.TemporaryDirectory(prefix='srvros-native-smbus-') as folder:
         tmp=Path(folder);volume=tmp/'workspace.exfat';stick=tmp/'workspace.img'
@@ -50,9 +53,10 @@ def main():
         fixture.add_directory_files('srvros-work',entries)
         mbr=bytearray(512);mbr[450]=7;struct.pack_into('<II',mbr,454,2048,len(fixture.data)//512);mbr[510:]=b'\x55\xaa'
         with stick.open('wb') as stream:stream.write(mbr);stream.seek(2048*512);stream.write(fixture.data)
-        (tmp/'battery.asl').write_text(('#define BATTERY_AIR61 1\n' if args.air61 else '')+'#define BATTERY_FAULT '+str(cases[args.case])+'\n'+(root/'tools/fixtures/acpi/battery-runtime.asl').read_text())
+        (tmp/'battery.asl').write_text(('#define BATTERY_AIR61 1\n' if args.air61 or args.air71 else '')+'#define BATTERY_FAULT '+str(cases[args.case])+'\n'+(root/'tools/fixtures/acpi/battery-runtime.asl').read_text())
         subprocess.run(['iasl','-p',str(tmp/'battery'),str(tmp/'battery.asl')],check=True,stdout=subprocess.DEVNULL)
         kernel=root/'build/acpi-battery'/('srvros.elf' if args.case=='native-refusal' else 'vm.elf')
+        if args.air71:kernel=root/'build/acpi-air71-battery'/('srvros.elf' if args.case=='native-refusal' else 'vm.elf')
         if args.air61:kernel=root/'build/acpi-air61-battery'/('srvros.elf' if args.case=='native-refusal' else 'vm.elf')
         cmdline='srvros.storage=ram srvros.workspace-volume=51525354 srvros.desktop-release=0123456789abcdef srvros.capture=battery-smbus srvros.capture-failure=reboot'
         if args.transitions:cmdline=cmdline.replace('srvros.capture=battery-smbus','srvros.capture=battery-smbus-transitions')
@@ -96,7 +100,7 @@ def main():
             if positive:
                 if not args.files:result.update(checker(data,vm=True))
             elif args.transitions and args.case=='profile-refusal':
-                assert b'battery: REFUSED Air6,1 parked AC transition owner' in data
+                assert b'battery: REFUSED bounded parked AC transition owner' in data
                 assert b'battery-service: retired ' not in data
                 result.update(outcome='transition profile refused')
             elif args.transitions and args.case=='timeout':

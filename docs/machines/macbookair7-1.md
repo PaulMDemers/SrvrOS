@@ -2707,3 +2707,365 @@ staged Home options. Archive replay matched. All 175 earlier files were
 unchanged. Offline inspection found 286 files, 457 clusters and no errors.
 The one-time request was consumed and Ubuntu remained the default.
 The two previously observed hub child enumeration failures persist.
+
+### Passive battery and power investigation
+
+Base `cd4a62e46` on `device/macbookair7-1/power`. The first checkpoint
+is an automatic status capture on AC through the laptop probe, staging
+tools, restricted installer and collector. The captured GPU subsystem
+`011a:106b` distinguishes this unit from Air7,2 with the same 35,034-byte
+DSDT digest. Require GPU 1626, LPC 9cc3 and the captured ECDT/FADT read
+domains before reading PM1, EC status and GPE status/enable. No EC data
+access, battery transaction, AML execution, event acknowledgement or
+ACPI mode change is authorized by this check. Ordinary Home stays unchanged.
+
+Host replay of the December 14 DSDT, ECDT and FACP passed. Substituting
+a different PCI subsystem, CPU graphics device or LPC, or changing
+checksummed firmware and power register fields refused admission. Stage
+with `python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-preflight`.
+Expect 36 passive status reads, 16 ordered GPE rows, zero writes and
+automatic return. A missing completion marker or a refusal on this unit
+leaves physical qualification pending. The Linux baseline on AC reported
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design capacity.
+The reported 72% is distinct from remaining divided by learned full capacity.
+
+### First live battery capture
+
+Passive release `208845b26f7dce78` passed on AC. The saved 16 rows showed
+only enable byte 12 mask 40 and byte 14 mask 04 (hex). PM1 control and
+enable and EC status were zero. The 36 reads made no writes. Both copies
+replayed identically and offline inspection passed for all 288 files.
+
+The next checkpoint on `device/macbookair7-1/power` at `ae4747c39` is
+an isolated five-sample diagnostic. Scope includes the uACPI native
+adapter in SrvrPorts, kernel build selection, capture staging, VM refusal,
+the installer allowlist and evidence checks. Keep Home, sustained service,
+charger transitions and CPU policy changes outside this trial.
+
+The runtime uses SrvrPorts `33e9789a7a926f8a6c27d20ef908f2db7f156651`.
+The Air7,1 DSDT matches the Air7,2 digest. Seven SSDT fingerprints
+match. Cpu0Ist (SSDT7) has FNV-1a
+`0fd16d4f28752315` on this unit. Its CPU performance packages introduce
+no EC operation region. GNVS is `8ad28a90/282`, PNVS is `8ad2af90/53`
+and the captured ASLS is `8ad03190` (hex). PCI identities 1626, 160c,
+9cc3 and 9ca2 match. Linux exported an 8 KiB IntelGraphicsMem OpRegion
+with version 2 and mailbox 1. Native admission must independently verify
+the live NVS ranges and ASLB, FACS lock, interrupt route and event state.
+
+The offline uACPI replay used this unit's AML, PCI configuration and
+OpRegion snapshots with modeled NVS, GPIO, HPTC and EC data. Zeroed PNVS
+left IO_D and IO_P empty, so the model supplied nonempty synthetic
+descriptors without backing I/O permissions. EC byte 60 values 0–3 each
+passed connection, initialization, and disconnect with and without the
+seven allowed queries. All eight runs reported zero errors, denials or
+outstanding allocations. The 14 initialization writes and six additional
+query writes stayed within the modeled GNVS and CLID fields. GPIO writes
+set the captured-profile bits only. These are model results.
+
+Build `acpi-air71-battery-kernel` and stage with
+`python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-capture`.
+This opt-in command parks the workspace before hardware ownership. The
+trial requires AC throughout, five fresh samples, restoration of both
+foreign event enables, balanced detach and saved exit evidence. A refused
+or incomplete capture is not a pass. Compare charge, voltage, current and
+temperature to the independent Ubuntu baseline. Relative state of charge
+and the Linux capacity field can have different denominators.
+
+### Live sampling attempt, December 16
+
+Release `fcc81c50d7e6feea` from `9393344c9` returned automatically
+to Ubuntu. The USB contains one new session, `session-000662c50c1f2ad4-00`.
+The boot and session-a snapshots are intact. The final checkpoint at
+1.948 seconds records preparation for pausing workspace logging. No
+controller admission, sample, teardown or exit receipt survived. Treat
+the trial as incomplete. Automatic return alone cannot identify a failure
+stage or prove a clean controller shutdown. All 185 prior files remained
+unchanged. Offline exFAT inspection passed for 290 files and 463 clusters.
+
+Ubuntu measured 8.338 V before and 8.339 V after, with AC connected,
+zero current and unchanged 3,661 mAh remaining. There is no SrvrOS
+measurement to compare yet. The operator photo shows setup completed,
+then one active SCI and a refused query (policy 2, decimal 16, class 5)
+during sampling. The contained reset kept USB parked.
+
+### Next objective, parked SMBus event capture
+
+Exercise a short automatic host-event capture using the existing native
+handler. Changes cover the uACPI adapter and VM, stage, installer allowlist
+and trial proof. The local DSDT defines ACPI0001 with _EC 0x2010,
+ACPI0002 with _SBS 1, protocol/status at 0x20/21 and alarm address/data
+at 0x45–47. _Q10 checks alarm bit 0x40 and clears status with zero.
+Keep AML _Q10 refused. Require exact platform checks, idle parked storage,
+automatic return and the strict SMBus exit record. No Home, transition,
+file or charge-control work is in scope.
+
+Use `--air71-battery-smbus` with the unit's laptop-probe volume.
+SrvrPorts `34d99a04173cf06ca98a7e6531f3af0be3a320cc` requires
+the parked owner and limits the event window to 30 seconds and 128
+events. Collect the copied fresh AC reading after service retirement.
+Compare the voltage, temperature, current and capacities against Ubuntu.
+An absent event, failed retirement or missing sample is incomplete.
+
+Host checks and the captured ACPI resource replay passed. Disposable
+Air7,1 tests covered completion, two alarm paths, unknown sender,
+unmatched hardware, refusal outside the short capture and acknowledgement
+timeout. The final alarm model recorded generation 3 with simulated AC
+absent. Only the physical AC-connected run can establish native values.
+Keep AC, lid and USB unchanged. No interactive steps. Photograph a fault
+before its 30-second reset. If stalled for 90 seconds, restart into Ubuntu.
+
+### Parked SMBus result, December 16
+
+Release `ce0e0d99617b2646` from `f2c8f3148` passed the short AC-connected
+trial in session `session-000662c547b9feca-00`. All three attempts succeeded.
+The worker handled 45 serialized host events without AML _Q10, alarms or
+acknowledgements. Generation 3 was fresh. Event enables were restored,
+the worker retired with zero errors and the exit snapshot verified.
+The archived replay matched. The previous 187 files were unchanged.
+Offline exFAT checks passed for 293 files and 467 clusters. The used
+request was cleared and the service confirmed Ubuntu as default.
+
+SrvrOS and both Ubuntu readings agree on AC present, 8.338 V, 0 mA,
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design. SrvrOS
+reported 31.35 °C between Ubuntu readings of 31.1 and 31.4 °C.
+The gauge reported 97% relative charge. Remaining divided by learned
+full is 96.16%, while remaining divided by design is 71.78%, consistent
+with Ubuntu's 72%. Preserve both denominators for display decisions.
+
+This establishes a short AC-connected sample only. Natural alarm handling,
+discharge and AC reconnection still need hardware evidence before continuous
+Home monitoring. The next bounded test should cover AC, battery, then AC.
+
+### Attended AC transition objective
+
+Extend only the parked battery service to the three-phase charger test.
+Reuse the bounded transition consumer, with its own Air7,1 staging profile,
+installer allowlist, disposable VM and saved evidence checks. Keep files,
+mounted Home, charger control and additional AML permissions excluded.
+
+The `--air71-battery-transitions` laptop probe uses SrvrPorts
+`eab9bab3cf38e7aa7ca3bec617ccd27fb824b99f`. In the captured DSDT,
+_Q21 reads EACP, updates PWRS, notifies ADP1 and calls PNOT. Offline
+replay of initialization and the allowed queries with both lid and AC
+bits varied returned _PSR 0, 0, 1, 1 without denials, leaks or errors.
+The disposable Air7,1 VM showed all prompts in order, required replacement
+of an incoherent reading and handled a simulated alarm.
+
+Start on AC, keep USB attached and leave the lid open. At phase 2 unplug
+the charger only. At phase 3 reconnect it and leave it connected. Allow
+both boot menus to expire. Each phase needs three consecutive coherent
+samples within 120 seconds. Require negative current during discharge
+and nonnegative current on AC. Save the aggregate event and retirement
+receipts. A timeout is incomplete. Photograph any fault immediately.
+If stuck for three minutes in one phase, restore AC and restart into Ubuntu.
+
+### Transition receipt review
+
+The first Air7,1 transition receipt reached generation 12 with 11 cache
+publication attempts. Review the collector against the runtime's
+pre-publication alarm invalidation path. Keep the phase and retirement
+requirements unchanged and preserve the original collection locally.
+
+Release `d40a49c09d23c9db`, session `session-000662c57e3493f9-00`,
+passed on replay of the same three snapshot hashes. The collector now
+accepts one missing generation only with a recognized alarm, a matching
+invalidation boundary, no rejected publications and complete fresh progress
+for every other generation. Generation 8 was absent and invalid_through
+was 8. The aggregate counters cannot identify individual alarm senders.
+
+The accepted triplets were 1–3 (AC, 8.338 V, 0 A), 5–7 (battery,
+7.977 V, −1.401 A) and 10–12 (AC, 8.316 V, 0 A). The service handled
+181 events and acknowledged two alarms, with no unknown senders, denials
+or errors. Both foreign enables were restored. All 190 prior files were
+unchanged. Offline checks passed for 296 files and 471 clusters. The
+used ticket was cleared and the service verified Ubuntu as default.
+
+The gauge reported 97% throughout. Its remaining/full estimates changed
+from 3661/3807 to 3767/3921 mAh, matching Ubuntu before and after.
+This confirms discharge and AC detection. Positive charging current,
+capacity accuracy and continuous monitoring in Home remain unverified.
+
+### Continuous Home monitoring objective
+
+Bind the existing Home battery monitor and indicator to this unit's
+firmware gate for a timed three-minute Home/Text session with a held
+workspace. Review the uACPI owner, disposable Home model, staging,
+installer and return checks. Keep normal startup unchanged until the
+mounted runtime and desktop have demonstrated clean retirement.
+
+Use `--air71-battery-home-desktop` with the unit's laptop-probe volume.
+Home opens Text and starts the monitor without input. Keep the lid open
+and AC and the workspace USB attached throughout. Allow both menus to
+expire. The desktop stays open for 180 seconds. It captures the panel,
+retires clients, stops monitoring and releases the filesystem before
+returning. A mounted fault must halt without attempting a reset or
+unmount. Photograph a halt or a stall past five minutes, then restart
+into Ubuntu without removing the USB.
+
+The first VM run logged 104,744 bytes before the final snapshot footer.
+The ordinary 64 KiB tail lost the startup and hold receipts. Timed idle
+Home battery captures now request the existing non-rolling 256 KiB
+snapshot capacity. Historical complete 64 KiB receipts remain readable.
+Ordinary desktop logging, attended AC and work captures are unchanged.
+
+For collection, use `tools/trial collect build/trials/air71-home-power --save`.
+Require an exact matching session, boot, session-a, session-b and exit
+snapshots, a complete monitor receipt, and the 1366×768 screenshot.
+Inspect the battery label against the AC baseline. Preserve the saved
+Screenshots directory alongside the session logs for archive replay.
+Verify prior-file hashes, offline allocation, Ubuntu default and recovery.
+
+SrvrPorts `dd7d3d1d583c20abb33500399b9876f2fda1e06c` passed the disposable
+Air7,1 model. The repeated idle run reached generation 77 and 2,472 events.
+The screenshot displayed AC · 86% for the model. The final log retained
+the hold, monitor, client and logger lifecycle. Profile and query refusals
+retired cleanly. An uncertain acknowledgement halted without releasing the
+mounted volume. Native results remain pending.
+
+### Continuous Home capture passed on AC, December 16
+
+Release `35ca009417090890` from `8d0fb7376` recorded one session,
+`session-000662c5b462ee4d-00`. Text stayed open through 180.057 seconds
+of idle desktop monitoring. The battery service reached generation 68
+with 68 attempts, zero rejected readings, 1,019 host events and no alarms.
+All 69 active SCI deliveries were handled. The 1366×768 screenshot shows
+`AC · 97%` in the menu bar. Ubuntu reported AC, zero current and
+3,767 of 3,921 mAh learned full capacity before and after the trial.
+
+The client lifetime drained, the worker retired with zero errors and
+denials, and the logger stopped before the workspace hold was released.
+All four snapshots and the screenshot replayed against the archived
+hashes. The exit log retained 151,381 bytes. All 193 prior files were
+unchanged. Offline checks passed for 301 files and 510 clusters. The
+service verified Ubuntu as default, recovery intact and no request armed.
+
+This accepts the timed idle session on AC. Next verify the Home indicator
+during unplug, discharge and reconnect before enabling ordinary startup.
+
+### Home charger transition objective
+
+Extend the held desktop monitor to the guided AC, battery and AC
+capture. Verify three fresh readings and a separate screenshot per
+phase, enforce the existing current and label checks and preserve
+the mount through retirement. Scope includes the uACPI owner, log
+capacity, VM, staging, installer and trial collector. Ordinary startup,
+interactive workloads and charge control remain outside this trial.
+
+Use `--air71-battery-home-transitions` with the exact workspace UUID.
+Start on AC with the lid open and USB attached. Watch the notice above
+the Dock. At 2/3 disconnect only the charger. Wait for 3/3 to reconnect
+it, then leave it attached. No keyboard or pointer input is needed.
+Let GRUB select both boots. Photograph a halt or a stall lasting over
+three minutes within one phase, restore AC and restart into Ubuntu.
+
+Three fresh readings per phase must show AC with nonnegative current,
+battery with negative current and AC with nonnegative current again.
+Home saves one screenshot per phase. Review the labels against the
+logged charge and power state. Preserve the four snapshots and the
+Screenshots directory in the session archive. Require successful client,
+monitor, logger and mount retirement, unchanged prior files and clean
+offline allocation. A partial set of screenshots is incomplete.
+
+The guided test uses the existing 512 KiB non-rolling log to cover
+three possible two-minute phases. The complete VM run needed 67,310
+bytes before the last footer, already beyond the previous 64 KiB budget.
+Older complete guided logs remain readable. The monitor is limited to
+4,096 events and retains the eight-minute watchdog. Uncertain mounted
+failures must halt without releasing the workspace or resetting.
+
+SrvrPorts `af0051b9c532ff75d6ae2c0bdd733537d4e90d54` passed the guided
+Air7,1 disposable model. The screenshots showed AC · 86%, 86%, AC · 86%
+with current 0, −250 and +250 mA. Profile and query refusals retired
+cleanly. Uncertain acknowledgement halted with the mount held. The
+no-disconnect VM case was interrupted on its first run. A complete rerun
+timed out in phase two, saved one image and returned as incomplete.
+These are synthetic results. Native Home indicator changes remain pending.
+
+### Native Home charger transitions passed, December 16
+
+Release `9c81bae0ab01ff2f` from `dc36ea573` produced a single session,
+`session-000662c628244677-00`. Each 1366×768 screenshot matched its
+accepted phase and the indicator changed with the power source.
+
+| Phase | Generations | Menu bar | Voltage | Current |
+| --- | --- | --- | --- | --- |
+| Connected | 1–3 | AC · 97% | 8.336 V | 0 mA |
+| Discharging | 6–8 | 97% | 8.072 V | −1,004 mA |
+| Reconnected | 13–15 | AC · 97% | 8.313 V | 0 mA |
+
+All 15 readings passed. The service handled 227 events including two
+acknowledged alarms and two cache invalidations. All 20 active SCI
+deliveries were handled. Clients, monitor and logger retired cleanly
+before the workspace hold was released. Four snapshots and three images
+matched on archive replay. All 198 prior files were unchanged. Offline
+checks passed for 308 files and 614 clusters. The used request was
+cleared and the service verified Ubuntu as default and recovery intact.
+
+This accepts the guided indicator transitions. Reconnection at zero
+current leaves active charging untested. The displayed percentage stayed
+at 97% throughout. Ordinary Home startup remains unchanged.
+
+### Normal Home with battery and tear-free presentation
+
+Combine the qualified Air7,1 display provider with the unit's native
+battery adapter in ordinary v54 Home. Cover startup and monitor reopen
+on the same mount, retaining the fallback framebuffer and disabled
+charger control. Scope includes Home session and log ownership, uACPI,
+the Air7,1 build, EFI service allowlist and VM tests.
+
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --desktop-battery`.
+The unit service admits this v54 profile and v22 basic Home. The battery
+option persists across `desktop home` entries. Each entry brackets the
+battery lifetime with the normal display provider and saves the exit
+snapshot after display handback. No timed capture, charger control or
+extra network profile is selected.
+
+SrvrPorts 7f70a16 supplies the owned entry and a VM-only fixture for EFI.
+After building `air71-desktop build/air71-desktop/vm.elf`, run
+`tools/test_intel_gt_early_q35.py --air71-battery-model` under OVMF.
+Both VM epochs sampled six times with clean retirement and saved exits.
+Use `--release RELEASE` separately for the native adapter's refusal on
+Q35, including the missing-helper path. Hardware acceptance needs two
+logged display sessions with independent battery epochs on the same boot.
+
+#### Native combined startup, 2026-12-16
+
+Release `ac1e8b1330f36b8d` (33ca27380) produced one recorded Home
+session, `session-000662c6f4e0fa49-00`. The internal panel restored and
+the Air7,1 battery profile matched. The screenshot showed **AC · 97%**.
+Epoch 1 completed 25 samples with no rejections, drained 375 events and
+handled all 25 active SCI deliveries. Retirement reported no heap use,
+errors or denied accesses. The display presented 2,519 frames and logged
+2,520 acknowledgements including handback, no polling, fallback or fault,
+and a released display. The exit snapshot recorded a complete return.
+
+The generic collector matched the session but did not recognize the
+free-text receipt markers. The archived `single.py` checked those lines
+against the reconstructed stream, including the two rotating snapshots
+in timestamp order, and verified the EFI nonce. Archive replay matched.
+The 205 earlier workspace files were unchanged. Offline USB inspection
+found 313 files, 652 allocated clusters and no errors. The one-time
+request was consumed and cleared. Ubuntu remains the default.
+The operator confirmed the AC indicator looked correct and went straight
+to `reboot` after exiting Home, explaining the single recorded session.
+This first run did not exercise same-boot reopen.
+The two existing USB hub enumeration failures on ports 1 and 2 persist.
+
+#### Native same-boot reopen, 2026-12-16
+
+The operator reran installed release `ac1e8b1330f36b8d` and confirmed
+the desktop and AC indicator returned correctly after switching to the
+console. Sessions `session-000662c7102d9077-00` and
+`session-000662c7122edf17-00` form one continuous log with an explicit
+`desktop home` command between them. The archived `reopen/reopen.py`
+verified all eight overlapping snapshots, the staged options and EFI
+handoff. The installed release reused its nonce. Archive replay matched.
+
+The two battery epochs completed 10 and 7 samples with no rejections.
+Each acknowledged two alarms, drained its event queue and retired with
+no errors, denied operations or heap use. The panel presented 537 and
+392 frames. Both exits released the display without faults, polling or
+fallback. This verifies monitored Home startup and same-boot reopen on
+this Air7,1. All 210 previous workspace files were unchanged. Offline
+inspection found 321 files, 662 allocated clusters and no errors.
+Ubuntu is the default and no one-shot request remains.

@@ -291,19 +291,26 @@ static void inspect(bool brightness) {
 void laptop_probe(void) { inspect(false); }
 void laptop_brightness_init(void) { inspect(true); }
 
-void laptop_battery_preflight(void) {
+void laptop_battery_preflight(bool air71) {
+    uint32_t subsystem=0;
     uint16_t gpu=0,pch=0;
     for(uint64_t i=0;i<pci_device_count();i++) {
         const struct pci_device *p=pci_device_at(i);
         if(p->vendor_id!=0x8086||p->bus)continue;
-        if(p->device==2&&!p->function&&p->class_code==3)gpu=p->device_id;
+        if(p->device==2&&!p->function&&p->class_code==3) {
+            gpu=p->device_id;
+            if(air71 && gpu==0x1626)subsystem=pci_read_config32(p,0x2c);
+        }
         if(p->device==31&&!p->function&&p->class_code==6&&p->subclass==1)pch=p->device_id;
     }
     size_t dn,en,fn;const uint8_t *d=find("DSDT",&dn),*e=find("ECDT",&en),*f=find("FACP",&fn);
-    if(!laptop_air61_power_resources(gpu,pch,d,dn,e,en,f,fn)) {
+    bool admitted=air71 ? laptop_air71_power_resources(gpu,pch,subsystem,d,dn,e,en,f,fn)
+                        : laptop_air61_power_resources(gpu,pch,d,dn,e,en,f,fn);
+    if(!admitted) {
         console_write("battery-preflight: REFUSED identity/resources; no register access\n");return;
     }
-    console_printf("battery-preflight: model=MacBookAir6,1 pm1_control=%x pm1_status=%x pm1_enable=%x ec_status=%x SCI=9 EC_GPE=0x4e\n",
+    console_printf("battery-preflight: model=%s pm1_control=%x pm1_status=%x pm1_enable=%x ec_status=%x SCI=9 EC_GPE=0x4e\n",
+        air71 ? "MacBookAir7,1" : "MacBookAir6,1",
         (uint64_t)read16(0x1804),(uint64_t)read16(0x1800),(uint64_t)read16(0x1802),(uint64_t)read8(0x66));
     for(unsigned i=0;i<16;i++)
         console_printf("battery-preflight: gpe_byte=%u status=%x enable=%x\n",

@@ -2711,7 +2711,11 @@ void kmain(void) {
     home_options=cmdline;
     console_printf("desktop-home: options=%s\n",home_options);
     bool reserved=intel_air_desktop_reserve();
-    desktop_session_set_display(&home_display);
+#ifdef SRVROS_AIR71_HOME
+    desktop_session_set_display(&home_display,cmdline_has_token(cmdline,"srvros.battery=on"));
+#else
+    desktop_session_set_display(&home_display,false);
+#endif
     console_printf("desktop-home: reserved=%u early=%s\n",(uint64_t)reserved,early_stop);
 #elif defined(SRVROS_INTEL_GT_DESKTOP)
     bool desktop_reserved=intel_air_desktop_reserve();
@@ -3695,8 +3699,11 @@ void kmain(void) {
     bool automatic_wifi=automatic_wifi_firmware || automatic_wifi_calibration || cmdline_has_token(cmdline,"srvros.capture=wifi");
     bool automatic_probe=cmdline_has_token(cmdline,"srvros.laptop-services=probe-autoreboot");
     bool return_on_failure=cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
-    if(automatic_probe && cmdline_has_token(cmdline,"srvros.battery-preflight=air61")) laptop_battery_preflight();
-    else if(automatic_probe || cmdline_has_token(cmdline,"srvros.laptop-services=probe")) laptop_probe();
+    bool preflight61=cmdline_has_token(cmdline,"srvros.battery-preflight=air61");
+    bool preflight71=cmdline_has_token(cmdline,"srvros.battery-preflight=air71");
+    if(automatic_probe && (preflight61 || preflight71)) {
+        if(preflight61!=preflight71) laptop_battery_preflight(preflight71);
+    } else if(automatic_probe || cmdline_has_token(cmdline,"srvros.laptop-services=probe")) laptop_probe();
 #ifdef SRVROS_AIR61_SERVICES
     if(air61_laptop_services && display_profile_is_air61_board()) {
         thermal_init();
@@ -3765,7 +3772,11 @@ void kmain(void) {
             else if(air61_sustained)started=workspace_log_start_large_capture();
             else
 #endif
-            if(!automatic_wifi_firmware)started=workspace_log_start();
+            /* Preserve startup and mount receipts through three minutes idle
+             * or three guided phases of up to two minutes each. */
+            if(!automatic_wifi_firmware && home_desktop_battery && !home_work_battery)
+                started=home_transitions_battery ? workspace_log_start_full_capture() : workspace_log_start_large_capture();
+            else if(!automatic_wifi_firmware)started=workspace_log_start();
             else if((wifi_stack5_trial || wifi_early5_trial) && wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1") && (wifi_early5_trial || cmdline_has_token(cmdline,"srvros.wifi-cal5-cleanup=1")))started=workspace_log_start_cal5_capture();
             else if(wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1"))started=workspace_log_start_radio_capture();
             else if(wifi_5ghz_prereq || cmdline_has_token(cmdline,"srvros.wifi-channel-bbp=1"))started=workspace_log_start_extended_capture();

@@ -7,7 +7,7 @@ struct desktop_display {
     bool (*close)(void);
     bool (*recent_frame)(void);
 };
-void desktop_session_set_display(const struct desktop_display *display);
+void desktop_session_set_display(const struct desktop_display *display, bool battery_home);
 bool desktop_home_session_run(void);
 bool desktop_home_run_logged(bool bounded);
 /* Run a supervised desktop under the same display lifetime, with periodic

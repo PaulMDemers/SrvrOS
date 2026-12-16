@@ -23,6 +23,10 @@ bool laptop_air61_power_resources(uint16_t gpu,uint16_t pch,const uint8_t *d,siz
  assert((uintptr_t)d==1&&dn==31777&&(uintptr_t)e==2&&en==83&&(uintptr_t)f==3&&fn==244);
  return match&&gpu==0x0a26&&pch==0x9c43;
 }
+bool laptop_air71_power_resources(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8_t *d,size_t dn,const uint8_t *e,size_t en,const uint8_t *f,size_t fn){
+ assert((uintptr_t)d==1&&dn==35034&&(uintptr_t)e==2&&en==83&&(uintptr_t)f==3&&fn==244);
+ return match&&gpu==0x1626&&pch==0x9cc3&&sub==0x011a106b;
+}
 static uint8_t read8(uint16_t port){
  assert(port==0x66||(port>=0x1880&&port<0x18a0));reads++;return 0;
 }
@@ -42,7 +46,7 @@ bool laptop_air62_probe_match(uint16_t gpu,uint16_t pch,uint32_t sub,const uint8
     return match && air62 && gpu==0x0a26 && pch==0x9c43 && sub==0x011b106b && (uintptr_t)d==1 && n==31777;
 }
 uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
-    assert(p==devices && offset==0x2c); return 0x011b106b;
+    assert(p==devices && offset==0x2c); return p->device_id==0x1626 ? 0x011a106b : 0x011b106b;
 }
 uint16_t pci_read_config16(const struct pci_device *p,uint8_t offset) {
     assert(p==devices && offset==4); return 2;
@@ -114,8 +118,11 @@ static void check_air6_display(void) {
 }
 int main(void){
  check_air6_display();
- match=false;laptop_battery_preflight();assert(refused&&!reads&&!complete);
- match=true;refused=false;laptop_battery_preflight();assert(reads==36&&complete&&!refused);
- reads=0;complete=false;devices[1].bus=1;laptop_battery_preflight();assert(refused&&!reads&&!complete);
+ match=false;laptop_battery_preflight(false);assert(refused&&!reads&&!complete);
+ match=true;refused=false;laptop_battery_preflight(false);assert(reads==36&&complete&&!refused);
+ reads=0;complete=false;devices[1].bus=1;laptop_battery_preflight(false);assert(refused&&!reads&&!complete);
+ devices[1].bus=0;devices[0].device_id=0x1626;devices[1].device_id=0x9cc3;tables[0].length=35034;
+ match=false;refused=false;laptop_battery_preflight(true);assert(refused&&!reads&&!complete);
+ match=true;refused=false;laptop_battery_preflight(true);assert(reads==36&&complete&&!refused);
  puts("battery-preflight: PASS refused identities perform zero reads; admitted capture reads only passive ports");
 }
