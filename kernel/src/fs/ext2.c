@@ -41,8 +41,8 @@ struct volume {
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
     uint8_t uuid[16];
-    bool recover;
-    unsigned sequence;
+    bool recover,revokes;
+    unsigned sequence,outstanding,cursor;
     struct inode *journal;
     struct ext_log *log;
     bool pending,before;
@@ -262,9 +262,10 @@ static bool open_jbd(struct volume *v,uint8_t *buf) {
     v->journal=j;
     if(!ok || !jbd_read(v,0,buf) || be32(buf)!=JBD_MAGIC || be32(buf+4)!=4 ||
        be32(buf+12)!=v->unit || be32(buf+16)!=j->count || be32(buf+20)!=1 ||
-       be32(buf+32) || be32(buf+36) || be32(buf+40) || be32(buf+44) || be32(buf+64)!=1)
+       be32(buf+32) || be32(buf+36) || (be32(buf+40)&~1u) || be32(buf+44) || be32(buf+64)!=1)
         return false;
     for(unsigned i=0;i<16;i++) if(buf[48+i]!=v->uuid[i]) return false;
+    v->revokes=be32(buf+40)&1;
     v->sequence=be32(buf+24);
     unsigned start=be32(buf+28);
     if(!v->recover && start) return false;
@@ -459,6 +460,12 @@ static bool unmount_classic(const char *path) {
         struct volume *v=mounts+i;
         if(!v->ready || v->active || !same(path,v->path)) continue;
         if(process_has_open_vfs_prefix(path)) break;
+        if(v->outstanding && !v->failed) {
+            v->active=true;
+            bool flushed=jbd_checkpoint(v);
+            v->active=false;
+            if(!flushed) { v->failed=true;break; }
+        }
         v->ready=false;vfs_unregister_prefix(path);discard(v);ok=true;break;
     }
     fs_scope_leave(&scope);
