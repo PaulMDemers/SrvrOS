@@ -29,6 +29,11 @@ bool smc_probe_request(enum smc_probe_kind kind, unsigned fan);
 void smc_probe_status(struct smc_probe_result *out);
 void smc_init(void);
 void smc_battery_init(void);
+/* The lid probe establishes exclusive ownership before the desktop
+ * enables the cooperative fan/battery worker on the same transport. */
+bool smc_desktop_start(void);
+bool smc_desktop_hold(void);
+void smc_desktop_release(bool woke);
 struct smc_power_trace {
     unsigned ac_samples, battery_samples, phase, fault_key, fault_code;
     unsigned keyboard_checked, keyboard_match, keyboard_attributes;
@@ -44,7 +49,7 @@ int smc_air62_slider(int level);
 int smc_air62_light_key(bool raise);
 void smc_power_trace_read(struct smc_power_trace *out);
 bool smc_pro121_power_init(bool read_light, bool keyboard);
-/* Exclusive, read-only MSLD probe for the isolated Pro8,1 lid trial. */
+/* Read-only MSLD probe. The shared Pro8,1 worker must yield before a read. */
 bool smc_lid_probe_start(void);
 bool smc_lid_probe_read(uint8_t *closed);
 struct battery_service_status;

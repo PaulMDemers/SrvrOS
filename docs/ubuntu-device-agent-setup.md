@@ -1462,14 +1462,38 @@ again. A complete run also has
 `phase=final` and the desktop input verdict. Verify both files and the
 Ubuntu return against the recorded release.
 
-Stage `--ehci-s3-regular UUID` to qualify two lid cycles within the
-regular MacBookPro8,1 desktop session. The test starts with networking
-inactive and saves the same two reports. Verify two wake checkpoints,
-`regular_cycles=2`, and the final desktop verdict. The normal RAM
-desktop with the built-in EHCI topcase polls for lid close. It defers
-sleep for additional DMA owners, including a registered network
-provider, and while workspace files are open or storage cannot retire
-and remount.
+Stage `--ehci-s3-regular UUID` for the unified MacBookPro8,1 RAM
+desktop check. Rehearse the exact payload with
+`tools/ehci_trial_smoke.py RELEASE`, repeat the desktop session with
+`tools/pro81_desktop_smoke.py RELEASE`, then run
+`tools/s3_fixture_smoke.py` with the same kernel. On the Mac, keep AC,
+Ethernet and the workspace attached and leave the SD slot empty. Follow
+the two 25-second lid closes and input checks in Text. Wait eight seconds
+before each close. Verify both reports, two wake checkpoints,
+`regular_cycles=2`, the final desktop verdict and Ubuntu recovery.
+
+Require the Ethernet profile, presenter brightness, fresh CPU, fan and
+battery readings and idle audio at startup and exit. Check routing, wired
+worker, SDXC and audio recovery after each wake and clean shutdown of
+all four services. The attended regular trial queues the existing 25%
+speaker test after each successful audio restore. Listen after each wake
+and wait eight seconds before proceeding. On this unit the left speaker
+has a known hardware issue. Record right-speaker audibility for each
+wake separately from DMA progress. Require two muted codec readbacks,
+two accepted requests, two completed streams and a quiet final state.
+Match each successful analog probe to its restored subsystem. The
+[CS4206 observations](machines/macbookpro8-1.md#native-cs4206-reset-evidence)
+list the two complete configurations allowed on wake. Boot requires the
+Apple configuration.
+An audio failure, even with a clean DMA shutdown, leaves the run
+incomplete. The separate wired, audio, SDXC and brightness trials cover
+traffic, interactive playback, media and duty changes.
+
+The normal RAM desktop defers sleep while a card is mounted, storage
+cannot retire, an audio stream is in use or the network cannot pause.
+After a deferral, reopen the lid and clear the busy condition before
+retrying. Authenticated EHCI system drives retain lock on close with
+storage online. Their root volume has no suspend handoff.
 
 Stage `--ehci-s3-wired UUID` for a separate Ethernet resume trial.
 Leave the Ethernet cable attached and follow the waits in Text so

@@ -21,6 +21,25 @@ import hardware_boot as boot
 from virtio_gpu_present_smoke import ppm
 
 
+GEOMETRY = rb"deskd: geometry pid=\d+ window=\d+ frame=(\d+),(\d+),(\d+),(\d+)\r?\n"
+TEXT_SUBMIT = re.compile(rb"desktools: file-submitted role=text op=1 id=\d+ worker=\d+\r?\n")
+
+
+def serial_match(pattern, data):
+    match = re.search(pattern, data)
+    if match:
+        return match, match.end()
+    # Text may submit its read in the middle of deskd's serial write.
+    # Only rejoin a complete geometry record across that exact message.
+    # Keep the raw log and advance by the original byte count.
+    if pattern == GEOMETRY:
+        for event in TEXT_SUBMIT.finditer(data):
+            match = re.search(pattern, data[:event.start()] + data[event.end():])
+            if match and match.start() < event.start() < match.end():
+                return match, match.end() + event.end() - event.start()
+    return None
+
+
 def exercise(vm, serial, ui, logs, output, regular, lid, mark_drag):
     serial.settimeout(.15)
     started = time.monotonic()
@@ -29,7 +48,7 @@ def exercise(vm, serial, ui, logs, output, regular, lid, mark_drag):
     def wait(pattern, timeout=25):
         nonlocal consumed
         deadline = time.monotonic()+timeout
-        while not (match := re.search(pattern, output[consumed:])):
+        while not (found := serial_match(pattern, output[consumed:])):
             if vm.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError(f"Missing {pattern!r}. See {logs / 'serial.log'}")
             if not consumed:
@@ -41,7 +60,8 @@ def exercise(vm, serial, ui, logs, output, regular, lid, mark_drag):
                 output.extend(part)
             except socket.timeout:
                 pass
-        consumed += match.end()
+        match, size = found
+        consumed += size
         return match
 
     def move(x, y):
@@ -116,7 +136,7 @@ def exercise(vm, serial, ui, logs, output, regular, lid, mark_drag):
             flag = "reopen"
         serial.sendall(f"run /fat/bin/deskd --pro81-{flag}\n".encode())
         start = consumed
-        geometry = wait(rb"deskd: geometry pid=\d+ window=\d+ frame=(\d+),(\d+),(\d+),(\d+)")
+        geometry = wait(GEOMETRY)
         x, y, width, _ = map(int, geometry.groups())
         checklist = boot.EHCI_LID_REGULAR_CHECKLIST if lid else boot.PRO81_PRESENT_CHECKLIST
         wait(f"file-result role=text op=1 status=0 bytes={len(checklist)}".encode())

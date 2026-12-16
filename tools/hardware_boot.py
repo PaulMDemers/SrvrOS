@@ -376,13 +376,44 @@ If the pointer fails, press Control+Alt+Escape to finish.
 If the display or both inputs fail, allow 90 seconds for automatic exit.
 Leave the flash drive attached until Ubuntu returns.
 """
-EHCI_LID_REGULAR_CHECKLIST = b"""MacBook regular desktop lid sleep
+EHCI_LID_REGULAR_V1_CHECKLIST = b"""MacBook regular desktop lid sleep
 
 Keep the charger and USB attached. Leave this Text window open.
 Close the lid for 25 seconds, reopen it, and check that Text returns.
 When the desktop says Awake, repeat the close and reopen once more.
 
 After the second wake, move the pointer horizontally and vertically.
+Press Control+F, type Ehci-42, then press Escape to close Find.
+Click maximize, lift, then click again to restore this Text window.
+Click SrvrOS at the top left and choose Return to console.
+
+If the pointer fails, press Control+Alt+Escape to finish.
+Allow 90 seconds for automatic exit after the second wake.
+Leave the flash drive attached until Ubuntu returns.
+"""
+EHCI_LID_REGULAR_V2_CHECKLIST = b"""MacBook regular desktop lid sleep
+
+Keep AC, Ethernet and USB attached. Leave the SD slot empty.
+Leave Text open. Wait 8 seconds, close the lid for 25s, then reopen.
+When Awake appears, move Text. Wait 8 seconds and repeat once.
+
+After the second wake, move the pointer horizontally and vertically.
+Press Control+F, type Ehci-42, then press Escape to close Find.
+Click maximize, lift, then click again to restore this Text window.
+Click SrvrOS at the top left and choose Return to console.
+
+If the pointer fails, press Control+Alt+Escape to finish.
+Allow 90 seconds for automatic exit after the second wake.
+Leave the flash drive attached until Ubuntu returns.
+"""
+EHCI_LID_REGULAR_CHECKLIST = b"""MacBook desktop sleep and speaker check
+
+Keep AC, Ethernet and USB attached. Leave the SD slot empty.
+Leave Text open. Wait 8 seconds, close the lid for 25s, then reopen.
+Listen for speaker cues at 25% after each wake. Wait 8 seconds.
+At Awake 1 of 2, move Text and repeat the 25-second close once.
+
+At Awake 2 of 2, move the pointer left, right, up and down.
 Press Control+F, type Ehci-42, then press Escape to close Find.
 Click maximize, lift, then click again to restore this Text window.
 Click SrvrOS at the top left and choose Return to console.
@@ -1755,7 +1786,10 @@ def verify(directory, expected_release=None):
                 checklist = EHCI_DESKTOP_V2_CHECKLIST
             else:
                 checklist = EHCI_DESKTOP_V1_CHECKLIST
-            if checklist is not None and image.extractfile(files[-1]).read() != checklist:
+            accepted = (checklist,)
+            if lid_desktop and lid[2] == "-regular":
+                accepted += (EHCI_LID_REGULAR_V1_CHECKLIST, EHCI_LID_REGULAR_V2_CHECKLIST)
+            if checklist is not None and image.extractfile(files[-1]).read() not in accepted:
                 raise ValueError("Missing EHCI desktop checklist")
     if AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"

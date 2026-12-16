@@ -2636,12 +2636,21 @@ build/tests/display-profile-host$(HOST_EXE): tools/test_display_profile.c kernel
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+.PHONY: test-pro81-profile
+test-desktop: test-pro81-profile
+test-pro81-profile: build/tests/pro81-profile$(HOST_EXE)
+	$<
+	$(PYTHON) tools/test_pro81_desktop_smoke.py
+build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/srvros/pro81_desktop.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+
 .PHONY: test-pro81-private
 test-desktop: test-pro81-private
 PRO81_TESTS := build/tests/pro81-normal$(HOST_EXE) $(addprefix build/tests/,$(addsuffix $(HOST_EXE),$(notdir $(PRO81_DIRS))))
 test-pro81-private: $(PRO81_TESTS)
 	@set -e; for test in $^; do "$$test"; done
-build/tests/pro81-normal$(HOST_EXE): kernel/src/drivers/pro81_resume.inc
+build/tests/pro81-normal$(HOST_EXE): kernel/src/drivers/pro81_resume.inc kernel/src/drivers/backlight.c
 build/tests/pro81-normal$(HOST_EXE): PRO81_VARIANT = -DSRVROS_PRO81_NORMAL
 build/tests/pro81-normal$(HOST_EXE) build/tests/pro81-motion$(HOST_EXE) build/tests/pro81-desktop$(HOST_EXE): kernel/src/display_present.c kernel/src/drivers/pro81_motion.inc tools/test_pro81_motion.inc
 $(PRO81_TESTS): tools/test_pro81_display_probe.c tools/test_pro81_private.inc kernel/src/drivers/pro81_display_probe.c kernel/src/drivers/pro81_display_regs.h kernel/src/drivers/pro81_private.inc kernel/src/drivers/pro81_flip.inc kernel/src/drivers/pro81_wake.inc kernel/src/drivers/pro81_ring.inc kernel/src/drivers/intel_alias_ram.inc kernel/src/intel_boot_claim.c kernel/src/scanout_space.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready

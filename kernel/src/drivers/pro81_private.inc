@@ -45,7 +45,7 @@ static struct {
     struct limine_framebuffer *fb;
     uint64_t root, gate, serial[2];
     uint32_t table_bytes, cap, flips, mapped, written, arms, latched, occupied;
-    uint32_t offsets[COUNT(pages) + COUNT(extra) + 512];
+    uint32_t offsets[COUNT(pages) + COUNT(extra) + 512 + 2];
     uint32_t snapshot[0x200000 / 4];
     bool published, awake, conflict;
 #if SRVROS_PRO81_PRIVATE == 7
@@ -126,7 +126,17 @@ static bool memory_ok(bool buffers) {
 }
 #endif
 
+#ifdef SRVROS_PRO81_NORMAL
+static bool pwm_requested;
+void pro81_display_request_pwm(uint64_t base) {
+    if (!trial.root) pwm_requested = base == MMIO;
+}
+#endif
+
 static bool writable(uint32_t page) {
+#ifdef SRVROS_PRO81_NORMAL
+    if (pwm_requested && page == (CPU_PWM_DUTY & ~4095u)) return true;
+#endif
 #if SRVROS_PRO81_PRIVATE >= 4
     if (page == 0x22000) return true;
 #endif
@@ -169,6 +179,12 @@ static bool map_registers(void) {
     for (unsigned i = 0; i < COUNT(pages); i++) trial.offsets[n++] = pages[i];
     for (unsigned i = 0; i < COUNT(extra); i++) trial.offsets[n++] = extra[i];
     for (unsigned i = 4096; i < trial.table_bytes; i += 4096) trial.offsets[n++] = GGTT_OFFSET + i;
+#ifdef SRVROS_PRO81_NORMAL
+    if (pwm_requested) {
+        trial.offsets[n++] = CPU_PWM_DUTY & ~4095u;
+        trial.offsets[n++] = PCH_PWM_CTL & ~4095u;
+    }
+#endif
     while (trial.mapped < n) {
         uint32_t page = trial.offsets[trial.mapped];
         uint64_t va = window + page, pa;
@@ -536,6 +552,10 @@ done:
             result = PRO81_MAPPING_FAULT;
         else if (display_present_prepare_session(fb, &motion_backend, 0x810126, &trial.display)) {
             trial.runtime = trial.registered = true;
+            if (pwm_requested) {
+                bool bound = backlight_bind_pro81_session((struct backlight_io){NULL, pwm_read, pwm_write}, owns_pwm);
+                console_printf("pro81-backlight: presenter=%u\n", (uint64_t)bound);
+            }
             console_printf("pro81-display: ready buffers=2 maps=%u bound=0 wake=0\n", (uint64_t)trial.mapped);
             return PRO81_CAPTURED;
         } else {

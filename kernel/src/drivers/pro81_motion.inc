@@ -240,6 +240,23 @@ static void motion_checkpoint(void (*fn)(void *), void *arg) {
 
 #ifdef SRVROS_PRO81_NORMAL
 #include "pro81_resume.inc"
+#include <srvros/backlight.h>
+
+/* These pages follow exactly the same mapping lifetime as the presenter.
+ * The GUI has already checked its server PID and disabled interrupts. */
+static bool owns_pwm(void) {
+    return pwm_requested && trial.registered && trial.mapped && motion.active &&
+        !motion.sleeping_pid && !motion.fault && display_access_pinned(&trial.display);
+}
+static uint32_t pwm_read(void *ctx, unsigned reg) {
+    (void)ctx;
+    const uint32_t registers[] = {CPU_PWM_CTL, PCH_PWM_CTL, PCH_PWM_PERIOD, CPU_PWM_DUTY};
+    return RD(registers[reg]);
+}
+static void pwm_write(void *ctx, uint32_t duty) {
+    (void)ctx;
+    store_reg(CPU_PWM_DUTY, duty);
+}
 
 static void session_report(bool restored) {
     console_printf("pro81-display: session=%u restored=%u frames=%u arms=%u latched=%u bound=%u wake=%u streak=%u streak_us=%u fitter=%u\n",

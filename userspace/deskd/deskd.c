@@ -4571,7 +4571,7 @@ int main(int argc,char **argv) {
                     strcpy(s.scene.notice,lid_cycles==1?"Awake. Test Find with Ehci-41 and let Wi-Fi reconnect.":
                         "Awake. Test Find with Ehci-42 and let Wi-Fi reconnect.");
                 } else if(regular_lid_trial)
-                    strcpy(s.scene.notice,lid_cycles==1?"Awake 1 of 2. Close the lid again for 25 seconds, then reopen it.":
+                    strcpy(s.scene.notice,lid_cycles==1?"Awake 1 of 2. Follow Text, then close the lid again for 25 seconds.":
                         "Awake 2 of 2. Press Ctrl+F, type Ehci-42, then press Escape.");
                 else strcpy(s.scene.notice,"Awake. Follow the checklist. In Find, type EhciX, erase X, then type -42.");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});

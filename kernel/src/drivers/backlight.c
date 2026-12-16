@@ -4,6 +4,7 @@ static struct backlight_io device;
 static bool available;
 static uint32_t period;
 static bool cpu_pwm,pro121,air62_pwm;
+static bool (*session_owns_pwm)(void);
 static struct backlight_trial trial;
 static bool sample(uint32_t *raw) {
     if(!available) return false;
@@ -106,6 +107,7 @@ struct backlight_trial backlight_pro121_finish(void) {
 bool backlight_bind(struct backlight_io io) { return backlight_bind_profile(io,BACKLIGHT_AIR7_2); }
 
 int backlight_percent(unsigned value) {
+    if (session_owns_pwm && session_owns_pwm()) return backlight_percent_inner(value);
     if (!display_access_enter()) return -1;
     int result=backlight_percent_inner(value);
     display_access_leave();
@@ -114,6 +116,13 @@ int backlight_percent(unsigned value) {
 
 bool backlight_bind_profile(struct backlight_io io,enum backlight_profile profile) {
     if (!display_access_enter()) return false;
+    session_owns_pwm = 0;
     bool ok=backlight_bind_profile_inner(io,profile);
     display_access_leave();return ok;
+}
+
+bool backlight_bind_pro81_session(struct backlight_io io, bool (*owns_pwm)(void)) {
+    if (!owns_pwm || !backlight_bind_profile(io, BACKLIGHT_PRO8_1)) return false;
+    session_owns_pwm = owns_pwm;
+    return true;
 }
