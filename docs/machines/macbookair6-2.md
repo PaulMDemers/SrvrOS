@@ -662,3 +662,37 @@ The request is consumed.
 The operator found the 64/255 ceiling low and kept pressing the keys.
 No responsiveness issue was reported. The operator did not check the
 USB unmount or halt messages. Final keyboard darkness remains unconfirmed.
+
+## Keyboard illumination range and Settings
+
+Starting from `f5f838269` and SrvrApps `c2cc1dcbc`. Integration remains
+`cf3f14639`. PR 616 concerns Pro11,2 allocation. Scope is Air6,2 keyboard
+light range, key handling, Settings and an attended trial. No changes to
+fan controls or charging. Keep the existing bounded trial and recovery.
+
+Normal Air6,2 desktop startup now admits F5/F6 and the Devices slider on
+the same validated SMC worker. No illumination command is issued at boot.
+The first regular command sets a level explicitly, with F5 selecting off
+and F6 starting at 16. The trial requires a dark keyboard and F5 first.
+Held keys and fast taps use the latest requested target. Pending changes
+can merge before a hardware transaction. A new request never changes an
+in-flight command. The existing v154 trial retains its three levels.
+
+The matched Settings client sends a keyboard level plus one in the width
+of DESK_BRIGHTNESS. Zero leaves keyboard brightness alone. Only focused
+Settings may set a level. The server replies with the requested level
+plus one (zero if unknown) and height 1 for enabled, 2 for waiting for F5,
+3 for unavailable, or 0 to hide the control on other profiles. This
+is session state, not a readback or persisted preference.
+
+For v155 use `tools/hardware_trackpad.py prepare --air62 --full-range --uuid 2E52-FFE0`.
+Check Ubuntu LED levels 0, 64, 128, 192, 255 and back down before installation.
+Start the attended test dark. Press F5 and then raise the light gradually,
+then quickly to 100%. Test dimming and the keyboard slider in Settings >
+Devices. Check intermediate and maximum levels and end at zero. Verify
+F1/F2, AC, battery and System > Sensors. Finish with F12 or the menu.
+Watch for USB unmount and halt. Record responsiveness and actual light
+output separately from counters for limits, busy, first-key requirements,
+unavailable hardware and merged requests.
+Matched SrvrApps commit `c81e2660b2d709bb35ca258fd8046b45d34fdf3f`. Host tests
+covered 560×480 and 280×240 Settings layouts and burst input. The guest rehearsal checked unavailable controls, focus, exit and workspace reporting.

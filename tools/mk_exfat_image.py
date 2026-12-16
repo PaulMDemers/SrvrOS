@@ -640,6 +640,7 @@ def main():
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
     if air62_checklist:
         help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))
+        help_files.append(("range62.txt",Path(__file__).with_name("air62-range.txt").read_bytes()))
         help_files.append(("keys62.txt",Path(__file__).with_name("air62-keys.txt").read_bytes()))
         help_files.append(("sense62.txt",Path(__file__).with_name("air62-sensors.txt").read_bytes()))
         help_files.append(("power62.txt",Path(__file__).with_name("air62-power.txt").read_bytes()))

@@ -63,7 +63,7 @@ static void check_light(unsigned value) {
 }
 static void exercise_keys(void) {
     assert(smc_air62_light_key(false)<0 && !light_commands);
-    light_enabled=true;
+    require_off=true;light_enabled=true;
     assert(smc_air62_light_key(false)<0); /* wrong attributes */
     power_trace.keyboard_attributes=0x50;
     light_index=7;
@@ -81,9 +81,18 @@ static void exercise_keys(void) {
     assert(smc_air62_light_key(true)==32);check_light(32);
     assert(smc_quiesce() && power_trace.light_auto_off==1 && power_trace.light_off);
     assert(!light_wire[5] && light_commands==7 && !working);
-    stopping=false;working=true;reject_light=true;
+    stopping=false;working=true;full_range=true;
+    assert(smc_air62_slider(256)<0);
+    for(unsigned i=1;i<=16;i++) assert(smc_air62_light_key(true)==(i==16?255:(int)i*16));
+    assert(smc_air62_light_key(true)==-4 && smc_air62_slider(-1)==255);
+    check_light(255);assert(power_trace.light_merged==15 && power_trace.light_peak==255);
+    assert(smc_air62_light_key(false)==240);check_light(240);
+    assert(smc_air62_slider(101)==101);check_light(101);
+    assert(smc_air62_slider(0)==0);check_light(0);
+    assert(power_trace.light_slider==2 && power_trace.light_off);
+    full_range=false;reject_light=true;
     assert(smc_air62_light_key(true)==32);step();
-    assert(!working && power_trace.light_errors==1 && !power_trace.light_off && light_commands==7);
+    assert(!working && power_trace.light_errors==1 && !power_trace.light_off && light_commands==11);
     assert(smc_air62_light_key(true)<0);
     reject_light=false;light_enabled=false;working=true;
     snapshot.state=SRV_SMC_ACTIVE;battery.value.state=BATTERY_SERVICE_ACTIVE;

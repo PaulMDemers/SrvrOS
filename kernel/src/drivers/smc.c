@@ -35,6 +35,12 @@ static enum air_sensor_phase sensor_phase;
 static bool air_sensors,fan_ready;
 static bool light_enabled,light_pending,light_busy;
 static unsigned light_target;
+static bool full_range,require_off;
+static bool light_ready(void) {
+    return light_enabled && working && !stopping && power_trace.keyboard_match &&
+        power_trace.keyboard_attributes==0x50 && snapshot.state==SRV_SMC_ACTIVE &&
+        snapshot.fan_count==1 && !power_trace.light_errors;
+}
 static const char *sensor_key(void) {
     if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
     if(sensor_phase==AIR_COUNT_INFO || sensor_phase==AIR_COUNT) return "FNum";
@@ -390,31 +396,54 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
     return trial_wait(false);
 }
 
-/* Only the attended Air6,2 profile admits a command. F5 explicitly sets
- * the off baseline. The write-only key cannot confirm physical output. */
-int smc_air62_light_key(bool raise) {
+/* The worker consumes only the latest requested target. A new key
+ * builds on pending input even while the preceding write is in flight. */
+static int request_light(int absolute,bool raise) {
     uint64_t f=lock();
     int result=-1;
-    if(!light_enabled || !working || stopping || !power_trace.keyboard_match ||
-       power_trace.keyboard_attributes!=0x50 || snapshot.state!=SRV_SMC_ACTIVE ||
-       snapshot.fan_count!=1 || power_trace.light_errors) goto refused;
-    if(light_pending || light_busy) {result=-2;goto refused;}
-    if(!power_trace.light_baseline && raise) {result=-3;goto refused;}
-    unsigned level=power_trace.light_level;
-    if(power_trace.light_baseline && ((raise && level==64) || (!raise && !level))) {
-        result=-4;goto refused;
+    if(!light_ready() || (absolute>=0 && (!full_range || absolute>255))) {
+        power_trace.light_unready++;goto refused;
     }
-    light_target=raise?level+32:level?level-32:0;
-    light_pending=true;
+    bool first=!power_trace.light_baseline;
+    if((light_pending || light_busy) && (!full_range || (first && require_off))) {
+        power_trace.light_busy++;result=-2;goto refused;
+    }
+    if(first && require_off && (raise || absolute>=0)) {
+        power_trace.light_first++;result=-3;goto refused;
+    }
+    unsigned level=light_pending || light_busy?light_target:power_trace.light_level;
+    unsigned limit=full_range?255:64;
+    unsigned next;
+    if(absolute>=0) next=(unsigned)absolute;
+    else if(!full_range) next=raise?level+32:level?level-32:0;
+    else if(raise) next=level>=240?255:level+16;
+    else next=level==255?240:level>16?level-16:0;
+    if(next>limit || (!first && next==level)) {
+        power_trace.light_limits++;result=-4;goto refused;
+    }
+    if(absolute>=0) power_trace.light_slider++;
+    if(light_pending) power_trace.light_merged++;
+    light_target=next;light_pending=true;
     due=timer_ticks();
     scheduler_wake_all(&wake);
-    result=(int)light_target;
     unlock(f);
-    return result;
+    return (int)next;
 refused:
     power_trace.light_refused++;
     unlock(f);
     return result;
+}
+int smc_air62_light_key(bool raise) { return request_light(-1,raise); }
+/* -1 unavailable, -2 unknown until the first explicit command. */
+int smc_air62_slider(int level) {
+    if(level>=0) return request_light(level,false);
+    uint64_t f=lock();
+    int value=-1;
+    if(full_range && light_ready())
+        value=light_pending || light_busy?(int)light_target:
+            power_trace.light_baseline?(int)power_trace.light_level:-2;
+    unlock(f);
+    return value;
 }
 
 static void air_light_step(void) {
@@ -424,7 +453,7 @@ static void air_light_step(void) {
     light_pending=false;light_busy=true;
     unlock(f);
     const uint8_t bytes[2]={(uint8_t)target,0};
-    bool ok=target<=64 && !(target%32) && trial_write("LKSB",bytes);
+    bool ok=(full_range?target<=255:(target<=64 && !(target%32))) && trial_write("LKSB",bytes);
     /* After an ambiguous command, retry only off, with a fresh idle check.
      * Quarantine the worker if command completion was uncertain. */
     bool recovered=!ok && trial_write("LKSB",(const uint8_t[2]){0,0});
@@ -434,7 +463,7 @@ static void air_light_step(void) {
         if(restore) power_trace.light_auto_off++;
         else if(!power_trace.light_baseline) power_trace.light_baseline=1;
         else if(target>power_trace.light_level) power_trace.light_up++;
-        else power_trace.light_down++;
+        else if(target<power_trace.light_level) power_trace.light_down++;
         if(target>power_trace.light_peak) power_trace.light_peak=target;
         power_trace.light_level=target;
         power_trace.light_off=target==0;
@@ -700,7 +729,13 @@ bool smc_air62_sensors_init(void) {
 }
 bool smc_air62_light_init(void) {
     if(!smc_air62_sensors_init()) return false;
-    light_enabled=true;
+    require_off=true;light_enabled=true;
+    return true;
+}
+bool smc_air62_range_init(bool attended) {
+    if(!smc_air62_light_init()) return false;
+    full_range=true;
+    require_off=attended;
     return true;
 }
 void smc_power_trace_read(struct smc_power_trace *out) {

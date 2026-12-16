@@ -128,6 +128,18 @@ class CaptureTests(unittest.TestCase):
             with self.subTest(field=field),self.assertRaises(ValueError):
                 capture.validate_result(metadata,changed,self.completion(changed))
 
+    def test_air62_full_range(self):
+        metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2',
+                      vertical_study=True,regular_desktop=True,brightness=True,power=True,sensors=True,
+                      keyboard_light=True,full_range=True)
+        data=subprocess.check_output([str(capture.boot.ROOT/'build/tests/trackpad-capture-host'),'--dump-range'])
+        self.assertEqual(capture.validate_result(metadata,data,self.completion(data))['keyboard_light_trial'],'EXERCISED')
+        for field in (b'kbd_peak=255',b'kbd_slider=1',b'kbd_off=1',b'key_f5=3',b'key_f6=2'):
+            body=data.split(b'crc32=')[0].replace(field,field[:-1]+b'0')
+            changed=body+f"crc32={binascii.crc32(body)&0xffffffff}\ncomplete={metadata['run']}\n".encode()
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                capture.validate_result(metadata,changed,self.completion(changed))
+
     def test_regular_desktop_identity(self):
         metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2',
                       vertical_study=True,regular_desktop=True)

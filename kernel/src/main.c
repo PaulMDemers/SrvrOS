@@ -4150,7 +4150,7 @@ void kmain(void) {
         if(laptop_air62_brightness_start().bound) gui_light_desktop(false);
         if(timer_running && init_ready) {
             thermal_init();
-            smc_air62_sensors_init();
+            if(smc_air62_range_init(false)) gui_light_desktop(false);
         }
     }
     if (ehci_s3_regular) {

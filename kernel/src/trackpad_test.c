@@ -28,7 +28,7 @@ static bool measure_io,measure_policy,measure_scroll,regular_apps;
 static struct srv_thermal_status temps;
 static struct srv_smc_status fan;
 static uint64_t sensor_end;
-static bool sensor_trial,keyboard_light_trial;
+static bool sensor_trial,keyboard_light_trial,range_trial;
 static bool light_trial,power_trial,power_started,power_stopped;
 static struct smc_power_trace trace;
 static struct battery_service_status power;
@@ -224,7 +224,13 @@ static void build_report(const char *run,const char *release,const struct xhci_t
             number("kbd_peak",trace.light_peak);number("kbd_level",trace.light_level);
             number("kbd_refused",trace.light_refused);number("kbd_errors",trace.light_errors);
             number("kbd_auto_off",trace.light_auto_off);number("kbd_off",trace.light_off);
-            bool done=complete && trace.light_baseline && trace.light_peak==64 &&
+            if(range_trial) {
+                number("kbd_slider",trace.light_slider);number("kbd_limits",trace.light_limits);
+                number("kbd_merged",trace.light_merged);number("kbd_unready",trace.light_unready);
+                number("kbd_busy",trace.light_busy);number("kbd_first",trace.light_first);
+            }
+            bool done=complete && trace.light_baseline &&
+                (range_trial?(trace.light_peak==255 && trace.light_slider):trace.light_peak==64) &&
                 trace.light_up>=2 && trace.light_down>=2 && !trace.light_errors &&
                 !trace.light_level && trace.light_off && !trace.light_auto_off;
             field("keyboard_light_trial",done?"EXERCISED":"INCOMPLETE");
@@ -347,9 +353,9 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
             panel=laptop_air62_brightness_start();
             if(power_trial) {
                 if(sensor_trial) {
-                    if(keyboard_light_trial) gui_light_keyboard();else gui_light_sensors();
+                    if(range_trial) gui_light_range();else if(keyboard_light_trial) gui_light_keyboard();else gui_light_sensors();
                     thermal_init();
-                    power_started=keyboard_light_trial?smc_air62_light_init():smc_air62_sensors_init();
+                    power_started=range_trial?smc_air62_range_init(true):keyboard_light_trial?smc_air62_light_init():smc_air62_sensors_init();
                 } else {
                     gui_light_desktop(true);
                     power_started=smc_air62_battery_init();
@@ -508,7 +514,11 @@ void trackpad_test_boot(const char *cmdline) {
             sensor_trial=sensors==1;
             char keys_run[17]; int keyboard=option(cmdline,"srvros.trackpad-keys=",keys_run);
             keyboard_light_trial=keyboard==1;
-            if(keyboard<0 || (keyboard && (sensors!=1 || !equal(run,keys_run))))
+            char range_run[17];int range=option(cmdline,"srvros.trackpad-range=",range_run);
+            range_trial=range==1;
+            if(range<0 || (range && (keyboard!=1 || !equal(run,range_run))))
+                console_write("trackpad-test: invalid range trial identity\n");
+            else if(keyboard<0 || (keyboard && (sensors!=1 || !equal(run,keys_run))))
                 console_write("trackpad-test: invalid keyboard light trial identity\n");
             else if(sensors<0 || (sensors && (battery!=1 || !equal(run,sensor_run))))
                 console_write("trackpad-test: invalid sensor trial identity\n");

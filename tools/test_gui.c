@@ -6,6 +6,7 @@
 #include "../kernel/src/gui.c"
 
 static bool air62_board;
+int smc_air62_slider(int level) {return level<0?85:level;}
 int smc_air62_light_key(bool raise) { return raise?32:0; }
 bool display_profile_is_air62_board(void) {return air62_board;}
 static unsigned window_depth,window_checkpoints;
@@ -243,6 +244,11 @@ static void protocol_tests(void) {
     assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32);
     current_pid=2;assert(gui_brightness(SRV_LIGHT_KBD_DIM)==-1);current_pid=1;
     stats=gui_light_stop();assert(stats.kbd_raise==1 && !stats.kbd_dim);
+    gui_light_range();assert(gui_brightness(SRV_LIGHT_KBD_QUERY)==85);
+    assert(gui_brightness(SRV_LIGHT_KBD_SET)==0 && gui_brightness(SRV_LIGHT_KBD_SET+255)==255);
+    assert(gui_brightness(SRV_LIGHT_KBD_SET+256)==-1);
+    current_pid=2;assert(gui_brightness(SRV_LIGHT_KBD_SET)==-1);current_pid=1;
+    gui_light_stop();
     test_light=14;brightness_calls=2;
     assert(gui_pointer_config(0,0)==SRV_POINTER_AIR62_DEFAULTS);
     unsigned first_speed,first_options;

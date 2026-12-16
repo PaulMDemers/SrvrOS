@@ -273,7 +273,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial;
+    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -2345,10 +2345,21 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
     }
     if(p->type==DESK_BRIGHTNESS) {
         int result=-1;
-        if(p->serial && s->scene.apps && w->application==DESK_APP_SETTINGS &&
-           (!p->value || (s->scene.focus==i && p->value>=5 && p->value<=100)))
-            result=gui_brightness(p->value);
         c->brightness_reply=desk_packet_new(DESK_BRIGHTNESS);
+        if(p->serial && s->scene.apps && w->application==DESK_APP_SETTINGS) {
+            bool focus=s->scene.focus==i;
+            if(!p->value || (!p->width && focus && p->value>=5 && p->value<=100))
+                result=gui_brightness(p->value);
+            /* Width encodes the keyboard command plus one. Zero queries.
+             * Height advertises available, awaiting baseline or unavailable. */
+            if(s->keyboard_range) {
+                if(p->width && p->width<=256 && focus && !p->value)
+                    gui_brightness(SRV_LIGHT_KBD_SET+p->width-1);
+                int level=gui_brightness(SRV_LIGHT_KBD_QUERY);
+                c->brightness_reply.height=level==-1?3:level==-2 && s->range_trial?2:1;
+                c->brightness_reply.width=level>=0?(unsigned)level+1:0;
+            }
+        }
         c->brightness_reply.serial=p->serial;c->brightness_reply.value=(uint32_t)result;
         if(p->value) desk_log("deskd: brightness requested=%u result=%d\n",p->value,result);
         return;
@@ -3134,7 +3145,9 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
-    s.keyboard_light_trial=ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL;
+    s.range_trial=ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL;
+    s.keyboard_range=s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
     s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
     s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
@@ -3217,7 +3230,7 @@ int main(int argc,char **argv) {
         s.scene.automatic_test=1;
         strcpy(s.scene.notice,s.keyboard_light_trial?"Keyboard light    F5 off first    F6 up    F5 down    F12 finish":
             "F1 dim    F2 brighten    F12 finish trial and save report");
-        spawn_app(&s,DESK_APP_TEXT,s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
+        spawn_app(&s,DESK_APP_TEXT,s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
     }
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
@@ -3799,8 +3812,9 @@ int main(int argc,char **argv) {
             if(s.light_keys && !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
                (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && key.usage==SRV_KEY_F12) ||
-                (s.sensor_trial && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
-                if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&SRV_KEY_REPEAT) || s.exiting) continue;
+                ((s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
+                bool repeating_light=s.keyboard_range && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
+                if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F12) {
                     desk_log("air62-light: finish requested\n");
                     global_menu_action(&s,GLOBAL_EXIT);break;
@@ -3808,10 +3822,12 @@ int main(int argc,char **argv) {
                 if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
                     bool down=key.usage==SRV_KEY_F5;
                     int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
-                    if(s.keyboard_light_trial) {
+                    if(s.keyboard_light_trial || s.keyboard_range) {
                         const char *key_name=down?"F5":"F6";
                         desk_log("air62-keys: received %s result=%d\n",key_name,level);
-                        if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
+                        if(s.keyboard_range && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
+                            "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
+                        else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
                             "%s    Keyboard light requested %d / 255    Check keys",key_name,level);
                         else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s",key_name,
                             level==-3?"Press F5 first with the keyboard dark":

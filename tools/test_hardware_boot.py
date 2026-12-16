@@ -4463,6 +4463,16 @@ class InstallTests(unittest.TestCase):
         self.assertIn("srvros.trackpad-sensors=0123456789abcdef",cfg)
         self.assertNotIn("srvros.smc=",cfg)
 
+        self.assertNotIn("srvros.trackpad-range=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_range=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                air62_light=True,air62_power=True,air62_sensors=True,air62_keys=True,air62_range=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-range=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-keys=0123456789abcdef",cfg)
+
     def test_trackpad_profile_roundtrip_and_conflicts(self):
         version='ram-usb-v10-trackpad-37d8c5d0-0123456789abcdef'
         release=self.payload('trackpad',version)

@@ -51,8 +51,9 @@ int main(int argc,char **argv) {
     s.tap_primary=2; s.tap_secondary=1; s.typing_suppressed=3;
     build_report("0123456789abcdef","fedcba9876543210",&s,"AaZz09",10,0,1000,0);
     assert(strstr(report,"tap_typing_trial=INCOMPLETE\n"));
-    if(argc>1 && (!strcmp(argv[1],"--dump-light") || !strcmp(argv[1],"--dump-power") || !strcmp(argv[1],"--dump-sensors") || !strcmp(argv[1],"--dump-keys"))) {
-        keyboard_light_trial=!strcmp(argv[1],"--dump-keys");
+    if(argc>1 && (!strcmp(argv[1],"--dump-light") || !strcmp(argv[1],"--dump-power") || !strcmp(argv[1],"--dump-sensors") || !strcmp(argv[1],"--dump-keys") || !strcmp(argv[1],"--dump-range"))) {
+        range_trial=!strcmp(argv[1],"--dump-range");
+        keyboard_light_trial=range_trial || !strcmp(argv[1],"--dump-keys");
         sensor_trial=keyboard_light_trial || !strcmp(argv[1],"--dump-sensors");
         power_trial=power_started=power_stopped=sensor_trial || !strcmp(argv[1],"--dump-power");
         trace=(struct smc_power_trace){.ac_samples=2,.battery_samples=1,.phase=3};
@@ -68,7 +69,8 @@ int main(int argc,char **argv) {
             if(keyboard_light_trial) {
                 trace.keyboard_attributes=80;keys.kbd_dim=3;keys.kbd_raise=2;
                 trace.light_baseline=trace.light_off=1;
-                trace.light_peak=64;trace.light_up=trace.light_down=2;
+                trace.light_peak=range_trial?255:64;trace.light_up=trace.light_down=2;
+                if(range_trial) trace.light_slider=1;
             }
             sensor_end=4000000;
             fan=(struct srv_smc_status){.state=3,.samples=3,.flags=1,.fan_count=1,.sampled_us=3000000,.fan_millirpm=1200000};
