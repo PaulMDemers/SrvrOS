@@ -657,5 +657,8 @@ installation and the changed Ubuntu boot ID. Only the request and workspace
 metadata changed among existing files. Checked installed, sensor and
 recovery images, Ubuntu EFI hashes, default boot order and empty one-shot
 selection. Archived the return with the missing launcher receipt noted.
-Final keyboard darkness, USB unmount and halt messages were not separately
-confirmed by the operator. The request is consumed.
+The request is consumed.
+
+The operator found the 64/255 ceiling low and kept pressing the keys.
+No responsiveness issue was reported. The operator did not check the
+USB unmount or halt messages. Final keyboard darkness remains unconfirmed.
