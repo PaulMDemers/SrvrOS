@@ -1,5 +1,32 @@
 # MacBookAir6,1 — local bring-up
 
+## Top-row keys and light-use power (native return)
+
+Release `e4a2ea14fedb2810`, session `session-000662c6eeecb03b-00`,
+ran for 408.18 seconds. The operator tested all seven hotkeys during
+each stage and confirmed them. The first AC stage was about three
+minutes. Checkpoint flags identify the power source. Two transition
+intervals and the short final AC segment are excluded. The averages
+below are time-weighted, with key activity in both stages.
+
+| Source | Intervals | Seconds | Package W | Idle ticks | Switches/s | Package °C |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial AC | 18 | 183.7 | 5.305 | 77.47% | 279.7 | 58.4 |
+| Battery | 18 | 181.9 | 5.289 | 74.79% | 276.2 | 60.0 |
+
+The brightness provider applied all 37 steps. The keyboard controller
+matched LKSB attributes 0x50, reached 64 and stopped at zero without
+errors. All 539 latches were on time and 2,112 mappings were restored.
+All 96 previous files matched. The strict zero-rejection check failed
+with one rejected battery poll out of 154. Both alarms were acknowledged
+and generation 154 superseded invalidation through 150. The final
+status was clean. The rejected sample's cause is unknown.
+
+The ACPI worker accumulated 9,379 scheduled ticks, including time in
+halted waits. That count cannot establish actual CPU consumption. Compare
+the next build using package energy, polling attempts and fresh readings.
+Keep USB input polling and display ownership unchanged for comparison.
+
 ## Merged desktop endurance and idle baseline
 
 Release `723d60c3e7d7c70c` has the same tree as merge `60b6bb883`.
@@ -17,7 +44,7 @@ The 256 KiB log tails lost the first idle window. In session-a.log from
 (72.14%) and there were 13,438 switches. These counters cannot establish
 watts or battery endurance. No AC comparison survived.
 
-## Next Air6,1 Home measurement
+## Air6,1 Home measurement procedure
 
 Measure package energy using the existing read-only Haswell sampler.
 Record up to 96 quiet-time checkpoints for exit, including scheduler,
@@ -32,7 +59,7 @@ keyboard-light check requires a dark keyboard and exact two-byte LKSB
 metadata with attributes 0x50. F5 establishes off. F6 raises by 32 up
 to 64 of 255. F5 lowers by 32. Verify visible response and off at exit.
 The slider stays disabled and fan speed remains firmware-controlled.
-These changes still require a physical run.
+The first attended return is recorded above.
 
 ## Integrated Home with battery monitoring (native return, 2026-12-16)
 
