@@ -2388,3 +2388,31 @@ This experiment measures sensitivity to additional checks. It cannot
 separate wake from mandatory checks or establish exclusive ownership.
 No change to the number of wake writes, mapping permission or retirement
 policy is part of this trial.
+
+#### Native wake comparison on release `018a748f0d07295e`
+
+All three logs captured the same ten observations from one boot. The
+first sample began in the same recorded microsecond as verified wake,
+2.093 ms into the lease. All five engines reported busy before the queue
+census. By 12.036 ms all five reported idle. The gaps between sample sets
+ranged from 3.305 to 3.341 ms. Each pair of extra checks fit the slot.
+
+| Series | Baseline busy | Busy counts after successive slots | Extra checks per slot |
+|---|---:|---|---|
+| Early | 5 | 5, 1, 0, 0 | 2, 0, 0, 2 |
+| Late | 0 | 5, 1, 1, 5 | 0, 2, 2, 0 |
+
+Nine engine indications changed from idle to busy across the usual
+intervals. All occurred in the late series. None did so across the
+extra-check intervals. These are differences between samples. Transient
+changes between reads remain unobserved. Every interval included the
+mandatory checks. The readings cannot isolate wake from its prerequisites
+or show that extra checks suppress activity.
+
+Both queue samples showed all five rings disabled and no pending work.
+The blitter ring at base `0x22000` had zero start and control, whereas
+the three previous traffic trials showed it enabled with no pending work.
+The census followed the early series, leaving the initial ring state
+unknown. A follow-up should compare the ring before and after that series
+under the same wake guard. Wake released after 107.148 ms with all 16
+temporary views removed. No pipeline retirement or mapping grant followed.
