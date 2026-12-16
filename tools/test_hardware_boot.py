@@ -184,6 +184,29 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "private PMK forbidden"):
                 boot.stage(**opts)
 
+    def test_ordinary_air61_home(self):
+        for name in ("limine-binary/BOOTX64.EFI", "air61-desktop/srvros.elf",
+                     "air61-home/initramfs.tar", "kernel/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        for host, basic in ((True, False), (True, True), (False, False)):
+            self.air61_host.return_value = host
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                release = boot.stage(desktop_volume="37d8c5d0", desktop_basic=basic)
+            stage = self.stage / release
+            m = boot.verify(stage)
+            selected = host and not basic
+            self.assertEqual(bool(boot.AIR61_HOME_RE.fullmatch(m["config_version"])), selected)
+            cfg = (stage / "limine.conf").read_text()
+            self.assertEqual("srvros.desktop=session" in cfg, selected)
+            self.assertEqual("srvros.hsw-bind=two-private" in cfg, selected)
+            self.assertNotRegex(cfg, r"hsw-client=drag|hsw-session=home")
+            if selected:
+                self.assertEqual((stage / "srvros.elf").read_text(), "air61-desktop/srvros.elf")
+                self.assertEqual((stage / "initramfs.tar").read_text(), "air61-home/initramfs.tar")
+
     def test_ordinary_air_desktop(self):
         self.air_host.return_value = True
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
@@ -1783,6 +1806,7 @@ class InstallTests(unittest.TestCase):
         self.fail_update = False
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
+        self.air61_host = self.stack.enter_context(patch.object(boot, "air61_desktop_host", return_value=False))
         self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,
                             "SNIPPET": self.snippet, "GRUB_CFG": self.cfg}.items():

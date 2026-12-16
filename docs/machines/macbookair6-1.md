@@ -1,5 +1,56 @@
 # MacBookAir6,1 — local bring-up
 
+## Ordinary Home presentation (verified on this unit, 2026-12-16)
+
+Release `f26222ab1ab150a2` from `b71b31578` ran twice. The operator
+confirmed the full checklist on the first boot. Both sessions closed
+Text cleanly, retired system services, restored the inherited surface
+and all 2,112 graphics mappings, retired 16 temporary mappings and
+released GPU wake. The one-shot GRUB selection cleared. All 73 files
+tracked before the first boot retained their hashes.
+
+| Session | Client duration | Frames | Late latches including return | Durable periodic saves |
+| --- | ---: | ---: | ---: | ---: |
+| `session-000662c40051cb01-00` | 80.813 s | 2,253 | 0 of 2,254 | 7 |
+| `session-000662c406a34ff2-00` | 4.915 s | 4 | 0 of 5 | 1 |
+
+The first session recorded three drag ranges including a 21.9 s
+continuous range and about 40 s between the last two ranges. The
+trackpad recorded six button transitions without errors or overflow.
+Two suppressed taps were classified as physical clicks. The second
+boot had no pointer motion and confirms a short exit only.
+
+Tear-free presentation survived the previous frame and time limits.
+Frame pacing still has gaps. Three of 2,083 measured movement intervals
+exceeded 25 ms. The submission trace at frames 377, 1,211 and 2,174
+shows 82,029, 82,006 and 82,742 µs gaps overlapping the three forced
+USB saves. A next-refresh latch only accounts for time after arming.
+These runs do not establish uninterrupted 60 Hz or all-day stability.
+
+On this unit, build with `make air61-home-probe` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume UUID`. The
+ordinary desktop selector checks the local model and board. The
+kernel independently checks the board, panel, inherited graphics
+state, input and available private memory before touching the GPU.
+Use `--desktop-basic` for the separate basic display path. Other
+boards and explicitly selected diagnostics keep their own policies.
+
+Home starts init, svscan and ordinary deskd with the USB workspace.
+The display lease spans the session. There is no frame or wall-clock
+limit on the client. Acquisition, each latch and handback remain
+bounded. The driver keeps the last eight flip receipts for exit and
+leaves the blitter disabled until reset. GPU wake is held even at
+idle. Power, long-duration thermal behavior and suspend are untested.
+Keep AC and USB connected. Save work, then press Ctrl+Alt+Esc to
+close Home, retire services, restore the display, save logs, unmount
+and return to Ubuntu. A failed hardware handback halts for recovery.
+
+For repeat validation move a window for at least 20 seconds, release
+and leave it idle for 30 seconds. Move it again, release and exit.
+Check the exit snapshot for a clean client, restored mappings,
+released wake and successful saves. A QEMU run uses RAM surfaces
+and only exercises the normal client and service lifecycle.
+
 ## Bounded Home desktop with motion-aware USB saves
 
 Release `577cf6f84d49a577` on `8dd7964b5`, session

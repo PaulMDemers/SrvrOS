@@ -58,10 +58,9 @@ bool desktop_home_session_run(void) {
 /* The Air capture already owns the display and the log. Share the Home
  * launch path without starting another logger or acquiring a second lease. */
 bool desktop_home_run_logged(bool bounded) {
-    if(!bounded)return process_run_elf_args("/fat/bin/deskd","--home-apps");
-    if(!ready() || !workspace_log_active())return false;
+    if(bounded && (!ready() || !workspace_log_active()))return false;
     unsigned status=1;
-    return process_run_elf_args_status("/fat/bin/deskd","--home-apps --air61-limit",&status) && !status;
+    return process_run_elf_args_status("/fat/bin/deskd",bounded?"--home-apps --air61-limit":"--home-apps",&status) && !status;
 }
 
 bool desktop_home_session_managed(bool (*run)(void *),void *context) {

@@ -13,7 +13,7 @@ static bool desk_exited,desk_clean,desk_started;
 static uint64_t desk_begin_us;
 static void (*desk_service)(void *);
 static void *desk_service_arg;
-static unsigned desk_checkpoints;
+static uint64_t desk_checkpoints;
 #ifndef SRVROS_PLATFORM_HOST_TEST
 extern bool air61_drag_trial;
 extern void air61_presented(void);
@@ -54,19 +54,19 @@ static void desk_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h) {
  if(!air61_damage(&desk_pair.tiles,x,y,w,h))desk_pair.failed=true;
 }
 static uint32_t *desk_inactive(enum air61_image front,enum air61_image back) {
- unsigned n=flip_arms;
- if(n>=motion_target() || back!=(n&1) || front!=(n?((n-1)&1):AIR61_INHERITED) ||
+ uint64_t n=flip_arms;
+ if((!air61_session && n>=motion_target()) || back!=(n&1) || front!=(n?((n-1)&1):AIR61_INHERITED) ||
     !display_access_pinned(&desk_token) || !motion_pinned() ||
     !flip_check(desk_wake,desk_io,n))return NULL;
  desk_begin_us=timer_monotonic_us();
  return motion_cpu[back];
 }
 static bool desk_publish(enum air61_image from,enum air61_image to) {
- unsigned n=flip_arms;
- if(n>motion_target() || from!=desk_pair.front || !display_access_pinned(&desk_token) ||
+ uint64_t n=flip_arms;
+ if((!air61_session && n>motion_target()) || from!=desk_pair.front || !display_access_pinned(&desk_token) ||
     !motion_pinned())return false;
  if(to!=AIR61_INHERITED) {
-  if(n==motion_target() || to!=(n&1))return false;
+  if((!air61_session && n==motion_target()) || to!=(n&1))return false;
   hsw_flush_surface(motion_cpu[to]);
   uint64_t elapsed=timer_monotonic_us()-desk_begin_us;
   if(elapsed>motion_slowest)motion_slowest=elapsed;
@@ -79,7 +79,7 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
  if(air61_home && to!=AIR61_INHERITED)air61_presented();
 #endif
  if(to==AIR61_INHERITED || !desk_service)return true;
- return desk_checkpoint() && flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[n+1]);
+ return desk_checkpoint() && flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[(n+1)%(FLIP_N+1)]);
 }
 static const struct air61_provider desk_provider={desk_inactive,desk_publish};
 static bool desk_frame(const void *src,uint64_t pitch) {
@@ -97,7 +97,14 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  desk_wake=r;
  desk_io=io;
  if(display_present_prepare_owned(fb,&desk_backend,&desk_token)) {
+  uint64_t begin=io->now();
+  if(begin<r->last || !hsw_wake_in_budget(r,begin,0))return false;
+  r->interactive=air61_session;
   desk_exited=air61_desktop_client();
+  r->interactive=false;
+  uint64_t end=io->now();
+  if(end<begin || end<r->last)return false;
+  if(air61_session)r->client_us=end-begin;
 #ifndef SRVROS_PLATFORM_HOST_TEST
   if(!vmm_diagnostic_sole_kernel_root(hsw_wake_root))return false;
 #endif
@@ -106,7 +113,7 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  desk_wake=NULL;
  desk_io=NULL;
  if(vmm_current_address_space()!=hsw_wake_root || desk_pair.failed || desk_pair.active ||
-    flip_latches!=flip_arms || !flip_state(r,io,0,flip_counts[flip_arms]) ||
+    flip_latches!=flip_arms || !flip_state(r,io,0,flip_counts[flip_arms%(FLIP_N+1)]) ||
     !display_access_unpin(&desk_token) || !display_access_release(&desk_token,true))return false;
  desk_clean=true;
  return true;

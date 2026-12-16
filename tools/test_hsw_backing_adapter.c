@@ -17,7 +17,7 @@ static struct limine_memmap_response memory={.entry_count=3,.entries=entries};
 uint64_t service_window_test_irq_save(void) {return 0;}
 void service_window_test_irq_restore(uint64_t flags) {assert(!flags);}
 static bool desk_servicing;
-bool air61_sustained,air61_home;
+bool air61_sustained,air61_home,air61_session;
 bool scheduler_io_begin(void) {return true;}
 void scheduler_io_end(void) {assert(hsw_test_space==0x4000);}
 void scheduler_io_checkpoint(void) {
@@ -35,7 +35,7 @@ bool air61_desktop_client(void) {
  hsw_test_space=0x4000;
  assert(display_present_begin(7) && !display_present_begin(8));
  desk_servicing=true;
- for(unsigned i=1;i<=(flip_fault==10?3u:air61_home?127u:motion_target());i++) {
+ for(unsigned i=1;i<=(flip_fault==10?3u:air61_session?2003u:air61_home?127u:motion_target());i++) {
   struct limine_framebuffer *s=display_present_owned_staging(7);
   assert(s && s->address==desk_pixels && s->pitch==5464 && hsw_test_space==0x4000);
   desk_pixels[0]=i;
@@ -43,7 +43,8 @@ bool air61_desktop_client(void) {
   if(!display_present_frame(7)){hsw_test_space=0x1000;return false;}
  }
  desk_servicing=false;
- if(air61_home){test_ticks+=12500000;sim_frame+=750;} /* Quiet desktop before return. */
+ if(air61_session){test_ticks+=3600000000ull;sim_frame+=216000;}
+ else if(air61_home){test_ticks+=12500000;sim_frame+=750;} /* Quiet desktop before return. */
  bool ok=display_present_end(7);
  hsw_test_space=0x1000;
  return ok && !desk_allocated;
@@ -128,7 +129,9 @@ int main(int argc,char **argv) {
   if(argc==3 && !strcmp(argv[2],"11"))flip_fault=11;
   if(argc==3 && !strcmp(argv[2],"12"))flip_fault=12;
   if(argc==3 && !strcmp(argv[2],"13"))flip_fault=13;
-  air61_home=argc==4 && !strcmp(argv[3],"home");
+  air61_session=argc==4 && !strcmp(argv[3],"session");
+  air61_home=air61_session || (argc==4 && !strcmp(argv[3],"home"));
+  if(air61_session){sim_frame=UINT32_MAX-500;sim_count=UINT32_MAX-900;}
   air61_sustained=air61_home || (argc==4 && !strcmp(argv[3],"sustained"));
 #endif
   rh_fault=0;
@@ -202,7 +205,7 @@ int main(int argc,char **argv) {
    assert(air61_wake_once()==!flip_fault && !air61_wake_once());
 #ifdef SRVROS_AIR61_DESKTOP
    assert(!desk_service && !desk_service_arg);
-   if(!flip_fault)assert(desk_checkpoints==2*(air61_home?127u:motion_target()));
+   if(!flip_fault)assert(desk_checkpoints==2*(air61_session?2003u:air61_home?127u:motion_target()));
    if(flip_fault==12)assert(flip_arms==0 && desk_checkpoints==1);
    if(flip_fault==13)assert(flip_arms==1 && desk_checkpoints==2);
    if(flip_fault==10 || flip_fault==11) {
@@ -219,9 +222,9 @@ int main(int argc,char **argv) {
    }
    unsigned expected=180;
 #ifdef SRVROS_AIR61_DESKTOP
-   expected=air61_home?127u:motion_target();
+   expected=air61_session?2003u:air61_home?127u:motion_target();
 #endif
-   assert(sim_surf==0 && sim_live==0 && flip_latches==expected+1 && sim_count==expected+8);
+   assert(sim_surf==0 && sim_live==0 && flip_latches==expected+1 && sim_count==(FLIP_SESSION?UINT32_MAX-900:7u)+expected+1);
    assert(motion_copies==expected && flush_calls==expected+12 && motion_guards());
 #else
    assert(copy_ram[0][0]==0xffffff && copy_ram[0][32*AIR_STRIDE+8*128]==0x008888);

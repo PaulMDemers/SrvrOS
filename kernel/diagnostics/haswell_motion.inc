@@ -12,7 +12,7 @@ enum { MOTION_N=180, BAR_WIDTH=84, BAR_STEP=21 };
 static uint64_t motion_pa[3];
 static uint32_t *motion_cpu[3];
 static struct air61_tiles motion_dirty;
-static unsigned motion_copies;
+static uint64_t motion_copies;
 static uint64_t motion_slowest;
 #ifndef SRVROS_AIR61_DESKTOP
 static unsigned motion_tiles;

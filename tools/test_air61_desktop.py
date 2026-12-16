@@ -10,6 +10,15 @@ class DesktopTests(unittest.TestCase):
         return subprocess.check_output([boot.ROOT / "build/tests/air61-desktop-adapter",
                                         "opregion", str(fault)], text=True)
 
+    def test_interactive_session(self):
+        adapter = boot.ROOT / "build/tests/air61-desktop-adapter"
+        log = subprocess.check_output([adapter, "opregion", "0", "session"], text=True)
+        self.assertIn("frames=2003 exited=1 clean=1", log)
+        self.assertIn("released=1 restored=1", log)
+        self.assertIn("display_writes=2004 ggtt_writes=4224", log)
+        self.assertEqual(log.count("hsw-flip: n="), 8)
+        self.assertIn("hsw-flip: n=2003 ", log)
+
     def test_profile(self):
         version = "ram-usb-v18-hsw-laptop-probe-1234abcd-auto-return"
         config = boot.limine_config("a"*16, version)
