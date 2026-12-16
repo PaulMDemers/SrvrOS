@@ -2980,3 +2980,27 @@ cleanly. Uncertain acknowledgement halted with the mount held. The
 no-disconnect VM case was interrupted on its first run. A complete rerun
 timed out in phase two, saved one image and returned as incomplete.
 These are synthetic results. Native Home indicator changes remain pending.
+
+### Native Home charger transitions passed, December 16
+
+Release `9c81bae0ab01ff2f` from `dc36ea573` produced a single session,
+`session-000662c628244677-00`. Each 1366×768 screenshot matched its
+accepted phase and the indicator changed with the power source.
+
+| Phase | Generations | Menu bar | Voltage | Current |
+| --- | --- | --- | --- | --- |
+| Connected | 1–3 | AC · 97% | 8.336 V | 0 mA |
+| Discharging | 6–8 | 97% | 8.072 V | −1,004 mA |
+| Reconnected | 13–15 | AC · 97% | 8.313 V | 0 mA |
+
+All 15 readings passed. The service handled 227 events including two
+acknowledged alarms and two cache invalidations. All 20 active SCI
+deliveries were handled. Clients, monitor and logger retired cleanly
+before the workspace hold was released. Four snapshots and three images
+matched on archive replay. All 198 prior files were unchanged. Offline
+checks passed for 308 files and 614 clusters. The used request was
+cleared and the service verified Ubuntu as default and recovery intact.
+
+This accepts the guided indicator transitions. Reconnection at zero
+current leaves active charging untested. The displayed percentage stayed
+at 97% throughout. Ordinary Home startup remains unchanged.
