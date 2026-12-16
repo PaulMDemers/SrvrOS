@@ -121,5 +121,46 @@ def intervals(text):
                    package_w=watts, package_c=row["package_mc"] / 1000, fan_rpm=row["fan_millirpm"] / 1000)
 
 
+def adaptive_comparison(text):
+    """Compare fixed quiet windows and require evidence of actual release."""
+    matches = re.findall(r"^hsw-adaptive: begin_us=(\d+) control_us=210000000 end_us=540000000 held_frames=(\d+)$",
+                         text, re.M)
+    if len(matches) != 1:
+        raise ValueError("Missing or repeated adaptive trial summary")
+    begin, held = map(int, matches[0])
+    pairs = [(int(t), int(g)) for t,g in re.findall(r"^air61-gap: us=(\d+) released_us=(\d+)$", text, re.M)]
+    stamps = [int(t) for t in re.findall(r"^air61-idle: us=(\d+) ", text, re.M)]
+    if not stamps or stamps != [t for t,g in pairs] or len(set(stamps)) != len(stamps):
+        raise ValueError("Unmatched wake and power checkpoints")
+    coverage = dict(pairs)
+    groups = {"held": [], "adaptive": []}
+    for row in intervals(text):
+        a,b = row["start_us"],row["end_us"]
+        released = coverage[b] - coverage[a]
+        if not 0 <= released <= b-a or (b <= begin+210_000_000 and coverage[b]):
+            raise ValueError("Impossible release interval")
+        # Keep both sources on battery. Exclude user actions, stale data and
+        # long logger deferrals. Pack values are samples, not energy integrals.
+        if (row["source"] != "battery" or row["battery_sample_w"] is None
+                or row["package_w"] is None or not 8_000_000 <= b-a <= 12_000_000):
+            continue
+        if begin+60_000_000 <= a and b <= begin+200_000_000 and not released:
+            group = "held"
+        elif begin+260_000_000 <= a and b <= begin+430_000_000 and released >= .95*(b-a):
+            group = "adaptive"
+        else:
+            continue
+        groups[group].append(dict(row, released_us=released))
+
+    result = dict(begin_us=begin, held_frames=held, windows=groups, comparison=None)
+    if all(len(rows) >= 8 for rows in groups.values()):
+        result["comparison"] = {
+            key: {name: round(sum(r[name] for r in rows)/len(rows), 3)
+                  for name in ("battery_sample_w", "package_w")}
+            for key,rows in groups.items()
+        }
+    return result
+
+
 if __name__ == "__main__":
     print(json.dumps(list(intervals(Path(sys.argv[1]).read_text())), indent=2))

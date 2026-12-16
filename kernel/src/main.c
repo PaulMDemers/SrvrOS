@@ -1365,6 +1365,10 @@ struct limine_framebuffer *air61_desktop_fb(void) {
 }
 bool air61_drag_trial,air61_sustained;
 bool air61_home,air61_session,air61_laptop_services;
+#ifdef SRVROS_AIR61_HOME_IDLE
+extern bool air61_adaptive_trial;
+extern uint64_t air61_released_at(uint64_t us);
+#endif
 static uint64_t air61_last_present;
 void air61_presented(void) {
     __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
@@ -1404,6 +1408,10 @@ static void air61_report_points(void) {
     for(unsigned i=0;i<count;i++) {
         const struct air61_point *r=air61_points+i;
         const uint64_t *t=r->residency.ticks;
+#ifdef SRVROS_AIR61_HOME_IDLE
+        if(air61_adaptive_trial)
+            console_printf("air61-gap: us=%u released_us=%u\n",r->us,air61_released_at(r->us));
+#endif
         console_printf("air61-idle: us=%u ticks=%u idle=%u switches=%u energy_us=%u energy=%u shift=%u battery_us=%u flags=%u soc=%u ua=%d fan_millirpm=%u package_mc=%d "
             "uv=%u mperf=%u mhz=%u valid=%u t0=%u t1=%u c3=%u c6=%u c7=%u pc2=%u pc3=%u pc6=%u pc7=%u pc8=%u pc9=%u pc10=%u\n",
             r->us,r->ticks,r->idle,r->switches,r->energy_us,r->energy,(uint64_t)r->shift,r->source_us,
@@ -4399,6 +4407,9 @@ void kmain(void) {
             }
 #endif
             extern bool air61_wake_once(void);
+#ifdef SRVROS_AIR61_HOME_IDLE
+            air61_adaptive_trial=cmdline_has_token(cmdline,"srvros.hsw-wake=home-adaptive-trial");
+#endif
 #ifdef SRVROS_AIR61_STATIONARY
             extern bool air61_stationary_three;
             air61_stationary_three=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-three");
@@ -4427,7 +4438,7 @@ void kmain(void) {
                 (air61_stationary_three!=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-cycle")) &&
 #elif defined(SRVROS_AIR61_HOME_IDLE)
                 air61_laptop_services && air61_sustained && air61_home &&
-                cmdline_has_token(cmdline,"srvros.hsw-wake=home-idle-trial") &&
+                (air61_adaptive_trial!=cmdline_has_token(cmdline,"srvros.hsw-wake=home-idle-trial")) &&
 #else
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
 #endif

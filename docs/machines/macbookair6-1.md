@@ -1,5 +1,31 @@
 # MacBookAir6,1 — local bring-up
 
+## Sustained Home battery comparison (pending native verification)
+
+Build `make air61-idle` and stage on this board with
+`--desktop-volume <uuid> --air61-adaptive-trial`. This selects v4,
+with its own wake token. Ordinary Home and the v3 trial retain their
+existing policies. The first 210 s of client time hold GPU wake.
+Until 540 s, a verified frame can release it when the primary
+button is up. A held button suppresses new releases during a drag.
+The same 256-gap cap, reacquisition checks and exit path apply.
+Quiet periods require no extra polling. After the client returns,
+the kernel reconstructs cumulative release time at each power
+checkpoint from completed release intervals.
+
+Keep brightness constant. Start the timer at Home. Unplug AC at
+30 s if charge is fresh and above 40%. At 4 minutes briefly move the
+pointer to present an unheld frame. At 7 min 30 s drag a window for
+10 s, release, then move the pointer slightly. Reconnect at 8 minutes
+and exit at 8 min 30 s. Keep USB connected throughout.
+
+Use `air61_idle.adaptive_comparison` on the exit snapshot. It compares
+fresh discharge samples in complete 8–12 s intervals at 60–200 s
+with zero release and 260–430 s with at least 95% release. Each
+window needs at least eight samples. Pack watts are instantaneous
+voltage times discharge current. Package watts come from energy
+deltas. Order, temperature and battery state can affect these means.
+
 ## Isolated Home idle trial (first native return)
 
 Release `7a789007b3727ecf` on `049aaee62`, session

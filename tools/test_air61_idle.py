@@ -1,6 +1,6 @@
 import unittest
 
-from air61_idle import intervals
+from air61_idle import intervals, adaptive_comparison
 
 
 class IdleReportTests(unittest.TestCase):
@@ -56,3 +56,20 @@ class IdleReportTests(unittest.TestCase):
         result, = intervals(a + b.replace("flags=3", "flags=11").replace("400000100", "1"))
         self.assertIsNone(result["battery_sample_w"])
         self.assertIsNone(result["active_pct"])
+
+    def test_adaptive_windows(self):
+        text = "hsw-adaptive: begin_us=0 control_us=210000000 end_us=540000000 held_frames=96\n"
+        for n in range(1, 46):
+            text += f"air61-gap: us={n*10000000} released_us={max(0,n-24)*10000000}\n"
+            text += self.point(n,energy=n*655360).rstrip()+" uv=8000000\n"
+        report = adaptive_comparison(text)
+        self.assertEqual(report["comparison"]["adaptive"]["battery_sample_w"], 4.4)
+        self.assertEqual(report["comparison"]["held"]["package_w"], 4)
+        self.assertEqual([len(x) for x in report["windows"].values()], [14,17])
+        self.assertIsNone(adaptive_comparison(text.replace("flags=3", "flags=11"))["comparison"])
+        self.assertIsNone(adaptive_comparison(text.replace("ua=-550000", "ua=0"))["comparison"])
+        import re
+        self.assertIsNone(adaptive_comparison(re.sub(r"released_us=\d+", "released_us=0", text))["comparison"])
+        for bad in (text.replace("air61-gap:", "missing:", 1), text.replace("released_us=0", "released_us=1", 1)):
+            with self.assertRaises(ValueError):
+                adaptive_comparison(bad)

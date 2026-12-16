@@ -17,6 +17,9 @@ static struct limine_memmap_response memory={.entry_count=3,.entries=entries};
 uint64_t service_window_test_irq_save(void) {return 0;}
 void service_window_test_irq_restore(uint64_t flags) {assert(!flags);}
 static bool desk_servicing;
+#ifdef SRVROS_AIR61_HOME_IDLE
+bool mouse_primary_held(void) {return flip_latches>=4 && flip_latches<=7;}
+#endif
 bool air61_sustained,air61_home,air61_session;
 bool scheduler_io_begin(void) {return true;}
 void scheduler_io_end(void) {assert(hsw_test_space==0x4000);}
@@ -42,7 +45,17 @@ bool air61_desktop_client(void) {
   display_present_damage(0,0,1,1);
   if(!display_present_frame(7)){hsw_test_space=0x1000;return false;}
 #ifdef SRVROS_AIR61_HOME_IDLE
-  if(i==2) {
+  if(air61_adaptive_trial) {
+   if(i<=2) {
+    assert(wake_stores==1 && !home_idle.pending);
+    if(i==2)test_ticks+=220000000;
+   } else if(i==3 || i==8) {
+    assert(home_idle.pending && wake_stores==(i==3?2u:4u));
+    test_ticks+=i==3?160000000:170000000;
+   } else {
+    assert(!home_idle.pending && wake_stores==(i<8?3u:5u));
+   }
+  } else if(i==2) {
    assert(home_idle.pending && wake_stores==2 && hsw_test_space==0x4000);
    if(idle_case==5)rh_mock[RH_STEP+50]^=4096;
    if(idle_case==6)sim_live=0;
@@ -152,7 +165,8 @@ int main(int argc,char **argv) {
   air61_session=argc==4 && !strcmp(argv[3],"session");
 #ifdef SRVROS_AIR61_HOME_IDLE
   assert(air61_session);
-  idle_case=argv[2][0]-'0';
+  air61_adaptive_trial=!strcmp(argv[2],"adaptive");
+  idle_case=air61_adaptive_trial?0u:(unsigned)(argv[2][0]-'0');
 #endif
   air61_home=air61_session || (argc==4 && !strcmp(argv[3],"home"));
   if(air61_session){sim_frame=UINT32_MAX-500;sim_count=UINT32_MAX-900;}
@@ -236,7 +250,13 @@ int main(int argc,char **argv) {
     return 0;
    }
    assert(!home_idle.failed && !home_idle.pending && desk_clean && desk_exited && !sim_live);
-   assert(home_idle.completed==(idle_case?1u:HOME_MAX_GAPS));
+   if(air61_adaptive_trial) {
+    assert(home_idle.completed==2 && home_idle.held==4);
+    assert(!air61_released_at(home_gaps[0].start));
+    assert(air61_released_at(home_gaps[0].start+1234)==1234);
+    assert(air61_released_at(home_gaps[1].start)==home_gaps[0].end-home_gaps[0].start);
+    assert(air61_released_at(home_gaps[1].end)==home_idle.total);
+   } else assert(home_idle.completed==(idle_case?1u:HOME_MAX_GAPS));
    assert(wake_stores==2+2*home_idle.completed && !wake_mapped && rh_restored==2112 && rh_done);
    assert(flip_latches==(idle_case==7?3u:2004u));
    puts("laptop-capture: completed=yes");

@@ -564,7 +564,7 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-AIR61_HOME_RE = re.compile(r"ram-usb-v[123]-air61-home-([0-9a-f]{8})")
+AIR61_HOME_RE = re.compile(r"ram-usb-v[1234]-air61-home-([0-9a-f]{8})")
 
 
 def air61_desktop_host():
@@ -596,8 +596,10 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                            legacy_wifi_calibration=legacy_wifi_calibration)
         return base.replace("srvros.smc=pro121-keys","srvros.smc=pro121-keys srvros.pro121-wait=events")
 
-    if version.startswith("ram-usb-v3-air61-home-") and AIR61_HOME_RE.fullmatch(version):
-        base = limine_config(release, version.replace("v3-air61-", "v2-air61-"))
+    if version.startswith(("ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-")) and AIR61_HOME_RE.fullmatch(version):
+        base = limine_config(release, "ram-usb-v2-air61-home-" + version[-8:])
+        if version.startswith("ram-usb-v4-"):
+            return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-adaptive-trial")
         return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-idle-trial")
     if air61 := AIR61_HOME_RE.fullmatch(version):
         # Share v21's admission and orderly one-shot return, without its timed client.
@@ -2787,7 +2789,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if air61_idle_trial:
         if not desktop_volume or version != f"ram-usb-v22-desktop-{desktop_volume}" or not air61_desktop_host():
             raise ValueError("Idle wake trial requires ordinary Air6,1 Home")
-        version = f"ram-usb-v3-air61-home-{desktop_volume}"
+        if air61_idle_trial is not True and air61_idle_trial != "adaptive":
+            raise ValueError("Unknown Air6,1 idle policy")
+        version = f"ram-usb-v{4 if air61_idle_trial == 'adaptive' else 3}-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
@@ -3378,7 +3382,11 @@ def main():
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
     parser.add_argument("--air-edimax-auto", action="store_true", help="test the Air Edimax Settings provider once and return without a password")
     parser.add_argument("--air-edimax-package", help="verified MT7610 firmware directory for Air Home (no credentials)")
-    parser.add_argument("--air61-idle-trial", action="store_true",
+    idle_group = parser.add_mutually_exclusive_group()
+    idle_group.add_argument("--air61-adaptive-trial", dest="air61_idle_trial",
+                            action="store_const", const="adaptive", default=False,
+                            help="Air6,1 Home battery comparison with drag-aware wake release")
+    idle_group.add_argument("--air61-idle-trial", action="store_true",
                         help="Air6,1 isolated Home trial with bounded forcewake releases between frames")
     parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air6,1 and Air7,2)")
     parser.add_argument("--laptop-probe-volume", type=compact_volume_uuid, help="stage unattended laptop diagnostics on this prepared USB UUID")
@@ -4132,7 +4140,7 @@ def main():
     if args.desktop_brightness and args.action != "stage":
         parser.error("--desktop-brightness applies only to stage")
     if args.air61_idle_trial and (args.action != "stage" or not args.desktop_volume):
-        parser.error("--air61-idle-trial requires stage --desktop-volume")
+        parser.error("Air6,1 idle trials require stage --desktop-volume")
     if args.desktop_volume and args.action != "stage":
         parser.error("--desktop-volume applies only to stage")
     if (args.rtl8822bu_firmware is not None or args.rtl8822bu_identity or args.rtl8822bu_board or args.rtl8822bu_phy is not None or args.rtl8822bu_passive or args.rtl8822bu_wpa2 is not None or args.rtl8822bu_desktop or args.rtl8822bu_auto or args.rtl8822bu_replug or args.rtl8822bu_replug_check or args.rtl8188cu_identity or args.rtl8188cu_firmware is not None or args.rtl8188cu_passive is not None or args.rtl8188cu_wpa2 is not None or args.rtl8188cu_ip or args.rtl8188cu_desktop) and args.action != "stage":

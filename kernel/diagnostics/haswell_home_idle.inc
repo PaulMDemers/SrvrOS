@@ -2,11 +2,26 @@
  * kernel-root frame and end callbacks can change this state. No timer,
  * service task or interrupt handler issues a wake request. */
 enum { HOME_MAX_GAPS=256, HOME_START_WINDOW_US=120000000 };
+#include <srvros/mouse.h>
+enum { HOME_CONTROL_US=210000000, HOME_ADAPTIVE_END_US=540000000 };
+bool air61_adaptive_trial;
+static struct { uint64_t start,end; } home_gaps[HOME_MAX_GAPS];
 static struct {
  uint64_t begin,off_at,latch,total,longest,max_resume;
- unsigned completed,off_polls,on_polls;
+ unsigned completed,off_polls,on_polls,held;
  bool pending,failed;
 } home_idle;
+
+/* Called after the desktop client has returned. Reconstruct overlap
+ * without polling hardware or reading broker state from the logger. */
+uint64_t air61_released_at(uint64_t us) {
+ uint64_t total=0;
+ for(unsigned i=0;i<home_idle.completed && home_gaps[i].start<us;i++) {
+  uint64_t end=home_gaps[i].end;
+  total+=(end<us?end:us)-home_gaps[i].start;
+ }
+ return total;
+}
 
 static bool home_uncertain(void) {
  home_idle.failed=true;
@@ -33,7 +48,16 @@ static bool home_drop(void) {
  if(now<r->last || now<home_idle.begin)return home_uncertain();
  /* Stop starting new gaps after the window. An open gap ends only on
   * the next frame or handback, even if the desktop stays quiet longer. */
- if(now-home_idle.begin>=HOME_START_WINDOW_US)return true;
+ uint64_t elapsed=now-home_idle.begin;
+ if(air61_adaptive_trial) {
+  if(elapsed<HOME_CONTROL_US || elapsed>=HOME_ADAPTIVE_END_US)return true;
+  /* Hold through drags, including a stationary press. A subsequent
+   * unheld frame re-arms idle without a timer or extra frame. */
+  if(mouse_primary_held()) {
+   home_idle.held++;
+   return true;
+  }
+ } else if(elapsed>=HOME_START_WINDOW_US)return true;
  if(!home_identity() || r->writes!=1+2*home_idle.completed ||
     !flip_check(r,desk_io,flip_latches))return home_uncertain();
  struct hsw_wake_result step={.last=r->last};
@@ -66,6 +90,8 @@ static bool home_resume(void) {
  if(gap>home_idle.longest)home_idle.longest=gap;
  if(resume>home_idle.max_resume)home_idle.max_resume=resume;
  home_idle.on_polls+=step.polls[0];
+ home_gaps[home_idle.completed].start=home_idle.off_at;
+ home_gaps[home_idle.completed].end=begin;
  home_idle.completed++;
  home_idle.pending=false;
  return true;

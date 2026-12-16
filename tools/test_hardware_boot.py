@@ -352,6 +352,15 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(cfg.replace("home-idle-trial","kernel-bit-once"),
                              boot.limine_config(release,"ram-usb-v2-air61-home-37d8c5d0"))
 
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                adaptive = boot.stage(desktop_volume="37d8c5d0", air61_idle_trial="adaptive")
+            self.assertNotEqual(adaptive, release)
+            trial = self.stage / adaptive
+            self.assertEqual(boot.verify(trial)["config_version"], "ram-usb-v4-air61-home-37d8c5d0")
+            self.assertEqual((trial / "limine.conf").read_text(),
+                             cfg.replace(release, adaptive).replace("home-idle-trial", "home-adaptive-trial"))
+
     def test_ordinary_air_desktop(self):
         for prefix, kernel, helper in ((boot.AIR_HOME, "air72-desktop", "intel-gt-early"),
                                        (boot.AIR71_HOME, "air71-desktop", "intel-gt-air71")):

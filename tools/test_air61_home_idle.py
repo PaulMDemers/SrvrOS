@@ -10,6 +10,13 @@ class HomeIdleTests(unittest.TestCase):
         return subprocess.check_output([ROOT/"build/tests/air61-idle-adapter",
                                         "opregion", str(case), "session"], text=True)
 
+    def test_adaptive(self):
+        text = self.run_case("adaptive")
+        self.assertIn("held_frames=4", text)
+        stats = wake_gaps(text)
+        self.assertEqual(stats["gaps"], 2)
+        self.assertGreaterEqual(stats["total_us"], 330_000_000)
+
     def test_limits_and_exit(self):
         for case, count in ((0, 256), (7, 1), (8, 1)):
             with self.subTest(case=case):
