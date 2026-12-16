@@ -224,19 +224,34 @@ For example, to enable full data journaling on a disposable, unmounted
 ext3 image from Linux, use `tune2fs -o journal_data volume.img`. Mount it
 with the same `mount -w ext3` command in SrvrOS.
 
-In full data mode, new contents and pointer blocks go into the journal
-with the metadata. They reach their final locations only after commit.
-A whole-file write can contain up to 64 filesystem blocks (64, 128 or
-256 KiB depending on block size) and must fit the overall transaction
-limit below. Larger writes fail without switching to ordered mode.
-Reading larger existing files still uses the ordinary reader limits.
+Full data mode journals every new data and pointer block before writing
+it to its final location. Writes of up to 64 filesystem blocks share
+a transaction with their metadata. Larger writes can span multiple
+transactions up to the existing 64 MiB file limit, even when the file
+is larger than the journal. The volume needs room for the complete new
+block map alongside the old file.
+
+For larger writes SrvrOS first checkpoints any outstanding transactions.
+It reserves fresh blocks in memory and journals and checkpoints them in
+batches of up to 60 blocks. One final transaction publishes the allocation
+maps, inode and directory changes and retires the old blocks. Until that
+commit, recovery preserves the previous file or leaves the new name
+absent. After it, all hard links see the complete new contents.
+
+Each intermediate descriptor carries a marker, block count and CRC32C
+in unused space after the last tag. Other JBD readers can replay those
+images to their still-free destinations. SrvrOS checks the marker and
+validates the original filesystem without the staged images. It discards
+the isolated batch only if every committed target is free. The final
+metadata transaction follows normal replay rules and must fit the
+80-block limit, which can constrain writes on fragmented volumes.
 
 When the journal advertises the JBD revoke feature, SrvrOS can keep up
 to eight transactions outstanding. Reads see the latest committed data
 and metadata, including through hard links. Retiring a logged block adds
 a revoke record so replay cannot overwrite a file that reuses it.
 SrvrOS checkpoints at eight commits, at 40 or more retained blocks after
-a commit, before a large data write when space is tight, or on clean
+a commit, before a multi-transaction write, or on clean
 unmount. It flushes those writes before retiring the log and clearing
 the recovery flag. Without the revoke feature, SrvrOS checkpoints each
 mutation immediately.
@@ -302,7 +317,7 @@ Exceeding the limits fails the operation. Use trusted, exclusively owned media
 with reliable flushes and atomic writes of the sectors containing the
 journal header, descriptor header, commit header and recovery flag.
 
-Run `tools/host-env.sh make test-ext3 test-ext3-write test-ext3-revokes test-ext3-data`
+Run `tools/host-env.sh make test-ext3 test-ext3-write test-ext3-revokes test-ext3-data test-ext3-large`
 with e2fsprogs installed. These tests exercise interrupted writes and replay and exchange
 journal records with `debugfs` and `e2fsck`. With a staged ISO tree and
 the host test binary built, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`

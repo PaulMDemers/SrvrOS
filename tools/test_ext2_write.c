@@ -168,15 +168,31 @@ static bool batch(void) {
 }
 
 int main(int argc,char **argv) {
-    assert(argc==5 || argc==6);
+    assert(argc>=5 && argc<=7);
     const char *mode=argv[2],*op=argv[4];
     bool ro=!strcmp(mode,"read");
+    bool hard=!strcmp(op,"large-hard");
+    const char *target=hard?"/vol/Hello":"/vol/large";
+    unsigned length=argc==7?strtoul(argv[6],NULL,10):0;
+    uint8_t *pattern=NULL;
+    if(length) {
+        pattern=malloc(length);
+        assert(pattern && length>=4);
+        for(unsigned i=0;i<length;i++) pattern[i]=(uint8_t)(i*17+3);
+        for(unsigned i=0;i<=length-4;i+=1024) {
+            memcpy(pattern+i,"\xc0\x3b\x39\x98",4);
+            if(length-i>=8) {
+                pattern[i+4]=(uint8_t)(i>>10);
+                pattern[i+5]=(uint8_t)(i>>18);
+            }
+        }
+    }
     fd=open(argv[1],ro?O_RDONLY:O_RDWR);
     struct stat st;
     assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
     struct block_device d={.used=true,.name="ext2-test",.block_size=512,.block_count=st.st_size/512,
         .read=block_read,.write=block_write,.flush=flush};
-    const struct fs_driver *driver=fs_driver_named(argc==6?argv[5]:"ext2");
+    const struct fs_driver *driver=fs_driver_named(argc>=6?argv[5]:"ext2");
     assert(driver && vfs_register_directory("/"));
     uint64_t base=live_bytes;
     d.flush=NULL;
@@ -202,7 +218,13 @@ int main(int argc,char **argv) {
         assert(ok && fs_is_writable("/vol")==!ro);
         if(ro) assert(!writes && !flushes);
         unsigned after;
-        if(!strcmp(op,"external")) {
+        if(length) {
+            const struct vfs_node *node=vfs_lookup(target);
+            after=node && node->size==length;
+            if(after) equal(target,pattern,length);
+            else assert(hard || !node);
+            if(hard) equal("/vol/nested/link",after?pattern:(const uint8_t *)"hello",after?length:5);
+        } else if(!strcmp(op,"external")) {
             equal("/vol/hello",(const uint8_t *)"other",5);
             after=1;
         } else if(!strcmp(op,"batch")) {
@@ -234,7 +256,7 @@ int main(int argc,char **argv) {
                 equal(!after?"/vol/hello":!strcmp(op,"move")?"/vol/nested/moved":"/vol/data",
                       (const uint8_t *)"lower",5);
         }
-        equal("/vol/Hello",(const uint8_t *)"hello",5);
+        if(!hard || !after) equal("/vol/Hello",(const uint8_t *)"hello",5);
         assert(fs_unmount("/vol"));
         printf("%u ",after);
     } else if(!strcmp(mode,"reject")) {
@@ -260,16 +282,24 @@ int main(int argc,char **argv) {
             assert(!fs_delete_file("/vol/data") && !writes && !flushes);
         } else {
             bool changed;
-            if(!strcmp(op,"full-data")) {
+            if(length) {
+                if(!strcmp(op,"large-chain")) {
+                    assert(fs_write_file(target,pattern,length/2));
+                    assert(fs_write_file("/vol/hello",payload,sizeof payload-1));
+                }
+                changed=fs_write_file(target,pattern,length);
+                if(changed) {
+                    equal(target,pattern,length);
+                    if(hard) equal("/vol/nested/link",pattern,length);
+                }
+            } else if(!strcmp(op,"full-data")) {
                 struct fs_info info;
                 assert(fs_statfs("/vol",&info));
                 unsigned n=info.block_size*64;
-                uint8_t *data=malloc(n+1);
+                uint8_t *data=malloc(n);
                 assert(data);
-                for(unsigned i=0;i<=n;i++) data[i]=(uint8_t)(i*17+3);
+                for(unsigned i=0;i<n;i++) data[i]=(uint8_t)(i*17+3);
                 memcpy(data,"\xc0\x3b\x39\x98",4);
-                assert(!fs_write_file("/vol/large",data,n+1));
-                assert(!writes && !flushes && fs_is_writable("/vol"));
                 changed=fs_write_file("/vol/large",data,n);
                 if(changed) equal("/vol/large",data,n);
                 free(data);
@@ -297,5 +327,6 @@ int main(int argc,char **argv) {
     }
     assert(!io_depth && block_claim_available(&d,NULL) && !vfs_lookup("/vol") && live_bytes==base);
     printf("%u %u\n",writes,flushes);
+    free(pattern);
     close(fd);
 }

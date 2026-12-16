@@ -17,6 +17,7 @@ struct log_page {
 };
 struct ext_log {
     unsigned count,locator,index,identity;
+    bool staging;
     unsigned revoked[LOG_MAX],revoked_count;
     struct log_page pages[LOG_MAX];
     uint8_t *scratch,*entries;
@@ -60,7 +61,7 @@ static unsigned digest(struct volume *v) {
 }
 static struct log_page *log_lookup(struct volume *v,unsigned b) {
     struct ext_log *j=v->log;
-    if(j) for(unsigned i=0;i<j->count;i++) if(j->pages[i].home==b) return j->pages+i;
+    if(j && !j->staging) for(unsigned i=0;i<j->count;i++) if(j->pages[i].home==b) return j->pages+i;
     return NULL;
 }
 static bool meta_read(struct volume *v,uint64_t pos,uint8_t *out,unsigned n) {
@@ -156,7 +157,7 @@ static bool journal_apply(struct volume *v) {
 }
 static const uint8_t signature[]="SRVRE201";
 static bool journal_commit(struct volume *v) {
-    if(v->ext3) return jbd_commit(v);
+    if(v->ext3) return jbd_commit(v,false);
     struct ext_log *j=v->log;
     if(!plan(v)) return false;
     zero(j->entries,v->unit);
@@ -253,6 +254,13 @@ static bool discover(struct volume *v,const uint8_t *s,uint8_t *buf) {
  * contents and pointers of inodes that opt into full data journaling. */
 static bool checked_log(struct volume *v) {
     struct ext_log *j=v->log;
+    /* Staged images were excluded from the mount overlay. No inode
+     * references them yet, so retire the log without writing free space. */
+    if(j->staging) {
+        for(unsigned i=0;i<j->count;i++) if(!available(v,j->pages[i].home)) return false;
+        j->count=0;j->staging=false;
+        return true;
+    }
     if(!v->ext3 && (!available(v,j->locator) || !available(v,j->index))) return false;
     for(unsigned i=0;i<j->count;i++) {
         struct log_page *p=j->pages+i;

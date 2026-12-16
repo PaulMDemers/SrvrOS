@@ -11,6 +11,7 @@ from lower_device_smoke import run_guest
 from test_ext2 import create
 from test_ext3_revokes import enable_revokes
 from test_ext3_data import configure
+from test_ext3_large import pattern
 
 
 def main():
@@ -103,6 +104,32 @@ def main():
             assert "journal=replayed" in (out/f"{case}.log").read_text(errors="replace")
             subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
             print(f"ext3 guest {case} replay, revoked directory reuse and checkpoint PASS", flush=True)
+
+        for barrier in (11, 18):
+            disk.unlink()
+            create(Path(folder)/f"large-{barrier}", disk, 1024, kind="ext3")
+            configure(disk, 1024, 3, revoke=True)
+            length = 64*1024+1
+            result = subprocess.run([root/"build/tests/ext2-write-host", disk,
+                                     "flush-cut", str(barrier), "large-hard", "ext3", str(length)])
+            assert result.returncode == 78
+            log = out/f"large-{barrier}.log"
+            run_guest("qemu-system-x86_64", iso, devices, [
+                ("mount usb0 /vol", "mount: failed"),
+                ("mount -w ext3 usb0 /vol", "type=ext3 mode=rw"),
+                ("write /vol/hello resumed", "write: /vol/hello 7 bytes"),
+                ("unmount /vol", b""),
+                ("mount usb0 /vol", "type=ext3 mode=ro"),
+                ("cat /vol/hello", b"resumed\r\n"),
+                ("unmount /vol", b""),
+            ], log)
+            assert "journal=replayed" in log.read_text(errors="replace")
+            subprocess.run(["e2fsck", "-fn", disk], check=True, stdout=subprocess.DEVNULL)
+            expected = b"hello" if barrier == 11 else pattern(length)
+            for path in ("/Hello", "/nested/link"):
+                assert subprocess.check_output(["debugfs", "-R", "cat "+path, disk],
+                                               stderr=subprocess.DEVNULL) == expected
+            print(f"ext3 guest large write recovery at barrier {barrier} PASS", flush=True)
 
 
 if __name__ == "__main__":

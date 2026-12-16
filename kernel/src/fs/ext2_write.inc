@@ -185,11 +185,17 @@ static unsigned pointer_blocks(unsigned count,unsigned per) {
     if(count<=12) return 0;
     return count<=12+per?1:2+(count-13)/per;
 }
-/* Full data mode uses the same redo transaction for fresh contents and
- * pointer blocks. Ordered mode may write only unreferenced blocks early. */
+/* Large full-data writes checkpoint fresh contents and pointer blocks
+ * in isolation. Allocation maps and the inode stay private until the
+ * final metadata transaction, even when the file exceeds the ring. */
+static bool staged_write(struct volume *v,unsigned count,bool flagged) {
+    return count>64 && (v->journal_data || flagged);
+}
 static bool fresh_block(struct volume *v,struct inode *f,unsigned home,const uint8_t *data) {
-    if(v->journal_data || f->journal_data) return store_block(v,home,data);
-    return payload(v,home,data);
+    if(!v->journal_data && !f->journal_data) return payload(v,home,data);
+    if(!store_block(v,home,data)) return false;
+    return !staged_write(v,f->count,f->journal_data) ||
+           v->log->count<JBD_STAGE_BLOCKS || jbd_commit(v,true);
 }
 static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsigned parent,
                       uint8_t *raw,uint8_t *buf) {
@@ -224,6 +230,10 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
         }
         for(unsigned i=0;i<per;i++) put32(buf+4*i,i<f->indirect-2?f->map[n+2+i]:0);
         if(!fresh_block(v,f,f->map[n+1],buf)) return false;
+    }
+    if(staged_write(v,n,f->journal_data)) {
+        if(v->log->count && !jbd_commit(v,true)) return false;
+        if(!journal_begin(v)) return false;
     }
     return save_groups(v);
 }
@@ -387,7 +397,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     struct inode *old=e?e->inode:NULL;
     bool flagged=old?old->journal_data:parent->inode->journal_data;
     bool journal_data=v->journal_data || flagged;
-    if(journal_data && count>64) return false;
+    bool staging=staged_write(v,count,flagged);
     if(v->mapped+count+grow-(op==WRITE && old?old->count:0)>MAP_LIMIT ||
        v->dir_bytes+(grow+(op==MKDIR))*v->unit>DIRECTORY_LIMIT ||
        (create && (v->nodes>=NODE_LIMIT || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
@@ -412,9 +422,9 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     }
     /* Only fresh blocks may reach disk before journal_commit. */
     bool ok=true;
-    if(journal_data && v->outstanding && v->log->count+count+extra+12>LOG_MAX)
+    if(v->outstanding && (staging || (journal_data && v->log->count+count+extra+12>LOG_MAX)))
         ok=jbd_checkpoint(v);
-    if(ok) ok=journal_begin(v);
+    if(ok && !staging) ok=journal_begin(v);
     if(ok && fresh) {
         if(create) {
             fresh->number=reserve_inode(v,dir);
@@ -434,6 +444,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     if(ok && create) ok=edit_dir(v,parent->inode,name,fresh,slot,INSERT,buf);
     if(ok && remove) ok=edit_dir(v,parent->inode,name,old,slot,REMOVE,buf) && unlink_inode(v,old,raw);
     if(ok) ok=journal_commit(v);
+    if(ok && staging && v->outstanding) ok=jbd_checkpoint(v);
     if(ok && remove) ok=vfs_unregister_path(path);
     if(ok && added) {
         added->inode=fresh;added->owner=true;
