@@ -1,5 +1,63 @@
 # MacBookAir6,1 — local bring-up
 
+## Short drag and periodic USB save (2026-12-15)
+
+Session `session-000662b6ab2d4eb5-00` on `fb8c398c4be2c8d8` felt
+slower. The newest queued input waited up to 44,468 µs compared with
+188 µs on the smoother run. Flip 149 followed flip 148 after five
+refreshes. The longest draw and blit took 82,004 µs. A periodic
+session-a.log save ran from 12,874,454 to 12,938,705 µs near the gap.
+This is a possible source of delay. All 27 movement intervals from
+request 153 through 180 took at most 16,743 µs. At the cutoff the
+trackpad still reported one contact and the button down. Release
+remains unverified. All armed flips latched on the next refresh.
+The original surface returned on 1475 through 1478. Wake and mappings
+were restored, both payloads and 58 previous files verified and GRUB
+had no queued boot.
+
+The next dedicated drag test drains periodic logging and saves a
+checkpoint before the countdown. Require success before GPU wake.
+Keep the final exit snapshot. Check the queue maxima, gap position
+and release against both runs. This isolates periodic storage traffic
+only for the diagnostic. Normal desktop logging remains unchanged.
+
+## Smoother native drag with input checkpoints (2026-12-15)
+
+The operator reported much smoother motion on release `fb8c398c4be2c8d8`,
+session `session-000662b696f87ed7-00`. The repeat ran without a separate
+launch receipt. Its exit snapshot identified the installed build. The
+window moved 168 times from request 12 through 180. One of 167 intervals
+took two refreshes (33,274 µs), down from 42 of 84 on `732517e60c427ae0`.
+The newest queued event averaged 179 µs of queue time. Consumption through
+final blit averaged 16,663 µs. These measurements exclude sensor delay
+and panel scanout.
+
+The display skipped two refreshes before motion at flip 2. All flips
+latched on the next refresh once armed. The original surface returned
+at 1412 and remained live through 1415. Mapping and wake restoration
+passed. Ubuntu had no queued boot. Slot 7 reported 299 motion events,
+one button transition and no errors. The last raw sample still showed
+one contact and the button down. Keep the input result incomplete until
+a short drag records physical release and compositor release together.
+
+## First latency comparison lacked input (2026-12-15)
+
+Release `fb8c398c4be2c8d8` on `5e116a335`, session
+`session-000662b673be7773-00`, completed all 180 desktop frames and
+360 service callbacks. Slot 7 remained ready with a request pending.
+There were zero raw reports, errors, button changes or movements.
+The collector correctly rejected the drag. No latency comparison is
+possible from this session.
+
+After the initial 157-refresh hold, flips 111 and 112 latched on
+refreshes 1620 and 1625. All other subsequent changes were consecutive.
+Each armed flip latched on the next refresh. The longest draw and blit
+took 81,994 µs. The cause of the four skipped refreshes is unresolved.
+The inherited surface returned at 1693 and stayed live through 1696.
+All 2,112 entries were restored, all 16 temporary mappings retired and
+wake released. Both recovery archives and 53 pre-existing workspace
+files verified. Ubuntu returned with an empty next_entry.
+
 ## Trackpad drag followed the pointer with latency (2026-12-15)
 
 Release `732517e60c427ae0` on `9526d6bd9`, session
@@ -51,13 +109,13 @@ all 48 previous workspace files matched the archived copies.
 Ubuntu returned with no pending GRUB boot. This verifies scripted
 motion in one bounded desktop session. Normal boot is unchanged.
 
-## Attended trackpad latency retry (awaiting native validation)
+## Attended trackpad procedure
 
 Use the dedicated v19 profile with `--haswell-desktop --haswell-drag`.
 Keep AC and USB attached. The guest displays the checklist for five
 seconds before wake. When Type study appears, the pointer starts on
-the title bar. Physically click and hold, drag left and right for
-one second and release. Watch for tears, trails and pauses.
+the title bar. Physically click and hold, drag
+a short distance and release immediately. Watch for tears, trails and pauses.
 Return is automatic. Power cycle if stalled for two minutes and
 collect in Ubuntu before considering another boot.
 

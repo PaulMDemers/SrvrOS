@@ -3201,7 +3201,7 @@ int main(int argc,char **argv) {
         s.scene.automatic_test=1;
         if(air_window) {
             strcpy(s.scene.notice,air_drag?
-                "Click the title bar, drag left and right for one second, then release. Automatic return.":
+                "Click now, drag a short distance and release right away. Automatic return.":
                 "Watch the moving window for tears or trails. No input needed.");
             spawn_client(&s);
         } else strcpy(s.scene.notice,"Automatic display check. Watch the pointer sweep across the desktop. No input needed.");

@@ -4012,10 +4012,17 @@ void kmain(void) {
                 xhci_trackpad_snapshot(&pad);
                 sampled=pad.found && pad.ready && pad.pointer_enabled && pad.gestures_enabled;
                 console_printf("air61-input: ready=%u slot=%u\n",(uint64_t)sampled,(uint64_t)pad.slot);
+                /* Keep periodic USB log writes outside the measured drag.
+                 * Save a checkpoint before GPU wake. The normal exit snapshot
+                 * still runs after handback, including on trial failure. */
+                if(sampled) {
+                    sampled=workspace_log_quiesce(1000) && workspace_log_pause();
+                    console_printf("air61-log: checkpoint=%u periodic=paused\n",(uint64_t)sampled);
+                }
                 if(sampled) {
                     console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
                         "When Type study appears, the pointer starts on its title bar.\n"
-                        "Click and hold, drag left and right for one second, then release.\n"
+                        "Click immediately, drag a short distance, then release right away.\n"
                         "Watch for tearing or pauses. Ubuntu returns automatically.\n");
                     console_sync();
                     uint64_t start=timer_monotonic_us();
