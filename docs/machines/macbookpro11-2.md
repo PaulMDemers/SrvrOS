@@ -450,6 +450,61 @@ to check firmware, PAT, MTRRs, the page walks and the offline rollback.
 Keep the ordinary Retina kernel and Air6,1 takeover build independent.
 `make test-pro112-cache test-haswell-cache-context` exercises both decoders.
 
+#### Native shared Haswell cache observation · December 15
+
+**Both Pro11,2 cache samples passed the shared checks.** Source
+`8737a37ba`, release `80b9c7ebd996a2f9`, session
+`session-000662b8759f56a6-00`. Both exact-image VM cases passed.
+Two complete firmware captures bracketed the cache checks. All four
+DMAR copies matched the unit pin and all 36 Limine entries agreed.
+
+| Observation | Pro11,2 | [Air6,1 reference](../macbookair6-1-dma-inventory.md#native-cachecontext-observation-2026-11-05-closeout) |
+| --- | --- | --- |
+| CPU signature | `0x40661` | `0x40651` |
+| PAT | `0x0000010500070406` | `0x0000010500070406` |
+| MTRR capability / default | `0xd0a` / `0xc06` | `0xd0a` / `0xc06` |
+| MSR / page-table reads per sample | 37 / 8 | 37 / 8 |
+| Sample durations | 52 / 47 µs | 63 / 58 µs |
+| Direct map and proposed window | Both absent at level two | Both absent at level two |
+
+All eight walks agreed for the respective addresses. On the Pro the
+variable MTRR covering [0x80000000, 0x100000000) was uncacheable.
+At `0xfed90000` the modeled effective type was uncacheable for PAT
+indices 0, 2 and 3. No actual target leaf was present at either path.
+The probe made no VT-d loads, created no VT-d mapping and wrote no MSRs.
+The next check is a bounded alias census and NX verification with the
+kernel as the sole address space before user startup. Resource ownership,
+window creation and retirement still need independent validation before
+the first register sample. All 524,288 GGTT entries remained present.
+
+The boot and exit snapshots were 24.92 seconds apart. Help moved and
+exited normally. The CPU shadow recorded 721 frames, 23 full checks,
+463,861,248 pixel comparisons and zero faults. Both periodic padding
+checks and the exit check passed. All 5,175 frames were cleared and
+released. Draw and blit time averaged 18.289 ms and peaked at 384.743 ms.
+The trackpad recorded 1,662 reports without errors. The known hub port
+1 and 2 enumeration failures recurred.
+
+Live collection and archived replay matched all four snapshots and
+verified the 40,466-byte exit. Each earlier snapshot is an exact prefix.
+All 44 prior USB files and both installed EFI payloads matched.
+Ubuntu booted with the original firmware order and no pending one-shot.
+The privileged offline filesystem and GRUB checks are pending. Only
+Help launched. Text and the 30-second activity target remain unverified
+in this build.
+
+**Offline PCI configuration mapping check.** The Ubuntu MCFG matches
+the [Air6,1 layout](../macbookair6-1-dma-inventory.md) byte for byte.
+The native log confirms one allocation and successful ECAM configuration.
+For this archived segment 0 window (buses 0–155), the current Pro mapper
+uses 39,936 separate 4 KiB pages. The source-derived minimum of 81 page
+tables exceeds the alias census limit of 64. This is a lower bound,
+not an observed graph. Both Pro cache snapshots yielded effective UC
+at PAT index 2 for each 4 KiB page across all 78 proposed 2 MiB regions.
+Before running the census, adapt the Air's checked early ECAM path to
+the Pro, validate fresh machine and memory guards and verify adoption.
+No native large-page mapping or window was tested in this run.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
