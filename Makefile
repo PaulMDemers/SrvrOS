@@ -10314,6 +10314,15 @@ build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro1
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+.PHONY: test-pro121-wake
+test-core: test-pro121-wake
+test-pro121-wake: build/tests/pro121-wake$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
+build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+
 .PHONY: test-pro121-illumination
 test-core: test-pro121-illumination
 test-pro121-illumination: test-smc test-power

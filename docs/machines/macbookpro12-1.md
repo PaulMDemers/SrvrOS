@@ -1993,3 +1993,53 @@ and PSR status 0x04000000. The shared aliases still resolve to the first
 active tile. The passive GT check retired all six views without observing
 engine queues or proving firmware exclusion. No GPU translation or plane
 was written. Hardware takeover and page flipping remain unqualified.
+
+### Pro12,1 wake and queue qualification boundary
+
+This follow-up to release `976df2dee4274910` changes host tools only.
+It uses the shared [Broadwell wake protocol](../intel-gt-access.md)
+and census at the existing branch pins. No new app, port, USB timing,
+AHCI, BCM43602 or native kernel dependencies are required.
+
+The captured Pro DSDT (SHA256
+`b98865fbfe9b5212d039f43ec94878946b9bc62022a120faf84f71054c5d57ce`)
+has these graphics paths in an independent iasl disassembly.
+
+* IGDP starts at PCI offset 0x40. GSSE and GSES occupy bits 0 and 15
+  of SWSCI at 0xe8. ASLS is at 0xfc. IGDM uses GNVS.ASLB at offset
+  0x130 as its 8 KiB mailbox base. Equality to the PCI pointer must be
+  established separately for a given boot. Never reuse an old NVS address.
+* GPE `_L66` dispatches IGPU.GSCI when GSSE is set and GNVS.GSMI
+  (byte 0x172) is clear. GSCI can call GBDA or SBCB. Both the handler's
+  fallback and the GSCI completion path clear GSSE and SCIE. A quiet
+  follow-up sample can therefore miss activity. A Linux GPE count alone
+  cannot identify the branch taken.
+* AINT can set ASLC and signal ASLE. The lid path can change CLID.
+  No AML method was invoked for this inspection. The eight captured SSDTs
+  were disassembled individually after joint namespace conflicts. No
+  direct IGPU reference appeared in those listings. This leaves indirect
+  paths, dynamically loaded tables and SMM unresolved.
+
+The interactive Pro observer does not meet the Air's dedicated cooperative
+EFI recipe. Keep the native grant zero. A separate early image would need
+to establish the pinned EFI handoff, sole CPU and display client, no AML,
+SCI dispatch, competing drivers or runtime firmware calls during the lease,
+and current endpoint, alias, cache, mailbox and requester checks. Even that
+contract assumes cooperative SMM. Do not infer it from samples or use it
+as proof of exclusive GPU memory ownership. The required first store clears
+all requesters, so a speculative wake to check who owns them is unsafe.
+
+Run `make test-pro121-wake` for a synthetic transaction through the shared
+wake, CPU exclusion and engine census code. It checks refusal with a missing
+grant or a foreign requester, request/ACK/C0, ten guarded groups across five
+engines, changing queue state, release and retained exclusion on guard loss.
+No native queue data comes from this test.
+
+For an independent Ubuntu reference run `sudo python3 -I tools/pro121_i915.py`
+on the matching machine. It opens the [i915 user wake file](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_debugfs.c)
+once, samples [request and RC status](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_pm_debugfs.c)
+around two [engine dumps](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_engine_cs.c)
+and checks user reference retirement. It emits selected words only. Linux
+masks ring pointers and can have active clients. No direct ACK or thread
+register is sampled. A zero user reference count does not guarantee hardware
+sleep. These results cannot authorize native wake, GGTT changes or flips.
