@@ -1,8 +1,8 @@
+#include <srvros/filesystem.h>
 /* Bounded, repeatable file operations in a fresh per-run USB directory.
  * The host independently verifies the retained tree after reboot. */
 #include <srvros/autotest_storage.h>
 #include <srvros/block.h>
-#include <srvros/exfat.h>
 #include <srvros/heap.h>
 #include <srvros/vfs.h>
 #include <stddef.h>
@@ -48,7 +48,7 @@ static bool append_file(const char *path) {
     }
     vfs_release_data(node, data);
     /* exFAT currently implements append as read/extend/replace, as the shell does. */
-    return ok && exfat_write_file(path, combined, sizeof(combined));
+    return ok && fs_write_file(path, combined, sizeof(combined));
 }
 
 bool autotest_storage_run(struct block_device *device, const char *run) {
@@ -62,45 +62,45 @@ bool autotest_storage_run(struct block_device *device, const char *run) {
     path_join(root, path, "");
     struct block_device *parent = block_parent(device);
     if (!parent || !parent->flush || vfs_lookup(root)) return false;
-    struct exfat_fsinfo info;
+    struct fs_info info;
     /* Leave room for COW replacements, sidecar updates and the final report. */
-    if (!exfat_statfs("/testlog", &info) || !info.block_size ||
+    if (!fs_statfs("/testlog", &info) || !info.block_size ||
         info.blocks_available < (8u * 1024u * 1024u + info.block_size - 1) / info.block_size + 32) return false;
     uint8_t *large = kmalloc(LARGE_BYTES);
     if (!large) return false;
     for (unsigned i = 0; i < LARGE_BYTES; i++) large[i] = pattern(i);
     bool ok = false;
-    if (!exfat_create_directory(root)) goto out;
+    if (!fs_create_directory(root)) goto out;
     path_join(path, root, "/nested");
-    if (!exfat_create_directory(path)) goto out;
+    if (!fs_create_directory(path)) goto out;
     path_join(path, root, "/nested/deep");
-    if (!exfat_create_directory(path)) goto out;
+    if (!fs_create_directory(path)) goto out;
     path_join(path, root, "/anchor.txt");
-    if (!exfat_write_file(path, (const uint8_t *)anchor, sizeof(anchor) - 1)) goto out;
+    if (!fs_write_file(path, (const uint8_t *)anchor, sizeof(anchor) - 1)) goto out;
     path_join(path, root, "/nested/deep/edit.txt");
-    if (!exfat_write_file(path, (const uint8_t *)"initial", 7) ||
-        !exfat_write_file(path, (const uint8_t *)replacement, sizeof(replacement) - 1) ||
+    if (!fs_write_file(path, (const uint8_t *)"initial", 7) ||
+        !fs_write_file(path, (const uint8_t *)replacement, sizeof(replacement) - 1) ||
         !contents(path, (const uint8_t *)replacement, sizeof(replacement) - 1) || !append_file(path)) goto out;
     path_join(other, root, "/Renamed-MixedCase.txt");
-    if (!exfat_rename(path, other) || vfs_lookup(path)) goto out;
+    if (!fs_rename(path, other) || vfs_lookup(path)) goto out;
     path_join(path, root, "/empty.txt");
-    if (!exfat_write_file(path, NULL, 0)) goto out;
+    if (!fs_write_file(path, NULL, 0)) goto out;
     path_join(path, root, "/truncated.txt");
-    if (!exfat_write_file(path, large, 8193) || !exfat_write_file(path, NULL, 0)) goto out;
+    if (!fs_write_file(path, large, 8193) || !fs_write_file(path, NULL, 0)) goto out;
     path_join(path, root, "/nested/deep/large.bin");
-    if (!exfat_write_file(path, large, 97) || !exfat_write_file(path, large, LARGE_BYTES)) goto out;
+    if (!fs_write_file(path, large, 97) || !fs_write_file(path, large, LARGE_BYTES)) goto out;
     path_join(path, root, "/shrunk.bin");
-    if (!exfat_write_file(path, large, 8193) || !exfat_write_file(path, large, 17)) goto out;
+    if (!fs_write_file(path, large, 8193) || !fs_write_file(path, large, 17)) goto out;
     path_join(path, root, "/deleted.txt");
-    if (!exfat_write_file(path, large, 8193) || !exfat_delete_file(path) || vfs_lookup(path)) goto out;
+    if (!fs_write_file(path, large, 8193) || !fs_delete_file(path) || vfs_lookup(path)) goto out;
     path_join(path, root, "/removed");
-    if (!exfat_create_directory(path) || !exfat_delete_directory(path) || vfs_lookup(path)) goto out;
+    if (!fs_create_directory(path) || !fs_delete_directory(path) || vfs_lookup(path)) goto out;
     path_join(path, root, "/before");
     path_join(other, root, "/after");
-    if (!exfat_create_directory(path) || !exfat_rename(path, other) || vfs_lookup(path)) goto out;
+    if (!fs_create_directory(path) || !fs_rename(path, other) || vfs_lookup(path)) goto out;
     /* Discard cached VFS names/lengths before verifying directory mutations. */
-    if (!parent->flush(parent) || !exfat_unmount("/testlog") ||
-        !exfat_mount_block_device("/testlog", device)) goto out;
+    if (!parent->flush(parent) || !fs_unmount("/testlog") ||
+        !fs_mount_block(fs_driver_named("exfat"), "/testlog", device, FS_NORMAL)) goto out;
     path_join(path, root, "/anchor.txt");
     if (!contents(path, (const uint8_t *)anchor, sizeof(anchor) - 1)) goto out;
     uint8_t combined[sizeof(replacement) + sizeof(appended) - 2];

@@ -329,7 +329,7 @@ int main(int argc, char **argv) {
         assert(fsync(fd)==0);close(fd);return 0;
     }
     if(!strcmp(argv[2],"append-seed") || !strcmp(argv[2],"append-step") || !strcmp(argv[2],"append-repeat") || !strcmp(argv[2],"append-changed")) {
-        struct exfat_fsinfo info;assert(exfat_statfs("/vol",&info));
+        struct fs_info info;assert(exfat_statfs("/vol",&info));
         uint64_t initial=info.block_size*2,maximum=initial+info.block_size*3+512;
         uint8_t *data=malloc(maximum);assert(data);
         for(uint64_t i=0;i<maximum;i++)data[i]=(uint8_t)(i*17+37);
@@ -355,7 +355,7 @@ int main(int argc, char **argv) {
         printf("driver: complete writes=%u flushes=%u\n",writes,flushes);return 0;
     }
     if(!strcmp(argv[2],"bitmap-stats")) {
-        struct exfat_fsinfo info;assert(exfat_statfs("/vol",&info));
+        struct fs_info info;assert(exfat_statfs("/vol",&info));
         printf("bitmap-used=%llu\n",(unsigned long long)(info.blocks-info.blocks_free));
         assert(!writes && !flushes);close(fd);return 0;
     }
@@ -682,7 +682,7 @@ int main(int argc, char **argv) {
         assert(exfat_unmount("/vol")); assert(exfat_mount_block_device("/vol",&d));
         equal("/vol/root-069-with-a-long-name.txt",data,17);
     } else if(!strcmp(argv[2],"fragmented")) {
-        struct exfat_fsinfo info; assert(exfat_statfs("/vol",&info));
+        struct fs_info info; assert(exfat_statfs("/vol",&info));
         uint8_t *data=malloc(info.block_size*24); assert(data); memset(data,0x5a,info.block_size*24);
         for(unsigned i=0;i<32;i++) { char path[40]; snprintf(path,sizeof(path),"/vol/gap-%02u",i); assert(exfat_write_file(path,data,info.block_size)); }
         assert(exfat_statfs("/vol",&info)); assert(info.blocks_free>64);
@@ -742,4 +742,10 @@ bool process_has_open_vfs_prefix(const char *p) {
     if(test_process_busy(p))return true;
 #endif
     return sidecar_client && !strcmp(p,"/vol/.srvros/meta");
+}
+
+/* This block fixture has no immutable direct mapping. */
+const uint8_t *block_memory_data(struct block_device *device,uint64_t *size) {
+    (void)device;(void)size;
+    return NULL;
 }

@@ -141,7 +141,7 @@ static bool storage_compare_run(unsigned version) {
     if(vfs_lookup(path))goto out; /* Existing paths are never overwritten. */
     compare_ran=true;compare_pattern(0);
     console_printf("storage-only: begin version=%u path=%s start_us=%u bytes=32768 pairs=6 samples=12 limit_us=180000000 policy=unchanged\n",(uint64_t)version,path,start);
-    if(!exfat_write_file(path,compare_payload,STORAGE_COMPARE_BYTES) || !sync_locked() || !compare_file_read(path,parent)) {
+    if(!fs_write_file(path,compare_payload,STORAGE_COMPARE_BYTES) || !sync_locked() || !compare_file_read(path,parent)) {
         compare_poison(parent);goto finish;
     }
     /* Persist fixture identity before parking; no logging I/O in measurements. */
@@ -183,7 +183,7 @@ static bool storage_compare_run(unsigned version) {
         if(!audit_ready)ok=false;
         if(audit_ready && r->kind)ok=workspace_parked_device()==volume && writer(parent,r->offset,compare_payload,STORAGE_COMPARE_CHUNK) &&
             writer(parent,r->offset+STORAGE_COMPARE_CHUNK,compare_payload+STORAGE_COMPARE_CHUNK,STORAGE_COMPARE_CHUNK);
-        else if(audit_ready)ok=active==volume && exfat_write_file(path,compare_payload,STORAGE_COMPARE_BYTES);
+        else if(audit_ready)ok=active==volume && fs_write_file(path,compare_payload,STORAGE_COMPARE_BYTES);
         if(auditing && audit_ready) {bool complete=exfat_metadata_audit_end(audit_token,&r->metadata);ok=ok && complete;}
         if(roles)compare_sidecar_end(r,&before);
         uint64_t written=timer_monotonic_us();

@@ -11,7 +11,7 @@ static bool native_map(unsigned i,bool open)
     assert(i<6 && model_excluded);
     if (!i && open) {
         for (unsigned n=0;n<1536;n++) model_ptes[n]=NATIVE_DUMMY;
-        if (bf("device-scanout-foreign",1)) model_ptes[BDW_PRIVATE_PAGES-1]^=4096;
+        if (bf("device-scanout-foreign",1)) model_ptes[FIX_PAGES-1]^=4096;
     }
     if (!open)
         for (unsigned n=0;n<1536;n++) assert(model_ptes[n]==NATIVE_DUMMY);
@@ -30,8 +30,8 @@ bool vmm_reserved_guard_pin_writers(const struct vmm_reserved_guard *g,uint64_t 
 static volatile uint64_t *native_ptes(void)
 {
     if (independent_reopened && !native.stores && bf("device-scanout-changed",1))
-        model_ptes[BDW_PRIVATE_PAGES-1]^=4096;
-    if (native.stores%BDW_PRIVATE_PAGES==500 &&
+        model_ptes[FIX_PAGES-1]^=4096;
+    if (native.stores%FIX_PAGES==500 &&
         bf("device-scanout-partial",native.invalidations+1)) model_ptes[500]^=4096;
     return model_ptes;
 }
@@ -48,7 +48,7 @@ static bool native_invalidate(void)
 {
     assert(model_arms==native.invalidations*2 && !model_live && !model_pending);
     for (unsigned i=0;i<1536;i++)
-        assert(model_ptes[i]==(native.invalidations || i>=BDW_PRIVATE_PAGES ?
+        assert(model_ptes[i]==(native.invalidations || i>=FIX_PAGES ?
             NATIVE_DUMMY : (native.physical+4096*i)|1));
     return !bf("device-scanout-invalidate",native.invalidations+1);
 }
@@ -56,10 +56,10 @@ static bool native_invalidate(void)
 static uint32_t native_load(uint32_t reg)
 {
     switch (reg) {
-    case 0x6001c:return 0x059f0383;
+    case 0x6001c:return FIX_SOURCE;
     case 0x70040:return model_frame;
-    case 0x70180:return 0xd8000400;
-    case 0x70188:return bf("device-scanout-stride",model_arms+1)?4096:6144;
+    case 0x70180:return FIX_PLANE;
+    case 0x70188:return bf("device-scanout-stride",model_arms+1)?4096:FIX_STRIDE;
     case 0x7019c:return model_pending;
     case 0x701a4:return 0;
     case 0x701ac:return model_live;
@@ -96,6 +96,9 @@ static void native_crc_delay(void *ctx,uint32_t us)
 
 static uint32_t native_crc_load(uint32_t reg)
 {
+#ifdef SRVROS_AIR71_SCANOUT
+    if (reg==BDW_EDP_PIPE_IIR && bf("device-scanout-underrun",1)) return BDW_EDP_FIFO_UNDERRUN;
+#endif
     switch (reg) {
     case BDW_EDP_PIPE_IMR:return model_imr;
     case BDW_EDP_PIPE_IIR:return model_iir;

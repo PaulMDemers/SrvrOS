@@ -291,7 +291,7 @@ static bool vfs_register_file_with_metadata_impl(const char *path,
 
     struct vfs_node *existing = mutable_lookup(path);
     if (existing != NULL) {
-        if (existing->type != VFS_NODE_FILE) {
+        if (existing->immutable || existing->type != VFS_NODE_FILE) {
             return false;
         }
         existing->size = size;
@@ -489,7 +489,7 @@ static bool notify_metadata_changed(const struct vfs_node *node) {
 
 static bool vfs_update_file_size_impl(const char *path, uint64_t size) {
     struct vfs_node *node = mutable_lookup(path);
-    if (node == NULL) {
+    if (node == NULL || node->immutable) {
         return false;
     }
 
@@ -518,7 +518,7 @@ bool vfs_stat(const char *path, struct vfs_metadata *metadata_out, uint64_t *siz
 
 static bool vfs_set_metadata_impl(const char *path, const struct vfs_metadata *metadata) {
     struct vfs_node *node = mutable_lookup(path);
-    if (node == NULL || metadata == NULL) {
+    if (node == NULL || node->immutable || metadata == NULL) {
         return false;
     }
     node->metadata = import_metadata(metadata, node);
@@ -689,6 +689,17 @@ bool vfs_register_file_with_metadata(const char *path, uint64_t size, const void
     uint64_t flags=vfs_view_write_begin();
     bool result=vfs_register_file_with_metadata_impl(path,size,private_data,read_all,release_data,metadata,false);
     vfs_view_write_end(flags);return result;
+}
+
+bool vfs_register_readonly_file(const char *path,uint64_t size,const void *private_data,
+    vfs_read_all_fn read_all,vfs_release_data_fn release_data) {
+    uint64_t flags=vfs_view_write_begin();
+    struct vfs_metadata metadata={.mode=VFS_MODE_IFREG|0444,.nlink=1};
+    bool ok=path && !mutable_lookup(path) && vfs_register_file_with_metadata_impl(
+        path,size,private_data,read_all,release_data,&metadata,false);
+    if(ok) mutable_lookup(path)->immutable=true;
+    vfs_view_write_end(flags);
+    return ok;
 }
 
 bool vfs_register_boot_directory(const char *path) {

@@ -1,4 +1,4 @@
-"""Exact Air7,2 read-only VT-d receipts. Never DMA or display authority."""
+"""Exact Broadwell read-only VT-d receipts. Never DMA or display authority."""
 import base64
 import re
 import struct
@@ -113,4 +113,7 @@ def dma_result(text):
     if not 20000<=last['begin_us']-first['end_us']<=100000 or any(first[k]!=last[k] for k in ('version','cap','ecap','root','before','after')) or s['translation']!=last['after']>>31:raise ValueError('changed DMA state or clock')
     display=capture_result(text);backing=backing_result(text)
     if not display or not display['observation_complete'] or not backing or not backing['backing_relationship_observed']:raise ValueError('missing native backing prerequisites')
+    if 'air71_layout' in display:
+        from intel_display_backing import verify_air71_backing
+        verify_air71_backing(text,backing,'srvros.intel-dma=read-only')
     return out

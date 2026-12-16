@@ -16,8 +16,8 @@ define ring control, head, start and tail. The exact five page bases are
 `0x2000` RCS, `0x12000` VCS0, `0x1a000` VECS, `0x1c000` VCS1 and `0x22000`
 BCS. Each pass reads six DWORDs at offsets `0x30`, `0x34`, `0x38`, `0x3c`,
 `0x234`, `0x238`. There are no clearing/status-acknowledgement reads, ring
-submission, stop, reset or control writes. This remains exact Air7,2/1626 profile
-work; register presence is not generalized to Haswell or another GPU.
+submission, stop, reset or control writes. Air7,2 and Air7,1 each require their own 1626 profile. Register presence
+is not generalized to Haswell or another GPU.
 
 Two passes preserve all60 raw DWORDs. `enabled` is the union of ring-control bit0
 across the passes. `pending` marks differing masked tail/head offsets or sampled
@@ -27,6 +27,11 @@ DWORDs are separate reads, not an atomic64-bit snapshot; quiet results do not
 establish the absence of prefetched work, outstanding memory transactions or
 later firmware submissions. Active or changed state is a valid observation,
 never a reason to silently disable an engine or grant its addresses.
+
+The [Air7,1 wake trial](machines/macbookair7-1.md) independently passed twice
+on `5d99e11c21a9fddb`. Its engine census requires the dedicated engine
+image and exact engine command together, with the Air7,1 panel, backing,
+window and NVS conditions. The native engine results below refer to Air7,2.
 
 ## Isolated implementation
 

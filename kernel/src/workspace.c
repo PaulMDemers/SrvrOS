@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 /* One explicit USB workspace. Boot/root files remain in RAM. */
 #include <srvros/workspace.h>
 #include <srvros/workspace_image.h>
@@ -123,7 +124,7 @@ bool workspace_suspend_ready(void) {
     bool ready = !mount_hold.token && !workspace_image_busy() && !scratch.open &&
         !scratch.poisoned && !comparison_poisoned && !scheduler_io_active() &&
         (!active || (!failed && parent && block_claim_available(parent, active) &&
-            exfat_is_writable("/work") && !process_has_open_vfs_prefix("/work")));
+            fs_is_writable("/work") && !process_has_open_vfs_prefix("/work")));
     hold_unlock(flags);
     return ready;
 }
@@ -136,7 +137,7 @@ uint64_t workspace_mount_hold_acquire(void) {
     struct block_device *parent=block_parent(active);
     if(!mount_hold.token && hold_serial!=UINT64_MAX && active && parent && !failed &&
        !scheduler_io_active() && !workspace_image_busy() && !scratch.open && !scratch.poisoned &&
-       active->write && parent->write && parent->flush && exfat_is_writable("/work")) {
+       active->write && parent->write && parent->flush && fs_is_writable("/work")) {
         token=++hold_serial;
         mount_hold.token=token;mount_hold.generation=mount_generation;
         mount_hold.volume=active;mount_hold.parent=parent;
@@ -171,7 +172,7 @@ struct block_device *workspace_parked_device(void) {
 void workspace_status(void) {
     if (!active) console_write("workspace: not mounted\n");
     else console_printf("workspace: UUID=%s path=/work/srvros-work state=%s\n",
-        active_uuid, failed || !exfat_is_writable("/work") ? "write-failed" : "ready");
+        active_uuid, failed || !fs_is_writable("/work") ? "write-failed" : "ready");
 }
 bool workspace_mount(const char *uuid) {
     char compact[9]; uint32_t serial;
@@ -185,14 +186,14 @@ bool workspace_mount(const char *uuid) {
     if (!device || !parent || parent->write) {
         console_write("workspace: USB volume absent, ambiguous or already writable\n"); goto out;
     }
-    if (!exfat_mount_block_device("/work", device)) goto out;
+    if (!fs_mount_block(fs_driver_named("exfat"), "/work", device, FS_NORMAL)) goto out;
     if (!marker_valid(compact)) {
         console_write("workspace: prepared marker missing or invalid\n");
-        exfat_unmount("/work"); goto out;
+        fs_unmount("/work"); goto out;
     }
-    if (!usb_storage_enable_volume_writes(device) || !exfat_is_writable("/work")) {
+    if (!usb_storage_enable_volume_writes(device) || !fs_is_writable("/work")) {
         console_write("workspace: volume cannot be written; check it offline\n");
-        usb_storage_disable_volume_writes(device); exfat_unmount("/work"); goto out;
+        usb_storage_disable_volume_writes(device); fs_unmount("/work"); goto out;
     }
     active = device; parked = NULL; failed = false;
     mount_generation++;
@@ -206,7 +207,7 @@ out:
 static bool flush_locked(bool process_files) {
     if (!active || failed) return false;
     struct block_device *parent = block_parent(active);
-    if ((process_files && process_file_sync_all() < 0) || !exfat_is_writable("/work") ||
+    if ((process_files && process_file_sync_all() < 0) || !fs_is_writable("/work") ||
         !parent || !parent->flush || !parent->flush(parent)) {
         failed = true; console_write("workspace: flush failed; remains mounted\n"); return false;
     }
@@ -234,7 +235,7 @@ bool workspace_unmount(void) {
     if (mount_hold.token) { console_write("workspace: busy; mounted lifetime is held\n"); goto out; }
     if (process_has_open_vfs_prefix("/work")) { console_write("workspace: busy; close files first\n"); goto out; }
     if (!block_claim_available(block_parent(active),active) || !sync_locked()) goto out;
-    if (!exfat_unmount("/work") || !usb_storage_disable_volume_writes(active)) {
+    if (!fs_unmount("/work") || !usb_storage_disable_volume_writes(active)) {
         failed = true; goto out;
     }
     parked = active; active = NULL; failed = false;
@@ -256,7 +257,7 @@ bool workspace_scratch_prepare(void) {
     for(unsigned i=0;i<16;i++)path[sizeof("/work/srvros-work/battery-io-")-1+i]="0123456789abcdef"[(nonce>>(60-i*4))&15];
     if(vfs_lookup(path))goto out; /* Never overwrite an existing file. */
     for(unsigned i=0;i<4096;i++)scratch.buffer[i]=(uint8_t)i;
-    if(!exfat_write_file(path,scratch.buffer,4096)||!sync_locked())goto out;
+    if(!fs_write_file(path,scratch.buffer,4096)||!sync_locked())goto out;
     struct block_device *volume=NULL,*parent=NULL;
     uint64_t offset,raw;
     if(!exfat_scratch_range(path,&volume,&offset)||volume!=active||

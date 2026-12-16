@@ -12,7 +12,7 @@
 static bool busy,cleanup_ok=true;
 static unsigned busy_calls,cleanup_calls;
 static uint64_t cleanup_owner;
-bool exfat_stream_busy(const char *path,bool subtree){(void)path;(void)subtree;busy_calls++;return busy;}
+bool fs_stream_busy(const char *path,bool subtree){(void)path;(void)subtree;busy_calls++;return busy;}
 bool file_stream_cleanup(uint64_t owner){cleanup_calls++;cleanup_owner=owner;return cleanup_ok;}
 int main(void){
     struct process subject;clear_process(&subject);subject.pid=731;

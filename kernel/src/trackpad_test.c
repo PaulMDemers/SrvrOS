@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 /* Opt-in physical capture. Completion requires human gestures, never simulation. */
 #include <srvros/trackpad_test.h>
 #include <srvros/gui.h>
@@ -14,7 +15,6 @@ static struct audio_trial_stats sound_stats;
 #include <srvros/keyboard.h>
 #include <srvros/timer.h>
 #include <srvros/workspace.h>
-#include <srvros/exfat.h>
 #include <srvros/vfs.h>
 #include <srvros/halt.h>
 #include <srvros/process.h>
@@ -342,7 +342,7 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
         console_write("trackpad-test: request absent/consumed, report exists, or workspace unavailable\n"); return;
     }
     n=0; append(request,&n,"STARTED "); append(request,&n,run); append(request,&n,"\n");
-    if (!exfat_write_file(request_path,(const uint8_t *)request,n) || !workspace_sync() ||
+    if (!fs_write_file(request_path,(const uint8_t *)request,n) || !workspace_sync() ||
         !file_equals(request_path,request,n)) {
         console_write("trackpad-test: request consumption/flush FAILED\n"); return;
     }
@@ -478,14 +478,14 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
     }
     build_report(run,release,&snapshot,input,before,dropped,timer_monotonic_us()-start,desktop_exit);
     if(policy && !measure_scroll) mouse_trackpad_settings(3,0);
-    bool saved=!overflow && exfat_write_file(result_path,(const uint8_t *)report,used) &&
+    bool saved=!overflow && fs_write_file(result_path,(const uint8_t *)report,used) &&
         workspace_sync() && file_equals(result_path,report,used);
     if (saved) {
         uint32_t crc=crc32((const uint8_t *)report,used);
         n=0; append(request,&n,"COMPLETE "); append(request,&n,run); append(request,&n," ");
         for (int i=7;i>=0;i--) request[n++]="0123456789abcdef"[(crc>>(i*4))&15];
         request[n++]='\n'; request[n]=0;
-        saved=exfat_write_file(done_path,(const uint8_t *)request,n) && workspace_sync() && file_equals(done_path,request,n);
+        saved=fs_write_file(done_path,(const uint8_t *)request,n) && workspace_sync() && file_equals(done_path,request,n);
     }
     bool unmounted=workspace_unmount();
     console_clear();

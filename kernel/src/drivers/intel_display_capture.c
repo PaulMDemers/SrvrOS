@@ -29,9 +29,203 @@ bool intel_capture_offset_allowed(uint32_t off) {
             if(off==trans_base[i]+intel_capture_trans_offsets[j]) return true;
     return false;
 }
-static enum intel_capture_status admit(const struct intel_capture_identity *id, uint64_t *base, bool pro121) {
+#ifdef SRVROS_AIR71_HOME
+#include <srvros/intel_gt_boot.h>
+/* Home and its display observer must accept exactly the same command.
+ * This selects the scanout checks, without bypassing hardware admission. */
+static enum intel_air71_recipe observation_recipe(const char *line) {
+    return intel_gt_boot_gt_bootstrap_recipe(line) ? AIR71_EFI_SCANOUT : AIR71_NONE;
+}
+#else
+/* Match complete commands. The attended desktop has a separate capture object. */
+static bool match_recipe(const char *line,const char *recipe) {
+    if(!line) return false;
+    for(unsigned i=0;recipe[i] || line[i];i++) {
+        char c=line[i];
+        if(recipe[i]=='#') {
+            if(!((c>='0' && c<='9') || (c>='a' && c<='f'))) return false;
+        } else if(c!=recipe[i]) return false;
+    }
+    return true;
+}
+static enum intel_air71_recipe observation_recipe(const char *line) {
+#define DISPLAY_PREFIX "srvros.storage=ram srvros.workspace-volume=######## " \
+    "srvros.desktop-release=################ srvros.capture=intel-display "
+#define BACKING_PREFIX DISPLAY_PREFIX "srvros.intel-backing=read-only "
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=disabled "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-handoff-v1"))return AIR71_EFI;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-ring-check-v1"))return AIR71_EFI_RING;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring="
+#ifdef SRVROS_AIR71_DESKTOP_TRIAL
+                    "gt-desktop-v3 srvros.trackpad=gestures"
+#else
+                    "gt-bootstrap-scanout-v3"
+#endif
+                    ))return AIR71_EFI_SCANOUT;
+    if(match_recipe(line,DISPLAY_PREFIX "srvros.capture-failure=reboot"))return AIR71_DISPLAY;
+    if(match_recipe(line,BACKING_PREFIX "srvros.capture-failure=reboot"))return AIR71_BACKING;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-lifetime=shadow srvros.capture-failure=reboot"))return AIR71_SHADOW;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-dma=read-only srvros.capture-failure=reboot"))return AIR71_DMA;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.capture-failure=reboot"))return AIR71_WINDOW;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.capture-failure=reboot"))return AIR71_HANDOFF;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.capture-failure=reboot"))return AIR71_GT_PREFLIGHT;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.capture-failure=reboot"))return AIR71_FIRMWARE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-hda=read-only "
+                    "srvros.capture-failure=reboot"))return AIR71_HDA;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-hda=owner-trial "
+                    "srvros.intel-hda-policy=cooperative-efi-v1 srvros.capture-failure=reboot"))return AIR71_HDA_OWNER;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-hda=lease-trial "
+                    "srvros.intel-hda-policy=cooperative-efi-v1 srvros.capture-failure=reboot"))return AIR71_HDA_LEASE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-hda=lease-trial "
+                    "srvros.intel-hda-policy=cooperative-efi-v1 srvros.intel-readers=read-only "
+                    "srvros.capture-failure=reboot"))return AIR71_READERS;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.capture-failure=reboot"))return AIR71_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.capture-failure=reboot"))return AIR71_ENGINES;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-blitter=retire "
+                    "srvros.capture-failure=reboot"))return AIR71_BLITTER;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-shutdown=qualify srvros.intel-blitter=retire "
+                    "srvros.capture-failure=reboot"))return AIR71_SHUTDOWN;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot"))return AIR71_COMPLETION;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.capture-failure=reboot"))return AIR71_TAKEOVER;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-requester=read-only "
+                    "srvros.capture-failure=reboot"))return AIR71_REQUESTER;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-engines-prepare=request-cancel "
+                    "srvros.capture-failure=reboot"))return AIR71_PREPARE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=entry-v1"))return AIR71_RING_ENTRY;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-held-requester=read-only "
+                    "srvros.intel-bcs-reset=held-blitter-only srvros.intel-engines-prepare=request-cancel "
+                    "srvros.capture-failure=reboot srvros.intel-interval=read-only srvros.intel-rehold=request-cancel srvros.intel-joint=hda-claim "
+                    "srvros.intel-gpu-requester=hold"))return AIR71_GPU_HOLD;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-held-requester=read-only "
+                    "srvros.intel-bcs-reset=held-blitter-only srvros.intel-engines-prepare=request-cancel "
+                    "srvros.capture-failure=reboot srvros.intel-interval=read-only srvros.intel-rehold=request-cancel srvros.intel-joint=hda-claim"))return AIR71_JOINT;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-held-requester=read-only "
+                    "srvros.intel-bcs-reset=held-blitter-only srvros.intel-engines-prepare=request-cancel "
+                    "srvros.capture-failure=reboot srvros.intel-interval=read-only srvros.intel-rehold=request-cancel"))return AIR71_REHOLD;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-held-requester=read-only "
+                    "srvros.intel-bcs-reset=held-blitter-only srvros.intel-engines-prepare=request-cancel "
+                    "srvros.capture-failure=reboot srvros.intel-interval=read-only"))return AIR71_INTERVAL;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-held-requester=read-only "
+                    "srvros.intel-bcs-reset=held-blitter-only srvros.intel-engines-prepare=request-cancel "
+                    "srvros.capture-failure=reboot"))return AIR71_HELD_RESET;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-takeover=preflight srvros.intel-held-requester=read-only "
+                    "srvros.intel-engines-prepare=request-cancel "
+                    "srvros.capture-failure=reboot"))return AIR71_HELD;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-reset-ready=request-cancel srvros.capture-failure=reboot"))return AIR71_RESET_READY;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.intel-bcs-reset=blitter-only srvros.intel-shutdown=observe-disabled"
+                    " srvros.capture-failure=reboot"))return AIR71_BCS_RESET;
+    return AIR71_NONE;
+#undef BACKING_PREFIX
+#undef DISPLAY_PREFIX
+}
+#endif
+static enum intel_capture_status admit(const struct intel_capture_identity *id, uint64_t *base,
+                                        const struct intel_capture_fb *fb,enum intel_air71_recipe kind,bool pro121) {
     if(!id->firmware_match || id->id!=(pro121?0x162b8086:0x16268086) || id->class_rev!=0x03000009 ||
-       id->subsystem!=(pro121?0x013f106b:0x011b106b) || id->pch!=0x9cc38086) return INTEL_CAPTURE_IDENTITY;
+       id->pch!=0x9cc38086) return INTEL_CAPTURE_IDENTITY;
+    if(pro121) {
+        if(id->subsystem!=0x013f106b) return INTEL_CAPTURE_IDENTITY;
+    } else if(id->subsystem==0x011a106b && kind!=AIR71_NONE) {
+        if(id->bar[0]!=0xc0000004 || id->bar[1] || id->bar[2]!=0xb000000c || id->bar[3])
+            return INTEL_CAPTURE_ACCESS;
+        if(fb->width!=1366 || fb->height!=768 || fb->pitch!=5632 || (fb->physical&4095) ||
+           fb->physical<0xb0000000 || fb->physical>0xc0000000ull-5632*768)
+            return INTEL_CAPTURE_FRAMEBUFFER;
+    } else if(id->subsystem!=0x011b106b) return INTEL_CAPTURE_IDENTITY;
     *base=((uint64_t)id->bar[1]<<32)|(id->bar[0]&~15u);
     /* Captured BAR0 alignment; conservative fixed 2MiB display-MMIO prefix.
      * No BAR sizing writes and no interpretation of the remaining GGTT range. */
@@ -90,15 +284,48 @@ static enum intel_capture_status sample(const struct intel_capture_io *io,
     if(s->end_us<s->begin_us || s->end_us-s->begin_us>100000) return INTEL_CAPTURE_CLOCK;
     return INTEL_CAPTURE_OBSERVED;
 }
+bool intel_display_capture_boot(struct intel_capture_result *r,const struct intel_capture_fb *fb,
+                                const struct intel_capture_io *io,const char *cmdline) {
+    return intel_display_capture_timed(r,fb,io,cmdline,0);
+}
+
+/* Observe only pipe A. The first edge discards the initial partial refresh.
+ * No changes to the plane or to the duration of a forcewake lease. */
+static bool measure_air71(const struct intel_capture_io *io,struct intel_air71_timing *t) {
+    uint32_t last;
+    uint64_t start=io->now(io->ctx),prev=start;
+    if(!start || !io->read(io->ctx,0x70040,&last))return false;
+    while(t->polls<500000) {
+        uint32_t frame,line,check;
+        ++t->polls;
+        if(!io->read(io->ctx,0x70040,&frame))return false;
+        uint64_t at=io->now(io->ctx);
+        if(at<prev || at-start>120000)return false;
+        prev=at;
+        if(frame==last)continue;
+        if(frame-last!=1u || !io->read(io->ctx,0x70000,&line) || line>=800 ||
+           !io->read(io->ctx,0x70040,&check) || check!=frame)return false;
+        unsigned n=t->edges;
+        if(n && (at-t->timestamp[n-1]<12000 || at-t->timestamp[n-1]>22000))return false;
+        t->timestamp[n]=at;t->line[n]=line;t->frame[n]=frame;
+        last=frame;
+        if(++t->edges==INTEL_AIR71_EDGES)return true;
+    }
+    return false;
+}
 static bool capture_display(bool pro121,struct intel_capture_result *r,const struct intel_capture_fb *fb,
-                           const struct intel_capture_io *io) {
+                                 const struct intel_capture_io *io,const char *cmdline,
+                                 struct intel_air71_timing *timing) {
+    if(timing)*timing=(struct intel_air71_timing){0};
     if(!r) return false;
     *r=(struct intel_capture_result){0};
     if(!fb || !io || !io->identity || !io->map || !io->unmap || !io->read || !io->now) return false;
     r->fb=*fb;
     if(!io->identity(io->ctx,&r->before)) {r->status=INTEL_CAPTURE_IDENTITY;return false;}
-    r->status=admit(&r->before,&r->mmio_base,pro121);
+    enum intel_air71_recipe kind=r->before.subsystem==0x011a106b ? observation_recipe(cmdline) : AIR71_NONE;
+    r->status=admit(&r->before,&r->mmio_base,fb,kind,pro121);
     if(r->status!=INTEL_CAPTURE_OBSERVED) return false;
+    r->air71_recipe=kind;
     if(!fb_valid(fb,r->mmio_base)) {r->status=INTEL_CAPTURE_FRAMEBUFFER;return false;}
     if(pro121) {
         const uint32_t *bar=r->before.bar;
@@ -163,6 +390,13 @@ static bool capture_display(bool pro121,struct intel_capture_result *r,const str
     for(unsigned i=0;i<INTEL_CAPTURE_TRANS;i++)
         for(unsigned j=0;j<INTEL_CAPTURE_TRANS_WORDS;j++)
             if(r->sample[0].trans[i][j]!=r->sample[1].trans[i][j]) {r->status=INTEL_CAPTURE_UNSTABLE;goto done;}
+    if(timing && kind==AIR71_EFI_RING) {
+        const struct intel_capture_sample *s=&r->sample[1];
+        if(r->active_planes!=1 || s->source[0]!=0x055502ff || s->pipe[0][2]!=0x98000400 ||
+           s->pipe[0][3]!=5632 || s->trans[3][1]!=0x031f02ff || s->trans[3][2]!=0x031f02ff ||
+           !measure_air71(io,timing) || !io->identity(io->ctx,&r->after) || !same(&r->before,&r->after))
+            r->status=INTEL_CAPTURE_UNSTABLE;
+    }
 done:
     for(unsigned i=r->mapped;i>0;i--) if(!io->unmap(io->ctx,i-1)) r->retained|=1u<<(i-1);
     if(r->retained) r->status=INTEL_CAPTURE_RETAINED_MAPPING;
@@ -177,10 +411,16 @@ const char *intel_capture_status_name(enum intel_capture_status s) {
 
 bool intel_display_capture(struct intel_capture_result *r,const struct intel_capture_fb *fb,
                            const struct intel_capture_io *io) {
-    return capture_display(false,r,fb,io);
+    return intel_display_capture_boot(r,fb,io,0);
 }
 
 bool pro121_display_capture(struct intel_capture_result *r,const struct intel_capture_fb *fb,
                              const struct intel_capture_io *io) {
-    return capture_display(true,r,fb,io);
+    return capture_display(true,r,fb,io,0,0);
+}
+
+bool intel_display_capture_timed(struct intel_capture_result *r,const struct intel_capture_fb *fb,
+                                 const struct intel_capture_io *io,const char *cmdline,
+                                 struct intel_air71_timing *timing) {
+    return capture_display(false,r,fb,io,cmdline,timing);
 }

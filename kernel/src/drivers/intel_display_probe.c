@@ -3,6 +3,9 @@
 #define SRVROS_INTEL_HDA_PAIR
 #endif
 #include <srvros/intel_display_capture.h>
+#if defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_RING_CHECK)
+static struct intel_air71_timing panel_timing;
+#endif
 #include <srvros/intel_boot_claim.h>
 #include <srvros/acpi.h>
 #include <srvros/laptop_probe.h>
@@ -146,6 +149,9 @@ static void capture_inherited(struct limine_framebuffer *fb,struct intel_capture
     }
 }
 void intel_display_probe_boot(struct limine_framebuffer *fb) {
+    intel_display_probe_cmdline(fb,NULL);
+}
+void intel_display_probe_cmdline(struct limine_framebuffer *fb,const char *cmdline) {
     if(attempted) return;
     attempted=true;
 #ifdef SRVROS_INTEL_GT_FLUSH
@@ -160,8 +166,34 @@ void intel_display_probe_boot(struct limine_framebuffer *fb) {
             console_printf("intel-efi-imported-slot: slot=%u word=%x\n",(uint64_t)air_boot.first+i,air_boot.entries[i]);
     console_printf("intel-efi-boot: imported=%u backing=%u\n",(uint64_t)(air_boot.revision==1),(uint64_t)air_boot_buffer);
 #endif
-    console_write("intel-display-observe: beginning exact Air7,2 read-only observation\n");
-    capture_inherited(fb,&result,NULL);
+    console_write("intel-display-observe: beginning Broadwell read-only observation\n");
+    struct adapter a={.cr3=vmm_kernel_address_space()};
+    for(uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *p=pci_device_at(i);
+        if(!p || p->bus || p->function) continue;
+        if(p->device==2) a.gpu=p;
+        if(p->device==31 && p->class_code==6 && p->subclass==1) a.pch=p;
+    }
+    if(!a.cr3 || a.cr3!=vmm_current_address_space() || !timer_reference_ready()) {
+        result.status=INTEL_CAPTURE_CLOCK;
+    } else if(!intel_boot_claim(INTEL_BOOT_OBSERVER,a.gpu)) {
+        result.status=INTEL_CAPTURE_IDENTITY;
+    } else {
+        struct intel_capture_fb f={0};
+        if(fb) {
+            (void)vmm_virt_to_phys((uint64_t)fb->address,&f.physical);
+            f.width=fb->width;f.height=fb->height;f.pitch=fb->pitch;f.bpp=fb->bpp;f.model=fb->memory_model;
+            f.red_size=fb->red_mask_size;f.red_shift=fb->red_mask_shift;
+            f.green_size=fb->green_mask_size;f.green_shift=fb->green_mask_shift;
+            f.blue_size=fb->blue_mask_size;f.blue_shift=fb->blue_mask_shift;
+        }
+        const struct intel_capture_io io={&a,identity,map_page,unmap_page,read_word,now};
+#if defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_RING_CHECK)
+        (void)intel_display_capture_timed(&result,&f,&io,cmdline,&panel_timing);
+#else
+        (void)intel_display_capture_boot(&result,&f,&io,cmdline);
+#endif
+    }
     console_printf("intel-display-observe: boot result=%s; display ownership unchanged\n",intel_capture_status_name(result.status));
 #ifdef SRVROS_INTEL_GT_FLUSH
     if (air_boot.oem_revision>=5 && air_boot.state==AIR_BOOT_CAPTURED)
@@ -557,7 +589,12 @@ static bool trial_adapter(struct backing_adapter *a) {
     return a->common.gpu && a->common.pch && intel_boot_check(INTEL_BOOT_OBSERVER,a->common.gpu);
 }
 bool intel_scanout_trial_profile(struct scanout_profile *p) {
-    if(!p || backing.status!=1 || backing.retained || backing.count!=1356 || !backing.tiled || backing.fence_matches!=1 ||
+#ifdef SRVROS_AIR71_SCANOUT
+    if(result.after.subsystem!=0x011a106b || result.air71_recipe!=AIR71_EFI_SCANOUT || backing.count!=1056)return false;
+#else
+    if(backing.count!=1356)return false;
+#endif
+    if(!p || backing.status!=1 || backing.retained || !backing.tiled || backing.fence_matches!=1 ||
        backing.sample[1].present!=backing.count || backing.sample[1].stolen!=backing.count || !backing.sample[1].contiguous)return false;
     const struct intel_backing_endpoint *e=&backing.sample[1].endpoint;
     if(e->stolen_entry_type!=1 || e->stolen_entry_base>backing.stolen_base || e->stolen_entry_length>UINT64_MAX-e->stolen_entry_base ||
@@ -565,6 +602,36 @@ bool intel_scanout_trial_profile(struct scanout_profile *p) {
     *p=(struct scanout_profile){.physical={result.fb.physical,0,0},.bytes=result.fb.pitch*result.fb.height,
         .width=(uint32_t)result.fb.width,.height=(uint32_t)result.fb.height,.pitch=(uint32_t)result.fb.pitch,.mode=SCANOUT_SHADOW,.assured=0};
     return !trial_mapping_fault;
+}
+/* Air7,1 c1aae395389b0cad. Each observation requires its own exact command.
+ * No hardware submission or DMA authority. */
+static bool air71_observed_backing(void) {
+    const struct intel_backing_sample *s=&backing.sample[1];
+    const struct intel_backing_endpoint *e=&s->endpoint;
+    if(trial_mapping_fault ||
+       result.status!=INTEL_CAPTURE_OBSERVED || result.retained || result.active_planes!=1 ||
+       backing.status!=1 || backing.retained || backing.count!=1056 || !backing.tiled ||
+       backing.offset || backing.bytes!=5632*768 || backing.fence_matches!=1 ||
+       s->fence[0]!=0x021ff02b00000001ull || s->present!=1056 || s->stolen!=1056 || !s->contiguous ||
+       backing.ggtt_bytes!=0x800000 || backing.stolen_base!=0x8c000000 || backing.stolen_end!=0x90000000 ||
+       e->stolen_entry_type!=1 || e->stolen_entry_base!=0x8b000000 || e->stolen_entry_length!=0x5000000 ||
+       e->fb_pages!=1056 || e->fb_entry_type!=7 || e->fb_entry_base!=0xb0000000 ||
+       e->fb_entry_length!=backing.bytes || e->config[1]!=0x2c1 || e->config[5]!=0x2c1)return false;
+    for(unsigned i=1;i<INTEL_BACKING_FENCES;i++)if(s->fence[i]&1)return false;
+    for(unsigned i=0;i<backing.count;i++)if(backing.pte[i]!=0x8c001001ull+4096ull*i)return false;
+    return true;
+}
+static bool dma_observation_profile(void) {
+    if(result.after.subsystem==0x011a106b)return result.air71_recipe==AIR71_DMA && air71_observed_backing();
+    struct scanout_profile profile;
+    return intel_scanout_trial_profile(&profile);
+}
+bool intel_scanout_lifetime_profile(struct scanout_profile *p) {
+    if(result.after.subsystem!=0x011a106b)return intel_scanout_trial_profile(p);
+    if(!p || result.air71_recipe!=AIR71_SHADOW || !air71_observed_backing())return false;
+    *p=(struct scanout_profile){.physical={result.fb.physical,0,0},.bytes=backing.bytes,
+        .width=1366,.height=768,.pitch=5632,.mode=SCANOUT_SHADOW,.assured=0};
+    return true;
 }
 bool intel_scanout_trial_ram(uint64_t physical,uint64_t frames) {
     const struct limine_memmap_response *m=memmap_request.response;
@@ -681,7 +748,9 @@ bool intel_scanout_trial_revalidate(void) {
 }
 
 static bool trial_cache_pages(const struct intel_backing_endpoint *e,uint64_t pages[3]) {
-    if(backing.sample[1].fence[0]!=0x021ff02f00000001ull)return false;
+    /* Both observed X fences end at 34 MiB. Their pitch fields differ. */
+    uint64_t fence=result.after.subsystem==0x011a106b ? 0x021ff02b00000001ull : 0x021ff02f00000001ull;
+    if(backing.sample[1].fence[0]!=fence)return false;
     for(unsigned i=1;i<32;i++)if(backing.sample[1].fence[i])return false;
     /* First page beyond the FULL observed34MiB fence, not just visible pixels.
      * These are hypothetical memory-type queries. Nothing maps/reads that slot
@@ -692,9 +761,86 @@ static bool trial_cache_pages(const struct intel_backing_endpoint *e,uint64_t pa
     return true;
 }
 
+static bool air71_wake_recipe(void) {
+#if defined(SRVROS_AIR71_SCANOUT)
+    return result.air71_recipe==AIR71_EFI_SCANOUT;
+#elif defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_RING_CHECK)
+    return result.air71_recipe==AIR71_EFI_RING;
+#elif defined(SRVROS_AIR71_EFI_WAKE)
+    return result.air71_recipe==AIR71_EFI_WAKE;
+#elif defined(SRVROS_AIR71_GPU_HOLD)
+    return result.air71_recipe==AIR71_GPU_HOLD;
+#elif defined(SRVROS_AIR71_JOINT)
+    return result.air71_recipe==AIR71_JOINT;
+#elif defined(SRVROS_AIR71_REHOLD)
+    return result.air71_recipe==AIR71_REHOLD;
+#elif defined(SRVROS_AIR71_INTERVAL)
+    return result.air71_recipe==AIR71_INTERVAL;
+#elif defined(SRVROS_AIR71_HELD_RESET)
+    return result.air71_recipe==AIR71_HELD_RESET;
+#elif defined(SRVROS_AIR71_RING_ENTRY)
+    return result.air71_recipe==AIR71_RING_ENTRY;
+#elif defined(SRVROS_AIR71_HELD)
+    return result.air71_recipe==AIR71_HELD;
+#elif defined(SRVROS_AIR71_REQUESTER)
+    return result.air71_recipe==AIR71_REQUESTER;
+#elif defined(SRVROS_AIR71_PREPARE)
+    return result.air71_recipe==AIR71_PREPARE;
+#elif defined(SRVROS_AIR71_TAKEOVER)
+    return result.air71_recipe==AIR71_TAKEOVER;
+#elif defined(SRVROS_AIR71_BCS_RESET)
+    return result.air71_recipe==AIR71_BCS_RESET;
+#elif defined(SRVROS_AIR71_SHUTDOWN)
+    return result.air71_recipe==AIR71_SHUTDOWN;
+#elif defined(SRVROS_AIR71_RESET_READY)
+    return result.air71_recipe==AIR71_RESET_READY;
+#elif defined(SRVROS_AIR71_COMPLETION)
+    return result.air71_recipe==AIR71_COMPLETION;
+#elif defined(SRVROS_AIR71_BLITTER)
+    return result.air71_recipe==AIR71_BLITTER;
+#elif defined(SRVROS_AIR71_ENGINES)
+    return result.air71_recipe==AIR71_ENGINES;
+#elif defined(SRVROS_AIR71_WAKE)
+    return result.air71_recipe==AIR71_WAKE;
+#else
+    return false;
+#endif
+}
+
+#if defined(SRVROS_INTEL_READER_TRIAL)
+#define AIR71_HDA_COMMAND_RECIPE AIR71_READERS
+#elif defined(SRVROS_INTEL_HDA_LEASE)
+#define AIR71_HDA_COMMAND_RECIPE AIR71_HDA_LEASE
+#else
+#define AIR71_HDA_COMMAND_RECIPE AIR71_HDA_OWNER
+#endif
+static bool air71_firmware_recipe(void) {
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY)
+    if(result.air71_recipe==AIR71_EFI)return true;
+#endif
+#ifdef SRVROS_INTEL_HDA_OBSERVER
+    if(result.air71_recipe==AIR71_HDA)return true;
+#elif defined(SRVROS_AIR71_HDA_OWNER)
+    if(result.air71_recipe==AIR71_HDA_COMMAND_RECIPE)return true;
+#endif
+    return result.air71_recipe==AIR71_FIRMWARE || air71_wake_recipe();
+}
+
+static bool air71_gt_recipe(void) {
+    return result.air71_recipe==AIR71_GT_PREFLIGHT || air71_firmware_recipe();
+}
+
+static bool air71_handoff_recipe(void) {
+    return result.air71_recipe==AIR71_HANDOFF || air71_gt_recipe();
+}
+
 bool intel_scanout_trial_cache_pages(uint64_t pages[3]) {
     struct backing_adapter a;struct scanout_profile p;struct intel_backing_endpoint e;
-    return pages && intel_scanout_trial_profile(&p) && trial_adapter(&a) &&
+    if(!pages)return false;
+    if(result.after.subsystem==0x011a106b) {
+        if((result.air71_recipe!=AIR71_WINDOW && !air71_handoff_recipe()) || !air71_observed_backing())return false;
+    } else if(!intel_scanout_trial_profile(&p))return false;
+    return trial_adapter(&a) &&
            backing_endpoint(&a,&e) && trial_endpoint_same(&e) && trial_cache_pages(&e,pages);
 }
 
@@ -794,14 +940,14 @@ static bool dma_table_current(void) {
     return true;
 }
 static bool dma_guard(void *opaque) {
-    struct backing_adapter *a=opaque;struct intel_scanout_clock clock;struct scanout_profile profile;
+    struct backing_adapter *a=opaque;struct intel_scanout_clock clock;
     dma_guards++;dma_checked=dma_passed=dma_failed=0;
     dma_resource_source=DMA_RESOURCE_REFUSED;dma_resource_declared=false;
     dma_memory=(struct dma_memory_snapshot){0};
     dma_region_base=dma_region_length=dma_region_type=0;dma_overlaps=0;
     return dma_check(DMA_CHECK_WINDOW,!a->mapped) && dma_check(DMA_CHECK_RETIREMENT,!trial_mapping_fault) &&
         dma_check(DMA_CHECK_CR3,a->common.cr3==vmm_current_address_space()) &&
-        dma_check(DMA_CHECK_PROFILE,intel_scanout_trial_profile(&profile)) && dma_check(DMA_CHECK_TABLE,dma_table_current()) &&
+        dma_check(DMA_CHECK_PROFILE,dma_observation_profile()) && dma_check(DMA_CHECK_TABLE,dma_table_current()) &&
         dma_check(DMA_CHECK_RESOURCE,dma_resource()) && dma_check(DMA_CHECK_CLOCK,intel_scanout_trial_clock(&clock));
 }
 static bool dma_map_page(void *opaque,uint64_t physical) {
@@ -833,9 +979,8 @@ static bool dma_read(void *opaque,uint32_t off,uint32_t *v) {
 void intel_dma_probe_boot(void) {
     if(dma_attempted)return;
     dma_attempted=true;
-    console_write("intel-dma: exact Air7,2 read-only remapping observation; no control writes\n");
-    struct scanout_profile profile;
-    if(!dma_check(DMA_CHECK_PROFILE,intel_scanout_trial_profile(&profile)))return;
+    console_write("intel-dma: exact Broadwell read-only remapping observation; no control writes\n");
+    if(!dma_check(DMA_CHECK_PROFILE,dma_observation_profile()))return;
     if(!dma_check(DMA_CHECK_TABLE,dma_table_current())){dma_result.status=DMA_TABLE;return;}
     struct backing_adapter a={.common={.cr3=vmm_kernel_address_space()}};
     struct intel_dma_topology t=dma_result.topology;
@@ -971,6 +1116,12 @@ bool intel_ggtt_window_probe_report(void) {
 bool intel_window_handoff_snapshot(struct scanout_handoff_snapshot *out) {
     if(!out || !window_attempted || window_result.status!=WINDOW_OBSERVED || trial_mapping_fault)return false;
     const struct intel_window_result *r=&window_result;
+    if(result.after.subsystem==0x011a106b) {
+        if(!air71_handoff_recipe() || !air71_observed_backing())return false;
+        /* Both boots of b41fa19aea704b2e saw populated entries. No ownership. */
+        for(unsigned n=0;n<2;n++)for(unsigned i=0;i<INTEL_WINDOW_ENTRIES;i++)
+            if(r->sample[n].entry[i]!=0x8e201001ull+4096ull*i)return false;
+    }
     *out=(struct scanout_handoff_snapshot){.mmio=r->endpoint.mmio,.aperture=r->aperture_base,
         .aperture_bytes=r->aperture_bytes,.fence_begin=r->endpoint.fence_begin,.fence_end=r->endpoint.fence_end,
         .first=INTEL_WINDOW_FIRST,.pages=INTEL_WINDOW_ENTRIES};
@@ -1063,7 +1214,8 @@ bool intel_gt_preflight_probe_report(void) {
     static bool once;if(once)return false;once=true;
     struct gt_observer g={0};struct intel_gt_preflight_result r={0};struct scanout_handoff_snapshot s={0};
     console_write("intel-gt: read-only request/ACK and ASLS/SWSCI preflight; no initial clear, wake, engine access or firmware calls\n");
-    bool snapshot=intel_window_handoff_snapshot(&s),acquired=false,before=false,after=false,released=false;
+    bool eligible=result.after.subsystem!=0x011a106b || air71_gt_recipe();
+    bool snapshot=eligible && intel_window_handoff_snapshot(&s),acquired=false,before=false,after=false,released=false;
     if(snapshot && console_sync() && trial_adapter(&g.a))acquired=display_access_acquire(0x4754505245ull,&g.token);
     if(acquired && display_present_handoff_idle()) {
         before=intel_window_handoff_revalidate(&s);
@@ -1086,9 +1238,20 @@ bool intel_gt_preflight_probe_report(void) {
 static struct intel_fw_result fw_saved;
 static bool fw_saved_complete;
 struct fw_observer {struct gt_observer gt;struct intel_fw_endpoint endpoint;uint64_t page;unsigned guards,cache_checks;bool mapped,uncertain;};
+/* Air7,1 release 63645e49dabe6066. Bind every firmware endpoint check
+ * to this boot's completed GT observation before following ASLS. */
+static bool air71_fw_ready(void) {
+    if(!air71_firmware_recipe() || !gt_saved_complete ||
+       gt_saved.endpoint.asls!=0x8ad03190 || gt_saved.endpoint.swsci!=0x8000)return false;
+    for(unsigned i=0;i<2;i++)
+        if(gt_saved.sample[i].requests!=0x10000 || gt_saved.sample[i].ack)return false;
+    return true;
+}
 static bool fw_endpoint(void *ctx,struct intel_fw_endpoint *out) {
     struct fw_observer *f=ctx;struct intel_gt_endpoint e={0};
     if(f->mapped || !gt_endpoint(&f->gt,&e))return false;
+    if(result.after.subsystem==0x011a106b && (!air71_fw_ready() ||
+       e.asls!=gt_saved.endpoint.asls || e.swsci!=gt_saved.endpoint.swsci))return false;
     *out=(struct intel_fw_endpoint){.asls=e.asls,.swsci=e.swsci};
     const struct limine_memmap_response *m=memmap_request.response;unsigned overlaps=0;
     uint64_t first=e.asls&~4095ull,last=(uint64_t)e.asls+8192;
@@ -1101,6 +1264,8 @@ static bool fw_endpoint(void *ctx,struct intel_fw_endpoint *out) {
             if(p->base<=first && last<=p->base+p->length){out->base=p->base;out->length=p->length;out->type=p->type;}
         }
     }
+    if((air71_wake_recipe() || result.air71_recipe==AIR71_HDA_COMMAND_RECIPE) && (out->base!=0x8ad01000 ||
+       out->length!=0x48000 || out->type!=LIMINE_MEMMAP_ACPI_NVS))return false;
     return overlaps==1 && out->length;
 }
 static bool fw_guard(void *ctx) {
@@ -1148,7 +1313,8 @@ bool intel_gt_firmware_probe_report(void) {
     struct fw_observer f={0};struct intel_fw_result r={0};struct scanout_handoff_snapshot s={0};
     console_write("intel-firmware: read-only fixed OpRegion handoff census; no mailbox commands, wake or ownership grant\n");
     bool acquired=false,before=false,after=false,released=false;
-    if(intel_window_handoff_snapshot(&s) && console_sync() && trial_adapter(&f.gt.a))acquired=display_access_acquire(0x475446574full,&f.gt.token);
+    bool eligible=result.after.subsystem!=0x011a106b || air71_fw_ready();
+    if(eligible && intel_window_handoff_snapshot(&s) && console_sync() && trial_adapter(&f.gt.a))acquired=display_access_acquire(0x475446574full,&f.gt.token);
     if(acquired && display_present_handoff_idle()) {
         before=intel_window_handoff_revalidate(&s);
         if(before && fw_endpoint(&f,&f.endpoint))
@@ -1190,6 +1356,10 @@ bool intel_gt_firmware_probe_report(void) {
 #ifdef SRVROS_INTEL_GT_EARLY
 bool intel_early_seed_imported(void)
 {
+#ifdef SRVROS_AIR71_SCANOUT
+    if (result.after.subsystem!=0x011a106b || result.air71_recipe!=AIR71_EFI_SCANOUT ||
+        air_boot.subsystem!=0x011a106b || air_boot.scanout.pages!=AIR71_OBSERVER_PAGES) return false;
+#endif
     return air_boot_buffer && air_boot.oem_revision==10 && air_valid_record(&air_boot) &&
         (result.before.command&0xffffu)==air_boot.seed_command &&
         (result.after.command&0xffffu)==air_boot.seed_command &&
@@ -1199,6 +1369,22 @@ bool intel_early_seed_imported(void)
 #if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
 bool intel_early_seed_returned(void);
 void intel_native_scanout_receipt(void);
+#if defined(AIR71_PANEL_CHECK) && !defined(SRVROS_INTEL_DISPLAY_HOST_TEST)
+#include "intel_air71_peers.inc"
+#include "intel_air71_frame.inc"
+#include "intel_air71_motion.inc"
+void intel_air71_panel_finish(void)
+{
+    if (result.after.subsystem==0x011a106b && result.air71_recipe==AIR71_EFI_RING &&
+        entry_check.complete && entry_check.returned && wake_census.complete &&
+        wake_census.restored && present_step==10 && present_updates==2) {
+        air71_frame_draw();
+        air71_peer_check();
+        air71_frame_recheck();
+        air71_motion();
+    }
+}
+#endif
 /* Sample once before releasing the boot CPU. Replay only cached metadata
  * after USB startup, when the console history can already have wrapped. */
 const char *intel_observation_finish(void)
@@ -1255,6 +1441,30 @@ void intel_observation_report(const char *stop)
 #else
     unsigned writes=0;
 #ifdef SRVROS_INTEL_GT_WAKE_ONLY
+#ifdef AIR71_PANEL_CHECK
+    if(result.after.subsystem==0x011a106b)
+        console_printf("intel-panel-check: step=%u updates=%u pitch=%u pages=%u width=%u rows=%u\n",
+            (uint64_t)present_step,(uint64_t)present_updates,(uint64_t)(4*PROGRESS_PITCH),
+            (uint64_t)PROGRESS_PAGES,(uint64_t)PROGRESS_WIDTH,(uint64_t)PROGRESS_ROWS);
+#endif
+#if defined(AIR71_PANEL_CHECK) && !defined(SRVROS_INTEL_DISPLAY_HOST_TEST)
+    for(unsigned i=0;i<panel_timing.edges;i++)
+        console_printf("intel-panel-edge: index=%u frame=%u line=%u us=%u\n",
+            (uint64_t)i,(uint64_t)panel_timing.frame[i],(uint64_t)panel_timing.line[i],panel_timing.timestamp[i]);
+    if(air71_peers.passes)
+        console_printf("intel-panel-pcie: passes=%u index=%u storage_cap=%x storage_ctl=%x writes=0\n",
+            (uint64_t)air71_peers.links,(uint64_t)air71_peers.link_index,
+            (uint64_t)air71_peers.capability[2],(uint64_t)air71_peers.control[2]);
+    console_printf("intel-panel-banner: width=960 rows=32 writes=%u checked=%u max_line=%u max_us=%u restored=%u complete=%u\n",
+        (uint64_t)motion.drawn,(uint64_t)motion.checked,(uint64_t)motion.last_line,motion.longest,
+        (uint64_t)motion.restored,(uint64_t)motion.complete);
+    air71_frame_report();
+    if(air71_peers.elapsed || air71_peers.reads)
+        console_printf("intel-panel-peers: passes=%u reads=%u index=%u id=%x storage=%x masters=%x hold_us=%u writes=0\n",
+            (uint64_t)air71_peers.passes,(uint64_t)air71_peers.reads,(uint64_t)air71_peers.index,
+            (uint64_t)air71_peers.observed,(uint64_t)air71_peers.first[18].identity,
+            (uint64_t)air71_peers.masters,air71_peers.elapsed);
+#endif
     writes=wake_census.writes;
     wake_census_report();
 #endif
@@ -1269,7 +1479,7 @@ bool intel_early_seed_returned(void)
 {
 #ifdef SRVROS_INTEL_GT_SCANOUT
     if (native.stage!=9 || !native.restored || native.maps || native.published ||
-        native.stores!=2*BDW_PRIVATE_PAGES || native.invalidations!=2 || native_plane_stores!=2 ||
+        native.stores!=2*GT_SCANOUT_PAGES || native.invalidations!=2 || native_plane_stores!=2 ||
         native.flip[0].p.state!=BDW_FLIP_LATCHED || native.flip[1].p.state!=BDW_FLIP_LATCHED ||
         !native.crc[0].restored || !native.crc[1].restored || !native.crc[2].restored)
         return false;

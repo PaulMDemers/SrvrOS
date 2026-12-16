@@ -19,10 +19,10 @@ def action_summary(line):
  if a['attempted'] and (not a['begin'] or a['end']<a['begin']):raise ValueError('prepare action clocks')
  return a
 
-def _prefix(w):
+def _prefix(w,subsystem):
  if any(v==0xffffffff for v in w):return False
  checks=(lambda v:v==0x16268086,lambda v:bool(v&(1<<20)) and bool(v&2),
-         lambda v:v==0x03000009,lambda v:v==0x011b106b,lambda v:v&255==0x90,
+         lambda v:v==0x03000009,lambda v:v==subsystem,lambda v:v&255==0x90,
          lambda v:v&65535==0xd005,lambda v:v&65535==0xa401 and (v>>16)&7==2,
          lambda v:v==0x03060013,lambda v:not v&~256)
  return all(check(v) for check,v in zip(checks,w))
@@ -45,19 +45,24 @@ def held_result(text):
  if len(sums)!=1 or len(actions)!=1:raise ValueError('held requester summary/action coverage')
  s=sums[0];a=actions[0]
  if order!=['r','r','s'] or [r['sample'] for r in rows]!=[0,1] or [len(r['words']) for r in rows]!=[s['n0'],s['n1']]:raise ValueError('held requester coverage/order')
- for row in rows:
-  w=row['words']
-  if w and not _prefix(w[:-1]):raise ValueError('held requester read past malformed prefix')
-  if not _prefix(w) and not s['reason']&32:raise ValueError('held requester unexplained profile failure')
- valid=rows[:s['profiles']]
- if any(not _profile(r['words']) for r in valid):raise ValueError('held requester accepted profile')
- if any(0xffffffff in r['words'] for r in rows) and not s['reason']&32:raise ValueError('held requester floating word')
- if s['bus_master']!=sum(((r['words'][1]>>2)&1)<<n for n,r in enumerate(valid)) or s['pending']!=sum(((r['words'][8]>>8)&1)<<n for n,r in enumerate(valid)):raise ValueError('held requester derived masks')
- if s['profiles']<2 and s['stable'] or s['profiles']==2 and bool(s['stable'])!=(rows[0]['words']==rows[1]['words']):raise ValueError('held requester stability')
  from intel_engine_prepare import prepare_result
  from intel_gt_wake import wake_result
  p=prepare_result(text);wake=wake_result(text)
  if not p or not wake or wake['summary']['v'] not in (16,17,18,19,20,21,23,26,27):raise ValueError('held requester image/prerequisites')
+ subsystem=0x011b106b
+ if wake['summary']['v'] in (16,17,18,19,20,21):
+  from intel_display_capture import capture_result
+  display=capture_result(text)
+  if display and 'air71_layout' in display:subsystem=0x011a106b
+ for row in rows:
+  w=row['words']
+  if w and not _prefix(w[:-1],subsystem):raise ValueError('held requester read past malformed prefix')
+  if not _prefix(w,subsystem) and not s['reason']&32:raise ValueError('held requester unexplained profile failure')
+ valid=rows[:s['profiles']]
+ if any(not _profile(r['words'],subsystem) for r in valid):raise ValueError('held requester accepted profile')
+ if any(0xffffffff in r['words'] for r in rows) and not s['reason']&32:raise ValueError('held requester floating word')
+ if s['bus_master']!=sum(((r['words'][1]>>2)&1)<<n for n,r in enumerate(valid)) or s['pending']!=sum(((r['words'][8]>>8)&1)<<n for n,r in enumerate(valid)):raise ValueError('held requester derived masks')
+ if s['profiles']<2 and s['stable'] or s['profiles']==2 and bool(s['stable'])!=(rows[0]['words']==rows[1]['words']):raise ValueError('held requester stability')
  ps=p['summary']
  if s['origin'] and (s['origin']!=ps['begin'] or s['epoch']!=ps['epoch'] or not a['attempted']):raise ValueError('held requester origin binding')
  # On expiry, prepare's post-action guard cannot advance its last valid clock.

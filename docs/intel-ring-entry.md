@@ -123,3 +123,21 @@ The next reset correctly refuses nonzero geometry; the full sequence is
 incomplete and requester operations remain unentered. This is evidence only
 for that suboperation in the exact v27 image, not standalone v24/v25 acceptance
 or a memory grant. See the [unit record](machines/macbookair7-2.md).
+
+## Air7,1 diagnostic profile
+
+The isolated v25 image checks the Air7,1 boot command, display layout,
+firmware, handoff and 106b:011a display-audio endpoint. The adapter
+checks the audio subsystem against the selected GPU at admission and
+throughout inspection. The log verifier derives the expected subsystem
+from the observed display layout only for v25. The Air7,2 profile
+continues to require 106b:011b.
+
+The Air7,1 host fixture runs both live entry branches through the same
+collector. Each requires the early checkpoint, 92 engine and context
+reads before and after entry, 32 blitter reads, audio command values
+6, 2, 2, 6 and intact plane state. A zeroed ring does not exercise the
+writer. Mixed-model audio, a missing summary and wrong preinit are
+rejected. Missing handoff or invalid firmware NVS prevents startup.
+Neither branch establishes the separate held PCI observation or a
+right to reuse display memory.

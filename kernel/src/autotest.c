@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 /* Explicit, single-use USB test requests. Normal boots never enable writes. */
 #include <srvros/autotest.h>
 #include <srvros/autotest_storage.h>
@@ -6,7 +7,6 @@
 #include <srvros/arch.h>
 #include <srvros/block.h>
 #include <srvros/console.h>
-#include <srvros/exfat.h>
 #include <srvros/fpu.h>
 #include <srvros/halt.h>
 #include <srvros/keyboard.h>
@@ -188,7 +188,7 @@ static int autotest_once(const char *cmdline, bool boot_ready) {
     }
     console_printf("autotest: run=%s release=%s USB-volume=%s\n", run, release, uuid);
     struct block_device *device = find_volume(hex_value(uuid));
-    if (!device || !exfat_mount_block_device("/testlog", device)) {
+    if (!device || !fs_mount_block(fs_driver_named("exfat"), "/testlog", device, FS_NORMAL)) {
         console_write("autotest: target unavailable; no report saved\n");
         return 1;
     }
@@ -212,10 +212,10 @@ static int autotest_once(const char *cmdline, bool boot_ready) {
     append(request, &length, "STARTED ");
     append(request, &length, run);
     append(request, &length, "\n");
-    if (!exfat_write_file(path, (const uint8_t *)request, length) || !flush_volume(device)) {
+    if (!fs_write_file(path, (const uint8_t *)request, length) || !flush_volume(device)) {
         console_write("autotest: request-consumption write/flush failed; no tests run\n");
         usb_storage_print_status(device);
-        console_printf("autotest: exfat-writable=%s\n", exfat_is_writable("/testlog") ? "yes" : "no");
+        console_printf("autotest: exfat-writable=%s\n", fs_is_writable("/testlog") ? "yes" : "no");
         return 1;
     }
     report_size = 0;
@@ -248,7 +248,7 @@ static int autotest_once(const char *cmdline, bool boot_ready) {
      * The host collector checks report durability after the actual reboot. */
     static const char probe[] = "SrvrOS USB log probe: AaZz 0123456789\n";
     make_path(path, run, ".probe");
-    bool storage = exfat_write_file(path, (const uint8_t *)probe, sizeof(probe) - 1) &&
+    bool storage = fs_write_file(path, (const uint8_t *)probe, sizeof(probe) - 1) &&
         flush_volume(device) && file_equals(path, probe, sizeof(probe) - 1);
     field("usb_write_flush_read", storage ? "PASS" : "FAIL");
     ok = ok && storage;
@@ -269,7 +269,7 @@ static int autotest_once(const char *cmdline, bool boot_ready) {
     make_path(path, run, ".txt");
     const char *save_failure = NULL;
     if (report_overflow) save_failure = "report-overflow";
-    else if (!exfat_write_file(path, (const uint8_t *)report, report_size)) save_failure = "report-write";
+    else if (!fs_write_file(path, (const uint8_t *)report, report_size)) save_failure = "report-write";
     else if (!flush_volume(device)) save_failure = "report-flush";
     bool saved = save_failure == NULL;
     if (saved) {
@@ -283,7 +283,7 @@ static int autotest_once(const char *cmdline, bool boot_ready) {
         append(request, &length, " ");
         append(request, &length, checksum);
         append(request, &length, "\n");
-        if (!exfat_write_file(done_path, (const uint8_t *)request, length)) save_failure = "completion-write";
+        if (!fs_write_file(done_path, (const uint8_t *)request, length)) save_failure = "completion-write";
         else if (!flush_volume(device)) save_failure = "completion-flush";
         saved = save_failure == NULL;
     }
@@ -293,7 +293,7 @@ static int autotest_once(const char *cmdline, bool boot_ready) {
          * the failure visible until a manual restart. */
         usb_storage_print_status(device);
         console_printf("autotest: SAVE_FAILED stage=%s exfat-writable=%s\n",
-            save_failure, exfat_is_writable("/testlog") ? "yes" : "no");
+            save_failure, fs_is_writable("/testlog") ? "yes" : "no");
     }
     if (process_has_open_vfs_prefix("/testlog")) {
         console_write("autotest: files remain open; stopping for diagnostics\n");
@@ -340,7 +340,7 @@ void autotest_run(const char *cmdline, bool boot_ready) {
             console_write("autotest: stress INCOMPLETE; stopping at failed round\n");
             stop_for_diagnostics();
         }
-        if (round < 4 && !exfat_unmount("/testlog")) {
+        if (round < 4 && !fs_unmount("/testlog")) {
             console_write("autotest: stress unmount FAILED\n");
             usb_storage_print_status(find_volume(hex_value(uuid)));
             stop_for_diagnostics();

@@ -58,11 +58,15 @@ static bool gpu_hold_read(struct engine_prepare_adapter *p,unsigned offset,uint3
 static bool gpu_hold_sample(void *ctx,uint32_t out[9],unsigned *count) {
  struct engine_prepare_adapter *p=ctx;
  if(!out || !count || !gpu_hold_native_live(p))return false;
+ bool (*prefix)(const uint32_t *,unsigned)=intel_pci_requester_prefix;
+#ifdef SRVROS_AIR71_GPU_HOLD
+ if(air71_wake_recipe())prefix=intel_pci_requester_air71_prefix;
+#endif
  *count=0;
  for(unsigned i=0;i<INTEL_PCI_REQUESTER_WORDS;i++) {
-  if(!intel_pci_requester_prefix(out,*count) || !gpu_hold_read(p,intel_pci_requester_offsets[i],&out[i]))return false;
+  if(!prefix(out,*count) || !gpu_hold_read(p,intel_pci_requester_offsets[i],&out[i]))return false;
   ++*count;
-  if(!intel_pci_requester_prefix(out,*count))return false;
+  if(!prefix(out,*count))return false;
  }
  return true;
 }
@@ -99,8 +103,13 @@ static enum intel_gt_write gpu_hold_command16(void *ctx,uint16_t value) {
 static bool gpu_hold_run(struct engine_prepare_adapter *p) {
  if(gpu_hold_native.p)return false;
  gpu_hold_native.p=p;gpu_hold_native.expected=7;
- bool ok=intel_gpu_requester_hold_run(&gpu_hold_native.result,&p->trial->claim,
-  (struct intel_gpu_hold_io){p,gpu_hold_sample,gpu_hold_command16,gpu_hold_pending,eprepare_now,eprepare_pause});
+ struct intel_gpu_hold_io io={p,gpu_hold_sample,gpu_hold_command16,gpu_hold_pending,eprepare_now,eprepare_pause};
+ bool ok;
+#ifdef SRVROS_AIR71_GPU_HOLD
+ if(air71_wake_recipe())ok=intel_gpu_requester_hold_air71_run(&gpu_hold_native.result,&p->trial->claim,io);
+ else
+#endif
+  ok=intel_gpu_requester_hold_run(&gpu_hold_native.result,&p->trial->claim,io);
  if(!ok){gpu_hold_native.uncertain=true;p->failed=true;p->a->uncertain=true;}
  return ok;
 }

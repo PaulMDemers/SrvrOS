@@ -7,12 +7,12 @@ static bool tick(struct intel_gt_preflight_result *r,const struct intel_gt_prefl
     if(!t || t<s->end_us || t-s->begin_us>100000){r->status=GTP_CLOCK;return false;}
     s->end_us=t;return true;
 }
-bool intel_gt_preflight(struct intel_gt_preflight_result *r,const struct intel_gt_preflight_io *io) {
+static bool observe(struct intel_gt_preflight_result *r,const struct intel_gt_preflight_io *io,uint64_t bar) {
     if(!r)return false;
     *r=(struct intel_gt_preflight_result){0};
     if(!io || !io->guard || !io->endpoint || !io->map || !io->read || !io->unmap || !io->now)return false;
     if(!io->guard(io->context) || !io->endpoint(io->context,&r->endpoint) ||
-       r->endpoint.mmio!=0xc0000000 || r->endpoint.asls==UINT32_MAX || r->endpoint.swsci==UINT32_MAX)return false;
+       r->endpoint.mmio!=bar || r->endpoint.asls==UINT32_MAX || r->endpoint.swsci==UINT32_MAX)return false;
     bool mapped=false;r->status=GTP_ACCESS;
     const uint32_t offsets[2]={INTEL_GT_REQUEST,INTEL_GT_ACK};
     for(unsigned n=0;n<2;n++) {
@@ -41,4 +41,11 @@ bool intel_gt_preflight(struct intel_gt_preflight_result *r,const struct intel_g
 done:
     if(mapped && !io->unmap(io->context)){r->status=GTP_RETAINED;r->retained=1;}
     return r->status==GTP_OBSERVED;
+}
+
+bool intel_gt_preflight(struct intel_gt_preflight_result *r,const struct intel_gt_preflight_io *io) {
+    return observe(r,io,0xc0000000);
+}
+bool intel_gt_preflight_air61(struct intel_gt_preflight_result *r,const struct intel_gt_preflight_io *io) {
+    return observe(r,io,0xb0000000);
 }

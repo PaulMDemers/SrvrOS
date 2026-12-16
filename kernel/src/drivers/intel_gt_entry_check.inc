@@ -27,14 +27,22 @@ static bool entry_vector(void) {
  if(!bootstrap_smi_check(BOOT_SMI_TRANSLATION) || !gt_range_live(0))return false;
  /* Both passes are pre-reset. Never advance the live range phase. */
  gt_range.count[0]=0;
- if(!entry_span(GT_RANGE_FIRST,GT_RANGE_TAIL,true) ||
+ unsigned first=GT_RANGE_FIRST;
+#if defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_RING_CHECK)
+ if(result.after.subsystem==0x011a106b) {
+  first=AIR71_OBSERVER_PAGES-GT_RANGE_TAIL;
+  if(result.air71_recipe!=AIR71_EFI_RING || backing.count!=first ||
+     air_boot.scanout.pages!=AIR71_OBSERVER_PAGES || backing.pte[0]!=NATIVE_DUMMY)return false;
+ }
+#endif
+ if(!entry_span(first,GT_RANGE_TAIL,true) ||
     !entry_span(GT_RANGE_CANDIDATE,1,true) ||
     !entry_span(GT_SECOND_SLOT-1,3,true) ||
     !entry_span(GT_COMMAND_FIRST,GT_COMMAND_PAGES,true) ||
     !entry_span(BOOT_DRIVER_SLOT,1,false) ||
     !entry_span(BOOT_GPU_COMMAND_FIRST,BOOT_RENDER_COUNT,false))return false;
- for(unsigned i=0;i<BDW_PRIVATE_PAGES;i+=512) {
-  unsigned remaining=BDW_PRIVATE_PAGES-i;
+ for(unsigned i=0;i<GT_SCANOUT_PAGES;i+=512) {
+  unsigned remaining=GT_SCANOUT_PAGES-i;
   if(!entry_span(NATIVE_FIRST+i,remaining>512?512:remaining,false))return false;
  }
  if(gt_range.count[0]!=GT_RANGE_CAPACITY || !bootstrap_smi_check(BOOT_SMI_TRANSLATION))return false;
@@ -109,7 +117,10 @@ static void entry_check_run(struct wake_adapter *a,struct intel_gt_access *g,
  bool ok=bootstrap_enter(a,g);
  if(ok) {
   entry_check.stage=3;
-  ok=entry_vector() && entry_vector() && bootstrap_display(1) && bootstrap_guard() && engine_guard(a);
+#ifdef AIR71_PANEL_CHECK
+  if(result.after.subsystem==0x011a106b)ok=present_progress(10,"Checking GPU mappings");
+#endif
+  ok=ok && entry_vector() && entry_vector() && bootstrap_display(1) && bootstrap_guard() && engine_guard(a);
  }
  if(a->uncertain || gt_bootstrap_native.failed || gt_range.mapped ||
     gt_range.maps!=gt_range.retired || trial_mapping_fault || gt_bootstrap_native.command_writes ||

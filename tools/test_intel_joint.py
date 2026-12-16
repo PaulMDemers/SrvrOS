@@ -14,6 +14,26 @@ ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(os.environ.get('INTEL_JOINT_EXE', ROOT / 'build/tests/intel-joint-adapter'))
 
 
+class Air71JointTests(unittest.TestCase):
+    def test_air71_efi_packed_backing(self):
+        # The observer uses the joint image's PTE format without waking the GT.
+        def command(stage):
+            profile = f'ram-usb-v1-intel-{stage}-laptop-probe-6ada85bb-auto-return'
+            return limine_config('0123456789abcdef', profile).split('cmdline: ')[1].splitlines()[0]
+        raw = subprocess.check_output([EXE, '--air71-backing', command('joint')], text=True)
+        rows = [line for line in raw.splitlines() if line.startswith(('intel-display-', 'intel-backing-'))]
+        text = 'laptop-capture: boot options=' + command('gt-bootstrap-handoff') + '\n' + '\n'.join(rows)
+        self.assertEqual(backing_result(text)['ptes'], [0x8c001001 + 4096*i for i in range(1056)])
+        for invalid in (text.replace('wake=disabled', 'wake=trial'), text.replace('handoff-v1', 'handoff-v2'),
+                        text + '\nintel-wake-summary: v=20 '):
+            with self.assertRaises(ValueError):
+                backing_result(invalid)
+
+    def test_air71_joint(self):
+        from test_intel_held_reset_receipts import check_air71_held
+        check_air71_held(self, EXE, interval=True, rehold=True, joint=True)
+
+
 def run(mode):
     p = subprocess.run([str(EXE), '--wake-engine-' + mode], capture_output=True, text=True, timeout=15)
     if p.returncode:

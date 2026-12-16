@@ -111,6 +111,26 @@ int main(void) {
     entry32(write_table("Apple Inc.", "MacBookAir6,1"));
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_air61() && display_profile_scale(2880, 1800) == 1);
+    assert(!display_profile_is_air61_board());
+    board = write_table("Apple Inc.", "MacBookAir6,1");
+    static const char air61_strings[] = "Apple Inc.\0Mac-35C1E88140C3E6CF\0";
+    memcpy(firmware + TABLE + board, record, sizeof record);
+    uint8_t *board_data = firmware + TABLE + board + sizeof record;
+    memcpy(board_data, air61_strings, sizeof air61_strings);
+    size_t air61_length = board + sizeof record + sizeof air61_strings;
+    entry32(air61_length);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air61_board() && !display_profile_is_pro81_board());
+    entry32(air61_length - 1);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air61() && !display_profile_is_air61_board());
+    entry32(air61_length);
+    board_data[0] ^= 1;
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air61_board());
+    memcpy(board_data, strings, sizeof strings);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_air61_board() && !display_profile_is_pro81_board());
     assert(!display_profile_is_air62() && !display_profile_is_air62_board());
     board = write_table("Apple Inc.", "MacBookAir6,2");
     entry32(board);
@@ -142,7 +162,7 @@ int main(void) {
     firmware[TABLE + board - 3] = '1'; /* Last product character. */
     entry32(board);
     display_profile_init(&smbios, &map, hhdm);
-    assert(!display_profile_is_air61() && !display_profile_is_air62() && !display_profile_is_air62_board());
+    assert(!display_profile_is_air61_board() && !display_profile_is_air61() && !display_profile_is_air62() && !display_profile_is_air62_board());
     smbios.entry_64 = NULL;
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_is_air61() && !display_profile_is_air62());
@@ -174,7 +194,18 @@ int main(void) {
     smbios.entry_32 = NULL; smbios.entry_64 = firmware + ENTRY;
     display_profile_init(&smbios, &map, hhdm);
     assert(display_profile_scale(2880, 1800) == 2);
+    board = write_table("Apple Inc.", "MacBookAir6,1");
+    memcpy(firmware + TABLE + board, record, sizeof record);
+    memcpy(board_data, air_strings, sizeof air_strings);
+    entry64(air_length);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air61() && !display_profile_is_air61_board() && !display_profile_is_air62_board());
+    memcpy(board_data, air61_strings, sizeof air61_strings);
+    entry64(air61_length);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air61_board() && !display_profile_is_air62_board());
     display_profile_init(NULL, &map, hhdm);
+    assert(!display_profile_is_air61_board());
     assert(display_profile_scale(2880, 1800) == 1);
-    puts("display-profile: PASS exact Air and Pro matches, ACPI NVS and reclaimable placement, SMBIOS 2.x and 3.x, malformed and unmapped refusal");
+    puts("display-profile: PASS exact Air and Pro boards, ACPI NVS and reclaimable placement, SMBIOS 2.x and 3.x, malformed and unmapped refusal");
 }

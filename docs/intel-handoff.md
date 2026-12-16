@@ -1,9 +1,9 @@
 # Intel boot reader and range handoff
 
 The new `--intel-handoff-capture` profile qualifies participating CPU-client
-exclusion and exact read-only preservation on Air7,2. **It does not take hardware
-ownership or grant a native managed range.** The reference's16 candidate GGTT
-entries are populated; matching snapshots cannot make them free.
+exclusion and exact read-only preservation on Air7,2 and Air7,1. **It does not take hardware
+ownership or grant a native managed range.** Both machines have 16 populated candidate GGTT
+entries; matching snapshots cannot make them free.
 
 ## CPU exclusion
 
@@ -87,8 +87,10 @@ all existing window/cache payload recipes. It runs the existing exact-profile
 cache/display/full-backing/window readouts, then pauses CPU clients and attempts
 pixel, fill, blit, scaled-blit, brightness, presenter-start and legacy-initializer
 operations. It repeats all five fresh window guards and both raw16-entry samples,
-including full1356-entry backing/fence comparisons, and matches the original
-candidate values. It then exercises range refusal and releases/flushes the CPU
+including all backing entries (1,356 on Air7,2 or 1,056 on Air7,1) and all
+32 fences, and matches the original candidate values. On Air7,1 the exact
+handoff command and both vectors from the [window trial](machines/macbookair7-1.md)
+are required before the exclusion snapshot can succeed. It then exercises range refusal and releases/flushes the CPU
 lease. No forcewake, engine control, PTE or aperture-data write is introduced.
 
 A complete summary requires selected/acquired/idle/snapshot/preserved/released1,
@@ -104,6 +106,10 @@ lease and save/unmount/return as a handled refusal. It cannot stand in for the
 native positive-preservation round. Missing workspace/completion or uncertain
 retirement is not a pass. Handled outcomes return to Ubuntu automatically; an
 unpersistable report retains the existing visible halt. No human input is needed.
+
+The [Air7,1](machines/macbookair7-1.md) independently passed CPU exclusion
+and range refusal on release `37ab9ee9566054bc`. The next observation uses
+the [read-only GT preflight](intel-gt-access.md#native-preflight).
 
 ## Remaining hardware ownership work
 

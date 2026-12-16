@@ -1,5 +1,875 @@
 # MacBookAir6,1 — local bring-up
 
+## Ordinary Home presentation (verified on this unit, 2026-12-16)
+
+Release `f26222ab1ab150a2` from `b71b31578` ran twice. The operator
+confirmed the full checklist on the first boot. Both sessions closed
+Text cleanly, retired system services, restored the inherited surface
+and all 2,112 graphics mappings, retired 16 temporary mappings and
+released GPU wake. The one-shot GRUB selection cleared. All 73 files
+tracked before the first boot retained their hashes.
+
+| Session | Client duration | Frames | Late latches including return | Durable periodic saves |
+| --- | ---: | ---: | ---: | ---: |
+| `session-000662c40051cb01-00` | 80.813 s | 2,253 | 0 of 2,254 | 7 |
+| `session-000662c406a34ff2-00` | 4.915 s | 4 | 0 of 5 | 1 |
+
+The first session recorded three drag ranges including a 21.9 s
+continuous range and about 40 s between the last two ranges. The
+trackpad recorded six button transitions without errors or overflow.
+Two suppressed taps were classified as physical clicks. The second
+boot had no pointer motion and confirms a short exit only.
+
+Tear-free presentation survived the previous frame and time limits.
+Frame pacing still has gaps. Three of 2,083 measured movement intervals
+exceeded 25 ms. The submission trace at frames 377, 1,211 and 2,174
+shows 82,029, 82,006 and 82,742 µs gaps overlapping the three forced
+USB saves. A next-refresh latch only accounts for time after arming.
+These runs do not establish uninterrupted 60 Hz or all-day stability.
+
+On this unit, build with `make air61-home-probe` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume UUID`. The
+ordinary desktop selector checks the local model and board. The
+kernel independently checks the board, panel, inherited graphics
+state, input and available private memory before touching the GPU.
+Use `--desktop-basic` for the separate basic display path. Other
+boards and explicitly selected diagnostics keep their own policies.
+
+Home starts init, svscan and ordinary deskd with the USB workspace.
+The display lease spans the session. There is no frame or wall-clock
+limit on the client. Acquisition, each latch and handback remain
+bounded. The driver keeps the last eight flip receipts for exit and
+leaves the blitter disabled until reset. GPU wake is held even at
+idle. Power, long-duration thermal behavior and suspend are untested.
+Keep AC and USB connected. Save work, then press Ctrl+Alt+Esc to
+close Home, retire services, restore the display, save logs, unmount
+and return to Ubuntu. A failed hardware handback halts for recovery.
+
+For repeat validation move a window for at least 20 seconds, release
+and leave it idle for 30 seconds. Move it again, release and exit.
+Check the exit snapshot for a clean client, restored mappings,
+released wake and successful saves. A QEMU run uses RAM surfaces
+and only exercises the normal client and service lifecycle.
+
+## Bounded Home desktop with motion-aware USB saves
+
+Release `577cf6f84d49a577` on `8dd7964b5`, session
+`session-000662b818da5a76-00`, presented 652 frames. The operator
+reported good tear-free motion. All 653 surface changes including
+handback latched on the next refresh. All 2,112 entries were restored,
+GPU wake was released and Text exited with status 0.
+
+The two drag ranges recorded 488 moves. None of the 485 measured
+intervals exceeded 25 ms (maximum 16,977 µs). After 26 deferrals
+the verified USB save ran from 15,009,647 to 15,346,131 µs, between
+the first drag ending at 14,727,837 µs and the second starting at
+18,394,613 µs. This run does not establish pacing during a forced save.
+One drop registered, but the second drag remained held at timeout
+(`buttons=1`). The Home verifier correctly reported an incomplete
+drag. Final button release remains unverified for this run.
+
+The opt-in v21 profile adds `--haswell-home` to v20. Build with
+`make air61-home-probe`. The RAM image includes the normal app bundles.
+Home launches deskd with `--home-apps` and a temporary time limit using
+the already owned display and log. Text opens normally. The desktop
+submits damaged frames on demand, up to 900. After 14.5 seconds it
+requests ordinary app closure. The 17.5-second loop limit leaves time
+for cleanup within the existing checked wake interval. Uncertain
+hardware handback still halts. Ordinary boot defaults do not change.
+
+Keep AC and the USB workspace attached. When Text opens, immediately
+drag its title bar left and right for six seconds, release, and leave
+the desktop idle. Do not edit documents or preferences during this
+timed check. The test returns to Ubuntu automatically. If stalled for
+two minutes, photograph the display and power cycle. Collect before
+another boot.
+
+After a confirmed presentation the logger waits for 150 ms of quiet.
+When due, it checks again every 100 ms for at most 40 retries before
+attempting its verified save even under continuous activity. Boot
+and exit snapshots retain their normal paths. This reduces overlap
+with movement and leaves the storage transaction itself intact.
+Check the retry count, whether a save overlapped the recorded drag,
+movement intervals, physical drop, clean Text exit and display return.
+Long gaps between idle frames are expected. The ordinary Home policy
+on other machines and the v20 concurrent-write comparison are unchanged.
+
+## Sustained presentation with USB logging verified (2026-12-15)
+
+Release `59fd05696ff3eeaa` on `667d02fea`, session
+`session-000662b79c28d7d6-00`, completed 900 frames on the internal
+panel. The operator reported smooth motion. Init and svscan were
+present at desktop entry and exit (mask 3). The trial did not exercise
+webd. The prompt appeared on frame 22 and the drop registered on
+frame 197. All 182 intervals between the 183 manual moves were at
+most 16,900 µs. Slot 7 reported both button transitions and no errors,
+malformed reports or overflows.
+
+The 673 automatic moves included one interval over 25 ms. The gap
+from 12,558,184 to 12,640,224 µs lasted 82,040 µs. It overlaps the
+verified session-a.log save from 12,556,847 to 12,624,140 µs (67,293 µs).
+Flip 239 latched at refresh 1399 and flip 240 at 1404. Four refreshes
+passed without a new image. The other eight skipped refreshes after
+the initial wait occurred at flips 3 through 6 before dragging.
+Every armed surface change latched on the next refresh. Investigate
+scheduling during saves before claiming uninterrupted 60 Hz motion.
+One overlapping write cannot establish the cause.
+
+All 1,800 service callbacks ran. The service tree retired and the
+inherited surface returned at refresh 2064 through 2067. All 2,112
+entries were restored, 16 temporary mappings retired and GPU wake
+released. Both installed payloads matched their archives and 67
+previous workspace files verified. Ubuntu returned with an empty
+next_entry. This verifies the bounded single-client RAM trial.
+The ordinary desktop boot path remains unchanged.
+
+## Sustained presentation procedure
+
+The opt-in v20 trial adds `--haswell-sustained` to the attended drag
+profile. Use the dedicated Air desktop probe on the internal panel.
+Normal init startup is deferred until the display broker owns the
+private surfaces. Run `/init --system` as reaper inside a kernel-owned
+process lifetime. Require init and svscan at desktop entry and exit.
+The services mask uses bits 0, 1 and 2 for init, svscan and webd.
+The normal network prerequisite still applies to webd. Leave the
+ten-second periodic USB logger running with room for the longer log.
+
+Drag Type study until “Release now” appears, then lift your finger.
+After “Released - hands off” the window starts moving automatically.
+Watch for horizontal breaks, pauses or flicker. Keep AC and USB
+connected through automatic return. If stalled for two minutes,
+photograph the display and power cycle. Collect before any retry.
+
+Require 900 presentations, a verified periodic save within the
+automatic motion interval, both button transitions, a compositor
+release and 1,800 broker service calls. Report motion intervals over
+25 ms and whether the largest overlapped a save. A completed session
+can still contain missed refreshes. The RAM fixture verifies the
+service lifetime and log overlap in QEMU. Only native logs establish
+panel timing and graphics restoration.
+
+The dedicated profile allows 20.5 seconds of desktop runtime within a
+26-second checked GPU wake interval. These checks cannot interrupt a
+wedged device. The earlier profiles retain their existing bounds.
+After the desktop returns, revoke and drain the init lifetime and
+verify sole kernel root before unpreparing the display backend.
+Require the inherited surface, all 2,112 entries, mappings and wake
+handback to verify. This is a bounded RAM desktop session with a
+single study client. Normal boot defaults are unchanged.
+
+## Native drag and release passed (2026-12-15)
+
+Release `29a15874274d676c` on `59e2d71e1`, session
+`session-000662b7185f9573-00`, passed the attended 180-frame desktop
+trial. The operator saw “Released - hands off” and confirmed smooth
+motion without tearing or flicker. The prompt appeared on frame 19.
+The compositor registered a drop on frame 70. Slot 7 recorded 74
+motion events, two button transitions, no errors and no overflows.
+The final sample showed no contact and no button held.
+
+All 59 window moves from requests 12 through 70 were consecutive.
+The longest of 58 intervals was 16,755 µs. The newest queued input
+waited 571 µs on average and at most 9,277 µs. Consumption through
+final blit averaged 16,282 µs. These are software measurements.
+After the initial wait, flips 2, 3 and 4 spanned three, four and two
+refreshes respectively. Those gaps preceded window movement. Every
+armed change latched on the next refresh. The inherited surface
+returned at refresh 1402 and remained live through 1405.
+
+All 2,112 entries were restored, 16 temporary mappings retired and
+wake released. Both installed payloads matched their archives and
+64 previous workspace files verified. Ubuntu returned with no queued
+selection. This covers the internal panel with periodic logging
+paused and the dedicated client before normal desktop startup.
+Normal desktop services, concurrent saves and sustained operation
+remain unverified. Keep the backend opt-in.
+
+## Smooth drag after moving the checkpoint (2026-12-15)
+
+Session `session-000662b6e7bc532e-00` on `8b113354934f6747` felt smooth.
+The operator was unsure when the button came up. All 167 movement
+intervals from requests 13 through 180 took at most 16,761 µs. The
+newest queued event waited at most 187 µs. The log checkpoint finished
+before GPU wake. One four-refresh interval at flip 2 preceded the drag.
+Every armed flip latched on the next refresh. The inherited surface
+returned on 1574 and stayed live through 1577. Mapping and wake
+restoration passed. Both archives and 61 earlier files verified.
+Ubuntu returned with an empty next_entry.
+
+The controller saw two button transitions and ended button-up with
+one contact. The window moved through the last frame. The desktop saw
+no completed release, so input acceptance is still open. The next
+trial changes the title to “Release now” after eight movement frames.
+“Released - hands off” requires the normal compositor drop path. Check
+the prompt and release frame numbers alongside the physical transitions.
+
+## Short drag and periodic USB save (2026-12-15)
+
+Session `session-000662b6ab2d4eb5-00` on `fb8c398c4be2c8d8` felt
+slower. The newest queued input waited up to 44,468 µs compared with
+188 µs on the smoother run. Flip 149 followed flip 148 after five
+refreshes. The longest draw and blit took 82,004 µs. A periodic
+session-a.log save ran from 12,874,454 to 12,938,705 µs near the gap.
+This is a possible source of delay. All 27 movement intervals from
+request 153 through 180 took at most 16,743 µs. At the cutoff the
+trackpad still reported one contact and the button down. Release
+remains unverified. All armed flips latched on the next refresh.
+The original surface returned on 1475 through 1478. Wake and mappings
+were restored, both payloads and 58 previous files verified and GRUB
+had no queued boot.
+
+The next dedicated drag test drains periodic logging and saves a
+checkpoint before the countdown. Require success before GPU wake.
+Keep the final exit snapshot. Check the queue maxima, gap position
+and release against both runs. This isolates periodic storage traffic
+only for the diagnostic. Normal desktop logging remains unchanged.
+
+## Smoother native drag with input checkpoints (2026-12-15)
+
+The operator reported much smoother motion on release `fb8c398c4be2c8d8`,
+session `session-000662b696f87ed7-00`. The repeat ran without a separate
+launch receipt. Its exit snapshot identified the installed build. The
+window moved 168 times from request 12 through 180. One of 167 intervals
+took two refreshes (33,274 µs), down from 42 of 84 on `732517e60c427ae0`.
+The newest queued event averaged 179 µs of queue time. Consumption through
+final blit averaged 16,663 µs. These measurements exclude sensor delay
+and panel scanout.
+
+The display skipped two refreshes before motion at flip 2. All flips
+latched on the next refresh once armed. The original surface returned
+at 1412 and remained live through 1415. Mapping and wake restoration
+passed. Ubuntu had no queued boot. Slot 7 reported 299 motion events,
+one button transition and no errors. The last raw sample still showed
+one contact and the button down. Keep the input result incomplete until
+a short drag records physical release and compositor release together.
+
+## First latency comparison lacked input (2026-12-15)
+
+Release `fb8c398c4be2c8d8` on `5e116a335`, session
+`session-000662b673be7773-00`, completed all 180 desktop frames and
+360 service callbacks. Slot 7 remained ready with a request pending.
+There were zero raw reports, errors, button changes or movements.
+The collector correctly rejected the drag. No latency comparison is
+possible from this session.
+
+After the initial 157-refresh hold, flips 111 and 112 latched on
+refreshes 1620 and 1625. All other subsequent changes were consecutive.
+Each armed flip latched on the next refresh. The longest draw and blit
+took 81,994 µs. The cause of the four skipped refreshes is unresolved.
+The inherited surface returned at 1693 and stayed live through 1696.
+All 2,112 entries were restored, all 16 temporary mappings retired and
+wake released. Both recovery archives and 53 pre-existing workspace
+files verified. Ubuntu returned with an empty next_entry.
+
+## Trackpad drag followed the pointer with latency (2026-12-15)
+
+Release `732517e60c427ae0` on `9526d6bd9`, session
+`session-000662b64a60cc0f-00`, passed display handback. **The input
+check is incomplete.** The operator saw smooth following with consistent
+latency. Slot 7 reported 148 motion events, one button transition and
+no errors, malformed reports or queue overflows. The window moved on
+85 frames from request 54 through the final request 180. The compositor
+did not observe release. The client and compositor both exited cleanly.
+
+Every surface change latched on the next refresh. The first image
+remained live for 91 refreshes during the initial input wait. The next
+179 images and the return latched on consecutive refreshes from 1258
+through 1437. The inherited surface stayed live through 1440. All 2,112
+graphics entries were restored, all 16 temporary mappings retired and
+wake was released. Ubuntu returned with no queued selection. The two
+installed payloads and 50 previous workspace files matched their archives.
+
+Of 84 intervals between window moves, 42 took 33,288–33,475 µs. The
+other 42 were consecutive motion frames. Average time from consuming
+an event to completing presentation was 16,581 µs. These data exclude
+the time waiting for USB service before consumption and the panel's
+subsequent scanout. They cannot measure total finger-to-screen latency.
+
+The next v19 build tests I/O service checkpoints after packing and
+flushing the inactive image and after confirming the latch. None occurs
+between arming and latch confirmation. Recheck the kernel root, pinned
+buffers and display state on return. The log includes contact dispatch,
+rearm and mouse queue timing after the trial. Checkpoints count calls,
+not guaranteed scheduler yields. Compare movement gaps separately from
+the initial wait and verify button release before accepting input.
+
+## Native window sweep verified (2026-12-15)
+
+Release `1b7ebc5a773d2803` on `e57bae9d6`, session
+`session-000662b6271552c2-00`, completed on the internal panel.
+The operator reported smooth window motion. Type study ran as PID 3,
+moved 179 times and exited with status zero. The compositor uploaded
+168,443,172 bytes over 180 frames. Each frame latched on the next
+refresh, consecutively from 776 through 955. The inherited surface
+returned on 956 and stayed live through 959. No refresh was missed.
+The slowest pack and flush took 4,579 µs. The whole transaction took
+3,398,701 µs.
+
+The collector verified the guards, both invalidations, restoration of
+all 2,112 graphics entries, full table comparison, wake release and
+retirement of all 16 temporary CPU mappings. Both EFI payloads and
+all 48 previous workspace files matched the archived copies.
+Ubuntu returned with no pending GRUB boot. This verifies scripted
+motion in one bounded desktop session. Normal boot is unchanged.
+
+## Attended trackpad procedure
+
+Use the dedicated v19 profile with `--haswell-desktop --haswell-drag`.
+Keep AC and USB attached. The guest displays the checklist for five
+seconds before wake. When Type study appears, the pointer starts on
+the title bar. Physically click and hold, drag
+until the title says “Release now” and lift your finger. Watch for tears, trails and pauses.
+Return is automatic. Power cycle if stalled for two minutes and
+collect in Ubuntu before considering another boot.
+
+Only the initial position is scripted. After that the mouse event
+loop owns the window. The first frame can wait for input for up to
+2.6 seconds on the Air. The 180 submissions include idle cursor
+damage. Report input-driven moves, release and trackpad errors
+separately from hardware completion. The first latch interval can
+include intentional waiting. Keep the eight-second wake guard and
+the native 6.25-second drag cutoff. The VM injects relative motion
+and button events on RAM surfaces with a longer software timeout.
+VM input cannot qualify the physical trackpad or display.
+
+## First native deskd sweep verified (2026-12-15)
+
+Release `89fc1d4307682b12` on `387ae1cdb`, session
+`session-000662b5cfa49787-00`, completed on the internal panel.
+The operator saw the desktop and smooth pointer motion without tearing
+or flicker. The real compositor acquired and ended a presentation lease,
+uploaded 4,522,848 bytes over 180 frames and exited with status zero.
+Frames 1006 through 1185 latched consecutively. Surface zero returned
+on 1186 and stayed live through 1189. Every transition latched one
+refresh after arming. No refresh was missed. The slowest measured
+pack and flush took 4,525 µs. The complete transaction took 3,398,538 µs.
+
+The kernel verified both buffer guards, restored all 2,112 graphics
+entries, compared the table, released wake and retired all 16 temporary
+CPU mappings. The collector verified all 46 pre-existing workspace files.
+Both installed payloads matched their archives and GRUB had no pending
+entry after Ubuntu returned.
+
+This accepts a single automatic cursor sweep with the normal init
+service deferred. Ordinary boot remains unchanged. No live application
+window, physical drag, second lease or suspend was tested in this run.
+
+## Desktop startup failure and RAM-backed reproduction (2026-12-15)
+
+Release `16028ac06e7d8324` on `9ce1cb1a7` left two sessions,
+`session-000662b5079e1a86-00` and `session-000662b50a6937ee-00`.
+Both boot snapshots show deferred init. Neither has an exit snapshot.
+The operator's photo shows PID 1 entering deskd, reporting 1366×768
+at scale 1 and exiting with status 1 before the presentation begin
+message. The photo cannot establish which session it shows or certify
+hardware restoration. Both installed payloads and all 44 pre-existing
+workspace files matched the saved copies. Ubuntu returned with an empty
+GRUB next entry. Preserve both sessions as incomplete.
+
+The RAM image omitted `/fat/bin/deskclient`. Even without open windows,
+deskd starts this helper with `--launch-owner`. The new VM fixture obtained
+the same status 1 with zero frames. Keeping the kernel identical and
+adding the helper to the image yielded 180 frames, status 0 and clean
+broker release. The fixture runs after hardware refusal in a hypervisor
+on a non-Air board. It uses two RAM images, the real broker and the same
+desktop process. It cannot qualify a panel latch or native timing.
+
+The old error path also treated any short workload as an uncertain
+handback. Now a failed client with verified cleanup saves an incomplete
+receipt. An uncertain hardware transition still requires a power cycle.
+The host tests cover failure before the first lease and exit after three
+frames as well as latch and guard faults. The corrected native sweep
+still needs a matching exit snapshot and visual confirmation.
+
+## First desktop return and startup correction (2026-12-15)
+
+Release `7483ae81812a1585` on `438f975cc`, session
+`session-000662b4b7453bd4-00`, returned automatically with
+`completed=NO`. The power receipt stopped at `stage=mapping`.
+All 16 temporary CPU mappings retired. There were zero wake, blitter,
+graphics table or display writes and zero desktop frames. The archived
+workspace files and both EFI payloads matched. Ubuntu returned with an
+empty GRUB next entry. The operator noticed an automatic restart.
+
+The boot log shows resident `/init` PID 1. Its registered address space
+conflicts with the desktop admission check for a sole kernel root.
+The first receipt grouped several checks together. It cannot exclude
+a second blocker. The corrected dedicated profile defers the reaper
+during this terminal capture and records the sole-root check before
+hardware qualification. It keeps the checks at mapping, launch and
+client teardown. The VM must show the deferred startup and sole root
+before the unsupported GPU refusal. Native presentation remains unverified.
+
+## Bounded desktop integration (2026-12-15, awaiting native validation)
+
+The v18 Air trial runs `/fat/bin/deskd --air61-sweep` from the RAM image
+through the existing graphics syscalls and pinned presentation broker.
+Only `air61-desktop-probe` with the matching boot options can select this
+backend. Ordinary boot and the previous motion profile keep their behavior.
+
+Keep AC and the workspace connected. Leave input alone. Watch the pointer
+move right and back on the desktop and check for horizontal breaks,
+trails, flicker or pauses. The trial ends automatically after 180
+submissions. There are no application windows or manual input exercises.
+This first session tests composition, both buffers' damage histories,
+synchronous presentation and process exit. A second session, real window
+drags, storage under load and suspend remain untested on this backend.
+
+The same wake, parked blitter, two graphics ranges and eight-second
+transaction limit apply. While the client runs, interrupts can run and
+user address spaces exist. The broker switches to the kernel root for
+each publication. The driver checks the live surface, count, mapping and
+guard entries before packing and again before arming. The client only
+writes through the broker's private linear staging image. No display
+mode change or GPU command submission is involved.
+
+A passing v7 power receipt requires 180 desktop frames, a verified return
+to surface zero for three refreshes, successful process exit, broker
+release, full mapping restoration and wake release. Inspect adjacent
+latch gaps separately from the visual report. A clean early exit still
+fails the trial. An uncertain transition halts with backing retained.
+If stalled for two minutes, power cycle to Ubuntu and collect without
+retrying. The deadline is checked during transactions and cannot recover
+a hung process. Use `test-air61-desktop` for simulated broker, early exit,
+fault and receipt coverage. QEMU exercises refusal on unsupported hardware.
+
+## Two-buffer motion verified (2026-12-15)
+
+Release `1b95c5cfa277281b` on `3f7560d96`, session
+`session-000662b478ec76c0-00`, completed on the internal panel.
+The operator reported smooth motion with no visible tearing or flicker.
+The 180 images latched on frames 1046 through 1225. Surface zero
+returned on frame 1226 and remained live through frame 1229.
+All 181 transitions latched one refresh after arming. All 180 adjacent
+latch intervals were one frame. The flip counter advanced from 3 to
+184. The longest CPU draw and flush took 4,612 µs against a measured
+16,667 µs refresh period. The whole transaction took 3,076,173 µs.
+
+The two private ranges at 320 and 328 MiB used 2,112 graphics entries.
+The probe verified reverse restoration, both invalidations, full table
+comparison, all buffer guards, retirement of all 16 temporary CPU mappings
+and wake release. Both surfaces and staging stayed pinned until reset.
+The previous workspace files and both installed releases matched their
+saved copies. Ubuntu returned with no queued selection.
+
+This accepts the isolated animation on this unit. The normal desktop
+still uses the inherited framebuffer. The [Air presentation helper](../../kernel/src/drivers/air61_present.h)
+and [host test](../../tools/test_air61_present.c) exercise the existing
+presentation broker with simulated scanout. Two successive clients
+receive 5,464-byte linear rows. The helper packs each inactive surface
+at a 5,632-byte tiled stride. The test checks cross-tile updates, edge
+clipping, owner exit and refusal after a failed latch. It passes alongside
+`test-display-present` and under ASan and UBSan.
+
+Desktop sessions, concurrent input and storage, and suspend/resume
+remain outside this result. No ongoing GPU write authority follows.
+
+## First visible flip verified and motion scope (2026-12-15)
+
+Release `ea5e457c46e3cad1` on `4f00dbd2b` completed on this Air,
+session `session-000662b45298f95f-00`. The operator saw an intact
+pattern. Both switches latched one refresh after arming.
+
+| Primary surface | Armed | Live | Last observed | Flip counter |
+| --- | ---: | ---: | ---: | ---: |
+| Private 320 MiB | 1044 | 1045 | 1105 | 3 → 4 |
+| Original 0 | 1105 | 1106 | 1109 | 4 → 5 |
+
+The original address was live again before unbinding. The operator
+did not separately report seeing the console return. Both invalidations,
+restoration of 1,056 entries, full table comparison, 14 temporary mapping
+retirements and wake release passed. Transaction 1,082,997 µs. BCS
+position 0x868, disabled with one write and verified twice. Maximum of
+12 CPU copies and flushes 4,675 µs. Ubuntu returned with no one-shot
+selection. Prior workspace files and both recovery copies verified.
+
+Operator approved a separate two-buffer motion trial. The v17 image
+binds 1,056 pages each at 320 and 328 MiB. Keep both 128-page trailing
+ranges intact. Retain both surfaces and the linear staging allocation
+until reset. Before drawing, verify the programmed and live front,
+both private ranges, the original PTEs and all trailing entries.
+Use the Air tile packer with accumulated damage on each buffer.
+Alternate 180 images of a full-height orange bar with white edges
+over dark teal. Count each latch and measure refresh gaps. Restore
+surface zero for three refreshes before reversing all 2,112 writes.
+The motion build alone permits up to eight seconds of held wake.
+No retry or unbind on uncertain scanout. Evaluate motion visually
+and from the timing evidence separately. No desktop enablement.
+
+## First visible trial scope (2026-12-15)
+
+Operator approved one primary A flip and return. The dedicated v16
+image builds the pattern in private RAM before wake. A white border
+surrounds a teal field and a 256-pixel orange square. Bind one surface
+as in the v15 rehearsal. Before each switch compare both sets of 1,056
+entries and their 128 trailing valid entries. Leave the trailing entries
+untouched. Require the exact previous controls, including synchronous
+updates, unchanged parked engines and wake, and the expected live and
+programmed addresses. Write only PRI_SURF_A, first 0x14000000 then zero.
+
+Require one flip start per store, the new live address and frame
+progress within four frames. Hold for 60 additional refreshes and
+three more after restoring zero. The wake transaction has a dedicated
+1.5 s held bound for this image. Preserve the v15 limits elsewhere.
+Keep all exposed backing pinned until reset. No unbind on an uncertain
+latch. Halt for power cycle if an attempted transition is uncertain.
+Check actual appearance separately from register evidence. This trial
+does not enable desktop presentation.
+
+See Intel [Haswell register PRM](https://cdrdv2-public.intel.com/690873/intel-gfx-prm-osrc-hsw-commandreference-registers_0.pdf#page=702),
+PIPE_FLIPCOUNT, PLANE_SURFLIVE, PRI_CTL bit 9 and PRI_SURF (pp. 702,
+717–728), [i915 plane offsets](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/display/i9xx_plane_regs.h#L66-L79)
+and [Pro8,1 synchronous presentation](../../kernel/src/drivers/pro81_flip.inc).
+
+## Off-screen mapping restored (2026-12-15)
+
+Release `e7754d95759a654b` on `040bdb8a0`, session
+`session-000662b41a63dd7e-00`, completed. BCS position 0x868, one
+disable verified twice. Bound 1,056 pages from physical 0x10000000
+at GGTT 0x14000000, restored all 1,056 original entries in reverse,
+issued two invalidations and verified the full 524,288-entry table.
+The first private allocation stayed pinned through reset. Wake polls
+53/1, 3,814 µs total. All 11 temporary CPU mappings retired. No
+display writes. Maximum private copy and flush 4,702 µs, 12 samples,
+zero frame crossings. Verified previous workspace files and both
+installed payloads against independent archives. Ubuntu returned with
+empty next_entry. This proves the bounded mapping rehearsal on this
+boot. It establishes neither scanout latch nor DMA retirement.
+
+## BCS parked and off-screen rehearsal scope (2026-12-15)
+
+Release `034e4828c799300f` on `1f2b1551c` completed. Both idle samples
+agreed at 0x760. One BCS control store, two verified disabled observations,
+FIFO 63, debug zero. Wake polls 54/1, transaction 423 µs. All eight
+temporary mappings retired. Display, GGTT and firmware comparisons
+passed. 1,026 external pages reserved. Maximum private CPU copy and
+flush 4,674 µs over 12 iterations. The prior files, installed and
+independent payloads verified and the GRUB next entry cleared.
+
+Operator approved **only a mapping rehearsal** beyond the v14 trial.
+Use an isolated v15 image. Assume cooperative firmware and no hidden
+DMA clients. Hold the first private allocation until reset, including
+its 128 CPU guard pages. No scanout programming. Check the full table
+and both initial slot observations. Under the same park and wake, replace
+only the 1,056 inherited page-zero aliases beginning at 320 MiB, using
+low uncached present entries. Check parked state and display throughout.
+Compare each old and new value, invalidate, verify the range, restore in
+reverse, invalidate again and verify. Compare the full 524,288 entries
+after releasing wake. An uncertain transition halts without retry.
+A posting read cannot prove translation retirement. Never free exposed
+memory or infer flip authority.
+
+See i915 [Haswell PTE encoding](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_ggtt.c#L1319-L1329),
+[Gen6+ invalidate](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_ggtt.c#L181-L188)
+and [register offsets](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L1359-L1360).
+Use the current Pro8,1 bind/restore pattern with Haswell-specific PTEs.
+
+## First BCS disable refused before store (2026-12-15)
+
+Release `7bd7947274032fb0` on `79c431342` returned incomplete. Both
+idle samples had head, tail and ACTHD 0x868. The prior boot's 0x658
+constant rejected this geometry before the FIFO check. Zero BCS attempts.
+The stable flag also covered park admission in this build. All eight
+mappings retired, wake released and restoration passed. No display or
+GGTT writes. Verified workspace hashes and independent recovery copies.
+GRUB next_entry was empty. Last successful observation `e056921f88a39b60`.
+
+Bind the position to the first sample on each boot. Require a nonzero,
+eight-byte aligned raw value within the same 64 KiB queue, with head,
+tail and ACTHD identical across both samples, the fresh pre-store read
+and both post-store checks. Keep the queue base, length, idle state,
+other engines, FIFO, mapping and ownership restrictions unchanged.
+Report the failing check for a pre-store refusal.
+
+## Idle BCS observation and one-shot disable scope (2026-12-15)
+
+Release `e056921f88a39b60` on `ed779ebf3` completed. All four queues
+matched the previous boot. Both BCS MI_MODE samples were 0x200, ACTHD
+0x658, INSTPM, BBSTATE and BBADDR zero. Head and tail both 0x658.
+Wake took 52 acquisition polls and one release poll, 157 µs total.
+Seven mappings retired. Workspace files, EFI and independent recovery
+copies verified. Ubuntu returned with empty next_entry. Maximum CPU
+copy and flush 4,660 µs across 12 samples. No live flip or ownership.
+
+Operator approved a dedicated v14 idle BCS disable trial. Require the
+full preflight, exact board, cooperative boot, exact two samples, matching
+command pages, no aliases of those pages, fresh queue/parser state, FIFO
+space and clean debug status. Under held wake, permit one 0xf000 store
+at 0x2203c, changing only bit zero. Verify twice, release wake, retire
+mappings and compare display, GGTT and firmware. No re-enable, commands,
+reset of the engine, queue geometry changes, PTE writes or flips. Leave
+disabled until system reset. An uncertain disable or failed handback
+requires a power cycle, with no retry. Historical receipts grant no live
+authority. No DMA retirement inference.
+
+References include [Intel Haswell register PRM pp. 30–33](https://cdrdv2-public.intel.com/690873/intel-gfx-prm-osrc-hsw-commandreference-registers_0.pdf#page=30),
+[i915 FIFO handling](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/intel_uncore.c#L377-L405)
+and the [Pro8,1 queue trial](../../kernel/src/drivers/pro81_ring.inc).
+Keep the ordinary and v13 kernels free of the BCS writer.
+
+## Temporary wake observed (2026-12-15)
+
+Release `c6cadb4e950a7d55` on `bafcbecb9` completed on this Air. First
+request/ACK pair 0/0, then 1/1 by poll 53. Release 0/0 on poll one.
+141 µs total, seven mappings retired, restoration verified. No display
+or GGTT writes. Both ARB_MODE samples were zero. Both sets of render,
+video and VEBOX queue words were zero. BCS remained enabled, CTL
+0xf001, head and tail 0x658. The 16 command pages at GGTT
+[0x1ef0000,0x1f00000) fall in the linear stolen prefix outside the
+display fence and both candidate slots. Preserve the queue and all its
+backing. Matching offsets do not establish parser or DMA retirement.
+
+The 1,025 external pages were reserved. All 12 full CPU copies and flushes
+completed within their sampled frames, maximum 4,660 µs. The firmware
+fields remained zero. Previous files, installed and independent payloads
+verified. Ubuntu returned with no queued selection.
+
+Use `tools/haswell_path_audit.py --wake` to bind queue extents to the same
+receipt. The next isolated probe samples BCS MI_MODE, ACTHD, INSTPM,
+BBSTATE and BBADDR twice on the existing read-only BCS page during
+the same bounded wake protocol. No queue control, commands, new mapping,
+display or GGTT writes. Preserve the Pro8,1 distinction between queue
+geometry and parser observations without importing its Gen6 write path.
+See Linux [engine registers](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_engine_regs.h#L10-L112)
+and [ring bases](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_reg.h#L230-L252).
+
+## Incomplete first wake (2026-12-15)
+
+Release `61f3f47bce0b5700` on `10d3e0893` stopped during acquisition
+after one poll. No engine or ARB_MODE sample. Two masked stores, one
+release poll, six µs total. Request and ACK were both zero on release.
+All seven mappings retired, restoration checks passed, zero display and
+GGTT writes. The workspace hashes and both installed payloads verified
+against local copies. Ubuntu returned with no queued GRUB selection.
+Keep `3b00f1936008f4d4` as the last completed observation.
+
+The release pair overwrote the failed acquisition pair. The cause is
+unknown. Record the first and last acquisition pairs separately. Allow
+bit zero of either register to lag within the existing poll/time limits.
+Reject foreign bits immediately, require both bits set before sampling
+and both clear on release. Same one-shot write scope. No engine or
+display ownership inferred.
+
+## Temporary wake scope (2026-12-15)
+
+Operator approved preparing a separate one-shot temporary wake probe.
+Build a dedicated Air kernel. Require all v12 evidence on this boot,
+sample the four Haswell queue register groups and ARB_MODE twice under a
+bounded kernel wake bit, and release only that bit. No blanket requester
+clear, retry, reset, command, plane, GGTT or firmware write. Recheck the
+table, display endpoint and firmware. Lost identity or uncertain cleanup
+is a failed trial. The ordinary and v12 kernels contain no Air wake writer.
+
+References include [i915 Haswell forcewake](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/intel_uncore.c#L2112-L2115),
+[thread status](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L1404-L1405),
+[engine bases and ARB_MODE](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/i915_reg.h#L230-L304)
+and the local Pro8,1 wake and Intel GT preflight drivers. Stable queues
+and status fields are observations only. No flip authority follows.
+
+## Firmware return and read-only baseline (2026-12-15)
+
+Release `3b00f1936008f4d4` on `d6a8a9e1f` completed. OpRegion 2.0
+advertised mask 0x1f. Both 13-word reads matched. DRDY, CSTS, CEVT, SCIC,
+ARDY and ASLC were zero. Both mappings retired. The four GT request/ACK
+pairs remained zero, the table still referenced 1,026 reserved external
+pages, and all three CPU allocations were released. The workspace hashes,
+independent recovery and empty GRUB next entry verified.
+
+The v10–v12 runs measured 36 full private copies and flushes. The mean
+was 4,594 µs and maximum 4,692 µs, with zero counter crossings. This
+excludes composition and page flips. Firmware silence does not exclude
+other clients. GT tiling, queue state, DMA translation, private mapping
+ownership, latch confirmation and restoration remain open.
+
+Add a host-only combined review to the path audit. Bind the latest
+firmware and GT readings to the same layout, allocator, timing and
+route observations. Report nonzero or missing fields separately. This
+review makes no hardware access and grants no permission to write.
+
+## Read-only GT return and firmware observation (2026-12-15)
+
+Release `12949040d614c39d` on `30818390d` completed. All four request
+and ACK pairs were zero. ASLS was 0x8cd18190 and SWSCI 0x8000 throughout.
+All eight temporary mappings retired. Twelve full copies and flushes
+averaged 4,606 µs, maximum 4,658 µs, with zero frame crossings. Recovery
+and prior workspace files verified. There is no exclusion or wake grant.
+
+For v12 reuse the Intel firmware observer after the matching GT samples.
+Require the captured ASLS/SWSCI, one containing ACPI NVS descriptor and
+write-back cache checks. Read only the header and advertised public status
+words twice through a read-only NX window. Never call a mailbox, request
+wake, access an engine, write the GGTT or change the plane.
+
+## Private cache timing and read-only GT preflight (2026-12-15)
+
+Release `b047c930431453b8` on `892778a37` completed. All 12 alternating
+full copies and flushes finished without a counter transition. Mean 4,595 µs,
+worst 4,692 µs, observed interval 183,331 µs over 11 transitions. All three
+live mappings checked as write-back. The table comparisons, guards, release,
+workspace hashes and independent recovery verification passed. These times
+exclude composition and scanout. No frame was published to the panel.
+
+For v11 share the Intel GT preflight reader with a separate exact Air BAR
+gate. Bracket the private CPU trial with paired read-only observations of
+FORCEWAKE_MT and FORCEWAKE_ACK_HSW. See [i915 domain selection](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/intel_uncore.c#L2112-L2115)
+and [registers](https://github.com/torvalds/linux/blob/v7.0/drivers/gpu/drm/i915/gt/intel_gt_regs.h#L1377).
+Do not request wake, follow the OpRegion, access engines or change any
+graphics mapping. Stable zero readings cannot establish exclusion.
+
+## Private CPU copy return and cache timing (2026-12-15)
+
+Release `df2c09e57b83f7af` on `76387120e` completed with all 1,025
+external pages reserved. The full copies to private 256 and 264 MiB runs
+from 272 MiB took 2,236 µs combined. Tile counts 1056,1056,4,5,1,
+padding, three guards, the GGTT comparisons and release of all three runs
+passed. Pipe A advanced 14 frames in 224,262 µs. Workspace and recovery
+verified. No GPU writes or proof of display visibility.
+
+For v10 use the Pro8,1 live DMA mapping and cache type checks, then
+time alternating full copies and cache-line flushes against pipe A in
+private RAM. Keep the live-root scope explicit. There is no whole-root
+uniqueness proof, GPU binding, engine access, plane store or flip.
+
+## CPU copy refused before allocation (2026-12-15)
+
+Release `40503b7902659cf0` on `607ff7e6a` returned with
+`completed=NO`. The two matching table reads reported 1,025 external
+pages at [0x801b1000,0x805b2000), starting at index 8193. The suffix
+began at 9218. The fixed 1,026-page predicate stopped the probe before
+the RAM report, allocation or copy. No physical copy acceptance.
+Prior workspace hashes and both archived releases verified.
+
+For the v9 retry derive the length from the matching snapshot. Bound it
+by the 4,096-page PMM tag check, verify every entry in the four runs,
+and check the full external reservation before allocating. Exercise both
+native geometries, malformed runs and reservation loss in host tests.
+Keep the CPU-only scope and the last completed v8 recovery archive.
+
+## Allocator return and isolated CPU copy (2026-12-15)
+
+Release `7cb7ba17495fdbb2` on `d6dd44e4f` returned to Ubuntu. The external
+1,026 pages were all PMM reserved, in a Limine bootloader-reclaimable
+descriptor. Keep that range excluded. Two 1,184-page runs at 256 and
+264 MiB were free during inspection. Pipe A advanced 13 frames in
+224,184 µs, all four table runs matched the previous capture and the
+workspace and recovery checks passed. No allocations were attempted.
+
+For v9 use the Pro8,1 tagged allocation approach in the isolated Haswell
+adapter. Recompute candidate addresses each boot. Exercise the Air tile
+packer in private CPU RAM with a linear source and two guarded surfaces.
+Check the table again, retain uncertain buffers until reset and verify
+normal retirement. No display, GGTT, power or engine writes. This test
+does not establish cache visibility to the GPU or flip authority.
+
+## Physical references and allocator inspection (2026-12-15)
+
+Release `640002b4cf91a6f9` on `38be80414` returned to Ubuntu. Both
+table reads matched. The four runs reconstructed all 524,288 entries.
+The first 8,192 cover 32 MiB of stolen memory linearly. Entry 8,192
+repeats page zero. Entries [8193,9219) map [0x801b6000,0x805b8000),
+1,026 pages outside stolen memory. The remainder repeats page zero.
+Linux firmware map calls the external range System RAM. This does not
+identify the SrvrOS allocator state or a live graphics client. Pipe A
+advanced 13 frames in 223,690 µs. Original files and recovery verified.
+
+For v8 classify that contiguous external run on the same boot using Limine
+and PMM tags. Check for two disjoint free runs in the low physical range
+used by the Pro8,1 driver. Read only metadata and exclude every referenced
+page, including the guard extent. No allocation, RAM content reads, GPU
+writes or authority. Keep these observations local to the isolated profile.
+
+## Pipe A return and private surface preparation (2026-12-15)
+
+Release `9473c38dd4eae50d` on `71ab0b693` returned to Ubuntu. The frame
+counter advanced 993 → 1006 in 224,098 µs. This short window is consistent
+with 60 Hz. All 26 controls matched at both endpoints, with only primary A,
+eDP from A and DDI A active among sampled paths. The table repeated the
+prior suffix and both candidate aliases. Existing workspace files and the
+independent backup verified. No boot is queued.
+
+For v7 classify the complete matched snapshot against the stolen interval,
+including the rest of fence zero. Bound the raw run report and never follow
+a PTE. In parallel test the Pro8,1 X-tile copy geometry on ordinary host RAM
+with the Air's partial right tile. No GPU writes, owner grant or live flip.
+Keep the tested USB base isolated from the unrelated hotplug update.
+
+## Full survey return and read-only refresh check (2026-12-15)
+
+Release `7c8205424c852049` on `dc65ca016` returned to Ubuntu. Both
+524,288-entry reads matched (111,558 and 110,517 µs). All 1,024 windows
+retired. From index 9,219 to the end every PTE repeats the first visible
+page (`0x8da00001`), including both candidate ranges. No zero runs above
+BAR2. The previous workspace hashes and independent recovery copy verified.
+The aliases give no ownership or exclusion guarantee.
+
+For v6 bracket the same survey with the existing 26-control inventory
+and pipe A frame counter on the already mapped page. Check stable eDP,
+other display users and frame progression together in the Haswell adapter
+and host decoder. No display writes, waits for vblank or mapping changes
+to the GPU table. Refresh progress cannot establish a safe flip.
+
+## Private range return and full GGTT survey (2026-12-15)
+
+The v4 release `80894c4b5a3c1fee` on `df0c896d7` returned to Ubuntu.
+The inherited layout matched again. The two passes over 320 and 328 MiB
+completed 4,736 reads in 1,163 µs and retired all eight temporary windows.
+**Both ranges were fully populated** (1,184 present entries each). No mapping
+was replaced. All pre-existing workspace files matched their original hashes.
+
+The v5 opt-in survey in the Haswell adapter, stage tooling and return decoder
+will compare all 524,288 raw entries twice. Determine whether these ranges
+repeat the first visible page, identify the constant suffix and look for
+256 KiB-aligned zero runs above BAR2 within the common registry's conservative
+limit. Keep the upper half separate. The survey follows no GPU address and
+grants no ranges. Empty or repeated entries still require independent proof
+of hardware ownership and exclusion before any writer.
+
+## Native inherited layout and private range survey (2026-12-15)
+
+Release `9d2c0b6c7839b7e5` on source `466413c87` returned to Ubuntu
+after the first local v3 capture. Both passes observed primary A control
+`0x98004400`, zero offsets, 1366×768 at pitch 5632, 1,056 consecutive
+present GGTT entries over firmware-reserved stolen memory and only fence
+row 0 active under the 32-row Linux model. Each pass made 1,249 window
+reads (400 and 392 µs). All ten temporary mappings retired. No display
+writes were issued. The workspace files matched the before hashes.
+Protect the full 16 MiB inherited fence. The visible surface occupies
+4,325,376 bytes. The remaining bytes have no allocation grant.
+
+The next isolated diagnostic follows the Pro8,1 private range convention
+in the Haswell backing adapter and hardware staging tools. Survey two
+GPU-only slots at 320 and 328 MiB, each 1,056 X-tile pages plus a modeled
+128-page fetch guard. Compare every PTE twice without mapping its target.
+These are candidates only. Even two empty ranges cannot establish ownership,
+GT swizzle, cache or DMA exclusion, display timing, or flip safety.
+
+## Read-only presentation preflight (2026-12-15)
+
+On mba61 the active Linux primary A plane is XR24, X-tiled, 1366×768,
+pitch 5632, offset zero. The separate linear fbcon stride is 5504. Neither
+is an EFI handoff measurement. Reuse the isolated v3 backing capture in
+`haswell_backing_adapter.inc` with the exact SMBIOS board check before PCI
+enumeration. Compare both GGTT snapshots, tile control, fences and inherited
+layout against this panel. Require successful mapping retirement. The next
+checkpoint is an independently collected native receipt. Do not infer free
+buffers, exclusive access or flip permission from a matching layout.
+
+## Haswell presentation restart (2026-12-15)
+
+The local mba61 checkout starts from main `ef378a198` on
+`device/macbookair6-1/haswell-presentation`. PR #567 is deprecated and retained
+for reference only. This effort follows the shared fixed-mode presenter and
+the Pro8,1 driver integrated in #610. The first change covers SMBIOS identity
+in `display_profile.c`, its header and host fixtures. Require the Apple system
+and board in the same table before considering this unit for a display probe.
+Keep existing model-only storage checks independent.
+
+The Ubuntu inventory shows board `Mac-35C1E88140C3E6CF`, Intel `8086:0a26`
+and a 1366×768 eDP panel. Next compare the inherited framebuffer, pipe, tile
+layout, fences and backing against fresh read-only evidence before selecting
+buffers. Neither Sandy Bridge nor Broadwell register sequences are qualified
+by that match. No new native presentation or recovery result is claimed.
+
 Updated: 2026-11-13. State: **Native desktop/input, bounded concurrent USB file work, duplicate-ID repair, completed-workload rerun refusal and speed/acceleration persistence physically accepted. Native brightness adjustment across 5–100%, bounded speaker/headphone audio playback and basic read-only CPU/fan telemetry physically accepted. Bounded parked battery sampling, attended AC transitions and observed alarm refresh/retirement and bounded battery/Text USB-image coexistence accepted. Short battery sampling and the bounded Home desktop session with five Text saves and three battery lifetimes, plus a three-minute continuous Home desktop capture and attended desktop AC unplug/reconnect with indicator updates, are physically accepted.**
 
 The [read-only internal SSD discovery trial](#native-cold-and-warm-discovery-return)

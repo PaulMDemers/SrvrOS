@@ -71,7 +71,7 @@ static uint32_t intel_display_test_hda_config(unsigned off) {
  case 0:return jf("joint-endpoint",hda_endpoints)?0xffffffff:0x160c8086;
  case 4:return 0x00100000|hda_command;
  case 8:return 0x04030009;
- case 0x2c:return 0x011b106b;
+ case 0x2c:return air71_fixture?0x011a106b:0x011b106b;
  case 0x10:return 0xc1610004;
  case 0x34:return 0x40;
  case 0x40:return 0x00030001;
@@ -184,7 +184,7 @@ static bool intel_display_test_ring_context(unsigned i,uint32_t *out) {
 }
 static bool intel_display_test_ring_reader(unsigned p,unsigned i,uint32_t *out) {
  ++ring_reader_calls;assert(wake_irq && hda_command==2 && ring_native.result.borrow.active);
- *out=(!p && !i)?0xd8000400u:0;
+ *out=(!p && !i)?(air71_fixture?0x98000400u:0xd8000400u):0;
  if(jf("ring-reader-read",ring_reader_calls))return false;
  if(jf("ring-reader-drift",ring_reader_calls))*out^=1;
  if(jf("ring-reader-time",ring_reader_calls))ticks+=150001;
@@ -240,6 +240,12 @@ int main(int argc,char **argv) {
  if(argc==2 && !strcmp(argv[1],"--wake-engine-entry-nonzero-disabled"))ring_ctl=0xf000;
 #endif
  if(argc==2 && (!strcmp(argv[1],"--wake-engine-ring-off") || !strcmp(argv[1],"--wake-engine-ring-zero")))ring_ctl=0;
+#ifdef SRVROS_AIR71_RING_ENTRY
+ if(argc==3 && !strcmp(argv[1],"--air71-backing")) {
+  engine_mode="report";ring_fixture_air=true;
+  if(getenv("TEST_AIR71_DISABLED")){ring_fixture_disabled=true;ring_ctl=0;}
+ }
+#endif
  int code=original_display_fixture_main(argc,argv);churn_stack();
  if(joint.entry)assert(joint.wake && joint.snapshot);
  if(joint.scope.object) {
@@ -253,7 +259,7 @@ int main(int argc,char **argv) {
   if(r->borrow.object)assert(r->borrow.object==&r->borrow);
   if(r->uncertain)assert(joint.scope.gpu->pinned && !display_access_allowed());
  }
- if(!strcmp(engine_mode,"report")) {
+ if(!strcmp(engine_mode,"report") && !air71_fixture) {
 #if defined(SRVROS_INTEL_RING_ENTRY) || defined(SRVROS_INTEL_RING_RESET)
   unsigned expected=ring_fixture_disabled?0:1;
 #else

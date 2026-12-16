@@ -6,7 +6,7 @@
 
 struct fake {
     struct intel_capture_identity id;
-    unsigned identities,maps,unmaps,reads,clocks;
+    unsigned identities,maps,unmaps,reads,clocks,timing;
     int fail_map,fail_unmap,change_identity;
     uint32_t bad_offset;
     bool well_off,well_changes,register_changes,frozen,backwards,rewind_start,rewind_sample;
@@ -46,10 +46,19 @@ static bool read(void *p,uint32_t off,uint32_t *value) {
         *value=f->well_off?0:0xc0000000;
         if(f->well_changes && f->reads>50)*value^=0x80000000;
     }
-    if(off==0x6001c)*value=(1439u<<16)|899;
+    if(off==0x6001c)*value=f->id.subsystem==0x011a106b ? (1365u<<16)|767 : (1439u<<16)|899;
     if(off==0x70180)*value=0x98000000;
-    if(off==0x70188)*value=6144;
+    if(off==0x70188)*value=f->id.subsystem==0x011a106b ? 5632 : 6144;
     if(off==0x70000 || off==0x70040)*value=(uint32_t)f->time;
+    if(f->timing) {
+        if(off==0x70180)*value=0x98000400;
+        if(off==0x6f00c || off==0x6f010)*value=0x031f02ff;
+        if(off==0x70000)*value=f->timing==4?800:768;
+        if(off==0x70040) {
+            uint32_t frame=(uint32_t)(f->time/(f->timing==5?10000:16667));
+            *value=f->timing==2?0:f->timing==3?frame*2:frame+UINT32_MAX-3;
+        }
+    }
     if(off==f->bad_offset)*value=UINT32_MAX;
     if(f->register_changes && off==0x70188 && f->time>20000)*value+=64;
     return true;
@@ -63,7 +72,65 @@ static const struct intel_capture_fb fb={0xb0000000,1440,900,6144,32,1,8,16,8,8,
 static bool run(struct fake *f,const struct intel_capture_fb *frame,struct intel_capture_result *r) {
     return intel_display_capture(r,frame,&(struct intel_capture_io){f,identify,map,unmap,read,now});
 }
-int main(void) {
+#define PLAIN "srvros.storage=ram srvros.workspace-volume=6ada85bb srvros.desktop-release=0123456789abcdef srvros.capture=intel-display srvros.capture-failure=reboot"
+static void air71(const char *recipe) {
+    struct intel_capture_result r;
+    for(unsigned n=0;n<=14;n++) {
+        struct fake f=fresh();f.id.subsystem=0x011a106b;
+        struct intel_capture_fb panel={0xb0000000,1366,768,5632,32,1,8,16,8,8,8,0};
+        const char *line=recipe;
+        switch(n) {
+        case 1: assert(!run(&f,&panel,&r) && !f.maps && !f.reads);continue;
+        case 2: line=PLAIN " srvros.intel-backing=read-only";break;
+        case 3: line="srvros.capture=intel-display srvros.capture-failure=reboot";break;
+        case 4: f.id.firmware_match=0;break;
+        case 5: f.id.bar[0]+=0x1000000;break;
+        case 6: f.id.bar[2]+=0x10000000;break;
+        case 7: panel.width++;break;
+        case 8: panel.height++;break;
+        case 9: panel.pitch=6144;break;
+        case 10: panel.physical++;break;
+        case 11: panel.physical=0xbffff000;break;
+        case 12: panel.physical=0xaffff000;break;
+        case 13: f.id.subsystem=0x0119106b;break;
+        case 14: panel.red_shift=0;break;
+        }
+        bool ok=intel_display_capture_boot(&r,&panel,&(struct intel_capture_io){&f,identify,map,unmap,read,now},line);
+        if(n) assert(!ok && !f.maps && !f.reads);
+        else assert(ok && f.maps==9 && f.unmaps==9 && !r.retained && r.linear_relation==1 &&
+                    r.sample[0].reads==58 && r.sample[1].reads==58);
+    }
+}
+int main(int argc,char **argv) {
+    if(argc==3 && !strcmp(argv[1],"air71-scanout")) {
+        struct fake model=fresh();
+        model.id.subsystem=0x011a106b;
+        struct intel_capture_fb panel={0xb0000000,1366,768,5632,32,1,8,16,8,8,8,0};
+        struct intel_capture_result result;
+        if(!intel_display_capture_boot(&result,&panel,&(struct intel_capture_io){
+                &model,identify,map,unmap,read,now},argv[2])) {
+            assert(!model.maps && !model.reads);
+            return 1;
+        }
+        assert(model.maps==9 && model.unmaps==9 && !result.retained);
+        return result.air71_recipe==AIR71_EFI_SCANOUT ? 0 : 1;
+    }
+    air71(argc==2 ? argv[1] : PLAIN);
+    if(argc==2 && strstr(argv[1],"gt-bootstrap-ring-check-v1")) {
+        for(unsigned mode=1;mode<=5;mode++) {
+            struct fake model=fresh();
+            model.id.subsystem=0x011a106b;
+            model.timing=mode;
+            struct intel_capture_fb panel={0xb0000000,1366,768,5632,32,1,8,16,8,8,8,0};
+            struct intel_capture_result capture;
+            struct intel_air71_timing timing;
+            bool ok=intel_display_capture_timed(&capture,&panel,
+                &(struct intel_capture_io){&model,identify,map,unmap,read,now},argv[1],&timing);
+            assert(ok==(mode==1) && model.maps==9 && model.unmaps==9 && !capture.retained);
+            if(ok)assert(timing.edges==5 && timing.frame[4]-timing.frame[0]==4 &&
+                         timing.frame[4]<timing.frame[0] && timing.timestamp[4]-timing.timestamp[0]>=66600);
+        }
+    }
     struct fake f=fresh();struct intel_capture_result r;
     const struct intel_capture_fb retina={0xb0000000,2560,1600,10240,32,1,8,16,8,8,8,0};
     for(unsigned fault=0;fault<=10;fault++) {

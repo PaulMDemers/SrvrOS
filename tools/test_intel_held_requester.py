@@ -7,6 +7,55 @@ from hardware_desktop import needs_attention
 ADAPTER=Path('build/tests/intel-held-requester-adapter')
 def output():return subprocess.check_output([str(ADAPTER),'--wake-engine-report'],text=True,timeout=15)
 class HeldReceiptTests(unittest.TestCase):
+ def test_air71_held_requester(self):
+  from intel_gt_wake import wake_result
+  import os
+  cache=subprocess.check_output([str(Path('build/tests/intel-cache-probe')),'fresh-uc'],text=True)
+  handoff=subprocess.check_output([str(Path('build/tests/intel-handoff-probe')),'0'],text=True)
+  claim='intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'
+  checkpoint='intel-wake: preflight checkpoint saved\n'
+  loader='bootloader: Limine 11.4.1\n'
+  from hardware_boot import limine_config
+  from intel_display_capture import air71_trial_result
+  profile='ram-usb-v1-intel-held-requester-laptop-probe-6ada85bb-auto-return'
+  command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+  args=[str(ADAPTER),'--air71-backing',command]
+  for flag in ('TEST_NO_HANDOFF','TEST_BAD_NVS','TEST_AIR71_PTE_DRIFT'):
+   refused=subprocess.check_output(args,env={**os.environ,flag:'1'},text=True)
+   self.assertEqual(wake_result(refused)['summary']['attempts'],0)
+  prefix=loader+cache+claim+handoff
+  text=prefix+subprocess.check_output(args,text=True)
+  pre=text.partition(checkpoint)[0]+'workspace-log: snapshot=session-a.log\n'
+  def collect(log,checkpoint=pre):
+   data={'boot.log':('cmdline: '+command).encode(),'session-a.log':checkpoint.encode(),
+    'exit.log':(log+'laptop-capture: completed='+('NO' if 'enabled=16 ' in log else 'yes')+'\n').encode()}
+   return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,wake=True,engines=True,completion_audit=True,takeover=True,prepare=True,held_requester=True)
+  proof=collect(text)
+  self.assertEqual(proof['wake']['summary']['retired'],13)
+  self.assertEqual(proof['completion']['summary']['reads'],92)
+  self.assertFalse(proof['completion']['reader_retirement'])
+  self.assertTrue(proof['observation_complete'] and proof['wake']['native_wake_complete'])
+  self.assertFalse(proof['wake']['hardware_ownership'] or proof['wake']['physical_tearfree'])
+  self.assertTrue(proof['takeover']['quiescent_observed'])
+  enabled=prefix+subprocess.check_output(args,env={**os.environ,'TEST_AIR71_ENABLED':'1'},text=True)
+  busy=collect(enabled)
+  self.assertFalse(busy['observation_complete'])
+  self.assertEqual(busy['completion']['summary']['enabled'],16)
+  self.assertEqual(busy['prepare']['summary']['attempts'],0)
+  self.assertTrue(proof['prepare']['complete'])
+  self.assertEqual(proof['prepare']['summary']['writes'],10)
+  self.assertEqual(proof['prepare']['summary']['reset_writes'],0)
+  held=proof['held_requester']
+  self.assertTrue(held['native_complete'])
+  self.assertEqual(held['summary']['reads'],18)
+  self.assertEqual(proof['wake']['summary']['engine_reads'],248)
+  self.assertEqual([r['words'][3] for r in held['rows']],[0x011a106b]*2)
+  self.assertFalse(held['summary']['config_writes'] or held['dma_drained'])
+  with self.assertRaises(ValueError):
+   collect(text.replace(str(0x011a106b),str(0x011b106b),1))
+  for key in ('intel-prepare-summary:', 'intel-held-requester-summary:', 'intel-prepare-post-summary:'):
+   with self.subTest(key=key), self.assertRaises(ValueError):
+    collect(text.replace(key, 'missing:'))
  def test_complete_raw_capture_without_authority(self):
   r=held_result(output())
   self.assertTrue(r['complete']);self.assertFalse(r['native_complete'] or r['dma_drained'] or r['hardware_ownership'] or r['managed_range'] or r['physical_tearfree'])

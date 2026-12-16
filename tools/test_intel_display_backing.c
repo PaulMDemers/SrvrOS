@@ -20,6 +20,7 @@ static bool read(void *ctx,uint32_t off,uint32_t *v){
  else if(off>=0x100000 && off<0x100100){
   unsigned i=(off-0x100000)/8;uint64_t base=f->c.sample[1].pipe[0][4];uint64_t fence=i?0:((uint64_t)(5554176+base-4096+47)<<32)|base|1;
   if(watch_trial && !i)fence=((uint64_t)(8704*4096-4096+79)<<32)|1;
+  if(!i && f->c.after.subsystem==0x011a106b)fence=0x021ff02b00000001ull;
   if(f->change_fence && f->ptes)fence^=1;
   *v=(uint32_t)(fence>>((off&4)?32:0));
  } else if(off>=0x800000 && off<0x1000000){
@@ -34,7 +35,8 @@ static bool read(void *ctx,uint32_t off,uint32_t *v){
    if(i>=4000)pte=0;
    if(f->ptes>=3*f->limit && i+1==f->drift)pte^=1;
   }
-  if(f->change && f->ptes>=1356*3)pte+=4096;
+  if(f->c.after.subsystem==0x011a106b)pte=0x8c001001ull+4096ull*i;
+  if(f->change && f->ptes>=(f->c.after.subsystem==0x011a106b?1056:1356)*3)pte+=4096;
   *v=(uint32_t)(pte>>((off&4)?32:0));f->ptes++;
  }
  return true;
@@ -132,7 +134,44 @@ static void pro121_tests(void) {
   for(unsigned i=0;i<4128;i++)assert(!b.words[i]);
  }
 }
+static struct fake observer71(void){
+ struct fake f=fresh();
+ f.c.air71_recipe=AIR71_EFI;
+ f.c.after.subsystem=0x011a106b;
+ f.c.before=f.e.identity=f.c.after;
+ f.c.mapped=INTEL_CAPTURE_PAGES;
+ f.c.fb.width=1366;f.c.fb.height=768;f.c.fb.pitch=5632;
+ f.c.sample[0]=f.c.sample[1];
+ for(unsigned n=0;n<2;n++){
+  struct intel_capture_sample *s=&f.c.sample[n];
+  s->reads=58;s->source[0]=0x055502ff;
+  s->pipe[0][1]=10+n;s->pipe[0][2]=0x98000400;s->pipe[0][3]=5632;
+  const uint32_t trans[]={0x05db0555,0x031f02ff,0x031f02ff,0x82200000,0xc0000000};
+  memcpy(s->trans[3],trans,sizeof(trans));
+ }
+ const uint32_t config[]={0x16048086,0x2c1,0x8c000001,0x8b800001,0x90000001,0x2c1,0x8c000001,1};
+ memcpy(f.e.config,config,sizeof(config));
+ f.e.fb_pages=1056;f.e.fb_entry_length=4325376;
+ return f;
+}
+static void check_observer71(void){
+ struct fake f=observer71();
+ batched=false;
+ assert(run(&f) && result.count==1056 && result.fence_matches==1);
+ struct intel_backing_result scalar=result;
+ f=observer71();batched=true;
+ assert(run(&f) && f.batches==34 && f.maps==f.unmaps);
+ assert(result.count==scalar.count && !memcmp(result.pte,scalar.pte,sizeof(result.pte)));
+ f=observer71();f.c.air71_recipe=AIR71_EFI_WAKE;
+ assert(run(&f) && f.batches==34 && f.maps==f.unmaps);
+ f=observer71();f.c.air71_recipe=AIR71_EFI_RING;
+ assert(run(&f) && f.batches==34 && f.maps==f.unmaps);
+ f=observer71();f.change=true;assert(!run(&f) && !f.mapped);
+ f=observer71();f.c.air71_recipe=AIR71_FIRMWARE;assert(!run(&f) && !f.maps);
+ f=observer71();f.c.fb.pitch=6144;assert(!run(&f) && !f.maps);
+}
 int main(void){
+ check_observer71();
  pro121_tests();
  for(unsigned offset=0;offset<3;offset++) {
   struct intel_backing_result scalar;struct fake f=fresh();

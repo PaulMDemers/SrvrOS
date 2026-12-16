@@ -4,7 +4,11 @@ from pathlib import Path
 import re
 
 
-def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updates=None, desktop=False, trackpad=False, paced=False):
+def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updates=None, desktop=False, trackpad=False, paced=False, air71=False):
+    if air71 and (version != 3 or progress_updates != 64 or (desktop and not (paced and trackpad))):
+        raise ValueError("Air7,1 requires v3 scanout or the paced trackpad desktop")
+    pages = 1184 if air71 else 1484
+    digest = 0x838140d40161c1a5 if air71 else 0xf71421456a483ba5
     def fields(tag, strings=()):
         rows = [line for line in log.splitlines() if line.startswith(tag + ": ")]
         if not rows or len(set(rows)) != 1:
@@ -43,7 +47,7 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
                 and (state["ring"], state["disables"]) in ((1, 1), (2, 0))
                 and result["epoch"] == 1 + state["disables"]
                 and state["passes"] == state["reset"] == state["flip"] == 2
-                and state["verified"] == 3312 and state["measured"] == 1
+                and state["verified"] == 2 * (pages + 172) and state["measured"] == 1
                 and state["slot"] == state["expected"] == state["actual"] == 0):
             raise ValueError("Incomplete live preflight or presentation")
     updates = progress_updates or (39 if peer_steps else 31)
@@ -58,7 +62,7 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
         if readers != expected:
             raise ValueError("Incomplete display reader checks")
         if updates >= 59 and fields("intel-present-writer") != dict(
-                pages=1484, banks=2, traffic=2, witness=1, paired=0):
+                pages=pages, banks=2, traffic=2, witness=1, paired=0):
             raise ValueError("Incomplete display writer checks")
         if updates >= 61:
             banks = fields("intel-present-banks")
@@ -68,7 +72,7 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
     if not (0 < crc["original"] < 0xffffffff and 0 < crc["alternate"] < 0xffffffff
             and crc["original"] == crc["return"] != crc["alternate"]
             and scanout["stage"] == 9 and scanout["restored"] == 1
-            and scanout["digest"] == 0xf71421456a483ba5 and scanout["stores"] == 2968
+            and scanout["digest"] == digest and scanout["stores"] == 2 * pages
             and scanout["invalidations"] == 2 and scanout["forward"] == scanout["back"] == 3
             and scanout["frames"] >= 6 and 0 < scanout["us"] <= 1000000
             and result["epoch"] > 0 and result["surface"] == 0x10200000
@@ -77,11 +81,12 @@ def receipt(log, release, volume, version=1, peer_steps=False, *, progress_updat
         raise ValueError("Incomplete flip, image comparison or handback")
     if desktop:
         d = fields("intel-desktop")
+        image_tiles = pages - 128
         frames, sessions, tiles = d.get("frames", 0), d.get("sessions", 0), d.get("tiles", 0)
-        if (progress_updates != 64 or sessions != 1 or frames < 3 or not 2712 <= tiles <= 1356 * frames
+        if (progress_updates != 64 or sessions != 1 or frames < 3 or not 2 * image_tiles <= tiles <= image_tiles * frames
                 or fields("intel-desktop-process") != {"process_exited": 1}
                 or d != dict(v=1, step=9, sessions=1, frames=frames, retired=frames+1,
-                             tiles=tiles, stores=5936, invalidations=2, front=2, bound=0,
+                             tiles=tiles, stores=4 * pages, invalidations=2, front=2, bound=0,
                              active=0, fault=0, released=1)):
             raise ValueError("Incomplete desktop rotation or handback")
         if trackpad:
@@ -124,8 +129,10 @@ if __name__ == "__main__":
     if not version.startswith((boot.AIR_SCANOUT, boot.AIR_PRESENT, boot.AIR_PROGRESS)):
         parser.error("Expected a scanout stage")
     volume = boot.LAPTOP_PROBE_RE.fullmatch(version)[1]
+    from air71_service import EFI_HASH
+    air71 = manifest["sha256"].get(boot.AIR_HANDOFF) == EFI_HASH
     print("Saved scanout receipt matches", args.release,
           receipt(args.exit_log.read_text(errors="replace"), args.release, volume, manifest["native_scanout_version"],
                   manifest.get("peer_steps_version") == 1, progress_updates=manifest.get("progress_updates"),
                   desktop=version.startswith(boot.AIR_DESKTOP), trackpad=version.startswith(boot.AIR_DESKTOP_INPUT),
-                  paced=version.startswith(boot.AIR_DESKTOP_PACED)))
+                  paced=version.startswith(boot.AIR_DESKTOP_PACED), air71=air71))

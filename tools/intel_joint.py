@@ -81,7 +81,7 @@ def hda_prefix(samples, reads):
     if left: raise ValueError('joint HDA excess reads')
 
 
-def hda_phase(line):
+def hda_phase(line, *, subsystem=0x011b106b):
     m = re.fullmatch(r'intel-joint-hda: v=1 p=([0-3]) e=([0-9,]+) d=([0-9,]+) b=([A-Za-z0-9+/]+={0,2})', line)
     if not m:
         raise ValueError('joint HDA row')
@@ -106,7 +106,7 @@ def hda_phase(line):
     if p['complete']:
         if p['reason'] or p['retained'] or p['maps'] != 1 or p['retired'] != 1 or p['samples'] != 2 or not 0 < p['begin'] < p['end'] <= p['begin'] + 200000 or not p['begin'] <= p['last'] <= p['end']:
             raise ValueError('joint HDA completion')
-        if e['id'] != 0x160c8086 or e['class_rev'] != 0x04030009 or e['subsystem'] != 0x011b106b or e['command'] not in (2, 6) or e['state'] != 1 or not e['flags'] & 1 or e['pm'] & 3 or e['bar'] != 0xc1610004 or e['bar_high'] or not e['reserved']:
+        if e['id'] != 0x160c8086 or e['class_rev'] != 0x04030009 or e['subsystem'] != subsystem or e['command'] not in (2, 6) or e['state'] != 1 or not e['flags'] & 1 or e['pm'] & 3 or e['bar'] != 0xc1610004 or e['bar_high'] or not e['reserved']:
             raise ValueError('joint HDA endpoint')
         streams = samples[0]['streams']
         if not 1 <= streams <= 8 or samples[1]['streams'] != streams or p['reads'] != 2 * (11 + 6 * streams):
@@ -132,11 +132,11 @@ def hda_phase(line):
     return dict(index=int(m[1]), endpoint=e, summary=p, samples=samples, quiet=quiet)
 
 
-def joint_capture(text):
+def joint_capture(text, *, subsystem=0x011b106b):
     summaries = []; phases = []; order = []
     for line in text.splitlines():
         if line.startswith('intel-joint-hda:'):
-            p = hda_phase(line); phases.append(p); order.append(('p', p['index']))
+            p = hda_phase(line, subsystem=subsystem); phases.append(p); order.append(('p', p['index']))
         elif line.startswith('intel-joint-summary:'):
             summaries.append(fields(line, 'intel-joint-summary', SUMMARY)); order.append(('s',))
         elif line.startswith('intel-joint-'):
@@ -199,12 +199,20 @@ def claim_capture(text):
 
 
 def joint_result(text):
-    r = joint_capture(text)
-    if not r: return None
-    from intel_engine_rehold import rehold_result
     from intel_gt_wake import wake_result
+    from intel_engine_rehold import rehold_result
+    subsystem = 0x011b106b
+    if 'intel-joint-' not in text: return None
+    wake = wake_result(text)
+    if wake and wake['summary']['v'] in (20, 21):
+        from intel_display_capture import capture_result
+        display = capture_result(text)
+        if display and 'air71_layout' in display:
+            subsystem = 0x011a106b
+    r = joint_capture(text, subsystem=subsystem)
+    if not r: return None
     from intel_held_interval import interval_capture
-    wake = wake_result(text); held = rehold_result(text); claim = claim_capture(text)
+    held = rehold_result(text); claim = claim_capture(text)
     if not wake or wake['summary']['v'] not in (20,21,23,26,27) or not held: raise ValueError('joint image/source graph')
     s = r['summary']; w = wake['summary']; h = held['summary']; c = claim['summary']; opening = interval_capture(text)
     if not opening: raise ValueError('joint opening coverage')

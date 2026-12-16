@@ -19,5 +19,6 @@ struct intel_gt_preflight_io {
     uint64_t (*now)(void *);
 };
 bool intel_gt_preflight(struct intel_gt_preflight_result *,const struct intel_gt_preflight_io *);
+bool intel_gt_preflight_air61(struct intel_gt_preflight_result *,const struct intel_gt_preflight_io *);
 bool intel_gt_preflight_probe_report(void);
 #endif

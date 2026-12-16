@@ -9,6 +9,53 @@ SHUT='shut-read shut-float shut-start shut-enabled shut-disabled-geometry shut-m
 def adapter(mode='report'):
  return subprocess.check_output([str(ROOT/'build/tests/intel-bcs-shutdown-adapter'),'--wake-engine-'+mode],text=True)
 class BcsShutdownTests(unittest.TestCase):
+ def test_air71_bcs_reset(self):
+  from intel_gt_wake import wake_result
+  import os
+  cache=subprocess.check_output([str(ROOT/'build/tests/intel-cache-probe'),'fresh-uc'],text=True)
+  handoff=subprocess.check_output([str(ROOT/'build/tests/intel-handoff-probe'),'0'],text=True)
+  claim='intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'
+  checkpoint='intel-wake: preflight checkpoint saved\n'
+  loader='bootloader: Limine 11.4.1\n'
+  from hardware_boot import limine_config
+  from intel_display_capture import air71_trial_result
+  profile='ram-usb-v1-intel-bcs-shutdown-laptop-probe-6ada85bb-auto-return'
+  command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+  args=[str(ROOT/'build/tests/intel-bcs-shutdown-adapter'),'--air71-backing',command]
+  for flag in ('TEST_NO_HANDOFF','TEST_BAD_NVS','TEST_AIR71_PTE_DRIFT'):
+   refused=subprocess.check_output(args,env={**os.environ,flag:'1'},text=True)
+   self.assertEqual(wake_result(refused)['summary']['attempts'],0)
+  text=loader+cache+claim+handoff+subprocess.check_output(args,text=True)
+  pre=text.partition(checkpoint)[0]+'workspace-log: snapshot=session-a.log\n'
+  def collect(log,checkpoint=pre,done="yes"):
+   data={'boot.log':('cmdline: '+command).encode(),'session-a.log':checkpoint.encode(),
+         'exit.log':(log+'laptop-capture: completed='+done+'\n').encode()}
+   return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,wake=True,engines=True,completion_audit=True,bcs_reset=True)
+  enabled=loader+cache+claim+handoff+subprocess.check_output(args,env={**os.environ,'TEST_AIR71_ENABLED':'1'},text=True)
+  refused=collect(enabled,enabled.partition(checkpoint)[0]+'workspace-log: snapshot=session-a.log\n','NO')
+  self.assertFalse(refused['observation_complete'])
+  self.assertFalse(refused['wake']['native_wake_complete'])
+  wake=refused['wake']['summary']
+  self.assertTrue(wake['closed'] and wake['released'] and not wake['retained'])
+  self.assertEqual((wake['maps'],wake['retired'],wake['writes']),(13,13,3))
+  self.assertEqual(refused['completion']['summary']['enabled'],16)
+  self.assertEqual(refused['bcs_reset']['summary']['attempts'],0)
+  self.assertEqual(refused['bcs_reset']['summary']['reset_attempts'],0)
+  proof=collect(text)
+  self.assertTrue(proof['bcs_reset']['native_complete'])
+  self.assertEqual(proof['bcs_reset']['summary']['reset_acks'],2)
+  self.assertEqual(proof['disabled_entry']['summary']['attempts'],0)
+  self.assertEqual(proof['wake']['summary']['engine_reads'],216)
+  for old,new in [('reset_acks=2','reset_acks=1'),('cancelled=1','cancelled=0'),('intel-bcs-shutdown-summary:', 'missing:')]:
+   with self.assertRaises(ValueError):collect(text.replace(old,new))
+  self.assertEqual(proof['wake']['summary']['retired'],13)
+  self.assertEqual(proof['completion']['summary']['reads'],92)
+  self.assertFalse(proof['completion']['reader_retirement'])
+  self.assertTrue(proof['observation_complete'] and proof['wake']['native_wake_complete'])
+  self.assertFalse(proof['wake']['hardware_ownership'] or proof['wake']['physical_tearfree'])
+  with self.assertRaises(ValueError):collect(text,'')
+  for bad in (text.replace('intel-completion-summary:', 'missing:'),text.replace('engine_writes=0','engine_writes=1'),text.replace('intel-wake-summary: v=12','intel-wake-summary: v=1'),text.replace('srvros.intel-firmware=read-only ',''),text.replace(checkpoint,'')):
+   with self.assertRaises(ValueError):collect(bad)
  def test_all_old_faults_still_contained(self):
   for mode in MODES:
    with self.subTest(mode=mode):

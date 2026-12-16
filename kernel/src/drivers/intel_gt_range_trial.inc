@@ -10,14 +10,30 @@
 #else
 #define GT_RANGE_WORDS (GT_RANGE_TAIL + 1)
 #endif
+#ifdef SRVROS_AIR71_SCANOUT
+#if !defined(SRVROS_AIR71_EFI_WAKE) || !defined(SRVROS_INTEL_GT_PRESENT) || \
+    (defined(SRVROS_AIR_DESKTOP) != defined(SRVROS_AIR71_HOME)) || \
+    (defined(SRVROS_AIR71_HOME) && defined(SRVROS_AIR71_DESKTOP_TRIAL)) || \
+    (defined(SRVROS_INTEL_GT_DESKTOP) != (defined(SRVROS_AIR71_DESKTOP_TRIAL) || defined(SRVROS_AIR71_HOME)))
+#error Air71 scanout requires the dedicated early presentation profile
+#endif
+#define GT_RANGE_FIRST 1056u
+#define GT_SCANOUT_PAGES AIR71_OBSERVER_PAGES
+#define GT_SCANOUT_FENCE 0x021ff02b00000001ull
+#define gt_observe_peers intel_peer_pci_observe_air71
+#else
 #define GT_RANGE_FIRST 1356u
+#define GT_SCANOUT_PAGES AIR_BOOT_SCANOUT_PAGES
+#define GT_SCANOUT_FENCE 0x021ff02f00000001ull
+#define gt_observe_peers intel_peer_pci_observe
+#endif
 #define GT_RANGE_CANDIDATE 8704u
 #if defined(SRVROS_INTEL_GT_ENTRY_CHECK) || defined(SRVROS_INTEL_GT_PRESENT)
 #include <srvros/intel_bdw_blitter.h>
 #include <srvros/intel_bdw_render.h>
 /* Keep the original range and the prospective scanout vector separate
  * from the live post-reset sample, which requires a reset epoch. */
-#define GT_RANGE_CAPACITY (GT_RANGE_WORDS + 1 + BDW_BLITTER_GLOBAL_PAGES + BDW_RENDER_PAGES + AIR_BOOT_SCANOUT_PAGES)
+#define GT_RANGE_CAPACITY (GT_RANGE_WORDS + 1 + BDW_BLITTER_GLOBAL_PAGES + BDW_RENDER_PAGES + GT_SCANOUT_PAGES)
 #else
 #define GT_RANGE_CAPACITY GT_RANGE_WORDS
 #endif
@@ -496,7 +512,18 @@ static bool gt_slot_return(void) {
 #endif
     !bootstrap_guard() || !bootstrap_tick())return false;
 #ifdef SRVROS_INTEL_GT_FLUSH
- if(!slot_queue_boundary(1) || !slot_boot_page_reopened() || !command_slots_sample(2) ||
+#ifdef SRVROS_AIR71_SCANOUT
+ if(!native_return_note(6,"Checking queues"))return false;
+#endif
+ if(!slot_queue_boundary(1))return false;
+#ifdef SRVROS_AIR71_SCANOUT
+ if(!native_return_note(7,"Checking boot mappings"))return false;
+#endif
+ if(!slot_boot_page_reopened())return false;
+#ifdef SRVROS_AIR71_SCANOUT
+ if(!native_return_note(10,"Checking command slots"))return false;
+#endif
+ if(!command_slots_sample(2) ||
     !slot_verify_reopened() || slot_backing.checks!=2 || !independent_backing(1,false) || !bootstrap_tick())return false;
  struct vmm_alias_inventory inventory;
  struct vmm_unmapped_detail detail={0};
@@ -534,7 +561,7 @@ static bool gt_range_capture(unsigned phase) {
   backing.offset || backing.count!=GT_RANGE_FIRST || !backing.tiled ||
   backing.bytes!=GT_RANGE_FIRST*4096ull || backing.ggtt_bytes!=0x800000 ||
   window_result.aperture_bytes!=0x10000000 ||
-  backing.sample[1].fence[0]!=0x021ff02f00000001ull ||
+  backing.sample[1].fence[0]!=GT_SCANOUT_FENCE ||
   !bootstrap_tick())return false;
  for(unsigned i=1;i<INTEL_BACKING_FENCES;i++)if(backing.sample[1].fence[i])return false;
  gt_range.begin[phase]=gt_bootstrap_native.last;
