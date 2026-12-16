@@ -3882,7 +3882,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
     def test_pro112_series_and_sample_are_separate(self):
-        for profile, token in (("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
+        for profile, token in (("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
             image = "pro112-" + profile + "/srvros.elf"
             for name in ("limine-binary/BOOTX64.EFI", image, "initramfs.tar"):
                 path = self.root / "build" / name

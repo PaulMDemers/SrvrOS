@@ -15,7 +15,11 @@
 #define ENABLE (1u << 31)
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 static const unsigned pages[] = {0x45000,0x6f000,0x7f000,0x60000,0x61000,0x62000,
-                                 0x70000,0x71000,0x72000,0x100000};
+                                 0x70000,0x71000,0x72000,0x100000,
+#ifdef SRVROS_PRO112_ROUTE
+                                 0x41000,0x64000,0x68000,0x69000,
+#endif
+};
 static const unsigned plane_regs[] = {0x180,0x184,0x188,0x19c,0x1a4,0x1ac,0x080,0x084};
 struct snapshot {
     uint32_t well[4], ddi, conf, htotal, vtotal, vblank, source, plane[8];
@@ -151,6 +155,9 @@ static const char *map_until(struct observation *o,unsigned limit) {
 }
 
 #include "pro112_ggtt.inc"
+#ifdef SRVROS_PRO112_ROUTE
+#include "pro112_route.inc"
+#endif
 #ifdef SRVROS_PRO112_BIND
 #include "pro112_bind.inc"
 #ifdef SRVROS_PRO112_GT
@@ -239,9 +246,19 @@ bool pro112_display_boot(const struct limine_framebuffer_response *r,const struc
     struct observation o={.gpu=pci_find_by_class(3,0),.cr3=vmm_kernel_address_space()};
     const struct limine_framebuffer *fb=r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
     const char *status=observe(&o,fb,mem);
+#ifdef SRVROS_PRO112_ROUTE
+    struct display_resource_snapshot routes[2]={0};
+    bool initial=route112_capture(&o,&routes[0]);
+#endif
     struct ggtt_audit audit={0};
     const char *result=o.complete ? audit_ggtt(&o,mem,&audit) : "display";
+#ifdef SRVROS_PRO112_ROUTE
+    if (initial && audit.passes==2 && audit.runs) route112_capture(&o,&routes[1]);
+#endif
     bool clean=!o.mapped || retire(&o);
+#ifdef SRVROS_PRO112_ROUTE
+    route112_report(routes,clean);
+#endif
     report(&o,clean ? status : "retirement");
     report_ggtt(&audit,clean ? result : "retirement");
 #ifdef SRVROS_PRO112_BIND

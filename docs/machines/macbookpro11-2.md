@@ -974,6 +974,17 @@ existing eDP/plane/cursor values. Require an independent boot to confirm
 a candidate profile. No forcewake request, engine reads, display writes,
 GPU memory grant or route changes. Keep Ubuntu and recovery intact.
 
+Build `make test-pro112-display build/pro112-route/srvros.elf`. Qualify
+`SRVROS_PRO112_ROUTE=1 tools/trial qualify retina --uuid 0e535900`
+and verify the private ELF digest. Use the internal panel only and
+keep the native configuration fixed across independent one-shot boots.
+Expect two complete 26-word samples, unchanged power wells, 526 retired
+display/GGTT mappings and the full unattended OpRegion and RAM evidence.
+Run `python3 tools/pro112_route.py SESSION` for a candidate, then
+`python3 tools/pro112_route.py SESSION --compare SECOND_SESSION`.
+Check distinct recorded boot IDs and matching release separately. Reject
+drift without adding masks or inferring ownership.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
