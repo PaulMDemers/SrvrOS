@@ -1972,6 +1972,24 @@ confirms 161 and 155. Count these transmissions in `home_checks`, even
 if the setting changes to the packet channel by the next frame. A
 blocked proposal at check 6 never counts as a successful transmission.
 
+For builds with `link_leave_reason`, allow up to 100 ms of receive
+service after the matching BSSID readback, within the existing two
+second exchange limit. Stop early on a peer EAPOL frame matching the
+shared WPA2 message 1 format. Check `m1 <= eapol <= delivered`. A count
+of zero is allowed for the association trial. No credentials, nonces or
+key material are stored in the log and no key response is sent.
+
+When associated, request disassociation with reason 8. If STA proposes
+a departure frame, require subtype 0xa0 with reason 8 or 0xc0 with
+reason 3 per the pinned STA proto/802.11.h. Require 26 bytes after the
+hardware header and `peer_mask=3` (destination and BSSID both match).
+Recheck channel and descriptor before publication. Keep a rejected
+frame parked through rollback and fail the trial. After a transmitted
+departure, allow at most 200 service polls over 20 ms for STA to unmap
+and free it before retuning. Require `released=1`. A free during teardown
+alone cannot satisfy this check. With no proposed departure, expect
+zero reason, peer mask, drain polls and release flag.
+
 Require valid, successful peer authentication and association responses,
 a matching STA GET_BSSID and a disconnected readback after cancellation.
 Require `link_stage=7`, `check=8`, equal queued, published, finished,

@@ -33,6 +33,12 @@ bool wpa2_hs_start(struct wpa2_handshake *s,const struct wpa2_hs_peer *p,const u
  for(unsigned i=0;i<32;i++){s->pmk[i]=pmk[i];s->snonce[i]=sn[i];}return true;
 }
 static bool envelope(const uint8_t *p,size_t n){return p && n>=99 && n<=1123 && (p[0]==1 || p[0]==2) && p[1]==3 && be16(p+2)==n-4 && p[4]==2 && be16(p+7)==16 && be16(p+97)==n-99;}
+static bool m1_fields(const uint8_t *p,size_t n){
+ static const uint8_t pmkid_type[]={221,20,0,15,172,4};
+ return be16(p+5)==0x008a && be64(p+9)!=UINT64_MAX && zero(p+49,48) &&
+  (n==99 || (n==121 && equal(p+99,pmkid_type,sizeof pmkid_type)));
+}
+bool wpa2_hs_m1_valid(const uint8_t *p,size_t n){return envelope(p,n) && m1_fields(p,n);}
 static bool keydata(struct wpa2_handshake *s,size_t n){
  bool rsn=false,gtk=false;
  for(size_t pos=0;pos<n;){
@@ -58,9 +64,7 @@ bool wpa2_hs_receive(struct wpa2_handshake *s,uint64_t g,const uint8_t src[6],co
  if(!same(s,g) || (src && overlaps(s,sizeof *s,src,6)) || (dst && overlaps(s,sizeof *s,dst,6)) || (p && overlaps(s,sizeof *s,p,n)))return false;
  if(!src || !dst || !equal(src,s->peer.aa,6) || !equal(dst,s->peer.spa,6) || !envelope(p,n)){s->last_rx=WPA2_HS_RX_ENVELOPE;return fail(s);}
  if(s->phase==WPA2_HS_M1){
-  static const uint8_t pmkid_type[]={221,20,0,15,172,4};
-  if(be16(p+5)!=0x008a || be64(p+9)==UINT64_MAX || !zero(p+49,48) ||
-   (n!=99 && (n!=121 || !equal(p+99,pmkid_type,sizeof pmkid_type)))){s->last_rx=WPA2_HS_RX_M1_FIELDS;return fail(s);}
+  if(!m1_fields(p,n)){s->last_rx=WPA2_HS_RX_M1_FIELDS;return fail(s);}
   if(!wpa2_ccmp_ptk(s->pmk,s->peer.aa,s->peer.spa,p+17,s->snonce,s->ptk)){s->last_rx=WPA2_HS_RX_PTK;return fail(s);}
   for(unsigned i=0;i<32;i++)s->anonce[i]=p[17+i];
   scrub(s->pmk,sizeof s->pmk);s->version=p[0];s->replay=be64(p+9);s->phase=WPA2_HS_M2_READY;s->last_rx=WPA2_HS_RX_ACCEPTED;return true;

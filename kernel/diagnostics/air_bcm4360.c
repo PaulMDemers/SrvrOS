@@ -228,7 +228,7 @@ static void attach(void) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
-            .link=association_mode?&link_result:NULL,.station_rsn=station_rsn_valid,
+            .link=association_mode?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
             .probe=probe_once_mode?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold?&proposal:NULL,.join=tx_hold?live_join.request:NULL,
             .prepare_peer=passive?prepare_live_peer:NULL,
@@ -359,7 +359,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
                     l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave &&
-                    l->queued==total && l->published==total && l->freed==total &&
+                    l->queued==total && l->published==total && l->finished==total && l->freed==total &&
+                    (!l->leave || l->leave_released) &&
                     l->probes+l->auth+l->assoc+l->leave==total;
                 phase=passed?"associated":"association-incomplete";
             } else phase=passed?"probe-reply":"probe-incomplete";
@@ -489,6 +490,8 @@ void air_bcm4360_result(void) {
                             U(l->startup_spec),U(l->startup_error),U(l->home_checks));
                         console_printf("air-bcm4360: link_auth_format=%u auth_check=%u blocked_stage=%u\n",
                             U(l->auth_format),U(l->auth_check),U(l->blocked_stage));
+                        console_printf("air-bcm4360: link_leave_reason=%u peer_mask=%u drain_polls=%u released=%u listen_polls=%u m1=%u\n",
+                            U(l->leave_reason),U(l->leave_peer),U(l->leave_polls),U(l->leave_released),U(l->listen_polls),U(l->m1));
                         console_printf("air-bcm4360: link_auth_reply=%u status=%u assoc_reply=%u status=%u read_error=%x associated=%u disconnected=%u\n",
                             U(l->auth_reply),U(l->auth_status),U(l->assoc_reply),U(l->assoc_status),U(l->read_error),U(l->associated),U(l->disconnected));
                         console_printf("air-bcm4360: link_services=%u tx_only=%u processed=%u callbacks=%u delivered=%u eapol=%u\n",

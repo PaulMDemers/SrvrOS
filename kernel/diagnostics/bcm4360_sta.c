@@ -623,7 +623,7 @@ void wl_txflowcontrol(void *wl,void *iface,bool active,int pri) {}
 void wl_set_monitor(void *wl,int enabled) { if(enabled)refuse(UNEXPECTED_IO,4); }
 void wl_monitor(void *wl,void *rx,void *pkt) { refuse(UNEXPECTED_IO,5); }
 /* This association-only client has no network provider or key owner.
- * Record only the presence of EAPOL from our peer and release the skb. */
+ * Check the peer and first-message shape without retaining any packet. */
 void wl_sendup(void *wl,void *iface,void *pkt,int count) {
     struct packet *p=pkt;
     struct buffer *b=owner(p);
@@ -633,7 +633,11 @@ void wl_sendup(void *wl,void *iface,void *pkt,int count) {
     const uint8_t *f=p->data+p->start;
     bus->link->delivered++;
     if(f[12]==0x88 && f[13]==0x8e && !osl_memcmp(f,bus->scan->station,6) &&
-       !osl_memcmp(f+6,bus->join+36,6))bus->link->eapol++;
+       !osl_memcmp(f+6,bus->join+36,6)) {
+        bus->link->eapol++;
+        if(bus->link->assoc_reply && !bus->link->assoc_status && bus->hold->phase==2 &&
+           bus->valid_m1 && bus->valid_m1(f+14,p->length-14))bus->link->m1++;
+    }
     osl_pktfree(NULL,p,false);
 }
 int wl_up(void *wl) {

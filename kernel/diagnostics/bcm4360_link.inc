@@ -57,6 +57,11 @@ static bool link_elements(const uint8_t *f,unsigned n,bool assoc) {
     return name && rsn==assoc;
 }
 
+/* STA 6.30 proto/802.11.h distinguishes leaving the ESS (deauth)
+ * from leaving the BSS (disassociation). Only our confirmed peer may
+ * receive a single departure during the explicit disconnect call. */
+enum { STA_DEAUTH_LEAVING=3, STA_DISASSOC_LEAVING=8 };
+
 /* Re-read the next descriptor after the guarded callback returns. The
  * pinned rev 42 STA uses a 128-byte D11 header on this management queue. */
 static bool link_frame(void) {
@@ -85,11 +90,16 @@ static bool link_frame(void) {
     l->kind=f[0];
     link_tx_header(f,false);
     if((f[1]&~8u) || (f[22]&15) || osl_memcmp(f+10,s->station,6))return false;
-    bool peer=!osl_memcmp(f+4,bus->join+36,6) && !osl_memcmp(f+16,bus->join+36,6);
+    bool addressed=!osl_memcmp(f+4,bus->join+36,6),bssid=!osl_memcmp(f+16,bus->join+36,6);
+    bool peer=addressed && bssid;
     l->check=5;
-    if(bus->hold->phase==3)
-        return peer && l->associated && !l->leave && (f[0]==0xa0 || f[0]==0xc0) &&
-            n==26 && link16(f+24)==3;
+    if(bus->hold->phase==3) {
+        l->leave_peer=addressed|(bssid<<1);
+        l->leave_reason=n==26 && (f[0]==0xa0 || f[0]==0xc0)?link16(f+24):0;
+        return peer && l->associated && l->stage==6 && !l->leave &&
+            ((f[0]==0xa0 && l->leave_reason==STA_DISASSOC_LEAVING) ||
+             (f[0]==0xc0 && l->leave_reason==STA_DEAUTH_LEAVING));
+    }
     if(bus->hold->phase!=2 || l->associated)return false;
     if(f[0]==0x40) {
         const uint8_t broadcast[6]={255,255,255,255,255,255};
@@ -115,7 +125,7 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     if(link_frame())return true;
     /* A rejected frame on an intact, idle queue can stay held while
      * STA cancels. A queue or mapping failure still ends service now. */
-    if(l->check!=5 || bus->hold->phase!=2)return false;
+    if(l->check!=5 || (bus->hold->phase!=2 && bus->hold->phase!=3))return false;
     l->blocked_stage=l->stage;
     return true;
 }
@@ -189,7 +199,6 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
         l->check=6;
         /* Keep the proposal parked and allow the normal cancellation
          * only when the guarded reads and queue checks succeeded. */
-        if(bus->hold->phase!=2)return false;
         l->blocked_stage=l->stage;
         return true;
     }
@@ -221,13 +230,42 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
     abandon_probe();
 }
 
+static bool link_service(volatile uint32_t *d) {
+    struct sta_link *l=bus->link;
+    struct sta_result *r=result;
+    l->mac=d[MAC_CTL];l->irq=d[MAC_IRQ];l->rx_irq=d[RX_IRQ];
+    r->rx_after=d[0x230/4];r->rx_error|=d[0x234/4]&0xf0000000;
+    if(r->rx_error || !reader_count(r->rx_after,&r->completed) ||
+       r->completed>MAX_CONSUMED || !live_queue(d))return false;
+    bool rx=r->completed>r->refilled && (l->irq&0x8000) && (l->rx_irq&0x10000);
+    if(rx || (l->irq&d[0x12c/4])) {
+        if(!l->associated)l->stage=2;
+        if(!replenish(d))return false;
+    }
+    return true;
+}
+
+/* Reader advance only proves DMA consumption. Service TX status while
+ * still on the peer channel, before allowing the original channel back.
+ * A missing release cannot pass, even if teardown later frees the packet. */
+static bool link_drain_leave(volatile uint32_t *d) {
+    struct sta_link *l=bus->link;
+    uint64_t start=bus->now();
+    while(l->freed<l->published && l->leave_polls<200 && bus->now()-start<20000) {
+        l->leave_polls++;
+        if(!link_service(d))return false;
+        if(l->freed<l->published && !bus->delay(100))return false;
+    }
+    l->leave_released=l->freed==l->published && bus->hold->unmaps==l->published;
+    return live_queue(d);
+}
+
 /* Service shared RX and TX status under the same interrupt guard.
  * Only a successful association response AND matching STA readback
  * establish the link. A timeout still proceeds to cancellation. */
 static bool link_exchange(volatile uint32_t *d,void *iface) {
     struct sta_link *l=bus->link;
     struct sta_probe *p=bus->probe;
-    struct sta_result *r=result;
     if(p->gate!=6 || !p->consumed)return true;
     /* This span is complete, still mapped and cannot be recycled until
      * the first DPC. Check it before letting STA reuse those buffers. */
@@ -237,16 +275,16 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
     l->stage=1;
     l->queued=l->published=l->finished=l->probes=1;
     step(24,"Checking Home association");
-    uint64_t start=bus->now();
+    uint64_t start=bus->now(),joined=0;
     for(;l->polls<20000 && bus->now()-start<2000000;l->polls++) {
-        l->mac=d[MAC_CTL];l->irq=d[MAC_IRQ];l->rx_irq=d[RX_IRQ];
-        r->rx_after=d[0x230/4];r->rx_error|=d[0x234/4]&0xf0000000;
-        if(r->rx_error || !reader_count(r->rx_after,&r->completed) ||
-           r->completed>MAX_CONSUMED || !live_queue(d))return false;
-        bool rx=r->completed>r->refilled && (l->irq&0x8000) && (l->rx_irq&0x10000);
-        if(rx || (l->irq&d[0x12c/4])) {
-            l->stage=2;
-            if(!replenish(d))return false;
+        if(!link_service(d))return false;
+        /* No timer-driven traffic after association. Give the AP at
+         * most 100 ms within the original deadline to start WPA2. */
+        if(l->associated) {
+            if(l->m1 || l->listen_polls>=1000 || bus->now()-joined>=100000)break;
+            l->listen_polls++;
+            if(!bus->delay(100))return false;
+            continue;
         }
         if(l->queued==l->published && !(l->polls&7)) {
             l->stage=3;
@@ -264,9 +302,9 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
             if(!guarded_query(d,iface,SCAN_GET_BSSID,peer,sizeof peer,&l->read_error))return false;
             if(!l->read_error) {
                 l->associated=!osl_memcmp(peer,bus->join+36,6);
-                break;
-            }
-            if(l->read_error!=(unsigned)SCAN_NOTASSOCIATED)break;
+                if(!l->associated || l->m1)break;
+                joined=bus->now();
+            } else if(l->read_error!=(unsigned)SCAN_NOTASSOCIATED)break;
         }
         if(l->auth_status || l->assoc_status)break;
         if(!bus->delay(100))return false;

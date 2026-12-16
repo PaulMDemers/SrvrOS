@@ -240,12 +240,13 @@ static bool hold_join(volatile uint32_t *d,void *iface) {
     h->phase=3;
     /* Cancel even when the driver accepted the command asynchronously.
      * A stale/no-link response is acceptable only with an idle readback. */
-    unsigned reason[3]={3,0,0};
+    unsigned reason[3]={bus->link && bus->link->associated?STA_DISASSOC_LEAVING:STA_DEAUTH_LEAVING,0,0};
     osl_memcpy(reason+1,bus->join+36,6);
     if(!guarded_query(d,iface,STA_CANCEL,reason,sizeof reason,&h->cancel) ||
        (h->cancel && h->cancel!=(unsigned)SCAN_NOTASSOCIATED))return false;
     if(bus->link && !bus->link->blocked_stage && bus->link->queued!=bus->link->published &&
        !link_publish(d,iface))return false;
+    if(bus->link && bus->link->leave && !link_drain_leave(d))return false;
     h->phase=4;
     unsigned ch[3]={0},home=r->channel;
     if(!scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return false;

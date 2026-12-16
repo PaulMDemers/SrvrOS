@@ -18,6 +18,8 @@ struct sta_link {
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;
     unsigned auth_format,auth_check,blocked_stage;
+    unsigned leave_reason,leave_peer,leave_polls,listen_polls,m1;
+    bool leave_released;
     unsigned peer_spec,probe_center,live_spec,spec_error,width,primary,channel_checks;
     unsigned startup_spec,startup_error,probe_spec,probe_bytes,tx_spec,tx_bytes;
     unsigned header_flags,home_checks;
@@ -74,6 +76,7 @@ struct sta_bus {
     struct sta_hold *hold;
     struct sta_probe *probe;
     struct sta_link *link;
+    bool (*valid_m1)(const uint8_t *,size_t);
     bool (*station_rsn)(const uint8_t *,unsigned);
     bool (*match_rsn)(const uint8_t *,unsigned);
     const uint8_t *join;

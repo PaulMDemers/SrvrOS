@@ -59,6 +59,10 @@ static bool parked_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwidepark";
     return !strncmp(scenario,prefix,sizeof prefix-1);
 }
+static bool departure_case(void) {
+    const char prefix[]="rxscanfocustxprobelinkleave";
+    return !strncmp(scenario,prefix,sizeof prefix-1) || IS("rxscanfocustxprobelinkvendorwideparkleave");
+}
 static unsigned spec_reads;
 static bool vendor_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendor";
@@ -112,7 +116,9 @@ static void link_device(uint32_t *regs) {
     assert(!servicing && l->published>=l->finished);
     static bool delayed;
     if(l->published==l->finished) {
-        if(!delayed || !l->tx_only)return;
+        if(l->associated && IS("rxscanfocustxprobelinkleavelate") && l->listen_polls==3) {
+            assert(proposal.phase==2 && !l->eapol);
+        } else if(!delayed || !l->tx_only)return;
         delayed=false;
     } else {
         uint32_t *q=regs+0x2c0/4;
@@ -121,7 +127,11 @@ static void link_device(uint32_t *regs) {
         assert(q[1]==tail && q[4]==(0x20000000|((tail-16)&65535)));
         q[1]=tail&65535;
         q[4]=0x20000000|q[1];
-        if(proposal.phase==3 || IS("rxscanfocustxprobelinksilent"))return;
+        if(proposal.phase==3) {
+            if(!IS("rxscanfocustxprobelinkleavetimeout"))regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+            return;
+        }
+        if(IS("rxscanfocustxprobelinksilent"))return;
         if(vendor_case() && l->kind==0x40) {
             regs[MAC_IRQ]=regs[0x12c/4]=0x80;
             return;
@@ -136,7 +146,8 @@ static void link_device(uint32_t *regs) {
     uint8_t *data=memory+(posted_rx[index%POSTED]-0x1000000);
     memset(data,0,2048);
     uint8_t *f=data+46;
-    if(l->kind==0xb0) {
+    if(l->associated)f[0]=8;
+    else if(l->kind==0xb0) {
         f[0]=0xb0;f[26]=2;
         if(IS("rxscanfocustxprobelinkdenied"))f[28]=13;
     } else {
@@ -495,7 +506,14 @@ static void propose_link(void *core,unsigned kind) {
         memcpy(f+30,AIR_HOME_SSID,AIR_HOME_SSID_SIZE);
         assert(mt76_rsn_station_ie(f+30+AIR_HOME_SSID_SIZE,22)==22);
         if(IS("rxscanfocustxprobelinkrsn"))f[n-3]^=1;
-    } else f[24]=3;
+    } else {
+        f[24]=kind==0xa0?8:3;
+        if(IS("rxscanfocustxprobelinkleavereason"))f[24]=3;
+        if(IS("rxscanfocustxprobelinkleavedeauthbad"))f[24]=8;
+        if(IS("rxscanfocustxprobelinkleavehigh"))f[25]=1;
+        if(IS("rxscanfocustxprobelinkleavepeer"))f[4]^=2;
+        if(IS("rxscanfocustxprobelinkleavebssid"))f[16]^=2;
+    }
     if(IS("rxscanfocustxprobelinkwrong"))f[4]^=1;
     if(IS("rxscanfocustxprobelinkdata"))f[0]=8;
     tx_mapping=osl_dma_map(core,bytes,n+128,1,outgoing,NULL);
@@ -528,7 +546,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             return 0;
         }
         if(cmd==52) {
-            assert(tx_case() && n==12 && *v==3 && !memcmp(v+1,live_join.peer.aa,6));
+            assert(tx_case() && n==12 && *v==(link_result.associated?8u:3u) && !memcmp(v+1,live_join.peer.aa,6));
             if(link_result.blocked_stage && vendor_case()) {
                 assert(outgoing && !link_result.auth && proposal.phase==3);
                 osl_dma_unmap(core,tx_mapping,outgoing->length,1);
@@ -537,7 +555,10 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
                 return 0;
             }
             if(link_case() && link_result.associated) {
-                if(IS("rxscanfocustxprobelinkleave"))propose_link(core,0xa0);
+                if(departure_case()) {
+                    bool deauth=IS("rxscanfocustxprobelinkleavedeauth") || IS("rxscanfocustxprobelinkleavedeauthbad");
+                    propose_link(core,deauth?0xc0:0xa0);
+                }
                 return 0;
             }
             return IS("rxscanfocustxcancel")?-1:IS("rxscanfocustxreturn")?0:-17;
@@ -552,6 +573,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
                     if(IS("rxscanfocustxprobelinkvendorwideretune") && spec_reads)v[0]=159;
                     if(IS("rxscanfocustxprobelinkvendorwidescan"))v[2]=161;
                 }
+                if(IS("rxscanfocustxprobelinkleaveaway") && proposal.phase==3)v[0]=149;
                 if(IS("rxscanfocustxprobelinkswap"))((uint32_t *)tx_mem[3])[6]+=4;
                 return 0;
             }
@@ -812,13 +834,18 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
     }
     if(linking) {
         regs[MAC_IRQ]=regs[RX_IRQ]=0;
-        if(vendor_case() && link_result.probes==1)propose_link(core,0x40);
+        if(proposal.phase==3) {
+            assert(link_result.leave && link_result.finished==link_result.freed && !outgoing);
+        } else if(vendor_case() && link_result.probes==1)propose_link(core,0x40);
         else if(!link_result.auth && !vendor_case())propose_link(core,0xb0);
         else if(link_result.auth_reply && !link_result.assoc)propose_link(core,0);
-        else if(link_result.assoc_reply) {
-            struct packet *pkt=osl_pktget(core,128);
+        else if(link_result.assoc_reply && (link_result.associated || !IS("rxscanfocustxprobelinkleavelate"))) {
+            struct packet *pkt=osl_pktget(core,14+99);
             uint8_t *f=osl_pktdata(core,pkt);
             memcpy(f,scan.station,6);memcpy(f+6,live_join.peer.aa,6);f[12]=0x88;f[13]=0x8e;
+            uint8_t *key=f+14;
+            key[0]=2;key[1]=3;key[3]=95;key[4]=2;key[6]=0x8a;key[8]=16;key[17]=1;
+            if(IS("rxscanfocustxprobelinkleavemalformed"))key[3]--;
             wl_sendup(NULL,NULL,pkt,1);
         }
     }
@@ -1191,7 +1218,9 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(link_case()) {
-        bool ok=IS("rxscanfocustxprobelinkvendorwidepark") || IS("rxscanfocustxprobelinkvendorwideparkraw") ||
+        bool ok=IS("rxscanfocustxprobelinkleavedeauth") || IS("rxscanfocustxprobelinkleavelate") ||
+            IS("rxscanfocustxprobelinkleavemalformed") || IS("rxscanfocustxprobelinkvendorwideparkleave") ||
+            IS("rxscanfocustxprobelinkvendorwidepark") || IS("rxscanfocustxprobelinkvendorwideparkraw") ||
             IS("rxscanfocustxprobelinkvendorwideparkswitch") || IS("rxscanfocustxprobelinkvendorwidesix") || IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
             IS("rxscanfocustxprobelinkvendor") || IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
         struct sta_link *l=&link_result;
@@ -1200,10 +1229,16 @@ int main(int argc,char **argv) {
         assert(passed==ok && retired && !maps && !bus && !held_buffer && !session_os && !(cfg[1]&MASTER));
         assert(probe_result.matching==1 && radio_result.stopped && radio_result.fenced);
         if(ok) {
-            assert(l->associated && l->disconnected && l->auth_reply && l->assoc_reply && l->callbacks==3u+vendor_case());
+            assert(l->associated && l->disconnected && l->auth_reply && l->assoc_reply && l->callbacks==3u+vendor_case()+departure_case());
             assert(l->auth_format==(vendor_case()?2u:1u) && l->auth_check==5 && !l->blocked_stage);
-            assert(l->eapol==1 && l->published==3u+vendor_case()+IS("rxscanfocustxprobelinkleave") && l->freed==l->published);
-            assert(l->tx_only==(vendor_case() || IS("rxscanfocustxprobelinksplit")) && l->services==3+l->tx_only);
+            assert(l->eapol==1 && l->published==3u+vendor_case()+departure_case() && l->freed==l->published);
+            assert(l->tx_only==departure_case()+(unsigned)(vendor_case() || IS("rxscanfocustxprobelinksplit")));
+            assert(l->services==3+l->tx_only+IS("rxscanfocustxprobelinkleavelate"));
+            assert(l->m1==!IS("rxscanfocustxprobelinkleavemalformed"));
+            if(IS("rxscanfocustxprobelinkleavemalformed"))assert(l->listen_polls>=990 && l->listen_polls<=1000);
+            if(IS("rxscanfocustxprobelinkleavelate"))assert(l->listen_polls==3);
+            assert(l->leave==departure_case() && l->leave_released==departure_case());
+            if(l->leave)assert(l->leave_peer==3 && l->leave_reason==(l->kind==0xc0?3:8) && l->leave_polls==1);
             assert(binding.ready && scan.policy_restored && networks.removed);
             assert(l->primary==161 && l->channel_checks==l->auth+l->assoc+l->leave);
             if(wide_case()) {
@@ -1211,11 +1246,20 @@ int main(int argc,char **argv) {
                     assert(radio_result.ring_count==6 && radio_result.ring_frees==6 && radio_result.ring_live==5);
                     assert(radio_result.ring_prior==1 && radio_result.ring_heads==15);
                 }
-                assert(l->home_checks==(parked_case()?IS("rxscanfocustxprobelinkvendorwideparkswitch")?1:2:0));
+                assert(l->home_checks==(parked_case()?IS("rxscanfocustxprobelinkvendorwideparkswitch")?1:2+l->leave:0));
                 assert(l->probe_spec==0xd0a1 && l->tx_spec==(IS("rxscanfocustxprobelinkvendorwideforty")?0xd99f:0xe39b));
-                assert(spec_reads==2 && l->peer_spec==0xe39b && l->probe_center==155);
+                assert(spec_reads==2+l->leave && l->peer_spec==0xe39b && l->probe_center==155);
                 assert(l->width==(IS("rxscanfocustxprobelinkvendorwideforty")?40:80));
             } else assert(!spec_reads && l->width==20);
+        } else if(departure_case()) {
+            assert(l->associated && l->disconnected && scan.policy_restored && radio_result.filter_restored);
+            assert(!radio_result.refused && !l->leave_released && l->freed==4 && proposal.phase==5);
+            if(IS("rxscanfocustxprobelinkleavetimeout")) {
+                assert(l->leave && l->published==4 && !l->blocked_stage && l->leave_polls==200);
+            } else {
+                assert(!l->leave && l->blocked_stage==6 && l->published==3 && l->finished==3);
+                assert(l->leave_peer==(IS("rxscanfocustxprobelinkleavepeer")?2u:IS("rxscanfocustxprobelinkleavebssid")?1u:3u));
+            }
         } else if(wide_case()) {
             assert(l->blocked_stage==4 && l->check==6 && l->auth_format==2);
             assert(l->published==2 && l->finished==2 && l->freed==3 && !l->auth);

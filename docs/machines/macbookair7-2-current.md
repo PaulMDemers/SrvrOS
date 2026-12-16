@@ -273,14 +273,28 @@ The authentication request stayed held. Cancellation and policy
 restoration succeeded, RX stopped, PCI was fenced and all 468 RX and
 three TX mappings retired. Ubuntu recovered wl.
 
-The next association trial samples the STA setting immediately before
-joining and checks the D11 packet channel against the successful probe,
-the selected peer and stable hardware readings. The startup setting
-alone cannot authorize transmission. No keys, IP traffic or ordinary
-Home integration yet. The branch keeps the tested `4c6372139` baseline
-and companion pins for comparison. Recheck USB logging after the
-filesystem and mount changes through `fd6a2f5b7` and the shared boot
-changes through `9aa417e0b` before merging.
+Release `fe1e14349ffa1e00` from `f0bde3eb0` reached the first
+verified Air association. The initial probe header reported `0xd0a1`
+and 145 bytes. Two probes, one open system authentication request and
+one association request completed. Both responses had status zero,
+and GET_BSSID matched the selected peer. Both wide transmissions
+passed the channel checks with the STA setting still at `0x1001`.
+
+At poll 97 STA proposed a 154-byte disassociation on queue 3. Frame
+check 5 refused the proposal at 0x2c4 before publication. This build
+required reason 3 even for disassociation. The log does not distinguish
+a reason mismatch from a peer address mismatch. Disconnected readback
+and policy and MAC restoration were incomplete. No EAPOL was delivered
+before cancellation. RX stopped, PCI was fenced, all 457 RX and five
+TX mappings retired and Ubuntu recovered wl.
+
+The next trial distinguishes disassociation reason 8 from deauthentication
+reason 3 and checks release of the departure packet before retuning.
+It allows a short receive window for the first WPA2 message without
+retaining it or sending a response. No keys, IP traffic or ordinary
+Home integration yet. Keep the tested `4c6372139` baseline and companion
+pins for comparison. Recheck USB logging and shared boot changes through
+`cd4a62e46` before merging.
 
 ## USB hot-plug and removable media
 

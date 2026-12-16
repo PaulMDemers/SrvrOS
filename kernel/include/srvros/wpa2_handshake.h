@@ -30,6 +30,8 @@ struct wpa2_handshake {
  uint8_t pmk[32],snonce[32],anonce[32],ptk[48],gtk[16],scratch[1016];
 };
 /* Validate a candidate before requesting a password or generating a nonce. */
+/* Wire format only. No credentials, state transition or peer authentication. */
+bool wpa2_hs_m1_valid(const uint8_t *,size_t);
 bool wpa2_hs_peer_valid(const struct wpa2_hs_peer *);
 bool wpa2_hs_start(struct wpa2_handshake *,const struct wpa2_hs_peer *,
  const uint8_t pmk[32],const uint8_t snonce[32],uint64_t generation);
