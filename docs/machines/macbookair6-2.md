@@ -634,3 +634,28 @@ An ambiguous write permits only a bounded off attempt after an independent
 idle check, then stops the worker. A failed controller, lost power or forced
 reset can interrupt cleanup. Check the keyboard visually and lower it in
 Ubuntu if needed. Verify both command counts and operator observations.
+
+## Keyboard illumination return (2026-12-15 local)
+
+Run `cc88ba72d555d8f3`, release `23c44821509a1a91`, source `63c7e8506`.
+The operator confirmed both brightness controls worked. The desktop
+received 12 F5 and 27 F6 presses with no keyboard drops. The SMC accepted
+an off baseline, three increases and three decreases. Peak command was
+64/255 and the last was off, with no command errors or automatic off.
+The 32 refusals share one counter across limits, busy and other admission
+checks. This evidence covers the bounded trial only. The key is write-only.
+
+All four F1 and four F2 presses changed panel brightness as requested.
+The original display duty was restored and mappings released. Both CPU
+readings ended at 55 °C (41 samples), fan at 1203 RPM (29 samples).
+All 29 battery samples were accepted on AC, ending at 100%. No new AC
+transition or full gesture retest was required. Desktop exit passed.
+
+The standard collector refused the absent launcher receipt. Recovered the
+matching report and completion marker using both CRCs, the archived
+installation and the changed Ubuntu boot ID. Only the request and workspace
+metadata changed among existing files. Checked installed, sensor and
+recovery images, Ubuntu EFI hashes, default boot order and empty one-shot
+selection. Archived the return with the missing launcher receipt noted.
+Final keyboard darkness, USB unmount and halt messages were not separately
+confirmed by the operator. The request is consumed.
