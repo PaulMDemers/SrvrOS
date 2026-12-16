@@ -23,6 +23,7 @@ void vmm_switch_address_space(uint64_t space) {hsw_test_space=space;}
 void console_set_graphics_framebuffer(struct limine_framebuffer *f) {(void)f;assert(false);}
 struct limine_framebuffer *air61_desktop_fb(void) {return &fb;}
 bool air61_desktop_client(void) {
+ if(flip_fault==11)return false; /* Startup failure before acquiring a lease. */
  hsw_test_space=0x4000;
  assert(display_present_begin(7) && !display_present_begin(8));
  for(unsigned i=1;i<=(flip_fault==10?3u:180u);i++) {
@@ -112,6 +113,9 @@ int main(int argc,char **argv) {
   wake_fault=0;
 #ifdef SRVROS_AIR61_FLIP_ONCE
   flip_fault=rh_fault;
+#ifdef SRVROS_AIR61_DESKTOP
+  if(argc==3 && !strcmp(argv[2],"11"))flip_fault=11;
+#endif
   rh_fault=0;
 #endif
 #endif
@@ -182,9 +186,9 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_MOTION
    assert(air61_wake_once()==!flip_fault && !air61_wake_once());
 #ifdef SRVROS_AIR61_DESKTOP
-   if(flip_fault==10) {
+   if(flip_fault==10 || flip_fault==11) {
     assert(desk_clean && !desk_allocated && display_access_allowed() && !sim_live &&
-           flip_latches==4 && rh_restored==2112 && wake_stores==2 && !wake_mapped);
+           flip_latches==(flip_fault==10?4u:0u) && rh_restored==2112 && wake_stores==2 && !wake_mapped);
     return 0;
    }
 #endif

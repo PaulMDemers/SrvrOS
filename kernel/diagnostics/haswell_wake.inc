@@ -216,9 +216,6 @@ cleanup:
  restored=restored && motion_guards();
 #endif
 #endif
-#ifdef SRVROS_AIR61_DESKTOP
- ok=ok && desk_clean && desk_exited && motion_copies==MOTION_N && flip_latches==FLIP_N;
-#endif
  if(ok && restored && !uncertain)stage="observed";
 report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
@@ -257,6 +254,15 @@ report: ;
   for(;;)__asm__ volatile("cli; hlt");
  }
 #endif
+#endif
+#ifdef SRVROS_AIR61_DESKTOP
+ /* Client failure is reportable only after the handback gate above.
+  * Never convert an uncertain hardware transition to an automatic reset. */
+ if(ok && restored && !uncertain &&
+    (!desk_clean || !desk_exited || motion_copies!=MOTION_N || flip_latches!=FLIP_N)) {
+  stage="client-incomplete";
+  ok=false;
+ }
 #endif
  if(r.polls[0])
   console_printf("hsw-acquire: first=%u,%u last=%u,%u thread=%u ready=%u\n",

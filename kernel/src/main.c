@@ -1361,6 +1361,7 @@ bool air61_desktop_client(void) {
     __asm__ volatile("cli" ::: "memory");
     return ok && !status;
 }
+#include "../diagnostics/air61_client_fixture.inc"
 #endif
 
 #if SRVROS_PRO81_PRIVATE == 7
@@ -4000,6 +4001,9 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.hsw-copy=cpu-only"),cmdline_has_token(cmdline,"srvros.hsw-flush=cpu-only"),
                 cmdline_has_token(cmdline,"srvros.hsw-gt=observe"),cmdline_has_token(cmdline,"srvros.hsw-opregion=observe"));
 #ifdef SRVROS_AIR61_WAKE_ONCE
+#ifdef SRVROS_AIR61_DESKTOP
+            if(!sampled)air61_client_fixture();
+#endif
             extern bool air61_wake_once(void);
             sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
 #ifdef SRVROS_AIR61_PARK_ONCE

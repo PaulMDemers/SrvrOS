@@ -39,7 +39,13 @@ class DesktopTests(unittest.TestCase):
                 wake_observation(text.replace(before,after))
 
     def test_early_exit(self):
+        text = self.capture(11)
+        self.assertIn("frames=0 exited=0 clean=1",text)
+        self.assertIn("stage=client-incomplete maps=16 retired=16 uncertain=0",text)
+        self.assertIn("restored=2112 invalidations=2 checked=1 retained=3 display_writes=0",text)
+        self.assertNotIn("completed=yes",text)
         text = self.capture(10)
+        self.assertIn("stage=client-incomplete",text)
         self.assertIn("frames=3 exited=1 clean=1",text)
         self.assertIn("bound=2112 restored=2112 invalidations=2",text)
         self.assertNotIn("completed=yes",text)

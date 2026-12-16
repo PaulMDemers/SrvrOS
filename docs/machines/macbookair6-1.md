@@ -1,5 +1,32 @@
 # MacBookAir6,1 — local bring-up
 
+## Desktop startup failure and RAM-backed reproduction (2026-12-15)
+
+Release `16028ac06e7d8324` on `9ce1cb1a7` left two sessions,
+`session-000662b5079e1a86-00` and `session-000662b50a6937ee-00`.
+Both boot snapshots show deferred init. Neither has an exit snapshot.
+The operator's photo shows PID 1 entering deskd, reporting 1366×768
+at scale 1 and exiting with status 1 before the presentation begin
+message. The photo cannot establish which session it shows or certify
+hardware restoration. Both installed payloads and all 44 pre-existing
+workspace files matched the saved copies. Ubuntu returned with an empty
+GRUB next entry. Preserve both sessions as incomplete.
+
+The RAM image omitted `/fat/bin/deskclient`. Even without open windows,
+deskd starts this helper with `--launch-owner`. The new VM fixture obtained
+the same status 1 with zero frames. Keeping the kernel identical and
+adding the helper to the image yielded 180 frames, status 0 and clean
+broker release. The fixture runs after hardware refusal in a hypervisor
+on a non-Air board. It uses two RAM images, the real broker and the same
+desktop process. It cannot qualify a panel latch or native timing.
+
+The old error path also treated any short workload as an uncertain
+handback. Now a failed client with verified cleanup saves an incomplete
+receipt. An uncertain hardware transition still requires a power cycle.
+The host tests cover failure before the first lease and exit after three
+frames as well as latch and guard faults. The corrected native sweep
+still needs a matching exit snapshot and visual confirmation.
+
 ## First desktop return and startup correction (2026-12-15)
 
 Release `7483ae81812a1585` on `438f975cc`, session

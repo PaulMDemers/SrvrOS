@@ -10234,7 +10234,7 @@ build/tests/air61-present$(HOST_EXE): tools/test_air61_present.c kernel/src/driv
 AIR61_DESKTOP_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-desktop/main.o build/air61-desktop/platform.o
 .PHONY: air61-desktop-probe test-air61-desktop
 air61-desktop-probe: build/air61-desktop/srvros.elf build/air61-desktop/initramfs.tar
-build/air61-desktop/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/air61-desktop/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
 build/air61-desktop/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/diagnostics/haswell_motion.inc kernel/diagnostics/haswell_desktop.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -10249,8 +10249,10 @@ test-air61-desktop: build/tests/air61-desktop-adapter$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_air61_desktop.py
 test-core: test-air61-desktop
 
-build/air61-desktop/initramfs.tar: $(USER_INIT) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_PROBE_APPS) deskd)) tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
+# deskd starts deskclient --launch-owner even when no windows are open.
+AIR61_DESKTOP_APPS := $(AIR61_PROBE_APPS) deskd deskclient
+build/air61-desktop/initramfs.tar: Makefile $(USER_INIT) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_DESKTOP_APPS))) tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)/ram
 	cp $(USER_INIT) $(@D)/ram/init
-	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --probe-userspace $(foreach app,$(AIR61_PROBE_APPS) deskd,$(app)=build/userspace/$(app).elf)
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --probe-userspace $(foreach app,$(AIR61_DESKTOP_APPS),$(app)=build/userspace/$(app).elf)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat

@@ -1074,6 +1074,9 @@ def main():
                         if manifest['config_version'].startswith('ram-usb-v18-hsw-'):
                             assert 'init: deferred=air61-desktop' in exit_log and 'init: started pid=' not in exit_log
                             assert 'air61-client: preinit=1 sole_root=1' in exit_log.splitlines()
+                            assert 'air61-fixture: prepared=1 frames=180 exited=1 clean=1' in exit_log.splitlines()
+                            assert 'deskd: exited frames=180 ' in exit_log
+                            assert exit_log.index('deskd: gfx-present begin') < exit_log.index('deskd: gfx-present end')
                             assert 'srvros.hsw-bind=two-private srvros.hsw-flip=desktop-and-return' in exit_log
                             assert 'hsw-desktop:' not in exit_log and 'hsw-flip:' not in exit_log and 'hsw-bind:' not in exit_log
                         if manifest['config_version'].startswith('ram-usb-v17-hsw-'):
