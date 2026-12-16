@@ -564,7 +564,7 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-AIR61_HOME_RE = re.compile(r"ram-usb-v1-air61-home-([0-9a-f]{8})")
+AIR61_HOME_RE = re.compile(r"ram-usb-v[12]-air61-home-([0-9a-f]{8})")
 
 
 def air61_desktop_host():
@@ -593,8 +593,10 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
     if air61 := AIR61_HOME_RE.fullmatch(version):
         # Share v21's admission and orderly one-shot return, without its timed client.
         base = limine_config(release, f"ram-usb-v21-hsw-laptop-probe-{air61[1]}-auto-return")
-        return base.replace(" srvros.hsw-client=drag", "").replace(
-            "srvros.hsw-session=home", "srvros.desktop=session")
+        session = "srvros.desktop=session"
+        if version.startswith("ram-usb-v2-air61-home-"):
+            session += " srvros.air61-services=home"
+        return base.replace(" srvros.hsw-client=drag", "").replace("srvros.hsw-session=home", session)
     if version.startswith("ram-usb-wifi-fw-v156-"):
         base=limine_config(release,version.replace("v156-","v152-",1),
                            legacy_wifi_calibration=legacy_wifi_calibration)
@@ -2741,8 +2743,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if air_edimax_package and home != AIR_HOME:
         raise ValueError("Edimax Home requires MacBookAir7,2")
     if desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
-        version = f"ram-usb-v1-air61-home-{desktop_volume}"
-        sources["srvros.elf"] = ROOT / "build/air61-desktop/srvros.elf"
+        version = f"ram-usb-v2-air61-home-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / "build/air61-services/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)

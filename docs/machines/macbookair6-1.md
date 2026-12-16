@@ -1,5 +1,71 @@
 # MacBookAir6,1 — local bring-up
 
+## Integrated Home with battery monitoring (native return, 2026-12-16)
+
+Release `867daf00b0a87b9a` at `6d5697e24`, session
+`session-000662c59e56135a-00`, passed HPTC admission. The operator
+reported plausible readings with brief stale indications at startup and
+during AC disconnect and reconnect. The strict zero-rejection check
+failed. The cache accepted 35 of 36 attempts. One SMBus alarm was
+acknowledged, invalidating through generation 8. The final accepted
+generation was 36. The log does not identify the rejected poll's cause.
+Controls drained and the battery service detached with no outstanding
+heap, errors or denied accesses. Thermal and SMC each logged 106 samples.
+
+All 1,121 display changes including handback latched on time. The kernel
+restored 2,112 mappings and released GPU wake. None of nine periodic saves
+overlapped the single 1.11 s recorded drag. Its longest interval was
+59.129 ms. This short drag does not verify the longer stationary hold
+tested in the VM. Two taps were filtered by duration. There were no
+malformed input reports or overflows. All 88 previous file hashes matched.
+Ubuntu returned and the installed image was verified and archived.
+Audio was idle on this run. See the first integrated return for playback.
+
+## Held pointer during quiet-time saves
+
+The v2 VM run `f58a0dcd6f38f35b` exposed a save at 23.558 s before the
+drag ended at 24.308 s. A gap in presentation alone cannot establish
+that the user released the button. Untimed Air6,1 Home now defers a
+pending periodic save while the primary button is held, even when the
+input queue is empty. Cancellation and overflow use the input driver's
+existing button suppression. The sustained v2 VM check pauses movement
+for 1.5 s with the button down after the first save becomes due.
+
+## First integrated Home return (2026-12-16)
+
+Release `c7c3d35dc8899684` at `a3186e8c9`, session
+`session-000662c5547c583e-00`, ran for 150.58 s. The operator confirmed
+brightness, speakers, sensors and dragging. Thermal and SMC each logged
+145 samples. PCM logged zero underruns. All 2,635 latches including
+handback were on time and 2,112 bindings were restored. No periodic
+save overlapped the four drag ranges. The longest drag interval was
+35.620 ms. One physical tap suppression was flagged, with no input
+errors or malformed packets. All 84 previous workspace hashes matched.
+
+Battery startup refused at `hptc-map` before sampling. The graphics audit
+already occupied the platform's HPTC virtual page. Move the graphics
+mapping to `0xffffc001f3202000` while keeping its backing, access flags
+and ownership checks intact. Native battery sampling and retirement
+still need confirmation. The previous release is archived for rollback.
+
+## Integrated laptop services
+
+Build with `tools/host-env.sh make air61-services` and stage with
+`python3 tools/hardware_boot.py stage --desktop-volume 839F-12D0` on
+this board. Home v2 uses the normal untimed session, plus the supervised
+battery monitor from SrvrPorts `c388606d8ef0d7df71f8e1fa14570f045c087f7a`.
+The monitor borrows the Home logger. Its controls must retire before
+display handback and the final USB save. Only the pinned Air6,1 display
+owner can lend PWM access to the desktop during presentation.
+
+Keep AC and the USB workspace attached for the first check. Verify a
+fresh battery sample, temperature and fan readings, a modest brightness
+change and restoration, and low-volume speaker playback during dragging.
+Fan control remains with firmware. Exit with Ctrl+Alt+Esc and inspect
+the saved log for service retirement, display restoration and save
+timing. A virtual session only checks the software path. Keep the v1
+release `02a24f5498427370` available for rollback.
+
 ## Quiet-time USB saves (native return, 2026-12-16)
 
 Release `02a24f5498427370` on `4129985a6`, session
@@ -93,7 +159,7 @@ shows 82,029, 82,006 and 82,742 µs gaps overlapping the three forced
 USB saves. A next-refresh latch only accounts for time after arming.
 These runs do not establish uninterrupted 60 Hz or all-day stability.
 
-On this unit, build with `make air61-home-probe` and stage with
+On this unit, build with `make air61-services` and stage with
 `python3 tools/hardware_boot.py stage --desktop-volume UUID`. The
 ordinary desktop selector checks the local model and board. The
 kernel independently checks the board, panel, inherited graphics

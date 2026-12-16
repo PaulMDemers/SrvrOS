@@ -302,7 +302,7 @@ class InstallTests(unittest.TestCase):
                 boot.stage(**opts)
 
     def test_ordinary_air61_home(self):
-        for name in ("limine-binary/BOOTX64.EFI", "air61-desktop/srvros.elf",
+        for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
                      "air61-home/initramfs.tar", "kernel/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -319,9 +319,14 @@ class InstallTests(unittest.TestCase):
             cfg = (stage / "limine.conf").read_text()
             self.assertEqual("srvros.desktop=session" in cfg, selected)
             self.assertEqual("srvros.hsw-bind=two-private" in cfg, selected)
+            self.assertEqual("srvros.air61-services=home" in cfg, selected)
             self.assertNotRegex(cfg, r"hsw-client=drag|hsw-session=home")
             if selected:
-                self.assertEqual((stage / "srvros.elf").read_text(), "air61-desktop/srvros.elf")
+                self.assertEqual((stage / "srvros.elf").read_text(), "air61-services/srvros.elf")
+                self.assertEqual(m["config_version"], "ram-usb-v2-air61-home-37d8c5d0")
+                old = boot.limine_config(release,"ram-usb-v1-air61-home-37d8c5d0")
+                self.assertIn("srvros.desktop=session srvros.air61-services=home",cfg)
+                self.assertEqual(cfg.replace(" srvros.air61-services=home",""),old)
                 self.assertEqual((stage / "initramfs.tar").read_text(), "air61-home/initramfs.tar")
 
     def test_ordinary_air_desktop(self):

@@ -1,7 +1,8 @@
 #include <srvros/backlight.h>
 #include <srvros/display_access.h>
 static struct backlight_io device;
-static bool available;
+static bool available,air61;
+static struct display_access_token air61_owner;
 static uint32_t period;
 static bool cpu_pwm,pro121,air62_pwm;
 static bool (*session_owns_pwm)(void);
@@ -29,6 +30,8 @@ static bool write_verified(uint32_t value) {
 }
 static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_profile profile) {
     available=false;air62_pwm=cpu_pwm=false;
+    air61=profile==BACKLIGHT_AIR6_1;
+    backlight_air61_close();
     trial=(struct backlight_trial){0};
     if(!io.read || !io.write_duty) return false;
     switch(profile) {
@@ -106,7 +109,23 @@ struct backlight_trial backlight_pro121_finish(void) {
 
 bool backlight_bind(struct backlight_io io) { return backlight_bind_profile(io,BACKLIGHT_AIR7_2); }
 
+bool backlight_air61_open(const struct display_access_token *owner) {
+    if(!air61 || !available || air61_owner.epoch || !owner || owner->owner!=61 ||
+       !display_access_pinned(owner))return false;
+    uint32_t raw;
+    if(!sample(&raw))return false;
+    air61_owner=*owner;
+    return true;
+}
+void backlight_air61_close(void) {
+    air61_owner=(struct display_access_token){0};
+}
+
 int backlight_percent(unsigned value) {
+    /* GUI calls are IRQ-serialized. Only the validated PWM duty register
+     * participates in the lease. Never reopen general display access. */
+    if(air61_owner.epoch)
+        return display_access_pinned(&air61_owner)?backlight_percent_inner(value):-1;
     if (session_owns_pwm && session_owns_pwm()) return backlight_percent_inner(value);
     if (!display_access_enter()) return -1;
     int result=backlight_percent_inner(value);

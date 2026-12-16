@@ -19,6 +19,10 @@ bool backlight_bind(struct backlight_io io);
 /* 0 queries; 5..100 sets. Returns read-back percentage, or -1 unavailable/error.
  * Values outside that range are rejected without touching hardware. */
 int backlight_percent(unsigned value);
+struct display_access_token;
+/* Scoped PWM access under the exact Air6,1 desktop exclusion. */
+bool backlight_air61_open(const struct display_access_token *);
+void backlight_air61_close(void);
 struct backlight_trial {
     uint32_t initial_duty, final_duty, writes;
     bool low, high, restored;
