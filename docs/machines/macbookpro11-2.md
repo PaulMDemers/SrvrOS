@@ -369,6 +369,16 @@ Live collection and offline replay verified all four snapshots. The
 matched their archives and Ubuntu remained default with both one-shot
 selectors clear.
 
+#### GGTT binding preflight
+
+Base `5695ab9fc`. Rehearse partial and complete binding rollback on
+host copies of this unit's captured table. Reuse the Air6,1 firmware
+sampler in the private Pro11,2 kernel with separate build-time PCI and
+DMAR pins. Compare the firmware table and physical memory catalog twice.
+No VT-d register access, GGTT stores, DMA publication or plane changes.
+A matching firmware table cannot authorize a binding. A native write
+requires a separate proof of translation, slot ownership and quiescence.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
