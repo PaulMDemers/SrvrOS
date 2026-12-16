@@ -3046,5 +3046,7 @@ in timestamp order, and verified the EFI nonce. Archive replay matched.
 The 205 earlier workspace files were unchanged. Offline USB inspection
 found 313 files, 652 allocated clusters and no errors. The one-time
 request was consumed and cleared. Ubuntu remains the default.
+The operator confirmed the AC indicator looked correct and went straight
+to `reboot` after exiting Home, explaining the single recorded session.
 Same-boot reopen with monitoring still needs native evidence.
 The two existing USB hub enumeration failures on ports 1 and 2 persist.
