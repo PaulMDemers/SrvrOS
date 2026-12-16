@@ -1,3 +1,4 @@
+#include <srvros/fs_driver.h>
 /* Actual block/cache/claim + USB retirement; no controller emulation needed. */
 #include <assert.h>
 #include <stdio.h>
@@ -35,19 +36,26 @@ static bool open_file,flush_ok;
 static unsigned flushes;
 static uint64_t media_claim;
 bool process_has_open_vfs_prefix(const char *path) { (void)path;return open_file; }
-bool exfat_mount_removable(const char *path,struct block_device *device) {
+static const struct fs_driver fixture_driver={.name="exfat"};
+const struct fs_driver *fs_probe(struct block_device *device) {
+    uint8_t sig[8];
+    return block_read(device,3,sig,sizeof sig) && !memcmp(sig,"EXFAT   ",8) ? &fixture_driver : NULL;
+}
+bool fs_mount_block(const struct fs_driver *driver,const char *path,struct block_device *device,enum fs_admission policy) {
+    assert(driver==&fixture_driver && policy==FS_REMOVABLE);
+
     assert(!media_claim && !strncmp(path,"/usb",4));
     media_claim=block_claim_mount(device);
     return media_claim!=0;
 }
-bool exfat_unmount(const char *path) {
+bool fs_unmount(const char *path) {
     assert(media_claim && usb_media_managed(path));
     if(open_file)return false;
     assert(block_claim_release(media_claim));
     media_claim=0;
     return true;
 }
-bool exfat_is_writable(const char *path) { (void)path;return true; }
+bool fs_is_writable(const char *path) { (void)path;return true; }
 static bool media_flush(struct block_device *d) { (void)d;flushes++;return flush_ok; }
 
 static void test_eject(void) {

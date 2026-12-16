@@ -45,11 +45,11 @@ void usb_storage_timing_end(struct usb_storage_timing *out) { assert(tracing);tr
 static struct item *find(const char *p) { for(unsigned i=0;i<count;i++) if(!strcmp(p,files[i].path)) return &files[i];return NULL; }
 static struct item *add(const char *p) { assert(count<64 && strlen(p)<160);struct item *f=&files[count++];strcpy(f->path,p);return f; }
 const struct vfs_node *vfs_lookup(const char *p) { assert(depth);struct item *f=find(p);return f?&f->node:NULL; }
-bool exfat_creation_capacity(const char *p,uint64_t f,uint64_t d) {
+bool fs_creation_capacity(const char *p,uint64_t f,uint64_t d) {
     assert(depth && !strcmp(p,"/work/srvros-work/Logs") && f==expected_capacity && d==8);return capacity_ok;
 }
-bool exfat_create_directory(const char *p) { assert(depth);if(find(p) || !io_ok) return false;add(p)->node.type=VFS_NODE_DIRECTORY;return true; }
-bool exfat_write_file(const char *p,const uint8_t *data,uint64_t n) {
+bool fs_create_directory(const char *p) { assert(depth);if(find(p) || !io_ok) return false;add(p)->node.type=VFS_NODE_DIRECTORY;return true; }
+bool fs_write_file(const char *p,const uint8_t *data,uint64_t n) {
     assert(depth && n<=snapshot_limit);writes++;ticks+=save_tick_delay;clock_us+=100+save_tick_delay*10000;if(!io_ok) return false;
     struct item *f=find(p);if(!f) f=add(p);f->node.type=VFS_NODE_FILE;f->node.size=n;memcpy(f->bytes,data,n);return true;
 }

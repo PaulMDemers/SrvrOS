@@ -1,5 +1,7 @@
 # Testing srvros
 
+See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
+
 For ARM64 macOS image builds and interactive QEMU, use the
 [macOS guide](macos-development.md). The full suite below is not qualified on
 macOS: host fixtures can require x86/ELF tooling, and VM fixtures can depend on

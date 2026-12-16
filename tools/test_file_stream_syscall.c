@@ -19,7 +19,7 @@ static unsigned access_checks;
 static unsigned lookups,reads,chmods,utimes,allocations,revocations;
 static struct vfs_node node={.type=VFS_NODE_FILE};
 static const uint8_t file_data[]={1,2,3};
-bool exfat_stream_busy(const char *p,bool subtree){assert(!strcmp(p,path) && !subtree);return path_busy;}
+bool fs_stream_busy(const char *p,bool subtree){assert(!strcmp(p,path) && !subtree);return path_busy;}
 const struct vfs_node *vfs_lookup(const char *p){assert(!strcmp(p,path));lookups++;return &node;}
 bool vfs_read_all(const struct vfs_node *n,const uint8_t **data,uint64_t *size){assert(n==&node);reads++;*data=file_data;*size=sizeof(file_data);return true;}
 void process_revoke_reserved_append_path(const char *p){assert(!strcmp(p,path) && !path_busy && lookups==2 && !chmods);revocations++;}

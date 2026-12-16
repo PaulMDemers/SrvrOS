@@ -53,7 +53,7 @@ def main():
     queued=compile_case('reserved-queued',['tools/test_reserved_append_wait.c','tools/test_process_teardown_fault.c',
         'kernel/src/vfs_namespace.c','kernel/src/pty.c','kernel/src/pty_model.c'],['-DSRVROS_PTY_HOST_TEST'])
     backend=compile_case('reserved-backend',['tools/test_reserved_append_driver.c','tools/test_reserved_append_process.c',
-        'kernel/src/fs/exfat.c','kernel/src/vfs.c','kernel/src/vfs_namespace.c','kernel/src/autotest_storage.c','kernel/src/file_verify.c'],
+        'kernel/src/fs/exfat.c','kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/vfs.c','kernel/src/vfs_namespace.c','kernel/src/autotest_storage.c','kernel/src/file_verify.c'],
         ['-DSRVROS_EXFAT_HOST_TEST','-DSRVROS_EXFAT_COST_TEST','-DSRVROS_SYNC_CONTENT_HOST_TEST'])
     if args.compile_only:
         record['status']='COMPILED_NOT_TESTED';(out/'result.json').write_text(json.dumps(record,indent=2)+'\n');return

@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 #include <srvros/ahci.h>
 #include <srvros/audio.h>
 #include <srvros/thermal.h>
@@ -843,7 +844,7 @@ static void command_write(char *args) {
     char storage[SRV_PATH_MAX];
     if (!vfs_namespace_system_resolve(path,storage,sizeof(storage)) ||
         process_has_open_vfs_prefix(storage) ||
-        !exfat_write_file(storage, (const uint8_t *)args, length)) {
+        !fs_write_file(storage, (const uint8_t *)args, length)) {
         console_write("write: failed\n");
         return;
     }
@@ -932,7 +933,7 @@ static void command_mount(char *args) {
         return;
     }
 
-    if (!exfat_mount_block_device(mountpoint, device)) {
+    if (!fs_mount_block(fs_driver_named("exfat"), mountpoint, device, FS_NORMAL)) {
         console_write("mount: failed\n");
         return;
     }
@@ -958,7 +959,7 @@ static void command_unmount(const char *mountpoint) {
         return;
     }
 
-    if (!exfat_unmount(mountpoint)) {
+    if (!fs_unmount(mountpoint)) {
         console_printf("unmount: busy or not mounted: %s\n", mountpoint);
         return;
     }
@@ -971,7 +972,7 @@ static void command_workspace(char *args) {
     if (!action || (streq(action, "status") && !uuid)) workspace_status();
     else if (streq(action, "mount") && uuid && !next_token(&cursor)) workspace_mount(uuid);
     else if (streq(action, "shell") && !uuid) {
-        if (!workspace_active() || !exfat_is_writable("/work"))
+        if (!workspace_active() || !fs_is_writable("/work"))
             console_write("workspace: mount a writable workspace first\n");
         else process_run_elf_args("/fat/bin/sh", "--workspace /work/srvros-work");
     }
@@ -1234,7 +1235,7 @@ static bool camera_export_write(void *context,const char *path,const uint8_t *fr
     struct monitor_fs_scope scope=monitor_fs_begin();
     char storage[SRV_PATH_MAX];
     bool ok=scope.held && vfs_namespace_system_resolve(path,storage,sizeof(storage)) &&
-        !process_has_open_vfs_prefix(storage) && exfat_write_file(storage,frame,length);
+        !process_has_open_vfs_prefix(storage) && fs_write_file(storage,frame,length);
     monitor_fs_end(scope);return ok;
 }
 static void command_camera(char *args) {

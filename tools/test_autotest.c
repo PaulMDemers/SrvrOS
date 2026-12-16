@@ -1,3 +1,4 @@
+#include <srvros/fs_driver.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,7 +67,7 @@ struct block_device *block_device_at(uint64_t i) { return i<disk_count?&disks[i]
 struct block_device *block_parent(struct block_device *d) { return d; }
 bool usb_storage_is_device(struct block_device *d) { return d!=NULL; }
 void usb_storage_print_status(struct block_device *d) { assert(d==disks);storage_diagnostics++; }
-bool exfat_is_writable(const char *p) { assert(!strcmp(p,"/testlog"));return false; }
+bool fs_is_writable(const char *p) { assert(!strcmp(p,"/testlog"));return false; }
 bool usb_storage_enable_volume_writes(struct block_device *d) { assert(d==disks);writable=true;return true; }
 bool block_read(struct block_device *d,uint64_t off,void *out,uint64_t n) {
     (void)d;assert(off==0 && n==512);memset(out,0,n);
@@ -74,8 +75,17 @@ bool block_read(struct block_device *d,uint64_t off,void *out,uint64_t n) {
     b[100]=0xd0;b[101]=0xc5;b[102]=0xd8;b[103]=0x37;return true;
 }
 static bool flush_stub(struct block_device *d) { assert(d==disks);return ++flush_count!=fail_flush; }
-bool exfat_mount_block_device(const char *path,struct block_device *d) { assert(!strcmp(path,"/testlog") && d==disks);return true; }
-bool exfat_unmount(const char *p) { assert(!strcmp(p,"/testlog"));unmounts++;return unmount_ok; }
+static const struct fs_driver fixture_driver={.name="exfat"};
+const struct fs_driver *fs_driver_named(const char *name) {
+    assert(!strcmp(name,"exfat"));
+    return &fixture_driver;
+}
+bool fs_mount_block(const struct fs_driver *driver,const char *path,struct block_device *d,enum fs_admission policy) {
+    assert(driver==&fixture_driver && policy==FS_NORMAL);
+    assert(!strcmp(path,"/testlog") && d==disks);
+    return true;
+}
+bool fs_unmount(const char *p) { assert(!strcmp(p,"/testlog"));unmounts++;return unmount_ok; }
 const struct vfs_node *vfs_lookup(const char *path) {
     for(unsigned i=0;i<file_count;i++) if(!strcmp(path,files[i].path)) return &files[i].node;
     return NULL;
@@ -91,7 +101,7 @@ static void put_file(const char *path,const char *data,unsigned size) {
     assert(i<40 && size<2048);strcpy(files[i].path,path);memcpy(files[i].bytes,data,size);files[i].bytes[size]=0;
     files[i].node=(struct vfs_node){.used=true,.path=files[i].path,.size=size,.type=VFS_NODE_FILE,.private_data=files[i].bytes};
 }
-bool exfat_write_file(const char *path,const uint8_t *data,uint64_t size) {
+bool fs_write_file(const char *path,const uint8_t *data,uint64_t size) {
     assert(writable);write_count++;
     if(tests) assert(flush_count>=1); /* No tests before request durability. */
     if(write_count==fail_write) return false;
