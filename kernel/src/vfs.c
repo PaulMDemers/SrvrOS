@@ -82,6 +82,10 @@ static uint64_t next_inode = 1;
 static uint64_t next_boot_inode = VFS_BOOT_INODE_BASE;
 static vfs_metadata_changed_fn metadata_changed_callback;
 static bool (*access_guard)(const char *path);
+static const char *(*stored_spelling)(const char *);
+void vfs_set_spelling_resolver(const char *(*resolve)(const char *)) {
+    stored_spelling=resolve;
+}
 static vfs_retire_fn retire_callback;
 void vfs_set_retire_callback(vfs_retire_fn callback) { retire_callback = callback; }
 
@@ -370,6 +374,7 @@ static void vfs_init_impl(void) {
     boot_directory_count = 0;
     metadata_changed_callback = NULL;
     access_guard = NULL;
+    stored_spelling = NULL;
     for(uint64_t i=1;i<node_capacity/VFS_NODE_BLOCK;i++) {
         kfree(node_blocks[i]);node_blocks[i]=NULL;
     }
@@ -402,7 +407,11 @@ const struct vfs_node *vfs_node_at(uint64_t index) {
 }
 
 const struct vfs_node *vfs_lookup(const char *path) {
-    return mutable_lookup(path);
+    if(!path) return NULL;
+    const struct vfs_node *node=mutable_lookup(path);
+    if(node || !stored_spelling) return node;
+    const char *name=stored_spelling(path);
+    return name?mutable_lookup(name):NULL;
 }
 
 /* Caller holds namespace admission for the entire check and ensuing operation. */
@@ -500,7 +509,7 @@ static bool vfs_update_file_size_impl(const char *path, uint64_t size) {
 }
 
 bool vfs_stat(const char *path, struct vfs_metadata *metadata_out, uint64_t *size_out, uint64_t *type_out) {
-    struct vfs_node *node = mutable_lookup(path);
+    const struct vfs_node *node = vfs_lookup(path);
     if (node == NULL) {
         return false;
     }

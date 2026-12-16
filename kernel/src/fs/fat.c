@@ -6,6 +6,11 @@
 #include <srvros/mount_snapshot.h>
 #include <srvros/process.h>
 #include <srvros/vfs.h>
+#include <srvros/vfs_namespace.h>
+#ifdef SRVROS_EXFAT_HOST_TEST
+/* Standalone exFAT tools link the registry without the process namespace. */
+#pragma weak vfs_namespace_set_spelling
+#endif
 #include "guard.h"
 
 #define TABLE_LIMIT (16u*1024*1024)
@@ -147,10 +152,52 @@ static bool valid_char(unsigned c) {
     return c>=32 && c!=127 && c!='"' && c!='*' && c!='/' && c!=':' && c!='<' &&
            c!='>' && c!='?' && c!='\\' && c!='|';
 }
-static unsigned lower(unsigned c) { return c>='A' && c<='Z'?c+32:c; }
-static bool same_name(const char *a,const char *b) {
-    while(*a && lower((uint8_t)*a)==lower((uint8_t)*b)) { a++;b++; }
-    return !*a && !*b;
+#include "fat_fold.inc"
+
+/* The mountpoint itself remains byte-exact. */
+static struct entry *find_entry(struct volume *v,const char *path) {
+    if(!under(path,v->path)) return NULL;
+    for(struct entry *e=v->head;e;e=e->next)
+        if(same_name(e->path,path)) return e;
+    return NULL;
+}
+static const char *fat_spelling(const char *path) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(!v->ready) continue;
+        struct entry *e=find_entry(v,path);
+        if(e) return e->path;
+    }
+    return NULL;
+}
+
+/* Canonicalize an existing entry, or just the parent for creation and
+ * case-only moves. A folded match can be longer than the original input. */
+static bool canonical_spelling(char *path,size_t capacity,const char *from) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(!v->ready || !under(path,v->path)) continue;
+        unsigned n=length(path),at=n;
+        while(at && path[at-1]!='/') at--;
+        if(n-at>SRV_NAME_MAX) return false;
+        const struct entry *e=find_entry(v,path);
+        if(e && (!from || !same_name(e->path,from))) {
+            if(length(e->path)>=capacity) return false;
+            copy(path,e->path);
+            return true;
+        }
+        if(at<=1) return true;
+        path[at-1]=0;
+        const struct entry *parent=find_entry(v,path);
+        path[at-1]='/';
+        if(!parent) return true;
+        unsigned base=length(parent->path);
+        if(base+1+n-at>=capacity || base+1+n-at>=SRV_PATH_MAX) return false;
+        char leaf[SRV_NAME_MAX+1];
+        copy(leaf,path+at);copy(path,parent->path);path[base]='/';copy(path+base+1,leaf);
+        return true;
+    }
+    return true;
 }
 
 struct long_name {
@@ -230,7 +277,7 @@ static bool add(struct volume *v,const struct entry *parent,const char *name,
     if(parent) { copy(e->path,parent->path);e->path[prefix-1]='/'; }
     copy(e->path+prefix,name);
     for(struct entry *p=v->head;p;p=p->next)
-        if(same_name(p->path,e->path)) { kfree(e);return false; }
+        if(p->parent==parent && same_name(p->path+prefix,name)) { kfree(e);return false; }
     if((parent || first) && !claim_chain(v,e)) { kfree(e);return false; }
     if(v->tail) v->tail->next=e;
     else v->head=e;
@@ -360,6 +407,11 @@ static bool publish(struct volume *v) {
         if(!ok) { vfs_unregister_prefix(v->path);return false; }
     }
     fs_bind_vfs();
+    vfs_set_spelling_resolver(fat_spelling);
+#ifdef SRVROS_EXFAT_HOST_TEST
+    if(vfs_namespace_set_spelling)
+#endif
+        vfs_namespace_set_spelling(canonical_spelling);
     v->ready=true;
     return true;
 }
@@ -448,6 +500,7 @@ static enum fs_probe_result identify(unsigned bits,struct block_device *d) {
     const struct fs_driver fat##N##_driver={ \
         .name="fat" #N,.filesystem=SRV_MOUNT_FAT##N,.slots=SRV_MOUNT_VOLUME_MAX, \
         .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat, \
+        .replace=replace_fat,.replace_empty_directory=true, \
         .write=write_fat,.unlink=unlink_fat,.mkdir=mkdir_fat,.rmdir=rmdir_fat,.rename=rename_fat \
     }
 FAT_DRIVER(12);

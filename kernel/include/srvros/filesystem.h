@@ -52,6 +52,7 @@ bool fs_create_directory_owned(const char *path,uint64_t mode,uint64_t uid,uint6
 bool fs_delete_file(const char *path);
 bool fs_delete_directory(const char *path);
 bool fs_same_mount(const char *first,const char *second);
+bool fs_can_replace_directory(const char *path);
 bool fs_rename(const char *from,const char *to);
 /* A failure after publication must still report the replacement. */
 bool fs_replace_file(const char *from,const char *to,bool *published);

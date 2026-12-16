@@ -32,9 +32,14 @@ def check_interrupted(image, bits, original, replacement, operation="replace"):
         if operation == "rename":
             aliases.add(b"YEARLY~1TXT")
         names = live & aliases
-        assert names
+        if operation == "overwrite":
+            assert b"OLD     BIN" in live
+        else:
+            assert names
         contents = (original, replacement) if operation == "replace" else (original,)
         files = [(name, contents) for name in names]
+        if operation == "overwrite":
+            files.append((b"OLD     BIN", (original, b"anchor") if names else (original,)))
         for name, expected in files + [(b"LOCKED  TXT", (b"anchor",))]:
             entry = next(entries[i:i+32] for i in range(0, len(entries), 32) if entries[i:i+11] == name)
             size = int.from_bytes(entry[28:32], "little")
@@ -61,6 +66,7 @@ def check(driver, folder, bits):
     anchor = folder / "anchor"
     anchor.write_bytes(b"anchor")
     run("mcopy", "-i", image, anchor, "::LOCKED.TXT")
+    run("mcopy", "-i", image, anchor, "::OLD.BIN")
     run("mattrib", "-i", image, "+r", "::LOCKED.TXT")
     baseline = image.read_bytes()
     original = read(image, "DATA.BIN")
@@ -75,6 +81,7 @@ def check(driver, folder, bits):
     run("fsck.fat", "-n", image)
     assert read(image, "DATA.BIN") == replacement
     assert read(image, "NEST/Long File Name.txt") == replacement
+    assert read(image, "NEST/Old destination.txt") == replacement
     assert read(image, "NEST/new.txt") == replacement
     assert read(image, "mixed.txt") == replacement
     assert read(image, "1234567890123") == replacement
@@ -93,6 +100,22 @@ def check(driver, folder, bits):
             assert f.read(8) == primary
     reserved = int.from_bytes(baseline[14:16], "little")
     size = int.from_bytes(baseline[36:40] if bits == 32 else baseline[22:24], "little")
+    # Two valid names with different short aliases but identical full folds.
+    # The short entries and their LFN checksums stay untouched.
+    ambiguous = bytearray(baseline)
+    for alias, name in [(b"LONGFI~1TXT", "Straße summary.txt"), (b"EMPTYF~1TXT", "STRASSE SUMMARY.TXT")]:
+        slot = ambiguous.index(alias)
+        units = (name + "\0").encode("utf-16le").ljust(52, b"\xff")
+        for index in range(2):
+            pos = slot - (index+1)*32
+            assert ambiguous[pos+11] == 15 and ambiguous[pos] & 63 == index+1
+            for j, off in enumerate([1,3,5,7,9,14,16,18,20,22,24,28,30]):
+                start = (index*13+j)*2
+                ambiguous[pos+off:pos+off+2] = units[start:start+2]
+    image.write_bytes(ambiguous)
+    attempt("reject")
+    assert image.read_bytes() == ambiguous
+    del ambiguous
     # Fill the root with live 8.3 records. Only FAT32 can extend it.
     full = bytearray(baseline)
     root = (reserved + 2 * size) * 512
@@ -107,7 +130,7 @@ def check(driver, folder, bits):
     image.write_bytes(full)
     attempt("full")
     if bits != 32:
-        assert image.read_bytes() == full
+        assert read(image, "OLD.BIN") == original
     else:
         run("mdir", "-i", image, "::More directory space/")
     run("fsck.fat", "-n", image)
@@ -137,13 +160,15 @@ def check(driver, folder, bits):
         attempt("reject")
         assert image.read_bytes() == dirty
 
-    for operation in ("replace", "rename", "mkdir"):
+    for operation in ("replace", "rename", "mkdir", "overwrite"):
         image.write_bytes(baseline)
         writes, flushes = map(int, attempt("count", operation=operation).split())
         assert writes and flushes
         run("fsck.fat", "-n", image)
         if operation == "rename":
             assert read(image, "Yearly totals.txt") == original
+        if operation == "overwrite":
+            assert read(image, "OLD.BIN") == original
         if operation == "mkdir":
             run("mdir", "-i", image, "::Yearly reports/")
         for mode, count, status in [("write", writes, 0), ("flush", flushes, 0),

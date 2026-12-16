@@ -3,6 +3,7 @@
 #include "exfat_host_driver.c"
 #undef main
 #include <srvros/fs_driver.h>
+#include <srvros/vfs_namespace.h>
 
 static const uint8_t update[]="replacement payload";
 static void exercise(struct block_device *d,const struct fs_driver *driver) {
@@ -17,7 +18,7 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(oversize && !fs_write_file_retryable("/vol/DATA.BIN",oversize,too_big,&retry) && retry);
     free(oversize);
     assert(!fs_write_file("/vol/trailing. ",NULL,0));
-    assert(!fs_write_file("/vol/data.bin",NULL,0));
+    assert(vfs_lookup("/vol/data.bin")==vfs_lookup("/vol/DATA.BIN"));
     assert(!fs_write_file("/vol/NEST/LONGFI~1.TXT",NULL,0));
     assert(!fs_write_file("/vol/LOCKED.TXT",NULL,0));
     assert(!fs_delete_file("/vol/LOCKED.TXT"));
@@ -34,7 +35,7 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(!writes && !flushes);
     const struct vfs_node *original=vfs_lookup("/vol/DATA.BIN");
     assert(original && !original->immutable);
-    assert(fs_write_file("/vol/DATA.BIN",update,sizeof update-1));
+    assert(fs_write_file("/vol/data.bin",update,sizeof update-1));
     assert(vfs_lookup("/vol/DATA.BIN")==original);
     equal("/vol/DATA.BIN",update,sizeof update-1);
     assert(fs_write_file("/vol/NEST/Long File Name.txt",update,sizeof update-1));
@@ -43,6 +44,42 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(fs_write_file("/vol/ZERO.TXT",NULL,0));
     assert(fs_write_file("/vol/DELETE.BIN",update,sizeof update-1));
     assert(fs_delete_file("/vol/DELETE.BIN") && !vfs_lookup("/vol/DELETE.BIN"));
+    assert(fs_create_directory("/vol/Straße"));
+    assert(!fs_create_directory("/vol/STRASSE"));
+    assert(!vfs_lookup("/VOL/STRASSE"));
+    assert(fs_write_file("/vol/STRASSE/Σίσυφος ﬃ 𐐀",update,sizeof update-1));
+    const char *folded="/vol/strasse/σίσυφοσ FFI 𐐨";
+    equal(folded,update,sizeof update-1);
+    char canonical[256];
+    assert(!vfs_namespace_system_path(folded,canonical,sizeof canonical));
+    assert(!strcmp(canonical,"/vol/Straße/Σίσυφος ﬃ 𐐀"));
+    assert(!vfs_namespace_rename_destination("/vol/STRASSE/σίσυφοσ FFI 𐐨",
+           canonical,sizeof canonical,"/vol/Straße/Σίσυφος ﬃ 𐐀"));
+    assert(!strcmp(canonical,"/vol/Straße/σίσυφοσ FFI 𐐨"));
+    assert(fs_rename(folded,canonical));
+    assert(!strcmp(vfs_lookup(folded)->path,canonical));
+    assert(fs_write_file("/vol/Straße/İ",NULL,0));
+    assert(vfs_lookup("/vol/STRASSE/i̇") && !vfs_lookup("/vol/STRASSE/i"));
+    assert(fs_write_file("/vol/STRASSE/Å",NULL,0));
+    assert(!vfs_lookup("/vol/strasse/Å")); /* folding does not normalize */
+    assert(fs_write_file("/vol/Take this file.txt",update,sizeof update-1));
+    assert(fs_write_file("/vol/NEST/Old destination.txt",(const uint8_t *)"old",3));
+    const struct vfs_node *take=vfs_lookup("/vol/Take this file.txt");
+    uint64_t id=take->metadata.inode;
+    bool published=true;
+    assert(!fs_replace_file(take->path,"/vol/locked.txt",&published) && !published);
+    assert(!fs_replace_file(take->path,"/vol/missing",&published) && !published);
+    assert(!fs_replace_file(take->path,"/vol/TAKE THIS FILE.TXT",&published) && !published);
+    assert(fs_replace_file("/vol/TAKE THIS FILE.txt","/vol/nest/OLD DESTINATION.TXT",&published));
+    assert(published && !vfs_lookup("/vol/Take this file.txt"));
+    assert(vfs_lookup("/vol/NEST/Old destination.txt")==take && take->metadata.inode==id);
+    assert(fs_create_directory("/vol/NEST/Empty destination"));
+    assert(!fs_rename("/vol/strasse","/vol/nest"));
+    assert(!fs_rename("/vol/strasse","/vol/nest/old destination.txt"));
+    assert(!fs_rename("/vol/nest","/vol/NEST/Empty destination"));
+    assert(fs_rename("/vol/strasse","/vol/NEST/EMPTY DESTINATION"));
+    assert(!vfs_lookup("/vol/STRASSE"));
+    equal("/vol/nest/empty destination/Σίσυφος ﬃ 𐐀",update,sizeof update-1);
     assert(fs_create_directory("/vol/Project files"));
     assert(fs_create_directory("/vol/Project files/Year 2026"));
     assert(fs_write_file("/vol/Project files/Year 2026/Original copy.txt",update,sizeof update-1));
@@ -80,6 +117,9 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(fs_statfs("/vol",&after) && after.blocks_free<before.blocks_free);
     assert(fs_unmount("/vol") && fs_mount_block(driver,"/vol",d,FS_REQUIRE_WRITE));
     equal(path,update,sizeof update-1);
+    equal("/vol/nest/empty destination/Σίσυφος ﬃ 𐐀",update,sizeof update-1);
+    equal("/vol/NEST/old destination.txt",update,sizeof update-1);
+    assert(!vfs_lookup("/vol/Take this file.txt"));
     equal("/vol/Archive 2026/café 🌎.txt",update,sizeof update-1);
     equal("/vol/Archive 2026/Weekly report 19.txt",update,sizeof update-1);
     equal("/vol/1234567890123",update,sizeof update-1);
@@ -127,6 +167,8 @@ int main(int argc,char **argv) {
             assert(!writes && !flushes && fs_is_writable("/vol"));
             assert(!fs_rename("/vol/DATA.BIN","/vol/Not enough slots.txt"));
             assert(!writes && !flushes);
+            assert(fs_rename("/vol/data.bin","/vol/OLD.BIN"));
+            assert(!vfs_lookup("/vol/DATA.BIN"));
         }
     } else {
         if(!strcmp(argv[3],"write")) fail_at=at;
@@ -134,7 +176,15 @@ int main(int argc,char **argv) {
         if(!strcmp(argv[3],"cut")) crash_at=at;
         if(!strcmp(argv[3],"flush-cut")) crash_flush_at=at;
         bool ok;
-        if(argc==6 && !strcmp(argv[5],"rename")) ok=fs_rename("/vol/DATA.BIN","/vol/Yearly totals.txt");
+        if(argc==6 && !strcmp(argv[5],"overwrite")) {
+            bool published=false;
+            const struct vfs_node *node=vfs_lookup("/vol/DATA.BIN");
+            ok=fs_replace_file("/vol/data.bin","/vol/old.bin",&published);
+            assert((vfs_lookup("/vol/OLD.BIN")==node)==published);
+            assert((vfs_lookup("/vol/DATA.BIN")==NULL)==published);
+            if(ok) assert(published);
+        }
+        else if(argc==6 && !strcmp(argv[5],"rename")) ok=fs_rename("/vol/DATA.BIN","/vol/Yearly totals.txt");
         else if(argc==6 && !strcmp(argv[5],"mkdir")) ok=fs_create_directory("/vol/Yearly reports");
         else {
             bool retry=true;

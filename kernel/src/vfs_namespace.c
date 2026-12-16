@@ -186,7 +186,14 @@ static bool system_resolve(const char *path, char *out, size_t capacity) {
     return vfs_namespace_resolve(&system_view, path, out, capacity);
 }
 
+static vfs_spelling_fn spelling;
+void vfs_namespace_set_spelling(vfs_spelling_fn resolver) { spelling=resolver; }
+
 int64_t vfs_namespace_system_path(const char *path, char *out, size_t capacity) {
+    return vfs_namespace_rename_destination(path,out,capacity,NULL);
+}
+
+int64_t vfs_namespace_rename_destination(const char *path,char *out,size_t capacity,const char *from) {
     if (out && capacity) out[0] = '\0';
     if (!path || !out || !capacity) return SRV_ERR_FAULT;
     size_t length = 0;
@@ -204,7 +211,12 @@ int64_t vfs_namespace_system_path(const char *path, char *out, size_t capacity) 
     }
     if (result_length >= VFS_NAMESPACE_PATH_MAX || result_length >= capacity)
         return SRV_ERR_NAMETOOLONG;
-    return system_resolve(path, out, capacity) ? 0 : SRV_ERR_NOENT;
+    if(!system_resolve(path,out,capacity)) return SRV_ERR_NOENT;
+    if(spelling && !spelling(out,capacity,from)) {
+        out[0]=0;
+        return SRV_ERR_NAMETOOLONG;
+    }
+    return 0;
 }
 
 bool vfs_namespace_system_resolve(const char *path, char *out, size_t capacity) {
