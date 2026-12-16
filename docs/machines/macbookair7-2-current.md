@@ -217,11 +217,24 @@ including 17 WPA2 PSK/CCMP candidates. The peer and 50-byte join request
 matched before and after shutdown. All 464 RX mappings retired, the four
 TX queues stayed empty and Ubuntu recovered the built-in interface.
 
-The separate held TX trial asks STA to start the join, intercepts the
-first proposed transmit descriptor and cancels. Verify the frame, idle
-hardware queues, channel return and cleanup on the Air before enabling
-radio transmission. Association, key exchange, IP and Home integration
-remain open.
+Release `47d589166ea2539e` from `fb57d7b24` passed the held TX trial.
+The local STA accepted SET_SSID and immediately proposed a 269-byte
+directed probe with a 128-byte hardware header on queue 3. The single
+16-byte producer request was intercepted and the hardware stayed idle.
+The masked TX head readback was 0x7. Cancellation returned success,
+channel 1 and the original security policy were restored and Ubuntu
+recovered wl. All 461 RX mappings and the single TX mapping retired.
+No outgoing frame was released. The two passive surveys found one
+eligible Home peer and a partial list of 64 APs with 15 WPA2 candidates.
+
+The single-probe profile retains the existing Air kernel, board,
+workspace and companion pins. It can publish that one directed probe
+on channel 161. Require both idle DMA readback and a separate matching
+response after fencing. This trial has no password, association, key
+exchange or IP traffic. Ordinary Home remains unchanged. The branch
+retains the tested `4c6372139` integration baseline for this comparison.
+Recheck workspace logging with the filesystem driver changes in
+`e906492aa` before merging.
 
 ## USB hot-plug and removable media
 

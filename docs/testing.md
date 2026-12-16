@@ -1621,8 +1621,9 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
-The `--air-bcm4360-receive` and held TX profiles request PCI bus
-mastering. Stage each separately and verify both paths on the exact release. Q35
+The receive, held TX and single-probe profiles request PCI bus
+mastering. Select `--air-bcm4360-receive` for passive discovery.
+Stage each separately and verify both paths on the exact release. Q35
 must refuse before opening the receive window. The Air repeats the
 attach and radio checks above, initially holding the receive producer.
 The current receive build requests a passive network scan, with no
@@ -1867,6 +1868,42 @@ Require `join_phase=5`, `tx_held=1 checked=1 parked=1 maps=1 unmaps=1 released=1
 one more unmap than RX mappings and `phase=tx-held retired=1 ready=1`.
 A watchdog escape fences DMA without calling the interrupted driver again.
 A held request proves neither transmission nor association.
+
+#### Air BCM4360 single directed probe
+
+Stage `--air-bcm4360-probe-once` with the private desktop volume.
+Verify the single-probe banner, missing-board refusal and saved return
+on both Q35 paths. On the Air, keep the workspace drive attached and
+stay near the configured Home network. This trial transmits its SSID
+over the air. It uses no credential and never starts Home.
+
+Repeat the held trial through the first intercepted producer request.
+Admit only the observed queue 3 probe with a 128-byte header and
+269-byte total length. Revalidate the descriptor, packet, bounded
+information elements, allowed channel 161 and all four idle queues
+immediately before publication. Only the polling owner advances the
+producer by 16 bytes. No STA callback runs during the 25 to 50 ms
+observation window. An unconfirmed transfer requires a PCI fence,
+reserved buffers and no further STA callbacks.
+
+Check `probe_sent=1 consumed=1 gate=7`, an aligned initial producer,
+the expected 16-bit advance and an idle reader at the new producer.
+Require cancellation, original channel, security restoration and all
+mappings retired as in the held trial. Inspect only frames completed
+during the sampled interval, after RX shutdown and PCI fencing.
+Require at least one FCS-valid probe response to the station from
+the selected AP with matching SSID and RSN element. A silent AP
+cannot establish a successful exchange. Accept only
+`phase=probe-reply retired=1 ready=1`.
+
+For incomplete runs, probe gates 1 through 3 cover request validation,
+channel readback and final checks. Gate 4 covers the TX advance,
+5 the ending RX reader sample and 6 the shutdown before inspection.
+The request check tracks profile and mapping, allocation, descriptor,
+header, frame flags and element bounds in steps 1 through 6. Step 7
+means the format passed. Candidates count possible frame offsets,
+responses count valid checksums and addressed responses also require
+the expected peer and station. Only aggregate evidence is logged.
 
 ### USB hot-plug and Files
 

@@ -5,12 +5,17 @@
 #include <stddef.h>
 
 /* Local 6.30.223.271 amd64 STA interface, per wlc_pub.h and wlioctl.h.
- * Only the explicit receive trial can request a bounded PCI DMA window. */
+ * Only the explicit receive and management trials can request a bounded PCI DMA window. */
 struct sta_revision {
     uint32_t vendor, device, radio, chiprev, core, board, board_vendor, boardrev;
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
-enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD };
+enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE };
+struct sta_probe {
+    unsigned gate,channel,scan_channel,initial,producer,reader,fault,polls;
+    unsigned check,before,after,frames,candidates,responses,addressed,matching;
+    bool sent,consumed;
+};
 struct sta_hold {
     unsigned phase,error,cancel,events,event,status,waits;
     unsigned maps,unmaps,requests,queue,offset,length,flags,control,kind,header;
@@ -54,6 +59,8 @@ struct sta_bus {
     unsigned target_size,target_channel;
     bool (*prepare_peer)(void);
     struct sta_hold *hold;
+    struct sta_probe *probe;
+    bool (*match_rsn)(const uint8_t *,unsigned);
     const uint8_t *join;
     void (*beacon)(const uint8_t *,unsigned,unsigned);
 };

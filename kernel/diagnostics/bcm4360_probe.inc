@@ -1,0 +1,141 @@
+/* One Air7,2 directed probe. STA prepares the complete frame and tunes
+ * the radio. Only the polling owner can publish the first descriptor.
+ * No callbacks run from the final validation through the reply window. */
+static bool probe_request(void) {
+    struct sta_probe *p=bus->probe;
+    p->check=1;
+    const struct sta_hold *h=bus->hold;
+    const struct sta_scan *s=bus->scan;
+    if(!holding() || h->phase!=2 || !h->verified || h->requests!=1 || h->maps!=1 ||
+       h->unmaps || !held_buffer || h->queue!=3 || h->offset!=16 || h->header!=128 ||
+       h->kind!=0x40 || h->control!=0xe0000000 || h->length!=269 || h->flags!=h->length ||
+       !s->live_peer || !s->policy_verified || s->policy_restored || s->tx_paused ||
+       !s->allowed[161] || bus->target_channel!=161 || !bus->match_rsn ||
+       s->station_ready!=3 || result->refused || result->tx_maps!=1)return false;
+    p->check=2;
+    unsigned base=s->tx_base[3],pa=held_buffer->mapping.pa;
+    if(!inside(base,bus->physical,bus->capacity,32) || !inside(pa,bus->physical,bus->capacity,h->length) ||
+       held_buffer->mapping.length!=h->length || held_buffer->direction!=1 ||
+       empty_tx_heads(bus->scan)!=7)return false;
+    p->check=3;
+    const volatile uint32_t *desc=(const void *)(bus->pool+(base-bus->physical));
+    if(desc[0]!=h->control || desc[1]!=h->flags || desc[2]!=pa || desc[3]!=0x80000000 ||
+       desc[4] || desc[5] || desc[6] || desc[7])return false;
+    p->check=4;
+    const uint8_t *packet=bus->pool+(pa-bus->physical);
+    unsigned header=0;
+    if(held_kind(packet,h->length,&header)!=0x40 || header!=128)return false;
+    const uint8_t *f=packet+header;
+    p->check=5;
+    if(f[1] || (f[22]&15))return false;
+    p->check=6;
+    unsigned n=h->length-header;
+    for(unsigned pos=24;pos<n;) {
+        if(n-pos<2 || f[pos+1]>n-pos-2 || (pos!=24 && !f[pos]))return false;
+        pos+=2+f[pos+1];
+    }
+    p->check=7;
+    return true;
+}
+
+/* On an unconfirmed transfer leave the private allocation reserved.
+ * Do not re-enter STA or reclaim any buffer through an abort callback. */
+static _Noreturn void abandon_probe(void) {
+    refuse(BAD_QUEUE,0x2c4);
+    (void)close_receive();
+    __builtin_longjmp(escape,1);
+}
+
+static void probe_once(volatile uint32_t *d,void *iface) {
+    struct sta_probe *p=bus->probe;
+    if(p->gate || p->sent)return;
+    p->gate=1;
+    if(!probe_request())return;
+    unsigned ch[3]={0};
+    p->gate=2;
+    if(!scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return;
+    p->channel=ch[0];p->scan_channel=ch[2];
+    if(p->channel!=161 || (p->scan_channel && p->scan_channel!=161))return;
+    p->gate=3;
+    if(!probe_request() || !live_queue(d) || d[MAC_CTL]!=listening_control() ||
+       !valid_span(result->initial_base,result->refill_target,result->refilled) ||
+       !reader_count(d[0x230/4],&p->before) || p->before-result->refilled>=POSTED)return;
+    volatile uint32_t *q=d+0x2c0/4;
+    unsigned base=bus->scan->tx_base[3],tail=base+16;
+    p->initial=q[1];
+    if(p->initial!=(base&0xffff))return;
+    p->gate=4;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    q[1]=tail;
+    p->sent=true;
+    result->writes++;
+    /* Observe an idle reader at the new position, independent of any
+     * response. DMA consumption alone is not proof of radio delivery. */
+    for(unsigned i=0;i<500;i++) {
+        p->polls++;
+        if(!bus->delay(100) || bus->read(0x80)!=0x18001000 ||
+           (bus->read(4)&0x406)!=0x406)abandon_probe();
+        p->producer=q[1];p->reader=q[4];p->fault=q[5]&0xf0000000;
+        if(p->fault || q[2]!=base || q[3]!=0x80000000 || q[0]!=bus->scan->tx_control[3] ||
+           p->producer!=(tail&0xffff) || (p->reader>>28)>2)abandon_probe();
+        if(p->reader==(0x20000000u|p->producer))p->consumed=true;
+        if(p->consumed && !live_queue(d))abandon_probe();
+        if(i>=249 && p->consumed)break;
+    }
+    if(!p->consumed)abandon_probe();
+    p->gate=5;
+    result->rx_after=d[0x230/4];
+    if(!reader_count(result->rx_after,&p->after) || p->after<p->before ||
+       p->after-result->refilled>POSTED || !live_queue(d))abandon_probe();
+    result->completed=p->after;
+    p->gate=6;
+}
+
+static bool peer_response(const uint8_t *f,unsigned n) {
+    if(n<42 || f[0]!=0x50 || (f[1]&~8u) || (f[22]&15) || (f[34]&19)!=17 ||
+       osl_memcmp(f+4,bus->scan->station,6) || osl_memcmp(f+10,bus->join+36,6) ||
+       osl_memcmp(f+16,bus->join+36,6))return false;
+    bus->probe->addressed++;
+    bool ssid=false,rsn=false;
+    for(unsigned pos=36;pos<n-4;) {
+        if(n-4-pos<2 || f[pos+1]>n-4-pos-2)return false;
+        unsigned id=f[pos],size=f[pos+1];
+        if(!id) {
+            if(ssid || size!=bus->target_size || osl_memcmp(f+pos+2,bus->target,size))return false;
+            ssid=true;
+        } else if(id==48) {
+            if(rsn || !bus->match_rsn(f+pos,size+2))return false;
+            rsn=true;
+        } else if(id==3 || id==61) {
+            if(!size || f[pos+2]!=bus->target_channel)return false;
+        }
+        pos+=2+size;
+    }
+    return ssid && rsn;
+}
+
+/* Parse only the descriptors completed between the two reader samples.
+ * RX DMA has stopped, PCI is fenced and this span is still mapped. */
+static void inspect_responses(void) {
+    struct sta_probe *p=bus->probe;
+    unsigned offset=(result->rx_ctl&0xfe)>>1;
+    if(!valid_span(result->initial_base,result->refill_target,result->refilled))return;
+    for(unsigned i=p->before;i<p->after;i++) {
+        unsigned pa=posted_rx[i%POSTED];
+        if(!inside(pa,bus->physical,bus->capacity,2048))return;
+        const uint8_t *data=bus->pool+(pa-bus->physical);
+        unsigned n=data[0]|((unsigned)data[1]<<8);
+        if(!n || n>2048-offset)return;
+        p->frames++;
+        for(unsigned prefix=6;prefix<=8;prefix+=2) {
+            const uint8_t *f=data+offset+prefix;
+            if(n<=prefix || f[0]!=0x50)continue;
+            p->candidates++;
+            if(!valid_fcs(f,n-prefix))continue;
+            p->responses++;
+            if(peer_response(f,n-prefix))p->matching++;
+            break;
+        }
+    }
+    p->gate=7;
+}

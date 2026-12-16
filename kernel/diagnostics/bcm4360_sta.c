@@ -721,13 +721,14 @@ static void sample_secondary(volatile uint32_t *d,bool first) {
     }
 }
 
-static bool idle_queue(volatile uint32_t *q);
+static bool idle_at(volatile uint32_t *q,unsigned advance);
+static bool idle_queue(volatile uint32_t *q) { return idle_at(q,0); }
 enum { TX_SUSPEND=2, TX_FLUSH=16 };
 
 /* A passive channel change can mute transmission. Every enabled TX
  * engine must still own its original empty ring, with producer and
- * reader parked together. Only the isolated hold can have a CPU-tracked
- * TX mapping. STA is never allowed to publish it. */
+ * reader parked together. Only the independent probe owner can move
+ * the expected idle position, exactly once and by one descriptor. */
 static bool scan_tx_idle(volatile uint32_t *d) {
     struct sta_scan *s=bus->scan;
     if(!s)return true;
@@ -735,7 +736,8 @@ static bool scan_tx_idle(volatile uint32_t *d) {
     for(unsigned i=0;i<4;i++) {
         volatile uint32_t *q=d+0x200/4+16*i;
         unsigned expected=s->tx_control[i]|((s->tx_paused&(1u<<i))?TX_SUSPEND:0);
-        if(q[0]!=expected || q[2]!=s->tx_base[i] || !idle_queue(q)) {
+        unsigned advance=bus->probe && bus->probe->consumed && i==3?16:0;
+        if(q[0]!=expected || q[2]!=s->tx_base[i] || !idle_at(q,advance)) {
             result->tx_fault=i+1;result->tx_index=q[1];result->tx_status=q[4];
             return false;
         }
@@ -933,17 +935,17 @@ static void inspect_rings(void) {
 /* The rev 42 hardware reports the low 16 bits of the current descriptor.
  * Require agreement between the full software address, the empty hardware
  * producer and the idle reader. No masked comparison of packet addresses. */
-static bool idle_queue(volatile uint32_t *q) {
+static bool idle_at(volatile uint32_t *q,unsigned advance) {
     unsigned base=q[2],ptr=q[1],status=q[4];
-    if(!base || (base&15) || q[3]!=0x80000000 || ptr!=(base&0xffff) ||
+    if(!base || (base&15) || q[3]!=0x80000000 || ptr!=((base+advance)&0xffff) ||
        status!=(0x20000000u|ptr) || (q[5]&0xf0000000))return false;
     for(unsigned j=0;j<MAX_RINGS;j++)
         if(inside(base,rings[j].pa,rings[j].length,16))return true;
     return false;
 }
 
-/* Inspect the first two unpublished descriptors of each TX queue with
- * bus mastering off. Allocation bounds do not imply a ring wrap size. */
+/* Inspect the first two descriptors while all TX queues are idle.
+ * Allocation bounds do not imply a ring wrap size. */
 static unsigned empty_tx_heads(struct sta_scan *s) {
     unsigned empty=0,allocations=0;
     for(unsigned j=0;j<MAX_RINGS;j++)
@@ -1030,6 +1032,15 @@ static bool restore_filter(volatile uint32_t *d) {
     return r->mac_after==target;
 }
 
+static bool valid_fcs(const uint8_t *frame,unsigned n) {
+    uint32_t crc=UINT32_MAX;
+    for(unsigned i=0;i<n;i++) {
+        crc^=frame[i];
+        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+    }
+    return crc==0xdebb20e3u;
+}
+
 /* Match a broadcast infrastructure beacon with a complete set of bounded
  * information elements. Check the trailing FCS independently. Never log
  * addresses, names or any part of a frame. */
@@ -1042,12 +1053,7 @@ static void check_beacon(const uint8_t *frame,unsigned n) {
         pos+=2+frame[pos+1];
     }
     result->beacons++;
-    uint32_t crc=UINT32_MAX;
-    for(unsigned i=0;i<n;i++) {
-        crc^=frame[i];
-        for(unsigned bit=0;bit<8;bit++)crc=(crc>>1)^((crc&1)?0xedb88320u:0);
-    }
-    if(crc==0xdebb20e3u) {
+    if(valid_fcs(frame,n)) {
         result->beacon_fcs++;
         if(bus->beacon)bus->beacon(frame,n-4,result->channel);
     }
@@ -1338,6 +1344,8 @@ static void receive_batch(void *iface) {
     if(bus->scan && r->fenced) {
         bus->scan->tx_empty_after=empty_tx_heads(bus->scan);
         if(bus->hold)bus->hold->idle=scan_tx_idle(d) && !bus->scan->tx_paused;
+        if(bus->probe && bus->probe->consumed && bus->probe->gate==6 && r->stopped)
+            inspect_responses();
     }
     if(r->stopped && r->completed && !r->rx_error && (r->rx_after>>28)<=2) {
         for(unsigned i=0;i<r->completed && i<SAMPLE_LIMIT;i++) {

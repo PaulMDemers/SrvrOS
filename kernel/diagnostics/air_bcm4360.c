@@ -19,7 +19,8 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
 static struct sta_scan scan,focused;
-static bool passive,tx_hold;
+static bool passive,tx_hold,probe_once_mode;
+static struct sta_probe probe_result;
 static struct sta_hold proposal;
 static bool preparing, probe_passed, probed, receiving, exposed;
 static const char *phase="not-run";
@@ -206,6 +207,10 @@ static void progress(unsigned step,const char *name) {
 
 #include "bcm4360_discovery.inc"
 
+static bool match_peer_rsn(const uint8_t *ie,unsigned bytes) {
+    return bytes==live_join.peer.rsne_size && bytes_equal(ie,live_join.peer.rsne,bytes);
+}
+
 static void attach(void) {
     uint64_t pool=pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
     phase="pool";
@@ -217,6 +222,7 @@ static void attach(void) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .probe=probe_once_mode?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold?&proposal:NULL,.join=tx_hold?live_join.request:NULL,
             .prepare_peer=passive?prepare_live_peer:NULL,
             .focused=passive?&focused:NULL,.target=AIR_HOME_SSID,
@@ -316,7 +322,10 @@ bool air_bcm4360_probe(void) {
 
 void air_bcm4360_prepare(enum sta_mode mode) {
     if(!probe_passed || preparing)return;
-    preparing=true;receiving=mode!=STA_PREPARE;tx_hold=mode==STA_TX_HOLD;passive=tx_hold || mode==STA_PASSIVE;
+    preparing=true;receiving=mode!=STA_PREPARE;
+    probe_once_mode=mode==STA_PROBE_ONCE;
+    tx_hold=probe_once_mode || mode==STA_TX_HOLD;
+    passive=tx_hold || mode==STA_PASSIVE;
     run_stage();
     if(passive) {
         if(passed && retired && radio_result.fenced && radio_result.filter_restored)
@@ -332,7 +341,11 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         passed=binding.ready && networks.verified && networks.removed &&
             proposal.phase==5 && !proposal.error && proposal.verified && proposal.idle &&
             proposal.maps==1 && proposal.unmaps==1 && proposal.requests==1 && proposal.cleared;
-        phase=passed?"tx-held":"tx-incomplete";
+        if(probe_once_mode) {
+            passed=passed && probe_result.gate==7 && probe_result.sent && probe_result.consumed &&
+                probe_result.matching && proposal.queue==3 && proposal.kind==0x40;
+            phase=passed?"probe-reply":"probe-incomplete";
+        } else phase=passed?"tx-held":"tx-incomplete";
     }
 }
 
@@ -432,7 +445,18 @@ void air_bcm4360_result(void) {
                         U(h->phase),U(h->error),U(h->cancel),U(h->waits),U(h->events),U(h->event),U(h->status));
                     console_printf("air-bcm4360: tx_requests=%u queue=%u advance=%x length=%u control=%x flags=%x kind=%x header=%u\n",
                         U(h->requests),U(h->queue),U(h->offset),U(h->length),U(h->control),U(h->flags),U(h->kind),U(h->header));
-                    console_printf("air-bcm4360: tx_held=%u checked=%u parked=%u maps=%u unmaps=%u released=%u\n",
+                    if(probe_once_mode) {
+                        const struct sta_probe *p=&probe_result;
+                        console_printf("air-bcm4360: probe_sent=%u consumed=%u gate=%u channel=%u scanning=%u initial=%x producer=%x reader=%x fault=%x polls=%u\n",
+                            U(p->sent),U(p->consumed),U(p->gate),U(p->channel),U(p->scan_channel),U(p->initial),U(p->producer),U(p->reader),U(p->fault),U(p->polls));
+                        console_printf("air-bcm4360: probe_check=%u candidates=%u addressed=%u\n",
+                            U(p->check),U(p->candidates),U(p->addressed));
+                        console_printf("air-bcm4360: probe_before=%u after=%u frames=%u responses=%u matching=%u\n",
+                            U(p->before),U(p->after),U(p->frames),U(p->responses),U(p->matching));
+                    }
+                    console_printf(probe_once_mode?
+                        "air-bcm4360: tx_intercepted=%u checked=%u idle_after=%u maps=%u unmaps=%u released=%u\n":
+                        "air-bcm4360: tx_held=%u checked=%u parked=%u maps=%u unmaps=%u released=%u\n",
                         U(h->held),U(h->verified),U(h->idle),U(h->maps),U(h->unmaps),U(h->cleared));
                 }
                 console_printf("air-bcm4360: station_samples=%u sources=%x set_infra=%x set_auth=%x live_peer=%u\n",

@@ -181,6 +181,8 @@ static bool station_identity(volatile uint32_t *d,void *iface,unsigned bit) {
     return true;
 }
 
+#include "bcm4360_probe.inc"
+
 /* One scoped request to the local STA. Keep RX serviced if STA first
  * listens for a beacon. Stop on its first TX producer, which the MMIO
  * adapter consumes without writing hardware. No keys or data traffic. */
@@ -198,7 +200,7 @@ static bool hold_join(volatile uint32_t *d,void *iface) {
        osl_memcmp(request+4,bus->target,bus->target_size) || (request[36]&1) ||
        request[44]!=1 || request[45] || request[46] || request[47] ||
        request[48]!=bus->target_channel || request[49]!=0xd0)return false;
-    step(23,"Submitting the Home join with transmit queues held");
+    step(23,bus->probe?"Preparing one directed Home probe":"Submitting the Home join with transmit queues held");
     h->phase=1;h->active=true;
     bool called=guarded_query(d,iface,STA_SET_SSID,request,sizeof request,&h->error);
     osl_memset(request,0,sizeof request);
@@ -218,6 +220,7 @@ static bool hold_join(volatile uint32_t *d,void *iface) {
         h->waits++;
         if(!bus->delay(100))return false;
     }
+    if(bus->probe && !h->error && h->held)probe_once(d,iface);
     h->phase=3;
     /* Cancel even when the driver accepted the command asynchronously.
      * A stale/no-link response is acceptable only with an idle readback. */

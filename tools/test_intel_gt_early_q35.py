@@ -97,6 +97,8 @@ def verify_saved(root, expected, desktop):
             assert b"Opening one receive window" not in final
             assert b"Listening for beacons and servicing" not in final
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
+            if b"srvros.bcm4360=probe-once" in start:
+                assert b"Single probe trial" in start and b"probe_sent=" not in final
             if b"srvros.bcm4360=tx-hold" in start:
                 assert b"Held TX trial" in start
             if b"srvros.bcm4360=receive" in start:
@@ -187,7 +189,7 @@ def exercise_home(root, serial, vm, usb_hotplug=False):
 
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO
