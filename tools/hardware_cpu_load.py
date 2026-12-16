@@ -311,6 +311,13 @@ def load_result(text):
                 idle_prerequisites=idle_prerequisites(text) if valid else None,mwait=mwait_result(text),
                 scope='single-worker console workload; package power over covered subintervals, not whole-machine power')
 
+def air71_baseline_complete(result):
+    """Require covered package power and the seven Broadwell counters in every phase."""
+    return (result["completed"] and len(result["phases"]) == 3 and
+            all(p["power"] and p["idle_residency"] and p["idle_residency"]["supported"] == 127
+                for p in result["phases"]))
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

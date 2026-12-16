@@ -3069,3 +3069,16 @@ fallback. This verifies monitored Home startup and same-boot reopen on
 this Air7,1. All 210 previous workspace files were unchanged. Offline
 inspection found 321 files, 662 allocated clusters and no errors.
 Ubuntu is the default and no one-shot request remains.
+
+### CPU package power baseline
+
+Starting from merged main `2fa55e9ba`, measure the i5-5250U under the
+existing v35 console workload. Scope covers this unit's installer,
+`tools/trial` and the CPU log parser and fixtures. Use the existing
+read-only power, temperature and SMC services with the workspace USB
+and AC attached. No changes to idle entry, CPU limits, fan settings,
+charging or sleep. The next checkpoint is a verified 30-second idle,
+30-second single-worker load and 30-second recovery capture, or a
+saved refusal identifying the missing prerequisite. Require package
+energy, active CPU0 frequency and all seven supported Broadwell idle
+counters in each phase. These measure CPU behavior, not battery life.

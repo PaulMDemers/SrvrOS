@@ -149,6 +149,15 @@ class ServiceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     receive()
 
+    def test_cpu_profile_is_read_only(self):
+        config = service.boot.limine_config(self.new, service.CPU_PROFILE)
+        tokens = config.split("cmdline: ")[1].splitlines()[0].split()
+        self.assertIn("srvros.capture=cpu-load", tokens)
+        self.assertIn("srvros.power=read-only", tokens)
+        self.assertIn("srvros.sensors=cpu", tokens)
+        self.assertIn("srvros.smc=read-only", tokens)
+        self.assertFalse(any(t.startswith(("srvros.idle=", "srvros.ap=")) for t in tokens))
+
     def test_power_preflight_is_exact(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(service.boot, 'verify') as verify:
             folder = Path(tmp)
@@ -165,7 +174,14 @@ class ServiceTests(unittest.TestCase):
             check(service.AC_PROFILE)
             check(service.MONITOR_PROFILE)
             check(service.HOME_AC_PROFILE)
-            self.assertEqual(verify.call_count,6)
+            check(service.CPU_PROFILE)
+            self.assertEqual(verify.call_count,7)
+            for wrong in (service.CPU_PROFILE.replace("6ada85bb", "12345678"),
+                          service.CPU_PROFILE + "-auto-return",
+                          service.CPU_PROFILE.replace("v35", "v1-mwait"),
+                          service.CPU_PROFILE.replace("v35", "v1-mwait-c3")):
+                with self.assertRaises(ValueError):
+                    check(wrong)
             for wrong in (service.HOME_AC_PROFILE.replace('6ada85bb','12345678'),
                           service.HOME_AC_PROFILE.removesuffix('-auto-return'),
                           service.HOME_AC_PROFILE.replace('home-ac','home-work')):

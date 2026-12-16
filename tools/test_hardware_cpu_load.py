@@ -55,6 +55,14 @@ class LoadCaptureTests(unittest.TestCase):
             text+=fields+'\n'
         return text
 
+    def test_air71_baseline(self):
+        from hardware_cpu_load import air71_baseline_complete
+        text = self.residency_fixture().replace("supported=1023 valid=1023", "supported=127 valid=127")
+        self.assertTrue(air71_baseline_complete(load_result(text)))
+        for broken in (self.residency_fixture(), self.fixture(), text.replace("flags=3", "flags=0"),
+                       text.replace("phase=recovery", "phase=idle"), "cpu-load: completed=NO reason=temperature-stop"):
+            self.assertFalse(air71_baseline_complete(load_result(broken)))
+
     def test_broadwell_partial_residency(self):
         from hardware_cpu_load import phase_idle
         text=self.residency_fixture().replace('supported=1023 valid=1023','supported=127 valid=127')

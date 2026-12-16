@@ -697,6 +697,13 @@ def collect(run_dir, archive):
             run.get("profile") == f"ram-usb-v1-air71-home-ac-laptop-probe-{volume}-auto-return"):
         report["air71_home_ac"] = monitor_evidence(logs / session if archive else workspace, data, transitions=True)
         complete = complete and report["air71_home_ac"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v35-laptop-probe-{volume}"):
+        from hardware_cpu_load import load_result, air71_baseline_complete
+        cpu = load_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        cpu["baseline_complete"] = air71_baseline_complete(cpu)
+        report["air71_cpu"] = cpu
+        complete = complete and cpu["baseline_complete"]
     return report, data, complete
 
 
