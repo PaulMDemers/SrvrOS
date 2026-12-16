@@ -273,7 +273,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial;
+    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -1525,7 +1525,7 @@ static void sound_action(struct session *s,uint32_t id) {
     if(id==GLOBAL_SOUND_DOWN)volume=volume>=10?volume-10:0;
     else if(id==GLOBAL_SOUND_UP)volume=volume<=90?volume+10:100;
     else volume=volume?0:(s->sound_last_volume?s->sound_last_volume:25);
-    if(s->audio_trial && volume>25) volume=25;
+    if((s->audio_trial || s->speaker_keys) && volume>25) volume=25;
     if(volume!=audio.volume) {
         int result=gui_audio(SRV_AUDIO_VOLUME,volume,&audio);
         desk_log("deskd: bar volume=%u result=%d\n",volume,result);
@@ -2823,7 +2823,7 @@ static void sound_open(struct session *s,int keyboard) {
     struct desk_menu_item items[]={
         {GLOBAL_SOUND_LEVEL,DESK_MENU_DISABLED,"Sound unavailable",""},
         {GLOBAL_SOUND_DOWN,locked | (audio.volume==0?DESK_MENU_DISABLED:0),"Volume down",""},
-        {GLOBAL_SOUND_UP,locked | (audio.volume==100?DESK_MENU_DISABLED:0),"Volume up",""},
+        {GLOBAL_SOUND_UP,locked | (audio.volume>=((s->audio_trial || s->speaker_keys)?25u:100u)?DESK_MENU_DISABLED:0),"Volume up",""},
         {GLOBAL_SOUND_MUTE,locked,"Mute",""},
         {0,DESK_MENU_SEPARATOR,"",""},
         {GLOBAL_SOUND_SPEAKERS,locked | (audio.output==SRV_AUDIO_SPEAKERS?DESK_MENU_CHECKED:0),"Speakers",""},
@@ -2832,6 +2832,7 @@ static void sound_open(struct session *s,int keyboard) {
     };
     if(available)snprintf(items[0].label,sizeof(items[0].label),"Volume %u%%%s",audio.volume,
         audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY?" (playback active)":"");
+    if(s->speaker_keys && !available && audio.headphone_present)strcpy(items[0].label,"Unplug headphones");
     if(available && !audio.volume)strcpy(items[3].label,"Unmute");
     unsigned count=sizeof(items)/sizeof(*items);
     if(!(audio.capabilities&SRV_AUDIO_CAP_HEADPHONES))count--;
@@ -3147,6 +3148,9 @@ int main(int argc,char **argv) {
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
     s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
+    s.speaker_keys=ordinary_desktop && light_mode==SRV_LIGHT_DESKTOP && bar_audio.codec_vendor==0x10134208 &&
+        bar_audio.codec_subsystem==0x106b7200 && !(bar_audio.capabilities&SRV_AUDIO_CAP_HEADPHONES);
+    if(s.speaker_keys) s.scene.sound_visible=true;
     s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
     s.keyboard_range=s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
     s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
@@ -3811,7 +3815,8 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
-            if(s.audio_trial && key.usage>=SRV_KEY_F8 && key.usage<=SRV_KEY_F12 &&
+            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || (s.speaker_keys && key.usage>=SRV_KEY_F10)) &&
+               key.usage<=SRV_KEY_F12 &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
                 if(key.usage==SRV_KEY_F9) {
@@ -3820,7 +3825,8 @@ int main(int argc,char **argv) {
                 }
                 struct srv_audio_status audio={0};
                 unsigned fn=key.usage-SRV_KEY_F8+8;
-                if(!sound_query(&audio)) strcpy(s.scene.notice,"Audio unavailable    F9 finish");
+                if(!sound_query(&audio)) strcpy(s.scene.notice,s.audio_trial?"Audio unavailable    F9 finish":
+                    audio.headphone_present?"Unplug headphones to use speakers":"Speakers unavailable");
                 else if(audio.pending || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY))
                     strcpy(s.scene.notice,"Audio busy    Try again");
                 else {
@@ -3832,8 +3838,8 @@ int main(int argc,char **argv) {
                     int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
                     desk_log("air62-audio: F%u volume=%u result=%d\n",fn,level,result);
                     if(result) strcpy(s.scene.notice,"Audio request failed");
-                    else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%    F9 finish",
-                        audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level);
+                    else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
+                        audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
                 }
                 desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
                 continue;

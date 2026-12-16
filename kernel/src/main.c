@@ -4151,6 +4151,7 @@ void kmain(void) {
         if(timer_running && init_ready) {
             thermal_init();
             if(smc_air62_range_init(false)) gui_light_desktop(false);
+            audio_init_air62(false);
         }
     }
     if (ehci_s3_regular) {

@@ -372,7 +372,7 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
                 if(sensor_trial) {
                     if(audio_trial && display_profile_is_air62_board()) {
                         gui_light_audio();
-                        audio_init_air62_trial();
+                        audio_init_air62(true);
                     } else if(range_trial) gui_light_range();
                     else if(keyboard_light_trial) gui_light_keyboard();
                     else gui_light_sensors();

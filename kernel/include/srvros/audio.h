@@ -6,7 +6,7 @@
 struct srv_audio_status;
 struct srv_pcm_status;
 void audio_init(void);
-void audio_init_air62_trial(void);
+void audio_init_air62(bool listening_trial);
 struct audio_trial_stats { unsigned inserted, removed, speaker_tests, headphone_tests, muted_tests, volume_changes, mutes; };
 struct audio_trial_stats audio_trial_snapshot(struct srv_audio_status *out);
 void audio_init_pro81(void);

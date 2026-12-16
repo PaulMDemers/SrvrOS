@@ -772,3 +772,18 @@ physical archive records the missing receipt.
 Continue from the verified tone with the same pins and integration
 baseline. Limit changes to the Air6,2 board's ordinary startup, HDA
 service, desktop keys and tests. Keep the attended jack trial separate.
+
+Ordinary Air6,2 startup checks the physical PCH identity and the verified
+CS4208 profile. The emulated controller remains available only to the
+attended Air6,2 recipe. Startup is silent. Gain starts at 10% with a
+25% ceiling. Sound and Settings use the existing audio service.
+F10 toggles mute, F11/F12 step by five percentage points while idle.
+F8 Test and F9 Finish remain exclusive to the listening trial. PCM
+playback owns gain until it stops. Settings uses the shared 0–100
+slider and refreshes from the capped service value.
+
+On the ordinary desktop, wait for the first jack reading before accepting
+playback. A detected plug cancels audio and blocks new playback until
+removal. Require a new playback request after unplugging. Keep headphone
+routing in the attended profile pending a separate listening check.
+Physical acceptance so far covers the attended speaker tone only.
