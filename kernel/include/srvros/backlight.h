@@ -11,6 +11,9 @@ struct backlight_io {
 };
 enum backlight_profile { BACKLIGHT_AIR7_2, BACKLIGHT_PRO11_2, BACKLIGHT_AIR6_1, BACKLIGHT_PRO8_1 };
 bool backlight_bind_profile(struct backlight_io io,enum backlight_profile profile);
+/* Only the presenter that owns the mapped PWM pages may delegate
+ * brightness access while its display token excludes the console. */
+bool backlight_bind_pro81_session(struct backlight_io io, bool (*owns_pwm)(void));
 bool backlight_bind(struct backlight_io io);
 /* 0 queries; 5..100 sets. Returns read-back percentage, or -1 unavailable/error.
  * Values outside that range are rejected without touching hardware. */

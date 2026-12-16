@@ -197,5 +197,40 @@ int main(void) {
     m.status=1;step();smc_probe_status(&p);
     assert(p.state==SMC_PROBE_FAULT && p.error==SMC_EXTRA_DATA && !working);
     assert(m.commands==1 && m.args==0 && m.reads==0);
+    /* One Pro worker, with the pre-existing lid probe as the sole owner. */
+    devices[0].device_id=0x0126;devices[1].device_id=0x1c49;
+    initialized=lid_probe=pro81=true;
+    working=stopping=false;expected_fans=1;
+    smc_transport_init(&transport,(struct smc_io){&m,model_status,model_read,model_command,model_argument});
+    assert(smc_desktop_start() && !smc_desktop_start());
+    assert(!smc_lid_probe_read(&closed));
+    servicing=true;assert(!smc_desktop_hold());servicing=false;
+    transport.phase=SMC_RESULT;assert(!smc_desktop_hold());transport.phase=SMC_IDLE;
+    count_info[5]=0x80;count[0]=1;fan_info[0]=2;
+    for (unsigned cycle=0;cycle<3;cycle++) {
+        reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+        assert(battery_mode && snapshot.state==SRV_SMC_ACTIVE);
+        for(unsigned i=0;i<AC_END;i++) {
+            uint8_t info[6]={battery_keys[i].size,0,0,0,0,0x80};
+            memcpy(info+1,battery_keys[i].type,4);
+            reply(info,6);
+        }
+        reply((uint8_t[]){0},1);
+        assert(battery_key==PRESENT && smc_desktop_hold() && !smc_desktop_hold());
+        m=(struct model){.length=1,.reply={1}};
+        step();assert(!m.commands);
+        assert(smc_lid_probe_read(&closed) && closed==1 && !memcmp(m.key,"MSLD",4));
+        smc_desktop_release(false);
+        assert(battery_key==PRESENT);
+        for(unsigned i=PRESENT;i<=AC_END;i++) {
+            uint8_t bytes[2]={words[i]>>8,words[i]};
+            reply(bytes+2-battery_keys[i].size,battery_keys[i].size);
+        }
+        smc_battery_status(&power);
+        assert(!battery_mode && power.epoch==cycle+1 && (power.flags&BATTERY_CACHE_FRESH));
+        assert(smc_desktop_hold());smc_desktop_release(true);
+        smc_battery_status(&power);assert(!(power.flags&BATTERY_CACHE_FRESH) && !snapshot.flags);
+    }
+    puts("smc-service: PASS shared lid, fan, battery, cancellation and repeated wake");
     puts("smc-service: PASS exact-target gate, worker failure, metadata/count checks, cached fan samples, zero RPM and fault invalidation without control writes");
 }

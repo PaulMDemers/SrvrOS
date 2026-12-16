@@ -8,6 +8,9 @@ struct srv_pcm_status;
 void audio_init(void);
 void audio_init_pro81(void);
 bool audio_pro81_quiet(void);
+/* Boot CPU, IRQs disabled. Idle streams only, retain the BDL and worker. */
+bool audio_pro81_park(void);
+bool audio_pro81_restore(bool woke);
 void audio_status(struct srv_audio_status *);
 int audio_request(unsigned operation,unsigned value);
 void audio_print_status(void);

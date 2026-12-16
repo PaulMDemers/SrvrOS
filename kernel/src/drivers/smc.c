@@ -111,7 +111,8 @@ static bool metadata(const uint8_t *p,unsigned length,const char type[4]) {
     for(unsigned i=0;i<4;i++)if(p[i+1]!=(uint8_t)type[i])return false;
     return true;
 }
-static bool lid_probe;
+static bool lid_probe, desktop_shared, desktop_held, servicing;
+static bool transaction_boundary(void);
 static bool lid_transaction(bool info) {
     if (!smc_transport_begin(&transport, info, "MSLD", info ? 6 : 1, timer_monotonic_us())) return false;
     int result;
@@ -138,7 +139,7 @@ bool smc_lid_probe_start(void) {
 }
 
 bool smc_lid_probe_read(uint8_t *closed) {
-    if (!lid_probe || !closed) return false;
+    if (!lid_probe || !closed || (desktop_shared && !desktop_held)) return false;
     if (!lid_transaction(false) || transport.result[0] > 1) {
         lid_probe = false;
         return false;
@@ -147,9 +148,17 @@ bool smc_lid_probe_read(uint8_t *closed) {
     return true;
 }
 
-static bool ready(void *arg) { (void)arg;return working && timer_ticks()>=due; }
+static bool ready(void *arg) { (void)arg;return working && !desktop_held && timer_ticks()>=due; }
 static bool transaction_boundary(void) { return transport.phase==SMC_IDLE || transport.phase==SMC_DONE; }
 static void fault(unsigned error) {
+    if (desktop_shared) {
+        /* A failed transaction cannot be handed to a different client. */
+        lid_probe = false;
+        snapshot.state = SRV_SMC_FAULT;
+        snapshot.flags = 0;
+        battery.value.state = BATTERY_SERVICE_FAULTED;
+        battery.value.error = BATTERY_SERVICE_CONTAINMENT;
+    }
     if(battery_mode) {
         uint64_t f=lock();
         battery.value.state=BATTERY_SERVICE_FAULTED;
@@ -210,6 +219,7 @@ static void battery_reply(void) {
     battery.value.state=BATTERY_SERVICE_ACTIVE;
     battery_cache_publish(&battery,&sample,words[AC_BEGIN]!=0,words[AC_BEGIN]==words[AC_END],battery_began,now);
     unlock(f);
+    if (desktop_shared) battery_mode = false;
     due=timer_ticks()+150;
 }
 bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
@@ -450,7 +460,7 @@ static void stop_at_boundary(void) {
         probe=(struct smc_probe_result){.kind=probe.kind,.state=SMC_PROBE_REFUSED};
     working=false;
 }
-static void step(void) {
+static void service_transaction(void) {
     if(stopping && transaction_boundary()) { stop_at_boundary();return; }
 #ifdef SRVROS_SMC_FAN_VM_FIXTURE
     if(fan_trial.state==SMC_FAN_PENDING &&
@@ -497,13 +507,76 @@ static void step(void) {
         snapshot.fan1_millirpm=expected_fans==2?smc_fan_millirpm(transport.result):0;
         snapshot.sampled_us=timer_monotonic_us();snapshot.samples++;
         snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;unlock(f);
-        stage=4;due=timer_ticks()+100;
+        stage=4;
+        if (desktop_shared) battery_mode = true;
+        else due=timer_ticks()+100;
     }
 }
+static void step(void) {
+    uint64_t f = lock();
+    if (!working || desktop_held) { unlock(f); return; }
+    servicing = true;
+    unlock(f);
+    service_transaction();
+    f = lock();
+    servicing = false;
+    unlock(f);
+}
+
+/* Lid reads run with interrupts masked. A caller can yield to retire
+ * other devices while holding this reservation. Never interrupt a key
+ * transaction, including the interval between DONE and reply decoding. */
+bool smc_desktop_hold(void) {
+    uint64_t f = lock();
+    bool available = !desktop_shared || (!servicing && !desktop_held && transaction_boundary());
+    if (available && desktop_shared) desktop_held = true;
+    unlock(f);
+    return available;
+}
+
+void smc_desktop_release(bool woke) {
+    uint64_t f = lock();
+    if (desktop_held) {
+        if (!lid_probe) working = false;
+        if (woke && working) {
+            /* Never splice two sides of a sleep into one AC sample. */
+            battery_cache_begin(&battery, battery.value.epoch + 1);
+            battery_key = AC_BEGIN;
+            battery_metadata = true;
+            battery_mode = false;
+            stage = 0;
+            snapshot.flags = 0;
+            snapshot.state = SRV_SMC_STARTING;
+            due = timer_ticks();
+        }
+        desktop_held = false;
+    }
+    unlock(f);
+}
+
 static void worker(void *arg) { (void)arg;for(;;) {
     if(!working) { scheduler_wait(&wake,ready,0);continue; }
-    scheduler_wait_timeout(&wake,ready,0,due);if(ready(0))step();
+    scheduler_wait_timeout(&wake,ready,0,desktop_held ? timer_ticks()+1 : due);if(ready(0))step();
 } }
+bool smc_desktop_start(void) {
+    if (!initialized || !pro81 || !lid_probe || working || stopping || desktop_shared ||
+        !transaction_boundary()) return false;
+    battery_cache_begin(&battery, 1);
+    battery_key = AC_BEGIN;
+    battery_metadata = true;
+    battery_mode = false;
+    snapshot.state = SRV_SMC_STARTING;
+    stage = 0;
+    desktop_shared = working = true;
+    due = timer_ticks();
+    if (scheduler_spawn_io_service("smc", worker, 0, ready)) return true;
+    desktop_shared = working = false;
+    snapshot.state = SRV_SMC_UNAVAILABLE;
+    battery.value.state = BATTERY_SERVICE_UNAVAILABLE;
+    battery.value.error = BATTERY_SERVICE_SPAWN;
+    return false;
+}
+
 static void smc_start(bool read_battery) {
     if(initialized)return;
     initialized=true;battery_mode=read_battery;
@@ -541,7 +614,7 @@ void smc_status(struct srv_smc_status *out) { if(out) { uint64_t f=lock();*out=s
 bool smc_quiesce(void) {
     uint64_t f=lock();
     stopping=true;
-    if(transaction_boundary()) stop_at_boundary();
+    if(!servicing && transaction_boundary()) stop_at_boundary();
     if(working) { due=timer_ticks();scheduler_wake_all(&wake); }
     unlock(f);
     uint64_t start=timer_monotonic_us();

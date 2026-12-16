@@ -13,6 +13,7 @@ struct model {
     unsigned writes, mutations, gpio_writes, pauses, completed, power_delay;
     bool reset_stuck, command_stuck, stop_stuck, frozen_clock, wrong_response, bad_connection;
     bool bad_bass, bad_pin, bad_revision, firmware_pins, mixed_pins;
+    unsigned reset_pins;
     bool stale_cleared, run_tagged, no_pcm, no_stereo, unplugged;
 };
 static uint32_t get(struct model *m,unsigned off,unsigned n) { uint32_t v=0;memcpy(&v,m->reg+off,n);return v; }
@@ -45,7 +46,13 @@ static uint32_t response(struct model *m,uint32_t cmd) {
     if(op==0xf20) return m->subsystem;
     if(op==0xf02) return m->bad_connection||(m->bad_bass&&(node==0x13||node==0x0a))?7:
         (node==0x12 || node==0x0a?3:node==0x13 || node==0x0b?4:2);
-    if(op==0xf1c && pro81) return m->bad_pin?0:node==0x0b?0x90100120:node==0x0a?0x90100121:0x0e2b4030;
+    if(op==0xf1c && pro81) {
+        assert(node>=9 && node<=11);
+        if(m->bad_pin) return 0;
+        if(m->reset_pins & (1u<<(node-9)))
+            return node==11 ? 0x901700f0 : node==10 ? 0x010140f0 : 0x022140f0;
+        return node==11 ? 0x90100120 : node==10 ? 0x90100121 : 0x0e2b4030;
+    }
     if(op==0xf1c && m->subsystem==0x106b7100) return m->bad_pin?0:
         node==0x12?(m->firmware_pins?0x90100110:0x90170011):
         (m->firmware_pins||m->mixed_pins?0x002b4020:0x032b401f);
@@ -118,6 +125,50 @@ static void pro81_speakers(void) {
     assert(m.amp[3]==0xb073 && m.amp[4]==0xb073 && m.amp[2]==0xb0f3);
     assert(hda_codec_mute(&c,true) && hda_codec_pro81_quiet(&c) && m.gpio_data==0x20);
     assert(!hda_codec_route(&c,HDA_HEADPHONES));
+    /* Replay 7539ad03a454cfee with the same boot lease across two
+     * resets. Only a complete observed subsystem/pin pair can play. */
+    c.available=false;
+    struct hda_codec parked=c;
+    for(unsigned i=0;i<3;i++) {
+        init(&m);m.vendor=0x10134206;put(&m,14,2,9);
+        m.subsystem=i<2?0x10134206:0x106b1c00;m.reset_pins=i<2?7:0;
+        assert(hda_core_reset(&h,io(&m)) && hda_codec_resume_pro81(&c,m.subsystem));
+        assert(c.subsystem==m.subsystem && hda_codec_pro81_quiet(&c));
+        assert(m.pin_control[11]==0x40 && m.pin_control[10]==0x40 && !m.pin_control[9]);
+        assert(m.stream[3]==0x10 && m.stream[4]==0x10 && !m.stream[2]);
+        assert(hda_codec_mute(&c,false) && m.gpio_data==0x28);
+        assert(hda_codec_mute(&c,true) && hda_codec_pro81_quiet(&c));
+        c.available=false;
+    }
+    for(unsigned reset=0;reset<=1;reset++) for(unsigned pins=0;pins<8;pins++) {
+        init(&m);m.vendor=0x10134206;m.reset_pins=pins;
+        m.subsystem=reset?0x10134206:0x106b1c00;
+        assert(hda_core_reset(&h,io(&m)));
+        if(reset) assert(!hda_codec_discover(&c,&h,HDA_PRO8_1) && !m.mutations);
+        if(pins==(reset?7u:0u)) continue;
+        c=parked;assert(!hda_codec_resume_pro81(&c,m.subsystem) && !m.mutations);
+    }
+    for(unsigned fault=0;fault<8;fault++) {
+        init(&m);m.vendor=0x10134206;m.subsystem=0x10134206;m.reset_pins=7;c=parked;
+        m.bad_revision=fault==0;m.bad_bass=fault==1;m.no_pcm=fault==2;
+        if(fault==3) c.pro81=false;
+        if(fault==4) c.available=true;
+        if(fault==5) c.muted=false;
+        if(fault==6) m.subsystem=0x106b1c00;
+        if(fault==7) c.address=3;
+        assert(hda_core_reset(&h,io(&m)));
+        assert(!hda_codec_resume_pro81(&c,0x10134206) && !m.mutations);
+    }
+    puts("pro81-codec: PASS repeated reset defaults, firmware return, cold rejection, mixed pins and route drift");
+    /* Both addresses signal presence on wake. A rejected analog codec
+     * must keep its own subsystem and response in the diagnostic. */
+    init(&m);m.vendor=0x10134206;m.subsystem=0;put(&m,14,2,9);
+    assert(hda_core_reset(&h,io(&m)) && !hda_codec_discover(&c,&h,HDA_PRO8_1));
+    assert(!c.address && c.vendor==m.vendor && !c.subsystem && !m.mutations);
+    assert(h.last_command==0x001f2000 && !h.last_response);
+    init(&m);put(&m,14,2,8);
+    assert(hda_core_reset(&h,io(&m)) && !hda_codec_discover(&c,&h,HDA_PRO8_1));
+    assert(!h.commands && !m.mutations);
     for(unsigned fault=0;fault<5;fault++) {
         init(&m);m.vendor=0x10134206;m.subsystem=fault==0?0x106b5b00:0x106b1c00;
         m.bad_revision=fault==1;m.bad_pin=fault==2;m.bad_bass=fault==3;
