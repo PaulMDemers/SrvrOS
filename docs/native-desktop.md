@@ -61,7 +61,11 @@ blocked by a modal dialog cannot be resized. Menus, the dock and other desktop
 overlays retain input priority. Switching focus or losing the target ends the
 resize capture. Allocation refusal retains the previous frame and content;
 application refusal restores the last accepted geometry through the existing
-configure transaction.
+configure transaction. During a fast drag the client may have replaced
+its canvas before the compositor released a stale frame. If the next
+allocation fails, the compositor can request the last displayed size
+again even when the client's retained size differs. It keeps the front
+visible and does not use the refusal packet to set window dimensions.
 
 These compositor controls apply across all theme profiles and both integer
 display scales, including native-density typography at 2×.

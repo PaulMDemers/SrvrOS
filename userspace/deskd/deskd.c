@@ -2327,8 +2327,17 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
     if(p->type==DESK_DISPLAY) {display_received(s,i,p);return;}
     if(p->type==DESK_RESIZE_REFUSED) {
         if(s->display.trial && c->awaiting && p->generation==c->generation)s->display.abort=1;
-        if(c->awaiting && p->generation==c->generation && w->pixels &&
-           p->width==(unsigned)w->width && p->height==(unsigned)w->height) {
+        if(!c->awaiting || p->generation!=c->generation || !w->pixels)return;
+        /* A stale commit may have been released after the client replaced
+         * its canvas. Its retained size can then differ from our front.
+         * Reissue the published geometry once, never client-supplied bounds.
+         * If that recovery itself fails, do not generate a configure loop. */
+        int same_front=p->width==(unsigned)w->width && p->height==(unsigned)w->height;
+        int overlapping=c->sent_generation==p->generation && !c->configure &&
+            !s->display.trial && p->value==session_scale(s) &&
+            p->width>=280 && p->width<=DESK_MAX_WIDTH && p->height>=240 && p->height<=DESK_MAX_HEIGHT &&
+            (w->frame.w!=w->width+2 || w->frame.h!=w->height+45);
+        if(same_front || overlapping) {
             struct desk_rect origin=c->resize_origin,restore=c->resize_restore;int maximized=c->resize_maximized;
             damage_window(s,i);
             if(configure(s,i,w->width,w->height)) {
