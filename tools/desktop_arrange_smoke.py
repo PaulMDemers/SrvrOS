@@ -18,10 +18,14 @@ def main():
     parser=argparse.ArgumentParser();modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--small",action="store_true",help="800x600 compatibility mode")
     modes.add_argument("--resolution",choices=["800x600","1280x800","1440x900","1920x1080"],default="1280x800")
+    parser.add_argument("--resize-stress",action="store_true",help="grow Text by 365 bottom-edge steps at 1920x1080")
     args=parser.parse_args()
     width,height=(800,600) if args.small else tuple(map(int,args.resolution.split("x")))
     root=Path(__file__).resolve().parents[1]
     suffix="-small" if (width,height)==(800,600) else "" if (width,height)==(1280,800) else f"-{width}x{height}"
+    if args.resize_stress:
+        if (width,height)!=(1920,1080):parser.error("--resize-stress requires --resolution 1920x1080")
+        suffix+="-resize"
     out=root/("build/review/desktop-arrange"+suffix)
     out.mkdir(parents=True,exist_ok=True)
     output=b"";consumed=0
@@ -36,6 +40,7 @@ def main():
             "-device","qemu-xhci,id=xhci","-device","usb-kbd,bus=xhci.0",
             "-serial",f"tcp:127.0.0.1:{port},server=on,wait=off",
             "-qmp",f"unix:{tmp/'qmp'},server=on,wait=off","-display","none","-monitor","none","-no-reboot","-rtc","base=2026-10-18T12:34:00,clock=vm"]
+        if args.resize_stress and os.access("/dev/kvm",os.W_OK):command.extend(["-enable-kvm","-cpu","host"])
         with (out/"qemu.log").open("wb") as errors:
             process=subprocess.Popen(command,stdout=errors,stderr=errors)
             try:
@@ -88,7 +93,29 @@ def main():
                 def tiled(side):
                     x=8 if side==1 else width-tile_w-8
                     return f"mode={side} frame={x},52,{tile_w},{tile_h}".encode()
-                type_text("Left document.");shortcut("meta_l-alt-left");wait(tiled(1))
+                if args.resize_stress:
+                    # Keep the old canvas live while the next grows by less than a page.
+                    type_text("Left")
+                    x,y=390,initial_left[1]+initial_left[3]+2
+                    qmp.mouse(x-pointer[0],y-pointer[1]);pointer[:]=[x,y]
+                    wait(b"cursor shape=8",5)
+                    qmp.mouse(0,0,1)
+                    start=consumed
+                    for _ in range(365):
+                        qmp.call("human-monitor-command",{"command-line":"mouse_move 0 1"})
+                        pointer[1]+=1
+                        time.sleep(.06 if "-enable-kvm" in command else .20)
+                    qmp.mouse(0,0,0)
+                    wait_all([b"edges=8 frame=32,64,722,890",b"size=720x845"])
+                    drag=output[start:consumed]
+                    assert drag.count(b"deskd: commit pid=")+drag.count(b"deskd: stale commit released")>=300
+                    initial_left=(32,64,722,890)
+                    shot("after-resize")
+                    # Click below the old canvas and append to the document before tiling.
+                    click(390,720);type_text(" document.")
+                else:
+                    type_text("Left document.")
+                shortcut("meta_l-alt-left");wait(tiled(1))
                 shortcut("meta_l-spc");wait(b"launcher opened");type_text("Text new app");qmp.key("ret");wait(b"launcher application=2")
                 wait_all([b"desktools: starting role=text",b"text history=multi-step",b"deskd: commit"])
                 type_text("Right document.");shortcut("meta_l-alt-right");wait(tiled(2));shot("arranged-pair")
@@ -114,6 +141,8 @@ def main():
                 click(width-tile_w+40,73);shortcut("meta_l-alt-down");wait(("maximized=0 frame="+",".join(map(str,initial_right))).encode())
                 shortcut("meta_l-alt-right");wait(tiled(2));shot("arranged-final")
                 shortcut("f10");shortcut("end");shortcut("ret");wait(b"deskd: exited",60);wait(b"srv> ")
+                if args.resize_stress:
+                    assert not any(m in output for m in (b"map page failed",b"resize restored",b"resize refused"))
                 if b"failure=1" in output or b"deskd: FAIL" in output or b"exception:" in output:
                     raise RuntimeError("Guest failure; see serial.log")
                 serial.close();qmp.stream.close();qmp.sock.close()
