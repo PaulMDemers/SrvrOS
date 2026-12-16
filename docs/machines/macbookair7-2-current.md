@@ -358,15 +358,18 @@ traffic and acceptance by the AP remain unverified. The driver removed
 the keys, disconnected with reason 8, restored policy and retired 640
 RX and nine TX mappings. Ubuntu returned with wl present.
 
-The next trial defers network device selection until CCMP activation.
-The previous boot selected an empty registry, preventing later provider
-registration. Run the production DHCP client on the isolated BCM4360
-provider, then clear its IPv4 configuration, retire it and check radio
-cleanup. The driver uses STA to prepare a same-size TX descriptor. It
-publishes only the software-encrypted data frame. No application traffic
-or ordinary Home integration yet. Keep the tested `4c6372139` baseline
-and companion pins for comparison. Recheck shared startup, boot, USB,
-filesystem and device changes through `408dee48a` before merging.
+Release `708242dbb8cb1aef` from `164e7a310` deferred network selection
+until CCMP activation. The two-minute input window elapsed after clean
+attach. The Air returned to Ubuntu before WPA2 or DHCP started.
+
+The next isolated trial uses [automatic input](../testing.md#air-bcm4360-wpa2-peer-verification).
+Verify removal of the wrapped record before radio startup. Check that the
+production DHCP client receives an offer and acknowledgment, then clears
+its IPv4 configuration and retires the provider and radio. STA prepares
+a same-size TX descriptor for software-encrypted frames. No application
+traffic or ordinary Home integration yet. Keep the tested `4c6372139`
+baseline and companion pins for comparison. Recheck shared startup, boot,
+USB, filesystem and device changes through `63fea3e62` before merging.
 
 ## USB hot-plug and removable media
 

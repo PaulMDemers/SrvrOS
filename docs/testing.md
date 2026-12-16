@@ -2011,13 +2011,32 @@ any new trial.
 
 Use the association procedure with `--air-bcm4360-wpa-proof` as the sole
 trial profile. Both Q35 paths must show `WPA2 trial` and retire the
-unsupported board before any credential prompt. On the Air, keep AC
-and the workspace connected. After clean attach, type the Home Wi-Fi
-password at the hidden SrvrOS prompt using the US keyboard layout and
-press Return. Enter 8 to 63 printable ASCII characters. Empty Return
-or two minutes without completing entry skips the check. Never enter
-credentials in chat, the launch command, the serial monitor or a log.
-The Air should return to Ubuntu automatically.
+unsupported board before reading any Wi-Fi input. On the Air, keep AC
+and the workspace connected. Expect an automatic return to Ubuntu.
+Never put credentials in chat, a launch command, a serial monitor or logs.
+
+For unattended trials the local Ubuntu launcher uses
+`tools/air_bcm4360_key.py` with the verified private proof image.
+Run `make test-air72-bcm4360-input` with Python cryptography installed
+to exercise the writer and kernel reader together using synthetic data.
+The launcher reads a user-owned mode 0600 file with one 8 to 63 character
+printable ASCII line, preserving spaces. It derives the PMK for the
+configured Home SSID locally. After launch confirmation it writes
+`srvros-work/air-wifi-<release>.bin` exclusively on the validated workspace.
+The 72-byte AES-wrapped record contains a random block, the 16-character
+release ID and the PMK. Each private kernel link generates a wrapping key.
+Keep this kernel and its backups private. Anyone with the image and a
+recovered matching record can obtain the network key. Deletion does
+not securely erase flash or prevent replay of a saved record.
+
+After clean attach, require exactly one `Automatic Wi-Fi input consumed.`
+message. The driver checks the wrap and release, deletes the record,
+flushes the workspace and generates a fresh handshake nonce before
+starting the radio. Verify the record is absent on the read-only return
+mount. Invalid records and removal or flush failures stop the attempt.
+If no record exists, the hidden local prompt still accepts the same
+password format on a US keyboard. Empty Return or a two-minute timeout
+skips the check. A skip provides no WPA2 or DHCP evidence.
 
 For the earlier build reporting `agg_mode`, the private STA instance must disable
 TX aggregation (`ampdu_tx=0`, mode 1) or require manual block-ack setup
@@ -2117,7 +2136,7 @@ Do not collect packet dumps. Network access requires separate testing.
 #### Air BCM4360 encrypted DHCP
 
 Builds reporting `dhcp_registered` extend the same opt-in WPA2 recipe.
-The guest prompts locally, requests a lease, clears its local IP
+After automatic or manual input, the guest requests a lease, clears its IP
 configuration and returns to Ubuntu. No gateway or Internet request is
 sent. The stack must defer its first device selection until the radio
 has completed message 4. The two-second DHCP window allows one Discover

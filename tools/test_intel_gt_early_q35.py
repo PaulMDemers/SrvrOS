@@ -98,6 +98,7 @@ def verify_saved(root, expected, desktop):
             assert b"Listening for beacons and servicing" not in final
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
             if b"srvros.bcm4360=wpa-proof" in start:
+                assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
                 assert b"WPA2 trial" in start and b"WPA2 peer check" not in final and b"proof_step=" not in final
             if b"srvros.bcm4360=associate" in start:
                 assert b"Association trial" in start and b"link_stage=" not in final

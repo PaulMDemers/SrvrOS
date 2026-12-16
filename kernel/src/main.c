@@ -2237,6 +2237,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 
 #ifdef SRVROS_AIR_BCM4360
 #include "air_bcm4360_prompt.inc"
+#include "air_bcm4360_input.inc"
 #endif
 
 void kmain(void) {
@@ -3403,7 +3404,7 @@ void kmain(void) {
         console_set_framebuffer_muted(false);
         console_clear();
         console_write("SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
-        if(bcm_proof)console_write("BCM4360  WPA2 trial. Checking the adapter before local password entry.\n");
+        if(bcm_proof)console_write("BCM4360  WPA2 trial. Checking the adapter before Wi-Fi setup.\n");
         else if(bcm_assoc)console_write("BCM4360  Association trial. Checking the Home link and disconnecting without keys.\n");
         else if(bcm_probe)console_write("BCM4360  Single probe trial. Checking for a reply from the Home access point.\n");
         else if(bcm_hold)console_write("BCM4360  Held TX trial. Checking the first Home packet without releasing the transmit queue.\n");
@@ -3422,11 +3423,15 @@ void kmain(void) {
                 logging=workspace_log_pause();
                 if(logging && bcm_proof) {
                     uint8_t pmk[32],nonce[32];
-                    if(bcm_local_prompt(pmk,nonce)) {
+                    enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
+                    if(input==BCM_AUTOMATIC)
+                        console_write("BCM4360  Automatic Wi-Fi input consumed. Testing WPA2 and DHCP.\n");
+                    if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
                         __asm__ volatile("cli" ::: "memory");
                         air_bcm4360_prove(pmk,nonce,true);
                         __asm__ volatile("sti" ::: "memory");
-                    } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
+                    } else if(input==BCM_BAD_INPUT)console_write("BCM4360  Automatic Wi-Fi input refused. Returning to Ubuntu.\n");
+                    else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
                 } else if(logging) {
                     __asm__ volatile("cli" ::: "memory");
                     air_bcm4360_prepare(bcm_assoc?STA_ASSOCIATE:bcm_probe?STA_PROBE_ONCE:bcm_hold?STA_TX_HOLD:bcm_receive?STA_PASSIVE:STA_PREPARE);
