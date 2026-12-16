@@ -3460,12 +3460,19 @@ void kmain(void) {
     if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
        cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
-    bool pro121_power=cmdline_has_token(cmdline,"srvros.smc=read-only") &&
+    bool pro121_keys=cmdline_has_token(cmdline,"srvros.smc=pro121-keys") &&
+        !cmdline_has_token(cmdline,"srvros.smc=read-only") &&
+        cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only");
+    bool pro121_power=(pro121_keys || cmdline_has_token(cmdline,"srvros.smc=read-only")) &&
         cmdline_has_token(cmdline,"srvros.desktop=trial") && cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
     bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
         !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
     if(pro121_brightness) laptop_pro121_brightness_init();
-    if(pro121_power) smc_pro121_power_init(cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only"));
+    bool pro121_controls=false;
+    if(pro121_power) {
+        pro121_controls=smc_pro121_power_init(cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only"),pro121_keys);
+        if(pro121_controls) gui_light_pro121();
+    }
     else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
     if(cmdline_has_token(cmdline,"srvros.capture-write-timing=on")) {
         console_printf("capture-write-timing: enabled=%s capacity=8\n",process_capture_write_timing_enable()?"yes":"NO");
@@ -4309,6 +4316,7 @@ void kmain(void) {
                 bool network_trial=cmdline_has_token(cmdline,"srvros.usb-network=ecm") &&
                     !cmdline_has_token(cmdline,"srvros.desktop-check=devices");
                 bool scaled=cmdline_has_token(cmdline,"srvros.desktop-scale=2");
+                if(pro121_controls) xhci_pro121_poll_audit(true);
                 bool exited = process_run_elf_args("/fat/bin/deskd", network_trial ?
                     (scaled?"--network-trial --scale=2":"--network-trial") :
                     (scaled?"--hardware-trial --scale=2":"--hardware-trial"));
@@ -4321,6 +4329,16 @@ void kmain(void) {
                         (uint64_t)light.low,(uint64_t)light.high,(uint64_t)light.restored);
                 }
                 if(pro121_power) console_printf("pro121-power: quiesced=%u\n",(uint64_t)smc_quiesce());
+                if(pro121_controls) {
+                    gui_light_stop();
+                    struct smc_power_trace t;
+                    smc_power_trace_read(&t);
+                    console_printf("pro121-keys: matched=%u baseline=%u up=%u down=%u peak=%u level=%u off=%u auto_off=%u errors=%u refused=%u\n",
+                        (uint64_t)t.keyboard_match,(uint64_t)t.light_baseline,(uint64_t)t.light_up,
+                        (uint64_t)t.light_down,(uint64_t)t.light_peak,(uint64_t)t.light_level,(uint64_t)t.light_off,
+                        (uint64_t)t.light_auto_off,(uint64_t)t.light_errors,(uint64_t)t.light_refused);
+                    xhci_pro121_poll_audit(false);
+                }
                 smc_print_status();
                 xhci_print_input_summary(); /* Include gesture counters in the saved exit snapshot. */
                 bool logs_saved=workspace_log_stop();

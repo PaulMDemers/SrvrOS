@@ -56,6 +56,8 @@ extern bool smc_vm_fixture_io(struct smc_io *io,unsigned *fans);
 static struct smc_probe_result probe;
 static unsigned probe_stage;
 static bool illumination,probe_inflight;
+static uint64_t ambient_us,fan_deadline;
+static uint32_t ambient_raw;
 static uint64_t resume_due;
 static char probe_key[4];
 #ifdef SRVROS_SMC_FAN_VM_FIXTURE
@@ -145,8 +147,8 @@ static bool target(void) {
         else if(laptop_pro_display_match(gpu,pch,data,t->length))expected_fans=2;
         else if(laptop_pro81_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro81=true; }
     }
-    /* Matched APP0001 I/O 0x300..0x31f. Native service uses metadata
-     * and read commands only, without MMIO or IRQ6 ownership. */
+    /* Matched APP0001 I/O 0x300..0x31f. Keyboard commands require a separate opt-in
+     * and matching metadata. No MMIO or IRQ6 ownership. */
     return expected_fans!=0;
 }
 #endif
@@ -191,8 +193,13 @@ bool smc_lid_probe_read(uint8_t *closed) {
     return true;
 }
 
-static bool ready(void *arg) { (void)arg;return working && timer_ticks()>=due; }
 static bool transaction_boundary(void) { return transport.phase==SMC_IDLE || transport.phase==SMC_DONE; }
+static bool ready(void *arg) {
+    (void)arg;
+    /* A final battery or light reply may restore the normal polling
+     * deadline. Drain at its boundary before the quiesce timeout. */
+    return working && ((stopping && transaction_boundary()) || timer_ticks()>=due);
+}
 static void fault(unsigned error) {
     if(battery_mode || combined) {
         uint64_t f=lock();
@@ -271,8 +278,9 @@ static void battery_reply(void) {
         battery_mode=false;
         due=timer_ticks()+100;
         /* Schedule only after the trailing ACIN. Leave the next fan
-         * deadline intact and bound discovery to 50 generations. */
-        if(illumination && published && !stopping && sample.generation<=50 &&
+         * deadline intact. Only the keyboard profile continues past discovery. */
+        fan_deadline=due;
+        if(illumination && published && !stopping && (light_enabled || sample.generation<=50) &&
            (sample.generation==1 || !(sample.generation%2))) {
             resume_due=due;
             f=lock();
@@ -282,6 +290,7 @@ static void battery_reply(void) {
             due=timer_ticks()+1;
             unlock(f);
         }
+        if(light_pending) due=timer_ticks()+1;
         console_printf("pro121-power: generation=%u accepted=%u ac_start=%u ac_end=%u soc=%u voltage_uv=%u current_ua=%d remaining_uah=%u full_uah=%u error=%u\n",
             sample.generation,(uint64_t)published,(uint64_t)words[AC_BEGIN],(uint64_t)words[AC_END],
             (uint64_t)sample.relative_soc,sample.voltage_uv,sample.current_ua,
@@ -498,6 +507,7 @@ static void air_light_step(void) {
         if(recovered) power_trace.light_level=0;
     }
     due=timer_ticks()+1;
+    if(combined && !restore && !light_pending && fan_deadline>due) due=fan_deadline;
     unlock(f);
     if(!ok) fault(0x107);
 }
@@ -646,7 +656,8 @@ static void stop_at_boundary(void) {
 static void step(void) {
     if(light_enabled && transaction_boundary()) {
         if(stopping && power_trace.light_level) { air_light_step();return; }
-        if(!stopping && light_pending && !sensor_phase && battery_key==AC_BEGIN) {
+        if(!stopping && light_pending && !sensor_phase && battery_key==AC_BEGIN &&
+           (!combined || (!battery_mode && probe.state!=SMC_PROBE_PENDING && timer_ticks()<fan_deadline))) {
             air_light_step();return;
         }
     }
@@ -678,7 +689,17 @@ static void step(void) {
                     ((uint64_t)probe.value[6]<<8)|probe.value[7],
                     ((uint64_t)probe.value[8]<<8)|probe.value[9],
                     probe.sampled_us,(uint64_t)probe.error);
-                due=resume_due;
+                uint64_t f=lock();
+                if(probe.kind==SMC_PROBE_KEYBOARD && light_enabled) {
+                    power_trace.keyboard_checked=1;
+                    power_trace.keyboard_attributes=m[5];
+                    power_trace.keyboard_match=probe.state==SMC_PROBE_DONE && m[5]==0x50;
+                } else if(probe.kind==SMC_PROBE_ALS) {
+                    ambient_us=probe.als_valid?probe.sampled_us:0;
+                    ambient_raw=((uint32_t)probe.value[2]<<8)|probe.value[3];
+                }
+                due=light_pending?timer_ticks()+1:resume_due;
+                unlock(f);
                 if(probe.kind==SMC_PROBE_ALS && !probe.als_valid)illumination=false;
             }
         }
@@ -768,10 +789,14 @@ static void smc_start(bool read_battery,bool with_power) {
     if(!battery_mode)smc_print_status();
 }
 void smc_init(void) { smc_start(false,false); }
-void smc_pro121_power_init(bool read_light) {
-    if(initialized)return;
+bool smc_pro121_power_init(bool read_light,bool keyboard) {
+    if(initialized)return false;
     illumination=read_light;
     smc_start(false,true);
+    if(!working || !pro121 || !keyboard || !read_light)return false;
+    light_enabled=full_range=true;
+    require_off=true;
+    return true;
 }
 void smc_battery_init(void) { smc_start(true,false); }
 bool smc_air62_battery_init(void) {
@@ -807,7 +832,19 @@ void smc_power_trace_read(struct smc_power_trace *out) {
 void smc_battery_status(struct battery_service_status *out) {
     if(out) { uint64_t f=lock();battery_cache_read(&battery,timer_monotonic_us(),out);unlock(f); }
 }
-void smc_status(struct srv_smc_status *out) { if(out) { uint64_t f=lock();*out=snapshot;unlock(f); } }
+void smc_status(struct srv_smc_status *out) {
+    if(!out)return;
+    uint64_t f=lock();
+    *out=snapshot;
+    if(combined && working && !stopping && illumination && ambient_us && snapshot.state==SRV_SMC_ACTIVE) {
+        uint64_t now=timer_monotonic_us();
+        if(now>=ambient_us && now-ambient_us<=3000000) {
+            out->flags|=SRV_SMC_AMBIENT_VALID;
+            out->ambient_raw=ambient_raw;
+        }
+    }
+    unlock(f);
+}
 bool smc_quiesce(void) {
     uint64_t f=lock();
     stopping=true;
@@ -817,7 +854,8 @@ bool smc_quiesce(void) {
     unlock(f);
     uint64_t start=timer_monotonic_us();
     while(working && timer_monotonic_us()-start<600000) scheduler_yield();
-    return !working && transaction_boundary();
+    return !working && transaction_boundary() &&
+        (!light_enabled || (!light_busy && !power_trace.light_level && !power_trace.light_errors));
 }
 void smc_print_status(void) {
     struct srv_smc_status s;smc_status(&s);

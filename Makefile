@@ -10177,3 +10177,11 @@ build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro1
 test-core: test-pro121-illumination
 test-pro121-illumination: test-smc test-power
 	python3 tools/test_pro121_illumination.py
+
+# Reuse the ordinary compact desktop app set without any Air trial options.
+build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	cp build/pro81-regular/srvros.exfat $(@D)/ram/srvros.exfat
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat

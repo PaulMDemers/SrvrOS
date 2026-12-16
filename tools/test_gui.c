@@ -217,6 +217,11 @@ static void protocol_tests(void) {
     assert(gui_pointer_config(0,0)==0);
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     assert(gui_brightness(SRV_LIGHT_DIM)==-1);
+    gui_light_pro121();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO121_KEYS);
+    assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && !gui_brightness(SRV_LIGHT_KBD_DIM));
+    assert(gui_brightness(SRV_LIGHT_DIM)==-1 && gui_brightness(SRV_LIGHT_KBD_SET+32)==-1);
+    gui_light_stop();
     air62_board=true;
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==1);
     assert(gui_brightness(SRV_LIGHT_DIM)==9 && gui_brightness(SRV_LIGHT_RAISE)==19);

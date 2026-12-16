@@ -1,7 +1,7 @@
 import unittest
 
 import hardware_boot as boot
-from pro121_illumination import baseline, illumination
+from pro121_illumination import baseline, illumination, key_trial
 
 
 def capture():
@@ -22,6 +22,10 @@ class LightingTests(unittest.TestCase):
             return boot.limine_config('a'*16, f'ram-usb-v1-pro121-{profile}-desktop-12345678')
         self.assertEqual(config('illumination'), config('wifi-engines').replace(
             'srvros.bcm43602-dma=engines', 'srvros.bcm43602-dma=engines srvros.pro121-illumination=read-only srvros.power=read-only'))
+        self.assertEqual(config('keys'), config('illumination').replace(
+            'srvros.smc=read-only', 'srvros.smc=pro121-keys'))
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_keys=True, pro121_illumination=True, desktop_volume='12345678')
         with self.assertRaises(ValueError):
             boot.stage(pro121_private=True, pro121_illumination=True, desktop_volume='12345678')
 
@@ -34,6 +38,21 @@ class LightingTests(unittest.TestCase):
                          ('us=4000000','us=2000000')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 illumination(capture().replace(old, new))
+
+    def test_key_trial(self):
+        text = capture() + """
+pro121-keys: received F5 result=0
+pro121-keys: matched=1 baseline=1 up=5 down=2 peak=80 level=0 off=1 auto_off=1 errors=0 refused=0
+pro121-usb: us=30000000 passes=3000 empty=2550 events=600 transfers=599 repeat_armed=4
+pro121-wait: sleeps=2800 quiet=2100
+"""
+        self.assertEqual(key_trial(text)['empty_poll_pct'],85)
+        self.assertEqual(key_trial(text)['quiet_sleep_pct'],75)
+        for old,new in [('auto_off=1','auto_off=0'), ('errors=0','errors=1'),
+                        ('empty=2550','empty=3001'), ('transfers=599','transfers=601'),
+                        ('quiet=2100','quiet=2801'), ('quiesced=1','quiesced=0')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                key_trial(text.replace(old,new))
 
     def test_intervals(self):
         text = ('workspace-scheduler: sampled_ticks=46 idle_ticks=5 switches=150 monotonic_us=5495588\n'

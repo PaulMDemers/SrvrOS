@@ -257,6 +257,8 @@ int main(void) {
     thermal_phase=2;tool_system_refresh(&t,1);assert(!t.thermal_fresh&&!strcmp(t.sensor_values[0],"Not available")&&strstr(t.sensor_values[5],"stale"));
     thermal_phase=3;tool_system_refresh(&t,1);assert(!t.thermal_valid);
     smc_phase=1;tool_system_refresh(&t,1);assert(t.smc_fresh && !strcmp(t.sensor_values[7],"6501.0 RPM"));
+    smc_phase=7;tool_system_refresh(&t,1);
+    assert(!strcmp(t.sensor_values[9],"145 raw") && !strcmp(t.sensor_rows[9].cells[0],"Ambient light"));
     smc_phase=4;tool_system_refresh(&t,1);assert(t.smc_fresh && !strcmp(t.sensor_values[7],"L 2162.0 / R 1991.0 RPM"));
     smc_phase=5;tool_system_refresh(&t,1);assert(t.smc_fresh && !strcmp(t.sensor_values[7],"L 0.0 / R 0.0 RPM"));
     smc_phase=6;tool_system_refresh(&t,1);assert(!t.smc_fresh && !strcmp(t.sensor_values[7],"Not available"));
@@ -311,5 +313,6 @@ long srv_smc_status(struct srv_smc_status *out) {
     if(smc_phase>=4) { out->fan_count=2;out->fan_millirpm=2162000;out->fan1_millirpm=1991000; }
     if(smc_phase==5) out->fan_millirpm=out->fan1_millirpm=0;
     if(smc_phase==6) out->flags=0;
+    if(smc_phase==7) { out->flags|=SRV_SMC_AMBIENT_VALID;out->ambient_raw=145; }
     return 0;
 }

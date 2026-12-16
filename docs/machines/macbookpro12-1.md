@@ -1722,3 +1722,44 @@ The fan fell from 6199 to 5855 RPM. These short runs with a fast fan
 do not establish steady-state cooling. Over the second session xhci-hid
 had 3912 timeout wakes and zero sampled ticks. Measure before changing
 polling or drawing energy conclusions. No power or fan policy changed.
+
+### Pro12,1 keyboard control, ambient readings and USB activity
+
+Opt-in Pro keyboard trial using the shared Air6,2 keyboard service after
+exact Pro qualification. The operator selected off on normal exit after
+use. Observe xHCI event work without delaying shared storage completions.
+Expose raw ambient readings to System. No SSD, Wi-Fi or fan policy change.
+
+Build build/kernel/srvros.elf and build/pro121-keys/initramfs.tar and
+stage with --pro121-keys --desktop-volume VOLUME. This separate profile
+uses srvros.smc=pro121-keys. It requires the existing Pro firmware and PCI
+match, one active fan and two-byte LKSB metadata with attributes 0x50.
+The server admits F5 and F6 only, without the Air slider. F5 first sets
+an explicit zero since no preboot command is readable. Commands use the
+shared serialized writer, 16-step increments capped at 255 and a zero
+second byte. Pending requests can merge. On normal exit a nonzero level
+is sent back to zero. No key use requires no write. An interrupted boot
+or a quarantined transport cannot guarantee that outcome. The hardware
+has no readback, so observe the keyboard while testing.
+
+System > Sensors exposes the 16-bit ALV0 word at offset two via the
+existing 72-byte status, guarded by SRV_SMC_AMBIENT_VALID and a three
+second expiry. Continuous sampling is specific to the keyboard profile.
+The raw reading does not apply a brightness policy.
+
+The prior 3912 xhci-hid timeouts in roughly 39 seconds agree with a
+one-tick wait. usb-hotplug runs every five ticks. The synchronous desktop
+also uses a one-tick sleep even on quiet hardware-trial iterations. Use
+tools/pro121_illumination.py EXIT_LOG --keys for the attended sweep and
+counter checks. A pass without events can still serve repeat, hub and
+endpoint work. A quiet desktop loop is a candidate for event-driven
+waiting. Neither counter measures hardware sleep residency. Timings
+remain unchanged pending input and USB completion tests.
+
+Local pair uses SrvrApps c05b5ca, SrvrUI 4c05fc0 and SrvrPorts 6c30b9a.
+Release dffdd0db44fb0b48 passed test-pro121-illumination,
+test-bcm43602-probe, System, GUI and targeted xHCI integration-lifecycle,
+pro121-trackpad and uvc-adapter checks. The full xHCI suite was stopped
+during unrelated radio tests to limit host heat. Q35 refused unsupported
+hardware and passed desktop System and Settings, exit and USB checks.
+Native LED behavior, ambient UI and poll attribution remain pending.
