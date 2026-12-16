@@ -2813,3 +2813,25 @@ timeout. The final alarm model recorded generation 3 with simulated AC
 absent. Only the physical AC-connected run can establish native values.
 Keep AC, lid and USB unchanged. No interactive steps. Photograph a fault
 before its 30-second reset. If stalled for 90 seconds, restart into Ubuntu.
+
+### Parked SMBus result, December 16
+
+Release `ce0e0d99617b2646` from `f2c8f3148` passed the short AC-connected
+trial in session `session-000662c547b9feca-00`. All three attempts succeeded.
+The worker handled 45 serialized host events without AML _Q10, alarms or
+acknowledgements. Generation 3 was fresh. Event enables were restored,
+the worker retired with zero errors and the exit snapshot verified.
+The archived replay matched. The previous 187 files were unchanged.
+Offline exFAT checks passed for 293 files and 467 clusters. The used
+request was cleared and the service confirmed Ubuntu as default.
+
+SrvrOS and both Ubuntu readings agree on AC present, 8.338 V, 0 mA,
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design. SrvrOS
+reported 31.35 °C between Ubuntu readings of 31.1 and 31.4 °C.
+The gauge reported 97% relative charge. Remaining divided by learned
+full is 96.16%, while remaining divided by design is 71.78%, consistent
+with Ubuntu's 72%. Preserve both denominators for display decisions.
+
+This establishes a short AC-connected sample only. Natural alarm handling,
+discharge and AC reconnection still need hardware evidence before continuous
+Home monitoring. The next bounded test should cover AC, battery, then AC.
