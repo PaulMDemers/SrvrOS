@@ -776,6 +776,27 @@ Pro no-load qualification too. Validate both sides of each first touch
 inside the original deadline. Keep exact graph equality, all budgets,
 the separate tokens and the register-free qualification binary.
 
+#### Primed qualification interrupted by USB input failure · December 16
+
+Source `d8fa1a1aa`, release `6dbabfb2ddb19c91`, session
+`session-000662c60d6b5483-00`. The operator reported no pointer
+movement at the desktop. Port 12 identified Apple 05ac:0262 but its
+full configuration descriptor transfer failed with completion code 1.
+No USB keyboard or mouse registered. Help committed a frame and the
+scheduler and periodic USB snapshots continued through 52.65 seconds.
+No exit snapshot, desktop return or final RAM release proof. Both
+rolling references independently replay the two exact 42-table graphs
+and retirements (70,940 and 70,805 µs, slot gap 70,297 µs, zero target
+loads). This is partial evidence only. Five logs matched, 84 prior
+files unchanged, exFAT clean, Ubuntu default and recovery verified.
+
+Reviewed main through `408dee48a` and the open device work. Keep the same
+Pro base. Gate private two-pass desktop launch on the built-in keyboard
+and trackpad endpoints together. On absence, skip the UI, quiesce logging,
+release the reservation, persist a failed return and reboot to Ubuntu.
+Add Apple descriptor failure detail without retrying or accepting a short
+transfer. Repeat the zero-load trial before considering register reads.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
