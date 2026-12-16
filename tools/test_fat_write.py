@@ -11,7 +11,7 @@ def read(image, path):
     return subprocess.check_output(["mtype", "-i", image, "::" + path])
 
 
-def check_interrupted(image, bits, original, replacement):
+def check_interrupted(image, bits, original, replacement, operation="replace"):
     # mtools can refuse a dirty FAT. Walk the root fixture through each
     # mirror independently before allowing fsck to change anything.
     with image.open("rb") as f:
@@ -27,7 +27,15 @@ def check_interrupted(image, bits, original, replacement):
             root += (int.from_bytes(boot[44:48], "little") - 2) * unit
         f.seek(root)
         entries = f.read(roots or unit)
-        for name, expected in [(b"DATA    BIN", (original, replacement)), (b"LOCKED  TXT", (b"anchor",))]:
+        live = {entries[i:i+11] for i in range(0, len(entries), 32)}
+        aliases = {b"DATA    BIN"}
+        if operation == "rename":
+            aliases.add(b"YEARLY~1TXT")
+        names = live & aliases
+        assert names
+        contents = (original, replacement) if operation == "replace" else (original,)
+        files = [(name, contents) for name in names]
+        for name, expected in files + [(b"LOCKED  TXT", (b"anchor",))]:
             entry = next(entries[i:i+32] for i in range(0, len(entries), 32) if entries[i:i+11] == name)
             size = int.from_bytes(entry[28:32], "little")
             assert size in {len(data) for data in expected}
@@ -58,8 +66,8 @@ def check(driver, folder, bits):
     original = read(image, "DATA.BIN")
     replacement = b"replacement payload"
 
-    def attempt(mode, at=0, code=0):
-        r = subprocess.run([driver, image, f"fat{bits}", mode, str(at)], stdout=subprocess.PIPE)
+    def attempt(mode, at=0, code=0, operation="replace"):
+        r = subprocess.run([driver, image, f"fat{bits}", mode, str(at), operation], stdout=subprocess.PIPE)
         assert r.returncode == code, (bits, mode, at, r.returncode)
         return r.stdout
 
@@ -68,6 +76,10 @@ def check(driver, folder, bits):
     assert read(image, "DATA.BIN") == replacement
     assert read(image, "NEST/Long File Name.txt") == replacement
     assert read(image, "NEST/new.txt") == replacement
+    assert read(image, "mixed.txt") == replacement
+    assert read(image, "1234567890123") == replacement
+    for i in range(20):
+        assert read(image, f"Another parent/Archive 2026/Weekly report {i:02d}.txt") == replacement
     assert read(image, "BIG.BIN") == bytes((i * 37) & 255 for i in range(400123))
     assert read(image, "ZERO.TXT") == b""
     assert read(image, "LOCKED.TXT") == b"anchor"
@@ -81,6 +93,25 @@ def check(driver, folder, bits):
             assert f.read(8) == primary
     reserved = int.from_bytes(baseline[14:16], "little")
     size = int.from_bytes(baseline[36:40] if bits == 32 else baseline[22:24], "little")
+    # Fill the root with live 8.3 records. Only FAT32 can extend it.
+    full = bytearray(baseline)
+    root = (reserved + 2 * size) * 512
+    slots = int.from_bytes(full[17:19], "little")
+    if bits == 32:
+        root += (int.from_bytes(full[44:48], "little") - 2) * full[13] * 512
+        slots = full[13] * 16
+    for i in range(slots):
+        pos = root + i * 32
+        if full[pos] in (0, 0xe5):
+            full[pos:pos+32] = f"F{i:07d}TXT".encode() + bytes([32]) + bytes(20)
+    image.write_bytes(full)
+    attempt("full")
+    if bits != 32:
+        assert image.read_bytes() == full
+    else:
+        run("mdir", "-i", image, "::More directory space/")
+    run("fsck.fat", "-n", image)
+    del full
     # Both copies agree, but no directory entry owns cluster 100.
     lost = bytearray(baseline)
     for i in range(2):
@@ -106,23 +137,31 @@ def check(driver, folder, bits):
         attempt("reject")
         assert image.read_bytes() == dirty
 
-    image.write_bytes(baseline)
-    writes, flushes = map(int, attempt("count").split())
-    assert writes and flushes
-    for mode, count, status in [("write", writes, 0), ("flush", flushes, 0),
-                                ("cut", writes, 77), ("flush-cut", flushes, 78)]:
-        for at in range(1, count + 1):
-            image.write_bytes(baseline)
-            attempt(mode, at, status)
-            check_interrupted(image, bits, original, replacement)
-            # An interrupted update can leave lost clusters or mismatched mirrors.
-            # Allow offline repair only on this disposable copy.
-            repaired = subprocess.run(["fsck.fat", "-a", image], stdout=subprocess.DEVNULL)
-            assert repaired.returncode in (0, 1), (mode, at)
-            run("fsck.fat", "-n", image)
-            assert read(image, "DATA.BIN") in (original, replacement)
-            assert read(image, "LOCKED.TXT") == b"anchor"
-        print(f"fat{bits}: {mode} {count} boundaries PASS", flush=True)
+    for operation in ("replace", "rename", "mkdir"):
+        image.write_bytes(baseline)
+        writes, flushes = map(int, attempt("count", operation=operation).split())
+        assert writes and flushes
+        run("fsck.fat", "-n", image)
+        if operation == "rename":
+            assert read(image, "Yearly totals.txt") == original
+        if operation == "mkdir":
+            run("mdir", "-i", image, "::Yearly reports/")
+        for mode, count, status in [("write", writes, 0), ("flush", flushes, 0),
+                                    ("cut", writes, 77), ("flush-cut", flushes, 78)]:
+            for at in range(1, count + 1):
+                image.write_bytes(baseline)
+                attempt(mode, at, status, operation)
+                check_interrupted(image, bits, original, replacement, operation)
+                # Rename cuts may leave two names sharing a chain. Do not
+                # assume an offline repair tool will choose a particular one.
+                if operation != "replace":
+                    continue
+                repaired = subprocess.run(["fsck.fat", "-a", image], stdout=subprocess.DEVNULL)
+                assert repaired.returncode in (0, 1), (mode, at)
+                run("fsck.fat", "-n", image)
+                assert read(image, "DATA.BIN") in (original, replacement)
+                assert read(image, "LOCKED.TXT") == b"anchor"
+            print(f"fat{bits}: {operation} {mode} {count} boundaries PASS", flush=True)
 
 
 if __name__ == "__main__":

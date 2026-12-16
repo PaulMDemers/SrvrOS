@@ -122,78 +122,18 @@ static bool encode_name(const char *name,uint8_t raw[32]) {
     return true;
 }
 
-static bool new_slot(struct volume *v,const struct entry *dir,const uint8_t raw[32],uint64_t *slot,bool *extends) {
-    unsigned c=dir->first,budget=SLOT_LIMIT;
-    uint8_t buf[512];
-    bool end=false,lfn=false;
-    for(;;) {
-        unsigned left=c?v->g.unit:v->g.roots*32;
-        uint64_t pos=c?offset(v,c):v->g.fixed;
-        while(left) {
-            unsigned n=left>sizeof buf?sizeof buf:left;
-            if(!block_read(v->device,pos,buf,n)) return false;
-            for(unsigned i=0;i<n;i+=32) {
-                if(!budget) return false;
-                budget--;
-                const uint8_t *p=buf+i;
-                if(end) {
-                    /* A new end marker consumes another scan slot on remount. */
-                    *extends=true;
-                    return !p[0] && v->spare_slots;
-                }
-                if(!p[0]) {
-                    if(*slot) return true;
-                    if(lfn) return false;
-                    *slot=pos+i;end=true;continue;
-                }
-                if(p[0]==0xe5) {
-                    if(!*slot && !lfn) *slot=pos+i;
-                    lfn=false;continue;
-                }
-                lfn=p[11]==15;
-                if(lfn) continue;
-                unsigned j=0;
-                while(j<11 && lower(p[j])==lower(raw[j])) j++;
-                if(j==11) return false;
-            }
-            left-=n;pos+=n;
-        }
-        if(!c) break;
-        c=link_at(v,c);
-        if(c>v->g.clusters+1) break;
-    }
-    return *slot!=0;
+#include "fat_names.inc"
+
+enum change { WRITE_FILE,MAKE_DIR,REMOVE_FILE,REMOVE_DIR,MOVE_ENTRY };
+
+static bool publish_entry(struct entry *e) {
+    if(!e->directory) return publish_file(e);
+    struct vfs_metadata m={.mode=VFS_MODE_IFDIR|0755,.nlink=2};
+    return vfs_register_directory_with_metadata(e->path,&m);
 }
 
-static struct entry *prepare_create(struct volume *v,const char *path) {
-    unsigned n=length(path),start=n;
-    if(n>=SRV_PATH_MAX || v->nodes>=NODE_LIMIT) return NULL;
-    while(start && path[start-1]!='/') start--;
-    if(!start || start==n) return NULL;
-    struct entry *parent=NULL;
-    for(struct entry *e=v->head;e;e=e->next) {
-        if(same_name(path,e->path)) return NULL;
-        if(e->directory && length(e->path)==start-1 && under(path,e->path)) parent=e;
-    }
-    if(!parent || (parent->raw[11]&1) || vfs_lookup(path)) return NULL;
-    uint8_t raw[32]={0};
-    uint64_t slot=0;
-    bool extends=false;
-    if(!encode_name(path+start,raw) || !new_slot(v,parent,raw,&slot,&extends) ||
-       !vfs_reserve_nodes(1)) return NULL;
-    struct entry *e=kmalloc(sizeof(*e)+n+1);
-    if(!e) return NULL;
-    *e=(struct entry){.volume=v,.parent=parent,.slot=slot};
-    for(unsigned i=0;i<32;i++) e->raw[i]=raw[i];
-    copy(e->path,path);
-    if(extends) v->spare_slots--;
-    return e;
-}
-
-static bool replace_data(struct volume *v,struct entry *e,const uint8_t *data,
-                         unsigned size,bool remove) {
-    unsigned first=0,prev=0,old=e->first,done=0;
-    if(!clean_flag(v,false)) return false;
+static bool write_payload(struct volume *v,struct entry *e,const uint8_t *data,unsigned size) {
+    unsigned first=0,prev=0,done=0;
     for(unsigned c=2;done<size && c<=v->g.clusters+1;c++) {
         if(link_at(v,c)) continue;
         unsigned n=size-done;
@@ -205,75 +145,161 @@ static bool replace_data(struct volume *v,struct entry *e,const uint8_t *data,
         v->free--;prev=c;done+=n;
     }
     if(done!=size || (size && (!barrier(v) || !flush_links(v)))) return false;
-    if(remove) e->raw[0]=0xe5;
-    else {
-        e->raw[11]|=0x20;
-        if(v->bits==32) put16(e->raw+20,first>>16);
-        put16(e->raw+26,first);
-        put32(e->raw+28,size);
-    }
-    if(!store(v,e->slot,e->raw,32) || !barrier(v)) return false;
     e->first=first;e->size=size;
-    if(old) {
-        while(old<=v->g.clusters+1) {
-            unsigned next=link_at(v,old);
-            set_link(v,old,0);v->free++;old=next;
-        }
-        if(!flush_links(v)) return false;
-    }
-    return update_info(v) && clean_flag(v,true);
+    e->raw[11]|=0x20;
+    put_first(v,e->raw,first);
+    put32(e->raw+28,size);
+    return true;
 }
 
-static bool mutate(struct volume *v,const char *path,const uint8_t *data,
-                   unsigned size,bool remove,bool *retryable) {
+static bool release_chain(struct volume *v,unsigned old) {
+    if(!old) return true;
+    while(old<=v->g.clusters+1) {
+        unsigned next=link_at(v,old);
+        set_link(v,old,0);v->free++;old=next;
+    }
+    return flush_links(v);
+}
+
+static bool valid_source(struct volume *v,const struct entry *e) {
+    uint8_t current[32];
+    if(!e->parent || (e->raw[11]&1) || (e->parent->raw[11]&1) ||
+       !block_read(v->device,e->slot,current,32)) return false;
+    for(unsigned i=0;i<32;i++) if(current[i]!=e->raw[i]) return false;
+    return true;
+}
+
+static bool move_tree(struct volume *v,struct entry *e,struct insertion *p) {
+    bool reparent=e->directory && e->parent!=p->parent;
+    uint8_t up[32];
+    if(reparent) {
+        if(!block_read(v->device,offset(v,e->first)+32,up,32) ||
+           up[0]!='.' || up[1]!='.' || up[2]!=' ' || !(up[11]&16)) return false;
+        put_first(v,up,p->parent->parent?p->parent->first:0);
+    }
+    /* Keep the source on disk until the replacement is durable. Interrupted
+     * moves can leave two references and require offline reconciliation. */
+    struct entry old=*e;
+    if(!insert_name(v,p,e)) return false;
+    if(reparent && (!store(v,offset(v,e->first)+32,up,32) || !barrier(v))) return false;
+    return retire_name(v,&old);
+}
+
+/* VFS borrows these full-capacity paths. Change the entire subtree under
+ * one view lock without retiring live nodes or losing their inodes. */
+static void republish_tree(struct volume *v,struct entry *root,const char *to) {
+    char from[SRV_PATH_MAX];
+    copy(from,root->path);
+    unsigned a=length(from),b=length(to);
+    uint64_t flags=vfs_view_write_begin();
+    for(struct entry *e=v->head;e;e=e->next) {
+        if(!under(e->path,from)) continue;
+        unsigned n=length(e->path)-a;
+        if(b>a) {
+            for(unsigned i=n+1;i;i--) e->path[b+i-1]=e->path[a+i-1];
+        } else {
+            for(unsigned i=0;i<=n;i++) e->path[b+i]=e->path[a+i];
+        }
+        for(unsigned i=0;i<b;i++) e->path[i]=to[i];
+    }
+    vfs_view_write_end(flags);
+}
+
+static bool mutate(struct volume *v,enum change op,const char *path,const char *to,
+                   const uint8_t *data,unsigned size,bool *retryable) {
     struct entry *e=v->head,*prev=NULL;
     while(e && !exact(path,e->path)) { prev=e;e=e->next; }
-    bool create=!e;
-    if(remove && (create || e->lfn || process_has_open_vfs_prefix(path))) return false;
-    if(e) {
-        if(e->directory || (e->raw[11]&1)) return false;
-        uint8_t current[32];
-        if(!block_read(v->device,e->slot,current,32)) return false;
-        for(unsigned i=0;i<32;i++) if(current[i]!=e->raw[i]) return false;
+    bool create=!e,move=op==MOVE_ENTRY,remove=op==REMOVE_FILE || op==REMOVE_DIR;
+    if(create) {
+        if(move || remove || v->nodes>=NODE_LIMIT || !vfs_reserve_nodes(1)) return false;
+    } else {
+        if(op==MAKE_DIR || (!move && e->directory!=(op==REMOVE_DIR)) || !valid_source(v,e)) return false;
+        if((move || remove) && process_has_open_vfs_prefix(path)) return false;
+        if(op==REMOVE_DIR)
+            for(struct entry *child=v->head;child;child=child->next)
+                if(child->parent==e) return false;
+        if(move) {
+            if(exact(path,to)) return true;
+            unsigned a=length(path),b=length(to);
+            for(struct entry *child=v->head;child;child=child->next)
+                if(under(child->path,path) && length(child->path)-a+b>=SRV_PATH_MAX) return false;
+        }
     }
-    if(size && 1+(size-1)/v->g.unit>v->free) {
+    struct insertion *p=NULL;
+    unsigned clusters=size?1+(size-1)/v->g.unit:0;
+    if(create || move) {
+        p=kcalloc(1,sizeof(*p));
+        if(!p || !plan_name(v,p,move?to:path,e)) { kfree(p);return false; }
+        if(op==MAKE_DIR) { clusters++;p->charge+=3; }
+        clusters+=p->grow;
+    }
+    if(clusters>v->free || (p && p->charge>v->spare_slots)) {
         if(retryable) *retryable=true;
-        return false;
+        kfree(p);return false;
     }
-    if(create && !(e=prepare_create(v,path))) return false;
-    bool ok=replace_data(v,e,data,size,remove);
-    if(ok && remove) {
+    if(create) {
+        e=kcalloc(1,sizeof(*e)+SRV_PATH_MAX);
+        if(!e) { kfree(p);return false; }
+        e->volume=v;e->directory=op==MAKE_DIR;
+        copy(e->path,path);
+    }
+
+    unsigned old=e->first;
+    bool ok=clean_flag(v,false) && (!p || grow_directory(v,p));
+    if(ok && move) ok=move_tree(v,e,p);
+    else if(ok && remove) ok=retire_name(v,e);
+    else if(ok) {
+        if(op==MAKE_DIR) {
+            e->first=allocate_directory(v,p->parent);
+            e->raw[11]=16;put_first(v,e->raw,e->first);
+            ok=e->first && barrier(v) && flush_links(v);
+        } else ok=write_payload(v,e,data,size);
+        if(ok) ok=create?insert_name(v,p,e):store(v,e->slot,e->raw,32) && barrier(v);
+    }
+    if(ok && !move) ok=release_chain(v,old);
+    if(ok) ok=update_info(v) && clean_flag(v,true);
+    if(ok && p) {
+        if(op==MAKE_DIR) e->scanned=3; /* dot, dot-dot, end marker */
+        p->parent->scanned+=p->charge-(op==MAKE_DIR?3:0);
+        v->spare_slots-=p->charge;
+    }
+    if(ok && move) republish_tree(v,e,p->path);
+    else if(ok && remove) {
         ok=vfs_unregister_path(path);
         if(ok) {
             prev->next=e->next;
             if(v->tail==e) v->tail=prev;
-            v->nodes--;v->files--;kfree(e);
+            v->nodes--;
+            if(e->directory) v->spare_slots+=e->scanned;
+            else v->files--;
+            kfree(e);
         }
     } else if(ok && create) {
-        ok=publish_file(e);
-        if(ok) { v->tail->next=e;v->tail=e;v->nodes++;v->files++; }
-    } else if(ok) {
-        /* Rebind the live node in place, retaining its inode and open users. */
-        ok=vfs_register_file_with_release(path,size,e,read_all,release);
-    }
+        ok=publish_entry(e);
+        if(ok) {
+            v->tail->next=e;v->tail=e;v->nodes++;
+            if(!e->directory) v->files++;
+        }
+    } else if(ok) ok=vfs_register_file_with_release(path,size,e,read_all,release);
     if(!ok) {
         if(create) kfree(e);
         v->failed=true;
     }
+    kfree(p);
     return ok;
 }
 
-static bool change_file(const char *path,const uint8_t *data,uint64_t size,
-                        bool remove,bool *retryable) {
-    if(!path || size>READ_LIMIT || (!data && size)) return false;
+static bool change_entry(enum change op,const char *path,const char *to,const uint8_t *data,
+                         uint64_t size,bool *retryable) {
+    if(!path || size>READ_LIMIT || (!data && size) || (op==MOVE_ENTRY && !to)) return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
     bool ok=false;
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=&mounts[i];
-        if(v->active || !can_write(v) || !under(path,v->path)) continue;
+        if(v->active || !can_write(v) || !under(path,v->path) || (to && !under(to,v->path))) continue;
         v->active++;
-        ok=mutate(v,path,data,size,remove,retryable);
+        ok=mutate(v,op,path,to,data,size,retryable);
         v->active--;
         break;
     }
@@ -283,6 +309,12 @@ static bool change_file(const char *path,const uint8_t *data,uint64_t size,
 static bool write_fat(const char *path,const uint8_t *data,uint64_t size,uint64_t mode,
                       uint64_t uid,uint64_t gid,bool *retryable) {
     if(uid || gid || (mode!=UINT64_MAX && (mode&~07777ull))) return false;
-    return change_file(path,data,size,false,retryable);
+    return change_entry(WRITE_FILE,path,NULL,data,size,retryable);
 }
-static bool unlink_fat(const char *path) { return change_file(path,NULL,0,true,NULL); }
+static bool mkdir_fat(const char *path,uint64_t mode,uint64_t uid,uint64_t gid) {
+    if(uid || gid || (mode!=UINT64_MAX && (mode&~07777ull))) return false;
+    return change_entry(MAKE_DIR,path,NULL,NULL,0,NULL);
+}
+static bool unlink_fat(const char *path) { return change_entry(REMOVE_FILE,path,NULL,NULL,0,NULL); }
+static bool rmdir_fat(const char *path) { return change_entry(REMOVE_DIR,path,NULL,NULL,0,NULL); }
+static bool rename_fat(const char *path,const char *to) { return change_entry(MOVE_ENTRY,path,to,NULL,0,NULL); }
