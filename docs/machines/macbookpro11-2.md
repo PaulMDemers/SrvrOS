@@ -674,6 +674,30 @@ and read bounds and exact two-pass comparison are unchanged. A synthetic
 An instrumented host adapter with the local DMAR pin and synthetic tables
 round-tripped 14,895 bytes per pass. Native completion remains pending.
 
+**Native census complete.** Release `cd4cedf7b7e03285` from `d9582fb02`,
+session `session-000662c55f2f9953-00`. Preparation and two identical
+passes covered 41 tables and 20,992 entries per traversal in 38,117 µs.
+Each encoded pass used 4,365 bytes. The sole managed root had 13,481
+4 KiB, 1,577 2 MiB and 13 1 GiB leaves. Neither DRHD page had an alias.
+All 78 ECAM leaves matched. Root entry 384 uniquely referenced the
+directory pointer table and its slot 7 was zero. PAT3 modeled strong UC.
+No VT-d loads, translation-state observation or ownership grant.
+All five logs matched and replay passed. 893 shadow frames had zero
+faults and 5,175 pages were released cleanly. The 67 prior workspace
+files were unchanged, exFAT clean, Ubuntu first, no pending selection
+and recovery verified.
+
+#### VT-d temporary mapping qualification · December 16
+
+Use the above base with unchanged pins. Reviewed main through
+`64dce9ecf` and open work. Keep newer FAT and other machines separate.
+Adapt the Air window gate, VMM and retained evidence for a private
+eight-CPU Pro test. Recheck the live graph, ownership of the two new
+page tables and exact slot before publication. Verify removal, TLB
+invalidation and both frees before continuing. No register access.
+A failed or uncertain cleanup must halt before USB. Preserve earlier
+images and the Air's smaller receipt limits.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
