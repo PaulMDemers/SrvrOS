@@ -3276,3 +3276,32 @@ place of `tools/test_xhci.c`, a separate output binary and no arguments.
 The diagnostic fixture includes the original MMIO model. Run the
 scheduler fixture with `-DSRVROS_AIR71_CPU_WAKE` and the CPU load
 parser tests as for the previous trial.
+
+#### Native USB polling attribution
+
+Release `a681ac7abcace667` (f67ee3f52) completed three 30-second phases
+in `session-000662c848a0e77e-00`. Each row covers about 24 seconds
+between the first and last retained samples in that phase.
+
+| Phase | Passes | Hub requests | Hub transfers | Tracked storage | USB due at IRQ0 HLT return | With sleep only | Package mean |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Idle | 2400 | 2390 | 2386 | 2 | 2383 | 2262 | 5.969 W |
+| Load | 1200 | 1162 | 1037 | 38 | 0 | 0 | 7.207 W |
+| Recovery | 2400 | 2388 | 2384 | 2 | 2384 | 2261 | 6.088 W |
+
+No quiet passes, HID or pad transfers, input submissions or armed
+repeats appeared in these intervals. All seven deep residency counters
+remained zero. Every observed IRQ0 idle return had a USB deadline due.
+None had USB alone. In 4523 of 4767 cases only on-time one-tick sleeps
+coincided with USB. Load kept CPU0 out of HLT while polling continued.
+
+The driver rotates through ports and queues a status request on each
+eligible worker turn. The receipts measure activity, not actual port
+changes. Next distinguish unchanged replies from hotplug, errors and
+pending requests. Test a bounded hub cadence independently of HID and
+storage service. Reducing hub traffic alone leaves both the one-tick
+worker deadline and the workload's short sleeps in place.
+
+Both archives replayed identically. All 234 prior files were unchanged.
+Offline checks passed for 341 files and 687 clusters. The used request
+was cleared and the service verified recovery and Ubuntu as default.
