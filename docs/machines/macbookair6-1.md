@@ -1,5 +1,40 @@
 # MacBookAir6,1 — local bring-up
 
+## First native deskd sweep verified (2026-12-15)
+
+Release `89fc1d4307682b12` on `387ae1cdb`, session
+`session-000662b5cfa49787-00`, completed on the internal panel.
+The operator saw the desktop and smooth pointer motion without tearing
+or flicker. The real compositor acquired and ended a presentation lease,
+uploaded 4,522,848 bytes over 180 frames and exited with status zero.
+Frames 1006 through 1185 latched consecutively. Surface zero returned
+on 1186 and stayed live through 1189. Every transition latched one
+refresh after arming. No refresh was missed. The slowest measured
+pack and flush took 4,525 µs. The complete transaction took 3,398,538 µs.
+
+The kernel verified both buffer guards, restored all 2,112 graphics
+entries, compared the table, released wake and retired all 16 temporary
+CPU mappings. The collector verified all 46 pre-existing workspace files.
+Both installed payloads matched their archives and GRUB had no pending
+entry after Ubuntu returned.
+
+This accepts a single automatic cursor sweep with the normal init
+service deferred. Ordinary boot remains unchanged. No live application
+window, physical drag, second lease or suspend was tested in this run.
+
+## Moving client window trial (awaiting native validation)
+
+The next desktop build starts a real Type study client and waits for
+its first surface. It moves the window and cursor across the panel and
+back, damaging the old and new areas on each update. It uses the same
+two surfaces, 180 presentations and one return. The scripted path
+does not test trackpad delivery. Keep AC and USB connected and leave
+input alone. Watch the window edges and lettering for tears, trails,
+flicker and pauses. The trial returns to Ubuntu automatically.
+A successful run requires 179 moves, one clean child retirement, a
+successful compositor exit and the same hardware restoration checks.
+Record refresh gaps separately from visible artifacts.
+
 ## Desktop startup failure and RAM-backed reproduction (2026-12-15)
 
 Release `16028ac06e7d8324` on `9ce1cb1a7` left two sessions,

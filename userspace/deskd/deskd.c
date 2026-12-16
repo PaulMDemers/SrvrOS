@@ -3026,7 +3026,12 @@ int main(int argc,char **argv) {
     int wifi_active_remove_trial=argc==2 && !strcmp(argv[1],"--wifi-active-remove-trial");
     int wifi_managed_trial=wifi_netgear_replug_check || wifi_netgear_replug_trial || wifi_netgear_trial || wifi_realtek_trial || wifi_active_remove_trial || wifi_replug_trial || wifi_reattach_trial || wifi_reconnect_trial || (argc==2 && !strcmp(argv[1],"--wifi-managed-trial"));
     int network_trial=argc==2 && !strcmp(argv[1],"--network-trial");
-    int air_sweep=argc==2 && !strcmp(argv[1],"--air61-sweep");
+    /* The emulated RAM path runs without the native wake lease. */
+    int air_ram=argc==2 && !strcmp(argv[1],"--air61-window-ram");
+    int air_window=air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
+    int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
+    uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
+    unsigned air_moves=0;
     if(air_sweep && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
@@ -3192,7 +3197,10 @@ int main(int argc,char **argv) {
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
     else if(air_sweep) {
         s.scene.automatic_test=1;
-        strcpy(s.scene.notice,"Automatic display check. Watch the pointer sweep across the desktop. No input needed.");
+        if(air_window) {
+            strcpy(s.scene.notice,"Watch the moving window for tears or trails. No input needed.");
+            spawn_client(&s);
+        } else strcpy(s.scene.notice,"Automatic display check. Watch the pointer sweep across the desktop. No input needed.");
     }
     else if(presentation_trial) spawn_app(&s,DESK_APP_HELP,"presentation-trial");
     else if(ehci_telemetry_trial || ehci_battery_trial) spawn_app(&s,DESK_APP_SYSTEM,"--sensors");
@@ -4213,7 +4221,31 @@ int main(int argc,char **argv) {
         }
         /* Clients and workers continue updating the private scene. The next
          * foreground turn paints it in full, without uploading while parked. */
-        if(air_sweep) {
+        if(air_window) {
+            /* Wait for the client's first published surface before counting
+             * frames. Leave time for shutdown inside the hardware deadline. */
+            struct desktop_window *w=desktop_window_at(&s.scene,0);
+            uint64_t elapsed=(uint64_t)srv_monotonic_us()-air_start;
+            if(failed || s.child_errors || elapsed>(air_ram?30000000u:5500000u)) {failed=1;break;}
+            if(!session_client(&s,0)->pid || !w->pixels) {
+                if(frames || elapsed>1000000) {failed=1;break;}
+                srv_sleep_ticks(1);
+                continue;
+            }
+            if(w->minimized || w->frame.w>canvas.width-700 || w->frame.h>canvas.height-200) {
+                failed=1;break;
+            }
+            cursor_damage(&s);
+            damage_window(&s,0);
+            int x=48+7*(frames<=90?frames:180-frames);
+            if(frames && x!=w->frame.x) {window_moved=1;air_moves++;}
+            w->frame.x=x;
+            w->frame.y=144;
+            damage_window(&s,0);
+            s.scene.cursor_x=x+128;
+            s.scene.cursor_y=w->frame.y+18;
+            cursor_damage(&s);
+        } else if(air_sweep) {
             cursor_damage(&s);
             s.scene.cursor_x=48+14*(frames<=90?frames:180-frames);
             s.scene.cursor_y=height/2;
@@ -4741,7 +4773,7 @@ int main(int argc,char **argv) {
             long waited=desk_launch_owner_wait(&worker.owner,pid,&status,SRV_WAIT_NOHANG);
             if(waited!=(long)pid) {
                 srv_kill(pid);waited=desk_launch_owner_wait(&worker.owner,pid,&status,0);
-                if(coexist) failed=1;
+                if(coexist || air_window) failed=1;
             }
             if(waited==(long)pid) {
                 s.child_reaped++;if(status)s.child_errors++;
@@ -4753,6 +4785,11 @@ int main(int argc,char **argv) {
     }
     }
     for(int i=0;i<session_capacity(&s);i++)if(session_client(&s,i)->pid)forget(&s,i);
+    if(air_window) {
+        if(air_moves!=179 || s.child_reaped!=1 || s.child_errors)failed=1;
+        desk_log("air61-window: frames=%llu moves=%u reaped=%u errors=%u\n",
+            (unsigned long long)frames,air_moves,s.child_reaped,s.child_errors);
+    }
     if(capacity_capture) {
         if(capacity_phase!=3 || capacity_sent!=60 || capacity_launched!=24 || s.child_reaped!=24 || s.child_errors || !s.exiting)failed=1;
         desk_log("desktop-capacity: result=%s launched=%u reaped=%u errors=%u screenshot=%s normal_exit=%u\n",

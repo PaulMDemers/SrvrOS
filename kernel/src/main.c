@@ -1353,14 +1353,15 @@ struct limine_framebuffer *air61_desktop_fb(void) {
     struct limine_framebuffer_response *r=framebuffer_request.response;
     return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
 }
-bool air61_desktop_client(void) {
+static bool air61_run_desktop(const char *args) {
     if(!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()))return false;
     __asm__ volatile("sti" ::: "memory");
     unsigned status=1;
-    bool ok=process_run_elf_args_status("/fat/bin/deskd","--air61-sweep",&status);
+    bool ok=process_run_elf_args_status("/fat/bin/deskd",args,&status);
     __asm__ volatile("cli" ::: "memory");
     return ok && !status;
 }
+bool air61_desktop_client(void) {return air61_run_desktop("--air61-window");}
 #include "../diagnostics/air61_client_fixture.inc"
 #endif
 

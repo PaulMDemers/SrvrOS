@@ -140,7 +140,7 @@ bool air61_wake_once(void) {
  if(!rh_ready())goto report;
 #ifdef SRVROS_AIR61_MOTION
 #ifdef SRVROS_AIR61_DESKTOP
- console_write("hsw-bind-progress: watch the desktop pointer sweep, no input needed\n");
+ console_write("hsw-bind-progress: watch the moving Type study window, no input needed\n");
 #else
  console_write("hsw-bind-progress: watch the orange bar for horizontal breaks or stutter\n");
 #endif

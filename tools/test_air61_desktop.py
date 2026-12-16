@@ -2,7 +2,7 @@ import subprocess
 import unittest
 
 import hardware_boot as boot
-from hardware_haswell_backing import wake_observation
+from hardware_haswell_backing import desktop_window_observation, wake_observation
 
 
 class DesktopTests(unittest.TestCase):
@@ -23,6 +23,9 @@ class DesktopTests(unittest.TestCase):
         text = self.capture(0)
         result = wake_observation(text)
         self.assertTrue(result["motion"]["desktop"])
+        self.assertTrue(result["motion"]["window_trial"])
+        cursor = text.replace("watch the moving Type study window","watch the desktop pointer sweep")
+        self.assertNotIn("window_trial",wake_observation(cursor)["motion"])
         self.assertTrue(result["motion"]["consecutive"])
         self.assertEqual(result["display_writes"],181)
         self.assertEqual(result["ggtt_writes"],4224)
@@ -37,6 +40,20 @@ class DesktopTests(unittest.TestCase):
             self.assertIn(before,text)
             with self.assertRaises(ValueError):
                 wake_observation(text.replace(before,after))
+
+    def test_window_client(self):
+        text = """deskd: opened pid=3 window=0 id=1 parent=0
+deskd: child-exit pid=3 status=0 tick=606
+air61-window: frames=180 moves=179 reaped=1 errors=0
+deskd: exited frames=180 fb_bytes=168000000"""
+        self.assertEqual(desktop_window_observation(text)["moves"],179)
+        for before,after in (("pid=3 status=0","pid=4 status=0"), ("moves=179","moves=178"),
+                             ("reaped=1","reaped=0"), ("168000000","4522848"),
+                             ("status=0","status=1")):
+            with self.assertRaises(ValueError):
+                desktop_window_observation(text.replace(before,after))
+        with self.assertRaises(ValueError):
+            desktop_window_observation(text+"\n"+text)
 
     def test_early_exit(self):
         text = self.capture(11)

@@ -1075,6 +1075,8 @@ def main():
                             assert 'init: deferred=air61-desktop' in exit_log and 'init: started pid=' not in exit_log
                             assert 'air61-client: preinit=1 sole_root=1' in exit_log.splitlines()
                             assert 'air61-fixture: prepared=1 frames=180 exited=1 clean=1' in exit_log.splitlines()
+                            from hardware_haswell_backing import desktop_window_observation
+                            desktop_window_observation(exit_log)
                             assert 'deskd: exited frames=180 ' in exit_log
                             assert exit_log.index('deskd: gfx-present begin') < exit_log.index('deskd: gfx-present end')
                             assert 'srvros.hsw-bind=two-private srvros.hsw-flip=desktop-and-return' in exit_log

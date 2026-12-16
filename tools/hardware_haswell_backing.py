@@ -413,6 +413,29 @@ def opregion_observation(text):
                 reads_per_pass=reads, writes=0, ownership=False, hardware_authority=False)
 
 
+def desktop_window_observation(text):
+    """Validate the client separately from the simulated or native display."""
+    lines = text.splitlines()
+    def one(prefix):
+        rows = [(i, row) for i, row in enumerate(lines) if row.startswith(prefix)]
+        if len(rows) != 1:
+            raise ValueError("missing or duplicate " + prefix)
+        return rows[0]
+
+    opened, start = one("deskd: opened ")
+    closed, end = one("deskd: child-exit ")
+    summary, result = one("air61-window:")
+    done, output = one("deskd: exited ")
+    client = re.fullmatch(r"deskd: opened pid=([1-9][0-9]{0,19}) window=0 id=[0-9]+ parent=0", start)
+    upload = re.fullmatch(r"deskd: exited frames=180 fb_bytes=([0-9]{1,12})", output)
+    if (not client or not re.fullmatch(rf"deskd: child-exit pid={client[1]} status=0 tick=[0-9]+", end)
+            or result != "air61-window: frames=180 moves=179 reaped=1 errors=0"
+            or not upload or int(upload[1]) < 180 * 600 * 320 * 4
+            or not opened < closed < summary < done):
+        raise ValueError("incomplete desktop window sweep")
+    return dict(pid=int(client[1]), moves=179, bytes_uploaded=int(upload[1]), reaped=True)
+
+
 def wake_observation(text):
     """A released observation can contain active queues. Never authorize a flip."""
     fw = opregion_observation(text)
@@ -526,6 +549,9 @@ def wake_observation(text):
         if motion:
             if desktop:
                 progress = "hsw-bind-progress: watch the desktop pointer sweep, no input needed"
+                window_progress = "hsw-bind-progress: watch the moving Type study window, no input needed"
+                if window_progress in lines:
+                    progress = window_progress
                 metric = re.fullmatch(r"hsw-desktop: v=1 second=343932928 pa=([0-9]{1,10}) frames=180 "
                                       r"exited=1 clean=1 max_us=([1-9][0-9]{0,6}) guards=1", motion_rows[0])
             else:
@@ -539,6 +565,8 @@ def wake_observation(text):
                             max_draw_flush_us=int(metric[2]))
             if desktop:
                 sequence.update(desktop=True, exited=True, clean=True)
+                if progress == window_progress:
+                    sequence.update(window_trial=True)
             else:
                 sequence.update(tiles=35904)
         if (copy["released"] != 3-retained or pa & 0x7fffff or not 0x10000000 <= pa <= 0x80000000 - 1184*4096
