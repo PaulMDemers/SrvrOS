@@ -815,6 +815,43 @@ input guard for the separately qualified Pro read-only sampler. Require
 fresh live checks on both graphics DRHD0 windows and retain the raw
 bracketed values. No other unit, root traversal, command or GPU write.
 
+#### Native graphics VT-d sampler passed · December 16
+
+Source `6f6f664cd`, release `9c85cbbba845558f`, session
+`session-000662c7039ed95e-00`. Both exact-image VM cases passed.
+The private Pro reader completed 24 of 24 aligned 32-bit reads on
+graphics DRHD0 at `0xfed90000`, with no target writes. The two sets
+of bracketed observations matched across a 68,218 µs gap. Both 42-table
+graphs matched exactly. Both temporary mappings retired and the claims
+were released in 69,623 and 69,248 µs respectively.
+
+| Register | Observed in both passes |
+| --- | --- |
+| VER | `0x00000010` |
+| CAP | `0x00c0000020660462` |
+| ECAP | `0x0000000000f0101a` |
+| GSTS | `0x00000000` |
+| RTADDR | `0x0000000000000000` |
+
+All five match the [Air6,1 observation](../macbookair6-1-vtd-read-caller-audit.md#captured-capability-interpretation-2026-11-07).
+Graphics translation, queued invalidation and interrupt remapping were
+disabled at the sampled endpoints. RTADDR was zero and was never followed.
+DRHD1 was untouched. These snapshots cannot prove continuous state, idle
+GPU engines, firmware exclusion or GGTT ownership.
+
+The independent GGTT observation still found no gap. The repeated
+first-page mapping inside the aperture began at page 21,448 on this
+boot, one page earlier than the December 15 full-table record. Recheck
+each boot. Before changing any entry, audit active consumers, exclusion
+and rollback for a proposed slot range. Leave scanout unchanged.
+
+The built-in trackpad produced 2,325 reports with zero errors. The
+keyboard registered with no reports. The CPU presenter checked 731
+frames with zero faults and released all 5,175 pages. Desktop exit
+and all six snapshots verified. All 95 prior files were unchanged.
+Offline exFAT was clean, Ubuntu remained first, both one-shot selectors
+were clear and recovery release `b9104e58fb899f42` was verified.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
