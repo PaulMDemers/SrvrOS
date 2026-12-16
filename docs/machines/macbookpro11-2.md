@@ -894,6 +894,16 @@ offline exFAT, Ubuntu first, no pending selector, recovery `b9104e58fb899f42`
 verified. Next inspect Pro-specific GT wake state and firmware consumers
 before considering the Air's engine parking or device writes.
 
+### December 16 · Pro11,2 GT and firmware preflight
+
+Unit #616 at 3ef92992f. Reviewed main 2fa55e9ba, Air #567 and #627.
+Keep the same companion pins. Extend the shared GT preflight with the
+Pro BAR and a private no-read VT-d Retina image. Sample only request,
+acknowledgement, ASLS and SWSCI around a CPU-only RAM rehearsal, classify
+the OpRegion extent without following firmware pointers and return
+automatically. Exercise engine capture on host fixtures only. No forcewake,
+engine, plane, GGTT or firmware writes. Preserve Ubuntu and recovery.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
