@@ -11,6 +11,32 @@ static struct hsw_wake_result *desk_wake;
 static const struct hsw_wake_io *desk_io;
 static bool desk_exited,desk_clean,desk_started;
 static uint64_t desk_begin_us;
+static void (*desk_service)(void *);
+static void *desk_service_arg;
+static unsigned desk_checkpoints;
+#ifndef SRVROS_PLATFORM_HOST_TEST
+extern bool air61_drag_trial;
+#endif
+
+static void desk_set_checkpoint(void (*fn)(void *),void *arg) {
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ if(!air61_drag_trial)fn=NULL;
+#endif
+ desk_service=fn;
+ desk_service_arg=fn?arg:NULL;
+}
+
+/* At both boundaries the surface is stable. The broker switches back
+ * to the process root for its I/O service window, then restores ours.
+ * Do not yield between the arm and the confirmed latch. */
+static bool desk_checkpoint(void) {
+ if(!desk_service)return true;
+ if(flip_arms!=flip_latches)return false;
+ desk_service(desk_service_arg);
+ desk_checkpoints++;
+ return vmm_current_address_space()==hsw_wake_root &&
+        display_access_pinned(&desk_token) && motion_pinned();
+}
 
 static bool desk_prepare(uint64_t pa,uint32_t w,uint32_t h) {
  return pa==0xa0000000 && w==AIR_WIDTH && h==AIR_HEIGHT;
@@ -43,8 +69,12 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
   uint64_t elapsed=timer_monotonic_us()-desk_begin_us;
   if(elapsed>motion_slowest)motion_slowest=elapsed;
   motion_copies++;
+  /* flip_one rechecks live state and every PTE after the checkpoint. */
+  if(!desk_checkpoint())return false;
  }
- return flip_one(desk_wake,desk_io,n,to==AIR61_INHERITED);
+ if(!flip_one(desk_wake,desk_io,n,to==AIR61_INHERITED))return false;
+ if(to==AIR61_INHERITED || !desk_service)return true;
+ return desk_checkpoint() && flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[n+1]);
 }
 static const struct air61_provider desk_provider={desk_inactive,desk_publish};
 static bool desk_frame(const void *src,uint64_t pitch) {
@@ -53,7 +83,7 @@ static bool desk_frame(const void *src,uint64_t pitch) {
 static bool desk_end(void) {return air61_pair_end(&desk_pair,&desk_provider);}
 static const struct display_present_backend desk_backend={
  .prepare=desk_prepare,.available=desk_ready,.active=desk_active,.begin=desk_begin,
- .damage=desk_damage,.frame=desk_frame,.end=desk_end
+ .damage=desk_damage,.frame=desk_frame,.end=desk_end,.set_checkpoint=desk_set_checkpoint
 };
 static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  struct limine_framebuffer *fb=air61_desktop_fb();
@@ -66,7 +96,7 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
 #ifndef SRVROS_PLATFORM_HOST_TEST
   if(!vmm_diagnostic_sole_kernel_root(hsw_wake_root))return false;
 #endif
-  if(!display_present_unprepare_owned(&desk_token))return false;
+  if(desk_service || desk_service_arg || !display_present_unprepare_owned(&desk_token))return false;
  }
  desk_wake=NULL;
  desk_io=NULL;

@@ -2,7 +2,7 @@ import subprocess
 import unittest
 
 import hardware_boot as boot
-from hardware_haswell_backing import desktop_window_observation, desktop_trackpad_observation, wake_observation
+from hardware_haswell_backing import desktop_window_observation, desktop_trackpad_observation, desktop_drag_timing, wake_observation
 
 
 class DesktopTests(unittest.TestCase):
@@ -84,6 +84,24 @@ air61-input-end: ready=1 slot=6 motion=30 buttons=2 errors=0 malformed=0 overflo
         with self.assertRaises(ValueError):
             desktop_trackpad_observation("air61-fixture: RAM only\n"+text)
 
+    def test_partial_drag_timing(self):
+        text = """desktop-drag-trace: requests=180 ranges=1 stalls=42 dropped=0
+air61-drag: frames=180 moves=85 releases=0 reaped=1 errors=0
+air61-service: checkpoints=360
+input-timing: queue-oldest count=0 mean_us=0 max_us=0
+air61-input-end: ready=1 slot=7 motion=148 buttons=1 errors=0 malformed=0 overflows=0
+"""
+        for key in ("queue-oldest", "queue-latest", "contact-dispatch-gap", "dispatch-to-rearm"):
+            text += f"input-timing: {key} count=85 mean_us=700 max_us=1300\n"
+        timing = desktop_drag_timing(text)
+        self.assertEqual(timing["releases"],0)
+        self.assertEqual(timing["movement_gaps_over_25ms"],42)
+        self.assertEqual(timing["queue-oldest"]["count"],85)
+        for old,new in (("checkpoints=360","checkpoints=359"),("mean_us=700","mean_us=1400"),
+                        ("requests=180","requests=179"),("stalls=42","stalls=90")):
+            with self.assertRaises(ValueError):
+                desktop_drag_timing(text.replace(old,new))
+
     def test_early_exit(self):
         text = self.capture(11)
         self.assertIn("frames=0 exited=0 clean=1",text)
@@ -99,7 +117,7 @@ air61-input-end: ready=1 slot=6 motion=30 buttons=2 errors=0 malformed=0 overflo
             wake_observation(text)
 
     def test_no_unbind_on_fault(self):
-        for fault in range(1,10):
+        for fault in (*range(1,10),12,13):
             text = self.capture(fault)
             self.assertNotIn("completed=yes",text)
             self.assertIn("bound=2112 restored=0 invalidations=1",text)

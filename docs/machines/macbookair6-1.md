@@ -1,5 +1,37 @@
 # MacBookAir6,1 — local bring-up
 
+## Trackpad drag followed the pointer with latency (2026-12-15)
+
+Release `732517e60c427ae0` on `9526d6bd9`, session
+`session-000662b64a60cc0f-00`, passed display handback. **The input
+check is incomplete.** The operator saw smooth following with consistent
+latency. Slot 7 reported 148 motion events, one button transition and
+no errors, malformed reports or queue overflows. The window moved on
+85 frames from request 54 through the final request 180. The compositor
+did not observe release. The client and compositor both exited cleanly.
+
+Every surface change latched on the next refresh. The first image
+remained live for 91 refreshes during the initial input wait. The next
+179 images and the return latched on consecutive refreshes from 1258
+through 1437. The inherited surface stayed live through 1440. All 2,112
+graphics entries were restored, all 16 temporary mappings retired and
+wake was released. Ubuntu returned with no queued selection. The two
+installed payloads and 50 previous workspace files matched their archives.
+
+Of 84 intervals between window moves, 42 took 33,288–33,475 µs. The
+other 42 were consecutive motion frames. Average time from consuming
+an event to completing presentation was 16,581 µs. These data exclude
+the time waiting for USB service before consumption and the panel's
+subsequent scanout. They cannot measure total finger-to-screen latency.
+
+The next v19 build tests I/O service checkpoints after packing and
+flushing the inactive image and after confirming the latch. None occurs
+between arming and latch confirmation. Recheck the kernel root, pinned
+buffers and display state on return. The log includes contact dispatch,
+rearm and mouse queue timing after the trial. Checkpoints count calls,
+not guaranteed scheduler yields. Compare movement gaps separately from
+the initial wait and verify button release before accepting input.
+
 ## Native window sweep verified (2026-12-15)
 
 Release `1b7ebc5a773d2803` on `e57bae9d6`, session
@@ -19,23 +51,23 @@ all 48 previous workspace files matched the archived copies.
 Ubuntu returned with no pending GRUB boot. This verifies scripted
 motion in one bounded desktop session. Normal boot is unchanged.
 
-## Attended trackpad check (awaiting native validation)
+## Attended trackpad latency retry (awaiting native validation)
 
 Use the dedicated v19 profile with `--haswell-desktop --haswell-drag`.
 Keep AC and USB attached. The guest displays the checklist for five
 seconds before wake. When Type study appears, the pointer starts on
 the title bar. Physically click and hold, drag left and right for
-one or two seconds and release. Watch for tears, trails and pauses.
+one second and release. Watch for tears, trails and pauses.
 Return is automatic. Power cycle if stalled for two minutes and
 collect in Ubuntu before considering another boot.
 
 Only the initial position is scripted. After that the mouse event
 loop owns the window. The first frame can wait for input for up to
-1.5 seconds on the Air. The 180 submissions include idle cursor
+2.6 seconds on the Air. The 180 submissions include idle cursor
 damage. Report input-driven moves, release and trackpad errors
 separately from hardware completion. The first latch interval can
 include intentional waiting. Keep the eight-second wake guard and
-the native 5.5-second client cutoff. The VM injects relative motion
+the native 6.25-second drag cutoff. The VM injects relative motion
 and button events on RAM surfaces with a longer software timeout.
 VM input cannot qualify the physical trackpad or display.
 

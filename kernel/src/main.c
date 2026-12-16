@@ -4015,7 +4015,7 @@ void kmain(void) {
                 if(sampled) {
                     console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
                         "When Type study appears, the pointer starts on its title bar.\n"
-                        "Click and hold, drag left and right for 1-2 seconds, then release.\n"
+                        "Click and hold, drag left and right for one second, then release.\n"
                         "Watch for tearing or pauses. Ubuntu returns automatically.\n");
                     console_sync();
                     uint64_t start=timer_monotonic_us();
@@ -4053,6 +4053,7 @@ void kmain(void) {
                 console_printf("air61-input-end: ready=%u slot=%u motion=%u buttons=%u errors=%u malformed=%u overflows=%u\n",
                     (uint64_t)pad.ready,(uint64_t)pad.slot,pad.pointer_motion,pad.pointer_buttons,
                     pad.errors,pad.malformed,pad.pointer_queue_overflows);
+                xhci_print_input_summary();
             }
 #endif
 #endif

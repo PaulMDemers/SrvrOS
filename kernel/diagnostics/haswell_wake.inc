@@ -130,7 +130,6 @@ bool air61_wake_once(void) {
     !hsw_wake_route() || gpu_base!=0xb0000000 || !hsw_safe_range(gpu_base,0x400000,false) ||
     !hsw_copy_recheck())goto report;
 #if defined(SRVROS_AIR61_DESKTOP) && !defined(SRVROS_PLATFORM_HOST_TEST)
- extern bool air61_drag_trial;
  if(air61_drag_trial)console_write("hsw-power-progress: wait for the window before dragging\n");
  else
 #endif
@@ -229,6 +228,9 @@ cleanup:
 report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
  unsigned display_writes=flip_arms;
+#ifdef SRVROS_AIR61_DESKTOP
+ console_printf("air61-service: checkpoints=%u\n",(uint64_t)desk_checkpoints);
+#endif
  for(unsigned n=0;n<flip_arms;n++)
   console_printf("hsw-flip: n=%u first=%u latch=%u last=%u before=%u after=%u\n",
    (uint64_t)n,(uint64_t)flip_first[n],(uint64_t)flip_latch[n],(uint64_t)flip_last[n],

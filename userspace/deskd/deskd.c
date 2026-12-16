@@ -3201,7 +3201,7 @@ int main(int argc,char **argv) {
         s.scene.automatic_test=1;
         if(air_window) {
             strcpy(s.scene.notice,air_drag?
-                "Click and hold the title bar, drag left and right, then release. Automatic return.":
+                "Click the title bar, drag left and right for one second, then release. Automatic return.":
                 "Watch the moving window for tears or trails. No input needed.");
             spawn_client(&s);
         } else strcpy(s.scene.notice,"Automatic display check. Watch the pointer sweep across the desktop. No input needed.");
@@ -4231,7 +4231,7 @@ int main(int argc,char **argv) {
              * frames. Leave time for shutdown inside the hardware deadline. */
             struct desktop_window *w=desktop_window_at(&s.scene,0);
             uint64_t elapsed=(uint64_t)srv_monotonic_us()-air_start;
-            if(failed || s.child_errors || elapsed>(air_ram?30000000u:5500000u)) {failed=1;break;}
+            if(failed || s.child_errors || elapsed>(air_ram?30000000u:air_drag?6250000u:5500000u)) {failed=1;break;}
             if(!session_client(&s,0)->pid || !w->pixels) {
                 if(frames || elapsed>1000000) {failed=1;break;}
                 srv_sleep_ticks(1);
@@ -4251,7 +4251,8 @@ int main(int argc,char **argv) {
                     s.scene.cursor_x=680;
                     s.scene.cursor_y=162;
                 } else if(!s.damage.count && !air_moves && !buttons &&
-                          (uint64_t)srv_monotonic_us()-air_visible<(air_ram?5000000u:1500000u)) {
+                          (uint64_t)srv_monotonic_us()-air_visible<(air_ram?5000000u:2600000u)) {
+                    desktop_timing_end(&timing,poll_time,0,0,0);
                     srv_sleep_ticks(1);
                     continue;
                 }

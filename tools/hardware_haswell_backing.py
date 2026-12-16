@@ -460,6 +460,41 @@ def desktop_trackpad_observation(text):
                 motion=int(after[2]), buttons=int(after[3]))
 
 
+def desktop_drag_timing(text):
+    """Describe software input timing even if the release was not captured."""
+    lines = text.splitlines()
+    def unique(prefix, pattern):
+        rows = [row for row in lines if row.startswith(prefix)]
+        match = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
+        if not match:
+            raise ValueError("missing or malformed " + prefix)
+        return list(map(int, match.groups()))
+
+    frames, moves, releases = unique("air61-drag:", r"air61-drag: frames=(\d+) moves=(\d+) releases=(\d+) reaped=1 errors=0")
+    requests, ranges, stalls, dropped = unique("desktop-drag-trace:",
+        r"desktop-drag-trace: requests=(\d+) ranges=(\d+) stalls=(\d+) dropped=(\d+)")
+    if requests != frames or frames != 180 or not 0 <= ranges <= moves <= frames or stalls > moves:
+        raise ValueError("inconsistent drag trace")
+    result = dict(frames=frames, moves=moves, releases=releases, ranges=ranges,
+                  movement_gaps_over_25ms=stalls, dropped=dropped)
+    services = [row for row in lines if row.startswith("air61-service:")]
+    if services:
+        if services != ["air61-service: checkpoints=360"]:
+            raise ValueError("incomplete broker checkpoints")
+        result["checkpoints"] = 360
+        ends = [i for i, row in enumerate(lines) if row.startswith("air61-input-end:")]
+        if len(ends) != 1:
+            raise ValueError("missing final input summary")
+        lines = lines[ends[0]+1:]
+        for key in ("queue-oldest", "queue-latest", "contact-dispatch-gap", "dispatch-to-rearm"):
+            prefix = "input-timing: " + key
+            count, mean, maximum = unique(prefix, prefix + r" count=(\d+) mean_us=(\d+) max_us=(\d+)")
+            if mean > maximum or (not count and maximum):
+                raise ValueError("inconsistent " + key)
+            result[key] = dict(count=count, mean_us=mean, max_us=maximum)
+    return result
+
+
 def wake_observation(text):
     """A released observation can contain active queues. Never authorize a flip."""
     fw = opregion_observation(text)
@@ -624,6 +659,10 @@ def wake_observation(text):
         flips.append(dict(first=first,latch=latch,last=last,before=before,after=after))
     if motion:
         gaps = [b["latch"]-a["latch"] for a,b in zip(flips,flips[1:])]
+        if drag:
+            # The first image can be intentionally held for operator input.
+            sequence.update(first_interval=gaps[0], after_first_max_gap=max(gaps[1:]),
+                            after_first_skipped=sum(g-1 for g in gaps[1:]))
         sequence.update(max_gap=max(gaps), missed_refreshes=sum(g-1 for g in gaps),
                         consecutive=all(g == 1 for g in gaps))
     return dict(motion=sequence,flips=flips,binding=binding,parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
