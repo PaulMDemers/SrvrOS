@@ -1,3 +1,4 @@
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -415,3 +416,18 @@ pro121-ggtt: pass=1 us=2053 reads=12596 fb_pages=4000 image=4000 present=4000 st
         self.assertEqual(result['status'],'identity-refused')
         self.assertFalse(result['observation_complete'])
         self.assertFalse(result['physical_tearfree'])
+
+    def test_pro_wake_release(self):
+        from intel_display_capture import pro121_wake
+        data=('pro121-wake: phase=8 maps=9 retired=9 writes=3 reason=0 released=1 mapping_writes=0\n'
+              'pro121-wake: request=65536 ack=0 thread=0 polls=5 elapsed_us=835 reads=60 observed=1 stable=1 enabled=0 pending=0\n')
+        for n in range(2):
+            for base in (0x2000,0x12000,0x1a000,0x1c000,0x22000):
+                data+=f'pro121-queue: pass={n} base={base} tail=0 head=0 start=0 ctl=0 lo=0 hi=0\n'
+        self.assertTrue(pro121_wake(data)['released'])
+        for bad in ('released=0','retired=8','pending=1','thread=3','ack=1','request=1',
+                    'elapsed_us=300001','tail=8','lo=4','ctl=1','base=42','pass=2','hi=4294967295'):
+            with self.assertRaises(ValueError):
+                pro121_wake(re.sub(bad.split('=')[0]+r'=\d+',bad,data,count=1))
+        with self.assertRaises(ValueError):
+            pro121_wake(data+data)

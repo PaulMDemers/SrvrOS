@@ -586,8 +586,39 @@ def pro121_gt(text,page):
                 queue_state='unobserved',firmware_excluded=False,exclusive_owner=False)
 
 
+def pro121_wake(text):
+    rows=[line for line in text.splitlines() if line.startswith(('pro121-wake:', 'pro121-queue:'))]
+    if len(rows)!=12 or rows[0]!='pro121-wake: phase=8 maps=9 retired=9 writes=3 reason=0 released=1 mapping_writes=0':
+        raise ValueError('missing clean Pro wake release or complete census')
+    m=re.fullmatch(r'pro121-wake: request=(\d+) ack=0 thread=(\d+) polls=(\d+) elapsed_us=(\d+) '
+                   r'reads=60 observed=1 stable=([01]) enabled=(\d+) pending=(\d+)',rows[1])
+    if not m:
+        raise ValueError('incomplete wake state')
+    req,thread,polls,us,stable,enabled,pending=map(int,m.groups())
+    if req>0xffffffff or req&65535 or thread>0xffffffff or thread&7 or not 3<=polls<=12288 or not 0<us<=300000:
+        raise ValueError('unexpected wake state or timing')
+    samples=[{},{}]
+    en=busy=0
+    for i,line in enumerate(rows[2:]):
+        n,e=divmod(i,5)
+        name,base=(('rcs0',0x2000),('vcs0',0x12000),('vecs0',0x1a000),('vcs1',0x1c000),('bcs0',0x22000))[e]
+        m=re.fullmatch(f'pro121-queue: pass={n} base={base} '+r'tail=(\d+) head=(\d+) start=(\d+) ctl=(\d+) lo=(\d+) hi=(\d+)',line)
+        if not m or any(int(v)>=0xffffffff for v in m.groups()):
+            raise ValueError('invalid engine group')
+        tail,head,start,ctl,lo,hi=map(int,m.groups())
+        samples[n][name]=dict(tail=tail,head=head,start=start,ctl=ctl,lo=lo,hi=hi)
+        if ctl&1:
+            en|=1<<e
+        if lo&0xc01c or (tail&0x1ffff8)!=(head&0x1ffffc):
+            busy|=1<<e
+    if (stable,enabled,pending)!=(samples[0]==samples[1],en,busy):
+        raise ValueError('inconsistent engine flags')
+    return dict(released=True,elapsed_us=us,polls=polls,request=req,ack=0,thread=thread,samples=samples,
+                stable=bool(stable),enabled=en,pending=busy,firmware_excluded=False,exclusive_owner=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -604,7 +635,14 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     mode=[v for v in cmd if v.startswith('srvros.pro121-ggtt=')]
     fences=[v for v in cmd if v.startswith('srvros.pro121-fences=')]
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
-    pair=require_pair or "pro121-pair:" in text
+    wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
+    wake=require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
+    if wake:
+        from hardware_boot import limine_config
+        expected=limine_config(release,'ram-usb-v1-pro121-wake-desktop-8adf57e0').split('cmdline: ')[1].splitlines()[0]
+        if cmd!=['cmdline:']+expected.split():
+            raise ValueError('unexpected wake recipe')
+    pair=wake or require_pair or "pro121-pair:" in text
     gt=pair or require_gt or "pro121-gt:" in text
     shared=gt or require_shared or "pro121-shared:" in text
     classify=shared or require_classification or "pro121-class:" in text
@@ -637,6 +675,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         result['shared_page']=pro121_shared(text,result['classification'],result['fence_observation'],result['psr_observation'])
     if gt:
         result['gt_observation']=pro121_gt(text,result['page_observation'])
+    if wake:
+        result['wake']=pro121_wake(text)
     return result
 
 
@@ -1089,6 +1129,7 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-wake',action='store_true',help='require clean Pro wake release and both engine samples')
     parser.add_argument('--require-pair',action='store_true',help='require two Pro12,1 buffers and complete RAM-only mapping rollback')
     parser.add_argument('--require-page',action='store_true')
     parser.add_argument('--require-private',action='store_true')
@@ -1097,11 +1138,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

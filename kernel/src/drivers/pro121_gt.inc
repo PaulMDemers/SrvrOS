@@ -58,7 +58,7 @@ static bool p121_fw_endpoint(void *ctx,struct intel_fw_endpoint *out) {
     g->nvs=overlaps==1;
     return g->nvs;
 }
-static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
+static bool p121_gt_page_ok(struct pro121_gt *g,uint64_t pa) {
     struct backing_adapter *a=g->a;
     const struct x86_cache_io io={NULL,read_cpu,read_msr,now};
     struct x86_cache_snapshot fresh;
@@ -66,7 +66,6 @@ static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
     struct vmm_alias_inventory inv={0};
     struct vmm_unmapped_detail detail={0};
     unsigned m,p,e;
-    uint64_t old;
     g->refusal=1;
     if(!p121_gt_guard(g))return false;
     g->refusal=2;
@@ -99,6 +98,12 @@ static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
         if(g->view && view!=g->view)return false;
         g->view=view;
     }
+    return true;
+}
+static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
+    struct backing_adapter *a=g->a;
+    uint64_t old;
+    if(!p121_gt_page_ok(g,pa))return false;
     g->refusal=8;
     if(!vmm_map_page_in_space(a->common.cr3,BACKING_VA,pa,
            VMM_PAGE_NO_EXECUTE|(g->firmware?0:VMM_PAGE_CACHE_DISABLE))) {
@@ -153,6 +158,9 @@ static bool p121_gt_acquire(struct pro121_gt *g) {
     }
     return true;
 }
+#ifdef SRVROS_PRO121_WAKE
+#include "pro121_wake.inc"
+#endif
 static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *cpu,
                             uint32_t asls,uint32_t swsci) {
     struct pro121_gt g={.a=a,.cpu=cpu,.asls=asls,.swsci=swsci};
@@ -167,6 +175,10 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
         (void)intel_fw_observe(&fw,&(struct intel_fw_io){
             &g,p121_gt_guard,p121_fw_endpoint,p121_fw_map,p121_gt_read,p121_gt_unmap,now});
     }
+#ifdef SRVROS_PRO121_WAKE
+    struct p121_wake trial={.g=&g,.fw=&fw};
+    p121_run_wake(&trial,&gt);
+#endif
     if(g.uncertain || a->mapped || gt.retained || fw.retained ||
        g.retired!=gt.maps+fw.maps || !display_access_release(&g.token,true)) {
         console_write("pro121-gt: retained, stopped\n");
@@ -184,4 +196,7 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
         (uint64_t)fw.status,(uint64_t)fw.maps,(uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[5]>>24:0),
         (uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[6]:0),(uint64_t)nonzero,
         (uint64_t)g.retired,(uint64_t)a->fenced());
+#ifdef SRVROS_PRO121_WAKE
+    p121_report_wake(&trial);
+#endif
 }

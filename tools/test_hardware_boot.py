@@ -2867,6 +2867,29 @@ class InstallTests(unittest.TestCase):
             self.assertNotIn('srvros.bcm43602-fw=',cmd)
             self.assertNotIn('srvros.capture=',cmd)
 
+    def test_pro121_wake(self):
+        for extra in ('pro121_private','pro121_wifi_start','pro121_audio','desktop_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_wake=True,**{extra:True})
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wake=True)
+        for name in ('limine-binary/BOOTX64.EFI','pro121-wake/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text('pro121-wake: phase=' if name.endswith('.elf') else name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='8adf57e0',pro121_wake=True)
+            with patch.object(boot,'PRO121_WAKE_LOADER',boot.digest(self.root/'build/limine-binary/BOOTX64.EFI')):
+                r=boot.stage(desktop_volume='8adf57e0',pro121_wake=True)
+                v=boot.verify(self.stage/r)['config_version']
+                self.assertEqual(v,'ram-usb-v1-pro121-wake-desktop-8adf57e0')
+                self.assertEqual(boot.limine_config(r,v),boot.limine_config(r,v.replace('-wake-', '-private-')).replace(
+                    'srvros.pro121-private=ram','srvros.pro121-private=ram srvros.pro121-wake=cooperative-efi'))
+
     def test_basic_pro121_private(self):
         for conflict in ('pro121_fences','pro121_ggtt','pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
             with self.assertRaises(ValueError):

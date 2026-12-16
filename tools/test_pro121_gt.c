@@ -73,7 +73,7 @@ static bool policy(unsigned index,unsigned *m,unsigned *p,unsigned *e) {
 static bool foreign,user;
 static unsigned pat;
 #define vmm_diagnostic_kernel_physical_unmapped(r,s,n,b,ram,c,i,d) \
-    ((void)(s),(void)(i),(d)->walk.reason=alias?VMM_ALIAS_PRESENT:0,!alias)
+    ((void)(r),(void)(s),(void)(i),(d)->walk.reason=alias?VMM_ALIAS_PRESENT:0,!alias)
 #define pmm_phys_to_virt(pa) (0xffff800000000000ull+(pa))
 #define vmm_diagnostic_unique_kernel_aliases(r,s,n,b,ram,c,i,d) \
     (!foreign && (s)->physical==nvs.base && (s)->virtual_base==pmm_phys_to_virt(nvs.base))

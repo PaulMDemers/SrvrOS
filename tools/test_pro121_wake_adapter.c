@@ -1,0 +1,107 @@
+/* Run each case as a fresh boot. Only the register pages, platform and
+ * clock are synthetic. Use the real Pro adapter and shared access core. */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limine.h>
+#include <srvros/vmm.h>
+#include <srvros/intel_gt_preflight.h>
+#include <srvros/intel_gt_firmware.h>
+static uint32_t pages[10][1024];
+#define BACKING_VA ((uintptr_t)pages)
+static uint64_t phys[10],flags[10],clock_us;
+static unsigned fault_case;
+static uint64_t now(void *ctx){(void)ctx;return ++clock_us;}
+static bool p121_irq_off(void){return true;}
+struct backing {struct {uint64_t cr3;} common;};
+struct pro121_gt {
+    struct backing *a;
+    struct display_access_token token;
+    unsigned asls,swsci,retired,view;
+    bool nvs,firmware,uncertain;
+};
+static bool p121_gt_live(struct pro121_gt *g){return display_access_held(&g->token);}
+#define p121_gt_guard p121_gt_live
+#define p121_gt_endpoint(g,ep) ((void)(ep),p121_gt_live(g))
+#define p121_gt_page_ok(g,p) ((void)(p),p121_gt_live(g))
+#define backing_range_reserved(p,n) ((p)>=0xc0000000ull)
+static void mock_printf(const char *fmt,...){(void)fmt;}
+#define console_printf mock_printf
+volatile struct limine_bootloader_info_request bootloader_info_request;
+volatile struct limine_executable_cmdline_request executable_cmdline_request;
+#include "../kernel/src/drivers/pro121_wake.inc"
+
+static unsigned slot(uint64_t root,uint64_t va) {
+    unsigned i=(va-BACKING_VA)/4096;
+    assert(root==1 && i>=1 && i<=P_COUNT && va==p121_va(i-1));
+    return i;
+}
+bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa) {
+    *pa=phys[slot(root,va)];return *pa!=0;
+}
+bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t f) {
+    unsigned i=slot(root,va);
+    assert(!phys[i] && (f&VMM_PAGE_NO_EXECUTE) && !!(f&VMM_PAGE_WRITABLE)==(i==P_REQ+1));
+    if(fault_case==1 && i==P_ENGINE+2)return false;
+    phys[i]=pa;flags[i]=f;return true;
+}
+bool vmm_unmap_page_in_space(uint64_t root,uint64_t va,uint64_t *pa) {
+    unsigned i=slot(root,va);
+    if(fault_case==4 && i==P_REQ+1)return false;
+    *pa=phys[i];phys[i]=0;return true;
+}
+bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t count,
+        unsigned bits,struct vmm_alias_observation *leaf,struct vmm_range_observation *detail) {
+    unsigned i=slot(root,va);
+    assert(phys[i]==pa && count==1 && bits==39 && !detail);
+    *leaf=(struct vmm_alias_observation){.pages=1,.leaf_sizes=1,.no_execute=1,
+        .writable=!!(flags[i]&VMM_PAGE_WRITABLE),.pat_index=flags[i]&VMM_PAGE_CACHE_DISABLE?2:0};
+    unsigned request=pages[P_REQ+1][(INTEL_GT_REQUEST&4095)/4]&1;
+    if(fault_case!=2)pages[P_ACK+1][(INTEL_GT_ACK&4095)/4]=request;
+    if(fault_case==3 && request)pages[P_FW+1][0x200/4]=1;
+    return true;
+}
+int main(int argc,char **argv) {
+    assert(argc==2);
+    fault_case=atoi(argv[1]);
+    char line[600];
+    assert(fgets(line,sizeof(line),stdin));
+    line[strcspn(line,"\n")]=0;
+    assert(p121_recipe(line));
+    char bad[650];
+    snprintf(bad,sizeof(bad),"%s srvros.audio=pro121",line);
+    assert(!p121_recipe(bad) && !p121_recipe(line+1));
+    struct limine_executable_cmdline_response cmd={.cmdline=line};
+    struct limine_bootloader_info_response b={.name="Limine",.version="11.4.1"};
+    struct limine_firmware_type_response efi={.firmware_type=LIMINE_FIRMWARE_TYPE_EFI64};
+    executable_cmdline_request.response=&cmd;bootloader_info_request.response=&b;p121_efi.response=&efi;
+    struct backing a={.common.cr3=1};
+    struct pro121_gt g={.a=&a,.asls=0x400000,.swsci=0x8000,.view=2,.retired=6,.nvs=true};
+    struct intel_gt_preflight_result gt={.status=GTP_OBSERVED,.maps=4};
+    struct intel_fw_result fw={.status=IFW_OBSERVED,.maps=2};
+    for(unsigned n=0;n<2;n++){
+        gt.sample[n].requests=0x10000;
+        fw.sample[n].reads=INTEL_FW_WORDS;
+        fw.sample[n].words[5]=pages[1][5]=0x02000000;
+        fw.sample[n].words[6]=pages[1][0x58/4]=31;
+    }
+    if(fault_case==5)fw.sample[1].words[10]=1;
+    if(fault_case==6)efi.revision=1;
+    if(fault_case==7)pages[P_REQ+1][(INTEL_GT_REQUEST&4095)/4]=2;
+    if(fault_case==8)pages[P_ENGINE+1][0x30/4]=UINT32_MAX;
+    if(fault_case==9)line[0]='X';
+    struct p121_wake w={.g=&g,.fw=&fw};
+    assert(display_access_acquire(123,&g.token));
+    p121_run_wake(&w,&gt);
+    (void)p121_report_wake;
+    if(fault_case==2 || fault_case==3)assert(g.uncertain && w.lease.pinned && !w.released && w.lease.writes==2);
+    else if(fault_case==4)assert(g.uncertain && w.released && !w.retired);
+    else {
+        assert(!g.uncertain && w.maps==w.retired && display_access_release(&g.token,true));
+        if(!fault_case || fault_case==8) {
+            assert(w.maps==9 && w.released && w.lease.writes==3 && w.phase==8);
+            assert(fault_case?!w.observed:(w.observed && w.engines.reads==60));
+        } else assert(!w.lease.writes && !w.observed);
+    }
+}

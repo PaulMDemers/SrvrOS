@@ -10314,11 +10314,23 @@ build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro1
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
+build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -c $< -o $@
+-include build/pro121-wake/probe.d
+build/pro121-wake/srvros.elf: build/pro121-wake/probe.o $(filter-out build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 .PHONY: test-pro121-wake
 test-core: test-pro121-wake
-test-pro121-wake: build/tests/pro121-wake$(HOST_EXE)
+test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-adapter$(HOST_EXE)
 	$<
+	@set -e; for case in 0 1 2 3 4 5 6 7 8 9; do \
+	    PYTHONPATH=tools $(PYTHON) -c 'import hardware_boot as b;print(b.limine_config("a"*16,"ram-usb-v1-pro121-wake-desktop-8adf57e0").split("cmdline: ")[1].splitlines()[0])' | build/tests/pro121-wake-adapter$(HOST_EXE) $$case; done
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
+build/tests/pro121-wake-adapter$(HOST_EXE): tools/test_pro121_wake_adapter.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@

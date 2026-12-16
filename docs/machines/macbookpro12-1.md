@@ -2043,3 +2043,41 @@ and checks user reference retirement. It emits selected words only. Linux
 masks ring pointers and can have active clients. No direct ACK or thread
 register is sampled. A zero user reference count does not guarantee hardware
 sleep. These results cannot authorize native wake, GGTT changes or flips.
+
+### Dedicated cooperative EFI wake and engine trial
+
+The Linux reference on this Pro showed request 0x10001 in three held
+samples, user references 0/1/1/1/0, and two identical five-engine dumps
+over 1.15 ms. No reset or pending indicator appeared. GPE 0x66 stayed at
+two and SWSCI at 0x8000. Linux already owned the GPU during this capture.
+
+The separate `build/pro121-wake/srvros.elf` adds one EFI type request and
+one early adapter to the Pro observer. Stage only with `--pro121-wake
+--desktop-volume 8adf57e0`. The normal probe has no writer. The exact
+cooperative-efi recipe opts into the [shared boot assumption](../intel-gt-access.md#opt-in-cooperative-efi-wake-contract)
+for one transaction. It assumes that EFI has relinquished GT requesters
+and SMM will leave them alone. Opaque reentry is still possible. The
+immutable observer claim alone supplies no requester authority.
+
+Run after PCI identity, BCM43602 fencing, SSD pins, four GGTT walks,
+private RAM retirement and passive firmware checks, before USB, audio and
+desktop clients start. CPU0 holds display exclusion with interrupts masked.
+There is no AML dispatch, EFI runtime call, submission, reset, reader
+retirement or panel change in the transaction. Keep both AHCI engines
+running and preserve the inventory-only WLAN recipe and existing USB timing.
+
+Nine temporary CPU views cover one WB OpRegion page and eight UC register
+pages. Only the request page permits stores. The shared protocol initializes
+all requester bits after fresh quiet checks, requests bit zero, waits for ACK
+and C0, then guards each of ten six-register groups before and after reading.
+It clears its bit and waits for ACK retirement even on incomplete samples
+while the lease remains valid. Uncertain ownership or teardown stops startup
+with the exclusion retained. Never retry automatically. No GPU PTE is written.
+
+Run `make test-pro121-wake` for the synthetic adapter and shared protocol.
+For the attended return use `tools/intel_display_capture.py --pro121
+--release RELEASE --require-wake BOOT_LOG`. Require phase 8, three stores,
+both request and ACK retired, all nine views removed, two complete passes
+and independently recomputed stability, enabled and pending masks. The
+earlier pro121-gt zero-write line covers the passive preflight only.
+A clean release still grants no GPU memory or display ownership.
