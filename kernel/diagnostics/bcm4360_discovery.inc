@@ -193,6 +193,9 @@ static bool build_join(unsigned i,struct air_join *join,bool live) {
         unsigned used=proposal.queue<4?1u<<proposal.queue:0;
         if(link_result.m2 && link_result.m2_released && link_result.m2_queue<4)
             used|=1u<<link_result.m2_queue;
+        if(link_result.rxba_sent && link_result.rxba_sent==link_result.rxba_released &&
+           link_result.rxba_sent==link_result.rxba_mapped && link_result.rxba_check==6)
+            used|=link_result.rxba_queues;
         if(dirty && (!tx_hold || !proposal.idle || !proposal.held || proposal.queue>=4 ||
                      (dirty&~used)))return false;
     }

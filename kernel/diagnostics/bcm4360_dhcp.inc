@@ -86,16 +86,17 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
 static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
     (void)verbose;
     struct sta_data *a=ctx;
-    struct sta_proof *w=&secret.wire;
     struct sta_link *l=&link_result;
     if(!budget || !lease_current(ctx,1) || !a->pump())return 0;
     /* An offer can arrive with the TX status. Defer stack delivery until
      * its synchronous Request callback can reserve a fresh packet. */
-    if(!w->protected_size || !lease_idle(ctx,1))return 0;
-    const uint8_t *f=w->protected_frame;
+    if(!l->data_pending || !lease_idle(ctx,1))return 0;
+    struct sta_ciphertext *c=&a->rx[a->head];
+    const uint8_t *f=c->frame;
+    a->head=(a->head+1)%STA_DATA_RX;
+    l->data_pending--;
     l->protected_checked++;
-    unsigned n=wpa2_ccmp_open(&secret.ccmp,1,f,w->protected_size,lease_plain,sizeof lease_plain);
-    w->protected_size=0;
+    unsigned n=wpa2_ccmp_open(&secret.ccmp,1,f,c->size,lease_plain,sizeof lease_plain);
     if(!n)return 0;
     l->protected_valid=true;
     lease.received++;
@@ -172,8 +173,12 @@ static void lease_report(const struct sta_link *l) {
     console_printf("air-bcm4360: rxba_seen=%u valid=%u candidate=%u mapped=%u check=%u sent=%u released=%u\n",
         (uint64_t)l->rxba_seen,(uint64_t)l->rxba_valid,(uint64_t)l->rxba_candidate,(uint64_t)l->rxba_mapped,
         (uint64_t)l->rxba_check,(uint64_t)l->rxba_sent,(uint64_t)l->rxba_released);
+    console_printf("air-bcm4360: rxba_fifo=%u queues=%u tids=%u\n",
+        (uint64_t)l->rxba_fifo,(uint64_t)l->rxba_queues,(uint64_t)l->rxba_tids);
     console_printf("air-bcm4360: rxba_tid=%u limit=%u window=%u status=%u proposal=%u\n",
         (uint64_t)l->rxba_tid,(uint64_t)l->rxba_limit,(uint64_t)l->rxba_window,(uint64_t)l->rxba_status,(uint64_t)l->rxba_type);
+    console_printf("air-bcm4360: data_rx=%u peak=%u pending=%u drops=%u\n",
+        (uint64_t)l->data_rx,(uint64_t)l->data_peak,(uint64_t)l->data_pending,(uint64_t)l->data_drops);
     console_printf("air-bcm4360: data_tx=%u released=%u queue=%u kind=%x length=%u check=%u polls=%u fault=%u\n",
         (uint64_t)l->data_tx,(uint64_t)l->data_released,(uint64_t)l->data_queue,(uint64_t)l->data_kind,
         (uint64_t)l->data_length,(uint64_t)l->data_check,(uint64_t)l->data_polls,(uint64_t)l->data_fault);

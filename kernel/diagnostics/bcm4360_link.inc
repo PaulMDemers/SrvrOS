@@ -28,13 +28,23 @@ static void proof_rx(const uint8_t *f,unsigned n) {
     if(!p || !l->assoc_reply || l->assoc_status || bus->hold->phase!=2 ||
        n<30 || (f[22]&15) || osl_memcmp(f+10,bus->join+36,6))return;
     bool local=!osl_memcmp(f+4,bus->scan->station,6);
-    /* Hold one ciphertext per service pass outside the DMA arena.
-     * Verify only after the callback exits and M4 has been released. */
+    /* Keep a pre-activation sample separate from the live FIFO. STA can
+     * consume several RX descriptors in one callback, including during
+     * response TX. Copy before refill and authenticate later in order. */
     if(l->m4 && (l->data_mode || !l->protected_valid) && (local || (f[4]&1)) &&
        (f[0]==8 || f[0]==0x88) && (f[1]&~0x38u)==0x42 && n>=45 &&
        n-4<=sizeof p->protected_frame && valid_fcs(f,n)) {
         l->protected_rx++;
-        if(!p->protected_size) {
+        if(l->data_mode) {
+            l->data_rx++;
+            if(l->data_pending==STA_DATA_RX) { l->data_drops++;return; }
+            struct sta_data *a=&p->data;
+            struct sta_ciphertext *c=&a->rx[(a->head+l->data_pending)%STA_DATA_RX];
+            c->size=n-4;
+            osl_memcpy(c->frame,f,c->size);
+            l->data_pending++;
+            if(l->data_pending>l->data_peak)l->data_peak=l->data_pending;
+        } else if(!p->protected_size) {
             p->protected_size=n-4;
             osl_memcpy(p->protected_frame,f,n-4);
         }
@@ -186,7 +196,7 @@ static bool rxba_response(const uint8_t *f,unsigned n,unsigned seq) {
     struct sta_link *l=bus->link;
     bool first=l->rxba_check==0;
     l->rxba_check=1;
-    if(!rxba_window(l) || l->queue!=3 || l->rxba_seq!=seq || seq!=l->published+1 ||
+    if(!rxba_window(l) || l->queue!=sta_tid_queue(l->rxba_tid) || l->rxba_seq!=seq || seq!=l->published+1 ||
        l->rxba_mapped!=l->rxba_sent+1 || n!=33 || f[0]!=0xd0 || f[1] || (f[22]&15))return false;
     l->rxba_check=2;
     if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
@@ -268,10 +278,21 @@ static bool proof_bar(const uint8_t *f,unsigned seq) {
 
 /* Re-read the next descriptor after the guarded callback returns. The
  * pinned rev 42 STA uses a 128-byte D11 header on this management queue. */
+/* An inbound setup response uses the requested traffic priority.
+ * The management queue remains mandatory for all other unsolicited
+ * proposals. Recheck the binding both before and after channel reads. */
+static bool link_tx_queue(const struct sta_link *l,unsigned seq) {
+    if(l->queue>=4)return false;
+    if(l->sending)return true;
+    if(l->data_mode && l->rxba_seq==seq)
+        return rxba_window(l) && l->rxba_fifo==l->queue && l->queue==sta_tid_queue(l->rxba_tid);
+    return l->queue==3;
+}
+
 static bool link_frame(unsigned seq) {
     struct sta_link *l=bus->link;
     const struct sta_scan *s=bus->scan;
-    if(l->queue>=4 || (!l->sending && l->queue!=3))return false;
+    if(!link_tx_queue(l,seq))return false;
     /* A second descriptor can occupy the otherwise empty sentinel
      * only on a shared queue. It must pass its own full check, including
      * the empty slot following it, before either producer moves. */
@@ -352,7 +373,8 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     if(width!=4 || off<0x204 || off>0x2c4 || (off-0x204)%64 ||
        (!second && l->queued!=l->published) || l->queued>=STA_LINK_MAX)return false;
     l->queue=(off-0x204)/64;
-    if((!l->sending && l->queue!=3) ||
+    if(l->data_mode && !l->sending && l->rxba_seq==l->queued+1)l->rxba_fifo=l->queue;
+    if(!link_tx_queue(l,l->queued+1) ||
        value!=bus->scan->tx_base[l->queue]+(l->done[l->queue]+1+(second && l->queue==3))*16 ||
        !live_queue((void *)bus->regs))return false;
     l->queued++;
@@ -472,7 +494,11 @@ static bool link_commit(volatile uint32_t *d) {
         else if(l->sending && l->data_mode)l->data_tx++;
         else if(l->sending && l->proof_step==8)l->m4++;
         else if(l->sending)l->m2++;
-        else if(l->data_mode && l->kind==0xd0)l->rxba_sent++;
+        else if(l->data_mode && l->kind==0xd0) {
+            l->rxba_sent++;
+            l->rxba_queues|=1u<<queue;
+            l->rxba_tids|=1u<<l->rxba_tid;
+        }
         else if(l->kind==0x84)l->bar_sent++;
         else if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;

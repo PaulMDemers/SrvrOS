@@ -20,6 +20,11 @@ int main(void) {
     };
     memset(regs,255,sizeof regs);
     memset(ram,255,sizeof ram);
+    /* Only the local host-test copy exports this private table. */
+    extern const uint8_t prio2fifo[8];
+    for(unsigned i=0;i<8;i++)assert(sta_tid_queue(i)==prio2fifo[i]);
+    assert(sta_tid_queue(8)>=4 && sta_tid_queue(UINT32_MAX)>=4);
+    puts("PASS eight local STA priority to FIFO mappings");
     /* Compare against the exact local STA channel decoder. */
     const uint16_t layouts[]={0xd0a1,0xd99f,0xe39b};
     for(unsigned i=0;i<3;i++) {

@@ -2201,8 +2201,8 @@ the protected data phase, for at most 27 total transmissions. The prior
 ADDBA/M2 and BAR checks still apply separately. Only a directed request
 from the associated peer with valid FCS and immediate policy can authorize
 one held response during that receive callback. Check the peer, token,
-TID, status, window, exact body and live channel before advancing queue
-3. Count each response in the queue and channel totals separately from
+TID, status, window, exact body and live channel before advancing the
+selected queue. Count each response in the queue and channel totals separately from
 protected data. Wait for its release before handing a frame to the stack.
 
 Require `mapped=sent=released` no greater than the valid request count.
@@ -2211,6 +2211,25 @@ A sent response requires `candidate=161`, `proposal=2`, `check=6`,
 request limit or 64. Proposal codes 0, 1, 2 and 3 indicate no proposal,
 ADDBA request, ADDBA response and other respectively. A run without a
 proposal may pass DNS but does not verify this exchange on the Air.
+
+The `rxba_fifo` build uses the priority mapping in the pinned STA object.
+TIDs 0 through 7 map to FIFOs 1, 0, 0, 1, 2, 2, 3 and 3 respectively.
+`make test-air72-bcm4360-local` checks all eight against a test-only copy
+of the object. Only a matching inbound ADDBA exchange gets this exception
+to the management queue rule. The `queues` and `tids` masks count published
+responses only. Verify the corresponding queues were drained before
+accepting any residual descriptor bytes during retirement.
+
+During protected data service, keep up to 16 ciphertexts in receive
+order outside the STA arena. Defer authentication and stack delivery
+until control and data TX releases are complete. At capacity discard
+the incoming candidate and count it. Require `data_rx` to equal CCMP
+checks plus pending ciphertexts and drops. Pending frames cannot exceed
+the peak, which is at most 16. A drop requires a full queue. Report any
+drops separately. Pending ciphertexts are erased on proof teardown.
+The host model includes a peer request during Discover, a damaged burst
+followed by a valid Offer, wrap and overflow, all four hardware queues,
+and refusal of a priority mismatch.
 
 Run `make test-net-bounded-probe test-net-bootstrap-abort test-net-dhcp-retry`
 alongside the Air tests. Terminal software cleanup after transport failure

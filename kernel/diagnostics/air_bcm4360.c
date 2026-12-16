@@ -458,6 +458,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                     if(lease.requested) {
                         passed=passed && lease.configured && lease.cleared && lease.retired &&
                             !l->data_fault && l->data_tx==l->data_released &&
+                            l->data_rx==l->protected_checked+l->data_pending+l->data_drops &&
+                            l->data_rx<=l->protected_rx && l->data_peak<=STA_DATA_RX &&
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
                             (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid)) &&
                             l->data_tx==lease.discover+lease.request+lease.arp+lease.queries &&

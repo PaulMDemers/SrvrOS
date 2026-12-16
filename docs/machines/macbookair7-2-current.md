@@ -384,15 +384,27 @@ with two packets still charged. All 553 RX and 11 TX mappings were
 unmapped. Ubuntu regained the wl interface. USB input removal and the
 single matching return session were verified.
 
-The 161-byte size fits a 128-byte D11 header and a 33-byte action frame.
-The earlier log cannot identify its subtype. The next [ARP and DNS
-trial](../testing.md#air-bcm4360-encrypted-arp-and-dns) checks peer-initiated
-Block Ack setup separately from our own outbound request. It also tests
-whether address cleanup can survive transport failure without treating
-that failure as a disconnect. Verify the response and release counters
-before proceeding to TCP and ordinary Home. Keep the tested `4c6372139`
-baseline and companion pins. Review shared network, startup, boot, USB,
-filesystem and device changes through `2fa55e9ba` before merging.
+Release `6ae876bd17ecb571` from `afaaf6b22` identified a peer-initiated
+Block Ack request for TID 0 with a 64-frame limit and a 161-byte ADDBA
+response proposal. The proposal was mapped, but the queue guard refused
+the write at offset `0x244` (FIFO 1) before validating or publishing the
+response. This time it happened after one Discover, before any Offer.
+DNS never started. The IPv4 state was clear and the provider retired.
+There was no lease to clear, so hardware cleanup of a configured lease
+after a fault remains unverified. Disconnect was unconfirmed. All 687 RX
+and 10 TX mappings were retired, with one packet still charged at the
+fence. Ubuntu recovered the wl interface and confirmed removal of the
+wrapped input. Eight protected candidates were seen and four checked.
+These counts cannot identify the contents of the unchecked frames.
+
+The next [ARP and DNS trial](../testing.md#air-bcm4360-peer-initiated-block-ack)
+uses STA's priority mapping for receive Block Ack responses and buffers
+encrypted bursts outside the DMA arena. Expect FIFO 1 for TID 0. Require
+the response to pass peer, channel and descriptor checks and verify TX
+release separately from DHCP and DNS. Proceed to TCP and ordinary Home
+only after verifying the data path. Keep the tested `4c6372139` baseline
+and companion pins. Review shared network, startup, boot, USB, filesystem
+and device changes through `5900c25cf` before merging.
 
 ## USB hot-plug and removable media
 

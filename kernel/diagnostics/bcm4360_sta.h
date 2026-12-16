@@ -11,15 +11,27 @@ struct sta_revision {
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
 enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE, STA_ASSOCIATE };
+/* Pinned amd64 STA prio2fifo. Invalid priorities never select a ring. */
+static inline unsigned sta_tid_queue(unsigned tid) {
+    static const uint8_t fifo[8]={1,0,0,1,2,2,3,3};
+    return tid<8?fifo[tid]:4;
+}
 enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_LINK_MAX=23+STA_RX_BA_MAX, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
 enum { STA_LEASE_PLAIN=336, STA_LEASE_BODY=STA_LEASE_PLAIN+16, STA_ARP_BODY=36+16, STA_DNS_BODY=65+16, STA_LEASE_TX_MAX=7 };
+enum { STA_DATA_RX=16 };
+struct sta_ciphertext {
+    unsigned size;
+    uint8_t frame[2048];
+};
 struct sta_data {
     bool (*pump)(void);
     unsigned tx_size;
     uint8_t destination[6];
     uint8_t tx[26+STA_LEASE_BODY];
+    unsigned head;
+    struct sta_ciphertext rx[STA_DATA_RX];
 };
 struct sta_proof {
     void (*network)(struct sta_data *);
@@ -41,6 +53,7 @@ struct sta_link {
     unsigned m4,m4_check,m4_length,m4_queue,m4_kind,m4_polls,protected_rx,protected_checked;
     bool installed,m4_released,active,removed,protected_valid,repeat_m3;
     unsigned data_tx,data_check,data_queue,data_kind,data_length,data_polls,data_released;
+    unsigned data_rx,data_pending,data_peak,data_drops;
     bool data_mode,data_fault;
     unsigned ba_seq,ba_check,ba_tid,ba_window,ba_sent,m2_tid;
     uint8_t ba_body[9];
@@ -50,6 +63,7 @@ struct sta_link {
      * of our outbound ADDBA/M2 pair. A request expires at callback exit. */
     unsigned rxba_seen,rxba_valid,rxba_mapped,rxba_check,rxba_sent,rxba_released;
     unsigned rxba_tid,rxba_limit,rxba_window,rxba_status,rxba_seq,rxba_candidate,rxba_type;
+    unsigned rxba_fifo,rxba_queues,rxba_tids;
     bool rxba_pending;
     uint8_t rxba_token,rxba_reply[9];
     unsigned station_bytes,raw_m1,raw_m3,sta_m3,peer_exit,peer_reason;
