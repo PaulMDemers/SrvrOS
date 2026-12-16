@@ -2152,3 +2152,32 @@ Build and stage with the same dedicated wake target and option. Use
 The original nine-view wake logs cannot satisfy this check. All eight
 obligations remain open even if both passes look idle. Hardware mapping
 requires independent evidence for retirement, ownership and ordering.
+
+### Native reader and translation preflight return
+
+Release `3f25183757be0e3c` from `6603eee2c`, session
+`000662c7168b5b5b-00`, passed the observation checks. Boot, both periodic
+logs and the exit log passed the strict retirement parser unchanged and
+carried the same startup result. They represent one boot. The passive
+firmware report now records view 2 and refusal 0.
+
+The 53,388 µs wake lease closed with three stores, low request bits and
+ACK clear and all fourteen CPU views removed. The 92-read completion
+census took 21,764 µs. Neither pass showed engine enablement, queue drift,
+saved flip waits or pending translation requests. Render and blitter parser
+idle bits were set. The GPU transaction-pending bit was clear and both
+System Agent reads were zero. The primary on pipe A remained active.
+No cursor or sprite was enabled. Programmed and live addresses matched
+and the sampled plane words were stable.
+
+These observations leave all eight completion obligations open. No
+pipeline flush, engine invalidation, System Agent trigger, hardware mapping
+or flip occurred. The active reader and shared first display tile remain
+protected. The next ownership work must account for the live scanout and
+independently establish pipeline and memory retirement before any
+per-engine request.
+
+Both AHCI samples had command-list and FIS reception running, both
+reservations held, and the Wi-Fi command stayed at 2 with live requests
+disabled. All four new USB files matched their collected hashes.
+Only filesystem metadata changed among the 194 previous files.
