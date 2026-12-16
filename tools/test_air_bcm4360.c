@@ -1,5 +1,8 @@
 /* Host-only model. The hardware client runs once per kernel boot. */
 #include <assert.h>
+#include <stdlib.h>
+#include <srvros/scheduler.h>
+#include "fixtures/air-bcm4360-dhcp.h"
 #include <stdio.h>
 #include <string.h>
 #include "fixtures/wpa2-handshake-synthetic.h"
@@ -66,6 +69,10 @@ static bool bar_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbar";
     return !strncmp(scenario,prefix,sizeof prefix-1);
 }
+static bool lease_case(void) {
+    const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbarlease";
+    return !strncmp(scenario,prefix,sizeof prefix-1);
+}
 static bool wire_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwideparkproofpairbarwire";
     return !strncmp(scenario,prefix,sizeof prefix-1);
@@ -101,6 +108,17 @@ static bool wrap_case(void) { return !strncmp(scenario,"rxwrap",6); }
 static unsigned burst_size(void) {return IS("rxscansparse")?1:IS("rxwrapcross")?9:8;}
 static unsigned model_slots(void) {return IS("rxwraplarge")?1024:512;}
 static uint64_t simulated_us;
+uint64_t timer_ticks(void) { return simulated_us/10000; }
+void *kmalloc(size_t size) { return malloc(size); }
+void kfree(void *ptr) { free(ptr); }
+void process_file_poll_wake(void) {}
+bool process_should_exit_current(void) { return false; }
+uint64_t scheduler_current_thread_id(void) { return 1; }
+void scheduler_yield(void) { assert(0); }
+void scheduler_wake_all(struct scheduler_wait_queue *q) {}
+bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *a,uint64_t end) {
+    assert(0);return false;
+}
 bool timer_reference_ready(void) { return true; }
 uint64_t timer_monotonic_us(void) {
     return IS("deadline") && controller ? 3000001 : simulated_us;
@@ -130,6 +148,7 @@ static bool live_case(void) { return !strncmp(scenario,"rxlive",6); }
 static bool discovery_case(void) {
     return IS("rxlist") || IS("rxchannel") || IS("rxconflict") || IS("rxhidden") || IS("rxunclaimed");
 }
+static unsigned tx_mapping;
 static void link_device(uint32_t *regs) {
     struct sta_link *l=&link_result;
     assert(!servicing && l->published>=l->finished);
@@ -147,7 +166,7 @@ static void link_device(uint32_t *regs) {
     } else {
         uint32_t *q=regs+0x200/4+16*l->queue;
         unsigned tail=tx_pa[l->queue]+16*(l->done[l->queue]+1);
-        if(IS("rxscanfocustxprobelinkstall")) { q[1]=tail&65535;return; }
+        if(IS("rxscanfocustxprobelinkstall") || (l->data_mode && PROOF("pairbarleasestall"))) { q[1]=tail&65535;return; }
         assert(q[1]==tail && q[4]==(0x20000000|((tail-16)&65535)));
         q[1]=tail&65535;
         q[4]=0x20000000|q[1];
@@ -211,7 +230,27 @@ static void link_device(uint32_t *regs) {
             f[0]=0xc0;f[1]=0;f[24]=17;f[25]=0;length=26;
         }
     }
-    if(l->sending && l->installed) {
+    if(l->sending && l->data_mode) {
+        assert(lease_case() && l->m4_released && l->active && l->data_check==5);
+        unsigned attempt=l->data_tx;
+        bool retry=PROOF("pairbarleaseretry") || PROOF("pairbarleasewrong") ||
+            PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
+        const uint8_t *tx=memory+(tx_mapping-0x1000000)+128;
+        assert(l->data_length==sizeof lease_discover && tx[0]==0x88 && tx[1]==0x41 && tx[26]==attempt+1);
+        if(!attempt || !retry)assert(!memcmp(tx,attempt?lease_request:lease_discover,sizeof lease_discover));
+        if(PROOF("pairbarleasetimeout"))return;
+        if((!attempt && PROOF("pairbarleaseretry")) || (attempt && retry)) {
+            regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+            return;
+        }
+        const uint8_t *packet=attempt?lease_ack:lease_offer;
+        if(!attempt && PROOF("pairbarleasegroup"))packet=lease_group;
+        if(!attempt && PROOF("pairbarleasewrong"))packet=lease_wrong;
+        if(attempt && PROOF("pairbarleasereplay"))packet=lease_offer;
+        length=sizeof lease_offer;
+        memcpy(f,packet,length);
+        if(PROOF("pairbarleasemic"))f[length-1]^=1;
+    } else if(l->sending && l->installed) {
         assert(l->verified && l->m2_released && !l->active && !l->m4_released);
         if(PROOF("pairbarfourexit")) {
             f[0]=0xa0;f[24]=8;length=26;
@@ -242,6 +281,7 @@ static void link_device(uint32_t *regs) {
     if(IS("rxscanfocustxprobelinkcrc") || (length==33 && PROOF("pairbarcrc")))f[length]^=1;
     if(PROOF("pairbarwirecrc") && l->kind==0x84)f[length]^=1;
     if(l->installed && PROOF("pairbarfourcrc"))f[length]^=1;
+    if(l->data_mode && PROOF("pairbarleasecrc"))f[length]^=1;
     *(uint16_t *)data=length+10;
     regs[0x230/4]=0x20008000+16*((index+1)%model_slots());
     regs[MAC_IRQ]=0x8000;regs[RX_IRQ]=0x10000;
@@ -501,7 +541,7 @@ static void test_scan_results(uint32_t *data) {
 static bool watching;
 static struct packet *outgoing,*ba_packet;
 static unsigned ba_mapping;
-static unsigned tx_mapping,retunes;
+static unsigned retunes;
 static void model_header(uint8_t *packet,unsigned kind,unsigned n) {
     unsigned spec=0xd0a1;
     if(wide_case() && kind!=0x40) {
@@ -679,10 +719,14 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     uint8_t *eth=osl_pktdata(core,p);
     unsigned ie_size=PROOF("pairbarrsneshort")?20:PROOF("pairbarrsnelong")?24:22;
     bool fourth=link_result.installed;
-    if(fourth)ie_size=0;
+    bool data=link_result.data_mode;
+    if(fourth)ie_size=data?STA_LEASE_BODY-8-99:0;
     assert(p->length==14+99+ie_size && p->pri==7 && !memcmp(eth,hs_aa,6) && !memcmp(eth+6,hs_spa,6));
     assert(eth[12]==0x88 && eth[13]==0x8e);
-    if(fourth) {
+    if(data) {
+        assert(secret.ccmp.phase==WPA2_CCMP_ACTIVE);
+        for(unsigned i=14;i<p->length;i++)assert(!eth[i]);
+    } else if(fourth) {
         assert(secret.ccmp.phase==WPA2_CCMP_INSTALLED && !memcmp(eth+14,hs_m4,sizeof hs_m4));
         assert(!install_proof() && !activate_proof());
         if(PROOF("pairbarfournone")) {
@@ -723,6 +767,13 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
         if(PROOF("pairbarfourqueue"))queue=1;
         if(PROOF("pairbarfourtid"))f[24]=6;
         if(PROOF("pairbarfourchannel"))bytes[11]=0xe2;
+    }
+    if(data) {
+        if(PROOF("pairbarleasequeue"))queue=1;
+        if(PROOF("pairbarleasepeer"))f[4]^=2;
+        if(PROOF("pairbarleasesdu"))f[h+10]=1;
+        if(PROOF("pairbarleasetid"))f[24]=2;
+        if(PROOF("pairbarleasechannel"))bytes[11]=0xe2;
     }
     outgoing=p;
     tx_mapping=osl_dma_map(core,bytes,p->length,1,p,NULL);
@@ -1065,6 +1116,9 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
         } else if(vendor_case() && link_result.probes==1)propose_link(core,0x40);
         else if(!link_result.auth && !vendor_case())propose_link(core,0xb0);
         else if(link_result.auth_reply && !link_result.assoc)propose_link(core,0);
+        else if(link_result.data_mode) {
+            assert(link_result.active && link_result.m4_released);
+        }
         else if(link_result.m4 && !PROOF("pairbarfourrepeat")) {
             assert(!link_result.active && !link_result.m4_released);
         }
@@ -1470,7 +1524,7 @@ int main(int argc,char **argv) {
         uint8_t pmk[32],sn[32];
         memcpy(pmk,hs_pmk,32);memcpy(sn,hs_sn,32);
         if(PROOF("badkey"))pmk[1]^=1;
-        air_bcm4360_prove(pmk,sn);
+        air_bcm4360_prove(pmk,sn,lease_case());
         for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i]);
         assert(proof_erased);
     } else if(!IS("attach")) {
@@ -1479,7 +1533,7 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(proof_case()) {
-        bool ok=PROOF("") || PROOF("plain") || PROOF("shared") ||
+        bool ok=PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||
                 PROOF("pair") || PROOF("pairshared") || PROOF("pairreverse") || PROOF("pairlate") ||
                 PROOF("pairbar") || PROOF("pairbarsame") || PROOF("pairbarwrap") ||
                 PROOF("pairbarrsne") || PROOF("pairbarrsneshort") || PROOF("pairbarrsnelong") ||
@@ -1487,13 +1541,39 @@ int main(int argc,char **argv) {
                 PROOF("pairbarfourcrc") || PROOF("pairbarfourforeign") ||
                 PROOF("pairbarwire") || PROOF("pairbarwireboth") || PROOF("pairbarwireplain");
         struct sta_link *l=&link_result;
+        if(lease_case() && (passed!=ok || !lease.admitted))
+            fprintf(stderr,"dhcp reg=%u admitted=%u d=%u o=%u r=%u a=%u configured=%u cleared=%u retired=%u end=%u fault=%u check=%u sent=%u rx=%u\n",
+                lease.registered,lease.admitted,lease.discover,lease.offer,lease.request,lease.ack,
+                lease.configured,lease.cleared,lease.retired,lease.end,l->data_fault,l->data_check,l->data_tx,lease.received);
         if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u proof=%u code=%u m2check=%u published=%u refused=%u detail=%x\n",
             phase,l->stage,l->check,l->proof_step,l->proof_error,l->m2_check,l->published,radio_result.refused,radio_result.detail);
         assert(passed==ok && retired && !maps && !bus && !session_os && !(cfg[1]&MASTER));
         assert(l->m1==1 && l->associated && radio_result.stopped && radio_result.fenced);
         assert(l->installed==l->removed);
         if(!l->verified)assert(!l->installed && !l->m4 && !l->active);
-        if(ok) {
+        if(lease_case()) {
+            assert(l->m4_released && l->installed && l->removed && l->active && lease.admitted && lease.retired);
+            assert(lease.configured==ok && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
+            if(PROOF("pairbarleasestall")) {
+                assert(pump_abandoned && l->data_fault && !l->data_tx && !l->data_released && !stops);
+                assert(l->published==l->finished+1 && !lease.ack && !lease.offer);
+                assert(outgoing && !session_os);
+            } else assert(!outgoing);
+            if(ok) {
+                assert(lease.cleared && lease.discover==1 && lease.offer==1 && lease.request==1 && lease.ack==1);
+                assert(lease.received==2 && lease.delivered==2 && l->protected_valid && l->data_check==5);
+                assert(l->data_tx==2 && l->data_released==2 && l->finished==11 && l->freed==11);
+                assert(l->leave_released && l->disconnected && scan.policy_restored);
+            } else if(pump_abandoned)assert(PROOF("pairbarleasestall"));
+            else if(l->blocked_stage) {
+                assert(l->blocked_stage==8 && !l->data_tx && l->data_fault);
+            } else if(PROOF("pairbarleasetimeout"))assert(l->data_tx==1 && !l->data_released);
+            else {
+                assert(lease.cleared && l->data_tx==2 && l->data_released==2 && !lease.ack);
+                if(PROOF("pairbarleasereplay"))assert(lease.offer==1 && lease.received==1);
+                else assert(!lease.offer && lease.discover==2 && lease.received==PROOF("pairbarleasewrong"));
+            }
+        } else if(ok) {
             assert(l->m2==1 && l->m2_released && l->m3 && l->verified && l->proof_step==11);
             assert(l->installed && l->m4==1 && l->m4_check==4 && l->m4_released && l->active);
             assert(l->m4_queue==l->m2_queue && l->m4_kind==l->m2_kind && l->m4_length+l->station_bytes==l->m2_length);

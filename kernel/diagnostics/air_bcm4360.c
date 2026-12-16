@@ -269,6 +269,8 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
     return link_result.active && wpa2_ccmp_verify(&secret.ccmp,1,frame,size);
 }
 
+#include "bcm4360_dhcp.inc"
+
 static void clear_proof(void) {
     bool removed=secret.ccmp.phase==WPA2_CCMP_EMPTY ||
         (wpa2_ccmp_retire(&secret.ccmp,1) && wpa2_ccmp_erased(&secret.ccmp,1));
@@ -438,10 +440,10 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
-                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4 &&
+                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx &&
                     l->queued==total && l->published==total && l->finished==total && l->freed==total &&
                     (!l->leave || l->leave_released) &&
-                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4==total;
+                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx==total;
                 phase=passed?"associated":"association-incomplete";
                 if(prove_mode) {
                     passed=passed && ((!l->ba_seq && !l->ba_check && !l->ba_sent) ||
@@ -453,14 +455,19 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                         l->m1 && l->m2==1 && l->m2_released && l->m3 &&
                         l->verified && l->proof_step==11 && l->installed && l->m4==1 &&
                         l->m4_released && l->active && !l->repeat_m3 && l->removed && proof_erased;
-                    phase=passed?"handshake-complete":"proof-incomplete";
+                    if(lease.requested) {
+                        passed=passed && lease.configured && lease.cleared && lease.retired &&
+                            !l->data_fault && l->data_tx==l->data_released &&
+                            l->data_tx==lease.discover+lease.request && lease.offer && lease.ack;
+                        phase=passed?"dhcp-complete":"dhcp-incomplete";
+                    } else phase=passed?"handshake-complete":"proof-incomplete";
                 }
             } else phase=passed?"probe-reply":"probe-incomplete";
         } else phase=passed?"tx-held":"tx-incomplete";
     }
 }
 
-void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32]) {
+void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp) {
     bool ready=probe_passed && !preparing && !prove_mode;
     if(ready)for(unsigned i=0;i<32;i++) {
         secret.pmk[i]=pmk[i];
@@ -469,6 +476,8 @@ void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32]) {
     erase_private(pmk,32);erase_private(nonce,32);
     if(!ready)return;
     prove_mode=true;
+    lease.requested=dhcp;
+    if(dhcp)secret.wire.network=lease_network;
     secret.wire.advance=advance_proof;
     secret.wire.install=install_proof;
     secret.wire.activate=activate_proof;
@@ -613,6 +622,7 @@ void air_bcm4360_result(void) {
                                 U(l->m4),U(l->m4_queue),U(l->m4_kind),U(l->m4_length),U(l->m4_check),U(l->m4_polls),U(l->m4_released));
                             console_printf("air-bcm4360: ccmp_active=%u removed=%u repeat_m3=%u protected_rx=%u checked=%u valid=%u\n",
                                 U(l->active),U(l->removed),U(l->repeat_m3),U(l->protected_rx),U(l->protected_checked),U(l->protected_valid));
+                            if(lease.requested)lease_report(l);
                         }
                         console_printf("air-bcm4360: link_leave_reason=%u peer_mask=%u drain_polls=%u released=%u listen_polls=%u m1=%u\n",
                             U(l->leave_reason),U(l->leave_peer),U(l->leave_polls),U(l->leave_released),U(l->listen_polls),U(l->m1));

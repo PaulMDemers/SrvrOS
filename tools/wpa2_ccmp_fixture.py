@@ -31,13 +31,15 @@ def encrypt(h, data, key, pn, keyid=0):
 
 TX_HEADER = header(tx=True)
 TX = encrypt(TX_HEADER, DATA, PTK[32:], 1)
+QOS_HEADER = header(tx=True, tid=7)
+QOS = encrypt(QOS_HEADER, DATA, PTK[32:], 2)
 RX = encrypt(header(), DATA, PTK[32:], 1)
 GROUP = encrypt(header(group=True, tid=3), DATA, GTK, RSC + 1, 1)
 
 
 def fixture_header():
     rows = ['/* Synthetic public CCMP fixtures;tools/wpa2_ccmp_fixture.py/AESCCM oracle. */']
-    for name in ('DATA', 'TX_HEADER', 'TX', 'RX', 'GROUP'):
+    for name in ('DATA', 'TX_HEADER', 'TX', 'QOS_HEADER', 'QOS', 'RX', 'GROUP'):
         rows.append('static const unsigned char ccmp_' + name.lower() + '[]={' + ','.join(f'0x{x:02x}' for x in globals()[name]) + '};')
     return '\n'.join(rows) + '\n'
 

@@ -49,7 +49,8 @@ static void refuse(unsigned code,unsigned detail) {
  * They check the budget before accessing hardware, with no kernel lock
  * held. No callback can run later, and the PCI owner outside this frame
  * still fences the card and retires the entire private pool. */
-static void *escape[5];
+static void *outer_escape[5],*pump_escape[5];
+static void **escape=outer_escape;
 static uint64_t began;
 static _Noreturn void timeout(unsigned reason,unsigned detail) {
     if((starting || servicing) && bus->watch_stop)bus->watch_stop();

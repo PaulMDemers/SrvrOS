@@ -2107,11 +2107,45 @@ channel check and release, at most 16 transmissions in all. Check for
 key installation, 8 covers message 4 submission, 9 waits for release
 and 10 covers activation. A release after the PCI fence cannot pass.
 
-A local handshake can finish on a quiet network. Count authenticated
+For message 4 builds without DHCP, a local handshake can finish on a
+quiet network. Count authenticated
 reception only with `valid=1` and at least one checked protected frame.
 At most eight candidates are checked within the original association
 deadline. No plaintext is published and this check sends no IP traffic.
 Do not collect packet dumps. Network access requires separate testing.
+
+#### Air BCM4360 encrypted DHCP
+
+Builds reporting `dhcp_registered` extend the same opt-in WPA2 recipe.
+The guest prompts locally, requests a lease, clears its local IP
+configuration and returns to Ubuntu. No gateway or Internet request is
+sent. The stack must defer its first device selection until the radio
+has completed message 4. The two-second DHCP window allows one Discover
+retry. Use `make test-air72-bcm4360 test-wpa2-ccmp test-net-dhcp-retry`
+and `make test-wpa2-ccmp-differential`. The fixture generator
+`tools/air_bcm4360_dhcp_fixture.py` uses synthetic keys and an independent
+AESCCM implementation for both directions.
+
+Check all handshake and retirement requirements above. For each data
+TX require a new packet number, the same queue, type and TID as message
+4, a full D11 header, a fresh channel check and release before reuse.
+The held packet contains only a zero-filled body after SNAP. The owner
+replaces the entire MPDU with the same-length protected frame before
+moving the producer. A stalled reader must stop the transfer and retire
+the network callback before abandoning the radio core. The frame length
+excluding D11 header and FCS is 376 bytes for plain data headers or 378
+for QoS. Both use CCMP. Require `data_tx` and `released` equal to the sum
+of Discover and Request counts, `check=5`, `fault=0` and at most 19 total
+transmissions including disconnect.
+
+Only accept `phase=dhcp-complete retired=1 ready=1` with registration
+and admission, one or two Discovers, one accepted Offer, one Request,
+one accepted ACK and `configured=1 cleared=1 retired=1`. Require
+`dhcp_end=1`, at least two authenticated deliveries and no more
+deliveries than decryptions, checks or protected RX candidates.
+Only the network stack can accept a lease. A valid CCMP frame alone
+does not prove DHCP success. Keep network identities and packets out
+of saved logs.
 
 ### USB hot-plug and Files
 

@@ -3205,6 +3205,9 @@ void kmain(void) {
         bool started = bcm57765_wired_start(BCM57765_WIRED_LID);
         console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
     }
+#ifdef SRVROS_AIR_BCM4360
+    else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
+#endif
     else if(air_wifi)console_write("air-edimax: network selection deferred to Home\n");
     else if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
     else if(ehci_display)console_write("pro81-desktop: networking inactive\n");
@@ -3421,7 +3424,7 @@ void kmain(void) {
                     uint8_t pmk[32],nonce[32];
                     if(bcm_local_prompt(pmk,nonce)) {
                         __asm__ volatile("cli" ::: "memory");
-                        air_bcm4360_prove(pmk,nonce);
+                        air_bcm4360_prove(pmk,nonce,true);
                         __asm__ volatile("sti" ::: "memory");
                     } else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
                 } else if(logging) {

@@ -350,13 +350,23 @@ reason 8 disassociation. The policy was restored, all 473 RX and eight
 TX mappings retired and Ubuntu recovered wl. This build erased its
 handshake state without exporting keys or sending message 4.
 
-The next trial installs temporary keys in SrvrOS software CCMP outside
-the DMA arena and sends one message 4. It checks protected reception
-separately from local handshake completion. No keys go to STA. IP
-traffic and ordinary Home integration remain pending. Keep the tested
-`4c6372139` baseline and companion pins for comparison. Recheck shared
-boot, USB, filesystem and device changes through `83184431b` before
-merging.
+Release `78317b86da92d14c` from `5872d5b09` completed the local
+four-way handshake on the Air. The 133-byte QoS message 4 used queue 3
+and was released before software CCMP activation. The Air observed no
+protected frame in 4,000 polls and no repeat of message 3. Encrypted
+traffic and acceptance by the AP remain unverified. The driver removed
+the keys, disconnected with reason 8, restored policy and retired 640
+RX and nine TX mappings. Ubuntu returned with wl present.
+
+The next trial defers network device selection until CCMP activation.
+The previous boot selected an empty registry, preventing later provider
+registration. Run the production DHCP client on the isolated BCM4360
+provider, then clear its IPv4 configuration, retire it and check radio
+cleanup. The driver uses STA to prepare a same-size TX descriptor. It
+publishes only the software-encrypted data frame. No application traffic
+or ordinary Home integration yet. Keep the tested `4c6372139` baseline
+and companion pins for comparison. Recheck shared startup, boot, USB,
+filesystem and device changes through `408dee48a` before merging.
 
 ## USB hot-plug and removable media
 

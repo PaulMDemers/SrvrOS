@@ -30,7 +30,7 @@ static void proof_rx(const uint8_t *f,unsigned n) {
     bool local=!osl_memcmp(f+4,bus->scan->station,6);
     /* Hold one ciphertext per service pass outside the DMA arena.
      * Verify only after the callback exits and M4 has been released. */
-    if(l->m4 && !l->protected_valid && (local || (f[4]&1)) &&
+    if(l->m4 && (l->data_mode || !l->protected_valid) && (local || (f[4]&1)) &&
        (f[0]==8 || f[0]==0x88) && (f[1]&~0x38u)==0x42 && n>=45 &&
        n-4<=sizeof p->protected_frame && valid_fcs(f,n)) {
         l->protected_rx++;
@@ -163,12 +163,16 @@ static bool proof_addba(const uint8_t *f,unsigned n,unsigned seq) {
     return true;
 }
 
-/* Accept only STA's unencrypted, unfragmented ToDS encoding of our
- * exact M2 or M4. No other Ethernet payload or destination can be published. */
+static bool data_template(const uint8_t *f,unsigned n);
+static bool seal_descriptor(unsigned seq);
+
+/* Only M2 and M4 may leave as plaintext. Data proposals must also
+ * pass the protected replacement check immediately before commit. */
 static bool proof_frame(const uint8_t *f,unsigned n) {
     static const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
     struct sta_link *l=bus->link;
     unsigned h=f[0]==0x88?26:24;
+    if(l->data_mode)return data_template(f,n);
     bool fourth=l->proof_step==8;
     unsigned *check=fourth?&l->m4_check:&l->m2_check;
     if(fourth) {
@@ -398,6 +402,7 @@ static bool link_commit(volatile uint32_t *d) {
     unsigned queue=l->queue;
     volatile uint32_t *q=d+0x200/4+16*queue;
     unsigned base=bus->scan->tx_base[queue],tail=base+16*(l->done[queue]+1);
+    if(l->sending && l->data_mode && !seal_descriptor(l->queued))return false;
     l->check=7;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     q[1]=tail;
@@ -416,6 +421,7 @@ static bool link_commit(volatile uint32_t *d) {
             if(l->width>20 && l->live_spec!=l->tx_spec)l->home_checks++;
         }
         if(l->sending && l->kind==0xd0)l->ba_sent++;
+        else if(l->sending && l->data_mode)l->data_tx++;
         else if(l->sending && l->proof_step==8)l->m4++;
         else if(l->sending)l->m2++;
         else if(l->kind==0x84)l->bar_sent++;

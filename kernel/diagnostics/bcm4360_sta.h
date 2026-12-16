@@ -11,10 +11,18 @@ struct sta_revision {
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
 enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE, STA_ASSOCIATE };
-enum { STA_LINK_MAX=16, STA_BAR_BYTES=128+16+4 };
+enum { STA_LINK_MAX=19, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
+enum { STA_LEASE_PLAIN=336, STA_LEASE_BODY=STA_LEASE_PLAIN+16, STA_LEASE_TX_MAX=3 };
+struct sta_data {
+    bool (*pump)(void);
+    unsigned tx_size;
+    uint8_t tx[26+STA_LEASE_BODY];
+};
 struct sta_proof {
+    void (*network)(struct sta_data *);
+    struct sta_data data;
     bool (*advance)(bool third);
     bool (*install)(void);
     bool (*activate)(void);
@@ -31,6 +39,8 @@ struct sta_link {
     bool sending,m2_released,m3,verified;
     unsigned m4,m4_check,m4_length,m4_queue,m4_kind,m4_polls,protected_rx,protected_checked;
     bool installed,m4_released,active,removed,protected_valid,repeat_m3;
+    unsigned data_tx,data_check,data_queue,data_kind,data_length,data_polls,data_released;
+    bool data_mode,data_fault;
     unsigned ba_seq,ba_check,ba_tid,ba_window,ba_sent,m2_tid;
     uint8_t ba_body[9];
     unsigned ba_reply,ba_accepted,bar_seq,bar_check,bar_advance,bar_sent;
@@ -147,7 +157,7 @@ bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
 bool air_bcm4360_probe(void);
 void air_bcm4360_prepare(enum sta_mode mode);
-void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32]);
+void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp);
 void air_bcm4360_result(void);
 bool air_bcm4360_retired(void);
 #endif

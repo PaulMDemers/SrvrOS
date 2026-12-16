@@ -4,19 +4,24 @@ static int proof_submit(void *iface) {
     struct sta_link *l=bus->link;
     if(!holding() || !servicing || !firing || !l || !l->sending || !bus->proof ||
        l->queued!=l->finished || l->freed!=l->finished || bus->scan->query)return -1;
-    if(l->proof_step==8) {
+    bool data=l->data_mode;
+    if(data) {
+        if(!l->active || !l->m4_released || !bus->proof->data.tx_size ||
+           l->data_tx>=STA_LEASE_TX_MAX || l->data_tx!=l->data_released)return -1;
+    } else if(l->proof_step==8) {
         if(!l->installed || !l->verified || !l->m2_released || l->m4 ||
            bus->proof->reply_size!=99)return -1;
     } else if(l->proof_step!=3 || l->m2 || bus->proof->reply_size!=99+l->station_bytes ||
               l->station_bytes<20 || bus->proof->reply_size>sizeof bus->proof->reply)return -1;
-    unsigned n=14+bus->proof->reply_size;
+    unsigned n=14+(data?STA_LEASE_BODY-8:bus->proof->reply_size);
     struct packet *p=osl_pktget(session_os,n+128);
     if(!p || !osl_pktpull(session_os,p,128))return -1;
     uint8_t *f=osl_pktdata(session_os,p);
     osl_memcpy(f,bus->join+36,6);
     osl_memcpy(f+6,bus->scan->station,6);
     f[12]=0x88;f[13]=0x8e;
-    osl_memcpy(f+14,bus->proof->reply,bus->proof->reply_size);
+    if(data)osl_memset(f+14,0,n-14);
+    else osl_memcpy(f+14,bus->proof->reply,bus->proof->reply_size);
     osl_pktsetprio(p,7);
     (void)wlc_sendpkt(controller,p,iface);
     return 0;
@@ -50,6 +55,8 @@ static bool publish_proof(volatile uint32_t *d,void *iface) {
     return link_publish(d,iface);
 }
 
+#include "bcm4360_data.inc"
+
 /* Only after verified M3 and a drained TX path can software keys
  * become live. The last EAPOL frame must independently pass the same
  * producer, peer and channel checks. No second ADDBA or BAR here. */
@@ -81,6 +88,7 @@ static bool finish_proof(volatile uint32_t *d,void *iface,uint64_t start) {
             l->active=p->activate();
             if(!l->active)break;
             l->proof_step=11;
+            if(p->network)return link_data(d,iface);
         }
         if(l->active) {
             if(l->peer_exit || l->repeat_m3)break;

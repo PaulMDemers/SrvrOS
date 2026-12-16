@@ -16,6 +16,18 @@ static void setup(struct wpa2_ccmp *s,struct wpa2_handshake *h){
 int main(void){
  struct wpa2_ccmp s,base;struct wpa2_handshake h;setup(&s,&h);base=s;uint8_t out[4096],packet[sizeof ccmp_rx];
  assert(wpa2_ccmp_seal(&s,9,ccmp_tx_header,ccmp_data,sizeof ccmp_data,out,sizeof out)==sizeof ccmp_tx && s.tx_pn==1);assert(!memcmp(out,ccmp_tx,sizeof ccmp_tx));zero(out+sizeof ccmp_tx,sizeof out-sizeof ccmp_tx);
+ struct wpa2_ccmp q=s;
+ uint8_t qos[26];memcpy(qos,ccmp_qos_header,sizeof qos);
+ for(unsigned v=8;v<256;v++){
+  qos[24]=v;assert(!wpa2_ccmp_seal_qos(&q,9,qos,ccmp_data,sizeof ccmp_data,out,sizeof out));
+  zero(out,sizeof out);assert(q.tx_pn==1);
+ }
+ qos[24]=7;qos[25]=1;
+ assert(!wpa2_ccmp_seal_qos(&q,9,qos,ccmp_data,sizeof ccmp_data,out,sizeof out));qos[25]=0;
+ assert(!wpa2_ccmp_seal_qos(&q,9,qos,ccmp_data,sizeof ccmp_data,out,sizeof ccmp_qos-1));
+ assert(!wpa2_ccmp_seal(&q,9,qos,ccmp_data,sizeof ccmp_data,out,sizeof out) && q.tx_pn==1);
+ assert(wpa2_ccmp_seal_qos(&q,9,qos,ccmp_data,sizeof ccmp_data,out,sizeof out)==sizeof ccmp_qos && q.tx_pn==2);
+ assert(!memcmp(out,ccmp_qos,sizeof ccmp_qos));zero(out+sizeof ccmp_qos,sizeof out-sizeof ccmp_qos);
  assert(wpa2_ccmp_seal(&s,9,ccmp_tx_header,ccmp_data,sizeof ccmp_data,out,sizeof out)==sizeof ccmp_tx && s.tx_pn==2);assert(memcmp(out,ccmp_tx,sizeof ccmp_tx));
  s.tx_pn=WPA2_CCMP_PN_MAX-1;assert(wpa2_ccmp_seal(&s,9,ccmp_tx_header,ccmp_data,sizeof ccmp_data,out,sizeof out));assert(s.tx_pn==WPA2_CCMP_PN_MAX);assert(!wpa2_ccmp_seal(&s,9,ccmp_tx_header,ccmp_data,sizeof ccmp_data,out,sizeof out));zero(out,sizeof out);assert(s.tx_pn==WPA2_CCMP_PN_MAX);
  s=base;assert(wpa2_ccmp_verify(&s,9,ccmp_rx,sizeof ccmp_rx) && !memcmp(&s,&base,sizeof s));assert(wpa2_ccmp_verify(&s,9,ccmp_rx,sizeof ccmp_rx) && !memcmp(&s,&base,sizeof s));
