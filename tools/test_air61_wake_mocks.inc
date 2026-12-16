@@ -1,6 +1,7 @@
 #ifdef SRVROS_AIR61_STATIONARY
 static unsigned cycle_fault;
-enum { EXPECTED_WAKE_STORES=4 };
+#define EXPECTED_WAKE_STORES (air61_stationary_three?8u:4u)
+static unsigned fault_store=2;
 #else
 enum { EXPECTED_WAKE_STORES=2 };
 #endif
@@ -67,13 +68,13 @@ static uint32_t hsw_wake_read(unsigned off) {
  assert(wake_mapped==(1u<<HSW_WAKE_MAPS)-1);
 #ifdef SRVROS_AIR61_PARK_ONCE
 #ifdef SRVROS_AIR61_STATIONARY
- if(wake_stores==2) {
-  assert(off==HSW_REQ || off==HSW_ACK);
+ if(wake_stores && !(wake_stores&1))assert(off==HSW_REQ || off==HSW_ACK);
+ if(wake_stores==fault_store) {
   if(cycle_fault==1 && off==HSW_ACK)return 1;
-  if(cycle_fault==2 && stationary_off)return 2;
+  if(cycle_fault==2 && stationary_samples[stationary_count].off)return 2;
  }
- if(wake_stores==3 && cycle_fault==3 && off==HSW_ACK)return 0;
- if(wake_stores==3 && cycle_fault==4 && off==HSW_THREAD)return 7;
+ if(wake_stores==fault_store+1 && cycle_fault==3 && off==HSW_ACK)return 0;
+ if(wake_stores==fault_store+1 && cycle_fault==4 && off==HSW_THREAD)return 7;
 #endif
  if(off==HSW_ACK && wake_fault==9 && mock_disables)return 0;
  if(off==0x120000)return wake_fault==7;
@@ -170,7 +171,7 @@ static void flip_store(uint32_t to) {
 }
 static bool flip_pause(void) {
 #ifdef SRVROS_AIR61_STATIONARY
- if(wake_stores==2) {
+ if(wake_stores==fault_store) {
   if(cycle_fault==5)return true;
   if(cycle_fault==6)test_ticks-=500;
   if(cycle_fault==7)rh_mock[10]=0;

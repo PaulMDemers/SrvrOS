@@ -135,7 +135,9 @@ bool air61_wake_once(void) {
  else
 #endif
 #ifdef SRVROS_AIR61_STATIONARY
- console_write("hsw-power-progress: stationary wake cycle, no input required\n");
+ console_write(air61_stationary_three?
+  "hsw-power-progress: three stationary wake cycles, no input required\n":
+  "hsw-power-progress: stationary wake cycle, no input required\n");
 #else
  console_write("hsw-power-progress: one temporary kernel wake request, no input required\n");
 #endif
@@ -235,9 +237,17 @@ report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
  uint64_t display_writes=flip_arms;
 #ifdef SRVROS_AIR61_STATIONARY
- console_printf("hsw-stationary: gap_us=%u off_polls=%u on_polls=%u before=%u after=%u\n",
-  stationary_us,(uint64_t)stationary_off,(uint64_t)stationary_on,
-  (uint64_t)stationary_before,(uint64_t)stationary_after);
+ for(unsigned i=0;i<stationary_count;i++) {
+  const struct stationary_sample *sample=&stationary_samples[i];
+  if(air61_stationary_three)
+   console_printf("hsw-stationary: n=%u gap_us=%u off_polls=%u on_polls=%u before=%u after=%u\n",
+    (uint64_t)i,sample->us,(uint64_t)sample->off,(uint64_t)sample->on,
+    (uint64_t)sample->before,(uint64_t)sample->after);
+  else
+   console_printf("hsw-stationary: gap_us=%u off_polls=%u on_polls=%u before=%u after=%u\n",
+    sample->us,(uint64_t)sample->off,(uint64_t)sample->on,
+    (uint64_t)sample->before,(uint64_t)sample->after);
+ }
 #endif
 #ifdef SRVROS_AIR61_DESKTOP
 #ifndef SRVROS_PLATFORM_HOST_TEST

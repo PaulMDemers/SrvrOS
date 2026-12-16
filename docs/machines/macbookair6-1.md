@@ -1,5 +1,25 @@
 # MacBookAir6,1 — local bring-up
 
+## Single stationary wake return and repeated test
+
+Release `fd68a1f0ae20c3ee` on `a6c05ed52`, session
+`session-000662c7abdee706-00`, released wake for 200,043 µs.
+RC6 advanced from 11,791,883 to 11,948,000 (156,117 ticks,
+nominally 199.830 ms). The reads bracket the handshakes. This
+demonstrates residency during stationary scanout. Desktop energy
+savings still need measurement. Release took one poll and reacquisition
+took 60. Both flips latched on the next frame. The operator saw no
+flicker or blanking. All 1,056 entries were restored, 14 mappings
+retired, and request and acknowledgement ended clear. All 108 prior
+workspace files matched and the collector flagged no attention records.
+
+The next isolated test uses `--haswell-stationary-three` in place
+of `--haswell-stationary`. It requires a separate boot token, keeps
+the same 60-frame hold and 1.5 s budget, and verifies the stationary
+surface, engines and bindings between three 200 ms gaps. Validate
+eight wake writes and three ordered samples with
+`wake_observation(text, stationary="three")`. Home is unchanged.
+
 ## Idle residency and stationary wake experiment
 
 Release `ce60b5dfdbc13486`, session `session-000662c768fed2c0-00`,

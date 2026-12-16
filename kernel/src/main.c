@@ -4399,6 +4399,10 @@ void kmain(void) {
             }
 #endif
             extern bool air61_wake_once(void);
+#ifdef SRVROS_AIR61_STATIONARY
+            extern bool air61_stationary_three;
+            air61_stationary_three=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-three");
+#endif
             sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
 #ifdef SRVROS_AIR61_PARK_ONCE
 #ifdef SRVROS_AIR61_REHEARSE
@@ -4420,7 +4424,7 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.hsw-bcs=disable-idle-once") &&
 #endif
 #ifdef SRVROS_AIR61_STATIONARY
-                cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-cycle") &&
+                (air61_stationary_three!=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-cycle")) &&
 #else
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
 #endif

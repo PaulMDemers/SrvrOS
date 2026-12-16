@@ -1210,7 +1210,9 @@ def main():
                             assert 'srvros.hsw-bcs=disable-idle-once' in exit_log and 'hsw-park' not in exit_log
                         if manifest['config_version'].startswith(('ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
                             if manifest['config_version'].startswith('ram-usb-v16-hsw-stationary-'):
-                                assert 'srvros.hsw-wake=stationary-cycle' in exit_log
+                                three = manifest['config_version'].startswith('ram-usb-v16-hsw-stationary-three-')
+                                assert ('srvros.hsw-wake=stationary-three' in exit_log) == three
+                                assert ('srvros.hsw-wake=stationary-cycle' in exit_log) != three
                                 assert 'hsw-stationary:' not in exit_log and 'srvros.hsw-wake=kernel-bit-once' not in exit_log
                             else:
                                 assert 'srvros.hsw-wake=kernel-bit-once' in exit_log

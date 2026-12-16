@@ -103,7 +103,8 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
 #ifdef SRVROS_AIR61_STATIONARY
    if(!restore) {
     flip_counts[1]=count+1;
-    if(!stationary_cycle(r,io))return false;
+    for(unsigned i=0;i<(air61_stationary_three?3u:1u);i++)
+     if(!stationary_cycle(r,io))return false;
    }
 #endif
 #ifdef SRVROS_AIR61_DESKTOP

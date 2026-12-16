@@ -625,18 +625,26 @@ def wake_observation(text, *, stationary=False):
     power_progress = ("hsw-power-progress: wait for the window before dragging" if drag else
                       "hsw-power-progress: one temporary kernel wake request, no input required")
     cycle = [line for line in lines if line.startswith("hsw-stationary")]
-    gap = None
-    if stationary:
-        power_progress = "hsw-power-progress: stationary wake cycle, no input required"
-        m = re.fullmatch(r"hsw-stationary: gap_us=(\d{6}) off_polls=(\d{1,4}) on_polls=(\d{1,4}) "
-                         r"before=(\d{1,10}) after=(\d{1,10})", cycle[0]) if len(cycle)==1 else None
-        if not m or not rows or not rows[-1].startswith("hsw-power: v=5 "):
+    count = 3 if stationary == "three" else 1 if stationary is True else 0
+    wake_writes = 2 + 2*count
+    gaps = []
+    if count:
+        label = "three stationary wake cycles" if count == 3 else "stationary wake cycle"
+        power_progress = f"hsw-power-progress: {label}, no input required"
+        if len(cycle) != count or not rows or not rows[-1].startswith("hsw-power: v=5 "):
             raise ValueError("missing stationary cycle")
-        us,drop,rise,before,after = map(int,m.groups())
-        if not (200000 <= us <= 210000 and 1 <= drop <= 4096 and 1 <= rise <= 4096
-                and max(before,after) < 0xffffffff and lines.index(rows[0]) < lines.index(cycle[0]) < lines.index(rows[-1])):
-            raise ValueError("invalid stationary interval")
-        gap = dict(us=us,off_polls=drop,on_polls=rise,before=before,after=after)
+        for i,line in enumerate(cycle):
+            prefix = f"n={i} " if count == 3 else ""
+            m = re.fullmatch("hsw-stationary: " + prefix +
+                             r"gap_us=(\d{6}) off_polls=(\d{1,4}) on_polls=(\d{1,4}) "
+                             r"before=(\d{1,10}) after=(\d{1,10})", line)
+            if not m:
+                raise ValueError("invalid stationary record")
+            us,drop,rise,before,after = map(int,m.groups())
+            if not (200000 <= us <= 210000 and 1 <= drop <= 4096 and 1 <= rise <= 4096
+                    and max(before,after) < 0xffffffff and lines.index(rows[0]) < lines.index(line) < lines.index(rows[-1])):
+                raise ValueError("invalid stationary interval")
+            gaps.append(dict(us=us,off_polls=drop,on_polls=rise,before=before,after=after))
     elif cycle:
         raise ValueError("unexpected stationary cycle")
     if (len(rows) != 12 or rows[0] != power_progress
@@ -676,7 +684,7 @@ def wake_observation(text, *, stationary=False):
     frames = home[0] if home else 900 if sustained else 180
     arms = frames+1 if motion else 2 if visible else 0
     writes = 4224 if motion else 2112 if rehearsal else 0
-    m = re.fullmatch("hsw-power: " + profile + f" uncertain=0 writes={4 if stationary else 2} acked=1 "
+    m = re.fullmatch("hsw-power: " + profile + f" uncertain=0 writes={wake_writes} acked=1 "
                      r"samples=2 stable=1 released=1 restored=1 req=0 ack=0 thread=([0-9]{1,10}) "
                      r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,8}) display_writes=" + str(arms) + " ggtt_writes=" + str(writes) + " ownership=0",rows[-1])
     if not m:
@@ -800,6 +808,6 @@ def wake_observation(text, *, stationary=False):
                             after_first_skipped=sum(g-1 for g in gaps[1:]))
         sequence.update(max_gap=max(gaps), missed_refreshes=sum(g-1 for g in gaps),
                         consecutive=all(g == 1 for g in gaps))
-    return dict(**({"stationary":gap} if stationary else {}),motion=sequence,flips=flips,binding=binding,parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
-                released=True,restored=True,wake_writes=4 if stationary else 2,display_writes=arms,ggtt_writes=writes,
+    return dict(**({"stationary":gaps[0] if count==1 else gaps} if count else {}),motion=sequence,flips=flips,binding=binding,parking=parking,bcs_writes=int(parked),bcs_parser=parser,first_request_ack=first,acquired_thread=int(match[3]),rings=rings,arb_mode=arb,arb_bit5=bool(arb&32),elapsed_us=elapsed,polls=[on,off],
+                released=True,restored=True,wake_writes=wake_writes,display_writes=arms,ggtt_writes=writes,
                 ownership=False,hardware_authority=False)

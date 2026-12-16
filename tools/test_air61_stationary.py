@@ -39,3 +39,30 @@ class StationaryTests(unittest.TestCase):
         for fault in range(1,10):
             with self.subTest(fault=fault), self.assertRaises(ValueError):
                 wake_observation(self.capture(fault), stationary=True)
+
+    def three(self, fault=0, index=1):
+        return subprocess.check_output([boot.ROOT / "build/tests/air61-stationary-adapter",
+                                        "opregion", str(fault), str(index)], text=True)
+
+    def test_three(self):
+        version = "ram-usb-v16-hsw-stationary-three-laptop-probe-1234abcd-auto-return"
+        config = boot.limine_config("a"*16, version)
+        self.assertIn("srvros.hsw-wake=stationary-three", config)
+        self.assertNotIn("stationary-cycle", config)
+        text = self.three()
+        report = wake_observation(text, stationary="three")
+        self.assertEqual(len(report["stationary"]), 3)
+        self.assertEqual(report["wake_writes"], 8)
+        self.assertEqual(report["display_writes"], 2)
+        with self.assertRaises(ValueError):
+            wake_observation(text, stationary=True)
+        for old,new in (("writes=8 ", "writes=4 "), ("n=1 gap_us", "n=2 gap_us"),
+                        ("n=2 gap_us=2", "n=2 gap_us=3"), ("hsw-stationary: n=0", "missing")):
+            with self.assertRaises(ValueError):
+                wake_observation(text.replace(old,new), stationary="three")
+
+    def test_three_containment(self):
+        for index in (1,2,3):
+            for fault in range(1,10):
+                with self.subTest(index=index, fault=fault), self.assertRaises(ValueError):
+                    wake_observation(self.three(fault, index), stationary="three")

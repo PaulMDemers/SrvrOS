@@ -126,6 +126,12 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_FLIP_ONCE
   flip_fault=rh_fault;
 #ifdef SRVROS_AIR61_STATIONARY
+  if(argc==4) {
+   air61_stationary_three=true;
+   assert(argv[3][0]>='1' && argv[3][0]<='3');
+   fault_store=2*(argv[3][0]-'0');
+   flip_fault=argv[2][0]-'0';
+  }
   cycle_fault=flip_fault;
   flip_fault=0;
 #endif
@@ -238,7 +244,8 @@ int main(int argc,char **argv) {
    if(cycle_fault) {
     assert(flip_arms==1 && flip_latches==1 && wake_mapped==16383);
     assert(rh_bound==1056 && !rh_restored && rh_flushes==1 && allocated_mask==1);
-    assert(wake_stores==((cycle_fault==3 || cycle_fault==4 || cycle_fault==7 || cycle_fault==8)?3u:2u));
+    assert(stationary_count==fault_store/2-1);
+    assert(wake_stores==fault_store+((cycle_fault==3 || cycle_fault==4 || cycle_fault==7 || cycle_fault==8)?1u:0u));
     return 0;
    }
 #else
