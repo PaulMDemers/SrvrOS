@@ -3341,3 +3341,34 @@ Leave the charger and workspace attached, lid open, with no input or
 device changes during the 90-second unattended diagnostic. Use the
 existing USB host fixture and the ordinary xHCI integration lifecycle
 check for removal, transfer errors and timeout containment.
+
+#### Native internal hub comparison
+
+Release `8625360ae99ecddb` (548f8be60) completed the three 30-second
+phases in `session-000662c89702443a-00`. The retained intervals each
+cover about 24 seconds. All three ports ended at 0x0103. Across 5,026
+retained replies there were no observed status changes, connection
+transitions, change flags, failed completions or timeouts. The final
+checkpoint had one more request than reply, consistent with an
+asynchronous transaction still in flight.
+
+| Phase | Requests | Requests/s | Quiet turns / passes | IRQ0 idle returns | Package mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 2390 | 99.6 | 0 / 2400 | 2383 | 5.984 W |
+| Load | 1162 | 48.4 | 0 / 1200 | 0 | 7.213 W |
+| Recovery | 480 | 20.0 | 1431 / 2400 | 2382 | 6.097 W |
+
+All 480 recovery requests used the slower policy. The driver deferred
+1,908 opportunities. Compared with the prior recovery window (2,388
+requests, 2,384 idle timer returns and 6.088 W), hub traffic fell about
+80% while timer returns barely moved. No deep residency or power saving
+was demonstrated. No physical hotplug or input latency test was performed.
+
+USB was due on every recovery timer return, never alone. On 2,270 returns
+only short sleeps coincided with it. Next isolate the workload's one-tick
+sleep and model longer worker deadlines with explicit bounds for input,
+repeat and pending transfers before suppressing ticks.
+
+Both archives replayed identically. All 238 prior files were unchanged.
+Offline checks passed for 345 files and 692 clusters. The service cleared
+the used request and verified recovery and Ubuntu as default.
