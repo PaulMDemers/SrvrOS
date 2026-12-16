@@ -2772,7 +2772,7 @@ build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/
 test-core: test-pro112-display
 test-pro112-display: build/tests/pro112-display$(HOST_EXE)
 	$<
-build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 

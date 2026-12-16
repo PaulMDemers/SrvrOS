@@ -985,6 +985,21 @@ Run `python3 tools/pro112_route.py SESSION` for a candidate, then
 Check distinct recorded boot IDs and matching release separately. Reject
 drift without adding masks or inferring ownership.
 
+First native capture `e24fd3b003d41c43` from 7c44ddc1f, run
+`retina-hm1u4fsp`, session `session-000662c8021e90bc-00`. Both 26-control
+reads matched (12 and 15 us), all four wells stayed stable, all 526
+mappings retired and 5,175 cleared RAM pages were released. GT and
+OpRegion checks passed. Four logs verified, all 115 prior files intact.
+The two USB hub child descriptor failures recurred. Clean exFAT, Ubuntu
+first, no pending selectors, recovery verified.
+
+The internal-panel candidate in `kernel/diagnostics/pro112_route_profile.h`
+differs from the Air at the three previously identified controls plus
+0x64000 (Pro 0x80000017, Air 0x80000011). Host tests reject all 832
+single-bit changes and the Air vector. The predicate is host-tested only.
+Keep the same installed observer for independent confirmation before
+using the candidate in any native check. No wake or engine authority.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

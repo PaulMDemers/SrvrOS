@@ -7,6 +7,7 @@
 #define SRVROS_PRO112_ROUTE
 #define PRO112_HOST
 #include "../kernel/diagnostics/pro112_display.c"
+#include "../kernel/diagnostics/pro112_route_profile.h"
 
 static struct pci_device gpu={.device=2,.vendor_id=0x8086,.device_id=0x0d26,.class_code=3,
     .revision=8,.bar={0xa0000004,0,0x9000000c}};
@@ -296,6 +297,35 @@ static void gt_test(void) {
     entries[0]=&region;
 }
 
+static void route_profile_test(void) {
+    struct display_resource_snapshot s={
+        .begin=372280,.end=372292,.state=1,.read_count=26,
+        .before={0xc0000000,0x40000000,0x40000000,0x40000000},
+        .after={0xc0000000,0x40000000,0x40000000,0x40000000},
+        .raw={0,0,0,0xc0000008,0x30000,0x30000,0x30000,0x82010006,0x98000400,
+              0,0,0,0,0,0,0,0,0x800000,0,0,0x80000017,0,0,0,0x80,0x80002900}
+    };
+    assert(pro112_route_matches(&s));
+    for (unsigned i=0;i<26;i++) for (unsigned bit=0;bit<32;bit++) {
+        s.raw[i]^=1u<<bit;
+        assert(!pro112_route_matches(&s));
+        s.raw[i]^=1u<<bit;
+    }
+    for (unsigned i=0;i<4;i++) {
+        s.before[i]^=1;
+        assert(!pro112_route_matches(&s));
+        s.before[i]^=1;
+        s.after[i]^=1;
+        assert(!pro112_route_matches(&s));
+        s.after[i]^=1;
+    }
+    s.read_count--;
+    assert(!pro112_route_matches(&s));
+    s.read_count++;
+    s.raw[3]=0xc0000018;s.raw[7]=0x82200000;s.raw[8]=0x98004400;s.raw[20]=0x80000011;
+    assert(!pro112_route_matches(&s));
+}
+
 static void route_test(void) {
     struct observation o={.gpu=&gpu,.cr3=0x1000};
     struct display_resource_snapshot r[2]={0};
@@ -358,6 +388,7 @@ int main(void) {
     route=0;run("observed",COUNT(pages));
     gt_test();
     route_test();
+    route_profile_test();
     struct limine_memmap_entry memory={.base=TABLE,.length=TOP-TABLE,.type=LIMINE_MEMMAP_RESERVED};
     entries[0]=&memory;
     assert(covered(&map,TABLE,STOLEN) && covered(&map,STOLEN,TOP));
