@@ -199,7 +199,11 @@ int main(void) {
     memcpy(board_data, air_strings, sizeof air_strings);
     entry64(air_length);
     display_profile_init(&smbios, &map, hhdm);
-    assert(display_profile_is_air61_board());
+    assert(display_profile_is_air61() && !display_profile_is_air61_board() && !display_profile_is_air62_board());
+    memcpy(board_data, air61_strings, sizeof air61_strings);
+    entry64(air61_length);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_air61_board() && !display_profile_is_air62_board());
     display_profile_init(NULL, &map, hhdm);
     assert(!display_profile_is_air61_board());
     assert(display_profile_scale(2880, 1800) == 1);
