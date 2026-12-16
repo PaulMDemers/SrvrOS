@@ -105,7 +105,7 @@ static bool can_mount(const struct fs_driver *driver,const char *path) {
 
 bool fs_mount_block(const struct fs_driver *d,const char *path,struct block_device *device,
                     enum fs_admission policy) {
-    return device && (unsigned)policy<=FS_REMOVABLE && can_mount(d,path) &&
+    return device && (unsigned)policy<=FS_REQUIRE_WRITE && can_mount(d,path) &&
            d->mount && d->mount(path,device,policy);
 }
 
