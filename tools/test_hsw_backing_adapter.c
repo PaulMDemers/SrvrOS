@@ -125,6 +125,10 @@ int main(int argc,char **argv) {
   wake_fault=0;
 #ifdef SRVROS_AIR61_FLIP_ONCE
   flip_fault=rh_fault;
+#ifdef SRVROS_AIR61_STATIONARY
+  cycle_fault=flip_fault;
+  flip_fault=0;
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
   if(argc==3 && !strcmp(argv[2],"11"))flip_fault=11;
   if(argc==3 && !strcmp(argv[2],"12"))flip_fault=12;
@@ -229,6 +233,15 @@ int main(int argc,char **argv) {
 #else
    assert(copy_ram[0][0]==0xffffff && copy_ram[0][32*AIR_STRIDE+8*128]==0x008888);
    assert(copy_ram[0][384*AIR_STRIDE+5*1024+43]==0xff8018);
+#ifdef SRVROS_AIR61_STATIONARY
+   assert(air61_wake_once()==!cycle_fault && !air61_wake_once());
+   if(cycle_fault) {
+    assert(flip_arms==1 && flip_latches==1 && wake_mapped==16383);
+    assert(rh_bound==1056 && !rh_restored && rh_flushes==1 && allocated_mask==1);
+    assert(wake_stores==((cycle_fault==3 || cycle_fault==4 || cycle_fault==7 || cycle_fault==8)?3u:2u));
+    return 0;
+   }
+#else
    assert(air61_wake_once()==!flip_fault && !air61_wake_once());
    if(flip_fault) {
     assert(rh_bound==1056 && !rh_restored && rh_flushes==1 && allocated_mask==1);
@@ -236,6 +249,7 @@ int main(int argc,char **argv) {
     assert(flip_arms==((flip_fault==1 || flip_fault==9)?0u:flip_fault==4?2u:1u));
     return 0;
    }
+#endif
    assert(sim_surf==0 && sim_live==0 && flip_latches==2 && sim_count==9);
 #endif
 #else
@@ -248,7 +262,7 @@ int main(int argc,char **argv) {
     return 0;
    }
 #endif
-   assert(rh_done && rh_calls==2*RH_TOTAL && rh_flushes==2 && !wake_mapped && wake_stores==2);
+   assert(rh_done && rh_calls==2*RH_TOTAL && rh_flushes==2 && !wake_mapped && wake_stores==EXPECTED_WAKE_STORES);
 #else
    assert(air61_wake_once()==!wake_fault);
    assert(!air61_wake_once());

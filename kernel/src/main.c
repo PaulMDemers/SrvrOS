@@ -4419,7 +4419,11 @@ void kmain(void) {
 #endif
                 cmdline_has_token(cmdline,"srvros.hsw-bcs=disable-idle-once") &&
 #endif
+#ifdef SRVROS_AIR61_STATIONARY
+                cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-cycle") &&
+#else
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
+#endif
                 cmdline_has_token(cmdline,"srvros.capture-failure=reboot") && air61_wake_once();
 #ifdef SRVROS_AIR61_DESKTOP
             if(air61_drag_trial && display_profile_is_air61_board()) {

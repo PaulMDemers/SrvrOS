@@ -134,7 +134,11 @@ bool air61_wake_once(void) {
  else if(air61_drag_trial)console_write("hsw-power-progress: wait for the window before dragging\n");
  else
 #endif
+#ifdef SRVROS_AIR61_STATIONARY
+ console_write("hsw-power-progress: stationary wake cycle, no input required\n");
+#else
  console_write("hsw-power-progress: one temporary kernel wake request, no input required\n");
+#endif
 #ifdef SRVROS_AIR61_PARK_ONCE
  stage="command-pages";
  if(!hsw_park_pages())goto report;
@@ -230,6 +234,11 @@ cleanup:
 report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
  uint64_t display_writes=flip_arms;
+#ifdef SRVROS_AIR61_STATIONARY
+ console_printf("hsw-stationary: gap_us=%u off_polls=%u on_polls=%u before=%u after=%u\n",
+  stationary_us,(uint64_t)stationary_off,(uint64_t)stationary_on,
+  (uint64_t)stationary_before,(uint64_t)stationary_after);
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
 #ifndef SRVROS_PLATFORM_HOST_TEST
  if(air61_laptop_services && desk_clean && restored && ok && !uncertain)

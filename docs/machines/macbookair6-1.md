@@ -1,5 +1,30 @@
 # MacBookAir6,1 — local bring-up
 
+## Idle residency and stationary wake experiment
+
+Release `ce60b5dfdbc13486`, session `session-000662c768fed2c0-00`,
+on `895c455f4` ran Home for 408.32 seconds. All 590 latches were
+on time. Both buffers were restored and forcewake released. All 93
+battery polls succeeded, with 87 extended intervals and five refreshes.
+The only attention record was a 212.486 ms tap rejected for duration.
+All 104 pre-existing workspace files matched.
+
+Across twelve complete battery intervals (about 132–252 s), CPU0
+averaged 2.13% active, package power averaged 5.36 W and sampled
+battery discharge averaged 12.08 W. The ten sampled core and package
+deep-state counters stayed flat. Graphics RC6 read 17,773,777 at
+both ends of Home. This does not isolate a cause of the power draw.
+
+The separate `air61-stationary-probe` build requires the v16 single
+pattern profile plus `--haswell-stationary` and its own wake token.
+After confirming the private latch it drops kernel forcewake once
+for 200 ms during the 60-frame hold. It checks identity, reacquires,
+checks engine, display and mapping state, then follows the usual
+restore path. An uncertain transition requires a power cycle.
+Use `wake_observation(text, stationary=True)` to check the four
+masked writes and both poll pairs. A flat RC6 count is a valid
+observation. The experiment does not enable RC6 or change Home.
+
 ## Stable polling and idle power (native return)
 
 Release `5cbe78dbce985a61`, session `session-000662c727405d47-00`,

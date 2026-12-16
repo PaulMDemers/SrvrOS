@@ -69,6 +69,9 @@ static bool flip_check(struct hsw_wake_result *r,const struct hsw_wake_io *io,ui
  }
  return flip_state(r,io,from,count);
 }
+#ifdef SRVROS_AIR61_STATIONARY
+#include "haswell_stationary.inc"
+#endif
 static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint64_t n,bool restore) {
  if(!flip_check(r,io,n))return false;
  uint32_t count=flip_counts[n%(FLIP_N+1)],from=flip_from(n);
@@ -97,6 +100,12 @@ static bool flip_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uint
    latched=true;
    flip_latch[n%FLIP_N]=frame;
    flip_latches++;
+#ifdef SRVROS_AIR61_STATIONARY
+   if(!restore) {
+    flip_counts[1]=count+1;
+    if(!stationary_cycle(r,io))return false;
+   }
+#endif
 #ifdef SRVROS_AIR61_DESKTOP
    if(frame-first!=1)flip_late++;
 #endif

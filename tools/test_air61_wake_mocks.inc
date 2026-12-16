@@ -1,3 +1,9 @@
+#ifdef SRVROS_AIR61_STATIONARY
+static unsigned cycle_fault;
+enum { EXPECTED_WAKE_STORES=4 };
+#else
+enum { EXPECTED_WAKE_STORES=2 };
+#endif
 static unsigned wake_mapped,wake_fault,wake_stores;
 bool display_profile_is_air61_board(void) {return true;}
 bool timer_reference_ready(void) {return true;}
@@ -47,19 +53,28 @@ bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned
  return wake_translate(va,&actual) && actual==pa && writable==hsw_writable(wake_index(va)) && wake_fault!=4;
 }
 static void hsw_request_bit(bool on) {
- assert(wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && wake_stores==(on?0u:1u));
+ assert(wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && wake_stores<EXPECTED_WAKE_STORES && (wake_stores&1)==(on?0u:1u));
  wake_stores++;
 }
 #ifdef SRVROS_AIR61_PARK_ONCE
 static unsigned mock_disables,mode_reads,active_reads;
 static void hsw_disable_bcs(void) {
- assert(wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && !mock_disables && park_attempts==1);
+ assert((wake_stores&1) && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && !mock_disables && park_attempts==1);
  mock_disables++;
 }
 #endif
 static uint32_t hsw_wake_read(unsigned off) {
  assert(wake_mapped==(1u<<HSW_WAKE_MAPS)-1);
 #ifdef SRVROS_AIR61_PARK_ONCE
+#ifdef SRVROS_AIR61_STATIONARY
+ if(wake_stores==2) {
+  assert(off==HSW_REQ || off==HSW_ACK);
+  if(cycle_fault==1 && off==HSW_ACK)return 1;
+  if(cycle_fault==2 && stationary_off)return 2;
+ }
+ if(wake_stores==3 && cycle_fault==3 && off==HSW_ACK)return 0;
+ if(wake_stores==3 && cycle_fault==4 && off==HSW_THREAD)return 7;
+#endif
  if(off==HSW_ACK && wake_fault==9 && mock_disables)return 0;
  if(off==0x120000)return wake_fault==7;
  if(off==0x120008)return wake_fault==6?20:32;
@@ -70,8 +85,8 @@ static uint32_t hsw_wake_read(unsigned off) {
  if(off==0x22038)return 0x1ef0000;
  if(off==0x2203c)return mock_disables && wake_fault!=5?0xf000:0xf001;
 #endif
- if(off==HSW_REQ || off==HSW_ACK)return wake_stores==1;
- assert(wake_stores==1);
+ if(off==HSW_REQ || off==HSW_ACK)return (wake_stores&1);
+ assert((wake_stores&1));
 #ifdef SRVROS_AIR61_PARK_ONCE
  return 0;
 #else
@@ -85,14 +100,14 @@ static uint32_t rh_read(unsigned i) {
 #ifdef SRVROS_AIR61_FLIP_ONCE
  if(i%RH_STEP>=RH_PAGES) {assert(i%RH_STEP<HSW_SLOT_PAGES);return hsw_snapshot[RH_FIRST+i];}
 #endif
- assert(i<RH_STEP*RH_SLOTS && i%RH_STEP<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
+ assert(i<RH_STEP*RH_SLOTS && i%RH_STEP<RH_PAGES && (wake_stores&1) && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
  if((rh_fault==1 && !rh_calls && i==5) ||
     (rh_fault==2 && rh_calls==1025) || (rh_fault==4 && rh_calls==RH_PAGES+1) ||
     (rh_fault==6 && rh_flushes==1 && i==10))return UINT32_MAX;
  return rh_mock[i];
 }
 static void rh_store(unsigned i,uint32_t word) {
- assert(i<RH_STEP*RH_SLOTS && i%RH_STEP<RH_PAGES && wake_stores==1 && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
+ assert(i<RH_STEP*RH_SLOTS && i%RH_STEP<RH_PAGES && (wake_stores&1) && wake_mapped==(1u<<HSW_WAKE_MAPS)-1 && mock_disables==1);
  assert(rh_pin_ok() && park_verified==2);
  unsigned k=rh_calls<RH_TOTAL?rh_calls:2*RH_TOTAL-1-rh_calls;
  assert(i==k/1056*2048+k%1056);
@@ -122,7 +137,7 @@ static uint32_t flip_read(unsigned off) {
  assert(0);return 0;
 }
 static void flip_store(uint32_t to) {
- assert(rh_bound==RH_TOTAL && !rh_restored && rh_flushes==1 && wake_stores==1);
+ assert(rh_bound==RH_TOTAL && !rh_restored && rh_flushes==1 && (wake_stores&1));
  assert(flip_arms==flip_latches+1 && (FLIP_SESSION || flip_arms<=FLIP_N) && sim_surf==sim_live);
 #ifdef SRVROS_AIR61_MOTION
  unsigned last=FLIP_N;
@@ -154,6 +169,15 @@ static void flip_store(uint32_t to) {
 #endif
 }
 static bool flip_pause(void) {
+#ifdef SRVROS_AIR61_STATIONARY
+ if(wake_stores==2) {
+  if(cycle_fault==5)return true;
+  if(cycle_fault==6)test_ticks-=500;
+  if(cycle_fault==7)rh_mock[10]=0;
+  if(cycle_fault==8)sim_live=0;
+  if(cycle_fault==9)test_ticks+=220000;
+ }
+#endif
  if(flip_fault==5)return false;
  test_ticks+=100;
  if(++sim_ticks%164==0) {
