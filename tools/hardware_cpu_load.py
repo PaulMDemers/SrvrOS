@@ -180,6 +180,15 @@ def idle_prerequisites(text):
     Historical captures without this new record remain readable, but cannot
     satisfy the new native prerequisite trial's receipt requirement.
     """
+    # Bind it to the complete audit/capture, not a stray boot/status line.
+    phases=re.findall(r'^cpu-load: phase=idle completed=yes elapsed_us=\d+ start_us=(\d+) end_us=(\d+) chunks=0 checksum=\d+$',text,re.M)
+    if len(phases)!=1: return None
+    audit=phase_idle_entry(text,*map(int,phases[0]))
+    return decode_idle_prerequisites(text,audit)
+
+
+def decode_idle_prerequisites(text,audit):
+    """Pair the CPU0 configuration with a validated same-epoch entry audit."""
     lines=[s for s in text.splitlines() if s.startswith('cpu-idle-prereq:')]
     if len(lines)!=1: return None
     parts=lines[0].split()[1:]
@@ -193,10 +202,6 @@ def idle_prerequisites(text):
         if len(values)!=widths[key] or any(v>=bound for v in values): return None
         row[key]=values if widths[key]>1 else values[0]
     if row['v']!=1 or not row['epoch']: return None
-    # Bind it to the complete audit/capture, not a stray boot/status line.
-    phases=re.findall(r'^cpu-load: phase=idle completed=yes elapsed_us=\d+ start_us=(\d+) end_us=(\d+) chunks=0 checksum=\d+$',text,re.M)
-    if len(phases)!=1: return None
-    audit=phase_idle_entry(text,*map(int,phases[0]))
     if not audit or audit['epoch']!=row['epoch']: return None
     raw=[row[f'b{i}'] for i in range(3)];topology=None
     if row['max']<11:

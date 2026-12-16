@@ -1865,3 +1865,25 @@ showed 99.2%, 5.863 W and 56–57 °C. Different temperatures and workloads
 preclude attributing a power change to event waiting. Neither run has
 periodic hardware residency evidence. For the next trial keep AC, brightness
 and USB topology fixed and leave Help untouched for 40 seconds.
+
+### Read-only CPU0 entry and firmware audit
+
+The 00bcc0093b3f96a4 return recorded 99.3% scheduler idle and 5.846 W
+package power over 30 quiet seconds. All seven raw counters were zero at
+every checkpoint, with no rejected samples. Next scope is the events
+desktop workspace logger and host CPU capture decoder. Reuse the shared
+Broadwell read-only capture to check HLT entries/returns, firmware limits
+and CPU0 topology. No secondary CPU launch, MWAIT trial, policy writes,
+USB timing changes, SSD operations or Wi-Fi enablement.
+
+After confirming the release, USB session, SSD pins and Wi-Fi fence, select
+a quiet interval using the worker and scheduler records. Run
+`python3 tools/pro121_hlt.py SESSION/exit.log START_US END_US` with monotonic
+microseconds. The bounded capture keeps up to 24 samples at least five
+seconds apart. The decoder requires at least ten seconds of paired coverage
+within the chosen interval. Use a 40-second hands-off period after Help
+opens and exit promptly after a brief input check. Reject missing, mismatched
+or overflowing captures. Report any configuration changes and unknown topology.
+The entry counts cover the CPU0 scheduler only. Firmware limits describe
+configuration, and CPUID reports addressable topology. Neither shows the
+current state of other hardware threads or how long CPU0 slept.

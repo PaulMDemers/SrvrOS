@@ -26,7 +26,7 @@ static uint64_t snapshot_limit=BOOTLOG_DEFAULT_CAPACITY;
 static uint64_t wifi_replug_saved_prefix;
 static bool enabled,started,busy,healthy;
 static unsigned checkpoint;
-static bool log_pro121_idle;
+static bool log_pro121_idle,pro121_capture_owned;
 static bool retain_checkpoints,wifi_capture_parked,allow_extended_wrap;
 static bool ecam_saved,window_saved;
 static unsigned stolen_progress_saves;
@@ -503,7 +503,15 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
     return start_session(limit,retain,rolling,recent_frame,false);
 }
 bool workspace_log_start_pro121_events(void) {
-    return start_session(SRVROS_BOOTLOG_CAPACITY,false,false,NULL,true);
+    if(!start_session(SRVROS_BOOTLOG_CAPACITY,false,false,NULL,true)) return false;
+    /* Only the admitted Broadwell power provider can own this audit.
+     * Refusal leaves desktop diagnostics running without a capture. */
+    struct power_snapshot power;
+    power_status(&power);
+    pro121_capture_owned=power.state==POWER_ACTIVE &&
+        power.idle.supported==POWER_IDLE_BROADWELL_MASK && power_capture_start();
+    console_printf("pro121-hlt: started=%u\n",(uint64_t)pro121_capture_owned);
+    return true;
 }
 bool workspace_log_start(void) { return start(SRVROS_BOOTLOG_CAPACITY,false,false,NULL); }
 bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false,NULL); }
@@ -529,6 +537,10 @@ bool workspace_log_quiesce(uint64_t timeout_ms) {
 bool workspace_log_stop(void) {
     enabled=false;scheduler_wake_all(&wake);
     while(busy) scheduler_wait(&wake,idle,NULL);
+    if(pro121_capture_owned) {
+        pro121_capture_owned=false;
+        power_capture_stop();
+    }
     if(!directory[0] || !workspace_active()) return false;
     if (defer_snapshot)
         console_printf("workspace-home: deferred_checks=%u periodic_attempts=%u\n",

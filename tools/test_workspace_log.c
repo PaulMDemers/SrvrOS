@@ -88,7 +88,12 @@ uint64_t bootlog_snapshot(char *out,uint64_t capacity,uint64_t *seq) { assert(ca
     else for(uint64_t i=0;i<n;i++)out[i]=(char)((skip+i)%251);
     *seq=capacity>SRVROS_BOOTLOG_CAPACITY?snapshot_bytes+(lost_prefix?1:0):total;return n; }
 void smc_status(struct srv_smc_status *out) { assert(!depth);*out=(struct srv_smc_status){.version=SRV_SMC_VERSION}; }
-void power_status(struct power_snapshot *out) { assert(!depth);*out=(struct power_snapshot){.state=power_enabled?POWER_ACTIVE:POWER_DISABLED,.flags=3,.package_mw=10000,.active_mhz=2200}; }
+static unsigned capture_starts,capture_stops;
+static bool capture_allowed;
+static uint32_t idle_mask;
+bool power_capture_start(void) { assert(!depth);capture_starts++;return capture_allowed; }
+void power_capture_stop(void) { assert(!depth && !busy && !enabled);capture_stops++; }
+void power_status(struct power_snapshot *out) { assert(!depth);*out=(struct power_snapshot){.state=power_enabled?POWER_ACTIVE:POWER_DISABLED,.flags=3,.package_mw=10000,.active_mhz=2200,.idle.supported=idle_mask}; }
 void audio_stream_snapshot(struct srv_pcm_status *out,uint64_t *owner) { assert(!depth);*out=pcm_fixture;*owner=pcm_owner; }
 void audio_status(struct srv_audio_status *out) { assert(!depth);device_reads++;*out=(struct srv_audio_status){.version=SRV_AUDIO_VERSION,.state=SRV_AUDIO_READY,.tests_started=2,.tests_completed=2}; }
 void thermal_status(struct srv_thermal_status *out) { assert(!depth);device_reads++;*out=(struct srv_thermal_status){.version=SRV_THERMAL_VERSION,.state=SRV_THERMAL_UNAVAILABLE}; }
@@ -437,6 +442,23 @@ count=0;snapshot_bytes=8;
     assert(checkpoint==1 && workspace_log_stop());
     snapshot_bytes=SRVROS_BOOTLOG_CAPACITY;assert(save("wide.log"));assert(find(path)->node.size==SRVROS_BOOTLOG_CAPACITY);
     snapshot_bytes=8;
+    count=0;
+    idle_mask=POWER_IDLE_MASK;
+    assert(workspace_log_start_pro121_events() && workspace_log_stop() && !capture_starts);
+    idle_mask=POWER_IDLE_BROADWELL_MASK;
+    power_enabled=false;
+    assert(workspace_log_start_pro121_events() && workspace_log_stop() && !capture_starts);
+    power_enabled=true;
+    assert(workspace_log_start_pro121_events() && workspace_log_stop());
+    assert(capture_starts==1 && !capture_stops);
+    capture_allowed=true;
+    assert(workspace_log_start_pro121_events() && pro121_capture_owned);
+    assert(!workspace_log_start_pro121_events() && pro121_capture_owned);
+    mounted=false;assert(!workspace_log_stop() && !pro121_capture_owned);mounted=true;
+    assert(workspace_log_start_pro121_events() && workspace_log_stop());
+    assert(workspace_log_start() && workspace_log_stop());
+    assert(capture_starts==3 && capture_stops==2);
+    idle_mask=0;
     test_wifi_replug_continuation();
     puts("workspace-log-cadence: PASS original1000ticks/64KiB/two-slot bounds, delayed-write drift prevented, overrun skips catch-up, failure stops");
     puts("workspace-log: PASS gated writes/readback, collision-safe sessions, periodic readiness, open-file refusal, corruption/sync failure, stop before unmount");
