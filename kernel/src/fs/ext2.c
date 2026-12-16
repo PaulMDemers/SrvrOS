@@ -387,6 +387,7 @@ static void free_groups(struct volume *v) {
     kfree(v->group);v->group=NULL;
 }
 static void discard(struct volume *v) {
+    if(v->log) trim_images(v->log,0);
     free_groups(v);kfree(v->log);kfree(v->journal);
     while(v->head) {
         struct entry *e=v->head;v->head=e->next;

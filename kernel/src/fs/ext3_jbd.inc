@@ -5,6 +5,7 @@
 #define JBD_SAME_UUID 2u
 #define JBD_LAST 8u
 #define EXT_RECOVER 4u
+#define JBD_STAGE_BLOCKS 60u
 
 static uint32_t be32(const uint8_t *p) {
     return ((uint32_t)p[0]<<24) | ((uint32_t)p[1]<<16) | ((uint32_t)p[2]<<8) | p[3];
@@ -96,6 +97,7 @@ static bool jbd_checkpoint(struct volume *v) {
     if(!barrier(v)) return false;
     if(!jbd_tail(v,0) || !recovery_flag(v,false)) return false;
     v->pending=false;v->outstanding=0;j->count=0;
+    trim_images(j,JBD_STAGE_BLOCKS);
     return true;
 }
 /* Retiring a logged block cancels its older images before the
@@ -105,7 +107,7 @@ static bool jbd_revoke(struct volume *v,unsigned b) {
     struct ext_log *j=v->log;
     struct log_page *p=log_lookup(v,b);
     if(!p) return true;
-    if(!v->revokes || j->revoked_count>=LOG_MAX || p==j->pages) return false;
+    if(!v->revokes || j->revoked_count>=JBD_BATCH || p==j->pages) return false;
     j->revoked[j->revoked_count++]=b;
     struct log_page tmp=*p;
     *p=j->pages[--j->count];
@@ -116,72 +118,71 @@ static bool jbd_revoke(struct volume *v,unsigned b) {
  * staging marker in descriptor padding. Other JBD readers can checkpoint
  * these images normally. SrvrOS can discard them after proving every
  * destination is still free in the original filesystem. */
-#define JBD_STAGE_BLOCKS 60u
 #define JBD_STAGE_MAGIC 0x53525652u
 static bool jbd_commit(struct volume *v,bool staging) {
     struct ext_log *j=v->log;
     uint8_t *desc=j->entries,*buf=j->scratch;
     if(staging && (v->outstanding || j->revoked_count || !j->count ||
                    j->count>JBD_STAGE_BLOCKS)) return false;
-    unsigned start=v->outstanding?v->cursor:1,pos=start+1,off=12,last=0;
-    unsigned tag=jbd_tag_size(v),sum=~0u;
-    /* At most two descriptors, including 16-byte v3 tags at 1 KiB. */
-    if(start+j->count+4>=v->journal->count || !j->pages[0].dirty) return false;
-    uint8_t *current=desc;
-    unsigned second=0;
-    jbd_header(v,desc,1);
-    for(unsigned i=0;i<j->count;i++) {
-        struct log_page *p=j->pages+i;
-        if(!p->dirty) continue;
-        if(off+tag>jbd_end(v)) {
-            if(second) return false;
-            desc[last]|=JBD_LAST;
-            second=pos++;
-            current=buf;off=12;
-            jbd_header(v,current,1);
+    unsigned start=v->outstanding?v->cursor:1,pos=start;
+    unsigned tag=jbd_tag_size(v),end=jbd_end(v),sum=~0u;
+    unsigned per=(end-12-16)/tag,dirty=0;
+    for(unsigned i=0;i<j->count;i++) if(j->pages[i].dirty) dirty++;
+    /* Reserve the entire transaction including the commit and zero end
+     * marker before writing anything. An append cannot wrap over its tail. */
+    unsigned needed=dirty+(dirty+per-1)/per+(j->revoked_count!=0)+2;
+    if(!dirty || !j->pages[0].dirty || start+needed>v->journal->count) return false;
+
+    /* Retain the first descriptor for publication. Stream each subsequent
+     * descriptor through scratch. The v1 sum follows descriptor/image order. */
+    unsigned i=0;
+    while(dirty) {
+        unsigned header=pos++,first=i,off=12,last=0;
+        uint8_t *current=header==start?desc:buf;
+        jbd_header(v,current,1);
+        while(dirty && off+tag<=end) {
+            struct log_page *p=j->pages+i++;
+            if(!p->dirty) continue;
+            dirty--;
+            unsigned flags=off==12?0:JBD_SAME_UUID;
+            if(p->home==v->first) p->new[1024%v->unit+96]|=EXT_RECOVER;
+            if(be32(p->new)==JBD_MAGIC) {
+                flags|=JBD_ESCAPE;
+                big32(p->new,0);
+            }
+            last=off+7;
+            big32(current+off,p->home);
+            big32(current+off+4,flags);
+            if(v->csum_version>=2) {
+                unsigned crc=jbd_image_crc(v,current,p->new);
+                if(tag==16) big32(current+off+12,crc);
+                else { current[off+4]=crc>>8;current[off+5]=crc; }
+            }
+            off+=tag;
+            if(!(flags&JBD_SAME_UUID)) for(unsigned k=0;k<16;k++) current[off++]=v->uuid[k];
+            if(!jbd_write(v,pos++,p->new)) return false;
+            if(flags&JBD_ESCAPE) big32(p->new,JBD_MAGIC);
         }
-        unsigned flags=off==12?0:JBD_SAME_UUID;
-        if(p->home==v->first) p->new[1024%v->unit+96]|=EXT_RECOVER;
-        if(be32(p->new)==JBD_MAGIC) {
-            flags|=JBD_ESCAPE;
-            big32(p->new,0);
+        current[last]|=JBD_LAST;
+        if(staging) {
+            if(dirty || off>end-12) return false;
+            big32(desc+end-12,JBD_STAGE_MAGIC);
+            big32(desc+end-8,j->count);
+            big32(desc+end-4,jbd_crc32c(v->csum_seed,desc,end-4));
         }
-        last=off+7;
-        big32(current+off,p->home);
-        big32(current+off+4,flags);
-        if(v->csum_version>=2) {
-            unsigned crc=jbd_image_crc(v,current,p->new);
-            if(tag==16) big32(current+off+12,crc);
-            else { current[off+4]=crc>>8;current[off+5]=crc; }
+        jbd_control_crc(v,current,true);
+        if(header!=start && !jbd_write(v,header,current)) return false;
+        if(v->csum_version==1) sum=jbd_crc32(sum,current,v->unit);
+        for(unsigned k=first;k<i;k++) {
+            struct log_page *p=j->pages+k;
+            if(!p->dirty) continue;
+            p->dirty=false;
+            if(v->csum_version!=1) continue;
+            bool escape=be32(p->new)==JBD_MAGIC;
+            if(escape) big32(p->new,0);
+            sum=jbd_crc32(sum,p->new,v->unit);
+            if(escape) big32(p->new,JBD_MAGIC);
         }
-        off+=tag;
-        if(!(flags&JBD_SAME_UUID)) for(unsigned k=0;k<16;k++) current[off++]=v->uuid[k];
-        if(!jbd_write(v,pos++,p->new)) return false;
-        if(flags&JBD_ESCAPE) big32(p->new,JBD_MAGIC);
-    }
-    current[last]|=JBD_LAST;
-    if(staging) {
-        unsigned end=jbd_end(v);
-        if(second || off>end-12) return false;
-        big32(desc+end-12,JBD_STAGE_MAGIC);
-        big32(desc+end-8,j->count);
-        big32(desc+end-4,jbd_crc32c(v->csum_seed,desc,end-4));
-    }
-    jbd_control_crc(v,desc,true);
-    if(second) {
-        jbd_control_crc(v,buf,true);
-        if(!jbd_write(v,second,buf)) return false;
-    }
-    if(v->csum_version==1) sum=jbd_crc32(sum,desc,v->unit);
-    for(unsigned i=0;i<j->count;i++) {
-        struct log_page *p=j->pages+i;
-        if(!p->dirty) continue;
-        p->dirty=false;
-        if(v->csum_version!=1) continue;
-        bool escape=be32(p->new)==JBD_MAGIC;
-        if(escape) big32(p->new,0);
-        sum=jbd_crc32(sum,p->new,v->unit);
-        if(escape) big32(p->new,JBD_MAGIC);
     }
     if(j->revoked_count) {
         jbd_header(v,buf,5);
@@ -208,13 +209,12 @@ static bool jbd_commit(struct volume *v,bool staging) {
     } else jbd_control_crc(v,buf,true);
     if(!jbd_write(v,pos,buf) || !barrier(v)) return false;
     v->cursor=pos+1;v->outstanding++;v->sequence++;
-    if(!staging && v->revokes && v->outstanding<8 && j->count<LOG_MAX/2) return true;
+    if(!staging && v->revokes && v->outstanding<8 && j->count<JBD_BATCH) return true;
     return jbd_checkpoint(v);
 }
 
 /* Keep positions, not data, until the committed prefix is known. Staged
  * changes never affect earlier transactions until their own commit. */
-#define JBD_TARGETS 4096u
 #define JBD_SCAN_LIMIT 16384u
 struct jbd_target {
     unsigned home,image,staged,crc,staged_crc;
@@ -358,8 +358,8 @@ static bool jbd_scan(struct volume *v,unsigned start) {
     for(unsigned i=0;ok && i<s->count;i++) {
         struct jbd_target *t=s->targets+i;
         if(!t->image) continue;
-        if(j->count==LOG_MAX) { ok=false;break; }
-        struct log_page *p=j->pages+j->count++;
+        struct log_page *p=log_append(v);
+        if(!p) { ok=false;break; }
         p->home=t->home;
         ok=jbd_read(v,t->image,p->new);
         if(ok && v->csum_version) ok=jbd_crc32c(~0u,p->new,v->unit)==t->crc;

@@ -206,8 +206,9 @@ sync
 unmount /vol
 ```
 
-The ext2 writable admission and file operation limits apply, including
-whole-file replacement, directory moves and replacement renames.
+Ext3 shares the ext2 writable admission checks and supports whole-file
+replacement, directory moves and replacement renames. The fixed 80-block
+ext2 metadata index applies only to ext2.
 SrvrOS uses the existing internal journal. Each successful mutation has
 a durable commit even if its contents still reside in the journal.
 
@@ -243,8 +244,8 @@ in unused space after the last tag. Other JBD readers can replay those
 images to their still-free destinations. SrvrOS checks the marker and
 validates the original filesystem without the staged images. It discards
 the isolated batch only if every committed target is free. The final
-metadata transaction follows normal replay rules and must fit the
-80-block limit, which can constrain writes on fragmented volumes.
+metadata transaction follows normal replay rules and must fit in the
+journal together with its descriptors and commit records.
 
 When the journal advertises the JBD revoke feature, SrvrOS can keep up
 to eight transactions outstanding. Reads see the latest committed data
@@ -311,13 +312,19 @@ lists, external journals, extents and unsupported features prevent admission.
 The scanner supports multiple descriptors per transaction, 32-bit tags
 and escaped magic values. It examines at most one ring traversal and
 16,384 log blocks, with at most 16,384 combined tags and revoke entries
-and 4,096 distinct targets. The final replay view and writable batches
-are limited to 80 distinct blocks including metadata and file data.
-Exceeding the limits fails the operation. Use trusted, exclusively owned media
+and 4,096 distinct targets. The writer and recovery code allocate image
+buffers on demand within that target budget and the journal size.
+
+An atomic metadata update can span multiple descriptors under one commit.
+Before emitting any part of the transaction the writer checks that the
+remaining journal space can hold all dirty images, descriptors, any
+revoke record, the commit and a zero end marker. If memory or journal
+space runs out during a mutation the driver stops further writes on the
+mount. Unmount and recover before retrying. Use trusted, exclusively owned media
 with reliable flushes and atomic writes of the sectors containing the
 journal header, descriptor header, commit header and recovery flag.
 
-Run `tools/host-env.sh make test-ext3 test-ext3-write test-ext3-revokes test-ext3-data test-ext3-large`
+Run `tools/host-env.sh make test-ext3 test-ext3-write test-ext3-revokes test-ext3-data test-ext3-large test-ext3-metadata`
 with e2fsprogs installed. These tests exercise interrupted writes and replay and exchange
 journal records with `debugfs` and `e2fsck`. With a staged ISO tree and
 the host test binary built, `tools/host-env.sh python3 tools/ext3_volume_smoke.py`

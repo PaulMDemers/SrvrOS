@@ -8,7 +8,9 @@ static bool transport(struct volume *v) {
     return v->device->write && parent && parent->flush && block_device_online(v->device);
 }
 
-#define LOG_MAX 80u
+#define EXT2_LOG_MAX 80u
+#define JBD_TARGETS 4096u
+#define JBD_BATCH 40u
 #define PROBES 32u
 struct log_page {
     unsigned home,prior,redo;
@@ -18,22 +20,45 @@ struct log_page {
 struct ext_log {
     unsigned count,locator,index,identity;
     bool staging;
-    unsigned revoked[LOG_MAX],revoked_count;
-    struct log_page pages[LOG_MAX];
+    /* Only blocks retained from a previous batch can be revoked. */
+    unsigned revoked[JBD_BATCH],revoked_count;
+    unsigned capacity,allocated;
     uint8_t *scratch,*entries;
-    uint8_t memory[];
+    struct log_page pages[];
 };
 static bool log_alloc(struct volume *v) {
-    struct ext_log *j=kcalloc(1,sizeof(*j)+(2+2*LOG_MAX)*v->unit);
+    /* Ext2 uses one fixed index block. For ext3 reserve descriptors up
+     * to the scan budget, allocating image pairs only as they are used. */
+    unsigned cap=EXT2_LOG_MAX;
+    if(v->ext3) cap=v->journal->count<JBD_TARGETS?v->journal->count:JBD_TARGETS;
+    unsigned units=2+(v->ext3?0:2*cap);
+    struct ext_log *j=kcalloc(1,sizeof(*j)+cap*sizeof(struct log_page)+units*v->unit);
     if(!j) return false;
     v->log=j;
-    j->scratch=j->memory;
-    j->entries=j->memory+v->unit;
-    for(unsigned i=0;i<LOG_MAX;i++) {
-        j->pages[i].old=j->memory+(2+2*i)*v->unit;
+    j->capacity=cap;
+    j->scratch=(uint8_t *)(j->pages+cap);
+    j->entries=j->scratch+v->unit;
+    if(!v->ext3) for(unsigned i=0;i<cap;i++) {
+        j->pages[i].old=j->scratch+(2+2*i)*v->unit;
         j->pages[i].new=j->pages[i].old+v->unit;
     }
     return true;
+}
+static void trim_images(struct ext_log *j,unsigned keep) {
+    while(j->allocated>keep) kfree(j->pages[--j->allocated].old);
+}
+static struct log_page *log_append(struct volume *v) {
+    struct ext_log *j=v->log;
+    if(j->count>=j->capacity) return NULL;
+    struct log_page *p=j->pages+j->count;
+    if(v->ext3 && j->count==j->allocated) {
+        p->old=kmalloc(2*v->unit);
+        if(!p->old) return NULL;
+        p->new=p->old+v->unit;
+        j->allocated++;
+    }
+    j->count++;
+    return p;
 }
 static unsigned checksum(unsigned crc,const uint8_t *bytes,unsigned n) {
     for(unsigned i=0;i<n;i++) {
@@ -74,13 +99,12 @@ static bool meta_read(struct volume *v,uint64_t pos,uint8_t *out,unsigned n) {
     return true;
 }
 static bool store(struct volume *v,uint64_t pos,const uint8_t *data,unsigned n) {
-    struct ext_log *j=v->log;
     unsigned off=pos%v->unit,b=pos/v->unit;
     if(n>v->unit-off || pos/v->unit>=v->blocks) return false;
     struct log_page *p=log_lookup(v,b);
     if(!p) {
-        if(j->count>=LOG_MAX) return false;
-        p=j->pages+j->count++;
+        p=log_append(v);
+        if(!p) return false;
         p->home=b;
         if(!block_read(v->device,(uint64_t)b*v->unit,p->old,v->unit)) return false;
         for(unsigned k=0;k<v->unit;k++) p->new[k]=p->old[k];
@@ -222,7 +246,7 @@ static bool discover(struct volume *v,const uint8_t *s,uint8_t *buf) {
     struct ext_log *j=v->log;
     if(j) j->identity=id;
     if(!v->pending) return true;
-    if(!j->count || j->count>LOG_MAX || j->index<=v->first || j->index>=v->blocks ||
+    if(!j->count || j->count>EXT2_LOG_MAX || j->index<=v->first || j->index>=v->blocks ||
        probe_block(v,j->index) ||
        !block_read(v->device,(uint64_t)j->index*v->unit,j->entries,v->unit)) return false;
     unsigned limit=j->index;
