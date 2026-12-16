@@ -3,7 +3,7 @@
 static struct backlight_io device;
 static bool available;
 static uint32_t period;
-static bool cpu_pwm;
+static bool cpu_pwm,pro121,air62_pwm;
 static struct backlight_trial trial;
 static bool sample(uint32_t *raw) {
     if(!available) return false;
@@ -12,6 +12,7 @@ static bool sample(uint32_t *raw) {
     *raw=cpu_pwm?device.read(device.context,3):pch;
     /* Check the captured route and period on every operation. */
     if((cpu_pwm && (cpu!=0x80000000u || control!=0x80000000u || (pch&65535) || (*raw>>16))) ||
+       (pro121 && device.read(device.context,3)!=0) ||
        (!cpu_pwm && (cpu || control!=0xc0000000u)) || (pch>>16)!=period ||
        !(*raw&65535) || (*raw&65535)>period) {
         available=false;return false;
@@ -26,19 +27,23 @@ static bool write_verified(uint32_t value) {
     return false;
 }
 static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_profile profile) {
-    available=false;
+    available=false;air62_pwm=cpu_pwm=false;
     trial=(struct backlight_trial){0};
     if(!io.read || !io.write_duty) return false;
     switch(profile) {
-    case BACKLIGHT_AIR7_2: case BACKLIGHT_AIR6_1: period=2777;break;
+    case BACKLIGHT_AIR7_2: case BACKLIGHT_AIR6_1: case BACKLIGHT_AIR6_2: period=2777;break;
     case BACKLIGHT_PRO11_2: period=1953;break;
+    case BACKLIGHT_PRO12_1: period=1388;break;
     case BACKLIGHT_PRO8_1: period=1808;break;
     default: return false;
     }
+    pro121=profile==BACKLIGHT_PRO12_1;
     cpu_pwm=profile==BACKLIGHT_PRO8_1;
     device=io;available=true;uint32_t raw;
     if(!sample(&raw)) return false;
-    if(cpu_pwm) trial.initial_duty=raw;
+    air62_pwm=profile==BACKLIGHT_AIR6_2;
+    if(cpu_pwm || pro121 || air62_pwm) trial.initial_duty=raw&65535;
+    if(air62_pwm && trial.initial_duty<139) {available=air62_pwm=false;return false;}
     return true;
 }
 static int backlight_percent_inner(unsigned value) {
@@ -48,7 +53,7 @@ static int backlight_percent_inner(unsigned value) {
         uint32_t next=(raw&0xffff0000u)|((period*value+50)/100);
         if(next!=raw) {
             if(!write_verified(next)) return -1;
-            if(cpu_pwm) {
+            if(cpu_pwm || pro121 || air62_pwm) {
                 trial.writes++;
                 if(value<=50) trial.low=true;
                 if(value>=60) trial.high=true;
@@ -59,15 +64,43 @@ static int backlight_percent_inner(unsigned value) {
     return (int)(((raw&65535)*100+period/2)/period);
 }
 
-struct backlight_trial backlight_pro81_finish(void) {
-    if(!cpu_pwm) return (struct backlight_trial){0};
+struct backlight_trial backlight_air62_finish(void) {
+    if(!air62_pwm) return (struct backlight_trial){0};
+    if(!display_access_enter()) {
+        air62_pwm=available=false;
+        return trial;
+    }
     uint32_t raw;
     if(sample(&raw)) {
-        trial.final_duty=raw;
-        trial.restored=raw==trial.initial_duty || write_verified(trial.initial_duty);
+        trial.final_duty=raw&65535;
+        trial.restored=trial.final_duty==trial.initial_duty ||
+            (trial.writes && write_verified((period<<16)|trial.initial_duty));
+    }
+    air62_pwm=available=false;
+    display_access_leave();
+    return trial;
+}
+
+static struct backlight_trial finish(void) {
+    uint32_t raw;
+    if(sample(&raw)) {
+        trial.final_duty=raw&65535;
+        trial.restored=trial.final_duty==trial.initial_duty ||
+            write_verified((raw&0xffff0000u)|trial.initial_duty);
     }
     available=false;
     return trial;
+}
+
+struct backlight_trial backlight_pro81_finish(void) {
+    return cpu_pwm?finish():(struct backlight_trial){0};
+}
+
+struct backlight_trial backlight_pro121_finish(void) {
+    if(!pro121 || !display_access_enter()) return (struct backlight_trial){0};
+    struct backlight_trial result=finish();
+    display_access_leave();
+    return result;
 }
 
 bool backlight_bind(struct backlight_io io) { return backlight_bind_profile(io,BACKLIGHT_AIR7_2); }

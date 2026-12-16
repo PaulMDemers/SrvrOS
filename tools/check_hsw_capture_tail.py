@@ -26,7 +26,7 @@ def postamble_bound():
         config=boot.limine_config('test',f'ram-usb-v{version}-hsw-laptop-probe-1234abcd-auto-return')
         assert 'srvros.power=' not in config
         assert ('srvros.hsw-cpu-control=read-only' in config)==(version>=2)
-    assert main.count('power_init();')==1 and 'if(cmdline_has_token(cmdline,"srvros.power=read-only")) power_init();' in main
+    assert len(re.findall(r'\bpower_init\s*\(',main))==1 and 'if(cmdline_has_token(cmdline,"srvros.power=read-only")) power_init();' in main
     # Power stays disabled in this dedicated profile, so activity/worker rows
     # cannot be emitted by device_checkpoint. Other bounded reports stay intact.
     device=function(log,'device_checkpoint')

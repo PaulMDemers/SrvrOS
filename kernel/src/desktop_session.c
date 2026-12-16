@@ -1,9 +1,9 @@
+#include <srvros/filesystem.h>
 #include <limine.h>
 #include <srvros/desktop_session.h>
 #include <srvros/console.h>
 #include <srvros/timer.h>
 #include <srvros/scheduler.h>
-#include <srvros/exfat.h>
 #include <srvros/workspace.h>
 #include <srvros/workspace_log.h>
 #include <srvros/process.h>
@@ -38,7 +38,7 @@ void desktop_session_set_display(const struct desktop_display *display) {
 }
 
 static bool ready(void) {
-    if(!workspace_active() || !exfat_is_writable("/work")) {
+    if(!workspace_active() || !fs_is_writable("/work")) {
         console_write("desktop-session: REFUSED mount a writable Home workspace first\n");
         return false;
     }
@@ -52,11 +52,30 @@ static bool ready(void) {
 }
 
 bool desktop_home_session_run(void) {
+    return desktop_home_session_managed(NULL,NULL);
+}
+
+/* The Air capture already owns the display and the log. Share the Home
+ * launch path without starting another logger or acquiring a second lease. */
+bool desktop_home_run_logged(bool bounded) {
+    if(bounded && (!ready() || !workspace_log_active()))return false;
+    unsigned status=1;
+    return process_run_elf_args_status("/fat/bin/deskd",bounded?"--home-apps --air61-limit":"--home-apps",&status) && !status;
+}
+
+bool desktop_home_session_managed(bool (*run)(void *),void *context) {
     if (!ready()) return false;
-    bool logging=workspace_log_start_home(provider ? provider->recent_frame : NULL);
+    bool logging=run ? workspace_log_start_cal5_capture() :
+        workspace_log_start_home(provider ? provider->recent_frame : NULL);
+    if (run && (!logging || !workspace_log_quiesce(5000))) {
+        if (logging) workspace_log_stop();
+        console_write("desktop-home: network deferred, workspace log unavailable\n");
+        run=NULL;
+        logging=false;
+    }
     console_write("desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor\n");
     bool opened=!provider || provider->open();
-    bool ok=opened && process_run_elf_args("/fat/bin/deskd","--home-apps");
+    bool ok=opened && (run ? run(context) : desktop_home_run_logged(false));
     if (opened && provider) ok=provider->close() && ok;
     console_printf("desktop-home: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
     if (logging && !workspace_log_stop()) console_write("desktop-home: log save failed\n");

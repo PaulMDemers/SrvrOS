@@ -1,0 +1,2 @@
+bcm43602-fw: polls=8 shared=0x00000000001de30c flags=0x0000000000020005 htod=0x0000000000269ff8 dtoh=0x0000000000269ffc rings=0x0000000000269b88 stable=1
+bcm43602-fw: phase=7 ready=1 stopped=1 radio_reset=1 clean=1

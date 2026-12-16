@@ -181,8 +181,8 @@ void mouse_cancel_virtio(unsigned source) {
     if(source<MOUSE_VIRTIO_SOURCES) cancel_source(2+source,true);
 }
 
-void mouse_inject_usb(unsigned source,int32_t dx,int32_t dy,uint8_t buttons) {
-    if(source<MOUSE_USB_SOURCES)inject(2+MOUSE_VIRTIO_SOURCES+source,dx,dy,0,0,buttons);
+void mouse_inject_usb(unsigned source,int32_t dx,int32_t dy,int32_t wx,int32_t wy,uint8_t buttons) {
+    if(source<MOUSE_USB_SOURCES)inject(2+MOUSE_VIRTIO_SOURCES+source,dx,dy,wx,wy,buttons);
 }
 void mouse_cancel_usb(unsigned source) {
     if(source<MOUSE_USB_SOURCES)cancel_source(2+MOUSE_VIRTIO_SOURCES+source,true);

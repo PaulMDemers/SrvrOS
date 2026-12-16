@@ -369,6 +369,69 @@ enum mt76_upload_status mt76_upload_firmware(struct mt76_firmware_session *sessi
     return MT76_UPLOAD_TIMEOUT;
 }
 
+/* A resident MCU is a distinct startup path. No callback here can upload
+ * code, reset the MCU, enable MAC TX/RX, or issue RF commands. The matched
+ * MCU queue response and the existing radio checks still have to follow. */
+static bool home_idle(const struct mt76_register_io *r,struct mt76_home_state *s) {
+    for(unsigned i=0;i<100;i++) {
+        if(!r->read(r->context,0x238,&s->usb) || s->usb==UINT32_MAX ||
+           !r->read(r->context,0x208,&s->wpdma) || s->wpdma==UINT32_MAX ||
+           !r->read(r->context,0x1200,&s->status) || s->status==UINT32_MAX)
+            return false;
+        if(!(s->usb&0xc0000000u) && !(s->wpdma&0xau) && !(s->status&3u))return true;
+        if(!r->delay(r->context,20))return false;
+    }
+    return false;
+}
+
+enum mt76_home_start mt76_home_startup(struct mt76_home_state *s,
+    const struct mt76_register_io *r,const struct mt76_identity *id) {
+    if(!s || s->step || !r || !r->read || !r->write || !r->delay || !id ||
+       id->asic!=0x76100002 || id->mac!=0x76502000)return MT76_HOME_REFUSED;
+    s->step=1;
+    if(!r->read(r->context,0x730,&s->mcu))return MT76_HOME_REFUSED;
+    if(!s->mcu)return MT76_HOME_COLD;
+    if(s->mcu!=1)return MT76_HOME_REFUSED;
+
+    /* mt76x0_set_wlan_state, without the optional GPIO and RF reset.
+     * Preserve board routing and tolerate changes only to input pins. */
+    s->step=2;
+    uint32_t wlan,value;
+    if(!r->read(r->context,0x80,&wlan) || (wlan&~0xff11u)!=0xff000002u)return MT76_HOME_REFUSED;
+    if((wlan&3u)!=3u && (!r->write(r->context,0x80,wlan|3u) ||
+       !r->delay(r->context,20)))return MT76_HOME_REFUSED;
+    if(!r->read(r->context,0x80,&value) || ((value^(wlan|3u))&~0xff00u))
+        return MT76_HOME_REFUSED;
+    s->step=3;
+    for(unsigned i=0;;i++) {
+        if(!r->read(r->context,0x20,&value) || value==UINT32_MAX)return MT76_HOME_REFUSED;
+        if((value&0xc00000u)==0xc00000u)break;
+        if(i==99 || !r->delay(r->context,20))return MT76_HOME_REFUSED;
+    }
+    s->step=4;
+    if(!r->read(r->context,0x1004,&s->mac) || (s->mac&~0x20u) ||
+       !home_idle(r,s))return MT76_HOME_REFUSED;
+    s->step=5;
+    if(!r->read(r->context,0x730,&value) || value!=1 ||
+       !r->read(r->context,0x1004,&value) || value!=s->mac)return MT76_HOME_REFUSED;
+
+    if((s->wpdma!=0x30 && s->wpdma!=0x40000050) ||
+       (s->usb!=0xc00000 && s->usb!=0xc00020))return MT76_HOME_REFUSED;
+    /* Match the disabled MAC and single-frame USB bulk setup that the
+     * native radio reset consumes. Never replay the cold FCE sequence. */
+    s->step=6;
+    if(!r->write(r->context,0x1004,0x20) ||
+       !r->read(r->context,0x1004,&value) || value!=0x20 ||
+       !r->write(r->context,0x238,0xc00000) ||
+       !r->read(r->context,0x238,&value) || value!=0xc00000)return MT76_HOME_REFUSED;
+    s->step=7;
+    if(!home_idle(r,s) || s->usb!=0xc00000 ||
+       !r->read(r->context,0x1004,&value) || value!=0x20 ||
+       !r->read(r->context,0x730,&value) || value!=1)return MT76_HOME_REFUSED;
+    s->step=8;
+    return MT76_HOME_RESIDENT;
+}
+
 enum mt76_upload_status mt76_prepare_firmware(struct mt76_prepare_session *session,
     const struct mt76_prepare_io *io, const struct mt76_identity *identity) {
     if (!session || session->attempted || !io || !io->reset ||

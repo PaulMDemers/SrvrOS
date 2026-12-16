@@ -1,0 +1,34 @@
+bcm43602-dma: gap_begin=0x00000000fed20000 gap_end=0x00000000ffd70000
+bcm43602-dma: rid=0300 bridge=00:1c.2 unit=fed91000 other_masters=23
+bcm43602-dma: sample=0 gsts=0x0000000041000000 translation=0 root_present=1
+bcm43602-dma: sample=1 gsts=0x0000000041000000 translation=0 root_present=1
+bcm43602-dma: unmapped=1
+bcm43602-dma: gap_begin=0x00000000fed20000 gap_end=0x00000000ffd70000
+bcm43602-dma: observed=1 fenced=1 domain_verified=0 live_allowed=0
+bcm43602-peer: rid=0 id=369393798 class_rev=100663305 header=0 buses=0 early=6 late=6
+bcm43602-peer: rid=16 id=371949702 class_rev=50331657 header=0 buses=0 early=7 late=7
+bcm43602-peer: rid=24 id=369918086 class_rev=67305481 header=0 buses=0 early=6 late=6
+bcm43602-peer: rid=160 id=2628878470 class_rev=201535491 header=0 buses=0 early=6 late=6
+bcm43602-peer: rid=168 id=2631958662 class_rev=134283779 header=128 buses=0 early=6 late=6
+bcm43602-peer: rid=172 id=2632351878 class_rev=209715203 header=128 buses=0 early=6 late=6
+bcm43602-peer: rid=176 id=2629468294 class_rev=125829123 header=128 buses=0 early=6 late=6
+bcm43602-peer: rid=216 id=2627764358 class_rev=67305475 header=0 buses=0 early=6 late=1030
+bcm43602-peer: rid=224 id=2626715782 class_rev=100925667 header=129 buses=65792 early=7 late=7
+bcm43602-peer: rid=225 id=2626846854 class_rev=100925667 header=129 buses=131584 early=7 late=7
+bcm43602-peer: rid=226 id=2626977926 class_rev=100925667 header=129 buses=197376 early=7 late=7
+bcm43602-peer: rid=228 id=2627240070 class_rev=100925667 header=129 buses=10159360 early=7 late=7
+bcm43602-peer: rid=229 id=2627371142 class_rev=100925667 header=129 buses=263168 early=7 late=7
+bcm43602-peer: rid=248 id=2630058118 class_rev=100728835 header=128 buses=0 early=7 late=7
+bcm43602-peer: rid=251 id=2627895430 class_rev=201654275 header=0 buses=0 early=3 late=3
+bcm43602-peer: rid=254 id=2628026502 class_rev=293601283 header=0 buses=0 early=6 late=6
+bcm43602-peer: rid=512 id=359666916 class_rev=75497472 header=0 buses=0 early=6 late=6
+bcm43602-peer: rid=768 id=1136268516 class_rev=41943041 header=0 buses=0 early=2 late=2
+bcm43602-peer: rid=1024 id=2818643021 class_rev=17170689 header=0 buses=0 early=6 late=6
+bcm43602-peer: rid=1280 id=359497862 class_rev=100925440 header=1 buses=7013893 early=7 late=7
+bcm43602-peer: rid=1536 id=359497862 class_rev=100925440 header=1 buses=460550 early=7 late=7
+bcm43602-peer: rid=1560 id=359497862 class_rev=100925440 header=1 buses=3672070 early=7 late=7
+bcm43602-peer: rid=1568 id=359497862 class_rev=100925440 header=1 buses=3750150 early=7 late=7
+bcm43602-peer: rid=1576 id=359497862 class_rev=100925440 header=1 buses=6961670 early=7 late=7
+bcm43602-peer: rid=1584 id=359497862 class_rev=100925440 header=1 buses=7039750 early=7 late=7
+bcm43602-peer: rid=1792 id=359432326 class_rev=142606336 header=0 buses=0 early=7 late=7
+bcm43602-peers: count=26 early=23 late=23 stable=1 fenced=1 live_allowed=0

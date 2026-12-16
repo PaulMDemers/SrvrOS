@@ -179,6 +179,7 @@
 #define SYS_PRO81_SDXC 176 /* Operation argument; returns the SD slot state. */
 #define SYS_POWEROFF 177
 #define SYS_PRO81_LID_STATE 178 /* Signed-in desktop owner. 0 open, 1 closed, negative unavailable. */
+#define SYS_USB_VOLUME 179 /* Slot index, expected generation (0 to query). */
 #define SRV_POWEROFF_QUERY 0
 #define SRV_POWEROFF_REQUEST 1
 
@@ -491,6 +492,9 @@ struct srv_net_info {
 #define SRV_NET_LINK_UP 2u
 #define SRV_NET_LINK_FULL_DUPLEX 4u
 #define SRV_NET_LINK_DUPLEX_KNOWN 8u
+/* Active stack policy in srv_net_status_info, independent of carrier.
+ * Session-owned connections must retire all sockets before disconnect. */
+#define SRV_NET_LINK_CLIENT_ONLY 16u
 #define SRV_NET_ADAPTER_MAX 4
 #define SRV_NET_ADAPTER_ACTIVE 1u
 /* Boot-local IDs, not persistent device identities. Link is cached by drivers. */

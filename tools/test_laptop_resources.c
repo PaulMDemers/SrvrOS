@@ -3,6 +3,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <srvros/laptop_probe.h>
+#include <srvros/display_profile.h>
+static bool air61, air62_board;
+bool display_profile_is_air61(void) { return air61; }
+bool display_profile_is_air62_board(void) { return air62_board; }
 static void checksum(unsigned char *b,size_t n) { b[9]=0;unsigned char sum=0;for(size_t i=0;i<n;i++) sum+=b[i];b[9]=(unsigned char)-sum; }
 static void header(unsigned char *b,size_t n,const char *sig) { memcpy(b,sig,4);b[4]=n&255;b[5]=n>>8; }
 static void gas(unsigned char *b,unsigned port,unsigned width) { b[0]=1;b[1]=width;b[4]=port&255;b[5]=port>>8; }
@@ -30,12 +34,30 @@ int main(int argc,char **argv) {
     assert(!laptop_backlight_decode(0,0,3u<<30,(100u<<16)|101).mode);
     assert(!laptop_backlight_decode(0,0,UINT32_MAX,UINT32_MAX).mode);
     assert(!laptop_pro_display_match(0x0d26,0x8c4b,ec,sizeof(ec)));
+    air62_board = true;
+    assert(!laptop_air62_probe_match(0x0a26,0x9c43,0x011b106b,NULL,0));
+    air62_board = false;
+    air61 = true;
     assert(!laptop_air61_display_match(0x0a26,0x9c43,NULL,0));
     assert(!laptop_air61_display_match(0x0a26,0x9c43,ec,sizeof(ec)));
-    if(argc==3 && !strcmp(argv[2],"air61")) {
+    if(argc==3 && (!strcmp(argv[2],"air61") || !strcmp(argv[2],"air62"))) {
         size_t n;unsigned char *d=load(argv[1],"DSDT",&n);
         assert(laptop_air61_display_match(0x0a26,0x9c43,d,n));
         size_t en,fn;unsigned char *e=load(argv[1],"ECDT",&en),*f=load(argv[1],"FACP",&fn);
+        /* Replay the same tables under both SMBIOS identities. */
+        assert(!laptop_air62_probe_match(0x0a26,0x9c43,0x011b106b,d,n));
+        air61 = false;
+        assert(!laptop_air61_display_match(0x0a26,0x9c43,d,n));
+        assert(!laptop_air62_probe_match(0x0a26,0x9c43,0x011b106b,d,n));
+        air62_board = true;
+        assert(!laptop_air61_power_resources(0x0a26,0x9c43,d,n,e,en,f,fn));
+        assert(laptop_air62_probe_match(0x0a26,0x9c43,0x011b106b,d,n));
+        assert(!laptop_air62_probe_match(0x0a26,0x9c43,0x011a106b,d,n));
+        assert(!laptop_air62_probe_match(0x1626,0x9c43,0x011b106b,d,n));
+        assert(!laptop_air62_probe_match(0x0a26,0x9cc3,0x011b106b,d,n));
+        assert(!laptop_air62_probe_match(0x0a26,0x9c43,0x011b106b,d,n-1));
+        air62_board = false;
+        air61 = true;
         assert(laptop_air61_power_resources(0x0a26,0x9c43,d,n,e,en,f,fn));
         assert(!laptop_air61_power_resources(0x1626,0x9c43,d,n,e,en,f,fn));
         for(size_t z=0;z<fn;z++)assert(!laptop_air61_power_resources(0x0a26,0x9c43,d,n,e,en,f,z));
@@ -53,8 +75,11 @@ int main(int argc,char **argv) {
         assert(!laptop_air61_display_match(0x0a26,0x9cc3,d,n));
         assert(!laptop_air61_display_match(0x0a26,0x9c43,d,n-1));
         d[n-1]^=1;assert(!laptop_air61_display_match(0x0a26,0x9c43,d,n));
-        checksum(d,n);assert(!laptop_air61_display_match(0x0a26,0x9c43,d,n));free(d);
-        puts("laptop-resources: Air6,1 exact capture matches; siblings, truncation and modified firmware refused");
+        checksum(d,n);assert(!laptop_air61_display_match(0x0a26,0x9c43,d,n));
+        air61 = false;
+        air62_board = true;
+        assert(!laptop_air62_probe_match(0x0a26,0x9c43,0x011b106b,d,n));free(d);
+        puts("laptop-resources: shared Air6 firmware verified; separate model and subsystem gates passed");
     }
     if(argc==3 && !strcmp(argv[2],"pro")) {
         size_t n;unsigned char *d=load(argv[1],"DSDT",&n);
@@ -66,6 +91,16 @@ int main(int argc,char **argv) {
         d[n-1]^=1;assert(!laptop_pro_display_match(0x0d26,0x8c4b,d,n));
         checksum(d,n);assert(!laptop_pro_display_match(0x0d26,0x8c4b,d,n));free(d);
         puts("laptop-resources: Pro capture matches; wrong chipset, length and modified firmware refused");
+    }
+    if(argc==3 && !strcmp(argv[2],"pro121")) {
+        size_t n;unsigned char *d=load(argv[1],"DSDT",&n);
+        assert(laptop_pro121_firmware_match(0x162b,0x9cc3,d,n));
+        assert(!laptop_pro121_firmware_match(0x162b,0x9c43,d,n));
+        assert(!laptop_pro121_firmware_match(0x1626,0x9cc3,d,n));
+        assert(!laptop_pro121_firmware_match(0x162b,0x9cc3,d,n-1));
+        d[n-1]^=1;checksum(d,n);
+        assert(!laptop_pro121_firmware_match(0x162b,0x9cc3,d,n));free(d);
+        puts("laptop-resources: Pro12,1 captured SMC firmware identity and refusal gates verified");
     }
     if(argc==3 && !strcmp(argv[2],"pro81")) {
         size_t n;unsigned char *d=load(argv[1],"DSDT",&n);

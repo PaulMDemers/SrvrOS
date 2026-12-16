@@ -217,7 +217,15 @@ int main(int argc,char **argv) {
                 for(unsigned i=0;i<DESK_TRACE_LIMIT;i++)desk_record_gap(2,desk.last_latch);
                 assert(desk.exceptions==102+DESK_TRACE_LIMIT && desk.trace[0].request==2);
             }
-            display_present_release(7);
+            if (mode==DELAYED) {
+                unsigned before_stop=checkpoints;
+                assert(!display_present_end_terminal(7) && desk.active);
+                interrupts=false;held=true;
+                assert(!display_present_end_terminal(8) && desk.active);
+                assert(display_present_end_terminal(7) && !interrupts && held && root==0x2000);
+                assert(checkpoints==before_stop && !display_access_allowed());
+                held=false;interrupts=true;
+            } else display_present_release(7);
             assert(!live && !desk.active && !desk.bound && !switched_physical);
             assert(display_present_begin(7) && display_present_frame(7) && display_present_end(7));
             assert(!desk.longest && !desk.longest_us);

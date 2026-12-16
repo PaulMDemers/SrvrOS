@@ -25,7 +25,9 @@ class ProofTests(unittest.TestCase):
         self.assertTrue(check(fixture(0,(2,3)))['trim5_restored'])
     def test_every_receipt(self):
         good=fixture();parent=prior(good)
-        with patch('wifi_trim5_log.prior',return_value=parent):
+        # A Mock records each multi-megabyte log in call_args_list. This
+        # sweep only needs the validated parent, so discard each argument.
+        with patch('wifi_trim5_log.prior',new=lambda log: parent):
             for row in good.splitlines():
                 if not row.startswith('wifi-trim5'):continue
                 for replacement in ('',row+'\n'+row+'\n'):
@@ -36,7 +38,7 @@ class ProofTests(unittest.TestCase):
         for a,b in [('phase=13','phase=12'),('trim=68','trim=67'),('submitted=26','submitted=25'),('phase=15 failed=0','phase=15 failed=1'),('raw_fields_logged=0','raw_fields_logged=1'),('restored=1','restored=0'),('cc=13','cc=1'),('residue=1008','residue=0'),('ok=1','ok=0'),('value=0x0000000040000050','value=0x00000000ffffffff')]:
             # Mutate the new proof alone; original parent still validates independently.
             before,after=good.split(PROGRESS,1)
-            with patch('wifi_trim5_log.prior',return_value=parent):
+            with patch('wifi_trim5_log.prior',new=lambda log: parent):
                 with self.assertRaises(ValueError):check(before+PROGRESS+after.replace(a,b))
         with self.assertRaises(ValueError):check(good.replace(PROGRESS+'\n','').replace('wifi-held-progress:',PROGRESS+'\nwifi-held-progress:',1))
     def test_parent_not_optional(self):

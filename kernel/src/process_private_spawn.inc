@@ -69,7 +69,7 @@ static bool process_try_spawn_private_impl(const char *path,uint64_t argc,const 
     struct process_exec_view view={.node=vfs_lookup(storage)};
     reason=LAUNCH_TRACE_SOURCE;detail=1;if(!view.node)goto refused;
     detail=2;if(!(view.node->metadata.mode&0111))goto refused;
-    detail=3;if(!exfat_readonly_memory_view(view.node,&view.data,&view.size))goto refused;
+    detail=3;if(!fs_readonly_memory_view(view.node,&view.data,&view.size))goto refused;
     /* Same atomic-attempt bound and loader; larger images retain fallback. */
     const struct elf64_header *header=NULL;
     reason=LAUNCH_TRACE_ELF;detail=0;if(!validate_elf(view.data,view.size,&header))goto refused;

@@ -16,7 +16,7 @@ static int trim_model_printf(const char *format,...) {
 #undef printf
 #include <srvros/mt76_trim5.h>
 static struct mt76_trim5 outer,accepted;
-static bool combined,check_requests;static int trim_reply_length=16;
+static bool combined,check_requests,takeover;static int trim_reply_length=16;
 static bool trim_auth(void *p){
     struct fake *f=p;assert(mt76_trim5_owned(&outer));
     if(outer.phase==2){
@@ -66,6 +66,7 @@ static enum mt76_mcu_timing_status trim_run(struct fake *f,unsigned trim,unsigne
     const struct mt76_band_mac_io mac={f,trim_auth,trim_mac};
     const struct mt76_pa5_io pa={f,trim_auth,trim_direct,trim_exchange};
     const struct mt76_bbp5_io bbp={f,trim_auth,trim_direct};
+    if(takeover)return mt76_trim5_channel_takeover(&outer,0xfd11,0x1004,trim,lna,&rf,&mac,&pa,&bbp);
     return combined?mt76_trim5_channel_capture(&outer,0xfd11,0x1004,trim,lna,&rf,&mac,&pa,&bbp):mt76_trim5_capture(&outer,0xfd11,0x1004,trim,&rf);
 }
 static void trim_preflight(struct fake *f){
@@ -118,6 +119,22 @@ int main(int argc,char **argv){
     trim_reply_length=16;
     combined=true;f=(struct fake){0};trim_init(&f);check_requests=true;assert(trim_run(&f,0x44,12)==MT76_TIMING_OK && mt76_trim5_valid(&outer) && mt76_channel5_valid(&outer.channel));accepted=outer;check_requests=false;
     assert(f.calls==3767 && f.auth==3782 && f.selected_checks==2 && !f.rf[0][22] && mt76_trim5_operations(&outer)==3767);
+    f=(struct fake){0};trim_init(&f);f.rf[0][22]=0x44;
+    assert(trim_run(&f,0x44,12)==MT76_TIMING_REPLY && !outer.writes);
+    takeover=true;
+    for(unsigned value=0;value<256;value++){
+        f=(struct fake){0};trim_init(&f);f.rf[0][22]=value;
+        enum mt76_mcu_timing_status status=trim_run(&f,0x44,12);
+        if(value!=0x44){assert(status==MT76_TIMING_REPLY && !outer.writes && f.calls==4);continue;}
+        assert(status==MT76_TIMING_OK && mt76_trim5_normalized(&outer) && !mt76_trim5_valid(&outer));
+        assert(!outer.restored && outer.writes==2 && f.calls==3767 && !f.rf[0][22]);
+        for(unsigned q=0;q<5;q++){
+            outer.words[q][2]^=1;assert(!mt76_trim5_normalized(&outer));outer.words[q][2]^=1;
+        }
+        outer.retained=false;assert(!mt76_trim5_normalized(&outer) && !mt76_trim5_valid(&outer));
+    }
+    takeover=false;
+    puts("trim5 resident: PASS retained trim, exact replies, verified zero baseline and cold isolation");
     if(!quick){
         for(unsigned n=1;n<=3767;n++){f=(struct fake){.fail=n};trim_init(&f);assert(trim_run(&f,0x44,12)==MT76_TIMING_IO && !outer.complete && f.calls==n);assert(trim_run(&f,0x44,12)==MT76_TIMING_REFUSED);}
         for(unsigned n=1;n<=3782;n++){f=(struct fake){.deny=n};trim_init(&f);assert(trim_run(&f,0x44,12)==MT76_TIMING_CANCELLED && !outer.complete && f.auth==n);}

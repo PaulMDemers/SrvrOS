@@ -148,6 +148,8 @@ static void (*native_boundary_mmio_hook)(uint64_t,uint32_t);
 static void (*native_boundary_clock_hook)(void);
 static bool disable_auto,disable_wrong_slot,start_status_model;
 static struct xhci_device *control_model;
+static const uint8_t *mouse_descriptor;
+static unsigned mouse_protocol;
 static unsigned control_model_cc=1,control_model_stage=2;
 static uint32_t hub_model_status=3;
 static bool recovery_auto,recovery_bad_dequeue,recovery_wrong_slot,control_fail_clear;
@@ -241,7 +243,16 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         }
         uint64_t ptr=d->control_td[cc==1 || control_model_stage>=d->control_td_count?d->control_td_count-1u:control_model_stage];
         if(cc==6)context_write32(d->output_context,1,0,2);
-        if(d->hub_ports)for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=hub_model_status>>(i*8);
+        if(mouse_descriptor) {
+            if(request==USB_REQ_GET_DESCRIPTOR) {
+                assert(setup->parameter_low==0x22000681 && setup->parameter_high==(64u<<16));
+                memcpy(d->descriptor_buffer,mouse_descriptor,64);
+            } else {
+                assert(request==USB_REQ_SET_PROTOCOL && (setup->parameter_low&0xffff)==0x0b21);
+                assert(!setup->parameter_high);
+                mouse_protocol=setup->parameter_low>>16;
+            }
+        } else if(d->hub_ports)for(unsigned i=0;i<4;i++)d->descriptor_buffer[i]=hub_model_status>>(i*8);
         else {d->descriptor_buffer[0]=18;d->descriptor_buffer[1]=1;}
         xhci.event_ring[xhci.event_dequeue]=(struct xhci_trb){.parameter_low=(uint32_t)ptr,
             .parameter_high=ptr>>32,.status=cc<<24,
@@ -296,7 +307,10 @@ static void xhci_test_write32(uint64_t offset, uint32_t value) {
         assert(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL) && xhci.command_enqueue==index);
     }
     if (mode_device && offset==xhci.db_base+4 && value==1) {
-        if (!mode_doorbells) for (unsigned i=0;i<8;i++) mode_device->descriptor_buffer[i]=0x80+i;
+        if (mode_device->trackpad.report_type==4) {
+            if (!mode_doorbells) mode_device->descriptor_buffer[0]=2;
+            else assert(mode_device->descriptor_buffer[0]==2 && mode_device->descriptor_buffer[1]==1);
+        } else if (!mode_doorbells) for (unsigned i=0;i<8;i++) mode_device->descriptor_buffer[i]=0x80+i;
         else {
             assert(mode_device->descriptor_buffer[0]==1);
             for (unsigned i=1;i<8;i++) assert(mode_device->descriptor_buffer[i]==0x80+i);
@@ -446,7 +460,31 @@ static void reset_test(void) {
     xhci.page_size = 1;
 }
 
+static unsigned pro121_seen;
+static bool pro121_count_page(uint64_t pa,uint64_t n) {
+    assert(n==1 && pa>=(uint64_t)pool && pa<(uint64_t)pool+pool_used*PMM_FRAME_SIZE);
+    pro121_seen++;
+    return true;
+}
+static void test_pro121_pages(void) {
+    reset_test();
+    struct pci_device port={.device=20,.vendor_id=0x8086,.device_id=0x9cb1};
+    xhci.pci=&port;
+    xhci.controller_owned=xhci.operational=true;
+    xhci.hcs_params2=16u<<27;
+    assert(allocate_runtime_structures());
+    pro121_seen=0;
+    assert(pro121_xhci_pages(pro121_count_page) && pro121_seen==21);
+    xhci.devices[0].retired_interrupt_ring_phys=pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    xhci.devices[0].trackpad.buffer_phys=pmm_alloc_frame_tagged(PMM_FRAME_DMA);
+    pro121_seen=0;
+    assert(pro121_xhci_pages(pro121_count_page) && pro121_seen==23);
+    xhci.stopping=true;
+    assert(!pro121_xhci_pages(pro121_count_page));
+    reset_test();
+}
 static void test_scratchpads(void) {
+    test_pro121_pages();
     assert(required_scratchpads(0) == 0);
     assert(required_scratchpads(2u << 27) == 2);
     assert(required_scratchpads((1u << 21) | (3u << 27)) == 35);
@@ -732,7 +770,9 @@ void keyboard_inject_hid_report(const uint8_t report[8], struct keyboard_hid_sta
     if(!memcmp(report,(uint8_t[8]){0},8))keyboard_release_reports++;
 }
 void mouse_inject_event(int32_t x,int32_t y,uint8_t buttons) { (void)x;(void)y;(void)buttons; }
-void mouse_inject_usb(unsigned source,int32_t x,int32_t y,uint8_t buttons) {
+static int32_t last_usb_wx,last_usb_wy;
+void mouse_inject_usb(unsigned source,int32_t x,int32_t y,int32_t wx,int32_t wy,uint8_t buttons) {
+    last_usb_wx=wx;last_usb_wy=wy;
     usb_mouse_events++;last_usb_dx=x;last_usb_dy=y;last_usb_mouse=source;usb_mouse_buttons=buttons;
 }
 void mouse_cancel_usb(unsigned source) {last_usb_mouse=source;usb_mouse_buttons=0;usb_mouse_cancels++;}
@@ -1069,6 +1109,106 @@ static void test_storage_wait(void) {
     puts("xhci-storage-wait: PASS fast path, delayed completion/HID, wake, bounded deadline, no retry and refusal fallback");
 }
 
+static void test_pro121_trackpad(void) {
+    reset_test();
+    uint8_t descriptor[4096]={0},config=0;
+    FILE *file=fopen("tools/fixtures/apple-05ac-0273-config.bin","rb");
+    assert(file && fread(descriptor,1,sizeof(descriptor),file)==141);
+    fclose(file);
+    struct xhci_device d={.present=true,.slot_id=1,.vendor_id=0x05ac,.product_id=0x0273,
+        .speed=1,.device_bcd=0x0622,.descriptor_buffer=descriptor,
+        .descriptor_buffer_phys=(uintptr_t)descriptor};
+    assert(parse_hid_input_config(&d,141,&config));
+    assert(d.hid_boot_keyboard && d.interface_number==1 && d.interrupt_dci==5);
+    xhci_set_trackpad_capture(false);
+    assert(!parse_trackpad_config(&d,141));
+    xhci_set_trackpad_capture(true);
+    xhci_set_trackpad_pointer(true);
+    assert(!parse_trackpad_config(&d,141));
+    xhci_set_trackpad_gestures(true);
+    xhci_set_trackpad_pointer(false);
+    assert(!parse_trackpad_config(&d,141)); /* capture plus gestures */
+    xhci_set_trackpad_capture(false);
+    assert(!parse_trackpad_config(&d,141)); /* gestures without pointing */
+    xhci_set_trackpad_pointer(true);
+    assert(parse_trackpad_config(&d,141) && d.trackpad.report_type==4);
+    xhci_set_trackpad_gestures(false);
+    assert(parse_trackpad_config(&d,141) && d.trackpad.report_type==4);
+    xhci_set_trackpad_pointer(false);
+    xhci_set_trackpad_capture(true);
+    d.device_bcd++; assert(!parse_trackpad_config(&d,141)); d.device_bcd--;
+    d.product_id++; assert(!parse_trackpad_config(&d,141)); d.product_id--;
+    for(unsigned n=0;n<141;n++) assert(!parse_trackpad_config(&d,n));
+    descriptor[79]=0x82; assert(!parse_trackpad_config(&d,141)); descriptor[79]=0x83;
+    assert(parse_trackpad_config(&d,141));
+    assert(d.trackpad.report_type==4 && d.trackpad.dci==7 && d.trackpad.interval==1);
+    for(unsigned fail=0;fail<3;fail++) {
+        struct xhci_trb ring[64]={0},events[64]={0};
+        d.control_failed=d.control_pending=d.ep0_quarantined=false;
+        d.ep0_ring=ring; d.ep0_ring_phys=0x9000; d.ep0_enqueue=0; d.ep0_cycle=true;
+        xhci.db_base=0x1000; xhci.rt_base=0x2000; xhci.event_ring=events;
+        xhci.event_cycle=true; xhci.event_dequeue=0;
+        for(unsigned i=0;i<2;i++) events[i]=(struct xhci_trb){.parameter_low=0x9020+48*i,
+            .status=((fail==i+1)?6u:1u)<<24,.control=(32u<<10)|(1u<<24)|(1u<<16)|1};
+        mode_device=&d; mode_doorbells=0;
+        assert(enable_trackpad_mode(&d)==(fail==0));
+        assert(mode_doorbells==(fail==1?1u:2u));
+        assert(ring[0].parameter_low==0x030201a1 && ring[0].parameter_high==0x00020002);
+        if (fail!=1) assert(ring[3].parameter_low==0x03020921 && ring[3].parameter_high==0x00020002);
+        mode_device=NULL;
+    }
+    xhci_set_trackpad_capture(false);
+    /* Reproduce a Type 4 press, held movement and lift on the keyboard's sibling endpoint. */
+    reset_test();
+    xhci_set_trackpad_pointer(true);
+    struct xhci_trb ring[64]={0};
+    uint8_t data[APPLE_TRACKPAD_TYPE4_MAX]={0};
+    struct xhci_device *pad=&xhci.devices[0];
+    pad->present=true; pad->slot_id=1;
+    struct xhci_trackpad_endpoint *t=&pad->trackpad;
+    t->candidate=true; t->report_type=4; t->dci=7; t->ready=true;
+    t->ring=ring; t->ring_phys=0xb000; t->cycle=true;
+    t->buffer=data; t->buffer_phys=(uintptr_t)data;
+    submit_trackpad_poll(pad);
+    assert(t->pending && ring[0].status==526);
+    for (unsigned i=0;i<3;i++) {
+        if (i<2) { data[31]=1; data[50]=20+64*i; data[52]=100-32*i; data[64]=181; }
+        struct xhci_trb event={.parameter_low=(uint32_t)t->trb,.status=(13u<<24)|(526u-(i==2?46:76)),
+            .control=(32u<<10)|(1u<<24)|(7u<<16)};
+        dispatch_transfer_event(&event);
+        assert(last_pointer.buttons==(i<2));
+        if(i==1) assert(last_pointer.dx>0 && last_pointer.dy>0);
+    }
+    assert(t->reports==3 && t->pointer_motion==1 && t->pointer_buttons==2 && t->lifts==1);
+    /* Type 4 uses a 46-byte header and two prefixed 30-byte contacts.
+     * Identical motion must scroll only in the explicit gesture profile. */
+    for(unsigned gestures=0;gestures<2;gestures++) {
+        xhci_set_trackpad_gestures(gestures);
+        test_pointer_options=SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING;
+        unsigned before=pointer_injected,taps=tap_injected;
+        for (unsigned i=0;i<4;i++) {
+            if (i<3) {
+                data[50]=32; data[80]=128;
+                data[52]=data[82]=i==1?192:32;
+                data[64]=181; data[94]=94;
+            }
+            struct xhci_trb event={.parameter_low=(uint32_t)t->trb,
+                .status=(13u<<24)|(526u-(i==3?46:106)),.control=(32u<<10)|(1u<<24)|(7u<<16)};
+            dispatch_transfer_event(&event);
+            if(gestures && (i==1 || i==2)) {
+                assert(last_pointer.wheel_y==(i==1?10:-10));
+                assert(!last_pointer.dx && !last_pointer.dy && !last_pointer.buttons);
+            }
+        }
+        assert(pointer_injected==before+2*gestures && t->scroll_events==2*gestures);
+        assert(tap_injected==taps && !t->malformed && !t->errors);
+    }
+    test_pointer_options=0;
+    xhci_set_trackpad_gestures(false);
+    xhci_set_trackpad_pointer(false);
+    puts("pro121-trackpad: PASS mode gating, keyboard selection, Type 4 drag, lift and two-finger scroll");
+}
+
 static void test_pro_trackpad(const char *fixture) {
     reset_test();
     uint8_t descriptor[4096]={0},input[4096]={0},output[4096]={0};
@@ -1221,6 +1361,10 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
         buffer[54]=buffer[82]=10; buffer[42]=buffer[70]=160;
         e.parameter_low=(uint32_t)t->trb; dispatch_transfer_event(&e);
         assert(last_pointer.wheel_y==10 && !last_pointer.dx && !last_pointer.dy && t->scroll_events==1);
+        assert(t->scroll_positive==1 && !t->scroll_negative);
+        buffer[54]=buffer[82]=10; buffer[42]=buffer[70]=0;
+        e.parameter_low=(uint32_t)t->trb; dispatch_transfer_event(&e);
+        assert(last_pointer.wheel_y==-10 && !last_pointer.dx && !last_pointer.dy && t->scroll_events==2);
         buffer[23]=1; buffer[54]=10;
         e.parameter_low=(uint32_t)t->trb; e.status=(13u<<24)|(APPLE_TRACKPAD_REPORT_MAX-66);
         dispatch_transfer_event(&e); assert(last_pointer.buttons==1);
@@ -1244,6 +1388,7 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
         assert(t->drag_frames==3 && t->drag_rebases==2 && !t->drag_handoffs);
     }
     if(gestures) {
+        xhci_set_vertical_study(true);
         /* Full Apple reports complete one primary and one secondary tap. */
         e.parameter_low=(uint32_t)t->trb;e.status=(13u<<24)|(APPLE_TRACKPAD_REPORT_MAX-38);
         dispatch_transfer_event(&e);test_pointer_options=SRV_POINTER_TAPS;test_time_step=20000;
@@ -1257,7 +1402,9 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
             dispatch_transfer_event(&e);
             assert(tap_injected==before+1 && last_tap==contacts && !last_pointer.buttons && d->bulk_pending);
         }
-        assert(t->tap_primary==1 && t->tap_secondary==1);test_pointer_options=0;test_time_step=1000;
+        assert(t->pointer.vertical_study && t->tap_pending_frames==1);
+        xhci_set_vertical_study(false);
+        assert(!t->secondary_presses && t->tap_primary==1 && t->tap_secondary==1);test_pointer_options=0;test_time_step=1000;
         /* Physical secondary press survives one finger lifting, even with
          * tapping disabled, while bulk transport remains active. */
         buffer[23]=1;buffer[54]=buffer[82]=10;
@@ -1276,6 +1423,12 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     submit_trackpad_poll(d); assert(!t->pending); /* Error doesn't become a retry storm. */
     struct xhci_trackpad_capture capture;
     xhci_trackpad_snapshot(&capture);
+    assert(capture.vendor_id==0x05ac && capture.product_id==product &&
+           capture.device_bcd==0x0171 && capture.report_type==3);
+    assert(capture.tap_pending_frames==gestures && !capture.vertical_commits);
+    assert(capture.secondary_presses==gestures);
+    assert(capture.scroll_positive==gestures && capture.scroll_negative==gestures);
+    assert(capture.held_motion==(pointer ? (gestures ? 2u : 1u) : 0u));
     assert(capture.found && capture.max_contacts==2 && capture.lifts==(gestures?5u:1u) && capture.errors==1);
     assert(capture.tap_primary==(gestures?1u:0u) && capture.tap_secondary==(gestures?1u:0u));
     assert(capture.drag_frames==(gestures?4u:0u) && capture.drag_rebases==(gestures?3u:0u));
@@ -1286,6 +1439,8 @@ static void test_trackpad(const char *fixture,bool pointer,bool gestures,uint16_
     t->pointer.tap_rejections.max_travel[TAP_REJECT_MOVEMENT]=96;
     bool armed=t->pointer.tap_armed;
     xhci_trackpad_reset_capture(); xhci_trackpad_snapshot(&capture);
+    assert(!capture.tap_pending_frames && !capture.vertical_commits && !capture.typing_two_frames);
+    assert(!capture.secondary_presses && !capture.scroll_positive && !capture.scroll_negative);
     assert(t->pointer.tap_armed==armed);
     for(unsigned i=0;i<TAP_REJECT_COUNT;i++) {
         assert(!t->pointer.tap_rejections.count[i] && !t->pointer.tap_rejections.two_finger[i]);
@@ -3222,6 +3377,30 @@ static void test_wifi_txbe_direct(void) {
 }
 
 static void test_wifi_full_table(void){
+ for(unsigned fault=0;fault<12;fault++){
+  reset_test();
+  struct xhci_device *d=&xhci.devices[0];compact_fixture(d,2);
+  struct xhci_wifi_firmware *f=&d->firmware;
+  struct xhci_wifi_mcu *m=&f->mcu;
+  m->compact_active=false;m->compact_limit=2;m->compact[2]=(struct mt76_mcu_mac){0};m->compact_submitted[2]=0;
+  m->table_mode=m->table_active=m->clock_mode=true;
+  m->bbp.pbf=0x80c00;
+  f->home_resident=true;
+  m->clock=(struct mt76_clock_probe){.attempted=true,.complete=true,.reads=6,.pbf_before=0x80c00,.pbf_after=0x80c00};
+  if(fault==1)f->home_resident=false;
+  if(fault==2)m->clock.reads--;
+  if(fault==3)m->clock.write_attempted=true;
+  if(fault==4)m->clock_submitted=true;
+  if(fault==5)m->clock.written=true;
+  if(fault==6)m->clock.pbf_before=0x80000;
+  if(fault==7)m->clock.mac_after=4;
+  if(fault==8)m->clock.status_before=2;
+  if(fault==9)f->reset_seen=true;
+  if(fault==10)f->upload.attempted=true;
+  if(fault==11)f->chunk=1;
+  assert(wifi_table_owned(d)==!fault);
+ }
+ puts("xhci resident clock: PASS only a verified Air handoff can skip the table clock write");
  for(unsigned chunk=0;chunk<3;chunk++)for(unsigned fault=0;fault<27;fault++){
   reset_test();test_time=0;test_time_step=1000;
   struct xhci_trb out[64]={0},in[64]={0},events[64]={0};uint8_t tx[200]={0},rx[1024]={0},packet[200],reply[1024];
@@ -3726,7 +3905,7 @@ static void mac_board_fixture(struct xhci_device *d){
 
   m->mac_fixed_mode=m->mac_fixed_active=true;m->mac_fixed_submitted=32;
   m->mac_fixed=(struct mt76_mac_fixed){.attempted=true,.complete=true,.operations=32,.reads=28,.writes=4,.verified=4};
-  for(unsigned i=0;i<4;i++)m->mac_fixed.after[i]=mt76_mac_fixed_value(i);
+  for(unsigned i=0;i<4;i++){m->mac_fixed.before[i]=mt76_mac_fixed_initial(i);m->mac_fixed.after[i]=mt76_mac_fixed_value(i);}
   for(unsigned i=0;i<8;i++)m->mac_fixed.core[i]=0xf000f200;
   m->efuse_map_mode=m->efuse_map_active=true;m->efuse_map.attempted=true;
 
@@ -4232,7 +4411,88 @@ static void rf_bank5_fault(struct xhci_wifi_mcu *m,unsigned fault){
  if(fault==41)m->rf_table_active=false;
  if(fault==42)m->rf_table_mode=false;
 }
+static struct {
+ unsigned calls,writes,fail,change;
+ uint32_t values[11];
+} warm_idle;
+static const uint32_t warm_regs[]={0x208,0x238,0x1314,0x1318,0x131c,0x1320,0x1324,0x13d4,0x13d8,0x13dc,0x13b0};
+static const uint32_t warm_original[]={0x30,0xc00000,0x3d3d3f3f,0x3d3d3c3f,0x3f3f3c3f,0x3d3d3f3f,
+                                        0x3c3f,0x3c003c,0x3c3c003f,0x3c3c003c,0x2f2f0505};
+static const uint32_t warm_target[]={0x40000050,0xc00020,0,0,0,0,0,0,0,0,0x2f2f1b1b};
+static bool warm_transfer(struct xhci_device *d,bool write,uint32_t a,uint32_t *v){
+ assert(d==&xhci.devices[0]);
+ if(++warm_idle.calls==warm_idle.fail)return false;
+ unsigned i=0;while(i<11 && warm_regs[i]!=a)i++;
+ if(write){
+  assert(i<11 && i==warm_idle.writes && *v==warm_target[i] && warm_idle.values[i]==warm_original[i]);
+  warm_idle.values[i]=*v;warm_idle.writes++;
+ }else{
+  assert(i<11 || a==0x1004 || a==0x2000 || a==0x1200);
+  *v=i<11?warm_idle.values[i]:a==0x2000?0xf000f200:0;
+  if(warm_idle.calls==warm_idle.change)*v^=1;
+ }
+ return true;
+}
+static void warm_profile(struct xhci_device *d){
+ struct xhci_wifi_firmware *f=&d->firmware;struct xhci_wifi_mcu *m=&f->mcu;
+ f->home_resident=m->ant_init.resident=true;
+ f->home=(struct mt76_home_state){.step=8,.mcu=1,.usb=0xc00000,.wpdma=0x30};
+ m->rf_probe.value=m->rf_probe.words[2]=0x44;
+ m->mac_tail.values[1]=0x30;m->mac_tail.values[9]=0x2f2f0505;
+ for(unsigned i=0;i<8;i++)m->mac_tail.values[11+i]=warm_original[i+2];
+ const uint8_t prior[]={0x47,0x39,1};
+ for(unsigned i=0;i<3;i++)m->rf_table.values[4+i]=m->rf_table.words[48+i][2]=prior[i];
+ m->rf_table.equal=41;m->rf_table.mismatch_mask=0x70;
+}
+static struct xhci_device *warm_device(void){
+ reset_test();struct xhci_device *d=&xhci.devices[0];rf_bank5_fixture(d,0);
+ warm_profile(d);d->firmware.mcu.rf_bank5=(struct mt76_rf_table){0};
+ memset(&warm_idle,0,sizeof warm_idle);memcpy(warm_idle.values,warm_original,sizeof warm_original);
+ return d;
+}
 static void test_wifi_rf_bank5(void){
+ struct xhci_device *air=warm_device();
+ assert(!wifi_rf_bank5_owned(air) && wifi_home_restore_idle(air,warm_transfer));
+ assert(warm_idle.writes==11 && !memcmp(warm_idle.values,warm_target,sizeof warm_target));
+ assert(wifi_rf_bank5_owned(air) && !wifi_home_restore_idle(air,warm_transfer));
+ unsigned total=warm_idle.calls;assert(total==120);
+ /* RF0:6 was 0x39 in the traffic test and 0x3b at the next Home boot.
+  * Both RF0:5/7 pairs must still reject mixed or corrupt captures. */
+ for(unsigned mask=0;mask<4;mask++)for(unsigned bit=0;bit<8;bit++){
+  air=warm_device();
+  struct mt76_rf_table *t=&air->firmware.mcu.rf_table;
+  if(mask&1)t->values[4]=t->words[48][2]=0x48;
+  if(mask&2){t->values[6]=t->words[50][2]=0;t->equal=42;t->mismatch_mask=0x30;}
+  t->values[5]=t->words[49][2]=0x39^(1u<<bit);
+  bool expected=(mask==0 || mask==3) && bit>=1 && bit<=3;
+  assert(wifi_home_restore_idle(air,warm_transfer)==expected);
+  assert(wifi_rf_bank5_owned(air)==expected);
+  assert(warm_idle.calls==(expected?total:0));
+  if(expected)assert(warm_idle.writes==11 && !memcmp(warm_idle.values,warm_target,sizeof warm_target));
+ }
+ for(unsigned i=1;i<=total;i++){
+  air=warm_device();warm_idle.fail=i;
+  assert(!wifi_home_restore_idle(air,warm_transfer) && !wifi_rf_bank5_owned(air));
+  assert(!wifi_home_restore_idle(air,warm_transfer) && warm_idle.calls==i);
+  if(i>=23 && i<=103 && (i-23)%8==0)continue;
+  air=warm_device();warm_idle.change=i;
+  assert(!wifi_home_restore_idle(air,warm_transfer) && !wifi_rf_bank5_owned(air) && warm_idle.calls==i);
+ }
+ for(unsigned fault=1;fault<17;fault++){
+  struct xhci_device *d=warm_device();
+  struct xhci_wifi_firmware *f=&d->firmware;struct xhci_wifi_mcu *m=&f->mcu;
+  if(fault==1)f->home_resident=m->ant_init.resident=false;
+  if(fault==2)m->mac_tail.values[1]^=1;
+  if(fault==3)f->home.usb^=1;
+  if(fault==4)f->home.step=7;
+  if(fault==5)f->home.mcu=0;
+  if(fault==6)m->rf_probe.value=m->rf_probe.words[2]=0;
+  if(fault==7)m->mac_tail.values[9]^=1;
+  if(fault==8)m->rf_table.words[48][2]^=1;
+  if(fault>=9)m->mac_tail.values[11+fault-9]^=1;
+  assert(!wifi_home_restore_idle(d,warm_transfer) && !wifi_rf_bank5_owned(d) && !warm_idle.calls);
+ }
+ puts("xhci warm idle PASS matched Air profile, 120 transfer failures, all changed reads, no replay");
  for(unsigned op=0;op<952;op++)if(op%7==3){
   for(unsigned fault=0;fault<((op==3 || op==948)?46u:1u);fault++){
    reset_test();test_time=0;test_time_step=1000;struct xhci_trb out[64]={0},in[64]={0},events[64]={0};uint8_t tx[200]={0},rx[1024]={0},packet[16],reply[1024];
@@ -4487,6 +4747,111 @@ static void rf_g20_fixture(struct xhci_device *d,unsigned op){
  for(unsigned i=0;i<t->observed;i++){t->values[i]=mt76_rf_g20_value(i)^(i==5);if(i==5)t->mismatch_mask|=1ull<<i;else t->equal++;}
  for(unsigned j=0;j<ex;j++){unsigned i=j%19;t->words[j][0]=t->words[j][3]=0x4a000008|(mt76_rf_g20_sequence(j)<<16);t->words[j][1]=mt76_rf_g20_address(i);t->words[j][2]=j<19?mt76_rf_g20_value(i):t->values[i];}
  assert(mt76_rf_g20_admit(t,op));
+}
+/* First seven words from the Air. Model a retained high-band PA and
+ * channel table under the G-band selection, and separately the idle banks. */
+static const uint32_t channel_inherited[42]={
+ 0x50007,0x3e0002,1,0x63707400,0x89040000,0x45,0x44,
+ 0,64,64,3,64,64,170,64,64,32,0,0x36,0x55,0,0x21,0x32,0xeb,0x84,64,0,0,0,0,0,
+ 0x33,2,2,8,8,10,10,5,5,2,2};
+static const uint32_t channel_idle[42]={
+ 0,0,1,0x6c6c6c6c,0xc9540000,0,0,
+ 0,16,16,0,16,16,138,0,0,0,0,0,0,0,0,0,0,0,0,0,18,0,0,0};
+static struct {
+ unsigned calls,fail,commands,corrupt,writes,drift;
+ uint32_t values[42];
+ uint8_t tx[16],rx[1024];
+} warm_channel;
+static unsigned channel_index(uint32_t a){
+ for(unsigned i=0;i<42;i++)if(mt76_home_channel_address(i)==a)return i;
+ return 42;
+}
+static bool channel_usb(struct xhci_device *d,bool write,uint32_t a,uint32_t *v){
+ if(++warm_channel.calls==warm_channel.fail)return false;
+ unsigned i=channel_index(a);
+ if(i==42)return warm_transfer(d,write,a,v);
+ assert(i<5);
+ if(write){
+  assert(i!=2 && *v==channel_idle[i] && warm_channel.values[i]!=*v);
+  warm_channel.writes++;warm_channel.values[i]=*v;
+ }else *v=warm_channel.values[i];
+ return true;
+}
+static int channel_bulk(struct xhci_device *d,bool in,size_t length){
+ if(++warm_channel.calls==warm_channel.fail)return -1;
+ assert(d==&xhci.devices[0] && length==(in?1024:16));
+ if(in)return 16;
+ uint8_t *tx=warm_channel.tx,*rx=warm_channel.rx;
+ unsigned seq=(3+warm_channel.commands++)%15+1;
+ assert(tx[0]==8 && !tx[1] && (tx[2]&15)==seq && tx[3]==0x50);
+ assert((tx[2]>>4)==10 || (tx[2]>>4)==12);
+ for(unsigned j=9;j<16;j++)assert(!tx[j]);
+ uint32_t address=0;for(unsigned j=0;j<4;j++)address|=(uint32_t)tx[4+j]<<(8*j);
+ unsigned i=channel_index(address);assert(i>=5 && i<42);
+ if((tx[2]>>4)==12){
+  assert(tx[8]==channel_idle[i] && warm_channel.values[i]!=tx[8]);
+  warm_channel.writes++;warm_channel.values[i]=tx[8];
+ }else assert(tx[8]==0);
+ memcpy(rx,tx,16);rx[2]=seq;rx[3]=0x4a;rx[8]=warm_channel.values[i];memcpy(rx+12,rx,4);
+ if(warm_channel.corrupt)rx[warm_channel.corrupt-1]^=1;
+ if(warm_channel.commands==warm_channel.drift)rx[8]^=1;
+ return 16;
+}
+static struct xhci_device *channel_device(void){
+ reset_test();struct xhci_device *d=&xhci.devices[0];rf_g20_fixture(d,0);warm_profile(d);
+ struct xhci_wifi_mcu *m=&d->firmware.mcu;
+ m->home_baseline_attempted=m->home_baseline_complete=true;
+ m->home_baseline_writes=m->home_baseline_verified=11;
+ memset(&warm_idle,0,sizeof warm_idle);memcpy(warm_idle.values,warm_target,sizeof warm_target);
+ memset(&warm_channel,0,sizeof warm_channel);memcpy(warm_channel.values,channel_inherited,sizeof channel_inherited);
+ d->firmware.buffer=warm_channel.tx;m->buffer=warm_channel.rx;
+ memset(&wifi_5ghz_band,0,sizeof wifi_5ghz_band);wifi_5ghz_band.d=d;wifi_5ghz_band.active=true;
+ wifi_5ghz_band_requested=wifi_5ghz_prereq_requested=wifi_5ghz_channel_requested=wifi_a20_cycle_requested=true;
+ return d;
+}
+static void test_wifi_home_channel(void){
+ unsigned total=0;
+ for(unsigned variant=0;variant<4;variant++){
+  struct xhci_device *d=channel_device();
+  if(variant&1)memset(&warm_channel.values[19],0,5*sizeof(uint32_t));
+  if(variant&2)memset(&warm_channel.values[31],0,11*sizeof(uint32_t));
+  assert(wifi_home_restore_channel(d,channel_usb,channel_bulk));
+  struct xhci_home_channel *s=&d->firmware.mcu.home_channel;
+  assert(s->complete && s->sampled==42 && s->verified==42 && s->writes==warm_channel.writes);
+  assert(s->commands==74+3*(s->writes-4) && !memcmp(warm_channel.values,channel_idle,sizeof channel_idle));
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk));
+  if(!variant)total=warm_channel.calls;
+ }
+ for(unsigned i=0;i<42;i++){
+  struct xhci_device *d=channel_device();warm_channel.values[i]^=1;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !warm_channel.writes);
+ }
+ for(unsigned i=1;i<=16;i++){
+  struct xhci_device *d=channel_device();warm_channel.corrupt=i;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !warm_channel.writes);
+ }
+ for(unsigned i=38;i<=40;i++){
+  struct xhci_device *d=channel_device();warm_channel.drift=i;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && warm_channel.writes==(i!=38));
+ }
+ for(unsigned i=1;i<=total;i++){
+  struct xhci_device *d=channel_device();warm_channel.fail=i;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !d->firmware.mcu.home_channel.complete);
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && warm_channel.calls==i);
+ }
+ for(unsigned i=0;i<5;i++){
+  struct xhci_device *d=channel_device();
+  if(!i)d->firmware.home_resident=false;
+  if(i==1)d->firmware.mcu.home_baseline_verified--;
+  if(i==2)d->firmware.mcu.rf_vga_submitted--;
+  if(i==3)wifi_5ghz_band.state.attempted=true;
+  if(i==4)wifi_5ghz_band.active=false;
+  assert(!wifi_home_restore_channel(d,channel_usb,channel_bulk) && !warm_channel.calls);
+ }
+ memset(&wifi_5ghz_band,0,sizeof wifi_5ghz_band);
+ wifi_5ghz_band_requested=wifi_5ghz_prereq_requested=wifi_5ghz_channel_requested=wifi_a20_cycle_requested=false;
+ reset_test();
+ printf("xhci warm channel PASS 42 source mutations, four profiles, %u transfer failures, malformed replies, no replay\n",total);
 }
 static void rf_g20_fault(struct xhci_wifi_mcu *m,unsigned fault){
  if(fault==1)m->rf_g20_mode=false;
@@ -5819,6 +6184,45 @@ static void test_wifi_rf_state(void){
 }
 
 static void test_wifi_ant_init(void){
+ /* Air warm snapshot. Clock bits must survive both the write and the
+  * ownership checks leading into the initial RF read. */
+ reset_test();
+ {
+  struct xhci_device *d=&xhci.devices[0];rf_table_fixture(d,0);
+  struct xhci_wifi_mcu *m=&d->firmware.mcu;
+  uint32_t prior[]={0xff000013,0xe007c9,0x33ffef,0x6f008843,0x19};
+  uint32_t target[]={0xff000013,0xe007ff,0x33ffef,0x6f008843,0x19};
+  memcpy(m->ant_snapshot.values,prior,sizeof prior);
+  memcpy(m->ant_init.before,prior,sizeof prior);
+  memcpy(m->ant_init.after,target,sizeof target);
+  assert(!wifi_ant_ready(d));
+  d->firmware.home_resident=true;m->ant_init.resident=true;
+  assert(wifi_ant_ready(d) && wifi_rf_probe_owned(d) && wifi_rf_table_owned(d));
+  for(unsigned i=0;i<5;i++){
+   m->ant_init.after[i]^=1;assert(!wifi_rf_probe_owned(d));m->ant_init.after[i]^=1;
+   m->ant_init.before[i]^=1;assert(!wifi_rf_probe_owned(d));m->ant_init.before[i]^=1;
+  }
+  m->ant_init.after[1]=0xc007ff;assert(!wifi_rf_probe_owned(d));m->ant_init.after[1]=target[1];
+  for(unsigned i=0;i<256;i++){
+   m->rf_probe.value=m->rf_probe.words[2]=i;
+   assert(wifi_rf_table_owned(d)==(i==0 || i==0x44));
+  }
+  m->rf_probe.value=0x44;assert(!wifi_rf_table_owned(d));
+  m->rf_probe.words[2]=0x44;
+  wifi_frontend.d=d;wifi_frontend.state.values[41]=0x44;wifi_trim5.fields.trim=0x44;
+  assert(wifi_trim5_retained(d));
+  wifi_trim5.fields.trim=0x45;assert(!wifi_trim5_retained(d));wifi_trim5.fields.trim=0x44;
+  wifi_frontend.state.values[41]=0;assert(!wifi_trim5_retained(d));
+  wifi_frontend.d=NULL;wifi_trim5.fields.trim=0;
+  d->firmware.reset_seen=true;assert(!wifi_rf_table_owned(d));
+  d->firmware.reset_seen=false;d->firmware.home_resident=false;m->ant_init.resident=false;
+  for(unsigned i=0;i<5;i++){
+   m->ant_init.before[i]=m->ant_snapshot.values[i]=mt76_ant_init_initial(i);
+   m->ant_init.after[i]=mt76_ant_init_value(i);
+  }
+  assert(wifi_rf_probe_owned(d) && !wifi_rf_table_owned(d));
+ }
+
  for(unsigned target=0;target<5;target++)for(unsigned write=0;write<2;write++)for(unsigned fault=0;fault<34;fault++){
   reset_test();test_time=0;test_time_step=1000;struct xhci_trb ring[64]={0},events[64]={0};uint8_t buffer[4096]={0};
   struct xhci_device *d=&xhci.devices[0];antenna_ready_fixture(d);struct xhci_wifi_mcu *m=&d->firmware.mcu;
@@ -5968,7 +6372,7 @@ static void test_wifi_mac_private(void){
 
   m->mac_fixed_mode=m->mac_fixed_active=true;m->mac_fixed_submitted=32;
   m->mac_fixed=(struct mt76_mac_fixed){.attempted=true,.complete=true,.operations=32,.reads=28,.writes=4,.verified=4};
-  for(unsigned i=0;i<4;i++)m->mac_fixed.after[i]=mt76_mac_fixed_value(i);
+  for(unsigned i=0;i<4;i++){m->mac_fixed.before[i]=mt76_mac_fixed_initial(i);m->mac_fixed.after[i]=mt76_mac_fixed_value(i);}
   for(unsigned i=0;i<8;i++)m->mac_fixed.core[i]=0xf000f200;
   m->efuse_map_mode=m->efuse_map_active=true;m->efuse_map.attempted=true;
 
@@ -6075,7 +6479,7 @@ static void test_wifi_efuse_map(void){
 
   m->mac_fixed_mode=m->mac_fixed_active=true;m->mac_fixed_submitted=32;
   m->mac_fixed=(struct mt76_mac_fixed){.attempted=true,.complete=true,.operations=32,.reads=28,.writes=4,.verified=4};
-  for(unsigned i=0;i<4;i++)m->mac_fixed.after[i]=mt76_mac_fixed_value(i);
+  for(unsigned i=0;i<4;i++){m->mac_fixed.before[i]=mt76_mac_fixed_initial(i);m->mac_fixed.after[i]=mt76_mac_fixed_value(i);}
   for(unsigned i=0;i<8;i++)m->mac_fixed.core[i]=0xf000f200;
   m->efuse_map_mode=m->efuse_map_active=true;m->efuse_map.attempted=true;
   m->efuse_map_gate.phase=write?4:0;m->efuse_map_gate.control=0x8000a500;
@@ -6180,7 +6584,7 @@ static void test_wifi_mac_fixed(void){
 }
 
 static void test_wifi_mac_route(void){
- for(unsigned fault=0;fault<23;fault++){
+ for(unsigned warm=0;warm<2;warm++)for(unsigned fault=0;fault<(warm?29u:23u);fault++){
   reset_test();test_time=0;test_time_step=1000;
   struct xhci_trb out[64]={0},in[64]={0},events[64]={0};uint8_t tx[200]={0},rx[1024]={0},packet[200],reply[1024];
   struct xhci_device *d=&xhci.devices[0];compact_fixture(d,2);struct xhci_wifi_firmware *f=&d->firmware;struct xhci_wifi_mcu *m=&f->mcu;
@@ -6189,6 +6593,19 @@ static void test_wifi_mac_route(void){
   m->mac_route_mode=true;m->mac_route_active=true;
   m->mac_route=(struct mt76_mcu_mac){.attempted=true,.reads=4,.batches_attempted=1,.mac_before=0,.core_before=0xf000f200,.before={0x03ff0233,0x41040}};
 
+  if(warm){
+   f->home_resident=true;
+   m->bbp_after_mac_mode=m->mac_policy_validate=m->mac_fce_validate=true;
+   m->clock_submitted=false;
+   m->clock=(struct mt76_clock_probe){.attempted=true,.complete=true,.reads=6,.pbf_before=0x80c00,.pbf_after=0x80c00};
+   m->mac_route.before[0]=0x03ff0223;m->mac_route.before[1]=0x41201;
+   if(fault==23)f->home_resident=false;
+   if(fault==24)f->preparation.attempted=true;
+   if(fault==25)m->mac_route.before[0]=0x03ff0233;
+   if(fault==26)m->mac_route.before[1]=0x41040;
+   if(fault==27)m->mac_policy_validate=false;
+   if(fault==28)m->bbp_after_mac_mode=false;
+  }
   f->buffer=tx;f->buffer_phys=0x10000;f->ep=(struct xhci_bulk_endpoint){.ring=out,.ring_phys=0x9000,.cycle=true,.dci=16};
   m->buffer=rx;m->buffer_phys=0x20000;m->response=(struct xhci_bulk_endpoint){.ring=in,.ring_phys=0xb000,.cycle=true,.dci=11};
   xhci.db_base=0x1000;xhci.rt_base=0x2000;xhci.event_ring=events;xhci.event_cycle=true;
@@ -6230,7 +6647,7 @@ static void test_wifi_mac_route(void){
 }
 
 static void test_wifi_mac_policy(void){
- for(unsigned observe=0;observe<3;observe++)for(unsigned fault=0;fault<28;fault++){
+ for(unsigned observe=0;observe<4;observe++)for(unsigned fault=0;fault<(observe==3?33u:28u);fault++){
   reset_test();test_time=0;test_time_step=1000;
   struct xhci_trb out[64]={0},in[64]={0},events[64]={0};uint8_t tx[200]={0},rx[1024]={0},packet[200],reply[1024];
   struct xhci_device *d=&xhci.devices[0];compact_fixture(d,2);struct xhci_wifi_firmware *f=&d->firmware;struct xhci_wifi_mcu *m=&f->mcu;
@@ -6240,6 +6657,19 @@ static void test_wifi_mac_policy(void){
   m->mac_policy_observe=observe==1;m->mac_policy_validate=observe==2; m->mac_policy_mode=true;m->mac_policy_active=true;
   m->mac_policy=(struct mt76_mcu_mac){.attempted=true,.reads=6,.batches_attempted=1,.mac_before=0,.core_before=0xf000f200,.before={0x7f0020,0x10f0a90,0x4bb80407,7}};
 
+  if(observe==3){
+   f->home_resident=true;
+   m->bbp_after_mac_mode=m->mac_policy_validate=m->mac_fce_validate=true;
+   m->clock_submitted=false;
+   m->clock=(struct mt76_clock_probe){.attempted=true,.complete=true,.reads=6,.pbf_before=0x80c00,.pbf_after=0x80c00};
+   const uint32_t retained[]={0x7f1020,0xa2490,0x47d01f0f,3};
+   memcpy(m->mac_policy.before,retained,sizeof retained);
+   if(fault==28)f->home_resident=false;
+   if(fault==29)f->upload.attempted=true;
+   if(fault==30)m->mac_fce_validate=false;
+   if(fault==31)m->mac_policy_validate=false;
+   if(fault==32)f->reset_seen=true;
+  }
   f->buffer=tx;f->buffer_phys=0x10000;f->ep=(struct xhci_bulk_endpoint){.ring=out,.ring_phys=0x9000,.cycle=true,.dci=16};
   m->buffer=rx;m->buffer_phys=0x20000;m->response=(struct xhci_bulk_endpoint){.ring=in,.ring_phys=0xb000,.cycle=true,.dci=11};
   xhci.db_base=0x1000;xhci.rt_base=0x2000;xhci.event_ring=events;xhci.event_cycle=true;
@@ -6249,8 +6679,8 @@ static void test_wifi_mac_policy(void){
   if(fault==3)m->mac_raw_mode=true;
   if(fault==4)m->mac_snapshot_mode=true;
   if(fault==5)m->mac_policy_submitted=true;
-  if(fault==6)m->mac_policy.before[0]^=1;
-  if(fault==7)m->mac_policy.before[1]^=1;
+  if(fault==6)m->mac_policy.before[0]=observe==3?UINT32_MAX:(m->mac_policy.before[0]^1);
+  if(fault==7)m->mac_policy.before[1]=observe==3?UINT32_MAX:(m->mac_policy.before[1]^1);
   if(fault==8)m->mac_policy.mac_before=1;
   if(fault==9)m->mac_policy.core_before=0;
   if(fault==10)m->mac_policy.reads=3;
@@ -6266,8 +6696,8 @@ static void test_wifi_mac_policy(void){
   if(fault==20)m->clock.complete=false;
   if(fault==21)events[0].status=6u<<24;
   if(fault==22)events[1].status=6u<<24;
-  if(fault==23)m->mac_policy.before[2]^=1;
-  if(fault==24)m->mac_policy.before[3]^=1;
+  if(fault==23)m->mac_policy.before[2]=observe==3?UINT32_MAX:(m->mac_policy.before[2]^1);
+  if(fault==24)m->mac_policy.before[3]=observe==3?UINT32_MAX:(m->mac_policy.before[3]^1);
   if(fault==25)m->mac_route.complete=false;
   if(fault==26)m->mac_route_submitted=false;
   if(fault==27)m->mac_route_active=true;
@@ -8974,7 +9404,99 @@ static void complete_hid_report(struct xhci_device *d,unsigned actual) {
         .status=((actual<8?13u:1u)<<24)|(8-actual),.control=(32u<<10)|(1u<<24)|(3u<<16)};
     dispatch_transfer_event(&event);
 }
+static void test_relative_mouse_layout(void) {
+    /* Air7,2 external YSPRINGTECH 10c4:0005, interface 0. */
+    static const uint8_t config[] = {
+        9,2,34,0,1,1,0,0xa0,50, 9,4,0,0,1,3,1,2,0,
+        9,0x21,0x11,1,0,1,0x22,64,0, 7,5,0x81,3,8,0,10
+    };
+    static const uint8_t descriptor[] = {
+        0x05,1,0x09,2,0xa1,1,0x09,1,0xa1,0,0x05,9,0x19,1,0x29,5,
+        0x15,0,0x25,1,0x95,5,0x75,1,0x81,2,0x95,1,0x75,3,0x81,1,
+        0x05,1,0x09,0x30,0x09,0x31,0x16,1,0x80,0x26,0xff,0x7f,0x75,16,0x95,2,
+        0x81,6,0x09,0x38,0x15,0x81,0x25,0x7f,0x75,8,0x95,1,0x81,6,0xc0,0xc0
+    };
+    struct xhci_device *d=hid_report_fixture(1);
+    assert(hid_mouse_report_size(config,sizeof config,0)==sizeof descriptor);
+    assert(!hid_mouse_report_size(config,sizeof config,1));
+    assert(!hid_mouse_report_size(config,26,0));
+    for(unsigned i=0;i<sizeof descriptor;i++)
+        assert(!hid_mouse_parse(descriptor,i,8,&d->mouse_layout));
+    assert(!hid_mouse_parse(descriptor,sizeof descriptor,5,&d->mouse_layout));
+    uint8_t configuration=0;
+    memcpy(d->descriptor_buffer,config,sizeof config);
+    assert(parse_hid_input_config(d,sizeof config,&configuration) && d->hid_boot_mouse);
+    control_model=d;
+    mouse_descriptor=descriptor;
+    mouse_protocol=99;
+    assert(select_hid_protocol(d,sizeof config) && mouse_protocol==1);
+    mouse_descriptor=NULL;
+    control_model=NULL;
+    assert(d->mouse_layout.width==16 && d->mouse_layout.bytes==6 &&
+           d->mouse_layout.x==8 && d->mouse_layout.y==24);
+    const int32_t moves[][2]={{-1,0},{-1,0},{320,0},{0,-513},{0,513},{-32767,32767},{0,0}};
+    for(unsigned i=0;i<sizeof moves/sizeof moves[0];i++) {
+        uint16_t x=moves[i][0],y=moves[i][1];
+        uint8_t packet[6]={0x19,x,x>>8,y,y>>8,0xff};
+        memcpy(d->interrupt_buffer,packet,sizeof packet);
+        complete_hid_report(d,sizeof packet);
+        assert(last_usb_dx==moves[i][0] && last_usb_dy==moves[i][1] && usb_mouse_buttons==1);
+    }
+    assert(d->mouse_directions==15 && d->mouse_reports==7);
+    assert(d->mouse_layout.wheel.offset==40 && d->mouse_layout.wheel.width==8);
+    assert(last_usb_wy==48 && !last_usb_wx);
+    complete_hid_report(d,5);
+    assert(!usb_mouse_buttons && d->mouse_reports==7 && d->interrupt_pending);
+    /* Wheel-only input must scroll repeatedly without moving the cursor. */
+    const int steps[]={1,1,-2,0,127,-127};
+    for(unsigned i=0;i<sizeof steps/sizeof steps[0];i++) {
+        d->interrupt_buffer[5]=(uint8_t)steps[i];
+        complete_hid_report(d,6);
+        assert(!last_usb_dx && !last_usb_dy && !usb_mouse_buttons && !last_usb_wx);
+        assert(last_usb_wy==-48*steps[i]);
+    }
+    assert(d->wheel_directions==3);
+    /* One report ID, packed 12-bit axes and a trailing wheel. */
+    uint8_t packed[sizeof descriptor+2]={0x85,7};
+    memcpy(packed+2,descriptor,sizeof descriptor);
+    packed[2+45]=12;
+    assert(hid_mouse_parse(packed,sizeof packed,8,&d->mouse_layout));
+    uint8_t packet[]={7,2,0xff,0x1f,0x80,0};
+    memcpy(d->interrupt_buffer,packet,sizeof packet);
+    complete_hid_report(d,sizeof packet);
+    assert(last_usb_dx==-1 && last_usb_dy==-2047 && usb_mouse_buttons==2);
+    complete_hid_report(d,sizeof packet);
+    assert(d->mouse_reports==14 && !last_usb_wy);
+    /* A fourth byte can be an unrelated field. Decode only declared wheels. */
+    uint8_t other[sizeof descriptor+2];
+    memcpy(other,descriptor,50);
+    other[50]=0x05;other[51]=0x0c;
+    memcpy(other+52,descriptor+50,sizeof descriptor-50);
+    assert(hid_mouse_parse(other,sizeof other,8,&d->mouse_layout));
+    assert(!d->mouse_layout.wheel.width && !d->mouse_layout.pan.width);
+    uint8_t pan[sizeof other+1];
+    memcpy(pan,other,52);
+    pan[52]=0x0a;pan[53]=0x38;pan[54]=2;
+    memcpy(pan+55,other+54,sizeof other-54);
+    assert(hid_mouse_parse(pan,sizeof pan,8,&d->mouse_layout));
+    d->interrupt_buffer[5]=0xfe;
+    complete_hid_report(d,6);
+    assert(last_usb_wx==-96 && !last_usb_wy && !last_usb_dx && !last_usb_dy);
+    packed[2+49]=2; /* Absolute fields cannot feed relative motion. */
+    assert(!hid_mouse_parse(packed,sizeof packed,8,&d->mouse_layout));
+    d=hid_report_fixture(1);
+    memcpy(d->descriptor_buffer,config,sizeof config);
+    assert(parse_hid_input_config(d,sizeof config,&configuration));
+    control_model=d;
+    mouse_descriptor=packed+2;
+    assert(select_hid_protocol(d,sizeof config) && mouse_protocol==0 && !d->mouse_layout.bytes);
+    mouse_descriptor=NULL;
+    control_model=NULL;
+    puts("xhci-relative: PASS 10c4:0005 signed 16-bit axes, vertical wheel, AC Pan, no drift, packed 12-bit, ID and short input");
+}
+
 static void test_short_hid_recovery(void) {
+    test_relative_mouse_layout();
     for(unsigned kind=0;kind<3;kind++) {
         unsigned minimum=kind==0?8:kind==1?3:5;
         for(unsigned short_length=0;short_length<minimum;short_length++) {
@@ -9596,6 +10118,7 @@ int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"--rtl8188cu-identity")){test_rtl8188cu_probe();return 0;}
     if(argc==3 && !strcmp(argv[1],"--rtl8188cu-firmware")){test_rtl8188cu_firmware(argv[2]);return 0;}
     if(argc==4 && !strcmp(argv[1],"--rtl8188cu-passive")){test_rtl8188cu_passive(argv[2],argv[3]);return 0;}
+    if(argc==2 && !strcmp(argv[1],"--pro121-trackpad")){test_pro121_trackpad();return 0;}
     if(argc==2 && !strcmp(argv[1],"--uvc-adapter")){test_uvc_adapter();return 0;}
 #ifdef SRVROS_UVC_CAPTURE_HOST_TEST
     if(argc==4 && !strcmp(argv[1],"--uvc-capture")){test_uvc_capture(argv[2],argv[3]);return 0;}
@@ -9608,6 +10131,12 @@ int main(int argc, char **argv) {
         test_hub_changes();test_wifi_hub_path();test_start_reset_boundaries();test_backing_reclaim();test_retired_event_drain();
         test_network_retirement();test_interrupt_retirement();test_storage_retirement();test_device_record_lifetime();
         test_command_identity();test_removal_lifetime();test_control_failure();test_strict_control();test_strict_no_data();test_wifi_recovery();test_pa5_refusal();return 0;
+    }
+    if(argc==2 && !strcmp(argv[1],"--wifi-air-warm")){
+        test_wifi_firmware_control_guards();
+        test_wifi_mac_route();test_wifi_mac_policy();
+        test_wifi_ant_init();test_wifi_rf_bank5();test_wifi_home_channel();
+        return 0;
     }
     if(argc==2 && !strcmp(argv[1],"--wifi-trim5-refusal")){test_pa5_refusal();return 0;}
     if(argc==3 && !strcmp(argv[1],"--wifi-scan-batch-group")){batch_test_enabled=batch_test_group=true;batch_case=(unsigned)strtoul(argv[2],0,10);assert(batch_case<6);receive_test_only=scan_test_only=true;test_wifi_window();return 0;}
@@ -9685,6 +10214,7 @@ int main(int argc, char **argv) {
     test_wifi_rf_bank5();
     test_wifi_rf_bank6();
     test_wifi_rf_vga();
+    test_wifi_home_channel();
     test_wifi_rf_g20();
     test_wifi_rf_trim();
     test_wifi_rf_cal();
@@ -9783,6 +10313,7 @@ int main(int argc, char **argv) {
     test_keyboard_context(argv[1], 1, 5, 64);
     test_keyboard_context(argv[2], 0, 7, 10);
     test_pro_trackpad(argv[2]);
+    test_pro121_trackpad();
     test_trackpad(argv[1],false,false,0x0291);
     test_keyboard_context(argv[3],1,5,64);
     test_trackpad(argv[3],false,false,0x0290);

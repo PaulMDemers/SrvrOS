@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 #include <srvros/sync_timing.h>
 #include <srvros/commit_wait_timing.h>
 /* Ordinary scheduled worker: filesystem work uses the storage service gate. */
@@ -32,6 +33,7 @@ static unsigned stolen_progress_saves;
 static uint64_t due;
 static bool (*defer_snapshot)(void);
 static uint64_t deferred_checks;
+static unsigned defer_retries;
 static struct scheduler_wait_queue wake;
 static uint64_t lock(void) {
 #ifdef SRVROS_WORKSPACE_LOG_HOST_TEST
@@ -370,7 +372,7 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
     uint64_t written=prepared,verified=prepared;
     if(entered) {
         ok=workspace_active() && !process_has_open_vfs_prefix(path) &&
-            exfat_write_file(path,bytes,count);
+            fs_write_file(path,bytes,count);
         written=measured?timer_monotonic_us():0;
         const struct vfs_node *node=ok?vfs_lookup(path):NULL;
         const uint8_t *data=NULL;uint64_t length=0;
@@ -425,10 +427,20 @@ static void periodic_attempt(void) {
     /* On the Air the verified USB write can occupy the storage gate for
      * several refreshes. Coalesce while presenting, then save once after
      * motion subsides. No busy wait and no filesystem work on a retry. */
-    if (defer_snapshot && defer_snapshot() && start<=UINT64_MAX-10) {
+    /* A capture must still save during uninterrupted activity. Limit
+     * retries to four seconds without changing ordinary Home policy. */
+    bool bounded=defer_snapshot && snapshot_limit==BOOTLOG_LARGE_CAPTURE_CAPACITY;
+    if (defer_snapshot && (!bounded || defer_retries<40) &&
+        defer_snapshot() && start<=UINT64_MAX-10) {
+        if(bounded)defer_retries++;
         ++deferred_checks;
         due=start+10;
         return;
+    }
+    if(bounded) {
+        console_printf("workspace-present: retries=%u forced=%u\n",
+            (uint64_t)defer_retries,(uint64_t)(defer_retries==40));
+        defer_retries=0;
     }
     busy=true;
     healthy=periodic_save();
@@ -457,20 +469,20 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
     static const char parent[]="/work/srvros-work/Logs";
     /* Four log files plus room for reports/screenshots. Check before creating
      * a directory so a full node table cannot masquerade as a started session. */
-    if(!exfat_creation_capacity(parent,retain?64:32,8)) {
+    if(!fs_creation_capacity(parent,retain?64:32,8)) {
         directory[0]=0;healthy=false;
         end(flags);
         console_write("workspace-log: REFUSED insufficient file/directory slots; archive old logs in Ubuntu before testing\n");
         return false;
     }
-    bool ok=directory_exists(parent) || exfat_create_directory(parent);
+    bool ok=directory_exists(parent) || fs_create_directory(parent);
     uint64_t stamp=(uint64_t)timer_realtime_us();
     if((int64_t)stamp<0) stamp=timer_monotonic_us();
     unsigned at=copy(directory,parent);at+=copy(directory+at,"/session-");hex(directory+at,stamp,16);at+=16;directory[at++]='-';
     bool created=false;
     for(unsigned i=0;ok && i<256;i++) {
         hex(directory+at,i,2);
-        if(!vfs_lookup(directory)) { created=exfat_create_directory(directory);break; }
+        if(!vfs_lookup(directory)) { created=fs_create_directory(directory);break; }
     }
     end(flags);
     if(!ok || !created) { console_write("workspace-log: cannot create session directory\n");return false; }
@@ -482,7 +494,7 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
     if(!healthy) return false;
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
     defer_snapshot=recent_frame;
-    deferred_checks=0;
+    deferred_checks=0;defer_retries=0;
     enabled=started;due=periodic_deadline(capture_start,timer_ticks());scheduler_wake_all(&wake);
     if(!started) console_write("workspace-log: worker unavailable; boot/exit snapshots only\n");
     return started;
@@ -490,6 +502,9 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
 bool workspace_log_start(void) { return start(SRVROS_BOOTLOG_CAPACITY,false,false,NULL); }
 bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false,NULL); }
 bool workspace_log_start_large_capture(void) { return start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,NULL); }
+bool workspace_log_start_present_capture(bool (*recent_frame)(void)) {
+    return recent_frame && start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,recent_frame);
+}
 bool workspace_log_start_full_capture(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,false,NULL); }
 /* Sound is untimed. Once the initial snapshot is durable, retain a tail
  * even past the larger buffer's capacity. */
@@ -548,7 +563,7 @@ bool workspace_log_window_snapshot(void){
 static bool save_small_diagnostic(const char *name,const char *data,uint64_t length,uint64_t flags) {
  unsigned at=copy(path,directory);path[at++]='/';copy(path+at,name);
  bool ok=!process_has_open_vfs_prefix(path) &&
-   exfat_write_file(path,(const uint8_t *)data,length);
+   fs_write_file(path,(const uint8_t *)data,length);
  const struct vfs_node *node=ok?vfs_lookup(path):NULL;
  const uint8_t *actual=NULL;uint64_t bytes=0;
  ok=ok && node && vfs_read_all(node,&actual,&bytes) && bytes==length;
@@ -609,7 +624,7 @@ static uint8_t wait_payload[32768];
 static bool wait_write(const char *file) {
     uint64_t flags;if(!begin(&flags))return false;
     bool ok=!process_has_open_vfs_prefix(file) &&
-        exfat_write_file(file,wait_payload,sizeof(wait_payload));
+        fs_write_file(file,wait_payload,sizeof(wait_payload));
     const struct vfs_node *node=ok?vfs_lookup(file):NULL;
     const uint8_t *data=NULL;uint64_t length=0;
     ok=ok && node && vfs_read_all(node,&data,&length) && length==sizeof(wait_payload);

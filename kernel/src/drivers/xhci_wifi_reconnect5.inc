@@ -14,9 +14,11 @@ static bool wifi_http5_failed_detached(void);
 static unsigned wifi_reconnect5_closed_reason;
 static bool wifi_reconnect5_closed_state(void *owner,uint64_t epoch,const struct mt76_dma5 *dma,bool failed,bool paired){
  wifi_reconnect5_closed_reason=0;
- if(failed && !wifi_http5_failed_detached()){wifi_reconnect5_closed_reason=1;return false;}
+ if(failed && !(paired?wifi_desktop5_dhcp_closed(true):wifi_http5_failed_detached())){wifi_reconnect5_closed_reason=1;return false;}
  struct wifi_stream5_state *s=owner;
- if((s!=&wifi_stream5_slots[0] && s!=&wifi_stream5_slots[1])){wifi_reconnect5_closed_reason=2;return false;}
+ bool known=false;
+ for(unsigned i=0;i<WIFI_STREAM5_CONTEXTS;i++)if(s==&wifi_stream5_slots[i])known=true;
+ if(!known){wifi_reconnect5_closed_reason=2;return false;}
  if(s!=wifi_stream5_current){wifi_reconnect5_closed_reason=3;return false;}
  if(!s->connection_mode){wifi_reconnect5_closed_reason=4;return false;}
  if(!s->connection_closed){wifi_reconnect5_closed_reason=5;return false;}

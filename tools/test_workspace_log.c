@@ -45,11 +45,11 @@ void usb_storage_timing_end(struct usb_storage_timing *out) { assert(tracing);tr
 static struct item *find(const char *p) { for(unsigned i=0;i<count;i++) if(!strcmp(p,files[i].path)) return &files[i];return NULL; }
 static struct item *add(const char *p) { assert(count<64 && strlen(p)<160);struct item *f=&files[count++];strcpy(f->path,p);return f; }
 const struct vfs_node *vfs_lookup(const char *p) { assert(depth);struct item *f=find(p);return f?&f->node:NULL; }
-bool exfat_creation_capacity(const char *p,uint64_t f,uint64_t d) {
+bool fs_creation_capacity(const char *p,uint64_t f,uint64_t d) {
     assert(depth && !strcmp(p,"/work/srvros-work/Logs") && f==expected_capacity && d==8);return capacity_ok;
 }
-bool exfat_create_directory(const char *p) { assert(depth);if(find(p) || !io_ok) return false;add(p)->node.type=VFS_NODE_DIRECTORY;return true; }
-bool exfat_write_file(const char *p,const uint8_t *data,uint64_t n) {
+bool fs_create_directory(const char *p) { assert(depth);if(find(p) || !io_ok) return false;add(p)->node.type=VFS_NODE_DIRECTORY;return true; }
+bool fs_write_file(const char *p,const uint8_t *data,uint64_t n) {
     assert(depth && n<=snapshot_limit);writes++;ticks+=save_tick_delay;clock_us+=100+save_tick_delay*10000;if(!io_ok) return false;
     struct item *f=find(p);if(!f) f=add(p);f->node.type=VFS_NODE_FILE;f->node.size=n;memcpy(f->bytes,data,n);return true;
 }
@@ -432,6 +432,22 @@ count=0;snapshot_bytes=8;
     assert(writes==old_writes+1 && checkpoint==1 && due==ticks+1000);
     presenting=true;ticks=due;periodic_attempt();
     assert(workspace_log_stop() && writes==old_writes+2 && strstr(path,"exit.log"));
+    count=0;
+    assert(!workspace_log_start_present_capture(NULL));
+    assert(workspace_log_start_present_capture(recent_frame));
+    old_writes=writes;
+    for(unsigned i=0;i<40;i++) {
+        ticks=due;periodic_attempt();
+        assert(defer_retries==i+1 && due==ticks+10 && !busy && !checkpoint && writes==old_writes);
+    }
+    ticks=due;periodic_attempt();
+    assert(!defer_retries && writes==old_writes+1 && checkpoint==1 && due==ticks+1000);
+    ticks=due;periodic_attempt();
+    assert(defer_retries==1 && writes==old_writes+1);
+    presenting=false;ticks=due;periodic_attempt();
+    assert(!defer_retries && writes==old_writes+2 && checkpoint==2 && due==ticks+1000);
+    assert(workspace_log_stop() && writes==old_writes+3);
+    count=0;
     assert(workspace_log_start() && !defer_snapshot && !deferred_checks);
     ticks=due;periodic_attempt();
     assert(checkpoint==1 && workspace_log_stop());

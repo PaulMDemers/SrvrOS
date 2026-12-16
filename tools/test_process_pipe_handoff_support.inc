@@ -149,8 +149,8 @@ void console_printf(const char *s,...) {
     }
 }
 void console_write(const char *s) { (void)s;assert(!handoff_live); }
-bool exfat_write_file_mode(const char *p,const uint8_t *d,uint64_t n,uint64_t m) { (void)p;(void)d;(void)n;(void)m;abort(); }
-bool exfat_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) { (void)p;(void)d;(void)n;(void)r;abort(); }
+bool fs_write_file_mode(const char *p,const uint8_t *d,uint64_t n,uint64_t m) { (void)p;(void)d;(void)n;(void)m;abort(); }
+bool fs_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) { (void)p;(void)d;(void)n;(void)r;abort(); }
 void *kmalloc(size_t n) { assert(!handoff_live);handoff_allocations++;return malloc(n); }
 void kfree(void *p) {
     if(exec_success && p==mapped_image) {

@@ -80,7 +80,7 @@ static void sdxc_desktop_mount(void) {
             .used = true, .name = "sdxc0p1", .block_size = SDXC_BLOCK_BYTES,
             .block_count = length, .read = sdxc_desktop_read,
         };
-        sdxc_desktop.mounted = exfat_mount_boot_image(SRV_SDXC_PATH, &sdxc_desktop.partition);
+        sdxc_desktop.mounted = fs_mount_block(fs_driver_named("exfat"), SRV_SDXC_PATH, &sdxc_desktop.partition, FS_BOOT_IMAGE);
     }
     if (!sdxc_desktop.mounted) {
         block_forget(&sdxc_desktop.partition);
@@ -97,7 +97,7 @@ static void sdxc_desktop_mount(void) {
 }
 
 static bool sdxc_desktop_unmount(void) {
-    if (sdxc_desktop.mounted && !exfat_unmount(SRV_SDXC_PATH)) return false;
+    if (sdxc_desktop.mounted && !fs_unmount(SRV_SDXC_PATH)) return false;
     sdxc_desktop.mounted = false;
     block_forget(&sdxc_desktop.partition);
     sdxc_desktop.partition = (struct block_device){0};

@@ -1,7 +1,522 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-13 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-15 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## USB hot-plug and removable media
+
+Branch `device/macbookair7-2/usb-hotplug` starts from `c8f4ee4d8` and pairs
+SrvrApps `aaa09fe7f700710c5e982d4b8186644086b97d5c` with unchanged SrvrUI
+`4c05fc09c` and SrvrPorts `6c30b9a75`. The scope includes xHCI ownership,
+block retirement, exFAT, the volume syscall and Files. The Edimax radio
+keeps its own port and replacement policy. PR #590 remains independent.
+
+[QEMU checks](../testing.md#usb-hot-plug-and-files) passed 35 direct-port
+cycles with 105 attachments, 421 command completions and zero mismatches.
+Two downstream cycles and nested-hub keyboard replacement passed. Files
+created a folder, ejected the drive, reopened the folder listing on a new
+insertion and returned Home on unexpected removal. The disk checked clean.
+Interrupting a read returned an error. Interrupting a separate write left
+the scratch disk read-only at the next mount. Unformatted media was unchanged.
+Host checks passed xHCI, keyboard, Files, file service, USB storage, claims,
+exFAT retirement, failed flush, stale eject and 128 descriptor reuse cycles.
+
+The physical return for `162048191c65518a` (source `e96c6fcd7`) verified
+five archived hashes and one completed Home session. The exit snapshot
+retained a safe eject of `/usb2`, 54 keyboard reports and 1,445 mouse
+reports. It is a bounded tail and does not establish two complete cycles.
+The operator confirmed storage and keyboard operation. The mouse moved
+horizontally and drifted upward. Motion is not accepted. The follow-up on
+this branch covers relative HID report decoding, axis validation and
+retaining summary counts when the session log rolls over.
+
+Ubuntu identified the external mouse as YSPRINGTECH `10c4:0005`. Its
+64-byte HID descriptor specifies buttons, two little-endian signed 16-bit
+deltas and a wheel. Reading the high byte of X as Y would move the pointer
+up one step for each small leftward movement. The new xHCI path selects
+report protocol for a supported relative mouse layout. Unsupported boot
+mouse layouts retain boot protocol. The model uses the captured configuration
+and report descriptors with synthetic motion. It passed signed 16-bit
+motion without cross-axis drift, packed 12-bit motion with a report ID,
+truncated input rejection and boot fallback. QEMU confirmed all four
+directions over three direct and two hub connections using an 8-bit mouse.
+The physical retest on `d17de93064cc2c06` (source `74a46221a`) verified
+five archived hashes, one clean Home exit and safe ejection of both
+insertions. The operator confirmed correct flash drive and pointer operation.
+The mouse remained attached through exit. The earlier two-cycle input
+checklist was incomplete. The USB mouse driver now maps signed
+Wheel and AC Pan fields to the existing 48-pixel desktop step, with positive
+viewport coordinates right and down. Boot fallback retains motion and
+buttons only. For a wheel check leave the mouse attached, open SrvrOS Help,
+choose Keyboard shortcuts in Topics and scroll the document down and up.
+Check the wheel receipt and Help offsets in the saved exit log alongside
+the operator's observations. The captured mouse fixture passed signed
+wheel and stationary input tests. QEMU passed both wheel directions over
+three direct and two downstream connections. Help scrolled 0, 48, 96,
+48 and 0 pixels before and after mouse replacement. The two final screen
+captures matched the initial capture byte for byte.
+
+Release `c7f76189dea11e04` (source `d78e24ddb`) passed two Home sessions
+on each Q35 boot path. On the Air, all five archived hashes matched and
+Home exited cleanly. The mouse on port 1 reported both directions on its
+8-bit wheel. The operator confirmed good scrolling in both Text and
+Settings, including comfortable movement in both directions with the
+pointer stationary in Settings. This accepts vertical wheel input
+on the Air with the YSPRINGTECH mouse. The automated Help check remains
+incomplete for this boot because the session did not record the Keyboard
+shortcuts page or its offsets.
+
+Separate QEMU checks used the Devices page in Settings and a 200-line
+document in Text. One notch moved each viewport 48 pixels. Reversing
+the wheel restored the original pixels in both sampled content areas.
+
+Use the ordinary desktop release without
+an Edimax package and the additional `--usb-hotplug` release check. Leave
+the workspace attached. In the other port browse a backed-up exFAT spare,
+eject and wait for **Safe to remove**. Repeat. Next test an external keyboard
+by typing in Text. Move the mouse left, right, up and down independently,
+then drag a window in a circle. Unplug each device after use and repeat.
+The removal receipts count accepted reports without logging keys or motion.
+Save the session with Control + Option + Escape and reboot after the log saves.
+
+## Edimax USB Wi-Fi on Air Home
+
+Branch `device/macbookair7-2/edimax-home` starts at `f5ddb4e9a`. On the
+reference Air, Ubuntu reports a directly attached Edimax `7392:a711`
+revision `0100` at high speed on root port 1 and the workspace on port 2.
+The installed firmware and upstream license match the package pins.
+This branch reuses the [native MT7610 provider](../usb-wifi.md) and the
+ordinary Home display lifetime. The Pro's multi-adapter selection in PR 590
+remains separate.
+
+The directly attached Edimax passed two Settings cycles after both a
+[cold start](#cold-acceptance-and-warm-mac-initialization) and a
+[warm restart from Ubuntu](#warm-wpa2-and-reconnect). Ordinary Home also
+[reconnected automatically](#live-edimax-removal-and-automatic-recovery)
+after removal on the second connection and reinsertion on the same port.
+These results cover the packaged Air Home image on channel 161 with a session-only
+password. The internal radio and other networks remain unverified.
+
+### First physical Wi-Fi connection
+
+Release `77eba932aa0484a7` from `a4eefefb6` used Apps `c2cc1dc`, UI
+`4c05fc0` and Ports `6c30b9a`. The warm session `0006628d2d33946e-00`
+read MCU status 1 and correctly refused cold upload. The identical image
+after shutdown and adapter power removal produced session
+`0006628d4820201a-00`. All six firmware chunks transferred. Settings
+queued Connect and Disconnect for generation 1. WPA2, DHCP, gateway
+ping and DNS succeeded. The provider completed 11 submissions with no
+pending request or provider fault and retired safely. The display retired
+969 presentations including handback for 968 frames. Ubuntu returned with
+the previous recovery payload intact and no pending one-shot.
+
+The operator stopped after one cycle on this release. A later build
+demonstrated [reconnect](#first-physical-reconnect).
+
+### Connect failure after Ubuntu restart
+
+Release `df4286b0e2b33ec3` from `0da14053b` added startup with an already
+running MCU and offline Home notices. Sessions `0006628ec59577d9-00` and
+`0006628ec942f12a-00` both saved a startup snapshot with the Edimax detected.
+The operator saw the console after clicking Connect and manually reset each
+time. Neither session saved an exit snapshot. The firmware mode, failing
+connection step, teardown and display handback remain unknown. Ubuntu
+returned with recovery `ae7b5048c0683033` intact and no pending one-shot.
+
+The host model reproduced the stop after an authentication timeout, an
+authentication rejection, a missing third WPA2 message and a rejected third
+message. In all four cases both endpoints had stopped and the original
+adapter state was restored. The new [cleanup path](../usb-wifi.md) returned
+each case to offline Home with a failed connection. The model also verified
+second-connection failure and retained USB ownership after a failed outer
+restore. These cases do not identify the cause of either physical stop.
+
+### Warm clock and stop screen
+
+Release `e6f460555036c72e` from `449813078` produced two sessions.
+In `0006628f3a13dd6a-00`, the resident MCU passed startup and replied to
+the native commands with zero firmware chunks uploaded. Radio reset and
+the first two initialization batches completed. The clock check refused
+PBF `0x80c00` at read 3 without writing. The cold boot had changed
+`0x80000` to exactly that value. Home opened offline and released the
+display after 483 frames. No Settings connection was attempted there.
+
+The operator reached Settings on `0006628f3cfaf899-00` and saw the console
+after Connect. The photographed session and timestamp (8,685,109 µs) match
+the final line of that session's boot snapshot. There is no exit snapshot.
+The photo shows the previous contents of the firmware surface. It cannot
+identify the firmware mode, failing protocol step or USB retirement state.
+
+The new path accepts an already enabled PBF clock only in the verified
+Air resident startup path. It reads back the clock independently and
+rechecks the idle MAC. On a terminal USB hold, the Air ends presentation
+without scheduling device callbacks, closes the display lease and checks
+console access before drawing the cached diagnostics. A failed handback
+still forbids drawing. The USB owner remains held.
+
+### First physical reconnect
+
+Release `ad9d6eb0e1b14c5d` from `90a7e2209` produced two sessions. The
+operator saw a console stop on `0006628f893c23a9-00`. Only the initial
+snapshot survived. It confirms USB detection but cannot establish the
+firmware mode or the cause of the stop.
+
+Session `0006628f8cb60a6c-00` uploaded all six firmware chunks from cold.
+Settings connected twice in one Home session. Both epochs completed WPA2,
+DHCP, gateway ping and DNS. All 19 submissions completed with no reported
+provider or DMA faults. Both epochs sent Leave and erased keys. The
+operator clicked Disconnect twice. Only the first command appears in the
+log. Home exit closed the second connection and released the display
+after 970 frames. This run established reconnect only.
+
+For the attended Home launch, `deskd` records up to 32 button presses,
+releases or cancellations delivered to Settings, with focus and tick.
+No pointer positions, keyboard input or packet contents are included.
+These records establish delivery to a window. A `wifi-ui-command` record
+is still required to establish a Settings action.
+
+### Handling a failed address request
+
+The host model reproduced a separate USB hold by withholding DHCP ACK
+after successful WPA2. The old path finished the network probe without
+disconnecting its scope. This is a possible failure mode on the Air.
+There is no physical evidence identifying the console stop as DHCP.
+
+Home can retry a settled DHCP Request once after 250 ms within the
+existing two-second budget. A timeout, polling limit or server NAK can
+close a worker-free scope after transport and ownership checks. The
+driver still requires Leave, key erasure, endpoint restoration, DMA
+retirement, provider detach and parent restoration. This ends the
+attempt with Connection failed. It never counts as a completed cycle
+or authorizes another attachment. If the driver retains USB, the stop
+screen reports firmware mode and the last connection stage from memory.
+
+### Cold acceptance and warm MAC initialization
+
+Release `d85f6363098bf24e` from `d37f0961d` produced three sessions.
+
+- On `000662a06b2bb07f-00`, the resident MCU replied without reset or
+  upload. The radio reset, retained packet-buffer clock and baseband
+  readiness checks passed. The MAC routing step refused before submission.
+  Registers `0x080c` and `0x0230` already read `0x03ff0223` and
+  `0x00041201`. These are the exact readbacks from a cold initialization.
+  Offline Home returned after 796 frames. No Wi-Fi command was issued.
+- The operator powered off `000662a06dce98eb-00` manually. Only the boot
+  snapshot survived. The firmware mode and connection result are unknown.
+- On `000662a07026913b-00`, the cold upload completed all six chunks.
+  Settings issued both Connect and both Disconnect commands. Both epochs
+  completed WPA2, DHCP, gateway ping and DNS. All ten submissions completed,
+  both key sets were erased and the provider retired. Native display
+  handback followed 493 frames. Ubuntu recovered with no pending one-shot
+  and recovery `ae7b5048c0683033` intact.
+
+Release `e73759f50439938d` from `2d6afde65` reached the next command
+in session `000662a0ac71bfde-00`. With the adapter attached, the resident
+MCU and retained clock checks passed. Sequence 6 acknowledged both
+retained routing registers and read them back unchanged. Sequence 7
+stopped before submission. TX timeout at `0x1348` read `0xa2490` and
+auto-response at `0x1404` read `0x3`. The cold post-write values were
+`0xa2090` and `0x13`. The driver never published a provider, consistent
+with no adapter in the UI. Offline Home returned after 758 frames.
+
+Release `26c23880490c1c1a` from `1dab0dd23` completed all ten MAC
+commands, including the seven runtime groups, on warm session
+`000662a0fd0ea8bd-00`. All 32 readbacks matched. Fixed MAC setup,
+address programming and board setup passed. The antenna snapshot read
+`0xff000013` at `0x80` and `0x00e007c9` at `0x20`. The other three
+registers matched the configured state. The snapshot gate refused
+before any antenna EFUSE transfer or antenna write. Offline Home
+returned after 616 frames. Ubuntu recovered with no one-shot pending
+and recovery `ae7b5048c0683033` intact.
+
+Release `89f91f8c5824528b` from `13441c376` passed all five antenna
+readbacks in session `000662a14826c0bb-00`. The clock request survived
+and `0x20` changed from `0x00e007c9` to `0x00e007ff`. The RF probe
+confirmed trim `0x44`. The MCU acknowledged all 44 central writes.
+RF bank 0 registers 5 through 7 read `47 39 01` in hex, where a cold
+boot read three zeros. All other words matched. Bank 5 stopped before
+the first transfer. The earlier MAC snapshot also showed inherited
+transmit level control `0x2f2f0505` and nonzero per-rate power settings.
+No connection request reached the driver. Offline Home handed back
+after 669 frames. Ubuntu recovered with no pending one-shot and
+`ae7b5048c0683033` intact.
+
+### Warm reset and Ubuntu return
+
+Release `3b985facb5f2a7fe` from `6b6a7d01d` completed the automatic
+log save and return on session `000662a1e2e35285-00`. Both WLAN reset
+edges completed. The clock, ASIC and MAC identity checks passed. Step
+55 stopped on `MAC_SYS_CTRL=0x7003` before the first post-reset MCU read.
+The old log's `mcu_after=0` was an unfilled field. No firmware upload,
+discovery, Connect or desktop session followed. Recovery
+`ae7b5048c0683033` remained installed and the one-shot was consumed.
+
+On that first Ubuntu return, USB found the Edimax and read both chip IDs.
+The driver then logged 682 vendor request timeouts and failed to probe
+with error -110. After a USB disconnect and reattachment Ubuntu created
+the wireless interface. The next Ubuntu boot also bound normally. Count
+this as a failed handback even though SrvrOS saved both snapshots.
+Whether the unfinished reset caused the Linux timeouts remains unproven.
+
+Release `fdc864f068a3d954` from `6ead2c25e` saved both snapshots for
+automatic session `000662a2cd67a94d-00`. It verified the transition from
+`0x7003` to `0x20` and measured MCU status 1. The radio reset completed
+but the first MCU exchange sent 16 bytes and got no completion. No clock
+record, provider or connection followed. On return Ubuntu had five
+timeouts, one disconnect and a failed probe. It registered Wi-Fi after
+reattachment. The login checker correctly rejected this run. Recovery
+`ae7b5048c0683033` remained installed.
+
+Release `f81779533b376d8c` from `e9cc39cd7` saved boot and exit snapshots
+for automatic session `000662a31ad4e267-00`. The resident MCU replied
+without a WLAN or RF reset. All 11 idle words were written and verified.
+The RF bank 5, bank 6 and VGA tables completed. The 49 read-only band
+operations measured `50007 3e0002 1 63707400 89040000 45 44` (hex).
+Selection stopped in phase 1 before the first band write. No network row
+or connection followed. Ubuntu bound the Edimax on the first attempt,
+with no probe failure, disconnect or timeout. Recovery `ae7b5048c0683033`
+remained installed.
+
+### First warm discovery and clean Ubuntu return
+
+Release `eddc1bbce0f929ef` from `1498ec2b8` passed the [automatic
+warm discovery check](../usb-wifi.md) in session `000662a39a97ab81-00`.
+The Edimax stayed powered through restart. SrvrOS reused the running
+firmware and verified the eleven idle settings. The 42-word inventory
+matched the retained high-band and external PA groups. The driver
+changed 34 words, verified all 42 and issued 164 MCU commands.
+The subsequent 2,507-operation band transaction selected channel 161
+and restored the original settings. The adapter associated, received
+the first EAPOL message and left without installing keys or sending
+an EAPOL response. The Settings provider published a selectable row.
+The run closed safely without opening Home or making a data connection.
+
+Ubuntu registered the Edimax on its first attempt with zero USB
+disconnects and zero vendor timeouts. Both log snapshots matched the
+release. Recovery `ae7b5048c0683033` remained installed and the GRUB
+one-shot was clear. This proves discovery and return on this Air.
+The automatic profile exits before a user can connect.
+
+### Warm WPA2 and reconnect
+
+Release `6b68a05e7d5a51d5` from `14b0d4512` passed on the reference
+MacBookAir7,2 in session `000662a3d38ba56f-00` on 2026-12-14. The
+matched revisions were Apps `c2cc1dc`, UI `4c05fc0` and Ports `6c30b9a`.
+Both Q35 boot paths passed on this image before the physical restart.
+The Air reused the live MCU without a WLAN, RF or loader reset.
+All 11 idle words and 42 channel settings verified after 34 channel
+writes. Channel selection and restoration completed all 2,507 operations.
+
+| Settings cycle | Network checks | Disconnect and cleanup |
+| --- | --- | --- |
+| First, epoch 1 | Four WPA2 handshake messages, DHCP, gateway ping and DNS passed | Explicit Disconnect, keys erased, 5 of 5 cumulative submissions complete |
+| Reconnect, epoch 2 | Fresh WPA2 handshake, DHCP, gateway ping and DNS passed | Explicit Disconnect, keys erased, 10 of 10 cumulative submissions complete |
+
+The first connection retired before the second Connect. Both queues
+closed with zero pending requests, drops or provider faults. The provider
+retired and Home returned normally. The display retired 607 presentations
+for 606 frames including handback, with no fallback or fault. All five
+archived file hashes verified. Ubuntu registered the Edimax on its first
+attempt with zero timeouts or USB disconnects. No further one-shot was
+pending and recovery `ae7b5048c0683033` remained installed.
+
+### HTTP, workspace files and same-port replug
+
+Release `017c01a05774664c` from `d377ccdf3` passed on the reference
+Air in session `000662a455460f25-00`. The test used the native desktop
+Wi-Fi provider with a client in init. It ran outside Home, starting with
+the Edimax firmware resident after Ubuntu. Seven HTTP requests to
+`example.com` returned 200 over 31.18 seconds. Each request used a new
+connection and included a 4096-byte workspace write, close, reopen and
+readback before the client read the response.
+
+The driver retired the first connection before prompting for removal.
+After removal it disabled slot 1 on root port 1. Reinsertion on that
+port produced slot 9. The driver loaded firmware for that slot and
+published a new owner and generation. Both connections passed WPA2,
+DHCP, gateway ping and DNS. The eighth request returned 200 with another
+successful file check. Both disconnects completed with keys erased.
+The provider completed all 78 submissions with no pending requests,
+drops or provider faults. All 1,381 borrowed USB buffers were returned.
+
+The checkpoint held 2,215,496 bytes and the exit log continued at that
+offset for another 2,047,509 bytes. All 14 archived hashes and eight
+file patterns verified after reboot. Ubuntu registered the adapter on
+the first probe with zero disconnects or timeouts. Recovery
+`ae7b5048c0683033` remained installed and the one-shot selection cleared.
+
+Add `--air-edimax-replug` to the firmware staging command below. Check both
+Q35 boot paths on that release. Each must take the no-adapter exit without
+a password prompt, save the log, unmount and reboot. On the Air leave AC
+and both devices connected. Enter the network password once at the hidden
+prompt. Empty Return skips the test. Wait for the full-screen heading
+**UNPLUG EDIMAX NOW** after the first disconnect. Remove only the Edimax,
+wait five seconds and reconnect it to the same port within two minutes.
+Leave the workspace attached throughout. Sign in to Ubuntu after the
+automatic return. Photograph a stop screen before restarting.
+
+Run `python3 tools/air_http_report.py SESSION RELEASE` on the collected
+session directory to check both log segments and all eight saved files.
+The [workload and acceptance checks](../usb-wifi.md#air-http-and-file-test)
+cover one orderly adapter replacement. The separate tests below cover
+removal during an active connection.
+
+### Live Edimax removal and automatic recovery
+
+Both the live traffic trial and ordinary Home passed on this Air.
+Both used the same direct port, firmware package and session key as the
+warm test.
+The driver replaces the xHCI Wi-Fi owner and network worker. The existing
+Settings client already refreshes the provider when an owner goes stale.
+
+Release `5778d3c38509592a` from `5bb39671a` returned early in session
+`000662a4e9af9c66-00`. The running firmware answered the MCU probe.
+All 44 central RF commands were acknowledged. RF bank 0 registers 5
+through 7 read `48 39 00` in hex. The previous warm pass read `47 39 01`.
+The other 41 readbacks matched. Startup refused the new combination
+before the first idle write, Connect or the unplug prompt. The guest
+saved its exit snapshot at 8.87 seconds. Ubuntu registered the Edimax
+without a disconnect, timeout or probe failure. All five archived
+digests verified. Recovery `ae7b5048c0683033` remained installed.
+
+Release `6cb0a3dd5aab28a2` from `d5b7c09db` passed on December 15
+in session `000662a689126563-00`. The warm radio read `47 39 01`.
+All 54 gateway requests received replies before removal during the
+ping loop. No USB transmit or receive request was pending at detection.
+The lost transport reported one fault, 60 completed submissions and zero
+drops. Its worker stopped, software keys were erased and slot 1 was
+disabled. The same port enumerated slot 9. Owner 2 reconnected
+automatically. Fresh WPA2, DHCP, gateway ping and DNS succeeded. HTTP
+returned 200 and the 4096-byte file matched in SrvrOS and Ubuntu.
+The second transport completed 14 submissions with no faults and
+retired after Disconnect. All seven archived hashes verified. Ubuntu
+registered the Edimax without a disconnect, timeout or probe failure.
+
+Ordinary Home release `757d02a68d974b76` from the same commit opened
+offline in session `000662a6aadc95bf-00`. The only difference among
+703 radio startup records before the idle check was RF0:6, reported
+as `3b` instead of `39` in both the command reply and register log.
+The driver stopped before the first idle write. Home closed cleanly
+after 924 frames. Ubuntu registered Wi-Fi cleanly, all five hashes
+verified and recovery `ae7b5048c0683033` remained installed.
+
+The revised [warm RF check](../usb-wifi.md) treats the closed-loop
+calibration code as variable. Replaying 616 recorded operations from
+each of these three sessions passed. The `47 3b 01` and `48 39 00`
+readings still need on-device connection evidence.
+
+Release `85990f14b556ef9a` from `54be822f6` reached ordinary Home
+in session `000662a6f845ec62-00`. Settings connected, disconnected
+and reconnected. Both connections passed DHCP, gateway ping and DNS.
+Removal on the second connection stopped the worker with one USB receive
+pending. Slot 1 was disabled, keys were erased and the provider retired.
+No reattachment started because the two connection contexts had both
+been used. The adapter did not reappear. Home exited cleanly after
+1253 frames and Ubuntu registered the Edimax without an error. All five
+archive hashes verified and recovery `ae7b5048c0683033` remained installed.
+
+Ordinary Home release `3bee88f551894bc7` from `d6f488121` passed on
+December 15 in session `000662ae20ae2538-00`. The driver reserves a third
+context for the replacement and keeps the earlier DMA pages separate.
+Settings connected, disconnected and connected again. Removal during
+the second connection interrupted one pending USB receive. The worker
+stopped, software keys were erased and slot 1 was disabled. The old
+transport recorded one fault, ten completed submissions and zero drops.
+
+Port 1 enumerated the adapter in slot 9. Owner 2 started generation 3
+without another Settings Connect. Fresh WPA2, DHCP, gateway ping and DNS
+succeeded. The new transport completed all six submissions with no faults
+or drops. Settings Disconnect retired it cleanly. Home released the
+display after 852 frames with no display fault. Ubuntu registered the
+adapter without a disconnect, timeout or probe failure. All six archived
+hashes verified. Recovery `ae7b5048c0683033` remained installed and no
+one-shot boot was pending.
+
+### Repeating the live removal checks
+
+Add `--air-edimax-surprise` to the firmware staging command below and
+check both Q35 paths. On hardware keep AC and the workspace USB attached.
+Enter the password at the local prompt. On **UNPLUG EDIMAX NOW**, remove
+only the Edimax while gateway pings continue. Wait five seconds and
+reinsert it in the same port within two minutes. Do not click Disconnect.
+The trial checks automatic recovery, HTTP and workspace readback, then
+disconnects, saves the evidence, unmounts and restarts. Photograph any
+stop screen. After Ubuntu returns, replay the collected session with
+`python3 tools/air_http_report.py SESSION RELEASE --surprise`.
+
+For the ordinary Home check omit both test selectors. In Settings,
+connect, disconnect, then connect again. Wait for each state change.
+Remove only the Edimax while the second connection is active. Check
+that Home remains responsive, the network disappears and returning the
+adapter to the same port after five seconds restores the connection
+automatically. Do not click Connect after reinsertion.
+Click Disconnect once, wait for Disconnected, exit Home and collect
+the evidence. Run `python3 tools/air_http_report.py SESSION RELEASE --home`.
+The report accepts removal on connection 1 or 2. It verifies the earlier
+disconnect if present, both log segments, a changed provider owner, an
+automatic reconnect and a clean display handback.
+If removal happens before the first Connect or after the first Disconnect,
+reinsertion makes the network available for manual selection. See the
+[driver limits](../usb-wifi.md#air-live-removal-and-recovery).
+
+### Repeating the Air Home Wi-Fi checks
+
+If Ubuntu has no Wi-Fi after collection, unplug only the Edimax for five
+seconds and reconnect it. Keep the workspace drive attached.
+
+Build and check with `make air72-desktop test-mt76-prepare test-mt76-rf-table test-mt76-compact test-xhci test-air-home-wifi test-intel-gt-desktop`.
+For a focused replay during development, run
+`make build/tests/xhci-host && build/tests/xhci-host --wifi-air-warm`.
+Use `tools/wifi_firmware_package.py` to prepare the local firmware and license
+outside Git. On the Air, run
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-edimax-package "$PACKAGE"`
+and run `python3 tools/test_intel_gt_early_q35.py --release "$RELEASE"`
+against that exact release. For the attended image, both VM boots must open and reopen Home
+without a password prompt or radio activity. The regular ECM recipe stays
+available by omitting the package. Do not add a PMK or a startup journal.
+
+To repeat the warm discovery check, add `--air-edimax-auto` to
+the staging command. Run the same two VM boots on that release. With no
+adapter, each must record one unavailable result, save the exit log,
+unmount the test volume and reboot without keyboard input. On hardware,
+leave AC, workspace and adapter attached from Ubuntu through the return.
+This [automatic check](../usb-wifi.md) examines the provider that feeds
+Settings and exits before Connect.
+Use the attended release for the complete two-cycle acceptance run.
+To repeat that original test instead of the live removal checklist, leave
+the adapter plugged in throughout both cycles.
+
+For the warm test, restart from Ubuntu with AC, the Edimax and Home attached.
+Keep the adapter powered. The checklist appears on the local password
+screen before Home starts. Check the returned `air-edimax-start` mode.
+Initial mode `cold` establishes only the cold path. For warm startup,
+check `air-edimax-reuse`, `wifi-mcu-capture`, `air-edimax-idle` and
+`air-edimax-channel` in order.
+The supported target is the existing single WPA2 network on channel 161.
+The local prompt takes a hidden US-layout passphrase of 8–63 printable
+ASCII characters. Empty Return opens offline Home. The key only serves
+this first desktop session. In Settings, select the network, click Connect
+and wait for Connected. Click Disconnect and wait for Disconnected in the
+row. Reselect the network and repeat. If the row stays Connected for five
+seconds, photograph Settings and retry once. If Settings reports failure,
+exit normally to save the log. Use Control + Option + Escape to exit.
+At the monitor wait for the log save, then run `reboot`. If the driver
+retains USB ownership, photograph the stop screen and follow its instructions.
+
+After read-only return collection, run
+`python3 tools/air_edimax_report.py --release "$RELEASE" "$SESSION/exit.log"`.
+It checks the last Home session for two `air-edimax-data` records
+with DHCP, gateway ping and DNS, separate connection epochs, two explicit disconnects,
+retirement before reconnect, final provider retirement, safe return, native display close and a clean Home exit.
+Exit status 2 indicates one verified cycle with no second request, or two
+verified connections with Home exit closing the second. Failed checks
+exit with status 1. Only a full pass returns 0.
+Automatic network services stay pending while the connection belongs to
+Home. See [session-owned networking](../wifi-connection-lifecycle.md#session-owned-networking).
+The logger pauses periodic USB writes during radio use. An incomplete exit
+may leave only the initial snapshot. A successful offline fallback, the host
+packet model and Q35 cannot establish physical Wi-Fi acceptance. Unplug,
+replug, other networks and credential persistence remain outside this run.
 
 ## Ordinary Home display merged
 

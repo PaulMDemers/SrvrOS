@@ -43,6 +43,7 @@ void console_write(const char *s) { (void)s; }
 void console_printf(const char *fmt,...) { (void)fmt; }
 uint64_t block_device_size(const struct block_device *d) { return d->block_size*d->block_count; }
 struct block_device *block_parent(struct block_device *d) { return d; }
+const uint8_t *block_memory_data(struct block_device *d,uint64_t *size) { (void)d;(void)size;return NULL; }
 bool block_read(struct block_device *d,uint64_t o,void *p,uint64_t n) {
     if(o>block_device_size(d) || n>block_device_size(d)-o || n>SSIZE_MAX ||
        n>READ_LIMIT-read_bytes || ++read_calls>CALL_LIMIT) { read_failed=true;return false; }

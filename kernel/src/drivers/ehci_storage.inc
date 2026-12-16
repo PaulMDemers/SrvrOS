@@ -134,12 +134,14 @@ static bool prepare_flash_io(struct ehci_control_path *path, struct ehci_flash_i
 #define EHCI_TRACKPAD_REPORT "/work/srvros-work/ehci-trackpad-0000000000000000-startup.txt"
 #define EHCI_ETHERNET_REPORT "/work/srvros-work/ehci-ethernet-0000000000000000-startup.txt"
 #define EHCI_BCM4331_REPORT "/work/srvros-work/ehci-wifi4331-0000000000000000-startup.txt"
+#define EHCI_DISPLAY_REPORT "/work/srvros-work/ehci-snb-disp-0000000000000000-startup.txt"
 #define EHCI_LID_REPORT "/work/srvros-work/ehci-lidstate-0000000000000000-startup.txt"
 #define EHCI_SDXC_REPORT "/work/srvros-work/ehci-sdxc-pci-0000000000000000-startup.txt"
 
 static void flash_report_filename(char *filename, const char *release, bool startup, const char *path) {
     _Static_assert(sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_ETHERNET_REPORT) &&
         sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_BCM4331_REPORT) &&
+        sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_DISPLAY_REPORT) &&
         sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_LID_REPORT) &&
         sizeof(EHCI_TRACKPAD_REPORT) == sizeof(EHCI_SDXC_REPORT), "report path lengths");
     for (unsigned i = 0; i < sizeof EHCI_TRACKPAD_REPORT; i++) filename[i] = path[i];

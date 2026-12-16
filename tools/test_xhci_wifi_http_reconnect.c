@@ -53,6 +53,13 @@ static void child_turn(void){
 uint64_t scheduler_current_thread_id(void){return current_thread;}
 struct process *process_current(void){return in_child?(struct process *)&children[child_count-1]:NULL;}
 bool timer_idle_wakeup_ready(void){return true;}
+/* HTTP probes own a prepared worker. A resident desktop worker here
+ * would bypass the modeled supervisor and outlive its connection. */
+bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *arg,scheduler_wait_condition_fn eligible){
+ (void)name;(void)fn;(void)arg;(void)eligible;
+ assert(!"unexpected resident network worker in HTTP probe");
+ return false;
+}
 bool scheduler_spawn(const char *name,scheduler_thread_fn fn,void *arg){
  assert(!strcmp(name,"net-probe") && workers<2 && !in_worker && !in_child);
  if((trial_case==3 && workers==1) || trial_case==37)return false;

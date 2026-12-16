@@ -16,6 +16,33 @@ from unittest.mock import patch
 import hardware_boot as boot
 
 
+class SmokeReleaseTests(unittest.TestCase):
+    def test_release_selection_before_vm_start(self):
+        import hardware_boot_smoke as smoke
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(boot, "STAGE", Path(directory)):
+            latest = boot.STAGE / "latest"
+            explicit = "0123456789abcdef"
+            for mode in ([], ["--ehci-probe"]):
+                for options, expected in [(["--release", explicit], explicit), ([], "fedcba9876543210")]:
+                    with self.subTest(mode=mode, options=options):
+                        latest.unlink(missing_ok=True)
+                        if not options:
+                            latest.write_text(expected + "\n")
+                        args = ["smoke", "--output-dir", directory + "/logs", *mode, *options]
+                        with patch("sys.argv", args), patch.object(boot, "verify", side_effect=StopIteration) as verify:
+                            with self.assertRaises(StopIteration):
+                                smoke.main()
+                            verify.assert_called_once_with(boot.STAGE / expected, expected)
+
+            args = ["smoke", "--output-dir", directory + "/logs", "--release", "../invalid"]
+            with patch("sys.argv", args), patch.object(boot, "verify") as verify, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                verify.assert_not_called()
+
+
 class InstallTests(unittest.TestCase):
     def test_workspace_preference_bytes(self):
         from hardware_boot_smoke import workspace_preferences_bytes
@@ -212,6 +239,90 @@ class InstallTests(unittest.TestCase):
         mark("install", 0)
         with self.assertRaisesRegex(ValueError, "refusal"):
             decode()
+
+    def test_edimax_home(self):
+        import wifi_firmware_package as package
+        import wifi_wpa5_credentials as private
+        opts = dict(desktop_volume="37d8c5d0", air_edimax_package=self.root)
+        with self.assertRaisesRegex(ValueError, "Edimax"):
+            boot.stage(desktop_volume="37d8c5d0", air_edimax_auto=True)
+        for other in (dict(wifi_wpa5_pmk="key"), dict(wifi_firmware_package="pkg"),
+                      dict(desktop_basic=True), dict(diagnostic=True)):
+            with self.assertRaisesRegex(ValueError, "Edimax"):
+                boot.stage(**opts, **other)
+            with self.assertRaisesRegex(ValueError, "Edimax"):
+                boot.stage(**opts, air_edimax_auto=True, **other)
+        with self.assertRaisesRegex(ValueError, "Edimax"):
+            boot.limine_config("a"*16, boot.AIR_EDIMAX+"v55-desktop-37d8c5d0")
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI", "air72-desktop/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        (self.root / "mt7610e.bin").write_bytes(b"image")
+        (self.root / "LICENCE.mediatek").write_bytes(b"license")
+        archive = self.root / "build/initramfs.tar"
+        with tarfile.open(archive, "w", format=tarfile.USTAR_FORMAT):
+            pass
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*6), patch.object(
+                package, "inspect", return_value={}), patch.object(
+                package, "LICENSE_SHA256", hashlib.sha256(b"license").hexdigest()):
+            self.air_host.return_value = False
+            with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
+                boot.stage(**opts)
+            self.air_host.return_value = boot.AIR_HOME
+            staged = self.stage / boot.stage(**opts)
+            manifest = boot.verify(staged)
+            self.assertEqual(manifest["config_version"], boot.AIR_EDIMAX+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5", (staged / "limine.conf").read_text())
+            package.verify_initramfs(staged / "initramfs.tar")
+            private.verify_initramfs(staged / "initramfs.tar", False)
+            auto = self.stage / boot.stage(**opts, air_edimax_auto=True)
+            self.assertNotEqual(staged, auto)
+            self.assertEqual(boot.verify(auto)["config_version"], boot.AIR_EDIMAX_AUTO+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-auto", (auto / "limine.conf").read_text())
+            with self.assertRaisesRegex(ValueError, "Choose one"):
+                boot.stage(**opts, air_edimax_replug=True, air_edimax_auto=True)
+            replug = self.stage / boot.stage(**opts, air_edimax_replug=True)
+            self.assertNotIn(replug, (staged, auto))
+            self.assertEqual(boot.verify(replug)["config_version"], boot.AIR_EDIMAX_REPLUG+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-replug", (replug / "limine.conf").read_text())
+            private.verify_initramfs(replug / "initramfs.tar", False)
+            with self.assertRaisesRegex(ValueError, "Choose one"):
+                boot.stage(**opts, air_edimax_replug=True, air_edimax_surprise=True)
+            live = self.stage / boot.stage(**opts, air_edimax_surprise=True)
+            self.assertNotIn(live, (staged, auto, replug))
+            self.assertEqual(boot.verify(live)["config_version"], boot.AIR_EDIMAX_SURPRISE+"v22-desktop-37d8c5d0")
+            self.assertIn("srvros.usb-network=edimax5-surprise", (live / "limine.conf").read_text())
+            private.verify_initramfs(live / "initramfs.tar", False)
+            private.verify_initramfs(auto / "initramfs.tar", False)
+            with tarfile.open(archive, "a") as tar:
+                tar.addfile(tarfile.TarInfo(private.NAME))
+            with self.assertRaisesRegex(ValueError, "private PMK forbidden"):
+                boot.stage(**opts)
+
+    def test_ordinary_air61_home(self):
+        for name in ("limine-binary/BOOTX64.EFI", "air61-desktop/srvros.elf",
+                     "air61-home/initramfs.tar", "kernel/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        for host, basic in ((True, False), (True, True), (False, False)):
+            self.air61_host.return_value = host
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                release = boot.stage(desktop_volume="37d8c5d0", desktop_basic=basic)
+            stage = self.stage / release
+            m = boot.verify(stage)
+            selected = host and not basic
+            self.assertEqual(bool(boot.AIR61_HOME_RE.fullmatch(m["config_version"])), selected)
+            cfg = (stage / "limine.conf").read_text()
+            self.assertEqual("srvros.desktop=session" in cfg, selected)
+            self.assertEqual("srvros.hsw-bind=two-private" in cfg, selected)
+            self.assertNotRegex(cfg, r"hsw-client=drag|hsw-session=home")
+            if selected:
+                self.assertEqual((stage / "srvros.elf").read_text(), "air61-desktop/srvros.elf")
+                self.assertEqual((stage / "initramfs.tar").read_text(), "air61-home/initramfs.tar")
 
     def test_ordinary_air_desktop(self):
         for prefix, kernel, helper in ((boot.AIR_HOME, "air72-desktop", "intel-gt-early"),
@@ -1819,6 +1930,7 @@ class InstallTests(unittest.TestCase):
         self.fail_update = False
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
+        self.air61_host = self.stack.enter_context(patch.object(boot, "air61_desktop_host", return_value=False))
         self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,
                             "SNIPPET": self.snippet, "GRUB_CFG": self.cfg}.items():
@@ -1976,6 +2088,77 @@ class InstallTests(unittest.TestCase):
             boot.verify(payload, release)
             self.assertIn(f"srvros.ehci={mode} srvros.ehci-release={release} srvros.ehci-log-volume=0d9b53a0",
                           (payload / "limine.conf").read_text())
+
+    def test_ehci_display_probe_binds_release_and_workspace(self):
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\n", ""] * 2):
+            release = boot.stage(ehci_display_volume="0d9b53a0")
+            repeat = boot.stage(ehci_display_volume="0d9b53a0", ehci_display_run="0123456789abcdef")
+        self.assertNotEqual(release, repeat)
+        for key in (release, repeat):
+            payload = self.stage / key
+            version = boot.verify(payload, key)["config_version"]
+            self.assertEqual(boot.EHCI_DISPLAY_RE.fullmatch(version)[1], "0d9b53a0")
+            self.assertEqual((payload / "initramfs.tar").read_bytes(), bytes(1024))
+            config = (payload / "limine.conf").read_text()
+            self.assertIn("resolution: 1280x800", config)
+            self.assertIn(f"cmdline: srvros.storage=ram srvros.ehci=display-probe srvros.ehci-release={key} "
+                          "srvros.ehci-log-volume=0d9b53a0\n", config)
+        for member in boot.EHCI_DESKTOP_FILES[:-1]:
+            binary = self.root / "build/userspace" / f"{Path(member).name}.elf"
+            binary.parent.mkdir(exist_ok=True)
+            binary.write_bytes(member.encode())
+        for mode in ("own", "flip", "wake", "ring", "present", "motion", "desktop"):
+            path = self.root / "build" / f"pro81-{mode}" / "srvros.elf"
+            path.parent.mkdir()
+            path.write_bytes(mode.encode())
+            with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                    side_effect=["test-revision\n", ""]):
+                key = boot.stage(ehci_display_volume="0d9b53a0", ehci_display_mode=mode,
+                                 ehci_display_run="0123456789abcdef")
+            payload = self.stage / key
+            version = boot.verify(payload, key)["config_version"]
+            self.assertEqual(boot.EHCI_DISPLAY_RE.fullmatch(version)[2], "-" + mode)
+            self.assertEqual((payload / "srvros.elf").read_bytes(), mode.encode())
+            if mode == "desktop":
+                self.assertTrue(version.startswith(boot.EHCI_DISPLAY_DESKTOP_VERSION))
+                self.assertIsNone(boot.EHCI_DISPLAY_RE.fullmatch(version.replace("-desktop", "-motion")))
+                with patch.object(boot, "PRO81_PRESENT_CHECKLIST", boot.PRO81_PRESENT_V1_CHECKLIST):
+                    with self.assertRaisesRegex(ValueError, "Missing EHCI desktop checklist"):
+                        boot.verify(payload, key)
+                with tarfile.open(payload / "initramfs.tar") as archive:
+                    self.assertEqual(tuple(archive.getnames()), boot.EHCI_DESKTOP_FILES)
+                    for member in boot.EHCI_DESKTOP_FILES[:-1]:
+                        self.assertEqual(archive.extractfile(member).read(), member.encode())
+                    self.assertEqual(archive.extractfile(boot.EHCI_DESKTOP_FILES[-1]).read(),
+                                     boot.PRO81_PRESENT_CHECKLIST)
+            else:
+                self.assertEqual((payload / "initramfs.tar").read_bytes(), boot.EHCI_TRIAL_INITRAMFS)
+            self.assertIn(f"srvros.ehci=display-{mode} srvros.ehci-release={key} ",
+                          (payload / "limine.conf").read_text())
+        volume = self.root / "build/pro81-regular/srvros.exfat"
+        volume.parent.mkdir()
+        with volume.open("wb") as f:
+            f.truncate(40 * 1024**2)
+        with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output",
+                side_effect=["test-revision\\n", ""]):
+            key = boot.stage(ehci_display_volume="0d9b53a0", ehci_display_mode="regular")
+        payload = self.stage / key
+        version = boot.verify(payload, key)["config_version"]
+        self.assertEqual(boot.EHCI_DISPLAY_RE.fullmatch(version)[2], "-regular")
+        self.assertIsNone(boot.EHCI_DISPLAY_RE.fullmatch(version.replace("v2-", "v1-")))
+        self.assertEqual((payload / "srvros.elf").read_bytes(), (self.root / "build/kernel/srvros.elf").read_bytes())
+        self.assertIn(f"srvros.ehci=display-regular srvros.ehci-release={key} ", (payload / "limine.conf").read_text())
+        for args in (dict(ehci_display_mode="flip"), dict(ehci_display_mode="unknown"),
+                     dict(ehci_display_volume="invalid"), dict(ehci_display_run="0123456789abcdef"),
+                     dict(ehci_display_volume="0d9b53a0", ehci_display_run="bad"),
+                     dict(ehci_display_volume="0d9b53a0", ehci_lid_volume="0d9b53a0")):
+            with self.assertRaises(ValueError):
+                boot.stage(**args)
 
     def test_ehci_lid_probe_binds_release_and_workspace(self):
         for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf"):
@@ -2526,6 +2709,27 @@ class InstallTests(unittest.TestCase):
             path.write_text(json.dumps(manifest))
             with self.assertRaises(ValueError):boot.verify(directory)
 
+    def test_smoke_resolves_release_before_verification(self):
+        import hardware_boot_smoke as smoke
+        selected = self.payload("selected")
+        latest = self.payload("latest")
+        for options, expected in ((["--console-check"], latest),
+                                  (["--console-check", "--release", selected], selected),
+                                  (["--ehci-probe", "--release", selected], selected)):
+            argv = ["smoke", "--output-dir", str(self.root / "logs"), *options]
+            with self.subTest(options=options), patch.object(smoke.sys, "argv", argv), \
+                    patch.object(boot, "verify", side_effect=RuntimeError("reached verification")) as verify:
+                with self.assertRaisesRegex(RuntimeError, "reached verification"):
+                    smoke.main()
+                verify.assert_called_once_with(self.stage / expected, expected)
+                self.assertEqual((self.stage / "latest").read_text(), latest)
+        argv = ["smoke", "--output-dir", str(self.root / "logs"), "--release", "../bad"]
+        with patch.object(smoke.sys, "argv", argv), patch.object(boot, "verify") as verify, \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+            smoke.main()
+        self.assertEqual(error.exception.code, 2)
+        verify.assert_not_called()
+
     def test_install_checks_selected_release_identity(self):
         release = self.payload("requested")
         different = self.payload("different")
@@ -2629,6 +2833,188 @@ class InstallTests(unittest.TestCase):
         for kwargs in ({}, {'desktop_scale':2}, {'desktop_audio':True}):
             with self.assertRaises(ValueError):
                 boot.stage(desktop_basic=True, **kwargs)
+
+    def test_basic_telemetry_profile(self):
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',desktop_basic=True,desktop_sensors=True)
+        version='ram-usb-v1-telemetry-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        basic=boot.limine_config(release,'ram-usb-v53-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         basic.replace('srvros.desktop-release='+release,
+                                       'srvros.desktop-release='+release+' srvros.sensors=cpu srvros.smc=read-only'))
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',desktop_sensors=True)
+
+    def test_basic_pro121_power_profile(self):
+        for kwargs in ({}, {'desktop_volume':'6ada85bb','desktop_audio':True},
+                       {'desktop_volume':'6ada85bb','desktop_battery':True},
+                       {'desktop_volume':'6ada85bb','desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(pro121_power=True,**kwargs)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_power=True)
+        version='ram-usb-v1-pro121-power-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        sensors=boot.limine_config(release,'ram-usb-v1-telemetry-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         sensors.replace('srvros.smc=read-only','srvros.smc=read-only srvros.pro121-power=read-only'))
+
+    def test_basic_pro121_brightness_profile(self):
+        for args in ({'pro121_power':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_brightness=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_brightness=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_brightness=True)
+        version='ram-usb-v1-pro121-brightness-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        power=boot.limine_config(release,'ram-usb-v1-pro121-power-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         power.replace('srvros.pro121-power=read-only','srvros.pro121-power=read-only srvros.pro121-brightness=trial'))
+
+    def test_basic_pro121_wifi_start_profile(self):
+        for args in ({'pro121_wifi_halted':True},{'pro121_wifi_layout':True},{'pro121_wifi_inventory':True},{'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_start=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_start=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_isolation=True)
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_isolation=True)
+            version='ram-usb-v1-pro121-wifi-isolation-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=observe',cmd)
+            self.assertNotIn('bcm43602-fw',cmd)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_requesters=True)
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_requesters=True)
+            version='ram-usb-v1-pro121-wifi-requesters-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=requesters',cmd)
+            self.assertNotIn('bcm43602-fw',cmd)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_engines=True)
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_engines=True)
+            version='ram-usb-v1-pro121-wifi-engines-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines',cmd)
+            self.assertNotIn('bcm43602-fw',cmd)
+        data = b'x' * 635449
+        with self.assertRaises(ValueError):
+            boot.check_bcm43602(data)
+        self.enterContext(patch.object(boot, 'BCM43602_SHA256', hashlib.sha256(data).hexdigest()))
+        self.enterContext(patch.object(boot.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, data)))
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_start=True,pro121_wifi_copy=True)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_start=True,pro121_wifi_rings=True)
+        with self.assertRaises(ValueError):
+            boot.stage(desktop_volume='6ada85bb',pro121_wifi_control=True,pro121_wifi_rings=True)
+        for mode in ('copy', 'start', 'rings', 'control'):
+            with self.subTest(mode=mode), patch.object(boot,'ROOT',self.root), patch.object(
+                    boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+                release=boot.stage(desktop_volume='6ada85bb',**{'pro121_wifi_'+mode:True})
+                version=f'ram-usb-v1-pro121-wifi-{mode}-desktop-6ada85bb'
+                self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+                audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+                self.assertNotIn('bcm43602',audio)
+                self.assertEqual(boot.limine_config(release,version),
+                                 audio.replace('srvros.audio=pro121',
+                                               'srvros.audio=pro121 srvros.bcm43602=inventory srvros.bcm43602-fw='+mode))
+
+    def test_basic_pro121_wifi_halted_profile(self):
+        for args in ({'pro121_wifi_layout':True},{'pro121_wifi_inventory':True},{'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_halted=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_halted=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_halted=True)
+        version='ram-usb-v1-pro121-wifi-halted-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+        self.assertNotIn('bcm43602',audio)
+        self.assertEqual(boot.limine_config(release,version),
+                         audio.replace('srvros.audio=pro121','srvros.audio=pro121 srvros.bcm43602=inventory srvros.bcm43602-layout=halted'))
+
+    def test_basic_pro121_wifi_layout_profile(self):
+        for args in ({'pro121_wifi_inventory':True},{'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_layout=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_layout=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_layout=True)
+        version='ram-usb-v1-pro121-wifi-layout-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+        self.assertNotIn('bcm43602',audio)
+        self.assertEqual(boot.limine_config(release,version),
+                         audio.replace('srvros.audio=pro121','srvros.audio=pro121 srvros.bcm43602=inventory srvros.bcm43602-layout=trial'))
+
+    def test_basic_pro121_wifi_inventory_profile(self):
+        for args in ({'pro121_audio':True},{'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_wifi_inventory=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_wifi_inventory=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_wifi_inventory=True)
+        version='ram-usb-v1-pro121-wifi-inventory-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        audio=boot.limine_config(release,'ram-usb-v1-pro121-audio-desktop-6ada85bb')
+        self.assertNotIn('bcm43602',audio)
+        self.assertEqual(boot.limine_config(release,version),
+                         audio.replace('srvros.audio=pro121','srvros.audio=pro121 srvros.bcm43602=inventory'))
+
+    def test_basic_pro121_audio_profile(self):
+        for args in ({'pro121_power':True},{'pro121_brightness':True},{'desktop_brightness':True},{'desktop_battery':True},
+                     {'desktop_audio':True},{'desktop_basic':True},{'desktop_scale':2}):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_audio=True,**args)
+        with self.assertRaises(ValueError):
+            boot.stage(pro121_audio=True)
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_audio=True)
+        version='ram-usb-v1-pro121-audio-desktop-6ada85bb'
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        panel=boot.limine_config(release,'ram-usb-v1-pro121-brightness-desktop-6ada85bb')
+        self.assertEqual(boot.limine_config(release,version),
+                         panel.replace('srvros.pro121-brightness=trial','srvros.pro121-brightness=trial srvros.audio=pro121'))
 
     def test_basic_brightness_profile(self):
         version='ram-usb-v56-desktop-6ada85bb'
@@ -4416,6 +4802,109 @@ class InstallTests(unittest.TestCase):
             self.assertIn('srvros.trackpad=gestures',cfg)
             self.assertIn('srvros.desktop-io=0123456789abcdef',cfg)
         with self.assertRaises(ValueError): boot.stage(desktop_io=True)
+    def test_compact_trackpad_selects_matching_image(self):
+        args = dict(workspace_volume="1234abcd", trackpad_run="0123456789abcdef", compact_trackpad=True)
+        with self.assertRaises(ValueError):
+            boot.stage(**args, desktop_io=True)
+        with self.assertRaises(ValueError):
+            boot.stage(compact_trackpad=True)
+        for name in ("limine-binary/BOOTX64.EFI", "kernel/srvros.elf", "air62-desktop-image/initramfs.tar", "trackpad-capture/initramfs.tar", "trackpad-pointer/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(**args)
+        directory = self.stage / release
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-capture/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v10-trackpad-1234abcd-0123456789abcdef")
+
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory = self.stage / boot.stage(**args, pointer=True)
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v11-trackpad-1234abcd-0123456789abcdef")
+
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory = self.stage / boot.stage(**args, pointer=True, gestures=True)
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v12-trackpad-1234abcd-0123456789abcdef")
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory = self.stage / boot.stage(**args, pointer=True, gestures=True, tap_typing=True)
+        self.assertEqual((directory / "initramfs.tar").read_bytes(), b"trackpad-pointer/initramfs.tar")
+        self.assertEqual(boot.verify(directory)["config_version"], "ram-usb-v50-trackpad-1234abcd-0123456789abcdef")
+        with self.assertRaises(ValueError): boot.stage(**args,regular_trackpad=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True)
+        self.assertEqual((directory/"initramfs.tar").read_bytes(),b"air62-desktop-image/initramfs.tar")
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-apps=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-policy=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.trackpad=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,tap_typing=True,air62_light=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,air62_light=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-light=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.laptop-services=",cfg)
+
+        self.assertNotIn("srvros.trackpad-power=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,tap_typing=True,regular_trackpad=True,air62_power=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,air62_light=True,air62_power=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-power=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-light=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.battery=",cfg)
+
+        self.assertNotIn("srvros.trackpad-sensors=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_sensors=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                                             air62_light=True,air62_power=True,air62_sensors=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-sensors=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-power=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.smc=",cfg)
+
+        self.assertNotIn("srvros.trackpad-keys=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_keys=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                air62_light=True,air62_power=True,air62_sensors=True,air62_keys=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-keys=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-sensors=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.smc=",cfg)
+
+        self.assertNotIn("srvros.trackpad-range=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_range=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                air62_light=True,air62_power=True,air62_sensors=True,air62_keys=True,air62_range=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-range=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-keys=0123456789abcdef",cfg)
+
+        self.assertNotIn("srvros.trackpad-audio=",cfg)
+        with self.assertRaises(ValueError): boot.stage(**args,air62_audio=True)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            directory=self.stage/boot.stage(**args,tap_typing=True,regular_trackpad=True,
+                air62_light=True,air62_power=True,air62_sensors=True,air62_keys=True,air62_range=True,air62_audio=True)
+        cfg=(directory/"limine.conf").read_text()
+        self.assertIn("srvros.trackpad-audio=0123456789abcdef",cfg)
+        self.assertIn("srvros.trackpad-range=0123456789abcdef",cfg)
+        self.assertNotIn("srvros.audio=",cfg)
+
     def test_trackpad_profile_roundtrip_and_conflicts(self):
         version='ram-usb-v10-trackpad-37d8c5d0-0123456789abcdef'
         release=self.payload('trackpad',version)

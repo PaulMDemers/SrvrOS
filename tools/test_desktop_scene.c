@@ -186,7 +186,22 @@ static void native_density_scene(void) {
     free(source_b);free(source_a);free(b);free(a);
     puts("desktop-scene-density: PASS 2x tiled and partial redraw, mixed fronts, physical stride guards");
 }
+static void scroll_feedback(void) {
+    struct desktop_scene scene={0};
+    struct desktop_scroll_trial trial={0};
+    desktop_scroll_feedback(&scene,&trial,0,0);
+    assert(strstr(scene.notice,"Try both directions"));
+    desktop_scroll_feedback(&scene,&trial,-48,0);
+    desktop_scroll_feedback(&scene,&trial,-1,0);
+    assert(!trial.up && trial.down==2 && strstr(scene.notice,"Try both directions"));
+    desktop_scroll_feedback(&scene,&trial,4,0);
+    desktop_scroll_feedback(&scene,&trial,0,1);
+    assert(trial.up==1 && trial.down==2 && trial.secondary==1);
+    assert(strstr(scene.notice,"Both directions seen"));
+}
+
 int main(void) {
+    scroll_feedback();
     for (unsigned i=0;i<310*260;i++) front[i]=i;
     struct desktop_scene s={.focus=1,.cursor_x=195,.cursor_y=180};
     s.windows[0]=(struct desktop_window){.frame={-5,45,500,350},.pixels=front,
@@ -261,8 +276,20 @@ int main(void) {
     assert(desktop_window_placement(1280,800,original,DESKTOP_MAXIMIZE_PLACEMENT,&center));
     assert(center.x==8 && center.y==52 && center.w==1264 && center.h==668);
     struct desk_rect moved;
-    assert(desktop_drag_restore(1280,800,center,original,632,20,640,200,&moved));
+    int grabx=632;
+    assert(desktop_drag_restore(1280,800,center,original,&grabx,20,640,200,&moved));
     assert(moved.x==279 && moved.y==180 && moved.w==722 && moved.h==525);
+    /* Pull a maximized window across the menu and back in the same drag. */
+    grabx=632;
+    assert(desktop_drag_restore(1280,800,center,original,&grabx,20,640,8,&moved));
+    assert(moved.y==44 && grabx==361);
+    assert(desktop_window_drag(1280,800,moved,630-grabx,155-20,&moved));
+    assert(moved.x==269 && moved.y==135);
+    grabx=1240;
+    assert(desktop_drag_restore(1280,800,center,original,&grabx,22,2,799,&moved));
+    assert(moved.x==160-original.w && moved.y==688 && grabx==708);
+    assert(desktop_window_drag(1280,800,moved,755-grabx,350-22,&moved));
+    assert(moved.x==47 && moved.y==328);
     assert(desktop_window_drag(1280,800,original,-400,700,&moved));
     assert(moved.x==-400 && moved.y==688 && moved.w==original.w && moved.h==original.h);
     for(int x=-4000;x<=4000;x+=137)for(int y=-4000;y<=4000;y+=271) {

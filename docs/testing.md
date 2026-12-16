@@ -1,5 +1,7 @@
 # Testing srvros
 
+See [filesystem drivers](filesystem-drivers.md) for mount, dispatch and exFAT regression tests.
+
 For ARM64 macOS image builds and interactive QEMU, use the
 [macOS guide](macos-development.md). The full suite below is not qualified on
 macOS: host fixtures can require x86/ELF tooling, and VM fixtures can depend on
@@ -1537,15 +1539,49 @@ backing, refusal to enumerate an occupied root, and unchanged control rings on
 retry after timeout/error. Failed enumeration records must remain distinct even
 when no device has yet been successfully addressed.
 
-`python3 tools/usb_removal_smoke.py --iso PATH --disk PATH` boots an existing ISO
-with a disposable disk copy and an emulated USB keyboard/tablet. QMP removes and
-replaces both devices on the same ports; the old slots must remain unconfigured,
-without new command completions, and sysabi must pass afterward. It retains logs
-under `build/review/usb-removal` (override with `--output`) and stops its guest.
-This accepts containment on replug, not successful runtime re-enumeration. Use
-`--qemu` for the installed emulator path. No physical removal/reset acceptance is
-implied.
+### USB hot-plug and Files
 
+Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
+The harness creates its own disks in a temporary directory. It never opens
+a host block device. Run the following variants individually after `make all`.
+
+* `python3 tools/usb_hotplug_smoke.py --surprise` inserts a keyboard,
+  relative mouse and MBR exFAT drive after boot. It checks actual input,
+  persists a marker across insertions and uses QMP disk counters to cut a
+  read and a separate scratch write in progress. The read must fail, the
+  original image must check clean and the interrupted copy must mount
+  read-only. Use `--cycles 35` for a longer run.
+* `make build/tests/xhci-host && build/tests/xhci-host --integration-lifecycle`
+  replays the Air's external YSPRINGTECH `10c4:0005` mouse descriptors
+  through the controller model. It checks interface report fetch, protocol
+  selection, independent signed X/Y movement, held-button cancellation on
+  short packets and boot fallback. The captured wheel is a signed byte
+  following two 16-bit deltas. The fixture also tests repeated and reversed
+  steps, AC Pan, unrelated fields and stationary pointer scrolling. The
+  direct-port and hub guests require both signs of both axes and both
+  wheel directions on each relative mouse before removal.
+* `python3 tools/usb_hotplug_smoke.py --hub --cycles 2` checks downstream
+  ports. No physical hub or USB forwarding is needed.
+* `python3 tools/usb_hotplug_smoke.py --desktop` opens Files, creates a
+  folder and checks that a second insertion lists it. It then opens Help,
+  selects Keyboard shortcuts and injects two down and two up wheel steps.
+  Expect document offsets 48, 96, 48 and 0 before and after mouse replacement.
+  Logs and screenshots are under `build/review/usb-hotplug/`.
+* `make test-files test-file-service test-usb-retire-block test-storage-leases`
+  covers window widths, multiple selections, stale eject, open handles,
+  flush failure, cache invalidation and descriptor reuse.
+* For a staged Air Home release without a radio package, run
+  `python3 tools/test_intel_gt_early_q35.py --release "$RELEASE" --usb-hotplug`.
+  It attaches a second exFAT disk plus both input devices alongside the
+  workspace in two sessions per boot, then checks both disk images and the
+  saved logs. The EFI helper and direct Limine paths must both pass.
+
+`python3 tools/usb_removal_smoke.py --iso PATH --disk PATH` boots an existing ISO
+with a disposable disk copy and an emulated USB keyboard/tablet. QMP replaces
+both on the same ports. Verify two successful Disable Slot completions, both
+fresh devices configured and sysabi still working. The explicit retirement
+and terminal stop options must instead keep their retained records inactive.
+Logs are under `build/review/usb-removal`. Use `--qemu` for the emulator path.
 
 `test-xhci` links the actual block/cache and claim sources into its host fixture.
 The USB provider-retirement case primes parent, alias and independent caches;
@@ -1645,14 +1681,13 @@ python3 tools/usb_hub_smoke.py --iso /absolute/candidate.iso \
 The disposable Q35 fixture boots a hub with a keyboard and a root-attached tablet.
 It runs `xhciep0check <tablet-slot>` (invalid read-only descriptor → protocol STALL
 → explicit EP0 reset/fresh dequeue → valid descriptor), removes/replaces the hub
-keyboard without dropping the root link, verifies tablet/hub survival and no old
-slot revival, then retires children before the hub and performs terminal reclaim
-and sysabi. Both DMA rings remain pinned until terminal halt/reference retirement.
+keyboard without dropping the root link, verifies the new keyboard's parent
+and downstream port, then retires children before the hub and performs terminal
+reclaim and sysabi. A controller may reuse a numeric slot after Disable Slot.
 `xhciep0 <slot>` only recovers a previously acknowledged EP0 STALL, once; it
 refuses timed-out DMA and published storage. Routed recovery requires validated
 ancestry and, where applicable, the serialized single-TT cleanup described below.
-No bulk retry, generic class recovery, hotplug re-enumeration or controller restart
-is implied. The harness owns/stops its guest and copies the disk; preserve review VMs.
+This does not exercise bulk retry or a controller restart. The harness owns/stops its guest and copies the disk; preserve review VMs.
 
 
 ### Nested USB2 hubs and shared endpoint recovery

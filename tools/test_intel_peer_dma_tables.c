@@ -341,6 +341,40 @@ static void scanout_image(void)
     assert(!intel_peer_dma_build_air_scanout_identity(&l,PRIVATE_BEGIN,firmware,interrupt));
 }
 
+/* Unpublished Pro12,1 policy sketch. Physical pages here are synthetic.
+ * xHCI/HDA allocations are representative, not complete driver manifests. */
+static void test_pro121_requesters(void)
+{
+    enum { XHCI=0xa0, HDA=0xd8, WIFI=0x300, USB=0x2000000, AUDIO=0x2100000, SQ=0x2200000 };
+    const struct intel_peer_dma_span plan[] = {
+        {USB, USB+PAGE, XHCI, INTEL_PEER_DMA_READ | INTEL_PEER_DMA_WRITE},
+        {AUDIO, AUDIO+PAGE, HDA, INTEL_PEER_DMA_READ},
+        {SQ, SQ+PAGE, WIFI, INTEL_PEER_DMA_READ},
+        {SQ+PAGE, SQ+2*PAGE, WIFI, INTEL_PEER_DMA_WRITE},
+        {SQ+2*PAGE, SQ+3*PAGE, WIFI, INTEL_PEER_DMA_READ},
+        {SQ+3*PAGE, SQ+4*PAGE, WIFI, INTEL_PEER_DMA_WRITE},
+    };
+    for (unsigned phase=0; phase<3; phase++) {
+        /* Independent offline images before, during and after Wi-Fi. */
+        const size_t pages=intel_peer_dma_build(&layout,plan,phase==1 ? 6 : 2);
+        assert(pages);
+        for (unsigned rid=0; rid<=UINT16_MAX; rid++) {
+            unsigned domain=rid==XHCI ? 1 : rid==HDA ? 2 : 3;
+            assert(lookup(rid,USB,domain,pages)==(rid==XHCI ? USB|3 : 0));
+            assert(lookup(rid,AUDIO,domain,pages)==(rid==HDA ? AUDIO|1 : 0));
+            for (unsigned i=0; i<4; i++) {
+                unsigned page=SQ+i*PAGE;
+                unsigned expected=phase==1 && rid==WIFI ? page | (i%2 ? 2u : 1u) : 0;
+                assert(lookup(rid,page,domain,pages)==expected);
+            }
+        }
+        const uint64_t denied[]={SQ-PAGE,SQ+4*PAGE,layout.arena_physical,layout.scanout_begin,
+                                 0x8b800000,0xc1000000,0xfed91000,INTERRUPTS};
+        for (unsigned i=0; i<sizeof denied/sizeof denied[0]; i++)
+            assert(!lookup(WIFI,denied[i],3,pages));
+    }
+}
+
 int main(int argc, char **argv)
 {
     memset(arena, 0xff, sizeof arena);
@@ -388,6 +422,7 @@ int main(int argc, char **argv)
         const size_t pages = test_identity(FULL_SCANOUT_END, true);
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;
     }
+    if (argc==1) test_pro121_requesters();
     const size_t pages = test_tables();
     if (argc == 2 && strcmp(argv[1], "--qemu-image") == 0)
         return fwrite(arena, PAGE, pages, stdout) == pages ? 0 : 1;

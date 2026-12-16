@@ -90,11 +90,14 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
         if(groups!=0x10001 || !parameter(c,1,5,&type)||(type&255)!=1) continue;
         c->afg=1;
         if(!verb(c,1,0xf20,0,&c->subsystem)) return false;
-        bool pro=profile==HDA_PRO11_2 && c->vendor==0x10134208 && c->subsystem==0x106b5e00;
-        bool air61=profile==HDA_AIR6_1 && c->vendor==0x10134208 && c->subsystem==0x106b7100;
         bool air71=profile==HDA_AIR7 && address==0 && c->vendor==0x10134208 && c->subsystem==0x106b7d00;
+        bool pro121=profile==HDA_PRO12_1 && address==0 && c->vendor==0x10134208 && c->subsystem==0x106b7b00;
+        bool pro=pro121 || (profile==HDA_PRO11_2 && c->vendor==0x10134208 && c->subsystem==0x106b5e00);
+        bool air6=c->vendor==0x10134208 &&
+            ((profile==HDA_AIR6_1 && c->subsystem==0x106b7100) ||
+             (profile==HDA_AIR6_2 && address==0 && c->afg==1 && c->subsystem==0x106b7200));
         c->pro81=profile==HDA_PRO8_1 && address==0 && c->vendor==0x10134206 && c->subsystem==0x106b1c00;
-        c->apple=air71 || air61 || pro || (profile==HDA_AIR7 && c->vendor==0x10134208 && c->subsystem==0x106b7e00);
+        c->apple=air71 || air6 || pro || (profile==HDA_AIR7 && c->vendor==0x10134208 && c->subsystem==0x106b7e00);
         bool qemu=profile==HDA_GENERIC && (c->vendor==0x1af40012||c->vendor==0x1af40022||c->vendor==0x1af40032);
         if(!c->apple&&!c->pro81&&!qemu) continue;
         c->pin[0]=c->apple?0x12:3; c->dac[0]=c->apple?3:2;
@@ -109,14 +112,14 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
             c->pin[2]=0x0a;c->dac[2]=3;
             if(!pro81_identity(c)) return false;
         }
-        if(pro || air61 || air71) {
+        if(pro || air6 || air71) {
             uint32_t value;
             if(!parameter(c,0,2,&value)||value!=0x100300) return false;
             uint32_t defaults[3];
             for(unsigned r=0;r<c->routes;r++)
                 if(!verb(c,c->pin[r],0xf1c,0,&defaults[r])) return false;
-            if(air61 || air71) {
-                /* This unit's Linux init_pin_configs and live codec dump.
+            if(air6 || air71) {
+                /* Air6 and Air7,1 Linux init_pin_configs and live codec dump.
                  * Accept complete observed pairs, never a guessed hybrid. */
                 bool firmware=defaults[0]==0x90100110 && defaults[1]==0x002b4020;
                 bool raw=defaults[0]==0x90170011 && defaults[1]==0x032b401f;
@@ -134,6 +137,20 @@ bool hda_codec_discover(struct hda_codec *c,struct hda_core *h,enum hda_profile 
                c->dac_caps[0]!=0xd043d || c->dac_caps[1]!=0xd043d ||
                c->dac_amp[0]!=0x80017f7f || c->dac_amp[1]!=0x80017f7f ||
                c->pin_amp[1]!=0x80034242) return false;
+        }
+        if(profile==HDA_AIR6_2) {
+            uint32_t hp;
+            if(!parameter(c,0x10,12,&hp) || hp!=0x1c || c->pin_amp[1]!=0x80034242 ||
+               c->dac_amp[0]!=0x80017f7f || c->dac_amp[1]!=0x80017f7f) return false;
+        }
+        if(pro121) {
+            /* Captured main and bass pins, stereo DACs and a sense-capable headphone jack.
+             * Validate all three paths before the first codec mutation. */
+            for(unsigned r=0;r<3;r++) {
+                uint32_t caps;
+                if(c->pin_caps[r]!=(r==1?0x40058du:0x400501u) || c->dac_caps[r]!=0xd043d ||
+                   !parameter(c,c->pin[r],12,&caps) || caps!=(r==1?0x1cu:0x50u)) return false;
+            }
         }
         if(c->pro81) {
             if(!pro81_initialize(c)) return false;

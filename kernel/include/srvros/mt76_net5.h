@@ -61,5 +61,8 @@ bool mt76_net5_service(struct mt76_net5 *);
 bool mt76_net5_tx_complete(struct mt76_net5 *,uint64_t epoch,uint64_t token,bool success);
 bool mt76_net5_disconnect(struct mt76_net5 *,uint64_t epoch);
 bool mt76_net5_finish_detach(struct mt76_net5 *,uint64_t epoch);
+/* Start fresh transport counters after a verified detach. Preserve the
+ * lifetime token, epoch and registered station across physical loss. */
+bool mt76_net5_new_transport(struct mt76_net5 *,uint64_t epoch);
 bool mt76_net5_retire(struct mt76_net5 *);
 #endif

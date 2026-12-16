@@ -19,14 +19,33 @@ static struct scheduler_wait_queue wake;
 static uint64_t due;
 static unsigned stage,expected_fans;
 static uint32_t pending_fan0;
-static bool initialized,working,stopping,battery_mode,pro81;
+static bool initialized,working,stopping,battery_mode,pro81,pro121,combined;
 enum battery_key { AC_BEGIN, PRESENT, CURRENT, VOLTAGE, REMAINING, FULL, SOC, AC_END };
 static const struct { char name[5],type[5]; uint8_t size; } battery_keys[]={
     {"ACIN","flag",1},{"BBIN","flag",1},{"B0AC","si16",2},{"B0AV","ui16",2},
     {"B0RM","ui16",2},{"B0FC","ui16",2},{"BRSC","ui16",2},{"ACIN","flag",1},
 };
 static struct battery_cache battery;
-static bool battery_metadata;
+static bool battery_metadata,air62_power;
+static struct smc_power_trace power_trace;
+/* Insert a short read sequence only between complete AC-bracketed battery
+ * samples. The same worker retains ownership of every SMC transaction. */
+enum air_sensor_phase { AIR_BATTERY, AIR_COUNT_INFO, AIR_COUNT, AIR_FAN_INFO, AIR_FAN, AIR_LIGHT_INFO };
+static enum air_sensor_phase sensor_phase;
+static bool air_sensors,fan_ready;
+static bool light_enabled,light_pending,light_busy;
+static unsigned light_target;
+static bool full_range,require_off;
+static bool light_ready(void) {
+    return light_enabled && working && !stopping && power_trace.keyboard_match &&
+        power_trace.keyboard_attributes==0x50 && snapshot.state==SRV_SMC_ACTIVE &&
+        snapshot.fan_count==1 && !power_trace.light_errors;
+}
+static const char *sensor_key(void) {
+    if(sensor_phase==AIR_LIGHT_INFO) return "LKSB";
+    if(sensor_phase==AIR_COUNT_INFO || sensor_phase==AIR_COUNT) return "FNum";
+    return "F0Ac";
+}
 static unsigned battery_key;
 static uint16_t battery_words[AC_END+1];
 static uint64_t battery_began,battery_generation;
@@ -83,6 +102,28 @@ static uint8_t status(void *ctx) { (void)ctx;return read_port(0x304); }
 static uint8_t data(void *ctx) { (void)ctx;return read_port(0x300); }
 static void command(void *ctx,uint8_t b) { (void)ctx;write_port(0x304,b); }
 static void argument(void *ctx,uint8_t b) { (void)ctx;write_port(0x300,b); }
+/* This Air's DSDT identifies APP0001 at 0x300. Do not admit the fan
+ * worker or any other model via this battery-only match. */
+static bool air62_battery_target(void) {
+    if(!display_profile_is_air62_board()) return false;
+    const struct pci_device *gpu=NULL;
+    uint16_t pch=0;
+    for(uint64_t i=0;i<pci_device_count();i++) {
+        const struct pci_device *d=pci_device_at(i);
+        if(d->vendor_id!=0x8086 || d->bus || d->function) continue;
+        if(d->device==2 && d->class_code==3) gpu=d;
+        if(d->device==31 && d->class_code==6 && d->subclass==1) pch=d->device_id;
+    }
+    if(!gpu) return false;
+    for(uint64_t i=0;i<acpi_table_count();i++) {
+        const struct acpi_table_info *t=acpi_table_at(i);
+        const char *s=t->signature;
+        if(s[0]=='D' && s[1]=='S' && s[2]=='D' && s[3]=='T')
+            return laptop_air62_probe_match(gpu->device_id,pch,pci_read_config32(gpu,0x2c),
+                                            pmm_phys_to_virt(t->physical_address),t->length);
+    }
+    return false;
+}
 static bool target(void) {
     uint16_t gpu=0,pch=0;
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -91,12 +132,13 @@ static bool target(void) {
         if(d->vendor_id==0x8086 && d->class_code==6 &&
            (d->device_id==0x9cc3 || d->device_id==0x8c4b || d->device_id==0x9c43 || d->device_id==0x1c49))pch=d->device_id;
     }
-    expected_fans=0;pro81=false;
+    expected_fans=0;pro81=false;pro121=false;
     for(uint64_t i=0;i<acpi_table_count();i++) {
         const struct acpi_table_info *t=acpi_table_at(i);
         if(t->signature[0]!='D' || t->signature[1]!='S' || t->signature[2]!='D' || t->signature[3]!='T')continue;
         const uint8_t *data=pmm_phys_to_virt(t->physical_address);
         if(gpu==0x1626 && pch==0x9cc3 && laptop_firmware_match(data,t->length))expected_fans=1;
+        else if(laptop_pro121_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro121=true; }
         else if(laptop_air61_display_match(gpu,pch,data,t->length))expected_fans=1;
         else if(laptop_pro_display_match(gpu,pch,data,t->length))expected_fans=2;
         else if(laptop_pro81_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro81=true; }
@@ -150,15 +192,20 @@ bool smc_lid_probe_read(uint8_t *closed) {
 static bool ready(void *arg) { (void)arg;return working && timer_ticks()>=due; }
 static bool transaction_boundary(void) { return transport.phase==SMC_IDLE || transport.phase==SMC_DONE; }
 static void fault(unsigned error) {
-    if(battery_mode) {
+    if(battery_mode || combined) {
         uint64_t f=lock();
+        if(air_sensors) {
+            snapshot.state=SRV_SMC_FAULT;snapshot.flags=0;snapshot.error=error;snapshot.failures++;
+        }
+        power_trace.fault_key=error==0x107?16:sensor_phase?AC_END+1+sensor_phase:battery_key+1;
+        power_trace.fault_code=error;
         battery.value.state=BATTERY_SERVICE_FAULTED;
         battery.value.error=BATTERY_SERVICE_CONTAINMENT;
         working=false;unlock(f);
-        console_printf("smc-battery: fault=%u key=%s metadata=%u phase=%u status=%x\n",
-            (uint64_t)error,battery_keys[battery_key].name,(uint64_t)battery_metadata,
+        if(battery_mode)console_printf("smc-battery: fault=%u key=%s metadata=%u phase=%u status=%x\n",
+            (uint64_t)error,error==0x107?"LKSB":sensor_phase?sensor_key():battery_keys[battery_key].name,(uint64_t)battery_metadata,
             (uint64_t)transport.failed_phase,(uint64_t)transport.status);
-        return;
+        if(!combined)return;
     }
     uint64_t f=lock();snapshot.state=SRV_SMC_FAULT;snapshot.flags=0;snapshot.error=error;snapshot.failures++;
 #ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
@@ -208,13 +255,66 @@ static void battery_reply(void) {
     }
     uint64_t f=lock();
     battery.value.state=BATTERY_SERVICE_ACTIVE;
-    battery_cache_publish(&battery,&sample,words[AC_BEGIN]!=0,words[AC_BEGIN]==words[AC_END],battery_began,now);
+    bool on_ac=words[AC_BEGIN]!=0;
+    bool published=battery_cache_publish(&battery,&sample,on_ac,words[AC_BEGIN]==words[AC_END],battery_began,now);
+    if(published && air62_power) {
+        if(on_ac) power_trace.ac_samples++; else power_trace.battery_samples++;
+        /* Observe an ordered AC -> battery -> AC cycle, ignoring torn reads. */
+        if(power_trace.phase<3 && on_ac==(power_trace.phase!=1)) power_trace.phase++;
+    }
     unlock(f);
-    due=timer_ticks()+150;
+    if(combined) {
+        /* One owner of the port pair. Return to F0Ac only after the trailing
+         * ACIN reply, never in the middle of a battery transaction. */
+        battery_mode=false;
+        due=timer_ticks()+100;
+        console_printf("pro121-power: generation=%u accepted=%u ac_start=%u ac_end=%u soc=%u voltage_uv=%u current_ua=%d remaining_uah=%u full_uah=%u error=%u\n",
+            sample.generation,(uint64_t)published,(uint64_t)words[AC_BEGIN],(uint64_t)words[AC_END],
+            (uint64_t)sample.relative_soc,sample.voltage_uv,sample.current_ua,
+            sample.remaining_capacity,sample.full_capacity,(uint64_t)battery.value.error);
+    } else if(air_sensors && !power_trace.keyboard_checked) sensor_phase=AIR_COUNT_INFO;
+    else if(fan_ready) sensor_phase=AIR_FAN;
+    else due=timer_ticks()+150;
+}
+static void sensor_reply(void) {
+    const uint8_t *v=transport.result;
+    uint64_t f=lock();
+    snapshot.transactions++;
+    switch(sensor_phase) {
+    case AIR_COUNT_INFO:
+        sensor_phase=metadata(v,1,"ui8 ")?AIR_COUNT:AIR_LIGHT_INFO;
+        break;
+    case AIR_COUNT:
+        if(v[0]==1) { snapshot.fan_count=1;sensor_phase=AIR_FAN_INFO; }
+        else sensor_phase=AIR_LIGHT_INFO;
+        break;
+    case AIR_FAN_INFO:
+        fan_ready=metadata(v,2,"fpe2");
+        sensor_phase=fan_ready?AIR_FAN:AIR_LIGHT_INFO;
+        break;
+    case AIR_FAN:
+        snapshot.fan_millirpm=smc_fan_millirpm(v);
+        snapshot.sampled_us=timer_monotonic_us();snapshot.samples++;
+        snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;
+        sensor_phase=power_trace.keyboard_checked?AIR_BATTERY:AIR_LIGHT_INFO;
+        break;
+    case AIR_LIGHT_INFO:
+        /* LKSB is write-only. Only the key-info command is allowed here. */
+        power_trace.keyboard_checked=1;
+        power_trace.keyboard_attributes=v[5];
+        power_trace.keyboard_match=v[0]==2 && v[1]=='{' && v[2]=='l' && v[3]=='k' &&
+            v[4]=='b' && (v[5]&0x40) && !(v[5]&0x80);
+        sensor_phase=AIR_BATTERY;
+        break;
+    default: break;
+    }
+    if(sensor_phase==AIR_LIGHT_INFO && !fan_ready) snapshot.state=SRV_SMC_UNAVAILABLE;
+    if(sensor_phase==AIR_BATTERY) due=timer_ticks()+(light_pending?1:150);
+    unlock(f);
 }
 bool smc_probe_request(enum smc_probe_kind kind,unsigned fan) {
     uint64_t f=lock();
-    if(!working || stopping || pro81 || snapshot.state!=SRV_SMC_ACTIVE || probe.state==SMC_PROBE_PENDING ||
+    if(!working || stopping || battery_mode || pro81 || pro121 || snapshot.state!=SRV_SMC_ACTIVE || probe.state==SMC_PROBE_PENDING ||
 #ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
        keyboard_trial.state==SMC_KEYBOARD_PENDING || keyboard_trial.state==SMC_KEYBOARD_LOCKED ||
 #endif
@@ -276,8 +376,7 @@ static void probe_step(void) {
     }
     unlock(f);
 }
-#if defined(SRVROS_SMC_KEYBOARD_VM_FIXTURE) || defined(SRVROS_SMC_FAN_VM_FIXTURE)
-/* VM-only word writer. Each byte is admitted through the same separate
+/* Serialized word writer. Each byte is admitted through the same separate
  * input-open/busy observations as the read transport. A timed-out command is
  * never followed by restore until idle is observed independently. */
 static bool trial_wait(bool input) {
@@ -307,7 +406,87 @@ static bool trial_write(const char key[4],const uint8_t bytes[2]) {
     }
     return trial_wait(false);
 }
-#endif
+
+/* The worker consumes only the latest requested target. A new key
+ * builds on pending input even while the preceding write is in flight. */
+static int request_light(int absolute,bool raise) {
+    uint64_t f=lock();
+    int result=-1;
+    if(!light_ready() || (absolute>=0 && (!full_range || absolute>255))) {
+        power_trace.light_unready++;goto refused;
+    }
+    bool first=!power_trace.light_baseline;
+    if((light_pending || light_busy) && (!full_range || (first && require_off))) {
+        power_trace.light_busy++;result=-2;goto refused;
+    }
+    if(first && require_off && (raise || absolute>=0)) {
+        power_trace.light_first++;result=-3;goto refused;
+    }
+    unsigned level=light_pending || light_busy?light_target:power_trace.light_level;
+    unsigned limit=full_range?255:64;
+    unsigned next;
+    if(absolute>=0) next=(unsigned)absolute;
+    else if(!full_range) next=raise?level+32:level?level-32:0;
+    else if(raise) next=level>=240?255:level+16;
+    else next=level==255?240:level>16?level-16:0;
+    if(next>limit || (!first && next==level)) {
+        power_trace.light_limits++;result=-4;goto refused;
+    }
+    if(absolute>=0) power_trace.light_slider++;
+    if(light_pending) power_trace.light_merged++;
+    light_target=next;light_pending=true;
+    due=timer_ticks();
+    scheduler_wake_all(&wake);
+    unlock(f);
+    return (int)next;
+refused:
+    power_trace.light_refused++;
+    unlock(f);
+    return result;
+}
+int smc_air62_light_key(bool raise) { return request_light(-1,raise); }
+/* -1 unavailable, -2 unknown until the first explicit command. */
+int smc_air62_slider(int level) {
+    if(level>=0) return request_light(level,false);
+    uint64_t f=lock();
+    int value=-1;
+    if(full_range && light_ready())
+        value=light_pending || light_busy?(int)light_target:
+            power_trace.light_baseline?(int)power_trace.light_level:-2;
+    unlock(f);
+    return value;
+}
+
+static void air_light_step(void) {
+    uint64_t f=lock();
+    bool restore=stopping;
+    unsigned target=restore?0:light_target;
+    light_pending=false;light_busy=true;
+    unlock(f);
+    const uint8_t bytes[2]={(uint8_t)target,0};
+    bool ok=(full_range?target<=255:(target<=64 && !(target%32))) && trial_write("LKSB",bytes);
+    /* After an ambiguous command, retry only off, with a fresh idle check.
+     * Quarantine the worker if command completion was uncertain. */
+    bool recovered=!ok && trial_write("LKSB",(const uint8_t[2]){0,0});
+    f=lock();
+    light_busy=false;
+    if(ok) {
+        if(restore) power_trace.light_auto_off++;
+        else if(!power_trace.light_baseline) power_trace.light_baseline=1;
+        else if(target>power_trace.light_level) power_trace.light_up++;
+        else if(target<power_trace.light_level) power_trace.light_down++;
+        if(target>power_trace.light_peak) power_trace.light_peak=target;
+        power_trace.light_level=target;
+        power_trace.light_off=target==0;
+    } else {
+        power_trace.light_errors++;
+        power_trace.light_off=recovered;
+        if(recovered) power_trace.light_level=0;
+    }
+    due=timer_ticks()+1;
+    unlock(f);
+    if(!ok) fault(0x107);
+}
 #ifdef SRVROS_SMC_KEYBOARD_VM_FIXTURE
 static bool keyboard_write(void *unused,const uint8_t bytes[2]) {
     (void)unused;return trial_write("LKSB",bytes);
@@ -451,6 +630,12 @@ static void stop_at_boundary(void) {
     working=false;
 }
 static void step(void) {
+    if(light_enabled && transaction_boundary()) {
+        if(stopping && power_trace.light_level) { air_light_step();return; }
+        if(!stopping && light_pending && !sensor_phase && battery_key==AC_BEGIN) {
+            air_light_step();return;
+        }
+    }
     if(stopping && transaction_boundary()) { stop_at_boundary();return; }
 #ifdef SRVROS_SMC_FAN_VM_FIXTURE
     if(fan_trial.state==SMC_FAN_PENDING &&
@@ -466,7 +651,11 @@ static void step(void) {
         bool info=battery_mode?battery_metadata:stage==0 || stage==2 || stage==3;
         unsigned size=info?6:battery_mode?battery_keys[battery_key].size:stage==1?1:2;
         uint64_t now=timer_monotonic_us();
-        if(battery_mode && !info && battery_key==AC_BEGIN)battery_began=now;
+        if(sensor_phase) {
+            key=sensor_key();
+            info=sensor_phase!=AIR_COUNT && sensor_phase!=AIR_FAN;
+            size=info?6:sensor_phase==AIR_COUNT?1:2;
+        } else if(battery_mode && !info && battery_key==AC_BEGIN) battery_began=now;
         if(!smc_transport_begin(&transport,info,key,size,now)) { fault(0x100);return; }
     }
     int result=0;
@@ -478,6 +667,7 @@ static void step(void) {
     due=timer_ticks()+1;
     if(result<0) { fault(transport.error);return; }
     if(!result)return;
+    if(sensor_phase) { sensor_reply();return; }
     if(battery_mode) { battery_reply();return; }
     uint64_t f=lock();snapshot.transactions++;snapshot.last_status=transport.status;unlock(f);
     if((stage==0 && !metadata(transport.result,1,"ui8 ")) ||
@@ -497,28 +687,35 @@ static void step(void) {
         snapshot.fan1_millirpm=expected_fans==2?smc_fan_millirpm(transport.result):0;
         snapshot.sampled_us=timer_monotonic_us();snapshot.samples++;
         snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;unlock(f);
-        stage=4;due=timer_ticks()+100;
+        stage=4;
+        if(combined)battery_mode=true;
+        else due=timer_ticks()+100;
     }
 }
 static void worker(void *arg) { (void)arg;for(;;) {
     if(!working) { scheduler_wait(&wake,ready,0);continue; }
     scheduler_wait_timeout(&wake,ready,0,due);if(ready(0))step();
 } }
-static void smc_start(bool read_battery) {
+static void smc_start(bool read_battery,bool with_power) {
     if(initialized)return;
-    initialized=true;battery_mode=read_battery;
+    initialized=true;battery_mode=read_battery;combined=with_power;
 #ifndef SRVROS_SMC_VM_FIXTURE
     struct smc_io io={0,status,data,command,argument};
-    bool admitted=timer_reference_ready() && target();
+    bool admitted=timer_reference_ready() && (air62_power?air62_battery_target():target());
 #else
     struct smc_io io={0};
     bool admitted=!read_battery && timer_reference_ready() && smc_vm_fixture_io(&io,&expected_fans) &&
         expected_fans && expected_fans<=2 && io.status && io.read && io.command && io.argument;
 #endif
-    if(battery_mode) {
+    if(battery_mode || combined) {
         battery_cache_begin(&battery,1);battery_metadata=true;
-        if(!admitted || !pro81) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;return; }
-    } else {
+        if(!admitted || !(combined?pro121:(pro81 || air62_power))) {
+            battery.value.state=BATTERY_SERVICE_UNAVAILABLE;
+            if(combined) { snapshot.state=SRV_SMC_UNAVAILABLE;smc_print_status(); }
+            return;
+        }
+    }
+    if(!battery_mode) {
         snapshot.state=SRV_SMC_UNAVAILABLE;
         if(!admitted) { smc_print_status();return; }
         snapshot.state=SRV_SMC_STARTING;
@@ -527,13 +724,44 @@ static void smc_start(bool read_battery) {
     working=true;due=timer_ticks();
     if(!scheduler_spawn_io_service("smc",worker,0,ready)) {
         working=false;
-        if(battery_mode) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;battery.value.error=BATTERY_SERVICE_SPAWN; }
-        else { snapshot.state=SRV_SMC_UNAVAILABLE;snapshot.error=0x103; }
+        if(battery_mode || combined) { battery.value.state=BATTERY_SERVICE_UNAVAILABLE;battery.value.error=BATTERY_SERVICE_SPAWN; }
+        if(!battery_mode) { snapshot.state=SRV_SMC_UNAVAILABLE;snapshot.error=0x103; }
     }
     if(!battery_mode)smc_print_status();
 }
-void smc_init(void) { smc_start(false); }
-void smc_battery_init(void) { smc_start(true); }
+void smc_init(void) { smc_start(false,false); }
+void smc_pro121_power_init(void) { smc_start(false,true); }
+void smc_battery_init(void) { smc_start(true,false); }
+bool smc_air62_battery_init(void) {
+    if(initialized) return false;
+    air62_power=true;
+    smc_start(true,false);
+    return working;
+}
+bool smc_air62_sensors_init(void) {
+    if(initialized) return false;
+    air_sensors=true;
+    snapshot.state=SRV_SMC_STARTING;
+    if(smc_air62_battery_init()) return true;
+    snapshot.state=SRV_SMC_UNAVAILABLE;
+    return false;
+}
+bool smc_air62_light_init(void) {
+    if(!smc_air62_sensors_init()) return false;
+    require_off=true;light_enabled=true;
+    return true;
+}
+bool smc_air62_range_init(bool attended) {
+    if(!smc_air62_light_init()) return false;
+    full_range=true;
+    require_off=attended;
+    return true;
+}
+void smc_power_trace_read(struct smc_power_trace *out) {
+    uint64_t f=lock();
+    *out=power_trace;
+    unlock(f);
+}
 void smc_battery_status(struct battery_service_status *out) {
     if(out) { uint64_t f=lock();battery_cache_read(&battery,timer_monotonic_us(),out);unlock(f); }
 }
@@ -541,7 +769,8 @@ void smc_status(struct srv_smc_status *out) { if(out) { uint64_t f=lock();*out=s
 bool smc_quiesce(void) {
     uint64_t f=lock();
     stopping=true;
-    if(transaction_boundary()) stop_at_boundary();
+    if(light_pending) {light_pending=false;power_trace.light_refused++;}
+    if(transaction_boundary() && !light_busy && !power_trace.light_level) stop_at_boundary();
     if(working) { due=timer_ticks();scheduler_wake_all(&wake); }
     unlock(f);
     uint64_t start=timer_monotonic_us();

@@ -581,6 +581,7 @@ bool keyboard_try_read_char(char *out) {
     }
 
     *out = buffer[read_index];
+    buffer[read_index] = 0;
     read_index = (read_index + 1) % KEYBOARD_BUFFER_SIZE;
     return true;
 }

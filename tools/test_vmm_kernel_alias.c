@@ -38,9 +38,26 @@ int main(void){
  /* Runtime lease with a live compositor root. Boot diagnostics must
   * still refuse the same mapping until all other roots are gone. */
  address_space_count=address_space_occupancy=1;
+ assert(vmm_kernel_dma_alias(root,va,pa,1152,52,&out) && !out.pat_index);
+ assert(!vmm_kernel_dma_alias(root,va,pa+4096,1152,52,&out));
+ assert(!vmm_kernel_dma_alias(root,0,pa,1,52,&out));
+ t[5][127]|=VMM_PAGE_USER;
+ assert(!vmm_kernel_dma_alias(root,va,pa,1152,52,&out));
+ t[5][127]^=VMM_PAGE_USER;
+ test_rflags|=512;assert(!vmm_kernel_dma_alias(root,va,pa,1152,52,&out));test_rflags=2;
  t[3][0]|=VMM_PAGE_CACHE_DISABLE;
+ assert(!vmm_kernel_dma_alias(root,va,pa,1152,52,&out));
  assert(!check(va,pa,1,52));
  assert(vmm_kernel_mmio_page_matches(root,va,pa,52,true));
+ assert(!vmm_kernel_mmio_pat3_matches(root,va,pa,52,true));
+ t[3][0]|=VMM_PAGE_WRITE_THROUGH;
+ assert(!vmm_kernel_mmio_page_matches(root,va,pa,52,true));
+ assert(vmm_kernel_mmio_pat3_matches(root,va,pa,52,true));
+ assert(!vmm_kernel_mmio_pat3_matches(root,va,pa,52,false));
+ assert(!vmm_kernel_mmio_pat3_matches(root,va,pa+4096,52,true));
+ assert(!check(va,pa,1,52));
+ test_rflags|=512;assert(!vmm_kernel_mmio_pat3_matches(root,va,pa,52,true));
+ test_rflags=2;t[3][0]^=VMM_PAGE_WRITE_THROUGH;
  assert(!vmm_kernel_mmio_page_matches(root,va,pa,52,false));
  assert(!vmm_kernel_mmio_page_matches(root,va,pa+4096,52,true));
  assert(!vmm_kernel_mmio_page_matches(root,0,pa,52,true));

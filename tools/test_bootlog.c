@@ -6,7 +6,7 @@
 static char saved[BOOTLOG_CAL5_CAPTURE_CAPACITY];
 static uint64_t saved_size;
 void console_putc(char c) { bootlog_putc(c); }
-bool exfat_write_file(const char *p,const uint8_t *data,uint64_t count) {
+bool fs_write_file(const char *p,const uint8_t *data,uint64_t count) {
     (void)p;assert(count<=sizeof(saved));memcpy(saved,data,count);saved_size=count;return true;
 }
 static void reset(void) {
