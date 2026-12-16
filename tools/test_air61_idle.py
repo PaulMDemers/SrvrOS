@@ -25,3 +25,34 @@ class IdleReportTests(unittest.TestCase):
     def test_reversal(self):
         with self.assertRaises(ValueError):
             list(intervals(self.point(2) + self.point(1)))
+
+    def test_separate_residency_scopes(self):
+        from air61_idle import residency
+        a = dict(valid=1023, t0=100, t1=101, c3=0, c6=0, c7=0, pc2=0,
+                 pc3=0, pc6=0, pc7=0, pc8=0, pc9=0, pc10=0)
+        b = dict(a, t0=199, t1=200, c7=80, pc2=70)
+        self.assertEqual(residency(a, b)["c7"], 80)
+        self.assertEqual(residency(a, b)["pc3"], 0)
+        self.assertIsNone(residency(a, dict(b, valid=0)))
+        self.assertIsNone(residency(a, dict(b, c6=21)))
+        self.assertIsNone(residency(dict(a, pc3=2), b))
+        self.assertIsNone(residency(a, dict(b, t0=101)))
+
+    def test_rc6_brackets(self):
+        from air61_idle import rc6_delta
+        row = "air61-rc6: samples=2 start=4294967294 end=1 client_us=120000000\n"
+        self.assertEqual(rc6_delta(row), 3)
+        self.assertEqual(rc6_delta(row.replace("4294967294", "1")), 0)
+        for invalid in (row + row, row.replace("samples=2", "samples=1"),
+                        row.replace("4294967294", "4294967295"), row.replace("120000000", "700000000")):
+            self.assertIsNone(rc6_delta(invalid))
+
+    def test_pack_sample_and_active_time(self):
+        a = self.point(1).rstrip() + " uv=8000000 mhz=2000 mperf=100\n"
+        b = self.point(2).rstrip() + " uv=8000000 mhz=2000 mperf=400000100\n"
+        result, = intervals(a + b)
+        self.assertEqual(result["battery_sample_w"], 4.4)
+        self.assertEqual(result["active_pct"], 2)
+        result, = intervals(a + b.replace("flags=3", "flags=11").replace("400000100", "1"))
+        self.assertIsNone(result["battery_sample_w"])
+        self.assertIsNone(result["active_pct"])

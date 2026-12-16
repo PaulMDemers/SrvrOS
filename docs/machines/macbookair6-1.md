@@ -1,5 +1,38 @@
 # MacBookAir6,1 — local bring-up
 
+## Stable polling and idle power (native return)
+
+Release `5cbe78dbce985a61`, session `session-000662c727405d47-00`,
+on `5cf94ffb0` with SrvrPorts `6e82a2f`, ran for 390.62 seconds.
+All 87 samples were accepted. The monitor used 81 extended intervals,
+acknowledged five alarms and handled five refreshes. All 648 latches
+were on time. Input had no errors or overflows. All 2,112 bindings
+were restored and all 100 previous file hashes matched.
+
+| Source | Seconds | Package W | Idle ticks | Switches/s | Package °C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AC | 170 | 5.367 | 87.51% | 283.4 | 62.1 |
+| Battery | 170 | 5.327 | 84.64% | 281.1 | 62.2 |
+
+Only intervals with fresh endpoints on the same power source are included.
+One battery checkpoint at each transition was stale. The previous run
+included key activity. Polling fell from 22.6 to 13.4 attempts/minute,
+but package energy does not demonstrate a saving. HLT waits in the ACPI
+worker count toward its scheduler ticks. CPU0 MPERF advanced by about
+2.1% of nominal during the retained 245–355 second battery window.
+
+### Next read-only measurements
+
+Keep display ownership, GT wake, interrupt policy and idle instructions
+unchanged. Record the existing power sampler's raw TSC, core and package
+residency counters, MPERF and cached pack voltage at quiet checkpoints.
+Use `tools/air61_idle.py` to examine idle-state percentages separately
+from scheduler ticks. Battery watts are instantaneous discharge samples.
+Bracket the desktop with two reads of the existing graphics RC6 counter
+under the pinned display owner and checked kernel mapping. Report only
+the raw modular delta for short runs. A stationary counter cannot by
+itself identify the cause or establish that releasing wake would be safe.
+
 ## Top-row keys and light-use power (native return)
 
 Release `e4a2ea14fedb2810`, session `session-000662c6eeecb03b-00`,

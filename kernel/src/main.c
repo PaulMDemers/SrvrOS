@@ -1374,12 +1374,15 @@ void air61_presented(void) {
  * of the rotating USB log. All values are cached, no extra device queries. */
 static struct air61_point {
     uint64_t us,ticks,idle,switches,energy_us,energy,source_us;
-    uint32_t shift,flags,charge,fan;
-    int32_t temp,current;
+    uint64_t uv,mperf;
+    struct power_idle_raw residency;
+    uint32_t shift,flags,charge,fan,valid,mhz;
+    int32_t temp;
+    int64_t current;
 } air61_points[96];
 static unsigned air61_count;
 static void air61_checkpoint(void) {
-    unsigned i=air61_count;
+    unsigned i=__atomic_load_n(&air61_count,__ATOMIC_RELAXED);
     if(i>=sizeof(air61_points)/sizeof(air61_points[0]))return;
     struct scheduler_stats cpu;scheduler_snapshot(&cpu);
     struct battery_service_status b;battery_service_status(&b);
@@ -1389,6 +1392,9 @@ static void air61_checkpoint(void) {
     air61_points[i]=(struct air61_point){
         .us=timer_monotonic_us(),.ticks=cpu.sampled_ticks,.idle=cpu.idle_ticks,.switches=cpu.switches,
         .energy_us=p.raw.us,.energy=p.raw.energy,.shift=(p.flags&POWER_ENERGY_VALID)?p.energy_shift:0,
+        .uv=b.sample.voltage_uv,.mperf=p.raw.mperf,
+        .mhz=(p.flags&POWER_FREQUENCY_VALID)?p.nominal_mhz:0,
+        .valid=p.idle.valid,.residency=p.idle.raw,
         .flags=b.flags,.charge=b.sample.relative_soc,.current=b.sample.current_ua,.source_us=b.sample.completed_us,
         .fan=fan.fan_millirpm,.temp=t.package_mc};
     __atomic_store_n(&air61_count,i+1,__ATOMIC_RELEASE);
@@ -1397,9 +1403,13 @@ static void air61_report_points(void) {
     unsigned count=__atomic_load_n(&air61_count,__ATOMIC_ACQUIRE);
     for(unsigned i=0;i<count;i++) {
         const struct air61_point *r=air61_points+i;
-        console_printf("air61-idle: us=%u ticks=%u idle=%u switches=%u energy_us=%u energy=%u shift=%u battery_us=%u flags=%u soc=%u ua=%d fan_millirpm=%u package_mc=%d\n",
+        const uint64_t *t=r->residency.ticks;
+        console_printf("air61-idle: us=%u ticks=%u idle=%u switches=%u energy_us=%u energy=%u shift=%u battery_us=%u flags=%u soc=%u ua=%d fan_millirpm=%u package_mc=%d "
+            "uv=%u mperf=%u mhz=%u valid=%u t0=%u t1=%u c3=%u c6=%u c7=%u pc2=%u pc3=%u pc6=%u pc7=%u pc8=%u pc9=%u pc10=%u\n",
             r->us,r->ticks,r->idle,r->switches,r->energy_us,r->energy,(uint64_t)r->shift,r->source_us,
-            (uint64_t)r->flags,(uint64_t)r->charge,(int64_t)r->current,(uint64_t)r->fan,(int64_t)r->temp);
+            (uint64_t)r->flags,(uint64_t)r->charge,r->current,(uint64_t)r->fan,(int64_t)r->temp,
+            r->uv,r->mperf,(uint64_t)r->mhz,(uint64_t)r->valid,r->residency.tsc_begin,r->residency.tsc_end,
+            t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8],t[9]);
     }
 }
 #endif

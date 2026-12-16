@@ -231,6 +231,11 @@ report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
  uint64_t display_writes=flip_arms;
 #ifdef SRVROS_AIR61_DESKTOP
+#ifndef SRVROS_PLATFORM_HOST_TEST
+ if(air61_laptop_services && desk_clean && restored && ok && !uncertain)
+  console_printf("air61-rc6: samples=%u start=%u end=%u client_us=%u\n",
+      (uint64_t)desk_rc6_count,(uint64_t)desk_rc6[0],(uint64_t)desk_rc6[1],r.client_us);
+#endif
  if(air61_session)console_printf("hsw-session: client_us=%u latches=%u late=%u checkpoints=%u\n",
     r.client_us,flip_latches,flip_late,desk_checkpoints);
  console_printf("air61-service: checkpoints=%u\n",(uint64_t)desk_checkpoints);

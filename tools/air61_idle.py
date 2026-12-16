@@ -5,6 +5,34 @@ import sys
 from pathlib import Path
 
 
+def residency(before, after):
+    """Use outer TSC brackets, checking core and package totals separately."""
+    if before.get("valid") != 1023 or after.get("valid") != 1023:
+        return None
+    if not 0 < before["t0"] <= before["t1"] < after["t0"] <= after["t1"]:
+        return None
+    span = after["t1"] - before["t0"]
+    result = {}
+    for group in (("c3", "c6", "c7"), ("pc2", "pc3", "pc6", "pc7", "pc8", "pc9", "pc10")):
+        deltas = [after[k] - before[k] for k in group]
+        if min(deltas) < 0 or sum(deltas) > span:
+            return None
+        for key, value in zip(group, deltas):
+            result[key] = round(value * 100 / span, 3)
+    return result
+
+
+def rc6_delta(text):
+    """Raw modulo counter change only. No conversion to a residency percentage."""
+    hits = re.findall(r"^air61-rc6: samples=2 start=(\d+) end=(\d+) client_us=(\d+)$", text, re.M)
+    if len(hits) != 1:
+        return None
+    start, end, duration = map(int, hits[0])
+    if max(start, end) >= 0xffffffff or not 0 < duration <= 600_000_000:
+        return None
+    return (end - start) & 0xffffffff
+
+
 def intervals(text):
     previous = None
     for line in text.splitlines():
@@ -35,7 +63,17 @@ def intervals(text):
             value = delta * 1_000_000 / (2**14 * dt)
             if 0 < value <= 100:
                 watts = round(value, 3)
-        yield dict(start_us=older["us"], end_us=row["us"], source=source,
+        active = None
+        if 0 < dt <= 60_000_000 and row.get("mhz", 0) > 0 and row["mhz"] == older.get("mhz"):
+            ratio = (row["mperf"] - older["mperf"]) / (dt * row["mhz"])
+            if 0 <= ratio <= 1:
+                active = round(100 * ratio, 3)
+        # An instantaneous pack reading, independent of the package energy integral.
+        pack = None
+        if source == "battery" and row.get("uv", 0) > 0 and row["ua"] < 0:
+            pack = round(-row["ua"] * row["uv"] / 1e12, 3)
+        yield dict(active_pct=active, residency_pct=residency(older, row), battery_sample_w=pack,
+                   start_us=older["us"], end_us=row["us"], source=source,
                    idle_pct=round(100 * idle / ticks, 2), switches_per_s=round(switches * 1e6 / elapsed, 2),
                    package_w=watts, package_c=row["package_mc"] / 1000, fan_rpm=row["fan_millirpm"] / 1000)
 

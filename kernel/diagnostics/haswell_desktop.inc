@@ -19,6 +19,16 @@ static uint64_t desk_checkpoints;
 extern bool air61_laptop_services;
 extern bool air61_drag_trial;
 extern void air61_presented(void);
+/* Read the same RC6 counter as the platform audit, only at the two
+ * kernel-root handoff boundaries. Never issue a wake or map from a logger. */
+static uint32_t desk_rc6[2];
+static unsigned desk_rc6_count;
+static void desk_sample_rc6(void) {
+ if(!air61_laptop_services || desk_rc6_count>=2 ||
+    !display_access_pinned(&desk_token) || vmm_current_address_space()!=hsw_wake_root ||
+    !vmm_kernel_mmio_page_matches(hsw_wake_root,GFX_VA,gpu_base+0x138000,39,false))return;
+ desk_rc6[desk_rc6_count++]=graphics_read(0x108);
+}
 #endif
 extern bool air61_home;
 
@@ -107,6 +117,7 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
   if(begin<r->last || !hsw_wake_in_budget(r,begin,0))return false;
   r->interactive=air61_session;
 #ifndef SRVROS_PLATFORM_HOST_TEST
+  desk_sample_rc6();
   if(air61_laptop_services)
    console_printf("air61-services: pwm_lease=%u\n",(uint64_t)backlight_air61_open(&desk_token));
 #endif
@@ -120,6 +131,7 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
   if(air61_session)r->client_us=end-begin;
 #ifndef SRVROS_PLATFORM_HOST_TEST
   if(!vmm_diagnostic_sole_kernel_root(hsw_wake_root))return false;
+  desk_sample_rc6();
 #endif
   if(desk_service || desk_service_arg || !display_present_unprepare_owned(&desk_token))return false;
  }
