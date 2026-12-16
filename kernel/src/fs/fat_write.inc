@@ -8,15 +8,23 @@ static bool transport(const struct volume *v) {
     struct block_device *parent=block_parent(v->device);
     return v->device->write && parent && parent->flush && block_device_online(v->device);
 }
+#include "fat_journal.inc"
+
 static bool can_write(const struct volume *v) {
     return v->ready && v->writable && !v->failed && transport(v);
 }
 static bool barrier(struct volume *v) {
+    if(v->journal) return can_write(v);
     struct block_device *parent=block_parent(v->device);
     return can_write(v) && parent->flush(parent) && can_write(v);
 }
-static bool store(struct volume *v,uint64_t pos,const uint8_t *data,uint64_t size) {
+/* Payload writes only touch unreferenced clusters until commit. */
+static bool store_data(struct volume *v,uint64_t pos,const uint8_t *data,uint64_t size) {
     return can_write(v) && block_write(v->device,pos,data,size) && can_write(v);
+}
+static bool store(struct volume *v,uint64_t pos,const uint8_t *data,uint64_t size) {
+    if(v->journal) return can_write(v) && journal_stage(v,pos,data,size);
+    return store_data(v,pos,data,size);
 }
 static bool valid_info(const uint8_t *p) {
     return le32(p)==0x41615252 && le32(p+484)==0x61417272 && le32(p+508)==0xaa550000;
@@ -28,7 +36,7 @@ static unsigned end_marker(const struct volume *v) {
 static bool admit_writes(struct volume *v,uint8_t *scratch) {
     const struct layout *g=&v->g;
     unsigned end=end_marker(v);
-    if(!transport(v) || !g->mirror || g->sector!=v->device->block_size ||
+    if((v->writable && !transport(v)) || !g->mirror || g->sector!=v->device->block_size ||
        link_at(v,1)!=end || g->clusters+1>=end-15) return false;
     /* Lost chains or bad/reserved markers need offline inspection. */
     for(unsigned i=0;i<g->clusters;i++)
@@ -41,9 +49,12 @@ static bool admit_writes(struct volume *v,uint8_t *scratch) {
         if(g->reserved<8 || le16(scratch+40) || le16(scratch+48)!=1 || le16(scratch+50)!=6 ||
            le16(scratch+19) || !block_read(v->device,6ull*g->sector,scratch+512,512)) return false;
         for(unsigned i=0;i<512;i++) if(scratch[i]!=scratch[i+512]) return false;
-        for(unsigned i=1;i<=7;i+=6)
-            if(!block_read(v->device,(uint64_t)i*g->sector,scratch,512) || !valid_info(scratch)) return false;
+        for(unsigned i=1;i<=7;i+=6) {
+            if(!metadata_read(v,(uint64_t)i*g->sector,scratch,512) || !valid_info(scratch)) return false;
+            if(v->pending && (le32(scratch+488)!=v->free || le32(scratch+492)!=UINT32_MAX)) return false;
+        }
     } else if((g->roots*32)%g->sector) return false;
+    if(!v->writable) return true;
     v->changed=kcalloc((g->table_bytes+g->sector-1)/g->sector,1);
     return v->changed!=NULL;
 }
@@ -74,7 +85,7 @@ static bool flush_links(struct volume *v) {
     return barrier(v);
 }
 static bool clean_flag(struct volume *v,bool clean) {
-    if(v->bits==12) return true;
+    if(v->bits==12 || v->journal) return true;
     unsigned flag=v->bits==16?0x8000:0x08000000;
     set_link(v,1,clean?end_marker(v):end_marker(v)&~flag);
     return flush_links(v);
@@ -138,7 +149,7 @@ static bool write_payload(struct volume *v,struct entry *e,const uint8_t *data,u
         if(link_at(v,c)) continue;
         unsigned n=size-done;
         if(n>v->g.unit) n=v->g.unit;
-        if(!store(v,offset(v,c),data+done,n)) return false;
+        if(!store_data(v,offset(v,c),data+done,n)) return false;
         if(prev) set_link(v,prev,c);
         else first=c;
         set_link(v,c,end_marker(v));
@@ -237,12 +248,16 @@ static bool replace_entry(struct volume *v,struct entry *e,struct entry *target,
         for(struct entry *child=v->head;child;child=child->next)
             if(child->parent==target) return false;
     unsigned old=target->first;
-    bool ok=clean_flag(v,false) && move_tree(v,e,NULL,target) && vfs_unregister_path(target->path);
+    bool ok=clean_flag(v,false) && move_tree(v,e,NULL,target);
+    /* Journaled replacements commit the displaced allocation and name
+     * switch together. Legacy media retains its original release order. */
+    if(ok && v->journal) ok=release_chain(v,old) && update_info(v) && journal_commit(v);
+    if(ok) ok=vfs_unregister_path(target->path);
     if(ok) {
         republish_tree(v,e,target->path);
         drop_entry(v,target);
         if(published) *published=true;
-        ok=release_chain(v,old) && update_info(v) && clean_flag(v,true);
+        if(!v->journal) ok=release_chain(v,old) && update_info(v) && clean_flag(v,true);
     }
     if(!ok) v->failed=true;
     return ok;
@@ -302,7 +317,7 @@ static bool mutate(struct volume *v,enum change op,const char *path,const char *
         if(ok) ok=create?insert_name(v,p,e):store(v,e->slot,e->raw,32) && barrier(v);
     }
     if(ok && !move) ok=release_chain(v,old);
-    if(ok) ok=update_info(v) && clean_flag(v,true);
+    if(ok) ok=update_info(v) && clean_flag(v,true) && journal_commit(v);
     if(ok && p) {
         if(op==MAKE_DIR) e->scanned=3; /* dot, dot-dot, end marker */
         p->parent->scanned+=p->charge-(op==MAKE_DIR?3:0);

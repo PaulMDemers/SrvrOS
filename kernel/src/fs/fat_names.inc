@@ -155,7 +155,7 @@ static unsigned allocate_directory(struct volume *v,const struct entry *parent) 
         }
     }
     for(unsigned i=0;i<v->g.unit;i+=512) {
-        if(!store(v,offset(v,c)+i,block,512)) return 0;
+        if(!store_data(v,offset(v,c)+i,block,512)) return 0;
         if(!i && parent) for(unsigned j=0;j<64;j++) block[j]=0;
     }
     set_link(v,c,end_marker(v));v->free--;
