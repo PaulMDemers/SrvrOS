@@ -340,16 +340,23 @@ without transmitting a departure. Policy, station and channel were
 restored. RX stopped, PCI was fenced and 777 RX and seven TX mappings
 retired with no refusals. Ubuntu recovered wl on 5805 MHz.
 
-The next trial binds WPA2 message 2 to the exact station RSNE in the
-association request. The earlier supplicant always emitted a default
-station IE. Whether it differed on the Air is unknown. The new shared
-supplicant entry point leaves existing callers unchanged. The Air
-compares directed EAPOL delivery at RX unmap and at the STA Ethernet
-callback and records peer departure reasons without logging frames.
-No key installation, IP traffic or ordinary Home integration yet.
-Keep the tested `4c6372139` baseline and companion pins for comparison.
-Recheck shared boot, USB, filesystem and device changes through
-`f718fc22d` before merging.
+Release `00eb07efd9ede937` from `dbd4bd53a` verified WPA2 message 3
+on the Air. The station RSNE was 22 bytes but differed from the old
+default. Message 2 used the actual association RSNE. Both the native
+receive path and STA delivered the same third message within two polls.
+The supplicant verified its MIC, replay counter, nonce and wrapped key
+data. All eight transmissions were released, including one BAR and a
+reason 8 disassociation. The policy was restored, all 473 RX and eight
+TX mappings retired and Ubuntu recovered wl. This build erased its
+handshake state without exporting keys or sending message 4.
+
+The next trial installs temporary keys in SrvrOS software CCMP outside
+the DMA arena and sends one message 4. It checks protected reception
+separately from local handshake completion. No keys go to STA. IP
+traffic and ordinary Home integration remain pending. Keep the tested
+`4c6372139` baseline and companion pins for comparison. Recheck shared
+boot, USB, filesystem and device changes through `83184431b` before
+merging.
 
 ## USB hot-plug and removable media
 

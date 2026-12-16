@@ -3,6 +3,7 @@
  * startup and receive service enable timer delivery. Device INTx stays masked. */
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
+#include <srvros/wpa2_ccmp.h>
 #include <srvros/display_profile.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
@@ -209,10 +210,11 @@ static void progress(unsigned step,const char *name) {
 #include "bcm4360_discovery.inc"
 
 /* One boot, one peer, one challenge. Secrets stay outside the STA DMA
- * arena. No export or installation of the resulting session keys. */
+ * arena. Only the private software CCMP owner receives keys. */
 static bool prove_mode,proof_erased;
 static struct {
     struct wpa2_handshake hs;
+    struct wpa2_ccmp ccmp;
     struct sta_proof wire;
     uint8_t pmk[32],nonce[32];
 } secret;
@@ -240,13 +242,43 @@ static bool advance_proof(bool third) {
     return w->reply_size==99+bytes;
 }
 
+static bool install_proof(void) {
+    struct sta_link *l=&link_result;
+    struct wpa2_handshake *hs=&secret.hs;
+    struct sta_proof *w=&secret.wire;
+    if(!prove_mode || !l->verified || !l->m2_released || l->peer_exit || l->rx_conflict ||
+       l->installed || hs->phase!=WPA2_HS_KEYS_READY)return false;
+    struct wpa2_hs_keys keys={0};
+    l->installed=wpa2_hs_take_keys(hs,1,&keys) && wpa2_ccmp_install(&secret.ccmp,hs,&keys);
+    erase_private(&keys,sizeof keys);
+    erase_private(w->reply,sizeof w->reply);
+    w->reply_size=0;
+    if(!l->installed || !wpa2_hs_install_result(hs,1,WPA2_HS_CONFIRMED))return false;
+    w->reply_size=wpa2_hs_emit(hs,1,w->reply,99);
+    return w->reply_size==99;
+}
+
+static bool activate_proof(void) {
+    const struct sta_link *l=&link_result;
+    return l->installed && l->m4==1 && l->m4_released && !l->peer_exit && !l->repeat_m3 &&
+        wpa2_hs_tx_result(&secret.hs,1,WPA2_HS_CONFIRMED) &&
+        wpa2_ccmp_activate(&secret.ccmp,&secret.hs);
+}
+
+static bool verify_protected(const uint8_t *frame,size_t size) {
+    return link_result.active && wpa2_ccmp_verify(&secret.ccmp,1,frame,size);
+}
+
 static void clear_proof(void) {
-    if(secret.hs.generation) (void)wpa2_hs_retire(&secret.hs,1,false);
+    bool removed=secret.ccmp.phase==WPA2_CCMP_EMPTY ||
+        (wpa2_ccmp_retire(&secret.ccmp,1) && wpa2_ccmp_erased(&secret.ccmp,1));
+    link_result.removed=link_result.installed && removed && secret.ccmp.phase==WPA2_CCMP_CLOSED;
+    bool closed=!secret.hs.generation || wpa2_hs_retire(&secret.hs,1,removed);
     erase_private(&secret,sizeof secret);
     volatile const uint8_t *p=(const volatile uint8_t *)&secret;
     unsigned any=0;
     for(unsigned i=0;i<sizeof secret;i++)any|=p[i];
-    proof_erased=!any;
+    proof_erased=!any && removed && closed;
 }
 
 
@@ -406,10 +438,10 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
-                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2 &&
+                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4 &&
                     l->queued==total && l->published==total && l->finished==total && l->freed==total &&
                     (!l->leave || l->leave_released) &&
-                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2==total;
+                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4==total;
                 phase=passed?"associated":"association-incomplete";
                 if(prove_mode) {
                     passed=passed && ((!l->ba_seq && !l->ba_check && !l->ba_sent) ||
@@ -419,8 +451,9 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                           l->bar_seq==l->ba_seq+2 && l->bar_check==6)) &&
                         !l->rx_conflict && !l->peer_exit && (l->sta_m3 || l->raw_m3) &&
                         l->m1 && l->m2==1 && l->m2_released && l->m3 &&
-                        l->verified && l->proof_step==7 && proof_erased;
-                    phase=passed?"peer-verified":"proof-incomplete";
+                        l->verified && l->proof_step==11 && l->installed && l->m4==1 &&
+                        l->m4_released && l->active && !l->repeat_m3 && l->removed && proof_erased;
+                    phase=passed?"handshake-complete":"proof-incomplete";
                 }
             } else phase=passed?"probe-reply":"probe-incomplete";
         } else phase=passed?"tx-held":"tx-incomplete";
@@ -437,6 +470,9 @@ void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32]) {
     if(!ready)return;
     prove_mode=true;
     secret.wire.advance=advance_proof;
+    secret.wire.install=install_proof;
+    secret.wire.activate=activate_proof;
+    secret.wire.verify=verify_protected;
     air_bcm4360_prepare(STA_ASSOCIATE);
 }
 
@@ -571,8 +607,12 @@ void air_bcm4360_result(void) {
                                 U(l->station_bytes),U(l->default_ie),U(l->raw_m1),U(l->raw_m3),U(l->sta_m3),U(l->rx_conflict),U(l->peer_exit),U(l->peer_reason));
                             console_printf("air-bcm4360: proof_step=%u rx_result=%u m2=%u queue=%u kind=%x length=%u check=%u polls=%u\n",
                                 U(l->proof_step),U(l->proof_error),U(l->m2),U(l->m2_queue),U(l->m2_kind),U(l->m2_length),U(l->m2_check),U(l->m2_polls));
-                            console_printf("air-bcm4360: proof_released=%u m3=%u verified=%u erased=%u installed=0\n",
-                                U(l->m2_released),U(l->m3),U(l->verified),U(proof_erased));
+                            console_printf("air-bcm4360: proof_released=%u m3=%u verified=%u erased=%u installed=%u\n",
+                                U(l->m2_released),U(l->m3),U(l->verified),U(proof_erased),U(l->installed));
+                            console_printf("air-bcm4360: m4=%u queue=%u kind=%x length=%u check=%u polls=%u released=%u\n",
+                                U(l->m4),U(l->m4_queue),U(l->m4_kind),U(l->m4_length),U(l->m4_check),U(l->m4_polls),U(l->m4_released));
+                            console_printf("air-bcm4360: ccmp_active=%u removed=%u repeat_m3=%u protected_rx=%u checked=%u valid=%u\n",
+                                U(l->active),U(l->removed),U(l->repeat_m3),U(l->protected_rx),U(l->protected_checked),U(l->protected_valid));
                         }
                         console_printf("air-bcm4360: link_leave_reason=%u peer_mask=%u drain_polls=%u released=%u listen_polls=%u m1=%u\n",
                             U(l->leave_reason),U(l->leave_peer),U(l->leave_polls),U(l->leave_released),U(l->listen_polls),U(l->m1));

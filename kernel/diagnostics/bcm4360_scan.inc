@@ -6,7 +6,7 @@ enum { SCAN_GET_INFRA=19, SCAN_SET_INFRA=20, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23
        STA_WPA2_PSK=0x80, STA_AES=4,
        SCAN_SHORT=-14, SCAN_BUSY=-16, SCAN_UNSUPPORTED=-23, SCAN_NOTREADY=-25,
        /* Internal calls, never forwarded as ioctl numbers. */
-       STA_PUBLIC=0x10000, STA_NAMED_AUTH, STA_CONFIGURE, STA_CHANSPEC, STA_M2 };
+       STA_PUBLIC=0x10000, STA_NAMED_AUTH, STA_CONFIGURE, STA_CHANSPEC, STA_EAPOL };
 static int proof_submit(void *iface);
 struct scan_call {
     void *iface;
@@ -47,7 +47,7 @@ int bcm4360_scan_service(void *ctx) {
         return 0;
     }
     if(!servicing || !firing)return -1;
-    if(call->command==STA_M2)
+    if(call->command==STA_EAPOL)
         return !call->data && !call->bytes && bus->proof?proof_submit(call->iface):-1;
     if(call->command==STA_PUBLIC)return call->bytes==6?public_address(wlc_pub(controller),call->data):-1;
     if(call->command==STA_CHANSPEC)
@@ -67,7 +67,7 @@ static bool guarded_query(volatile uint32_t *d,void *iface,unsigned cmd,void *da
     if(r->refused || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
     struct scan_call call={iface,cmd,data,bytes};
     int rc=-1;
-    bool move=cmd==SCAN_START || (holding() && (cmd==STA_SET_SSID || cmd==STA_CANCEL || cmd==STA_M2 || cmd==STA_SET_CHANNEL));
+    bool move=cmd==SCAN_START || (holding() && (cmd==STA_SET_SSID || cmd==STA_CANCEL || cmd==STA_EAPOL || cmd==STA_SET_CHANNEL));
     s->query=!move;
     began=bus->now();
     servicing=firing=true;
@@ -79,7 +79,7 @@ static bool guarded_query(volatile uint32_t *d,void *iface,unsigned cmd,void *da
     if(r->refused || scan_failed(s) || !live_queue(d))return false;
     unsigned raw=d[MAC_CTL];
     if(cmd==SCAN_START)s->start_mac=raw;
-    bool station=cmd<=SCAN_GET_BSSID || (cmd>=SCAN_GET_WSEC && cmd!=STA_M2);
+    bool station=cmd<=SCAN_GET_BSSID || (cmd>=SCAN_GET_WSEC && cmd!=STA_EAPOL);
     if(!station && !holding())s->mac=raw;
     if(!reader_count(d[0x230/4],&done) ||
        !valid_span(r->initial_base,r->refill_target,r->refilled))return false;

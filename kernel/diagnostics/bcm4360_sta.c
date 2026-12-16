@@ -653,8 +653,10 @@ void wl_monitor(void *wl,void *rx,void *pkt) { refuse(UNEXPECTED_IO,5); }
 static void proof_m3(const uint8_t *key,unsigned bytes,bool raw) {
     struct sta_proof *p=bus->proof;
     struct sta_link *l=bus->link;
-    if(!p || !l->associated || !l->m2 || l->m3 || l->proof_step!=5 || bus->hold->phase!=2 ||
+    if(!p || !l->associated || !l->m2 || bus->hold->phase!=2 ||
        bytes<99 || bytes>sizeof p->rx || key[1]!=3 || key[5]!=0x13 || key[6]!=0xca)return;
+    if(l->m4)l->repeat_m3=true;
+    if(l->m3 || l->proof_step!=5)return;
     if(raw)l->raw_m3++;else l->sta_m3++;
     if(p->size) {
         if(p->size!=bytes || osl_memcmp(p->rx,key,bytes))l->rx_conflict=true;

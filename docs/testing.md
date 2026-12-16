@@ -2069,7 +2069,7 @@ and sequence checks. Never use packet length alone to identify a BAR.
 
 Only queue 3 and the recorded response queue may have used heads.
 Check the per-queue completions when they differ. Require
-`proof_step=7 rx_result=1 m2=1`, queue 0 through 3, `check=4` and
+`rx_result=1 m2=1`, queue 0 through 3, `check=4` and
 1 to 10000 polls. With the original 22-byte station IE the expected
 length is 153 bytes for kind 8 or 155 for QoS kind 0x88. The lengths
 exclude the 128-byte TX header and FCS.
@@ -2090,12 +2090,28 @@ verification. A peer departure reason is diagnostic only. The supplicant
 checks the third message against the selected peer, nonce, replay
 counter, MIC, wrapped key data and negotiated RSN parameters.
 
-Accept only `proof_released=1 m3=1 verified=1 erased=1 installed=0`
-and `phase=peer-verified retired=1 ready=1`. Stage 8 covers the WPA2
-exchange. On failure, inspect the step, response frame check, queue,
-release and receive result. Do not collect packet dumps. This trial
-ends before installing keys or sending message 4. Network access
-requires separate testing.
+Stage 8 covers the WPA2 exchange. Require
+`proof_released=1 m3=1 verified=1 erased=1` and a clean disconnect.
+Earlier releases stopping at message 3 require `proof_step=7`,
+`installed=0` and `phase=peer-verified retired=1 ready=1`.
+
+Builds reporting `m4` install the session keys in the private SrvrOS
+CCMP object after message 3 verification and before generating the
+99-byte final EAPOL response. The keys stay outside STA and its DMA
+arena. Require `installed=1`, `proof_step=11`, `m4=1`, the same queue
+and frame type as message 2, 131 bytes for plain or 133 for QoS,
+`check=4`, 1 to 4000 polls and `released=1`. Count one more mapping,
+channel check and release, at most 16 transmissions in all. Check for
+`ccmp_active=1 removed=1 repeat_m3=0` and
+`phase=handshake-complete retired=1 ready=1`. Step 7 precedes software
+key installation, 8 covers message 4 submission, 9 waits for release
+and 10 covers activation. A release after the PCI fence cannot pass.
+
+A local handshake can finish on a quiet network. Count authenticated
+reception only with `valid=1` and at least one checked protected frame.
+At most eight candidates are checked within the original association
+deadline. No plaintext is published and this check sends no IP traffic.
+Do not collect packet dumps. Network access requires separate testing.
 
 ### USB hot-plug and Files
 

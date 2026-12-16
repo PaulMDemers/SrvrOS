@@ -11,11 +11,16 @@ struct sta_revision {
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
 enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE, STA_ASSOCIATE };
-enum { STA_LINK_MAX=15, STA_BAR_BYTES=128+16+4 };
+enum { STA_LINK_MAX=16, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
 struct sta_proof {
     bool (*advance)(bool third);
+    bool (*install)(void);
+    bool (*activate)(void);
+    bool (*verify)(const uint8_t *,size_t);
+    unsigned protected_size;
+    uint8_t protected_frame[2048];
     unsigned size;
     unsigned reply_size;
     uint8_t rx[1123],reply[127],station_ie[28];
@@ -24,6 +29,8 @@ struct sta_link {
     unsigned stage,check,kind,header,length,queued,published,finished,freed;
     unsigned queue,done[4],proof_step,proof_error,m2,m2_queue,m2_length,m2_kind,m2_check,m2_polls;
     bool sending,m2_released,m3,verified;
+    unsigned m4,m4_check,m4_length,m4_queue,m4_kind,m4_polls,protected_rx,protected_checked;
+    bool installed,m4_released,active,removed,protected_valid,repeat_m3;
     unsigned ba_seq,ba_check,ba_tid,ba_window,ba_sent,m2_tid;
     uint8_t ba_body[9];
     unsigned ba_reply,ba_accepted,bar_seq,bar_check,bar_advance,bar_sent;

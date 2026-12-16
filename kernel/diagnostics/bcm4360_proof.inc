@@ -4,8 +4,11 @@ static int proof_submit(void *iface) {
     struct sta_link *l=bus->link;
     if(!holding() || !servicing || !firing || !l || !l->sending || !bus->proof ||
        l->queued!=l->finished || l->freed!=l->finished || bus->scan->query)return -1;
-    if(bus->proof->reply_size!=99+l->station_bytes || l->station_bytes<20 ||
-       bus->proof->reply_size>sizeof bus->proof->reply)return -1;
+    if(l->proof_step==8) {
+        if(!l->installed || !l->verified || !l->m2_released || l->m4 ||
+           bus->proof->reply_size!=99)return -1;
+    } else if(l->proof_step!=3 || l->m2 || bus->proof->reply_size!=99+l->station_bytes ||
+              l->station_bytes<20 || bus->proof->reply_size>sizeof bus->proof->reply)return -1;
     unsigned n=14+bus->proof->reply_size;
     struct packet *p=osl_pktget(session_os,n+128);
     if(!p || !osl_pktpull(session_os,p,128))return -1;
@@ -47,6 +50,52 @@ static bool publish_proof(volatile uint32_t *d,void *iface) {
     return link_publish(d,iface);
 }
 
+/* Only after verified M3 and a drained TX path can software keys
+ * become live. The last EAPOL frame must independently pass the same
+ * producer, peer and channel checks. No second ADDBA or BAR here. */
+static bool finish_proof(volatile uint32_t *d,void *iface,uint64_t start) {
+    struct sta_link *l=bus->link;
+    struct sta_proof *p=bus->proof;
+    if(l->queued!=l->published || l->finished!=l->published || l->freed!=l->published ||
+       bus->hold->unmaps!=l->published || l->blocked_stage || result->refused ||
+       !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
+    if(bus->now()-start>=2000000 || !p->install())return true;
+    l->proof_step=8;
+    l->sending=true;
+    unsigned rc=0;
+    if(!guarded_query(d,iface,STA_EAPOL,NULL,0,&rc) || rc ||
+       !keep_listening(d,d[MAC_CTL],&bus->scan->refreshes,true))return false;
+    if(!l->blocked_stage && l->queued!=l->published && !link_publish(d,iface))return false;
+    l->sending=false;
+    if(!l->m4 || l->blocked_stage)return true;
+
+    l->proof_step=9;
+    /* A quiet LAN need not send a protected frame during this window.
+     * Report that evidence separately from local handshake completion. */
+    while(l->m4_polls<4000 && bus->now()-start<2000000) {
+        l->m4_polls++;
+        if(!link_service(d) || l->blocked_stage || l->queued!=l->published)return false;
+        if(!l->m4_released && l->freed==l->published && bus->hold->unmaps==l->published) {
+            l->m4_released=true;
+            l->proof_step=10;
+            l->active=p->activate();
+            if(!l->active)break;
+            l->proof_step=11;
+        }
+        if(l->active) {
+            if(l->peer_exit || l->repeat_m3)break;
+            if(p->protected_size) {
+                l->protected_checked++;
+                l->protected_valid=p->verify(p->protected_frame,p->protected_size);
+                p->protected_size=0;
+                if(l->protected_valid || l->protected_checked>=8)break;
+            }
+        }
+        if(!bus->delay(100))return false;
+    }
+    return true;
+}
+
 static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
     struct sta_link *l=bus->link;
     struct sta_proof *p=bus->proof;
@@ -63,7 +112,7 @@ static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
     l->proof_step=3;
     l->sending=true;
     unsigned rc=0;
-    if(!guarded_query(d,iface,STA_M2,NULL,0,&rc) || rc ||
+    if(!guarded_query(d,iface,STA_EAPOL,NULL,0,&rc) || rc ||
        !keep_listening(d,d[MAC_CTL],&bus->scan->refreshes,true))return false;
     l->proof_step=4;
     if(!publish_proof(d,iface))return false;
@@ -89,7 +138,10 @@ static bool link_proof(volatile uint32_t *d,void *iface,uint64_t start) {
             l->proof_step=6;
             l->m3=true;
             l->verified=p->advance(true);
-            if(l->verified)l->proof_step=7;
+            if(l->verified) {
+                l->proof_step=7;
+                return finish_proof(d,iface,start);
+            }
             break;
         }
         if(!bus->delay(100))return false;

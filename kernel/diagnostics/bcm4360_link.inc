@@ -1,5 +1,5 @@
 /* Private bounded station association. Only the selected Home peer can
- * advance the exchange. The opt-in proof allows exactly one EAPOL reply. */
+ * advance the exchange. The opt-in proof allows one M2 and one M4. */
 
 /* STA 6.30 dot11_addba_resp. The address and FCS checks below run
  * before this parser. Latch the negotiated window, not the peer frame. */
@@ -24,9 +24,23 @@ static void proof_ba_reply(struct sta_link *l,const uint8_t *f,unsigned n) {
 static void proof_rx(const uint8_t *f,unsigned n) {
     static const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
     struct sta_link *l=bus->link;
-    if(!bus->proof || !l->assoc_reply || l->assoc_status || bus->hold->phase!=2 ||
-       n<30 || (f[22]&15) || osl_memcmp(f+4,bus->scan->station,6) ||
-       osl_memcmp(f+10,bus->join+36,6) || osl_memcmp(f+16,bus->join+36,6))return;
+    struct sta_proof *p=bus->proof;
+    if(!p || !l->assoc_reply || l->assoc_status || bus->hold->phase!=2 ||
+       n<30 || (f[22]&15) || osl_memcmp(f+10,bus->join+36,6))return;
+    bool local=!osl_memcmp(f+4,bus->scan->station,6);
+    /* Hold one ciphertext per service pass outside the DMA arena.
+     * Verify only after the callback exits and M4 has been released. */
+    if(l->m4 && !l->protected_valid && (local || (f[4]&1)) &&
+       (f[0]==8 || f[0]==0x88) && (f[1]&~0x38u)==0x42 && n>=45 &&
+       n-4<=sizeof p->protected_frame && valid_fcs(f,n)) {
+        l->protected_rx++;
+        if(!p->protected_size) {
+            p->protected_size=n-4;
+            osl_memcpy(p->protected_frame,f,n-4);
+        }
+        return;
+    }
+    if(!local || osl_memcmp(f+16,bus->join+36,6))return;
     if(f[0]==0xa0 || f[0]==0xc0) {
         if(n==30 && !(f[1]&~8u) && valid_fcs(f,n)) {
             l->peer_exit=f[0];
@@ -150,26 +164,36 @@ static bool proof_addba(const uint8_t *f,unsigned n,unsigned seq) {
 }
 
 /* Accept only STA's unencrypted, unfragmented ToDS encoding of our
- * exact M2. No other Ethernet payload or destination can be published. */
+ * exact M2 or M4. No other Ethernet payload or destination can be published. */
 static bool proof_frame(const uint8_t *f,unsigned n) {
     static const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
     struct sta_link *l=bus->link;
     unsigned h=f[0]==0x88?26:24;
-    l->m2_length=n;l->m2_kind=f[0];l->m2_queue=l->queue;
-    l->m2_check=1;
-    if(!bus->proof || !l->sending || !l->associated || l->m2 || bus->hold->phase!=2 ||
+    bool fourth=l->proof_step==8;
+    unsigned *check=fourth?&l->m4_check:&l->m2_check;
+    if(fourth) {
+        l->m4_length=n;l->m4_kind=f[0];l->m4_queue=l->queue;
+    } else {
+        l->m2_length=n;l->m2_kind=f[0];l->m2_queue=l->queue;
+    }
+    *check=1;
+    if(!bus->proof || !l->sending || !l->associated || bus->hold->phase!=2 ||
+       (fourth?(!l->installed || !l->verified || !l->m2_released || l->m4 ||
+                l->m2_queue!=l->queue || l->m2_kind!=f[0]):(l->m2 || (l->proof_step!=3 && l->proof_step!=4))) ||
        (f[0]!=8 && f[0]!=0x88) || f[1]!=1 || (f[22]&15) ||
        bus->proof->reply_size>sizeof bus->proof->reply ||
-       bus->proof->reply_size!=99+l->station_bytes || n!=h+sizeof snap+bus->proof->reply_size)return false;
-    l->m2_check=2;
+       bus->proof->reply_size!=(fourth?99:99+l->station_bytes) || n!=h+sizeof snap+bus->proof->reply_size)return false;
+    *check=2;
     if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
        osl_memcmp(f+16,bus->join+36,6) || (h==26 && ((f[24]&0xf8) || f[25])))return false;
-    l->m2_tid=h==26?f[24]:0;
-    if(l->ba_seq && (h!=26 || l->m2_tid!=l->ba_tid))return false;
-    l->m2_check=3;
+    unsigned tid=h==26?f[24]:0;
+    if(fourth && tid!=l->m2_tid)return false;
+    if(!fourth)l->m2_tid=tid;
+    if(l->ba_seq && (h!=26 || tid!=l->ba_tid))return false;
+    *check=3;
     if(osl_memcmp(f+h,snap,sizeof snap) ||
        osl_memcmp(f+h+sizeof snap,bus->proof->reply,bus->proof->reply_size))return false;
-    l->m2_check=4;
+    *check=4;
     return true;
 }
 
@@ -392,6 +416,7 @@ static bool link_commit(volatile uint32_t *d) {
             if(l->width>20 && l->live_spec!=l->tx_spec)l->home_checks++;
         }
         if(l->sending && l->kind==0xd0)l->ba_sent++;
+        else if(l->sending && l->proof_step==8)l->m4++;
         else if(l->sending)l->m2++;
         else if(l->kind==0x84)l->bar_sent++;
         else if(l->kind==0x40)l->probes++;
