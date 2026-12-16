@@ -489,7 +489,7 @@ Live collection and archived replay matched all four snapshots and
 verified the 40,466-byte exit. Each earlier snapshot is an exact prefix.
 All 44 prior USB files and both installed EFI payloads matched.
 Ubuntu booted with the original firmware order and no pending one-shot.
-The privileged offline filesystem and GRUB checks are pending. Only
+Offline exFAT and GRUB checks passed. Ubuntu remained default. Only
 Help launched. Text and the 30-second activity target remain unverified
 in this build.
 
@@ -504,6 +504,17 @@ at PAT index 2 for each 4 KiB page across all 78 proposed 2 MiB regions.
 Before running the census, adapt the Air's checked early ECAM path to
 the Pro, validate fresh machine and memory guards and verify adoption.
 No native large-page mapping or window was tested in this run.
+
+#### Pro11,2 large-page ECAM trial · December 16
+
+Base `c9da52a5a` with main through `d3198a9a6`. Keep the newer FAT
+work separate. Reuse the Air6,1 ECAM boot gate, VMM publication and PCI
+adoption in a private Retina ELF with the Pro CPU, PCI, DMAR and eight
+logical processor checks. Retain the Air's four-processor policy. Scope
+is 78 CPU large pages for the existing 156 MiB PCI configuration window,
+with no VT-d window, GPU mapping or scanout programming. Require stable
+pre-PCI checks, one adoption and a clean desktop return. The complete
+alias census remains a separate checkpoint.
 
 ### December 1 Wi-Fi handoff
 
