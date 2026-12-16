@@ -1948,15 +1948,29 @@ Descriptor or DMA ownership failures retain the immediate stop and fence.
 For builds reporting `link_primary`, require 161 and one check per
 published authentication, association and departure frame. The initial
 and repeated probes stay on channel 161. After probing, require an idle
-scan. Accept 161 directly at 20 MHz or require a live STA chanspec of
-`0xd99f` for center 159 at 40 MHz or `0xe39b` for center 155 at 80 MHz.
-The hardware and target channel samples must remain stable across the
-read. Reject unsupported reads, other primary sidebands and conflicts.
-Corroborate wider channels with the selected survey record at that width
-or wider, or a matching probe reply advertising HT primary 161 and VHT
-center 155. Check `spec_error=0`, `conflict=0` and compare the final
-width and live word against the reported center. A blocked proposal at
-check 6 must never count as a successful transmission.
+scan. Accept 161 directly at 20 MHz. Wider channels require `0xd99f`
+for center 159 at 40 MHz or `0xe39b` for center 155 at 80 MHz. Hardware
+and target channel samples must remain stable across the STA chanspec
+query. Check `spec_error=0`, `conflict=0` and corroborate the width with
+the selected survey record at that width or wider, or a matching probe
+reply advertising HT primary 161 and VHT center 155. Earlier builds
+require the STA query itself to return the matching word.
+
+For builds reporting `link_txspec`, require the wide channel word in
+the queued packet before and after the queries. The
+[D11 AC long header](https://github.com/RMerl/asuswrt-merlin/blob/master/release/src-rt-7.x.main/src/include/d11.h#L1302-L1347)
+occupies the last 124 bytes of the 128-byte prefix in the trial model.
+Verify that assumption against the initial probe on hardware. Require
+long, nonaggregated headers, probe spec `0xd0a1` and matching frame
+length conventions (both include four FCS bytes or both omit them).
+Reject a changed header, unreadable STA word or a different sideband.
+
+The STA setting may remain at `0x1001` only if the radio started on 1,
+the pre-join read returned that exact value without error, both the
+survey and the packet specify `0xe39b`, and the matched probe reply
+confirms 161 and 155. Count these transmissions in `home_checks`, even
+if the setting changes to the packet channel by the next frame. A
+blocked proposal at check 6 never counts as a successful transmission.
 
 Require valid, successful peer authentication and association responses,
 a matching STA GET_BSSID and a disconnected readback after cancellation.

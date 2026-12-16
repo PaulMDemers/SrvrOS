@@ -261,19 +261,26 @@ reader matched the producer at 0xc000 and the four TX engines were
 enabled. The STA allocator reported six coherent allocations. The gate
 required seven, counting even allocations subsequently freed. This log
 cannot distinguish live allocations from retries. All 256 mappings
-retired, no TX was mapped and Ubuntu recovered wl. The wide channel
-check has not run on the Air yet.
+retired, no TX was mapped and Ubuntu recovered wl.
 
-The next association trial checks live coherent ownership of the RX
-ring and four independent empty TX heads before enabling DMA. It then
-reads the live STA chanspec between two channel samples when the center
-changes to 155 or 159. Require primary 161 and independent peer evidence
-before publishing. A mismatch on an idle queue keeps the frame parked
-through cancellation and rollback.
-No keys, IP traffic or ordinary Home integration yet. The branch keeps
-the tested `4c6372139` baseline and companion pins for comparison.
-Recheck USB logging with the filesystem and mount changes through
-`fd6a2f5b7` before merging.
+Release `e324346f83ed49d9` from `ec3d50a6d` verified six live coherent
+allocations, zero prior frees, four independent empty TX heads and six
+final frees. The scan and both directed probes ran. The selected peer
+reported `0xe39b` in the survey and primary 161 with center 155 in the
+matching reply. At poll 80 the idle radio reported 155, but the STA
+chanspec query returned `0x1001`, consistent with startup channel 1.
+The authentication request stayed held. Cancellation and policy
+restoration succeeded, RX stopped, PCI was fenced and all 468 RX and
+three TX mappings retired. Ubuntu recovered wl.
+
+The next association trial samples the STA setting immediately before
+joining and checks the D11 packet channel against the successful probe,
+the selected peer and stable hardware readings. The startup setting
+alone cannot authorize transmission. No keys, IP traffic or ordinary
+Home integration yet. The branch keeps the tested `4c6372139` baseline
+and companion pins for comparison. Recheck USB logging after the
+filesystem and mount changes through `fd6a2f5b7` and the shared boot
+changes through `9aa417e0b` before merging.
 
 ## USB hot-plug and removable media
 

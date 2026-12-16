@@ -55,6 +55,10 @@ static bool wide_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendorwide";
     return !strncmp(scenario,prefix,sizeof prefix-1);
 }
+static bool parked_case(void) {
+    const char prefix[]="rxscanfocustxprobelinkvendorwidepark";
+    return !strncmp(scenario,prefix,sizeof prefix-1);
+}
 static unsigned spec_reads;
 static bool vendor_case(void) {
     const char prefix[]="rxscanfocustxprobelinkvendor";
@@ -179,7 +183,7 @@ static void probe_device(uint32_t *regs) {
     unsigned pos=38+AIR_HOME_SSID_SIZE;
     memcpy(f+pos,live_join.peer.rsne,live_join.peer.rsne_size);
     pos+=live_join.peer.rsne_size;
-    if(wide_case() && !IS("rxscanfocustxprobelinkvendorwidenoreply")) {
+    if(wide_case() && !IS("rxscanfocustxprobelinkvendorwidenoreply") && !IS("rxscanfocustxprobelinkvendorwideparknoreply")) {
         f[pos]=61;f[pos+1]=22;f[pos+2]=161;f[pos+3]=3;pos+=24;
         f[pos]=192;f[pos+1]=5;f[pos+2]=1;
         f[pos+3]=IS("rxscanfocustxprobelinkvendorwideconflict")?42:155;
@@ -355,7 +359,7 @@ static void test_home_results(uint32_t *data) {
     p[0]=109;p[4]=stride;p[8]=2;p[13]=9;p[16]=17;p[18]=n;
     if(wide_case()) {
         p[72]=155;p[73]=IS("rxscanfocustxprobelinkvendorwidesurvey")?0xe2:0xe3;
-        if(IS("rxscanfocustxprobelinkvendorwidenoreply")) { p[72]=161;p[73]=0xd0; }
+        if(IS("rxscanfocustxprobelinkvendorwidenoreply") || IS("rxscanfocustxprobelinkvendorwideparknosurvey")) { p[72]=161;p[73]=0xd0; }
     }
     p[88]=AIR_HOME_CHANNEL;p[96]=1;p[116]=128;p[120]=stride-128;
     if(IS("rxscanfocusstale"))p[96]|=2;
@@ -406,6 +410,20 @@ static void test_scan_results(uint32_t *data) {
 static bool watching;
 static struct packet *outgoing;
 static unsigned tx_mapping,retunes;
+static void model_header(uint8_t *packet,unsigned kind,unsigned n) {
+    unsigned spec=0xd0a1;
+    if(wide_case() && kind!=0x40) {
+        spec=IS("rxscanfocustxprobelinkvendorwideforty")?0xd99f:0xe39b;
+        if(IS("rxscanfocustxprobelinkvendorwideparktx") || IS("rxscanfocustxprobelinkvendorwidestaletx"))spec=0xe29b;
+        if(IS("rxscanfocustxprobelinkvendorwideparkshort"))packet[6]=1;
+        if(IS("rxscanfocustxprobelinkvendorwideparkampdu"))packet[6]=0x40;
+        if(IS("rxscanfocustxprobelinkvendorwideparkbytes"))n++;
+    }
+    if(kind==0x40 && IS("rxscanfocustxprobelinkvendorwideparkprobe"))spec=0xd09d;
+    if(!IS("rxscanfocustxprobelinkvendorwideparkraw"))n+=4;
+    packet[10]=spec;packet[11]=spec>>8;
+    packet[14]=n;packet[15]=n>>8;
+}
 static void propose_tx(void *core) {
     assert(!outgoing && holding() && servicing && watching && scan.live_peer);
     bool probe=IS("rxscanfocustxlate") || probe_case();
@@ -413,6 +431,7 @@ static void propose_tx(void *core) {
     if(probe_case())size=269;
     outgoing=osl_pktget(core,size);
     uint8_t *bytes=osl_pktdata(core,outgoing),*f=bytes+(probe_case()?128:96);
+    if(link_case())model_header(bytes,0x40,size-128);
     f[0]=probe?0x40:0xb0;
     memcpy(f+10,scan.station,6);
     if(probe) {
@@ -450,6 +469,7 @@ static void propose_link(void *core,unsigned kind) {
     unsigned n=kind==0x40?141:kind==0xb0?(vendor_case()?41:30):kind?26:28+2+AIR_HOME_SSID_SIZE+22;
     outgoing=osl_pktget(core,n+128);
     uint8_t *bytes=osl_pktdata(core,outgoing),*f=bytes+128;
+    model_header(bytes,kind,n);
     f[0]=kind;
     memcpy(f+10,scan.station,6);memcpy(f+4,live_join.peer.aa,6);memcpy(f+16,live_join.peer.aa,6);
     if(kind==0x40) {
@@ -492,7 +512,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
     assert(iface==core);
     if(cmd==140) { *(unsigned *)data=2;return 0; }
     if(cmd==217 && scan_case()) {
-        unsigned list[]={focus_case()?3:2,6,149,161};
+        unsigned list[]={parked_case()?4:focus_case()?3:2,6,149,161,1};
         memcpy(data,list,sizeof list);
         return 0;
     }
@@ -673,7 +693,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
     }
     if(cmd==217) { *(unsigned *)data=34;((unsigned *)data)[1]=161;return 0; }
     if(cmd==30) { assert(rx_mode && *(unsigned *)data==161);return 0; }
-    if(cmd==29) { assert(rx_mode);*(unsigned *)data=IS("rxscannohome")?0:scan_case()?6:161;return 0; }
+    if(cmd==29) { assert(rx_mode);*(unsigned *)data=IS("rxscannohome")?0:parked_case()?1:scan_case()?6:161;return 0; }
     if(cmd==37) { *(unsigned *)data=IS("blocked")?1:0;return 0; }
     assert(cmd==98 && n==68);
     *(struct sta_revision *)data=(struct sta_revision){.vendor=0x14e4,.device=0x43a0,
@@ -711,8 +731,20 @@ void *wlc_pub(void *core) {
 int wlc_iovar_getint(void *core,const char *name,int *value) {
     assert(core==controller && scan.query && servicing && firing);
     if(!strcmp(name,"chanspec")) {
-        assert(wide_case() && holding() && watching && link_result.kind!=0x40);
+        assert(link_case() && holding() && watching);
+        if(!link_result.stage) {
+            assert(proposal.phase==1 && !proposal.maps && !outgoing);
+            *value=IS("rxscanfocustxprobelinkvendorwideparkstart")?0x100b:0x1000+radio_result.channel;
+            return IS("rxscanfocustxprobelinkvendorwideparkerror")?-23:0;
+        }
+        assert(wide_case() && link_result.kind!=0x40);
         spec_reads++;
+        if(parked_case()) {
+            *value=IS("rxscanfocustxprobelinkvendorwideparkother")?0x1006:0x1001;
+            if(IS("rxscanfocustxprobelinkvendorwideparkchange"))((uint8_t *)osl_pktdata(core,outgoing))[11]^=1;
+            if(IS("rxscanfocustxprobelinkvendorwideparkswitch") && spec_reads>1)*value=0xe39b;
+            return 0;
+        }
         if(IS("rxscanfocustxprobelinkvendorwideunsupported"))return -23;
         *value=IS("rxscanfocustxprobelinkvendorwideforty")?0xd99f:0xe39b;
         if(IS("rxscanfocustxprobelinkvendorwidelow"))*value=0xe09b;
@@ -1159,7 +1191,8 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     if(link_case()) {
-        bool ok=IS("rxscanfocustxprobelinkvendorwidesix") || IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
+        bool ok=IS("rxscanfocustxprobelinkvendorwidepark") || IS("rxscanfocustxprobelinkvendorwideparkraw") ||
+            IS("rxscanfocustxprobelinkvendorwideparkswitch") || IS("rxscanfocustxprobelinkvendorwidesix") || IS("rxscanfocustxprobelinkvendorwide") || IS("rxscanfocustxprobelinkvendorwideforty") ||
             IS("rxscanfocustxprobelinkvendor") || IS("rxscanfocustxprobelink") || IS("rxscanfocustxprobelinkleave") || IS("rxscanfocustxprobelinksplit");
         struct sta_link *l=&link_result;
         if(passed!=ok)fprintf(stderr,"phase=%s stage=%u check=%u maps=%u unmaps=%u rx=%u status=%u detail=%x service=%u\n",
@@ -1178,6 +1211,8 @@ int main(int argc,char **argv) {
                     assert(radio_result.ring_count==6 && radio_result.ring_frees==6 && radio_result.ring_live==5);
                     assert(radio_result.ring_prior==1 && radio_result.ring_heads==15);
                 }
+                assert(l->home_checks==(parked_case()?IS("rxscanfocustxprobelinkvendorwideparkswitch")?1:2:0));
+                assert(l->probe_spec==0xd0a1 && l->tx_spec==(IS("rxscanfocustxprobelinkvendorwideforty")?0xd99f:0xe39b));
                 assert(spec_reads==2 && l->peer_spec==0xe39b && l->probe_center==155);
                 assert(l->width==(IS("rxscanfocustxprobelinkvendorwideforty")?40:80));
             } else assert(!spec_reads && l->width==20);

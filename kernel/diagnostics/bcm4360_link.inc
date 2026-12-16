@@ -1,6 +1,5 @@
 /* Private bounded station association. Only the selected Home peer can
  * advance the exchange. No data or key frame can be published here. */
-static unsigned link16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
 
 static void link_rx(const uint8_t *data) {
     struct sta_link *l=bus->link;
@@ -84,6 +83,7 @@ static bool link_frame(void) {
     const uint8_t *f=bus->pool+(b->mapping.pa-bus->physical)+l->header;
     unsigned n=l->length-l->header;
     l->kind=f[0];
+    link_tx_header(f,false);
     if((f[1]&~8u) || (f[22]&15) || osl_memcmp(f+10,s->station,6))return false;
     bool peer=!osl_memcmp(f+4,bus->join+36,6) && !osl_memcmp(f+16,bus->join+36,6);
     l->check=5;
@@ -150,17 +150,29 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
         return CHANNEL_MATCH;
     }
     if(first[0]!=155 && first[0]!=159)return CHANNEL_MISMATCH;
-    /* Bracket the live sideband read with stable hardware and target
-     * channels. A scan record or an advertisement alone is insufficient. */
+    /* The station iovar may still describe the pre-join channel. Bracket
+     * it with stable radio samples and require the sideband in this
+     * queue's actual long TX header. Cross-check the layout against the
+     * successful 20 MHz probe, including consistent FCS accounting. */
     int spec=0;
     if(!guarded_query(d,iface,STA_CHANSPEC,&spec,sizeof spec,&l->spec_error))return CHANNEL_FAULT;
     l->live_spec=(unsigned)spec;
     if(!scan_command(d,iface,SCAN_GET_CHANNEL,last,sizeof last))return CHANNEL_FAULT;
     if(first[0]!=last[0] || first[1]!=last[1] || last[2] || l->spec_error ||
-       (l->live_spec&255)!=first[0])return CHANNEL_MISMATCH;
-    unsigned width=sta_home_width(l->live_spec),advertised=sta_home_width(l->peer_spec);
+       l->header_flags || l->probe_spec!=0xd0a1 || (l->tx_spec&255)!=first[0])return CHANNEL_MISMATCH;
+    unsigned probe_bytes=bus->hold->length-bus->hold->header;
+    if((l->probe_bytes!=probe_bytes && l->probe_bytes!=probe_bytes+4) ||
+       l->tx_bytes!=l->length-l->header+(l->probe_bytes-probe_bytes))return CHANNEL_MISMATCH;
+    unsigned width=sta_home_width(l->tx_spec),advertised=sta_home_width(l->peer_spec);
     if(!width || (l->peer_spec && !advertised) || (l->probe_center && l->probe_center!=155) ||
        (advertised<width && l->probe_center!=155))return CHANNEL_MISMATCH;
+    if(l->live_spec!=l->tx_spec) {
+        /* Only the exact observed channel-1 startup setting can stay
+         * parked. Both peer observations and the packet must agree. */
+        if(l->startup_error || result->channel!=1 || l->startup_spec!=0x1001 ||
+           l->live_spec!=l->startup_spec || l->tx_spec!=0xe39b ||
+           l->peer_spec!=l->tx_spec || l->probe_center!=155)return CHANNEL_MISMATCH;
+    }
     l->width=width;l->primary=161;
     return CHANNEL_MATCH;
 }
@@ -168,16 +180,19 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
 static bool link_publish(volatile uint32_t *d,void *iface) {
     struct sta_link *l=bus->link;
     if(!link_frame())return false;
+    unsigned kind=l->kind,tx_spec=l->tx_spec,tx_bytes=l->tx_bytes,flags=l->header_flags;
     enum channel_result status=link_channel(d,iface);
     if(status==CHANNEL_FAULT || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
-    if(status==CHANNEL_MISMATCH) {
+    if(!link_frame())return false;
+    if(status==CHANNEL_MISMATCH || kind!=l->kind || tx_spec!=l->tx_spec ||
+       tx_bytes!=l->tx_bytes || flags!=l->header_flags) {
+        l->check=6;
         /* Keep the proposal parked and allow the normal cancellation
          * only when the guarded reads and queue checks succeeded. */
         if(bus->hold->phase!=2)return false;
         l->blocked_stage=l->stage;
         return true;
     }
-    if(!link_frame())return false;
     volatile uint32_t *q=d+0x2c0/4;
     unsigned base=bus->scan->tx_base[3],tail=base+16*l->queued;
     l->check=7;
@@ -193,7 +208,10 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
         l->finished++;
         if(!live_queue(d))abandon_probe();
         l->check=8;
-        if(l->kind!=0x40)l->channel_checks++;
+        if(l->kind!=0x40) {
+            l->channel_checks++;
+            if(l->width>20 && l->live_spec!=l->tx_spec)l->home_checks++;
+        }
         if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;
         else if(!l->kind)l->assoc++;

@@ -1,3 +1,22 @@
+/* D11 rev 42 long AC header. Locate PktInfo relative to the independently
+ * checked 802.11 boundary, after the four-byte prefix. Offsets are from
+ * d11.h d11actxh_pkt, not from the start of the DMA mapping. */
+static unsigned link16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
+static void link_tx_header(const uint8_t *frame,bool initial) {
+    struct sta_link *l=bus->link;
+    const uint8_t *info=frame-124;
+    unsigned flags=link16(info+2)&0x41; /* short format or aggregation */
+    if(initial) {
+        l->probe_spec=link16(info+6);
+        l->probe_bytes=link16(info+10);
+        l->header_flags=flags<<8;
+    } else {
+        l->tx_spec=link16(info+6);
+        l->tx_bytes=link16(info+10);
+        l->header_flags=(l->header_flags&0xff00)|flags;
+    }
+}
+
 /* One Air7,2 directed probe. STA prepares the complete frame and tunes
  * the radio. Only the polling owner can publish the first descriptor.
  * No callbacks run from the final validation through the reply window. */
@@ -34,6 +53,7 @@ static bool probe_request(void) {
         if(n-pos<2 || f[pos+1]>n-pos-2 || (pos!=24 && !f[pos]))return false;
         pos+=2+f[pos+1];
     }
+    if(bus->link)link_tx_header(f,true);
     p->check=7;
     return true;
 }

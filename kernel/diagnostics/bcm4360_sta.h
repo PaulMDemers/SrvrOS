@@ -19,6 +19,8 @@ struct sta_link {
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;
     unsigned auth_format,auth_check,blocked_stage;
     unsigned peer_spec,probe_center,live_spec,spec_error,width,primary,channel_checks;
+    unsigned startup_spec,startup_error,probe_spec,probe_bytes,tx_spec,tx_bytes;
+    unsigned header_flags,home_checks;
     bool center_conflict;
     bool associated,disconnected;
 };

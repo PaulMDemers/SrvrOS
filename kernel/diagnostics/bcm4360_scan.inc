@@ -48,7 +48,7 @@ int bcm4360_scan_service(void *ctx) {
     if(!servicing || !firing)return -1;
     if(call->command==STA_PUBLIC)return call->bytes==6?public_address(wlc_pub(controller),call->data):-1;
     if(call->command==STA_CHANSPEC)
-        return holding() && bus->link && bus->link->stage && call->bytes==4?
+        return holding() && bus->link && (bus->hold->phase==1 || bus->link->stage) && call->bytes==4?
             wlc_iovar_getint(controller,"chanspec",call->data):-1;
     if(call->command==STA_NAMED_AUTH)
         return call->bytes==4?wlc_iovar_getint(controller,"auth",call->data):-1;
@@ -206,6 +206,17 @@ static bool hold_join(volatile uint32_t *d,void *iface) {
        request[48]!=bus->target_channel || request[49]!=0xd0)return false;
     step(23,bus->probe?"Preparing one directed Home probe":"Submitting the Home join with transmit queues held");
     h->phase=1;h->active=true;
+    /* Snapshot the station setting while the hardware is still on the
+     * verified startup channel. A later identical value is not evidence
+     * of the channel used by the pending management packet. */
+    if(bus->link) {
+        int spec=0;
+        if(!guarded_query(d,iface,STA_CHANSPEC,&spec,sizeof spec,&bus->link->startup_error)) {
+            osl_memset(request,0,sizeof request);
+            return false;
+        }
+        bus->link->startup_spec=(unsigned)spec;
+    }
     bool called=guarded_query(d,iface,STA_SET_SSID,request,sizeof request,&h->error);
     osl_memset(request,0,sizeof request);
     if(!called)return false;

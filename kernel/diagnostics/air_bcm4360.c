@@ -484,6 +484,9 @@ void air_bcm4360_result(void) {
                         console_printf("air-bcm4360: link_primary=%u width=%u survey=%x reply_center=%u live=%x spec_error=%x checks=%u conflict=%u\n",
                             U(l->primary),U(l->width),U(l->peer_spec),U(l->probe_center),U(l->live_spec),U(l->spec_error),
                             U(l->channel_checks),U(l->center_conflict));
+                        console_printf("air-bcm4360: link_txspec=%x bytes=%u flags=%x probe_spec=%x probe_bytes=%u startup=%x startup_error=%x home_checks=%u\n",
+                            U(l->tx_spec),U(l->tx_bytes),U(l->header_flags),U(l->probe_spec),U(l->probe_bytes),
+                            U(l->startup_spec),U(l->startup_error),U(l->home_checks));
                         console_printf("air-bcm4360: link_auth_format=%u auth_check=%u blocked_stage=%u\n",
                             U(l->auth_format),U(l->auth_check),U(l->blocked_stage));
                         console_printf("air-bcm4360: link_auth_reply=%u status=%u assoc_reply=%u status=%u read_error=%x associated=%u disconnected=%u\n",
