@@ -143,7 +143,13 @@ def exercise_home(root, serial, vm, usb_hotplug=False, battery=False, model=Fals
     try:
         for count in (1, 2):
             wait_for(serial, lambda s: s.count("deskd: ready;") == count, vm, 100)
-            time.sleep(12 if model else 1)
+            if model:
+                # Exit between reports. A fixed delay can send the exit chord
+                # in the middle of a periodic serial line on a busy host.
+                prefix = f"battery-monitor-events: epoch={count} "
+                wait_for(serial, lambda s: sum(line.startswith(prefix) and line.endswith(" final=0")
+                                               for line in s.splitlines()) >= 2, vm, 45)
+            time.sleep(1)
             if usb_hotplug:
                 exercise_home_usb(root, serial, vm, ui, count)
             ui.mouse(60, 45)
