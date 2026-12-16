@@ -423,6 +423,18 @@ snapshots agree across the reconstructed 74,373 bytes. All 40 prior
 files and both EFI images matched. Offline exFAT was clean, Ubuntu
 remained default and both one-shot selectors were clear.
 
+#### Shared Haswell cache preflight
+
+Integration base `6b56c0ee0` includes main through `d3198a9a6` (#619)
+and its SrvrApps pin `1de274664`. Share the Haswell firmware and CPU
+cache probes and host verification across the private Retina and Air
+builds. Retain exact board, PCI, CPU and DMAR checks. No verified Air6,2
+DMAR pin is in this checkout. Reject that machine for native probing
+until independent capture and review. No Air display takeover code,
+VT-d register reads, mapping changes for VT-d or new GPU writes on Pro.
+Next checkpoint is two stable PAT/MTRR snapshots and page-table walks
+bracketed by matching firmware observations.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
