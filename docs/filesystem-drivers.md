@@ -93,13 +93,24 @@ allocated clusters, valid long-name sequences and clean FAT16/32 status.
 FAT32 requires paired boot sectors at 0 and 6 with FSInfo at 1 and 7.
 The switch leaves device policy and exFAT admission and recovery unchanged.
 
-Root can create files in existing directory slots, overwrite or truncate
-regular files (including existing long names) and delete short-name files.
-For creation use ASCII 8.3 names with letters, digits, underscores and hyphens.
-Each part can be uppercase or lowercase. Mixed case within a part needs a
-long name. The driver honors read-only file attributes. Directory growth,
-directory changes, rename, long-name creation and deletion, stream handles
-and POSIX metadata persistence are unsupported. Timestamps are not updated.
+Root can create, overwrite, truncate and delete regular files, create and
+remove empty directories, and rename files or whole directory trees within
+one mount. Moves require an unused destination and a separate run of slots.
+Moving into a descendant or moving or deleting a busy tree is refused.
+The driver updates the parent link on a directory move. Subdirectories and
+the FAT32 root grow on demand. The FAT12/16 root has a fixed slot count.
+
+Use the displayed spelling for paths. The driver stores simple names in
+8.3 form where possible. For mixed case, spaces and longer names it writes
+VFAT UTF-16 entries and a checksum-linked numbered short alias. Components
+may contain up to 255 UTF-8 bytes. Trailing spaces, trailing periods, invalid
+UTF-8 and FAT-reserved characters are rejected. Collision checks fold ASCII
+letters only. Avoid names differing only by Unicode case or normalization
+when sharing media with other systems.
+
+Read-only attributes are honored. Replacing an existing destination during
+rename, POSIX metadata persistence and stream handles remain unsupported.
+Timestamps are not updated.
 
 Whole-file writes need enough free space for a separate replacement chain
 and are limited to 64 MiB. The driver flushes new data and both copies of its
@@ -107,7 +118,9 @@ links before publishing the directory entry. It then releases the old chain
 and updates FAT32 free counts. FAT16/32 stay marked dirty during the update.
 A failed mutation or barrier stops further file I/O on the mount. Unmount
 and inspect the volume offline. Interruptions can leave lost clusters, stale
-counts or divergent tables. There is no journal or guarantee against torn
+counts, orphaned name records or divergent tables. A move publishes its new
+name before retiring the old one. A cut between those steps can leave two
+names pointing to the same chain. Inspect both before attempting repair. There is no journal or guarantee against torn
 sectors or devices that ignore flushes.
 
 ## Mounting a volume

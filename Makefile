@@ -363,7 +363,7 @@ USER_SYSROOT := build/sysroot/srvros
 USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type f 2>/dev/null | LC_ALL=C sort)
 FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c
 # Host recipes compile the registry and its built-in drivers together.
-FS_HEADERS := kernel/src/fs/fat_write.inc
+FS_HEADERS := kernel/src/fs/fat_write.inc kernel/src/fs/fat_names.inc
 KERNEL_HEADERS := kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
