@@ -964,6 +964,16 @@ Cursor A control is zero on both. Capture all 26 controls twice with
 the shared well guards before defining a Pro-specific route check.
 Keep engine inspection gated on a separate bounded wake transaction.
 
+### December 16 · Pro11,2 display route qualification
+
+Unit #616 from 0db93669a. Reviewed main 5900c25cf and #567 / #627.
+Keep existing companion pins. Add a private automatic Pro11,2 image
+and offline verifier for the shared 26 Haswell display controls. Bracket
+the GGTT census with two well-guarded reads and cross-check the four
+existing eDP/plane/cursor values. Require an independent boot to confirm
+a candidate profile. No forcewake request, engine reads, display writes,
+GPU memory grant or route changes. Keep Ubuntu and recovery intact.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
