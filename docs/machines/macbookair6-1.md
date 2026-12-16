@@ -1,6 +1,23 @@
 # MacBookAir6,1 — local bring-up
 
-## Integrated laptop services (native validation pending)
+## First integrated Home return (2026-12-16)
+
+Release `c7c3d35dc8899684` at `a3186e8c9`, session
+`session-000662c5547c583e-00`, ran for 150.58 s. The operator confirmed
+brightness, speakers, sensors and dragging. Thermal and SMC each logged
+145 samples. PCM logged zero underruns. All 2,635 latches including
+handback were on time and 2,112 bindings were restored. No periodic
+save overlapped the four drag ranges. The longest drag interval was
+35.620 ms. One physical tap suppression was flagged, with no input
+errors or malformed packets. All 84 previous workspace hashes matched.
+
+Battery startup refused at `hptc-map` before sampling. The graphics audit
+already occupied the platform's HPTC virtual page. Move the graphics
+mapping to `0xffffc001f3202000` while keeping its backing, access flags
+and ownership checks intact. Native battery sampling and retirement
+still need confirmation. The previous release is archived for rollback.
+
+## Integrated laptop services
 
 Build with `tools/host-env.sh make air61-services` and stage with
 `python3 tools/hardware_boot.py stage --desktop-volume 839F-12D0` on

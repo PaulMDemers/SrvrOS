@@ -1,3 +1,4 @@
+import re
 import subprocess
 import unittest
 
@@ -6,6 +7,23 @@ from hardware_haswell_backing import desktop_home_observation, desktop_service_o
 
 
 class DesktopTests(unittest.TestCase):
+    def test_home_register_windows(self):
+        # The VM lacks this chipset and refuses before mapping HPTC.
+        def page(source, name):
+            match = re.search(r"^#define " + name + r" (0x[0-9a-fA-F]+)ull$",
+                              (boot.ROOT / source).read_text(), re.M)
+            self.assertIsNotNone(match, name)
+            address = int(match[1], 16)
+            self.assertEqual(address % 4096, 0)
+            return address
+
+        hptc = page("ports/srvros/uacpi/runtime/battery_native_platform.c", "HPTC_VA")
+        graphics = [page("kernel/diagnostics/platform_audit.c", name)
+                    for name in ("GFX_VA", "WELL_VA")]
+        self.assertNotEqual(*graphics)
+        for address in graphics:
+            self.assertFalse(hptc - 0x3000 <= address <= hptc)
+
     def capture(self, fault):
         return subprocess.check_output([boot.ROOT / "build/tests/air61-desktop-adapter",
                                         "opregion", str(fault)], text=True)
