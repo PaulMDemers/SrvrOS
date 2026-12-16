@@ -2332,3 +2332,31 @@ in each series. Inspect `engine_timeline` for actual offsets, individual
 engine states and changes between adjacent samples. The two windows are
 ordered, so elapsed time, sampling activity and firmware remain possible
 confounders. Neither outcome grants permission to modify GPU mappings.
+
+#### Native comparison on release `6cc56615c9cde7c5`
+
+All three saved snapshots contain the same six observations from one
+boot. Times are relative to the first sample of each window. The quiet
+samples were 846 and 805 microseconds late, within the 1 ms tolerance.
+
+| Window | Elapsed ms | Engines reporting busy |
+|---|---:|---|
+| Audit | 0 | VCS1 |
+| Audit | 8.770 | All five |
+| Audit | 19.211 | All five |
+| Quiet | 0 | None |
+| Quiet | 9.616 | Render, VCS1, blitter |
+| Quiet | 20.016 | VCS1 |
+
+All changes within the windows were confined to the low four bits of
+MSG_IDLE. GO stayed acknowledged and flush/block stayed clear. Render
+and blitter returned to idle by the last quiet sample. The two outer
+traffic packets differed only for render, so comparing endpoints alone
+missed intermediate changes. The completion reads were absent during
+the quiet changes. Sampling, wake guards and elapsed time remain common
+factors. The ordered windows started in different states and cannot
+establish a causal effect of the audit.
+
+The wake lease closed after 78.425 ms. All 16 temporary CPU views were
+removed, SSD buffer reservations held and Wi-Fi remained fenced at the
+recorded checks. No mapping, invalidation or retirement grant followed.
