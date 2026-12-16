@@ -630,6 +630,17 @@ with the operator's stress result this closes the observed Text resize
 regression on this unit. The longer run still lacks its own exit log.
 Next graphics checkpoint is the full memory-alias census.
 
+#### Managed-root census and VT-d inspection · December 16
+
+Base `d6eb11cd2`, unchanged companion pins. Reviewed main through
+`a0b600140`. Keep newer FAT, Air Home and Broadwell work separate.
+Reuse the Haswell RAM-only walker and cache guards in a separate Pro
+ELF after ECAM adoption, before display setup and user roots. Decode
+both DRHD pages, prospective cache policy and ECAM continuity offline.
+Keep the shared Air parser pinned to its own model. Require native
+evidence and a fresh live resource and retirement check before register
+sampling. No VT-d mappings, GPU writes or DMA ownership in this step.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
