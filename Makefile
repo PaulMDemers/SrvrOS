@@ -1104,7 +1104,9 @@ build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(ad
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Private Pro11,2 kernel with read-only GPU observation. Ordinary images never link this probe.
-PRO112_OBJ := build/pro112-display/shadow.o build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o build/pro112-display/workspace_log.o
+build/pro112-display/fw-core.o: kernel/diagnostics/haswell_firmware_core.c
+build/pro112-display/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+PRO112_OBJ := build/pro112-display/fw-core.o build/pro112-display/fw-adapter.o build/pro112-display/shadow.o build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o build/pro112-display/workspace_log.o
 build/pro112-display/workspace_log.o: kernel/src/workspace_log.c
 build/pro112-display/shadow.o: kernel/diagnostics/pro112_shadow.c
 build/pro112-display/pmm.o: kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc
@@ -2463,6 +2465,14 @@ test-pmm: build/tests/pmm-host$(HOST_EXE)
 build/tests/pmm-host$(HOST_EXE): tools/test_pmm.c kernel/src/memory/pmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+test-core: test-pro112-firmware
+.PHONY: test-pro112-firmware
+test-pro112-firmware: build/tests/pro112-firmware$(HOST_EXE)
+	$< > build/tests/pro112-firmware.log
+	python3 tools/test_pro112_binding.py
+build/tests/pro112-firmware$(HOST_EXE): tools/test_haswell_firmware_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_firmware_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_DISPLAY -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 test-core: test-pro112-shadow
 .PHONY: test-pro112-shadow
 test-pro112-shadow: build/tests/pro112-shadow$(HOST_EXE)

@@ -7,7 +7,14 @@
 #include <srvros/timer.h>
 #include <srvros/console.h>
 extern volatile struct limine_memmap_request memmap_request;
+#ifdef SRVROS_PRO112_DISPLAY
+static const uint8_t pin[32]={
+ 0x38, 0xf5, 0x6f, 0x3f, 0x1d, 0xbe, 0x82, 0xcc, 0x59, 0x51, 0x08, 0x82, 0x1e, 0x5e, 0x64, 0xbb,
+ 0xce, 0x66, 0x30, 0x63, 0x75, 0xb9, 0x7d, 0x8f, 0xd2, 0x97, 0x3d, 0xcf, 0x33, 0x6c, 0x05, 0xd3
+};
+#else
 static const uint8_t pin[32]={0xaa,0xfa,0x82,0x6c,0xe5,0x0c,0x10,0x38,0x8f,0x2c,0x41,0x98,0xde,0x9a,0x42,0x9a,0xb5,0x1a,0x55,0x73,0xad,0x1c,0x5d,0x28,0x56,0xea,0x32,0xed,0x07,0x8b,0x63,0x07};
+#endif
 static bool identity(void *ctx,uint32_t out[5]) {
  (void)ctx;const struct pci_device *g=NULL,*h=NULL,*p=NULL;
  for(uint64_t i=0;i<pci_device_count();i++) {
@@ -70,11 +77,21 @@ void hfw_report_named(const struct hfw_result *r,const char *prefix) {
 void hfw_report(const struct hfw_result *r){hfw_report_named(r,"hsw-firmware");}
 bool haswell_firmware_run(void) {
  static struct hfw_result result;
+#ifdef SRVROS_PRO112_DISPLAY
+ console_write("pro112-firmware-progress: firmware only, no VT-d registers\n");
+#else
  console_write("hsw-firmware-progress: exact Air6,1 firmware-only preflight; no VT-d register access\n");
+#endif
  const struct hfw_io io={.identity=identity,.catalog=catalog,.table=table,.now=now,.progress=progress};
  bool ok=timer_reference_ready() && hfw_capture(&result,&io,pin);
  if(!timer_reference_ready())result=(struct hfw_result){.status=6};
+#ifdef SRVROS_PRO112_DISPLAY
+ hfw_report_named(&result,"pro112-firmware");return ok;
+#else
  hfw_report(&result);return ok;
+#endif
 }
 
+#ifndef SRVROS_PRO112_DISPLAY
 #include "haswell_cache_context.inc"
+#endif
