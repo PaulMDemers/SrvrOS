@@ -257,15 +257,48 @@ previously observed hub child enumeration failures recurred.
 Ubuntu returned with both one-shot selectors clear. The privileged
 GRUB check confirmed Ubuntu remains the default and offline exFAT was clean.
 
-#### Desktop reservation lifetime trial
+#### Native desktop reservation lifetime · December 15
 
-Base `c168bb9d4`. The private Pro11,2 allocator holds the exact
-reservation through startup, desktop execution and return. Check all
-5,175 frames at launch and at periodic workspace saves. Compare free
-and reserved counts immediately around each transition, allowing other
-allocations between them. Require an interrupt-enabled periodic sample,
-successful desktop return and clean release. No buffer publication,
-payload access, GPU programming or SMP ownership claim.
+**The 5,175-page reservation survived desktop activity and was released
+on exit.** Private kernel `d232b5a19`, release `e28325746a637dbd`,
+session `session-000662b62aeebbad-00`. Both exact-image VM cases passed.
+The host tests exercised allocation pressure, corrupted tags, interrupted
+startup and cleanup. The native run exercised a normal return.
+
+Both full GGTT reads matched, all 522 windows retired and no decoded
+entry overlapped the selected range `[0x00800000, 0x01c37000)`. The PMM
+checked every page at launch, at both periodic saves and on release.
+Interrupts were enabled on entry to the launch and periodic checks.
+
+| Transition | Free pages before | Free pages after | Change |
+| --- | ---: | ---: | ---: |
+| Claim | 4,051,050 | 4,045,875 | −5,175 |
+| Release | 4,030,569 | 4,035,744 | +5,175 |
+
+Other allocations changed between transitions. The release delta and
+per-page checks establish restoration of this range only. Six windows
+opened, Help scrolled, the desktop reported 1,011 frames and all six
+child processes exited successfully. The two periodic checks preceded
+snapshots at 12.33 and 22.32 seconds on the guest clock. The exit
+snapshot at 29.60 seconds was earlier than the requested 30 seconds of
+desktop use. No long-duration or SMP claim is made.
+
+Live and archived collection agreed on all hashes and flagged the exit
+tail as incomplete. The 65,434-byte tail started at byte 1,026 of 66,460.
+All three earlier logs confirm the first newline after the nominal
+boundary at byte 924 and match the reconstructed stream byte for byte
+through their respective ends. The release and desktop return are both
+in the original exit log. The collector flagged 42 scheduler rows with
+zero invalid samples and a tap rejected for a physical click. The
+trackpad reported 1,698 packets with zero errors. Known hub enumeration
+failures on ports 1 and 2 recurred. All 28 prior workspace files were
+unchanged. Both installed EFI payloads matched the independent archives.
+Ubuntu returned and both one-shot selectors were clear. The privileged
+GRUB and offline exFAT checks remain pending.
+
+No payload writes, GPU programming or DMA handoff occurred in this test.
+Next, exercise CPU-only buffer access and verify contents across a
+longer desktop session before attempting any GPU mapping.
 
 ### December 1 Wi-Fi handoff
 
