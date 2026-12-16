@@ -3082,3 +3082,27 @@ charging or sleep. The next checkpoint is a verified 30-second idle,
 saved refusal identifying the missing prerequisite. Require package
 energy, active CPU0 frequency and all seven supported Broadwell idle
 counters in each phase. These measure CPU behavior, not battery life.
+
+#### First CPU capture with a charger change
+
+Release `c0567a16c37f6f58` from `d076d911c` produced one session,
+`session-000662c759508615-00`. The operator started on AC, unplugged
+during the run and saw an automatic reboot before reconnecting. The
+diagnostic uses elapsed time and does not wait for AC changes. The exit
+log records 90.008 seconds across all three phases and a successful
+worker return. No thermal or fan stop was reported. The v35 capture
+does not timestamp charger changes, so treat this as mixed supply.
+
+| Phase | Package mean | Active CPU0 | Observed package temperature |
+| --- | ---: | ---: | ---: |
+| Idle | 3.569 W | 1469 MHz | 58–63 °C |
+| Load | 4.974 W | 1499 MHz | 58–61 °C |
+| Recovery | 3.565 W | 1470 MHz | 57–60 °C |
+
+Each 30-second phase had about 24 seconds of power coverage.
+All seven supported idle counters stayed unchanged across 15 retained
+readings. The measurements establish working telemetry. Repeat on
+continuous AC before drawing workload comparisons or changing idle
+policy. Archive replay matched. All 218 prior files were unchanged.
+Offline USB checks found 325 files, 667 clusters and no errors.
+The consumed selection was cleared and Ubuntu remained the default.
