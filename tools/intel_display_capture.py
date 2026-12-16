@@ -790,8 +790,51 @@ def pro121_guards(text,wake,timeline):
                 cause_established=False,mapping_allowed=False)
 
 
+def pro121_blitter(text,wake,guards,timeline):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-bcs:')]
+    if len(rows)!=6 or rows[0]!='pro121-bcs: samples=5 complete=1 base=139264 writes=0':
+        raise ValueError('missing or incomplete Pro blitter sequence')
+    labels=('awake','after_early_checks','census_0','census_1','after_late_checks')
+    keys=('tail','head','start','ctl','lo','hi')
+    samples=[]
+    changes=[]
+    last=guards['awake_us']
+    for i,label in enumerate(labels):
+        pattern=(rf'pro121-bcs: point={i} begin_us=(\d+) end_us=(\d+) '+
+                 ' '.join(k+r'=(\d+)' for k in keys))
+        m=re.fullmatch(pattern,rows[i+1])
+        if not m:
+            raise ValueError('invalid Pro blitter sequence order')
+        begin,end,*words=map(int,m.groups())
+        if (not last<=begin<=end<=wake['elapsed_us'] or (i and begin==last) or
+                begin>200000 or end-begin>1000 or any(x>=0xffffffff for x in words)):
+            raise ValueError('invalid Pro blitter timestamp or register')
+        raw=dict(zip(keys,words))
+        if i in (2,3) and raw!=wake['samples'][i-2]['bcs0']:
+            raise ValueError('Pro blitter census mismatch')
+        tail,head,start,ctl,lo,hi=words
+        if i:
+            prev=samples[-1]
+            fields=[k for k in keys if raw[k]!=prev['raw'][k]]
+            if fields:
+                changes.append(dict(before=prev['point'],after=label,fields=fields,
+                                    earliest_us=prev['begin_us'],latest_us=end))
+        samples.append(dict(point=label,begin_us=begin,end_us=end,raw=raw,
+                            enabled=bool(ctl&1),
+                            pending=bool(lo&0xc01c or (tail&0x1ffff8)!=(head&0x1ffffc))))
+        last=end
+    if (samples[0]['begin_us']-guards['awake_us']>1000 or
+            samples[0]['end_us']>guards['early'][0]['start_us'] or
+            samples[1]['begin_us']<guards['early'][-1]['end_us'] or
+            samples[3]['end_us']>timeline['audit'][0]['start_us'] or
+            samples[4]['begin_us']<guards['late'][-1]['end_us']):
+        raise ValueError('Pro blitter samples outside verified wake and guard boundaries')
+    return dict(samples=samples,changes=changes,first_delay_us=samples[0]['begin_us']-guards['awake_us'],
+                retirement_proved=False,mapping_allowed=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -810,7 +853,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
     auto='srvros.pro121-cycle=auto' in cmd
-    guards=require_guards or "pro121-guard:" in text
+    blitter=require_blitter or "pro121-bcs:" in text
+    guards=blitter or require_guards or "pro121-guard:" in text
     timeline=guards or require_timeline or "pro121-time:" in text
     traffic=timeline or auto or require_traffic or "pro121-traffic:" in text
     retirement=traffic or require_retirement or "pro121-retire:" in text
@@ -872,6 +916,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
             if require_guards and not series['timing_matched']:
                 raise ValueError('Pro guard timing mismatch, inspect without --require-guards')
             result['guard_comparison']=series
+            if blitter:
+                result['blitter_sequence']=pro121_blitter(text,result['wake'],series,comparison)
     return result
 
 
@@ -1324,6 +1370,7 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-blitter',action='store_true',help='require timed Pro blitter queue observations')
     parser.add_argument('--require-guards',action='store_true',help='require matched early and late Pro wake guard observations')
     parser.add_argument('--require-timeline',action='store_true',help='require matched Pro audit and quiet samples')
     parser.add_argument('--require-traffic',action='store_true',help='require both read-only Pro traffic samples')
@@ -1337,11 +1384,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards or args.require_blitter) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards,args.require_blitter) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

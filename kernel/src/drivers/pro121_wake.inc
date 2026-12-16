@@ -33,6 +33,11 @@ struct p121_wake {
     struct p121_stamp guard_sample[10];
     uint64_t awake_us,extra_us[10];
     unsigned guard_count;
+    struct p121_bcs_sample {
+        uint64_t begin,end;
+        uint32_t words[INTEL_ENGINE_WORDS];
+    } bcs[5];
+    unsigned bcs_count;
     bool guard_complete;
     unsigned stamps;
     bool quiet_complete;
@@ -125,9 +130,49 @@ static enum intel_gt_write p121_store(void *ctx,uint32_t reg,uint32_t value) {
     return GT_WRITE_DONE;
 }
 static void p121_pause(void *p) {(void)p;__asm__ volatile("pause":::"memory");}
+#ifdef SRVROS_PRO121_TIMELINE
+/* Called only at verified wake/check boundaries. Capture the same BCS
+ * register group as the census. Never follow the ring start address. */
+static bool p121_bcs(struct p121_wake *w,unsigned point,uint32_t *census) {
+    const unsigned page=P_ENGINE+4;
+    if(point>=5 || point!=w->bcs_count || w->lease.state!=GT_ACCESS_AWAKE ||
+       !w->lease.pinned || !display_access_held(&w->lease.exclusion) ||
+       p121_pa(w,page)!=0xc0022000ull || !p121_leaf(w,page))return false;
+    struct p121_bcs_sample *s=&w->bcs[point];
+    uint64_t t=now(w);
+    if(t<w->lease.last || t<w->lease.begin || t-w->lease.begin>200000)return false;
+    s->begin=t-w->lease.begin;
+    if(point && s->begin<=w->bcs[point-1].end)return false;
+    for(unsigned i=0;i<INTEL_ENGINE_WORDS;i++) {
+        s->words[i]=p121_load(page,intel_engine_offsets[i]);
+        if(s->words[i]==UINT32_MAX)return false;
+        if(census)census[i]=s->words[i];
+    }
+    uint64_t end=now(w);
+    if(end<t || end-t>1000)return false;
+    s->end=end-w->lease.begin;
+    w->bcs_count++;
+    return true;
+}
+static void p121_bcs_report(const struct p121_wake *w) {
+    console_printf("pro121-bcs: samples=%u complete=%u base=139264 writes=0\n",
+        (uint64_t)w->bcs_count,(uint64_t)(w->bcs_count==5 && w->guard_complete &&
+                                       w->released && w->retired==P_COUNT));
+    for(unsigned i=0;i<w->bcs_count;i++) {
+        const struct p121_bcs_sample *s=&w->bcs[i];
+        const uint32_t *v=s->words;
+        console_printf("pro121-bcs: point=%u begin_us=%u end_us=%u tail=%u head=%u start=%u ctl=%u lo=%u hi=%u\n",
+            (uint64_t)i,s->begin,s->end,(uint64_t)v[0],(uint64_t)v[1],(uint64_t)v[2],
+            (uint64_t)v[3],(uint64_t)v[4],(uint64_t)v[5]);
+    }
+}
+#endif
 static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
     struct p121_wake *w=ctx;
     if(e>=INTEL_ENGINE_COUNT || !intel_gt_access_check(&w->lease))return false;
+#ifdef SRVROS_PRO121_TIMELINE
+    if(e==4)return p121_bcs(w,2+w->engines.samples,words) && intel_gt_access_check(&w->lease);
+#endif
     for(unsigned i=0;i<INTEL_ENGINE_WORDS;i++)words[i]=p121_load(P_ENGINE+e,intel_engine_offsets[i]);
     return intel_gt_access_check(&w->lease);
 }
@@ -179,7 +224,7 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     w->phase=6;
 #ifdef SRVROS_PRO121_TIMELINE
     w->awake_us=w->lease.last-w->lease.begin;
-    if(!p121_guard_series(w,0))goto release;
+    if(!p121_bcs(w,0,NULL) || !p121_guard_series(w,0) || !p121_bcs(w,1,NULL))goto release;
 #endif
     w->observed=intel_engine_observe(&w->engines,&w->lease,
         (struct intel_engine_io){w,p121_held,p121_queue,now});
@@ -188,7 +233,10 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
         if(w->readers.samples==2 && p121_packet(w,1)) {
 #ifdef SRVROS_PRO121_TIMELINE
             p121_quiet(w);
-            if(w->quiet_complete)w->guard_complete=p121_guard_series(w,1);
+            if(w->quiet_complete) {
+                w->guard_complete=p121_guard_series(w,1);
+                if(w->guard_complete && !p121_bcs(w,4,NULL))goto release;
+            }
 #endif
         }
     }
@@ -233,5 +281,6 @@ static void p121_report_wake(const struct p121_wake *w) {
 #ifdef SRVROS_PRO121_TIMELINE
     p121_timeline_report(w);
     p121_guard_report(w);
+    p121_bcs_report(w);
 #endif
 }

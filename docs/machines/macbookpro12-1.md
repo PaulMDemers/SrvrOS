@@ -2416,3 +2416,30 @@ The census followed the early series, leaving the initial ring state
 unknown. A follow-up should compare the ring before and after that series
 under the same wake guard. Wake released after 107.148 ms with all 16
 temporary views removed. No pipeline retirement or mapping grant followed.
+
+### Blitter queue at wake and guard boundaries
+
+The automatic image reads the six existing BCS queue registers on the
+read-only page at offset `0x22000`. It records tail, head, ring start,
+control and both execution list status words. The ring address is never
+dereferenced. Each group has begin and end times relative to wake.
+
+| Point | Observation |
+|---|---|
+| 0 | After verified wake, before the first MSG_IDLE reading |
+| 1 | After the early guard sequence and its final check |
+| 2 and 3 | Actual BCS samples from the two queue census passes |
+| 4 | After the late guard sequence, before wake release |
+
+The first, second and last observations add 18 register reads. The two
+census points reuse the original reads and must match the queue records.
+All output is deferred until after the release attempt. An invalid word
+or time prevents a complete result. The verified wake and cleanup gates
+remain in force.
+
+Use `tools/intel_display_capture.py --pro121 --release RELEASE --require-blitter --log LOG`.
+Inspect `blitter_sequence` for the enabled bit, pending indications and
+the fields that changed between consecutive samples. A change brackets
+a time interval. It does not identify the writer. Equal endpoints can
+miss transient activity. Even an empty disabled queue gives no authority
+to retire GPU readers or modify mappings.

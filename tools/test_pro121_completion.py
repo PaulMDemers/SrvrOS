@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 from hardware_boot import limine_config
-from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline, pro121_guards
+from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline, pro121_guards, pro121_blitter
 
 
 class ProCompletion(unittest.TestCase):
@@ -14,7 +14,7 @@ class ProCompletion(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
         cfg = limine_config('a'*16, 'ram-usb-v1-pro121-wake-desktop-8adf57e0')
         cmd = cfg.split('cmdline: ')[1].splitlines()[0]
-        for case in range(15):
+        for case in range(16):
             with self.subTest(case=case):
                 text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
                                                text=True, env=dict(os.environ, PRO121_REPORT='1'))
@@ -31,6 +31,14 @@ class ProCompletion(unittest.TestCase):
 
                 trace=pro121_timeline(text,pro121_wake(text),result)
                 series=pro121_guards(text,pro121_wake(text),trace)
+                bcs=pro121_blitter(text,pro121_wake(text),series,trace)
+                self.assertFalse(bcs['mapping_allowed'] or bcs['retirement_proved'])
+                self.assertEqual([p['enabled'] for p in bcs['samples']],[case==13]+[False]*4)
+                self.assertEqual([c['fields'] for c in bcs['changes']],[['start','ctl']] if case else [])
+                for old,new in [('point=4 begin_us=', 'point=3 begin_us='),
+                                ('samples=5 complete=1','samples=5 complete=0')]:
+                    with self.assertRaises(ValueError):
+                        pro121_blitter(text.replace(old,new),pro121_wake(text),series,trace)
                 self.assertTrue(series['timing_matched'])
                 self.assertFalse(series['mapping_allowed'] or series['cause_established'])
                 self.assertEqual(series['engine_ack_open'],case==13)
@@ -149,3 +157,32 @@ class ProCompletion(unittest.TestCase):
                      ('end_us=112','end_us=109'),('end_us=63312','end_us=70001')]:
             with self.assertRaises(ValueError):
                 decode(edit)
+
+    def test_blitter_boundaries(self):
+        raw=dict(tail=0,head=0,start=0,ctl=0,lo=1,hi=0)
+        wake=dict(elapsed_us=50000,samples=[{'bcs0':raw}]*2)
+        guards=dict(awake_us=100,early=[dict(start_us=110),dict(end_us=10000)],
+                    late=[dict(end_us=45000)])
+        timeline=dict(audit=[dict(start_us=21000)])
+        def decode(change_point=-1,edit=None):
+            rows=['pro121-bcs: samples=5 complete=1 base=139264 writes=0']
+            for i,t in enumerate((101,10100,15000,20000,46000)):
+                row=f'pro121-bcs: point={i} begin_us={t} end_us={t+2} tail=0 head=0 start=0 ctl=0 lo=1 hi=0'
+                if i==change_point:
+                    row=row.replace(*edit)
+                rows.append(row)
+            return pro121_blitter('\n'.join(rows),wake,guards,timeline)
+        self.assertFalse(decode()['changes'])
+        busy=decode(4,('tail=0','tail=8'))
+        self.assertTrue(busy['samples'][-1]['pending'])
+        self.assertEqual(busy['changes'][0]['fields'],['tail'])
+        self.assertFalse(busy['mapping_allowed'])
+        for point,edit in ((0,('end_us=103','end_us=111')),
+                           (1,('begin_us=10100','begin_us=9999')),
+                           (2,('ctl=0','ctl=1')),
+                           (3,('start=0','start=4096')),
+                           (4,('hi=0','hi=4294967295')),
+                           (4,('46000','44999')),
+                           (4,('end_us=46002','end_us=45999'))):
+            with self.assertRaises(ValueError):
+                decode(point,edit)
