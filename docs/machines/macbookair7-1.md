@@ -3106,3 +3106,27 @@ continuous AC before drawing workload comparisons or changing idle
 policy. Archive replay matched. All 218 prior files were unchanged.
 Offline USB checks found 325 files, 667 clusters and no errors.
 The consumed selection was cleared and Ubuntu remained the default.
+
+#### Repeat of the CPU baseline
+
+The same installed release `c0567a16c37f6f58` completed all phases in
+90.012 seconds in session `session-000662c7738a7297-00`. Ubuntu showed
+AC online before and after the reboot. The v35 logs do not track the
+charger continuously.
+
+| Phase | Package mean | Coverage | Active CPU0 | Package temperature |
+| --- | ---: | ---: | ---: | ---: |
+| Idle | 6.256 W | 21 s | 1420 MHz | 68 °C |
+| Load | 7.483 W | 27 s | 1500 MHz | 68–72 °C |
+| Recovery | 6.375 W | 26 s | 1428 MHz | 70–72 °C |
+
+The load added 1.227 W over idle. Recovery averaged 0.119 W above idle.
+The earlier mixed-supply capture started cooler with a faster fan.
+These two runs do not isolate the effect of AC power. All seven idle
+counters stayed unchanged across 16 retained readings. CPU0 recorded
+2,064 matched HLT entries and returns in the idle window. That count
+does not establish sleep duration. The other logical CPUs' states remain
+unknown. Investigate wake sources and CPU activity before changing
+idle policy. Archive replay matched. All 222 existing files were intact.
+Offline USB inspection found 329 files and 672 clusters with no errors.
+The request was consumed and cleared. Ubuntu remains the default.
