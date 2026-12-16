@@ -559,6 +559,15 @@ Check the 256-table limit and empty tables retained after unmap before
 changing memory policy. Require typing and clicking to work after the
 last resize and verify the final content size.
 
+#### Text resize investigation · December 16
+
+Use `dc0dfef10` with its unchanged companion pins. Reviewed main through
+`9aa417e0b` (FAT and Air Home changes remain separate). Reproduce repeated
+bottom-edge resizing, check the process mmap search and VMM table usage,
+and exercise input and save after replacement with the desktop VM tests.
+Scope the correction to the failing allocation or desktop path. Retest
+the same ECAM configuration before continuing the alias census.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
