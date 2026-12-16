@@ -3305,3 +3305,14 @@ worker deadline and the workload's short sleeps in place.
 Both archives replayed identically. All 234 prior files were unchanged.
 Offline checks passed for 341 files and 687 clusters. The used request
 was cleared and the service verified recovery and Ubuntu as default.
+
+#### Internal hub cadence objective
+
+Continue #640 on the pinned Air7,1 branch. Main 6fd6a369d adds unrelated
+ext3 work. Limit this experiment to the wake diagnostic, xHCI status
+requests and CPU receipts. Linux reports 0a5c:4500 on root port 3 with
+three ports. The prior native boot confirms the topology. Input is on
+root port 5 and the workspace is directly connected on USB 3. Compare
+the original idle and load cadence with a five-tick recovery interval.
+Retain worker timing, timeouts, hotplug and completion handling. Keep
+other machines, production builds and Wi-Fi support unchanged.
