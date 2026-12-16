@@ -379,6 +379,50 @@ No VT-d register access, GGTT stores, DMA publication or plane changes.
 A matching firmware table cannot authorize a binding. A native write
 requires a separate proof of translation, slot ownership and quiescence.
 
+#### Native DMA firmware preflight · December 15
+
+**The firmware capture and CPU shadow passed. Hardware binding remains blocked.**
+Source `9d55a91d0`, release `4f7a382e7aa121c4`, session
+`session-000662b7a468bf6a-00`. Both exact-image VM cases passed after
+two retries for interleaved serial output. Two native samples matched
+all 36 Limine entries and the complete 136-byte Ubuntu DMAR at physical
+address `0x7ad5f000`. The GPU scope is segment 0 device `00:02.0`.
+
+| DMAR resource | Native physical range | Limine coverage |
+| --- | --- | --- |
+| Graphics remapping unit | [0xfed90000, 0xfed91000) | No entry intersects |
+| Include-all unit | [0xfed91000, 0xfed92000) | No entry intersects |
+| GPU reserved region | [0x7b800000, 0x7fa00000) | Reserved within [0x7b000000, 0x7fa00000) |
+
+The reserved region covers the GGTT and stolen RAM. The CPU shadow
+[0x00800000, 0x01c37000) is usable RAM outside that region. Neither
+native translation state nor device reachability follows from this map.
+Next, check the chipset resource decode, conflicting aliases and CPU
+cache types before admitting any VT-d register reads. Keep the separate
+GGTT slot and quiescence checks closed. No VT-d register reads or GPU
+programming occurred.
+
+Both full GGTT reads agreed (hash `3083eb81816682cf`). All 524,288
+entries were present. Running `tools/pro112_binding.py` with the boot
+log and `--require-firmware` restored a host copy byte for byte after
+0, 1, 2,587, 5,174 and 5,175 simulated stores. This grants no slots.
+
+Help, Text and Files exited normally over a 63.04-second snapshot
+interval. Text closed with 47 bytes. The presenter checked 2,230 frames
+including 70 full comparisons, with zero faults. Six periodic padding
+checks and the exit check passed. Verified clearing and release returned
+5,175 frames. Software draw and blit averaged 9.428 ms and peaked at
+150.295 ms. Visual smoothness was not reported. The trackpad logged
+3,993 reports without errors. Hub ports 1 and 2 still failed enumeration.
+
+Live and archived collectors matched all hashes and receipts but marked
+the 65,535-byte exit tail incomplete. The first byte at the nominal
+64 KiB boundary was a newline. The exit tail starts at byte 8,838 and
+matches 58,820 bytes of the last rolling snapshot. All four original
+snapshots agree across the reconstructed 74,373 bytes. All 40 prior
+files and both EFI images matched. Offline exFAT was clean, Ubuntu
+remained default and both one-shot selectors were clear.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
