@@ -3152,3 +3152,31 @@ IRQ slots and vector 255 at the exact HLT return address. Include
 the collector requires wake evidence for each phase. A shared vector
 does not identify an individual device. Do not infer the state of
 unmanaged CPUs from enabled MADT entries. Keep AC connected throughout.
+
+#### Native wake attribution
+
+Release `3b75719021bcb0fd` (c78ebba88), session
+`session-000662c7a96c8a2e-00`, completed all three 30-second phases.
+The local APIC timer used vector 32 at a calibrated target of 100 Hz.
+The firmware inventory matched enabled APIC IDs 0 through 3 and four
+disabled placeholders. Only CPU0 was managed. No MP startup was requested
+and the live states of the other logical processors remain unknown.
+
+| Phase | Covered time | Timer wakes | Other recorded wakes | Package mean | Prior AC mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 24 s | 2361 | 0 | 6.413 W | 6.256 W |
+| Load | 24 s | 0 | 0 | 7.609 W | 7.483 W |
+| Recovery | 24 s | 2361 | 0 | 6.453 W | 6.375 W |
+
+The idle and recovery windows each averaged 98.4 timer wakes per second.
+Zero load wakes refers to HLT resumes only. All 5,826 wakes counted
+through the last checkpoint were timer interrupts. The final scheduler
+summary had 5,893 entries and returns, leaving 67 later entries outside
+the vector trace. The seven deeper idle counters did not advance across
+15 readings. Timer attribution alone cannot establish the reason for
+zero residency. A useful next check is which deadlines require the
+periodic tick and which interrupts actually make work runnable.
+
+Archive replay matched. The 226 prior files were unchanged. Offline
+checks found 333 files, 677 clusters and no allocation errors. The used
+request was cleared and Ubuntu remained the default.
