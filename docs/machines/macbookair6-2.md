@@ -718,3 +718,33 @@ The matching launcher, report and completion marker were verified and
 archived. Only the request and workspace metadata changed among existing
 files. The installed release, console recovery and Ubuntu EFI hashes
 matched. Ubuntu remains first with no one-time selection pending.
+
+## Air6,2 attended analog audio
+
+Local scope from `96562ecf3` against main `cf3f14639` covers HDA,
+desktop volume keys, trial reporting and the compact image. Companion
+pins stay unchanged. No microphone, HDMI or changes to other models.
+The Ubuntu capture identifies 00:1b.0 8086:9c20 rev 04 (8086:7270),
+CS4208 address zero 1013:4208 subsystem 106b:7200 revision 100300.
+Speaker pin 12 feeds from DAC 03, headphone pin 10 from DAC 02.
+Both support stereo 48 kHz 16-bit PCM. GPIO0 is high for speakers.
+Firmware defaults 90100110/002b4020 and live 90170011/032b401f
+match the two captured pairs on Air6,1. Pins 11, 13 and 14 stay unused.
+
+Stage with `tools/hardware_trackpad.py prepare --air62 --audio --uuid 2E52-FFE0`.
+The v156 recipe binds the audio request to the same run as the regular
+desktop and sensor checks. Earlier recipes retain F12 for saving.
+In v156, use F9 or the top menu to save. F8 plays a half-second stereo
+500 Hz tone. F10 toggles mute and F11/F12 adjust gain in 5 percentage
+point steps. Initial gain is 10%, capped at 25%. No automatic test tone.
+The existing jack worker confirms a changed reading twice and stops
+playback before switching. Wait three seconds after plugging or unplugging.
+Use wired headphones off the ears for this first check. Listen for speaker
+output, silence when muted, isolated headphone output, then speakers again.
+
+Host tests exercise both pin pairs, sibling and malformed route refusal,
+jack changes, the volume ceiling and tone completion. The exact-stage
+rehearsal uses an emulated ICH9 controller, checks the saved report and
+analyzes stereo PCM from a muted and unmuted test. A VM cannot verify
+the native amplifier or jack. Keep the operator's observations separate
+from route counts. No AC transition or keyboard light sequence required.

@@ -247,6 +247,10 @@ void gui_light_range(void) {
     gui_light_keyboard();
     if(light_active) light_active=SRV_LIGHT_RANGE_TRIAL;
 }
+void gui_light_audio(void) {
+    gui_light_range();
+    if(light_active) light_active=SRV_LIGHT_AUDIO_TRIAL;
+}
 struct gui_light_stats gui_light_stop(void) {
     light_active=false;
     return light_stats;
@@ -256,11 +260,11 @@ int64_t gui_brightness(uint64_t percent) {
     if(p && server_pid && process_pid(p)==server_pid) {
         if(percent==0 || (percent>=5 && percent<=100)) result=backlight_percent((unsigned)percent);
         else if(percent==SRV_LIGHT_ACTIVE) result=light_active;
-        else if((light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+        else if((light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_QUERY || (percent>=SRV_LIGHT_KBD_SET && percent<SRV_LIGHT_KBD_SET+256)))
             result=smc_air62_slider(percent==SRV_LIGHT_KBD_QUERY?-1:(int)(percent-SRV_LIGHT_KBD_SET));
         else if((light_active==SRV_LIGHT_SENSOR_TRIAL || light_active==SRV_LIGHT_KEYBOARD_TRIAL ||
-                 light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
+                 light_active==SRV_LIGHT_AUDIO_TRIAL || light_active==SRV_LIGHT_RANGE_TRIAL || light_active==SRV_LIGHT_DESKTOP) &&
                 (percent==SRV_LIGHT_KBD_DIM || percent==SRV_LIGHT_KBD_RAISE)) {
             /* Record the physical event even if the worker refuses it. */
             if(percent==SRV_LIGHT_KBD_DIM) light_stats.kbd_dim++;

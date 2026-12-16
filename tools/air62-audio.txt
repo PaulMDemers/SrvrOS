@@ -1,0 +1,15 @@
+SrvrOS   /   Audio trial     Keep AC and USB on
+No headphones yet. Wait 5 seconds. F9 saves and exits.
+
+1. F8 plays a short tone at 10%. Listen to speakers.
+   F11 lowers volume. F12 raises it. Try F8 after
+   each change. F10 mutes. Try F8, then F10 again.
+2. Plug in wired headphones. Leave them off your ears.
+   Wait 3 seconds. F8 should play only through them.
+   Unplug, wait 3 seconds and try F8 on speakers.
+3. Move, click and drag a window. Try F1 and F2.
+
+Pause 2 seconds. Stop on distortion or no sound
+unless muted. Do not turn up a silent output.
+Finish with F9 or SrvrOS > Finish trial and save.
+Wait for USB unmounted: yes and HALTED. Restart.

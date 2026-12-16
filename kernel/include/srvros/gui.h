@@ -64,6 +64,7 @@ void gui_light_desktop(bool power_trial);
 void gui_light_sensors(void);
 void gui_light_keyboard(void);
 void gui_light_range(void);
+void gui_light_audio(void);
 struct gui_light_stats gui_light_stop(void);
 int64_t gui_brightness(uint64_t percent); /* 0 query; 5..100 set; server only. */
 void gui_pointer_initial(unsigned *speed,unsigned *options);

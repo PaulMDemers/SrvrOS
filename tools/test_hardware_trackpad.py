@@ -128,6 +128,21 @@ class CaptureTests(unittest.TestCase):
             with self.subTest(field=field),self.assertRaises(ValueError):
                 capture.validate_result(metadata,changed,self.completion(changed))
 
+    def test_air62_audio_result(self):
+        values=dict(state=2,error=0,codec=0x10134208,subsystem=0x106b7200,volume=10,
+                    output=0,pending=0,caps=11,present=0,started=4,completed=4,
+                    speaker=2,headphone=1,muted=1,inserted=1,removed=1,changes=4,mutes=1)
+        fields={'audio_'+k:str(v) for k,v in values.items()}
+        fields['desktop_exit']='PASS'
+        self.assertTrue(capture.audio_result(fields))
+        for k in ('audio_subsystem','audio_mutes','audio_caps'):
+            self.assertFalse(capture.audio_result(dict(fields,**{k:'0'})))
+        for k in ('audio_volume','audio_completed','audio_removed'):
+            with self.assertRaises(ValueError):
+                capture.audio_result(dict(fields,**{k:'26'}))
+        del fields['audio_started']
+        with self.assertRaises(ValueError): capture.audio_result(fields)
+
     def test_air62_full_range(self):
         metadata=dict(self.metadata,pointer=True,gestures=True,tap_typing=True,model='MacBookAir6,2',
                       vertical_study=True,regular_desktop=True,brightness=True,power=True,sensors=True,

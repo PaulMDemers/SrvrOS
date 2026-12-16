@@ -273,7 +273,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
-    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range;
+    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -1438,7 +1438,7 @@ static void global_menu_rebuild(struct session *s) {
         if(s->light_keys && id==GLOBAL_HELP)items[count].shortcut[0]=0;
         if(s->light_trial && id==GLOBAL_EXIT) {
             strcpy(items[count].label,"Finish trial and save");
-            strcpy(items[count].shortcut,"F12");
+            strcpy(items[count].shortcut,s->audio_trial?"F9":"F12");
         }
         if(s->account_session && (id==GLOBAL_RESTART || id==GLOBAL_SHUTDOWN) &&
             srv_session_scope(SRV_SCOPE_DESKTOP_OTHERS,0,NULL)>0) {
@@ -1525,6 +1525,7 @@ static void sound_action(struct session *s,uint32_t id) {
     if(id==GLOBAL_SOUND_DOWN)volume=volume>=10?volume-10:0;
     else if(id==GLOBAL_SOUND_UP)volume=volume<=90?volume+10:100;
     else volume=volume?0:(s->sound_last_volume?s->sound_last_volume:25);
+    if(s->audio_trial && volume>25) volume=25;
     if(volume!=audio.volume) {
         int result=gui_audio(SRV_AUDIO_VOLUME,volume,&audio);
         desk_log("deskd: bar volume=%u result=%d\n",volume,result);
@@ -3145,7 +3146,8 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
     long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
-    s.range_trial=ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL;
+    s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
+    s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
     s.keyboard_range=s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
     s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
     s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
@@ -3228,9 +3230,9 @@ int main(int argc,char **argv) {
     else if(ehci_trial) spawn_app(&s,DESK_APP_TEXT,ehci_file_trial?argv[2]:"/fat/share/Trackpad trial.txt");
     else if(s.light_trial) {
         s.scene.automatic_test=1;
-        strcpy(s.scene.notice,s.keyboard_light_trial?"Keyboard light    F5 off first    F6 up    F5 down    F12 finish":
+        strcpy(s.scene.notice,s.audio_trial?"F8 Test    F10 Mute    F11/F12 Volume    F9 Finish":s.keyboard_light_trial?"Keyboard light    F5 off first    F6 up    F5 down    F12 finish":
             "F1 dim    F2 brighten    F12 finish trial and save report");
-        spawn_app(&s,DESK_APP_TEXT,s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
+        spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
     }
     else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
             !access("/fat/share/help/air62.txt",R_OK))
@@ -3809,9 +3811,36 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
+            if(s.audio_trial && key.usage>=SRV_KEY_F8 && key.usage<=SRV_KEY_F12 &&
+               !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
+                if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
+                if(key.usage==SRV_KEY_F9) {
+                    desk_log("air62-light: finish requested\n");
+                    global_menu_action(&s,GLOBAL_EXIT);break;
+                }
+                struct srv_audio_status audio={0};
+                unsigned fn=key.usage-SRV_KEY_F8+8;
+                if(!sound_query(&audio)) strcpy(s.scene.notice,"Audio unavailable    F9 finish");
+                else if(audio.pending || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY))
+                    strcpy(s.scene.notice,"Audio busy    Try again");
+                else {
+                    unsigned level=audio.volume;
+                    if(level) s.sound_last_volume=level;
+                    if(fn==10) level=level?0:(s.sound_last_volume?s.sound_last_volume:10);
+                    if(fn==11) level=level>5?level-5:0;
+                    if(fn==12) level=level<20?level+5:25;
+                    int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
+                    desk_log("air62-audio: F%u volume=%u result=%d\n",fn,level,result);
+                    if(result) strcpy(s.scene.notice,"Audio request failed");
+                    else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%    F9 finish",
+                        audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level);
+                }
+                desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
+                continue;
+            }
             if(s.light_keys && !(key.flags&SRV_KEY_CANCEL) &&
                !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
-               (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && key.usage==SRV_KEY_F12) ||
+               (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && !s.audio_trial && key.usage==SRV_KEY_F12) ||
                 ((s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
                 bool repeating_light=s.keyboard_range && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
                 if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
@@ -3846,9 +3875,9 @@ int main(int argc,char **argv) {
                 int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
                 desk_log("air62-light: key=%s percent=%d\n",dim?"F1":"F2",percent);
                 if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
-                    "%s received    Brightness unavailable%s",dim?"F1":"F2",s.light_trial?"    F12 finish and save":"");
+                    "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 else snprintf(s.scene.notice,sizeof(s.scene.notice),
-                    "%s    Brightness %d%%%s",dim?"F1":"F2",percent,s.light_trial?"    F12 finish and save":"");
+                    "%s    Brightness %d%%%s",dim?"F1":"F2",percent,s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
                 desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
                 continue;
             }

@@ -1,6 +1,11 @@
 /* Opt-in physical capture. Completion requires human gestures, never simulation. */
 #include <srvros/trackpad_test.h>
 #include <srvros/gui.h>
+#include <srvros/audio.h>
+#include <srvros/audio_abi.h>
+static bool audio_trial;
+static struct srv_audio_status sound;
+static struct audio_trial_stats sound_stats;
 #include <srvros/backlight.h>
 #include <srvros/laptop_probe.h>
 #include <srvros/display_profile.h>
@@ -236,6 +241,18 @@ static void build_report(const char *run,const char *release,const struct xhci_t
             field("keyboard_light_trial",done?"EXERCISED":"INCOMPLETE");
         }
     }
+    if(audio_trial) {
+        number("audio_state",sound.state); number("audio_error",sound.error);
+        number("audio_codec",sound.codec_vendor); number("audio_subsystem",sound.codec_subsystem);
+        number("audio_volume",sound.volume); number("audio_output",sound.output);
+        number("audio_pending",sound.pending); number("audio_caps",sound.capabilities);
+        number("audio_present",sound.headphone_present);
+        number("audio_started",sound.tests_started); number("audio_completed",sound.tests_completed);
+        number("audio_speaker",sound_stats.speaker_tests); number("audio_headphone",sound_stats.headphone_tests);
+        number("audio_muted",sound_stats.muted_tests);
+        number("audio_inserted",sound_stats.inserted); number("audio_removed",sound_stats.removed);
+        number("audio_changes",sound_stats.volume_changes); number("audio_mutes",sound_stats.mutes);
+    }
     if(power_trial) {
         bool fresh=(power.flags&BATTERY_CACHE_FRESH)!=0;
         bool ac=(power.flags&BATTERY_CACHE_AC_PRESENT)!=0;
@@ -353,7 +370,12 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
             panel=laptop_air62_brightness_start();
             if(power_trial) {
                 if(sensor_trial) {
-                    if(range_trial) gui_light_range();else if(keyboard_light_trial) gui_light_keyboard();else gui_light_sensors();
+                    if(audio_trial && display_profile_is_air62_board()) {
+                        gui_light_audio();
+                        audio_init_air62_trial();
+                    } else if(range_trial) gui_light_range();
+                    else if(keyboard_light_trial) gui_light_keyboard();
+                    else gui_light_sensors();
                     thermal_init();
                     power_started=range_trial?smc_air62_range_init(true):keyboard_light_trial?smc_air62_light_init():smc_air62_sensors_init();
                 } else {
@@ -373,6 +395,11 @@ static void capture(const char *run,const char *release,bool desktop_io,bool pol
                     smc_status(&fan);
                     sensor_end=timer_monotonic_us();
                 }
+            }
+            if(audio_trial) {
+                sound_stats=audio_trial_snapshot(&sound);
+                if(sound.state==SRV_AUDIO_PLAYING || sound.pending)
+                    (void)audio_request(SRV_AUDIO_STOP,0);
             }
             keys=gui_light_stop();
             if(panel.bound) {
@@ -516,7 +543,11 @@ void trackpad_test_boot(const char *cmdline) {
             keyboard_light_trial=keyboard==1;
             char range_run[17];int range=option(cmdline,"srvros.trackpad-range=",range_run);
             range_trial=range==1;
-            if(range<0 || (range && (keyboard!=1 || !equal(run,range_run))))
+            char audio_run[17];int audio=option(cmdline,"srvros.trackpad-audio=",audio_run);
+            audio_trial=audio==1;
+            if(audio<0 || (audio && (range!=1 || !equal(run,audio_run))))
+                console_write("trackpad-test: invalid audio trial identity\n");
+            else if(range<0 || (range && (keyboard!=1 || !equal(run,range_run))))
                 console_write("trackpad-test: invalid range trial identity\n");
             else if(keyboard<0 || (keyboard && (sensors!=1 || !equal(run,keys_run))))
                 console_write("trackpad-test: invalid keyboard light trial identity\n");

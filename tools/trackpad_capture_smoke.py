@@ -31,8 +31,8 @@ def staged_capture(release):
     source=staged_boot.STAGE/release
     manifest=staged_boot.verify(source)
     match=staged_boot.TRACKPAD_RE.fullmatch(manifest['config_version'])
-    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-', 'ram-usb-v150-', 'ram-usb-v151-','ram-usb-v152-','ram-usb-v153-','ram-usb-v154-','ram-usb-v155-')):
-        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing or v150/v151/v152/v153/v154/v155 apps stage')
+    if not match or not manifest['config_version'].startswith(('ram-usb-v10-', 'ram-usb-v11-', 'ram-usb-v12-', 'ram-usb-v50-', 'ram-usb-v150-', 'ram-usb-v151-','ram-usb-v152-','ram-usb-v153-','ram-usb-v154-','ram-usb-v155-','ram-usb-v156-')):
+        raise ValueError('Exact rehearsal requires a v10 capture, v11 pointer or v12 gesture or v50 tap/typing or v150/v151/v152/v153/v154/v155/v156 apps stage')
     return source,manifest,match[1],match[2]
 
 
@@ -71,12 +71,13 @@ def main():
     args.pointer |= args.gestures
     root=Path(__file__).resolve().parents[1]
     logs=root/((f'build/review/desktop-io-trial-{args.io_rounds}' if args.io_rounds>16 else 'build/review/desktop-io-trial') if args.desktop_io else 'build/review/gesture-trial' if args.gestures else 'build/review/pointer-trial' if args.pointer else 'build/review'); logs.mkdir(parents=True,exist_ok=True)
-    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=regular=brightness=power=sensors=keyboard_light=full_range=False
+    run='0123456789abcdef'; release='fedcba9876543210';stage=None;tap_typing=regular=brightness=power=sensors=keyboard_light=full_range=audio=False
     if args.release:
         if args.pointer or args.gestures or args.desktop_io:
             parser.error('--release infers its profile; omit pointer/gesture/desktop options')
         stage,manifest,stage_uuid,run=staged_capture(args.release);release=args.release
-        full_range=manifest['config_version'].startswith('ram-usb-v155-')
+        audio=manifest['config_version'].startswith('ram-usb-v156-')
+        full_range=audio or manifest['config_version'].startswith('ram-usb-v155-')
         keyboard_light=full_range or manifest['config_version'].startswith('ram-usb-v154-')
         sensors=keyboard_light or manifest['config_version'].startswith('ram-usb-v153-')
         power=sensors or manifest['config_version'].startswith('ram-usb-v152-')
@@ -125,6 +126,8 @@ def main():
                 '-drive',f'if=none,id=stick,format=raw,file={disk}'+(',readonly=on' if readonly else ''),
                 '-device','usb-storage,drive=stick,bus=xhci.0','-serial',f'unix:{sockpath},server=on,wait=on',
                 '-display','none','-monitor','none','-no-reboot','-qmp',f'unix:{qmppath},server=on,wait=off']
+            if audio:
+                command+=['-audiodev',f'wav,id=trial,path={logs}/audio-{label}.wav','-device','ich9-intel-hda','-device','hda-duplex,audiodev=trial']
             if args.air62_scroll:
                 command+=['-smbios','type=1,manufacturer=Apple Inc.,product=MacBookAir6,,2',
                           '-smbios','type=2,manufacturer=Apple Inc.,product=Mac-7DF21CB3ED6977E5']
@@ -170,7 +173,7 @@ def main():
                             if regular:
                                 wait(b'deskd: opened')
                                 wait(b'desktools: starting role=text')
-                                wait(b'file-result role=text op=1 status=0 bytes='+str((root/('tools/air62-range.txt' if full_range else 'tools/air62-keys.txt' if keyboard_light else 'tools/air62-sensors.txt' if sensors else 'tools/air62-power.txt' if power else 'tools/air62-brightness.txt' if brightness else 'tools/air62-desktop.txt')).stat().st_size).encode())
+                                wait(b'file-result role=text op=1 status=0 bytes='+str((root/('tools/air62-audio.txt' if audio else 'tools/air62-range.txt' if full_range else 'tools/air62-keys.txt' if keyboard_light else 'tools/air62-sensors.txt' if sensors else 'tools/air62-power.txt' if power else 'tools/air62-brightness.txt' if brightness else 'tools/air62-desktop.txt')).stat().st_size).encode())
                                 wait(b'pointer_speed=4 acceleration=1 disable_while_typing=1 tap_to_click=1 two_finger_tap=1')
                                 assert b'display-profile: MacBookAir6,2 board=matched' in data
                                 assert b'deskclient:' not in data
@@ -218,7 +221,13 @@ def main():
                                     time.sleep(.4)
                                     qmp.call('screendump',{'filename':str(logs/'keyboard-slider.ppm')})
                                 if brightness:
-                                    qmp.key('f12')
+                                    if audio:
+                                        for key,level in [(11,5),(12,10),(10,0),(8,0),(10,10),(8,10)]:
+                                            qmp.key(f'f{key}')
+                                            wait(f'air62-audio: F{key} volume={level} result=0'.encode())
+                                            time.sleep(1.2 if key==8 else .3)
+                                        time.sleep(1)
+                                    qmp.key('f9' if audio else 'f12')
                                     wait(b'air62-light: finish requested')
                                 else:
                                     for key in ('f10','end','ret'):
@@ -327,13 +336,18 @@ def main():
             assert b'exception:' not in data
             return data
         output=boot('capture',True)
+        tones=None
+        if audio:
+            from audio_smoke import analyze_tones
+            tones=analyze_tones(logs/'audio-capture.wav',1,max_peak=600)
+            print('Air6,2 emulated mute and stereo test',tones,flush=True)
         assert b'USB unmounted: yes' in output and b'SAVE_FAILED' not in output
         volume.write_bytes(disk.read_bytes()[2048*512:2048*512+len(initial)])
         print(check_clean_image(volume),end='')
         saved=ExfatFixture(volume.read_bytes())
         report=saved.read(f'srvros-work/trackpad-{run}.txt')
         complete=saved.read(f'srvros-work/trackpad-{run}.done')
-        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,'regular_desktop':regular,'vertical_study':regular,'brightness':brightness,'power':power,'sensors':sensors,'keyboard_light':keyboard_light,'full_range':full_range},report,complete)
+        fields=validate_result({'run':run,'release':release,'pointer':args.pointer,'gestures':args.gestures,'tap_typing':tap_typing,'regular_desktop':regular,'vertical_study':regular,'brightness':brightness,'power':power,'sensors':sensors,'keyboard_light':keyboard_light,'audio':audio,'full_range':full_range},report,complete)
         if args.air62_scroll:
             assert fields['desktop_start_speed']=='4' and fields['desktop_start_options']==('15' if tap_typing else '1')
             if tap_typing and 'desktop_vertical_commits' in fields:
@@ -365,6 +379,11 @@ def main():
             assert activity['keys']>=8 and activity['motions']>0 and activity['focus_changes']>=2 and activity['cancels']>0, checked
             print('desktop-io-smoke: verified persisted payload and concurrent key/motion/focus/cancel coverage',flush=True)
         assert fields['status']=='INCOMPLETE' and fields['found']=='0' and fields['typed']==('' if brightness else 'AaZz09')
+        if audio:
+            assert fields['audio_started']==fields['audio_completed']=='2'
+            assert fields['audio_speaker']==fields['audio_muted']=='1'
+            assert fields['audio_changes']=='4' and fields['audio_mutes']=='1'
+            assert fields['audio_state']=='2' and fields['audio_error']=='0'
         if brightness:
             assert fields['key_dim']==fields['key_raise']=='1'
             assert fields['pwm_bound']==fields['pwm_sampled']==fields['brightness_writes']=='0'
@@ -401,7 +420,7 @@ def main():
         'emulated_click_drag_release':args.pointer and (not args.gestures or args.air62_scroll),
         'air62_scrollbar_roundtrip':args.air62_scroll and not regular,
         'regular_desktop':regular,'text_context_and_settings':regular,
-        'full_range':full_range,
+        'audio':audio,'tones':tones,'full_range':full_range,
         'keyboard_light_profile':keyboard_light,
         'sensor_profile':sensors,
         'power_profile':power,

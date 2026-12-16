@@ -33,7 +33,8 @@ def folder_for(volume):
 AIR62_IDENTITY = dict(usb_vendor=0x05ac, usb_product=0x0291, usb_revision=0x0171, report_type=3)
 
 
-def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False,brightness=False,power=False,sensors=False,keys=False,full_range=False):
+def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,*,air62=False,regular=False,brightness=False,power=False,sensors=False,keys=False,full_range=False,audio=False):
+    if audio: full_range=True
     if full_range: keys=True
     if keys: sensors=True
     if sensors: power=True
@@ -59,7 +60,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     if request.exists() or request.is_symlink() or any((folder/f'trackpad-{run}{suffix}').exists() or
             (folder/f'trackpad-{run}{suffix}').is_symlink() for suffix in ('.txt','.done')):
         raise ValueError('Run identity collision')
-    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,air62_light=brightness,air62_power=power,air62_sensors=sensors,air62_keys=keys,air62_range=full_range,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
+    release = boot.stage(workspace_volume=volume, trackpad_run=run,compact_trackpad=air62,regular_trackpad=regular,air62_light=brightness,air62_power=power,air62_sensors=sensors,air62_keys=keys,air62_range=full_range,air62_audio=audio,pointer=pointer,gestures=gestures,desktop_io=desktop_io,tap_typing=tap_typing)
     manifest = boot.verify(boot.STAGE/release)
     host.sync_file(request,f'SRVROS-TRACKPAD-V1 {run}\n'.encode(),exclusive=True)
     target = RUNS/run; target.mkdir(parents=True)
@@ -68,6 +69,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
         metadata['model'] = 'MacBookAir6,2'
         if tap_typing: metadata['vertical_study']=True
         if regular: metadata['regular_desktop']=True
+        if audio: metadata['audio']=True
         if full_range: metadata['full_range']=True
         if keys: metadata['keyboard_light']=True
         if sensors: metadata['sensors']=True
@@ -78,6 +80,7 @@ def prepare(uuid,pointer=False,gestures=False,desktop_io=False,tap_typing=False,
     os.sync()
     print(f'Prepared trackpad capture {run}, release {release}')
     if desktop_io: print('Desktop waits for Space before starting USB work; follow the on-screen checklist.')
+    elif audio: print('Start without headphones. F8 Test, F10 mute, F11/F12 volume, F9 finish.')
     elif full_range: print('Start dark. F5 first, then F6 to maximum. Try the Devices slider and return to off.')
     elif keys: print('Only with the keyboard dark, press F5, F6, F6, F5, F5 two seconds apart. Finish via F12 or the menu.')
     elif brightness: print('Use F1 and F2, then F12 to finish and save automatically.')
@@ -105,7 +108,7 @@ def launch(run):
     release = metadata['release']; run = metadata['run']
     manifest = boot.verify(boot.STAGE/release)
     if manifest != metadata['boot_manifest'] or manifest['config_version'] != \
-            f"ram-usb-v{155 if metadata.get('full_range') else 154 if metadata.get('keyboard_light') else 153 if metadata.get('sensors') else 152 if metadata.get('power') else 151 if metadata.get('brightness') else 150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
+            f"ram-usb-v{156 if metadata.get('audio') else 155 if metadata.get('full_range') else 154 if metadata.get('keyboard_light') else 153 if metadata.get('sensors') else 152 if metadata.get('power') else 151 if metadata.get('brightness') else 150 if metadata.get('regular_desktop') else 50 if metadata.get('tap_typing') else 16 if metadata.get('desktop_timeline') else 15 if metadata.get('desktop_text') else 14 if metadata.get('desktop_timing') else 13 if metadata.get('desktop_io') else 12 if metadata.get('gestures') else 11 if metadata.get('pointer') else 10}-trackpad-{metadata['volume']}-{run}":
         raise ValueError('Staged payload does not match the capture request')
     folder = folder_for(metadata['volume'])
     request = folder/f'trackpad-{run}.req'
@@ -131,6 +134,23 @@ def launch(run):
         raise
 
 
+def audio_result(fields):
+    names="state error codec subsystem volume output pending caps present started completed speaker headphone muted inserted removed changes mutes".split()
+    if any(not re.fullmatch('[0-9]{1,10}',fields.get('audio_'+k,'')) for k in names):
+        raise ValueError('Missing or malformed audio counters')
+    a={k:int(fields['audio_'+k]) for k in names}
+    if (a['volume']>25 or a['state']>4 or max(a['present'],a['output'])>1 or
+        a['completed']!=a['speaker']+a['headphone']+a['muted'] or a['completed']>a['started'] or
+        a['mutes']>a['changes'] or abs(a['inserted']-a['removed'])>1):
+        raise ValueError('Inconsistent audio counters')
+    return (a['state']==2 and not a['error'] and not a['pending'] and
+            a['codec']==0x10134208 and a['subsystem']==0x106b7200 and
+            a['caps']==11 and a['output']==a['present']==0 and
+            a['started']==a['completed'] and a['changes']>=3 and
+            all(a[k] for k in ('inserted','removed','mutes','muted','speaker','headphone')) and
+            fields.get('desktop_exit')=='PASS')
+
+
 def validate_result(metadata,data,completion):
     if not data or len(data)>8192: raise ValueError('Missing/oversized report')
     if completion!=f"COMPLETE {metadata['run']} {binascii.crc32(data)&0xffffffff:08x}\n".encode():
@@ -147,6 +167,8 @@ def validate_result(metadata,data,completion):
     if not data.endswith(tail) or not re.fullmatch(r'[0-9]{1,10}',fields.get('crc32','')) or \
             binascii.crc32(data[:-len(tail)])&0xffffffff != int(fields['crc32']):
         raise ValueError('Missing/invalid report checksum')
+    if metadata.get('audio'):
+        audio_result(fields)
     for key in NUMBERS:
         if not re.fullmatch(r'[0-9]{1,20}',fields.get(key,'')): raise ValueError(f'Invalid measurement: {key}')
     n = {key:int(fields[key]) for key in NUMBERS}
@@ -391,6 +413,11 @@ def collect(run):
     if 'desktop_scroll_positive' in fields:
         print(f"Desktop vertical scroll events: positive={fields['desktop_scroll_positive']} negative={fields['desktop_scroll_negative']}")
     if metadata.get('gestures'): print(f"Gesture trial: {fields['gesture_trial']}; scroll events={fields['gesture_scroll_events']}; typing suppressed={fields['gesture_typing_suppressed']}; broad-contact suppressed={fields['gesture_palm_suppressed']}")
+    if metadata.get('audio'):
+        print(' '.join(k+'='+v for k,v in fields.items() if k.startswith('audio_')))
+        exercised=audio_result(fields)
+        print('Audio controls and routing:', 'EXERCISED' if exercised else 'INCOMPLETE', '(confirm audible output separately)')
+        return exercised
     if metadata.get('brightness'):
         print(f"Brightness {fields['brightness_trial']} F1={fields['key_dim']} F2={fields['key_raise']} writes={fields['brightness_writes']} restored={fields['brightness_restored']}")
         if metadata.get('power'):
@@ -414,6 +441,7 @@ if __name__=='__main__':
     parser.add_argument('action',choices=('prepare','run','collect'))
     parser.add_argument('--air62',action='store_true',help='Prepare compact MacBookAir6,2 raw, pointer, scrolling or tap/typing capture with USB identity checks')
     parser.add_argument('--desktop-io',action='store_true',help='Run desktop input with bounded USB file work')
+    parser.add_argument('--audio',action='store_true',help='Air6,2 attended speaker, jack and volume-key trial')
     parser.add_argument('--full-range',action='store_true',help='Attended Air6,2 F5/F6 and Settings trial')
     parser.add_argument('--keys',action='store_true',help='Attended Air6,2 keyboard illumination from off')
     parser.add_argument('--sensors',action='store_true',help='Air6,2 CPU, fan and keyboard illumination discovery')
@@ -426,11 +454,11 @@ if __name__=='__main__':
     parser.add_argument('--uuid'); parser.add_argument('--run')
     args=parser.parse_args()
     try:
-        if (args.air62 or args.regular_desktop or args.brightness or args.power or args.sensors or args.keys or args.full_range) and args.action != 'prepare':
-            parser.error('--air62, --full-range, --keys, --sensors, --power, --brightness and --regular-desktop are only valid with prepare')
+        if (args.air62 or args.regular_desktop or args.brightness or args.power or args.sensors or args.keys or args.full_range or args.audio) and args.action != 'prepare':
+            parser.error('--air62, --audio, --full-range, --keys, --sensors, --power, --brightness and --regular-desktop are only valid with prepare')
         if args.action=='prepare':
             if not args.uuid: parser.error('prepare requires --uuid')
-            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop,brightness=args.brightness,power=args.power,sensors=args.sensors,keys=args.keys,full_range=args.full_range)
+            prepare(args.uuid,args.pointer,args.gestures,args.desktop_io,args.tap_typing,air62=args.air62,regular=args.regular_desktop,brightness=args.brightness,power=args.power,sensors=args.sensors,keys=args.keys,full_range=args.full_range,audio=args.audio)
         elif args.action=='run': launch(args.run)
         elif not collect(args.run): raise SystemExit(2)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.CalledProcessError) as error:
