@@ -1235,6 +1235,11 @@ static void retina_desktop_trial(const char *cmdline) {
             status, (uint64_t)surface.pages, surface.offset, gpu ? (uint64_t)gpu->bar[2] : 0,
             fb ? fb->pitch : 0);
     }
+#ifdef SRVROS_PRO112_DISPLAY
+    extern void pro112_hold_check(bool);
+    extern bool pro112_hold_finish(bool);
+    bool hold_clean=true;
+#endif
     /* An untimed trial needs rolling snapshots after the boot log wraps. */
     if (!workspace_active()) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
@@ -1243,12 +1248,28 @@ static void retina_desktop_trial(const char *cmdline) {
     } else {
         const char *args = sound_trial ? "--sound-trial --scale=2" :
             cmdline_has_token(cmdline,"srvros.retina-screenshot=1") ? "--retina-screenshot" : "--retina-trial";
+#ifdef SRVROS_PRO112_DISPLAY
+        pro112_hold_check(false);
+#endif
         bool returned = process_run_elf_args("/fat/bin/deskd", args);
+#ifdef SRVROS_PRO112_DISPLAY
+        hold_clean=pro112_hold_finish(returned);
+#endif
         if (sound_trial) audio_print_status();
         xhci_print_input_summary();
         console_printf("retina-trial: desktop returned=%u\n", (uint64_t)returned);
         saved = workspace_log_stop();
     }
+#ifdef SRVROS_PRO112_DISPLAY
+    /* Missing workspace or logging failure also ends the reservation. */
+    if (!hold_clean || !pro112_hold_finish(false)) {
+        if (workspace_active()) workspace_unmount();
+        boot_set_framebuffer_quiet(false);
+        console_write("Pro11,2: reservation cleanup failed. Restart manually.\n");
+        console_sync();
+        halt_forever();
+    }
+#endif
     if (!workspace_active() || workspace_unmount()) {
         console_printf("retina-trial: saved=%u USB unmounted=yes; returning to Ubuntu\n", (uint64_t)saved);
         console_sync();

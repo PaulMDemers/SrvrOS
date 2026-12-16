@@ -42,10 +42,40 @@ static void test_display_reservation(void) {
     reset();
     irq_enabled=false;
     assert(pro112_reservation_trial(base) && !irq_enabled && !latency_depth);
+    assert(display_intact() && free_count==before-DISPLAY_FRAMES);
+    pro112_hold_check(true);
+    assert(samples==1 && !enabled_samples && !irq_enabled);
+    assert(pro112_hold_finish(false) && !irq_enabled && !display_hold.base);
     irq_enabled=true;
     assert(pro112_reservation_trial(base) && irq_enabled && !latency_depth);
-    assert(free_count==before && display_span(base,PMM_FRAME_FREE));
+    pro112_hold_check(false);
+    assert(display_intact() && !samples);
+    for (unsigned n=1;n<=64;n++) {
+        uint64_t addr=pmm_alloc_frames_above_tagged(n,base,PMM_FRAME_DMA);
+        assert(addr>last*4096 && irq_enabled);
+        pro112_hold_check(true);
+        assert(display_intact() && !failed_sample && irq_enabled && !latency_depth);
+    }
+    assert(samples==64 && enabled_samples==64);
+    uint64_t at_exit=free_count;
+    assert(pro112_hold_finish(true) && free_count==at_exit+DISPLAY_FRAMES);
+    assert(display_span(base,PMM_FRAME_FREE) && !display_hold.base);
+    assert(pro112_hold_finish(false) && free_count==at_exit+DISPLAY_FRAMES);
+    pro112_hold_check(true);
+    assert(samples==64 && irq_enabled);
+    reset();
+    assert(pro112_reservation_trial(base));
+    tags[last]=PMM_FRAME_DMA;
+    pro112_hold_check(true);
+    assert(failed_sample && !pro112_hold_finish(true));
+    assert(bitmap_get(first) && display_hold.base==base && irq_enabled);
+    tags[last]=PMM_FRAME_RESERVED;
+    assert(pro112_hold_finish(false) && free_count==before && !display_hold.base);
+    assert(pro112_reservation_trial(base) && !failed_sample && !samples);
+    assert(pro112_hold_finish(false) && display_span(base,PMM_FRAME_FREE));
     assert(pmm_alloc_frames_above(DISPLAY_FRAMES,base)==base);
     assert(pro112_reservation_trial(base) && free_count==before-DISPLAY_FRAMES);
+    assert(!desktop_ticket.base && pro112_hold_finish(false) && irq_enabled && !latency_depth);
+    puts("Pro11,2 desktop hold: IRQ state, allocation pressure, corruption, failure and exit passed");
     puts("Pro11,2 reservation: conflicts, exclusion, stale release, rollback and reuse passed");
 }

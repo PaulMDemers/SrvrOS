@@ -455,6 +455,10 @@ static void periodic_attempt(void) {
         defer_retries=0;
     }
     busy=true;
+#ifdef SRVROS_PRO112_DISPLAY
+    extern void pro112_hold_check(bool);
+    pro112_hold_check(true);
+#endif
     healthy=periodic_save();
     if(!healthy)enabled=false;
     due=periodic_deadline(start,timer_ticks());busy=false;scheduler_wake_all(&wake);

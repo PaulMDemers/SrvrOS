@@ -255,7 +255,17 @@ exit. All 24 prior files and both EFI payloads matched. The trackpad
 reported 693 packets with no malformed reports or errors. The two
 previously observed hub child enumeration failures recurred.
 Ubuntu returned with both one-shot selectors clear. The privileged
-GRUB and offline exFAT checks remain pending.
+GRUB check confirmed Ubuntu remains the default and offline exFAT was clean.
+
+#### Desktop reservation lifetime trial
+
+Base `c168bb9d4`. The private Pro11,2 allocator holds the exact
+reservation through startup, desktop execution and return. Check all
+5,175 frames at launch and at periodic workspace saves. Compare free
+and reserved counts immediately around each transition, allowing other
+allocations between them. Require an interrupt-enabled periodic sample,
+successful desktop return and clean release. No buffer publication,
+payload access, GPU programming or SMP ownership claim.
 
 ### December 1 Wi-Fi handoff
 

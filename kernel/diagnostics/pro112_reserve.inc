@@ -1,5 +1,5 @@
-/* Private PMM build. All operations below run under a single boot CPU
- * IRQ guard. There is no mapping, payload access or DMA handoff. */
+/* Private PMM build. Each transition uses its own boot CPU IRQ guard.
+ * Normal allocation continues between checks. There is no mapping, payload access or DMA handoff. */
 enum { DISPLAY_FRAMES=5175 };
 struct display_ticket { uint64_t base, generation; };
 static struct display_ticket display_hold;
@@ -52,26 +52,78 @@ static bool display_release(struct display_ticket ticket) {
     return true;
 }
 
+static struct display_ticket desktop_ticket;
+static uint64_t samples, enabled_samples;
+static bool failed_sample;
+
+static bool display_intact(void) {
+    return desktop_ticket.base && display_hold.base==desktop_ticket.base &&
+        display_hold.generation==desktop_ticket.generation &&
+        tag_counts[PMM_FRAME_FREE]==free_count &&
+        tag_counts[PMM_FRAME_RESERVED]>=DISPLAY_FRAMES &&
+        display_span(desktop_ticket.base,PMM_FRAME_RESERVED);
+}
+
+/* A refusal leaves the ordinary desktop available. Cleanup failure is fatal. */
 bool pro112_reservation_trial(uint64_t base) {
     uint64_t flags=irq_save();
     uint64_t before=free_count, reserved=tag_counts[PMM_FRAME_RESERVED];
-    struct display_ticket ticket={0};
-    bool claimed=display_claim(base,&ticket);
+    bool claimed=display_claim(base,&desktop_ticket);
     uint64_t during=free_count;
     bool held=claimed && during+DISPLAY_FRAMES==before &&
-        tag_counts[PMM_FRAME_FREE]==during &&
-        tag_counts[PMM_FRAME_RESERVED]==reserved+DISPLAY_FRAMES &&
-        display_span(base,PMM_FRAME_RESERVED);
-    /* Always attempt cleanup even if verification fails. */
-    bool released=claimed && display_release(ticket);
-    uint64_t after=free_count;
-    bool clean=!display_hold.base && after==before &&
-        tag_counts[PMM_FRAME_FREE]==after && tag_counts[PMM_FRAME_RESERVED]==reserved &&
-        (!claimed || (released && display_span(base,PMM_FRAME_FREE)));
+        tag_counts[PMM_FRAME_RESERVED]==reserved+DISPLAY_FRAMES && display_intact();
+    if (claimed) {
+        samples=enabled_samples=0;
+        failed_sample=false;
+    }
+    if (claimed && !held && display_release(desktop_ticket))
+        desktop_ticket=(struct display_ticket){0};
+    bool clean=held || (!display_hold.base && !desktop_ticket.base &&
+        free_count==before && tag_counts[PMM_FRAME_RESERVED]==reserved);
     irq_restore(flags);
-    console_printf("pro112-reserve: v=1 status=%s base=%x pages=%u before=%u during=%u after=%u claimed=%u held=%u released=%u clean=%u payload_writes=0 gpu_writes=0\n",
-        !clean ? "cleanup" : !claimed ? "refused" : held ? "restored" : "verification",
-        base,(uint64_t)DISPLAY_FRAMES,before,during,after,
-        (uint64_t)claimed,(uint64_t)held,(uint64_t)released,(uint64_t)clean);
+    console_printf("pro112-hold: v=1 status=%s base=%x pages=%u before=%u during=%u payload_writes=0 gpu_writes=0\n",
+        !clean ? "cleanup" : held ? "held" : claimed ? "verification" : "refused",
+        base,(uint64_t)DISPLAY_FRAMES,before,during);
+    return clean;
+}
+
+void pro112_hold_check(bool periodic) {
+    uint64_t flags=irq_save();
+    if (!desktop_ticket.base) { irq_restore(flags);return; }
+#ifdef SRVROS_PMM_HOST_TEST
+    bool enabled=flags!=0;
+#else
+    bool enabled=(flags&(1ull<<9))!=0;
+#endif
+    bool ok=display_intact();
+    failed_sample|=!ok;
+    if (periodic) { samples++;enabled_samples+=enabled; }
+    uint64_t base=desktop_ticket.base, total=free_count, n=samples;
+    irq_restore(flags);
+    console_printf("pro112-check: phase=%s base=%x sample=%u irq=%u intact=%u free=%u\n",
+        periodic ? "periodic" : "launch",base,n,(uint64_t)enabled,(uint64_t)ok,total);
+}
+
+bool pro112_hold_finish(bool returned) {
+    uint64_t flags=irq_save();
+    uint64_t base=desktop_ticket.base;
+    if (!base) {
+        bool idle=!display_hold.base;
+        irq_restore(flags);
+        return idle;
+    }
+    uint64_t before=free_count,reserved=tag_counts[PMM_FRAME_RESERVED];
+    bool intact=display_intact() && !failed_sample;
+    /* Never release a changed range. Preserve it until reboot on failure. */
+    bool released=display_release(desktop_ticket);
+    if (released) desktop_ticket=(struct display_ticket){0};
+    uint64_t after=free_count;
+    bool clean=released && !display_hold.base && after==before+DISPLAY_FRAMES &&
+        tag_counts[PMM_FRAME_FREE]==after && tag_counts[PMM_FRAME_RESERVED]+DISPLAY_FRAMES==reserved &&
+        display_span(base,PMM_FRAME_FREE);
+    uint64_t n=samples, enabled=enabled_samples;
+    irq_restore(flags);
+    console_printf("pro112-release: base=%x returned=%u samples=%u irq_samples=%u intact=%u before=%u after=%u released=%u clean=%u\n",
+        base,(uint64_t)returned,n,enabled,(uint64_t)intact,before,after,(uint64_t)released,(uint64_t)clean);
     return clean;
 }

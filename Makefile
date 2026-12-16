@@ -1104,7 +1104,8 @@ build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(ad
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Private Pro11,2 kernel with read-only GPU observation. Ordinary images never link this probe.
-PRO112_OBJ := build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o
+PRO112_OBJ := build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o build/pro112-display/workspace_log.o
+build/pro112-display/workspace_log.o: kernel/src/workspace_log.c
 build/pro112-display/pmm.o: kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc
 build/pro112-display/main.o: kernel/src/main.c
 build/pro112-display/display.o: kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc
@@ -1112,7 +1113,7 @@ $(PRO112_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO112_DISPLAY -c $(filter %.c,$^) -o $@
 -include $(PRO112_OBJ:.o=.d)
-build/pro112-display/srvros.elf: $(PRO112_OBJ) $(filter-out build/kernel/src/main.c.o build/kernel/src/memory/pmm.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+build/pro112-display/srvros.elf: $(PRO112_OBJ) $(filter-out build/kernel/src/main.c.o build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
