@@ -2770,3 +2770,46 @@ foreign event enables, balanced detach and saved exit evidence. A refused
 or incomplete capture is not a pass. Compare charge, voltage, current and
 temperature to the independent Ubuntu baseline. Relative state of charge
 and the Linux capacity field can have different denominators.
+
+### Live sampling attempt, December 16
+
+Release `fcc81c50d7e6feea` from `9393344c9` returned automatically
+to Ubuntu. The USB contains one new session, `session-000662c50c1f2ad4-00`.
+The boot and session-a snapshots are intact. The final checkpoint at
+1.948 seconds records preparation for pausing workspace logging. No
+controller admission, sample, teardown or exit receipt survived. Treat
+the trial as incomplete. Automatic return alone cannot identify a failure
+stage or prove a clean controller shutdown. All 185 prior files remained
+unchanged. Offline exFAT inspection passed for 290 files and 463 clusters.
+
+Ubuntu measured 8.338 V before and 8.339 V after, with AC connected,
+zero current and unchanged 3,661 mAh remaining. There is no SrvrOS
+measurement to compare yet. The operator photo shows setup completed,
+then one active SCI and a refused query (policy 2, decimal 16, class 5)
+during sampling. The contained reset kept USB parked.
+
+### Next objective, parked SMBus event capture
+
+Exercise a short automatic host-event capture using the existing native
+handler. Changes cover the uACPI adapter and VM, stage, installer allowlist
+and trial proof. The local DSDT defines ACPI0001 with _EC 0x2010,
+ACPI0002 with _SBS 1, protocol/status at 0x20/21 and alarm address/data
+at 0x45–47. _Q10 checks alarm bit 0x40 and clears status with zero.
+Keep AML _Q10 refused. Require exact platform checks, idle parked storage,
+automatic return and the strict SMBus exit record. No Home, transition,
+file or charge-control work is in scope.
+
+Use `--air71-battery-smbus` with the unit's laptop-probe volume.
+SrvrPorts `34d99a04173cf06ca98a7e6531f3af0be3a320cc` requires
+the parked owner and limits the event window to 30 seconds and 128
+events. Collect the copied fresh AC reading after service retirement.
+Compare the voltage, temperature, current and capacities against Ubuntu.
+An absent event, failed retirement or missing sample is incomplete.
+
+Host checks and the captured ACPI resource replay passed. Disposable
+Air7,1 tests covered completion, two alarm paths, unknown sender,
+unmatched hardware, refusal outside the short capture and acknowledgement
+timeout. The final alarm model recorded generation 3 with simulated AC
+absent. Only the physical AC-connected run can establish native values.
+Keep AC, lid and USB unchanged. No interactive steps. Photograph a fault
+before its 30-second reset. If stalled for 90 seconds, restart into Ubuntu.

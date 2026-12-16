@@ -115,6 +115,42 @@ def battery_diagnostic(exit_text):
             'queries':int(complete[0][1]),'notifications':int(complete[0][0]),'foreign_event':handoffs[0] if len(handoffs)==1 else None,'foreign_events':handoffs}
 
 
+def air71_battery_identity(lines):
+    identity = [line for line in lines if line.startswith("battery-native: matched ")]
+    if len(identity) != 1 or not re.fullmatch(
+            r"battery-native: matched Air7,1 EC=0x0*62/0x0*66 SCI=9 GPE=0x0*4e "
+            r"IGDM=0x0*8ad03190 mode=0; foreign GPE66/GPE72 retained", identity[0]):
+        return None
+    return identity[0]
+
+
+def air71_smbus_result(text):
+    result = battery_smbus_result(text)
+    if not result:
+        return None
+    lines = text.splitlines()
+    identity = air71_battery_identity(lines)
+    if not identity or any(line.startswith("battery-native: REFUSED") for line in lines):
+        return None
+    rows = [line for line in lines if line.startswith("battery-air71:")]
+    if len(rows) != 1:
+        return None
+    match = re.fullmatch(
+        r"battery-air71: generation=(\d+) ac=1 soc=(\d+) voltage_uv=(\d+) current_ua=(-?\d+) "
+        r"capacity=(\d+) full=(\d+) design=(\d+) unit=(\d+) temp_mc=(-?\d+) valid=(\d+)", rows[0])
+    if not match:
+        return None
+    sample = dict(zip("generation soc voltage_uv current_ua capacity full design unit temp_mc valid".split(),
+                      map(int, match.groups())))
+    if (sample["generation"] != result["fresh_generation"] or sample["soc"] > 100 or
+            not sample["voltage_uv"] or not sample["full"] or not sample["valid"]):
+        return None
+    if not (text.index("laptop-capture: battery media ") < text.index(identity) < text.index("battery-smbus: event=")
+            < text.index("battery-native-smbus: outcome=") < text.index(rows[0]) < text.index("battery-smbus-capture:")):
+        return None
+    return dict(result, sample=dict(sample, ac=1))
+
+
 def air71_battery_diagnostic(text):
     """First AC-connected run. Never infer gauge accuracy from completion."""
     result = battery_diagnostic(text)
@@ -124,10 +160,8 @@ def air71_battery_diagnostic(text):
     if enables != {0x189c: 0x40, 0x189e: 4}:
         return None
     lines = text.splitlines()
-    identity = [line for line in lines if line.startswith("battery-native: matched ")]
-    if len(identity) != 1 or not re.fullmatch(
-            r"battery-native: matched Air7,1 EC=0x0*62/0x0*66 SCI=9 GPE=0x0*4e "
-            r"IGDM=0x0*8ad03190 mode=0; foreign GPE66/GPE72 retained", identity[0]):
+    identity = air71_battery_identity(lines)
+    if not identity:
         return None
     parked = "laptop-capture: battery media parked=yes fault-reset=armed"
     done = "laptop-capture: completed=yes"
@@ -135,7 +169,7 @@ def air71_battery_diagnostic(text):
         return None
     if any(line.startswith(("battery-native: REFUSED", "laptop-capture: completed=NO")) for line in lines):
         return None
-    events = [lines.index(parked), lines.index(identity[0])]
+    events = [lines.index(parked), lines.index(identity)]
     for prefix in ("battery: foreign-event held ", "battery: sample=", "battery: foreign-event restored ",
                    "battery: PASS ", "battery-capture: returned="):
         events.extend(i for i, line in enumerate(lines) if line.startswith(prefix))

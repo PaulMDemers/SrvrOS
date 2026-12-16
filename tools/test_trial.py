@@ -128,6 +128,22 @@ class TrialTest(unittest.TestCase):
         self.assertIsNone(report["air71_battery"])
         self.assertFalse(complete)
 
+    def test_air71_smbus_require_more_than_receipt_prefixes(self):
+        folder = self.session()
+        self.run.update(model="MacBookAir7,1",
+                        profile="ram-usb-v1-air71-smbus-laptop-probe-abcd0123-auto-return",
+                        expected_receipts=["battery-native:", "battery:", "battery-smbus-capture:", "exit.log"])
+        write_json(self.root / "run.json", self.run)
+        body = (b"battery-native: REFUSED check=pci-gpu\n"
+                b"battery: REFUSED platform/resource ownership preflight\n"
+                b"battery-smbus-capture: returned=yes clean=NO; physical accuracy NOT_TESTED\n")
+        (folder / "exit.log").write_bytes(framed("exit.log", body))
+        report, data, complete = self.report()
+        self.assertTrue(all(report["observed_receipts"].values()))
+        self.assertEqual(report["exit_snapshot"], "verified")
+        self.assertIsNone(report["air71_smbus"])
+        self.assertFalse(complete)
+
     def test_air71_observer(self):
         import air_efi_trace as trace
         profile = trial.boot.AIR_OBSERVER + "laptop-probe-abcd0123-auto-return"
