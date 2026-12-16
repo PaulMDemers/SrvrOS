@@ -2238,6 +2238,34 @@ It removes the address and preserves the failure. It cannot reopen the
 connection, grant DMA retirement or prove radio disconnect. A successful
 trial still requires the full DNS, disconnect and retirement evidence.
 
+#### Air BCM4360 HTTP
+
+The isolated WPA2 image with `http_status` extends the DNS trial. After
+the first accepted answer for `example.com`, use the existing bounded HTTP
+client before any worker starts. Reuse the verified gateway mapping or
+resolve the router once if the DNS server was on the LAN. Only the
+matching TCP flow on port 80 can reach the stack. The request is a
+single GET for / with no credentials or redirect handling. The status
+checks connectivity only. Plain HTTP cannot authenticate the server.
+
+The connection deadline is 14 seconds including DHCP and DNS. Allow
+two seconds for the SYN and three for response headers. Count up to
+13 extra protected sends including optional gateway ARP, SYN, up to
+nine ACKs, one GET and the final RST with ACK. This raises the total
+limits to 20 protected data frames and 40 transmissions overall. Wait
+for TX release after stack delivery and again after terminating the
+private TCP slot. Require the original release, channel, receive queue,
+disconnect, key removal, IPv4 cleanup and DMA checks.
+
+Accept `phase=http-complete retired=1 ready=1` only with status 200
+through 399, `end=6`, a resolved router, one SYN, at least two ACKs,
+one GET, one reset and at least two incoming TCP segments. Count each
+outbound packet once. No TCP slot may remain at provider retirement.
+A reply from another endpoint, bad CCMP tag, partial response timeout,
+503 status or missing final TX release must fail. The host model covers
+these cases and checks the encrypted handshake, GET, split response
+acknowledgments and reset against independent AESCCM fixtures.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

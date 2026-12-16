@@ -20,7 +20,7 @@ static bool bcm_local_prompt(uint8_t pmk[32],uint8_t nonce[32]) {
                   "Input is hidden. Use the US keyboard layout. The password is never saved.\n"
                   "An empty Return skips this test. The prompt closes after two minutes.\n\n"
                   "1. Leave power and the workspace drive connected.\n"
-                  "2. The Air tests WPA2, DHCP and DNS, disconnects and restarts.\n"
+                  "2. The Air tests WPA2, DHCP, DNS and HTTP, disconnects and restarts.\n"
                   "3. Sign in to Ubuntu for the result. If it stops after the prompt,\n"
                   "   photograph the last test line and restart manually.\n\nPassword: ");
     console_sync();

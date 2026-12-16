@@ -11,7 +11,7 @@ static bool data_template(const uint8_t *f,unsigned n) {
     if(!l->active || !l->m4_released || l->peer_exit || l->repeat_m3 ||
        bus->hold->phase!=2 || l->data_tx>=STA_LEASE_TX_MAX || l->data_released!=l->data_tx ||
        l->queue!=l->m4_queue || n!=a->tx_size || n>sizeof a->tx ||
-       (n!=h+STA_LEASE_BODY && n!=h+STA_ARP_BODY && n!=h+STA_DNS_BODY) ||
+       !sta_data_body(n-h) ||
        f[0]!=l->m4_kind || f[1]!=1 || (f[22]&15))return false;
     l->data_check=2;
     if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
@@ -24,7 +24,7 @@ static bool data_template(const uint8_t *f,unsigned n) {
     if(m[0]!=f[0] || m[1]!=0x41 || osl_memcmp(m+4,f+4,12) ||
        (h==26 && link16(m+24)!=l->m2_tid) || m[h]!=l->data_tx+1 || m[h+3]!=0x20)return false;
     if(osl_memcmp(m+16,a->destination,6))return false;
-    if(n==h+STA_DNS_BODY) {
+    if(n!=h+STA_LEASE_BODY && n!=h+STA_ARP_BODY) {
         if(m[16]&1)return false;
     } else for(unsigned i=16;i<22;i++)if(m[i]!=255)return false;
     for(unsigned i=1;i<8;i++)if(i!=3 && m[h+i])return false;

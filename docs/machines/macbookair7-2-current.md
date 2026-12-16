@@ -397,14 +397,25 @@ fence. Ubuntu recovered the wl interface and confirmed removal of the
 wrapped input. Eight protected candidates were seen and four checked.
 These counts cannot identify the contents of the unchecked frames.
 
-The next [ARP and DNS trial](../testing.md#air-bcm4360-peer-initiated-block-ack)
-uses STA's priority mapping for receive Block Ack responses and buffers
-encrypted bursts outside the DMA arena. Expect FIFO 1 for TID 0. Require
-the response to pass peer, channel and descriptor checks and verify TX
-release separately from DHCP and DNS. Proceed to TCP and ordinary Home
-only after verifying the data path. Keep the tested `4c6372139` baseline
-and companion pins. Review shared network, startup, boot, USB, filesystem
-and device changes through `5900c25cf` before merging.
+Release `235084888b82bc33` from `f68db8bd9` completed the first protected
+DNS lookup on the Air. The AP requested immediate Block Ack on TID 0.
+The 161-byte response used FIFO 1, passed all six checks and was
+released with a window of 64. All four protected transmissions on queue
+3 were released. Six frames authenticated, four reached the stack, and
+the receive queue peaked at two with no drops or pending frames.
+
+One Discover and Request produced a matching Offer and ACK. The client
+configured IPv4, resolved the gateway MAC and received an answer for
+`example.com` on the first query. It cleared IPv4, retired the provider,
+erased keys and confirmed disconnect with reason 8. All 545 RX and 14 TX
+mappings were released with no outstanding packets or allocations.
+Ubuntu recovered wl and confirmed removal of the wrapped input.
+
+The next [HTTP trial](../testing.md#air-bcm4360-http) reuses the same
+provider for one TCP connection before disconnect. Ordinary Home remains
+unchanged. Keep the tested `4c6372139` baseline and companion pins.
+Review shared network, startup, boot, USB, filesystem and device changes
+through `5900c25cf` before merging.
 
 ## USB hot-plug and removable media
 

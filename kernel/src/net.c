@@ -3971,7 +3971,7 @@ static int http_probe_status(const uint8_t *bytes,size_t length) {
 
 int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) {
     enum { HTTP_POLL_LIMIT=40000 };
-    static const uint8_t request[]="GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n";
+    static const uint8_t request[]=NET_HTTP_PROBE_REQUEST;
     if(!bounded_probe_enter(p))return -1;
     struct net_http_observation *o=&p->http_observation;
     *o=(struct net_http_observation){.end_reason=NET_HTTP_SETUP_FAILED};
@@ -3979,7 +3979,9 @@ int64_t net_http_status_bounded(struct net_bounded_probe *p,uint32_t remote_ip) 
     unsigned polls=0;
     uint8_t mac[6]={0};
     int status=-1;
-    if(!remote_ip || p->connection_scope || worker_started || !dhcp_configured || !probe_worker_table_empty() ||
+    if(p->connection_scope && (probe_worker.attempted || bounded_connection.resident ||
+       !p->dhcp_observation.success || p->dns_observation.end_reason!=NET_DNS_ANSWER))goto done;
+    if(!remote_ip || worker_started || !dhcp_configured || !probe_worker_table_empty() ||
        !bounded_resolve_mac(p,route_next_hop(remote_ip),mac,&polls,10000u,NULL))goto done;
     c=alloc_client_connection_owned(remote_ip,80,mac,NULL,true);
     if(!c || !send_tcp_segment(c,c->local_port,TCP_SYN,NULL,0))goto done;

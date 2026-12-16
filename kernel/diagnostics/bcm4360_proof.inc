@@ -14,7 +14,7 @@ static int proof_submit(void *iface) {
     } else if(l->proof_step!=3 || l->m2 || bus->proof->reply_size!=99+l->station_bytes ||
               l->station_bytes<20 || bus->proof->reply_size>sizeof bus->proof->reply)return -1;
     unsigned body=data?bus->proof->data.tx_size-(l->m4_kind==0x88?26:24):0;
-    if(data && body!=STA_LEASE_BODY && body!=STA_ARP_BODY && body!=STA_DNS_BODY)return -1;
+    if(data && !sta_data_body(body))return -1;
     unsigned n=14+(data?body-8:bus->proof->reply_size);
     struct packet *p=osl_pktget(session_os,n+128);
     if(!p || !osl_pktpull(session_os,p,128))return -1;
