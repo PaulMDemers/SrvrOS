@@ -3130,3 +3130,25 @@ unknown. Investigate wake sources and CPU activity before changing
 idle policy. Archive replay matched. All 222 existing files were intact.
 Offline USB inspection found 329 files and 672 clusters with no errors.
 The request was consumed and cleared. Ubuntu remains the default.
+
+### Wake-source and processor inventory objective
+
+Continue PR #640 from `69b3ec397` with the same workspace, v35 workload
+and power policy. Fetched main `5900c25cf` adds unrelated ext3 work.
+Keep the tested baseline and its pins for this comparison. Ubuntu lists
+four online logical CPUs on two cores. The saved APIC table has enabled
+local APIC IDs 0, 2, 1, 3 and four disabled placeholders. The ordinary
+kernel requests no Limine AP startup. Instrument the scheduler HLT return
+site, x86 interrupt entry and retained CPU power checkpoints only in
+the dedicated ELF. Check timer vs other vectors, firmware inventory and
+the limits of CPU0-only observations in the trial collector. No AP launch,
+MSR writes, idle hints or interrupt routing changes.
+
+Build `build/air71-cpu-wake/srvros.elf` and `build/initramfs.tar`.
+Stage with `tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --cpu-load-capture --air71-cpu-wake`.
+The command line stays v35. Only the separate kernel records the legacy
+IRQ slots and vector 255 at the exact HLT return address. Include
+`cpu-wake:` and `cpu-inventory:` in the recorded expected receipts so
+the collector requires wake evidence for each phase. A shared vector
+does not identify an individual device. Do not infer the state of
+unmanaged CPUs from enabled MADT entries. Keep AC connected throughout.

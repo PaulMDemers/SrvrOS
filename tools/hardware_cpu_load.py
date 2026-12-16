@@ -318,6 +318,50 @@ def air71_baseline_complete(result):
                 for p in result["phases"]))
 
 
+@capture_input
+def air71_wake_result(text, cpu):
+    """Match cumulative IRQ counters to the same retained HLT checkpoints."""
+    if not cpu["baseline_complete"] or not all(p["idle_entry"] for p in cpu["phases"]):
+        return None
+    inventory = [s for s in text.splitlines() if s.startswith("cpu-inventory:")]
+    if inventory != ["cpu-inventory: v=1 valid=1 enabled_mask=15 disabled_slots=4 managed=1 mp_request=0 other_states=unknown"]:
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-wake:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(entries) <= 24:
+        return None
+    samples = []
+    previous = [0]*17
+    for i, (row, entry) in enumerate(zip(rows, entries)):
+        match = re.fullmatch(r'cpu-wake: i=([0-9]{1,2}) lines=([0-9]{1,20}(?:,[0-9]{1,20}){16})', row)
+        if not match or int(match[1]) != i:
+            return None
+        values = list(map(int, match[2].split(',')))
+        if any(v < old or v >= 2**64 for v, old in zip(values, previous)):
+            return None
+        # An IRQ may preempt idle before its return counter increments.
+        d = dict(item.split('=') for item in entry.split()[1:])
+        if not int(d["returns"]) <= sum(values) <= int(d["enters"]):
+            return None
+        samples.append((int(d["sample_us"]), values))
+        previous = values
+    phases = {}
+    for phase in cpu["phases"]:
+        audit = phase["idle_entry"]
+        if not audit or audit["firmware_changed"] or audit["initial_apic_id"] != 0:
+            return None
+        selected = [(t,v) for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) != audit["checkpoints"] or len(selected) < 2:
+            return None
+        start, first = selected[0]
+        end, last = selected[-1]
+        delta = [b-a for a,b in zip(first,last)]
+        phases[phase["name"]] = dict(covered_us=end-start, irq0_timer=delta[0],
+                                     other_irq_lines=delta[1:16], spurious=delta[16],
+                                     total=sum(delta))
+    return dict(enabled_apic_ids=[0,1,2,3], managed_cpu=0, other_states="unknown", phases=phases)
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

@@ -702,6 +702,10 @@ def collect(run_dir, archive):
         from hardware_cpu_load import load_result, air71_baseline_complete
         cpu = load_result(data.get("exit.log", b"").decode("utf-8", "replace"))
         cpu["baseline_complete"] = air71_baseline_complete(cpu)
+        if "cpu-wake:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_wake_result
+            cpu["wake"] = air71_wake_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["wake"] is not None
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

@@ -107,6 +107,27 @@ class LoadCaptureTests(unittest.TestCase):
             text+=f'cpu-idle-entry: sample_us={n*1000000} epoch=1 enters={n*100+1} returns={n*100} ready={n}\n'
         return text
 
+    def test_air71_wake(self):
+        from hardware_cpu_load import air71_wake_result
+        text = self.audit_fixture().replace('supported=1023 valid=1023','supported=127 valid=127')
+        text += 'cpu-inventory: v=1 valid=1 enabled_mask=15 disabled_slots=4 managed=1 mp_request=0 other_states=unknown\n'
+        for i in range(9):
+            text += f'cpu-wake: i={i} lines={500+i*999},{i}' + ',0'*15 + '\n'
+        cpu = load_result(text)
+        from hardware_cpu_load import air71_baseline_complete
+        cpu["baseline_complete"] = air71_baseline_complete(cpu)
+        result = air71_wake_result(text, cpu)
+        self.assertEqual(result['phases']['idle']['irq0_timer'], 1998)
+        self.assertEqual(result['phases']['idle']['other_irq_lines'][0], 2)
+        for old,new in [('i=1 ', 'i=2 '), ('enabled_mask=15', 'enabled_mask=7'),
+                        ('500,0,', '499,0,'), ('500,0,', '502,0,'),
+                        ('i=2 lines=2498,2','i=2 lines=2500,0'), ('cpu-wake: i=0','missing: i=0')]:
+            self.assertIsNone(air71_wake_result(text.replace(old,new), cpu), old)
+        with self.assertRaises(ValueError):
+            boot.stage(air71_cpu_wake=True)
+        with self.assertRaises(ValueError):
+            boot.stage(air71_cpu_wake=True, laptop_probe_volume='6ADA-85BB', cpu_load_capture=True, mwait_wakeup_test=True)
+
     def test_idle_entry_and_firmware(self):
         from hardware_cpu_load import phase_idle_entry
         for p in load_result(self.audit_fixture())['phases']:

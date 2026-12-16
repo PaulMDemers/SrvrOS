@@ -173,7 +173,15 @@ static void remember_child_tables_xsdt(struct sdt_header *xsdt) {
     }
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_cpu_wake.h"
+struct wake_inventory air71_inventory;
+#endif
 static void parse_madt(struct madt *madt) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (madt->header.length >= sizeof(*madt))
+        air71_inventory = wake_inventory(madt->entries, madt->header.length - sizeof(*madt));
+#endif
     uint8_t *entry = madt->entries;
     uint8_t *end = (uint8_t *)madt + madt->header.length;
 

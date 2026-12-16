@@ -281,7 +281,15 @@ static bool dispatch_user_fault(struct isr_frame *frame) {
     return true;
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../../air71_cpu_wake.h"
+_Static_assert(IRQ_VECTOR_BASE == 32 && IRQ_COUNT == 16, "unexpected IRQ layout");
+#endif
 static void isr_dispatch_inner(struct isr_frame *frame) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_counting)
+        wake_record(&air71_wakes, frame->vector, frame->cs, frame->rip, (uintptr_t)air71_after_hlt);
+#endif
     if (frame->vector == 255) {
         return;
     }

@@ -1093,6 +1093,16 @@ $(KERNEL): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_OBJ) kernel/linker.ld
 	mkdir -p $(dir $@)
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(KERNEL_OBJ) -o $@
 
+# v35 wake attribution uses a separate kernel without the Limine MP request.
+AIR71_WAKE_SRC := acpi.c scheduler.c arch/x86_64/idt.c drivers/power.c
+AIR71_WAKE_OBJ := $(addprefix build/air71-cpu-wake/,$(addsuffix .o,$(AIR71_WAKE_SRC)))
+build/air71-cpu-wake/%.c.o: kernel/src/%.c kernel/src/air71_cpu_wake.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_CPU_WAKE -c $< -o $@
+-include $(AIR71_WAKE_OBJ:.o=.d)
+build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(addsuffix .o,$(AIR71_WAKE_SRC))),$(KERNEL_OBJ)) $(AIR71_WAKE_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
 PRO81_BASE := $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/pro81_display_probe.c.o,$(KERNEL_OBJ))
 PRO81_DIRS := build/pro81-own build/pro81-flip build/pro81-wake build/pro81-ring build/pro81-present build/pro81-motion build/pro81-desktop

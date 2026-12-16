@@ -12,6 +12,17 @@ static bool initialized;
 static uint64_t next_tick;
 #define POWER_CAPTURE_CAPACITY 24
 static struct power_snapshot capture[POWER_CAPTURE_CAPACITY];
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../air71_cpu_wake.h"
+struct wake_counts air71_wakes;
+bool air71_counting;
+static struct wake_counts wake_samples[POWER_CAPTURE_CAPACITY];
+static void wake_report(unsigned index) {
+    const uint64_t *v=wake_samples[index].lines;
+    console_printf("cpu-wake: i=%u lines=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        (uint64_t)index,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15],v[16]);
+}
+#endif
 static unsigned capture_count;
 static bool capturing,capture_overflow;
 static uint64_t capture_last;
@@ -61,6 +72,9 @@ static void sample(void) {
     if(capturing && (raw.us<capture_last || raw.us-capture_last>=5000000)) {
         if(idle_auditing) scheduler_idle_audit_snapshot(&snapshot.idle_entry);
         if(capture_count<POWER_CAPTURE_CAPACITY) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+            wake_samples[capture_count]=air71_wakes;
+#endif
             capture[capture_count++]=snapshot;
 #ifdef SRVROS_AP_PROBE
             /* Reuse this retained checkpoint, with no new polling/worker.
@@ -158,15 +172,34 @@ static bool capture_start(bool mwait,bool deep) {
     }
     mwait_capture=mwait;deep_capture=deep;
     capture_count=0;capture_overflow=false;capture_last=timer_monotonic_us();
+#ifdef SRVROS_AIR71_CPU_WAKE
+    air71_wakes=(struct wake_counts){0};
+    air71_counting=idle_auditing && !mwait;
+#endif
     capturing=true;unlock(f);return true;
 }
-bool power_capture_start(void) { return capture_start(false,false); }
+#ifdef SRVROS_AIR71_CPU_WAKE
+static void report_inventory(void) {
+    console_printf("cpu-inventory: v=1 valid=%u enabled_mask=%u disabled_slots=%u managed=1 mp_request=0 other_states=unknown\n",
+        (uint64_t)air71_inventory.valid,(uint64_t)air71_inventory.enabled,(uint64_t)air71_inventory.disabled);
+}
+#endif
+bool power_capture_start(void) {
+    bool started=capture_start(false,false);
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if(!started) report_inventory();
+#endif
+    return started;
+}
 bool power_capture_mwait_start(void) { return capture_start(true,false); }
 bool power_capture_deep_start(void) { return capture_start(true,true); }
 bool power_capture_mwait_passed(void) { return mwait_passed; }
 void power_capture_stop(void) {
     uint64_t f=lock();
     if(!capturing) { unlock(f);return; }
+#ifdef SRVROS_AIR71_CPU_WAKE
+    air71_counting=false;
+#endif
     capturing=false;unsigned count=capture_count;bool overflow=capture_overflow;
     bool audited=idle_auditing;struct scheduler_idle_audit final={0};uint64_t config_end=0;
     uint64_t apic_end=0,misc_end=0;
@@ -184,6 +217,9 @@ void power_capture_stop(void) {
         if(tested && (config_end!=idle_config_start || apic_end!=idle_apic_start || misc_end!=idle_misc_start)) mwait_passed=false;
     }
     unlock(f);
+#ifdef SRVROS_AIR71_CPU_WAKE
+    report_inventory();
+#endif
     /* The bootstrap caller owns start/stop; sampling cannot modify these
      * records after stop. Printing happens outside the IRQ-masked scope and
      * outside the measured phases, before workspace_log_stop persists them. */
@@ -208,6 +244,9 @@ void power_capture_stop(void) {
         (uint64_t)(count && capture[0].idle.supported!=0),(uint64_t)audited);
     for(unsigned i=0;i<count;i++) {
         const struct power_snapshot *s=&capture[i];
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if(audited) wake_report(i);
+#endif
         console_printf("cpu-p2: i=%u v=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",(uint64_t)i,
             (uint64_t)s->state,(uint64_t)s->flags,(uint64_t)s->energy_shift,s->package_mw,s->active_mhz,(uint64_t)s->nominal_mhz,
             s->package_uj,s->sampled_us,s->interval_us,s->samples,s->rejected,s->raw.energy,s->raw.aperf,s->raw.mperf,s->sampled_us);

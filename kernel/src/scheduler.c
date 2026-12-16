@@ -1721,6 +1721,12 @@ static bool mwait_step(void) {
 #endif
     return true;
 }
+#ifdef SRVROS_AIR71_CPU_WAKE
+/* One unique resume address. CLI remains immediately after HLT. */
+__attribute__((noinline)) static void wake_halt(void) {
+    __asm__ volatile("sti; hlt; .globl air71_after_hlt\nair71_after_hlt: cli":::"memory");
+}
+#endif
 static void idle_step(void) {
     uint64_t flags=irq_save();
     if(has_ready_thread_except(current_thread)) {
@@ -1731,7 +1737,9 @@ static void idle_step(void) {
     /* The default/fallback diagnostic does not change the readiness check or STI shadow.
      * No clocks, I/O, allocation or printing in this IRQ-masked path. */
     uint64_t epoch=idle_audit_enter();
-#ifndef SRVROS_SCHEDULER_HOST_TEST
+#ifdef SRVROS_AIR71_CPU_WAKE
+    wake_halt();
+#elif !defined(SRVROS_SCHEDULER_HOST_TEST)
     __asm__ volatile("sti; hlt; cli":::"memory");
 #endif
     idle_audit_return(epoch);
