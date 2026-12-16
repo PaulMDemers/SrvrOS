@@ -1887,3 +1887,13 @@ or overflowing captures. Report any configuration changes and unknown topology.
 The entry counts cover the CPU0 scheduler only. Firmware limits describe
 configuration, and CPUID reports addressable topology. Neither shows the
 current state of other hardware threads or how long CPU0 slept.
+
+Native release 783169ef80ac5665 (367972d10, apps c05b5ca) returned
+session 000662c499af0709-00 with ten retained samples, no overflow and
+zero desktop wait errors. Between 14.380 and 50.379 seconds CPU0 recorded
+3,579 entries and 3,579 returns at 5.919 W package power. All seven deep
+residency deltas were zero. The final total includes one outstanding HLT
+at stop. E2 stayed 0x408 (limit C10), APIC and miscellaneous configuration
+were unchanged. CPUID describes two cores with two threads each. Remote
+thread state and the reason for absent deep residency remain unknown.
+SSD buffer pins and the Wi-Fi fence passed the inventory check.
