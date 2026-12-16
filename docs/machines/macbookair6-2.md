@@ -576,3 +576,28 @@ and a restoration path before an attended adjustment. Fan control is
 unchanged. The sensor report checks repeated fresh CPU and RPM samples,
 fresh battery state, stopped SMC worker, LKSB metadata, key events and
 desktop exit. The separate AC cycle can be incomplete in this AC-only run.
+
+## Sensor trial return (2026-12-15 local)
+
+Run `58b682c7837cd5fd`, release `229a3e288e16e7ec`, source `85c57bc80`.
+The operator reported working readings and controls and did not try F5/F6.
+The CPU service produced 38 samples. Final fresh readings were 57 °C core
+and 58 °C package. One fan produced 24 samples, ending at 1213 RPM with
+no fan error. Ubuntu recorded FNum 1 and F0Ac fpe2. The two-byte LKSB
+metadata matched with attributes 0x50. Both key counters were zero,
+so the combined trial remains INCOMPLETE. Test F5/F6 in a fresh run.
+Physical keyboard light adjustment was outside this trial.
+
+All 24 battery samples were accepted, including 17 AC and 7 battery.
+The AC/battery/AC cycle completed, ending at 100% with AC connected.
+The SMC worker stopped. All 10 dim and 11 raise presses moved display
+brightness in the expected direction and the original duty was restored.
+Desktop exit and report saving passed. The final unmount and halt
+messages were not separately confirmed.
+
+No launcher receipt was present. The standard collector refused collection.
+Verified the changed boot ID against the archived installation, checked
+the report and completion CRCs, and archived the recovered return.
+Only the request and workspace metadata changed among existing files.
+Verified the installed, battery and recovery payloads, Ubuntu EFI hashes,
+default boot order and empty one-shot selection. The request is consumed.
