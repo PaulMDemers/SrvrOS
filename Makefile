@@ -6244,6 +6244,10 @@ build/userspace/test_ext2_rename_guest.elf: tools/test_ext2_rename_guest.c $(USE
 	$(CC) $(USER_CFLAGS) -c tools/test_ext2_rename_guest.c -o build/userspace/ext2-rename/probe.o
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/ext2-rename/probe.o $(USER_LIB_OBJ) -o $@
 
+.PHONY: test-ext3-data
+test-ext3-data: build/tests/ext2-write-host$(HOST_EXE)
+	$(PYTHON) tools/test_ext3_data.py --driver $<
+
 .PHONY: test-ext3-revokes
 test-ext3-revokes: build/tests/ext2-write-host$(HOST_EXE)
 	$(PYTHON) tools/test_ext3_revokes.py --driver $<

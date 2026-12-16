@@ -85,7 +85,7 @@ static bool reserve_blocks(struct volume *v,unsigned *out,unsigned n) {
 static bool retire(struct volume *v,struct inode *f,bool remove) {
     for(unsigned i=0;i<f->count+f->indirect;i++) {
         if(!f->map[i]) continue;
-        if(v->outstanding && f->directory && !jbd_revoke(v,f->map[i])) return false;
+        if(v->outstanding && !jbd_revoke(v,f->map[i])) return false;
         unsigned index=f->map[i]-v->first;
         struct group *g=v->group+index/v->bpg;
         if(!take(g->allocated,index%v->bpg)) return false;
@@ -159,7 +159,9 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
         if(slot.split) put16(p+4,slot.split);
         record(v,p+slot.split,span-slot.split,name,child->number,child->directory);
     }
-    if(!(grow?payload(v,slot.block,buf):store_block(v,slot.block,buf))) return false;
+    if(grow && !v->journal_data && !dir->journal_data) {
+        if(!payload(v,slot.block,buf)) return false;
+    } else if(!store_block(v,slot.block,buf)) return false;
     if(grow && !save_groups(v)) return false;
     uint64_t pos=inode_pos(v,dir->number);
     if(!meta_read(v,pos,buf,128)) return false;
@@ -183,6 +185,12 @@ static unsigned pointer_blocks(unsigned count,unsigned per) {
     if(count<=12) return 0;
     return count<=12+per?1:2+(count-13)/per;
 }
+/* Full data mode uses the same redo transaction for fresh contents and
+ * pointer blocks. Ordered mode may write only unreferenced blocks early. */
+static bool fresh_block(struct volume *v,struct inode *f,unsigned home,const uint8_t *data) {
+    if(v->journal_data || f->journal_data) return store_block(v,home,data);
+    return payload(v,home,data);
+}
 static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsigned parent,
                       uint8_t *raw,uint8_t *buf) {
     unsigned n=f->count,per=v->unit/4;
@@ -198,24 +206,24 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
             for(unsigned j=0;j<bytes;j++) buf[j]=data[i*v->unit+j];
             zero(buf+bytes,v->unit-bytes);
         }
-        if(!payload(v,f->map[i],buf)) return false;
+        if(!fresh_block(v,f,f->map[i],buf)) return false;
         if(i<12) put32(raw+40+4*i,f->map[i]);
     }
     /* Pointer blocks follow the data map in mount-walk order. */
     if(n>12) {
         put32(raw+88,f->map[n]);
         for(unsigned i=0;i<per;i++) put32(buf+4*i,12+i<n?f->map[12+i]:0);
-        if(!payload(v,f->map[n],buf)) return false;
+        if(!fresh_block(v,f,f->map[n],buf)) return false;
     }
     if(n>12+per) {
         put32(raw+92,f->map[n+1]);
         for(unsigned k=0;k<f->indirect-2;k++) {
             unsigned start=12+per*(1+k);
             for(unsigned i=0;i<per;i++) put32(buf+4*i,start+i<n?f->map[start+i]:0);
-            if(!payload(v,f->map[n+2+k],buf)) return false;
+            if(!fresh_block(v,f,f->map[n+2+k],buf)) return false;
         }
         for(unsigned i=0;i<per;i++) put32(buf+4*i,i<f->indirect-2?f->map[n+2+i]:0);
-        if(!payload(v,f->map[n+1],buf)) return false;
+        if(!fresh_block(v,f,f->map[n+1],buf)) return false;
     }
     return save_groups(v);
 }
@@ -377,6 +385,9 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
         return false;
     }
     struct inode *old=e?e->inode:NULL;
+    bool flagged=old?old->journal_data:parent->inode->journal_data;
+    bool journal_data=v->journal_data || flagged;
+    if(journal_data && count>64) return false;
     if(v->mapped+count+grow-(op==WRITE && old?old->count:0)>MAP_LIMIT ||
        v->dir_bytes+(grow+(op==MKDIR))*v->unit>DIRECTORY_LIMIT ||
        (create && (v->nodes>=NODE_LIMIT || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
@@ -390,6 +401,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     if(!remove) {
         fresh=new_map(v,count,dir);
         if(!fresh) { kfree(added);return false; }
+        fresh->journal_data=flagged;
         fresh->size=dir?v->unit:size;fresh->directory=dir;
         fresh->count=count;fresh->indirect=extra;
         fresh->links=old?old->links:(dir?2:1);
@@ -399,12 +411,16 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
         kfree(fresh);kfree(added);return false;
     }
     /* Only fresh blocks may reach disk before journal_commit. */
-    bool ok=journal_begin(v);
+    bool ok=true;
+    if(journal_data && v->outstanding && v->log->count+count+extra+12>LOG_MAX)
+        ok=jbd_checkpoint(v);
+    if(ok) ok=journal_begin(v);
     if(ok && fresh) {
         if(create) {
             fresh->number=reserve_inode(v,dir);
             zero(raw,v->isize);
             put16(raw,(dir?VFS_MODE_IFDIR:VFS_MODE_IFREG)|mode);
+            if(flagged) put32(raw+32,0x4000);
             put16(raw+26,fresh->links);put32(raw+8,now());
         } else {
             fresh->number=old->number;

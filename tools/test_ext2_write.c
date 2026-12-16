@@ -202,7 +202,10 @@ int main(int argc,char **argv) {
         assert(ok && fs_is_writable("/vol")==!ro);
         if(ro) assert(!writes && !flushes);
         unsigned after;
-        if(!strcmp(op,"batch")) {
+        if(!strcmp(op,"external")) {
+            equal("/vol/hello",(const uint8_t *)"other",5);
+            after=1;
+        } else if(!strcmp(op,"batch")) {
             bool reused=vfs_lookup("/vol/reused")!=NULL;
             bool moved=!vfs_lookup("/vol/hello");
             assert(!moved || reused);
@@ -257,7 +260,20 @@ int main(int argc,char **argv) {
             assert(!fs_delete_file("/vol/data") && !writes && !flushes);
         } else {
             bool changed;
-            if(!strcmp(op,"mkdir")) changed=fs_create_directory("/vol/new");
+            if(!strcmp(op,"full-data")) {
+                struct fs_info info;
+                assert(fs_statfs("/vol",&info));
+                unsigned n=info.block_size*64;
+                uint8_t *data=malloc(n+1);
+                assert(data);
+                for(unsigned i=0;i<=n;i++) data[i]=(uint8_t)(i*17+3);
+                memcpy(data,"\xc0\x3b\x39\x98",4);
+                assert(!fs_write_file("/vol/large",data,n+1));
+                assert(!writes && !flushes && fs_is_writable("/vol"));
+                changed=fs_write_file("/vol/large",data,n);
+                if(changed) equal("/vol/large",data,n);
+                free(data);
+            } else if(!strcmp(op,"mkdir")) changed=fs_create_directory("/vol/new");
             else if(!strcmp(op,"move")) changed=fs_rename("/vol/hello","/vol/nested/moved");
             else if(!strcmp(op,"tree")) changed=fs_rename("/vol/nested","/vol/lost+found/moved");
             else if(!strcmp(op,"dir-replace")) changed=fs_rename("/vol/nested","/vol/lost+found");
