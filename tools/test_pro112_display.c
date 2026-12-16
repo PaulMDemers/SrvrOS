@@ -305,7 +305,19 @@ static void route_profile_test(void) {
         .raw={0,0,0,0xc0000008,0x30000,0x30000,0x30000,0x82010006,0x98000400,
               0,0,0,0,0,0,0,0,0x800000,0,0,0x80000017,0,0,0,0x80,0x80002900}
     };
-    assert(pro112_route_matches(&s));
+    struct display_resource_snapshot last=s;
+    last.begin=498931;
+    last.end=498946;
+    assert(pro112_route_pair_matches(&s,&last));
+    assert(!pro112_route_pair_matches(&last,&s) && !pro112_route_pair_matches(&s,&s));
+    last.begin=s.end;
+    last.end=last.begin+15;
+    assert(!pro112_route_pair_matches(&s,&last));
+    last.begin++;
+    assert(pro112_route_pair_matches(&s,&last));
+    last.raw[20]=0x80000011;
+    assert(!pro112_route_pair_matches(&s,&last));
+    assert(!pro112_route_pair_matches(NULL,&last) && !pro112_route_pair_matches(&s,NULL));
     for (unsigned i=0;i<26;i++) for (unsigned bit=0;bit<32;bit++) {
         s.raw[i]^=1u<<bit;
         assert(!pro112_route_matches(&s));

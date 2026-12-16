@@ -1000,6 +1000,27 @@ single-bit changes and the Air vector. The predicate is host-tested only.
 Keep the same installed observer for independent confirmation before
 using the candidate in any native check. No wake or engine authority.
 
+### December 16 · Pro11,2 internal-panel route confirmed
+
+Independent run `retina-hq5o8gw5`, session `session-000662c8130c3002-00`,
+used the same installed release `e24fd3b003d41c43` and manifest as
+`retina-hm1u4fsp` with distinct Ubuntu boot IDs. Both 26-word observations
+(17 and 15 us) exactly matched the first boot's two observations. All four
+power wells matched before and after each pass. The host-compiled
+`pro112_route_pair_matches` accepted both recorded pairs including raw
+offsets and timing checks. Use this exact profile for the MacBookPro11,2
+internal panel only. Reject unknown configurations and recheck identity,
+route and firmware state in the current boot before any future wake trial.
+
+All 526 display/GGTT mappings and eight wake mappings retired. OpRegion
+observations matched the idle profile. The RAM rehearsal released all
+5,175 cleared frames. No engine reads or GPU writes occurred. The two
+hub child descriptor failures recurred. All four log hashes matched,
+119 prior files were unchanged and the exit snapshot verified. Offline
+exFAT clean, Ubuntu first, both one-shot selectors clear, recovery verified.
+The installed observer only captures evidence. The profile check was
+replayed on the host and grants no forcewake, engine or GGTT authority.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

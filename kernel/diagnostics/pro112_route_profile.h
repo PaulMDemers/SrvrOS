@@ -1,8 +1,8 @@
 #pragma once
 #include <srvros/display_resource_audit.h>
 
-/* Internal panel only, release e24fd3b003d41c43. Compare raw offsets as
- * well as values so a shared list reorder cannot silently change the profile.
+/* Internal panel only. Two independent boots of e24fd3b003d41c43.
+ * Check offsets and values so a shared list reorder cannot silently change the profile.
  * This predicate does not establish device identity or grant wake access. */
 static inline bool pro112_route_matches(const struct display_resource_snapshot *s) {
     static const struct { unsigned offset; uint32_t value; } controls[]={
@@ -43,4 +43,11 @@ static inline bool pro112_route_matches(const struct display_resource_snapshot *
     for (unsigned i=0;i<DISPLAY_RESOURCE_COUNT;i++)
         if (display_resource_offsets[i]!=controls[i].offset || s->raw[i]!=controls[i].value) return false;
     return true;
+}
+
+/* Both snapshots must independently match the pinned profile. Timestamps
+ * are comparable only within one boot. */
+static inline bool pro112_route_pair_matches(const struct display_resource_snapshot *first,
+                                              const struct display_resource_snapshot *last) {
+    return pro112_route_matches(first) && pro112_route_matches(last) && first->end<last->begin;
 }
