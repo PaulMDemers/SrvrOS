@@ -269,6 +269,7 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
     return link_result.active && wpa2_ccmp_verify(&secret.ccmp,1,frame,size);
 }
 
+#include "bcm4360_home.inc"
 #include "bcm4360_dhcp.inc"
 
 static void clear_proof(void) {
@@ -308,13 +309,17 @@ static void attach(void) {
             .link=association_mode?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
             .probe=probe_once_mode?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold?&proposal:NULL,.join=tx_hold?live_join.request:NULL,
-            .prepare_peer=passive?prepare_live_peer:NULL,
+            .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=AIR_HOME_SSID,
             .target_size=AIR_HOME_SSID_SIZE,.target_channel=AIR_HOME_CHANNEL,
             .beacon=receiving && !passive?observe_beacon:NULL
         };
         if(preparing) {
-            passed=sta_prepare(&ops,&radio_result);
+            if(lease.requested) {
+                home.attempted=true;
+                home.started=air_bcm4360_home_start();
+            }
+            passed=(!home.attempted || home.started) && sta_prepare(&ops,&radio_result);
             phase=receiving?(passed?"received":"receive"):(passed?"prepared":"radio");
         } else {
             uint64_t start=timer_monotonic_us();
@@ -426,6 +431,9 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         erase_private(scan.station,sizeof scan.station);
         erase_private(&live_join,sizeof live_join);
     }
+    if(home.attempted && retired)
+        home_finish(passed && radio_result.fenced && link_result.disconnected && link_result.leave_released &&
+            lease.stopped && lease.cleared && lease.retired && proof_erased);
     if(receiving)discovery_trial();
     if(tx_hold && passed) {
         unsigned total=association_mode?link_result.finished:1;
@@ -456,7 +464,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                         l->verified && l->proof_step==11 && l->installed && l->m4==1 &&
                         l->m4_released && l->active && !l->repeat_m3 && l->removed && proof_erased;
                     if(lease.requested) {
-                        passed=passed && lease.configured && lease.cleared && lease.retired &&
+                        passed=passed && home.closed && home.exited && home.removed &&
+                            lease.configured && lease.cleared && lease.retired &&
                             !l->data_fault && l->data_tx==l->data_released &&
                             radio_result.idle_requests==radio_result.idle_suppressed &&
                             radio_result.idle_suppressed<=l->tx_only &&
@@ -473,7 +482,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                             lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
                             lease.turns>=lease.packets && lease.packets==lease.tcp_rx &&
                             lease.http_end==NET_HTTP_ANSWER && lease.http_status>=200 && lease.http_status<400;
-                        phase=passed?"worker-complete":lease.worker?"worker-incomplete":
+                        phase=passed?"home-complete":home.connected?"home-incomplete":lease.worker?"worker-incomplete":
                             lease.answer?"handoff-incomplete":
                             lease.configured?"dns-incomplete":"dhcp-incomplete";
                     } else phase=passed?"handshake-complete":"proof-incomplete";

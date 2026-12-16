@@ -436,13 +436,23 @@ recovered wl and confirmed removal of the wrapped input.
 
 A simulated TX completion with a repeated receive request before the
 DNS reply reproduced the stage 8 fault and refusal detail `0x505`.
-The next [scheduled TCP trial](../testing.md#air-bcm4360-scheduled-tcp)
-verifies idle requests without rewriting the hardware producer. Check
-the new counters and require a distinct worker, matching TCP delivery
-totals and clean shutdown. Scope is the Air queue guard, host model
-and return checks. Home and companion pins are unchanged. Keep the
-tested `4c6372139` baseline and review shared startup, boot, USB,
-filesystem and device changes through `6fd6a369d` before merging.
+Release `db5557d0137ff212` from `076e50308` passed the
+[scheduled TCP trial](../testing.md#air-bcm4360-scheduled-tcp) on the Air.
+The card consumed and refilled 386 RX descriptors in 321 rounds with
+zero idle repeats. Suppression remains model-tested. WPA2, DHCP, gateway
+ARP and DNS succeeded. A separate worker delivered all three TCP
+segments in 35 turns and received HTTP 200 from one GET. All nine
+protected sends completed. The worker stopped, IPv4 cleared, the
+provider retired and the client erased the keys and confirmed disconnect.
+All 642 RX and 19 TX mappings were released with no packets or allocation
+left. Ubuntu recovered wl and the wrapped input was gone.
+
+Next is the [automated Home cycle](../testing.md#air-bcm4360-home-cycle).
+It opens Settings on the native display and uses the public control API
+for one connection and disconnect. Ordinary Home still needs a reusable
+owner and reconnect support. Keep the tested `4c6372139` baseline and
+companion pins for the trial. Review shared startup, boot, USB, filesystem
+and device changes through `cf5e97b5e` before merging.
 
 ## USB hot-plug and removable media
 

@@ -221,6 +221,8 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     if(!lease.worker)return;
     int64_t status=net_http_status_worker(p,ip,io);
     lease.http_end=p->http_observation.end_reason;
+    if(status>=200 && status<400 && lease.http_end==NET_HTTP_ANSWER && lease_idle(io->context,1))
+        home_connected();
     lease.stopped=net_bounded_connection_stop_worker(p);
     if(!lease.stopped || !lease_idle(io->context,1)) {
         link_result.data_fault=true;

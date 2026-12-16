@@ -2238,6 +2238,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
 #ifdef SRVROS_AIR_BCM4360
 #include "air_bcm4360_prompt.inc"
 #include "air_bcm4360_input.inc"
+#include "air_bcm4360_home.inc"
 #endif
 
 void kmain(void) {
@@ -3397,8 +3398,8 @@ void kmain(void) {
 #endif
 #ifdef SRVROS_AIR_BCM4360
     /* Dedicated image. Save boot.log before any STA calls, then persist
-     * the complete attach before starting the radio. Do not start /init
-     * or allow the periodic logger to overlap either PCI owner. */
+     * the complete attach before starting the radio. Start Home only inside the
+     * proof path. Keep periodic logging paused during both PCI owners. */
     if(bcm_trial) {
         workspace_boot(cmdline);
         console_set_framebuffer_muted(false);
@@ -3440,7 +3441,7 @@ void kmain(void) {
             }
             air_bcm4360_result();
         }
-        bool safe=air_bcm4360_retired();
+        bool safe=air_bcm4360_retired() && bcm_home_safe;
         bool saved=logging && safe && workspace_log_stop();
         bool unmounted=saved && workspace_unmount();
         console_printf("air-bcm4360: saved=%u unmounted=%u\n",(uint64_t)saved,(uint64_t)unmounted);

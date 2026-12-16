@@ -2309,6 +2309,32 @@ checks full and 16-bit readback, then tests a repeat during scheduled
 TCP service. It refuses stale, advanced, wrong-high-word or multiple
 requests, a changed descriptor and a reader rewind.
 
+#### Air BCM4360 Home cycle
+
+The `home_started` image uses the same private WPA2 proof recipe and
+automatic input. Leave the workspace and AC attached. No clicks are
+needed. On the Air, the supervisor admits the PCI mapping before starting
+the isolated init reaper and opening the native display. Home starts
+Settings on Wi-Fi. Only a visible, configured Settings window can signal
+readiness. The driver publishes one verified peer after the survey and
+waits for the matching Connect command before joining. The desktop uses
+the same Wi-Fi syscalls as Settings. This tests the control API with
+Settings open, without simulating pointer clicks.
+
+Require the scheduled TCP and refill checks above with final phase
+`home-complete` in place of `worker-complete`. Require
+`desktop_ready=1 exited=1 status=0 display_closed=1` and
+`home_started=1 published=1 connect=1 connected=1 disconnect=1 closed=1 exited=1 removed=1`.
+After a successful HTTP response the desktop must observe a configured
+link and running worker for at least one second before it requests
+Disconnect. It checks the closed row, stopped worker, cleared address
+and empty TCP table before exiting. The supervisor reaps the desktop,
+restores the display and removes the control row before the read-only
+survey replay. The model runs the same desktop state machine and checks
+that losing the client after HTTP still retires the network and fails
+the trial. Q35 checks the missing-board refusal only. A second connection
+and interactive use remain separate hardware checks.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

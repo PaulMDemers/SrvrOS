@@ -1,0 +1,48 @@
+/* Unattended internal-radio check. Exercise the public control requests
+ * against the same row shown by the Settings client, without key input. */
+struct home_wifi_check {
+    uint64_t owner,generation,connected_at;
+    unsigned phase;
+};
+
+static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
+    struct srv_wifi_snapshot view;
+    if(srv_wifi_snapshot(c->owner,&view)!=SRV_WIFI_OK)return -1;
+    if(!c->owner && !view.owner)return 0;
+    if(!view.owner || !view.generation || view.adapter_count!=1 || view.count!=1 ||
+       strcmp(view.adapter,"Broadcom BCM4360") || view.row[0].channel!=161 ||
+       view.row[0].index || !(view.row[0].flags&SRV_WIFI_ROW_SELECTABLE) ||
+       (c->owner && (view.owner!=c->owner || view.generation!=c->generation)))return -1;
+    const unsigned base=SRV_WIFI_READY|SRV_WIFI_CONTROL;
+    struct srv_wifi_select request={.version=SRV_WIFI_VERSION,.size=sizeof request,
+        .owner=view.owner,.generation=view.generation,.index=0};
+    if(!c->phase) {
+        if(view.flags!=base || view.selected!=SRV_WIFI_NONE || srv_wifi_connect(&request)!=SRV_WIFI_OK)return -1;
+        c->owner=view.owner;
+        c->generation=view.generation;
+        c->phase=1;
+        return 0;
+    }
+    if(c->phase==1 && view.flags==(base|SRV_WIFI_CONNECTING))return 0;
+    if(c->phase==3 && view.flags==(base|SRV_WIFI_DISCONNECTING))return 0;
+    struct srv_net_status_info net;
+    if(srv_net_status_info(&net))return -1;
+    if(c->phase==3) {
+        if(view.flags!=(base|SRV_WIFI_CLOSED) || view.selected!=SRV_WIFI_NONE ||
+           net.worker_started || net.dhcp_configured || net.local_ip || net.tcp_connection_count)return -1;
+        c->phase=4;
+        return 1;
+    }
+    if(view.flags!=(base|SRV_WIFI_CONNECTED) || view.selected!=0 ||
+       !net.worker_started || !net.dhcp_configured || !net.local_ip ||
+       !(net.link_flags&SRV_NET_LINK_UP))return -1;
+    if(c->phase==1) {
+        c->connected_at=now;
+        c->phase=2;
+    }
+    if(now-c->connected_at<1000000)return 0;
+    request.index=SRV_WIFI_NONE;
+    if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
+    c->phase=3;
+    return 0;
+}

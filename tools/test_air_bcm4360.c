@@ -727,6 +727,40 @@ static void test_scan_results(uint32_t *data) {
     if(IS("rxscancount"))data[2]=0xffffffff;
 }
 static bool watching;
+static int srv_wifi_snapshot(uint64_t id,struct srv_wifi_snapshot *v) {
+    return wifi_service_snapshot(id,v);
+}
+static int srv_wifi_connect(const struct srv_wifi_select *r) {
+    return wifi_service_request(SRV_WIFI_CONNECT,r);
+}
+static int srv_wifi_disconnect(const struct srv_wifi_select *r) {
+    return wifi_service_request(SRV_WIFI_DISCONNECT,r);
+}
+static int64_t srv_net_status_info(struct srv_net_status_info *v) {
+    return net_status_info(v);
+}
+#include "../userspace/deskd/wifi_check.h"
+static struct home_wifi_check client;
+bool air_bcm4360_home_start(void) {
+    assert(lease_case() && !(cfg[1]&MASTER) && !watching && !servicing);
+    assert(!home_wifi_check_step(&client,simulated_us) && !client.phase);
+    return true;
+}
+bool air_bcm4360_home_turn(void) {
+    assert(!servicing && !watching && !running_service);
+    simulated_us+=10000;
+    if(lease.worker && !lease.stopped && eligible(NULL)) {
+        if(PROOF("pairbarleasehomeexit"))return false;
+        net_timer_tick();
+        run_service(1);
+    }
+    return home_wifi_check_step(&client,simulated_us)==0;
+}
+bool air_bcm4360_home_stop(void) {
+    assert(!(cfg[1]&MASTER) && !watching && !servicing);
+    return home_wifi_check_step(&client,simulated_us)==1;
+}
+
 static struct packet *outgoing,*ba_packet;
 static unsigned ba_mapping;
 static unsigned retunes;
@@ -1799,13 +1833,14 @@ int main(int argc,char **argv) {
                 assert(lease.stopped && !eligible(NULL) && !lease.dispatch && !running_service);
                 run_service(2);
             }
-            assert(lease.configured==(ok || repeat_refill_case() || failed_http || failed_dns || failed_worker || rxba_case()) && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
+            assert(lease.configured==(ok || PROOF("pairbarleasehomeexit") || repeat_refill_case() || failed_http || failed_dns || failed_worker || rxba_case()) && !secret.wire.data.tx_size && !data_iface && escape==outer_escape);
             if(PROOF("pairbarleasestall")) {
                 assert(pump_abandoned && l->data_fault && !l->data_tx && !l->data_released && !stops);
                 assert(l->published==l->finished+1 && !lease.ack && !lease.offer);
                 assert(outgoing && !session_os);
             } else assert(!outgoing);
             if(ok) {
+                assert(home.closed && home.exited && home.removed && client.phase==4);
                 assert(lease.cleared && lease.discover==1u+PROOF("pairbarleasemax") && lease.offer==1 && lease.request==1 && lease.ack==1);
                 unsigned rx=4+PROOF("pairbarleasednsretry");
                 unsigned n=PROOF("pairbarleasemax")?7:rx;
@@ -1858,6 +1893,9 @@ int main(int argc,char **argv) {
                 assert(radio_result.idle_requests==1u+PROOF("pairbarleaserefillmixed"));
                 assert(!radio_result.idle_suppressed && radio_result.fenced);
                 assert(radio_result.consumed==repeated_at && radio_result.service_gate==2 && !l->leave);
+            } else if(PROOF("pairbarleasehomeexit")) {
+                assert(lease.stopped && lease.cleared && lease.http_status==200 && home.connected);
+                assert(!home.disconnect && !home.closed && !home.exited && home.removed);
             } else if(failed_worker) {
                 assert(lease.cleared && !lease.http_status && !lease.service && !lease.packets && !lease.get);
                 if(PROOF("pairbarleaseworkerspawn"))assert(!lease.worker && !lease.syn && !l->data_fault);

@@ -2914,6 +2914,8 @@ static void timing_print(const char *name,const struct perf_sample *p) {
         name,(unsigned long long)p->count,(unsigned long long)(p->count?p->total/p->count:0),
         (unsigned long long)p->max,(unsigned long long)perf_percentile(p,95),(unsigned long long)perf_percentile(p,99));
 }
+#include "wifi_check.h"
+
 int main(int argc,char **argv) {
     const char *account_home=NULL;
     if(argc==7 && !strcmp(argv[1],DESKTOP_SESSION_CHILD_ARG) && !strcmp(argv[2],"--apps-trace") &&
@@ -3083,7 +3085,8 @@ int main(int argc,char **argv) {
     int audio_io_attended=argc==2 && (!strcmp(argv[1],"--audio-io-attended") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io_smoke=argc==2 && (!strcmp(argv[1],"--audio-io-smoke") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io=audio_io_attended || audio_io_smoke || (argc==2 && !strcmp(argv[1],"--audio-io-stress"));
-    int home_wifi=argc==2 && !strcmp(argv[1],"--home-wifi");
+    bool home_check=argc==2 && !strcmp(argv[1],"--home-wifi-check");
+    int home_wifi=home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
     int ordinary_home=home_wifi || wifi_radio_failed || wifi_discovery_failed ||
@@ -3349,6 +3352,9 @@ int main(int argc,char **argv) {
     unsigned lid_cycles=0;
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
+    struct home_wifi_check wifi_check={0};
+    uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+35000000:0;
+    bool settings_ready=false;
     bool wifi_lid_link_ready=false;
     bool ehci_wifi_exit=false;
     uint64_t drag_identity=0,resize_identity=0;
@@ -3398,6 +3404,22 @@ int main(int argc,char **argv) {
                 desk_log("desktop-lock: lid closed\n");
                 s.park_requested=SRV_SCOPE_DESKTOP_LOCK;
             }
+        }
+        if(home_check && !s.exiting && loop_now>=home_next) {
+            home_next=loop_now+50000;
+            bool visible=false;
+            for(int i=0;i<session_capacity(&s);i++) {
+                const struct client *client=session_client(&s,i);
+                const struct desktop_window *window=desktop_window_at(&s.scene,i);
+                if(client->pid && !client->closing && window->application==DESK_APP_SETTINGS &&
+                   window->visible && !window->minimized && window->pixels &&
+                   (settings_ready || (!client->configure && !client->awaiting)))visible=true;
+            }
+            if(!settings_ready && visible && frames && srv_syscall0(SYS_PROC_READY)==0)
+                settings_ready=true;
+            int result=loop_now>=home_deadline || s.child_errors || (settings_ready && !visible)?
+                -1:settings_ready?home_wifi_check_step(&wifi_check,loop_now):0;
+            if(result)global_menu_action(&s,GLOBAL_EXIT);
         }
         if((ehci_wifi_range || ehci_wifi_startup) && !s.exiting && loop_now>=wifi_range_next) {
             wifi_range_next=loop_now+250000u;
@@ -4865,6 +4887,11 @@ int main(int argc,char **argv) {
     }
     }
     for(int i=0;i<session_capacity(&s);i++)if(session_client(&s,i)->pid)forget(&s,i);
+    if(home_check) {
+        if(!settings_ready || wifi_check.phase!=4 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",
+            settings_ready,wifi_check.phase,s.child_reaped,s.child_errors);
+    }
     if(capacity_capture) {
         if(capacity_phase!=3 || capacity_sent!=60 || capacity_launched!=24 || s.child_reaped!=24 || s.child_errors || !s.exiting)failed=1;
         desk_log("desktop-capacity: result=%s launched=%u reaped=%u errors=%u screenshot=%s normal_exit=%u\n",
