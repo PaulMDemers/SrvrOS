@@ -18,7 +18,7 @@ static const uint64_t aperture=0xffffc001f0000000ull;
 #endif
 static const struct pci_device *card;
 static struct sta_result air_result,radio_result;
-static struct sta_scan scan;
+static struct sta_scan scan,focused;
 static bool passive;
 static bool preparing, probe_passed, probed, receiving, exposed;
 static const char *phase="not-run";
@@ -216,6 +216,8 @@ static void attach(void) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .focused=passive?&focused:NULL,.target=AIR_HOME_SSID,
+            .target_size=AIR_HOME_SSID_SIZE,.target_channel=AIR_HOME_CHANNEL,
             .beacon=receiving && !passive?observe_beacon:NULL
         };
         if(preparing) {
@@ -315,10 +317,11 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     run_stage();
     if(passive) {
         if(passed && retired && radio_result.fenced && radio_result.filter_restored)
-            passed=decode_scan(&scan);
+            passed=decode_surveys();
         if(!passed && scan.complete)phase="scan";
-        volatile uint32_t *words=scan.data;
-        for(unsigned i=0;i<sizeof scan.data/sizeof *words;i++)words[i]=0;
+        erase_private(scan.data,sizeof scan.data);
+        erase_private(focused.data,sizeof focused.data);
+        erase_private(scan.station,sizeof scan.station);
     }
     if(receiving)discovery_trial();
 }
@@ -405,6 +408,17 @@ void air_bcm4360_result(void) {
                     U(scan.probes),U(scan.readable),U(scan.wsec_error),U(scan.auth_error),U(scan.supp_error));
                 console_printf("air-bcm4360: policy_step=%u policy_error=%x policy_verified=%u restore_error=%x policy_restored=%u\n",
                     U(scan.policy_step),U(scan.policy_error),U(scan.policy_verified),U(scan.restore_error),U(scan.policy_restored));
+                console_printf("air-bcm4360: tx_empty_before=%x tx_empty_after=%x tx_min_bytes=%u\n",
+                    U(scan.tx_empty_before),U(scan.tx_empty_after),U(scan.tx_min_bytes));
+                console_printf("air-bcm4360: focus_complete=%u passive=%u polls=%u visits=%u events=%u partials=%u status=%x home_reads=%u\n",
+                    U(focused.complete),U(focused.passive),U(focused.polls),U(focused.visits),U(focused.events),
+                    U(focused.partials),U(focused.status),U(focused.home_reads));
+                console_printf("air-bcm4360: focus_records=%u bytes=%u version=%u attempts=%u capacity=%u retries=%u parsed=%u\n",
+                    U(focused.count),U(focused.bytes),U(focused.version),U(focused.fetches),U(focused.capacity),
+                    U(focused.retries),U(binding.parsed));
+                console_printf("air-bcm4360: station_identity=%u infra=%u auth=%u error=%x matches=%u eligible=%u echoes=%u conflict=%u join_prepared=%u\n",
+                    U(scan.station_ready),U(scan.infra),U(scan.auth),U(scan.station_error),U(binding.matches),
+                    U(binding.eligible),U(binding.echoes),U(binding.conflict),U(binding.ready));
                 console_printf("air-bcm4360: catalog_pages=%u first_low=%u first_high=%u first_psk=%u\n",
                     U(networks.pages),U(networks.first_low),U(networks.first_high),U(networks.first_psk));
                 console_printf("air-bcm4360: scan_complete=%u bytes=%u version=%u records=%u channels=%u low_band=%u high_band=%u\n",

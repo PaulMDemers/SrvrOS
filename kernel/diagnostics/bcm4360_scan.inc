@@ -1,6 +1,6 @@
 /* Private STA 6.30 passive discovery. The command list is closed, the
- * wildcard SSID is empty and the driver has no transmit DMA permission. */
-enum { SCAN_GET_BSSID=23, SCAN_GET_CHANNEL=29, SCAN_GET_PASSIVE=48, SCAN_SET_PASSIVE=49,
+ * optional SSID filter never enables probes or transmit DMA. */
+enum { SCAN_GET_INFRA=19, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23, SCAN_GET_CHANNEL=29, SCAN_GET_PASSIVE=48, SCAN_SET_PASSIVE=49,
        SCAN_START=50, SCAN_RESULTS=51, SCAN_GET_WSEC=133, SCAN_SET_WSEC=134,
        SCAN_GET_VAR=262, SCAN_SET_VAR=263, SCAN_NOTASSOCIATED=-17,
        STA_WPA2_PSK=0x80, STA_AES=4,
@@ -38,7 +38,7 @@ static bool guarded_query(volatile uint32_t *d,void *iface,unsigned cmd,void *da
     if(r->refused || scan_failed(s) || !live_queue(d))return false;
     unsigned raw=d[MAC_CTL];
     if(cmd==SCAN_START)s->start_mac=raw;
-    bool station=cmd==SCAN_GET_BSSID || cmd>=SCAN_GET_WSEC;
+    bool station=cmd<=SCAN_GET_BSSID || cmd>=SCAN_GET_WSEC;
     if(!station)s->mac=raw;
     if(!reader_count(d[0x230/4],&done) ||
        !valid_span(r->initial_base,r->refill_target,r->refilled))return false;
@@ -50,9 +50,19 @@ static bool scan_command(volatile uint32_t *d,void *iface,unsigned cmd,void *dat
     return guarded_query(d,iface,cmd,data,bytes,&bus->scan->error) && !bus->scan->error;
 }
 
+static bool filtering(void) {
+    return bus->focused && !bus->focused->complete && bus->target_channel &&
+        bus->target_channel<197 && bus->scan->allowed[bus->target_channel];
+}
+
 static bool start_scan(volatile uint32_t *d,void *iface) {
     struct sta_scan *s=bus->scan;
     unsigned on=1,ssid[9]={0};
+    if(filtering()) {
+        if(!bus->target || !bus->target_size || bus->target_size>32 || bus->focused==s)return false;
+        ssid[0]=bus->target_size;
+        osl_memcpy(ssid+1,bus->target,ssid[0]);
+    }
     s->phase=1;
     if(!scan_command(d,iface,SCAN_SET_PASSIVE,&on,sizeof on))return false;
     s->phase=2;
@@ -118,6 +128,27 @@ static bool station_policy(volatile uint32_t *d,void *iface) {
     return s->policy_restored;
 }
 
+/* Read the station address twice, straddling the policy trial. Do not
+ * assume that the factory address is the active interface address. */
+static bool station_identity(volatile uint32_t *d,void *iface,bool confirm) {
+    struct sta_scan *s=bus->scan;
+    unsigned infra=0,auth=UINT32_MAX,rc=0;
+    _Alignas(4) uint8_t addr[32]="cur_etheraddr";
+    if(!guarded_query(d,iface,SCAN_GET_INFRA,&infra,4,&rc))return false;
+    if(!rc && !guarded_query(d,iface,SCAN_GET_AUTH,&auth,4,&rc))return false;
+    if(!rc && !guarded_query(d,iface,SCAN_GET_VAR,addr,sizeof addr,&rc))return false;
+    if(rc) { s->station_error=rc;return true; }
+    s->infra=infra;s->auth=auth;
+    unsigned any=0,diff=0;
+    for(unsigned i=0;i<6;i++) {
+        any|=addr[i];diff|=addr[i]^s->station[i];
+    }
+    if(!any || (addr[0]&1) || infra!=1 || auth!=0 || (confirm && diff))return true;
+    if(!confirm)osl_memcpy(s->station,addr,6);
+    s->station_ready|=confirm?2:1;
+    return true;
+}
+
 static bool station_queries(volatile uint32_t *d,void *iface) {
     struct sta_scan *s=bus->scan;
     unsigned wsec=0;
@@ -132,7 +163,9 @@ static bool station_queries(volatile uint32_t *d,void *iface) {
     s->probes++;
     if(!s->supp_error)s->readable|=4;
     if((s->readable&3)!=3)return true;
-    return station_policy(d,iface);
+    if(bus->focused && bus->focused->complete && !station_identity(d,iface,false))return false;
+    if(!station_policy(d,iface))return false;
+    return !s->station_ready || station_identity(d,iface,true);
 }
 
 /* Match the local STA wrapper's 16 KiB initial buffer. Retry only
@@ -158,8 +191,23 @@ static bool fetch_scan(volatile uint32_t *d,void *iface) {
     s->bytes=s->data[0];
     s->version=s->data[1];
     s->count=s->data[2];
-    if(s->bytes<12 || s->bytes>s->capacity || s->version!=109 || !s->count ||
+    if(s->bytes<12 || s->bytes>s->capacity || s->version!=109 || (!s->count && !filtering()) ||
        s->count>(s->bytes-12)/128 || (s->partials && s->home_reads<2))return false;
+    if(filtering()) {
+        /* Keep the two result buffers independent. Carry the DMA queue
+         * ownership and MAC accounting across both scans. Re-prove all
+         * scan progress under the original absolute receive deadline. */
+        struct sta_scan *first=bus->focused;
+        osl_memcpy(first,s,sizeof *s);
+        first->complete=true;
+        first->phase=6;
+        osl_memset(s->data,0,sizeof s->data);
+        osl_memset(s->visited,0,sizeof s->visited);
+        s->passive=s->polls=s->visits=s->events=s->status=s->visits_low=0;
+        s->partials=s->home_reads=s->fetches=s->capacity=s->retries=0;
+        s->bytes=s->version=s->count=0;
+        return start_scan(d,iface);
+    }
     if(!station_queries(d,iface))return false;
     s->phase=6;
     s->complete=true;

@@ -188,11 +188,23 @@ passed. Both WSEC and wpa_auth were readable. The sup_wpa query returned
 -23 (unsupported). The owner released all 369 mappings without TX and
 Ubuntu reconnected.
 
-The next trial covers all pages of one immutable Wi-Fi service list
-and a reversible station policy check on the unassociated radio. The
-service change is limited to read-only discovery. The 24-row userspace
-ABI, connection owners and submodule pins stay unchanged. Association,
-key exchange, IP and Home integration remain open.
+Release `7acf3d4a69caa361` from `93c5b5532` retrieved a partial list
+after 20 channel visits. All 64 APs survived readback over three pages,
+27 on 2.4 GHz and 37 on 5 GHz. The first page held 13 and 11 respectively,
+including all 18 WPA2 PSK/CCMP candidates. The radio confirmed that it
+was unassociated before and after applying, reading and restoring WPA2
+PSK and AES. All 344 mappings retired, with no TX. Ubuntu reconnected
+on its built-in wl interface.
+
+The next trial integrates main `4c6372139` with SrvrApps `1de274664`,
+SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. The Air6,2 and Air7,2
+board checks share the bounded SMBIOS matcher. USB and PCI trials share
+the configured Home network. The BCM4360 client runs an SSID-filtered
+passive survey before the wildcard survey, checks station identity and
+prepares a single-AP request offline. Both surveys share the receive
+deadline. The WPA2 handshake and preparation path share peer validation.
+Transmit descriptor publication, association, key exchange, IP and Home
+integration remain open.
 
 ## USB hot-plug and removable media
 

@@ -1,6 +1,8 @@
 /* Private Air receive owner. Copy bounded observations, never DMA pointers.
  * Only the stopped, detached owner may publish to the Wi-Fi service. */
 #include <srvros/wifi_service.h>
+#include <srvros/air_home_network.h>
+#include <srvros/wpa2_handshake.h>
 #include <srvros/mt76_rsn.h>
 
 struct air_ap {
@@ -161,6 +163,83 @@ static bool candidate(unsigned i) {
     return !discovery.rows[i].hidden && !discovery.rows[i].conflict && discovery.ap[i].psk;
 }
 
+/* Local STA 6.30 wl_join_params_t, one explicit 20 MHz chanspec.
+ * The wire size ends at the last chanspec, excluding C tail padding. */
+struct air_join {
+    struct wpa2_hs_peer peer;
+    _Alignas(4) uint8_t request[50];
+};
+static struct {
+    unsigned matches,eligible,echoes;
+    bool parsed,conflict,ready;
+} binding;
+
+static void erase_private(void *data,size_t length) {
+    volatile uint8_t *p=data;
+    while(length--)*p++=0;
+}
+
+static bool build_join(unsigned i,struct air_join *join) {
+    if(scan.tx_empty_before!=15 || scan.tx_empty_after!=15 || i>=networks.count || !candidate(i) || scan.station_ready!=3 ||
+       !scan.policy_verified || !scan.policy_restored || scan.station_error)return false;
+    const struct wifi_observation *r=&discovery.rows[i];
+    const struct air_ap *ap=&discovery.ap[i];
+    if(r->channel!=AIR_HOME_CHANNEL || !scan.allowed[r->channel] ||
+       r->size!=AIR_HOME_SSID_SIZE || !bytes_equal(r->ssid,(const uint8_t *)AIR_HOME_SSID,r->size) ||
+       ap->bytes>sizeof join->peer.rsne)return false;
+    *join=(struct air_join){0};
+    for(unsigned k=0;k<6;k++) {
+        join->peer.aa[k]=ap->bssid[k];
+        join->peer.spa[k]=scan.station[k];
+    }
+    for(unsigned k=0;k<ap->bytes;k++)join->peer.rsne[k]=ap->rsne[k];
+    join->peer.rsne_size=ap->bytes;
+    if(!wpa2_hs_peer_valid(&join->peer))return false;
+    join->request[0]=r->size;
+    for(unsigned k=0;k<r->size;k++)join->request[4+k]=r->ssid[k];
+    for(unsigned k=0;k<6;k++)join->request[36+k]=ap->bssid[k];
+    join->request[44]=1;
+    join->request[48]=r->channel;
+    join->request[49]=0xd0;
+    return true;
+}
+
+/* The 64-entry wildcard list may omit the configured peer. A second
+ * observation of the same BSSID must agree. Never substitute an unrelated
+ * AP, including a stronger AP with an incompatible security profile. */
+static bool decode_surveys(void) {
+    struct air_join join={0};
+    unsigned best=WIFI_OBSERVATION_MAX;
+    if(focused.complete) {
+        binding.parsed=focused.count?decode_scan(&focused):focused.bytes==12;
+        if(binding.parsed)for(unsigned i=0;i<networks.count;i++) {
+            const struct wifi_observation *r=&discovery.rows[i];
+            if(r->size!=AIR_HOME_SSID_SIZE || !bytes_equal(r->ssid,(const uint8_t *)AIR_HOME_SSID,r->size))continue;
+            binding.matches++;
+            if(!candidate(i) || r->channel!=AIR_HOME_CHANNEL ||
+               discovery.ap[i].bytes>sizeof join.peer.rsne)continue;
+            binding.eligible++;
+            if(best==WIFI_OBSERVATION_MAX || discovery.ap[i].rssi>discovery.ap[best].rssi)best=i;
+        }
+        if(best!=WIFI_OBSERVATION_MAX)binding.ready=build_join(best,&join);
+        erase_private(&discovery,sizeof discovery);
+        erase_private(&networks,sizeof networks);
+    }
+    bool ok=decode_scan(&scan);
+    if(ok && binding.ready)for(unsigned i=0;i<networks.count;i++) {
+        const struct air_ap *ap=&discovery.ap[i];
+        if(!bytes_equal(ap->bssid,join.peer.aa,6))continue;
+        binding.echoes++;
+        const struct wifi_observation *r=&discovery.rows[i];
+        if(!candidate(i) || r->channel!=join.request[48] || r->size!=join.request[0] ||
+           !bytes_equal(r->ssid,join.request+4,r->size) || ap->bytes!=join.peer.rsne_size ||
+           !bytes_equal(ap->rsne,join.peer.rsne,ap->bytes))binding.conflict=true;
+    }
+    binding.ready=binding.ready && ok && !binding.conflict;
+    erase_private(&join,sizeof join);
+    return ok;
+}
+
 /* Rank only the front page, after grouping every observation by BSSID.
  * Prefer distinct compatible names and stronger signals. Reserve the
  * last slot for the other band if it would otherwise be absent. */
@@ -244,6 +323,5 @@ static void discovery_trial(void) {
         networks.removed=wifi_service_observation_page(id,(networks.pages?networks.pages-1:0)*SRV_WIFI_ROWS,v)
             ==SRV_WIFI_STALE && !v->owner && !v->count;
     }
-    volatile uint8_t *data=(volatile uint8_t *)&discovery;
-    for(unsigned i=0;i<sizeof discovery;i++)data[i]=0;
+    erase_private(&discovery,sizeof discovery);
 }

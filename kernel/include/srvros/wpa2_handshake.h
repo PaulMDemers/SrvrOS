@@ -29,6 +29,8 @@ struct wpa2_handshake {
  bool keys_may_live,unsafe;uint8_t version,group_id,group_rsc[6];
  uint8_t pmk[32],snonce[32],anonce[32],ptk[48],gtk[16],scratch[1016];
 };
+/* Validate a candidate before requesting a password or generating a nonce. */
+bool wpa2_hs_peer_valid(const struct wpa2_hs_peer *);
 bool wpa2_hs_start(struct wpa2_handshake *,const struct wpa2_hs_peer *,
  const uint8_t pmk[32],const uint8_t snonce[32],uint64_t generation);
 /* Whole EAPOL only;the independently validated outer transport supplies exact

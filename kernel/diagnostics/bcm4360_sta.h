@@ -20,8 +20,11 @@ struct sta_scan {
     unsigned policy_step,policy_error,restore_error,prior_auth,prior_wsec;
     bool policy_verified,policy_restored;
     unsigned tx_base[4],tx_control[4],tx_paused,tx_seen,tx_stops,tx_resumes,tx_repeats;
+    unsigned tx_empty_before,tx_empty_after,tx_min_bytes;
     unsigned tx_offset,tx_width,tx_wanted,tx_before,tx_after,tx_state;
     bool complete,query;
+    unsigned infra,auth,station_ready,station_error;
+    uint8_t station[6];
     uint32_t data[16384];
 };
 struct sta_result;
@@ -38,7 +41,9 @@ struct sta_bus {
     bool (*watch)(int (*fn)(void *),void *,int *,struct sta_result *);
     void (*watch_stop)(void);
     bool (*master)(bool);
-    struct sta_scan *scan;
+    struct sta_scan *scan,*focused;
+    const char *target;
+    unsigned target_size,target_channel;
     void (*beacon)(const uint8_t *,unsigned,unsigned);
 };
 struct sta_result {

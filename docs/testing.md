@@ -1713,8 +1713,8 @@ describe the reference behavior. The Air must confirm the actual request.
 In fixed-channel mode stop after at least 16 replacements
 beyond a complete reader circuit. Always stop on timeout or refusal.
 
-For a passive scan, set passive mode and require readback of one before
-submitting the empty wildcard SSID. Run each STA ioctl under the timer
+For each passive scan, set passive mode and require readback of one
+before submitting the SSID filter or empty wildcard. Run each STA ioctl under the timer
 guard. Poll the scan channel, require a visit to an allowed channel
 followed by return to idle and check any completion event for errors.
 Require `passive=1 scan_phase=6`, zero scan error, at least two distinct
@@ -1752,6 +1752,31 @@ STA calls immediately and requires hardware teardown. Require step 4,
 zero policy and restore errors and both verification bits set. A failed
 policy with verified rollback can still produce a valid discovery list.
 The probe uses no SSID, key or transmit mapping.
+
+For builds with `focus_complete`, run the configured Home filter first
+when channel 161 is allowed. Save that list separately and clear scan
+progress before the wildcard pass. Both passes share one RX window,
+one 15-second deadline and cumulative queue and MAC counters. Require
+independent channel excursions, return to idle, event checks, bounded
+retrieval and clean teardown. Neither pass may map a TX packet.
+
+Check the first 32 bytes of each of the four TX descriptor queues before
+enabling DMA and after fencing. Require four distinct coherent allocations
+separate from the main RX ring, enough room for two descriptors and all
+eight words zero in each. The minimum available bytes describe allocation
+space only. Require `station_identity=3`, infrastructure mode and open
+system authentication before and after the policy check. Verify a stable
+unicast station address distinct from the AP.
+
+After retirement, parse the two lists independently. Require an exact
+SSID match on the configured channel, no conflicting advertisements,
+and a supported RSN element that fits the WPA2 handshake peer. Pick the
+strongest eligible filtered result. The wildcard list may omit that AP
+but any matching BSSID must agree. Require `join_prepared=1`. Test the
+50-byte single-channel request against the local STA 6.30
+`wl_join_params_t` layout, excluding tail padding. Erase both lists,
+the station address and the request without calling SET_SSID. This
+test cannot establish association or authentication.
 
 Keep a private copy of the first eight completions before processing.
 Stop RX, fence PCI, check pending transactions and restore MAC control

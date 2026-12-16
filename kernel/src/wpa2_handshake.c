@@ -20,11 +20,15 @@ static void secrets(struct wpa2_handshake *s){
 }
 static bool same(const struct wpa2_handshake *s,uint64_t g){return s && g && s->generation==g && s->phase!=WPA2_HS_EMPTY && s->phase!=WPA2_HS_CLOSED;}
 static bool fail(struct wpa2_handshake *s){secrets(s);s->phase=WPA2_HS_FAILED;return false;}
+bool wpa2_hs_peer_valid(const struct wpa2_hs_peer *p){
+ struct mt76_rsn_profile profile={0};
+ return p && unicast(p->aa) && unicast(p->spa) && !equal(p->aa,p->spa,6) &&
+ p->rsne_size<=sizeof p->rsne && mt76_rsn_psk_ccmp(p->rsne,p->rsne_size,&profile)==MT76_RSN_OK;
+}
 bool wpa2_hs_start(struct wpa2_handshake *s,const struct wpa2_hs_peer *p,const uint8_t pmk[32],const uint8_t sn[32],uint64_t g){
  if(!s || !p || !pmk || !sn || !g || overlaps(s,sizeof *s,p,sizeof *p) || overlaps(s,sizeof *s,pmk,32) || overlaps(s,sizeof *s,sn,32) || !zero(s,sizeof *s))return false;
- struct mt76_rsn_profile profile={0};uint8_t nonff=0;for(unsigned i=0;i<32;i++)nonff|=sn[i]^255;
- if(!unicast(p->aa) || !unicast(p->spa) || equal(p->aa,p->spa,6) || zero(sn,32) || !nonff ||
- p->rsne_size>sizeof p->rsne || mt76_rsn_psk_ccmp(p->rsne,p->rsne_size,&profile)!=MT76_RSN_OK)return false;
+ uint8_t nonff=0;for(unsigned i=0;i<32;i++)nonff|=sn[i]^255;
+ if(!wpa2_hs_peer_valid(p) || zero(sn,32) || !nonff)return false;
  s->peer=*p;s->generation=g;s->phase=WPA2_HS_M1;
  for(unsigned i=0;i<32;i++){s->pmk[i]=pmk[i];s->snonce[i]=sn[i];}return true;
 }

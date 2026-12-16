@@ -848,6 +848,27 @@ static bool idle_queue(volatile uint32_t *q) {
     return false;
 }
 
+/* Inspect the first two unpublished descriptors of each TX queue with
+ * bus mastering off. Allocation bounds do not imply a ring wrap size. */
+static unsigned empty_tx_heads(struct sta_scan *s) {
+    unsigned empty=0,allocations=0;
+    for(unsigned j=0;j<MAX_RINGS;j++)
+        if(inside(result->initial_base,rings[j].pa,rings[j].length,16))allocations|=1u<<j;
+    for(unsigned i=0;i<4;i++) {
+        unsigned base=s->tx_base[i],j=0;
+        while(j<MAX_RINGS && !inside(base,rings[j].pa,rings[j].length,32))j++;
+        if(j==MAX_RINGS || (allocations&(1u<<j)))continue;
+        allocations|=1u<<j;
+        unsigned room=rings[j].length-(base-rings[j].pa);
+        if(!s->tx_min_bytes || room<s->tx_min_bytes)s->tx_min_bytes=room;
+        const volatile uint32_t *p=(const void *)(bus->pool+(base-bus->physical));
+        unsigned bits=0;
+        for(unsigned k=0;k<8;k++)bits|=p[k];
+        if(!bits)empty|=1u<<i;
+    }
+    return empty;
+}
+
 static bool queues_ready(volatile uint32_t *d) {
     struct sta_result *r=result;
     r->rx_gate=1;
@@ -1113,6 +1134,7 @@ static void receive_batch(void *iface) {
     volatile uint32_t *d=(void *)bus->regs;
     step(20,"Checking idle transmit and receive queues");
     if(!queues_ready(d))return;
+    if(bus->scan)bus->scan->tx_empty_before=empty_tx_heads(bus->scan);
     if(bus->scan && (!r->channel || r->channel>=197 || !bus->scan->allowed[r->channel]))return;
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
     const uint8_t *samples[SAMPLE_LIMIT];
@@ -1218,6 +1240,7 @@ static void receive_batch(void *iface) {
         refuse(BAD_QUEUE,r->fenced && r->stopped?0x120:0x220);
         __builtin_longjmp(escape,1);
     }
+    if(bus->scan && r->fenced)bus->scan->tx_empty_after=empty_tx_heads(bus->scan);
     if(r->stopped && r->completed && !r->rx_error && (r->rx_after>>28)<=2) {
         for(unsigned i=0;i<r->completed && i<SAMPLE_LIMIT;i++) {
             unsigned n=*(const volatile uint16_t *)samples[i];
