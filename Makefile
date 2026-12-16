@@ -5573,6 +5573,14 @@ build/tests/air-http$(HOST_EXE): tools/test_air_http.c userspace/init/edimax_tri
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I shared/include -idirafter userspace/lib/include $< userspace/init/http_trial.c -o $@
 
+.PHONY: test-intel-bdw-surface
+test-core: test-intel-bdw-surface
+test-intel-bdw-surface: build/tests/intel-bdw-surface$(HOST_EXE)
+	$<
+build/tests/intel-bdw-surface$(HOST_EXE): tools/test_intel_bdw_surface.c kernel/include/srvros/intel_bdw_surface.h kernel/include/srvros/ram_copy.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< -o $@
+
 .PHONY: test-intel-gt-desktop
 test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE) test-desktop-drag
 	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^) $(word 3,$^)
@@ -5583,7 +5591,7 @@ test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) 
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
 	@echo "Air7,1 desktop PASS (rotation, damage, recovery and fault retention)"
 build/tests/intel-gt-air71-desktop-host$(HOST_EXE): private DESK_FLAGS := -DSRVROS_AIR71_SCANOUT
-build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p build/tests
 	$(HOST_CC) $(DESK_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c -o $@
 
@@ -10274,7 +10282,7 @@ test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
 .PHONY: test-pro121-private
 test-pro121-private: build/tests/pro121-private$(HOST_EXE)
 	$<
-build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/include/srvros/intel_bdw_surface.h kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 

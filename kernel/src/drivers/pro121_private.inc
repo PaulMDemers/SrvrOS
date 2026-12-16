@@ -2,6 +2,7 @@
  * unchanged. No encoders, GPU bindings, hardware grants or MMIO stores. */
 #include <srvros/scanout_memory.h>
 #include "pro121_tile.h"
+#include <srvros/intel_bdw_surface.h>
 
 enum { P121_BANDS=3, P121_ROWS=560 };
 struct private_band {
@@ -42,13 +43,19 @@ static bool private_release(void *ctx,uint64_t pa,uint32_t pages) {
 
 static bool private_create(struct private_trial *t) {
     if(t->phase || t->pool.epoch)return false;
+    struct bdw_surface_plan p=bdw_surface_plan(BDW_PANEL_PRO121);
+    if(p.width!=2560 || p.height!=1600 || p.columns*512!=10240 ||
+       p.band_rows*8!=P121_ROWS || p.bands!=P121_BANDS || p.pages!=P121_SPAN ||
+       p.rows*p.columns!=PRO121_IMAGE)return false;
     t->phase=1;
     for(unsigned n=0;n<P121_BANDS;n++) {
         struct private_band *b=&t->band[n];
         struct scanout_memory_layout layout;
-        unsigned rows=n==2?480:P121_ROWS,tail=n==2?P121_SPAN-PRO121_IMAGE:0;
-        if(!scanout_memory_layout(2560,rows,10240,true,&layout))return false;
-        b->pages=layout.pages+tail;
+        unsigned rows=n+1==p.bands?p.height-n*P121_ROWS:P121_ROWS;
+        if(!scanout_memory_layout(p.width,rows,p.columns*512,true,&layout))return false;
+        b->pages=bdw_band_pages(BDW_PANEL_PRO121,n);
+        if(b->pages<layout.pages)return false;
+        unsigned tail=b->pages-layout.pages;
         struct scanout_memory_io io={b,private_allocate,private_validate,private_release};
         if(!scanout_memory_create_with_tail(&b->memory,&t->pool,(uintptr_t)t,&layout,tail,
                                             1ull<<39,io,&b->token))return false;

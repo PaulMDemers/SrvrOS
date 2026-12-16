@@ -1897,3 +1897,35 @@ at stop. E2 stayed 0x408 (limit C10), APIC and miscellaneous configuration
 were unchanged. CPUID describes two cores with two threads each. Remote
 thread state and the reason for absent deep residency remain unknown.
 SSD buffer pins and the Wi-Fi fence passed the inventory check.
+
+### Broadwell family surfaces (in development)
+
+The shared work starts from 7cc4336d3 and targets the CPU side of private
+X-tiled presentation for Air7,1, Air7,2 and Pro12,1. Keep the Air live
+ownership checks and original-surface recovery. The Pro can exercise the
+same damage and copy path in host RAM, with its existing three-band private
+allocation. A surface plan gives no permission to program a plane, modify
+GGTT entries or reuse Air GPU addresses. No new native flip is enabled.
+
+| Panel | X tile columns × rows | Image pages | Private allocation in pages |
+|---|---:|---:|---:|
+| Air7,1 | 11 × 96 | 1,056 | 1,184 |
+| Air7,2 | 12 × 113 | 1,356 | 1,484 |
+| Pro12,1 | 20 × 200 | 4,000 | 1,400 + 1,400 + 1,360 |
+
+The Pro needs 128 additional translations and 32 alignment pages. Its
+allocation boundaries are at y=560 and y=1120. The CPU path keeps the
+existing per-allocation limit. A 32-bit mask per tile row covers all 20
+columns, with independent pending changes on each image. Padding and the
+translation tail stay outside visible pixel updates. The owner initializes
+padding, maintains exclusion, checks each dirty row and flushes each tile.
+Any failed update leaves the back buffer ineligible for presentation.
+
+Host checks use `make test-intel-bdw-surface test-intel-gt-desktop
+test-intel-gt-air71-desktop test-pro121-private`. The Pro rotation test
+alternates two sets of three separate allocations, then checks every
+visible row against the linear source after each update. This only exercises
+CPU memory. The Pro still needs independent exclusion of other readers and
+writers, two non-overlapping GPU ranges, verified bind/restore and a qualified
+primary-plane transition. Current Air slots are only 6 MiB apart. A single
+Pro allocation spans 16.25 MiB. Do not reuse those slot addresses.
