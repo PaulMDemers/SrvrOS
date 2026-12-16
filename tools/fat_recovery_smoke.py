@@ -10,12 +10,13 @@ import tempfile
 from displayd_resolution_smoke import build_iso
 from lower_device_smoke import run_guest
 from test_fat import run
-from test_fat_recovery import fixture
+from test_fat_recovery import fixture, locator
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver", default="build/tests/fat-recovery-host")
+    parser.add_argument("--ordinary", action="store_true", help="use unmodified mkfs.fat volumes")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     out = root / "build/review/fat-recovery"
@@ -26,7 +27,8 @@ def main():
         for bits in (12, 16, 32):
             kind = f"fat{bits}"
             disk = Path(folder) / f"{kind}.img"
-            fixture(disk, bits)
+            fixture(disk, bits, args.ordinary)
+            marker = locator(disk)
             cut = subprocess.run([args.driver, disk, kind, "txn", "replace", "flush-cut", "2"])
             assert cut.returncode == 78
             target = "NEST/Existing target.txt"
@@ -48,7 +50,7 @@ def main():
             run("fsck.fat", "-n", disk)
             for name, data in [(target, b"source contents"), ("NEXT.TXT", b"durable"), ("ANCHOR.TXT", b"anchor")]:
                 assert subprocess.check_output(["mtype", "-i", disk, "::"+name]) == data
-            assert not any(disk.read_bytes()[9*512:10*512])
+            assert not any(disk.read_bytes()[marker:marker+512])
             print(kind, "replay, subsequent write, remount and external checks PASS", flush=True)
 
 

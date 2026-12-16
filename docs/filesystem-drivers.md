@@ -125,24 +125,41 @@ are honored. POSIX metadata persistence and stream handles remain unsupported.
 Timestamps are not updated.
 
 Whole-file writes need enough free space for a separate replacement chain
-and are limited to 64 MiB. On ordinary FAT media the driver flushes new
-data and both copies of its
-links before publishing the directory entry. It then releases the old chain
-and updates FAT32 free counts. FAT16/32 stay marked dirty during the update.
-A failed mutation or barrier stops further file I/O on the mount. Unmount
-and inspect the volume offline. Interruptions can leave lost clusters, stale
-counts, orphaned name records or divergent tables. A move publishes its new
-name before retiring the old one. A cut between those steps can leave two
-names pointing to the same chain. Inspect both before attempting repair.
-Replacement releases the displaced chain only after the destination switch
-and source retirement have been flushed. A later failure can leave the new
-name visible and the volume quarantined. There is no journal or guarantee
-against torn sectors or devices that ignore flushes.
+and are limited to 64 MiB. A failed mutation or barrier stops further file
+I/O on the mount. Unmount and check the result before retrying.
 
-### Journaled FAT images
+### Recovery on existing FAT volumes
 
-For crash recovery, start with a new, dedicated image. For example, to make
-a 40 MiB FAT32 image, run
+Use the usual explicit writable mount, for example `mount -w fat16 usb0 /vol`.
+With 512-byte logical sectors, two mirrored FATs and at least 32 clusters,
+SrvrOS automatically journals changes on volumes that pass writable admission.
+No formatting, boot sector edits, permanent file or free root directory slot
+is needed for the journal. Automatic USB mounts remain read-only.
+
+**After an interruption, open the volume in SrvrOS first.** Until recovery
+finishes, keep other writers and repair tools away. They may reuse free
+clusters holding a pending transaction or interpret partially applied changes
+as corruption. FAT16/32 clean bits do not indicate journal status. Keep a backup.
+
+For each operation the driver chooses clusters free both before and after
+the change. The first sector of one of 32 candidate clusters holds two
+checksummed copies of the `SRVRC002` commit record. Eight candidates are at
+the end of the data area and 24 are distributed across the rest. This lets
+the driver locate a pending transaction even when the FAT copies disagree.
+The index and paired sector images use up to 28 runs of free sectors, excluding
+all candidate first sectors. Changing N metadata sectors needs 2 + 2N sectors
+of journal space in addition to new payload and directory space. If no
+candidate is free or the first-fit layout cannot fit, the driver refuses
+the change before committing metadata. Remount before trying again.
+
+Volumes with larger logical sectors retain the earlier ordered writes without
+a journal. A power cut on those volumes can leave both names linked to one
+chain, lost clusters, stale counts or divergent tables. Inspect offline
+before repair.
+
+### Optional fixed journal
+
+For a dedicated image with reserved journal space, run
 
 ```sh
 python3 tools/mk_journal_fat.py --fat 32 --kib 40960 work.img
@@ -150,13 +167,12 @@ python3 tools/mk_journal_fat.py --fat 32 --kib 40960 work.img
 
 The tool also accepts `--fat 12 --kib 1440` and `--fat 16 --kib 16384`. It
 requires dosfstools and refuses to overwrite an existing path. The formatter
-reserves at least 256 sectors of 512 bytes each. Existing media keeps the
-ordinary behavior above. The kernel never claims unused space for a journal.
+reserves at least 256 sectors of 512 bytes each. The `SRVRJ001` OEM identifier
+and descriptor at sector 8 bind the format to the boot sector. Sector 9 holds
+two copies of a checksummed commit record, sector 10 holds destination sector
+numbers and sectors 11–250 hold before and after images.
 
-After an interruption, open the volume in SrvrOS first. Other FAT implementations
-and repair tools do not know about this journal. Keep a backup and avoid
-external changes to the boot sector, allocation tables or data while recovery
-is pending. In particular, FAT16/32 clean bits do not indicate journal status.
+### Recovery for both journal layouts
 
 | Monitor result | Meaning |
 | --- | --- |
@@ -177,10 +193,7 @@ can change at most 120 distinct metadata sectors, including both FAT copies.
 An oversized transaction fails before commit and quarantines the mount.
 Old names and metadata can remain in journal storage after the marker clears.
 
-The `SRVRJ001` OEM identifier and the descriptor at sector 8 bind the format
-to the boot sector. Sector 9 holds two copies of a checksummed commit record,
-sector 10 holds destination sector numbers and sectors 11–250 hold before
-and after images. The driver flushes payloads and journal contents, publishes
+The driver flushes payloads and journal contents, publishes
 and flushes the marker, applies and flushes the metadata, then clears and
 flushes the marker. Repeating the application yields the same result.
 
@@ -264,10 +277,12 @@ Unicode scalar values against the digest of the Unicode 17 mapping list.
 Run `tools/host-env.sh make test-fat-write` for mutation, external readback,
 write and flush failure injection and interruption at whole callback boundaries.
 Run `tools/host-env.sh make test-fat-recovery` for journal interruptions,
-read-only views, repeated recovery and corruption refusal. With a built ISO
+read-only views, repeated recovery and corruption refusal on both layouts.
+Ordinary images also exercise full disks and fragmented free space. With a built ISO
 tree and the recovery host driver, run
-`tools/host-env.sh python3 tools/fat_recovery_smoke.py` for interrupted
-replacement on emulated USB media. With a built ISO tree, run `tools/host-env.sh python3 tools/fat_volume_smoke.py`
+`tools/host-env.sh python3 tools/fat_recovery_smoke.py --ordinary` for interrupted
+replacement on stock FAT volumes over emulated USB. Omit `--ordinary` to
+exercise the fixed journal. With a built ISO tree, run `tools/host-env.sh python3 tools/fat_volume_smoke.py`
 for QEMU USB read-only hash checks, explicit writes, sync, remount, exFAT
 checks and host verification with `fsck.fat` and `mtype`.
 

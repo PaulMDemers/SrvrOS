@@ -62,6 +62,10 @@ static bool admit_writes(struct volume *v,uint8_t *scratch) {
 /* FAT12 entries can straddle a sector and share a nibble. The reserved
  * top nibble of each FAT32 entry belongs to the existing medium. */
 static void set_link(struct volume *v,unsigned c,uint32_t value) {
+    if(!value && !v->g.journaled && v->journal) {
+        unsigned bit=c-2;
+        v->seen[bit/8]|=1u<<(bit%8);
+    }
     unsigned at=c*v->bits/8,sector=v->g.sector;
     uint8_t *p=v->table+at;
     if(v->bits==12) {

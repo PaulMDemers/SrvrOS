@@ -3,14 +3,14 @@
 #define JOURNAL_LIMIT 120u
 #define JOURNAL_HEADER (9u*512)
 #define JOURNAL_INDEX (10u*512)
-#define JOURNAL_BODY (11u*512)
 struct journal_page {
     uint32_t sector;
     bool observed;
     uint8_t before[512],after[512];
 };
 struct fat_journal {
-    unsigned count,identity;
+    unsigned count,identity,digest;
+    uint32_t locator,map[1+2*JOURNAL_LIMIT];
     struct journal_page pages[JOURNAL_LIMIT];
 };
 
@@ -38,7 +38,9 @@ static uint32_t journal_digest(const struct fat_journal *j,const uint8_t *index)
     }
     return crc;
 }
-static bool journal_open(struct volume *v,uint8_t *buf) {
+#include "fat_scratch.inc"
+
+static bool fixed_open(struct volume *v,uint8_t *buf) {
     /* A surviving descriptor must not silently fall back to ordinary
      * writes when another system changes the boot identifier. */
     if(!v->g.journaled) {
@@ -73,9 +75,22 @@ static bool journal_open(struct volume *v,uint8_t *buf) {
     }
     if(!header) return false;
     j->count=le32(header+12);
-    unsigned digest=le32(header+16);
+    j->digest=le32(header+16);
+    return true;
+}
+
+/* The two formats share the same index, images and validation. */
+static bool journal_open(struct volume *v,uint8_t *buf) {
+    if(!fixed_open(v,buf) || (!v->g.journaled && !scratch_open(v,buf))) return false;
+    struct fat_journal *j=v->journal;
+    if(!j) return true;
+    if(v->g.journaled) {
+        j->locator=JOURNAL_HEADER/512;
+        for(unsigned i=0;i<=2*JOURNAL_LIMIT;i++) j->map[i]=JOURNAL_INDEX/512+i;
+    }
+    if(!v->pending) return true;
     if(!j->count || j->count>JOURNAL_LIMIT ||
-       !block_read(v->device,JOURNAL_INDEX,buf,512) ||
+       !block_read(v->device,512ull*j->map[0],buf,512) ||
        !blank(buf+j->count*4,512-j->count*4)) return false;
     for(unsigned i=0;i<j->count;i++) {
         struct journal_page *p=j->pages+i;
@@ -84,8 +99,8 @@ static bool journal_open(struct volume *v,uint8_t *buf) {
         bool info=v->bits==32 && (p->sector==1 || p->sector==7);
         if((!info && pos<v->g.table) || pos>=v->g.data+(uint64_t)v->g.clusters*v->g.unit) return false;
         for(unsigned k=0;k<i;k++) if(j->pages[k].sector==p->sector) return false;
-        if(!block_read(v->device,JOURNAL_BODY+1024*i,p->before,512) ||
-           !block_read(v->device,JOURNAL_BODY+1024*i+512,p->after,512) ||
+        if(!block_read(v->device,512ull*j->map[2*i+1],p->before,512) ||
+           !block_read(v->device,512ull*j->map[2*i+2],p->after,512) ||
            !block_read(v->device,pos,buf+512,512)) return false;
         for(unsigned k=0;k<512;k++) {
             /* A torn home sector may contain either version of each byte. */
@@ -93,7 +108,7 @@ static bool journal_open(struct volume *v,uint8_t *buf) {
             if(info && (k<488 || k>=496) && p->before[k]!=p->after[k]) return false;
         }
     }
-    return journal_digest(j,buf)==digest;
+    return journal_digest(j,buf)==j->digest;
 }
 
 /* Only the allocation tables, validated directory walk and FSInfo readers
@@ -145,8 +160,9 @@ static bool journal_apply(struct volume *v) {
         if(!journal_write(v,512ull*p->sector,p->after)) return false;
     }
     uint8_t clear[512]={0};
-    if(!journal_flush(v) || !journal_write(v,JOURNAL_HEADER,clear) || !journal_flush(v)) return false;
+    if(!journal_flush(v) || !journal_write(v,512ull*j->locator,clear) || !journal_flush(v)) return false;
     j->count=0;
+    if(v->seen) for(unsigned i=0;i<(v->g.clusters+7)/8;i++) v->seen[i]=0;
     v->pending=false;
     return true;
 }
@@ -154,6 +170,7 @@ static bool journal_recover(struct volume *v) {
     if(!v->pending) return true;
     for(unsigned i=0;i<v->journal->count;i++)
         if(!v->journal->pages[i].observed) return false;
+    if(!v->g.journaled && !scratch_valid(v)) return false;
     return !v->writable || journal_apply(v);
 }
 
@@ -162,19 +179,29 @@ static bool journal_commit(struct volume *v) {
     if(!j) return true;
     if(!j->count) return false;
     uint8_t index[512]={0},header[512]={0};
+    if(!v->g.journaled) {
+        if(!scratch_plan(v,header)) return false;
+        /* A free locator may contain deleted data. Zero it before the
+         * first barrier so either half of a torn commit is unambiguous. */
+        if(!journal_write(v,512ull*j->locator,index)) return false;
+    }
     for(unsigned i=0;i<j->count;i++) {
         struct journal_page *p=j->pages+i;
         put32(index+i*4,p->sector);
-        if(!journal_write(v,JOURNAL_BODY+1024*i,p->before) ||
-           !journal_write(v,JOURNAL_BODY+1024*i+512,p->after)) return false;
+        if(!journal_write(v,512ull*j->map[2*i+1],p->before) ||
+           !journal_write(v,512ull*j->map[2*i+2],p->after)) return false;
     }
     /* This barrier also orders newly allocated file and directory data. */
-    if(!journal_write(v,JOURNAL_INDEX,index) || !journal_flush(v)) return false;
+    if(!journal_write(v,512ull*j->map[0],index) || !journal_flush(v)) return false;
     for(unsigned i=0;i<8;i++) header[i]="SRVRC001"[i];
     put32(header+8,j->identity);
     put32(header+12,j->count);
     put32(header+16,journal_digest(j,index));
-    put32(header+20,journal_crc(0,header,20));
-    for(unsigned i=0;i<24;i++) header[256+i]=header[i];
-    return journal_write(v,JOURNAL_HEADER,header) && journal_flush(v) && journal_apply(v);
+    if(v->g.journaled) put32(header+20,journal_crc(0,header,20));
+    else {
+        header[7]='2';
+        put32(header+252,journal_crc(0,header,252));
+    }
+    for(unsigned i=0;i<256;i++) header[256+i]=header[i];
+    return journal_write(v,512ull*j->locator,header) && journal_flush(v) && journal_apply(v);
 }

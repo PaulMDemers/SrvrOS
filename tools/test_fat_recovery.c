@@ -77,7 +77,9 @@ int main(int argc,char **argv) {
     if(!strcmp(mode,"reject")) assert(!admitted && !writes && !flushes);
     else if(!admitted) assert(!strcmp(mode,"recover") && at && failed);
     else {
-        if(!strcmp(mode,"txn")) {
+        if(!strcmp(mode,"full")) {
+            assert(!state(op) && !operation(op) && !writes && !flushes);
+        } else if(!strcmp(mode,"txn")) {
             assert(!writes && !flushes && !state(op));
             bool ok=operation(op);
             if(at) assert(!ok && !fs_is_writable("/vol"));
