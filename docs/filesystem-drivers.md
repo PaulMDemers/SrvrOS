@@ -43,7 +43,7 @@ Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
 the workspace owner's sync, unmount and write-disable sequence. Use
 `workspace mount UUID` to activate a workspace.
 
-## Read-only ext2 media
+## Ext2 media
 
 Use automatic detection or name the driver explicitly. For example, on a
 device containing an ext2 filesystem, run
@@ -57,16 +57,16 @@ unmount /vol
 ```
 
 Both normal and removable mounts are read-only, including on write-enabled
-devices. A request for `mount -w ext2` fails. The driver provides no mutation,
-repair, stream, boot-image or workspace hooks. The mount snapshot reports
-`SRV_MOUNT_EXT2` and `SRV_MOUNT_READONLY`. Free blocks come from the volume
-and available blocks are zero.
+devices. The driver provides no repair, stream, boot-image or workspace
+hooks. The mount snapshot reports `SRV_MOUNT_EXT2` and sets
+`SRV_MOUNT_READONLY` for read-only mounts. Free blocks come from the volume.
+Available blocks are zero unless the mount accepts writes.
 
 The driver accepts clean revision 0 and 1 filesystems with 1, 2 or 4 KiB
 blocks. See the [ext2 layout reference](https://cdn.kernel.org/doc/html/latest/filesystems/ext2.html)
 for the on-disk structures. It reads regular files, nested directories, hard-linked names
 and sparse files using direct, single-indirect and double-indirect blocks.
-Names are case-sensitive. The VFS presents synthetic read-only metadata,
+Names are case-sensitive. The VFS presents synthetic metadata,
 including separate VFS nodes for names sharing an ext2 inode. It does not
 import Linux permissions, ownership, timestamps or extended attributes.
 
@@ -84,9 +84,46 @@ directory data, 1,048,576 mapped logical blocks including holes and 64 MiB
 per file. The mountpoint must fit in 159 bytes and complete paths must fit
 in 1,023 bytes. The four-volume budget is shared across all drivers.
 
-Run `tools/host-env.sh make test-ext2` with e2fsprogs installed. The tests
+### Opt-in ext2 writes
+
+Use a disposable volume on a device with writes enabled and reliable parent
+flushes. Mounting alone does not modify the disk.
+
+```text
+mount -w ext2 usb0 /vol
+write /vol/Note.txt hello
+sync
+unmount /vol
+```
+
+Writable admission additionally requires Linux-format inodes, a primary
+superblock, a device block size of at least 512 bytes dividing the filesystem
+block size, consistent group and superblock counts, and no unaccounted blocks
+or inodes. The driver refuses mutations of immutable and append-only inodes.
+Only root-owned creation requests are supported. There is no chmod, chown
+or general metadata writeback.
+
+Root can create, replace the contents of, truncate and unlink regular files,
+move regular files to unused names on the same volume, and create and remove
+empty directories. Updating a hard-linked file updates all its names.
+Directory moves and replacement of occupied destinations are unsupported.
+New names reuse directory slack or grow a directory up to 12 direct blocks.
+Existing larger directories may use available slots. A whole-file rewrite
+requires free space for the entire replacement and its indirect blocks.
+Writing a sparse file materializes its holes.
+
+**After an interruption or write error, inspect the volume offline with
+`e2fsck` before reuse.** The driver flushes a dirty superblock before changing
+the volume. It persists new data and allocation records before publishing
+references, retires old storage after the switch and flushes the clean state
+last. A failed write or barrier stops further file I/O on the mount. Ext2 has
+no journal here. Power loss can leave orphaned allocations, stale counts or
+both names of a move on disk. There is no automatic recovery.
+
+Run `tools/host-env.sh make test-ext2 test-ext2-write` with e2fsprogs installed. The tests
 build disposable filesystems, verify them with `e2fsck -fn`, then check
-readback, error cleanup and unchanged disk hashes. With a staged ISO tree,
+readback, error cleanup and unchanged read-only disk hashes. Writable tests
+also use `debugfs`, check remounts and inject write and flush interruptions. With a staged ISO tree,
 run `tools/host-env.sh python3 tools/ext2_volume_smoke.py` to exercise a
 write-enabled USB device with an exFAT system in QEMU.
 

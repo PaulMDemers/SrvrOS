@@ -1,11 +1,12 @@
-/* Read-only classic ext2. Validate the reachable tree under a block claim,
- * then publish immutable files backed by retained, checked block numbers. */
+/* Classic ext2. Validate the reachable tree under a block claim,
+ * then publish files backed by retained, checked block numbers. */
 #include <srvros/block.h>
 #include <srvros/fs_driver.h>
 #include <srvros/heap.h>
 #include <srvros/mount_snapshot.h>
 #include <srvros/process.h>
 #include <srvros/vfs.h>
+#include <srvros/timer.h>
 #include "guard.h"
 
 #define NODE_LIMIT 4096u
@@ -15,12 +16,15 @@
 #define DIRECTORY_LIMIT (16u*1024u*1024u)
 
 struct group {
-    unsigned table;
+    unsigned table,bm,im,free,unused,dirs,found;
+    bool changed;
+    uint8_t *allocated;
     uint8_t *blocks,*inodes;
 };
 struct inode {
     unsigned number,links,refs,size,count;
-    bool directory;
+    bool directory,protected;
+    unsigned indirect;
     uint32_t map[];
 };
 struct entry {
@@ -34,7 +38,8 @@ struct entry {
 struct volume {
     struct block_device *device;
     uint64_t claim;
-    bool ready,active,types;
+    bool ready,active,types,writable,failed;
+    unsigned unused;
     unsigned unit,blocks,free,inodes,first,bpg,ipg,isize,groups;
     unsigned nodes,files,mapped,dir_bytes;
     struct group *group;
@@ -95,6 +100,9 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
         v->unit=unit;v->first=first;v->blocks=blocks;v->free=le32(s+12);
         v->bpg=bpg;v->ipg=ipg;v->isize=isize;v->groups=groups;v->inodes=le32(s);
         v->types=le32(s+96)&2;
+        v->unused=le32(s+16);
+        if(v->writable && (le32(s+72)!=0 || le16(s+90) || bpg%8 || ipg%8 ||
+           v->device->block_size<512 || unit%v->device->block_size)) return FS_NO_MATCH;
         v->group=kcalloc(groups,sizeof(*v->group));
         if(!v->group) return FS_PROBE_ERROR;
         unsigned backups=1+(groups*32+unit-1)/unit;
@@ -112,6 +120,15 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v) {
             g->blocks=kmalloc(unit);g->inodes=kmalloc(unit);
             if(!g->blocks || !g->inodes || !read_block(v,bm,g->blocks) ||
                !read_block(v,im,g->inodes)) return FS_PROBE_ERROR;
+            if(v->writable) {
+                g->bm=bm;g->im=im;g->dirs=le16(desc+16);
+                g->allocated=kmalloc(unit);
+                if(!g->allocated) return FS_PROBE_ERROR;
+                for(unsigned k=0;k<unit;k++) g->allocated[k]=g->blocks[k];
+                for(unsigned k=0;k<n;k++) if(!bit(g->blocks,k)) g->free++;
+                for(unsigned k=0;k<ipg;k++) if(!bit(g->inodes,k)) g->unused++;
+                if(g->free!=le16(desc+12) || g->unused!=le16(desc+14)) return FS_NO_MATCH;
+            }
             /* Consume all structural blocks before accepting file pointers.
              * A second use or an unallocated block fails the entire mount. */
             if(!(le32(s+100)&1) || !i || power(i,3) || power(i,5) || power(i,7)) {
@@ -143,6 +160,7 @@ static bool map_tree(struct volume *v,struct inode *f,unsigned b,unsigned depth,
     if(start>=f->count || !claim(v,b)) return false;
     (*used)++;
     if(!depth) { f->map[start]=b;return true; }
+    if(v->writable) f->map[f->count+f->indirect++]=b;
     uint8_t *buf=kmalloc(v->unit);
     if(!buf) return false;
     bool ok=read_block(v,b,buf);
@@ -151,6 +169,17 @@ static bool map_tree(struct volume *v,struct inode *f,unsigned b,unsigned depth,
         ok=map_tree(v,f,le32(buf+4*i),depth-1,start+i*step,used);
     kfree(buf);
     return ok;
+}
+
+/* At most two root pointer blocks plus one leaf per double-indirect
+ * range. Keep the validated pointer blocks for retirement on replacement. */
+static struct inode *new_map(struct volume *v,unsigned count,bool dir) {
+    unsigned slots=count;
+    if(v->writable) {
+        if(dir && slots<12) slots=12;
+        if(count>12) slots+=2+(count-13)/(v->unit/4);
+    }
+    return kcalloc(1,sizeof(struct inode)+sizeof(uint32_t)*slots);
 }
 
 static struct inode *load_inode(struct volume *v,unsigned number) {
@@ -168,8 +197,12 @@ static struct inode *load_inode(struct volume *v,unsigned number) {
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) return NULL;
     unsigned count=(size+v->unit-1)/v->unit;
     if(count>MAP_LIMIT-v->mapped) return NULL;
-    struct inode *f=kcalloc(1,sizeof(*f)+4*count);
+    struct inode *f=new_map(v,count,dir);
     if(!f) return NULL;
+    if(v->writable) {
+        f->protected=(le32(raw+32)&0x30)!=0;
+        if(dir) g->found++;
+    }
     f->number=number;f->directory=dir;f->size=size;f->count=count;f->links=links;
     f->refs=dir?2:1;
     unsigned used=0;
@@ -260,7 +293,7 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
     const struct entry *e=node->private_data;
     struct volume *v=e->volume;
     const struct inode *f=e->inode;
-    bool ok=v->ready && !v->active && block_device_online(v->device);
+    bool ok=v->ready && !v->failed && !v->active && block_device_online(v->device);
     if(ok) {
         v->active=true;
         uint8_t *out=kcalloc(f->size?f->size:1,1);
@@ -282,7 +315,17 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
 static void release(const struct vfs_node *node,const uint8_t *data) {
     (void)node;kfree((void *)data);
 }
+#include "ext2_write.inc"
+
+static void free_groups(struct volume *v) {
+    if(!v->group) return;
+    for(unsigned j=0;j<v->groups;j++) {
+        kfree(v->group[j].blocks);kfree(v->group[j].inodes);kfree(v->group[j].allocated);
+    }
+    kfree(v->group);v->group=NULL;
+}
 static void discard(struct volume *v) {
+    free_groups(v);
     while(v->head) {
         struct entry *e=v->head;v->head=e->next;
         if(e->owner) kfree(e->inode);
@@ -298,17 +341,13 @@ static bool publish(struct volume *v) {
            (node->type!=VFS_NODE_DIRECTORY && under(v->path,node->path))) return false;
     }
     if(!vfs_reserve_nodes(v->nodes)) return false;
-    const struct vfs_metadata dir={.mode=VFS_MODE_IFDIR|0555,.nlink=2};
-    for(struct entry *e=v->head;e;e=e->next) {
-        bool ok=e->inode->directory?vfs_register_directory_with_metadata(e->path,&dir):
-            vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
-        if(!ok) { vfs_unregister_prefix(v->path);return false; }
-    }
+    for(struct entry *e=v->head;e;e=e->next)
+        if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
     fs_bind_vfs();v->ready=true;
     return true;
 }
 static bool mount_ext2(const char *path,struct block_device *d,enum fs_admission policy) {
-    if((policy!=FS_NORMAL && policy!=FS_REMOVABLE) || length(path)>=sizeof mounts[0].path)
+    if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
         return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
@@ -317,16 +356,13 @@ static bool mount_ext2(const char *path,struct block_device *d,enum fs_admission
         struct volume *v=mounts+i;
         if(v->device) continue;
         v->device=d;copy(v->path,path);
+        v->writable=policy==FS_REQUIRE_WRITE;
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
         ok=v->claim && buf && geometry(d,v)==FS_MATCH && walk(v,buf);
         kfree(buf);
-        if(v->group) {
-            for(unsigned j=0;j<v->groups;j++) {
-                kfree(v->group[j].blocks);kfree(v->group[j].inodes);
-            }
-            kfree(v->group);v->group=NULL;
-        }
+        if(ok && v->writable) ok=admit_writes(v);
+        if(!v->writable) free_groups(v);
         if(ok) ok=block_device_online(d) && publish(v);
         if(!ok) discard(v);
         break;
@@ -351,15 +387,16 @@ static bool describe(unsigned i,struct fs_volume *out) {
     if(i>=SRV_MOUNT_VOLUME_MAX || !mounts[i].device) return false;
     struct volume *v=mounts+i;
     *out=(struct fs_volume){.path=v->path,.source=v->device->name,.ready=v->ready,
-        .files=v->files,.allocation_unit=v->unit};
+        .files=v->files,.allocation_unit=v->unit,.writable=can_write(v)};
     return true;
 }
 static bool stat_ext2(const char *path,struct fs_info *info) {
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(!v->ready || !under(path,v->path)) continue;
+        if(v->failed || v->active) return false;
         *info=(struct fs_info){.block_size=v->unit,.blocks=v->blocks,.blocks_free=v->free,
-            .files=v->files,.filesystem="ext2"};
+            .blocks_available=can_write(v)?v->free:0,.files=v->files,.filesystem="ext2"};
         copy(info->mountpoint,v->path);
         return true;
     }
@@ -367,5 +404,6 @@ static bool stat_ext2(const char *path,struct fs_info *info) {
 }
 const struct fs_driver ext2_driver={
     .name="ext2",.filesystem=SRV_MOUNT_EXT2,.slots=SRV_MOUNT_VOLUME_MAX,
-    .volume=describe,.probe=probe,.mount=mount_ext2,.unmount=unmount_ext2,.statfs=stat_ext2
+    .volume=describe,.probe=probe,.mount=mount_ext2,.unmount=unmount_ext2,.statfs=stat_ext2,
+    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2
 };
