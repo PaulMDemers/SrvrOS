@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 from hardware_boot import limine_config
-from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline
+from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline, pro121_guards
 
 
 class ProCompletion(unittest.TestCase):
@@ -30,6 +30,10 @@ class ProCompletion(unittest.TestCase):
                 self.assertFalse(result['mapping_allowed'] or result['invalidation_issued'])
 
                 trace=pro121_timeline(text,pro121_wake(text),result)
+                series=pro121_guards(text,pro121_wake(text),trace)
+                self.assertTrue(series['timing_matched'])
+                self.assertFalse(series['mapping_allowed'] or series['cause_established'])
+                self.assertEqual(series['engine_ack_open'],case==13)
                 self.assertTrue(trace['timing_matched'])
                 self.assertFalse(trace['mapping_allowed'])
                 self.assertEqual(trace['engine_ack_open'],case==13)
@@ -116,3 +120,32 @@ class ProCompletion(unittest.TestCase):
                      ('start_us=11000','start_us=1002')]:
             with self.assertRaises(ValueError):
                 parse(times,edit)
+
+    def test_guard_comparison(self):
+        rows=['pro121-guard: awake_us=100 samples=10 complete=1 slot_us=2500']
+        for b,schedule in enumerate(((0,2,0,0,2),(0,0,2,2,0))):
+            for i,extra in enumerate(schedule):
+                t=110+50000*b+3300*i
+                idle=16 if extra else 31
+                rows.append(f'pro121-guard: block={b} point={i} extra={extra} extra_us={extra*800} '
+                            f'start_us={t} end_us={t+2} idle={idle},31,31,31,31')
+        def decode(edit=None):
+            log='\n'.join(rows)
+            if edit:
+                log=log.replace(*edit,1)
+            return pro121_guards(log,dict(elapsed_us=70000),
+                                 dict(audit=[dict(start_us=20000)],quiet=[dict(end_us=49000)]))
+        report=decode()
+        self.assertEqual(report['first_delay_us'],10)
+        self.assertEqual(report['groups']['usual']['busy_endpoints'],0)
+        self.assertEqual(report['groups']['extra']['busy_endpoints'],4)
+        self.assertEqual(report['groups']['extra']['became_busy'],3)
+        self.assertEqual(report['groups']['usual']['became_idle'],2)
+        self.assertFalse(decode(('extra_us=1600','extra_us=2600'))['timing_matched'])
+        self.assertFalse(decode(('idle=31','idle=63'))['engine_ack_open'])
+        for edit in [('complete=1','complete=0'),('point=2','point=3'),('extra=2','extra=0'),
+                     ('idle=16','idle=4294967295'),('extra_us=1600','extra_us=0'),
+                     ('awake_us=100','awake_us=111'),('start_us=3410','start_us=2300'),
+                     ('end_us=112','end_us=109'),('end_us=63312','end_us=70001')]:
+            with self.assertRaises(ValueError):
+                decode(edit)

@@ -2360,3 +2360,31 @@ establish a causal effect of the audit.
 The wake lease closed after 78.425 ms. All 16 temporary CPU views were
 removed, SSD buffer reservations held and Wi-Fi remained fenced at the
 recorded checks. No mapping, invalidation or retirement grant followed.
+
+### Wake and safety check comparison
+
+The automatic diagnostic takes its first five MSG_IDLE readings after
+the wake acknowledgement and thread check, before the queue census.
+A second series follows the existing audit and quiet interval. Both
+series use the same wake lease and preserve the release deadline.
+
+Each series starts with a baseline followed by four 2.5 ms slots.
+Every slot ends with the same full access check before reading the five
+registers. Extra checks run at the start of the slot. The sampler waits
+out the remaining time using the existing bounded clock loop.
+
+| Series | Extra checks in successive slots |
+|---|---|
+| After wake | 2, 0, 0, 2 |
+| After quiet interval | 0, 2, 2, 0 |
+
+Collect with `tools/intel_display_capture.py --pro121 --release RELEASE --require-guards --log LOG`.
+The guard comparison checks the initial delay and spread of actual gaps
+against 1 ms and requires the extra checks to fit their slots. Inspect
+the recorded timing without the strict flag if either limit is missed.
+Compare per-engine busy indications and transitions in both orders.
+The first read already includes the checks required to confirm wake.
+This experiment measures sensitivity to additional checks. It cannot
+separate wake from mandatory checks or establish exclusive ownership.
+No change to the number of wake writes, mapping permission or retirement
+policy is part of this trial.

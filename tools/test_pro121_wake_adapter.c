@@ -137,7 +137,7 @@ int main(int argc,char **argv) {
             assert(w.maps==16 && w.released && w.lease.writes==3 && w.phase==8);
             assert(fault_case==8?!w.observed:(w.observed && w.engines.reads==60));
             if(!fault_case || fault_case==13) {
-                assert(w.quiet_complete && w.stamps==6);
+                assert(w.quiet_complete && w.stamps==6 && w.guard_complete && w.guard_count==10);
                 assert(w.packets==2 && w.completion.complete && w.completion.reads==92 && w.readers.samples==2);
                 assert(p121_pa(&w,P_TLB)==0xc0004000 && p121_pa(&w,P_SA)==0xc0101000);
                 assert(p121_pa(&w,P_PIPE+2)==0xc0072000);

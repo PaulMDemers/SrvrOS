@@ -733,8 +733,65 @@ def pro121_wake(text):
                 stable=bool(stable),enabled=en,pending=busy,firmware_excluded=False,exclusive_owner=False)
 
 
+def pro121_guards(text,wake,timeline):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-guard:')]
+    header=re.fullmatch(r'pro121-guard: awake_us=(\d+) samples=10 complete=1 slot_us=2500',
+                        rows[0] if rows else '')
+    if len(rows)!=11 or not header or not int(header[1]):
+        raise ValueError('incomplete Pro wake guard comparison')
+    awake=int(header[1])
+    blocks=[[],[]]
+    gaps=[]
+    totals={name:dict(intervals=0,busy_endpoints=0,changed_idle_bits=0,
+                      became_busy=0,became_idle=0) for name in ('usual','extra')}
+    fits=True
+    last=awake
+    for i,line in enumerate(rows[1:]):
+        block,point=divmod(i,5)
+        if i==5:
+            if last>=timeline['audit'][0]['start_us']:
+                raise ValueError('early guard series overlaps audit')
+            last=timeline['quiet'][-1]['end_us']
+        extra=((0,2,0,0,2),(0,0,2,2,0))[block][point]
+        pattern=(rf'pro121-guard: block={block} point={point} extra={extra} '
+                 r'extra_us=(\d+) start_us=(\d+) end_us=(\d+) idle='
+                 + ','.join([r'(\d+)']*5))
+        match=re.fullmatch(pattern,line)
+        if not match:
+            raise ValueError('invalid Pro guard schedule')
+        duration,start,end,*words=map(int,match.groups())
+        if (not last<=start<=end<=wake['elapsed_us'] or (i and start==last)
+                or start>200000 or end-start>1000 or any(x>=0xffffffff for x in words)
+                or bool(duration)!=bool(extra) or duration>start-last):
+            raise ValueError('invalid Pro guard timing or read')
+        sample=dict(start_us=start,end_us=end,extra_checks=extra,extra_us=duration,
+                    raw=words,engines=pro121_idle_messages(words))
+        if point:
+            gap=start-last
+            if gap<2500:
+                raise ValueError('short Pro guard slot')
+            gaps.append(gap)
+            fits &= duration<=2500
+            prev=blocks[block][-1]['raw']
+            sample['xor']=[a^b for a,b in zip(prev,words)]
+            group=totals['extra' if extra else 'usual']
+            group['intervals']+=1
+            group['busy_endpoints']+=sum(not (x&1) for x in words)
+            group['changed_idle_bits']+=sum(x&1 for x in sample['xor'])
+            group['became_busy']+=sum((a&1) and not (b&1) for a,b in zip(prev,words))
+            group['became_idle']+=sum((b&1) and not (a&1) for a,b in zip(prev,words))
+        blocks[block].append(sample)
+        last=end
+    delay=blocks[0][0]['start_us']-awake
+    return dict(awake_us=awake,first_delay_us=delay,early=blocks[0],late=blocks[1],
+                groups=totals,gaps_us=gaps,extra_checks_fit=fits,
+                timing_matched=fits and delay<=1000 and max(gaps)-min(gaps)<=1000,
+                engine_ack_open=all((x&0x30)==0x10 for b in blocks for s in b for x in s['raw']),
+                cause_established=False,mapping_allowed=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -753,7 +810,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
     auto='srvros.pro121-cycle=auto' in cmd
-    timeline=require_timeline or "pro121-time:" in text
+    guards=require_guards or "pro121-guard:" in text
+    timeline=guards or require_timeline or "pro121-time:" in text
     traffic=timeline or auto or require_traffic or "pro121-traffic:" in text
     retirement=traffic or require_retirement or "pro121-retire:" in text
     wake=retirement or require_wake or wake_options or 'pro121-wake:' in text or 'pro121-queue:' in text
@@ -809,6 +867,11 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
         if require_timeline and not comparison['timing_matched']:
             raise ValueError('quiet interval missed the 1 ms comparison tolerance')
         result['engine_timeline']=comparison
+        if guards:
+            series=pro121_guards(text,result['wake'],comparison)
+            if require_guards and not series['timing_matched']:
+                raise ValueError('Pro guard timing mismatch, inspect without --require-guards')
+            result['guard_comparison']=series
     return result
 
 
@@ -1261,6 +1324,7 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-guards',action='store_true',help='require matched early and late Pro wake guard observations')
     parser.add_argument('--require-timeline',action='store_true',help='require matched Pro audit and quiet samples')
     parser.add_argument('--require-traffic',action='store_true',help='require both read-only Pro traffic samples')
     parser.add_argument('--require-retirement',action='store_true',help='require Pro reader and TLB observations, without ownership')
@@ -1273,11 +1337,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

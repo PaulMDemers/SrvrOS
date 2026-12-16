@@ -30,6 +30,10 @@ struct p121_wake {
     unsigned packets;
 #ifdef SRVROS_PRO121_TIMELINE
     struct p121_stamp {uint64_t start,end;uint32_t word[5];} timeline[6];
+    struct p121_stamp guard_sample[10];
+    uint64_t awake_us,extra_us[10];
+    unsigned guard_count;
+    bool guard_complete;
     unsigned stamps;
     bool quiet_complete;
 #endif
@@ -173,6 +177,10 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     if(!p121_held(w) || !intel_gt_access_open(&w->lease,&g->token,w->grants,
         (struct intel_gt_io){w,p121_held,p121_read_wake,p121_store,now,p121_pause,NULL}))goto out;
     w->phase=6;
+#ifdef SRVROS_PRO121_TIMELINE
+    w->awake_us=w->lease.last-w->lease.begin;
+    if(!p121_guard_series(w,0))goto release;
+#endif
     w->observed=intel_engine_observe(&w->engines,&w->lease,
         (struct intel_engine_io){w,p121_held,p121_queue,now});
     if(w->observed && p121_packet(w,0)) {
@@ -180,9 +188,13 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
         if(w->readers.samples==2 && p121_packet(w,1)) {
 #ifdef SRVROS_PRO121_TIMELINE
             p121_quiet(w);
+            if(w->quiet_complete)w->guard_complete=p121_guard_series(w,1);
 #endif
         }
     }
+#ifdef SRVROS_PRO121_TIMELINE
+release:
+#endif
     w->phase=7;
     if(intel_gt_access_close(&w->lease) && w->lease.writes==3 && p121_held(w) &&
        !(p121_load(P_REQ,INTEL_GT_REQUEST)&65535) && !p121_load(P_ACK,INTEL_GT_ACK)) {
@@ -220,5 +232,6 @@ static void p121_report_wake(const struct p121_wake *w) {
     p121_packet_report(w);
 #ifdef SRVROS_PRO121_TIMELINE
     p121_timeline_report(w);
+    p121_guard_report(w);
 #endif
 }
