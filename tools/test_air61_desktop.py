@@ -76,6 +76,15 @@ air61-drag: frames=180 moves=23 releases=1 reaped=1 errors=0
 deskd: exited frames=180 fb_bytes=27337472
 air61-input-end: ready=1 slot=6 motion=30 buttons=2 errors=0 malformed=0 overflows=0"""
         self.assertEqual(desktop_trackpad_observation(text)["moves"],23)
+        cue = "air61-cue: prompt_frame=19 release_frame=70 buttons=0"
+        prompted = text.replace("air61-drag: ", cue+"\nair61-drag: ")
+        observation = desktop_trackpad_observation(prompted)
+        self.assertEqual((observation["prompt_frame"], observation["release_frame"]), (19,70))
+        for before, after in (("prompt_frame=19","prompt_frame=0"),("release_frame=70","release_frame=19"),
+                              ("release_frame=70","release_frame=181"),("buttons=0","buttons=1"),
+                              (cue,cue+"\n"+cue), ("moves=23","moves=7")):
+            with self.assertRaises(ValueError):
+                desktop_trackpad_observation(prompted.replace(before,after))
         for old,new in (("motion=30","motion=0"),("buttons=2","buttons=1"),("moves=23","moves=0"),
                         ("releases=1","releases=0"),("slot=6 motion","slot=5 motion"),
                         ("overflows=0","overflows=1"),("malformed=0","malformed=1")):

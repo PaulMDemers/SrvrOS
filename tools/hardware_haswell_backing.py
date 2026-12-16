@@ -425,12 +425,24 @@ def desktop_window_observation(text, *, drag=False):
     opened, start = one("deskd: opened ")
     closed, end = one("deskd: child-exit ")
     summary, result = one("air61-drag:" if drag else "air61-window:")
+    cue = {}
     moves, releases = 179, 0
     if drag:
         match = re.fullmatch(r"air61-drag: frames=180 moves=([0-9]{1,3}) releases=([0-9]{1,3}) reaped=1 errors=0", result)
         if not match or not 2 <= int(match[1]) <= 179 or not int(match[2]):
             raise ValueError("no completed window drag")
         moves, releases = map(int, match.groups())
+        # Earlier captures predate the title-bar cue. When present, require
+        # a prompted drop and a released button before accepting the trial.
+        if any(row.startswith("air61-cue:") for row in lines):
+            pos, row = one("air61-cue:")
+            match = re.fullmatch(r"air61-cue: prompt_frame=(\d{1,3}) release_frame=(\d{1,3}) buttons=0", row)
+            if not match or not closed < pos < summary or moves < 8:
+                raise ValueError("invalid drag cue")
+            prompt, release = map(int, match.groups())
+            if not 8 <= prompt < release <= 180:
+                raise ValueError("drag release outside cue interval")
+            cue = dict(prompt_frame=prompt, release_frame=release)
     done, output = one("deskd: exited ")
     client = re.fullmatch(r"deskd: opened pid=([1-9][0-9]{0,19}) window=0 id=[0-9]+ parent=0", start)
     upload = re.fullmatch(r"deskd: exited frames=180 fb_bytes=([0-9]{1,12})", output)
@@ -439,7 +451,7 @@ def desktop_window_observation(text, *, drag=False):
             or not upload or int(upload[1]) < (moves+1) * 600 * 320 * 4
             or not opened < closed < summary < done):
         raise ValueError("incomplete desktop window sweep")
-    return dict(pid=int(client[1]), moves=moves, releases=releases, bytes_uploaded=int(upload[1]), reaped=True)
+    return dict(pid=int(client[1]), moves=moves, releases=releases, bytes_uploaded=int(upload[1]), reaped=True, **cue)
 
 
 def desktop_trackpad_observation(text):

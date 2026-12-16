@@ -1,5 +1,32 @@
 # MacBookAir6,1 — local bring-up
 
+## Native drag and release passed (2026-12-15)
+
+Release `29a15874274d676c` on `59e2d71e1`, session
+`session-000662b7185f9573-00`, passed the attended 180-frame desktop
+trial. The operator saw “Released - hands off” and confirmed smooth
+motion without tearing or flicker. The prompt appeared on frame 19.
+The compositor registered a drop on frame 70. Slot 7 recorded 74
+motion events, two button transitions, no errors and no overflows.
+The final sample showed no contact and no button held.
+
+All 59 window moves from requests 12 through 70 were consecutive.
+The longest of 58 intervals was 16,755 µs. The newest queued input
+waited 571 µs on average and at most 9,277 µs. Consumption through
+final blit averaged 16,282 µs. These are software measurements.
+After the initial wait, flips 2, 3 and 4 spanned three, four and two
+refreshes respectively. Those gaps preceded window movement. Every
+armed change latched on the next refresh. The inherited surface
+returned at refresh 1402 and remained live through 1405.
+
+All 2,112 entries were restored, 16 temporary mappings retired and
+wake released. Both installed payloads matched their archives and
+64 previous workspace files verified. Ubuntu returned with no queued
+selection. This covers the internal panel with periodic logging
+paused and the dedicated client before normal desktop startup.
+Normal desktop services, concurrent saves and sustained operation
+remain unverified. Keep the backend opt-in.
+
 ## Smooth drag after moving the checkpoint (2026-12-15)
 
 Session `session-000662b6e7bc532e-00` on `8b113354934f6747` felt smooth.
