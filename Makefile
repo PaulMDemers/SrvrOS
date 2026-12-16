@@ -361,7 +361,10 @@ USER_CRT0_OBJ := build/userspace/lib/crt0.S.o
 USER_LIB_A := build/userspace/lib/libsrvros.a
 USER_SYSROOT := build/sysroot/srvros
 USER_SYSROOT_HEADERS := $(shell find shared/include userspace/lib/include -type f 2>/dev/null | LC_ALL=C sort)
-KERNEL_HEADERS := $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
+FS_CORE := kernel/src/fs/filesystem.c kernel/src/fs/registry.c kernel/src/fs/fat.c
+# Host recipes compile the registry and its built-in drivers together.
+FS_HEADERS := kernel/src/fs/fat_write.inc
+KERNEL_HEADERS := kernel/src/fs/guard.h $(shell find shared/include kernel/include -type f 2>/dev/null | LC_ALL=C sort) $(wildcard kernel/src/process_private_*.inc kernel/src/launch_gate_trace.inc)
 
 KERNEL_C := $(shell find kernel/src -type f -name '*.c' 2>/dev/null | LC_ALL=C sort)
 KERNEL_C += kernel/diagnostics/package_audit_core.c
@@ -1825,11 +1828,30 @@ $(EXFAT_IMAGE): $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.
 	mkdir -p $(dir $@)
 	$(PYTHON) tools/mk_exfat_image.py $@ --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
 
+# The pointer study uses the compositor and one client, without app bundles.
+build/trackpad-capture/initramfs.tar: TRACKPAD_IMAGE_ARGS := --compact-desktop
+build/trackpad-pointer/initramfs.tar: TRACKPAD_IMAGE_ARGS := --trackpad-desktop deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT)
+build/trackpad-pointer/initramfs.tar: $(USER_DESKD) $(USER_DESKCLIENT)
+build/trackpad-capture/initramfs.tar build/trackpad-pointer/initramfs.tar: $(USER_INIT) $(USER_SH) $(USER_ECHO) $(USER_SVSCAN) $(USER_WEBD) tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat $(TRACKPAD_IMAGE_ARGS) sh=$(USER_SH) echo=$(USER_ECHO) svscan=$(USER_SVSCAN) webd=$(USER_WEBD)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
 # Ordinary app registry and bundles on a small RAM volume for ESP trials.
 PRO81_RAM_APPS := deskd deskclient deskfs desktools deskfind-worker deskprofiles srvapp srvpkg sh ls cat echo pwd
 build/pro81-regular/srvros.exfat: $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(PRO81_RAM_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)
 	$(PYTHON) tools/mk_exfat_image.py $@ --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+
+# Regular app desktop with a temporary home and an attended Text document.
+build/air62-desktop-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(PRO81_RAM_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py tools/air62-desktop.txt tools/air62-brightness.txt tools/air62-power.txt tools/air62-sensors.txt tools/air62-keys.txt tools/air62-range.txt tools/air62-audio.txt
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop --air62-checklist $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 $(SECOND_EXFAT_IMAGE): $(EXFAT_IMAGE)
 	cp $(EXFAT_IMAGE) $(SECOND_EXFAT_IMAGE)
@@ -2046,6 +2068,16 @@ hardware-smoke: hardware-stage test-core
 test-core: test-ehci
 .PHONY: test-bcm4331-probe
 test-core: test-bcm4331-probe
+.PHONY: test-bcm43602-probe
+test-core: test-bcm43602-probe
+test-bcm43602-probe: build/tests/bcm43602-probe-host$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_bcm43602_inventory.py
+
+build/tests/bcm43602-probe-host$(HOST_EXE): tools/test_bcm43602_probe.c kernel/src/drivers/bcm43602_probe.c kernel/src/drivers/bcm43602_probe.h kernel/src/drivers/bcm43602_start.inc kernel/src/drivers/bcm43602_rings.inc kernel/src/drivers/bcm43602_control.inc kernel/src/drivers/bcm43602_isolation.inc kernel/src/drivers/bcm43602_engines.inc kernel/src/drivers/intel_dma_observe.c kernel/src/sha256.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_dma_observe.c kernel/src/sha256.c -o $@
+
 test-bcm4331-probe: build/tests/bcm4331-probe-host$(HOST_EXE)
 	$<
 
@@ -2079,7 +2111,7 @@ test-xhci: build/tests/xhci-host$(HOST_EXE)
 	$< tools/fixtures/apple-05ac-0291-config.bin tools/fixtures/apple-05ac-0262-config.bin tools/fixtures/apple-05ac-0290-config.bin
 	$< --uvc-adapter
 
-build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
+build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
 	mkdir -p build/tests
 	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
 
@@ -2453,6 +2485,12 @@ test-core: test-syscall-user-copy
 interrupt-smoke: $(IMAGE) $(EXFAT_IMAGE) test-core
 	$(PYTHON) tools/interrupt_smoke.py --qemu $(QEMU) --boot-wait $(SMOKE_BOOT_WAIT)
 
+.PHONY: usb-hotplug-smoke
+usb-hotplug-smoke: all
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --surprise
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --hub --cycles 2
+	$(PYTHON) tools/usb_hotplug_smoke.py --qemu $(QEMU) --desktop
+
 .PHONY: test-usb-storage usb-storage-smoke
 test-usb-storage: build/tests/usb-storage-host$(HOST_EXE)
 	$<
@@ -2500,15 +2538,15 @@ test-core: test-exfat-entries
 
 .PHONY: test-exfat-hardening
 .PHONY: test-workspace-image
-build/tests/workspace-image-host$(HOST_EXE): tools/workspace_image_host.c kernel/src/workspace_image.c kernel/src/block_claim.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+build/tests/workspace-image-host$(HOST_EXE): tools/workspace_image_host.c kernel/src/workspace_image.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_image_host.c kernel/src/fs/exfat.c kernel/src/vfs.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_image_host.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c -Wl,--gc-sections -o $@
 test-workspace-image: build/tests/workspace-image-host$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_workspace_image.py
 
-build/tests/exfat-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 test-exfat-hardening: build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/exfat_hardening_test.py
 
@@ -3529,7 +3567,7 @@ build/tests/ec-smbus-host$(HOST_EXE): tools/test_ec_smbus.c kernel/src/drivers/e
 test-core: test-laptop-resources
 test-laptop-resources: build/tests/laptop-resources-host$(HOST_EXE)
 	$<
-build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h
+build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c -o $@
 
@@ -3537,7 +3575,7 @@ build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kern
 test-core: test-laptop-firmware-digest
 test-laptop-firmware-digest: build/tests/laptop-firmware-digest$(HOST_EXE)
 	$<
-build/tests/laptop-firmware-digest$(HOST_EXE): tools/test_laptop_firmware_digest.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h
+build/tests/laptop-firmware-digest$(HOST_EXE): tools/test_laptop_firmware_digest.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(filter x86_64 amd64,$(shell uname -m)),-mno-sse -mno-sse2) -I kernel/include $< -o $@
 
@@ -4325,7 +4363,7 @@ build/tests/desktop-battery-trial$(HOST_EXE): tools/test_desktop_battery_trial.c
 test-core: test-battery-preflight
 test-battery-preflight: build/tests/battery-preflight-host$(HOST_EXE)
 	$<
-build/tests/battery-preflight-host$(HOST_EXE): tools/test_battery_preflight.c kernel/src/drivers/laptop_probe.c kernel/include/srvros/laptop_probe.h $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/battery-preflight-host$(HOST_EXE): tools/test_battery_preflight.c kernel/src/drivers/laptop_probe.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_battery_preflight.c -o $@
 
@@ -5033,6 +5071,18 @@ AP_PROBE_OBJ := build/ap-probe/window-gate.o build/ap-probe/window-report.o buil
 AP_PROBE_BASE := $(filter-out build/kernel/src/arch/x86_64/pci.c.o build/kernel/src/memory/vmm.c.o build/kernel/src/main.c.o build/kernel/src/limine_requests.c.o build/kernel/src/scheduler.c.o build/kernel/src/drivers/power.c.o build/kernel/diagnostics/package_audit_core.c.o,$(KERNEL_OBJ))
 .PHONY: ap-probe-kernel
 ap-probe-kernel: build/ap-probe/srvros.elf
+
+# Keep the verified previous release on a 300 MiB ESP. Only the isolated
+# slot observer uses this RAM volume with the ordinary /init entry point.
+AIR61_PROBE_APPS := sh echo svscan webd
+build/air61-slots/initramfs.tar: $(USER_INIT) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_PROBE_APPS))) tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --probe-userspace $(foreach app,$(AIR61_PROBE_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+.PHONY: air61-slot-probe
+air61-slot-probe: ap-probe-kernel build/air61-slots/initramfs.tar
 build/ap-probe/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -c $< -o $@
@@ -5047,6 +5097,29 @@ build/ap-probe/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	$(CC) $(CFLAGS) -c $< -o $@
 build/ap-probe/srvros.elf: $(AP_PROBE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AP_PROBE_OBJ) $(AP_PROBE_BASE) -o $@
+# Dedicated Air6,1 image. No wake writer in the ordinary AP probe.
+AIR61_WAKE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-wake/main.o build/air61-wake/platform.o
+.PHONY: air61-wake-probe test-air61-wake
+air61-wake-probe: build/air61-wake/srvros.elf build/air61-slots/initramfs.tar
+build/air61-wake/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -c $< -o $@
+build/air61-wake/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -c $< -o $@
+build/air61-wake/srvros.elf: $(AIR61_WAKE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_WAKE_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-wake$(HOST_EXE): tools/test_air61_wake.c kernel/diagnostics/haswell_wake_core.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+build/tests/air61-wake-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+test-air61-wake: build/tests/air61-wake$(HOST_EXE) build/tests/air61-wake-adapter$(HOST_EXE)
+	$<
+	$(PYTHON) -m unittest discover -s tools -p test_air61_wake.py
+test-core: test-air61-wake
+
 build/ap-probe/ecam-vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_window.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_AIR61_WINDOW -c $< -o $@
@@ -5112,7 +5185,7 @@ build/ap-probe/haswell-backing.o: kernel/diagnostics/haswell_backing_core.c $(ZI
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/ap-probe/platform.o: kernel/diagnostics/platform_audit.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/platform_backing.inc kernel/diagnostics/platform_owner.inc kernel/diagnostics/display_owner_core.c kernel/diagnostics/platform_hda.inc $(ZIG) $(KERNEL_HEADERS)
+build/ap-probe/platform.o: kernel/diagnostics/platform_audit.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h kernel/diagnostics/platform_backing.inc kernel/diagnostics/platform_owner.inc kernel/diagnostics/display_owner_core.c kernel/diagnostics/platform_hda.inc $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -5205,7 +5278,7 @@ build/tests/power-platform-host$(HOST_EXE): tools/test_power_service.c kernel/sr
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_AP_PROBE -I kernel/include -I shared/include tools/test_power_service.c kernel/src/drivers/power_core.c -o $@
 
-build/tests/platform-sample$(HOST_EXE): tools/test_platform_sample.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/platform_backing.inc kernel/diagnostics/platform_owner.inc kernel/diagnostics/display_owner_core.c kernel/diagnostics/platform_hda.inc kernel/diagnostics/platform_audit.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/platform-sample$(HOST_EXE): tools/test_platform_sample.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h kernel/diagnostics/platform_backing.inc kernel/diagnostics/platform_owner.inc kernel/diagnostics/display_owner_core.c kernel/diagnostics/platform_hda.inc kernel/diagnostics/platform_audit.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 
@@ -5250,9 +5323,9 @@ build/tests/exfat-read-cache$(HOST_EXE): tools/test_exfat_read_cache.c kernel/sr
 .PHONY: test-exfat-read-reuse
 test-exfat-read-reuse: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-uncached-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_read_reuse.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-uncached-driver$(HOST_EXE)
-build/tests/exfat-uncached-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-uncached-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_READ_CACHE_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_READ_CACHE_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
 .PHONY: test-desktop-probe
 test-desktop: test-desktop-probe
@@ -5268,9 +5341,9 @@ build/tests/exfat-bitmap-span-host$(HOST_EXE): tools/test_exfat_bitmap_span.c ke
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 test-exfat-bitmap-span: build/tests/exfat-bitmap-span-host$(HOST_EXE)
 	$<
-build/tests/exfat-bitmap-full-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-bitmap-full-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_BITMAP_SPAN_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_BITMAP_SPAN_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 test-exfat-bitmap-io: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-bitmap-full-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_bitmap_io.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-bitmap-full-driver$(HOST_EXE)
 test-core: test-exfat-bitmap-span
@@ -5284,9 +5357,9 @@ test-exfat-cost: build/tests/exfat-cost-host$(HOST_EXE)
 test-core: test-exfat-cost
 
 .PHONY: test-exfat-append
-build/tests/exfat-noappend-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-noappend-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_APPEND_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_APPEND_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 test-exfat-append: build/tests/exfat-driver$(HOST_EXE) build/tests/exfat-noappend-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_append.py --driver build/tests/exfat-driver$(HOST_EXE) --baseline build/tests/exfat-noappend-driver$(HOST_EXE)
 
@@ -5516,9 +5589,14 @@ test-intel-gt-desktop: build/tests/intel-gt-desktop-host$(HOST_EXE) build/tests/
 	$(PYTHON) tools/test_intel_gt_desktop_boot.py $(word 2,$^) $(word 3,$^)
 	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
 	@echo "Broadwell desktop PASS (rotation, damage, recovery and fault retention)"
-build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+.PHONY: test-intel-gt-air71-desktop
+test-intel-gt-air71-desktop: build/tests/intel-gt-air71-desktop-host$(HOST_EXE) test-air71-desktop-admission
+	@for mode in 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21; do $< $$mode || exit 1; done
+	@echo "Air7,1 desktop PASS (rotation, damage, recovery and fault retention)"
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE): private DESK_FLAGS := -DSRVROS_AIR71_SCANOUT
+build/tests/intel-gt-air71-desktop-host$(HOST_EXE) build/tests/intel-gt-desktop-host$(HOST_EXE): tools/test_intel_bdw_desktop.c kernel/src/drivers/intel_bdw_desktop.inc kernel/src/display_present.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p build/tests
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c -o $@
+	$(HOST_CC) $(DESK_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/diagnostics/intel_bdw_primary_flip.c -o $@
 
 test-display-present: build/tests/display-present-host$(HOST_EXE)
 	$<
@@ -5643,10 +5721,20 @@ test-intel-display-capture: build/tests/intel-display-capture$(HOST_EXE) build/t
 	build/tests/intel-display-capture$(HOST_EXE)
 	build/tests/intel-display-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_display_capture.py
-build/tests/intel-display-capture$(HOST_EXE): tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/include/srvros/intel_display_capture.h
+.PHONY: test-air71-home
+test-air71-home: build/tests/air71-home-capture$(HOST_EXE) build/tests/air71-desktop-capture$(HOST_EXE) build/tests/air72-desktop-boot$(HOST_EXE)
+	$(PYTHON) tools/test_air71_home.py $^
+build/tests/air71-home-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) $(INTEL_AIR71_HOME_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+.PHONY: test-air71-desktop-admission
+test-air71-desktop-admission: build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOST_EXE)
+	$(PYTHON) tools/test_air71_desktop_admission.py $^
+build/tests/air71-desktop-capture$(HOST_EXE): private CAPTURE_FLAGS := -DSRVROS_AIR71_DESKTOP_TRIAL
+build/tests/air71-desktop-capture$(HOST_EXE) build/tests/intel-display-capture$(HOST_EXE): kernel/src/drivers/pro121_display.h tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c kernel/include/srvros/intel_display_capture.h
 	mkdir -p $(dir $@)
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c -o $@
-build/tests/intel-display-probe$(HOST_EXE): kernel/src/drivers/intel_gt_wake.inc tools/test_intel_display_probe.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	$(HOST_CC) $(CAPTURE_FLAGS) -std=c11 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_capture.c kernel/src/drivers/intel_display_capture.c -o $@
+build/tests/intel-display-probe$(HOST_EXE): kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_backing.h kernel/src/drivers/pro121_display.h kernel/src/drivers/intel_gt_wake.inc tools/test_intel_display_probe.c kernel/src/intel_boot_claim.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p $(dir $@)
 	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_intel_display_probe.c kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/package_audit_core.c -o $@
 
@@ -5655,7 +5743,7 @@ test-core: test-intel-display-backing
 test-intel-display-backing: build/tests/intel-display-backing$(HOST_EXE) build/tests/intel-display-probe$(HOST_EXE)
 	build/tests/intel-display-backing$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_display_backing.py
-build/tests/intel-display-backing$(HOST_EXE): tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c kernel/include/srvros/intel_display_backing.h
+build/tests/intel-display-backing$(HOST_EXE): kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_fences.inc kernel/src/drivers/pro121_backing.h tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c kernel/include/srvros/intel_display_backing.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_intel_display_backing.c kernel/src/drivers/intel_display_backing.c -o $@
 # The session fixture includes display transaction implementation directly.
@@ -5742,9 +5830,9 @@ test-profile-desktop: test-portable-profiles test-preferences build/tests/profil
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -idirafter userspace/lib/include -I shared/include tools/test_profile_startup.c userspace/lib/src/desk_preferences.c -o build/tests/profile-startup-host$(HOST_EXE)
 	build/tests/profile-startup-host$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_profile_image.py -v
-build/tests/profile-image-driver$(HOST_EXE): tools/profile_image_driver.c tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/profile-image-driver$(HOST_EXE): tools/profile_image_driver.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	@mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/profile_image_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/profile_image_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
 .PHONY: test-scanout-lifetime
 test-core: test-scanout-lifetime
@@ -5774,7 +5862,12 @@ build/tests/guest-profile-host$(HOST_EXE): $(USER_PROFILE_C) userspace/lib/src/d
 
 .PHONY: test-haswell-backing
 test-core: test-haswell-backing
-test-haswell-backing: build/tests/hsw-backing$(HOST_EXE) build/tests/hsw-backing-adapter$(HOST_EXE)
+build/tests/air61-tiles$(HOST_EXE): tools/test_air61_tiles.c kernel/src/drivers/air61_tiles.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+test-haswell-backing: build/tests/hsw-backing$(HOST_EXE) build/tests/hsw-backing-adapter$(HOST_EXE) build/tests/air61-tiles$(HOST_EXE)
+	build/tests/air61-tiles$(HOST_EXE)
 	build/tests/hsw-backing$(HOST_EXE)
 	build/tests/hsw-backing-adapter$(HOST_EXE) > build/tests/hsw-backing-producer.log
 	build/tests/hsw-backing-adapter$(HOST_EXE) tilectl > build/tests/hsw-backing-producer-v2.log
@@ -5793,9 +5886,9 @@ test-haswell-backing: build/tests/hsw-backing$(HOST_EXE) build/tests/hsw-backing
 build/tests/hsw-backing$(HOST_EXE): tools/test_hsw_backing.c kernel/diagnostics/haswell_backing_core.c kernel/include/srvros/haswell_backing.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_hsw_backing.c kernel/diagnostics/haswell_backing_core.c -o $@
-build/tests/hsw-backing-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/hsw-backing-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
 .PHONY: test-profile-chooser
 test-profile-chooser: test-guest-profiles build/tests/profile-catalog-host$(HOST_EXE)
 	build/tests/profile-catalog-host$(HOST_EXE) $(CURDIR)/build/tests/guest-profile-host$(HOST_EXE)
@@ -5826,7 +5919,7 @@ build/tests/salvage-host$(HOST_EXE): tools/test_salvage.c userspace/lib/src/salv
 test-core: test-usb-retire-block
 test-usb-retire-block: build/tests/usb-retire-block$(HOST_EXE)
 	$<
-build/tests/usb-retire-block$(HOST_EXE): tools/test_usb_retire_block.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/usb-retire-block$(HOST_EXE): tools/test_usb_retire_block.c kernel/src/usb_media.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
 USER_SALVAGE := build/userspace/salvage.elf
@@ -5954,13 +6047,13 @@ test-core: test-signal-experimental-admission
 test-signal-experimental-admission:
 	$(PYTHON) tools/test_signal_experimental_admission.py --output build/tests/signal-experimental-admission
 
-build/tests/installation-inspect-driver$(HOST_EXE): tools/installation_inspect_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/installation-inspect-driver$(HOST_EXE): tools/installation_inspect_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_inspect_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_inspect_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
-build/tests/installation-export-driver$(HOST_EXE): tools/installation_export_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/installation-export-driver$(HOST_EXE): tools/installation_export_driver.c tools/installation_readonly_host.h kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_export_driver.c kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/installation_export_driver.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
 # Diagnostic helper injected only into disposable local-isolation test images.
 build/userspace/test_local_isolation.elf: tools/test_local_isolation.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
@@ -6098,6 +6191,28 @@ build/tests/profile-ui-host$(HOST_EXE): tools/test_profile_ui.c userspace/apps/d
 
 .PHONY: test-file-stream test-exfat-stream
 test-core: test-exfat-stream
+.PHONY: test-fat
+test-fat: build/tests/fat-host$(HOST_EXE)
+	$(PYTHON) tools/test_fat.py --driver $<
+build/tests/fat-host$(HOST_EXE): tools/test_fat.c tools/exfat_host_driver.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+
+.PHONY: test-fat-write
+test-fat-write: build/tests/fat-write-host$(HOST_EXE)
+	$(PYTHON) tools/test_fat_write.py --driver $<
+build/tests/fat-write-host$(HOST_EXE): tools/test_fat_write.c tools/exfat_host_driver.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/block_claim.c kernel/src/vfs.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+
+.PHONY: test-filesystem
+test-core: test-filesystem
+test-filesystem: build/tests/filesystem-host$(HOST_EXE)
+	$<
+build/tests/filesystem-host$(HOST_EXE): tools/test_filesystem.c kernel/src/fs/filesystem.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_FS_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/filesystem.c -Wl,--gc-sections -o $@
+
 test-file-stream: build/tests/file-stream-manager-host$(HOST_EXE) build/tests/file-stream-syscall-host$(HOST_EXE) build/tests/file-stream-process-host$(HOST_EXE) build/tests/file-stream-cleanup-host$(HOST_EXE)
 	build/tests/file-stream-manager-host$(HOST_EXE)
 	build/tests/file-stream-syscall-host$(HOST_EXE)
@@ -6713,9 +6828,9 @@ build/tests/vfs-metadata-restore-host$(HOST_EXE): tools/test_vfs_metadata_restor
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
 test-exfat-metadata-restore: build/tests/exfat-metadata-restore-host$(HOST_EXE)
 	$<
-build/tests/exfat-metadata-restore-host$(HOST_EXE): tools/test_exfat_metadata_restore.c tools/test_exfat_import.c tools/test_vfs_namespace.inc kernel/src/vfs.c kernel/src/fs/exfat.c kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
+build/tests/exfat-metadata-restore-host$(HOST_EXE): tools/test_exfat_metadata_restore.c tools/test_exfat_import.c tools/test_vfs_namespace.inc kernel/src/vfs.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/vfs_namespace.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -idirafter userspace/lib/include -std=c11 -O1 -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -idirafter userspace/lib/include -std=c11 -O1 -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
 
 
 .PHONY: test-mt76-stream5-probe test-mt76-net5-ready
@@ -6894,9 +7009,9 @@ test-exfat-link-batch: build/tests/exfat-link-batch-host$(HOST_EXE) build/tests/
 build/tests/exfat-link-batch-host$(HOST_EXE): tools/test_exfat_link_batch.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-unbatched-links-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_LINK_BATCH_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_LINK_BATCH_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
 .PHONY: test-exfat-inspection
 test-core: test-exfat-inspection
@@ -6913,9 +7028,9 @@ test-exfat-sidecar-equality: build/tests/exfat-sidecar-equality-host$(HOST_EXE) 
 build/tests/exfat-sidecar-equality-host$(HOST_EXE): tools/test_exfat_sidecar_equality.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc $(KERNEL_HEADERS)
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< -Wl,--gc-sections -o $@
-build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-sidecar-rewrite-driver$(HOST_EXE): tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_SIDECAR_EQUALITY_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -DSRVROS_EXFAT_SIDECAR_EQUALITY_OFF -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
 .PHONY: test-net-tcp-try test-http-exact
 test-core: test-net-tcp-try test-http-exact
@@ -7275,18 +7390,18 @@ test-exfat-io-stack:
 test-storage-compare: build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE) build/tests/storage-role-wire$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
 	build/tests/storage-role-wire$(HOST_EXE)
 	$(PYTHON) tools/test_storage_compare.py
-build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+build/tests/workspace-compare-host$(HOST_EXE) build/tests/workspace-compare-legacy$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) $(if $(findstring legacy,$@),-DSRVROS_EXFAT_LEGACY_ROLE_MODEL,) -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
+	$(HOST_CC) $(if $(findstring legacy,$@),-DSRVROS_EXFAT_LEGACY_ROLE_MODEL,) -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
 test-core: test-storage-compare
 
 .PHONY: test-exfat-sidecar-remount
 test-core: test-exfat-sidecar-remount
 test-exfat-sidecar-remount: build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE) build/tests/exfat-driver$(HOST_EXE)
 	$(PYTHON) tools/test_exfat_sidecar_remount.py --driver build/tests/exfat-sidecar-remount$(HOST_EXE) --baseline build/tests/exfat-sidecar-legacy-order$(HOST_EXE)
-build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE): tools/test_exfat_sidecar_remount.c tools/exfat_host_driver.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
+build/tests/exfat-sidecar-remount$(HOST_EXE) build/tests/exfat-sidecar-legacy-order$(HOST_EXE): tools/test_exfat_sidecar_remount.c tools/exfat_host_driver.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c kernel/src/autotest_storage.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) $(if $(findstring legacy-order,$@),-DSRVROS_EXFAT_SIDECAR_ORDER_OFF,) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
+	$(HOST_CC) $(if $(findstring legacy-order,$@),-DSRVROS_EXFAT_SIDECAR_ORDER_OFF,) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< kernel/src/fs/exfat.c $(FS_CORE) kernel/src/vfs.c kernel/src/autotest_storage.c -Wl,--gc-sections -o $@
 
 build/tests/storage-role-wire$(HOST_EXE): tools/test_storage_role_wire.c kernel/src/storage_compare.inc kernel/src/workspace.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
@@ -7303,9 +7418,9 @@ test-wifi-encrypted5-log: build/tests/xhci-http-reconnect5-host$(HOST_EXE)
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_encrypted5_log.py
 
 # Sidecar update comparison keeps the original full-scan build as a host control.
-build/tests/workspace-compare-directory-old$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
+build/tests/workspace-compare-directory-old$(HOST_EXE): tools/workspace_compare_host.c tools/storage_compare_host.h kernel/src/storage_compare.inc kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/usb_storage.c kernel/src/fs/exfat.c $(FS_CORE) $(FS_HEADERS) kernel/src/fs/sidecar_audit.inc kernel/src/fs/exfat_stream.inc kernel/src/vfs.c $(KERNEL_HEADERS)
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_EXFAT_SIDECAR_DIRECTORY_OFF -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_EXFAT_SIDECAR_DIRECTORY_OFF -D_POSIX_C_SOURCE=200809L -DSRVROS_WORKSPACE_HOST_TEST -DSRVROS_STORAGE_COMPARE_HOST_TEST -DSRVROS_EXFAT_HOST_TEST -DSRVROS_USB_STORAGE_HOST_TEST -DSRVROS_BLOCK_HOST_TEST -DSRVROS_BLOCK_CLAIM_HOST_TEST -include tools/storage_compare_host.h -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include tools/workspace_compare_host.c kernel/src/workspace.c kernel/src/block.c kernel/src/block_claim.c kernel/src/fs/exfat.c $(FS_CORE) kernel/src/drivers/usb_storage.c kernel/src/vfs.c -Wl,--gc-sections -o $@
 
 .PHONY: test-sidecar-cost
 test-core: test-sidecar-cost
@@ -7536,7 +7651,7 @@ test-intel-peer-dma-q35: build/tests/intel-peer-dma-tables$(HOST_EXE) build/test
 	$(PYTHON) tools/test_intel_peer_dma_q35.py $^
 test-intel-peer-pci-hold: build/tests/intel-peer-pci-hold$(HOST_EXE)
 	$<
-build/tests/intel-peer-pci-hold$(HOST_EXE): tools/test_intel_peer_pci_hold.c kernel/diagnostics/intel_peer_pci_hold.c kernel/include/srvros/intel_peer_pci_hold.h tools/intel_air_pci_fixture.inc
+build/tests/intel-peer-pci-hold$(HOST_EXE): tools/test_intel_peer_pci_hold.c kernel/src/drivers/intel_air71_peers.inc kernel/diagnostics/intel_peer_pci_hold.c kernel/include/srvros/intel_peer_pci_hold.h tools/intel_air_pci_fixture.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 
@@ -7646,7 +7761,7 @@ build/tests/intel-gt-firmware$(HOST_EXE): tools/test_intel_gt_firmware.c kernel/
 INTEL_WAKE_BASE := $(filter-out build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/limine_requests.c.o,$(KERNEL_OBJ))
 build/intel-wake/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_WAKE -DSRVROS_INTEL_WAKE_TRIAL -c $< -o $@
 build/intel-wake/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -c $< -o $@
@@ -7663,17 +7778,17 @@ build/tests/intel-gt-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/driv
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/tests/intel-wake-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_WAKE -DSRVROS_INTEL_WAKE_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/diagnostics/package_audit_core.c -o $@
 
 # Engine pages and reads are linked only into the explicit census ELF.
 build/intel-engines/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_ENGINES -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -c $< -o $@
 build/intel-engines/srvros.elf: build/intel-engines/probe.o build/intel-wake/requests.o $(INTEL_WAKE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) build/intel-engines/probe.o build/intel-wake/requests.o $(INTEL_WAKE_BASE) -o $@
 build/tests/intel-engine-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_ENGINES -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/diagnostics/package_audit_core.c -o $@
 
 
 .PHONY: test-intel-engines
@@ -7683,12 +7798,12 @@ test-intel-engines: build/tests/intel-engine-adapter$(HOST_EXE) build/tests/inte
 
 build/intel-blitter/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_blitter_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_BLITTER -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -c $< -o $@
 build/intel-blitter/srvros.elf: build/intel-blitter/probe.o build/intel-wake/requests.o $(INTEL_WAKE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) build/intel-blitter/probe.o build/intel-wake/requests.o $(INTEL_WAKE_BASE) -o $@
 build/tests/intel-blitter-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_blitter.c kernel/src/drivers/intel_blitter_trial.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_blitter.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_BLITTER -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_blitter.c kernel/diagnostics/package_audit_core.c -o $@
 
 .PHONY: test-intel-blitter
 test-core: test-intel-blitter
@@ -7721,18 +7836,23 @@ test-intel-hda: build/tests/intel-hda-core$(HOST_EXE) build/tests/intel-hda-adap
 # Separate cooperative display-HDA requester image. No GT/BCS writers or AML.
 build/intel-hda-owner/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_hda_owner_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_HDA_OWNER -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_HDA_OWNER -c $< -o $@
 build/intel-hda-owner/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_HDA_OWNER -c $< -o $@
-build/intel-hda-owner/srvros.elf: build/intel-hda-owner/probe.o build/intel-hda-owner/requests.o $(INTEL_WAKE_BASE) kernel/linker.ld
-	$(LD) $(LDFLAGS) build/intel-hda-owner/probe.o build/intel-hda-owner/requests.o $(INTEL_WAKE_BASE) -o $@
+# Keep the Air7,1 command16 trial out of all other HDA owner images.
+build/intel-hda-owner/owner.o: kernel/src/drivers/intel_hda_owner.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_HDA_OWNER -c $< -o $@
+HDA_OWNER_BASE := $(filter-out build/kernel/src/drivers/intel_hda_owner.c.o,$(INTEL_WAKE_BASE))
+build/intel-hda-owner/srvros.elf: build/intel-hda-owner/probe.o build/intel-hda-owner/requests.o build/intel-hda-owner/owner.o $(HDA_OWNER_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) build/intel-hda-owner/probe.o build/intel-hda-owner/requests.o build/intel-hda-owner/owner.o $(HDA_OWNER_BASE) -o $@
 build/tests/intel-hda-owner-core$(HOST_EXE): tools/test_intel_hda_owner.c kernel/src/drivers/intel_hda_owner.c kernel/src/drivers/intel_display_hda.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_hda_owner.c kernel/src/drivers/intel_display_hda.c -o $@
 build/tests/intel-hda-owner-adapter$(HOST_EXE): tools/test_intel_hda_owner_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_hda_owner_trial.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_HDA_OWNER -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_HDA_OWNER -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c kernel/diagnostics/package_audit_core.c -o $@
 .PHONY: test-intel-hda-owner
 test-core: test-intel-hda-owner
 test-intel-hda-owner: build/tests/intel-hda-owner-core$(HOST_EXE) build/tests/intel-hda-owner-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
@@ -7745,15 +7865,15 @@ build/tests/intel-hda-lease-core$(HOST_EXE): tools/test_intel_hda_lease.c tools/
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_hda_owner.c kernel/src/drivers/intel_display_hda.c -o $@
 build/intel-hda-lease/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_hda_owner_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -c $< -o $@
 build/intel-hda-lease/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_HDA_LEASE -c $< -o $@
-build/intel-hda-lease/srvros.elf: build/intel-hda-lease/probe.o build/intel-hda-lease/requests.o $(INTEL_WAKE_BASE) kernel/linker.ld
-	$(LD) $(LDFLAGS) build/intel-hda-lease/probe.o build/intel-hda-lease/requests.o $(INTEL_WAKE_BASE) -o $@
+build/intel-hda-lease/srvros.elf: build/intel-hda-lease/probe.o build/intel-hda-lease/requests.o build/intel-hda-owner/owner.o $(HDA_OWNER_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) build/intel-hda-lease/probe.o build/intel-hda-lease/requests.o build/intel-hda-owner/owner.o $(HDA_OWNER_BASE) -o $@
 build/tests/intel-hda-lease-adapter$(HOST_EXE): tools/test_intel_hda_owner_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_hda_owner_trial.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c kernel/diagnostics/package_audit_core.c -o $@
 .PHONY: test-intel-hda-lease
 test-core: test-intel-hda-lease
 test-intel-hda-lease: build/tests/intel-hda-lease-core$(HOST_EXE) build/tests/intel-hda-lease-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
@@ -7761,15 +7881,15 @@ test-intel-hda-lease: build/tests/intel-hda-lease-core$(HOST_EXE) build/tests/in
 
 build/intel-readers/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_hda_owner_trial.inc kernel/src/drivers/intel_reader_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -DSRVROS_INTEL_READER_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -DSRVROS_INTEL_READER_TRIAL -c $< -o $@
 build/intel-readers/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_HDA_LEASE -DSRVROS_INTEL_READER_TRIAL -c $< -o $@
-build/intel-readers/srvros.elf: build/intel-readers/probe.o build/intel-readers/requests.o $(INTEL_WAKE_BASE) kernel/linker.ld
-	$(LD) $(LDFLAGS) build/intel-readers/probe.o build/intel-readers/requests.o $(INTEL_WAKE_BASE) -o $@
+build/intel-readers/srvros.elf: build/intel-readers/probe.o build/intel-readers/requests.o build/intel-hda-owner/owner.o $(HDA_OWNER_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) build/intel-readers/probe.o build/intel-readers/requests.o build/intel-hda-owner/owner.o $(HDA_OWNER_BASE) -o $@
 build/tests/intel-readers-adapter$(HOST_EXE): tools/test_intel_hda_owner_adapter.c kernel/src/drivers/intel_reader_audit.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_hda_owner_trial.inc kernel/src/drivers/intel_reader_trial.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -DSRVROS_INTEL_READER_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c kernel/src/drivers/intel_reader_audit.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_HDA_OWNER -DSRVROS_INTEL_HDA_LEASE -DSRVROS_INTEL_READER_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c kernel/src/drivers/intel_reader_audit.c kernel/diagnostics/package_audit_core.c -o $@
 .PHONY: test-intel-readers
 test-core: test-intel-readers
 test-intel-readers: build/tests/intel-readers-core$(HOST_EXE) build/tests/intel-readers-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
@@ -7781,11 +7901,11 @@ build/tests/intel-readers-core$(HOST_EXE): tools/test_intel_readers.c kernel/src
 
 build/tests/intel-completion-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_COMPLETION -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/diagnostics/package_audit_core.c -o $@
 
 build/intel-completion/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_COMPLETION -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -c $< -o $@
 build/intel-completion/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_COMPLETION_TRIAL -c $< -o $@
@@ -7804,7 +7924,7 @@ test-intel-completion: build/tests/intel-completion-core$(HOST_EXE) build/tests/
 # Separate BDW BCS request/ready/cancel image; no GDRST/reset/TLB/cache writer.
 build/intel-reset-ready/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_reset_ready_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_RESET_READY_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_RESET_READY -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_RESET_READY_TRIAL -c $< -o $@
 build/intel-reset-ready/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_RESET_READY_TRIAL -c $< -o $@
@@ -7815,7 +7935,7 @@ build/tests/intel-reset-ready-core$(HOST_EXE): tools/test_intel_reset_ready.c ke
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_reset_ready.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c -o $@
 build/tests/intel-reset-ready-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_reset_ready_trial.inc kernel/src/drivers/intel_reset_ready.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_RESET_READY_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reset_ready.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_RESET_READY -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_RESET_READY_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reset_ready.c kernel/diagnostics/package_audit_core.c -o $@
 .PHONY: test-intel-reset-ready
 test-core: test-intel-reset-ready
 test-intel-reset-ready: build/tests/intel-reset-ready-core$(HOST_EXE) build/tests/intel-reset-ready-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
@@ -7855,12 +7975,12 @@ test-intel-bcs-native: build/tests/intel-bcs-adapter$(HOST_EXE) build/tests/inte
 
 build/intel-shutdown/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_blitter_trial.inc kernel/src/drivers/intel_shutdown_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -DSRVROS_INTEL_SHUTDOWN_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_SHUTDOWN -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -DSRVROS_INTEL_SHUTDOWN_TRIAL -c $< -o $@
 build/intel-shutdown/srvros.elf: build/intel-shutdown/probe.o build/intel-shutdown/requests.o $(INTEL_WAKE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) build/intel-shutdown/probe.o build/intel-shutdown/requests.o $(INTEL_WAKE_BASE) -o $@
 build/tests/intel-shutdown-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_blitter.c kernel/src/drivers/intel_blitter_trial.inc kernel/src/drivers/intel_shutdown_trial.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -DSRVROS_INTEL_SHUTDOWN_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_blitter.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_SHUTDOWN -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_BLITTER_TRIAL -DSRVROS_INTEL_SHUTDOWN_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_blitter.c kernel/diagnostics/package_audit_core.c -o $@
 
 .PHONY: test-intel-shutdown
 test-core: test-intel-shutdown
@@ -7874,7 +7994,7 @@ build/intel-shutdown/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PR
 # Separate fresh already-disabled shutdown/reset image; old reset recipe is unchanged.
 build/intel-bcs-shutdown/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_bcs_trial.inc kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_reset_ready_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_BCS_RESET_TRIAL -DSRVROS_INTEL_BCS_SHUTDOWN_TRIAL -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_BCS_RESET -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_BCS_RESET_TRIAL -DSRVROS_INTEL_BCS_SHUTDOWN_TRIAL -c $< -o $@
 build/intel-bcs-shutdown/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_BCS_SHUTDOWN_TRIAL -c $< -o $@
@@ -7882,7 +8002,7 @@ build/intel-bcs-shutdown/srvros.elf: build/intel-bcs-shutdown/probe.o build/inte
 	$(LD) $(LDFLAGS) build/intel-bcs-shutdown/probe.o build/intel-bcs-shutdown/requests.o build/intel-bcs-reset/core.o $(INTEL_WAKE_BASE) -o $@
 build/tests/intel-bcs-shutdown-adapter$(HOST_EXE): tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/intel*.c) kernel/diagnostics/intel_bcs_reset.c kernel/diagnostics/package_audit_core.c $(KERNEL_HEADERS) kernel/src/drivers/intel_bcs_trial.inc kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_reset_ready_trial.inc $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_BCS_RESET_TRIAL -DSRVROS_INTEL_BCS_SHUTDOWN_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reset_ready.c kernel/diagnostics/intel_bcs_reset.c kernel/src/drivers/intel_blitter.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_BCS_RESET -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_BCS_RESET_TRIAL -DSRVROS_INTEL_BCS_SHUTDOWN_TRIAL -std=c11 -O2 -Wall -Wextra -Werror -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reset_ready.c kernel/diagnostics/intel_bcs_reset.c kernel/src/drivers/intel_blitter.c kernel/diagnostics/package_audit_core.c -o $@
 .PHONY: test-intel-bcs-shutdown
 test-core: test-intel-bcs-shutdown
 test-intel-bcs-shutdown: build/tests/intel-completion-core$(HOST_EXE) build/tests/intel-bcs-reset$(HOST_EXE) build/tests/intel-bcs-shutdown-adapter$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
@@ -7892,7 +8012,7 @@ test-intel-bcs-shutdown: build/tests/intel-completion-core$(HOST_EXE) build/test
 # requester alias is writable; no reset/engine/PTE writer is linked.
 build/intel-takeover/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_TAKEOVER -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -c $< -o $@
 build/intel-takeover/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -c $< -o $@
@@ -7901,7 +8021,7 @@ build/intel-takeover/srvros.elf: build/intel-takeover/probe.o build/intel-takeov
 
 build/tests/intel-takeover-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_TAKEOVER -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/diagnostics/package_audit_core.c -o $@
 
 build/tests/intel-takeover-core$(HOST_EXE): tools/test_intel_takeover.c tools/test_intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -7921,7 +8041,7 @@ test-intel-engine-prepare: build/tests/intel-engine-prepare-core$(HOST_EXE) buil
 
 build/intel-engine-prepare/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_ENGINE_PREPARE -DSRVROS_INTEL_PREPARE_GAM -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_PREPARE -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_ENGINE_PREPARE -DSRVROS_INTEL_PREPARE_GAM -c $< -o $@
 build/intel-engine-prepare/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_ENGINE_PREPARE -c $< -o $@
@@ -7930,7 +8050,7 @@ build/intel-engine-prepare/srvros.elf: build/intel-engine-prepare/probe.o build/
 
 build/tests/intel-engine-prepare-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_ENGINE_PREPARE -DSRVROS_INTEL_PREPARE_GAM -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_PREPARE -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_ENGINE_PREPARE -DSRVROS_INTEL_PREPARE_GAM -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/diagnostics/package_audit_core.c -o $@
 
 # Host fixtures include these driver fragments directly; keep incremental
 # validation tied to the report/provider source actually being exercised.
@@ -7943,7 +8063,7 @@ build/tests/intel-requester-core$(HOST_EXE): tools/test_intel_requester.c tools/
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_pci_requester.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c -o $@
 build/intel-requester/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_requester_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_REQUESTER_AUDIT -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_REQUESTER -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_REQUESTER_AUDIT -c $< -o $@
 build/intel-requester/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_REQUESTER_AUDIT -c $< -o $@
@@ -7952,7 +8072,7 @@ build/intel-requester/srvros.elf: build/intel-requester/probe.o build/intel-requ
 
 build/tests/intel-requester-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/src/drivers/intel_pci_requester.c
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_REQUESTER_AUDIT -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_REQUESTER -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_REQUESTER_AUDIT -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/package_audit_core.c -o $@
 
 
 build/tests/intel-requester-adapter$(HOST_EXE): kernel/src/drivers/intel_requester_trial.inc kernel/src/drivers/intel_takeover_trial.inc
@@ -7982,7 +8102,7 @@ test-intel-pci-held: build/tests/intel-pci-held$(HOST_EXE)
 # Isolated read-only PCI capture inside maintained engine preparation.
 build/intel-held-requester/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_HELD -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -c $< -o $@
 build/intel-held-requester/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -c $< -o $@
@@ -7991,7 +8111,7 @@ build/intel-held-requester/srvros.elf: build/intel-held-requester/probe.o build/
 
 build/tests/intel-held-requester-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_HELD -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/package_audit_core.c -o $@
 
 build/tests/intel-held-requester-adapter$(HOST_EXE): kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_takeover_trial.inc
 .PHONY: test-intel-held-requester
@@ -8077,7 +8197,7 @@ test-intel-memory: build/tests/intel-memory-trial$(HOST_EXE)
 # Separate BCS8 writer while the original five-engine preparation stays live.
 .PHONY: test-intel-held-interval
 test-core: test-intel-held-interval
-test-intel-held-interval: build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-held-interval$(HOST_EXE) build/tests/boot-held-interval$(HOST_EXE) build/tests/intel-held-interval-adapter$(HOST_EXE) build/tests/intel-held-reset-adapter$(HOST_EXE)
+test-intel-held-interval: build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-held-interval$(HOST_EXE) build/tests/boot-held-interval$(HOST_EXE) build/tests/intel-held-interval-adapter$(HOST_EXE) build/tests/intel-held-reset-adapter$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_held_interval.py
 	$(PYTHON) -m unittest discover -s tools -p test_intel_held_interval_adapter.py
 	build/tests/boot-held-interval$(HOST_EXE)
@@ -8097,7 +8217,7 @@ build/intel-held-reset/main.o: kernel/src/main.c kernel/src/boot_system_init.inc
 	$(CC) $(CFLAGS) $(INTEL_HELD_RESET_FLAGS) -c $< -o $@
 build/intel-held-reset/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_engine_held_reset_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(INTEL_HELD_RESET_FLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_HELD_RESET $(INTEL_HELD_RESET_FLAGS) -c $< -o $@
 build/intel-held-reset/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_HELD_RESET_FLAGS) -c $< -o $@
@@ -8117,7 +8237,7 @@ build/intel-held-interval/main.o: kernel/src/main.c kernel/src/boot_system_init.
 	$(CC) $(CFLAGS) $(INTEL_HELD_INTERVAL_FLAGS) -c $< -o $@
 build/intel-held-interval/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_engine_held_reset_trial.inc kernel/src/drivers/intel_held_interval_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(INTEL_HELD_INTERVAL_FLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_INTERVAL $(INTEL_HELD_INTERVAL_FLAGS) -c $< -o $@
 build/intel-held-interval/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_HELD_INTERVAL_FLAGS) -c $< -o $@
@@ -8144,19 +8264,19 @@ build/tests/intel-engine-held-reset$(HOST_EXE): tools/test_intel_engine_held_res
 	$(HOST_CC) -DSRVROS_INTEL_PREPARE_RESET -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/diagnostics/intel_engine_held_reset.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c -o $@
 build/tests/intel-held-reset-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_HELD_RESET -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/package_audit_core.c -o $@
 
 build/tests/intel-held-reset-adapter$(HOST_EXE): kernel/src/drivers/intel_engine_held_reset_trial.inc kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_takeover_trial.inc
 build/tests/intel-held-interval-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_INTERVAL -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/package_audit_core.c -o $@
 
 build/tests/intel-held-interval-adapter$(HOST_EXE): kernel/src/drivers/intel_engine_held_reset_trial.inc kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_takeover_trial.inc
 build/tests/intel-held-interval-adapter$(HOST_EXE): kernel/src/drivers/intel_held_interval_trial.inc
 
 .PHONY: test-intel-held-reset
 test-core: test-intel-held-reset
-test-intel-held-reset: build/tests/intel-engine-held-reset$(HOST_EXE) build/tests/intel-held-reset-adapter$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE)
+test-intel-held-reset: build/tests/intel-engine-held-reset$(HOST_EXE) build/tests/intel-held-reset-adapter$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE)
 	build/tests/intel-held-reset-adapter$(HOST_EXE) --range-endpoint
 	$(PYTHON) -m unittest discover -s tools -p test_intel_engine_held_reset.py
 	$(PYTHON) -m unittest discover -s tools -p test_intel_held_reset_adapter.py
@@ -8189,7 +8309,7 @@ build/intel-rehold/main.o: kernel/src/main.c kernel/src/boot_system_init.inc $(Z
 	$(CC) $(CFLAGS) $(INTEL_REHOLD_FLAGS) -c $< -o $@
 build/intel-rehold/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_engine_rehold_trial.inc kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_engine_held_reset_trial.inc kernel/src/drivers/intel_held_interval_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(INTEL_REHOLD_FLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_REHOLD $(INTEL_REHOLD_FLAGS) -c $< -o $@
 build/intel-rehold/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_REHOLD_FLAGS) -c $< -o $@
@@ -8205,7 +8325,7 @@ build/intel-rehold/srvros.elf: build/intel-rehold/rehold.o build/intel-rehold/ma
 
 build/tests/intel-rehold-adapter$(HOST_EXE): tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_REHOLD -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/diagnostics/package_audit_core.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_REHOLD -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_REHOLD -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/diagnostics/package_audit_core.c -o $@
 
 build/tests/intel-rehold-adapter$(HOST_EXE): kernel/src/drivers/intel_engine_rehold_trial.inc kernel/src/drivers/intel_held_interval_trial.inc kernel/src/drivers/intel_engine_held_reset_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc
 
@@ -8213,7 +8333,7 @@ build/tests/boot-rehold$(HOST_EXE): tools/test_boot_rehold.c tools/test_boot_sys
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_REHOLD -Ikernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 .PHONY: test-intel-rehold
-test-intel-rehold: test-intel-engine-rehold build/tests/intel-rehold-adapter$(HOST_EXE) build/tests/intel-held-interval-adapter$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE) build/tests/boot-rehold$(HOST_EXE)
+test-intel-rehold: test-intel-engine-rehold build/tests/intel-rehold-adapter$(HOST_EXE) build/tests/intel-held-interval-adapter$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE) build/tests/boot-rehold$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE) build/tests/intel-cache-probe$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_rehold_adapter.py
 	build/tests/boot-rehold$(HOST_EXE)
 test-core: test-intel-rehold
@@ -8260,7 +8380,7 @@ build/intel-joint/main.o: kernel/src/main.c kernel/src/boot_system_init.inc $(ZI
 	$(CC) $(CFLAGS) $(INTEL_JOINT_FLAGS) -c $< -o $@
 build/intel-joint/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_joint_trial.inc kernel/src/drivers/intel_hda_observer.inc kernel/src/drivers/intel_engine_rehold_trial.inc kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_takeover_trial.inc kernel/src/drivers/intel_engine_prepare_trial.inc kernel/src/drivers/intel_pci_held_trial.inc kernel/src/drivers/intel_engine_held_reset_trial.inc kernel/src/drivers/intel_held_interval_trial.inc kernel/src/drivers/intel_completion_trial.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(INTEL_JOINT_FLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_JOINT $(INTEL_JOINT_FLAGS) -c $< -o $@
 build/intel-joint/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_JOINT_FLAGS) -c $< -o $@
@@ -8280,13 +8400,13 @@ build/intel-joint/page.o: kernel/diagnostics/intel_bdw_ggtt.c $(ZIG) $(KERNEL_HE
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/intel-joint/srvros.elf: build/intel-joint/page.o build/intel-joint/claim.o build/intel-joint/joint.o build/intel-joint/rehold.o build/intel-joint/main.o build/intel-joint/probe.o build/intel-joint/requests.o build/intel-joint/interval.o build/intel-held-reset/prepare.o build/intel-held-reset/reset.o $(INTEL_HELD_RESET_BASE) kernel/linker.ld
+build/intel-joint/srvros.elf: build/intel-joint/page.o build/intel-joint/claim.o build/intel-joint/joint.o build/intel-joint/rehold.o build/intel-joint/main.o build/intel-joint/probe.o build/intel-joint/requests.o build/intel-joint/interval.o build/intel-held-reset/prepare.o build/intel-held-reset/reset.o build/intel-hda-owner/owner.o $(filter-out build/kernel/src/drivers/intel_hda_owner.c.o,$(INTEL_HELD_RESET_BASE)) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 
 
 build/tests/intel-joint-adapter$(HOST_EXE): tools/test_intel_joint_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/src/drivers/intel_joint_trial.inc kernel/diagnostics/intel_bdw_ggtt.c kernel/diagnostics/intel_interval_claim.c kernel/diagnostics/intel_hda_gpu.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_JOINT -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_REHOLD -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/intel_bdw_ggtt.c kernel/diagnostics/intel_interval_claim.c kernel/diagnostics/intel_hda_gpu.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_JOINT -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_JOINT -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_REHOLD -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/intel_bdw_ggtt.c kernel/diagnostics/intel_interval_claim.c kernel/diagnostics/intel_hda_gpu.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c -o $@
 
 build/tests/boot-joint$(HOST_EXE): tools/test_boot_rehold.c tools/test_boot_system_init.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -8294,7 +8414,7 @@ build/tests/boot-joint$(HOST_EXE): tools/test_boot_rehold.c tools/test_boot_syst
 
 .PHONY: test-intel-joint
 test-core: test-intel-joint
-test-intel-joint: build/tests/intel-joint-adapter$(HOST_EXE) build/tests/boot-joint$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE)
+test-intel-joint: build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE) build/tests/intel-joint-adapter$(HOST_EXE) build/tests/boot-joint$(HOST_EXE) build/tests/intel-gt-boot$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_joint.py
 	build/tests/boot-joint$(HOST_EXE)
 
@@ -8310,7 +8430,7 @@ test-intel-gpu-hold: build/tests/intel-gpu-hold$(HOST_EXE)
 
 build/tests/intel-gpu-hold-adapter$(HOST_EXE): tools/test_intel_gpu_hold_adapter.c tools/test_intel_joint_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gt_wake.inc kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_trial.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/src/drivers/intel_gpu_hold_trial.inc kernel/src/drivers/intel_joint_trial.inc kernel/diagnostics/intel_bdw_ggtt.c kernel/diagnostics/intel_gpu_requester_hold.c kernel/diagnostics/intel_interval_claim.c kernel/diagnostics/intel_hda_gpu.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) -DSRVROS_INTEL_GPU_HOLD -DSRVROS_INTEL_JOINT -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_REHOLD -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/intel_bdw_ggtt.c kernel/diagnostics/intel_gpu_requester_hold.c kernel/diagnostics/intel_interval_claim.c kernel/diagnostics/intel_hda_gpu.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c -o $@
+	$(HOST_CC) -DSRVROS_AIR71_JOINT -DSRVROS_AIR71_GPU_HOLD -DSRVROS_AIR71_HDA_OWNER -DSRVROS_INTEL_GPU_HOLD -DSRVROS_INTEL_JOINT -DSRVROS_INTEL_WAKE_TRIAL -DSRVROS_INTEL_ENGINE_TRIAL -DSRVROS_INTEL_COMPLETION_TRIAL -DSRVROS_INTEL_TAKEOVER_PREFLIGHT -DSRVROS_INTEL_PREPARE_RESET -DSRVROS_INTEL_HELD_INTERVAL -DSRVROS_INTEL_REHOLD -DSRVROS_INTEL_HELD_REQUESTER -DSRVROS_INTEL_ENGINE_PREPARE -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/intel_display_capture.c kernel/src/drivers/intel_display_backing.c kernel/src/drivers/intel_dma_observe.c kernel/src/drivers/intel_ggtt_window.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_takeover_preflight.c kernel/src/drivers/intel_engine_prepare.c kernel/src/drivers/intel_pci_held.c kernel/src/drivers/intel_pci_requester.c kernel/diagnostics/intel_engine_held_reset.c kernel/diagnostics/intel_held_interval.c kernel/diagnostics/intel_engine_rehold.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/intel_bdw_ggtt.c kernel/diagnostics/intel_gpu_requester_hold.c kernel/diagnostics/intel_interval_claim.c kernel/diagnostics/intel_hda_gpu.c kernel/src/drivers/intel_display_hda.c kernel/src/drivers/intel_hda_owner.c -o $@
 
 
 INTEL_GPU_HOLD_FLAGS := $(INTEL_JOINT_FLAGS) -DSRVROS_INTEL_GPU_HOLD
@@ -8319,18 +8439,18 @@ build/intel-gpu-hold/main.o: kernel/src/main.c kernel/src/boot_system_init.inc $
 	$(CC) $(CFLAGS) $(INTEL_GPU_HOLD_FLAGS) -c $< -o $@
 build/intel-gpu-hold/probe.o: kernel/src/drivers/intel_display_probe.c kernel/src/drivers/intel_gpu_hold_trial.inc $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(INTEL_GPU_HOLD_FLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_JOINT -DSRVROS_AIR71_GPU_HOLD $(INTEL_GPU_HOLD_FLAGS) -c $< -o $@
 build/intel-gpu-hold/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_GPU_HOLD_FLAGS) -c $< -o $@
 build/intel-gpu-hold/hold.o: kernel/diagnostics/intel_gpu_requester_hold.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
-build/intel-gpu-hold/srvros.elf: build/intel-gpu-hold/main.o build/intel-gpu-hold/probe.o build/intel-gpu-hold/requests.o build/intel-gpu-hold/hold.o build/intel-joint/page.o build/intel-joint/claim.o build/intel-joint/joint.o build/intel-joint/rehold.o build/intel-joint/interval.o build/intel-held-reset/prepare.o build/intel-held-reset/reset.o $(INTEL_HELD_RESET_BASE) kernel/linker.ld
+build/intel-gpu-hold/srvros.elf: build/intel-gpu-hold/main.o build/intel-gpu-hold/probe.o build/intel-gpu-hold/requests.o build/intel-gpu-hold/hold.o build/intel-joint/page.o build/intel-joint/claim.o build/intel-joint/joint.o build/intel-joint/rehold.o build/intel-joint/interval.o build/intel-held-reset/prepare.o build/intel-held-reset/reset.o build/intel-hda-owner/owner.o $(filter-out build/kernel/src/drivers/intel_hda_owner.c.o,$(INTEL_HELD_RESET_BASE)) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 .PHONY: test-intel-gpu-hold-adapter
 test-core: test-intel-gpu-hold-adapter
-test-intel-gpu-hold-adapter: build/tests/intel-gpu-hold-adapter$(HOST_EXE) build/tests/boot-gpu-hold$(HOST_EXE)
+test-intel-gpu-hold-adapter: build/tests/intel-cache-probe$(HOST_EXE) build/tests/intel-handoff-probe$(HOST_EXE) build/tests/intel-gpu-hold-adapter$(HOST_EXE) build/tests/boot-gpu-hold$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_intel_gpu_hold_adapter.py
 	build/tests/boot-gpu-hold$(HOST_EXE)
 
@@ -8433,15 +8553,15 @@ build/intel-ring-entry/main.o: kernel/src/main.c kernel/src/boot_system_init.inc
 	$(CC) $(CFLAGS) $(INTEL_RING_ENTRY_FLAGS) -c $< -o $@
 build/intel-ring-entry/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(INTEL_RING_ENTRY_FLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_RING_ENTRY $(INTEL_RING_ENTRY_FLAGS) -c $< -o $@
 build/intel-ring-entry/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INTEL_RING_ENTRY_FLAGS) -c $< -o $@
-build/intel-ring-entry/srvros.elf: build/intel-ring-entry/main.o build/intel-ring-entry/probe.o build/intel-ring-entry/requests.o build/intel-ring-transition/transition.o build/intel-joint/joint.o $(filter-out build/kernel/src/main.c.o,$(INTEL_WAKE_BASE)) kernel/linker.ld
+build/intel-ring-entry/srvros.elf: build/intel-ring-entry/main.o build/intel-ring-entry/probe.o build/intel-ring-entry/requests.o build/intel-ring-transition/transition.o build/intel-joint/joint.o build/intel-hda-owner/owner.o $(filter-out build/kernel/src/main.c.o,$(HDA_OWNER_BASE)) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/tests/intel-ring-entry-adapter$(HOST_EXE): tools/test_intel_ring_transition_adapter.c tools/test_intel_display_probe.c kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
-	$(HOST_CC) $(INTEL_RING_ENTRY_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(INTEL_RING_TRANSITION_HOST_SOURCES) -o $@
+	$(HOST_CC) -DSRVROS_AIR71_RING_ENTRY -DSRVROS_AIR71_HDA_OWNER $(INTEL_RING_ENTRY_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(INTEL_RING_TRANSITION_HOST_SOURCES) -o $@
 build/tests/boot-ring-entry$(HOST_EXE): tools/test_boot_ring_entry.c tools/test_boot_system_init.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_RING_ENTRY_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
@@ -9499,7 +9619,7 @@ INTEL_GT_MEMORY_OWNER := build/intel-gt-memory/requests.o build/intel-gt-memory/
 INTEL_GT_MEMORY_BASE := build/intel-gt-memory/log-ring.o build/intel-gt-memory/log-save.o build/kernel/src/drivers/intel_pci_requester.c.o build/intel-ring-transition/transition.o $(filter-out $(INTEL_GT_MEMORY_EXCLUDE),$(INTEL_WAKE_BASE))
 build/intel-gt-memory/srvros.elf: $(INTEL_GT_MEMORY_HEAD) build/intel-gt-memory/probe.o $(INTEL_GT_MEMORY_OWNER) build/intel-gt-memory/boot.o $(INTEL_GT_MEMORY_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
-build/tests/intel-gt-memory-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/test_intel_gt_memory_model.inc kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(KERNEL_HEADERS)
+build/tests/intel-gt-memory-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/intel_air_scanout_fixture.inc tools/test_intel_gt_memory_model.inc kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(INTEL_GT_MEMORY_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c -o $@
 build/tests/intel-gt-memory-boot$(HOST_EXE): tools/test_intel_gt_boot.c kernel/src/drivers/intel_gt_boot.c $(KERNEL_HEADERS)
@@ -9591,36 +9711,75 @@ build/tests/air72-desktop-boot$(HOST_EXE) build/tests/intel-gt-desktop-boot$(HOS
 	$(HOST_CC) $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP $(HOME_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/src/drivers/intel_gt_boot.c -o $@
 build/air72-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP
 build/intel-gt-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP
-build/intel-gt-ring-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS)
+INTEL_GT_AIR71_SCANOUT_FLAGS := $(INTEL_GT_SCANOUT_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_SCANOUT
+INTEL_AIR71_HOME_FLAGS := $(INTEL_GT_AIR71_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR_DESKTOP -DSRVROS_AIR71_HOME
+build/air71-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_AIR71_HOME_FLAGS)
+build/intel-gt-air71-desktop/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_AIR71_SCANOUT_FLAGS) -DSRVROS_INTEL_GT_DESKTOP -DSRVROS_AIR71_DESKTOP_TRIAL
+build/intel-gt-air71-scanout/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_AIR71_SCANOUT_FLAGS)
+build/intel-gt-ring-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS) -DSRVROS_AIR71_EFI_WAKE
 build/intel-gt-entry-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS)
-build/intel-gt-wake-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS)
-build/air72-desktop/main.o: kernel/src/air_home_wifi.inc
-build/air72-desktop/main.o build/intel-gt-desktop/main.o build/intel-gt-ring-check/main.o build/intel-gt-entry-check/main.o build/intel-gt-wake-check/main.o build/intel-gt-handoff/main.o: kernel/src/main.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/air71-desktop/main.o build/air72-desktop/main.o: kernel/src/air_home_wifi.inc
+build/intel-gt-wake-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE
+build/air71-desktop/main.o build/air72-desktop/main.o build/intel-gt-air71-desktop/main.o build/intel-gt-air71-scanout/main.o build/intel-gt-desktop/main.o build/intel-gt-ring-check/main.o build/intel-gt-entry-check/main.o build/intel-gt-wake-check/main.o build/intel-gt-handoff/main.o: kernel/src/main.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/air72-desktop/access.o build/intel-gt-desktop/access.o build/intel-gt-ring-check/access.o build/intel-gt-entry-check/access.o build/intel-gt-wake-check/access.o build/intel-gt-handoff/access.o: kernel/src/display_access.c $(ZIG) $(KERNEL_HEADERS)
+build/air71-desktop/access.o build/air72-desktop/access.o build/intel-gt-air71-desktop/access.o build/intel-gt-air71-scanout/access.o build/intel-gt-desktop/access.o build/intel-gt-ring-check/access.o build/intel-gt-entry-check/access.o build/intel-gt-wake-check/access.o build/intel-gt-handoff/access.o: kernel/src/display_access.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -c $< -o $@
-build/air72-desktop/probe.o build/intel-gt-desktop/probe.o build/intel-gt-ring-check/probe.o build/intel-gt-entry-check/probe.o build/intel-gt-wake-check/probe.o build/intel-gt-handoff/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/air71-desktop/probe.o build/air72-desktop/probe.o build/intel-gt-air71-desktop/probe.o build/intel-gt-air71-scanout/probe.o build/intel-gt-desktop/probe.o build/intel-gt-ring-check/probe.o build/intel-gt-entry-check/probe.o build/intel-gt-wake-check/probe.o build/intel-gt-handoff/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/air72-desktop/boot.o build/intel-gt-desktop/boot.o build/intel-gt-ring-check/boot.o build/intel-gt-entry-check/boot.o build/intel-gt-wake-check/boot.o build/intel-gt-handoff/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
+build/air71-desktop/boot.o build/air72-desktop/boot.o build/intel-gt-air71-desktop/boot.o build/intel-gt-air71-scanout/boot.o build/intel-gt-desktop/boot.o build/intel-gt-ring-check/boot.o build/intel-gt-entry-check/boot.o build/intel-gt-wake-check/boot.o build/intel-gt-handoff/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
 INTEL_GT_SCANOUT_DEPS := build/intel-edp-baseline/core.o build/intel-edp-alias-flip/intel_bdw_primary_flip.o build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/intel_bdw_rcs_seed.o build/intel-edp-peer-dma/intel_bdw_render.o build/intel-gt-page/window.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(filter-out build/intel-gt-memory/main.o,$(INTEL_GT_MEMORY_HEAD)) build/intel-gt-scanout/main.o build/intel-gt-scanout/access.o build/intel-gt-scanout/probe.o $(subst intel-gt-memory,intel-gt-seconds,$(INTEL_GT_MEMORY_OWNER)) build/intel-gt-scanout/boot.o build/intel-gt-primary/range.o $(filter-out build/kernel/src/display_access.c.o,$(INTEL_GT_MEMORY_BASE)) kernel/linker.ld
 # Normal Home uses the same early ownership protocol and the native battery provider.
-.PHONY: air72-desktop
+.PHONY: air72-desktop air71-desktop
 # Keep the automatically selected local desktop payload current when
 # building normally. The generic ISO and other hosts keep their kernel.
 ifeq ($(strip $(shell cat /sys/class/dmi/id/product_name 2>/dev/null)),MacBookAir7,2)
 all hardware-stage: air72-desktop
+else ifeq ($(strip $(shell cat /sys/class/dmi/id/product_name 2>/dev/null)),MacBookAir7,1)
+all hardware-stage: air71-desktop
 endif
+air71-desktop: build/air71-desktop/srvros.elf build/intel-gt-air71/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 air72-desktop: build/air72-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
 build/air72-desktop/srvros.elf: $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-desktop/srvros.elf: $(subst intel-gt-scanout/,intel-gt-desktop/,$(INTEL_GT_SCANOUT_DEPS))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
-build/intel-gt-ring-check/srvros.elf: $(subst intel-gt-scanout/,intel-gt-ring-check/,$(INTEL_GT_SCANOUT_DEPS))
+# The Air7,1 scanout owner and both translation children share the same
+# absolute clocks. The standalone memory trial uses shorter aggregate limits.
+build/intel-gt-air71-scanout/vtd.o: kernel/diagnostics/intel_vtd_drain.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=4096 -c $< -o $@
+build/intel-gt-air71-scanout/ggtt.o: kernel/diagnostics/intel_ggtt_invalidate.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
+INTEL_GT_AIR71_SCANOUT_DEPS := $(subst intel-gt-scanout/,intel-gt-air71-scanout/,$(INTEL_GT_SCANOUT_DEPS))
+# The live HDA guard runs on every bootstrap check, including VT-d polls.
+# Keep the standalone Air7,1 endpoint policy and the scanout clock origins.
+build/intel-gt-air71-scanout/hda-owner.o: kernel/src/drivers/intel_hda_owner.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -DSRVROS_AIR71_HDA_OWNER -Wframe-larger-than=2048 -c $< -o $@
+# Specialize the single-register leaf walk only for this diagnostic.
+build/intel-gt-air71-scanout/vmm.o: kernel/src/memory/vmm.c $(wildcard kernel/src/memory/vmm*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_SCANOUT -c $< -o $@
+INTEL_GT_AIR71_QUALIFIED := build/intel-gt-air71-scanout/vmm.o build/intel-gt-air71-scanout/hda-owner.o build/intel-gt-air71-scanout/vtd.o build/intel-gt-air71-scanout/ggtt.o $(filter-out build/kernel/src/memory/vmm.c.o build/intel-gt-seconds/hda-owner.o $(INTEL_GT_MEMORY_HEAD),$(INTEL_GT_AIR71_SCANOUT_DEPS))
+# The desktop hands the same command to the boot and display parsers.
+# Keep the interactive recipe out of the shared capture object.
+build/air71-desktop/capture.o build/intel-gt-air71-desktop/capture.o: kernel/src/drivers/intel_display_capture.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -c $< -o $@
+INTEL_AIR71_DESKTOP_DEPS := build/intel-gt-air71-desktop/capture.o $(foreach obj,$(filter-out build/kernel/src/drivers/intel_display_capture.c.o,$(INTEL_GT_AIR71_QUALIFIED)),$(if $(filter main.o access.o probe.o boot.o,$(notdir $(obj))),$(subst intel-gt-air71-scanout/,intel-gt-air71-desktop/,$(obj)),$(obj)))
+build/air71-desktop/srvros.elf: $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-air71-desktop/,air71-desktop/,$(INTEL_AIR71_DESKTOP_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-air71-desktop/srvros.elf: $(INTEL_AIR71_DESKTOP_DEPS)
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-air71-scanout/srvros.elf: $(INTEL_GT_AIR71_QUALIFIED)
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-ring-check/srvros.elf: build/intel-hda-owner/owner.o $(filter-out build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-ring-check/,$(INTEL_GT_SCANOUT_DEPS)))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 .PHONY: test-intel-gt-ring-check test-intel-gt-ring-check-q35
 test-intel-gt-ring-check: build/tests/intel-gt-ring-check-adapter$(HOST_EXE)
@@ -9634,7 +9793,7 @@ test-intel-gt-entry-check: build/tests/intel-gt-entry-check-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_intel_gt_entry_check.py $<
 test-intel-gt-entry-check-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-entry-check/srvros.elf build/intel-gt-scanout/initramfs.tar $(LIMINE_DIR)/BOOTX64.EFI
 	$(PYTHON) tools/test_intel_gt_early_q35.py --entry-check
-build/intel-gt-wake-check/srvros.elf: $(subst intel-gt-scanout/,intel-gt-wake-check/,$(INTEL_GT_SCANOUT_DEPS))
+build/intel-gt-wake-check/srvros.elf: build/intel-hda-owner/owner.o $(filter-out build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check/,$(INTEL_GT_SCANOUT_DEPS)))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-handoff/srvros.elf: $(subst intel-gt-scanout/,intel-gt-handoff/,$(INTEL_GT_SCANOUT_DEPS))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
@@ -9648,13 +9807,17 @@ test-intel-gt-handoff-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-hando
 	$(PYTHON) tools/test_intel_gt_early_q35.py --handoff
 build/intel-gt-scanout/srvros.elf: $(INTEL_GT_SCANOUT_DEPS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_AIR71_SCANOUT_FLAGS) -DSRVROS_AIR71_HDA_OWNER
 build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_SCANOUT_FLAGS)
-build/tests/intel-gt-ring-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS)
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER
 build/tests/intel-gt-entry-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS)
-build/tests/intel-gt-wake-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS)
-build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
-build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): tools/intel_gt_scanout_model.inc $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
+build/tests/intel-gt-wake-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): tools/intel_air_scanout_fixture.inc tools/intel_gt_scanout_model.inc $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
 .PHONY: test-intel-gt-scanout test-intel-gt-scanout-q35
+.PHONY: test-intel-gt-air71-scanout
+test-intel-gt-air71-scanout: build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_intel_gt_air71_scanout.py $<
 test-intel-gt-scanout: build/tests/intel-gt-scanout-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_intel_gt_scanout.py $<
 build/intel-gt-scanout/initramfs.tar: tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
@@ -9702,7 +9865,7 @@ test-intel-gt-early-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-early/s
 test-intel-gt-seed: build/tests/intel-gt-seed-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_intel_gt_seed_dma.py $<
 test-core: test-intel-gt-seed
-build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-seed-adapter$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE) build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/test_intel_gt_memory_model.inc kernel/src/drivers/intel_display_probe.c kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
+build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-seed-adapter$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE) build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/intel_air_scanout_fixture.inc tools/test_intel_gt_memory_model.inc kernel/src/drivers/intel_display_probe.c kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(GT_DISPLAY_TEST_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(GT_SLOT_TEST_SOURCES) kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) -o $@
 build/tests/intel-gt-page-adapter$(HOST_EXE): kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
@@ -10030,6 +10193,9 @@ $(LIMINE_DIR)/BOOTX64.EFI: | $(LIMINE_DIR)/.ready
 	@test -f $@
 
 AIR_EFI_PEER_SOURCES := boot/air-handoff/peer_root.zig boot/air-handoff/peer_audit.zig kernel/include/srvros/air_efi_peer.h kernel/include/srvros/intel_dma_observe.h kernel/include/srvros/intel_gt_access.h
+build/intel-gt-air71/AIRBOOT.EFI: boot/air-handoff/main.zig $(AIR_EFI_PEER_SOURCES) kernel/include/srvros/air_gpu_boot.h $(ZIG)
+	@mkdir -p $(@D)
+	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall -DSRVROS_INTEL_GT_EARLY -DSRVROS_AIR71_OBSERVER=1 -Ikernel/include -Mroot=$< -femit-bin=$@
 build/intel-gt-early/AIRBOOT.EFI: boot/air-handoff/main.zig $(AIR_EFI_PEER_SOURCES) kernel/include/srvros/air_gpu_boot.h $(ZIG)
 	@mkdir -p $(@D)
 	$(ZIG) build-exe -target x86_64-uefi -O ReleaseSmall -DSRVROS_INTEL_GT_EARLY -Ikernel/include -Mroot=$< -femit-bin=$@
@@ -10115,3 +10281,177 @@ test-air72-recovery:
 AIR72_FLASHROM ?= $(if $(wildcard build/air72/flashrom/usr/sbin/flashrom),$(abspath build/air72/flashrom/usr/sbin/flashrom),flashrom)
 test-air72-rehearsal: test-air72-recovery
 	$(PYTHON) tools/test_air72_recovery.py --dummy "$(AIR72_FLASHROM)"
+
+# Linux-only non-PIE fixture uses host addresses as synthetic 39-bit table frames.
+.PHONY: test-pro121-owner
+test-pro121-owner: $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror -O0 -fno-pie -no-pie -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_pro121_owner.c kernel/src/x86_cache.c -Wl,--gc-sections -o build/tests/pro121-owner
+	build/tests/pro121-owner
+
+.PHONY: test-pro121-private
+test-pro121-private: build/tests/pro121-private$(HOST_EXE)
+	$<
+build/tests/pro121-private$(HOST_EXE): tools/test_pro121_private.c kernel/src/drivers/pro121_private.inc kernel/src/drivers/pro121_tile.h kernel/src/drivers/pro121_fences.h kernel/src/drivers/pro121_backing.h kernel/src/scanout_memory.c kernel/src/scanout_space.c kernel/src/scanout_publish.c kernel/include/srvros/scanout_memory.h kernel/include/srvros/scanout_publish.h kernel/include/srvros/scanout_space.h $(LIMINE_PROTOCOL_DIR)/include/limine.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+# Pro12,1: simulated hardware only. Fresh process per case isolates retained faults.
+.PHONY: test-pro121-mapping
+test-core: test-pro121-mapping
+test-pro121-mapping: build/tests/pro121-mapping$(HOST_EXE)
+	@set -e; for mode in roundtrip wrong-restore no-post guard-drift no-reader stale-loan peer-pending plane-moved uncertain lost-epoch foreign stale-forward stale-restore lost-post middle-corrupt; do $< $$mode; done
+build/tests/pro121-mapping$(HOST_EXE): tools/test_pro121_mapping.c kernel/src/scanout_memory.c kernel/src/scanout_publish.c kernel/src/scanout_space.c kernel/src/display_access.c kernel/diagnostics/intel_bdw_boot_scanout.c kernel/diagnostics/intel_bdw_ggtt.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_SERVICE_WINDOW_HOST_TEST -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-gt
+test-core: test-pro121-gt
+test-pro121-gt: build/tests/pro121-gt$(HOST_EXE)
+	$<
+build/tests/pro121-gt$(HOST_EXE): tools/test_pro121_gt.c kernel/src/drivers/pro121_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro121-illumination
+test-core: test-pro121-illumination
+test-pro121-illumination: test-smc test-power
+	python3 tools/test_pro121_illumination.py
+
+# Reuse the ordinary compact desktop app set without any Air trial options.
+build/pro121-keys/initramfs.tar: $(USER_INIT) build/pro81-regular/srvros.exfat tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	cp build/pro81-regular/srvros.exfat $(@D)/ram/srvros.exfat
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+.PHONY: test-pro121-events
+test-core: test-pro121-events
+test-pro121-events: build/tests/pro121-events$(HOST_EXE) test-syscall-sleep test-gui-wait build/tests/gui-host$(HOST_EXE)
+	$<
+	build/tests/gui-host$(HOST_EXE)
+	$(PYTHON) tools/test_pro121_illumination.py
+build/tests/pro121-events$(HOST_EXE): tools/test_pro121_events.c userspace/deskd/trial_wait.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+# Dedicated idle BCS disable. Keep both writers out of the ordinary image.
+AIR61_PARK_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-park/main.o build/air61-park/platform.o
+.PHONY: air61-park-probe test-air61-park
+air61-park-probe: build/air61-park/srvros.elf build/air61-slots/initramfs.tar
+build/air61-park/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -c $< -o $@
+build/air61-park/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -c $< -o $@
+build/air61-park/srvros.elf: $(AIR61_PARK_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_PARK_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-park-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+test-air61-park: build/tests/air61-park-adapter$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_air61_park.py
+test-core: test-air61-park
+
+# Single-slot rehearsal only. No surface or plane control writer.
+AIR61_REHEARSE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-rehearse/main.o build/air61-rehearse/platform.o
+.PHONY: air61-rehearse-probe test-air61-rehearse
+air61-rehearse-probe: build/air61-rehearse/srvros.elf build/air61-slots/initramfs.tar
+build/air61-rehearse/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -c $< -o $@
+build/air61-rehearse/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -c $< -o $@
+build/air61-rehearse/srvros.elf: $(AIR61_REHEARSE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_REHEARSE_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-rehearse-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+test-air61-rehearse: build/tests/air61-rehearse-adapter$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_air61_rehearse.py
+test-core: test-air61-rehearse
+
+# One visible pattern and return.
+AIR61_FLIP_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-flip/main.o build/air61-flip/platform.o
+.PHONY: air61-flip-probe test-air61-flip
+air61-flip-probe: build/air61-flip/srvros.elf build/air61-slots/initramfs.tar
+build/air61-flip/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -c $< -o $@
+build/air61-flip/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -c $< -o $@
+build/air61-flip/srvros.elf: $(AIR61_FLIP_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_FLIP_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-flip-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+test-air61-flip: build/tests/air61-flip-adapter$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_air61_flip.py
+test-core: test-air61-flip
+
+# Two-buffer motion trial only.
+AIR61_MOTION_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-motion/main.o build/air61-motion/platform.o
+.PHONY: air61-motion-probe test-air61-motion
+air61-motion-probe: build/air61-motion/srvros.elf build/air61-slots/initramfs.tar
+build/air61-motion/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -c $< -o $@
+build/air61-motion/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/diagnostics/haswell_motion.inc kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -c $< -o $@
+build/air61-motion/srvros.elf: $(AIR61_MOTION_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_MOTION_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-motion-adapter$(HOST_EXE): tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/diagnostics/haswell_motion.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -Wl,--gc-sections -o $@
+test-air61-motion: build/tests/air61-motion-adapter$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_air61_motion.py
+test-core: test-air61-motion
+
+.PHONY: test-air61-present
+test-core: test-air61-present
+test-air61-present: build/tests/air61-present$(HOST_EXE)
+	$<
+build/tests/air61-present$(HOST_EXE): tools/test_air61_present.c kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h kernel/src/display_present.c kernel/include/srvros/display_present.h $(LIMINE_PROTOCOL_DIR)/.ready kernel/src/display_access.c
+	@mkdir -p build/tests
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c -o $@
+
+AIR61_DESKTOP_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-desktop/main.o build/air61-desktop/platform.o
+.PHONY: air61-desktop-probe test-air61-desktop
+air61-desktop-probe: build/air61-desktop/srvros.elf build/air61-desktop/initramfs.tar
+build/air61-desktop/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
+build/air61-desktop/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/diagnostics/haswell_motion.inc kernel/diagnostics/haswell_desktop.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
+build/air61-desktop/srvros.elf: $(AIR61_DESKTOP_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AIR61_DESKTOP_OBJ) $(AP_PROBE_BASE) -o $@
+build/tests/air61-desktop-adapter$(HOST_EXE): kernel/src/display_present.c kernel/src/display_access.c tools/test_hsw_backing_adapter.c tools/test_platform_sample.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c kernel/diagnostics/haswell_backing_adapter.inc kernel/diagnostics/haswell_gt.inc kernel/diagnostics/haswell_opregion.inc kernel/diagnostics/haswell_copy.inc kernel/diagnostics/haswell_flush.inc kernel/src/drivers/intel_cache_cpu.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_air61_wake_mocks.inc kernel/diagnostics/haswell_wake.inc kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/diagnostics/haswell_motion.inc kernel/diagnostics/haswell_desktop.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_hsw_backing_adapter.c kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/haswell_backing_core.c -DSRVROS_SERVICE_WINDOW_HOST_TEST kernel/src/display_present.c kernel/src/display_access.c -Wl,--gc-sections -o $@
+test-air61-desktop: build/tests/air61-desktop-adapter$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_air61_desktop.py
+test-core: test-air61-desktop
+
+# deskd starts deskclient --launch-owner even when no windows are open.
+AIR61_DESKTOP_APPS := $(AIR61_PROBE_APPS) deskd deskclient
+build/air61-desktop/initramfs.tar: Makefile $(USER_INIT) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_DESKTOP_APPS))) tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --probe-userspace $(foreach app,$(AIR61_DESKTOP_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
+# Home uses the normal app bundles and service tree in a disposable RAM image.
+AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS))
+.PHONY: air61-home-probe
+air61-home-probe: build/air61-desktop/srvros.elf build/air61-home/initramfs.tar
+build/air61-home/initramfs.tar: Makefile $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(AIR61_HOME_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(AIR61_HOME_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat

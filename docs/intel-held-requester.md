@@ -173,3 +173,21 @@ reviewed-evidence backup. This accepts one bounded read-only composition only.
 All255 obligations remain open; BME/TP observations grant no DMA drain, firmware
 exclusion, cache/translation/reader retirement or GPU address-range ownership.
 Reset-capable action semantics, managed memory and physical tear-free remain open.
+
+## Air7,1 qualification
+
+Only the v16 held requester image enables the Air7,1 path. Its exact
+command adds `srvros.intel-held-requester=read-only` between the takeover
+preflight and the five-engine request/cancel option. The provider selects
+the 106b:011a subsystem check from the qualified Air7,1 recipe. The receipt
+validator independently requires the corresponding display layout. The
+Air7,2 path still requires 106b:011b. Later reset images retain their
+existing admission rules.
+
+Keep the original 100 ms deadline across all five requests, the two PCI
+samples, cancellation and preservation. The PCI provider checks mappings,
+requesters and time on every load, with a full backing check on entry and
+exit. The host fixture covers active engines, missing handoff, invalid NVS,
+a changed PTE and mixed-model receipts. The no-poll fixture accounts for
+248 reads including both 92-word engine snapshots and 18 PCI words.
+Only a native return can establish the elapsed time on this machine.

@@ -7,6 +7,28 @@ from test_hardware_haswell_fences import change_v3, fixture_v3
 
 
 class HaswellPathAuditTests(unittest.TestCase):
+    def test_preflight_review(self):
+        import subprocess
+        from hardware_boot import ROOT
+        from haswell_path_audit import review_preflight
+        adapter = ROOT / "build/tests/hsw-backing-adapter"
+        if not adapter.is_file():
+            self.skipTest("make test-haswell-backing builds the adapter")
+        sample = subprocess.check_output([adapter,"opregion"],text=True)
+        result = review_preflight(sample)
+        self.assertEqual(result["preflight"]["firmware_nonzero"],["drdy"])
+        self.assertFalse(result["preflight"]["sampled_fields_all_zero"])
+        missing = review_preflight(subprocess.check_output([adapter,"opregion","6"],text=True))
+        self.assertEqual(len(missing["preflight"]["firmware_unobserved"]),6)
+        self.assertFalse(missing["preflight"]["sampled_fields_all_zero"])
+        quiet = review_preflight(sample.replace("fields=1,0,","fields=0,0,"))
+        self.assertTrue(quiet["preflight"]["sampled_fields_all_zero"])
+        self.assertFalse(quiet["ownership"])
+        self.assertFalse(quiet["hardware_authority"])
+        self.assertFalse(quiet["prerequisites"]["gt_access"]["forcewake_writes_authorized"])
+        with self.assertRaises(ValueError):
+            review_preflight(sample.replace("completed=yes","completed=NO"))
+
     def test_both_display_bits_are_required(self):
         for field in range(4):
             result = display_mode(field << 13)

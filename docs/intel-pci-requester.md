@@ -137,3 +137,21 @@ The later [held requester sampler](intel-held-requester.md) is a separate
 software composition under the maintained preparation borrow. The standalone
 observer above still acquires and returns its own dependency and cannot be
 nested unchanged. Its accepted native result does not qualify the held sampler.
+
+## Air7,1 isolated observation
+
+The Air7,1 build admits only the exact requester command with the
+machine's existing 1366×768 backing and handoff checks. Ubuntu's
+64-byte PCI header confirms 8086:1626 rev 09, subsystem 106b:011a and
+the first capability pointer at 0x90. Later capability words are
+hypotheses to check in the native capture. The separate read-only
+prefix validator stops before following a mismatched pointer. A
+subsystem value of 106b:011b stops the Air7,1 provider after four reads.
+The original Air7,2 validator still requires 106b:011b, including for
+held and reset-capable compositions.
+
+The collector binds both nine-word samples to the observed display
+identity and the v15 wake count. A complete observation can include a
+pending transaction or enabled bus mastering. Neither a clear pending
+bit nor two identical samples prove that DMA has drained. The
+[Air7,1 record](machines/macbookair7-1.md) tracks this device separately.

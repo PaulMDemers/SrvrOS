@@ -605,11 +605,15 @@ def needs_attention(line):
         try:return not summary(line.replace('intel-bootstrap-post-','intel-completion-',1))['complete']
         except ValueError:return True
 
-    if line.startswith('intel-gpu-hold-summary: v=2 '):
+    if line.startswith('intel-gpu-hold-summary:'):
         from intel_gpu_hold import gpu_hold_summary
         try:
             s=gpu_hold_summary(line)
-            return not s['complete'] or bool(s['reason'] or s['uncertain'])
+            return not (s['complete']==s['restored']==s['returned']==1 and
+                        s['state']==5 and s['phase']==2 and s['samples']==3 and
+                        s['attempts']==s['writes']==s['issued']==s['admit_reads']==2 and
+                        s['claim_borrows']==s['claim_returns']==1 and
+                        not (s['reason'] or s['uncertain'] or s['borrow_active'] or s['borrow_fault']))
         except ValueError:return True
     if line.startswith('intel-reset-entry-summary:'):
         from intel_ring_transition import ring_summary
@@ -799,7 +803,16 @@ def needs_attention(line):
         except ValueError:
             return True
     # App tracing emits accounting on normal admission/retirement. Match the
-    # entire schema so refusal reasons or appended error details stay visible.
+    # entire schema. scheduler.c trace_ready records the longest ready wait:
+    # 0 preemption, 1 signal, 2 deadline. Wakeups require a preceding block.
+    if line.startswith("app-phase-sched: ") and "reason=" in line:
+        phase = re.fullmatch(
+            r"app-phase-sched: pid=\d+ role=\d+ window=\d+ stage=[a-z0-9-]+ "
+            r"start_us=([0-9]{1,20}) end_us=([0-9]{1,20}) blocked_us=\d+ ready_us=\d+ "
+            r"blocks=([0-9]{1,20}) dispatches=([0-9]{1,20}) exclusions=0 invalid=0 max_ready_us=\d+ reason=([012])",
+            line)
+        return (phase is None or int(phase[2]) < int(phase[1]) or
+                (phase[5] != "0" and (not int(phase[3]) or not int(phase[4]))))
     if re.fullmatch(r"deskd: resources reason=(?:opened|retired) clients=\d+ children=\d+ clipboard_peers=\d+ window_capacity=\d+ cache_bytes=\d+ cache_budget=\d+ gui_queue_budget=\d+ gui_queue_depth=\d+ gui_surface_record_budget=\d+ gui_surface_pixel_budget=\d+", line):
         return False
     if line.startswith(("desktop-capacity: result=FAIL", "document-capacity: result=FAIL", "chooser-capture: FAIL")):

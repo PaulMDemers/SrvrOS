@@ -40,7 +40,7 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     sources = ['tools/test_capture_media_driver.c', 'tools/test_capture_media_bridge.c',
-               'kernel/src/fs/exfat.c', 'kernel/src/vfs.c', 'kernel/src/vfs_namespace.c',
+               'kernel/src/fs/exfat.c', 'kernel/src/fs/filesystem.c', 'kernel/src/fs/registry.c', 'kernel/src/fs/fat.c', 'kernel/src/vfs.c', 'kernel/src/vfs_namespace.c',
                'kernel/src/autotest_storage.c', 'kernel/src/file_verify.c']
     dependencies = sources + ['tools/exfat_host_driver.c', 'tools/test_process_writeback.c',
                              'tools/test_sync_content_bridge.inc', 'tools/test_process_salvage.inc',

@@ -6,6 +6,7 @@
 #define block_write fixture_media_write
 #define block_parent fixture_parent_unused
 #define block_device_size fixture_size
+#define block_memory_data fixture_memory_unused
 #define main fixture_legacy_main
 #include "exfat_host_driver.c"
 #undef main
@@ -13,6 +14,7 @@
 #undef block_write
 #undef block_parent
 #undef block_device_size
+#undef block_memory_data
 static uint64_t block_test_irq_save(void){return 0;}
 static void block_test_irq_restore(uint64_t flags){(void)flags;}
 #define SRVROS_BLOCK_HOST_TEST

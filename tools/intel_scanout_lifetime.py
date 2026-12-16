@@ -56,6 +56,9 @@ def lifetime_result(text):
     if s['kind']=='native':
         capture=capture_result(text);backing=backing_result(text)
         if not capture or not capture['observation_complete'] or not backing or not backing['backing_relationship_observed']:raise ValueError('missing native backing prerequisites')
+        if 'air71_layout' in capture:
+            from intel_display_backing import verify_air71_backing
+            verify_air71_backing(text,backing,'srvros.intel-lifetime=shadow')
         fb=capture['rows']['framebuffer'][0]
         if f!=(fb['pitch']*fb['height']+4095)//4096:raise ValueError('mismatched native RAM extent')
     return result

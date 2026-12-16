@@ -107,8 +107,9 @@ window placement. Settings reports persistence separately, so a session-only
 change is not presented as saved. Confirmed preferences are restored on the next
 desktop launch after the asynchronous preference load completes.
 
-The desktop starts at the inherited boot resolution. MacBookPro11,2 firmware
-selects 2× at 2560 × 1600 and larger. The generic default is 1×. For an
+The desktop starts at the inherited boot resolution. The MacBookPro11,2 and
+MacBookPro12,1 profiles suggest 2× at 2560 × 1600 and larger. Native scaling
+on MacBookPro12,1 still needs verification. The generic default is 1×. For an
 explicit startup override, pass `--scale=1` or `--scale=2`:
 
 ```text
@@ -684,6 +685,33 @@ age; older workspace summary fields retain F0Ac for compatibility. Fan control,
 SMC MMIO, IRQ6 and other keys remain unused. Resource/key references are the
 captured DSDT/Linux sysfs evidence and Linux's
 [Apple SMC driver](https://github.com/torvalds/linux/blob/v6.12/drivers/hwmon/applesmc.c).
+
+For a sensors-only desktop trial, stage with `--desktop-volume UUID
+--desktop-basic --desktop-sensors`. This keeps the basic desktop and adds
+`srvros.sensors=cpu` and `srvros.smc=read-only`. In System → Sensors,
+check CPU core and package readings, fan RPM and both sample ages. Treat
+unavailable or stale rows as missing evidence. Check the saved workspace
+snapshots for advancing sample counts. The MacBookPro12,1 fan reader
+requires the captured firmware and chipset and checks for one fan.
+The profile leaves brightness, audio, network, battery and fan control off.
+
+The [MacBookPro12,1 power trial](machines/macbookpro12-1.md#read-only-battery-and-ac-trial)
+uses `--desktop-volume UUID --pro121-power` on its own. It adds cached
+battery and AC reporting to CPU and fan telemetry. The menu shows AC
+presence and the SMC gauge. System → Sensors shows charge direction.
+An attached adapter and a discharging battery can occur together.
+
+The [MacBookPro12,1 brightness trial](machines/macbookpro12-1.md#attended-display-brightness-trial)
+uses `--desktop-volume UUID --pro121-brightness`. It adds Settings →
+Devices → Display brightness to the power trial and attempts to restore
+the starting panel duty at desktop exit. Start with 40% and 75% and
+verify the physical change. Other boot profiles retain their own gates.
+
+The [MacBookPro12,1 speaker trial](machines/macbookpro12-1.md#built-in-speaker-and-volume-trial)
+uses `--desktop-volume UUID --pro121-audio` on its own. It adds the analog
+CS4208 output to the brightness profile. In Settings → Devices, check
+Speakers and use Test sound at two low levels and zero. Confirm actual
+sound separately from the playback counters.
 
 The Pro v36 device-branch proposal adds `--desktop-sensors` to the scaled
 `--desktop-brightness --desktop-audio` trial. It enables exact-profile read-only

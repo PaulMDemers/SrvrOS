@@ -84,16 +84,45 @@ class Invalidation(unittest.TestCase):
                     result = execute(binary)
                     self.assertNotEqual(result.returncode, 0, 'Undetected weakening: ' + name)
 
+    def test_air71_translation_objects_match_parent_clocks(self):
+        # Host adapters compile the sources together, hiding mismatched native objects.
+        image = 'build/intel-gt-air71-scanout/'
+        plan = subprocess.check_output(['make', '-Bn', '--', image + 'srvros.elf'],
+                                       cwd=ROOT, text=True, timeout=120).splitlines()
+        link, = [line.split() for line in plan if line.endswith('-o ' + image + 'srvros.elf')]
+        self.assertNotIn('build/kernel/src/memory/vmm.c.o', link)
+        self.assertEqual(link.count(image + 'vmm.o'), 1)
+        vmm, = [line.split() for line in plan if line.endswith('-o ' + image + 'vmm.o')]
+        self.assertIn('-DSRVROS_AIR71_SCANOUT', vmm)
+        self.assertNotIn('build/intel-hda-owner/owner.o', link)
+        self.assertNotIn('build/intel-gt-seconds/hda-owner.o', link)
+        for obj in ('vtd.o', 'ggtt.o', 'hda-owner.o'):
+            self.assertEqual(link.count(image + obj), 1)
+            self.assertNotIn('build/intel-gt-memory/' + obj, link)
+            command, = [line.split() for line in plan if line.endswith('-o ' + image + obj)]
+            self.assertIn('-DSRVROS_INTEL_GT_SECONDS', command)
+            self.assertIn('-DSRVROS_AIR71_SCANOUT', command)
+            if obj == 'hda-owner.o':
+                self.assertIn('-DSRVROS_AIR71_HDA_OWNER', command)
+            self.assertNotIn('-DSRVROS_INTEL_GT_PRACTICAL', command)
+
     def test_bounded_driver_callers_and_image_isolation(self):
         lines = [line for line in (ROOT / 'Makefile').read_text().splitlines() if CORE in line]
         self.assertTrue(lines)
-        self.assertTrue(all('build/tests/intel-ggtt-invalidate' in line or 'build/intel-ggtt-native/invalidate.o:' in line or 'build/intel-gt-memory/ggtt.o:' in line or 'build/intel-gt-arena/ggtt.o:' in line or 'build/intel-bcs-context/ggtt.o:' in line or line.startswith(('build/tests/intel-ggtt-native','build/tests/intel-command-native','build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter')) or '$(HOST_CC)' in line
-                            or line.startswith(("BDW_BLITTER_SOURCES :=", "build/tests/intel-gt-range-adapter$(HOST_EXE):",
+        adapters = ' '.join('build/tests/intel-gt-' + name + '-adapter$(HOST_EXE)' for name in (
+            'page', 'primary', 'aux', 'flush', 'seed', 'early', 'air71-scanout',
+            'scanout', 'ring-check', 'entry-check', 'wake-check')) + ':'
+        self.assertTrue(all(line.startswith(adapters) or 'build/tests/intel-ggtt-invalidate' in line or 'build/intel-ggtt-native/invalidate.o:' in line or 'build/intel-gt-memory/ggtt.o:' in line or 'build/intel-gt-arena/ggtt.o:' in line or 'build/intel-bcs-context/ggtt.o:' in line or line.startswith(('build/tests/intel-ggtt-native','build/tests/intel-command-native','build/tests/intel-command-ownership','build/tests/intel-gt-memory-adapter','build/tests/intel-gt-arena-adapter','build/tests/intel-bcs-context-adapter')) or '$(HOST_CC)' in line
+                            or line.startswith(("build/intel-gt-air71-scanout/ggtt.o:", "BDW_BLITTER_SOURCES :=", "build/tests/intel-gt-range-adapter$(HOST_EXE):",
                                                 "build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE):")) for line in lines))
         for path in (ROOT / 'kernel/src').rglob('*'):
             if path.suffix in ('.c', '.inc'):
                 if path != ROOT / 'kernel/src/drivers/intel_bdw_blitter.c' and path.name not in ('intel_ggtt_invalidate_trial.inc','intel_source_engines_trial.inc','intel_gt_memory_trial.inc'):
-                    self.assertNotIn('intel_ggtt_invalidate', path.read_text(), str(path))
+                    source = path.read_text()
+                    if path == ROOT / 'kernel/src/drivers/intel_gt_page_window.inc':
+                        # The page window includes the header but must never invoke the core.
+                        source = source.replace('#include <srvros/intel_ggtt_invalidate.h>', '', 1)
+                    self.assertNotIn('intel_ggtt_invalidate', source, str(path))
         plan = subprocess.check_output(['make', '-Bn', '--', 'build/kernel/srvros.elf',
             'build/intel-source-audit/srvros.elf', 'build/intel-vtd-drain/srvros.elf'],
             cwd=ROOT, text=True, timeout=120)

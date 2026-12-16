@@ -30,6 +30,13 @@ static void intel_display_probe_boot(struct limine_framebuffer *fb)
     assert(fb==&panel && calls==2);
     assert(intel_boot_claim(INTEL_BOOT_OBSERVER,&gpu));
 }
+#if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY)
+static void intel_display_probe_cmdline(struct limine_framebuffer *fb,const char *cmdline)
+{
+    assert(cmdline && intel_gt_boot_gt_bootstrap_recipe(cmdline));
+    intel_display_probe_boot(fb);
+}
+#endif
 static void intel_display_backing_probe_boot(struct limine_framebuffer *fb)
 {
     assert(fb==&panel && calls==4);

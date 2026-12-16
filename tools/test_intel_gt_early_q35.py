@@ -113,12 +113,39 @@ AUTO = "air-edimax-auto-result: available=0 parked=1 prepared=0 published=0 visi
 HOME = "desktop-home: display=framebuffer early=efi-seed"
 
 
-def exercise_home(root, serial, vm):
+def exercise_home_usb(root, serial, vm, ui, generation):
+    """Replace devices beside the live workspace before saving each session."""
+    if generation == 1:
+        image = root / "spare.img"
+        with image.open("wb") as stream:
+            stream.truncate(32 * 1024 * 1024)
+        subprocess.run(["mkfs.exfat", "-L", "SPARE", str(image)], check=True,
+                       stdout=subprocess.DEVNULL)
+        ui.call("blockdev-add", {"driver": "raw", "node-name": "spare",
+                "file": {"driver": "file", "filename": str(image)}})
+    devices = [("usb-kbd", "keys", {}), ("usb-mouse", "pointer", {}),
+               ("usb-storage", "removable", {"drive": "spare"})]
+    for port, (driver, name, args) in enumerate(devices, 2):
+        ui.call("device_add", dict(driver=driver, id=name, port=str(port), bus="xhci.0", **args))
+    path = f"/usb{generation}"
+    wait_for(serial, lambda s: f"path={path} state=1" in s and
+             sum("usb-hotplug: port=" in line and "attached=1" in line for line in s.splitlines()) == 3*generation, vm, 45)
+    ui.mouse(10, 5)
+    for _, name, _ in reversed(devices):
+        ui.call("device_del", {"id": name})
+    wait_for(serial, lambda s: f"usb-media: removed {path}" in s and
+             s.count("usb-hotplug: removed") == 3*generation, vm, 45)
+    print("PASS live Home USB cycle", generation, flush=True)
+
+
+def exercise_home(root, serial, vm, usb_hotplug=False):
     ui = QMP(root/"qmp")
     try:
         for count in (1, 2):
             wait_for(serial, lambda s: s.count("deskd: ready;") == count, vm, 100)
             time.sleep(1)
+            if usb_hotplug:
+                exercise_home_usb(root, serial, vm, ui, count)
             ui.mouse(60, 45)
             ui.call("human-monitor-command", {"command-line": "sendkey ctrl-alt-esc"})
             wait_for(serial, lambda s: s.count("workspace-log: final=saved") == count, vm, 45)
@@ -143,7 +170,7 @@ def exercise_home(root, serial, vm):
     assert "intel-bootstrap-reset:" not in log and "intel-gfx: intel-" not in log
 
 
-def run(root, recipe, expected, helper=True, stage=None):
+def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
     auto = home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
@@ -217,7 +244,9 @@ def run(root, recipe, expected, helper=True, stage=None):
                 terminal = "air-edimax-auto: saved=1 unmounted=1"
                 assert vm.wait(timeout=90) == 0
             elif home:
-                exercise_home(root, serial, vm)
+                exercise_home(root, serial, vm, usb_hotplug)
+                if usb_hotplug:
+                    check_clean_image(root / "spare.img")
                 terminal = "workspace: unmounted"
             end = time.monotonic() + 90
             while time.monotonic() < end and vm.poll() is None:
@@ -292,24 +321,27 @@ def run(root, recipe, expected, helper=True, stage=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--release":
+    check_usb = len(sys.argv) == 4 and sys.argv[1] == "--release" and sys.argv[3] == "--usb-hotplug"
+    if check_usb or (len(sys.argv) == 3 and sys.argv[1] == "--release"):
         RELEASE = sys.argv[2]
         if not boot.RELEASE_RE.fullmatch(RELEASE):
             raise ValueError("Invalid release")
         stage = boot.STAGE / RELEASE
         manifest = boot.verify(stage, RELEASE)
-        if not manifest["config_version"].startswith((boot.AIR_HOME, boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
+        if not manifest["config_version"].startswith((*boot.AIR_HOME_PREFIXES, boot.AIR_SCANOUT, boot.AIR_PROGRESS, boot.AIR_PRESENT, boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK)):
             raise ValueError("Expected a scanout or handoff observation release")
         RECIPE = (stage / "limine.conf").read_text().split("cmdline: ", 1)[1].splitlines()[0]
         present = manifest["config_version"].startswith((boot.AIR_PROGRESS, boot.AIR_PRESENT))
         observer = manifest["config_version"].startswith((boot.AIR_OBSERVER, boot.AIR_RING_CHECK, boot.AIR_ENTRY_CHECK, boot.AIR_WAKE_CHECK))
-        home = manifest["config_version"].startswith(boot.AIR_HOME)
+        home = manifest["config_version"].startswith(boot.AIR_HOME_PREFIXES)
+        if check_usb and (not home or "srvros.usb-network=edimax5" in RECIPE):
+            raise ValueError("Use an ordinary offline Home release for USB testing")
         if home and "srvros.battery=on" in RECIPE:
             raise ValueError("The physical battery provider needs a supported ACPI machine")
         for handoff in (True, False):
             with tempfile.TemporaryDirectory(prefix="scanout-stage-") as tmp:
                 run(Path(tmp), RECIPE, HOME if home else PRESENT if present else OBSERVER if observer else HALT,
-                    helper=handoff, stage=stage)
+                    helper=handoff, stage=stage, usb_hotplug=check_usb)
         assert boot.verify(stage, RELEASE) == manifest
         (BUILD / "review" / RELEASE / ("observer.json" if observer else "scanout.json")).write_text(json.dumps(dict(
             release=RELEASE, manifest=boot.digest(stage / "manifest.json"),

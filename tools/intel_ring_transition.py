@@ -75,7 +75,12 @@ def _ring_result(text,*,entry=False,composition=False,nonzero=False,startup=Fals
  w=wake_result(text,seconds=seconds,practical=practical)
  if not w or w['summary']['v'] not in ((30,) if startup else (28,29) if nonzero else (26,27) if composition else (25,) if entry else (24,)):raise ValueError('ring wrong image')
  if any(l.startswith('intel-ring-summary: v=3 ') for l in text.splitlines())!=(w['summary']['v'] in (27,28,29,30)):raise ValueError('entry wire image binding')
- owner=joint_capture(text if composition else text.replace('intel-ring-hda:','intel-joint-hda:').replace('intel-ring-owner:','intel-joint-summary:'))
+ subsystem=0x011b106b
+ if w['summary']['v']==25:
+  from intel_display_capture import capture_result
+  display=capture_result(text)
+  if display and 'air71_layout' in display:subsystem=0x011a106b
+ owner=joint_capture(text if composition else text.replace('intel-ring-hda:','intel-joint-hda:').replace('intel-ring-owner:','intel-joint-summary:'),subsystem=subsystem)
  if not owner:raise ValueError('ring missing HDA owner')
  h=owner['summary']
  if not composition and (h['complete'] or h['gpu_complete'] or h['attached']):raise ValueError('ring unsupported claim')

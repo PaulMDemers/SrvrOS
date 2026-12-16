@@ -54,12 +54,25 @@ static bool hda_endpoint(void *ctx,struct intel_hda_endpoint *e) {
   .bar_high=pci_read_config32(h->device,0x14),.reserved=backing_range_reserved(INTEL_HDA_BASE,0x4000)};
  return true;
 }
+static bool hda_profile_valid(const struct intel_hda_endpoint *e) {
+#ifdef SRVROS_INTEL_HDA_OBSERVER
+ if(result.after.subsystem==0x011a106b)
+  return result.air71_recipe==AIR71_HDA && intel_hda_air71_endpoint_valid(e);
+#elif defined(SRVROS_AIR71_RING_ENTRY) || defined(SRVROS_AIR71_JOINT) || defined(SRVROS_AIR71_EFI_WAKE)
+ if(result.after.subsystem==0x011a106b)
+  return air71_wake_recipe() && intel_hda_air71_endpoint_valid(e);
+#elif defined(SRVROS_AIR71_HDA_OWNER)
+ if(result.after.subsystem==0x011a106b)
+  return result.air71_recipe==AIR71_HDA_COMMAND_RECIPE && intel_hda_air71_endpoint_valid(e);
+#endif
+ return intel_hda_endpoint_valid(e);
+}
 static bool hda_basic(struct hda_adapter *h) {
  struct intel_hda_endpoint e={0};uint64_t physical;
  h->guards++;
  if(h->uncertain || !hda_irq_off() || !display_access_held(&h->gt.token) ||
     vmm_current_address_space()!=h->gt.a.common.cr3 || !intel_boot_check(INTEL_BOOT_OBSERVER,h->gt.a.common.gpu) ||
-    !hda_endpoint(h,&e) || !intel_hda_endpoint_valid(&e) || e.command!=h->initial.command || e.flags!=h->initial.flags || e.pm!=h->initial.pm)return false;
+    !hda_endpoint(h,&e) || !hda_profile_valid(&e) || e.command!=h->initial.command || e.flags!=h->initial.flags || e.pm!=h->initial.pm)return false;
  if(h->mapped)return vmm_virt_to_phys_in_space(h->gt.a.common.cr3,HDA_VA,&physical) && physical==INTEL_HDA_BASE;
  return !vmm_virt_to_phys_in_space(h->gt.a.common.cr3,HDA_VA,&physical);
 }
@@ -115,7 +128,10 @@ bool intel_display_hda_probe_report(void) {
  bool efi=fw && !fw->revision && fw->firmware_type==LIMINE_FIRMWARE_TYPE_EFI64;
  bool pinned=loader && !loader->revision && hda_text(loader->name,"Limine") && hda_text(loader->version,"11.4.1");
  bool recipe=cmd && !cmd->revision && intel_gt_boot_hda_recipe(cmd->cmdline);
+ bool air71=result.after.subsystem==0x011a106b;
  bool prerequisites=gt_saved_complete && fw_saved_complete;
+ if(air71)prerequisites=prerequisites && result.air71_recipe==AIR71_HDA &&
+    intel_handoff_probe_complete() && air71_fw_ready();
  struct hda_adapter h={0};struct intel_hda_result r={0};struct scanout_handoff_snapshot s={0};
  bool acquired=false,before=false,after=false,released=false;uint64_t begin=0,end=0;
  console_write("intel-hda: read-only display-HDA DMA census; no commands, wake/reset, stream stop, bus-master change or memory grant\n");
@@ -130,8 +146,11 @@ bool intel_display_hda_probe_report(void) {
   }
   acquired=prepared && display_access_acquire(0x4844414f4253ull,&h.gt.token);
   if(acquired && display_present_handoff_idle())before=intel_window_handoff_revalidate(&s);
-  if(before && hda_endpoint(&h,&h.initial))
-   (void)intel_hda_observe(&r,true,(struct intel_hda_io){&h,hda_endpoint,hda_guard,hda_map,hda_read,hda_unmap,now});
+  if(before && hda_endpoint(&h,&h.initial)) {
+   struct intel_hda_io io={&h,hda_endpoint,hda_guard,hda_map,hda_read,hda_unmap,now};
+   if(air71)(void)intel_hda_air71_observe(&r,true,io);
+   else (void)intel_hda_observe(&r,true,io);
+  }
   if(!h.uncertain && !h.mapped && !trial_mapping_fault && before)after=intel_window_handoff_revalidate(&s);
   end=timer_monotonic_us();
   if(acquired && !h.uncertain && !h.mapped && !trial_mapping_fault)released=display_access_release(&h.gt.token,after);

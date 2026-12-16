@@ -6,9 +6,11 @@
 static uint64_t test_ticks=100;
 static unsigned reads;
 static uint32_t rc=50;
+static unsigned slot_fixture,slot_reads,slot_fault,table_reads,table_fault;
 static unsigned well_reads,map_calls,map_failure;
 static uint64_t occupied;
 static uint32_t well_value;
+static unsigned route_fixture,route_frames,flush_fault,flush_calls,cache_checks;
 static unsigned backing_mode,backing_reads,backing_bad,backing_change,backing_emit;
 static uint32_t backing_values[9]={0x98000000,5632,0,0x100000,0,(1365u<<16)|767,0x100000,0x98000000,0x100000};
 static unsigned resource_reads,resource_bad,well_drop_at,dep_reads,dep_bad;
@@ -20,10 +22,29 @@ static uint32_t platform_test_read(unsigned off) {
     return off==0x60?3:rc++;
 }
 static uint32_t platform_test_well_read(unsigned off) {
-    if(off==0)return 0x2000;
+    if(off==0)return slot_fixture?0x16661056:0x2000;
     assert(off==0x400+4*(well_reads%4));well_reads++;return well_drop_at && well_reads>=well_drop_at?0:well_value;
 }
 static uint32_t platform_test_resource_read(unsigned off) {
+    if(route_fixture && backing_reads==9) {
+        if(off==0x70040) {
+            if(!route_frames++)test_ticks+=215000;
+            if(route_frames<=3 || flush_fault==2)return route_frames==1?0xffffffffu:12;
+            if(!(route_frames&1))test_ticks+=14500;
+            return 12+(route_frames-2)/2;
+        }
+        resource_reads++;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+        static const uint32_t controls[]={0,0,0,0xc0000018,196608,196608,196608,0x82200000,0x98004400,
+         0,0,0,0,0,0,0,0,8388608,0,0,0x80000011,0,0,0,128,0x80002900};
+        return controls[(resource_reads-1)%26];
+#endif
+        if(off==0x7f008)return 0xc0000000;
+        if(off==0x6f400)return route_fixture==2?0x82205000:0x82204000;
+        if(off==0x70180)return backing_values[0];
+        if(off==0x64000 || off==0x41000)return 1u<<31;
+        return route_fixture==3 && route_frames && off==0x71008?1:0;
+    }
     if(backing_mode) {
         static const unsigned expected[]={0x70180,0x70188,0x70184,0x7019c,0x701a4,0x6001c,0x701ac,0x70180,0x7019c};
         assert(backing_reads<9 && off==expected[backing_reads]);unsigned i=backing_reads++;
@@ -58,10 +79,16 @@ static uint32_t platform_test_hda_read(unsigned off,unsigned width) {
 #include "../kernel/diagnostics/package_audit_core.c"
 volatile struct limine_framebuffer_request framebuffer_request;
 volatile struct limine_memmap_request memmap_request;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+#include "test_air61_wake_mocks.inc"
+#endif
 static unsigned mapping_hole,mapping_disjoint,map_walks;
 static bool test_hsw_translate(uint64_t,uint64_t *);
 uint64_t vmm_kernel_address_space(void) {return 0x1000;}
 bool vmm_virt_to_phys_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(va>=HSW_WAKE_VA)return wake_translate(va,pa);
+#endif
     assert(space==0x1000);if(va==HWB_VA)return test_hsw_translate(va,pa);map_walks++;
     if(mapping_hole && map_walks==mapping_hole)return false;
     *pa=va-0xffff800000000000ull+(mapping_disjoint && map_walks==mapping_disjoint?4096:0);return true;
@@ -82,7 +109,11 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t offset) {
     assert((p==gpu || p==pch_device || p==hda_device) && !(offset&3));return p==gpu?pci_config[offset/4]:p==pch_device?pch_config[offset/4]:hda_config[offset/4];
 }
 uint64_t timer_monotonic_us(void) {return ++test_ticks;}
-bool vmm_virt_to_phys(uint64_t va,uint64_t *pa) {(void)pa;return va==occupied;}
+bool vmm_virt_to_phys(uint64_t va,uint64_t *pa) {
+#ifdef SRVROS_AIR61_DESKTOP
+ if(va==0xffff8000a0000000ull){*pa=0xa0000000;return true;}
+#endif
+ (void)pa;return va==occupied;}
 bool vmm_map_page(uint64_t va,uint64_t pa,uint64_t flags) {
     map_calls++;assert(flags==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));
     bool match=(va==GFX_VA && pa==gpu_base+0x138000) || (va==WELL_VA && pa==gpu_base+0x45000);
@@ -100,26 +131,168 @@ uint64_t pci_device_count(void) {return 0;}
 const struct pci_device *pci_device_at(uint64_t i) {(void)i;return NULL;}
 uint64_t vmm_current_address_space(void) {return hsw_test_space;}
 bool vmm_map_page_in_space(uint64_t space,uint64_t va,uint64_t pa,uint64_t flags) {
-    assert(space==0x1000 && va==HWB_VA && flags==(VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE));
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(va>=HSW_WAKE_VA)return wake_map(va,pa,flags);
+#endif
+    assert(space==0x1000 && va==HWB_VA && flags==(VMM_PAGE_NO_EXECUTE|(pa==HSW_FW_PAGE?0:VMM_PAGE_CACHE_DISABLE)));
     hsw_vmm_maps++;if(hsw_vmm_map_fail)return false;
     assert(!hsw_vmm_live);hsw_vmm_live=true;hsw_vmm_pa=pa;return true;
 }
 bool vmm_unmap_page_in_space(uint64_t space,uint64_t va,uint64_t *pa) {
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(va>=HSW_WAKE_VA)return wake_unmap(va,pa);
+#endif
     assert(space==0x1000 && va==HWB_VA && hsw_vmm_live);hsw_vmm_unmaps++;
     if(hsw_vmm_unmap_fail)return false;
     *pa=hsw_vmm_pa;hsw_vmm_live=false;return true;
 }
+static uint32_t copy_ram[3][HSW_WORDS_PER_RUN];
+static unsigned allocated_mask,copy_fault;
+bool hsw_writeback(const uint64_t pa[3],uint32_t *p[3]) {
+    assert(allocated_mask==7);
+    for(unsigned i=0;i<3;i++)assert(pa[i]==0x10000000+i*0x800000 && p[i]==copy_ram[i]);
+    cache_checks++;
+    return flush_fault!=1 && !(flush_fault==4 && cache_checks==2);
+}
+void hsw_flush_surface(uint32_t *p) {
+    assert(p==copy_ram[flush_calls%2]);
+    flush_calls++;
+    test_ticks+=2150;
+    if(flush_fault==3)p[AIR_PADDED]=0;
+}
+static unsigned copy_pages=1026;
+static uint32_t copy_external=0x801b6000;
+static unsigned copy_index(uint64_t pa) {
+    assert(pa>=0x10000000 && pa<=0x11000000 && !(pa%0x800000));
+    return (pa-0x10000000)/0x800000;
+}
+uint64_t pmm_alloc_frames_above_tagged(uint64_t count,uint64_t pa,enum pmm_frame_tag tag) {
+    unsigned bit=1u<<copy_index(pa);
+    assert(count==1184 && tag==PMM_FRAME_DMA && !(allocated_mask&bit));
+    if(copy_fault==1 && bit==2)return 0;
+    allocated_mask|=bit;
+    return pa;
+}
+#ifdef SRVROS_AIR61_DESKTOP
+static uint32_t desk_pixels[1025*1024];
+static bool desk_allocated;
+uint64_t pmm_alloc_frames_tagged(uint64_t count,enum pmm_frame_tag tag) {
+    assert(!desk_allocated && count==1025 && tag==PMM_FRAME_GENERAL);
+    desk_allocated=true;
+    return 0x20000000;
+}
+#endif
+void *pmm_phys_to_virt(uint64_t pa) {
+#ifdef SRVROS_AIR61_DESKTOP
+    if(pa==0x20000000 && desk_allocated)return desk_pixels;
+#endif
+    unsigned i=copy_index(pa);
+    assert(allocated_mask&(1u<<i));
+    return copy_ram[i];
+}
+void pmm_free_frame_range(uint64_t pa,uint64_t count) {
+#ifdef SRVROS_AIR61_DESKTOP
+    if(pa==0x20000000){assert(desk_allocated && count==1025);desk_allocated=false;return;}
+#endif
+    unsigned bit=1u<<copy_index(pa);
+    assert(count==1184 && (allocated_mask&bit));
+    allocated_mask&=~bit;
+}
+bool pmm_frame_has_tag(uint64_t pa,enum pmm_frame_tag tag) {
+    if(route_fixture==6) {
+        assert(pa>=copy_external && pa<copy_external+copy_pages*4096ull);
+        return tag==PMM_FRAME_RESERVED;
+    }
+    assert(route_fixture==5 && pa>=0x10440000 && pa<0x10842000);
+    return tag==(pa==0x10440000 ? PMM_FRAME_DMA : PMM_FRAME_FREE);
+}
+bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
+    if(route_fixture==6) {
+        if(tag==PMM_FRAME_RESERVED) {
+            assert(count==copy_pages && pa==copy_external);
+            return copy_fault!=4;
+        }
+        assert(count==1184);
+        return tag==((allocated_mask&(1u<<copy_index(pa)))?PMM_FRAME_DMA:PMM_FRAME_FREE);
+    }
+    assert(route_fixture==5 && pa>=0x11000000 && count==1184 && tag==PMM_FRAME_FREE);
+    return pa!=0x11800000;
+}
 void platform_test_hsw_endpoint_start(void) {backing_reads=0;map_walks=0;}
+static unsigned fw_fault,fw_reads,fw_checks;
+bool platform_test_fw_wb(void) {fw_checks++;return fw_fault!=2;}
+uint32_t platform_test_fw_word(unsigned i) {
+    static const uint32_t words[]={0x65746e49,0x6172476c,0x63696870,0x6d654d73,8,0x02000000,7,1,0,0,0,0,0};
+    assert(hsw_vmm_live && hsw_vmm_pa==HSW_FW_PAGE && i==fw_reads%(fw_fault==6?7:13));
+    fw_reads++;
+    if(fw_fault==3 && fw_reads==20)return 3;
+    if(fw_fault==4)hsw_vmm_unmap_fail=1;
+#ifdef SRVROS_AIR61_WAKE_ONCE
+    if(i==6)return 31;
+    if(i==7)return wake_fault==1;
+#endif
+    if(fw_fault==6 && i==6)return 0;
+    return words[i];
+}
+static unsigned gt_reads,gt_fault;
 uint32_t platform_test_hsw_read(unsigned off) {
+    if(hsw_gt_reg) {
+        assert(off==hsw_gt_reg && off==(gt_reads%2?INTEL_GT_ACK:INTEL_GT_REQUEST));
+        gt_reads++;
+        if(gt_fault==1 && gt_reads==2)return UINT32_MAX;
+        if(gt_fault==2 && gt_reads==3)return 1;
+        if(gt_fault==3 && gt_reads>=5)return 1;
+        if(gt_fault==4)hsw_vmm_unmap_fail=1;
+        return gt_fault==5?2:0;
+    }
+    if(slot_fixture==2) {
+        unsigned i=table_reads++ % HSW_ENTRIES;
+        assert(off==0x200000+4*i);
+        if(table_fault==1 && table_reads==2*HSW_ENTRIES)return 1;
+        if(table_fault==2 && i==4096)return UINT32_MAX;
+        if(table_fault==3 && !i)test_ticks+=2000001;
+        if(table_fault==4 && table_reads==HSW_ENTRIES)backing_bad=1;
+        if(table_fault==5 && i==81920)return 0;
+        if(table_fault==6 && i==1055)return 1;
+        if(route_fixture==6 && i==HSW_ENTRIES-1 && table_reads==(copy_fault==2?3u:4u)*HSW_ENTRIES &&
+           (copy_fault==2 || copy_fault==3))return 0;
+        if(route_fixture>=5) {
+            if(route_fixture==6 && i>=8193) {
+                if(i==8500 && copy_fault==5)return 0x8da00001;
+                if(i==9000 && copy_fault==6)return copy_external+1;
+                return i<8193+copy_pages?copy_external+1+(i-8193)*4096u:0x8da00001;
+            }
+            if(i<8192)return 0x8da00001u+i*4096u;
+            if(i>=8193 && i<9219)return 0x10440001u+(i-8193)*4096u;
+            return 0x8da00001;
+        }
+        if(i<1056)return 0x8da00001u+i*4096u;
+        if(route_fixture==4 && i>=2048 && i<2200)return i&1?0:2;
+        if(i==1056)return 0x8de20801u; /* Haswell cache bit, same linear run. */
+        if(i==1057)return 0x8de21011u; /* PA above 4 GiB. */
+        if(i>=81920 && i<81920+1184)return i==81920?2:0;
+        if(i>=83968 && i<83968+1184)return i==83968?1:0;
+        return i<65536?0:0x8da00001;
+    }
+    if(slot_fixture && off>=HSW_SLOT0) {
+        unsigned n=slot_reads++ % (2*HSW_SLOT_PAGES);
+        assert(off==(n<HSW_SLOT_PAGES?HSW_SLOT0:HSW_SLOT1)+4*(n%HSW_SLOT_PAGES));
+        if(slot_fault==1 && slot_reads==4736)return 1;
+        if(slot_fault==2 && slot_reads==1)return UINT32_MAX;
+        if(slot_fault==3 && slot_reads==1)test_ticks+=HWB_LIMIT_US;
+        if(slot_fault==4 && slot_reads==4736)backing_bad=1;
+        if(route_fixture>=5)return 0x8da00001;
+        return n==0?2:n==HSW_SLOT_PAGES?1:0;
+    }
     if(off==0x101000){hsw_tile_reads++;return hsw_tile_value^(hsw_tile_change && hsw_tile_reads==2?1u:0u);}
     if(off>=0x100080 && off<0x100100)return hsw_upper_ones?UINT32_MAX:hsw_upper_change && hsw_tile_reads?1:0;
-    if(off>=0x100000 && off<0x100080)return off>=0x100008?0:off&4?0x41f02b:1;
+    if(off>=0x100000 && off<0x100080)return off>=0x100008?0:off&4?(slot_fixture?0xfff02b:0x41f02b):1;
     assert(off>=0x200000 && off<0x201800 && !(off&3));
-    return (0x8da00000+4096*((off-0x200000)/4))|0x805;
+    return (0x8da00000+4096*((off-0x200000)/4))|(slot_fixture?1:0x805);
 }
 static unsigned dependency_reports,hda_reports,dry_reports;
 void console_printf(const char *fmt,...) {
-    if(!strncmp(fmt,"hsw-backing",11)) {
+    if(!strncmp(fmt,"hsw-",4)) {
         if(!hsw_emit)return;
         va_list ap;va_start(ap,fmt);
         for(const char *p=fmt;*p;p++) {

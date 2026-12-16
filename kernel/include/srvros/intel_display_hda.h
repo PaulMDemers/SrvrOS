@@ -36,5 +36,8 @@ bool intel_hda_read_allowed(unsigned offset,unsigned width);
 /* Read callbacks only. No commands, reset, status acknowledgements or grants.
  * Zero-init and consume once; uncertain alias cleanup must retain exclusion. */
 bool intel_hda_observe(struct intel_hda_result *,bool admitted,struct intel_hda_io);
+/* Air7,1 observation helpers. The isolated owner also binds the GPU profile. */
+bool intel_hda_air71_endpoint_valid(const struct intel_hda_endpoint *);
+bool intel_hda_air71_observe(struct intel_hda_result *,bool admitted,struct intel_hda_io);
 bool intel_display_hda_probe_report(void);
 #endif

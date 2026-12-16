@@ -1,6 +1,6 @@
+#include <srvros/filesystem.h>
 #include <srvros/bootlog.h>
 #include <srvros/console.h>
-#include <srvros/exfat.h>
 
 #include <stdint.h>
 
@@ -111,7 +111,7 @@ bool bootlog_persist(const char *path) {
     if (count == 0) {
         return false;
     }
-    return exfat_write_file(path, (const uint8_t *)linear, count);
+    return fs_write_file(path, (const uint8_t *)linear, count);
 }
 
 /* Console writers hold IRQ exclusion. Take a coherent bounded snapshot before

@@ -1,0 +1,15 @@
+SrvrOS   /   Keyboard brightness     Keep AC and USB on
+Wait 10 seconds. Start only if the keyboard is dark.
+
+1. Press F5 once to set off. Press F6 a few times,
+   then hold it or press quickly to reach 100%.
+   Look for smooth changes. Try F5 to dim a few steps.
+2. Open Settings > Devices. Scroll down to Keyboard
+   brightness. Drag it to the middle, then to maximum.
+   Check the keys follow the slider. Try F5 and F6.
+3. Return the slider to zero. Check the keys go dark.
+   Try F1 and F2. Check battery and System > Sensors.
+
+If anything differs, finish and report what you saw.
+Use SrvrOS > Finish trial and save or F12. Check lights.
+Wait for USB unmounted: yes and HALTED before restarting.

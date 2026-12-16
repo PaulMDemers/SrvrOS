@@ -6,6 +6,32 @@ CORE=('normal','facts','zero','frozen','backward','guard','late-guard','inspect-
 ADAPTER=('normal','active','changed','max','loader','efi','recipe','irq','id','revision','subsystem','bar','high','d3','decode','cache','late-cache','power-change','map','retire','over','float','read','slow','ram','cr3','alias','stolen','late-active','late-retire','store-none','store-uncertain','readback','restore-none','write-slow','store-cache','store-power','store-cr3','store-alias','store-parent','restore-readback','final-active')
 def adapter(mode):return subprocess.check_output([str(ROOT/'build/tests/intel-hda-owner-adapter'),mode],text=True)
 class OwnerTests(unittest.TestCase):
+ def test_air71_isolated_owner(self):
+  from hardware_boot import limine_config
+  from intel_display_capture import air71_trial_result
+  profile='ram-usb-v1-intel-hda-owner-laptop-probe-6ada85bb-auto-return'
+  command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+  cache=subprocess.check_output([str(ROOT/'build/tests/intel-cache-probe'),'fresh-uc'],text=True)
+  handoff=subprocess.check_output([str(ROOT/'build/tests/intel-handoff-probe'),'0'],text=True)
+  prefix='bootloader: Limine 11.4.1\n'+cache+'intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'+handoff
+  def collect(text,checkpoint):
+   data={'boot.log':('cmdline: '+command).encode(),'session-a.log':checkpoint.encode(),'exit.log':text.encode()}
+   return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,hda_owner=True)
+  for mode in ('normal','active','sibling','no-handoff','d3','bar','cache'):
+   raw=subprocess.check_output([str(ROOT/'build/tests/intel-hda-owner-adapter'),'--air71-owner',mode,command],text=True)
+   good=mode=='normal'
+   text=prefix+raw+'laptop-capture: completed='+('yes' if good else 'NO')+'\n'
+   pre=text.partition('intel-hda-owner: preflight checkpoint saved')[0]+'workspace-log: snapshot=session-a.log\n'
+   proof=collect(text,pre)
+   self.assertEqual(proof['observation_complete'],good)
+   self.assertFalse(proof['hda_owner']['dma_retirement'])
+   if good:
+    self.assertTrue(proof['hda_owner']['native_trial_complete'])
+    with self.assertRaises(ValueError):owner_result(text)
+    with self.assertRaises(ValueError):collect(text,'')
+    with self.assertRaises(ValueError):collect(text.replace('subsystem=0x11a106b','subsystem=0x11b106b'),pre)
+   else:self.assertEqual(proof['hda_owner']['summary']['attempts'],0)
+
  def test_successful_phase_reasons_do_not_warn_but_failures_still_do(self):
   from hardware_desktop import needs_attention
   text=adapter('normal')

@@ -24,6 +24,32 @@ class HdaTests(unittest.TestCase):
    with self.subTest(old=old),self.assertRaises(ValueError):hda_result(t.replace(old,new))
   for bad in (t+t,t+'intel-hda-mystery: v=1\n',re.sub(r'^intel-hda-stream:.*\n','',t,count=1,flags=re.M)):
    with self.assertRaises(ValueError):hda_result(bad)
+ def test_air71_isolated_observer(self):
+  from hardware_boot import limine_config
+  from intel_display_capture import air71_trial_result
+  profile='ram-usb-v1-intel-hda-laptop-probe-6ada85bb-auto-return'
+  command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+  cache=subprocess.check_output([str(ROOT/'build/tests/intel-cache-probe'),'fresh-uc'],text=True)
+  handoff=subprocess.check_output([str(ROOT/'build/tests/intel-handoff-probe'),'0'],text=True)
+  prefix='bootloader: Limine 11.4.1\n'+cache+'intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'+handoff
+  def collect(text,checkpoint):
+   data={'boot.log':('cmdline: '+command).encode(),'session-a.log':checkpoint.encode(),'exit.log':text.encode()}
+   return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,hda=True)
+  for mode in ('normal','active','sibling','no-handoff','d3','bar','cache'):
+   raw=subprocess.check_output([str(ROOT/'build/tests/intel-hda-adapter'),'--air71-hda',mode,command],text=True)
+   good=mode in ('normal','active')
+   text=prefix+raw+'laptop-capture: completed='+('yes' if good else 'NO')+'\n'
+   pre=text.partition('intel-hda: preflight checkpoint saved')[0]+'workspace-log: snapshot=session-a.log\n'
+   proof=collect(text,pre)
+   self.assertEqual(proof['observation_complete'],good)
+   self.assertFalse(proof['hda']['dma_retirement'])
+   if good:
+    self.assertTrue(proof['hda']['native_observation_complete'])
+    with self.assertRaises(ValueError):hda_result(text)
+    with self.assertRaises(ValueError):collect(text,'')
+    with self.assertRaises(ValueError):collect(text.replace('subsystem=0x11a106b','subsystem=0x11b106b'),pre)
+   else:self.assertEqual(proof['hda']['summary']['reads'],0)
+
  def test_native_chain_and_checkpoint(self):
   cache=subprocess.check_output([str(ROOT/'build/tests/intel-cache-probe'),'fresh-uc'],text=True)
   handoff=subprocess.check_output([str(ROOT/'build/tests/intel-handoff-probe'),'0'],text=True)

@@ -5,6 +5,10 @@
 #define SRVROS_GUI_HOST_TEST
 #include "../kernel/src/gui.c"
 
+static bool air62_board;
+int smc_air62_slider(int level) {return level<0?85:level;}
+int smc_air62_light_key(bool raise) { return raise?32:0; }
+bool display_profile_is_air62_board(void) {return air62_board;}
 static unsigned window_depth,window_checkpoints;
 static bool window_available=true;
 static void (*window_hook)(void);
@@ -19,7 +23,8 @@ void scheduler_io_checkpoint(void) {
 static unsigned brightness_calls, poll_wakes;
 void process_file_poll_wake(void) { poll_wakes++; }
 int audio_request(unsigned op,unsigned value) { return op==1 && value==0?0:-1; }
-int backlight_percent(unsigned value) { brightness_calls++;return value?(int)value:14; }
+static int test_light=14;
+int backlight_percent(unsigned value) { brightness_calls++;return value?(int)value:test_light; }
 static uint64_t current_pid=1;
 static bool keyboard_events,keys_pending,pointer_pending,display_scope,second_desktop;
 bool keyboard_events_pending(void) { return keys_pending; }
@@ -209,6 +214,50 @@ static void protocol_tests(void) {
     struct srv_key_event key;
     assert(gui_keyboard_mode(2)==-1 && gui_keyboard_mode(1)==0 && keyboard_events);
     assert(gui_keyboard_read(&key)==1);
+    assert(gui_pointer_config(0,0)==0);
+    gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    assert(gui_brightness(SRV_LIGHT_DIM)==-1);
+    gui_light_pro121();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO121_KEYS);
+    assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && !gui_brightness(SRV_LIGHT_KBD_DIM));
+    assert(gui_brightness(SRV_LIGHT_DIM)==-1 && gui_brightness(SRV_LIGHT_KBD_SET+32)==-1);
+    gui_light_stop();
+    air62_board=true;
+    gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==1);
+    assert(gui_brightness(SRV_LIGHT_DIM)==9 && gui_brightness(SRV_LIGHT_RAISE)==19);
+    test_light=5;assert(gui_brightness(SRV_LIGHT_DIM)==5);
+    test_light=100;assert(gui_brightness(SRV_LIGHT_RAISE)==100);
+    test_light=-1;assert(gui_brightness(SRV_LIGHT_DIM)==-1);
+    assert(brightness_calls==9);
+    current_pid=2;assert(gui_brightness(SRV_LIGHT_RAISE)==-1 && brightness_calls==9);current_pid=1;
+    struct gui_light_stats stats=gui_light_stop();
+    assert(stats.dim==3 && stats.raise==2 && stats.lowered==1 && stats.raised==1);
+    assert(gui_brightness(SRV_LIGHT_RAISE)==-1 && gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    gui_light_desktop(false);test_light=50;
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_DESKTOP);
+    assert(gui_brightness(SRV_LIGHT_RAISE)==55);test_light=55;
+    assert(gui_brightness(SRV_LIGHT_DIM)==50);
+    gui_light_desktop(true);
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_POWER_TRIAL);
+    assert(gui_brightness(SRV_LIGHT_KBD_DIM)==-1);
+    gui_light_sensors();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_SENSOR_TRIAL);
+    assert(!gui_brightness(SRV_LIGHT_KBD_DIM) && !gui_brightness(SRV_LIGHT_KBD_RAISE));
+    stats=gui_light_stop();
+    assert(stats.kbd_dim==1 && stats.kbd_raise==1 && stats.dim==0 && stats.raise==0);
+    gui_light_keyboard();
+    assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32);
+    current_pid=2;assert(gui_brightness(SRV_LIGHT_KBD_DIM)==-1);current_pid=1;
+    stats=gui_light_stop();assert(stats.kbd_raise==1 && !stats.kbd_dim);
+    gui_light_range();assert(gui_brightness(SRV_LIGHT_KBD_QUERY)==85);
+    assert(gui_brightness(SRV_LIGHT_KBD_SET)==0 && gui_brightness(SRV_LIGHT_KBD_SET+255)==255);
+    assert(gui_brightness(SRV_LIGHT_KBD_SET+256)==-1);
+    current_pid=2;assert(gui_brightness(SRV_LIGHT_KBD_SET)==-1);current_pid=1;
+    gui_light_stop();
+    test_light=14;brightness_calls=2;
+    assert(gui_pointer_config(0,0)==SRV_POINTER_AIR62_DEFAULTS);
+    unsigned first_speed,first_options;
+    gui_pointer_initial(&first_speed,&first_options);assert(!first_speed && !first_options);
     assert(gui_pointer_config(0,1)==-1 && gui_pointer_config(6,1)==-1 && gui_pointer_config(3,16)==-1);
     assert(gui_pointer_config(5,1)==0 && pointer_speed==5 && pointer_accel);
     assert(gui_pointer_config(5,3)==0 && pointer_accel && pointer_typing);
@@ -217,6 +266,8 @@ static void protocol_tests(void) {
     current_pid=2;
     assert(gui_audio_request(1,0)==-1);
     assert(gui_brightness(50)==-1 && brightness_calls==2);
+    gui_pointer_initial(&first_speed,&first_options);assert(first_speed==5 && first_options==1);
+    assert(gui_pointer_config(0,0)==-1);
     assert(gui_pointer_config(1,0)==-1 && pointer_speed==5 && pointer_accel);
     assert(gui_keyboard_mode(0)==-1 && gui_keyboard_read(&key)==-1 && keyboard_events);
     assert(gui_surface_create(2,2,2,1ull<<40)==-1);

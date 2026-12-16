@@ -181,7 +181,19 @@ static bool bootstrap_child_identity(void) {
  if(!r->object)return !s->object && !s->consumer;
  if(r->object!=r || r->source!=s || s->object!=s || s->consumer!=r)return false;
  const unsigned char *a=(const unsigned char *)&r->binding,*b=(const unsigned char *)&s->binding;
+#ifdef SRVROS_AIR71_SCANOUT
+ /* Compare the entire original object representation, including padding,
+  * on every guard. The fixed-size copies avoid aliasing typed fields. */
+ _Static_assert(sizeof(r->binding)%sizeof(uint64_t)==0,"whole binding words");
+ for(unsigned i=0;i<sizeof(r->binding);i+=sizeof(uint64_t)) {
+  uint64_t left,right;
+  __builtin_memcpy(&left,a+i,sizeof(left));
+  __builtin_memcpy(&right,b+i,sizeof(right));
+  if(left!=right)return false;
+ }
+#else
  for(unsigned i=0;i<sizeof(r->binding);i++)if(a[i]!=b[i])return false;
+#endif
  if(r->stage!=BDW_BOOT_DONE)return r->stage>=BDW_BOOT_CAPTURE && r->stage<=BDW_BOOT_VERIFY &&
   r->busy && r->registered && !r->retained && !r->uncertain && !r->reason && !r->complete;
  if(!r->complete || r->busy || r->registered || r->retained || r->uncertain || r->reason ||
@@ -271,6 +283,17 @@ static bool gt_device_reopen(void);
 static bool gt_device_memory_pin(bool);
 static bool gt_device_memory_held(void);
 #endif
+static bool bootstrap_requester_prefix(const uint32_t *words,unsigned n) {
+#if defined(SRVROS_AIR71_SCANOUT)
+ return result.after.subsystem==0x011a106b && result.air71_recipe==AIR71_EFI_SCANOUT &&
+  intel_pci_requester_air71_prefix(words,n);
+#elif defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_RING_CHECK)
+ if(result.after.subsystem==0x011a106b)
+  return result.air71_recipe==AIR71_EFI_RING && intel_pci_requester_air71_prefix(words,n);
+#endif
+ return intel_pci_requester_prefix(words,n);
+}
+
 static bool bootstrap_guard(void) {
 #ifdef SRVROS_INTEL_GT_PAGE
  if(!gt_device_identity())return bootstrap_fail(512);
@@ -343,14 +366,14 @@ static bool bootstrap_guard(void) {
  if(gt_bootstrap_native.pci_samples) {
   uint32_t words[9]={0};
   for(unsigned i=0;i<9;i++) {
-   if(!intel_pci_requester_prefix(words,i))return bootstrap_fail(16);
+   if(!bootstrap_requester_prefix(words,i))return bootstrap_fail(16);
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
    words[i]=intel_display_test_bootstrap_config(intel_pci_requester_offsets[i]);
 #else
    words[i]=pci_read_config32(gpu,intel_pci_requester_offsets[i]);
 #endif
    uint32_t value=i==1?expected:gt_bootstrap_native.pci[0][i];
-   if(words[i]!=value || !intel_pci_requester_prefix(words,i+1) || (i==8 && words[i]))return bootstrap_fail(16);
+   if(words[i]!=value || !bootstrap_requester_prefix(words,i+1) || (i==8 && words[i]))return bootstrap_fail(16);
   }
  }
  if(!bootstrap_cost_end(4))return false;
@@ -360,24 +383,32 @@ static bool bootstrap_guard(void) {
  return true;
 #endif
 }
-#ifdef SRVROS_INTEL_GT_PRESENT
+#if defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_RING_CHECK)
+#define AIR71_PANEL_CHECK
+#endif
+#if defined(SRVROS_INTEL_GT_PRESENT) || defined(AIR71_PANEL_CHECK)
 #include "intel_gt_progress.inc"
 #else
 #define present_progress(step,label) true
 #define present_update(step,label,part) true
 #endif
+#ifdef SRVROS_AIR71_SCANOUT
+#define memory_progress(part,label) present_update(72,label,part)
+#else
+#define memory_progress(part,label) true
+#endif
 static bool bootstrap_pci(unsigned n) {
  if(n!=gt_bootstrap_native.pci_samples || n>=4 || !bootstrap_guard())return false;
  uint32_t *words=gt_bootstrap_native.pci[n];
  for(unsigned i=0;i<9;i++) {
-  if(!intel_pci_requester_prefix(words,i) || !bootstrap_guard())return bootstrap_fail(32);
+  if(!bootstrap_requester_prefix(words,i) || !bootstrap_guard())return bootstrap_fail(32);
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
   words[i]=intel_display_test_bootstrap_config(intel_pci_requester_offsets[i]);
 #else
   words[i]=pci_read_config32(gt_bootstrap_native.a->fw.gt.a.common.gpu,intel_pci_requester_offsets[i]);
 #endif
   ++gt_bootstrap_native.pci_reads;++gt_bootstrap_native.pci_counts[n];
-  if(!intel_pci_requester_prefix(words,i+1) || (n && words[i]!=(gt_bootstrap_native.pci[0][i]&
+  if(!bootstrap_requester_prefix(words,i+1) || (n && words[i]!=(gt_bootstrap_native.pci[0][i]&
    (i==1 && (n==1 || n==2)?~4u:UINT32_MAX))) || (i==8 && words[i]))return bootstrap_fail(32);
  }
  ++gt_bootstrap_native.pci_samples;return bootstrap_guard();
@@ -398,6 +429,10 @@ static bool slot_boot_page_preflight(void);
 static bool slot_boot_page_reopened(void);
 #ifdef SRVROS_INTEL_GT_SCANOUT
 static bool native_writers_held(void);
+#ifdef SRVROS_AIR71_SCANOUT
+static bool native_return_note(unsigned part,const char *label);
+static bool native_dma_note(unsigned phase);
+#endif
 #endif
 static bool slot_pipe_writer_open(void);
 static bool slot_pipe_writer_reopen_bound(void);
@@ -820,7 +855,7 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
  if(!present_progress(72,"Checking GPU memory"))goto fail;
  if(!bootstrap_memory_run() || !bootstrap_memory_returned())goto fail;
 #ifdef SRVROS_INTEL_GT_PAGE
- if(!gt_device_memory_done())goto fail;
+ if(!gt_device_memory_done() || !memory_progress(12,"Memory checks complete"))goto fail;
 #endif
 #endif
 #ifdef SRVROS_INTEL_GT_RANGE
@@ -852,6 +887,9 @@ static void bootstrap_run(struct wake_adapter *a,struct intel_gt_access *g) {
 #ifdef SRVROS_INTEL_GT_SCANOUT
  if(!present_progress(99,"Testing display flip"))goto fail;
  if(!native_present())goto fail;
+#ifdef SRVROS_AIR71_SCANOUT
+ if(!native_return_note(5,"Closing display writer"))goto fail;
+#endif
 #endif
  /* The post-reopen queue census temporarily maps Pipe A to revalidate
   * scanout. Return the exclusive writer after PCI readback and before the

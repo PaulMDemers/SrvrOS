@@ -78,8 +78,8 @@ def main():
             import hardware_boot as boot
             assert boot.RELEASE_RE.fullmatch(args.stage),'invalid staged release'
             stage=boot.STAGE/args.stage;manifest=boot.verify(stage)
-            air_home = manifest['config_version'].startswith(boot.AIR_HOME)
-            version = manifest['config_version'].replace(boot.AIR_HOME, 'ram-usb-', 1)
+            air_home = manifest['config_version'].startswith(boot.AIR_HOME_PREFIXES)
+            version = manifest['config_version'].replace(boot.AIR_HOME, 'ram-usb-', 1).replace(boot.AIR71_HOME, 'ram-usb-', 1)
             assert version.startswith(('ram-usb-v54-desktop-','ram-usb-v55-desktop-','ram-usb-v70-desktop-','ram-usb-v71-desktop-','ram-usb-v72-desktop-','ram-usb-v73-desktop-','ram-usb-v75-desktop-','ram-usb-v76-desktop-','ram-usb-v79-desktop-'))
             assert args.services==version.startswith(('ram-usb-v55-','ram-usb-v71-','ram-usb-v72-','ram-usb-v73-','ram-usb-v75-','ram-usb-v76-','ram-usb-v79-')),'services flag must match staged profile'
             assert args.air61==version.startswith(('ram-usb-v70-','ram-usb-v71-','ram-usb-v72-')),'Air6,1 flag must match staged profile'

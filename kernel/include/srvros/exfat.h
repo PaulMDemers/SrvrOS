@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <srvros/filesystem.h>
 
 struct block_device;
 struct vfs_node;
@@ -28,17 +29,6 @@ struct exfat_check_result {
     uint64_t errors;
 };
 
-struct exfat_fsinfo {
-    uint64_t block_size;
-    uint64_t blocks;
-    uint64_t blocks_free;
-    uint64_t blocks_available;
-    uint64_t files;
-    uint64_t files_free;
-    char filesystem[16];
-    char mountpoint[160];
-};
-
 bool exfat_mount_image(const char *mountpoint, const uint8_t *image, uint64_t image_size);
 /* Read-only block-backed boot image. New VFS nodes get boot-local IDs. */
 bool exfat_mount_boot_image(const char *mountpoint, struct block_device *device);
@@ -51,10 +41,9 @@ bool exfat_mount_block_device_clean(const char *mountpoint, struct block_device 
 bool exfat_mount_block_device_auth(const char *mountpoint, struct block_device *device);
 /* Refuses active backend operations and linked process files/directories/cwds.
  * Mount lifecycle is serialized through the CPU0 storage owner. */
+bool exfat_mount_removable(const char *path, struct block_device *device);
 bool exfat_unmount(const char *mountpoint);
 bool exfat_is_writable(const char *mountpoint);
-struct srv_mount_snapshot;
-int64_t exfat_mount_snapshot(struct srv_mount_snapshot *snapshot, uint64_t uid, uint64_t gid);
 /* Diagnostic preparation only: verified, exclusive single-cluster 4096-byte
  * file. Caller must serialize against mutations and unmount before bypass I/O. */
 bool exfat_scratch_range(const char *path, struct block_device **device, uint64_t *offset);
@@ -85,10 +74,8 @@ bool exfat_same_mount(const char *first, const char *second);
 /* Read-only node-table admission, including metadata replacement and VFS slots.
  * Caller owns filesystem exclusion. This is a point-in-time check, not a lease. */
 bool exfat_creation_capacity(const char *path, uint64_t files, uint64_t dirs);
-bool exfat_statfs(const char *path, struct exfat_fsinfo *info);
+bool exfat_statfs(const char *path, struct fs_info *info);
 bool exfat_check(const char *mountpoint, struct exfat_check_result *result);
-void exfat_check_print(const char *mountpoint);
-void exfat_print_mounts(void);
 /* Four longest completed mutations, with actual block I/O phase costs. */
 void exfat_print_costs(void);
 /* Cached counters; caller must select the explicit sync diagnostic profile. */

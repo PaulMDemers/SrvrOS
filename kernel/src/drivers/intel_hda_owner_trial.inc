@@ -22,7 +22,12 @@ static bool hda_owner_guard(void *ctx) {
 static bool hda_owner_endpoint(void *ctx,struct intel_hda_endpoint *e) {return hda_endpoint(&((struct hda_owner_adapter *)ctx)->h,e);}
 static bool hda_owner_inspect(void *ctx,struct intel_hda_result *r) {
  struct hda_owner_adapter *a=ctx;struct hda_adapter *h=&a->h;
- return hda_basic(h) && intel_hda_observe(r,true,(struct intel_hda_io){h,hda_endpoint,hda_guard,hda_map,hda_read,hda_unmap,now});
+ if(!hda_basic(h))return false;
+ struct intel_hda_io io={h,hda_endpoint,hda_guard,hda_map,hda_read,hda_unmap,now};
+#ifdef SRVROS_AIR71_HDA_OWNER
+ if(result.air71_recipe==AIR71_HDA_COMMAND_RECIPE)return intel_hda_air71_observe(r,true,io);
+#endif
+ return intel_hda_observe(r,true,io);
 }
 static bool hda_owner_command16(void *ctx,uint16_t command) {
  struct hda_adapter *h=&((struct hda_owner_adapter *)ctx)->h;
@@ -89,6 +94,10 @@ bool intel_display_hda_owner_report(void) {
  bool recipe=cmd && !cmd->revision && intel_gt_boot_hda_owner_recipe(cmd->cmdline);
 #endif
  bool prerequisites=gt_saved_complete && fw_saved_complete;
+#ifdef SRVROS_AIR71_HDA_OWNER
+ if(result.after.subsystem==0x011a106b)prerequisites=prerequisites &&
+    result.air71_recipe==AIR71_HDA_COMMAND_RECIPE && intel_handoff_probe_complete() && air71_fw_ready();
+#endif
  struct hda_owner_adapter a={0};struct intel_hda_owner_result r={0};struct intel_hda_result mid={0};
 #ifdef SRVROS_INTEL_HDA_LEASE
  bool pinned=false,blocked=false,checked=false,unpinned=false,live=false;
@@ -108,7 +117,7 @@ bool intel_display_hda_owner_report(void) {
   }
   acquired=prepared && display_access_acquire(0x4844414f574eull,&a.h.gt.token);
   if(acquired && display_present_handoff_idle())before=intel_window_handoff_revalidate(&a.snapshot);
-  profile=before && hda_endpoint(&a.h,&a.h.initial) && intel_hda_endpoint_valid(&a.h.initial) && a.h.initial.command==6;
+  profile=before && hda_endpoint(&a.h,&a.h.initial) && hda_profile_valid(&a.h.initial) && a.h.initial.command==6;
   if(profile) {
    struct intel_hda_owner_facts facts={true,recipe,efi,loader_ok,profile,serialized,acquired,prerequisites};
    struct intel_hda_owner_io io={&a,hda_owner_inspect,hda_owner_guard,hda_owner_endpoint,hda_owner_command16,now};

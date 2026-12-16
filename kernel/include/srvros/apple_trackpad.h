@@ -7,6 +7,12 @@
 #define APPLE_TRACKPAD_CONTACTS 16
 #define APPLE_TRACKPAD_REPORT_MAX (38 + 28 * APPLE_TRACKPAD_CONTACTS)
 
+#define APPLE_TRACKPAD_TYPE4_MAX (46 + 30 * APPLE_TRACKPAD_CONTACTS)
+
+static inline unsigned apple_trackpad_request_bytes(unsigned type) {
+    return type == 4 ? APPLE_TRACKPAD_TYPE4_MAX : APPLE_TRACKPAD_REPORT_MAX;
+}
+
 /* Raw contacts, deliberately separate from pointer acceleration/gesture policy.
  * Coordinates keep the device's signed native units and orientation. */
 struct apple_trackpad_contact {
@@ -24,7 +30,7 @@ struct apple_trackpad_frame {
  * input. On 0/-1 the caller's previous frame is left intact. */
 int apple_trackpad_decode(const uint8_t *report, size_t length,
     struct apple_trackpad_frame *frame);
-/* Explicit wire format: 2 for captured Wellspring7, 3 for Wellspring8.
+/* Explicit wire format: 2 for captured Wellspring7, 3 for Wellspring8, 4 for Wellspring9.
  * Unknown formats fail without modifying the caller's frame. */
 int apple_trackpad_decode_type(unsigned type, const uint8_t *report, size_t length,
     struct apple_trackpad_frame *frame);

@@ -26,6 +26,7 @@ bool workspace_mount_held(void);
 /* Last successfully validated/unmounted device, only while all writes remain
  * revoked. CPU0 diagnostic caller must retain this state throughout use. */
 struct block_device;
+bool workspace_references_disk(struct block_device *root);
 struct block_device *workspace_parked_device(void);
 /* Diagnostic-only single-file capability. Prepare allocates a unique file,
  * verifies its data extent, flushes/unmounts, and leaves all write aliases off.

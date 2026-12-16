@@ -4,7 +4,7 @@
 _Static_assert(GT_COMMAND_FRAMES==AIR_BOOT_FRAMES,"command image must fit the DMA exclusion");
 #ifdef SRVROS_INTEL_GT_SCANOUT
 #define SEED_TABLE_PAGES AIR_SCANOUT_TABLE_PAGES
-#define SEED_ALLOCATION_PAGES (SEED_TABLE_PAGES + AIR_BOOT_SCANOUT_PAGES)
+#define SEED_ALLOCATION_PAGES (SEED_TABLE_PAGES + GT_SCANOUT_PAGES)
 #else
 #define SEED_TABLE_PAGES 16u
 #define SEED_ALLOCATION_PAGES SEED_TABLE_PAGES
@@ -53,7 +53,10 @@ static bool seed_dma_alias(void)
     return true;
 }
 
-#ifdef SRVROS_INTEL_GT_SCANOUT
+#if defined(SRVROS_AIR71_SCANOUT)
+#define seed_tree_build intel_peer_dma_build_air71_scanout_identity
+#define seed_tree_check intel_peer_dma_check_air71_scanout
+#elif defined(SRVROS_INTEL_GT_SCANOUT)
 #define seed_tree_build intel_peer_dma_build_air_scanout_identity
 #define seed_tree_check intel_peer_dma_check_air_scanout
 #elif defined(SRVROS_INTEL_GT_EARLY)
@@ -191,7 +194,7 @@ static bool seed_dma_start(void)
         seed_dma.firmware>=INTEL_DMA_RMRR_BEGIN || seed_dma.irta>=INTEL_DMA_RMRR_BEGIN ||
         !seed_dma_alias() || ((uintptr_t)seed_dma.arena&4095)) return false;
     const struct intel_peer_dma_layout l={seed_dma.arena,seed_dma.physical,SEED_TABLE_PAGES,
-        0x8c001000ull,0x8c001000ull+AIR_BOOT_SCANOUT_PAGES*4096};
+        0x8c001000ull,0x8c001000ull+GT_SCANOUT_PAGES*4096};
     if (!present_progress(56,"Building DMA tables")) return false;
     seed_dma_sync(true);
     seed_dma.used=seed_tree_build(&l,seed_dma.ram,
@@ -224,11 +227,23 @@ static bool seed_dma_checkpoint(unsigned stage)
         !intel_peer_dma_drain_commands(c,seed_dma.irta))) return false;
     if (stage==DEVICE_PEER_DRAINED && !intel_peer_dma_drain_render(c,seed_dma.irta)) return false;
 #ifdef SRVROS_INTEL_GT_EARLY
+#ifdef SRVROS_AIR71_SCANOUT
+    if (restore && !native_dma_note(1)) return false;
+#endif
     if (!fresh_checkpoint(stage)) return false;
+#ifdef SRVROS_AIR71_SCANOUT
+    if (restore && !native_dma_note(2)) return false;
+#endif
     if (restore && !downstream_transition(true)) return false;
+#ifdef SRVROS_AIR71_SCANOUT
+    if (restore && !native_dma_note(3)) return false;
+#endif
 #endif
     if (restore && (!intel_peer_dma_restore(c,c->deadline) || c->writes!=16 ||
         c->state!=INTEL_PEER_DMA_RESTORED)) return false;
+#ifdef SRVROS_AIR71_SCANOUT
+    if (restore && !native_dma_note(4)) return false;
+#endif
     if (!seed_dma_snapshot(restore?seed_dma.firmware:seed_dma.physical,!restore) ||
         !seed_dma_tree() || !bootstrap_smi_check(BOOT_SMI_TRANSLATION) ||
         !vmm_reserved_guard_unpin_writer(&slot_widi.guard,gt_device.root,

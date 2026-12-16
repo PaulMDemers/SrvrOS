@@ -93,7 +93,12 @@ int main(int argc,char **argv){
     struct stat st;assert(fstat(fd,&st)==0&&S_ISREG(st.st_mode));
     disk=(struct block_device){.used=true,.name="fixture",.block_size=512,
         .block_count=(uint64_t)st.st_size/512,.max_transfer_bytes=!strcmp(argv[2],"profile-4k")?4096:16384,.read=raw_read,.write=raw_write,.flush=raw_flush};
-    assert(exfat_mount_block_device("/work",&disk));mounted=true;
+    bool admitted=fs_mount_block(fs_driver_named("exfat"),"/work",&disk,FS_NORMAL);
+    if(!strcmp(argv[2],"refuse-import")) {
+        assert(!admitted && !writes && !flushes && !vfs_count());
+        close(fd);puts("image: outer import refused without writes");return 0;
+    }
+    assert(admitted);mounted=true;
     if(!strcmp(argv[2],"refuse")){
         assert(!workspace_image_open()&&!workspace_image_busy()&&!writes);
         if(parked) {assert(exfat_mount_block_device("/after-refusal",&disk));assert(exfat_unmount("/after-refusal"));}
@@ -196,3 +201,9 @@ int main(int argc,char **argv){
 
 #define SRVROS_BLOCK_CLAIM_HOST_TEST
 #include "../kernel/src/block_claim.c"
+
+/* This block fixture has no immutable direct mapping. */
+const uint8_t *block_memory_data(struct block_device *device,uint64_t *size) {
+    (void)device;(void)size;
+    return NULL;
+}

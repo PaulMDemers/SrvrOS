@@ -1,8 +1,8 @@
+#include <srvros/filesystem.h>
 /* Real userspace shell/editor tests in an isolated per-run USB directory. */
 #include <srvros/autotest_shell.h>
 #include <srvros/block.h>
 #include <srvros/console.h>
-#include <srvros/exfat.h>
 #include <srvros/latency.h>
 #include <srvros/process.h>
 #include <srvros/scheduler.h>
@@ -19,7 +19,7 @@ static void join(char out[160], const char *a, const char *b) {
 static bool put(const char *root, const char *name, const char *text) {
     char path[160]; join(path, root, name);
     unsigned n = 0; while (text[n]) n++;
-    return exfat_write_file(path, (const uint8_t *)text, n);
+    return fs_write_file(path, (const uint8_t *)text, n);
 }
 static bool equal(const char *root, const char *name, const char *expected) {
     char path[160]; join(path, root, name);
@@ -87,7 +87,7 @@ bool autotest_shell_run(struct block_device *device, const char *run,
     if (run[16]) return false;
     char root[160], prefix[160];
     join(prefix, "/testlog/srvros-tests/", run); join(root, prefix, ".shell");
-    if (vfs_lookup(root) || !exfat_create_directory(root)) return false;
+    if (vfs_lookup(root) || !fs_create_directory(root)) return false;
     if (!put(root, "/.profile", "WORKSPACE_CHECK=persisted-settings\nHISTSIZE=32\n") ||
         !put(root, "/document.txt", "Draft AaZz\nKeep me\n") ||
         !put(root, "/edit.in", "1s/Draft/Edited/\n$a\nAppended 123\n.\nw\nq\n") ||
@@ -101,7 +101,7 @@ bool autotest_shell_run(struct block_device *device, const char *run,
     struct block_device *parent = block_parent(device);
     if (ok) ok = !process_has_open_vfs_prefix("/testlog") && process_file_sync_all() >= 0 &&
         parent && parent->flush && parent->flush(parent) &&
-        exfat_unmount("/testlog") && exfat_mount_block_device("/testlog", device);
+        fs_unmount("/testlog") && fs_mount_block(fs_driver_named("exfat"), "/testlog", device, FS_NORMAL);
     if (ok) ok = equal(root, "/document.txt", edited) &&
         equal(root, "/.history", "echo workspace-history-sentinel\nexit\n") &&
         run_script(root, "/verify.sh") &&

@@ -124,7 +124,7 @@ OWNED_PAGE_MODES += tuple(f"boot-seed-alias-{mode}" for mode in (
 OWNED_PAGE_MODES += tuple(f"boot-drain-relinquished-{mode}" for mode in (
     "roundtrip", "air", "no-yield", "no-l3", "yield-lost", "reopen-loss", "partial-range",
 ))
-OWNED_PAGE_MODES += tuple("private-frame-" + case for case in
+OWNED_PAGE_MODES += tuple("private-frame-" + model + case for model in ("", "air71-") for case in
                           ("good", "refused", "lost", "flush", "pixel", "padding", "tail", "late"))
 OWNED_PAGE_MODES += tuple("managed-vm-"+mode for mode in (
     "roundtrip", "directory", "guard", "result", "owner", "loss", "write", "restore", "flush"))

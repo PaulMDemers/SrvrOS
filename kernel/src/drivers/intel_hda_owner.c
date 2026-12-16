@@ -29,9 +29,17 @@ static bool clock_ok(struct intel_hda_owner_result *r,struct intel_hda_owner_io 
  if(!registered(r)){r->reason=4;return false;}
  r->last_us=t;return true;
 }
+static bool owner_endpoint_valid(const struct intel_hda_endpoint *e) {
+#ifdef SRVROS_AIR71_HDA_OWNER
+ /* The isolated adapter binds the subsystem to the selected GPU before
+  * entry and on each access. endpoint_ok also pins the initial identity. */
+ if(intel_hda_air71_endpoint_valid(e))return true;
+#endif
+ return intel_hda_endpoint_valid(e);
+}
 bool intel_hda_owner_idle(const struct intel_hda_result *s,unsigned command) {
  if(!s || s->object!=s || !s->complete || s->retained || s->reason || !s->stable ||
-    !intel_hda_endpoint_valid(&s->endpoint) || s->endpoint.command!=command ||
+    !owner_endpoint_valid(&s->endpoint) || s->endpoint.command!=command ||
     s->samples!=2 || s->reads!=58 || s->maps!=1 || s->retired!=1 || s->run_mask || s->dma_mask ||
     !s->begin_us || s->end_us<=s->begin_us || s->end_us-s->begin_us>200000)return false;
  for(unsigned n=0;n<2;n++) {
@@ -46,7 +54,7 @@ bool intel_hda_owner_idle(const struct intel_hda_result *s,unsigned command) {
  return true;
 }
 static bool endpoint_ok(const struct intel_hda_endpoint *a,const struct intel_hda_endpoint *b,unsigned command) {
- return intel_hda_endpoint_valid(b) && b->command==command && a->id==b->id && a->class_rev==b->class_rev &&
+ return owner_endpoint_valid(b) && b->command==command && a->id==b->id && a->class_rev==b->class_rev &&
   a->subsystem==b->subsystem && a->flags==b->flags && a->pm==b->pm && a->state==b->state &&
   a->bar==b->bar && a->bar_high==b->bar_high && a->reserved==b->reserved;
 }

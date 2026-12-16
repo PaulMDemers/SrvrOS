@@ -33,6 +33,7 @@ struct intel_gpu_requester_hold {
  bool busy,restored,returned,complete;
 };
 bool intel_gpu_requester_hold_run(struct intel_gpu_requester_hold *,struct intel_interval_claim *,struct intel_gpu_hold_io);
+bool intel_gpu_requester_hold_air71_run(struct intel_gpu_requester_hold *,struct intel_interval_claim *,struct intel_gpu_hold_io);
 /* Pure original registration/time predicates for immediate native I/O admission.
  * They sample nothing and cannot restart or replace the original clock bounds. */
 bool intel_gpu_requester_hold_live(const struct intel_gpu_requester_hold *);

@@ -328,6 +328,22 @@ int main(void) {
     assert(t.brightness_percent==40);brightness_send_fail=1;t.brightness.value=50;
     tool_settings_action(&t,(struct desk_action){SETTINGS_BRIGHTNESS,DESK_WIDGET_CHANGED});
     assert(!t.brightness_pending && t.brightness_percent==-1);brightness_send_fail=0;
+    /* Full-range keyboard brightness, including explicit off on a small page. */
+    t.brightness.dragging=0;
+    for(int small=0;small<=1;small++) {
+        t.window.width=small?280:560;t.window.height=small?240:480;
+        brightness_request(&t,0,0);bp=brightness_sent;bp.height=1;bp.width=256;bp.value=42;
+        tool_settings_brightness(&t,&bp);tool_layout(&t);
+        tool_settings_scroll(&t,DEVICES_BRIGHTNESS+90-t.settings_scroll.offset);
+        assert(t.key_light.value==255 && t.key_light.enabled);
+        t.key_light.value=0;tool_settings_action(&t,(struct desk_action){SETTINGS_KEY_LIGHT,DESK_WIDGET_CHANGED});
+        assert(brightness_sent.width==1 && !brightness_sent.value);
+        bp=brightness_sent;bp.height=1;bp.value=42;tool_settings_brightness(&t,&bp);
+        assert(!t.key_light.value && t.brightness_percent==42);
+        brightness_request(&t,0,0);bp=brightness_sent;bp.height=2;tool_settings_brightness(&t,&bp);
+        assert(!t.key_light.enabled);
+    }
+    t.key_light_state=0;
     /* Audio replies are serial-checked and do not cancel an active slider drag. */
     t.audio_pending=0;t.audio_queued_op=0;t.brightness_pending=0;t.brightness_serial=99;
     t.brightness_refresh=0;t.audio_serial=0;t.window.width=560;t.window.height=600;

@@ -4,7 +4,8 @@
 #include <srvros/console.h>
 #include <srvros/display_present.h>
 #include <srvros/backlight.h>
-static bool attempted;
+static bool attempted,qualified;
+bool intel_handoff_probe_complete(void) {return qualified;}
 static struct scanout_handoff transaction;
 static struct scanout_space_pool pool;
 static bool revalidate(void *ctx,const struct scanout_handoff_snapshot *s) {
@@ -44,5 +45,6 @@ bool intel_handoff_probe_report(void) {
     console_printf("intel-handoff-summary: v=1 selected=%u acquired=%u idle=%u blocked=%u snapshot=%u preserved=%u missing=%u managed_pages=0 pte_writes=0 aperture_mappings=0 released=%u complete=%u hardware_ownership=0\n",
         (uint64_t)selected,(uint64_t)acquired,(uint64_t)idle,(uint64_t)blocked,(uint64_t)snapshot,(uint64_t)preserved,
         (uint64_t)missing,(uint64_t)released,(uint64_t)complete);
+    qualified=complete;
     return complete;
 }

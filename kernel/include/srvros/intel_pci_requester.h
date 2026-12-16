@@ -30,4 +30,8 @@ struct intel_pci_requester_io {
 bool intel_pci_requester_prefix(const uint32_t *,unsigned);
 bool intel_pci_requester_observe(struct intel_pci_requester_result *,
  struct intel_gt_access *,const struct intel_takeover_result *,struct intel_pci_requester_io);
+/* Air7,1 uses a distinct subsystem gate for the isolated read-only audit. */
+bool intel_pci_requester_air71_prefix(const uint32_t *,unsigned);
+bool intel_pci_requester_air71_observe(struct intel_pci_requester_result *,
+ struct intel_gt_access *,const struct intel_takeover_result *,struct intel_pci_requester_io);
 #endif

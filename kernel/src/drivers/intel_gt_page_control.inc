@@ -170,7 +170,7 @@ static bool page_control_check(unsigned n)
     struct intel_peer_pci_io io={.context=&page_control,.guard=page_pci_guard,
         .read=page_pci_read,.now=page_pci_now};
     if (!page_control_live() || !slot_queue_reopen_bound() || !page_power_sample(6*n,page_control_live) ||
-        !intel_peer_pci_observe(&page_control.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
+        !gt_observe_peers(&page_control.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
             page_control.start+BDW_BOOT_PHASE_US,&page_control.masters[n],page_control.inventory[n]) ||
         !page_control_live())
         return false;
@@ -208,6 +208,20 @@ static bool page_control_check(unsigned n)
         ++page_control.releases;
         if (!gt_bank_mapping(1,false) || !gt_bank_mapping(0,false) ||
             !bootstrap_memory_returned()) return false;
+#ifdef SRVROS_AIR71_SCANOUT
+        /* Annotate the existing release step only after both mappings
+         * retire. Keep the original bank clock through the closing audit. */
+        if (!n || !coherent || page_control.banks!=8 || page_control.releases!=1 ||
+            gt_banks.mapped || page_control.pinned || page_traffic.power_samples!=7 ||
+            page_traffic.closing || present_step!=94 || bank_part!=3 ||
+            !page_control_live() || !gt_device_sealed()) return false;
+        char label[]="Audit first 00000us";
+        uint64_t us=page_traffic.opening_us;
+        if (us>BDW_BOOT_PHASE_US) return false;
+        for (unsigned i=0;i<5;i++,us/=10) label[16-i]='0'+us%10;
+        if (!present_paint_checked(94,label,4)) return false;
+        page_traffic.closing=true;
+#endif
     }
     if (!coherent ||
         page_control.banks!=8 || !page_power_sample(6*n+1,page_control_live) ||

@@ -13,14 +13,16 @@ static int16_t signed16(const uint8_t *p) {
 
 int apple_trackpad_decode_type(unsigned type, const uint8_t *report, size_t length,
     struct apple_trackpad_frame *frame) {
-    if (!report || !frame || (type!=2 && type!=3)) return -1;
-    size_t header=type==2?30:38;
+    if (!report || !frame || (type!=2 && type!=3 && type!=4)) return -1;
+    size_t header=type==2?30:type==3?38:46;
+    size_t stride=type==4?30:28;
     if (length==2) return 0;
-    if (length<header || length>header+28*APPLE_TRACKPAD_CONTACTS || (length-header)%28) return -1;
+    if (length<header || length>header+stride*APPLE_TRACKPAD_CONTACTS || (length-header)%stride) return -1;
     struct apple_trackpad_frame next={0};
-    next.button=report[type==2?15:23]!=0;
-    for (size_t offset=header;offset<length;offset+=28) {
-        const uint8_t *p=report+offset;
+    next.button=report[type==2?15:type==3?23:31]!=0;
+    for (size_t offset=header;offset<length;offset+=stride) {
+        /* Type 4 prefixes each contact with an extra two-byte field. */
+        const uint8_t *p=report+offset+(type==4?2:0);
         int16_t touch=signed16(p+16);
         if (touch<0) return -1;
         if (!touch) continue; /* Unused slots are not active contacts. */

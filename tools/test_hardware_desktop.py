@@ -4,6 +4,20 @@ from pathlib import Path
 import hardware_desktop as desktop
 
 class CollectionTests(unittest.TestCase):
+    def test_scheduler_phase_attention(self):
+        row = ("app-phase-sched: pid=8 role=5 window=1 stage=first-draw "
+               "start_us=4085258 end_us=4101749 blocked_us=0 ready_us=6044 "
+               "blocks=0 dispatches=1 exclusions=0 invalid=0 max_ready_us=6044 reason=0")
+        self.assertFalse(desktop.needs_attention(row))
+        wake = row.replace("blocks=0", "blocks=1")
+        for reason in (1, 2):
+            self.assertFalse(desktop.needs_attention(wake.replace("reason=0", f"reason={reason}")))
+        self.assertTrue(desktop.needs_attention(wake.replace("reason=0", "reason=3")))
+        for field in ("invalid", "reason", "exclusions"):
+            self.assertTrue(desktop.needs_attention(row.replace(field+"=0", field+"=1")))
+        for bad in (row+" SAVE FAILED", row.replace("4101749", "1"), row.replace("pid=8", "pid=?")):
+            self.assertTrue(desktop.needs_attention(bad))
+
     def test_admission_attention_decodes_the_entire_observation(self):
         from test_intel_admission import line
         for queries in (0, 924):
@@ -70,6 +84,16 @@ class CollectionTests(unittest.TestCase):
                 ([audio+life.replace(b'130000',b'530000')],audio),
                 ([audio+life.replace(b'7500000',b'1')],audio)]:
             with self.assertRaises(AssertionError):saved_load_receipts(snapshots,receipt)
+
+    def test_app_phase_accounting_keeps_failures_visible(self):
+        row = ("app-phase-sched: pid=8 role=5 window=1 stage=first-controls start_us=3744979 "
+               "end_us=3746342 blocked_us=0 ready_us=0 blocks=0 dispatches=0 exclusions=0 "
+               "invalid=0 max_ready_us=0 reason=0")
+        self.assertFalse(desktop.needs_attention(row))
+        for bad in (row.replace("invalid=0", "invalid=1"), row.replace("reason=0", "reason=1"),
+                    row.replace("blocks=0 ", ""), row + " failure=1", "deskd: closing pid=9 reason=surface-copy"):
+            with self.subTest(row=bad):
+                self.assertTrue(desktop.needs_attention(bad))
 
     def test_capacity_accounting_keeps_failures_visible(self):
         row = "deskd: resources reason=opened clients=24 children=24 clipboard_peers=24 window_capacity=32 cache_bytes=33177600 cache_budget=100663296 gui_queue_budget=2097152 gui_queue_depth=64 gui_surface_record_budget=262144 gui_surface_pixel_budget=268435456"

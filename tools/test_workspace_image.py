@@ -86,12 +86,15 @@ def main():
         checksum(contiguous,entry_at); volume.write_bytes(contiguous)
         command(IMAGE_DRIVER,volume,'workload')
         # Refuse dirty state, invalid initialized length, aliases and fragmentation.
-        for fault in ('outer-dirty','inner-dirty','valid-length','size','alias','fragmented','bitmap'):
+        for fault in ('outer-dirty','inner-dirty','valid-length','size','invalid-vdl','alias','fragmented','bitmap'):
             changed = bytearray(baseline)
             if fault == 'outer-dirty':struct.pack_into('<H',changed,106,2)
             elif fault == 'inner-dirty':struct.pack_into('<H',changed,offset+106,2)
-            elif fault in ('valid-length','size'):
-                struct.pack_into('<Q',changed,entry_at+(40 if fault=='valid-length' else 56),SIZE-512)
+            elif fault in ('valid-length','size','invalid-vdl'):
+                # A short image must still be a valid file. A valid-data
+                # length larger than the size fails during outer import.
+                if fault!='invalid-vdl':struct.pack_into('<Q',changed,entry_at+40,SIZE-512)
+                if fault!='valid-length':struct.pack_into('<Q',changed,entry_at+56,SIZE-512)
                 checksum(changed,entry_at)
             elif fault == 'alias':
                 anchor = dict(fs.entries(fs.read('srvros-work')))['anchor.txt']
@@ -109,8 +112,12 @@ def main():
                 at = fs.offset(struct.unpack_from('<I',bitmap,20)[0])+bit//8
                 changed[at] &= ~(1<<(bit%8))
             volume.write_bytes(changed)
-            command(IMAGE_DRIVER,volume,'refuse')
-            if fault!='inner-dirty':command(DRIVER,volume,'image-range',codes=(1,))
+            if fault=='invalid-vdl':
+                command(IMAGE_DRIVER,volume,'refuse-import')
+                command(DRIVER,volume,'image-range',codes=(2,))
+            else:
+                command(IMAGE_DRIVER,volume,'refuse')
+                if fault!='inner-dirty':command(DRIVER,volume,'image-range',codes=(1,))
             assert volume.read_bytes() == changed,fault
         print('image admission: dirty/length/alias/fragmentation/bitmap refusals PASS',flush=True)
         for mode in (('partial-failure','partial-cut') if args.partial_only else ('flush-failure',) if args.flush_only else ('failure','power-cut','flush-failure','partial-failure','partial-cut')):

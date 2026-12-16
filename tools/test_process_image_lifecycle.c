@@ -151,8 +151,8 @@ void console_printf(const char *s,...) {
     }
 }
 void console_write(const char *s) { (void)s; }
-bool exfat_write_file_mode(const char *p,const uint8_t *d,uint64_t n,uint64_t m) { (void)p;(void)d;(void)n;(void)m;abort(); }
-bool exfat_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) { (void)p;(void)d;(void)n;(void)r;abort(); }
+bool fs_write_file_mode(const char *p,const uint8_t *d,uint64_t n,uint64_t m) { (void)p;(void)d;(void)n;(void)m;abort(); }
+bool fs_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) { (void)p;(void)d;(void)n;(void)r;abort(); }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) {
     if(exec_success && p==mapped_image) {
@@ -166,7 +166,7 @@ int64_t net_hold(uint64_t h) { (void)h;abort(); }
 bool pty_ref(uint64_t h,bool m) { (void)h;(void)m;abort(); }
 void pty_close(uint64_t h,bool m) { (void)h;(void)m;abort(); }
 int64_t pty_set_flags(uint64_t h,bool m,uint64_t f) { (void)h;(void)m;(void)f;abort(); }
-struct pty_model *pty_state(uint64_t h) { (void)h;abort(); }
+struct pty_model *pty_state(uint64_t h) { assert(!h);return NULL; }
 uint64_t process_context_save(struct process_context *context) { (void)context;abort(); }
 void usermode_enter(uint64_t a,uint64_t b,uint64_t c,uint64_t d,uint64_t e,uint64_t f) {
     assert(exec_success && exec_rebound && exec_old_retired && exec_fpu_resets==1);

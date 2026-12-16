@@ -1,0 +1,297 @@
+#include <srvros/fs_driver.h>
+#include <srvros/block.h>
+#include <srvros/mount_snapshot.h>
+#include <srvros/syscall_numbers.h>
+#include <srvros/vfs.h>
+#include <srvros/vfs_namespace.h>
+#include <stddef.h>
+#include "guard.h"
+
+/* Slots stay in each driver, adjacent to the media claims and private
+ * objects that govern publication and retirement. No shadow mount table.
+ * Callers serialize namespace changes on the storage owner. */
+struct binding {
+    const struct fs_driver *driver;
+    unsigned slot;
+    struct fs_volume volume;
+};
+
+static bool equal(const char *a,const char *b) {
+    while(*a && *a==*b) { a++; b++; }
+    return *a==*b;
+}
+
+static bool under(const char *path,const char *root) {
+    while(*root && *path==*root) { path++; root++; }
+    return !*root && (!*path || *path=='/');
+}
+
+const struct fs_driver *fs_driver_named(const char *name) {
+    if(!name) return NULL;
+    for(unsigned i=0;fs_drivers[i];i++)
+        if(equal(name,fs_drivers[i]->name)) return fs_drivers[i];
+    return NULL;
+}
+
+static const struct fs_driver *probe(struct block_device *device,bool recovery) {
+    if(!device) return NULL;
+    const struct fs_driver *match=NULL;
+    for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_driver *d=fs_drivers[i];
+        if(!d->probe || !d->mount) continue;
+        enum fs_probe_result result=d->probe(device);
+        if(result==FS_NO_MATCH) continue;
+        if(result!=FS_MATCH || match) return NULL;
+        match=d;
+    }
+    /* Preserve manual read-only recovery from a damaged primary. A failed
+     * read or ambiguous primary match has already returned above. */
+    if(!match && recovery) for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_driver *d=fs_drivers[i];
+        if(!d->mount || !d->recognize_backup || !d->recognize_backup(device)) continue;
+        if(match) return NULL;
+        match=d;
+    }
+    return match;
+}
+
+const struct fs_driver *fs_probe(struct block_device *device) {
+    return probe(device,false);
+}
+
+const struct fs_driver *fs_mount_at(unsigned index,struct fs_volume *volume) {
+    if(!volume) return NULL;
+    for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_driver *d=fs_drivers[i];
+        for(unsigned j=0;j<d->slots;j++) {
+            struct fs_volume v;
+            if(!d->volume(j,&v) || !v.ready) continue;
+            if(!index) { *volume=v;return d; }
+            index--;
+        }
+    }
+    return NULL;
+}
+
+static bool mountpoint_free(const char *path) {
+    if(!path || path[0]!='/' || !path[1]) return false;
+    unsigned start=1;
+    for(unsigned i=1;;i++) {
+        if(i>=SRV_PATH_MAX) return false;
+        if(path[i] && path[i]!='/') continue;
+        unsigned n=i-start;
+        if(!n || (path[start]=='.' && (n==1 || (n==2 && path[start+1]=='.')))) return false;
+        if(!path[i]) break;
+        start=i+1;
+    }
+    unsigned used=0;
+    for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_driver *d=fs_drivers[i];
+        for(unsigned j=0;j<d->slots;j++) {
+            struct fs_volume v;
+            if(!d->volume(j,&v)) continue;
+            if(++used>=SRV_MOUNT_VOLUME_MAX || under(path,v.path) || under(v.path,path)) return false;
+        }
+    }
+    return true;
+}
+
+static bool can_mount(const struct fs_driver *driver,const char *path) {
+    if(!driver) return false;
+    for(unsigned i=0;fs_drivers[i];i++)
+        if(fs_drivers[i]==driver) return mountpoint_free(path);
+    return false;
+}
+
+bool fs_mount_block(const struct fs_driver *d,const char *path,struct block_device *device,
+                    enum fs_admission policy) {
+    return device && (unsigned)policy<=FS_REQUIRE_WRITE && can_mount(d,path) &&
+           d->mount && d->mount(path,device,policy);
+}
+
+const struct fs_driver *fs_mount_request(const char *type,const char *path,struct block_device *device) {
+    if(!device || !mountpoint_free(path) || !block_claim_available(device,NULL)) return NULL;
+    const struct fs_driver *d=type ? fs_driver_named(type) : probe(device,true);
+    return fs_mount_block(d,path,device,FS_NORMAL) ? d : NULL;
+}
+
+bool fs_mount_image(const struct fs_driver *d,const char *path,const uint8_t *image,uint64_t size) {
+    return image && size && can_mount(d,path) && d->mount_image && d->mount_image(path,image,size);
+}
+
+static struct binding lookup_slot(const char *path) {
+    if(path && path[0]=='/') for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_driver *d=fs_drivers[i];
+        for(unsigned j=0;j<d->slots;j++) {
+            struct fs_volume v;
+            if(d->volume(j,&v) && under(path,v.path))
+                return (struct binding){d,j,v};
+        }
+    }
+    return (struct binding){0};
+}
+
+static struct binding resolve(const char *path) {
+    struct binding b=lookup_slot(path);
+    return b.volume.ready ? b : (struct binding){0};
+}
+
+static bool local_access(const char *path) {
+    struct binding b=lookup_slot(path);
+    return !b.driver || (b.volume.ready && b.driver->local_access && b.driver->local_access(path));
+}
+
+static bool metadata_changed(const char *path,const struct vfs_metadata *metadata) {
+    struct binding b=lookup_slot(path);
+    return !b.driver || (b.volume.ready && b.driver->metadata_changed &&
+                         b.driver->metadata_changed(path,metadata));
+}
+
+void fs_bind_vfs(void) {
+    vfs_set_access_guard(local_access);
+    vfs_set_metadata_changed_callback(metadata_changed);
+}
+
+bool fs_unmount(const char *path) {
+    struct binding b=resolve(path);
+    return b.driver && equal(path,b.volume.path) && b.driver->unmount && b.driver->unmount(path);
+}
+
+bool fs_is_writable(const char *path) {
+    struct binding b=resolve(path);
+    return b.driver && equal(path,b.volume.path) && b.volume.writable;
+}
+
+bool fs_statfs(const char *path,struct fs_info *out) {
+    const struct fs_driver *d=resolve(path).driver;
+    return d && out && d->statfs && d->statfs(path,out);
+}
+
+static const struct fs_driver *writer(const char *path) {
+    struct binding b=resolve(path);
+    return b.volume.writable ? b.driver : NULL;
+}
+
+bool fs_write_file_owned(const char *path,const uint8_t *data,uint64_t size,uint64_t mode,uint64_t uid,uint64_t gid) {
+    const struct fs_driver *d=writer(path);
+    return d && d->write && d->write(path,data,size,mode,uid,gid,NULL);
+}
+bool fs_write_file_mode(const char *path,const uint8_t *data,uint64_t size,uint64_t mode) {
+    return fs_write_file_owned(path,data,size,mode,0,0);
+}
+bool fs_write_file(const char *path,const uint8_t *data,uint64_t size) {
+    return fs_write_file_mode(path,data,size,UINT64_MAX);
+}
+bool fs_write_file_retryable(const char *path,const uint8_t *data,uint64_t size,bool *retryable) {
+    if(retryable) *retryable=false;
+    const struct fs_driver *d=writer(path);
+    return d && d->write && d->write(path,data,size,UINT64_MAX,0,0,retryable);
+}
+bool fs_create_directory_owned(const char *path,uint64_t mode,uint64_t uid,uint64_t gid) {
+    const struct fs_driver *d=writer(path);
+    return d && d->mkdir && d->mkdir(path,mode,uid,gid);
+}
+bool fs_create_directory_mode(const char *path,uint64_t mode) {
+    return fs_create_directory_owned(path,mode,0,0);
+}
+bool fs_create_directory(const char *path) {
+    return fs_create_directory_mode(path,UINT64_MAX);
+}
+bool fs_delete_file(const char *path) {
+    const struct fs_driver *d=writer(path);
+    return d && d->unlink && d->unlink(path);
+}
+bool fs_delete_directory(const char *path) {
+    const struct fs_driver *d=writer(path);
+    return d && d->rmdir && d->rmdir(path);
+}
+static struct binding pair(const char *from,const char *to) {
+    struct binding a=resolve(from), b=resolve(to);
+    return a.driver==b.driver && a.slot==b.slot ? a : (struct binding){0};
+}
+bool fs_same_mount(const char *from,const char *to) {
+    return pair(from,to).driver!=NULL;
+}
+bool fs_rename(const char *from,const char *to) {
+    struct binding b=pair(from,to);
+    return b.driver && b.volume.writable && b.driver->rename && b.driver->rename(from,to);
+}
+bool fs_replace_file(const char *from,const char *to,bool *published) {
+    if(!published) return false;
+    *published=false;
+    struct binding b=pair(from,to);
+    return b.driver && b.volume.writable && b.driver->replace && b.driver->replace(from,to,published);
+}
+bool fs_creation_capacity(const char *path,uint64_t files,uint64_t directories) {
+    const struct fs_driver *d=writer(path);
+    return d && d->capacity && d->capacity(path,files,directories);
+}
+bool fs_readonly_memory_view(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
+    const struct fs_driver *d=node ? resolve(node->path).driver : NULL;
+    return d && d->memory_view && d->memory_view(node,data,size);
+}
+
+bool fs_stream_busy(const char *path,bool subtree) {
+    /* A subtree can contain several mounts. Each backend owns its own
+     * comparison rules, including case aliases of leased paths. */
+    if(path) for(unsigned i=0;fs_drivers[i];i++) {
+        const struct fs_stream_ops *ops=fs_drivers[i]->streams;
+        if(ops && ops->busy && ops->busy(path,subtree)) return true;
+    }
+    return false;
+}
+const struct fs_stream_ops *fs_stream_for(const char *path) {
+    const struct fs_driver *d=resolve(path).driver;
+    return d ? d->streams : NULL;
+}
+
+static bool copy_field(char *out,size_t capacity,const char *value) {
+    for(size_t i=0;i<capacity;i++) {
+        out[i]=value[i];
+        if(!value[i]) return true;
+    }
+    return false;
+}
+static bool snapshot_add(struct srv_mount_snapshot *out,const char *path,const char *root,
+                         const struct binding *b,uint32_t flags) {
+    if(out->count>=SRV_MOUNT_SNAPSHOT_MAX) return false;
+    struct srv_mount_entry *entry=&out->entries[out->count];
+    entry->filesystem=b?b->driver->filesystem:SRV_MOUNT_VFS;
+    entry->flags=flags | (b && !b->volume.writable ? SRV_MOUNT_READONLY : 0);
+    if(!copy_field(entry->mount_path,sizeof(entry->mount_path),path) ||
+       !copy_field(entry->root_path,sizeof(entry->root_path),root) ||
+       !copy_field(entry->source,sizeof(entry->source),b?b->volume.source:"srvros-vfs")) return false;
+    out->count++;
+    return true;
+}
+
+int64_t fs_mount_snapshot(struct srv_mount_snapshot *out,uint64_t uid,uint64_t gid) {
+    if(!out) return SRV_ERR_INVAL;
+    struct fs_scope scope;
+    if(!fs_scope_enter(&scope)) return SRV_ERR_AGAIN;
+    int64_t result=SRV_ERR_OVERFLOW;
+    if(!snapshot_add(out,"/","/",NULL,0)) goto done;
+    for(unsigned i=0;;i++) {
+        struct binding b={0};
+        b.driver=fs_mount_at(i,&b.volume);
+        if(!b.driver) break;
+        if(vfs_check_access(b.volume.path,uid,gid,5u)<0) continue;
+        if(!snapshot_add(out,b.volume.path,"/",&b,0)) goto done;
+    }
+    for(unsigned i=0;;i++) {
+        char path[SRV_PATH_MAX];
+        const struct vfs_node *node;
+        int status=vfs_namespace_system_root(i,path,sizeof(path),&node);
+        if(status<0) goto done;
+        if(!status) break;
+        struct binding b=resolve(node->path);
+        if(!b.driver || vfs_check_access(node->path,uid,gid,5u)<0) continue;
+        const char *root=node->path;
+        for(const char *p=b.volume.path;*p;p++) root++;
+        if(!snapshot_add(out,path,*root?root:"/",&b,SRV_MOUNT_PROJECTION)) goto done;
+    }
+    result=0;
+done:
+    fs_scope_leave(&scope);
+    return result;
+}

@@ -1,0 +1,134 @@
+"""Independent FAT readback and whole-write/flush interruption tests."""
+from pathlib import Path
+import argparse
+import subprocess
+import tempfile
+
+from test_fat import create, run
+
+
+def read(image, path):
+    return subprocess.check_output(["mtype", "-i", image, "::" + path])
+
+
+def check_interrupted(image, bits, original, replacement):
+    # mtools can refuse a dirty FAT. Walk the root fixture through each
+    # mirror independently before allowing fsck to change anything.
+    with image.open("rb") as f:
+        boot = f.read(512)
+        sector = int.from_bytes(boot[11:13], "little")
+        unit = boot[13] * sector
+        reserved = int.from_bytes(boot[14:16], "little") * sector
+        length = int.from_bytes(boot[36:40] if bits == 32 else boot[22:24], "little") * sector
+        roots = int.from_bytes(boot[17:19], "little") * 32
+        start = reserved + 2 * length + roots
+        root = start - roots
+        if bits == 32:
+            root += (int.from_bytes(boot[44:48], "little") - 2) * unit
+        f.seek(root)
+        entries = f.read(roots or unit)
+        for name, expected in [(b"DATA    BIN", (original, replacement)), (b"LOCKED  TXT", (b"anchor",))]:
+            entry = next(entries[i:i+32] for i in range(0, len(entries), 32) if entries[i:i+11] == name)
+            size = int.from_bytes(entry[28:32], "little")
+            assert size in {len(data) for data in expected}
+            for mirror in range(2):
+                cluster = int.from_bytes(entry[26:28], "little")
+                if bits == 32:
+                    cluster |= int.from_bytes(entry[20:22], "little") << 16
+                data = bytearray()
+                mask = (1 << min(bits, 28)) - 1
+                for _ in range((size + unit - 1) // unit):
+                    assert 2 <= cluster < mask - 15
+                    f.seek(start + (cluster - 2) * unit)
+                    data.extend(f.read(unit))
+                    f.seek(reserved + mirror * length + cluster * bits // 8)
+                    value = int.from_bytes(f.read(4 if bits == 32 else 2), "little")
+                    cluster = (value >> (cluster * bits % 8)) & mask
+                assert cluster >= mask - 7 and bytes(data[:size]) in expected
+
+
+def check(driver, folder, bits):
+    image = folder / f"fat{bits}.img"
+    create(image, bits)
+    anchor = folder / "anchor"
+    anchor.write_bytes(b"anchor")
+    run("mcopy", "-i", image, anchor, "::LOCKED.TXT")
+    run("mattrib", "-i", image, "+r", "::LOCKED.TXT")
+    baseline = image.read_bytes()
+    original = read(image, "DATA.BIN")
+    replacement = b"replacement payload"
+
+    def attempt(mode, at=0, code=0):
+        r = subprocess.run([driver, image, f"fat{bits}", mode, str(at)], stdout=subprocess.PIPE)
+        assert r.returncode == code, (bits, mode, at, r.returncode)
+        return r.stdout
+
+    attempt("exercise")
+    run("fsck.fat", "-n", image)
+    assert read(image, "DATA.BIN") == replacement
+    assert read(image, "NEST/Long File Name.txt") == replacement
+    assert read(image, "NEST/new.txt") == replacement
+    assert read(image, "BIG.BIN") == bytes((i * 37) & 255 for i in range(400123))
+    assert read(image, "ZERO.TXT") == b""
+    assert read(image, "LOCKED.TXT") == b"anchor"
+    print(f"fat{bits}: create, overwrite, truncate, delete, remount and external verification PASS", flush=True)
+
+    if bits == 32:
+        with image.open("rb") as f:
+            f.seek(488 + 512)
+            primary = f.read(8)
+            f.seek(488 + 7 * 512)
+            assert f.read(8) == primary
+    reserved = int.from_bytes(baseline[14:16], "little")
+    size = int.from_bytes(baseline[36:40] if bits == 32 else baseline[22:24], "little")
+    # Both copies agree, but no directory entry owns cluster 100.
+    lost = bytearray(baseline)
+    for i in range(2):
+        at = (reserved + i * size) * 512 + 100 * bits // 8
+        width = 4 if bits == 32 else 2
+        assert not any(lost[at:at+width])
+        lost[at:at+width] = ((1 << min(bits, 28)) - 1).to_bytes(width, "little")
+    image.write_bytes(lost)
+    attempt("reject")
+    assert image.read_bytes() == lost
+    del lost
+    if bits == 32:
+        damaged = bytearray(baseline)
+        damaged[512] ^= 1
+        image.write_bytes(damaged)
+        attempt("reject")
+        assert image.read_bytes() == damaged
+    if bits != 12:
+        dirty = bytearray(baseline)
+        for i in range(2):
+            dirty[(reserved + i * size) * 512 + (3 if bits == 16 else 7)] &= 0x7f if bits == 16 else 0xf7
+        image.write_bytes(dirty)
+        attempt("reject")
+        assert image.read_bytes() == dirty
+
+    image.write_bytes(baseline)
+    writes, flushes = map(int, attempt("count").split())
+    assert writes and flushes
+    for mode, count, status in [("write", writes, 0), ("flush", flushes, 0),
+                                ("cut", writes, 77), ("flush-cut", flushes, 78)]:
+        for at in range(1, count + 1):
+            image.write_bytes(baseline)
+            attempt(mode, at, status)
+            check_interrupted(image, bits, original, replacement)
+            # An interrupted update can leave lost clusters or mismatched mirrors.
+            # Allow offline repair only on this disposable copy.
+            repaired = subprocess.run(["fsck.fat", "-a", image], stdout=subprocess.DEVNULL)
+            assert repaired.returncode in (0, 1), (mode, at)
+            run("fsck.fat", "-n", image)
+            assert read(image, "DATA.BIN") in (original, replacement)
+            assert read(image, "LOCKED.TXT") == b"anchor"
+        print(f"fat{bits}: {mode} {count} boundaries PASS", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--driver", required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="srvros-fat-write-") as temp:
+        for width in (12, 16, 32):
+            check(args.driver, Path(temp), width)

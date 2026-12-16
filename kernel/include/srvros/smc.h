@@ -34,6 +34,22 @@ void smc_battery_init(void);
 bool smc_desktop_start(void);
 bool smc_desktop_hold(void);
 void smc_desktop_release(bool woke);
+struct smc_power_trace {
+    unsigned ac_samples, battery_samples, phase, fault_key, fault_code;
+    unsigned keyboard_checked, keyboard_match, keyboard_attributes;
+    unsigned light_baseline,light_up,light_down,light_peak,light_level;
+    unsigned light_errors,light_refused,light_auto_off,light_off;
+    unsigned light_slider,light_limits,light_merged,light_unready,light_busy,light_first;
+};
+bool smc_air62_battery_init(void);
+bool smc_air62_sensors_init(void);
+bool smc_air62_light_init(void);
+bool smc_air62_range_init(bool attended);
+int smc_air62_slider(int level);
+int smc_air62_light_key(bool raise);
+void smc_power_trace_read(struct smc_power_trace *out);
+bool smc_pro121_power_init(bool read_light, bool keyboard);
+/* Read-only MSLD probe. The shared Pro8,1 worker must yield before a read. */
 bool smc_lid_probe_start(void);
 bool smc_lid_probe_read(uint8_t *closed);
 struct battery_service_status;

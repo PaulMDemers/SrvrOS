@@ -20,14 +20,17 @@ int64_t xhci_device_snapshot(uint64_t index,struct srv_device_info *out);
 #define XHCI_TRACKPAD_SAMPLES 5
 struct xhci_trackpad_sample {
     uint32_t length;
-    uint8_t data[APPLE_TRACKPAD_REPORT_MAX];
+    uint8_t data[APPLE_TRACKPAD_TYPE4_MAX];
 };
 struct xhci_trackpad_capture {
     bool found, ready, pending, pointer_enabled, gestures_enabled;
+    uint64_t vertical_commits, tap_pending_frames, typing_two_frames;
+    uint64_t scroll_positive, scroll_negative, secondary_presses;
     uint64_t scroll_events, typing_suppressed, palm_suppressed;
     uint64_t drag_frames, drag_rebases, drag_handoffs, tap_primary, tap_secondary;
-    uint64_t pointer_queue_overflows, pointer_motion, pointer_events, pointer_buttons, pointer_cancels;
-    uint8_t slot;
+    uint64_t pointer_queue_overflows, pointer_motion, pointer_events, pointer_buttons, pointer_cancels, held_motion;
+    uint8_t slot, report_type;
+    uint16_t vendor_id, product_id, device_bcd;
     uint32_t last_length, completion, max_contacts, max_touch_major, max_touch_minor;
     uint64_t reports, contact_reports, button_reports, lifts, malformed, errors, keyboard_reports;
     /* First frame, first touch, first multiple-touch, first button, first malformed. */
@@ -253,9 +256,11 @@ void xhci_set_network_enabled(bool enabled);
 void xhci_set_storage_writable(bool writable);
 void xhci_set_trackpad_capture(bool enabled);
 void xhci_set_trackpad_pointer(bool enabled);
+void xhci_set_vertical_study(bool enabled);
 void xhci_set_trackpad_gestures(bool enabled);
 /* Exclusive boot-owner entry: repeated calls preserve existing DMA records. */
 void xhci_init(void);
+void xhci_hotplug_start(void);
 /* Terminal CPU0/kernel-CR3 shutdown. Blocks admission immediately; retry false
  * after synchronous callers/provider callbacks unwind or unproven hardware halt.
  * True verifies R/S clear, halted controller and drained software event ring.
@@ -286,6 +291,7 @@ uint64_t xhci_mouse_count(void);
 uint64_t xhci_device_count(void);
 uint64_t xhci_hub_count(void);
 void xhci_probe_input(uint64_t wait_ticks);
+void xhci_pro121_poll_audit(bool start);
 void xhci_print_input_summary(void);
 void xhci_print_status(void);
 void xhci_print_boot_diagnostic(void);

@@ -26,7 +26,16 @@ static int refuse_start;
 static unsigned expected_app=DESK_APP_TEXT;
 static const char *expected_path="/fat/notes.txt";
 /* This fixture runs synchronous Files actions on a host without an SD slot. */
-long srv_ticks(void) { return 10; }
+static long ticks=10,usb_test[SRV_USB_VOLUMES];
+long srv_ticks(void) { return ticks; }
+long srv_usb_volume(unsigned index,unsigned generation) {
+    assert(index<SRV_USB_VOLUMES);
+    if(generation) {
+        if(SRV_USB_GENERATION(usb_test[index])!=generation)return -1;
+        usb_test[index]=(generation<<8)|SRV_USB_EJECTING;
+    }
+    return usb_test[index];
+}
 long srv_sdxc_control(unsigned operation) {
     assert(operation==SRV_SDXC_STATUS);
     return SRV_SDXC_UNAVAILABLE;
@@ -284,6 +293,40 @@ static void transfer_tests(void) {
     }
 }
 
+static void usb_volumes(void) {
+    init();
+    assert(!t.usb_count);
+    usb_test[1]=(12<<8)|SRV_USB_RW;
+    usb_test[3]=(14<<8)|SRV_USB_RO;
+    ticks+=10;tool_files_media_tick(&t);
+    assert(t.usb_count==2 && t.usb_index==1 && !strcmp(t.usb_label,"USB 12"));
+    for(int width=360;width<=720;width+=360) {
+        t.window.width=width;
+        tool_layout(&t);
+        assert(t.buttons[15].frame.w>0 && t.buttons[17].frame.x+t.buttons[17].frame.w<=width-16);
+    }
+    activate(TOOL_USB_NEXT);
+    assert(t.usb_index==3 && !strcmp(t.usb_label,"USB 14 (read only)"));
+    activate(TOOL_USB_OPEN);
+    assert(t.job.busy && !strcmp(t.job.request.path,"/usb14"));
+    listing(0);
+    activate(TOOL_USB_EJECT);
+    assert(SRV_USB_STATE(usb_test[3])==SRV_USB_EJECTING);
+    usb_test[3]=(14<<8)|SRV_USB_BUSY;
+    ticks+=10;tool_files_media_tick(&t);
+    assert(!t.job.busy && !strcmp(t.usb_label,"Drive in use"));
+    usb_test[3]=(15<<8)|SRV_USB_RW;
+    activate(TOOL_USB_EJECT);
+    assert(SRV_USB_STATE(usb_test[3])==SRV_USB_RW);
+    ticks+=10;tool_files_media_tick(&t);
+    assert(t.job.busy && !strcmp(t.job.request.path,desk_home()));
+    listing(0);
+    usb_test[1]=usb_test[3]=0;
+    ticks+=10;tool_files_media_tick(&t);
+    assert(!t.usb_count && !t.buttons[15].frame.w);
+    puts("Files USB PASS insertion, narrow and wide layouts, selection, busy and stale eject, removal");
+}
+
 int main(int argc,char **argv) {
     if(argc==2) {
         if(!strcmp(argv[1],"selection")) {
@@ -297,6 +340,7 @@ int main(int argc,char **argv) {
     recovery_selection(0,DESK_FILE_RENAME);recovery_selection(1,DESK_FILE_RENAME);
     recovery_selection(0,DESK_FILE_COPY);recovery_selection(1,DESK_FILE_COPY);
     for(int i=0;i<4;i++)recovery_notice(i);
+    usb_volumes();
     recovery_worker();
     transfer_tests();alias_tests();close_failure_tests();bundle_actions();package_actions();wallpaper_actions();
     init();

@@ -1,0 +1,15 @@
+SrvrOS   /   Battery and brightness
+Keep USB connected. Start with the charger connected.
+
+1. Wait 10 seconds. Look for AC and a percentage in the
+   menu bar. Try F1 and F2 and check the panel brightness.
+2. Only if AC appears and charge is above 30%, unplug
+   the charger for 15 seconds. The percentage should stay
+   visible and AC should disappear. Keep USB connected.
+3. Reconnect the charger. Wait 15 seconds for AC to return.
+   Try Settings > Devices > Brightness.
+4. If readings are missing or stale, keep power connected
+   and finish anyway. Please remember what you saw.
+
+FINISH   Use SrvrOS > Finish trial and save or F12.
+Wait for USB unmounted: yes and HALTED before restarting.

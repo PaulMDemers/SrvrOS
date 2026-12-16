@@ -9,7 +9,8 @@ struct backlight_io {
     uint32_t (*read)(void *context,unsigned reg); /* CPU control, PCH control, PCH period/duty, CPU duty */
     void (*write_duty)(void *context,uint32_t value);
 };
-enum backlight_profile { BACKLIGHT_AIR7_2, BACKLIGHT_PRO11_2, BACKLIGHT_AIR6_1, BACKLIGHT_PRO8_1 };
+enum backlight_profile { BACKLIGHT_AIR7_2, BACKLIGHT_PRO11_2, BACKLIGHT_AIR6_1, BACKLIGHT_PRO8_1, BACKLIGHT_PRO12_1, BACKLIGHT_AIR6_2 };
+
 bool backlight_bind_profile(struct backlight_io io,enum backlight_profile profile);
 /* Only the presenter that owns the mapped PWM pages may delegate
  * brightness access while its display token excludes the console. */
@@ -24,4 +25,6 @@ struct backlight_trial {
 };
 /* Restore the exact captured duty and retire the attended Pro8,1 provider. */
 struct backlight_trial backlight_pro81_finish(void);
+struct backlight_trial backlight_air62_finish(void);
+struct backlight_trial backlight_pro121_finish(void);
 #endif

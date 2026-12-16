@@ -113,7 +113,7 @@ static bool sdxc_create_scratch(struct block_device *card) {
     sdxc_digest(payload, sizeof payload, expected);
     console_printf("pro81-sdxc-write: file=srvros-sdxc-write-test.bin bytes=%u sha256=%s\n",
         (uint64_t)sizeof payload, expected);
-    bool created = exfat_write_file(path, payload, sizeof payload);
+    bool created = fs_write_file(path, payload, sizeof payload);
     bool flushed = created && sdxc_flush_device(card);
     if (flushed) block_forget(card);
     const struct vfs_node *file = flushed ? vfs_lookup(path) : NULL;
@@ -140,16 +140,16 @@ static bool sdxc_mount_partition(struct sdxc_pio *io, uint64_t sectors, bool scr
             io->write_lbas = partition->block_count;
             card->write = sdxc_write_device;
             card->flush = sdxc_flush_device;
-            mounted = block_enable_partition_writes(partition) && exfat_mount_block_device_clean(mountpoint, partition);
+            mounted = block_enable_partition_writes(partition) && fs_mount_block(fs_driver_named("exfat"), mountpoint, partition, FS_CLEAN);
         } else if (!scratch) {
-            mounted = exfat_mount_boot_image(mountpoint, partition);
+            mounted = fs_mount_block(fs_driver_named("exfat"), mountpoint, partition, FS_BOOT_IMAGE);
         }
     }
-    bool writable = mounted && exfat_is_writable(mountpoint);
+    bool writable = mounted && fs_is_writable(mountpoint);
     bool read_only = mounted && !writable;
     console_printf("pro81-sdxc-mount: mounted=%u read_only=%u\n", (uint64_t)mounted, (uint64_t)read_only);
     bool checked = scratch ? writable && sdxc_create_scratch(card) : read_only && sdxc_mount_listing(mountpoint);
-    bool unmounted = mounted && exfat_unmount(mountpoint);
+    bool unmounted = mounted && fs_unmount(mountpoint);
     block_invalidate(card);
     bool offline = !block_device_online(card) && (!partition || !block_device_online(partition));
     *storage_retired = (!mounted || unmounted) && offline;

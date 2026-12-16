@@ -1,0 +1,7 @@
+bcm43602-dma: gap_begin=0x00000000fed20000 gap_end=0x00000000ffd70000
+bcm43602-dma: rid=0300 bridge=00:1c.2 unit=fed91000 other_masters=23
+bcm43602-dma: sample=0 gsts=0x0000000041000000 translation=0 root_present=1
+bcm43602-dma: sample=1 gsts=0x0000000041000000 translation=0 root_present=1
+bcm43602-dma: unmapped=1
+bcm43602-dma: gap_begin=0x00000000fed20000 gap_end=0x00000000ffd70000
+bcm43602-dma: observed=1 fenced=1 domain_verified=0 live_allowed=0

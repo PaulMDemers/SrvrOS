@@ -1,3 +1,4 @@
+#include <srvros/fs_driver.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +18,7 @@ static uint8_t scratch_data[4096];
 uint64_t timer_monotonic_us(void){return 12345;}
 uint64_t block_device_size(const struct block_device *d){return d?d->block_size*d->block_count:0;}
 void block_forget(struct block_device *d){assert(d==disks);invalidations++;}
-bool exfat_write_file(const char *path,const uint8_t *data,uint64_t size){
+bool fs_write_file(const char *path,const uint8_t *data,uint64_t size){
     assert(mounted&&!scratch_file&&strstr(path,"battery-io-")&&size==4096);
     scratch_file=true;memcpy(scratch_data,data,4096);return true;
 }
@@ -56,11 +57,18 @@ bool usb_storage_enable_volume_writes(struct block_device *d) {
 bool usb_storage_disable_volume_writes(struct block_device *d) {
     disables++;d->write=NULL;d->flush=NULL;return true;
 }
-bool exfat_mount_block_device(const char *p,struct block_device *d) {
+static const struct fs_driver fixture_driver={.name="exfat"};
+const struct fs_driver *fs_driver_named(const char *name) {
+    assert(!strcmp(name,"exfat"));
+    return &fixture_driver;
+}
+bool fs_mount_block(const struct fs_driver *driver,const char *p,struct block_device *d,enum fs_admission policy) {
+    assert(driver==&fixture_driver && policy==FS_NORMAL);
+
     assert(!strcmp(p,"/work") && d==disks && !mounted);mounted=true;return true;
 }
-bool exfat_unmount(const char *p) { assert(!strcmp(p,"/work") && mounted);mounted=false;return true; }
-bool exfat_is_writable(const char *p) { assert(!strcmp(p,"/work"));return mounted && !dirty && disks[0].write; }
+bool fs_unmount(const char *p) { assert(!strcmp(p,"/work") && mounted);mounted=false;return true; }
+bool fs_is_writable(const char *p) { assert(!strcmp(p,"/work"));return mounted && !dirty && disks[0].write; }
 const struct vfs_node *vfs_lookup(const char *p) {
     if(!mounted)return NULL;
     if(strstr(p,"battery-io-")&&scratch_file)return &marker;

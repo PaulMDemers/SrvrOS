@@ -12,7 +12,7 @@ struct model {
     uint8_t pin_control[32], stream[32], coefficient_index;
     unsigned writes, mutations, gpio_writes, pauses, completed, power_delay;
     bool reset_stuck, command_stuck, stop_stuck, frozen_clock, wrong_response, bad_connection;
-    bool bad_bass, bad_pin, bad_revision, firmware_pins, mixed_pins;
+    bool bad_gpio, bad_amp, bad_bass, bad_pin, bad_revision, no_detect, firmware_pins, mixed_pins;
     unsigned reset_pins;
     bool stale_cleared, run_tagged, no_pcm, no_stereo, unplugged;
 };
@@ -26,7 +26,7 @@ static uint32_t response(struct model *m,uint32_t cmd) {
     if((op&0x700)!=0x700) { op&=0xf00;value=cmd&65535; }
     if(op==0xf00) {
         if(node==0) { if(value==0) return m->vendor;if(value==2) return m->bad_revision?0:pro81?0x100302:0x100300;if(value==4) return 0x10001; }
-        if(node==1) { if(value==5) return 1;if(value==0x11 && pro81) return 4; }
+        if(node==1) { if(value==5) return 1;if(value==0x11) return pro81?4:m->bad_gpio?0:0xc0000206; }
         if(value==9) {
             if(pro81) {
                 if(node==0x11) return 0xf00040;
@@ -37,11 +37,12 @@ static uint32_t response(struct model *m,uint32_t cmd) {
             if(apple) return node==0x10?0x40058d:(node==0x12||node==0x13)?0x400501:0xd043d&~(m->no_stereo?1u:0);
             return node==3?0x40010d:0x1d;
         }
+        if(value==12 && node==0x10 && m->no_detect) return 0x18;
         if(value==12) return pro81 && node==0x0b?0x50:pro81 && node==0x0a?0x54:apple&&(node==0x12||node==0x13)?0x50:0x1c;
         if(value==14) return 1;
         if(value==10) return apple?0x001e07f0:(1<<17)|(1<<6);
         if(value==11) return m->no_pcm?2:apple?3:1;
-        if(value==18) return pro81?0x80017f73:apple?(node==0x10?0x80034242:0x80017f7f):0x80034a4a;
+        if(value==18) return m->bad_amp?0:pro81?0x80017f73:apple?(node==0x10?0x80034242:0x80017f7f):0x80034a4a;
     }
     if(op==0xf20) return m->subsystem;
     if(op==0xf02) return m->bad_connection||(m->bad_bass&&(node==0x13||node==0x0a))?7:
@@ -53,7 +54,7 @@ static uint32_t response(struct model *m,uint32_t cmd) {
             return node==11 ? 0x901700f0 : node==10 ? 0x010140f0 : 0x022140f0;
         return node==11 ? 0x90100120 : node==10 ? 0x90100121 : 0x0e2b4030;
     }
-    if(op==0xf1c && m->subsystem==0x106b7100) return m->bad_pin?0:
+    if(op==0xf1c && (m->subsystem==0x106b7100 || m->subsystem==0x106b7d00 || m->subsystem==0x106b7200)) return m->bad_pin?0:
         node==0x12?(m->firmware_pins?0x90100110:0x90170011):
         (m->firmware_pins||m->mixed_pins?0x002b4020:0x032b401f);
     if(op==0xf1c) return m->bad_pin?0:node==0x12?0x90100110:node==0x13?0x90100112:0x002b4020;
@@ -193,7 +194,7 @@ int main(void) {
     assert(c.muted);assert(hda_codec_mute(&c,false)&&!c.muted);assert(hda_codec_mute(&c,true)&&c.muted);
     assert(!hda_codec_route(&c,HDA_HEADPHONES));
     init(&m);m.vendor=0x10134208;m.subsystem=0x106b7e00;m.power_delay=3;
-    assert(hda_core_reset(&h,io(&m)));assert(hda_codec_discover(&c,&h,HDA_AIR7_2)&&c.apple&&m.gpio_writes==3);
+    assert(hda_core_reset(&h,io(&m)));assert(hda_codec_discover(&c,&h,HDA_AIR7)&&c.apple&&m.gpio_writes==3);
     assert((m.powered_nodes&((1u<<1)|(1u<<2)|(1u<<3)|(1u<<16)|(1u<<18)))==((1u<<1)|(1u<<2)|(1u<<3)|(1u<<16)|(1u<<18)));
     assert(m.gpio_mask==0x31&&m.gpio_direction==0x31&&m.gpio_data==0x21);
     assert(m.coefficient[0x33]==1&&m.coefficient[0x34]==0x1c01);
@@ -213,27 +214,43 @@ int main(void) {
     init(&m);m.vendor=0x10134208;m.subsystem=0x106b7e00;
     assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_GENERIC)&&m.mutations==0);
     init(&m);m.vendor=0x10134208;m.subsystem=0x106b7e00;m.no_pcm=true;
-    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7_2)&&m.mutations==0);
+    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7)&&m.mutations==0);
     init(&m);m.vendor=0x10134208;m.subsystem=0x106b7e00;m.no_stereo=true;
-    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7_2)&&m.mutations==0);
+    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7)&&m.mutations==0);
     init(&m);m.vendor=0x10134208;m.subsystem=0x106b7e00;m.power_delay=100;
-    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7_2)&&h.error==HDA_POWER&&m.gpio_writes==0);
+    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7)&&h.error==HDA_POWER&&m.gpio_writes==0);
     init(&m);m.vendor=0x10134208;m.subsystem=0x106b0000;
-    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7_2)&&m.mutations==0);
+    assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_AIR7)&&m.mutations==0);
     init(&m);m.bad_connection=true;
     assert(hda_core_reset(&h,io(&m)));assert(!hda_codec_discover(&c,&h,HDA_GENERIC)&&m.mutations==0);
-    init(&m);m.vendor=0x10134208;m.subsystem=0x106b5e00;
-    assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,HDA_PRO11_2));
-    assert(c.routes==3 && m.pin_control[0x12]==0x40 && m.pin_control[0x13]==0x40);
-    assert(m.stream[3]==0x10 && m.stream[4]==0x10 && m.stream[2]==0);
-    assert(m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
-    assert(hda_codec_mute(&c,false) && m.amp[3]==0xb07f && m.amp[4]==0xb07f);
-    assert(hda_codec_mute(&c,true) && m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
-    assert(hda_codec_route(&c,HDA_HEADPHONES));
-    assert(m.pin_control[0x12]==0 && m.pin_control[0x13]==0 && m.pin_control[0x10]==0xc0);
-    assert(m.stream[3]==0 && m.stream[4]==0 && m.stream[2]==0x10 && m.gpio_data==0x20);
-    assert(hda_codec_mute(&c,false) && m.amp[2]==0xb07f && m.amp[4]==0xb0ff);
-    assert(hda_codec_route(&c,HDA_SPEAKERS) && m.gpio_data==0x21 && m.stream[4]==0x10);
+    for(unsigned i=0;i<2;i++) {
+        init(&m);m.vendor=0x10134208;m.subsystem=i?0x106b7b00:0x106b5e00;
+        assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,i?HDA_PRO12_1:HDA_PRO11_2));
+        assert(c.routes==3 && m.pin_control[0x12]==0x40 && m.pin_control[0x13]==0x40);
+        assert(m.stream[3]==0x10 && m.stream[4]==0x10 && m.stream[2]==0);
+        assert(m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
+        assert(hda_codec_mute(&c,false) && m.amp[3]==0xb07f && m.amp[4]==0xb07f);
+        assert(hda_codec_mute(&c,true) && m.amp[3]==0xb0ff && m.amp[4]==0xb0ff);
+        assert(hda_codec_route(&c,HDA_HEADPHONES));
+        assert(m.pin_control[0x12]==0 && m.pin_control[0x13]==0 && m.pin_control[0x10]==0xc0);
+        assert(m.stream[3]==0 && m.stream[4]==0 && m.stream[2]==0x10 && m.gpio_data==0x20);
+        assert(hda_codec_mute(&c,false) && m.amp[2]==0xb07f && m.amp[4]==0xb0ff);
+        assert(hda_codec_route(&c,HDA_SPEAKERS) && m.gpio_data==0x21 && m.stream[4]==0x10);
+        bool sensed=false;
+        assert(hda_codec_headphones(&c,&sensed) && sensed);
+        m.unplugged=true;
+        assert(hda_codec_headphones(&c,&sensed) && !sensed);
+    }
+    for(unsigned fault=0;fault<10;fault++) {
+        init(&m);m.vendor=0x10134208;m.subsystem=0x106b7b00;
+        m.bad_bass=fault==0;m.bad_pin=fault==1;m.bad_revision=fault==2;
+        m.no_detect=fault==3;m.no_pcm=fault==4;m.no_stereo=fault==5;
+        if(fault==6)m.subsystem=0x106b5e00;
+        if(fault==7)m.subsystem=0x106b7e00;
+        enum hda_profile p=fault==8?HDA_AIR7:fault==9?HDA_PRO11_2:HDA_PRO12_1;
+        assert(hda_core_reset(&h,io(&m)));
+        assert(!hda_codec_discover(&c,&h,p) && m.mutations==0);
+    }
     for(unsigned fault=0;fault<6;fault++) {
         init(&m);m.vendor=0x10134208;m.subsystem=0x106b5e00;
         if(fault==0)m.bad_bass=true;
@@ -242,38 +259,62 @@ int main(void) {
         if(fault==3)m.subsystem=0x106b7e00;
         if(fault==4)m.subsystem=0x106b6c00;
         assert(hda_core_reset(&h,io(&m)));
-        assert(!hda_codec_discover(&c,&h,fault==5?HDA_AIR7_2:HDA_PRO11_2) && m.mutations==0);
+        assert(!hda_codec_discover(&c,&h,fault==5?HDA_AIR7:HDA_PRO11_2) && m.mutations==0);
     }
-    init(&m);m.vendor=0x10134208;m.subsystem=0x106b7100;
-    assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,HDA_AIR6_1));
-    assert(c.routes==2 && c.muted && m.pin_control[0x12]==0x40 && m.pin_control[0x10]==0);
-    assert(m.stream[3]==0x10 && m.stream[2]==0 && m.gpio_data==0x21);
-    assert(m.gpio_mask==0x31 && m.gpio_direction==0x31);
-    assert(m.coefficient[0x33]==1 && m.coefficient[0x34]==0x1c01);
-    assert(m.amp[3]==0xb0ff && hda_codec_mute(&c,false) && m.amp[3]==0xb07f);
-    assert(hda_codec_route(&c,HDA_HEADPHONES) && c.muted);
-    assert(m.pin_control[0x12]==0 && m.pin_control[0x10]==0xc0 && m.gpio_data==0x20);
-    assert(m.stream[2]==0x10 && m.stream[3]==0 && m.amp[3]==0xb0ff);
-    assert(hda_codec_mute(&c,false) && m.amp[2]==0xb07f && m.amp[0x10]==0xb042);
-    assert(hda_codec_route(&c,HDA_SPEAKERS) && c.muted && m.gpio_data==0x21);
-    /* No writes to the unused DACs/pins, despite their raw speaker defaults. */
-    assert(m.stream[4]==0 && m.stream[5]==0 && m.pin_control[0x11]==0 && m.pin_control[0x13]==0 && m.pin_control[0x14]==0);
-    init(&m);m.vendor=0x10134208;m.subsystem=0x106b7100;m.firmware_pins=true;
-    assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,HDA_AIR6_1));
-    assert(c.routes==2 && c.muted && m.stream[3]==0x10 && m.gpio_data==0x21);
-    for(unsigned fault=0;fault<10;fault++) {
-        init(&m);m.vendor=0x10134208;m.subsystem=0x106b7100;
-        if(fault==0)m.bad_connection=true;
-        if(fault==1)m.bad_pin=true;
-        if(fault==2)m.bad_revision=true;
-        if(fault==3)m.subsystem=0x106b7200;
-        if(fault==4)m.subsystem=0x106b7e00;
-        if(fault==5)m.no_pcm=true;
-        if(fault==6)m.no_stereo=true;
-        if(fault==9)m.mixed_pins=true;
+    for(unsigned pins=0;pins<2;pins++) {
+        init(&m);m.vendor=0x10134208;m.subsystem=0x106b7d00;m.firmware_pins=pins;
+        assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,HDA_AIR7));
+        assert(c.routes==2 && c.muted && m.gpio_data==0x21 && m.stream[3]==0x10);
+        assert(m.pin_control[0x12]==0x40 && !m.pin_control[0x10]);
+        assert(hda_codec_route(&c,HDA_HEADPHONES) && c.muted && m.gpio_data==0x20);
+        assert(m.pin_control[0x10]==0xc0 && !m.pin_control[0x12] && m.stream[2]==0x10);
+        assert(hda_codec_route(&c,HDA_SPEAKERS) && c.muted && m.gpio_data==0x21);
+        assert(!m.stream[4] && !m.stream[5] && !m.pin_control[0x11] && !m.pin_control[0x13] && !m.pin_control[0x14]);
+    }
+    for(unsigned fault=0;fault<11;fault++) {
+        init(&m);m.vendor=0x10134208;m.subsystem=0x106b7d00;
+        m.bad_connection=fault==0;m.bad_pin=fault==1;m.bad_revision=fault==2;
+        m.mixed_pins=fault==3;m.no_pcm=fault==4;m.no_stereo=fault==5;
+        m.bad_gpio=fault==6;m.bad_amp=fault==7;
+        if(fault==8)m.subsystem=0x106b7d01;
+        if(fault==9)put(&m,14,2,2);
         assert(hda_core_reset(&h,io(&m)));
-        enum hda_profile p=fault==7?HDA_AIR7_2:fault==8?HDA_PRO11_2:HDA_AIR6_1;
-        assert(!hda_codec_discover(&c,&h,p) && m.mutations==0);
+        assert(!hda_codec_discover(&c,&h,fault==10?HDA_AIR6_1:HDA_AIR7) && !m.mutations);
+    }
+    for(unsigned air62=0;air62<2;air62++) {
+        enum hda_profile profile=air62?HDA_AIR6_2:HDA_AIR6_1;
+        unsigned subsystem=air62?0x106b7200:0x106b7100;
+        init(&m);m.vendor=0x10134208;m.subsystem=subsystem;
+        assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,profile));
+        assert(c.routes==2 && c.muted && m.pin_control[0x12]==0x40 && m.pin_control[0x10]==0);
+        assert(m.stream[3]==0x10 && m.stream[2]==0 && m.gpio_data==0x21);
+        assert(m.gpio_mask==0x31 && m.gpio_direction==0x31);
+        assert(m.coefficient[0x33]==1 && m.coefficient[0x34]==0x1c01);
+        assert(m.amp[3]==0xb0ff && hda_codec_mute(&c,false) && m.amp[3]==0xb07f);
+        assert(hda_codec_route(&c,HDA_HEADPHONES) && c.muted);
+        assert(m.pin_control[0x12]==0 && m.pin_control[0x10]==0xc0 && m.gpio_data==0x20);
+        assert(m.stream[2]==0x10 && m.stream[3]==0 && m.amp[3]==0xb0ff);
+        assert(hda_codec_mute(&c,false) && m.amp[2]==0xb07f && m.amp[0x10]==0xb042);
+        assert(hda_codec_route(&c,HDA_SPEAKERS) && c.muted && m.gpio_data==0x21);
+        /* No writes to the unused DACs/pins, despite their raw speaker defaults. */
+        assert(m.stream[4]==0 && m.stream[5]==0 && m.pin_control[0x11]==0 && m.pin_control[0x13]==0 && m.pin_control[0x14]==0);
+        init(&m);m.vendor=0x10134208;m.subsystem=subsystem;m.firmware_pins=true;
+        assert(hda_core_reset(&h,io(&m)) && hda_codec_discover(&c,&h,profile));
+        assert(c.routes==2 && c.muted && m.stream[3]==0x10 && m.gpio_data==0x21);
+        for(unsigned fault=0;fault<10;fault++) {
+            init(&m);m.vendor=0x10134208;m.subsystem=subsystem;
+            if(fault==0)m.bad_connection=true;
+            if(fault==1)m.bad_pin=true;
+            if(fault==2)m.bad_revision=true;
+            if(fault==3)m.subsystem=air62?0x106b7100:0x106b7200;
+            if(fault==4)m.subsystem=0x106b7e00;
+            if(fault==5)m.no_pcm=true;
+            if(fault==6)m.no_stereo=true;
+            if(fault==9)m.mixed_pins=true;
+            assert(hda_core_reset(&h,io(&m)));
+            enum hda_profile p=fault==7?HDA_AIR7:fault==8?HDA_PRO11_2:profile;
+            assert(!hda_codec_discover(&c,&h,p) && m.mutations==0);
+        }
     }
     init(&m);m.reset_stuck=true;assert(!hda_core_reset(&h,io(&m))&&h.error==HDA_RESET_TIMEOUT);
     init(&m);m.frozen_clock=true;assert(!hda_core_reset(&h,io(&m))&&m.pauses<=2000000);

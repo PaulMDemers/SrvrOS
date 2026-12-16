@@ -3,6 +3,82 @@
 Updated 2026-12-15 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## USB hot-plug and removable media
+
+Branch `device/macbookair7-2/usb-hotplug` starts from `c8f4ee4d8` and pairs
+SrvrApps `aaa09fe7f700710c5e982d4b8186644086b97d5c` with unchanged SrvrUI
+`4c05fc09c` and SrvrPorts `6c30b9a75`. The scope includes xHCI ownership,
+block retirement, exFAT, the volume syscall and Files. The Edimax radio
+keeps its own port and replacement policy. PR #590 remains independent.
+
+[QEMU checks](../testing.md#usb-hot-plug-and-files) passed 35 direct-port
+cycles with 105 attachments, 421 command completions and zero mismatches.
+Two downstream cycles and nested-hub keyboard replacement passed. Files
+created a folder, ejected the drive, reopened the folder listing on a new
+insertion and returned Home on unexpected removal. The disk checked clean.
+Interrupting a read returned an error. Interrupting a separate write left
+the scratch disk read-only at the next mount. Unformatted media was unchanged.
+Host checks passed xHCI, keyboard, Files, file service, USB storage, claims,
+exFAT retirement, failed flush, stale eject and 128 descriptor reuse cycles.
+
+The physical return for `162048191c65518a` (source `e96c6fcd7`) verified
+five archived hashes and one completed Home session. The exit snapshot
+retained a safe eject of `/usb2`, 54 keyboard reports and 1,445 mouse
+reports. It is a bounded tail and does not establish two complete cycles.
+The operator confirmed storage and keyboard operation. The mouse moved
+horizontally and drifted upward. Motion is not accepted. The follow-up on
+this branch covers relative HID report decoding, axis validation and
+retaining summary counts when the session log rolls over.
+
+Ubuntu identified the external mouse as YSPRINGTECH `10c4:0005`. Its
+64-byte HID descriptor specifies buttons, two little-endian signed 16-bit
+deltas and a wheel. Reading the high byte of X as Y would move the pointer
+up one step for each small leftward movement. The new xHCI path selects
+report protocol for a supported relative mouse layout. Unsupported boot
+mouse layouts retain boot protocol. The model uses the captured configuration
+and report descriptors with synthetic motion. It passed signed 16-bit
+motion without cross-axis drift, packed 12-bit motion with a report ID,
+truncated input rejection and boot fallback. QEMU confirmed all four
+directions over three direct and two hub connections using an 8-bit mouse.
+The physical retest on `d17de93064cc2c06` (source `74a46221a`) verified
+five archived hashes, one clean Home exit and safe ejection of both
+insertions. The operator confirmed correct flash drive and pointer operation.
+The mouse remained attached through exit. The earlier two-cycle input
+checklist was incomplete. The USB mouse driver now maps signed
+Wheel and AC Pan fields to the existing 48-pixel desktop step, with positive
+viewport coordinates right and down. Boot fallback retains motion and
+buttons only. For a wheel check leave the mouse attached, open SrvrOS Help,
+choose Keyboard shortcuts in Topics and scroll the document down and up.
+Check the wheel receipt and Help offsets in the saved exit log alongside
+the operator's observations. The captured mouse fixture passed signed
+wheel and stationary input tests. QEMU passed both wheel directions over
+three direct and two downstream connections. Help scrolled 0, 48, 96,
+48 and 0 pixels before and after mouse replacement. The two final screen
+captures matched the initial capture byte for byte.
+
+Release `c7f76189dea11e04` (source `d78e24ddb`) passed two Home sessions
+on each Q35 boot path. On the Air, all five archived hashes matched and
+Home exited cleanly. The mouse on port 1 reported both directions on its
+8-bit wheel. The operator confirmed good scrolling in both Text and
+Settings, including comfortable movement in both directions with the
+pointer stationary in Settings. This accepts vertical wheel input
+on the Air with the YSPRINGTECH mouse. The automated Help check remains
+incomplete for this boot because the session did not record the Keyboard
+shortcuts page or its offsets.
+
+Separate QEMU checks used the Devices page in Settings and a 200-line
+document in Text. One notch moved each viewport 48 pixels. Reversing
+the wheel restored the original pixels in both sampled content areas.
+
+Use the ordinary desktop release without
+an Edimax package and the additional `--usb-hotplug` release check. Leave
+the workspace attached. In the other port browse a backed-up exFAT spare,
+eject and wait for **Safe to remove**. Repeat. Next test an external keyboard
+by typing in Text. Move the mouse left, right, up and down independently,
+then drag a window in a circle. Unplug each device after use and repeat.
+The removal receipts count accepted reports without logging keys or motion.
+Save the session with Control + Option + Escape and reboot after the log saves.
+
 ## Edimax USB Wi-Fi on Air Home
 
 Branch `device/macbookair7-2/edimax-home` starts at `f5ddb4e9a`. On the

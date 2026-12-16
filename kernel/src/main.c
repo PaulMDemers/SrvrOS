@@ -1,3 +1,6 @@
+#include <srvros/filesystem.h>
+#include "drivers/bcm43602_probe.h"
+#include "drivers/pro121_display.h"
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
@@ -37,6 +40,7 @@
 #include <srvros/intel_display_backing.h>
 #include <srvros/intel_scanout_trial.h>
 #include <srvros/backlight.h>
+#include <srvros/gui.h>
 #include <srvros/bcm4331_probe.h>
 #include <srvros/bcm57765_probe.h>
 #include <srvros/pro81_sdxc.h>
@@ -732,7 +736,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
     bool copy_ram = diagnostic_ram || live_ram;
     struct block_device *disk = copy_ram ? NULL : block_find("ahci0");
     if (!disk && !copy_ram) disk=block_find("virtio0");
-    if (disk != NULL && exfat_mount_block_device("/fat", disk)) {
+    if (disk != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", disk, FS_NORMAL)) {
         return;
     }
     if (disk != NULL) {
@@ -747,7 +751,7 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
             char name[16];
             partition_name(name, sizeof(name), disk->name, order[i]);
             struct block_device *partition = block_find(name);
-            if (partition != NULL && exfat_mount_block_device("/fat", partition)) {
+            if (partition != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", partition, FS_NORMAL)) {
                 return;
             }
         }
@@ -768,10 +772,10 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
         struct block_device *ram = block_register_ram_copy(diagnostic_ram ? "posix-scratch" : "live-ram", data, size);
         if (diagnostic_ram) {
             console_printf("posix-capture: scratch_copy=%s bytes=%u volatile=yes\n", ram ? "ready" : "FAILED", size);
-            if (!ram || !exfat_mount_block_device("/fat", ram)) console_write("exfat: fallback block mount failed\n");
+            if (!ram || !fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_NORMAL)) console_write("exfat: fallback block mount failed\n");
             return;
         }
-        if (ram && exfat_mount_block_device_clean("/fat", ram)) {
+        if (ram && fs_mount_block(fs_driver_named("exfat"), "/fat", ram, FS_CLEAN)) {
             console_write("storage: writable RAM system volume; changes are volatile\n");
             return;
         }
@@ -782,14 +786,14 @@ static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
         console_write("exfat: fallback block registration failed\n");
         return;
     }
-    if (!exfat_mount_boot_image("/fat", device)) {
+    if (!fs_mount_block(fs_driver_named("exfat"), "/fat", device, FS_BOOT_IMAGE)) {
         console_write("exfat: fallback block mount failed\n");
     }
 }
 
 static void persist_bootlog(void) {
-    exfat_create_directory("/fat/var");
-    exfat_create_directory("/fat/var/log");
+    fs_create_directory("/fat/var");
+    fs_create_directory("/fat/var/log");
     if (bootlog_persist("/fat/var/log/boot.log")) {
         console_write("bootlog: persisted /fat/var/log/boot.log\n");
     } else {
@@ -992,8 +996,13 @@ static bool home_open(void) {
     if (home_attached) return false;
     home_attached=intel_air_desktop_open(framebuffer_request.response->framebuffers[0]);
     bool clean=home_attached || (display_access_allowed() && display_present_handoff_idle());
+#ifdef SRVROS_AIR71_HOME
+    const char *backend="air71";
+#else
+    const char *backend="air72";
+#endif
     console_printf("desktop-home: display=%s early=%s\n",
-        home_attached?"air72":clean?"framebuffer":"blocked",early_stop);
+        home_attached?backend:clean?"framebuffer":"blocked",early_stop);
     return clean;
 }
 
@@ -1348,6 +1357,87 @@ static void ehci_sdxc_trial(const char *release, const char *volume, enum pro81_
     console_sync();
     halt_forever();
 }
+
+#ifdef SRVROS_AIR61_DESKTOP
+struct limine_framebuffer *air61_desktop_fb(void) {
+    struct limine_framebuffer_response *r=framebuffer_request.response;
+    return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
+}
+bool air61_drag_trial,air61_sustained;
+bool air61_home,air61_session;
+static uint64_t air61_last_present;
+void air61_presented(void) {
+    __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
+}
+static bool air61_recent(void) {
+    uint64_t last=__atomic_load_n(&air61_last_present,__ATOMIC_ACQUIRE);
+    uint64_t now=timer_monotonic_us();
+    /* Leave room for a short pause or re-grip before starting synchronous I/O. */
+    return last && now>=last && now-last<(air61_session?300000u:150000u);
+}
+
+/* Only the terminal Air trial owns this init tree. Start it after mapping
+ * admission and retire every descendant before verifying sole-root return. */
+static int air61_compare(const char *a,const char *b) {
+    while(*a && *a==*b){a++;b++;}
+    return *a-*b;
+}
+static unsigned air61_services(uint64_t token) {
+    uint64_t index=0,pid;
+    const char *name,*state;
+    unsigned mask=0;
+    while((index=process_list(index,&pid,&name,&state))) {
+        if(process_lifetime_of(pid)!=token || air61_compare(state,"background"))continue;
+        if(!air61_compare(name,"/init"))mask|=1;
+        if(!air61_compare(name,"/fat/bin/svscan"))mask|=2;
+        if(!air61_compare(name,"/fat/bin/webd"))mask|=4;
+    }
+    return mask;
+}
+static bool air61_retire(uint64_t token) {
+    if(!process_lifetime_revoke(token))return false;
+    uint64_t start=timer_monotonic_us();
+    do {
+        struct process_lifetime_status state;
+        if(!process_lifetime_drain(token) || !process_lifetime_status(token,&state))return false;
+        if(!state.members)return process_lifetime_release(token);
+        scheduler_yield();
+    } while(timer_monotonic_us()-start<2000000);
+    return false;
+}
+static bool air61_run_desktop(const char *args) {
+    if(!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()))return false;
+    __asm__ volatile("sti" ::: "memory");
+    unsigned status=1;
+    uint64_t token=0;
+    bool ready=true;
+    if(air61_sustained) {
+        token=process_lifetime_create();
+        int64_t pid=token?process_lifetime_spawn(token,"/init","--system"):-1;
+        ready=pid>0 && process_set_reaper(pid) && process_wait_startup(pid,200);
+        uint64_t start=timer_monotonic_us();
+        while(ready && (air61_services(token)&3)!=3 && timer_monotonic_us()-start<1000000)scheduler_yield();
+        unsigned mask=token?air61_services(token):0;
+        ready=ready && (mask&3)==3 && workspace_log_active();
+        console_printf("air61-system: pid=%u services=%u ready=%u start_us=%u\n",
+            (uint64_t)pid,(uint64_t)mask,(uint64_t)ready,timer_monotonic_us());
+    }
+    bool ok=ready && (air61_home ? desktop_home_run_logged(!air61_session) :
+                      process_run_elf_args_status("/fat/bin/deskd",args,&status));
+    if(air61_sustained) {
+        uint64_t end=timer_monotonic_us();
+        unsigned mask=token?air61_services(token):0;
+        bool retired=token && air61_retire(token);
+        console_printf("air61-system-end: services=%u retired=%u end_us=%u\n",
+            (uint64_t)mask,(uint64_t)retired,end);
+        ok=ok && (mask&3)==3 && retired && workspace_log_active();
+    }
+    __asm__ volatile("cli" ::: "memory");
+    return ok && (air61_home || !status);
+}
+bool air61_desktop_client(void) {return air61_run_desktop(air61_sustained?"--air61-sustained":air61_drag_trial?"--air61-drag":"--air61-window");}
+#include "../diagnostics/air61_client_fixture.inc"
+#endif
 
 #if SRVROS_PRO81_PRIVATE == 7
 #define DISPLAY_MODE "display-desktop"
@@ -2207,7 +2297,7 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     const uint8_t *seed = NULL;
     uint64_t seed_size = 0;
     bool seeded = file_trial && checkpoint_saved && checklist && checklist->size <= 1024 && !vfs_lookup(path) &&
-        vfs_read_all(checklist, &seed, &seed_size) && exfat_write_file(path, seed, seed_size) && workspace_flush_committed();
+        vfs_read_all(checklist, &seed, &seed_size) && fs_write_file(path, seed, seed_size) && workspace_flush_committed();
     if (ethernet_trial && !wired_trial && checkpoint_saved && timer_running) {
         bool network = bcm57765_desktop_start();
         console_printf("ehci-desktop-ethernet: network_started=%u\n", (uint64_t)network);
@@ -2575,6 +2665,10 @@ void kmain(void) {
     /* The firmware parser can use SIMD, which arch_init enables. */
     display_profile_init(smbios_request.response, memmap_request.response,
         hhdm_request.response ? hhdm_request.response->offset : 0);
+    if (display_profile_is_air62()) {
+        console_printf("display-profile: MacBookAir6,2 board=%s scale=1\n",
+            display_profile_is_air62_board() ? "matched" : "unverified");
+    }
     arch_test_breakpoint();
     pmm_init(memmap_request.response,
         hhdm_request.response != NULL ? hhdm_request.response->offset : 0);
@@ -2674,8 +2768,24 @@ void kmain(void) {
     bool intel_display_capture_requested=true;
 #else
     pci_init();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
+        bool copy=cmdline_has_token(cmdline,"srvros.bcm43602-fw=copy");
+        bool start=cmdline_has_token(cmdline,"srvros.bcm43602-fw=start");
+        bool rings=cmdline_has_token(cmdline,"srvros.bcm43602-fw=rings");
+        bool control=cmdline_has_token(cmdline,"srvros.bcm43602-fw=control");
+        bool isolation=cmdline_has_token(cmdline,"srvros.bcm43602-dma=observe");
+        bool requesters=cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters");
+        bool engines=cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines");
+        if((unsigned)copy+start+rings+control+isolation+requesters+engines>1) console_write("bcm43602: refused conflicting profiles\n");
+        else bcm43602_inventory(cmdline_has_token(cmdline,"srvros.bcm43602-layout=trial"),
+                           cmdline_has_token(cmdline,"srvros.bcm43602-layout=halted"),
+                           copy?BCM43602_COPY:start?BCM43602_START:rings?BCM43602_RINGS:
+                           control?BCM43602_CONTROL:isolation?BCM43602_ISOLATION:
+                           requesters?BCM43602_REQUESTERS:engines?BCM43602_ENGINES:BCM43602_NONE);
+    }
     bool intel_display_capture_requested=cmdline_has_token(cmdline,"srvros.capture=intel-display");
-    unsigned intel_client=(intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
+    bool pro121_panel=cmdline_has_token(cmdline,"srvros.pro121-display=observe");
+    unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
 #ifdef SRVROS_PRO81_PRIVATE
@@ -2689,9 +2799,22 @@ void kmain(void) {
     if (regular_display) intel_client = INTEL_BOOT_PRO81;
 #endif
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
+    if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
+        struct limine_framebuffer_response *r=framebuffer_request.response;
+        if(cmdline_has_token(cmdline,"srvros.storage=ram") &&
+           cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines") &&
+           bcm43602_engine_fenced() && laptop_pro121_identity() &&
+           r && r->framebuffer_count==1 && r->framebuffers && r->framebuffers[0]) {
+            console_write("pro121-display: observing inherited scanout\n");
+            pro121_display_observe(r->framebuffers[0],laptop_pro121_identity,
+                cmdline_has_token(cmdline,"srvros.pro121-ggtt=read-only")?bcm43602_engine_fenced:NULL,
+                cmdline_has_token(cmdline,"srvros.pro121-fences=read-only"),
+                cmdline_has_token(cmdline,"srvros.pro121-private=ram"));
+        } else console_write("pro121-display: refused prerequisites\n");
+    }
     if(intel_display_capture_requested) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
-        intel_display_probe_boot(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL);
+        intel_display_probe_cmdline(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL,cmdline);
         if(cmdline_has_token(cmdline,"srvros.intel-backing=read-only"))
             intel_display_backing_probe_boot(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL);
     }
@@ -3011,7 +3134,12 @@ void kmain(void) {
         console_write("lpss-spi: disabled (experimental transport)\n");
     }
     xhci_set_storage_writable(cmdline_has_token(cmdline, "srvros.usb-storage=rw"));
-    bool gestures=cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    /* Preserve explicit raw and pointer-only diagnostic profiles. */
+    bool air62_input=display_profile_is_air62_board() &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=capture") &&
+        !cmdline_has_token(cmdline,"srvros.trackpad=pointer");
+    bool gestures=air62_input || cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    xhci_set_vertical_study(air62_input);
     xhci_set_trackpad_gestures(gestures);
     xhci_set_trackpad_pointer(netgear_desktop || rtl8188cu_desktop || gestures || cmdline_has_token(cmdline, "srvros.trackpad=pointer"));
     xhci_set_trackpad_capture(cmdline_has_token(cmdline, "srvros.trackpad=capture"));
@@ -3156,12 +3284,12 @@ void kmain(void) {
     }
     if (installed == INSTALLED_ROOT_SELECTED) {
         bool mounted = authenticated_boot
-            ? exfat_mount_block_device_auth("/fat", installed_volume)
-            : exfat_mount_block_device_clean("/fat", installed_volume);
+            ? fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_AUTHENTICATED)
+            : fs_mount_block(fs_driver_named("exfat"), "/fat", installed_volume, FS_CLEAN);
         if (!mounted) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
-        } else if (!exfat_is_writable("/fat")) {
+        } else if (!fs_is_writable("/fat")) {
             installed = INSTALLED_ROOT_INVALID;
             installed_reason = "filesystem-recovery";
         } else {
@@ -3413,7 +3541,7 @@ void kmain(void) {
                 (void)process_run_elf_args_status("/fat/bin/local-signin", "--desktop", &status);
                 if (trial_flash && (status == SRV_LOCAL_AUTH_SHUTDOWN || status == SRV_LOCAL_AUTH_RESTART)) {
                     if ((unified && (!ehci_desktop_trackpad_stop() || !pro81_profile_stop())) ||
-                        process_file_sync_all() < 0 || !block_flush_all() || !exfat_unmount("/fat") ||
+                        process_file_sync_all() < 0 || !block_flush_all() || !fs_unmount("/fat") ||
                         !usb_storage_disable_volume_writes(installed_volume) || !ehci_desktop_workspace_stop()) {
                         boot_set_framebuffer_quiet(false);
                         console_write("installed-root: USB shutdown incomplete. Power transition stopped.\n");
@@ -3461,7 +3589,29 @@ void kmain(void) {
         }
     }
 #endif
-    bool init_ready = boot_system_init_mode(cmdline, timer_running,
+    /* The normal reaper keeps its own CR3 until reboot. This terminal
+     * capture must have no other roots before and after the sole client. */
+#ifdef SRVROS_AIR61_DESKTOP
+    bool air61_preinit=cmdline_tokens_unique(cmdline) &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") &&
+        cmdline_has_token(cmdline,"srvros.capture=haswell-backing") &&
+        cmdline_has_token(cmdline,"srvros.hsw-bind=two-private") &&
+        cmdline_has_token(cmdline,"srvros.hsw-flip=desktop-and-return") &&
+        cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
+    air61_session=air61_preinit && cmdline_has_token(cmdline,"srvros.desktop=session") &&
+        cmdline_has_token(cmdline,"srvros.trackpad=gestures") &&
+        cmdline_has_token(cmdline,"srvros.hsw-services=system") &&
+        !cmdline_has_token(cmdline,"srvros.hsw-client=drag") &&
+        !cmdline_has_token(cmdline,"srvros.hsw-session=home");
+    air61_drag_trial=air61_preinit && (air61_session || cmdline_has_token(cmdline,"srvros.hsw-client=drag")) &&
+        cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    air61_sustained=air61_drag_trial && cmdline_has_token(cmdline,"srvros.hsw-services=system");
+    air61_home=air61_session || (air61_sustained && cmdline_has_token(cmdline,"srvros.hsw-session=home"));
+    if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
+#else
+    const bool air61_preinit=false;
+#endif
+    bool init_ready = !air61_preinit && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
     http_network_vm_enable(http_child_trial && init_ready && timer_running && cmdline_tokens_unique(cmdline) &&
@@ -3532,9 +3682,26 @@ void kmain(void) {
     if(automatic_probe && cmdline_has_token(cmdline,"srvros.battery-preflight=air61")) laptop_battery_preflight();
     else if(automatic_probe || cmdline_has_token(cmdline,"srvros.laptop-services=probe")) laptop_probe();
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
-    if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
+    if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))
+        audio_init_pro121();
+    else if(cmdline_has_token(cmdline,"srvros.audio=hda")) audio_init();
+    if(cmdline_has_token(cmdline,"srvros.bcm43602-dma=requesters") ||
+       cmdline_has_token(cmdline,"srvros.bcm43602-dma=engines")) bcm43602_requesters_after_drivers();
     if(!automatic_aml && cmdline_has_token(cmdline,"srvros.aml=probe")) aml_probe_run(rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
-    if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
+    bool pro121_keys=cmdline_has_token(cmdline,"srvros.smc=pro121-keys") &&
+        !cmdline_has_token(cmdline,"srvros.smc=read-only") &&
+        cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only");
+    bool pro121_power=(pro121_keys || cmdline_has_token(cmdline,"srvros.smc=read-only")) &&
+        cmdline_has_token(cmdline,"srvros.desktop=trial") && cmdline_has_token(cmdline,"srvros.pro121-power=read-only");
+    bool pro121_brightness=pro121_power && cmdline_has_token(cmdline,"srvros.pro121-brightness=trial") &&
+        !cmdline_has_token(cmdline,"srvros.laptop-services=brightness");
+    if(pro121_brightness) laptop_pro121_brightness_init();
+    bool pro121_controls=false;
+    if(pro121_power) {
+        pro121_controls=smc_pro121_power_init(cmdline_has_token(cmdline,"srvros.pro121-illumination=read-only"),pro121_keys);
+        if(pro121_controls) gui_light_pro121();
+    }
+    else if(cmdline_has_token(cmdline,"srvros.smc=read-only")) smc_init();
     if(cmdline_has_token(cmdline,"srvros.capture-write-timing=on")) {
         console_printf("capture-write-timing: enabled=%s capacity=8\n",process_capture_write_timing_enable()?"yes":"NO");
         console_printf("launch-trace: enabled=%s\n",scheduler_launch_trace_enable()?"yes":"NO");
@@ -3542,6 +3709,9 @@ void kmain(void) {
     }
     if(startup_journal_requested)startup_checkpoint(3,(init_ready?4u:0u)|(timer_running?8u:0u));
     workspace_boot(cmdline);
+    if(timer_running && !automatic_probe && !automatic_wifi && !usb_radio_capture &&
+       !automatic_storage_only && !automatic_storage_wait &&
+       !cmdline_has_token(cmdline,"srvros.usb-hotplug=off"))xhci_hotplug_start();
 #ifdef SRVROS_INTEL_EDP_BASELINE
     bool edp_retained = false;
 #endif
@@ -3565,6 +3735,12 @@ void kmain(void) {
         if(wifi_5ghz_prereq)console_write("wifi-5ghz-prereq-progress: common init then read-only MAC/PA/RF selectors; no band/tune/RX/network OUT; warm-state inventory\n");
         bool started=false;
         if(workspace_active()) {
+#ifdef SRVROS_AIR61_DESKTOP
+            if(air61_session)started=workspace_log_start_present_home(air61_recent);
+            else if(air61_home)started=workspace_log_start_present_capture(air61_recent);
+            else if(air61_sustained)started=workspace_log_start_large_capture();
+            else
+#endif
             if(!automatic_wifi_firmware)started=workspace_log_start();
             else if((wifi_stack5_trial || wifi_early5_trial) && wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1") && (wifi_early5_trial || cmdline_has_token(cmdline,"srvros.wifi-cal5-cleanup=1")))started=workspace_log_start_cal5_capture();
             else if(wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1"))started=workspace_log_start_radio_capture();
@@ -4071,9 +4247,93 @@ void kmain(void) {
             console_write("hsw-firmware: ordinary-kernel refused\n");sampled=false;
 #endif
         }
-        if(automatic_hsw && started && init_ready && timer_running) {
+        bool hsw_ready=init_ready;
+#ifdef SRVROS_AIR61_DESKTOP
+        hsw_ready=false;
+        if(air61_preinit && started && timer_running) {
+            uint64_t flags;
+            __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+            hsw_ready=vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space());
+            __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+            console_printf("air61-client: preinit=1 sole_root=%u\n",(uint64_t)hsw_ready);
+        }
+#endif
+        if(automatic_hsw && started && hsw_ready && timer_running) {
 #ifdef SRVROS_AP_PROBE
-            sampled=platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"));
+            sampled=platform_haswell_backing_run(cmdline_has_token(cmdline,"srvros.hsw-cpu-control=read-only"),cmdline_has_token(cmdline,"srvros.hsw-fences=linux-model-32"),
+                cmdline_has_token(cmdline,"srvros.hsw-slots=observe"),
+                cmdline_has_token(cmdline,"srvros.hsw-table=observe"),cmdline_has_token(cmdline,"srvros.hsw-route=observe"),
+                cmdline_has_token(cmdline,"srvros.hsw-physical=observe"),cmdline_has_token(cmdline,"srvros.hsw-ram=observe"),
+                cmdline_has_token(cmdline,"srvros.hsw-copy=cpu-only"),cmdline_has_token(cmdline,"srvros.hsw-flush=cpu-only"),
+                cmdline_has_token(cmdline,"srvros.hsw-gt=observe"),cmdline_has_token(cmdline,"srvros.hsw-opregion=observe"));
+#ifdef SRVROS_AIR61_WAKE_ONCE
+#ifdef SRVROS_AIR61_DESKTOP
+            if(!sampled)air61_client_fixture();
+            if(sampled && air61_drag_trial) {
+                struct xhci_trackpad_capture pad;
+                xhci_trackpad_snapshot(&pad);
+                sampled=pad.found && pad.ready && pad.pointer_enabled && pad.gestures_enabled &&
+                    (!air61_session || xhci_keyboard_count());
+                console_printf("air61-input: ready=%u slot=%u\n",(uint64_t)sampled,(uint64_t)pad.slot);
+                /* Keep periodic USB log writes outside the measured drag.
+                 * Save a checkpoint before GPU wake. The normal exit snapshot
+                 * still runs after handback, including on trial failure. */
+                if(sampled && !air61_sustained) {
+                    sampled=workspace_log_quiesce(1000) && workspace_log_pause();
+                    console_printf("air61-log: checkpoint=%u periodic=paused\n",(uint64_t)sampled);
+                }
+                if(sampled) {
+                    if(air61_session)console_write("Home desktop. Keep AC and USB connected. Move a window, release, then idle.\n"
+                        "Save work and press Ctrl+Alt+Esc to return to Ubuntu. No time limit.\n");
+                    else if(air61_home)console_write("Home desktop in 5 seconds. Drag Text for about 6 seconds, then release.\n"
+                        "Leave the desktop idle until automatic return. Keep AC and USB connected.\n");
+                    else {
+                        if(air61_sustained)console_write("After release the window will move automatically. Watch for pauses.\n");
+                        console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
+                            "When Type study appears, the pointer starts on its title bar.\n"
+                            "Click and drag. Lift your finger when the title says Release now.\n"
+                            "Watch for tearing or pauses. Ubuntu returns automatically.\n");
+                    }
+                    console_sync();
+                    uint64_t start=timer_monotonic_us();
+                    while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                }
+            }
+#endif
+            extern bool air61_wake_once(void);
+            sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
+#ifdef SRVROS_AIR61_PARK_ONCE
+#ifdef SRVROS_AIR61_REHEARSE
+#ifdef SRVROS_AIR61_FLIP_ONCE
+#ifdef SRVROS_AIR61_DESKTOP
+                cmdline_has_token(cmdline,"srvros.hsw-flip=desktop-and-return") &&
+#elif defined(SRVROS_AIR61_MOTION)
+                cmdline_has_token(cmdline,"srvros.hsw-flip=motion-and-return") &&
+#else
+                cmdline_has_token(cmdline,"srvros.hsw-flip=pattern-and-return") &&
+#endif
+#endif
+#ifdef SRVROS_AIR61_MOTION
+                cmdline_has_token(cmdline,"srvros.hsw-bind=two-private") &&
+#else
+                cmdline_has_token(cmdline,"srvros.hsw-bind=rehearse-one") &&
+#endif
+#endif
+                cmdline_has_token(cmdline,"srvros.hsw-bcs=disable-idle-once") &&
+#endif
+                cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
+                cmdline_has_token(cmdline,"srvros.capture-failure=reboot") && air61_wake_once();
+#ifdef SRVROS_AIR61_DESKTOP
+            if(air61_drag_trial && display_profile_is_air61_board()) {
+                struct xhci_trackpad_capture pad;
+                xhci_trackpad_snapshot(&pad);
+                console_printf("air61-input-end: ready=%u slot=%u motion=%u buttons=%u errors=%u malformed=%u overflows=%u\n",
+                    (uint64_t)pad.ready,(uint64_t)pad.slot,pad.pointer_motion,pad.pointer_buttons,
+                    pad.errors,pad.malformed,pad.pointer_queue_overflows);
+                xhci_print_input_summary();
+            }
+#endif
+#endif
 #else
             console_write("hsw-backing: ordinary-kernel refused\n");sampled=false;
 #endif
@@ -4218,6 +4478,9 @@ void kmain(void) {
         bool return_safe=(!netgear_desktop && !wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
         /* The new read-only observation may save a handled refusal and return,
          * but never resets past a failed log save or workspace unmount. */
+#ifdef SRVROS_AIR61_DESKTOP
+        if(air61_session && started && (!saved || !unmounted))return_safe=false;
+#endif
         if(return_safe && !intel_gt_wake_retained() && !intel_display_hda_owner_retained() && !intel_memory_retained() &&
 #ifdef SRVROS_INTEL_EDP_BASELINE
            !edp_retained &&
@@ -4253,6 +4516,16 @@ void kmain(void) {
     }
     trackpad_test_boot(cmdline);
     autotest_run(cmdline, init_ready && timer_running);
+    /* The ordinary Air desktop keeps its verified brightness until shutdown.
+     * Capture sessions own their mappings and finish before reaching here. */
+    if(display_profile_is_air62_board() && !cmdline_has_token(cmdline,"srvros.laptop-services=probe")) {
+        if(laptop_air62_brightness_start().bound) gui_light_desktop(false);
+        if(timer_running && init_ready) {
+            thermal_init();
+            if(smc_air62_range_init(false)) gui_light_desktop(false);
+            audio_init_air62(false);
+        }
+    }
     if (ehci_s3_regular) {
         const char *args = wifi_resume_check ? "--apps --pro81-lid-wifi-settings" :
             ehci_s3_wifi ? "--apps --pro81-lid-wifi-checklist" : "--apps --pro81-lid-checklist";
@@ -4359,7 +4632,9 @@ void kmain(void) {
         } else {
             console_write("desktop-trial: opening the native desktop checklist; no timed exit.\n");
             console_printf("desktop-trial: boot options=%s\n",cmdline);
-            if(!workspace_log_start()) {
+            bool event_trial=pro121_power && pro121_keys &&
+                cmdline_has_token(cmdline,"srvros.pro121-wait=events");
+            if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start())) {
                 console_write("desktop-trial: NOT STARTED; diagnostics unavailable. Archive old logs in Ubuntu and retry.\n");
                 bool unmounted=workspace_unmount();
                 console_printf("desktop-trial: USB unmounted=%s\n",unmounted?"yes":"NO");
@@ -4370,11 +4645,30 @@ void kmain(void) {
                 bool network_trial=cmdline_has_token(cmdline,"srvros.usb-network=ecm") &&
                     !cmdline_has_token(cmdline,"srvros.desktop-check=devices");
                 bool scaled=cmdline_has_token(cmdline,"srvros.desktop-scale=2");
+                if(pro121_controls) xhci_pro121_poll_audit(true);
                 bool exited = process_run_elf_args("/fat/bin/deskd", network_trial ?
                     (scaled?"--network-trial --scale=2":"--network-trial") :
+                    event_trial ? (scaled?"--pro121-events --scale=2":"--pro121-events") :
                     (scaled?"--hardware-trial --scale=2":"--hardware-trial"));
                 audio_print_status();
                 thermal_print_status();
+                if(pro121_brightness) {
+                    struct backlight_trial light=backlight_pro121_finish();
+                    console_printf("pro121-backlight: initial_duty=%u last_duty=%u writes=%u low=%u high=%u restored=%u\n",
+                        (uint64_t)light.initial_duty,(uint64_t)light.final_duty,(uint64_t)light.writes,
+                        (uint64_t)light.low,(uint64_t)light.high,(uint64_t)light.restored);
+                }
+                if(pro121_power) console_printf("pro121-power: quiesced=%u\n",(uint64_t)smc_quiesce());
+                if(pro121_controls) {
+                    gui_light_stop();
+                    struct smc_power_trace t;
+                    smc_power_trace_read(&t);
+                    console_printf("pro121-keys: matched=%u baseline=%u up=%u down=%u peak=%u level=%u off=%u auto_off=%u errors=%u refused=%u\n",
+                        (uint64_t)t.keyboard_match,(uint64_t)t.light_baseline,(uint64_t)t.light_up,
+                        (uint64_t)t.light_down,(uint64_t)t.light_peak,(uint64_t)t.light_level,(uint64_t)t.light_off,
+                        (uint64_t)t.light_auto_off,(uint64_t)t.light_errors,(uint64_t)t.light_refused);
+                    xhci_pro121_poll_audit(false);
+                }
                 smc_print_status();
                 xhci_print_input_summary(); /* Include gesture counters in the saved exit snapshot. */
                 bool logs_saved=workspace_log_stop();

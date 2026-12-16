@@ -6,14 +6,25 @@ static unsigned creates, opens, closes, appends;
 static int close_failure,close_busy,backend_error;
 static int64_t limit=65536;
 static uint64_t current_size, last_write;
-int64_t exfat_stream_create_owned(const char *p,uint64_t m,uint64_t uid,uint64_t gid){(void)p;(void)m;assert(uid==10 && gid==20);creates++;return creates+1000;}
-int64_t exfat_stream_open_read(const char *p){(void)p;opens++;return opens;}
-int64_t exfat_stream_pread(uint64_t h,void *b,uint64_t n,uint64_t off){(void)h;(void)b;(void)off;return n;}
-int64_t exfat_stream_append(uint64_t h,const void *b,uint64_t n){(void)h;(void)b;if(backend_error)return SRV_ERR_IO;if(n){appends++;last_write=n;}return n;}
-int64_t exfat_stream_stat(uint64_t h,struct srv_file_stream_stat *s){(void)h;memset(s,0,sizeof(*s));s->size=current_size;return 0;}
-int64_t exfat_stream_sync(uint64_t h){(void)h;return backend_error?SRV_ERR_IO:0;}
-int64_t exfat_stream_close(uint64_t h){(void)h;closes++;if(close_busy)return SRV_ERR_BUSY;return close_failure?SRV_ERR_IO:0;}
+int64_t mock_create_owned(const char *p,uint64_t m,uint64_t uid,uint64_t gid){(void)p;(void)m;assert(uid==10 && gid==20);creates++;return creates+1000;}
+int64_t mock_open_read(const char *p){(void)p;opens++;return opens;}
+int64_t mock_pread(uint64_t h,void *b,uint64_t n,uint64_t off){(void)h;(void)b;(void)off;return n;}
+int64_t mock_append(uint64_t h,const void *b,uint64_t n){(void)h;(void)b;if(backend_error)return SRV_ERR_IO;if(n){appends++;last_write=n;}return n;}
+int64_t mock_stat(uint64_t h,struct srv_file_stream_stat *s){(void)h;memset(s,0,sizeof(*s));s->size=current_size;return 0;}
+int64_t mock_sync(uint64_t h){(void)h;return backend_error?SRV_ERR_IO:0;}
+int64_t mock_close(uint64_t h){(void)h;closes++;if(close_busy)return SRV_ERR_BUSY;return close_failure?SRV_ERR_IO:0;}
 int64_t process_stream_write_allowed(uint64_t p,uint64_t n){(void)p;if(n && !limit)return SRV_ERR_FBIG;return limit<(int64_t)n?limit:(int64_t)n;}
+const struct vfs_node *vfs_lookup(const char *path) { (void)path;return NULL; }
+static bool mock_busy(const char *path,bool tree) { (void)path;(void)tree;return false; }
+static bool detached;
+const struct fs_stream_ops *fs_stream_for(const char *path) {
+    static const struct fs_stream_ops ops={
+        .open_read=mock_open_read,.create=mock_create_owned,.close=mock_close,.sync=mock_sync,
+        .pread=mock_pread,.append=mock_append,.stat=mock_stat,.busy=mock_busy
+    };
+    (void)path;
+    return detached?NULL:&ops;
+}
 int main(void){
     char data[2]={0};uint64_t h[256];
     assert(file_stream_open(0,"x",false,0,10,20)==SRV_ERR_INVAL);
@@ -48,7 +59,9 @@ int main(void){
     int64_t fresh=file_stream_open(99,"x",false,0,10,20);assert(fresh>0 && (uint64_t)fresh!=h[0]);
     assert(file_stream_stat(1,h[0],NULL)==SRV_ERR_BADF);
     close_failure=1;assert(!file_stream_cleanup(1));close_failure=0;
+    detached=true;assert(file_stream_open(99,"missing",false,0,10,20)==SRV_ERR_NOENT);
     assert(file_stream_sync(99,fresh)==0 && file_stream_cleanup(99));
+    detached=false;
     for(unsigned owner=2;owner<=4;owner++)assert(file_stream_cleanup(owner));
     next_stream_token=INT64_MAX;int64_t last=file_stream_open(10,"x",false,0,10,20);assert(last==INT64_MAX);
     assert(file_stream_open(10,"x",true,0,10,20)==SRV_ERR_OVERFLOW && creates==oldcreates);
