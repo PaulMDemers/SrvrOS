@@ -98,6 +98,7 @@ static bool p121_gt_page_ok(struct pro121_gt *g,uint64_t pa) {
         if(g->view && view!=g->view)return false;
         g->view=view;
     }
+    g->refusal=0;
     return true;
 }
 static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
@@ -175,6 +176,8 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
         (void)intel_fw_observe(&fw,&(struct intel_fw_io){
             &g,p121_gt_guard,p121_fw_endpoint,p121_fw_map,p121_gt_read,p121_gt_unmap,now});
     }
+    /* Wake uses the same page validator. Keep the passive receipt immutable. */
+    const unsigned passive_view=g.view,passive_refusal=g.refusal;
 #ifdef SRVROS_PRO121_WAKE
     struct p121_wake trial={.g=&g,.fw=&fw};
     p121_run_wake(&trial,&gt);
@@ -191,7 +194,7 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
     console_printf("pro121-gt: status=%u maps=%u request=%u ack=%u swsci=%u nvs=%u\n",
         (uint64_t)gt.status,(uint64_t)gt.maps,(uint64_t)gt.sample[0].requests,
         (uint64_t)gt.sample[0].ack,(uint64_t)(swsci&65535),(uint64_t)g.nvs);
-    console_printf("pro121-gt: view=%u refusal=%u\n",(uint64_t)g.view,(uint64_t)g.refusal);
+    console_printf("pro121-gt: view=%u refusal=%u\n",(uint64_t)passive_view,(uint64_t)passive_refusal);
     console_printf("pro121-gt: fw=%u maps=%u major=%u boxes=%u nonzero=%u retired=%u fenced=%u engine_reads=0 writes=0 grant=0\n",
         (uint64_t)fw.status,(uint64_t)fw.maps,(uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[5]>>24:0),
         (uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[6]:0),(uint64_t)nonzero,

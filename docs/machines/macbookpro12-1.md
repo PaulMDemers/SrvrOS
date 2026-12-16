@@ -2076,8 +2076,36 @@ with the exclusion retained. Never retry automatically. No GPU PTE is written.
 
 Run `make test-pro121-wake` for the synthetic adapter and shared protocol.
 For the attended return use `tools/intel_display_capture.py --pro121
---release RELEASE --require-wake BOOT_LOG`. Require phase 8, three stores,
+--release RELEASE --require-wake --log BOOT_LOG`. Require phase 8, three stores,
 both request and ACK retired, all nine views removed, two complete passes
 and independently recomputed stability, enabled and pending masks. The
 earlier pro121-gt zero-write line covers the passive preflight only.
 A clean release still grants no GPU memory or display ownership.
+
+### Native wake return for 3fd97f3eb7313334
+
+Two sessions from source 25a82dbba completed the bounded cooperative
+wake transaction. Session 000662c5f05521de-00 took 22,814 microseconds
+and 000662c62397cfc0-00 took 22,687. Each recorded three stores, three
+polls, request 0xffff0000 (low 16 clear), ACK zero, nine retired CPU
+views and zero GPU mapping writes. All five engines returned identical
+words on both passes. Tail, head, start, control and high status were
+zero and low status was one. Both indicator masks were zero. These
+observations cannot prove DMA retirement or future firmware exclusion.
+
+The original logs contain a conflicting passive diagnostic, view 2 and
+refusal 4. The wake adapter reused the page validator, which set step 4
+before a successful physical walk and left it behind on success. Only
+the passive mapping wrapper cleared that field. The strict combined
+parser correctly rejects that inconsistency. The wake records passed
+direct verification on all eight original files. For separate prerequisite
+checks the local return script reconstructed only the passive refusal
+field in memory after checking both completed firmware observations and
+wake release. The second exit ring had lost its initial command line.
+Its controller and wake interval matched the same boot log byte for byte.
+The source now clears the step on success and snapshots the passive
+result before wake. This reporting fix has host coverage only.
+
+Both boots kept the two SSD pages pinned and the AHCI list and receive
+engines running. BCM43602 remained fenced with live requests disabled.
+Keep hardware mappings and flips blocked pending ownership and retirement.

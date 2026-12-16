@@ -141,6 +141,11 @@ int main(void) {
     user=true;assert(!p121_fw_map(&g,nvs.base) && g.refusal==6);user=false;
     pat=2;assert(!p121_fw_map(&g,nvs.base) && g.refusal==6);pat=0;
     assert(intel_fw_observe(&fw,&fio) && g.view==2 && !g.refusal && g.retired==9 && maps==9);
+    /* The wake adapter validates pages without calling p121_gt_view. */
+    assert(p121_gt_page_ok(&g,nvs.base) && !g.refusal && g.view==2);
+    alias=false;g.firmware=false;
+    assert(p121_gt_page_ok(&g,0xc000a000) && !g.refusal && g.view==2);
+    alias=true;g.firmware=true;
     assert(p121_fw_map(&g,nvs.base));
     uint32_t v;
     assert(!p121_gt_read(&g,0x204,&v) && !p121_gt_read(&g,0xa188,&v));
