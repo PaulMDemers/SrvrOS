@@ -155,6 +155,9 @@ static const char *map_until(struct observation *o,unsigned limit) {
 #include "pro112_bind.inc"
 #ifdef SRVROS_PRO112_GT
 #include "pro112_gt.inc"
+#ifdef SRVROS_PRO112_OPREGION
+#include "pro112_opregion.inc"
+#endif
 #endif
 #endif
 
@@ -254,6 +257,10 @@ bool pro112_display_boot(const struct limine_framebuffer_response *r,const struc
     console_printf("pro112-gt-end: v=1 stable=%u retired=%u nvs=%u retained=%u engine_reads=0 writes=0 ownership=0\n",
         (uint64_t)stable,(uint64_t)g.retired,(uint64_t)(stable && gt_nvs(mem,a.endpoint.asls)),
         (uint64_t)(g.poison || g.reg));
+#ifdef SRVROS_PRO112_OPREGION
+    op_report(&g,mem,stable && !a.sample[0].requests && !a.sample[0].ack &&
+              a.endpoint.asls==OP112 && a.endpoint.swsci==0x8000);
+#endif
     return !g.poison && !g.reg;
 #else
     return reserve_after_retirement(&audit,clean);

@@ -3,6 +3,7 @@
 #include <string.h>
 #define SRVROS_PRO112_BIND
 #define SRVROS_PRO112_GT
+#define SRVROS_PRO112_OPREGION
 #define PRO112_HOST
 #include "../kernel/diagnostics/pro112_display.c"
 
@@ -37,7 +38,7 @@ uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
         }
     }
     assert(p==&gpu);
-    if(reg==0xfc)return 0x7fa00190;
+    if(reg==0xfc)return OP112;
     if(reg==0xe8)return 0x8000;
     if(reg==0x50)return 0x211;
     if(reg==0x5c)return STOLEN|1;
@@ -214,6 +215,40 @@ uint32_t pro112_test_gt(uint32_t reg) {
     gt_reads++;
     return gt_reads==gt_bad ? UINT32_MAX : 0;
 }
+static bool op_wb=true,op_user;
+static unsigned op_reads,op_boxes;
+bool pro112_opregion_wb(uint64_t root) {return root==0x1000 && op_wb;}
+bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t n,unsigned bits,
+        struct vmm_alias_observation *a,struct vmm_range_observation *d) {
+    assert(root==0x1000 && va==OP_VA112 && pa==OP_PAGE112 && n==1 && bits==39 && !d);
+    *a=(struct vmm_alias_observation){.pages=1,.leaves=1,.leaf_sizes=2,.user=op_user};
+    return true;
+}
+uint32_t pro112_test_fw(unsigned i) {
+    uint32_t words[13]={0x65746e49,0x6172476c,0x63696870,0x6d654d73,8,0x02000000,op_boxes};
+    assert(i<13 && (i<7 || op_boxes));
+    op_reads++;
+    return words[i];
+}
+static void op_test(struct gt112 *g) {
+    struct limine_memmap_entry e={.base=OP_NVS112,.length=OP_SIZE112,.type=LIMINE_MEMMAP_ACPI_NVS};
+    entries[0]=&e;
+    op_report(g,&map,false);
+    op_user=true;op_report(g,&map,true);op_user=false;
+    op_wb=false;op_report(g,&map,true);op_wb=true;
+    e.length--;op_report(g,&map,true);e.length++;
+    struct op112 f={.gt=g,.mem=&map};
+    uint32_t v;
+    assert(!op_reads && !op_read(&f,0,&v) && !op_open(&f,OP_PAGE112+4096));
+    assert(op_open(&f,OP_PAGE112) && !op_read(&f,0x308,&v) && op_close(&f));
+    op_report(g,&map,true);
+    assert(op_reads==14);
+    op_boxes=31;op_reads=0;
+    struct intel_fw_result result;
+    f.checks=0;
+    assert(op_probe(&f,&result) && !f.active && op_reads==26 && f.checks==3);
+    entries[0]=&region;
+}
 static void gt_test(void) {
     struct observation o={.gpu=&gpu,.cr3=0x1000};
     struct gt112 g={.o=&o};
@@ -221,6 +256,7 @@ static void gt_test(void) {
     uint32_t word;
     assert(!gt_map(&g,0x22000) && !gt_read(&g,INTEL_GT_THREAD,&word));
     assert(gt_probe(&g,&a,0) && gt_probe(&g,&b,1) && gt_equal(&a,&b));
+    op_test(&g);
     assert(gt_reads==8 && g.retired==8 && !slot[0]);
     b.endpoint.asls++;
     assert(!gt_equal(&a,&b));

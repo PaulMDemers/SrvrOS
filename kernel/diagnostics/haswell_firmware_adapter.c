@@ -85,3 +85,17 @@ bool haswell_firmware_run(void) {
 #if !defined(SRVROS_PRO112_DISPLAY) || defined(SRVROS_PRO112_CACHE)
 #include "haswell_cache_context.inc"
 #endif
+
+#if defined(SRVROS_PRO112_OPREGION) && defined(SRVROS_PRO112_CACHE)
+/* Compare the live write-back policy with the admitted post-PCI sample. */
+bool pro112_opregion_wb(uint64_t root) {
+ const struct x86_cache_io io={NULL,hcc_read_cpu,hcc_read_msr,now};
+ struct x86_cache_snapshot current;
+ unsigned m,p,e;
+ return root==hcc_cr3[1] && hcc_root()==root && hcc_control()==hcc_cr4[1] &&
+        pmm_hhdm_offset()==hcc_hhdm[1] && x86_cache_snapshot(&current,&io) &&
+        x86_cache_equal(&current,&hcc_cpu[1]) && current.cpu.signature==HFW_SIGNATURE &&
+        current.cpu.physical_bits==39 && x86_cache_page(&current,0x7ad18000,0,&m,&p,&e) &&
+        m==6 && p==6 && e==6;
+}
+#endif

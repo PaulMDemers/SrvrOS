@@ -936,6 +936,14 @@ direct-map and cache checks. Read only fixed header and advertised status
 words twice. No mailbox call, additional firmware mapping, forcewake,
 engine access or hardware writes. Verify replay against the GT evidence.
 
+Build `make build/pro112-opregion/srvros.elf test-pro112-display test-intel-gt-firmware`.
+Use `SRVROS_PRO112_OPREGION=1 tools/trial qualify retina --uuid 0e535900`.
+Check the staged ELF digest against that build. The same unattended GT
+recipe now also requires two stable samples through the existing supervisor
+2 MiB write-back leaf at 0xffff80007ad18000. Use
+`python3 tools/pro112_opregion.py SESSION` on the four logs. Skipped
+mailboxes are unknown. Even a full Air idle-field match grants no ownership.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
