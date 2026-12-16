@@ -2,7 +2,7 @@ import subprocess
 import unittest
 
 import hardware_boot as boot
-from hardware_haswell_backing import desktop_window_observation, desktop_trackpad_observation, desktop_drag_timing, wake_observation
+from hardware_haswell_backing import desktop_service_observation, desktop_window_observation, desktop_trackpad_observation, desktop_drag_timing, wake_observation
 
 
 class DesktopTests(unittest.TestCase):
@@ -23,6 +23,33 @@ class DesktopTests(unittest.TestCase):
         for single in (True, False):
             with self.assertRaises(ValueError):
                 boot.stage(laptop_probe_volume="1234abcd",haswell_desktop=True,haswell_flip_once=single)
+
+    def test_sustained(self):
+        version = "ram-usb-v20-hsw-laptop-probe-1234abcd-auto-return"
+        self.assertIn("srvros.hsw-services=system", boot.limine_config("a"*16, version))
+        self.assertNotIn("hsw-services", boot.limine_config("a"*16, version.replace("v20-", "v19-")))
+        with self.assertRaises(ValueError):
+            boot.stage(laptop_probe_volume="1234abcd", haswell_sustained=True)
+        text = subprocess.check_output([boot.ROOT / "build/tests/air61-desktop-adapter",
+                                        "opregion", "0", "sustained"], text=True)
+        text = text.replace("watch the moving Type study window, no input needed",
+                            "click the title bar, drag left and right, release")
+        text = text.replace("one temporary kernel wake request, no input required",
+                            "wait for the window before dragging")
+        system = """air61-system: pid=1 services=3 ready=1 start_us=1000000
+workspace-cost: version=3 name=session-a.log start_us=10000000 end_us=10062000 bytes=30000 write_us=60000 failures=0 ok=1 valid=1
+air61-auto: moves=760 first_us=3000000 last_us=16000000 slow=1 max_us=82000 gap_end_us=10070000
+air61-system-end: services=3 retired=1 end_us=16500000
+"""
+        self.assertEqual(wake_observation(system+text)["display_writes"],901)
+        self.assertEqual(desktop_service_observation(system)["saves"],[[10000000,10062000]])
+        with self.assertRaises(ValueError):
+            wake_observation(text)
+        for old,new in (("retired=1","retired=0"),("services=3","services=1"),("valid=1","valid=0"),
+                        ("first_us=3000000","first_us=11000000"),("slow=1","slow=0"),
+                        ("end_us=10062000","end_us=20000000"),("name=session-a","name=boot")):
+            with self.assertRaises(ValueError):
+                desktop_service_observation(system.replace(old,new))
 
     def test_desktop(self):
         text = self.capture(0)

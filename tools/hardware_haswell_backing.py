@@ -413,6 +413,44 @@ def opregion_observation(text):
                 reads_per_pass=reads, writes=0, ownership=False, hardware_authority=False)
 
 
+def desktop_service_observation(text):
+    """Validate service lifetime and a completed periodic USB write inside it."""
+    lines = text.splitlines()
+    def marker(prefix, pattern):
+        rows = [line for line in lines if line.startswith(prefix)]
+        m = re.fullmatch(pattern, rows[0]) if len(rows) == 1 else None
+        if not m:
+            raise ValueError("missing or invalid " + prefix)
+        return int(m[1])
+    start = marker("air61-system:", r"air61-system: pid=[1-9][0-9]* services=[37] ready=1 start_us=([0-9]+)")
+    end = marker("air61-system-end:", r"air61-system-end: services=[37] retired=1 end_us=([0-9]+)")
+    saves = []
+    for row in lines:
+        if not row.startswith("workspace-cost: version=3 name=session-"):
+            continue
+        m = re.fullmatch(r"workspace-cost: version=3 name=session-[ab]\.log start_us=(\d+) end_us=(\d+) bytes=[1-9]\d* .* failures=0 ok=1 valid=1", row)
+        if not m:
+            raise ValueError("failed periodic save")
+        a,b = map(int,m.groups())
+        if start < a < b < end:
+            saves.append([a,b])
+    if not saves or "periodic=paused" in text or "workspace-log: SAVE FAILED" in text:
+        raise ValueError("no verified concurrent save")
+    auto = [row for row in lines if row.startswith("air61-auto:")]
+    m = re.fullmatch(r"air61-auto: moves=(\d+) first_us=(\d+) last_us=(\d+) slow=(\d+) "
+                     r"max_us=(\d+) gap_end_us=(\d+)", auto[0]) if len(auto)==1 else None
+    if not m:
+        raise ValueError("missing automatic motion")
+    moves,first,last,slow,gap,gap_end = map(int,m.groups())
+    if (not 2 <= moves < 900 or not start < first < last < end or not 0 <= slow < moves
+            or not first <= gap_end-gap < gap_end <= last or bool(slow) != (gap>25000)
+            or not any(first < a < b < last for a,b in saves)):
+        raise ValueError("no verified save during automatic motion")
+    return dict(start_us=start, end_us=end, saves=saves, auto_moves=moves, first_us=first,
+                last_us=last, over_25ms=slow, max_gap_us=gap, gap_end_us=gap_end,
+                worst_gap_overlaps_save=any(a<gap_end and b>gap_end-gap for a,b in saves))
+
+
 def desktop_window_observation(text, *, drag=False):
     """Validate the client separately from the simulated or native display."""
     lines = text.splitlines()
@@ -425,11 +463,12 @@ def desktop_window_observation(text, *, drag=False):
     opened, start = one("deskd: opened ")
     closed, end = one("deskd: child-exit ")
     summary, result = one("air61-drag:" if drag else "air61-window:")
+    frames = 900 if drag and any(row.startswith("air61-system:") for row in lines) else 180
     cue = {}
     moves, releases = 179, 0
     if drag:
-        match = re.fullmatch(r"air61-drag: frames=180 moves=([0-9]{1,3}) releases=([0-9]{1,3}) reaped=1 errors=0", result)
-        if not match or not 2 <= int(match[1]) <= 179 or not int(match[2]):
+        match = re.fullmatch(f"air61-drag: frames={frames} " + r"moves=([0-9]{1,3}) releases=([0-9]{1,3}) reaped=1 errors=0", result)
+        if not match or not 2 <= int(match[1]) < frames or not int(match[2]):
             raise ValueError("no completed window drag")
         moves, releases = map(int, match.groups())
         # Earlier captures predate the title-bar cue. When present, require
@@ -440,12 +479,12 @@ def desktop_window_observation(text, *, drag=False):
             if not match or not closed < pos < summary or moves < 8:
                 raise ValueError("invalid drag cue")
             prompt, release = map(int, match.groups())
-            if not 8 <= prompt < release <= 180:
+            if not 8 <= prompt < release <= frames:
                 raise ValueError("drag release outside cue interval")
             cue = dict(prompt_frame=prompt, release_frame=release)
     done, output = one("deskd: exited ")
     client = re.fullmatch(r"deskd: opened pid=([1-9][0-9]{0,19}) window=0 id=[0-9]+ parent=0", start)
-    upload = re.fullmatch(r"deskd: exited frames=180 fb_bytes=([0-9]{1,12})", output)
+    upload = re.fullmatch(f"deskd: exited frames={frames} " + r"fb_bytes=([0-9]{1,12})", output)
     if (not client or not re.fullmatch(rf"deskd: child-exit pid={client[1]} status=0 tick=[0-9]+", end)
             or (not drag and result != "air61-window: frames=180 moves=179 reaped=1 errors=0")
             or not upload or int(upload[1]) < (moves+1) * 600 * 320 * 4
@@ -485,15 +524,16 @@ def desktop_drag_timing(text):
     frames, moves, releases = unique("air61-drag:", r"air61-drag: frames=(\d+) moves=(\d+) releases=(\d+) reaped=1 errors=0")
     requests, ranges, stalls, dropped = unique("desktop-drag-trace:",
         r"desktop-drag-trace: requests=(\d+) ranges=(\d+) stalls=(\d+) dropped=(\d+)")
-    if requests != frames or frames != 180 or not 0 <= ranges <= moves <= frames or stalls > moves:
+    expected = 900 if any(row.startswith("air61-system:") for row in lines) else 180
+    if requests != frames or frames != expected or not 0 <= ranges <= moves <= frames or stalls > moves:
         raise ValueError("inconsistent drag trace")
     result = dict(frames=frames, moves=moves, releases=releases, ranges=ranges,
                   movement_gaps_over_25ms=stalls, dropped=dropped)
     services = [row for row in lines if row.startswith("air61-service:")]
     if services:
-        if services != ["air61-service: checkpoints=360"]:
+        if services != [f"air61-service: checkpoints={2*frames}"]:
             raise ValueError("incomplete broker checkpoints")
-        result["checkpoints"] = 360
+        result["checkpoints"] = 2*frames
         ends = [i for i, row in enumerate(lines) if row.startswith("air61-input-end:")]
         if len(ends) != 1:
             raise ValueError("missing final input summary")
@@ -551,15 +591,17 @@ def wake_observation(text):
         profile = "v=5 stage=observed maps=14 retired=14"
     if motion:
         profile = f"v={7 if desktop else 6} stage=observed maps=16 retired=16"
-    arms = 181 if motion else 2 if visible else 0
+    sustained = desktop and drag and any(row.startswith("air61-system:") for row in lines)
+    frames = 900 if sustained else 180
+    arms = frames+1 if motion else 2 if visible else 0
     writes = 4224 if motion else 2112 if rehearsal else 0
     m = re.fullmatch("hsw-power: " + profile + r" uncertain=0 writes=2 acked=1 "
                      r"samples=2 stable=1 released=1 restored=1 req=0 ack=0 thread=([0-9]{1,10}) "
-                     r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,7}) display_writes=" + str(arms) + " ggtt_writes=" + str(writes) + " ownership=0",rows[-1])
+                     r"polls=([0-9]{1,4}),([0-9]{1,4}) us=([0-9]{1,8}) display_writes=" + str(arms) + " ggtt_writes=" + str(writes) + " ownership=0",rows[-1])
     if not m:
         raise ValueError("wake handback")
     thread,on,off,elapsed = map(int,m.groups())
-    if thread >= 0xffffffff or thread & 7 or not (1 <= on <= 4096 and 1 <= off <= 4096 and (2800000 <= elapsed <= 8005000 if motion else 900000 <= elapsed <= 1505000 if visible else 1 <= elapsed <= 15000)):
+    if thread >= 0xffffffff or thread & 7 or not (1 <= on <= 4096 and 1 <= off <= 4096 and (14500000 <= elapsed <= 26005000 if sustained else 2800000 <= elapsed <= 8005000 if motion else 900000 <= elapsed <= 1505000 if visible else 1 <= elapsed <= 15000)):
         raise ValueError("invalid wake state or timing")
     acquisition = [line for line in lines if line.startswith("hsw-acquire")]
     if len(acquisition) != 1 or not lines.index(rows[0]) < lines.index(acquisition[0]) < lines.index(rows[1]):
@@ -628,7 +670,7 @@ def wake_observation(text):
                     window_progress = "hsw-bind-progress: click the title bar, drag left and right, release"
                 if window_progress in lines:
                     progress = window_progress
-                metric = re.fullmatch(r"hsw-desktop: v=1 second=343932928 pa=([0-9]{1,10}) frames=180 "
+                metric = re.fullmatch(r"hsw-desktop: v=1 second=343932928 pa=([0-9]{1,10}) " + f"frames={frames} "
                                       r"exited=1 clean=1 max_us=([1-9][0-9]{0,6}) guards=1", motion_rows[0])
             else:
                 progress = "hsw-bind-progress: watch the orange bar for horizontal breaks or stutter"
@@ -637,7 +679,7 @@ def wake_observation(text):
             if (not metric or int(metric[1]) != pa+0x800000 or copy["buffers"][1] != int(metric[1])
                     or int(metric[2]) > elapsed or lines.index(motion_rows[0])+1 != lines.index(bind_rows[1])):
                 raise ValueError("invalid second slot or motion summary")
-            sequence = dict(second_offset=328<<20, second_physical=int(metric[1]), frames=180,
+            sequence = dict(second_offset=328<<20, second_physical=int(metric[1]), frames=frames,
                             max_draw_flush_us=int(metric[2]))
             if desktop:
                 sequence.update(desktop=True, exited=True, clean=True)

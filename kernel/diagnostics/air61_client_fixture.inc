@@ -54,7 +54,8 @@ static void air61_client_fixture(void) {
     bool owned=display_access_acquire(61,&fixture_token);
     bool pinned=owned && display_access_pin(&fixture_token);
     bool prepared=pinned && display_present_prepare_owned(&fixture_fb,&fixture_backend,&fixture_token);
-    bool exited=prepared && air61_run_desktop(air61_drag_trial?"--air61-drag-ram":"--air61-window-ram");
+    console_printf("air61-prepare: owned=%u pinned=%u pa=%u bpp=%u model=%u\n",(uint64_t)owned,(uint64_t)pinned,fixture_pa,(uint64_t)fixture_fb.bpp,(uint64_t)fixture_fb.memory_model);
+    bool exited=prepared && air61_run_desktop(air61_sustained?"--air61-sustained-ram":air61_drag_trial?"--air61-drag-ram":"--air61-window-ram");
     bool clean=vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) &&
         (!prepared || display_present_unprepare_owned(&fixture_token)) &&
         (!pinned || display_access_unpin(&fixture_token)) &&

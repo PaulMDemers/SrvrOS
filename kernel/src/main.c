@@ -1353,16 +1353,67 @@ struct limine_framebuffer *air61_desktop_fb(void) {
     struct limine_framebuffer_response *r=framebuffer_request.response;
     return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
 }
-bool air61_drag_trial;
+bool air61_drag_trial,air61_sustained;
+
+/* Only the terminal Air trial owns this init tree. Start it after mapping
+ * admission and retire every descendant before verifying sole-root return. */
+static int air61_compare(const char *a,const char *b) {
+    while(*a && *a==*b){a++;b++;}
+    return *a-*b;
+}
+static unsigned air61_services(uint64_t token) {
+    uint64_t index=0,pid;
+    const char *name,*state;
+    unsigned mask=0;
+    while((index=process_list(index,&pid,&name,&state))) {
+        if(process_lifetime_of(pid)!=token || air61_compare(state,"background"))continue;
+        if(!air61_compare(name,"/init"))mask|=1;
+        if(!air61_compare(name,"/fat/bin/svscan"))mask|=2;
+        if(!air61_compare(name,"/fat/bin/webd"))mask|=4;
+    }
+    return mask;
+}
+static bool air61_retire(uint64_t token) {
+    if(!process_lifetime_revoke(token))return false;
+    uint64_t start=timer_monotonic_us();
+    do {
+        struct process_lifetime_status state;
+        if(!process_lifetime_drain(token) || !process_lifetime_status(token,&state))return false;
+        if(!state.members)return process_lifetime_release(token);
+        scheduler_yield();
+    } while(timer_monotonic_us()-start<2000000);
+    return false;
+}
 static bool air61_run_desktop(const char *args) {
     if(!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()))return false;
     __asm__ volatile("sti" ::: "memory");
     unsigned status=1;
-    bool ok=process_run_elf_args_status("/fat/bin/deskd",args,&status);
+    uint64_t token=0;
+    bool ready=true;
+    if(air61_sustained) {
+        token=process_lifetime_create();
+        int64_t pid=token?process_lifetime_spawn(token,"/init","--system"):-1;
+        ready=pid>0 && process_set_reaper(pid) && process_wait_startup(pid,200);
+        uint64_t start=timer_monotonic_us();
+        while(ready && (air61_services(token)&3)!=3 && timer_monotonic_us()-start<1000000)scheduler_yield();
+        unsigned mask=token?air61_services(token):0;
+        ready=ready && (mask&3)==3 && workspace_log_active();
+        console_printf("air61-system: pid=%u services=%u ready=%u start_us=%u\n",
+            (uint64_t)pid,(uint64_t)mask,(uint64_t)ready,timer_monotonic_us());
+    }
+    bool ok=ready && process_run_elf_args_status("/fat/bin/deskd",args,&status);
+    if(air61_sustained) {
+        uint64_t end=timer_monotonic_us();
+        unsigned mask=token?air61_services(token):0;
+        bool retired=token && air61_retire(token);
+        console_printf("air61-system-end: services=%u retired=%u end_us=%u\n",
+            (uint64_t)mask,(uint64_t)retired,end);
+        ok=ok && (mask&3)==3 && retired && workspace_log_active();
+    }
     __asm__ volatile("cli" ::: "memory");
     return ok && !status;
 }
-bool air61_desktop_client(void) {return air61_run_desktop(air61_drag_trial?"--air61-drag":"--air61-window");}
+bool air61_desktop_client(void) {return air61_run_desktop(air61_sustained?"--air61-sustained":air61_drag_trial?"--air61-drag":"--air61-window");}
 #include "../diagnostics/air61_client_fixture.inc"
 #endif
 
@@ -3371,6 +3422,7 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
     air61_drag_trial=air61_preinit && cmdline_has_token(cmdline,"srvros.hsw-client=drag") &&
         cmdline_has_token(cmdline,"srvros.trackpad=gestures");
+    air61_sustained=air61_drag_trial && cmdline_has_token(cmdline,"srvros.hsw-services=system");
     if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
 #else
     const bool air61_preinit=false;
@@ -3479,6 +3531,10 @@ void kmain(void) {
         if(wifi_5ghz_prereq)console_write("wifi-5ghz-prereq-progress: common init then read-only MAC/PA/RF selectors; no band/tune/RX/network OUT; warm-state inventory\n");
         bool started=false;
         if(workspace_active()) {
+#ifdef SRVROS_AIR61_DESKTOP
+            if(air61_sustained)started=workspace_log_start_large_capture();
+            else
+#endif
             if(!automatic_wifi_firmware)started=workspace_log_start();
             else if((wifi_stack5_trial || wifi_early5_trial) && wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1") && (wifi_early5_trial || cmdline_has_token(cmdline,"srvros.wifi-cal5-cleanup=1")))started=workspace_log_start_cal5_capture();
             else if(wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1"))started=workspace_log_start_radio_capture();
@@ -4015,11 +4071,12 @@ void kmain(void) {
                 /* Keep periodic USB log writes outside the measured drag.
                  * Save a checkpoint before GPU wake. The normal exit snapshot
                  * still runs after handback, including on trial failure. */
-                if(sampled) {
+                if(sampled && !air61_sustained) {
                     sampled=workspace_log_quiesce(1000) && workspace_log_pause();
                     console_printf("air61-log: checkpoint=%u periodic=paused\n",(uint64_t)sampled);
                 }
                 if(sampled) {
+                    if(air61_sustained)console_write("After release the window will move automatically. Watch for pauses.\n");
                     console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
                         "When Type study appears, the pointer starts on its title bar.\n"
                         "Click and drag. Lift your finger when the title says Release now.\n"

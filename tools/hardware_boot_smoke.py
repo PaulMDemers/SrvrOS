@@ -466,7 +466,7 @@ def main():
         assert not any(t in config for t in ("srvros.wifi-join5=1","srvros.wifi-eapol5=1","srvros.wifi-wpa5=1","srvros.wifi-data5=1","srvros.wifi-provider5=1","srvros.wifi-reuse5=1"))
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
-    hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-")))
+    hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-")))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
@@ -854,7 +854,7 @@ def main():
                             assert "Hold the power button until off" in text
                         print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if auto_return else "halts without reboot"))
                         return
-                    if manifest["config_version"].startswith("ram-usb-v19-hsw-"):
+                    if manifest["config_version"].startswith(("ram-usb-v19-hsw-","ram-usb-v20-hsw-")):
                         wait_for(serial, lambda s: "air61-drag-ready:" in s, process, args.boot_wait)
                         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
                             qmp.settimeout(5)
@@ -1085,15 +1085,19 @@ def main():
                         result=backing_result(shared_receipt(exit_log))
                         assert result and result['status']=='REFUSED' and result['source_status']==2
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
-                        if manifest['config_version'].startswith(('ram-usb-v3-hsw-','ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):assert result['source_version']==3
-                        if manifest['config_version'].startswith(('ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v3-hsw-','ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):assert result['source_version']==3
+                        if manifest['config_version'].startswith(('ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'init: deferred=air61-desktop' in exit_log and 'init: started pid=' not in exit_log
                             assert 'air61-client: preinit=1 sole_root=1' in exit_log.splitlines()
-                            assert 'air61-fixture: prepared=1 frames=180 exited=1 clean=1' in exit_log.splitlines()
+                            frames = 900 if manifest['config_version'].startswith('ram-usb-v20-hsw-') else 180
+                            assert f'air61-fixture: prepared=1 frames={frames} exited=1 clean=1' in exit_log.splitlines()
                             from hardware_haswell_backing import desktop_window_observation
-                            drag = manifest['config_version'].startswith('ram-usb-v19-hsw-')
+                            drag = manifest['config_version'].startswith(('ram-usb-v19-hsw-','ram-usb-v20-hsw-'))
                             desktop_window_observation(exit_log, drag=drag)
-                            assert 'deskd: exited frames=180 ' in exit_log
+                            if frames == 900:
+                                from hardware_haswell_backing import desktop_service_observation
+                                desktop_service_observation(exit_log)
+                            assert f'deskd: exited frames={frames} ' in exit_log
                             assert exit_log.index('deskd: gfx-present begin') < exit_log.index('deskd: gfx-present end')
                             assert 'srvros.hsw-bind=two-private srvros.hsw-flip=desktop-and-return' in exit_log
                             assert 'hsw-desktop:' not in exit_log and 'hsw-flip:' not in exit_log and 'hsw-bind:' not in exit_log
@@ -1104,31 +1108,31 @@ def main():
                             assert 'srvros.hsw-flip=pattern-and-return' in exit_log and 'hsw-flip:' not in exit_log
                         if manifest['config_version'].startswith(('ram-usb-v15-hsw-','ram-usb-v16-hsw-')):
                             assert 'srvros.hsw-bind=rehearse-one' in exit_log and 'hsw-bind:' not in exit_log
-                        if manifest['config_version'].startswith(('ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-bcs=disable-idle-once' in exit_log and 'hsw-park' not in exit_log
-                        if manifest['config_version'].startswith(('ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-wake=kernel-bit-once' in exit_log
                             assert not any(line.startswith(('hsw-power','hsw-engine','hsw-arb')) for line in exit_log.splitlines())
-                        if manifest['config_version'].startswith(('ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-opregion=observe' in exit_log and 'hsw-opregion:' not in exit_log
-                        if manifest['config_version'].startswith(('ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-gt=observe' in exit_log and 'hsw-gt:' not in exit_log
-                        if manifest['config_version'].startswith(('ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-flush=cpu-only' in exit_log
                             assert 'hsw-flush:' not in exit_log and 'hsw-timing:' not in exit_log
-                        if manifest['config_version'].startswith(('ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-copy=cpu-only' in exit_log and 'hsw-copy:' not in exit_log
-                        if manifest['config_version'].startswith(('ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-ram=observe' in exit_log
                             assert not any(line.startswith(('hsw-ram:', 'hsw-free:')) for line in exit_log.splitlines())
-                        if manifest['config_version'].startswith(('ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-physical=observe' in exit_log
                             assert not any(line.startswith(('hsw-physical:', 'hsw-span:')) for line in exit_log.splitlines())
-                        if manifest['config_version'].startswith(('ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-route=observe' in exit_log and 'hsw-route' not in exit_log.replace('srvros.hsw-route=observe','')
-                        if manifest['config_version'].startswith(('ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-table=observe' in exit_log and 'hsw-table' not in exit_log.replace('srvros.hsw-table=observe','')
-                        if manifest['config_version'].startswith(('ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-')):
+                        if manifest['config_version'].startswith(('ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-')):
                             assert 'srvros.hsw-slots=observe' in exit_log
                             assert 'hsw-backing-progress: system/board mismatch' in exit_log
                             assert result['maps']==0 and not result['retained'] and 'hsw-slots:' not in exit_log

@@ -3027,13 +3027,17 @@ int main(int argc,char **argv) {
     int wifi_managed_trial=wifi_netgear_replug_check || wifi_netgear_replug_trial || wifi_netgear_trial || wifi_realtek_trial || wifi_active_remove_trial || wifi_replug_trial || wifi_reattach_trial || wifi_reconnect_trial || (argc==2 && !strcmp(argv[1],"--wifi-managed-trial"));
     int network_trial=argc==2 && !strcmp(argv[1],"--network-trial");
     /* The emulated RAM path runs without the native wake lease. */
-    int air_drag=argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram"));
-    int air_ram=argc==2 && (!strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram"));
+    int air_long=argc==2 && (!strcmp(argv[1],"--air61-sustained") || !strcmp(argv[1],"--air61-sustained-ram"));
+    unsigned air_limit=air_long?900:180;
+    int air_drag=air_long || (argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram")));
+    int air_ram=argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram"));
     int air_window=air_drag || air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
     int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
     uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
     unsigned air_moves=0,air_releases=0,air_prompt_frame=0,air_release_frame=0;
-    uint64_t air_visible=0;
+    uint64_t air_visible=0,air_first=0,air_last=0,air_gap=0,air_gap_end=0;
+    unsigned air_auto=0,air_slow=0;
+    int air_step=6;
     if(air_sweep && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
@@ -4231,7 +4235,7 @@ int main(int argc,char **argv) {
              * frames. Leave time for shutdown inside the hardware deadline. */
             struct desktop_window *w=desktop_window_at(&s.scene,0);
             uint64_t elapsed=(uint64_t)srv_monotonic_us()-air_start;
-            if(failed || s.child_errors || elapsed>(air_ram?30000000u:air_drag?6250000u:5500000u)) {failed=1;break;}
+            if(failed || s.child_errors || elapsed>(air_ram?(air_long?90000000u:30000000u):air_long?20500000u:air_drag?6250000u:5500000u)) {failed=1;break;}
             if(!session_client(&s,0)->pid || !w->pixels) {
                 if(frames || elapsed>1000000) {failed=1;break;}
                 srv_sleep_ticks(1);
@@ -4257,6 +4261,18 @@ int main(int argc,char **argv) {
                     continue;
                 }
                 if(window_moved)air_moves++;
+                /* Leave the release confirmation still for half a second.
+                 * Exercise real window damage through periodic saves without
+                 * manufacturing input events or counting them as drag moves. */
+                if(air_long && air_release_frame && frames>=air_release_frame+30 &&
+                   drag<0 && !buttons && !window_moved) {
+                    damage_window(&s,0);
+                    if(w->frame.x>=canvas.width-w->frame.w-12)air_step=-6;
+                    if(w->frame.x<=12)air_step=6;
+                    w->frame.x+=air_step;
+                    damage_window(&s,0);
+                    air_auto++;
+                }
                 /* Cue from actual displacement, independent of the initial wait.
                  * Only the normal mouse release path can confirm the drop. */
                 if(air_releases && !air_release_frame) {
@@ -4335,14 +4351,21 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(air_long && air_auto && painted && !failed) {
+            uint64_t now=(uint64_t)srv_monotonic_us();
+            if(!air_first)air_first=now;
+            if(air_last && now-air_last>25000)air_slow++;
+            if(air_last && now-air_last>air_gap){air_gap=now-air_last;air_gap_end=now;}
+            air_last=now;
+        }
         if(air_drag && frames==1 && painted && !failed) {
             air_visible=(uint64_t)srv_monotonic_us();
             srv_puts("air61-drag-ready: click, drag left and right, then release\n");
         }
         /* RAM publication has no hardware latch wait. Allow the VM's
          * separate button-up event to arrive before the frame limit. */
-        if(air_drag && air_ram && painted && !failed && frames<180)srv_sleep_ticks(1);
-        if(air_sweep && (!painted || failed || frames==180)) {
+        if(air_drag && air_ram && painted && !failed && frames<air_limit)srv_sleep_ticks(1);
+        if(air_sweep && (!painted || failed || frames==air_limit)) {
             if(!painted)failed=1;
             break;
         }
@@ -4701,7 +4724,7 @@ int main(int argc,char **argv) {
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
     }
-    if(air_sweep && frames!=180)failed=1;
+    if(air_sweep && frames!=air_limit)failed=1;
     control_trace_abort(&loop_trace);
     if(present_lease) {
         if(gfx_present_end()!=0) { ui_puts("deskd: gfx-present end failed\n");failed=1; }
@@ -4832,6 +4855,9 @@ int main(int argc,char **argv) {
         /* No input still permits a clean hardware return. Score the
          * operator exercise separately from the presentation lease. */
         if(s.child_reaped!=1 || s.child_errors)failed=1;
+        if(air_long)desk_log("air61-auto: moves=%u first_us=%llu last_us=%llu slow=%u max_us=%llu gap_end_us=%llu\n",
+            air_auto,(unsigned long long)air_first,(unsigned long long)air_last,air_slow,
+            (unsigned long long)air_gap,(unsigned long long)air_gap_end);
         desk_log("air61-cue: prompt_frame=%u release_frame=%u buttons=%u\n",
             air_prompt_frame,air_release_frame,(unsigned)buttons);
         desk_log("air61-drag: frames=%llu moves=%u releases=%u reaped=%u errors=%u\n",

@@ -53,7 +53,7 @@ static void desk_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h) {
 }
 static uint32_t *desk_inactive(enum air61_image front,enum air61_image back) {
  unsigned n=flip_arms;
- if(n>=MOTION_N || back!=(n&1) || front!=(n?((n-1)&1):AIR61_INHERITED) ||
+ if(n>=motion_target() || back!=(n&1) || front!=(n?((n-1)&1):AIR61_INHERITED) ||
     !display_access_pinned(&desk_token) || !motion_pinned() ||
     !flip_check(desk_wake,desk_io,n))return NULL;
  desk_begin_us=timer_monotonic_us();
@@ -61,10 +61,10 @@ static uint32_t *desk_inactive(enum air61_image front,enum air61_image back) {
 }
 static bool desk_publish(enum air61_image from,enum air61_image to) {
  unsigned n=flip_arms;
- if(n>MOTION_N || from!=desk_pair.front || !display_access_pinned(&desk_token) ||
+ if(n>motion_target() || from!=desk_pair.front || !display_access_pinned(&desk_token) ||
     !motion_pinned())return false;
  if(to!=AIR61_INHERITED) {
-  if(n==MOTION_N || to!=(n&1))return false;
+  if(n==motion_target() || to!=(n&1))return false;
   hsw_flush_surface(motion_cpu[to]);
   uint64_t elapsed=timer_monotonic_us()-desk_begin_us;
   if(elapsed>motion_slowest)motion_slowest=elapsed;

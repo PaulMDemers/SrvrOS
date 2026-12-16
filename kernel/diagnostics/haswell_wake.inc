@@ -270,7 +270,7 @@ report: ;
  /* Client failure is reportable only after the handback gate above.
   * Never convert an uncertain hardware transition to an automatic reset. */
  if(ok && restored && !uncertain &&
-    (!desk_clean || !desk_exited || motion_copies!=MOTION_N || flip_latches!=FLIP_N)) {
+    (!desk_clean || !desk_exited || motion_copies!=motion_target() || flip_latches!=motion_target()+1)) {
   stage="client-incomplete";
   ok=false;
  }

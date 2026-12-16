@@ -1,5 +1,39 @@
 # MacBookAir6,1 — local bring-up
 
+## Sustained presentation with system services (awaiting hardware)
+
+The opt-in v20 trial adds `--haswell-sustained` to the attended drag
+profile. Use the dedicated Air desktop probe on the internal panel.
+Normal init startup is deferred until the display broker owns the
+private surfaces. Run `/init --system` as reaper inside a kernel-owned
+process lifetime. Require init and svscan at desktop entry and exit.
+The services mask uses bits 0, 1 and 2 for init, svscan and webd.
+The normal network prerequisite still applies to webd. Leave the
+ten-second periodic USB logger running with room for the longer log.
+
+Drag Type study until “Release now” appears, then lift your finger.
+After “Released - hands off” the window starts moving automatically.
+Watch for horizontal breaks, pauses or flicker. Keep AC and USB
+connected through automatic return. If stalled for two minutes,
+photograph the display and power cycle. Collect before any retry.
+
+Require 900 presentations, a verified periodic save within the
+automatic motion interval, both button transitions, a compositor
+release and 1,800 broker service calls. Report motion intervals over
+25 ms and whether the largest overlapped a save. A completed session
+can still contain missed refreshes. The RAM fixture verifies the
+service lifetime and log overlap in QEMU. Only native logs establish
+panel timing and graphics restoration.
+
+The dedicated profile allows 20.5 seconds of desktop runtime within a
+26-second checked GPU wake interval. These checks cannot interrupt a
+wedged device. The earlier profiles retain their existing bounds.
+After the desktop returns, revoke and drain the init lifetime and
+verify sole kernel root before unpreparing the display backend.
+Require the inherited surface, all 2,112 entries, mappings and wake
+handback to verify. This is a bounded RAM desktop session with a
+single study client. Normal boot defaults are unchanged.
+
 ## Native drag and release passed (2026-12-15)
 
 Release `29a15874274d676c` on `59e2d71e1`, session

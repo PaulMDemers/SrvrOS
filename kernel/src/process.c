@@ -1672,6 +1672,8 @@ static void release_process(struct process *process) {
     bool retired=!process->active;uint64_t status=process->exit_status;
     uint64_t slot=(uint64_t)(process-processes),flags=process_irq_save();
     process_slots_busy[slot]=true;
+    /* A kernel-owned trial can retire its entire init lifetime. */
+    if(token && system_reaper_pid==process->pid)system_reaper_pid=0;
     process_signal_retire_image(process);
     process->image_generation=0;
     process->allocated=false;

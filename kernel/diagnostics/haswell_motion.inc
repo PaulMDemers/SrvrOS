@@ -1,7 +1,14 @@
 /* One short CPU-rendered sequence. Both private images and the linear
  * staging allocation stay reserved until reset. Update only an inactive
  * image after checking the current live mapping. */
+#if defined(SRVROS_AIR61_DESKTOP)
+extern bool air61_sustained;
+enum { MOTION_N=900 };
+static unsigned motion_target(void) {return air61_sustained?MOTION_N:180;}
+#else
 enum { MOTION_N=180, BAR_WIDTH=84, BAR_STEP=21 };
+
+#endif
 static uint64_t motion_pa[3];
 static uint32_t *motion_cpu[3];
 static struct air61_tiles motion_dirty;
