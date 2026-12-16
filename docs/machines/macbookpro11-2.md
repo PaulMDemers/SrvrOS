@@ -852,6 +852,17 @@ and all six snapshots verified. All 95 prior files were unchanged.
 Offline exFAT was clean, Ubuntu remained first, both one-shot selectors
 were clear and recovery release `b9104e58fb899f42` was verified.
 
+### December 16 · Pro11,2 GGTT ownership and RAM rollback trial
+
+Unit on #616 from 93a4b5e21. Reviewed main 21be5df47 and the Air work
+on #567. Keep the preceding companion pins and known-good recovery.
+Test a single software lease over a RAM copy at the Air's 320 MiB offset,
+sized for the Retina buffer. Require a stable complete table, exclusions,
+interrupted rollback, live PMM ticket through desktop exit and exact restore
+before release. Keep all device slots unowned. No GGTT, GT, VT-d or plane
+stores and no scanout switch. Use the no-read VT-d profile and input guard.
+Collect the full session and check Ubuntu recovery before escalating.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
