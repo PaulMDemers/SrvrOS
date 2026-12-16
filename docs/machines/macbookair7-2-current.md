@@ -130,11 +130,20 @@ a write to the RX producer at 0x224. The owner blocked the write and
 withheld the service snapshot. All 280 mappings retired and Ubuntu
 reconnected. This build did not record the requested value.
 
-The next receive-only trial records the requested producer. The owner
-suppresses exact repeats after checking the posted packet count and
-hardware position. A different position still stops the trial. It must
-also verify the live descriptors after each callback. Physical ring wrap,
-long-running service, association, IP and Home integration remain open.
+Release `76caad959d6eb22e` (source `c76592e65`, session
+`session-000662b512e77997-00`) processed 40 frames across five rounds
+and reused 32 packets. The first timer repeated the published producer
+0x0120b280 exactly (readback 0xb280). The owner suppressed the write.
+MAC control returned to its original 0x40020403 from 0x40120403,
+clearing only the beacon filter. The trial stopped at 0.97 seconds
+before wrap. All 296 mappings retired, with no TX mappings or pending
+callbacks. Ubuntu reconnected.
+
+The next receive-only trial rechecks the queue and descriptors after the
+timer and restores the temporary filter only for that exact transition.
+It checks the readback and tracks how many times this was necessary.
+Physical ring wrap, long-running service, association, IP and Home
+integration remain open.
 
 ## USB hot-plug and removable media
 

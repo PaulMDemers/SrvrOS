@@ -307,7 +307,10 @@ static void periodic_timer(void *ctx) {
     assert(regs[0x224/4]==readback && radio_result.refill_requests==requests && radio_result.writes==writes);
     if(IS("rxwrapdrift"))regs[0x224/4]+=16;
     if(IS("rxwrapdesc"))descriptors[4*(radio_result.consumed%model_slots())+2]^=16;
-    if(IS("rxwrapmac"))regs[MAC_CTL]&=~BEACON_FILTER;
+    if(IS("rxwrapfilter") || IS("rxwrapdesc") || IS("rxwrapadvance") ||
+       (IS("rxwrapmixed") && (periodic_calls&1)))regs[MAC_CTL]&=~BEACON_FILTER;
+    if(IS("rxwrapmac"))regs[MAC_CTL]=radio_result.mac_before^0x100;
+    if(IS("rxwrapinherited"))regs[MAC_CTL]&=~BEACON_FILTER;
 }
 static void self_free_timer(void *ctx) {
     assert(controller==ctx && firing && servicing && watching);
@@ -359,7 +362,7 @@ void wlc_init(void *core) {
         regs[0x220/4]=0x036c0851;
         regs[MAC_CTL]=IS("rxmacoff")?2:3;
         if(IS("rxpromisc"))regs[MAC_CTL]|=1u<<24;
-        if(IS("rxpad"))regs[MAC_CTL]|=BEACON_FILTER;
+        if(IS("rxpad") || IS("rxwrapinherited"))regs[MAC_CTL]|=BEACON_FILTER;
         if(IS("rxstale"))*(uint16_t *)(memory+(extra_pa[5]-0x1000000))=1;
         regs[0x230/4]=IS("rxreader")?0x20008010:0x20008000;
         for(unsigned i=0;i<5;i++) {
@@ -458,7 +461,7 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     bool twice=IS("rxlive") || IS("rxlivemore");
-    bool wrapped=IS("rxwraplow") || IS("rxwrap") || IS("rxwraplarge") || IS("rxwrapcross");
+    bool wrapped=IS("rxwrapfilter") || IS("rxwrapmixed") || IS("rxwraplow") || IS("rxwrap") || IS("rxwraplarge") || IS("rxwrapcross");
     unsigned finish=(model_slots()+16+burst_size()-1)/burst_size()*burst_size();
     bool rx_success=wrapped || twice || discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
         IS("rxfcs") || IS("rxtruncated");
@@ -475,8 +478,9 @@ int main(int argc,char **argv) {
         if(IS("rxholewrite"))assert(radio_result.aux_writes==0x20);
         if(IS("rxholedrift"))assert(radio_result.aux_changed==8);
         if(IS("rxholepci"))assert(radio_result.pcie_status==8);
-        if(IS("rxmacdrift"))assert(!radio_result.filter_restored && !stops && detaches==1);
-        if(grants && !IS("rxstuck") && !IS("rxmacdrift"))
+        bool drift=IS("rxmacdrift") || IS("rxwrapmac") || IS("rxwrapinherited");
+        if(drift)assert(!radio_result.filter_restored && !stops && detaches==1);
+        if(grants && !IS("rxstuck") && !drift)
             assert(radio_result.filter_restored && radio_result.mac_before==radio_result.mac_after);
         if(IS("rxlatebad"))assert(radio_result.checked_frames==7 && !radio_result.received);
         if(IS("rxquiet"))assert(radio_result.polls==8000 && radio_result.tsf_delta==800000);
@@ -491,7 +495,12 @@ int main(int argc,char **argv) {
         for(unsigned i=0;i<sizeof discovery;i++)assert(!((uint8_t *)&discovery)[i]);
         for(unsigned i=0;i<sizeof saved_rx;i++)assert(!((uint8_t *)&saved_rx)[i]);
         assert(!cached && !servicing && !firing);
+        unsigned refreshes=IS("rxwrapfilter")?periodic_calls:IS("rxwrapmixed")?(periodic_calls+1)/2:0;
+        assert(radio_result.filter_refreshes==refreshes);
         if(wrapped) {
+            assert(radio_result.timer_mac==radio_result.mac_listen);
+            assert(radio_result.timer_return==((IS("rxwrapfilter") || (IS("rxwrapmixed") && (periodic_calls&1)))?
+                radio_result.mac_before:radio_result.mac_listen));
             assert(radio_result.ring_slots==model_slots() && radio_result.refilled==finish);
             assert(radio_result.consumed==radio_result.completed && radio_result.live_tail==ring_pa+16*((256+finish)%model_slots()));
             assert(radio_result.recycled==radio_result.consumed-burst_size() && radio_result.cached_peak<=2*burst_size());
@@ -502,11 +511,11 @@ int main(int argc,char **argv) {
         } else if(wrap_case()) {
             assert(radio_result.stopped && radio_result.fenced && !networks.published);
             if(IS("rxwrapstall"))assert(radio_result.timed_out && !stops && detaches==1);
-            if(IS("rxwrapqueue") || IS("rxwrapadvance") || IS("rxwrapstale") || IS("rxwraphigh") ||
+            if(IS("rxwrapinherited") || IS("rxwrapqueue") || IS("rxwrapadvance") || IS("rxwrapstale") || IS("rxwraphigh") ||
                IS("rxwraphalf") || IS("rxwrapsecond") || IS("rxwrapdrift") || IS("rxwrapdesc") || IS("rxwrapmac")) {
                 assert(radio_result.refused && radio_result.refilled<256 && periodic_calls==1);
                 assert(radio_result.timer_requests==1u+IS("rxwrapsecond")-IS("rxwraphalf"));
-                assert(radio_result.timer_repeats==(IS("rxwrapsecond") || IS("rxwrapdrift") || IS("rxwrapdesc") || IS("rxwrapmac")));
+                assert(radio_result.timer_repeats==(IS("rxwrapinherited") || IS("rxwrapsecond") || IS("rxwrapdrift") || IS("rxwrapdesc") || IS("rxwrapmac")));
             }
             if(IS("rxwrapnoend") || IS("rxwrapwrong"))assert(radio_result.refilled==248);
             if(IS("rxwrapalias"))assert(radio_result.refilled==256);

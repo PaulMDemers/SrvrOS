@@ -1668,6 +1668,17 @@ For a nonzero count verify the last `expected` address using
 `at_refill` in place of `refilled` in the producer calculation below.
 The `readback` must match that address or its low 16 bits and `value`
 must match the address or the readback.
+
+Require the listening MAC control before dispatch. If a timer leaves
+the original station control with only the temporary beacon bit cleared,
+recheck the live queue, reader, descriptors and MAC control. The owner
+can then set bit 20 again and verify readback. Reject any other change
+and never repair an invalid callback. Require `timer_mac` to match
+`listen` and `filter_refreshes` to be at most `timer_calls`. When the
+last raw `timer_return` differs from `listen`, it must match `mac_before`
+and at least one refresh must have succeeded. The final stop still
+restores the original control after fencing the device.
+
 No transmit or PCI configuration changes by STA are permitted during
 live service. Stop after at least 16 replacements beyond a complete
 reader circuit, or on timeout, refusal or incomplete evidence.

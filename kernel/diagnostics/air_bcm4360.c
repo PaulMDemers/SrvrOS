@@ -376,6 +376,8 @@ void air_bcm4360_result(void) {
             console_printf("air-bcm4360: timer_requests=%u repeats=%u value=%x expected=%x readback=%x at_refill=%u timer_mac=%x\n",
                 U(x->timer_requests),U(x->timer_repeats),U(x->timer_value),U(x->timer_expected),
                 U(x->timer_readback),U(x->timer_refilled),U(x->timer_mac));
+            console_printf("air-bcm4360: filter_refreshes=%u timer_return=%x\n",
+                U(x->filter_refreshes),U(x->timer_return));
             console_printf("air-bcm4360: decoded=%u rejected=%u networks=%u visible=%u conflicts=%u rsn=%u psk_ccmp=%u service=%u snapshot=%u removed=%u\n",
                 U(networks.decoded),U(networks.rejected),U(networks.count),U(networks.visible),U(networks.conflicts),
                 U(networks.rsn),U(networks.psk),U(networks.published),U(networks.verified),U(networks.removed));

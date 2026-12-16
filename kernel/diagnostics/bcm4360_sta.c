@@ -854,6 +854,31 @@ int bcm4360_timer_service(void *context) {
     call->fn(call->arg);
     return 0;
 }
+
+/* The STA watchdog can restore its cached station MAC control, dropping
+ * our temporary beacon filter. Only the polling owner may put it back,
+ * after the callback is gone and its entire live RX span checks out. */
+static bool finish_timer(volatile uint32_t *d,int rc) {
+    struct sta_result *r=result;
+    unsigned done;
+    if(!live_queue(d)) { refuse(BAD_QUEUE,0x224);return false; }
+    r->timer_mac=r->timer_return=d[MAC_CTL];
+    if(rc || r->refused || !reader_count(d[0x230/4],&done) ||
+       !valid_span(r->initial_base,r->refill_target,r->refilled)) {
+        refuse(BAD_TIMER,6);return false;
+    }
+    if(r->timer_return==r->mac_listen)return true;
+    if(r->timer_return!=r->mac_before || (r->timer_return^r->mac_listen)!=BEACON_FILTER ||
+       !live_queue(d) || d[MAC_CTL]!=r->timer_return) {
+        refuse(BAD_QUEUE,0x120);return false;
+    }
+    d[MAC_CTL]=r->mac_listen;
+    r->timer_mac=d[MAC_CTL];
+    if(r->timer_mac!=r->mac_listen) { refuse(BAD_QUEUE,0x120);return false; }
+    r->filter_refreshes++;
+    return true;
+}
+
 static bool service_timers(volatile uint32_t *d) {
     for(unsigned i=0;i<8;i++) {
         uint64_t now=bus->now();
@@ -862,6 +887,9 @@ static bool service_timers(volatile uint32_t *d) {
         if(!t)return true;
         if(!t->fn || result->timer_calls>=4096) {
             refuse(BAD_TIMER,5);return false;
+        }
+        if(!live_queue(d) || d[MAC_CTL]!=result->mac_listen) {
+            refuse(BAD_TIMER,7);return false;
         }
         struct sta_timer_call call={t->fn,t->arg};
         t->armed=t->period!=0;
@@ -872,14 +900,7 @@ static bool service_timers(volatile uint32_t *d) {
         servicing=firing=true;
         if(!bus->watch(bcm4360_timer_service,&call,&rc,result))timeout(POLL_TIMEOUT,24);
         servicing=firing=false;
-        unsigned done;
-        if(!live_queue(d)) { refuse(BAD_QUEUE,0x224);return false; }
-        result->timer_mac=d[MAC_CTL];
-        if(rc || result->refused || result->timer_mac!=result->mac_listen ||
-           !reader_count(d[0x230/4],&done) ||
-           !valid_span(result->initial_base,result->refill_target,result->refilled)) {
-            refuse(BAD_TIMER,6);return false;
-        }
+        if(!finish_timer(d,rc))return false;
     }
     return true;
 }
