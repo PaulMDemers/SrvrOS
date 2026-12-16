@@ -15,7 +15,9 @@ struct sta_scan {
     bool allowed[197],visited[197];
     unsigned passive,phase,error,polls,visits,events,status,mac,refreshes,bytes,version,count;
     unsigned start_mac,delta,changed,transitions,hw_channel,scan_channel;
-    bool complete;
+    unsigned tx_base[4],tx_control[4],tx_paused,tx_seen,tx_stops,tx_resumes,tx_repeats;
+    unsigned tx_offset,tx_width,tx_wanted,tx_before,tx_after,tx_state;
+    bool complete,query;
     uint32_t data[16384];
 };
 struct sta_result;

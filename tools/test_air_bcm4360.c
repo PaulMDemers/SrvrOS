@@ -52,7 +52,7 @@ void pci_write_config32(const struct pci_device *p,uint8_t off,uint32_t v) {
     cfg[off/4]=v;writes++;
 }
 static bool scan_case(void) { return !strncmp(scenario,"rxscan",6); }
-static bool stalled_scan(void) { return IS("rxscanheld") || IS("rxscanaway") || IS("rxscanone"); }
+static bool stalled_scan(void) { return IS("rxscanmuteheld") || IS("rxscanheld") || IS("rxscanaway") || IS("rxscanone"); }
 static bool wake_case(void) {
     return IS("rxscanwake") || IS("rxscanband") || IS("rxscanabort") || IS("rxscanheld");
 }
@@ -210,6 +210,20 @@ void *wlc_attach(void *wl,uint16_t vendor,uint16_t id,unsigned u,bool pio,void *
     return wl;
 }
 void *wlc_wlcif_get_by_index(void *core,unsigned i) { return core; }
+/* Model an off-channel scan pausing the four empty queues. Preserve
+ * every configuration bit and verify that no producer moves. */
+static void set_mute(uint32_t *regs,bool mute) {
+    const unsigned order[]={1,3,0,2};
+    for(unsigned j=0;j<4;j++) {
+        unsigned i=order[j];
+        uint32_t *q=regs+0x200/4+16*i;
+        unsigned ptr=q[1],ctl=scan.tx_control[i];
+        assert(q[0]==(ctl|(mute?0:2)));
+        osl_writel(ctl|(mute?2:0),q);
+        assert(q[0]==(ctl|(mute?2:0)) && q[1]==ptr);
+        assert(q[4]==(0x20000000|ptr));
+    }
+}
 static unsigned scans;
 static void test_scan_results(uint32_t *data) {
     /* Two unaligned records, each with a distinct binary SSID. */
@@ -256,6 +270,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
                 uint32_t *desc=(void *)(memory+(regs[0x228/4]-0x1000000));
                 unsigned tmp=desc[2];desc[2]=desc[6];desc[6]=tmp;
             }
+            if(IS("rxscanmuteentry"))set_mute(regs,true);
             if(IS("rxscantx"))osl_writel(1,(void *)(bars+(REG-RAM)+0x204));
             return IS("rxscanbusy")?-16:0;
         }
@@ -265,6 +280,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             if(IS("rxscanbadch") || IS("rxscanabort"))v[2]=44;
             if(IS("rxscanone") && v[2])v[2]=6;
             v[0]=v[2]?v[2]:IS("rxscanaway")?149:radio_result.channel;
+            if(IS("rxscanmuteread"))osl_writel(3,(void *)(bars+(REG-RAM)+0x240));
             if(IS("rxscanread")) {
                 uint32_t *regs=(void *)(bars+(REG-RAM));
                 regs[MAC_CTL]^=MAC_WAKE;
@@ -342,6 +358,8 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
         osl_writel(ring_pa+16*((256+radio_result.consumed)%model_slots())+
             IS("rxlivewrong")+(IS("rxwrapwrong") && radio_result.consumed==256?16:0),regs+0x224/4);
     if(IS("rxscanfilter"))regs[MAC_CTL]&=~BEACON_FILTER;
+    if(IS("rxscanmutedpc") && radio_result.polls==321)set_mute(regs,true);
+    if((IS("rxscanmutedpc") || IS("rxscanmuteentry")) && radio_result.polls==721)set_mute(regs,false);
     if(IS("rxscanband") && radio_result.polls==321)regs[MAC_CTL]=0x44020403;
     if(IS("rxscanband") && radio_result.polls==721)regs[MAC_CTL]=0xc0020403;
     assert(regs[0x224/4]==old);
@@ -392,6 +410,26 @@ static void periodic_timer(void *ctx) {
     else osl_writel(tail,regs+0x224/4);
     if(IS("rxwrapsecond"))osl_writel(tail+16,regs+0x224/4);
     assert(regs[0x224/4]==readback && radio_result.refill_requests==requests && radio_result.writes==writes);
+    if(periodic_calls==2) {
+        uint32_t *q=regs+0x240/4;
+        if(IS("rxscanwake") || IS("rxscanmuteheld")) {
+            set_mute(regs,true);
+            osl_writel(q[0],q);
+        }
+        if(IS("rxscanmutebusy"))q[4]=0x10000000|q[1];
+        if(IS("rxscanmutealias"))q[2]+=65536;
+        if(IS("rxscanmuteptr"))q[1]+=16;
+        if(IS("rxscanmuteerror"))q[5]=1u<<28;
+        if(IS("rxscanmutebusy") || IS("rxscanmutealias") || IS("rxscanmuteptr") ||
+           IS("rxscanmuteerror") || IS("rxwrapmute"))osl_writel(3,q);
+        if(IS("rxscanmutewidth"))osl_writew(3,(void *)q);
+        if(IS("rxscanmuteflush"))osl_writel(q[0]|0x12,q);
+        if(IS("rxscanmutedisable"))osl_writel(2,q);
+        if(IS("rxscanmuteforeign"))osl_writel(3,regs+0x300/4);
+        if(IS("rxscanmutepublish"))osl_writel(q[1]+16,q+1);
+        if(radio_result.refused)assert(q[0]==1 && !regs[0x300/4]);
+    }
+    if(IS("rxscanwake") && radio_result.polls==768)set_mute(regs,false);
     if(IS("rxwrapdrift"))regs[0x224/4]+=16;
     if(IS("rxwrapdesc"))descriptors[4*(radio_result.consumed%model_slots())+2]^=16;
     if(IS("rxwrapfilter") || IS("rxwrapdesc") || IS("rxwrapadvance") ||
@@ -461,7 +499,7 @@ void wlc_init(void *core) {
             assert(tx_mem[i]);
             if(i>=4)continue;
             uint32_t *tx=regs+0x200/4+16*i;
-            tx[0]=1;tx[1]=tx_pa[i]&0xffff;tx[2]=tx_pa[i];tx[3]=0x80000000;
+            tx[0]=IS("rxscanwake")?0x036c0841:1;tx[1]=tx_pa[i]&0xffff;tx[2]=tx_pa[i];tx[3]=0x80000000;
             tx[4]=0x20000000|tx[1];tx[5]=0;
         }
         if(IS("rxbusy"))regs[0x210/4]=0x10000000;
@@ -554,7 +592,7 @@ int main(int argc,char **argv) {
     bool twice=IS("rxlive") || IS("rxlivemore");
     bool wrapped=IS("rxwrapfilter") || IS("rxwrapmixed") || IS("rxwraplow") || IS("rxwrap") || IS("rxwraplarge") || IS("rxwrapcross");
     unsigned finish=(model_slots()+16+burst_size()-1)/burst_size()*burst_size();
-    bool scanned=IS("rxscanwake") || IS("rxscanband") || IS("rxscanfilter") || IS("rxscansparse") || IS("rxscan") || IS("rxscannoevent") || IS("rxscanskip");
+    bool scanned=IS("rxscanmutedpc") || IS("rxscanmuteentry") || IS("rxscanwake") || IS("rxscanband") || IS("rxscanfilter") || IS("rxscansparse") || IS("rxscan") || IS("rxscannoevent") || IS("rxscanskip");
     bool rx_success=scanned || wrapped || twice || discovery_case() || IS("rxok") || IS("rxholes") || IS("rxpad") || IS("rxburst") ||
         IS("rxfcs") || IS("rxtruncated");
     assert(!maps && (passed && retired)==(IS("ok") || IS("batch") || IS("attach") || IS("airbase") || rx_success));
@@ -589,7 +627,18 @@ int main(int argc,char **argv) {
             assert(radio_result.fenced && !radio_result.tx_maps);
             assert(scans==!(IS("rxscandenied") || IS("rxscanactive") || IS("rxscanwatch")));
             for(unsigned i=0;i<sizeof scan.data/sizeof *scan.data;i++)assert(!scan.data[i]);
+            if(IS("rxscanmuteheld")) {
+                assert(scan.tx_paused==15 && scan.tx_stops==4 && !scan.tx_resumes && !scan.complete);
+            } else if(!strncmp(scenario,"rxscanmute",10) && !scanned) {
+                assert(!scan.tx_paused && !scan.tx_stops && !scan.tx_resumes && scan.tx_offset);
+                assert(radio_result.refused==BAD_QUEUE && radio_result.detail==scan.tx_offset);
+            }
             if(scanned) {
+                if(IS("rxscanwake") || IS("rxscanmutedpc") || IS("rxscanmuteentry")) {
+                    assert(scan.tx_seen==15 && !scan.tx_paused && scan.tx_stops==4 && scan.tx_resumes==4);
+                    assert(scan.tx_repeats==IS("rxscanwake") && scan.tx_offset==0x280);
+                    assert(scan.tx_wanted==scan.tx_after && (scan.tx_before^scan.tx_after)==2);
+                }
                 if(wake_case()) {
                     assert(scan.start_mac==0xc4020403 && scan.transitions==3 && !scan.delta);
                     assert(scan.changed==(MAC_WAKE|MAC_GMODE) && scan.hw_channel==6 && !scan.scan_channel);
@@ -635,6 +684,7 @@ int main(int argc,char **argv) {
             assert(radio_result.refill_requests==radio_result.rounds);
         } else if(wrap_case()) {
             assert(radio_result.stopped && radio_result.fenced && !networks.published);
+            if(IS("rxwrapmute"))assert(radio_result.refused==BAD_QUEUE && radio_result.detail==0x240);
             if(IS("rxwrapstall"))assert(radio_result.timed_out && !stops && detaches==1);
             if(IS("rxwrapinherited") || IS("rxwrapqueue") || IS("rxwrapadvance") || IS("rxwrapstale") || IS("rxwraphigh") ||
                IS("rxwraphalf") || IS("rxwrapsecond") || IS("rxwrapdrift") || IS("rxwrapdesc") || IS("rxwrapmac")) {

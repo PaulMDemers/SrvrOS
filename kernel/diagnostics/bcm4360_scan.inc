@@ -23,10 +23,12 @@ static bool scan_command(volatile uint32_t *d,void *iface,unsigned cmd,void *dat
     if(r->refused || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
     struct scan_call call={iface,cmd,data,bytes};
     int rc=-1;
+    s->query=cmd!=SCAN_START;
     began=bus->now();
     servicing=firing=true;
     if(!bus->watch(bcm4360_scan_service,&call,&rc,r))timeout(POLL_TIMEOUT,25);
     servicing=firing=false;
+    s->query=false;
     s->error=(unsigned)rc;
     unsigned done;
     if(rc || r->refused || !live_queue(d))return false;
@@ -70,7 +72,7 @@ static bool poll_scan(volatile uint32_t *d,void *iface) {
     }
     /* A gap between dwells is not a completed scan. Let the driver
      * return to its home channel and release its wake override. */
-    if(s->visits<2 || s->delta || ch[0]!=result->channel)return true;
+    if(s->visits<2 || s->delta || s->tx_paused || ch[0]!=result->channel)return true;
     s->phase=5;
     s->data[0]=sizeof s->data;
     if(!scan_command(d,iface,SCAN_RESULTS,s->data,sizeof s->data) || s->status)return false;

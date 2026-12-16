@@ -1694,8 +1694,23 @@ the temporary filter before vendor teardown. This does not count as
 full MAC restoration. When control cannot be verified skip vendor
 teardown and reserve the pool until reboot.
 
-No transmit or PCI configuration changes by STA are permitted during
-live service. In fixed-channel mode stop after at least 16 replacements
+Do not permit TX mappings, TX producer writes or STA changes to PCI
+configuration during live service. For a passive scan, record the four
+enabled TX rings and their original control words before granting DMA.
+Only a full-width request at scan start or in guarded service may toggle
+the suspend bit (D64_XC_SE, bit 1) of one of these empty queues.
+The owner verifies all four original ring bases, idle readers at the
+empty producers, error status and control words before and after a
+change. Reject flushes, resets, changes to any other bit and writes
+during read-only queries. Suppress exact repeats. Require balanced
+`tx_suspend` and `tx_resume`, `paused=0` and `mapped_tx=0` before
+accepting discovery. Inspect the last offset, request, control readback
+and queue state on refusal. The public brcmsmac
+[scan mute sequence](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/main.c#L2234-L2308)
+and [DMA controls](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/dma.c#L1092-L1114)
+describe the reference behavior. The Air must confirm the actual request.
+
+In fixed-channel mode stop after at least 16 replacements
 beyond a complete reader circuit. Always stop on timeout or refusal.
 
 For a passive scan, set passive mode and require readback of one before

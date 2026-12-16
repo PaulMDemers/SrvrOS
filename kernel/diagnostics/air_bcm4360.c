@@ -393,6 +393,10 @@ void air_bcm4360_result(void) {
                     U(scan.passive),U(scan.phase),U(scan.error),U(scan.polls),U(scan.visits),U(scan.events),U(scan.status),U(scan.mac),U(scan.refreshes));
                 console_printf("air-bcm4360: scan_start_mac=%x changed=%x delta=%x transitions=%u hw_channel=%u scan_channel=%u\n",
                     U(scan.start_mac),U(scan.changed),U(scan.delta),U(scan.transitions),U(scan.hw_channel),U(scan.scan_channel));
+                console_printf("air-bcm4360: tx_suspend=%u tx_resume=%u tx_repeat=%u seen=%x paused=%x\n",
+                    U(scan.tx_stops),U(scan.tx_resumes),U(scan.tx_repeats),U(scan.tx_seen),U(scan.tx_paused));
+                console_printf("air-bcm4360: tx_offset=%x width=%u wanted=%x before=%x after=%x state=%x\n",
+                    U(scan.tx_offset),U(scan.tx_width),U(scan.tx_wanted),U(scan.tx_before),U(scan.tx_after),U(scan.tx_state));
                 console_printf("air-bcm4360: scan_complete=%u bytes=%u version=%u records=%u channels=%u low_band=%u high_band=%u\n",
                     U(scan.complete),U(scan.bytes),U(scan.version),U(scan.count),U(networks.channels),U(networks.low),U(networks.high));
             }

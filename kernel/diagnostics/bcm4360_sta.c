@@ -260,12 +260,6 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     /* Track even partial writes to a secondary RX bank throughout attach
      * and radio startup. A bank touched by STA cannot count as a hole. */
     unsigned offset=result->last_reg;
-    /* While mastering, STA may acknowledge events and stage an RX
-     * producer. No direct reconfiguration of any DMA queue. */
-    if(servicing && write && offset>=0x200 && offset<0x380 &&
-       (offset!=0x224 || n!=4)) {
-        refuse(BAD_QUEUE,offset);return false;
-    }
     if(write && bus->master && !result->attempted && window==0x18001000 &&
        offset>=0x260 && offset<0x380 &&
        (offset&63)>=32 && (offset&63)<56)
@@ -283,14 +277,14 @@ static bool reg_ok(uintptr_t p,unsigned n,bool write) {
     }
     return true;
 }
-static bool hold_producer(uintptr_t address,unsigned width,unsigned value);
+static bool handle_queue_write(uintptr_t address,unsigned width,unsigned value);
 #define ACCESS(suffix,type) \
 type osl_read##suffix(volatile type *p) { \
     if(!reg_ok((uintptr_t)p,sizeof(type),false))return (type)-1; \
     result->reads++;return *p; \
 } \
 void osl_write##suffix(type v,volatile type *p) { \
-    if(reg_ok((uintptr_t)p,sizeof(type),true) && !hold_producer((uintptr_t)p,sizeof(type),v)) { \
+    if(reg_ok((uintptr_t)p,sizeof(type),true) && !handle_queue_write((uintptr_t)p,sizeof(type),v)) { \
         result->writes++;*p=v; \
     } \
 }
@@ -675,11 +669,32 @@ static void sample_secondary(volatile uint32_t *d,bool first) {
     }
 }
 
+static bool idle_queue(volatile uint32_t *q);
+enum { TX_SUSPEND=2, TX_FLUSH=16 };
+
+/* A passive channel change can mute transmission. Every enabled TX
+ * engine must still own its original empty ring, with producer and
+ * reader parked together. No TX mappings or producer writes are allowed. */
+static bool scan_tx_idle(volatile uint32_t *d) {
+    struct sta_scan *s=bus->scan;
+    if(!s)return true;
+    if(result->tx_maps || result->tx_idle!=15)return false;
+    for(unsigned i=0;i<4;i++) {
+        volatile uint32_t *q=d+0x200/4+16*i;
+        unsigned expected=s->tx_control[i]|((s->tx_paused&(1u<<i))?TX_SUSPEND:0);
+        if(q[0]!=expected || q[2]!=s->tx_base[i] || !idle_queue(q)) {
+            result->tx_fault=i+1;result->tx_index=q[1];result->tx_status=q[4];
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool live_queue(volatile uint32_t *d) {
     struct sta_result *r=result;
     return window==0x18001000 && bus->read(0x80)==window && (bus->read(4)&0x406)==0x406 &&
         d[0x220/4]==r->rx_ctl && d[0x228/4]==r->initial_base && d[0x22c/4]==r->rx_high &&
-        d[0x224/4]==r->live_tail && !(d[0x234/4]>>28);
+        d[0x224/4]==r->live_tail && !(d[0x234/4]>>28) && scan_tx_idle(d);
 }
 
 /* A watchdog may ask for a fill when all buffers are already posted.
@@ -705,13 +720,47 @@ static bool timer_repeat(unsigned value) {
     return true;
 }
 
+/* Only the owner performs the read/modify/write. Match the full
+ * requested control against the pinned word, never mask a different
+ * request into a suspend. Reads by STA continue to hit the device. */
+static bool scan_tx_request(unsigned off,unsigned width,unsigned value) {
+    struct sta_scan *s=bus->scan;
+    volatile uint32_t *d=(void *)bus->regs;
+    if(!s || result->refused)return false;
+    s->tx_offset=off;s->tx_width=width;s->tx_wanted=value;
+    s->tx_before=s->tx_after=s->tx_state=UINT32_MAX;
+    if(width!=4 || (off&63) || off>=0x300 || s->query || s->passive!=1 ||
+       (s->phase!=3 && s->phase!=4) || !result->published || !live_queue(d))return false;
+    unsigned i=(off-0x200)/64,bit=1u<<i;
+    volatile uint32_t *q=d+off/4;
+    unsigned before=s->tx_before=q[0];
+    s->tx_after=before;s->tx_state=q[4];
+    if(before!=(s->tx_control[i]|((s->tx_paused&bit)?TX_SUSPEND:0)))return false;
+    if(value==before) { s->tx_repeats++;return true; }
+    if((value^before)!=TX_SUSPEND)return false;
+    q[0]=value;
+    result->writes++;
+    s->tx_after=q[0];
+    s->tx_state=q[4];
+    if(s->tx_after!=value)return false;
+    s->tx_paused^=bit;
+    s->tx_seen|=bit;
+    if(value&TX_SUSPEND)s->tx_stops++;
+    else s->tx_resumes++;
+    return live_queue(d);
+}
+
 /* The packet mapping is a CPU bookkeeping operation. A producer write
  * makes descriptors visible to the engine. Never issue that write
  * through STA. Only the independent receive owner can release a checked fill.
  * All reads (including STA reads of the producer) still hit hardware. */
-static bool hold_producer(uintptr_t address,unsigned width,unsigned value) {
+static bool handle_queue_write(uintptr_t address,unsigned width,unsigned value) {
     uintptr_t off=address-(uintptr_t)bus->regs;
-    if(servicing && off==0x224) {
+    if(servicing && off>=0x200 && off<0x380) {
+        if(off!=0x224 || width!=4) {
+            if(!scan_tx_request((unsigned)off,width,value))refuse(BAD_QUEUE,(unsigned)off);
+            return true;
+        }
         if(firing) {
             if(!timer_repeat(value))refuse(BAD_QUEUE,0x224);
             return true;
@@ -803,11 +852,17 @@ static bool queues_ready(volatile uint32_t *d) {
                 r->tx_fault=i+1;r->tx_index=tx[1];r->tx_status=tx[4];
                 return false;
             }
+            if(bus->scan) {
+                if(i>=4 || (tx[0]&(TX_SUSPEND|TX_FLUSH)))return false;
+                for(unsigned j=0;j<i;j++)if(bus->scan->tx_base[j]==tx[2])return false;
+                bus->scan->tx_base[i]=tx[2];
+                bus->scan->tx_control[i]=tx[0];
+            }
             r->tx_idle|=1u<<i;
         }
     }
     if(r->tx_idle!=15 || r->aux_changed || bus->read(0x80)!=0x18001000 ||
-       (bus->read(4)&0x406)!=0x402 || !idle_queue(d+0x220/4))return false;
+       (bus->read(4)&0x406)!=0x402 || !idle_queue(d+0x220/4) || !scan_tx_idle(d))return false;
     /* On the matched Air only, distinguish a uniform unmapped suffix
      * from enable bits. Require all 24 words twice, no STA writes there,
      * a responsive RX1 and live adjacent TX queues. Never ignore a

@@ -158,11 +158,21 @@ owner skipped vendor teardown because MAC restoration was unconfirmed,
 leaving all 256 mappings in the reserved pool until reboot. No TX
 buffers were mapped. Ubuntu reconnected.
 
-The next build tracks WAKE and GMODE changes across guarded passive
-scan calls and preserves them when refreshing the beacon filter. It
-requires the original channel and control word again before accepting
-results. Multi-channel discovery, association, IP and Home integration
-still need hardware evidence.
+Release `aad1843ba451874f` (source `41792e803`, session
+`session-000662b64f1bca3e-00`) preserved the wake override, validated
+eight individual beacons on channel 1 and reused seven buffers. At
+119 ms the second timer encountered a blocked write at TX1 control
+(0x240). This image did not record the value. The scan stopped after
+one channel. RX stopped, PCI mastering was fenced and the owner removed
+its filter while leaving WAKE to STA. All 264 mappings retired with
+zero TX mappings. Ubuntu reconnected. Full MAC restoration and passive
+discovery did not pass.
+
+The next trial records the request and restricts changes to the suspend
+bit of a verified empty TX queue during passive scanning. This tests
+whether STA mutes queues for channel changes. No transmit buffers or
+producer writes are permitted. Multi-channel discovery, association,
+IP and Home integration remain open.
 
 ## USB hot-plug and removable media
 
