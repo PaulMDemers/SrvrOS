@@ -391,6 +391,8 @@ void air_bcm4360_result(void) {
             if(passive) {
                 console_printf("air-bcm4360: passive=%u scan_phase=%u scan_error=%x scan_polls=%u visits=%u events=%u status=%x scan_mac=%x scan_refreshes=%u\n",
                     U(scan.passive),U(scan.phase),U(scan.error),U(scan.polls),U(scan.visits),U(scan.events),U(scan.status),U(scan.mac),U(scan.refreshes));
+                console_printf("air-bcm4360: scan_start_mac=%x changed=%x delta=%x transitions=%u hw_channel=%u scan_channel=%u\n",
+                    U(scan.start_mac),U(scan.changed),U(scan.delta),U(scan.transitions),U(scan.hw_channel),U(scan.scan_channel));
                 console_printf("air-bcm4360: scan_complete=%u bytes=%u version=%u records=%u channels=%u low_band=%u high_band=%u\n",
                     U(scan.complete),U(scan.bytes),U(scan.version),U(scan.count),U(networks.channels),U(networks.low),U(networks.high));
             }

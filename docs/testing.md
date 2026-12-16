@@ -1673,15 +1673,26 @@ For a nonzero count verify the last `expected` address using
 The `readback` must match that address or its low 16 bits and `value`
 must match the address or the readback.
 
-Require the listening MAC control before dispatch. If a timer leaves
-the original station control with only the temporary beacon bit cleared,
-recheck the live queue, reader, descriptors and MAC control. The owner
-can then set bit 20 again and verify readback. Reject any other change
-and never repair an invalid callback. Require `timer_mac` to match
-`listen` and `filter_refreshes` to be at most `timer_calls`. When the
-last raw `timer_return` differs from `listen`, it must match `mac_before`
-and at least one refresh must have succeeded. The final stop still
-restores the original control after fencing the device.
+Require exact agreement with the previous listening MAC readback
+before each callback. The passive scan request and guarded timer or
+deferred processing during the scan may change D11 WAKE (bit 26)
+and GMODE (bit 31). Read-only queries and fixed-channel callbacks
+have no such allowance. After validating the live queue, reader and
+descriptors, reapply the temporary beacon filter only if it was lost.
+Set bit 20 on the current control word, preserving both STA bits, then
+verify readback. Reject changes to any other bits. Never refresh after
+a failed call or on a changed descriptor.
+
+Check that `timer_mac` is `timer_return` with bit 20 set. Require
+`filter_refreshes` at most `timer_calls` and a nonzero count when
+the last timer cleared the filter. For passive discovery, verify that
+`changed` contains only observed scan bits (mask 0x84000000), with
+`delta=0`, `scan_channel=0` and `hw_channel` equal to the starting
+channel before accepting results. On a failed scan with a known
+outstanding WAKE or GMODE change, stop RX, fence PCI and remove only
+the temporary filter before vendor teardown. This does not count as
+full MAC restoration. When control cannot be verified skip vendor
+teardown and reserve the pool until reboot.
 
 No transmit or PCI configuration changes by STA are permitted during
 live service. In fixed-channel mode stop after at least 16 replacements

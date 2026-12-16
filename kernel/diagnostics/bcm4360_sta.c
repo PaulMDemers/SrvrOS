@@ -825,17 +825,28 @@ static bool queues_ready(volatile uint32_t *d) {
 /* D11 maccontrol, as in brcmsmac/d11.h. Where possible leave the
  * original register untouched. No general promiscuous or monitor mode. */
 enum { MAC_CTL=0x120/4, MAC_IRQ=0x128/4, TSF_LOW=0x180/4, RX_IRQ=0x20/4,
-       BEACON_FILTER=1u<<20 };
+       BEACON_FILTER=1u<<20, MAC_WAKE=1u<<26, MAC_GMODE=1u<<31 };
+
+/* Between guarded calls require the exact last confirmed control word.
+ * Only STA changes the wake override and the band during a scan. */
+static unsigned listening_control(void) {
+    return result->mac_listen^(bus->scan?bus->scan->delta:0);
+}
 
 static bool restore_filter(volatile uint32_t *d) {
     struct sta_result *r=result;
     if(bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x402)return false;
     unsigned live=d[MAC_CTL];
-    if(live!=r->mac_before && live!=(r->mac_before|BEACON_FILTER))return false;
-    if(live!=r->mac_before)d[MAC_CTL]=r->mac_before;
+    /* On an aborted excursion leave the last verified STA state alone.
+     * Restore only our filter and allow fenced teardown. The trial still
+     * fails unless STA itself returned to its original control word. */
+    unsigned delta=bus->scan?bus->scan->delta:0;
+    unsigned target=r->mac_before^delta;
+    if((delta && !r->refused) || (live!=target && live!=(target|BEACON_FILTER)))return false;
+    if(live!=target)d[MAC_CTL]=target;
     r->mac_after=d[MAC_CTL];
     r->filter_restored=r->mac_after==r->mac_before;
-    return r->filter_restored;
+    return r->mac_after==target;
 }
 
 /* Match a broadcast infrastructure beacon with a complete set of bounded
@@ -870,17 +881,25 @@ int bcm4360_timer_service(void *context) {
     return 0;
 }
 
-/* The watchdog and channel transitions can restore cached station
- * control. Only the owner may refresh the beacon bit, after checking the
- * entire live RX span and confirming no other MAC bit changed. */
-static bool keep_listening(volatile uint32_t *d,unsigned raw,unsigned *refreshes) {
-    struct sta_result *r=result;
-    if(raw==r->mac_listen)return true;
-    if(raw!=r->mac_before || (raw^r->mac_listen)!=BEACON_FILTER ||
-       !live_queue(d) || d[MAC_CTL]!=raw)return false;
-    d[MAC_CTL]=r->mac_listen;
-    if(d[MAC_CTL]!=r->mac_listen)return false;
-    (*refreshes)++;
+/* Validate the callback against the preceding readback. A passive scan
+ * can change WAKE and GMODE only on entry or in a guarded service round.
+ * Reapply bit 20 to the observed value, never to a cached band setting. */
+static bool keep_listening(volatile uint32_t *d,unsigned raw,unsigned *refreshes,bool excursion) {
+    struct sta_scan *s=bus->scan;
+    unsigned next=raw|BEACON_FILTER,change=next^listening_control();
+    if(change && (!s || !excursion || s->passive!=1 || (s->phase!=3 && s->phase!=4) ||
+                  (change&~(MAC_WAKE|MAC_GMODE))))return false;
+    if(next!=raw) {
+        if((result->mac_before&BEACON_FILTER) || !live_queue(d) || d[MAC_CTL]!=raw)return false;
+        d[MAC_CTL]=next;
+        if(d[MAC_CTL]!=next)return false;
+        (*refreshes)++;
+    }
+    if(change) {
+        s->delta=next^result->mac_listen;
+        s->changed|=change;
+        s->transitions++;
+    }
     return true;
 }
 
@@ -893,10 +912,10 @@ static bool finish_timer(volatile uint32_t *d,int rc) {
        !valid_span(r->initial_base,r->refill_target,r->refilled)) {
         refuse(BAD_TIMER,6);return false;
     }
-    if(!keep_listening(d,r->timer_return,&r->filter_refreshes)) {
+    if(!keep_listening(d,r->timer_return,&r->filter_refreshes,true)) {
         refuse(BAD_QUEUE,0x120);return false;
     }
-    r->timer_mac=r->mac_listen;
+    r->timer_mac=listening_control();
     return true;
 }
 
@@ -909,7 +928,7 @@ static bool service_timers(volatile uint32_t *d) {
         if(!t->fn || result->timer_calls>=4096) {
             refuse(BAD_TIMER,5);return false;
         }
-        if(!live_queue(d) || d[MAC_CTL]!=result->mac_listen) {
+        if(!live_queue(d) || d[MAC_CTL]!=listening_control()) {
             refuse(BAD_TIMER,7);return false;
         }
         struct sta_timer_call call={t->fn,t->arg};
@@ -954,8 +973,7 @@ int bcm4360_rx_service(void *core) {
 static bool replenish(volatile uint32_t *d) {
     struct sta_result *r=result;
     unsigned previous=r->refill_requests;
-    if(r->completed>MAX_CONSUMED || bus->read(0x80)!=0x18001000 ||
-       (bus->read(4)&0x406)!=0x406)return false;
+    if(r->completed>MAX_CONSUMED || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     for(unsigned i=r->consumed;i<r->completed;i++) {
         const volatile uint16_t *length=(const void *)(bus->pool+(posted_rx[i%POSTED]-bus->physical));
@@ -981,7 +999,8 @@ static bool replenish(volatile uint32_t *d) {
     if(!reader_count(status,&r->completed))return false;
     r->rx_after=status;
     unsigned mac=d[MAC_CTL];
-    if(mac!=r->mac_listen && (!bus->scan || !keep_listening(d,mac,&bus->scan->refreshes)))return false;
+    if(mac!=listening_control() &&
+       (!bus->scan || !keep_listening(d,mac,&bus->scan->refreshes,true)))return false;
     r->service_gate=5;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     d[0x224/4]=r->refill_target;
@@ -1028,6 +1047,7 @@ static void receive_batch(void *iface) {
     volatile uint32_t *d=(void *)bus->regs;
     step(20,"Checking idle transmit and receive queues");
     if(!queues_ready(d))return;
+    if(bus->scan && (!r->channel || r->channel>=197 || !bus->scan->allowed[r->channel]))return;
     const uint32_t *desc=(const void *)(bus->pool+(r->initial_base-bus->physical));
     const uint8_t *samples[SAMPLE_LIMIT];
     unsigned offset=(r->rx_ctl&0xfe)>>1;

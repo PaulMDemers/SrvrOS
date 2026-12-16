@@ -14,6 +14,7 @@ enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE };
 struct sta_scan {
     bool allowed[197],visited[197];
     unsigned passive,phase,error,polls,visits,events,status,mac,refreshes,bytes,version,count;
+    unsigned start_mac,delta,changed,transitions,hw_channel,scan_channel;
     bool complete;
     uint32_t data[16384];
 };

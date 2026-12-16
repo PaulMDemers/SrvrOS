@@ -20,7 +20,7 @@ int bcm4360_scan_service(void *ctx) {
 static bool scan_command(volatile uint32_t *d,void *iface,unsigned cmd,void *data,unsigned bytes) {
     struct sta_scan *s=bus->scan;
     struct sta_result *r=result;
-    if(r->refused || !live_queue(d) || d[MAC_CTL]!=r->mac_listen)return false;
+    if(r->refused || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
     struct scan_call call={iface,cmd,data,bytes};
     int rc=-1;
     began=bus->now();
@@ -31,9 +31,10 @@ static bool scan_command(volatile uint32_t *d,void *iface,unsigned cmd,void *dat
     unsigned done;
     if(rc || r->refused || !live_queue(d))return false;
     s->mac=d[MAC_CTL];
+    if(cmd==SCAN_START)s->start_mac=s->mac;
     return reader_count(d[0x230/4],&done) &&
         valid_span(r->initial_base,r->refill_target,r->refilled) &&
-        keep_listening(d,s->mac,&s->refreshes);
+        keep_listening(d,s->mac,&s->refreshes,cmd==SCAN_START);
 }
 
 static bool start_scan(volatile uint32_t *d,void *iface) {
@@ -54,6 +55,8 @@ static bool poll_scan(volatile uint32_t *d,void *iface) {
     unsigned ch[3]={0};
     s->polls++;
     if(s->status || !scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return false;
+    s->hw_channel=ch[0];
+    s->scan_channel=ch[2];
     /* Do not interpret idle on the first poll as completion. Both a
      * channel excursion and return to idle are required. Some STA
      * configurations deliver no host event without an event mask. */
@@ -65,7 +68,9 @@ static bool poll_scan(volatile uint32_t *d,void *iface) {
         }
         return true;
     }
-    if(!s->visits)return true;
+    /* A gap between dwells is not a completed scan. Let the driver
+     * return to its home channel and release its wake override. */
+    if(s->visits<2 || s->delta || ch[0]!=result->channel)return true;
     s->phase=5;
     s->data[0]=sizeof s->data;
     if(!scan_command(d,iface,SCAN_RESULTS,s->data,sizeof s->data) || s->status)return false;

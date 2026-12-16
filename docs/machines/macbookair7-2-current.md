@@ -148,12 +148,21 @@ passed FCS. The service snapshot contained three access points including
 two visible WPA2 PSK/CCMP candidates. The provider withdrew, all 1,296
 mappings retired with no TX, and Ubuntu reconnected.
 
-The next receive image requests a passive scan through the STA interface
-using the card's channel policy. It services even isolated completions,
-checks scan progress and decodes native BSS records for the read-only
-Wi-Fi service. The fixed-channel sample is no longer the network source.
-Multi-channel discovery, association, IP and Home integration await
-hardware evidence.
+Release `b1e37e95695f0198` (source `56305f362`, session
+`session-000662b62aed9c59-00`) began on channel 1. Passive mode read
+back as enabled and the scan request returned zero. The control word
+changed from 0xc0120403 to 0xc4020403, setting WAKE and dropping the
+temporary beacon filter. The fixed-channel check rejected this before
+the first channel poll. RX stopped and PCI mastering was fenced. The
+owner skipped vendor teardown because MAC restoration was unconfirmed,
+leaving all 256 mappings in the reserved pool until reboot. No TX
+buffers were mapped. Ubuntu reconnected.
+
+The next build tracks WAKE and GMODE changes across guarded passive
+scan calls and preserves them when refreshing the beacon filter. It
+requires the original channel and control word again before accepting
+results. Multi-channel discovery, association, IP and Home integration
+still need hardware evidence.
 
 ## USB hot-plug and removable media
 
