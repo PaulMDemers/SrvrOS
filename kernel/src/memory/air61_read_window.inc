@@ -286,6 +286,13 @@ static AIR61_SAMPLE_CODE bool rw_prepare(void){
  for(unsigned i=0;i<512;i++)if(!rw_word(r->token.root,i,&rc.root[i]) || !rw_word(r->pdpt,i,&rc.pdpt[i]))goto refused;
  for(unsigned i=0;i<512;i++){rc.view.evidence.root_before[i]=rc.root[i];rc.view.evidence.pdpt_before[i]=rc.pdpt[i];}
  rc.snapshot=true;
+#ifdef SRVROS_PRO112_SERIES
+ /* Enforce the same unique borrowed parent as the Pro window trial. */
+ for(unsigned i=0;i<512;i++)if(i!=384 && (rc.root[i]&1) && (rc.root[i]&RW_ADDR)==r->pdpt){
+  rw_fault("shared-parent");goto refused;
+ }
+ if(rc.last-r->begin>=75000){rw_fault("allocation-budget");goto refused;}
+#endif
  if(rc.pdpt[7]){rw_fault("existing-slot");goto refused;}
  for(unsigned f=0;f<2;f++){
   if(!rw_tick())goto refused;
@@ -301,6 +308,10 @@ static AIR61_SAMPLE_CODE bool rw_prepare(void){
   * result. No yield, store, callback or gap lies between issue and consume. */
  rc.source_ticket=r->token;rc.source_ticket_ready=true;
  if(!rw_verify(false,true,true))goto refused;
+#ifdef SRVROS_PRO112_SERIES
+ /* Leave room for twelve guarded loads and retirement in each lifetime. */
+ if(rc.last-r->begin>=80000){rw_fault("publication-budget");goto refused;}
+#endif
  uint64_t publish_begin=rc.last;r->parent_attempts++;
  if(!rw_store(r->pdpt,7,0,r->frames[0]|AIR61_READ_PARENT_FLAGS,false) || !rw_parent_value(r->frames[0]|AIR61_READ_PARENT_FLAGS) || !rw_invalidate() || !rw_verify(true,true,false))goto refused;
  if(rc.last<=publish_begin){rw_fault("clock-stalled");goto refused;}

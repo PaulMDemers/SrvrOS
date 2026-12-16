@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import hashlib
 import inspect
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -32,7 +33,9 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
             raise ValueError("Selected checkout lacks the Retina staging recipe")
         release = boot.stage(desktop_retina=True, desktop_volume=volume)
         manifest = boot.verify(stage / release, release)
-        if manifest["config_version"] != f"ram-usb-v1-retina-desktop-{volume}":
+        profile = next(("-pro112-"+name for name in ("series","sample")
+                        if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
+        if manifest["config_version"] != f"ram-usb-v1-retina{profile}-desktop-{volume}":
             raise ValueError("Staged configuration differs from the requested Retina recipe")
         write_json(run / "stage.json", dict(release=release, manifest=manifest,
                    manifest_sha256=boot.digest(stage / release / "manifest.json")))

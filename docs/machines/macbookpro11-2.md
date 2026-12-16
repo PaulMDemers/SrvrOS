@@ -741,6 +741,22 @@ No DRHD1 access, writes, root dereference, GPU programming or ownership.
 Verify both retirements and the same-session evidence independently.
 Keep the Air profile, ordinary kernels and recovery unchanged.
 
+Build `make test-pro112-sample build/pro112-series/srvros.elf build/pro112-sample/srvros.elf`.
+Qualify each private kernel separately with `tools/trial qualify retina --uuid 0e535900`.
+First set only `SRVROS_PRO112_SERIES=1` for two independent mapping
+lifetimes and all 24 path checks with no target loads. This differs from
+the single-window test in its pre-set accessed bits, fresh per-slot checks,
+independent retirement and 20–100 ms gap. Verify the native result with
+`python3 tools/pro112_sample.py --qualification SESSION_DIRECTORY`.
+Only after that passes, use `SRVROS_PRO112_SAMPLE=1` for the separate
+read-enabled image and omit `--qualification` on replay. Each ELF requires
+its own unique vtd-window option. The read image repeats cache and EFER
+admission before each load and after each batch. Use the same short Help
+scroll and Return to console. Retain window.log and all five other logs.
+Photograph any `READ QUALIFICATION HALTED` or `ECAM BOOT HALTED` screen,
+then restart Ubuntu without retrying. Never infer ownership or follow
+the observed root address from these samples.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

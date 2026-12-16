@@ -51,7 +51,8 @@ def qualification(path):
     require(hashlib.sha256(encoded).hexdigest() == staged["manifest_sha256"], "Qualified manifest digest mismatch")
     volume = host.volume_id(receipt["workspace_uuid"])
     require(boot.RELEASE_RE.fullmatch(release) and manifest["release"] == release and
-            manifest["config_version"] == f"ram-usb-v1-retina-desktop-{volume}", "Wrong recipe, volume or release")
+            manifest["config_version"] in {f"ram-usb-v1-retina{profile}-desktop-{volume}"
+                                           for profile in ("", "-pro112-series", "-pro112-sample")}, "Wrong recipe, volume or release")
     require(set(manifest["sha256"]) == set(boot.FILES) and
             all(re.fullmatch(r"[0-9a-f]{64}", h) for h in manifest["sha256"].values()), "Invalid payload hashes")
     inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}

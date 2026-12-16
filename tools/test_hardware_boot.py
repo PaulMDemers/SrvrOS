@@ -3881,6 +3881,27 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-display/srvros.elf")
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
+    def test_pro112_series_and_sample_are_separate(self):
+        for profile, token in (("series", "no-read"), ("sample", "read-only")):
+            image = "pro112-" + profile + "/srvros.elf"
+            for name in ("limine-binary/BOOTX64.EFI", image, "initramfs.tar"):
+                path = self.root / "build" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_"+profile.upper(): "1"}), patch.object(
+                    boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                    boot.stage(workspace_volume="0e535900")
+                with patch.dict(boot.os.environ, {"SRVROS_PRO112_WINDOW": "1"}):
+                    with self.assertRaisesRegex(ValueError, "Choose one"):
+                        boot.stage(desktop_retina=True, desktop_volume="0e535900")
+                release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            folder = self.stage / release
+            self.assertEqual((folder / "srvros.elf").read_text(), image)
+            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{profile}-desktop-0e535900")
+            args = (folder / "limine.conf").read_text().split()
+            self.assertEqual([a for a in args if a.startswith("srvros.vtd-window=")], ["srvros.vtd-window=pro112-"+token])
+
     def test_pro112_window_private_kernel(self):
         for name in ("limine-binary/BOOTX64.EFI", "pro112-window/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name

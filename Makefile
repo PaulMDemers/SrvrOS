@@ -7093,6 +7093,50 @@ build/tests/air61-sample-gate%.o: tools/test_air61_read_gate.c kernel/diagnostic
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=$* -c $< -o $@
 
+
+# Isolated Pro11,2 DRHD0 reader. No ordinary image selects these objects.
+PRO112_SERIES_FLAGS := -DSRVROS_PRO112_SERIES -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS
+PRO112_SAMPLE_FLAGS := $(PRO112_SERIES_FLAGS) -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
+PRO112_SERIES_NAMES := main.o workspace_log.o vmm.o bridge.o report.o envelope.o gate0.o gate1.o
+PRO112_SAMPLE_OBJ := $(addprefix build/pro112-sample/,$(PRO112_SERIES_NAMES))
+PRO112_DRY_OBJ := $(addprefix build/pro112-series/,$(PRO112_SERIES_NAMES))
+$(PRO112_SAMPLE_OBJ): private SERIES_FLAGS := $(PRO112_SAMPLE_FLAGS)
+$(PRO112_DRY_OBJ): private SERIES_FLAGS := $(PRO112_SERIES_FLAGS)
+build/pro112-sample/main.o build/pro112-series/main.o: kernel/src/main.c
+build/pro112-sample/workspace_log.o build/pro112-series/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-sample/vmm.o build/pro112-series/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc
+build/pro112-sample/vmm.o build/pro112-series/vmm.o: CFLAGS += -DSRVROS_AIR61_READ_WINDOW
+build/pro112-sample/bridge.o build/pro112-series/bridge.o: kernel/diagnostics/air61_read_gate.c
+build/pro112-sample/report.o build/pro112-series/report.o: kernel/diagnostics/air61_read_report.c
+build/pro112-sample/envelope.o build/pro112-series/envelope.o: kernel/diagnostics/air61_read_envelope.c
+build/pro112-sample/gate0.o build/pro112-series/gate0.o build/pro112-sample/gate1.o build/pro112-series/gate1.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-sample/gate0.o build/pro112-series/gate0.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=0
+build/pro112-sample/gate1.o build/pro112-series/gate1.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=1
+$(PRO112_SAMPLE_OBJ) $(PRO112_DRY_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(SERIES_FLAGS) -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_SAMPLE_OBJ:.o=.d) $(PRO112_DRY_OBJ:.o=.d)
+build/pro112-sample/srvros.elf: $(PRO112_SAMPLE_OBJ)
+build/pro112-series/srvros.elf: $(PRO112_DRY_OBJ)
+build/pro112-sample/srvros.elf build/pro112-series/srvros.elf: $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_SAMPLE_HOST_FLAGS = $(PRO112_SAMPLE_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include
+build/tests/pro112-sample-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(PRO112_SAMPLE_HOST_FLAGS) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-sample$(HOST_EXE): tools/test_air61_register_sample.c tools/test_air61_sample_priming.inc tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-sample-gate0.o build/tests/pro112-sample-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) $(PRO112_SAMPLE_HOST_FLAGS) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+build/tests/pro112-series-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-series$(HOST_EXE): tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-series-gate0.o build/tests/pro112-series-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+.PHONY: test-pro112-sample
+test-core: test-pro112-sample
+test-pro112-sample: build/tests/pro112-sample$(HOST_EXE) build/tests/pro112-series$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_sample.py
+
 .PHONY: test-haswell-vtd-capabilities
 test-core: test-haswell-vtd-capabilities
 test-haswell-vtd-capabilities:

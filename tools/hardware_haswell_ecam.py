@@ -79,9 +79,9 @@ def firmware(reader, *, pro112=False):
     return proof
 
 
-def decode_gate(r, root, hhdm, begin, end, *, pro112=False):
+def decode_gate(r, root, hhdm, begin, end, *, pro112=False, read_series=False):
     phases, fw_bytes, config, selectors, efer_reads, reads0, reads1 = r.take('7I')
-    if (phases, fw_bytes, config, selectors, efer_reads) != (2, 1840, 20, 40, 2): raise ValueError('fresh gate accounting')
+    if (phases, fw_bytes, config, selectors, efer_reads) != (2, 3996 if read_series else 1840, 20, 40, 2): raise ValueError('fresh gate accounting')
     efer = r.take('2Q'); mcfg_pa = r.take('2Q'); mcfg = [r.raw(60), r.raw(60)]
     if efer[0] != efer[1] or efer[0] & ~0xd01 or efer[0] & 0xd00 != 0xd00: raise ValueError('NX enabled')
     if mcfg[0] != mcfg[1] or hashlib.sha256(mcfg[0]).hexdigest() != MCFG_PIN or mcfg_pa[0] != mcfg_pa[1]: raise ValueError('MCFG pin/endpoints')
@@ -121,7 +121,7 @@ def decode_gate(r, root, hhdm, begin, end, *, pro112=False):
             rows = [x for x in catalog if x[0] < page+4096 and page < x[0]+x[1]]
             if len(rows) != 1 or not rows[0][0] <= page < page+4096 <= sum(rows[0][:2]) or rows[0][2] not in (2,3):
                 raise ValueError('complete firmware source page')
-    return dict(policy=policy,efer=efer,cpus=cpus,firmware=fw,catalog=catalog,mcfg_pa=mcfg_pa)
+    return dict(policy=policy,efer=efer,cpus=cpus,firmware=fw,catalog=catalog,mcfg_pa=mcfg_pa,cache_raw=cache_raw)
 
 
 def decode(data, *, pro112=False):

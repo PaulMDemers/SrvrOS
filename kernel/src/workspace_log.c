@@ -1,7 +1,9 @@
 #include <srvros/filesystem.h>
 #ifdef SRVROS_PRO112_ECAM
 #include <srvros/ecam_boot.h>
-#ifdef SRVROS_PRO112_WINDOW
+#ifdef SRVROS_PRO112_SERIES
+#include <srvros/air61_read_qualification.h>
+#elif defined(SRVROS_PRO112_WINDOW)
 #include <srvros/air61_window.h>
 #endif
 #endif
@@ -523,7 +525,14 @@ static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_f
         bool saved=workspace_log_ecam_snapshot();
         haswell_ecam_boot_reference(directory,saved);
         if(!saved || (vmm_ecam_boot_result()->state==ECAM_ACTIVE && !proof))return false;
-#ifdef SRVROS_PRO112_WINDOW
+#ifdef SRVROS_PRO112_SERIES
+        if(vmm_air61_read_window_result()->attempted) {
+            bool complete=haswell_air61_read_report(directory);
+            bool retained=workspace_log_window_snapshot();
+            haswell_air61_read_reference(directory,retained);
+            if(!retained || (vmm_air61_read_window_result()->state==AIR61_READ_COMPLETE && !complete))return false;
+        }
+#elif defined(SRVROS_PRO112_WINDOW)
         if(vmm_air61_window_result()->state!=AIR61_WINDOW_NEW) {
             bool complete=haswell_air61_window_report(directory);
             bool retained=workspace_log_window_snapshot();

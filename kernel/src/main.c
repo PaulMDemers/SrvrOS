@@ -24,7 +24,7 @@
 #include <srvros/haswell_cache_context.h>
 #include <srvros/ecam_boot.h>
 #include <srvros/air61_window.h>
-#ifdef SRVROS_AIR61_READ_QUALIFICATION
+#if defined(SRVROS_AIR61_READ_QUALIFICATION) || defined(SRVROS_PRO112_SERIES)
 #include <srvros/air61_read_qualification.h>
 #endif
 #include <srvros/posix_capture.h>
@@ -297,6 +297,22 @@ static bool trusted_local_signin(void) {
 }
 
 /* Exact new probe recipes reject duplicate tokens before capture admission. */
+#ifdef SRVROS_PRO112_SERIES
+static bool pro112_window_option(const char *text,const char *expected) {
+    const char key[]="srvros.vtd-window=";
+    if(!cmdline_has_token(text,expected))return false;
+    unsigned count=0;
+    while(*text) {
+        while(*text && char_is_separator(*text))text++;
+        unsigned i=0;
+        while(key[i] && key[i]==text[i])i++;
+        if(!key[i])count++;
+        while(*text && !char_is_separator(*text))text++;
+    }
+    return count==1;
+}
+#endif
+
 static bool cmdline_tokens_unique(const char *text) {
     if (!text) return false;
     for (const char *a=text; *a;) {
@@ -3122,7 +3138,19 @@ void kmain(void) {
         bool captured=timer_reference_ready() && haswell_cache_context_run();
 #endif
         console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
-#ifdef SRVROS_PRO112_WINDOW
+#ifdef SRVROS_PRO112_SAMPLE
+        bool selected=captured && cmdline_tokens_unique(cmdline) &&
+            pro112_window_option(cmdline,"srvros.vtd-window=pro112-read-only");
+        bool sampled=selected && haswell_air61_register_sample();
+        console_printf("pro112-sample: attempted=%u complete=%u unit=0 target_writes=0\n",
+            (uint64_t)selected,(uint64_t)sampled);
+#elif defined(SRVROS_PRO112_SERIES)
+        bool selected=captured && cmdline_tokens_unique(cmdline) &&
+            pro112_window_option(cmdline,"srvros.vtd-window=pro112-no-read");
+        bool qualified=selected && haswell_air61_read_qualify();
+        console_printf("pro112-series: attempted=%u complete=%u target_reads=0 target_writes=0\n",
+            (uint64_t)selected,(uint64_t)qualified);
+#elif defined(SRVROS_PRO112_WINDOW)
         /* Sole pre-display owner, before USB/user roots. The window gate
          * repeats admission with IRQs masked and retires without a load. */
         bool retired=captured && haswell_air61_window_run();
