@@ -221,7 +221,7 @@ static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned t
     const char *base=parent?parent->path:v->path;
     unsigned n=length(base),total=n+(parent?len+1:0);
     if(total>=SRV_PATH_MAX || v->nodes>=NODE_LIMIT) return false;
-    struct entry *e=kcalloc(1,sizeof(*e)+total+1);
+    struct entry *e=kcalloc(1,sizeof(*e)+(v->writable?SRV_PATH_MAX:total+1));
     if(!e) return false;
     copy(e->path,base);
     if(parent) {
@@ -405,5 +405,6 @@ static bool stat_ext2(const char *path,struct fs_info *info) {
 const struct fs_driver ext2_driver={
     .name="ext2",.filesystem=SRV_MOUNT_EXT2,.slots=SRV_MOUNT_VOLUME_MAX,
     .volume=describe,.probe=probe,.mount=mount_ext2,.unmount=unmount_ext2,.statfs=stat_ext2,
-    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2
+    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .replace=replace_ext2,.replace_empty_directory=true
 };
