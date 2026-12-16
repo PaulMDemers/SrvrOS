@@ -1,5 +1,39 @@
 # MacBookAir6,1 — local bring-up
 
+## Merged desktop endurance and idle baseline
+
+Release `723d60c3e7d7c70c` has the same tree as merge `60b6bb883`.
+Session `session-000662c5ff7e0305-00` ran for 615.09 seconds. The operator
+disconnected AC at three minutes, reconnected at six and reported normal
+operation. All 230 battery readings were accepted. Both SMBus alarms
+were acknowledged. The display recorded 1,081 on-time changes including
+handback and 2,112 mappings restored. Input had no malformed reports,
+errors or overflows. Two taps were suppressed as physical. The final
+snapshot records no PCM playback and only 0.94 s of dragging. All 92
+prior files matched. The installed image is archived for rollback.
+
+The 256 KiB log tails lost the first idle window. In session-a.log from
+302.356 to 352.355 seconds, 3,607 of 5,000 scheduler ticks were idle
+(72.14%) and there were 13,438 switches. These counters cannot establish
+watts or battery endurance. No AC comparison survived.
+
+## Next Air6,1 Home measurement
+
+Measure package energy using the existing read-only Haswell sampler.
+Record up to 96 quiet-time checkpoints for exit, including scheduler,
+energy, battery freshness, fan and temperature readings. Use
+`python3 tools/air61_idle.py PATH/exit.log` for adjacent intervals.
+Keep brightness fixed during idle and discard intervals spanning power
+transitions, user activity or missing energy. Measure before changing
+the idle policy. Package watts exclude the panel and other peripherals.
+
+Test F1/F2, F10 twice, then F11/F12 with playback stopped. The first
+keyboard-light check requires a dark keyboard and exact two-byte LKSB
+metadata with attributes 0x50. F5 establishes off. F6 raises by 32 up
+to 64 of 255. F5 lowers by 32. Verify visible response and off at exit.
+The slider stays disabled and fan speed remains firmware-controlled.
+These changes still require a physical run.
+
 ## Integrated Home with battery monitoring (native return, 2026-12-16)
 
 Release `867daf00b0a87b9a` at `6d5697e24`, session

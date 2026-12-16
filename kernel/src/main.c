@@ -1369,13 +1369,51 @@ static uint64_t air61_last_present;
 void air61_presented(void) {
     __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
 }
+#ifdef SRVROS_AIR61_SERVICES
+/* One logger writer. Preserve the first 96 quiet checkpoints independently
+ * of the rotating USB log. All values are cached, no extra device queries. */
+static struct air61_point {
+    uint64_t us,ticks,idle,switches,energy_us,energy,source_us;
+    uint32_t shift,flags,charge,fan;
+    int32_t temp,current;
+} air61_points[96];
+static unsigned air61_count;
+static void air61_checkpoint(void) {
+    unsigned i=air61_count;
+    if(i>=sizeof(air61_points)/sizeof(air61_points[0]))return;
+    struct scheduler_stats cpu;scheduler_snapshot(&cpu);
+    struct battery_service_status b;battery_service_status(&b);
+    struct power_snapshot p;power_status(&p);
+    struct srv_smc_status fan;smc_status(&fan);
+    struct srv_thermal_status t;thermal_status(&t);
+    air61_points[i]=(struct air61_point){
+        .us=timer_monotonic_us(),.ticks=cpu.sampled_ticks,.idle=cpu.idle_ticks,.switches=cpu.switches,
+        .energy_us=p.raw.us,.energy=p.raw.energy,.shift=(p.flags&POWER_ENERGY_VALID)?p.energy_shift:0,
+        .flags=b.flags,.charge=b.sample.relative_soc,.current=b.sample.current_ua,.source_us=b.sample.completed_us,
+        .fan=fan.fan_millirpm,.temp=t.package_mc};
+    __atomic_store_n(&air61_count,i+1,__ATOMIC_RELEASE);
+}
+static void air61_report_points(void) {
+    unsigned count=__atomic_load_n(&air61_count,__ATOMIC_ACQUIRE);
+    for(unsigned i=0;i<count;i++) {
+        const struct air61_point *r=air61_points+i;
+        console_printf("air61-idle: us=%u ticks=%u idle=%u switches=%u energy_us=%u energy=%u shift=%u battery_us=%u flags=%u soc=%u ua=%d fan_millirpm=%u package_mc=%d\n",
+            r->us,r->ticks,r->idle,r->switches,r->energy_us,r->energy,(uint64_t)r->shift,r->source_us,
+            (uint64_t)r->flags,(uint64_t)r->charge,(int64_t)r->current,(uint64_t)r->fan,(int64_t)r->temp);
+    }
+}
+#endif
 static bool air61_recent(void) {
     /* A long frame or stationary hold is still part of a drag. */
     if(air61_session && mouse_primary_held())return true;
     uint64_t last=__atomic_load_n(&air61_last_present,__ATOMIC_ACQUIRE);
     uint64_t now=timer_monotonic_us();
     /* Leave room for a short pause or re-grip before starting synchronous I/O. */
-    return last && now>=last && now-last<(air61_session?300000u:150000u);
+    bool recent=last && now>=last && now-last<(air61_session?300000u:150000u);
+#ifdef SRVROS_AIR61_SERVICES
+    if(!recent && air61_laptop_services && display_profile_is_air61_board())air61_checkpoint();
+#endif
+    return recent;
 }
 
 /* Only the terminal Air trial owns this init tree. Start it after mapping
@@ -1427,10 +1465,24 @@ static bool air61_run_desktop(const char *args) {
     bool ok;
 #ifdef SRVROS_AIR61_SERVICES
     if(air61_laptop_services) {
+        bool native=display_profile_is_air61_board();
+        if(ready && native)gui_light_air61();
         ok=ready && battery_home_desktop_logged_session_run(
             rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
         struct battery_service_status battery;
         battery_service_status(&battery);
+        if(native) {
+            struct gui_light_stats keys=gui_light_stop();
+            bool stopped=smc_quiesce();
+            struct smc_power_trace k;smc_power_trace_read(&k);
+            console_printf("air61-keys: down=%u up=%u lower=%u raise=%u f5=%u f6=%u checked=%u match=%u attr=%u baseline=%u peak=%u final=%u errors=%u stopped=%u\n",
+                (uint64_t)keys.dim,(uint64_t)keys.raise,(uint64_t)keys.lowered,(uint64_t)keys.raised,
+                (uint64_t)keys.kbd_dim,(uint64_t)keys.kbd_raise,(uint64_t)k.keyboard_checked,
+                (uint64_t)k.keyboard_match,(uint64_t)k.keyboard_attributes,(uint64_t)k.light_baseline,
+                (uint64_t)k.light_peak,(uint64_t)k.light_level,(uint64_t)k.light_errors,(uint64_t)stopped);
+            air61_report_points();
+            if(!stopped)ok=false;
+        }
         console_printf("air61-services: completed=%u battery_state=%u error=%u attempts=%u rejected=%u\n",
             (uint64_t)ok,(uint64_t)battery.state,(uint64_t)battery.error,battery.attempts,battery.rejected);
     } else
@@ -3709,7 +3761,8 @@ void kmain(void) {
         thermal_init();
         laptop_brightness_init();
         audio_init();
-        smc_init();
+        power_init();
+        smc_air61_keys_init();
     }
 #endif
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
