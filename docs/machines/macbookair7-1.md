@@ -3048,5 +3048,24 @@ found 313 files, 652 allocated clusters and no errors. The one-time
 request was consumed and cleared. Ubuntu remains the default.
 The operator confirmed the AC indicator looked correct and went straight
 to `reboot` after exiting Home, explaining the single recorded session.
-Same-boot reopen with monitoring still needs native evidence.
+This first run did not exercise same-boot reopen.
 The two existing USB hub enumeration failures on ports 1 and 2 persist.
+
+#### Native same-boot reopen, 2026-12-16
+
+The operator reran installed release `ac1e8b1330f36b8d` and confirmed
+the desktop and AC indicator returned correctly after switching to the
+console. Sessions `session-000662c7102d9077-00` and
+`session-000662c7122edf17-00` form one continuous log with an explicit
+`desktop home` command between them. The archived `reopen/reopen.py`
+verified all eight overlapping snapshots, the staged options and EFI
+handoff. The installed release reused its nonce. Archive replay matched.
+
+The two battery epochs completed 10 and 7 samples with no rejections.
+Each acknowledged two alarms, drained its event queue and retired with
+no errors, denied operations or heap use. The panel presented 537 and
+392 frames. Both exits released the display without faults, polling or
+fallback. This verifies monitored Home startup and same-boot reopen on
+this Air7,1. All 210 previous workspace files were unchanged. Offline
+inspection found 321 files, 662 allocated clusters and no errors.
+Ubuntu is the default and no one-shot request remains.
