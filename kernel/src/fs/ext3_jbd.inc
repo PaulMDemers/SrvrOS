@@ -112,9 +112,17 @@ static bool jbd_revoke(struct volume *v,unsigned b) {
     j->pages[j->count]=tmp;
     return true;
 }
-static bool jbd_commit(struct volume *v) {
+/* Even with 1 KiB blocks and v3 tags, leave room after LAST for a
+ * staging marker in descriptor padding. Other JBD readers can checkpoint
+ * these images normally. SrvrOS can discard them after proving every
+ * destination is still free in the original filesystem. */
+#define JBD_STAGE_BLOCKS 60u
+#define JBD_STAGE_MAGIC 0x53525652u
+static bool jbd_commit(struct volume *v,bool staging) {
     struct ext_log *j=v->log;
     uint8_t *desc=j->entries,*buf=j->scratch;
+    if(staging && (v->outstanding || j->revoked_count || !j->count ||
+                   j->count>JBD_STAGE_BLOCKS)) return false;
     unsigned start=v->outstanding?v->cursor:1,pos=start+1,off=12,last=0;
     unsigned tag=jbd_tag_size(v),sum=~0u;
     /* At most two descriptors, including 16-byte v3 tags at 1 KiB. */
@@ -133,7 +141,7 @@ static bool jbd_commit(struct volume *v) {
             jbd_header(v,current,1);
         }
         unsigned flags=off==12?0:JBD_SAME_UUID;
-        if(!i) p->new[1024%v->unit+96]|=EXT_RECOVER;
+        if(p->home==v->first) p->new[1024%v->unit+96]|=EXT_RECOVER;
         if(be32(p->new)==JBD_MAGIC) {
             flags|=JBD_ESCAPE;
             big32(p->new,0);
@@ -152,6 +160,13 @@ static bool jbd_commit(struct volume *v) {
         if(flags&JBD_ESCAPE) big32(p->new,JBD_MAGIC);
     }
     current[last]|=JBD_LAST;
+    if(staging) {
+        unsigned end=jbd_end(v);
+        if(second || off>end-12) return false;
+        big32(desc+end-12,JBD_STAGE_MAGIC);
+        big32(desc+end-8,j->count);
+        big32(desc+end-4,jbd_crc32c(v->csum_seed,desc,end-4));
+    }
     jbd_control_crc(v,desc,true);
     if(second) {
         jbd_control_crc(v,buf,true);
@@ -193,7 +208,7 @@ static bool jbd_commit(struct volume *v) {
     } else jbd_control_crc(v,buf,true);
     if(!jbd_write(v,pos,buf) || !barrier(v)) return false;
     v->cursor=pos+1;v->outstanding++;v->sequence++;
-    if(v->revokes && v->outstanding<8 && j->count<LOG_MAX/2) return true;
+    if(!staging && v->revokes && v->outstanding<8 && j->count<LOG_MAX/2) return true;
     return jbd_checkpoint(v);
 }
 
@@ -259,7 +274,14 @@ static bool jbd_tags(struct volume *v,struct jbd_scan_state *s,const uint8_t *de
         }
         t->staged=s->pos;t->staged_escape=flags&JBD_ESCAPE;
         s->pos=advance(v,s->pos);s->left--;
-        if(flags&JBD_LAST) return true;
+        if(flags&JBD_LAST) {
+            if(off<=end-12 && be32(desc+end-12)==JBD_STAGE_MAGIC) {
+                if(s->count>JBD_STAGE_BLOCKS || be32(desc+end-8)!=s->count ||
+                   be32(desc+end-4)!=jbd_crc32c(v->csum_seed,desc,end-4)) return false;
+                v->log->staging=true;
+            }
+            return true;
+        }
     }
 }
 static bool jbd_revokes(struct volume *v,struct jbd_scan_state *s,const uint8_t *buf) {
@@ -298,9 +320,10 @@ static bool jbd_prefix(struct volume *v,struct jbd_scan_state *s) {
             }
             return false;
         }
+        if(v->log->staging && be32(buf+4)!=2) return false;
         switch(be32(buf+4)) {
         case 1:
-            if(!jbd_tags(v,s,buf)) return false;
+            if(!jbd_tags(v,s,buf) || (v->log->staging && (active || committed))) return false;
             active=true;
             break;
         case 5:
