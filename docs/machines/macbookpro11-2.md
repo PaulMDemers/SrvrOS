@@ -1,6 +1,6 @@
 # MacBookPro11,2 / A1398
 
-Updated 2026-12-01. **Native desktop, input, brightness, speaker audio, CPU
+Updated 2026-12-15. **Native desktop, input, brightness, speaker audio, CPU
 and two-fan telemetry, and USB Ethernet are accepted on this unit. The
 Retina desktop selects 2× at 2880 × 1800. Edimax, Realtek and Netgear USB
 Wi-Fi passed their release checks through the same hub.**
@@ -9,6 +9,38 @@ The current handoff below records the latest acceptance and next scope.
 Dated sections retain the bring-up history.
 
 ## Current handoff
+
+### December 15 native Retina boot
+
+After reinstalling Ubuntu, this unit booted clean main `a00f1e526` with
+Apps `aaa09fe7`, UI `4c05fc09` and Ports `6c30b9a7`. Release
+`b9104e58fb899f42` passed the exact-image GPT workspace and missing-workspace
+VM cases. The installed EFI files matched the independent archive. Ubuntu
+remained the default. This first installation has no previous SrvrOS entry.
+Preserve this payload when installing the next candidate. The older Wi-Fi
+installation and recovery paths below describe the previous Ubuntu setup.
+
+Native session `session-000662b337361582-00` opened Help on a 2880 × 1800
+framebuffer with an 11,776-byte pitch and a 1440 × 900 logical desktop at 2×.
+The trackpad reported 1,249 packets with no malformed reports or errors.
+Scrolling and desktop exit worked. Collection and offline replay verified
+the exit snapshot. All four prior workspace files matched their hashes,
+the offline exFAT check passed, and Ubuntu returned with both one-shot
+selectors clear. The operator deliberately limited this run to a boot check.
+It recorded no keyboard input, fractional scale changes, proof file or
+screenshot. The VM exercised those desktop workflows separately.
+
+Next, establish the Pro11,2 Haswell display layout from this unit's boot
+evidence. Compare the firmware surface with the PCI aperture and panel
+timing before attempting any presentation changes. Coordinate with the
+Air6,1 Haswell work in PR #567. Keep the firmware framebuffer active and
+leave other models' display ownership and register gates unchanged.
+
+### December 1 Wi-Fi handoff
+
+The [release checks](#usb-wi-fi-release-check) supersede the earlier
+connection failures below for individual adapter use. Same-boot switching
+in PR #590 still needs physical qualification on the three-adapter hub.
 
 ### Integrated three-adapter regression
 

@@ -50,7 +50,45 @@ static int timed_path(int dx,int dt,int steps,unsigned speed,bool accel) {
         trackpad_pointer_timed(&s,&f,true,false,now,speed,accel,true,&m);total+=m.dx;assert(!m.dy && !m.wheel_y); }
     return total;
 }
+static void air62_pointer_study(void) {
+    /* Model a swipe that previously crossed a quarter of 1440 pixels. */
+    for (int pressed=0;pressed<=1;pressed++) {
+        for (unsigned trial=0;trial<3;trial++) {
+            struct trackpad_pointer s={0}; struct trackpad_motion m;
+            struct apple_trackpad_frame f=frame(0,0,1,pressed);
+            int total=0;
+            for (int i=0;i<=36;i++) {
+                f.contacts[0].x=i*(trial==2?8:160);
+                trackpad_pointer_configured(&s,&f,false,false,1000000+i*10000,
+                    trial?4:3,trial?SRV_POINTER_ACCELERATION:0,&m);
+                assert(m.buttons==pressed && !m.dy && !m.tap_buttons);
+                total+=m.dx;
+            }
+            assert(total==(trial==0?360:trial==1?1350:22));
+        }
+    }
+}
+static void accelerated_scroll(void) {
+    struct trackpad_pointer s={0};
+    struct trackpad_motion m;
+    struct apple_trackpad_frame f=frame(100,200,2,0);
+    f.contacts[1].x=400; f.contacts[1].y=500;
+    for (int i=0;i<4;i++) {
+        int dy=i==1 ? 160 : i==2 ? -160 : 0;
+        f.contacts[0].y+=dy; f.contacts[1].y+=dy;
+        if (i==3) f.count=1;
+        bool changed=trackpad_pointer_configured(&s,&f,true,false,1000000+i*10000,
+            4,SRV_POINTER_ACCELERATION,&m);
+        assert(changed==(dy!=0) && m.wheel_y==dy/16);
+        assert(!m.dx && !m.dy && !m.buttons && !m.tap_buttons && !m.wheel_x);
+    }
+    f.contacts[0].x+=160;
+    assert(trackpad_pointer_configured(&s,&f,true,false,1040000,4,SRV_POINTER_ACCELERATION,&m));
+    assert(m.dx==37 && !m.dy && !m.wheel_y);
+}
 static void acceleration(void) {
+    accelerated_scroll();
+    air62_pointer_study();
     assert(timed_path(8,10000,40,3,true)==20); /* Precision below threshold. */
     assert(timed_path(160,10000,50,3,false)==500);
     assert(timed_path(160,10000,50,3,true)==1500);
@@ -190,6 +228,77 @@ static struct trackpad_motion tap_feed(struct trackpad_pointer *s,struct apple_t
     trackpad_pointer_configured(s,f,true,typing,now,3,options,&m);
     assert(!(m.tap_buttons && (m.buttons || f->count || m.dx || m.dy || m.wheel_x || m.wheel_y)));
     return m;
+}
+static void vertical_study(void) {
+    /* Compare identical short strokes, including slot swaps, with all features enabled. */
+    for(int study=0;study<2;study++) for(int sign=-1;sign<=1;sign+=2) {
+        struct trackpad_pointer s={.vertical_study=study};
+        struct apple_trackpad_frame f=frame(-1000,0,2,0),lift={0};
+        f.contacts[1].x=1000;
+        struct trackpad_motion m;
+        uint64_t now=100000;
+#define STROKE(sample,typing) trackpad_pointer_configured(&s,&sample,true,typing,now+=10000,4,SRV_POINTER_FLAGS,&m)
+        assert(!STROKE(f,false));
+        f.contacts[0].y=f.contacts[1].y=32*sign;
+        assert(!STROKE(f,false));
+        swap_contacts(&f);
+        f.contacts[0].y=f.contacts[1].y=72*sign;
+        assert(STROKE(f,false)==study);
+        assert(m.vertical_commit==study && m.wheel_y==4*sign*study && !m.wheel_x && !m.dx && !m.dy);
+        f.contacts[0].y=f.contacts[1].y=80*sign;
+        assert(STROKE(f,false)==study && m.wheel_y==sign*study && !m.vertical_commit);
+        f.contacts[0].y=f.contacts[1].y=0;
+        assert(STROKE(f,false)==study && m.wheel_y==-5*sign*study);
+        assert(STROKE(lift,false)==!study && m.tap_buttons==(study?0:2));
+        /* A single settling sample, opposing movement or one sliding finger
+         * must not start vertical scrolling. */
+        for(int kind=0;kind<3;kind++) {
+            f.contacts[0].y=f.contacts[1].y=0;
+            assert(!STROKE(f,false));
+            for(int i=1;i<=2;i++) {
+                f.contacts[0].y=(kind?i*40:80)*sign;
+                f.contacts[1].y=kind==1?0:kind==2?-f.contacts[0].y:f.contacts[0].y;
+                assert(!STROKE(f,false) && !m.vertical_commit);
+            }
+            assert(STROKE(lift,false) && m.tap_buttons==2);
+        }
+        assert(!STROKE(f,true) && m.typing_suppressed);
+        for(int i=0;i<3;i++) {
+            f.contacts[0].y+=40*sign; f.contacts[1].y+=40*sign;
+            assert(!STROKE(f,false) && m.typing_suppressed && !m.vertical_commit);
+        }
+        assert(!STROKE(lift,false));
+        f.button=1;
+        assert(STROKE(f,false) && m.buttons==2 && !m.vertical_commit);
+        assert(STROKE(lift,false) && !m.tap_buttons);
+#undef STROKE
+    }
+}
+static void accelerated_taps(void) {
+    const unsigned options=SRV_POINTER_ACCELERATION|SRV_POINTER_DISABLE_WHILE_TYPING|SRV_POINTER_TAPS;
+    struct trackpad_pointer s={0};
+    struct trackpad_motion m;
+    struct apple_trackpad_frame f=frame(100,200,1,0),lift={0};
+    uint64_t now=100000;
+#define SAMPLE(frame,typing) trackpad_pointer_configured(&s,&frame,true,typing,now+=20000,4,options,&m)
+    assert(!SAMPLE(f,false));
+    assert(SAMPLE(lift,false) && m.tap_buttons==1);
+    f.count=2; f.contacts[1].x=300;
+    assert(!SAMPLE(f,false));
+    assert(SAMPLE(lift,false) && m.tap_buttons==2);
+    f.button=1;
+    assert(SAMPLE(f,false) && m.buttons==2 && !m.tap_buttons);
+    assert(SAMPLE(lift,false) && !m.buttons && !m.tap_buttons);
+    f.button=0; f.count=1;
+    assert(!SAMPLE(f,true) && m.typing_suppressed);
+    f.contacts[0].x+=160;
+    assert(!SAMPLE(f,false) && m.typing_suppressed);
+    assert(!SAMPLE(lift,false));
+    assert(!SAMPLE(f,false));
+    f.contacts[0].x+=160;
+    assert(SAMPLE(f,false) && m.dx>0 && !m.tap_buttons);
+    assert(!SAMPLE(lift,false));
+#undef SAMPLE
 }
 static void tapping(void) {
     const unsigned taps=SRV_POINTER_TAPS;
@@ -408,6 +517,6 @@ int main(void) {
     assert(feed(&s,&m,0,0,1,1) && m.buttons);
     assert(feed(&s,&m,0,0,0,0) && !m.buttons);
     assert(!trackpad_pointer_cancel(&s,&m));
-    gestures();acceleration();typing_policy();anchored_drag();tapping();secondary_click();
+    gestures();acceleration();typing_policy();anchored_drag();tapping();accelerated_taps();vertical_study();secondary_click();
     puts("trackpad-pointer: PASS motion, fractional units, drag, lift/recontact, multitouch, anchored drag, handoffs, contact ordering, tap arbitration, discontinuity, cancellation/release");
 }

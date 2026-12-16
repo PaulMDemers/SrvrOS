@@ -1,0 +1,15 @@
+SrvrOS   /   Keyboard light       Keep AC and USB attached
+Wait 10 seconds. Look at the keyboard in dim light.
+
+1. Only if the keys are dark, press F5 to set off.
+   If already lit, skip to step 4. Do not hold keys.
+2. Press F6 twice, waiting 2 seconds between presses.
+   Look for 32 then 64 above the dock. Did it brighten?
+3. Press F5 twice, 2 seconds apart. Expect 32 then 0.
+   Check that the keys dim and go dark. If there is no
+   notice try Fn with the key. Stop if behavior differs.
+4. Try F1/F2 for screen brightness. Check battery and
+   System > Sensors for CPU temperatures and fan RPM.
+
+Use SrvrOS > Finish trial and save or F12. Check lights.
+Wait for USB unmounted: yes and HALTED before restarting.

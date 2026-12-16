@@ -125,5 +125,19 @@ int main(void) {
     assert(audio_stream_request(12,SRV_PCM_WRITE,h,samples,4)<0);
     assert(!audio_request(SRV_AUDIO_STOP,0));service();assert(stream.state==SRV_PCM_CANCELED && !stream_owner);silent();
     audio_process_cleanup(12);service();assert(!stream_owner);
+    /* A confirmed speaker stream must go silent on insertion, even
+     * with queued samples. Removal cannot resurrect the retired handle. */
+    reset_stream();air62_speakers=true;codec.apple=true;codec.subsystem=0x106b7200;
+    jack_mock_present=false;service();
+    h=open_stream(12);assert(h>0);
+    for(unsigned i=0;i<12;i++)assert(audio_stream_request(12,SRV_PCM_WRITE,h,samples,sizeof(samples))>0);
+    service();assert(controller.playing && !codec.muted);
+    jack_mock_present=true;
+    for(unsigned i=0;i<50;i++)tick_stream(1920,10000);
+    assert(stream.state==SRV_PCM_CANCELED && !stream_owner && !controller.playing && codec.muted);
+    silent();assert(open_stream(12)<0);
+    jack_mock_present=false;clock_us+=500000;service();
+    assert(!controller.playing && status.state==SRV_AUDIO_READY && starts==1);
+    assert(audio_stream_request(12,SRV_PCM_WRITE,h,samples,4)<0);
     free(pcm);puts("audio-stream: PASS ownership, bounded writes, 12-second multi-wrap stereo continuity, drain/tail, underrun silence, Stop/exit cancellation and DMA deadlines");
 }

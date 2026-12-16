@@ -216,10 +216,12 @@ struct xhci_trackpad_endpoint {
     uint32_t last_length,last_completion;
     struct apple_trackpad_frame frame;
     struct trackpad_pointer pointer;
+    uint64_t vertical_commits, tap_pending_frames, typing_two_frames;
+    uint64_t scroll_positive, scroll_negative, secondary_presses;
     uint64_t scroll_events,typing_suppressed,palm_suppressed,typing_until;
     uint64_t drag_frames,drag_rebases,drag_handoffs,tap_primary,tap_secondary;
     uint32_t max_touch_major,max_touch_minor;
-    uint64_t pointer_motion, pointer_events,pointer_buttons,pointer_cancels;
+    uint64_t pointer_motion, pointer_events,pointer_buttons,pointer_cancels,held_motion;
     uint64_t lifts;
     uint64_t last_contact_us;
     struct input_timing contact_gap,rearm_time;
@@ -823,6 +825,8 @@ void xhci_set_network_enabled(bool enabled) { network_enabled=enabled; }
 static bool storage_writable;
 void xhci_set_storage_writable(bool writable) { storage_writable = writable; }
 static bool trackpad_capture,trackpad_pointer_enabled,trackpad_gestures;
+static bool vertical_study;
+void xhci_set_vertical_study(bool enabled) { vertical_study=enabled; }
 void xhci_set_trackpad_gestures(bool enabled) { trackpad_gestures=enabled; }
 void xhci_set_trackpad_pointer(bool enabled) { trackpad_pointer_enabled=enabled; }
 void xhci_set_trackpad_capture(bool enabled) { trackpad_capture=enabled; }
@@ -875,17 +879,25 @@ void xhci_trackpad_snapshot(struct xhci_trackpad_capture *out) {
         struct xhci_trackpad_endpoint *t=&d->trackpad;
         if (!d->present || !t->candidate) continue;
         out->found=true; out->slot=d->slot_id; out->ready=t->ready; out->pending=t->pending;
-        out->report_type=t->report_type; out->last_length=t->last_length; out->completion=t->last_completion;
+        out->vendor_id=d->vendor_id; out->product_id=d->product_id;
+        out->device_bcd=d->device_bcd; out->report_type=t->report_type;
+        out->last_length=t->last_length; out->completion=t->last_completion;
         out->max_contacts=t->max_contacts; out->reports=t->reports;
         out->contact_reports=t->contact_reports; out->button_reports=t->button_reports;
         out->lifts=t->lifts; out->malformed=t->malformed; out->errors=t->errors;
         out->keyboard_reports=d->hid_reports;
+        out->secondary_presses=t->secondary_presses;
+        out->vertical_commits=t->vertical_commits;
+        out->tap_pending_frames=t->tap_pending_frames;
+        out->typing_two_frames=t->typing_two_frames;
+        out->scroll_positive=t->scroll_positive;
+        out->scroll_negative=t->scroll_negative;
         out->scroll_events=t->scroll_events; out->typing_suppressed=t->typing_suppressed;
         out->palm_suppressed=t->palm_suppressed;
         out->tap_primary=t->tap_primary;out->tap_secondary=t->tap_secondary;
         out->drag_frames=t->drag_frames;out->drag_rebases=t->drag_rebases;out->drag_handoffs=t->drag_handoffs;
         out->max_touch_major=t->max_touch_major; out->max_touch_minor=t->max_touch_minor;
-        out->pointer_motion=t->pointer_motion;
+        out->pointer_motion=t->pointer_motion; out->held_motion=t->held_motion;
         out->pointer_events=t->pointer_events; out->pointer_buttons=t->pointer_buttons;
         out->pointer_cancels=t->pointer_cancels;
         for (unsigned n=0;n<XHCI_TRACKPAD_SAMPLES;n++) out->samples[n]=t->samples[n];
@@ -897,11 +909,13 @@ void xhci_trackpad_reset_capture(void) {
     uint64_t flags=event_irq_save();
     for (unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
         struct xhci_trackpad_endpoint *t=&xhci.devices[i].trackpad;
+        t->vertical_commits=t->tap_pending_frames=t->typing_two_frames=0;
+        t->secondary_presses=t->scroll_positive=t->scroll_negative=0;
         t->scroll_events=t->typing_suppressed=t->palm_suppressed=0;
         t->drag_frames=t->drag_rebases=t->drag_handoffs=t->tap_primary=t->tap_secondary=0;
         t->pointer.tap_rejections=(struct trackpad_tap_rejections){0};
         t->max_touch_major=t->max_touch_minor=0;
-        t->pointer_motion=t->pointer_events=t->pointer_buttons=t->pointer_cancels=0;
+        t->held_motion=t->pointer_motion=t->pointer_events=t->pointer_buttons=t->pointer_cancels=0;
         t->reports=t->contact_reports=t->button_reports=t->lifts=t->malformed=0;
         t->max_contacts=0; t->frame=(struct apple_trackpad_frame){0};
         for (unsigned n=0;n<XHCI_TRACKPAD_SAMPLES;n++) t->samples[n].length=0;
@@ -3850,8 +3864,12 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                 uint64_t sample_us=timer_monotonic_us();
                 bool typing=sample_us<t->typing_until ||
                     (device->keyboard_state.repeat_usage && !(device->keyboard_state.previous_report[0]&0xdd));
+                t->pointer.vertical_study=vertical_study;
                 bool changed=trackpad_pointer_configured(&t->pointer,&t->frame,trackpad_gestures,typing,
                     sample_us,speed,options,&motion);
+                t->vertical_commits+=motion.vertical_commit;
+                t->tap_pending_frames+=t->frame.count==2 && t->pointer.tap_armed;
+                t->typing_two_frames+=t->frame.count==2 && motion.typing_suppressed;
                 t->typing_suppressed+=motion.typing_suppressed;
                 t->palm_suppressed+=motion.palm_suppressed;
                 t->drag_frames+=motion.two_finger_drag;t->drag_rebases+=motion.drag_rebased;
@@ -3865,8 +3883,14 @@ static void dispatch_transfer_event(const struct xhci_trb *event) {
                         t->tap_primary+=motion.tap_buttons==1;t->tap_secondary+=motion.tap_buttons==2;
                     }
                     if (motion.wheel_x || motion.wheel_y) t->scroll_events++;
+                    if (motion.wheel_y>0) t->scroll_positive++;
+                    if (motion.wheel_y<0) t->scroll_negative++;
                     t->pointer_events++;
-                    if (motion.dx || motion.dy) t->pointer_motion++;
+                    if (motion.dx || motion.dy) {
+                        t->pointer_motion++;
+                        if (buttons & motion.buttons & 1u) t->held_motion++;
+                    }
+                    if (!buttons && motion.buttons==2) t->secondary_presses++;
                     if (buttons!=motion.buttons) t->pointer_buttons++;
                 }
             }

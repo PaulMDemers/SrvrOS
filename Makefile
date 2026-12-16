@@ -1825,11 +1825,30 @@ $(EXFAT_IMAGE): $(wildcard assets/wallpapers/*.png assets/wallpapers/daylight/*.
 	mkdir -p $(dir $@)
 	$(PYTHON) tools/mk_exfat_image.py $@ --wallpapers=assets/wallpapers $(addprefix --bundle=,$(DESKTOP_BUNDLES)) srvapp=$(USER_SRVAPP) srvpkg=$(USER_SRVPKG) local-signin=$(USER_LOCAL_SIGNIN) local-enroll=$(USER_LOCAL_ENROLL) local-session=$(USER_LOCAL_SESSION) deskprofiles=$(USER_DESKPROFILES) salvage=$(USER_SALVAGE) profile=$(USER_PROFILE) hello=$(USER_HELLO) cat=$(USER_CAT) more=$(USER_MORE) sh=$(USER_SH) ls=$(USER_LS) echo=$(USER_ECHO) write=$(USER_WRITE) wc=$(USER_WC) clear=$(USER_CLEAR) ps=$(USER_PS) kill=$(USER_KILL) which=$(USER_WHICH) env=$(USER_ENV) pwd=$(USER_PWD) true=$(USER_TRUE) false=$(USER_FALSE) sleep=$(USER_SLEEP) date=$(USER_DATE) touch=$(USER_TOUCH) mktemp=$(USER_MKTEMP) basename=$(USER_BASENAME) dirname=$(USER_DIRNAME) grep=$(USER_GREP) ggrep=$(USER_GGREP) sha256sum=$(USER_SHA256SUM) file-magic=$(USER_FILE_MAGIC) gsort=$(USER_GSORT) gsed=$(USER_GSED) head=$(USER_HEAD) tail=$(USER_TAIL) tee=$(USER_TEE) uname=$(USER_UNAME) hostname=$(USER_HOSTNAME) uptime=$(USER_UPTIME) find=$(USER_FIND) du=$(USER_DU) df=$(USER_DF) sort=$(USER_SORT) uniq=$(USER_UNIQ) cut=$(USER_CUT) xargs=$(USER_XARGS) seq=$(USER_SEQ) realpath=$(USER_REALPATH) id=$(USER_ID) whoami=$(USER_WHOAMI) readlink=$(USER_READLINK) cmp=$(USER_CMP) yes=$(USER_YES) install=$(USER_INSTALL) diff=$(USER_DIFF) tar=$(USER_TAR) gzip=$(USER_GZIP) gunzip=$(USER_GZIP) minizip=$(USER_MINIZIP) miniunz=$(USER_MINIUNZ) patch=$(USER_PATCH) make=$(USER_MAKE) byacc=$(USER_BYACC) sed=$(USER_SED) expr=$(USER_EXPR) printf=$(USER_PRINTF) tr=$(USER_TR) dd=$(USER_DD) ed=$(USER_ED) ln=$(USER_POSIXUTILS) sync=$(USER_POSIXUTILS) test=$(USER_POSIXUTILS) '[=$(USER_POSIXUTILS)' cksum=$(USER_POSIXUTILS) sum=$(USER_POSIXUTILS) comm=$(USER_POSIXUTILS) paste=$(USER_POSIXUTILS) join=$(USER_POSIXUTILS) split=$(USER_POSIXUTILS) od=$(USER_POSIXUTILS) hexdump=$(USER_POSIXUTILS) strings=$(USER_POSIXUTILS) file=$(USER_POSIXUTILS) tty=$(USER_POSIXUTILS) stty=$(USER_POSIXUTILS) time=$(USER_POSIXUTILS) timeout=$(USER_POSIXUTILS) nohup=$(USER_POSIXUTILS) nice=$(USER_POSIXUTILS) stat=$(USER_STAT) chmod=$(USER_CHMOD) cp=$(USER_CP) rm=$(USER_RM) mkdir=$(USER_MKDIR) mv=$(USER_MV) tap=$(USER_TAP) svscan=$(USER_SVSCAN) webd=$(USER_WEBD) httpget=$(USER_HTTPGET) udpdns=$(USER_UDPDNS) udpecho=$(USER_UDPECHO) netstat=$(USER_NETSTAT) ifconfig=$(USER_IFCONFIG) route=$(USER_ROUTE) arp=$(USER_ARP) ping=$(USER_PING) host=$(USER_HOST) netcheck=$(USER_NETCHECK) netabi=$(USER_NETABI) tcpstress=$(USER_TCPSTRESS) tcpprobe=$(USER_TCPPROBE) sysabi=$(USER_SYSABI) spin=$(USER_SPIN) fpdemo=$(USER_FPDEMO) ui=$(USER_UI) desktop=$(USER_DESKTOP) displayd=$(USER_DISPLAYD) deskstudy=$(USER_DESKSTUDY) deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT) deskio=$(USER_DESKIO) desktools=$(USER_DESKTOOLS) deskfs=$(USER_DESKFS) shotworker=$(USER_SHOTWORKER) desksketch=$(USER_DESKSKETCH) imageworker=$(USER_IMAGEWORKER) deskview=$(USER_DESKVIEW) deskhelp=$(USER_DESKHELP) deskfind=$(USER_DESKFIND) deskfind-worker=$(USER_FINDFSWORKER) desknet=$(USER_DESKNET) deskclock=$(USER_DESKCLOCK) clockprobe=$(USER_CLOCKPROBE) lifetimeprobe=$(USER_LIFETIMEPROBE) scopeprobe=$(USER_SCOPEPROBE) ptyprobe=$(USER_PTYPROBE) deskterm=$(USER_DESKTERM) gui=$(USER_GUI) surfacedemo=$(USER_SURFACEDEMO) gui2demo=$(USER_GUI2DEMO) guifail=$(USER_GUIFAIL) calc=$(USER_CALC) notes=$(USER_NOTES) textedit=$(USER_TEXTEDIT) paint=$(USER_PAINT) fileman=$(USER_FILEMAN) posixdemo=$(USER_POSIXDEMO) threadstress=$(USER_THREADSTRESS) execdemo=$(USER_EXECDEMO) fdprobe=$(USER_FDPROBE) lockprobe=$(USER_LOCKPROBE) ttydemo=$(USER_TTYDEMO) jsondemo=$(USER_JSONDEMO) inidemo=$(USER_INIDEMO) linedemo=$(USER_LINEDEMO) sqlitedemo=$(USER_SQLITEDEMO) sqlite3=$(USER_SQLITE3) jq=$(USER_JQ) bc=$(USER_BC) less=$(USER_LESS) xz=$(USER_XZ) zlibdemo=$(USER_ZLIBDEMO) lua=$(USER_LUA) awk=$(USER_AWK) uvdemo=$(USER_UVDEMO) libuvdemo=$(USER_LIBUVDEMO) nodeprobe=$(USER_NODEPROBE) libcprobe=$(USER_LIBCPROBE) tlsprobe=$(USER_TLSPROBE) cxxprobe=$(USER_CXXPROBE) cxxstlprobe=$(USER_CXXSTLPROBE) playwav=$(USER_PLAYWAV)
 
+# The pointer study uses the compositor and one client, without app bundles.
+build/trackpad-capture/initramfs.tar: TRACKPAD_IMAGE_ARGS := --compact-desktop
+build/trackpad-pointer/initramfs.tar: TRACKPAD_IMAGE_ARGS := --trackpad-desktop deskd=$(USER_DESKD) deskclient=$(USER_DESKCLIENT)
+build/trackpad-pointer/initramfs.tar: $(USER_DESKD) $(USER_DESKCLIENT)
+build/trackpad-capture/initramfs.tar build/trackpad-pointer/initramfs.tar: $(USER_INIT) $(USER_SH) $(USER_ECHO) $(USER_SVSCAN) $(USER_WEBD) tools/mk_exfat_image.py tools/audio_fixture.py tools/pack_runtime_elf.py
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat $(TRACKPAD_IMAGE_ARGS) sh=$(USER_SH) echo=$(USER_ECHO) svscan=$(USER_SVSCAN) webd=$(USER_WEBD)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
 # Ordinary app registry and bundles on a small RAM volume for ESP trials.
 PRO81_RAM_APPS := deskd deskclient deskfs desktools deskfind-worker deskprofiles srvapp srvpkg sh ls cat echo pwd
 build/pro81-regular/srvros.exfat: $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(PRO81_RAM_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py
 	@mkdir -p $(@D)
 	$(PYTHON) tools/mk_exfat_image.py $@ --compact-desktop $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+
+# Regular app desktop with a temporary home and an attended Text document.
+build/air62-desktop-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(PRO81_RAM_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py tools/air62-desktop.txt tools/air62-brightness.txt tools/air62-power.txt tools/air62-sensors.txt tools/air62-keys.txt tools/air62-range.txt tools/air62-audio.txt
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop --air62-checklist $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
 $(SECOND_EXFAT_IMAGE): $(EXFAT_IMAGE)
 	cp $(EXFAT_IMAGE) $(SECOND_EXFAT_IMAGE)
@@ -3536,7 +3555,7 @@ build/tests/ec-smbus-host$(HOST_EXE): tools/test_ec_smbus.c kernel/src/drivers/e
 test-core: test-laptop-resources
 test-laptop-resources: build/tests/laptop-resources-host$(HOST_EXE)
 	$<
-build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h
+build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_laptop_resources.c kernel/src/drivers/laptop_resources.c -o $@
 
@@ -3544,7 +3563,7 @@ build/tests/laptop-resources-host$(HOST_EXE): tools/test_laptop_resources.c kern
 test-core: test-laptop-firmware-digest
 test-laptop-firmware-digest: build/tests/laptop-firmware-digest$(HOST_EXE)
 	$<
-build/tests/laptop-firmware-digest$(HOST_EXE): tools/test_laptop_firmware_digest.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h
+build/tests/laptop-firmware-digest$(HOST_EXE): tools/test_laptop_firmware_digest.c kernel/src/drivers/laptop_resources.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(filter x86_64 amd64,$(shell uname -m)),-mno-sse -mno-sse2) -I kernel/include $< -o $@
 
@@ -4332,7 +4351,7 @@ build/tests/desktop-battery-trial$(HOST_EXE): tools/test_desktop_battery_trial.c
 test-core: test-battery-preflight
 test-battery-preflight: build/tests/battery-preflight-host$(HOST_EXE)
 	$<
-build/tests/battery-preflight-host$(HOST_EXE): tools/test_battery_preflight.c kernel/src/drivers/laptop_probe.c kernel/include/srvros/laptop_probe.h $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/battery-preflight-host$(HOST_EXE): tools/test_battery_preflight.c kernel/src/drivers/laptop_probe.c kernel/include/srvros/laptop_probe.h kernel/include/srvros/display_profile.h $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include tools/test_battery_preflight.c -o $@
 

@@ -7,6 +7,7 @@
 #include <srvros/desktop_wallpaper.h>
 #include <srvros/desktop_apps.h>
 #include "scene.h"
+#include <srvros/brightness_keys.h>
 #include "presentation.h"
 #include "clipboard.h"
 #include "menus.h"
@@ -272,6 +273,7 @@ struct session {
     unsigned child_mode[DESKD_WINDOWS],child_reply_blocked[DESKD_WINDOWS];
     unsigned child_cooperative_close[DESKD_WINDOWS];
     struct desk_packet child_reply[DESKD_WINDOWS];
+    bool light_trial,light_keys,power_trial,sensor_trial,keyboard_light_trial,range_trial,keyboard_range,audio_trial,speaker_keys;
     int child_apps[DESKD_WINDOWS],exiting,ram_text,session_child,end_action,end_committed,poweroff_available,account_session;
     int parked,park_requested;
     unsigned idle_lock_minutes;
@@ -968,7 +970,7 @@ static int spawn_app_request_with_fallback(struct session *s,int application,con
         long pid=desktop_launch_application(NULL,&application,path?path:"",bundle,&s->profile);
         s->last_launch_pid=pid>0?(uint64_t)pid:0;
         desk_log("desktop-launch: app=%d pid=%lld exec_us=%llu\n",application,(long long)pid,(unsigned long long)((uint64_t)srv_monotonic_us()-began));
-        if(pid>0) { (*session_children(s,i))=pid;(*session_child_apps(s,i))=application;s->scene.notice[0]=0; }
+        if(pid>0) { (*session_children(s,i))=pid;(*session_child_apps(s,i))=application;if(!s->light_trial) s->scene.notice[0]=0; }
         else { launch_failed(s,application,pid);resource_trace(s,"process-launch"); }
         desk_damage_add(&s->damage,(struct desk_rect){0,s->damage.height-96,s->damage.width,96});
         return pid>0?0:-1;
@@ -1009,7 +1011,7 @@ static void lifecycle_poll(struct session *s) {
             s->launch_started++;
             *session_children(s,j->child_slot)=(uint64_t)j->pid;
             if(s->session_child && s->exiting)*session_child_cooperative(s,j->child_slot)=1;
-            *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;s->scene.notice[0]=0;
+            *session_child_apps(s,j->child_slot)=j->application;s->last_launch_pid=j->pid;if(!s->light_trial) s->scene.notice[0]=0;
         } else if(j->document_fallback && j->pid==SRV_ERR_INVAL && !s->exiting) {
             char path[SRV_BUNDLE_PATH];strcpy(path,j->path);
             unsigned fallback=j->document_fallback;
@@ -1433,6 +1435,11 @@ static void global_menu_rebuild(struct session *s) {
         if(s->account_session && id==GLOBAL_SWITCH_PROFILE)continue;
         if(!s->account_session && (id==GLOBAL_SWITCH_USER || id==GLOBAL_LOCK_SCREEN))continue;
         items[count]=system_items[n];
+        if(s->light_keys && id==GLOBAL_HELP)items[count].shortcut[0]=0;
+        if(s->light_trial && id==GLOBAL_EXIT) {
+            strcpy(items[count].label,"Finish trial and save");
+            strcpy(items[count].shortcut,s->audio_trial?"F9":"F12");
+        }
         if(s->account_session && (id==GLOBAL_RESTART || id==GLOBAL_SHUTDOWN) &&
             srv_session_scope(SRV_SCOPE_DESKTOP_OTHERS,0,NULL)>0) {
             items[count].flags|=DESK_MENU_DISABLED;
@@ -1518,6 +1525,7 @@ static void sound_action(struct session *s,uint32_t id) {
     if(id==GLOBAL_SOUND_DOWN)volume=volume>=10?volume-10:0;
     else if(id==GLOBAL_SOUND_UP)volume=volume<=90?volume+10:100;
     else volume=volume?0:(s->sound_last_volume?s->sound_last_volume:25);
+    if((s->audio_trial || s->speaker_keys) && volume>25) volume=25;
     if(volume!=audio.volume) {
         int result=gui_audio(SRV_AUDIO_VOLUME,volume,&audio);
         desk_log("deskd: bar volume=%u result=%d\n",volume,result);
@@ -2338,10 +2346,21 @@ static void incoming(struct session *s,uint64_t pid,struct desk_packet *p) {
     }
     if(p->type==DESK_BRIGHTNESS) {
         int result=-1;
-        if(p->serial && s->scene.apps && w->application==DESK_APP_SETTINGS &&
-           (!p->value || (s->scene.focus==i && p->value>=5 && p->value<=100)))
-            result=gui_brightness(p->value);
         c->brightness_reply=desk_packet_new(DESK_BRIGHTNESS);
+        if(p->serial && s->scene.apps && w->application==DESK_APP_SETTINGS) {
+            bool focus=s->scene.focus==i;
+            if(!p->value || (!p->width && focus && p->value>=5 && p->value<=100))
+                result=gui_brightness(p->value);
+            /* Width encodes the keyboard command plus one. Zero queries.
+             * Height advertises available, awaiting baseline or unavailable. */
+            if(s->keyboard_range) {
+                if(p->width && p->width<=256 && focus && !p->value)
+                    gui_brightness(SRV_LIGHT_KBD_SET+p->width-1);
+                int level=gui_brightness(SRV_LIGHT_KBD_QUERY);
+                c->brightness_reply.height=level==-1?3:level==-2 && s->range_trial?2:1;
+                c->brightness_reply.width=level>=0?(unsigned)level+1:0;
+            }
+        }
         c->brightness_reply.serial=p->serial;c->brightness_reply.value=(uint32_t)result;
         if(p->value) desk_log("deskd: brightness requested=%u result=%d\n",p->value,result);
         return;
@@ -2804,7 +2823,7 @@ static void sound_open(struct session *s,int keyboard) {
     struct desk_menu_item items[]={
         {GLOBAL_SOUND_LEVEL,DESK_MENU_DISABLED,"Sound unavailable",""},
         {GLOBAL_SOUND_DOWN,locked | (audio.volume==0?DESK_MENU_DISABLED:0),"Volume down",""},
-        {GLOBAL_SOUND_UP,locked | (audio.volume==100?DESK_MENU_DISABLED:0),"Volume up",""},
+        {GLOBAL_SOUND_UP,locked | (audio.volume>=((s->audio_trial || s->speaker_keys)?25u:100u)?DESK_MENU_DISABLED:0),"Volume up",""},
         {GLOBAL_SOUND_MUTE,locked,"Mute",""},
         {0,DESK_MENU_SEPARATOR,"",""},
         {GLOBAL_SOUND_SPEAKERS,locked | (audio.output==SRV_AUDIO_SPEAKERS?DESK_MENU_CHECKED:0),"Speakers",""},
@@ -2813,6 +2832,7 @@ static void sound_open(struct session *s,int keyboard) {
     };
     if(available)snprintf(items[0].label,sizeof(items[0].label),"Volume %u%%%s",audio.volume,
         audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY?" (playback active)":"");
+    if(s->speaker_keys && !available && audio.headphone_present)strcpy(items[0].label,"Unplug headphones");
     if(available && !audio.volume)strcpy(items[3].label,"Unmute");
     unsigned count=sizeof(items)/sizeof(*items);
     if(!(audio.capabilities&SRV_AUDIO_CAP_HEADPHONES))count--;
@@ -3077,6 +3097,8 @@ int main(int argc,char **argv) {
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
+    struct desktop_scroll_trial scroll_trial={0};
+    int air62_taps=argc==2 && strcmp(argv[1],"--air62-tap-test")==0;
     int tap_typing=argc==2 && strcmp(argv[1],"--tap-typing-test")==0;
     int io_mode=argc==3 && strcmp(argv[1],"--io-test")==0 && desk_trial_run_valid(argv[2]);
     if((wifi_trial || wifi_managed_trial || battery_work || battery_guided || idle_capture || coexist || control_capture) && !explicit_scale && scale==1) {
@@ -3124,15 +3146,32 @@ int main(int argc,char **argv) {
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_TODAY,DESK_CONTROL_BUTTON,&s.scene.calendar_today,"Today");
     desk_ui_add(&s.scene.calendar_ui,CALENDAR_CLOSE,DESK_CONTROL_BUTTON,&s.scene.calendar_close,"Close");
     desk_ui_window_focus(&s.scene.calendar_ui,0);
+    long light_mode=apps?gui_brightness(SRV_LIGHT_ACTIVE):0;
+    s.audio_trial=ordinary_desktop && light_mode==SRV_LIGHT_AUDIO_TRIAL;
+    s.speaker_keys=ordinary_desktop && light_mode==SRV_LIGHT_DESKTOP && bar_audio.codec_vendor==0x10134208 &&
+        bar_audio.codec_subsystem==0x106b7200 && !(bar_audio.capabilities&SRV_AUDIO_CAP_HEADPHONES);
+    if(s.speaker_keys) s.scene.sound_visible=true;
+    s.range_trial=s.audio_trial || (ordinary_desktop && light_mode==SRV_LIGHT_RANGE_TRIAL);
+    s.keyboard_range=s.range_trial || light_mode==SRV_LIGHT_DESKTOP;
+    s.keyboard_light_trial=s.range_trial || (ordinary_desktop && light_mode==SRV_LIGHT_KEYBOARD_TRIAL);
+    s.sensor_trial=s.keyboard_light_trial || (ordinary_desktop && light_mode==SRV_LIGHT_SENSOR_TRIAL);
+    s.power_trial=s.sensor_trial || (ordinary_desktop && light_mode==SRV_LIGHT_POWER_TRIAL);
+    s.light_trial=s.power_trial || (ordinary_desktop && light_mode==SRV_LIGHT_TRIAL);
+    s.light_keys=s.light_trial || light_mode==SRV_LIGHT_DESKTOP;
     if((apps || coexist_text) && gui_keyboard_mode(1)!=0) { gfx_console_mute(0);return 1; }
     if(cache_init(&s)!=0) { gfx_console_mute(0); desk_pixels_free(pixels,width*scale,height*scale); return 1; }
-    s.scene.trackpad_trial=tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
+    s.scene.trackpad_trial=air62_taps?6:argc==2 && strcmp(argv[1],"--scroll-test")==0?5:tap_typing?4:io_mode?3:argc==2 && strcmp(argv[1],"--gesture-test")==0?2:
         (argc==2 && strcmp(argv[1],"--trackpad-test")==0);
-    if(tap_typing) {
-        if(gui_pointer_config(3,SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING)!=0) {
+    if(tap_typing || air62_taps) {
+        unsigned options=SRV_POINTER_TAPS|SRV_POINTER_DISABLE_WHILE_TYPING;
+        if(air62_taps) {
+            options|=SRV_POINTER_ACCELERATION;
+            desktop_scroll_feedback(&s.scene,&scroll_trial,0,0);
+        }
+        if(gui_pointer_config(air62_taps?4:3,options)!=0) {
             gfx_console_mute(0);desk_pixels_free(pixels,width*scale,height*scale);return 1;
         }
-        desk_log("deskd: tap/typing options=14\n");
+        desk_log("deskd: tap/typing options=%u\n",options);
     }
     desk_damage_init(&s.damage,width,height);
     char account_preferences[160];
@@ -3149,6 +3188,7 @@ int main(int argc,char **argv) {
         else if(account_home && desktop_account_portable_path(portable_path,sizeof(portable_path),account_home))
             desktop_preferences_init_account_profile(&s.preferences,machine_path,portable_path);
         else desktop_preferences_init_path(&s.preferences,machine_path);
+        desktop_preferences_pointer_defaults(&s.preferences,gui_pointer_config(0,0));
         preferences_changed(&s);
     }
     battery_update(&s,1);
@@ -3192,6 +3232,15 @@ int main(int argc,char **argv) {
     else if(ehci_wifi_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Wi-Fi trial.txt");
     else if(ehci_ethernet_trial) spawn_app(&s,DESK_APP_TEXT,"/fat/share/Ethernet trial.txt");
     else if(ehci_trial) spawn_app(&s,DESK_APP_TEXT,ehci_file_trial?argv[2]:"/fat/share/Trackpad trial.txt");
+    else if(s.light_trial) {
+        s.scene.automatic_test=1;
+        strcpy(s.scene.notice,s.audio_trial?"F8 Test    F10 Mute    F11/F12 Volume    F9 Finish":s.keyboard_light_trial?"Keyboard light    F5 off first    F6 up    F5 down    F12 finish":
+            "F1 dim    F2 brighten    F12 finish trial and save report");
+        spawn_app(&s,DESK_APP_TEXT,s.audio_trial?"/fat/share/help/audio62.txt":s.range_trial?"/fat/share/help/range62.txt":s.keyboard_light_trial?"/fat/share/help/keys62.txt":s.sensor_trial?"/fat/share/help/sense62.txt":s.power_trial?"/fat/share/help/power62.txt":"/fat/share/help/light62.txt");
+    }
+    else if(apps_trace && ordinary_desktop && !account_home && !profile_home &&
+            !access("/fat/share/help/air62.txt",R_OK))
+        spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/air62.txt");
     else if(apps) spawn_app(&s,hardware_trial?DESK_APP_HELP:DESK_APP_TEXT,hardware_trial?"laptop-trial":"");else spawn_client(&s);
     if (io_mode) spawn_client(&s); /* Load both studies before storage starts. */
     if(battery_work)strcpy(s.scene.notice,"5-minute test: type, save NEW file, reopen, use Files. Keep AC/USB connected.");
@@ -3766,6 +3815,78 @@ int main(int argc,char **argv) {
             if(key.flags&SRV_KEY_DOWN_EVENT)last_activity=loop_now;
             if((battery_work || (audio_io_attended && audio_io_pid)) && (key.flags&SRV_KEY_DOWN_EVENT) && !(key.flags&SRV_KEY_REPEAT))work_keys++;
             s.modifiers=key.flags&SRV_KEY_CANCEL?0:key.modifiers;
+            if(((s.audio_trial && key.usage>=SRV_KEY_F8) || (s.speaker_keys && key.usage>=SRV_KEY_F10)) &&
+               key.usage<=SRV_KEY_F12 &&
+               !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT))) {
+                if(!(key.flags&SRV_KEY_DOWN_EVENT) || (key.flags&(SRV_KEY_CANCEL|SRV_KEY_REPEAT)) || s.exiting) continue;
+                if(key.usage==SRV_KEY_F9) {
+                    desk_log("air62-light: finish requested\n");
+                    global_menu_action(&s,GLOBAL_EXIT);break;
+                }
+                struct srv_audio_status audio={0};
+                unsigned fn=key.usage-SRV_KEY_F8+8;
+                if(!sound_query(&audio)) strcpy(s.scene.notice,s.audio_trial?"Audio unavailable    F9 finish":
+                    audio.headphone_present?"Unplug headphones to use speakers":"Speakers unavailable");
+                else if(audio.pending || (audio.capabilities&SRV_AUDIO_CAP_PCM_BUSY))
+                    strcpy(s.scene.notice,"Audio busy    Try again");
+                else {
+                    unsigned level=audio.volume;
+                    if(level) s.sound_last_volume=level;
+                    if(fn==10) level=level?0:(s.sound_last_volume?s.sound_last_volume:10);
+                    if(fn==11) level=level>5?level-5:0;
+                    if(fn==12) level=level<20?level+5:25;
+                    int result=gui_audio(fn==8?SRV_AUDIO_TEST:SRV_AUDIO_VOLUME,fn==8?0:level,&audio);
+                    desk_log("air62-audio: F%u volume=%u result=%d\n",fn,level,result);
+                    if(result) strcpy(s.scene.notice,"Audio request failed");
+                    else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s %u%%%s",
+                        audio.output?"Headphones":"Speakers",fn==8?"Test":"Volume",level,s.audio_trial?"    F9 finish":"");
+                }
+                desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
+                continue;
+            }
+            if(s.light_keys && !(key.flags&SRV_KEY_CANCEL) &&
+               !(key.modifiers&(SRV_KEY_CTRL|SRV_KEY_ALT|SRV_KEY_META|SRV_KEY_SHIFT)) &&
+               (key.usage==SRV_KEY_F1 || key.usage==SRV_KEY_F2 || (s.light_trial && !s.audio_trial && key.usage==SRV_KEY_F12) ||
+                ((s.sensor_trial || s.keyboard_range) && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6)))) {
+                bool repeating_light=s.keyboard_range && (key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6);
+                if(!(key.flags&SRV_KEY_DOWN_EVENT) || ((key.flags&SRV_KEY_REPEAT) && !repeating_light) || s.exiting) continue;
+                if(key.usage==SRV_KEY_F12) {
+                    desk_log("air62-light: finish requested\n");
+                    global_menu_action(&s,GLOBAL_EXIT);break;
+                }
+                if(key.usage==SRV_KEY_F5 || key.usage==SRV_KEY_F6) {
+                    bool down=key.usage==SRV_KEY_F5;
+                    int level=gui_brightness(down?SRV_LIGHT_KBD_DIM:SRV_LIGHT_KBD_RAISE);
+                    if(s.keyboard_light_trial || s.keyboard_range) {
+                        const char *key_name=down?"F5":"F6";
+                        desk_log("air62-keys: received %s result=%d\n",key_name,level);
+                        if(s.keyboard_range && level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
+                            "%s    Keyboard brightness %d%%",key_name,(level*100+127)/255);
+                        else if(level>=0) snprintf(s.scene.notice,sizeof(s.scene.notice),
+                            "%s    Keyboard light requested %d / 255    Check keys",key_name,level);
+                        else snprintf(s.scene.notice,sizeof(s.scene.notice),"%s    %s",key_name,
+                            level==-3?"Press F5 first with the keyboard dark":
+                            level==-2?"Busy, try again in two seconds":
+                            level==-4?"Keyboard light limit reached":"Keyboard light unavailable");
+                        desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
+                    } else if(level==0) {
+                        desk_log("air62-sensors: received %s\n",down?"F5":"F6");
+                        snprintf(s.scene.notice,sizeof(s.scene.notice),
+                            "%s received    Keyboard light unchanged    F12 finish and save",down?"F5":"F6");
+                        desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
+                    }
+                    continue;
+                }
+                bool dim=key.usage==SRV_KEY_F1;
+                int percent=gui_brightness(dim?SRV_LIGHT_DIM:SRV_LIGHT_RAISE);
+                desk_log("air62-light: key=%s percent=%d\n",dim?"F1":"F2",percent);
+                if(percent<0) snprintf(s.scene.notice,sizeof(s.scene.notice),
+                    "%s received    Brightness unavailable%s",dim?"F1":"F2",s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
+                else snprintf(s.scene.notice,sizeof(s.scene.notice),
+                    "%s    Brightness %d%%%s",dim?"F1":"F2",percent,s.audio_trial?"    F9 finish and save":s.light_trial?"    F12 finish and save":"");
+                desk_damage_add(&s.damage,(struct desk_rect){0,height-120,width,64});
+                continue;
+            }
             /* The attended Pro trial can mark a perceived drop before
              * re-grabbing. Leave the current capture and Text untouched. */
             if(pro81_present && key.usage==SRV_KEY_SPACE && !(key.flags&SRV_KEY_CANCEL) &&
@@ -3955,6 +4076,15 @@ int main(int argc,char **argv) {
                 cursor_damage(&s);
             }
             if (s.trace && !apps) desk_log("deskd: pointer x=%d y=%d buttons=%u\n",x,y,(unsigned)e.buttons);
+            bool secondary=air62_taps && (e.buttons&MOUSE_RIGHT) && !(buttons&MOUSE_RIGHT) && !(e.flags&MOUSE_CANCEL);
+            if(air62_taps && (e.wheel_y || secondary)) {
+                desktop_scroll_feedback(&s.scene,&scroll_trial,e.wheel_y,secondary);
+                desk_damage_add(&s.damage,(struct desk_rect){0,height-40,width,40});
+                if(secondary) {
+                    desk_log("deskd: secondary click %u\n",scroll_trial.secondary);
+                    s.context_down=1;
+                }
+            }
             if(s.context_down) {
                 if(!e.buttons || (e.flags&MOUSE_CANCEL)) { s.context_down=0;s.pointer_blocked=0; }
                 buttons=s.pointer_buttons=e.buttons;continue;

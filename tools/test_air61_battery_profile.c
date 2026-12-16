@@ -36,12 +36,21 @@ int main(int argc,char **argv){
   assert(!battery_platform_memory((void *)(HPTC_VA+0x404),bits,false,&value));
  assert(!battery_platform_io_map(0x800,0x400));uint32_t v=8;
  assert(!battery_platform_io(0xb90,8,true,&v));assert(!battery_platform_io(0xa74,8,false,&v));
- if(argc==2){
+ bool air62 = argc==3 && !strcmp(argv[2],"air62");
+ assert(argc==1 || argc==2 || air62);
+ if(argc==2 || air62){
   for(unsigned i=0;i<8;i++){
    char name[16];snprintf(name,sizeof(name),"SSDT%u",i+1);size_t n;blobs[i]=load(argv[1],name,&n);
    memcpy(captured[i].signature,"SSDT",4);captured[i].length=n;captured[i].physical_address=(uintptr_t)blobs[i];
   }
-  count=8;assert(aml_tables_match());
+  count=8;
+  if(air62) {
+   assert(!aml_tables_match());
+   for(unsigned i=0;i<8;i++)free(blobs[i]);
+   puts("air61-battery-profile: PASS Air6,2 SSDT set refused");
+   return 0;
+  }
+  assert(aml_tables_match());
   for(unsigned i=0;i<8;i++){blobs[i][10]^=1;assert(!aml_tables_match());blobs[i][10]^=1;}
   count=7;assert(!aml_tables_match());count=8;
   uint64_t original=captured[7].physical_address;captured[7]=captured[6];assert(!aml_tables_match());captured[7].physical_address=original;

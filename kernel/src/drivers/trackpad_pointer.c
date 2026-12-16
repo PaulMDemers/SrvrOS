@@ -197,6 +197,33 @@ static int tap_distance(const struct trackpad_pointer *s,unsigned old,
     const struct apple_trackpad_frame *f,unsigned next) {
     return distance(f->contacts[next].x-s->tap_x[old],f->contacts[next].y-s->tap_y[old]);
 }
+/* Air6,2 two-finger tap arbitration. Require two successive samples of shared
+ * vertical travel. Keep the settling allowance for isolated jitter, a
+ * single sliding contact, pinches and opposing motion. Contact indices
+ * here follow the tap anchors even when the report slots exchange. */
+static bool vertical_stroke(struct trackpad_pointer *s,const struct apple_trackpad_frame *f,
+    unsigned order,struct trackpad_motion *out) {
+    int dy[2],direction=0;
+    bool moving=true;
+    for(unsigned i=0;i<2;i++) {
+        const struct apple_trackpad_contact *c=&f->contacts[i^order];
+        int dx=c->x-s->tap_x[i],prev=s->prior_travel_y[i];
+        dy[i]=c->y-s->tap_y[i];
+        s->prior_travel_y[i]=dy[i];
+        if(!i) direction=dy[i]<0?-1:1;
+        int travel=dy[i]*direction;
+        if(travel<64 || travel>2048 || prev*direction<16 ||
+           (dy[i]-prev)*direction<16 || distance(dx,0)>=travel) moving=false;
+    }
+    if(!moving) return false;
+    /* The candidate withheld the earlier wheel samples. Emit its net Y
+     * once, then let normal scrolling own all movement until full lift. */
+    int sum=dy[0]+dy[1];
+    out->wheel_y=sum/32;
+    s->remainder_y=-(sum%32);
+    out->vertical_commit=true;
+    return true;
+}
 static void tap_policy(struct trackpad_pointer *s,const struct apple_trackpad_frame *f,
     bool enabled,uint64_t now,unsigned options,struct trackpad_motion *out) {
     options &= SRV_POINTER_TAPS;
@@ -227,6 +254,7 @@ static void tap_policy(struct trackpad_pointer *s,const struct apple_trackpad_fr
         if(s->tap_armed && now-s->tap_start_us<TAP_MIN_US) tap_reject(s,TAP_REJECT_SHORT,now,0);
         s->tap_armed=s->tap_inhibit=s->tap_releasing=false;
     } else if(!previous && !s->tap_inhibit) {
+        s->prior_travel_y[0]=s->prior_travel_y[1]=0;
         s->tap_armed=true;s->tap_releasing=false;s->tap_peak=f->count;s->tap_start_us=now;
         for(unsigned i=0;i<f->count;i++) { s->tap_x[i]=f->contacts[i].x;s->tap_y[i]=f->contacts[i].y; }
     } else if(s->tap_armed) {
@@ -242,7 +270,9 @@ static void tap_policy(struct trackpad_pointer *s,const struct apple_trackpad_fr
             unsigned order=tap_distance(s,0,f,1)+tap_distance(s,1,f,0)<
                 tap_distance(s,0,f,0)+tap_distance(s,1,f,1);
             int a=tap_distance(s,0,f,order),b=tap_distance(s,1,f,1-order);
-            if(a>slop || b>slop) tap_reject(s,TAP_REJECT_MOVEMENT,now,a>b?a:b);
+            bool scroll=s->vertical_study && (options&SRV_POINTER_TWO_FINGER_TAP) &&
+                vertical_stroke(s,f,order,out);
+            if(scroll || a>slop || b>slop) tap_reject(s,TAP_REJECT_MOVEMENT,now,a>b?a:b);
         } else {
             unsigned old=previous==2 && tap_distance(s,1,f,0)<tap_distance(s,0,f,0);
             if(tap_distance(s,old,f,0)>slop) tap_reject(s,TAP_REJECT_MOVEMENT,now,tap_distance(s,old,f,0));
