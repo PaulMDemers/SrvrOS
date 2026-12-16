@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 bool workspace_log_start(void);
+bool workspace_log_start_pro121_events(void);
 /* Only routine background snapshots can wait. The predicate has static
  * lifetime, reads cached state and must never block or initiate I/O. */
 bool workspace_log_start_home(bool (*recent_frame)(void));

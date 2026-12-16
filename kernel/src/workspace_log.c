@@ -26,6 +26,7 @@ static uint64_t snapshot_limit=BOOTLOG_DEFAULT_CAPACITY;
 static uint64_t wifi_replug_saved_prefix;
 static bool enabled,started,busy,healthy;
 static unsigned checkpoint;
+static bool log_pro121_idle;
 static bool retain_checkpoints,wifi_capture_parked,allow_extended_wrap;
 static bool ecam_saved,window_saved;
 static unsigned stolen_progress_saves;
@@ -166,6 +167,16 @@ static void device_checkpoint(void) {
         console_printf("workspace-devices: power_state=%u flags=%u energy_shift=%u package_mw=%u active_mhz=%u nominal_mhz=%u package_uj=%u sample_us=%u interval_us=%u samples=%u rejected=%u energy=%u aperf=%u mperf=%u monotonic_us=%u\n",
             (uint64_t)power.state,(uint64_t)power.flags,(uint64_t)power.energy_shift,power.package_mw,power.active_mhz,(uint64_t)power.nominal_mhz,
             power.package_uj,power.sampled_us,power.interval_us,power.samples,power.rejected,power.raw.energy,power.raw.aperf,power.raw.mperf,sampled);
+        /* Carry cumulative counters across checkpoint intervals, using the
+         * same cached sample as RAPL. The first baseline has valid=0. */
+        const struct power_idle_snapshot *idle=&power.idle;
+        if(log_pro121_idle && power.state==POWER_ACTIVE && idle->supported==POWER_IDLE_BROADWELL_MASK) {
+            const uint64_t *t=idle->raw.ticks;
+            console_printf("workspace-idle: sample_us=%u valid=%u rejected=%u tsc_begin=%u tsc_end=%u "
+                "core_c3=%u core_c6=%u core_c7=%u pkg_c2=%u pkg_c3=%u pkg_c6=%u pkg_c7=%u\n",
+                idle->raw.us,(uint64_t)idle->valid,idle->rejected,idle->raw.tsc_begin,idle->raw.tsc_end,
+                t[0],t[1],t[2],t[3],t[4],t[5],t[6]);
+        }
     }
 }
 /* Report a completed operation before taking the NEXT snapshot. Its own save
@@ -443,12 +454,13 @@ static void worker(void *arg) {
         periodic_attempt();
     }
 }
-static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void)) {
+static bool start_session(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void),bool pro121_idle) {
     if(enabled || busy || wifi_capture_parked || !workspace_active()) return false;
     if(limit>SRVROS_BOOTLOG_CAPACITY && !bootlog_extend_capture_to(limit)) {
         console_write("workspace-log: REFUSED extended capture prefix lost\n");
         return false;
     }
+    log_pro121_idle=pro121_idle;
     snapshot_limit=limit;
     allow_extended_wrap=rolling;
     wifi_replug_saved_prefix=0;
@@ -486,6 +498,12 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
     enabled=started;due=periodic_deadline(capture_start,timer_ticks());scheduler_wake_all(&wake);
     if(!started) console_write("workspace-log: worker unavailable; boot/exit snapshots only\n");
     return started;
+}
+static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void)) {
+    return start_session(limit,retain,rolling,recent_frame,false);
+}
+bool workspace_log_start_pro121_events(void) {
+    return start_session(SRVROS_BOOTLOG_CAPACITY,false,false,NULL,true);
 }
 bool workspace_log_start(void) { return start(SRVROS_BOOTLOG_CAPACITY,false,false,NULL); }
 bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false,NULL); }

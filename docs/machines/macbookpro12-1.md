@@ -1838,3 +1838,30 @@ logs matched. The later snapshots had rolled past the boot inventory.
 The original desktop had 6055 quiet sleeps out of 8916. In the interval
 from 63.22 to 73.22 seconds bootstrap recorded 1000 timer wakeups.
 The event-driven release 0b8effc6810fec23 still awaits a native boot.
+
+### Event desktop idle investigation
+
+The attended 0b8effc6810fec23 run returned with responsive input, 228 ready
+events, 456 timeouts and zero wait errors. The next local scope is the
+Pro12,1 events desktop and its workspace diagnostics only. Pair the existing
+read-only Broadwell samples with scheduler and energy checkpoints. Keep the
+matched apps, HLT policy, USB schedule, inherited SSD reservations and BCM43602
+fence unchanged. This work does not depend on the other machines' display or
+network trials.
+
+Run `python3 tools/pro121_residency.py SESSION_DIRECTORY` on the four
+collected logs from a single verified boot. Use `--legacy` only for records
+predating workspace-idle. Duplicate rolling checkpoints collapse by timestamp.
+Package watts use wrapped 32-bit energy deltas over the power sample interval.
+Active MHz is the CPU0 APERF/MPERF ratio times nominal MHz. Hardware residency
+uses the outer TSC brackets, separately for the CPU0 core (C3/C6/C7) and
+package (C2/C3/C6/C7). Unaccounted time cannot identify C0 or C1. Scheduler
+idle ticks cover checkpoint times, which can differ slightly from sample times.
+
+The 0b8effc6810fec23 return from 12.88 to 42.88 seconds showed 99.3%
+scheduler idle in each window, 6.046, 6.042 and 6.041 W package power and
+61–62 °C. The earlier dffdd0db44fb0b48 return at 63.22–73.22 seconds
+showed 99.2%, 5.863 W and 56–57 °C. Different temperatures and workloads
+preclude attributing a power change to event waiting. Neither run has
+periodic hardware residency evidence. For the next trial keep AC, brightness
+and USB topology fixed and leave Help untouched for 40 seconds.

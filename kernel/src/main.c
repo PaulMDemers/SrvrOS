@@ -4305,7 +4305,9 @@ void kmain(void) {
         } else {
             console_write("desktop-trial: opening the native desktop checklist; no timed exit.\n");
             console_printf("desktop-trial: boot options=%s\n",cmdline);
-            if(!workspace_log_start()) {
+            bool event_trial=pro121_power && pro121_keys &&
+                cmdline_has_token(cmdline,"srvros.pro121-wait=events");
+            if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start())) {
                 console_write("desktop-trial: NOT STARTED; diagnostics unavailable. Archive old logs in Ubuntu and retry.\n");
                 bool unmounted=workspace_unmount();
                 console_printf("desktop-trial: USB unmounted=%s\n",unmounted?"yes":"NO");
@@ -4316,8 +4318,6 @@ void kmain(void) {
                 bool network_trial=cmdline_has_token(cmdline,"srvros.usb-network=ecm") &&
                     !cmdline_has_token(cmdline,"srvros.desktop-check=devices");
                 bool scaled=cmdline_has_token(cmdline,"srvros.desktop-scale=2");
-                bool event_trial=pro121_power && pro121_keys &&
-                    cmdline_has_token(cmdline,"srvros.pro121-wait=events");
                 if(pro121_controls) xhci_pro121_poll_audit(true);
                 bool exited = process_run_elf_args("/fat/bin/deskd", network_trial ?
                     (scaled?"--network-trial --scale=2":"--network-trial") :
