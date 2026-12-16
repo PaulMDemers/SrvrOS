@@ -2921,3 +2921,23 @@ The screenshot displayed AC · 86% for the model. The final log retained
 the hold, monitor, client and logger lifecycle. Profile and query refusals
 retired cleanly. An uncertain acknowledgement halted without releasing the
 mounted volume. Native results remain pending.
+
+### Continuous Home capture passed on AC, December 16
+
+Release `35ca009417090890` from `8d0fb7376` recorded one session,
+`session-000662c5b462ee4d-00`. Text stayed open through 180.057 seconds
+of idle desktop monitoring. The battery service reached generation 68
+with 68 attempts, zero rejected readings, 1,019 host events and no alarms.
+All 69 active SCI deliveries were handled. The 1366×768 screenshot shows
+`AC · 97%` in the menu bar. Ubuntu reported AC, zero current and
+3,767 of 3,921 mAh learned full capacity before and after the trial.
+
+The client lifetime drained, the worker retired with zero errors and
+denials, and the logger stopped before the workspace hold was released.
+All four snapshots and the screenshot replayed against the archived
+hashes. The exit log retained 151,381 bytes. All 193 prior files were
+unchanged. Offline checks passed for 301 files and 510 clusters. The
+service verified Ubuntu as default, recovery intact and no request armed.
+
+This accepts the timed idle session on AC. Next verify the Home indicator
+during unplug, discharge and reconnect before enabling ordinary startup.
