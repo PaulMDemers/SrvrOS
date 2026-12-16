@@ -11,13 +11,15 @@ from test_pro112_cache import pro_fixture
 class ProAlias(unittest.TestCase):
     def test_pro_pin_and_exact_passes(self):
         text, pin = pro_fixture()
-        air, _ = fixture_alias()
-        data = air[air.index('hsw-alias:'):]
+        air, _ = fixture_alias(dense=True)
+        data = air[air.index('hsw-alias:'):].replace('data_cap=4096','data_cap=16384')
         prep = ('hsw-alias-preparation: v=1 reads=2048 pages=4 begin=5100 end=5200 '
                 'table_cap=64 entry_cap=32768 limit_us=100000 shared_deadline=1 pte_writes=0 retries=0\n')
         full = text+prep+data+pro.DONE+'\n'
         with patch('pro112_binding.PIN', pin):
             proof = pro.census(full)
+            self.assertGreater(proof['raw_encoded_bytes_per_pass'], 13*1024)
+            self.assertIsNone(pro.alias.alias_result(air))
             cpu = pro.cache_proof(full)['cpu_samples'][0]
             hits = pro.inspect_graph(proof, cpu)['drhd_aliases']
             self.assertEqual(hits['0xfed90000'][0]['virtual'], '0xffff8000fed90000')
@@ -25,6 +27,9 @@ class ProAlias(unittest.TestCase):
             self.assertFalse(proof['native_mapping_authorized'])
             for bad in (air+prep+pro.DONE+'\n', full.replace(prep, ''), full+pro.DONE+'\n',
                         full.replace('phase=1 chunk=0','phase=0 chunk=0'),
+                        full.replace('chunk=26 ', 'chunk=32 '),
+                        full.replace('chunk=26 ', 'chunk=026 '),
+                        full.replace('data_cap=16384','data_cap=4096'),
                         full.replace('complete=1','complete=0'), full.replace('vt_d_reads=0','vt_d_reads=1')):
                 with self.assertRaises(ValueError):
                     pro.census(bad)

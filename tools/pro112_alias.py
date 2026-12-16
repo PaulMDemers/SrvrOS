@@ -18,7 +18,7 @@ def census(text):
     require([x for x in text.splitlines() if x.startswith('pro112-alias:')] == [DONE],
             'missing, mixed or refused Pro census')
     require('hsw-alias-epoch:' not in text, 'mixed epochs')
-    result = alias._parse(text, context=cache_proof,
+    result = alias._parse(text, context=cache_proof, data_cap=16384,
                           firmware=lambda t: firmware(t, completion=CACHE_DONE))
     require(result and result['status'] == 'OBSERVED_MANAGED_ROOT_CONTEXT'
             and result['preparation'], 'incomplete root census')
@@ -88,6 +88,7 @@ def verify(folder):
     require(leaf == model_leaf(second, CANDIDATE_LEAF), 'cache policy changed')
     return dict(session=folder.name, scope='post-PCI sole managed kernel root',
                 tables=proof['pages'], reads_per_pass=proof['reads_per_pass'],
+                encoded_bytes_per_pass=proof['raw_encoded_bytes_per_pass'],
                 elapsed_us=proof['end_us']-proof['begin_us'], identical_passes=True,
                 ecam_large_pages=78, gpu_unit_gap=gap, prospective_gpu_leaf=leaf,
                 **graph, vt_d_reads=0, translation_observed=False, ownership=False,

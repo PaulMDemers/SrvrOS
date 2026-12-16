@@ -656,6 +656,24 @@ An empty list covers only that managed root at capture time. The
 prospective uncached leaf is a model, not a device mapping. A separate
 zero-load mapping and retirement trial must precede VT-d register reads.
 
+**First native census refused.** Release `709808e64118a472` from
+`f5d349aa2`, session `session-000662c53ccab2c7-00`, prepared 41 tables
+(20,992 entries) in 12,881 µs. Pass one filled 4,096 encoded bytes
+while encoding table 40 after 20,480 reads. Pass two never started.
+No alias conclusion follows from the partial count. No VT-d reads
+or GPU writes occurred. All five logs matched archived copies.
+Exit was verified, 831 shadow frames had zero faults and 5,175 pages
+were released cleanly. Recovery was verified, USB clean, Ubuntu first
+and no one-shot boot pending. Archive replay retained the refusal.
+
+**Retry scope.** Keep the same base and companion pins after reviewing
+main through `fef6d69cf`. The private Pro census now allows 16 KiB per
+encoded pass (32 chunks). Air retains 4 KiB. The time, RAM source, table
+and read bounds and exact two-pass comparison are unchanged. A synthetic
+41-table case reproduces the old cutoff and passes with the Pro budget.
+An instrumented host adapter with the local DMAR pin and synthetic tables
+round-tripped 14,895 bytes per pass. Native completion remains pending.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

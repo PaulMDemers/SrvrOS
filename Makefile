@@ -1153,7 +1153,11 @@ build/pro112-alias/srvros.elf: $(PRO112_ALIAS_OBJ) $(filter-out build/pro112-eca
 
 .PHONY: test-pro112-alias
 test-core: test-pro112-alias
-test-pro112-alias: build/tests/pro112-alias$(HOST_EXE)
+build/tests/pro112-alias-core$(HOST_EXE): tools/test_haswell_alias_core.c kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_ALIAS -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+test-pro112-alias: build/tests/pro112-alias$(HOST_EXE) build/tests/pro112-alias-core$(HOST_EXE)
+	build/tests/pro112-alias-core$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_pro112_alias.py
 build/tests/pro112-alias$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c kernel/diagnostics/haswell_cache_context.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_alias_core.c
 	@mkdir -p $(@D)
