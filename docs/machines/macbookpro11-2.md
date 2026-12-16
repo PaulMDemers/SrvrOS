@@ -293,12 +293,22 @@ zero invalid samples and a tap rejected for a physical click. The
 trackpad reported 1,698 packets with zero errors. Known hub enumeration
 failures on ports 1 and 2 recurred. All 28 prior workspace files were
 unchanged. Both installed EFI payloads matched the independent archives.
-Ubuntu returned and both one-shot selectors were clear. The privileged
-GRUB and offline exFAT checks remain pending.
+Ubuntu returned with both one-shot selectors clear. The privileged
+check confirmed Ubuntu as default and a clean exFAT workspace.
 
 No payload writes, GPU programming or DMA handoff occurred in this test.
 Next, exercise CPU-only buffer access and verify contents across a
 longer desktop session before attempting any GPU mapping.
+
+#### CPU-only pattern trial
+
+Base `2359450c2`. Test only the private Pro11,2 build. After a fresh
+GGTT exclusion check and exact PMM claim, validate the kernel direct
+mapping before writing the reserved pages. Verify a position-dependent
+pattern across the full pitched span at launch, during desktop use and
+at exit. Quiesce the sampling worker before cleanup. Require verified
+zeroing and release before accepting the trial. No GPU publication,
+scanout changes, cache control changes or writes to the live surface.
 
 ### December 1 Wi-Fi handoff
 

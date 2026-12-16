@@ -1253,7 +1253,8 @@ static void retina_desktop_trial(const char *cmdline) {
 #endif
         bool returned = process_run_elf_args("/fat/bin/deskd", args);
 #ifdef SRVROS_PRO112_DISPLAY
-        hold_clean=pro112_hold_finish(returned);
+        /* Drain the periodic reader before clearing or releasing its RAM. */
+        hold_clean=workspace_log_quiesce(10000) && pro112_hold_finish(returned);
 #endif
         if (sound_trial) audio_print_status();
         xhci_print_input_summary();

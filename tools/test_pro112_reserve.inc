@@ -1,5 +1,14 @@
-/* Included by the private build of the PMM host harness. The fake HHDM
- * is deliberately unset: a reservation must never touch payload bytes. */
+/* PMM host harness. Guard words surround the entire pitched buffer. */
+static uint64_t pattern_fixture[PATTERN_WORDS+2];
+static unsigned mapping_failure;
+uint64_t vmm_kernel_address_space(void) { return 0x1000; }
+bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
+                          unsigned bits,struct vmm_alias_observation *out) {
+    assert(!irq_enabled && root==0x1000 && bits==39 && va==hhdm+pa);
+    assert((pa==0x800000 && pages==4096) || (pa==0x1800000 && pages==1079));
+    out->pat_index=mapping_failure==2;
+    return !(mapping_failure==1 && pa==0x1800000);
+}
 static void reject_display_free(uint64_t base,uint64_t count) {
     expect_halt=true;
     if (!setjmp(trap)) {
@@ -40,6 +49,17 @@ static void test_display_reservation(void) {
     assert(display_release(second));
     assert(pmm_alloc_frames_above(2,base)==base);
     reset();
+    const uint64_t guard=0xaabbccdd11223344ull;
+    uint64_t *data=pattern_fixture+1;
+    hhdm=(uint64_t)data-base;
+    pattern_fixture[0]=pattern_fixture[PATTERN_WORDS+1]=guard;
+    data[0]=data[PATTERN_WORDS-1]=guard;
+    for (mapping_failure=1;mapping_failure<=2;mapping_failure++) {
+        assert(pro112_reservation_trial(base) && failed_sample && !pattern_written);
+        assert(pro112_hold_finish(false) && free_count==before);
+        assert(data[0]==guard && data[PATTERN_WORDS-1]==guard);
+    }
+    mapping_failure=0;
     irq_enabled=false;
     assert(pro112_reservation_trial(base) && !irq_enabled && !latency_depth);
     assert(display_intact() && free_count==before-DISPLAY_FRAMES);
@@ -56,10 +76,13 @@ static void test_display_reservation(void) {
         pro112_hold_check(true);
         assert(display_intact() && !failed_sample && irq_enabled && !latency_depth);
     }
-    assert(samples==64 && enabled_samples==64);
+    assert(samples==64 && enabled_samples==64 && !failed_sample);
+    assert(pattern_compare(data,false)==PATTERN_WORDS);
+    assert(data[1440]==pattern_word(1440) && data[PATTERN_WORDS-1]==pattern_word(PATTERN_WORDS-1));
     uint64_t at_exit=free_count;
     assert(pro112_hold_finish(true) && free_count==at_exit+DISPLAY_FRAMES);
     assert(display_span(base,PMM_FRAME_FREE) && !display_hold.base);
+    assert(pattern_compare(data,true)==PATTERN_WORDS && !pattern_written);
     assert(pro112_hold_finish(false) && free_count==at_exit+DISPLAY_FRAMES);
     pro112_hold_check(true);
     assert(samples==64 && irq_enabled);
@@ -73,6 +96,23 @@ static void test_display_reservation(void) {
     assert(pro112_hold_finish(false) && free_count==before && !display_hold.base);
     assert(pro112_reservation_trial(base) && !failed_sample && !samples);
     assert(pro112_hold_finish(false) && display_span(base,PMM_FRAME_FREE));
+    assert(pro112_reservation_trial(base));
+    unsigned offsets[]={0,1440,PATTERN_WORDS/2,PATTERN_WORDS-1};
+    for (unsigned i=0;i<4;i++) {
+        data[offsets[i]]^=1;
+        assert(pattern_compare(data,false)==offsets[i]);
+        pro112_hold_check(true);
+        assert(failed_sample);
+        data[offsets[i]]^=1;
+    }
+    mapping_failure=1;
+    assert(!pro112_hold_finish(true) && display_hold.base==base && pattern_written);
+    mapping_failure=0;
+    assert(pro112_hold_finish(true) && failed_sample && !pattern_written);
+    assert(pattern_compare(data,true)==PATTERN_WORDS && free_count==before);
+    assert(pattern_fixture[0]==guard && pattern_fixture[PATTERN_WORDS+1]==guard);
+    hhdm=0;
+    puts("Pro11,2 CPU pattern: mapping refusal, full pitch, corruption, guards and scrub passed");
     assert(pmm_alloc_frames_above(DISPLAY_FRAMES,base)==base);
     assert(pro112_reservation_trial(base) && free_count==before-DISPLAY_FRAMES);
     assert(!desktop_ticket.base && pro112_hold_finish(false) && irq_enabled && !latency_depth);

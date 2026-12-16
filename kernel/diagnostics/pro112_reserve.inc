@@ -1,5 +1,5 @@
 /* Private PMM build. Each transition uses its own boot CPU IRQ guard.
- * Normal allocation continues between checks. There is no mapping, payload access or DMA handoff. */
+ * Normal allocation continues between checks. CPU access only through the direct map. */
 enum { DISPLAY_FRAMES=5175 };
 struct display_ticket { uint64_t base, generation; };
 static struct display_ticket display_hold;
@@ -42,7 +42,7 @@ static bool display_release(struct display_ticket ticket) {
         bitmap_set(frame,false);
         set_frame_tag(frame,PMM_FRAME_FREE);
     }
-    /* No payload was published or written. Invalidate any search cursor
+    /* No payload was published. Invalidate any search cursor
      * that could have skipped this range, including runs crossing its edge. */
     for (unsigned i=0;i<PMM_SEARCH_HINTS;i++) {
         search_hints[i].valid=false;
@@ -64,6 +64,8 @@ static bool display_intact(void) {
         display_span(desktop_ticket.base,PMM_FRAME_RESERVED);
 }
 
+#include "pro112_pattern.inc"
+
 /* A refusal leaves the ordinary desktop available. Cleanup failure is fatal. */
 bool pro112_reservation_trial(uint64_t base) {
     uint64_t flags=irq_save();
@@ -81,9 +83,10 @@ bool pro112_reservation_trial(uint64_t base) {
     bool clean=held || (!display_hold.base && !desktop_ticket.base &&
         free_count==before && tag_counts[PMM_FRAME_RESERVED]==reserved);
     irq_restore(flags);
-    console_printf("pro112-hold: v=1 status=%s base=%x pages=%u before=%u during=%u payload_writes=0 gpu_writes=0\n",
+    console_printf("pro112-hold: v=2 status=%s base=%x pages=%u before=%u during=%u gpu_writes=0\n",
         !clean ? "cleanup" : held ? "held" : claimed ? "verification" : "refused",
         base,(uint64_t)DISPLAY_FRAMES,before,during);
+    if (held) pattern_start(base);
     return clean;
 }
 
@@ -100,6 +103,10 @@ void pro112_hold_check(bool periodic) {
     if (periodic) { samples++;enabled_samples+=enabled; }
     uint64_t base=desktop_ticket.base, total=free_count, n=samples;
     irq_restore(flags);
+    if (ok && !pattern_check(base,periodic ? "periodic" : "launch",n)) {
+        failed_sample=true;
+        ok=false;
+    }
     console_printf("pro112-check: phase=%s base=%x sample=%u irq=%u intact=%u free=%u\n",
         periodic ? "periodic" : "launch",base,n,(uint64_t)enabled,(uint64_t)ok,total);
 }
@@ -112,6 +119,10 @@ bool pro112_hold_finish(bool returned) {
         irq_restore(flags);
         return idle;
     }
+    bool safe=display_intact();
+    irq_restore(flags);
+    if (!safe || !pattern_finish(base)) return false;
+    flags=irq_save();
     uint64_t before=free_count,reserved=tag_counts[PMM_FRAME_RESERVED];
     bool intact=display_intact() && !failed_sample;
     /* Never release a changed range. Preserve it until reboot on failure. */

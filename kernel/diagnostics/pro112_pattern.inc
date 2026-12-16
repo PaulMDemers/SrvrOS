@@ -1,0 +1,65 @@
+/* Only private, unadvertised, reserved RAM. No scanout aperture access.
+ * The boot caller serializes initialization and joins the periodic reader
+ * before exit. Scan with the caller's IRQ state, outside the PMM guard. */
+#include <srvros/vmm.h>
+enum { PATTERN_WORDS=DISPLAY_FRAMES*(PMM_FRAME_SIZE/8) };
+_Static_assert(PATTERN_WORDS*8==11776*1800,"full pitched Retina span");
+static bool pattern_written;
+
+static uint64_t pattern_word(unsigned index) {
+    /* An odd multiplier gives distinct 64-bit words at distinct offsets. */
+    return 0xd1b54a32d192ed03ull ^ (0x9e3779b97f4a7c15ull*(index+1));
+}
+
+static bool pattern_mapping(uint64_t base) {
+    uint64_t flags=irq_save();
+    bool ok=desktop_ticket.base==base && display_intact() && hhdm &&
+        hhdm<=UINT64_MAX-base-PATTERN_WORDS*8;
+    uint64_t root=vmm_kernel_address_space();
+    for (unsigned i=0;ok && i<DISPLAY_FRAMES;i+=4096) {
+        uint64_t pa=base+(uint64_t)i*PMM_FRAME_SIZE;
+        unsigned count=DISPLAY_FRAMES-i>4096 ? 4096 : DISPLAY_FRAMES-i;
+        struct vmm_alias_observation obs={0};
+        /* This Pro's CPUID reports 39 physical bits. Require matching
+         * writable supervisor RAM translations, PAT index zero throughout. */
+        ok=vmm_kernel_dma_alias(root,hhdm+pa,pa,count,39,&obs) && !obs.pat_index;
+    }
+    irq_restore(flags);
+    return ok;
+}
+static unsigned pattern_compare(const volatile uint64_t *data,bool zero) {
+    unsigned i=0;
+    for (;i<PATTERN_WORDS;i++) if (data[i]!=(zero ? 0 : pattern_word(i))) break;
+    return i;
+}
+static void pattern_start(uint64_t base) {
+    pattern_written=pattern_mapping(base);
+    unsigned checked=0;
+    if (pattern_written) {
+        volatile uint64_t *data=pmm_phys_to_virt(base);
+        for (unsigned i=0;i<PATTERN_WORDS;i++) data[i]=pattern_word(i);
+        checked=pattern_compare(data,false);
+    }
+    if (checked!=PATTERN_WORDS) failed_sample=true;
+    console_printf("pro112-pattern: phase=fill base=%x mapped=%u checked=%u gpu_writes=0\n",
+        base,(uint64_t)pattern_written,(uint64_t)checked);
+}
+static bool pattern_check(uint64_t base,const char *phase,uint64_t sample) {
+    bool mapped=pattern_written && pattern_mapping(base);
+    unsigned checked=mapped ? pattern_compare(pmm_phys_to_virt(base),false) : 0;
+    console_printf("pro112-pattern: phase=%s base=%x sample=%u mapped=%u checked=%u\n",
+        phase,base,sample,(uint64_t)mapped,(uint64_t)checked);
+    return checked==PATTERN_WORDS;
+}
+static bool pattern_finish(uint64_t base) {
+    if (!pattern_written) return true; /* No bytes touched if admission failed. */
+    if (!pattern_check(base,"exit",samples)) failed_sample=true;
+    if (!pattern_mapping(base)) return false;
+    volatile uint64_t *data=pmm_phys_to_virt(base);
+    for (unsigned i=0;i<PATTERN_WORDS;i++) data[i]=0;
+    unsigned checked=pattern_compare(data,true);
+    console_printf("pro112-pattern: phase=clear base=%x checked=%u\n",base,(uint64_t)checked);
+    if (checked!=PATTERN_WORDS) return false;
+    pattern_written=false;
+    return true;
+}
