@@ -126,6 +126,18 @@ pro121-gt: fw=1 maps=2 major=2 boxes=31 nonzero=33 retired=6 fenced=1 engine_rea
         page=dict(asls_nonzero=1,swsci_nonzero=1)
         result=pro121_gt(text,page)
         self.assertTrue(result['console_muted'])
+        self.assertIsNone(result['prior_cpu_view'])
+        direct=text.replace('pro121-gt: fw=', 'pro121-gt: view=2 refusal=0\npro121-gt: fw=')
+        self.assertEqual(pro121_gt(direct,page)['prior_cpu_view'],'unique-direct')
+        for old,new in [('view=2','view=0'),('refusal=0','refusal=6'),('view=2','view=3')]:
+            with self.assertRaises(ValueError):
+                pro121_gt(direct.replace(old,new),page)
+        denied=direct.replace('view=2 refusal=0','view=0 refusal=5').replace(
+            'fw=1 maps=2 major=2 boxes=31 nonzero=33 retired=6',
+            'fw=2 maps=0 major=0 boxes=0 nonzero=0 retired=4')
+        self.assertEqual(pro121_gt(denied,page)['view_refusal'],'direct-map-identity')
+        with self.assertRaises(ValueError):
+            pro121_gt(denied.replace('refusal=5','refusal=0'),page)
         self.assertFalse(pro121_gt(text.replace('quiet=1','quiet=0'),page)['console_muted'])
         for reason in ('sync','fence','display busy','prerequisites'):
             with self.assertRaisesRegex(ValueError,'refused '+reason):

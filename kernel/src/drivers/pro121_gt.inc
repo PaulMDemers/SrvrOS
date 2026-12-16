@@ -9,7 +9,7 @@ struct pro121_gt {
     const struct pro121_cpu *cpu;
     struct display_access_token token;
     uint32_t asls,swsci;
-    unsigned retired;
+    unsigned retired,view,refusal;
     bool firmware,nvs,uncertain;
 };
 static bool p121_gt_live(struct pro121_gt *g) {
@@ -67,17 +67,45 @@ static bool p121_gt_view(struct pro121_gt *g,uint64_t pa,uint32_t offset) {
     struct vmm_unmapped_detail detail={0};
     unsigned m,p,e;
     uint64_t old;
-    if(!p121_gt_guard(g) || !x86_cache_snapshot(&fresh,&io) ||
-       !x86_cache_equal(&fresh,&g->cpu->before) ||
-       !x86_cache_page(&fresh,pa,g->firmware?0:2,&m,&p,&e) ||
-       (g->firmware?(m!=6 || p!=6 || e!=6):(m!=0 || e!=0)) ||
-       !vmm_diagnostic_kernel_physical_unmapped(a->common.cr3,&span,1,39,
-            g->cpu->ram,g->cpu->count,&inv,&detail))return false;
+    g->refusal=1;
+    if(!p121_gt_guard(g))return false;
+    g->refusal=2;
+    if(!x86_cache_snapshot(&fresh,&io) || !x86_cache_equal(&fresh,&g->cpu->before))return false;
+    g->refusal=3;
+    if(!x86_cache_page(&fresh,pa,g->firmware?0:2,&m,&p,&e) ||
+       (g->firmware?(m!=6 || p!=6 || e!=6):(m!=0 || e!=0)))return false;
+    g->refusal=4;
+    unsigned view=1;
+    if(!vmm_diagnostic_kernel_physical_unmapped(a->common.cr3,&span,1,39,
+            g->cpu->ram,g->cpu->count,&inv,&detail)) {
+        /* Limine maps NVS in the higher-half direct map. Only accept that
+         * exact, unique supervisor WB alias. Never read through it or change
+         * its permissions. MMIO still requires zero pre-existing aliases. */
+        if(!g->firmware || !g->nvs || detail.walk.reason!=VMM_ALIAS_PRESENT)return false;
+        uint64_t va=(uintptr_t)pmm_phys_to_virt(pa);
+        struct vmm_alias_span direct={va,pa,1};
+        struct vmm_alias_observation leaf={0};
+        g->refusal=5;
+        if(va<0xffff800000000000ull || va==BACKING_VA ||
+           !vmm_diagnostic_unique_kernel_aliases(a->common.cr3,&direct,1,39,
+                g->cpu->ram,g->cpu->count,&inv,NULL))return false;
+        g->refusal=6;
+        if(!vmm_diagnostic_kernel_alias(a->common.cr3,va,pa,1,39,&leaf,NULL) ||
+           leaf.user || leaf.pages!=1 || leaf.pat_index!=0)return false;
+        view=2;
+    }
+    if(g->firmware) {
+        g->refusal=7;
+        if(g->view && view!=g->view)return false;
+        g->view=view;
+    }
+    g->refusal=8;
     if(!vmm_map_page_in_space(a->common.cr3,BACKING_VA,pa,
            VMM_PAGE_NO_EXECUTE|(g->firmware?0:VMM_PAGE_CACHE_DISABLE))) {
         g->uncertain=vmm_virt_to_phys_in_space(a->common.cr3,BACKING_VA,&old);
         return false;
     }
+    g->refusal=0;
     a->physical=pa;a->page=offset;a->mapped=true;
     return true;
 }
@@ -151,6 +179,7 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
     console_printf("pro121-gt: status=%u maps=%u request=%u ack=%u swsci=%u nvs=%u\n",
         (uint64_t)gt.status,(uint64_t)gt.maps,(uint64_t)gt.sample[0].requests,
         (uint64_t)gt.sample[0].ack,(uint64_t)(swsci&65535),(uint64_t)g.nvs);
+    console_printf("pro121-gt: view=%u refusal=%u\n",(uint64_t)g.view,(uint64_t)g.refusal);
     console_printf("pro121-gt: fw=%u maps=%u major=%u boxes=%u nonzero=%u retired=%u fenced=%u engine_reads=0 writes=0 grant=0\n",
         (uint64_t)fw.status,(uint64_t)fw.maps,(uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[5]>>24:0),
         (uint64_t)(fw.status==IFW_OBSERVED?fw.sample[0].words[6]:0),(uint64_t)nonzero,

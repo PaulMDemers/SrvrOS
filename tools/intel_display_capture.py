@@ -435,14 +435,14 @@ def pro121_gt(text,page):
     for line in lines:
         if line.startswith(('pro121-gt: refused ', 'pro121-gt: retained')):
             raise ValueError(line)
-    if len(lines)!=4 or not lines[0].startswith('pro121-private: phase=6 '):
+    if len(lines) not in (4,5) or not lines[0].startswith('pro121-private: phase=6 '):
         raise ValueError('missing or misplaced passive GT audit')
     entry=re.fullmatch(r'pro121-gt: enter quiet=([01])',lines[1])
     if not entry:
         raise ValueError('missing GT console admission')
     gt=re.fullmatch(r'pro121-gt: status=1 maps=4 request=([0-9]+) ack=([0-9]+) swsci=([0-9]+) nvs=([01])',lines[2])
     fw=re.fullmatch(r'pro121-gt: fw=([0-5]) maps=([012]) major=([012]) boxes=([0-9]+) nonzero=([0-9]+) '
-                    r'retired=([456]) fenced=1 engine_reads=0 writes=0 grant=0',lines[3])
+                    r'retired=([456]) fenced=1 engine_reads=0 writes=0 grant=0',lines[-1])
     if not gt or not fw:
         raise ValueError('GT preflight incomplete, unstable, retained or outside observer scope')
     request,ack,swsci,nvs=map(int,gt.groups())
@@ -452,12 +452,26 @@ def pro121_gt(text,page):
             or (status==1 and (maps!=2 or not major or boxes>31))
             or (status!=1 and (major or boxes or mask))):
         raise ValueError('inconsistent GT or firmware observation')
+    view=refusal=None
+    if len(lines)==5:
+        row=re.fullmatch(r'pro121-gt: view=([012]) refusal=([0-8])',lines[3])
+        if not row:
+            raise ValueError('invalid firmware view record')
+        kind,reason=map(int,row.groups())
+        if ((kind and not nvs) or (maps and not kind) or (reason and status!=2)
+                or (status==2 and not reason) or (reason==8 and not kind)
+                or (reason==7 and not maps) or (kind and not maps and reason!=8)):
+            raise ValueError('inconsistent firmware view or refusal')
+        view=('none','unmapped','unique-direct')[kind]
+        refusal=(None,'guard','cache-snapshot','cache-policy','physical-walk',
+                 'direct-map-identity','direct-map-attributes','view-changed','temporary-map')[reason]
     names=('DRDY','CSTS','CEVT','SCIC','ARDY','ASLC')
     fields=[name for i,name in enumerate(names) if boxes & (1 if i<3 else 2 if i==3 else 4)]
     nonzero=[name for i,name in enumerate(names) if mask & (1<<i)]
     if mask>63 or not set(nonzero).issubset(fields):
         raise ValueError('unadvertised firmware mailbox')
     return dict(console_muted=entry[1]=='1',request=request,ack=ack,swsci_low16=swsci,opregion_nvs=bool(nvs),
+                prior_cpu_view=view,view_refusal=refusal,
                 firmware_status=('refused','observed','access','read','clock','changed')[status],
                 major=major or None,mailboxes=boxes if status==1 else None,
                 sampled_fields=fields,nonzero_fields=nonzero,retired=retired,

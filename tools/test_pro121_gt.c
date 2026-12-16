@@ -56,7 +56,7 @@ static bool backing_unmap(struct backing_adapter *a) {
 static bool lookup(uint64_t va,uint64_t *pa) {
     assert(va==BACKING_VA);*pa=physical;return physical!=0;
 }
-static bool view(uint64_t va,uint64_t pa,uint64_t flags) {
+static bool mock_view(uint64_t va,uint64_t pa,uint64_t flags) {
     assert(va==BACKING_VA && !physical);
     assert(flags==(VMM_PAGE_NO_EXECUTE|(pa==nvs.base?0:VMM_PAGE_CACHE_DISABLE)));
     physical=pa;maps++;return true;
@@ -69,8 +69,16 @@ static bool policy(unsigned index,unsigned *m,unsigned *p,unsigned *e) {
 #define vmm_current_address_space() 0x1000
 #define vmm_diagnostic_sole_kernel_root(r) ((r)==0x1000)
 #define vmm_virt_to_phys_in_space(r,va,pa) lookup(va,pa)
-#define vmm_map_page_in_space(r,va,pa,f) view(va,pa,f)
-#define vmm_diagnostic_kernel_physical_unmapped(r,s,n,b,ram,c,i,d) ((void)(s),(void)(i),(void)(d),!alias)
+#define vmm_map_page_in_space(r,va,pa,f) mock_view(va,pa,f)
+static bool foreign,user;
+static unsigned pat;
+#define vmm_diagnostic_kernel_physical_unmapped(r,s,n,b,ram,c,i,d) \
+    ((void)(s),(void)(i),(d)->walk.reason=alias?VMM_ALIAS_PRESENT:0,!alias)
+#define pmm_phys_to_virt(pa) (0xffff800000000000ull+(pa))
+#define vmm_diagnostic_unique_kernel_aliases(r,s,n,b,ram,c,i,d) \
+    (!foreign && (s)->physical==nvs.base && (s)->virtual_base==pmm_phys_to_virt(nvs.base))
+#define vmm_diagnostic_kernel_alias(r,va,pa,n,b,l,d) \
+    ((l)->pages=1,(l)->user=user,(l)->pat_index=pat,true)
 #define x86_cache_snapshot(s,io) ((void)(s),(void)(io),true)
 #define x86_cache_equal(x,y) true
 #define x86_cache_page(s,pa,index,m,p,e) policy(index,m,p,e)
@@ -125,6 +133,14 @@ int main(void) {
     page[4]=8;page[5]=2<<24;page[0x58/4]=7;page[0x304/4]=2;
     assert(intel_fw_observe(&fw,&fio) && fw.sample[1].words[12]==2);
     assert(fw.maps==2 && reads==4 && maps==7 && g.retired==7 && !physical);
+    assert(g.view==1 && !g.refusal);
+    alias=true;
+    assert(!p121_fw_map(&g,nvs.base) && g.refusal==7);
+    g.view=0;
+    foreign=true;assert(!p121_fw_map(&g,nvs.base) && g.refusal==5);foreign=false;
+    user=true;assert(!p121_fw_map(&g,nvs.base) && g.refusal==6);user=false;
+    pat=2;assert(!p121_fw_map(&g,nvs.base) && g.refusal==6);pat=0;
+    assert(intel_fw_observe(&fw,&fio) && g.view==2 && !g.refusal && g.retired==9 && maps==9);
     assert(p121_fw_map(&g,nvs.base));
     uint32_t v;
     assert(!p121_gt_read(&g,0x204,&v) && !p121_gt_read(&g,0xa188,&v));

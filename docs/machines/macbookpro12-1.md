@@ -1593,3 +1593,40 @@ reserved. BCM43602 command stayed at 2. All ten USB hashes matched the
 copies, with no prior payload changes outside filesystem metadata. Ubuntu
 returned with the same i915 topology and brcmfmac loaded. EFI current and
 recovery verified. No new hardware ownership or write access was granted.
+
+### Native quiet GT audit, release `19e32e035da1b7df`
+
+Quiet admission succeeded. Two matching passive observations gave request
+0x00010000 (active low 16 bits clear), ACK 0 and SWSCI low word 0x8000.
+All four temporary register mappings retired. Neither these values nor PCI
+transactions-pending clear establish a wake lease. Bus mastering remained
+enabled on the GPU. No engine register reads, writes or ownership grants
+occurred. The five queue states remain unknown.
+
+The entire firmware interval passed ACPI NVS containment, but IFW_ACCESS
+with zero firmware mappings means no header or mailbox field was sampled.
+The zeros in those log columns are placeholders. This release cannot
+distinguish the exact failed mapping prerequisite.
+
+The boot log alone contains the validated early observations. Both periodic
+snapshots and exit were rolling 64 KiB tails of a longer session. Their
+overlaps matched exactly. Do not reconstruct missing early records from
+these tails. All four hashes matched USB. Both AHCI engines were running
+in both samples with two pages reserved. BCM43602 command stayed at 2.
+Ubuntu returned with identical i915 topology and brcmfmac loaded. Current
+EFI and recovery verified.
+
+### Firmware header view prerequisite
+
+The kernel requests Limine base revision 6 and retains the boot root.
+The bundled Limine protocol includes ACPI NVS in the higher-half direct
+map from revision 4. The old zero-alias condition can therefore reject
+a legitimate NVS page. Confirm the actual view during the next capture.
+For firmware alone, allow either no alias or exactly the matching supervisor
+direct map with PAT index 0 and verified write-back cache policy. Reject
+other views, extra aliases, a changed view between passes, or any walk
+failure. Keep the original direct map untouched. Only read via the existing
+bounded read-only NX temporary alias. GPU MMIO still requires zero prior
+aliases. The new `pro121-gt: view=` record reports the prior view and
+specific access refusal, without logging addresses. Even successful reads
+do not establish firmware exclusion.
