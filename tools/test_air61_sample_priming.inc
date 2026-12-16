@@ -10,7 +10,7 @@ void air61_sample_test_setup_text(void){
 void air61_sample_test_text_bounds(uint64_t *begin,uint64_t *end){*begin=sample_text_base;*end=*begin+4096ull*text_pages;}
 bool air61_sample_test_text_read(uint64_t va){
  assert(!rw.current && !rw.pass[0].snapshot && !rw.pass[0].in_census);
-#ifdef AIR61_REGISTER_SAMPLE_FIXTURE
+#ifdef READ_COMBINED_FIXTURE
  assert(allocs==1);
 #else
  assert(!allocs);
@@ -22,7 +22,7 @@ bool air61_sample_test_text_read(uint64_t va){
   if(text_fault_kind==0)return false;
   if(text_fault_kind==1)cr3+=4096;
   if(text_fault_kind==2)irq_flags|=512;
-#ifdef AIR61_REGISTER_SAMPLE_FIXTURE
+#ifdef READ_COMBINED_FIXTURE
   if(text_fault_kind==3)clock_ticks+=1600000;
 #else
   if(text_fault_kind==3)ticks+=1600000;
@@ -37,5 +37,8 @@ bool air61_sample_test_text_read(uint64_t va){
 }
 void air61_sample_test_gate_touch(unsigned pass,const void *address){
  (void)address;assert(pass<2 && !rw.current && rw.pass[0].checking && !rw.pass[0].in_census && !rw.pass[0].snapshot);
- assert(!rw.pass[0].view.attempts && !rw.pass[0].view.reads);gate_touches[pass]++;
+#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+ assert(!rw.pass[0].view.attempts && !rw.pass[0].view.reads);
+#endif
+ gate_touches[pass]++;
 }

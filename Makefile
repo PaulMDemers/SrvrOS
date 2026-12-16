@@ -7130,7 +7130,7 @@ build/tests/pro112-sample$(HOST_EXE): tools/test_air61_register_sample.c tools/t
 build/tests/pro112-series-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
-build/tests/pro112-series$(HOST_EXE): tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-series-gate0.o build/tests/pro112-series-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+build/tests/pro112-series$(HOST_EXE): tools/test_air61_read_combined.c tools/test_air61_sample_priming.inc tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-series-gate0.o build/tests/pro112-series-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
 	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
 .PHONY: test-pro112-sample
 test-core: test-pro112-sample

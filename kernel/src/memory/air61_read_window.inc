@@ -220,7 +220,7 @@ static AIR61_SAMPLE_CODE bool rw_touch_outputs(void){
 #endif
  return rw_tick();
 }
-#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+#ifdef AIR61_PRIME_TEXT
 /* Trusted linker code, never a device address or executable warm-up callback.
  * Full raw paths are checked on both sides of each RAM byte. The only allowed
  * preparatory effect is the exact architectural A promotion on its RO leaf;
@@ -273,7 +273,7 @@ static AIR61_SAMPLE_CODE bool rw_prepare(void){
  if(!rw.current)rw.result.begin=r->begin;
  if(!r->begin || r->token.epoch>r->begin){rw_fault("clock/epoch");goto refused;}
  if(!rw_tick() || !rw_check(0) || !rw_tick() || (!rw.current && !rw_touch_outputs()))goto refused;
-#ifdef SRVROS_AIR61_REGISTER_SAMPLE
+#ifdef AIR61_PRIME_TEXT
  if(!rw.current && !rw_touch_text())goto refused;
 #endif
  r->gate_end=rc.last;r->census_begin=rc.last;

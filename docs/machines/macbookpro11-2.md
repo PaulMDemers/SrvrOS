@@ -757,6 +757,25 @@ Photograph any `READ QUALIFICATION HALTED` or `ECAM BOOT HALTED` screen,
 then restart Ubuntu without retrying. Never infer ownership or follow
 the observed root address from these samples.
 
+#### Two-pass qualification refused · December 16
+
+Source `c0f33ae3b`, release `7c54c29c3e698d01`, session
+`session-000662c5e478504c-00`. Both temporary mappings retired in
+69,814 and 69,508 µs with a 68,977 µs gap between slot batches. All
+24 paths were checked without register access. Strict offline replay
+rejected the cross-pass graph. The only difference was PT 0x7af01000
+entry 126 changing from 0x62ab1001 to 0x62ab1021 at virtual address
+0xffffffff8027e000. The CPU set the accessed bit on the second gate's
+code page. Preserve this as a failed qualification. Six snapshots matched,
+846 frames had zero faults, 5,175 pages were released, all 78 prior files
+were intact, exFAT was clean and Ubuntu and recovery were verified.
+
+Reviewed main through `60b6bb883`. Retain the same Pro base and enable
+the sampler's bounded code and both-gate preparation in the isolated
+Pro no-load qualification too. Validate both sides of each first touch
+inside the original deadline. Keep exact graph equality, all budgets,
+the separate tokens and the register-free qualification binary.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

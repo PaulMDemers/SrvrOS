@@ -71,6 +71,9 @@ class ProSampleTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         pro.verify(folder, qualification=qualification)
 
+    def test_qualification_rejects_dirty_text_before_mapping(self):
+        self.assertIn('dirty code page refused', fixture('dirty-text', False))
+
     def test_terminal_failures(self):
         for mode in ('partial', 'unavailable', 'zero-ver', 'torn', 'changed', 'deadline', 'root', 'dirty'):
             with self.subTest(mode=mode):
