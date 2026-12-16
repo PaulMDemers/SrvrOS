@@ -405,7 +405,8 @@ def main():
     if args.desktop_no_headroom and (not desktop or basic_desktop or desktop_auto_return or args.audio_check):
         parser.error("--desktop-no-headroom requires an ordinary desktop stage without audio checking")
     session_run="0123456789abcdef"
-    probe=boot.LAPTOP_PROBE_RE.fullmatch(manifest.get("config_version", ""))
+    air61_session = boot.AIR61_HOME_RE.fullmatch(manifest.get("config_version", ""))
+    probe=air61_session or boot.LAPTOP_PROBE_RE.fullmatch(manifest.get("config_version", ""))
     if bool(probe) != args.probe_check or (args.probe_missing_workspace and not probe):
         parser.error("Automatic laptop probe stages require --probe-check")
     if args.audio_check and (not desktop or not (sound_trial or manifest["config_version"].startswith(("ram-usb-v21-", "ram-usb-v22-", "ram-usb-v58-", "ram-usb-v59-", "ram-usb-v31-", "ram-usb-v36-", "ram-usb-v37-", "ram-usb-v57-")))):
@@ -466,7 +467,7 @@ def main():
         assert not any(t in config for t in ("srvros.wifi-join5=1","srvros.wifi-eapol5=1","srvros.wifi-wpa5=1","srvros.wifi-data5=1","srvros.wifi-provider5=1","srvros.wifi-reuse5=1"))
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
-    hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
+    hsw_capture=bool(air61_session) or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
@@ -520,7 +521,7 @@ def main():
     power_telemetry=bool(probe and manifest["config_version"].startswith(("ram-usb-v26-","ram-usb-v35-","ram-usb-v1-mwait-")))
     if args.probe_network and not (desktop_idle_capture and power_telemetry):
         parser.error("--probe-network requires the v26 desktop idle/power stage")
-    auto_return=manifest["config_version"].endswith("-auto-return")
+    auto_return=bool(air61_session) or manifest["config_version"].endswith("-auto-return")
     battery_home_work=bool(probe and manifest["config_version"].startswith("ram-usb-v69-"))
     battery_home_transitions=bool(probe and manifest["config_version"].startswith(("ram-usb-v52-","ram-usb-v68-")))
     battery_home_desktop=bool(probe and manifest["config_version"].startswith(("ram-usb-v51-","ram-usb-v67-")))
@@ -854,6 +855,18 @@ def main():
                             assert "Hold the power button until off" in text
                         print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if auto_return else "halts without reboot"))
                         return
+                    if air61_session:
+                        wait_for(serial, lambda s: "deskd: gfx-present begin" in s, process, args.boot_wait)
+                        # Exercise an idle interval past both old desktop and wake deadlines.
+                        time.sleep(30)
+                        assert "deskd: gfx-present end" not in serial.read_text(errors="replace")
+                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+                            qmp.settimeout(5)
+                            qmp.connect(str(qmp_path))
+                            qmp.recv(4096)
+                            qmp_command(qmp, {"execute":"qmp_capabilities"})
+                            qmp_command(qmp, {"execute":"human-monitor-command",
+                                             "arguments":{"command-line":"sendkey ctrl-alt-esc"}})
                     if manifest["config_version"].startswith(("ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")):
                         home_trial=manifest["config_version"].startswith("ram-usb-v21-hsw-")
                         marker="air61-home-ready:" if home_trial else "air61-drag-ready:"
@@ -1095,6 +1108,12 @@ def main():
                         from hardware_haswell_backing import backing_result
                         result=backing_result(shared_receipt(exit_log))
                         assert result and result['status']=='REFUSED' and result['source_status']==2
+                        if air61_session:
+                            assert "srvros.desktop=session" in exit_log
+                            assert "deskd: gfx-present end" in exit_log
+                            assert "air61-home:" not in exit_log
+                            assert re.search(r"air61-fixture: prepared=1 frames=[1-9]\d* exited=1 clean=1", exit_log)
+                            assert re.search(r"air61-system-end: services=\d+ retired=1", exit_log)
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
                         if manifest['config_version'].startswith(('ram-usb-v3-hsw-','ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):assert result['source_version']==3
                         if manifest['config_version'].startswith(('ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):

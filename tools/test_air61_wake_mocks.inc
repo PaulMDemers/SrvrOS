@@ -123,11 +123,11 @@ static uint32_t flip_read(unsigned off) {
 }
 static void flip_store(uint32_t to) {
  assert(rh_bound==RH_TOTAL && !rh_restored && rh_flushes==1 && wake_stores==1);
- assert(flip_arms==flip_latches+1 && flip_arms<=FLIP_N && sim_surf==sim_live);
+ assert(flip_arms==flip_latches+1 && (FLIP_SESSION || flip_arms<=FLIP_N) && sim_surf==sim_live);
 #ifdef SRVROS_AIR61_MOTION
  unsigned last=FLIP_N;
 #ifdef SRVROS_AIR61_DESKTOP
- last=air61_home?128:motion_target()+1;
+ last=air61_session?2004:air61_home?128:motion_target()+1;
  if(flip_fault==10)last=4;
 #endif
  assert(to==(flip_arms==last?0:FLIP_PRIVATE+((flip_arms-1)&1)*0x800000));

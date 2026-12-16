@@ -22,6 +22,10 @@ struct hsw_wake_result {
  unsigned writes,samples,polls[2];
  bool acknowledged,released,stable;
  uint64_t start,last;
+#ifdef SRVROS_AIR61_DESKTOP
+ bool interactive;
+ uint64_t client_us;
+#endif
 };
 static bool hsw_wake_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  r->req=io->read(HSW_REQ);
@@ -69,9 +73,19 @@ enum { HSW_HELD_US=1500000 }; /* Includes 60 private and 3 restored frames. */
 #else
 enum { HSW_HELD_US=10000 };
 #endif
+/* Only the interactive client can outlive the transaction budget. Keep
+ * entry, retirement, acknowledgement and individual latch bounds intact. */
+static bool hsw_wake_in_budget(const struct hsw_wake_result *r,uint64_t now,unsigned slack) {
+ uint64_t elapsed=now-r->start;
+#ifdef SRVROS_AIR61_DESKTOP
+ if(r->interactive)return true;
+ elapsed-=r->client_us;
+#endif
+ return elapsed<=HSW_HELD_US+slack;
+}
 static bool hsw_wake_held(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
  uint64_t t=io->now();
- if(t<r->last || t-r->start>HSW_HELD_US)return false;
+ if(t<r->last || !hsw_wake_in_budget(r,t,0))return false;
  r->last=t;
  if(!hsw_wake_pair(r,io) || r->req!=1 || r->ack!=1)return false;
  r->thread=io->read(HSW_THREAD);
@@ -118,5 +132,5 @@ release:
  r->writes++;
  r->released=hsw_wake_wait(r,io,false);
  return r->released && r->stable && r->samples==2 && r->last>r->start &&
-        r->last-r->start<=HSW_HELD_US+HSW_WAIT_US;
+        hsw_wake_in_budget(r,r->last,HSW_WAIT_US);
 }

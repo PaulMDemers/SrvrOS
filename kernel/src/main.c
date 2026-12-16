@@ -1357,7 +1357,7 @@ struct limine_framebuffer *air61_desktop_fb(void) {
     return r && r->framebuffer_count==1 && r->framebuffers ? r->framebuffers[0] : NULL;
 }
 bool air61_drag_trial,air61_sustained;
-bool air61_home;
+bool air61_home,air61_session;
 static uint64_t air61_last_present;
 void air61_presented(void) {
     __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
@@ -1414,7 +1414,7 @@ static bool air61_run_desktop(const char *args) {
         console_printf("air61-system: pid=%u services=%u ready=%u start_us=%u\n",
             (uint64_t)pid,(uint64_t)mask,(uint64_t)ready,timer_monotonic_us());
     }
-    bool ok=ready && (air61_home ? desktop_home_run_logged(true) :
+    bool ok=ready && (air61_home ? desktop_home_run_logged(!air61_session) :
                       process_run_elf_args_status("/fat/bin/deskd",args,&status));
     if(air61_sustained) {
         uint64_t end=timer_monotonic_us();
@@ -3458,10 +3458,15 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.hsw-bind=two-private") &&
         cmdline_has_token(cmdline,"srvros.hsw-flip=desktop-and-return") &&
         cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
-    air61_drag_trial=air61_preinit && cmdline_has_token(cmdline,"srvros.hsw-client=drag") &&
+    air61_session=air61_preinit && cmdline_has_token(cmdline,"srvros.desktop=session") &&
+        cmdline_has_token(cmdline,"srvros.trackpad=gestures") &&
+        cmdline_has_token(cmdline,"srvros.hsw-services=system") &&
+        !cmdline_has_token(cmdline,"srvros.hsw-client=drag") &&
+        !cmdline_has_token(cmdline,"srvros.hsw-session=home");
+    air61_drag_trial=air61_preinit && (air61_session || cmdline_has_token(cmdline,"srvros.hsw-client=drag")) &&
         cmdline_has_token(cmdline,"srvros.trackpad=gestures");
     air61_sustained=air61_drag_trial && cmdline_has_token(cmdline,"srvros.hsw-services=system");
-    air61_home=air61_sustained && cmdline_has_token(cmdline,"srvros.hsw-session=home");
+    air61_home=air61_session || (air61_sustained && cmdline_has_token(cmdline,"srvros.hsw-session=home"));
     if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
 #else
     const bool air61_preinit=false;
@@ -4119,7 +4124,8 @@ void kmain(void) {
             if(sampled && air61_drag_trial) {
                 struct xhci_trackpad_capture pad;
                 xhci_trackpad_snapshot(&pad);
-                sampled=pad.found && pad.ready && pad.pointer_enabled && pad.gestures_enabled;
+                sampled=pad.found && pad.ready && pad.pointer_enabled && pad.gestures_enabled &&
+                    (!air61_session || xhci_keyboard_count());
                 console_printf("air61-input: ready=%u slot=%u\n",(uint64_t)sampled,(uint64_t)pad.slot);
                 /* Keep periodic USB log writes outside the measured drag.
                  * Save a checkpoint before GPU wake. The normal exit snapshot
@@ -4129,7 +4135,9 @@ void kmain(void) {
                     console_printf("air61-log: checkpoint=%u periodic=paused\n",(uint64_t)sampled);
                 }
                 if(sampled) {
-                    if(air61_home)console_write("Home desktop in 5 seconds. Drag Text for about 6 seconds, then release.\n"
+                    if(air61_session)console_write("Home desktop. Keep AC and USB connected. Move a window, release, then idle.\n"
+                        "Save work and press Ctrl+Alt+Esc to return to Ubuntu. No time limit.\n");
+                    else if(air61_home)console_write("Home desktop in 5 seconds. Drag Text for about 6 seconds, then release.\n"
                         "Leave the desktop idle until automatic return. Keep AC and USB connected.\n");
                     else {
                         if(air61_sustained)console_write("After release the window will move automatically. Watch for pauses.\n");
@@ -4322,6 +4330,9 @@ void kmain(void) {
         bool return_safe=(!netgear_desktop && !wifi_desktop_trial && !cmdline_has_token(cmdline,"srvros.wifi-nop5=1") && !cmdline_has_token(cmdline,"srvros.wifi-stream5=1")) || unmounted || !workspace_active();
         /* The new read-only observation may save a handled refusal and return,
          * but never resets past a failed log save or workspace unmount. */
+#ifdef SRVROS_AIR61_DESKTOP
+        if(air61_session && started && (!saved || !unmounted))return_safe=false;
+#endif
         if(return_safe && !intel_gt_wake_retained() && !intel_display_hda_owner_retained() && !intel_memory_retained() &&
 #ifdef SRVROS_INTEL_EDP_BASELINE
            !edp_retained &&

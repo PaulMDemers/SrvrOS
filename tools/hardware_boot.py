@@ -531,6 +531,18 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
+AIR61_HOME_RE = re.compile(r"ram-usb-v1-air61-home-([0-9a-f]{8})")
+
+
+def air61_desktop_host():
+    try:
+        dmi = Path("/sys/class/dmi/id")
+        return ((dmi / "product_name").read_text().strip() == "MacBookAir6,1" and
+                (dmi / "board_name").read_text().strip() == "Mac-35C1E88140C3E6CF")
+    except OSError:
+        return False
+
+
 def air_desktop_host():
     try:
         return Path("/sys/class/dmi/id/product_name").read_text().strip() == "MacBookAir7,2"
@@ -539,6 +551,11 @@ def air_desktop_host():
 
 
 def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=False):
+    if air61 := AIR61_HOME_RE.fullmatch(version):
+        # Share v21's admission and orderly one-shot return, without its timed client.
+        base = limine_config(release, f"ram-usb-v21-hsw-laptop-probe-{air61[1]}-auto-return")
+        return base.replace(" srvros.hsw-client=drag", "").replace(
+            "srvros.hsw-session=home", "srvros.desktop=session")
     if version.startswith("ram-usb-wifi-fw-v156-"):
         base=limine_config(release,version.replace("v156-","v152-",1),
                            legacy_wifi_calibration=legacy_wifi_calibration)
@@ -1614,7 +1631,7 @@ def verify(directory, expected_release=None):
     ehci_desktop = display_desktop or lid_desktop or sdxc_desktop or (isinstance(version, str) and EHCI_DESKTOP_RE.fullmatch(version))
     if not ehci_profile and not ehci_desktop and not pro81_wifi_desktop and version not in CONFIG_VERSIONS and not (isinstance(version, str) and
             (AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version) or
-             AUTOTEST_RE.fullmatch(version) or WORKSPACE_RE.fullmatch(version) or TRACKPAD_RE.fullmatch(version) or DESKTOP_RE.fullmatch(version) or version.startswith(AIR_HOME) or LAPTOP_PROBE_RE.fullmatch(version))):
+             AUTOTEST_RE.fullmatch(version) or WORKSPACE_RE.fullmatch(version) or TRACKPAD_RE.fullmatch(version) or DESKTOP_RE.fullmatch(version) or AIR61_HOME_RE.fullmatch(version) or version.startswith(AIR_HOME) or LAPTOP_PROBE_RE.fullmatch(version))):
         raise ValueError("Unknown boot configuration version")
     source = None
     if version.startswith((*EDP_CONFIGS, "ram-usb-v16-intel-stolen-", "ram-usb-v15-intel-stolen-", "ram-usb-v14-intel-stolen-", "ram-usb-v12-intel-stolen-","ram-usb-v13-intel-stolen-")) and manifest.get("source_bound") is not True:
@@ -2650,7 +2667,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     home = bool(desktop_volume and HOME_RE.fullmatch(version) and air_desktop_host())
     if air_edimax_package and not home:
         raise ValueError("Edimax Home requires MacBookAir7,2")
-    if home:
+    if desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
+        version = f"ram-usb-v1-air61-home-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / "build/air61-desktop/srvros.elf"
+        sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+    elif home:
         version = version.replace("ram-usb-", AIR_EDIMAX_SURPRISE if air_edimax_surprise else AIR_EDIMAX_REPLUG if air_edimax_replug else AIR_EDIMAX_AUTO if air_edimax_auto else AIR_EDIMAX if air_edimax_package else AIR_HOME, 1)
         sources["srvros.elf"] = ROOT / "build/air72-desktop/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
@@ -3034,6 +3055,8 @@ def install(release=None, keep_previous=False):
         print("Trackpad capture: interactive gestures/keyboard, UUID-selected workspace report, then halt.")
     elif manifest.get("config_version", "").startswith(("ram-usb-v27-","ram-usb-v28-")):
         print("Guided keyboard test: on-screen prompts, up to 90 seconds per step, save result and return; halt if saving fails.")
+    elif AIR61_HOME_RE.fullmatch(manifest.get("config_version", "")):
+        print("Air6,1 Home uses tear-free presentation until exit. Save work and press Ctrl+Alt+Esc to return to Ubuntu.")
     elif LAPTOP_PROBE_RE.fullmatch(manifest.get("config_version", "")):
         print("Laptop diagnostics: new unattended stages return on handled failure; guided/held profiles retain the failure screen.")
     elif manifest.get("config_version", "").startswith(("ram-usb-v77-","ram-usb-v81-")):
@@ -3214,7 +3237,7 @@ def main():
     parser.add_argument("--air-edimax-replug", action="store_true", help="Air HTTP and file test with one prompted adapter replacement")
     parser.add_argument("--air-edimax-auto", action="store_true", help="test the Air Edimax Settings provider once and return without a password")
     parser.add_argument("--air-edimax-package", help="verified MT7610 firmware directory for Air Home (no credentials)")
-    parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air7,2)")
+    parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air6,1 and Air7,2)")
     parser.add_argument("--laptop-probe-volume", type=compact_volume_uuid, help="stage unattended laptop diagnostics on this prepared USB UUID")
     parser.add_argument("--desktop-power-test",action="store_true",help="automatic Air battery desktop idle/app/recovery power capture")
     parser.add_argument("--power-telemetry",action="store_true",help="opt-in read-only CPU energy/frequency diagnostics during --desktop-idle-capture; completion is not power acceptance")

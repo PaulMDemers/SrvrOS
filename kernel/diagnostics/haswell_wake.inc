@@ -130,7 +130,8 @@ bool air61_wake_once(void) {
     !hsw_wake_route() || gpu_base!=0xb0000000 || !hsw_safe_range(gpu_base,0x400000,false) ||
     !hsw_copy_recheck())goto report;
 #if defined(SRVROS_AIR61_DESKTOP) && !defined(SRVROS_PLATFORM_HOST_TEST)
- if(air61_drag_trial)console_write("hsw-power-progress: wait for the window before dragging\n");
+ if(air61_session)console_write("air61-session: checking GPU wake\n");
+ else if(air61_drag_trial)console_write("hsw-power-progress: wait for the window before dragging\n");
  else
 #endif
  console_write("hsw-power-progress: one temporary kernel wake request, no input required\n");
@@ -145,7 +146,8 @@ bool air61_wake_once(void) {
 #ifdef SRVROS_AIR61_MOTION
 #ifdef SRVROS_AIR61_DESKTOP
 #ifndef SRVROS_PLATFORM_HOST_TEST
- if(air61_drag_trial)console_write("hsw-bind-progress: click the title bar, drag left and right, release\n");
+ if(air61_session)console_write("air61-session: Home until user exit\n");
+ else if(air61_drag_trial)console_write("hsw-bind-progress: click the title bar, drag left and right, release\n");
  else
 #endif
  console_write("hsw-bind-progress: watch the moving Type study window, no input needed\n");
@@ -227,14 +229,18 @@ cleanup:
  if(ok && restored && !uncertain)stage="observed";
 report: ;
 #ifdef SRVROS_AIR61_FLIP_ONCE
- unsigned display_writes=flip_arms;
+ uint64_t display_writes=flip_arms;
 #ifdef SRVROS_AIR61_DESKTOP
+ if(air61_session)console_printf("hsw-session: client_us=%u latches=%u late=%u checkpoints=%u\n",
+    r.client_us,flip_latches,flip_late,desk_checkpoints);
  console_printf("air61-service: checkpoints=%u\n",(uint64_t)desk_checkpoints);
 #endif
- for(unsigned n=0;n<flip_arms;n++)
+ /* Keep the exit snapshot bounded even after days of presentation. */
+ uint64_t first_record=FLIP_SESSION && flip_arms>8?flip_arms-8:0;
+ for(uint64_t n=first_record;n<flip_arms;n++)
   console_printf("hsw-flip: n=%u first=%u latch=%u last=%u before=%u after=%u\n",
-   (uint64_t)n,(uint64_t)flip_first[n],(uint64_t)flip_latch[n],(uint64_t)flip_last[n],
-   (uint64_t)flip_counts[n],(uint64_t)flip_counts[n+1]);
+   (uint64_t)n,(uint64_t)flip_first[n%FLIP_N],(uint64_t)flip_latch[n%FLIP_N],(uint64_t)flip_last[n%FLIP_N],
+   (uint64_t)flip_counts[n%(FLIP_N+1)],(uint64_t)flip_counts[(n+1)%(FLIP_N+1)]);
 #else
  unsigned display_writes=0;
 #endif
@@ -270,7 +276,7 @@ report: ;
  /* Client failure is reportable only after the handback gate above.
   * Never convert an uncertain hardware transition to an automatic reset. */
  if(ok && restored && !uncertain &&
-    (!desk_clean || !desk_exited || !motion_copies || motion_copies>motion_target() ||
+    (!desk_clean || !desk_exited || !motion_copies || (!air61_session && motion_copies>motion_target()) ||
      (!air61_home && motion_copies!=motion_target()) || flip_latches!=motion_copies+1)) {
   stage="client-incomplete";
   ok=false;
