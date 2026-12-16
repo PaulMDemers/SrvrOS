@@ -2,15 +2,17 @@
  * clock are synthetic. Use the real Pro adapter and shared access core. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <limine.h>
 #include <srvros/vmm.h>
 #include <srvros/intel_gt_preflight.h>
 #include <srvros/intel_gt_firmware.h>
-static uint32_t pages[10][1024];
+#include <srvros/intel_ggtt_invalidate.h>
+static uint32_t pages[15][1024];
 #define BACKING_VA ((uintptr_t)pages)
-static uint64_t phys[10],flags[10],clock_us;
+static uint64_t phys[15],flags[15],clock_us;
 static unsigned fault_case;
 static uint64_t now(void *ctx){(void)ctx;return ++clock_us;}
 static bool p121_irq_off(void){return true;}
@@ -26,11 +28,26 @@ static bool p121_gt_live(struct pro121_gt *g){return display_access_held(&g->tok
 #define p121_gt_endpoint(g,ep) ((void)(ep),p121_gt_live(g))
 #define p121_gt_page_ok(g,p) ((void)(p),p121_gt_live(g))
 #define backing_range_reserved(p,n) ((p)>=0xc0000000ull)
-static void mock_printf(const char *fmt,...){(void)fmt;}
+static void mock_printf(const char *fmt,...) {
+    if(!getenv("PRO121_REPORT"))return;
+    va_list ap;
+    va_start(ap,fmt);
+    for(;*fmt;fmt++) {
+        if(*fmt!='%')putchar(*fmt);
+        else {
+            assert(fmt[1]=='u');
+            printf("%llu",(unsigned long long)va_arg(ap,uint64_t));
+            fmt++;
+        }
+    }
+    va_end(ap);
+}
 #define console_printf mock_printf
 volatile struct limine_bootloader_info_request bootloader_info_request;
 volatile struct limine_executable_cmdline_request executable_cmdline_request;
+#define pci_read_config32(gpu,reg) ((reg)==0xa4?0x03060013u:fault_case==13?256u:0u)
 #include "../kernel/src/drivers/pro121_wake.inc"
+_Static_assert(P121_SA_STATUS==INTEL_GGTT_INVALIDATE_REGISTER,"wrong System Agent offset");
 
 static unsigned slot(uint64_t root,uint64_t va) {
     unsigned i=(va-BACKING_VA)/4096;
@@ -91,17 +108,37 @@ int main(int argc,char **argv) {
     if(fault_case==7)pages[P_REQ+1][(INTEL_GT_REQUEST&4095)/4]=2;
     if(fault_case==8)pages[P_ENGINE+1][0x30/4]=UINT32_MAX;
     if(fault_case==9)line[0]='X';
+    if(fault_case==10)pages[P_TLB+1][0x260/4]=2;
+    if(fault_case==11)pages[P_SA+1][2]=1;
+    if(fault_case==12)pages[P_PIPE+1][0x180/4]=UINT32_MAX;
+    if(fault_case==13) {
+        pages[P_TLB+1][0x270/4]=1;
+        pages[P_ENGINE+5][0x2d0/4]=2;
+        pages[P_ENGINE+1][0x9c/4]=512;
+        pages[P_PIPE+1][0x180/4]=0x80000000;
+        pages[P_PIPE+1][0x19c/4]=4096;
+    }
     struct p121_wake w={.g=&g,.fw=&fw};
     assert(display_access_acquire(123,&g.token));
     p121_run_wake(&w,&gt);
-    (void)p121_report_wake;
+    p121_report_wake(&w);
     if(fault_case==2 || fault_case==3)assert(g.uncertain && w.lease.pinned && !w.released && w.lease.writes==2);
     else if(fault_case==4)assert(g.uncertain && w.released && !w.retired);
     else {
         assert(!g.uncertain && w.maps==w.retired && display_access_release(&g.token,true));
-        if(!fault_case || fault_case==8) {
-            assert(w.maps==9 && w.released && w.lease.writes==3 && w.phase==8);
-            assert(fault_case?!w.observed:(w.observed && w.engines.reads==60));
+        if(!fault_case || fault_case==8 || fault_case>=10) {
+            assert(w.maps==14 && w.released && w.lease.writes==3 && w.phase==8);
+            assert(fault_case==8?!w.observed:(w.observed && w.engines.reads==60));
+            if(!fault_case || fault_case==13) {
+                assert(w.completion.complete && w.completion.reads==92 && w.readers.samples==2);
+                assert(p121_pa(&w,P_TLB)==0xc0004000 && p121_pa(&w,P_SA)==0xc0101000);
+                assert(p121_pa(&w,P_PIPE+2)==0xc0072000);
+                if(fault_case==13) {
+                    assert(w.completion.tlb_pending==4 && w.completion.flip_wait==16);
+                    assert(w.completion.parser_idle==1 && w.readers.tp[1]==256);
+                    assert(w.readers.primary==1 && w.readers.mismatch==1);
+                }
+            } else assert(!w.completion.complete && w.readers.samples<2);
         } else assert(!w.lease.writes && !w.observed);
     }
 }

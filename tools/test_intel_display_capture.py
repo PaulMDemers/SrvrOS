@@ -431,3 +431,22 @@ pro121-ggtt: pass=1 us=2053 reads=12596 fb_pages=4000 image=4000 present=4000 st
                 pro121_wake(re.sub(bad.split('=')[0]+r'=\d+',bad,data,count=1))
         with self.assertRaises(ValueError):
             pro121_wake(data+data)
+
+    def test_pro_retirement_observation(self):
+        from intel_display_capture import pro121_retirement
+        wake=dict(enabled=0,pending=0,elapsed_us=3000,stable=True)
+        data=('pro121-retire: samples=2 reads=92 reason=0 complete=1 drift=0 open=255 retired=0 tlb_writes=0 sa_writes=0 grant=0\n'
+              'pro121-retire: primary=1 cursor=0 sprite=0 mismatch=0 changed=0 tp=0,0 sa=0,0\n'
+              'pro121-retire: us=1000 enabled=0 pending=0 flip=4 tlb=2 idle=1\n')
+        for n in range(2):
+            data+=f'pro121-retire: pass={n} rcs=512,0,0 bcs=0,0,0\n'
+            for e,reg in enumerate((0x4260,0x4264,0x4270,0x4268,0x426c)):
+                data+=f'pro121-retire: pass={n} engine={e} wait={int(e==2)} reg={reg} tlb={int(e==1)}\n'
+        result=pro121_retirement(data,wake)
+        self.assertFalse(result['mapping_allowed'] or result['invalidation_issued'] or result['readers_retired'])
+        for old,new in [('open=255','open=0'),('idle=1','idle=3'),('drift=0','drift=1'),
+                        ('flip=4','flip=0'),('sa=0,0','sa=1,0'),('wait=1','wait=0'),
+                        ('rcs=512','rcs=0'),('tlb=2','tlb=0'),('reg=16992','reg=1'),
+                        ('tlb_writes=0','tlb_writes=1'),('grant=0','grant=1'),('us=1000','us=4000')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                pro121_retirement(data.replace(old,new,1),wake)

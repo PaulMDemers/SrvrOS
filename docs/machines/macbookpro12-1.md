@@ -2109,3 +2109,46 @@ result before wake. This reporting fix has host coverage only.
 Both boots kept the two SSD pages pinned and the AHCI list and receive
 engines running. BCM43602 remained fenced with live requests disabled.
 Keep hardware mappings and flips blocked pending ownership and retirement.
+
+### Reader retirement and translation preflight
+
+This revision extends only the dedicated Pro cooperative EFI wake
+image. The same three writes target the wake register. Five additional
+supervisor NX read-only CPU views cover display pipes A, B and C,
+the per-engine translation request page and the System Agent flush
+register page. All fourteen views must retire. Do not use this recipe
+to change a plane, take an HDA lease, stop an engine or edit the GGTT.
+The SSD pins, BCM43602 fence and existing USB timing remain required.
+
+Under a single wake lifetime, bracket the shared [completion
+census](../intel-completion-prerequisites.md) with two display passes.
+Compare thirteen primary, cursor and sprite words per pipe including
+programmed and live surfaces. Recheck the GPU capability ID and sample
+its pending bit and the System Agent register each pass. The display
+comparison borrows the shared register list only. The Air reader
+provider requires a pinned HDA owner which the Pro does not have.
+Report changed words, address mismatches, active readers and pending
+requests independently. A non-posted status bit cannot drain posted
+traffic or exclude later readers.
+
+Both completion samples read six queue words, saved flip waits and
+the five translation controls plus six render/blitter context words.
+Require stable data and compare the queue words to the earlier census.
+Record both sets of control values. The release check still runs on
+an incomplete census while the wake lease remains valid.
+
+[Per-engine invalidation](../intel-bdw-tlb-protocol.md) requires evidence
+that each pipeline was flushed and cleared of memory accesses before
+requesting a translation flush. [System Agent invalidation](../intel-ggtt-invalidation.md)
+has no completion bit. Two zero reads provide only a baseline. The
+existing writers admit device 1626, and the per-engine provider also
+limits backing to 1536 pages below 4 GiB. The Pro is 162b with 4160
+pages per surface above 4 GiB. No Air writer is selected or widened.
+
+Build and stage with the same dedicated wake target and option. Use
+`tools/intel_display_capture.py --log BOOT_LOG --pro121 --release RELEASE
+--require-retirement` on return. Require the complete two-pass records,
+92 completion reads, no queue drift, and a verified wake release.
+The original nine-view wake logs cannot satisfy this check. All eight
+obligations remain open even if both passes look idle. Hardware mapping
+requires independent evidence for retirement, ownership and ordering.

@@ -6,14 +6,24 @@
 #include <srvros/intel_gt_boot.h>
 #include <srvros/intel_engine_census.h>
 #include "pro121_wake_policy.h"
+#include <srvros/intel_completion_audit.h>
+#include <srvros/intel_reader_audit.h>
+/* BDW PRM vol.12 p.5. Read-only here. Zero is not an ACK. */
+#define P121_SA_STATUS 0x101008u
 
 extern volatile struct limine_bootloader_info_request bootloader_info_request;
 extern volatile struct limine_executable_cmdline_request executable_cmdline_request;
 __attribute__((used,section(".limine_requests")))
 static volatile struct limine_firmware_type_request p121_efi={.id=LIMINE_FIRMWARE_TYPE_REQUEST_ID};
 
-enum {P_FW,P_ACK,P_THREAD,P_ENGINE,P_REQ=P_ENGINE+INTEL_ENGINE_COUNT,P_COUNT};
+enum {P_FW,P_ACK,P_THREAD,P_ENGINE,P_TLB=P_ENGINE+INTEL_ENGINE_COUNT,P_SA,P_PIPE,P_REQ=P_PIPE+3,P_COUNT};
+struct p121_readers {
+    uint32_t plane[2][3][INTEL_READER_WORDS],tp[2],sa[2];
+    unsigned samples,primary,cursor,sprite,mismatch,changed,drift;
+};
 struct p121_wake {
+    struct intel_completion_result completion;
+    struct p121_readers readers;
     struct pro121_gt *g;
     const struct intel_fw_result *fw;
     struct intel_gt_access lease;
@@ -25,7 +35,9 @@ static uint64_t p121_va(unsigned i) {return BACKING_VA+4096ull*(i+1);}
 static uint64_t p121_pa(struct p121_wake *w,unsigned i) {
     if(i==P_FW)return w->g->asls&~4095ull;
     unsigned reg=i==P_ACK?INTEL_GT_ACK:i==P_THREAD?INTEL_GT_THREAD:
-                 i==P_REQ?INTEL_GT_REQUEST:intel_engine_pages[i-P_ENGINE];
+                 i==P_REQ?INTEL_GT_REQUEST:i==P_TLB?0x4000:
+                 i==P_SA?P121_SA_STATUS:
+                 i>=P_PIPE?0x70000+(i-P_PIPE)*4096:intel_engine_pages[i-P_ENGINE];
     return 0xc0000000ull+(reg&~4095u);
 }
 static bool p121_leaf(struct p121_wake *w,unsigned i) {
@@ -104,6 +116,7 @@ static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
     for(unsigned i=0;i<INTEL_ENGINE_WORDS;i++)words[i]=p121_load(P_ENGINE+e,intel_engine_offsets[i]);
     return intel_gt_access_check(&w->lease);
 }
+#include "pro121_completion.inc"
 static bool p121_loader(void) {
     const struct limine_bootloader_info_response *b=bootloader_info_request.response;
     if(!b || b->revision || !b->name || !b->version)return false;
@@ -147,6 +160,7 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     w->phase=6;
     w->observed=intel_engine_observe(&w->engines,&w->lease,
         (struct intel_engine_io){w,p121_held,p121_queue,now});
+    if(w->observed)p121_completion(w);
     w->phase=7;
     if(intel_gt_access_close(&w->lease) && w->lease.writes==3 && p121_held(w) &&
        !(p121_load(P_REQ,INTEL_GT_REQUEST)&65535) && !p121_load(P_ACK,INTEL_GT_ACK)) {
@@ -180,4 +194,5 @@ static void p121_report_wake(const struct p121_wake *w) {
             (uint64_t)n,(uint64_t)intel_engine_pages[e],(uint64_t)v[0],(uint64_t)v[1],
             (uint64_t)v[2],(uint64_t)v[3],(uint64_t)v[4],(uint64_t)v[5]);
     }
+    p121_completion_report(w);
 }
