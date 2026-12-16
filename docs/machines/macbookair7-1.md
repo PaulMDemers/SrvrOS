@@ -2858,3 +2858,29 @@ samples within 120 seconds. Require negative current during discharge
 and nonnegative current on AC. Save the aggregate event and retirement
 receipts. A timeout is incomplete. Photograph any fault immediately.
 If stuck for three minutes in one phase, restore AC and restart into Ubuntu.
+
+### Transition receipt review
+
+The first Air7,1 transition receipt reached generation 12 with 11 cache
+publication attempts. Review the collector against the runtime's
+pre-publication alarm invalidation path. Keep the phase and retirement
+requirements unchanged and preserve the original collection locally.
+
+Release `d40a49c09d23c9db`, session `session-000662c57e3493f9-00`,
+passed on replay of the same three snapshot hashes. The collector now
+accepts one missing generation only with a recognized alarm, a matching
+invalidation boundary, no rejected publications and complete fresh progress
+for every other generation. Generation 8 was absent and invalid_through
+was 8. The aggregate counters cannot identify individual alarm senders.
+
+The accepted triplets were 1–3 (AC, 8.338 V, 0 A), 5–7 (battery,
+7.977 V, −1.401 A) and 10–12 (AC, 8.316 V, 0 A). The service handled
+181 events and acknowledged two alarms, with no unknown senders, denials
+or errors. Both foreign enables were restored. All 190 prior files were
+unchanged. Offline checks passed for 296 files and 471 clusters. The
+used ticket was cleared and the service verified Ubuntu as default.
+
+The gauge reported 97% throughout. Its remaining/full estimates changed
+from 3661/3807 to 3767/3921 mAh, matching Ubuntu before and after.
+This confirms discharge and AC detection. Positive charging current,
+capacity accuracy and continuous monitoring in Home remain unverified.

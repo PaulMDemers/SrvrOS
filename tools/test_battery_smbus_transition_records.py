@@ -32,6 +32,22 @@ class Proof(unittest.TestCase):
                 with self.assertRaises(AssertionError):check(PROOF.replace(row,b'',1),vm=True)
                 with self.assertRaises(AssertionError):check(PROOF.replace(row,row+row,1),vm=True)
         with self.assertRaises(AssertionError):check(PROOF[:-1],vm=True)
+    def test_invalidated_before_publication(self):
+        progress=b''.join(
+            (f'battery-smbus-transitions: phase={i//3} generation={i+1+(i>=6)} ac={int(i//3!=1)} '
+             f'current_ua={-250000 if i//3==1 else 0} fresh=1 stable={(i+1)%3}\n').encode()
+            for i in range(9))
+        raw=PROOF.replace(HEADER,HEADER+progress).replace(b'first_gen=7 last_gen=9',b'first_gen=8 last_gen=10')
+        raw=raw.replace(b'alarms=0 acknowledgements=0',b'alarms=1 acknowledgements=1').replace(
+            b'generation=9 invalid_through=0',b'generation=10 invalid_through=7')
+        self.assertEqual(check(raw,vm=True)['generation'],10)
+        for old,new in ((b'invalid_through=7',b'invalid_through=6'),(b'unknown=0',b'unknown=1'),
+                        (b'attempts=9',b'attempts=8'),(progress,b''),(b'fresh=1',b'fresh=0'),
+                        (b'generation=8 ac=',b'generation=7 ac='),(b'stable=2',b'stable=0'),
+                        (b'current_ua=-250000 fresh',b'current_ua=0 fresh')):
+            with self.subTest(old=old),self.assertRaises(AssertionError):
+                check(raw.replace(old,new),vm=True)
+
     def test_invalid_evidence(self):
         for before,after in ((b'last_gen=6',b'last_gen=7'),(b'current_ua=-250000',b'current_ua=0'),(b'ac=0',b'ac=1'),(b'full=4000000',b'full=0'),(b'valid=0x000000000000000f',b'valid=0x0000000000000007'),(b'events=144',b'events=4097'),(b'acknowledgements=0',b'acknowledgements=1'),(b'invalid_through=0',b'invalid_through=9'),(b'retired=yes',b'retired=NO'),(b'errors=0',b'errors=1')):
             with self.subTest(before=before):

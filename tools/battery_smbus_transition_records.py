@@ -39,7 +39,27 @@ def check(data,vm=False,complete=True):
     one(b'battery-smbus-return:',rb'battery-smbus-return: idle=1 parked=1; sources_masked=1')
     one(b'battery-recovery-resources:',rb'battery-recovery-resources: known=1 lease=0 ec_phase=6 poison=0 sample=0 waiting=0 smbus=0 api=0 aml=0 mutex=0 pending=0 facs=0 blocked=0')
     attempts,rejected,queries,notifications,attached,detached=one(b'battery-service: retired ',rb'battery-service: retired epoch=1 attempts=(\d+) rejected=(\d+) queries=(\d+) notifications=(\d+) attached=(\d+) detached=(\d+) heap=0 errors=0 denied=0')
-    assert attempts>=generation>=phases*3 and rejected<=attempts and queries>=events and attached==detached>0
+    assert attempts-rejected>=phases*3 and generation>=phases*3 and queries>=events and attached==detached>0
+    if attempts<generation:
+        # An alarm during sampling can invalidate the sample before
+        # battery_cache_publish increments attempts. Accept only a single
+        # such gap with all other publications visible and fresh.
+        assert complete and not rejected and attempts+1==generation and alarms>unknown and invalid>0
+        progress=re.findall(rb'^battery-smbus-transitions: phase=([012]) generation=(\d+) ac=([01]) current_ua=(-?\d+) fresh=1 stable=([012])$',data,re.M)
+        assert len(progress)==attempts==data.count(b'battery-smbus-transitions: phase=')
+        observed={}
+        for i,row in enumerate(progress,1):
+            phase,g,ac,current,stable=map(int,row)
+            assert g==i+(i>=invalid)
+            observed[g]=(phase,ac,current,stable)
+        for a in accepted:
+            for i in range(3):
+                g=a['first_generation']+i
+                assert g in observed
+                phase,ac,current,stable=observed[g]
+                assert phase==a['phase'] and ac==a['ac'] and stable==(i+1)%3
+                assert current<0 if phase==1 else current>=0
+                if i==2:assert current==a['current_ua']
     restored=re.findall(rb'^battery: foreign-event restored enable=0x([0-9a-f]+) original=0x([0-9a-f]+) protected_writes=(\d+)$',data,re.M)
     assert len(restored)==data.count(b'battery: foreign-event restored ')==2
     assert {(int(p,16),int(v,16)) for p,v,_ in restored}==({(0x62f,0x40),(0x62e,4)} if vm else {(0x189c,0x40),(0x189e,4)})
