@@ -1,6 +1,35 @@
 # MacBookAir6,1 — local bring-up
 
-## Isolated Home idle trial (pending native verification)
+## Isolated Home idle trial (first native return)
+
+Release `7a789007b3727ecf` on `049aaee62`, session
+`session-000662c8595287d6-00`, ran for 154.608 s on AC. The operator
+reported immediate, smooth movement after idle with no flicker or
+blanking. All 621 latches were on time, including handback. The
+broker completed 256 gaps totaling 89.929 s (longest 48.624 s).
+Maximum reacquisition with verification took 871 µs. The RC6
+counter advanced 69,225,443 ticks, nominally 88.609 s across Home.
+All 514 wake writes completed. Both buffers, all 2,112 bindings and
+16 CPU mappings were retired, and request and acknowledgement cleared.
+All 33 battery polls succeeded, the input counters showed no errors,
+and all 112 pre-existing workspace files matched.
+
+Mean package power across seven complete AC intervals around
+22–92 s was 4.015 W versus 5.363 W over the corresponding intervals
+of `ce60b5dfdbc13486`. CPU0 activity was 1.87% versus 1.80%.
+After reaching the gap cap, three quiet intervals around 121–151 s
+averaged 5.290 W. The earlier run was warmer. These observations
+do not quantify whole-machine energy savings or battery life.
+
+The ten-second drag had 44 of 524 adjacent software intervals over
+25 ms (maximum 67.045 ms). The held-button trace recorded 47 gaps
+over 25 ms (maximum 83.347 ms, including 66.281 ms before polling).
+Two clusters around requests 160–180 and 421–443 straddled the gap
+cap. No logged periodic workspace save overlapped the drag. A longer
+trial should separate service checkpoint time from flip submission
+and compare sustained motion with wake held and released.
+
+### Trial scope and reproduction
 
 Build `make air61-idle` and stage with `--desktop-volume <uuid>
 --air61-idle-trial` on this board. The v3 trial kernel requires
