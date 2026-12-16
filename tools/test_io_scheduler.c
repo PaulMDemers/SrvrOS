@@ -1524,7 +1524,39 @@ static void test_launch_gate_trace(void) {
     puts("launch-trace-host: PASS disabled hooks, fixed retention, request/atomic reasons, scalar redaction, stable identity, reset epoch and overflow; no owner/eligibility changes");
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+struct wake_counts air71_wakes;
+bool air71_counting;
+bool air71_short_sleep(bool (*condition)(void *),void *arg) {
+    (void)condition;(void)arg;return false;
+}
+static void test_tick_attribution(void) {
+    initialized=true;idle_thread=current_thread=1;
+    threads[1].state=THREAD_RUNNING;
+    clock_us=100000;
+    threads[2].state=THREAD_BLOCKED;
+    threads[2].blocked_deadline_ticks=10;
+    threads[2].one_tick_sleep=true;
+    threads[3].state=THREAD_BLOCKED;
+    threads[3].blocked_deadline_ticks=13;
+    air71_tick=(struct tick_observation){.timer=true};
+    preempt_tick(false);
+    assert(!air71_tick.timer && threads[2].state==THREAD_READY);
+    assert(threads[3].state==THREAD_BLOCKED && air71_wakes.ticks.sleep_only==1);
+    assert(!air71_wakes.ticks.sleep_long && !air71_wakes.ticks.clear);
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.net=true};
+    preempt_tick(false);
+    assert(air71_wakes.ticks.veto==1 && air71_wakes.ticks.ready==1 && air71_wakes.ticks.net==1);
+    assert(threads[3].blocked_deadline_ticks==13);
+    puts("PASS timer observation preserves due and pending waits");
+}
+#endif
 int main(void) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    test_tick_attribution();
+    return 0;
+#endif
     test_capture_gate_observation();
     test_binding_contract();
     test_user_entry_observation();

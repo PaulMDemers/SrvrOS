@@ -118,6 +118,17 @@ class LoadCaptureTests(unittest.TestCase):
         cpu["baseline_complete"] = air71_baseline_complete(cpu)
         result = air71_wake_result(text, cpu)
         self.assertEqual(result['phases']['idle']['irq0_timer'], 1998)
+        from hardware_cpu_load import air71_tick_result
+        cpu["wake"] = result
+        ticks = text + ''.join(f'cpu-tick: v=1 i={i} counts={500+999*i},0,0,0,0,0,0,{i},0\n'
+                               for i in range(9))
+        idle = air71_tick_result(ticks, cpu)["phases"]["idle"]
+        self.assertEqual((idle["clear"], idle["clear_long"]), (1998,2))
+        for invalid in (text, ticks.replace('i=1 counts=', 'i=2 counts='),
+                        ticks.replace('counts=500,','counts=501,'),
+                        ticks.replace('counts=500,0,0,0,','counts=499,0,0,1,'),
+                        ticks.replace('counts=500,0,0,0,0,0,0,0,0','counts=500,0,0,0,0,0,0,501,0')):
+            self.assertIsNone(air71_tick_result(invalid,cpu))
         self.assertEqual(result['phases']['idle']['other_irq_lines'][0], 2)
         for old,new in [('i=1 ', 'i=2 '), ('enabled_mask=15', 'enabled_mask=7'),
                         ('500,0,', '499,0,'), ('500,0,', '502,0,'),

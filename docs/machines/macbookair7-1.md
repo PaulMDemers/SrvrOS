@@ -3180,3 +3180,32 @@ periodic tick and which interrupts actually make work runnable.
 Archive replay matched. The 226 prior files were unchanged. Offline
 checks found 333 files, 677 clusters and no allocation errors. The used
 request was cleared and Ubuntu remained the default.
+
+### Timer deadline investigation
+
+Continue the isolated PR #640 diagnostic at `c1f864186` after inspecting
+main `de38b2f4e` (unrelated ext3 work). The v35 worker itself calls
+`srv_sleep_ticks(1)` between sensor checks outside load. Observe the
+existing HLT timer path, timeout scan, sleep predicate and network tick
+in the separate kernel. Compare actual deadline pressure with a model
+that excludes only one-tick sleep calls. Keep the 100 Hz timer, time
+accounting, preemption, workload and original USB image contents intact.
+The checkpoint is an attributed per-phase measurement before considering
+any one-shot timer or workload experiment.
+
+Build and stage as for wake attribution. Add `cpu-tick:` to the expected
+receipts as well as `cpu-wake:`. Every IRQ0 return from idle must fall
+into exactly one of four buckets at each retained checkpoint.
+
+- Veto covers ready threads, active I/O or network processing. The reason
+  counts overlap. A ready thread may still be excluded by an I/O gate.
+- Other due includes simultaneous waits and overdue one-tick sleeps.
+- Sleep only means only on-time one-tick sleep calls expired.
+- Clear means no observed deadline or veto required immediate service.
+
+The long subsets of clear and sleep only indicate no other known wait
+deadline within the next three ticks. A five-tick interval from the
+preceding tick is a comparison horizon, not a scheduling guarantee.
+Account for the 24-bit reference clock extension, latency sampling,
+preemption quantum, driver polling and interrupt races before suppressing
+any ticks. No timer programming changes are part of this trial.

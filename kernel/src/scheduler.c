@@ -11,6 +11,10 @@
 #include <srvros/scheduler.h>
 #include <srvros/commit_wait_timing.h>
 #include <srvros/idle_audit.h>
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_cpu_wake.h"
+struct tick_observation air71_tick;
+#endif
 #include <srvros/scheduler_abi.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
@@ -51,6 +55,9 @@ struct thread {
     scheduler_thread_fn entry;
     scheduler_wait_condition_fn io_eligible;
     bool process_entry_pending;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    bool one_tick_sleep;
+#endif
     void *arg;
     void *user_context;
     uint64_t io_syscall;
@@ -1285,6 +1292,9 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *queue,
     thread->blocked_queue = queue;
     thread->memory_park_queue = queue;
     thread->blocked_deadline_ticks = deadline_ticks;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    thread->one_tick_sleep = air71_counting && air71_short_sleep(condition,arg);
+#endif
     queue->waiters++;
     irq_restore(flags);
 
@@ -1330,6 +1340,15 @@ static void wake_expired_waits(void) {
     uint64_t now = timer_ticks();
     for (uint64_t i = 0; i < thread_capacity; i++) {
         struct thread *thread = thread_at(i);
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if (air71_tick.timer) {
+            if (thread->state==THREAD_BLOCKED)
+                tick_deadline(&air71_tick, now, thread->blocked_deadline_ticks, thread->one_tick_sleep);
+            /* No extra eligibility calls: those can change gate accounting. */
+            if (i!=idle_thread && (thread->state==THREAD_READY || thread->state==THREAD_RUNNING))
+                air71_tick.ready=true;
+        }
+#endif
         if (thread->state != THREAD_BLOCKED ||
             thread->blocked_deadline_ticks == 0 ||
             now < thread->blocked_deadline_ticks) {
@@ -1351,6 +1370,13 @@ static void preempt_tick(bool user_return) {
     thread_at(current_thread)->sampled_ticks++;
 
     wake_expired_waits();
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_tick.timer) {
+        air71_tick.io=io_depth!=0 || current_thread!=idle_thread;
+        tick_classify(&air71_wakes.ticks,&air71_tick);
+        air71_tick.timer=false;
+    }
+#endif
 
     if (io_depth == 0 && process_should_exit_current()) {
         process_exit(process_current_kill_status());
@@ -1721,7 +1747,7 @@ static bool mwait_step(void) {
 #endif
     return true;
 }
-#ifdef SRVROS_AIR71_CPU_WAKE
+#if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
 /* One unique resume address. CLI remains immediately after HLT. */
 __attribute__((noinline)) static void wake_halt(void) {
     __asm__ volatile("sti; hlt; .globl air71_after_hlt\nair71_after_hlt: cli":::"memory");
@@ -1737,7 +1763,7 @@ static void idle_step(void) {
     /* The default/fallback diagnostic does not change the readiness check or STI shadow.
      * No clocks, I/O, allocation or printing in this IRQ-masked path. */
     uint64_t epoch=idle_audit_enter();
-#ifdef SRVROS_AIR71_CPU_WAKE
+#if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
     wake_halt();
 #elif !defined(SRVROS_SCHEDULER_HOST_TEST)
     __asm__ volatile("sti; hlt; cli":::"memory");

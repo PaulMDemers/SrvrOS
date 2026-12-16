@@ -5,7 +5,42 @@
 
 /* Diagnostic ELF only. A legacy interrupt line is not a device identity.
  * Slot 16 is the spurious vector. No I/O or tracing inside the handler. */
-struct wake_counts { uint64_t lines[17]; };
+/* Shadow classification only. The scheduler still processes every tick.
+ * ready/net/io are overlapping vetoes. A long gap means no other known
+ * deadline until at least four more ticks after this one. */
+struct tick_counts {
+    uint64_t clear, sleep_only, other_due, veto, ready, net, io, clear_long, sleep_long;
+};
+struct tick_observation {
+    bool timer, net, ready, io, sleep_due, other_due, near;
+};
+extern struct tick_observation air71_tick;
+bool air71_short_sleep(bool (*condition)(void *), void *arg);
+static inline void tick_deadline(struct tick_observation *o, uint64_t now,
+                                 uint64_t deadline, bool short_sleep) {
+    if (!deadline) return;
+    if (deadline > now) {
+        if (deadline-now < 4) o->near=true;
+    } else if (short_sleep && deadline == now) o->sleep_due=true;
+    else o->other_due=true; /* never discount an overdue wait */
+}
+static inline void tick_classify(struct tick_counts *c, const struct tick_observation *o) {
+    if (!o->timer) return;
+    if (o->ready || o->net || o->io) {
+        c->veto++;
+        c->ready+=o->ready;
+        c->net+=o->net;
+        c->io+=o->io;
+    } else if (o->other_due) c->other_due++;
+    else if (o->sleep_due) {
+        c->sleep_only++;
+        if (!o->near) c->sleep_long++;
+    } else {
+        c->clear++;
+        if (!o->near) c->clear_long++;
+    }
+}
+struct wake_counts { uint64_t lines[17]; struct tick_counts ticks; };
 extern struct wake_counts air71_wakes;
 extern bool air71_counting;
 extern const char air71_after_hlt[];

@@ -287,6 +287,11 @@ _Static_assert(IRQ_VECTOR_BASE == 32 && IRQ_COUNT == 16, "unexpected IRQ layout"
 #endif
 static void isr_dispatch_inner(struct isr_frame *frame) {
 #ifdef SRVROS_AIR71_CPU_WAKE
+    if (frame->vector == IRQ_VECTOR_BASE) {
+        air71_tick=(struct tick_observation){
+            .timer=air71_counting && !(frame->cs & 3) && frame->rip==(uintptr_t)air71_after_hlt
+        };
+    }
     if (air71_counting)
         wake_record(&air71_wakes, frame->vector, frame->cs, frame->rip, (uintptr_t)air71_after_hlt);
 #endif

@@ -19,6 +19,10 @@ bool air71_counting;
 static struct wake_counts wake_samples[POWER_CAPTURE_CAPACITY];
 static void wake_report(unsigned index) {
     const uint64_t *v=wake_samples[index].lines;
+    const struct tick_counts *t=&wake_samples[index].ticks;
+    console_printf("cpu-tick: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        (uint64_t)index,t->clear,t->sleep_only,t->other_due,t->veto,t->ready,t->net,t->io,
+        t->clear_long,t->sleep_long);
     console_printf("cpu-wake: i=%u lines=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         (uint64_t)index,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11],v[12],v[13],v[14],v[15],v[16]);
 }

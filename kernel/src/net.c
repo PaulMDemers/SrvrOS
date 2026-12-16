@@ -2635,17 +2635,26 @@ static void net_tcp_maintain(uint64_t now) {
 
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_cpu_wake.h"
+#endif
 void net_timer_tick(void) {
     /* Explicit prepared mode never publishes/reenters TCP from timer IRQ.
      * Wake the sole service turn instead; ordinary IRQ behavior stays intact. */
     if (probe_worker.attempted) {
         if (probe_worker.active) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+            if (air71_tick.timer) air71_tick.net=true;
+#endif
             rx_signal_generation++;
             scheduler_wake_all(&rx_wait_queue);
         }
         return;
     }
     if (!initialized || !worker_started || (normal_worker_io_safe && !normal_worker_io_safe())) return;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_tick.timer) air71_tick.net=true;
+#endif
     uint64_t now=timer_ticks();
     net_tcp_maintain(now);
     if (now-rx_last_recovery_tick<NET_RX_RECOVERY_TICKS) return;

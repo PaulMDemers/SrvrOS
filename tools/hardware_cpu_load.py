@@ -362,6 +362,46 @@ def air71_wake_result(text, cpu):
     return dict(enabled_apic_ids=[0,1,2,3], managed_cpu=0, other_states="unknown", phases=phases)
 
 
+@capture_input
+def air71_tick_result(text, cpu):
+    """Validate classifications against each independent IRQ0 checkpoint."""
+    if not cpu.get("wake"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-tick:")]
+    wakes = [s for s in text.splitlines() if s.startswith("cpu-wake:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(wakes) == len(entries) <= 24:
+        return None
+    keys = ("clear", "sleep_only", "other_due", "veto", "ready", "net", "io", "clear_long", "sleep_long")
+    previous = (0,)*len(keys)
+    last_timer = 0
+    samples = []
+    for i, (row, wake, entry) in enumerate(zip(rows, wakes, entries)):
+        m = re.fullmatch(r'cpu-tick: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){8})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        # Wake and entry formats were already verified by air71_wake_result.
+        timer = int(wake.split("lines=")[1].split(",")[0])
+        stamp = int(entry.split("sample_us=")[1].split()[0])
+        delta = [v-old for v,old in zip(counts, previous)]
+        if min(delta) < 0 or sum(delta[:4]) != timer-last_timer:
+            return None
+        if not max(delta[4:7]) <= delta[3] <= sum(delta[4:7]):
+            return None
+        if delta[7] > delta[0] or delta[8] > delta[1]:
+            return None
+        samples.append((stamp, counts))
+        previous, last_timer = counts, timer
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        phases[phase["name"]] = {key: b-a for key,a,b in zip(keys, selected[0], selected[-1])}
+    return dict(phases=phases, scope="Observed waits at HLT timer returns only. No ticks skipped.")
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

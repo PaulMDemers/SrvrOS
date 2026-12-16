@@ -1094,7 +1094,7 @@ $(KERNEL): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(KERNEL_OBJ) -o $@
 
 # v35 wake attribution uses a separate kernel without the Limine MP request.
-AIR71_WAKE_SRC := acpi.c scheduler.c arch/x86_64/idt.c drivers/power.c
+AIR71_WAKE_SRC := acpi.c scheduler.c arch/x86_64/idt.c arch/x86_64/syscall.c net.c drivers/power.c
 AIR71_WAKE_OBJ := $(addprefix build/air71-cpu-wake/,$(addsuffix .o,$(AIR71_WAKE_SRC)))
 build/air71-cpu-wake/%.c.o: kernel/src/%.c kernel/src/air71_cpu_wake.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)

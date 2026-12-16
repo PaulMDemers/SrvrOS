@@ -4,6 +4,28 @@
 #include <string.h>
 
 int main(int argc, char **argv) {
+    struct tick_counts counts={0};
+    struct tick_observation o={0};
+    tick_classify(&counts,&o);
+    assert(!counts.clear);
+    o.timer=true;
+    tick_deadline(&o,100,104,false);
+    tick_classify(&counts,&o);
+    assert(counts.clear==1 && counts.clear_long==1);
+    tick_deadline(&o,100,100,true);
+    tick_classify(&counts,&o);
+    tick_deadline(&o,100,103,false);
+    tick_classify(&counts,&o);
+    assert(counts.sleep_only==2 && counts.sleep_long==1);
+    tick_deadline(&o,100,100,false);
+    tick_classify(&counts,&o);
+    o=(struct tick_observation){.timer=true};
+    tick_deadline(&o,100,99,true);
+    tick_classify(&counts,&o);
+    assert(counts.other_due==2);
+    o.net=o.io=o.ready=true;
+    tick_classify(&counts,&o);
+    assert(counts.veto==1 && counts.net==1 && counts.io==1 && counts.ready==1);
     struct wake_counts c={0};
     for(unsigned i=0;i<256;i++) {
         wake_record(&c,i,3,42,42);

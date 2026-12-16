@@ -3772,6 +3772,13 @@ static bool sleep_finished(void *arg) {
     return timer_ticks()-wait->start>=wait->ticks || process_should_exit_current() || process_signal_pending_current();
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../../air71_cpu_wake.h"
+/* Only inspect the private argument of this exact predicate while live. */
+bool air71_short_sleep(bool (*condition)(void *), void *arg) {
+    return condition==sleep_finished && arg && ((const struct sleep_wait *)arg)->ticks==1;
+}
+#endif
 struct signal_sleep_elapsed { uint64_t us,ticks;bool mono_valid; };
 static int64_t syscall_sleep_ticks_measured(uint64_t ticks,struct signal_sleep_elapsed *elapsed) {
     uint64_t start=timer_ticks();
