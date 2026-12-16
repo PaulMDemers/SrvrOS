@@ -3544,7 +3544,11 @@ void kmain(void) {
     bool automatic_wifi=automatic_wifi_firmware || automatic_wifi_calibration || cmdline_has_token(cmdline,"srvros.capture=wifi");
     bool automatic_probe=cmdline_has_token(cmdline,"srvros.laptop-services=probe-autoreboot");
     bool return_on_failure=cmdline_has_token(cmdline,"srvros.capture-failure=reboot");
-    if(automatic_probe && cmdline_has_token(cmdline,"srvros.battery-preflight=air61")) laptop_battery_preflight();
+    if(automatic_probe) {
+        bool air61=cmdline_has_token(cmdline,"srvros.battery-preflight=air61");
+        bool air71=cmdline_has_token(cmdline,"srvros.battery-preflight=air71");
+        if(air61!=air71) laptop_battery_preflight(air71);
+    }
     else if(automatic_probe || cmdline_has_token(cmdline,"srvros.laptop-services=probe")) laptop_probe();
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
     if(cmdline_has_token(cmdline,"srvros.audio=pro121") && cmdline_has_token(cmdline,"srvros.desktop=trial"))

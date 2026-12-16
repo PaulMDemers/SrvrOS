@@ -2707,3 +2707,24 @@ staged Home options. Archive replay matched. All 175 earlier files were
 unchanged. Offline inspection found 286 files, 457 clusters and no errors.
 The one-time request was consumed and Ubuntu remained the default.
 The two previously observed hub child enumeration failures persist.
+
+### Passive battery and power investigation
+
+Base `cd4a62e46` on `device/macbookair7-1/power`. The first checkpoint
+is an automatic status capture on AC through the laptop probe, staging
+tools, restricted installer and collector. The captured GPU subsystem
+`011a:106b` distinguishes this unit from Air7,2 with the same 35,034-byte
+DSDT digest. Require GPU 1626, LPC 9cc3 and the captured ECDT/FADT read
+domains before reading PM1, EC status and GPE status/enable. No EC data
+access, battery transaction, AML execution, event acknowledgement or
+ACPI mode change is authorized by this check. Ordinary Home stays unchanged.
+
+Host replay of the December 14 DSDT, ECDT and FACP passed. Substituting
+a different PCI subsystem, CPU graphics device or LPC, or changing
+checksummed firmware and power register fields refused admission. Stage
+with `python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-preflight`.
+Expect 36 passive status reads, 16 ordered GPE rows, zero writes and
+automatic return. A missing completion marker or a refusal on this unit
+leaves physical qualification pending. The Linux baseline on AC reported
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design capacity.
+The reported 72% is distinct from remaining divided by learned full capacity.

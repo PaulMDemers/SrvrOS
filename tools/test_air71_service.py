@@ -149,6 +149,26 @@ class ServiceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     receive()
 
+    def test_power_preflight_is_exact(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(service.boot, 'verify') as verify:
+            folder = Path(tmp)
+            hashes = dict.fromkeys(service.boot.FILES, 'b'*64)
+            hashes['loader/BOOTX64.EFI'] = service.LOADER_HASH
+            data = dict(release=self.new, sha256=hashes, git_head='a'*40, git_dirty=True,
+                        config_version=service.POWER_PROFILE)
+            def check(profile):
+                (folder/'manifest.json').write_text(json.dumps(dict(data, config_version=profile)))
+                service.verify_trial(folder, self.new)
+            check(service.POWER_PROFILE)
+            verify.assert_called_once()
+            for wrong in ('v60', 'v61', 'v31'):
+                with self.assertRaises(ValueError):
+                    check(service.POWER_PROFILE.replace('v1-air71-power',wrong))
+            for wrong in (service.POWER_PROFILE.replace('6ada85bb','12345678'),
+                          service.POWER_PROFILE.removesuffix('-auto-return')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
+
     def test_engine_prepare_requires_bound_source(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(service.boot, 'verify') as verify:
             folder = Path(tmp)

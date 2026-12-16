@@ -120,6 +120,11 @@ class CollectionTests(unittest.TestCase):
         done='battery-preflight: complete reads=36 writes=0; no EC data/commands, AML, ACPI mode, SCI ownership or battery samples\n'
         text=header+rows+done
         self.assertFalse(desktop.battery_preflight_result(text)['battery_samples'])
+        other=text.replace('MacBookAir6,1','MacBookAir7,1')
+        self.assertFalse(desktop.battery_preflight_result(other, air71=True)['battery_samples'])
+        self.assertIsNone(desktop.battery_preflight_result(other))
+        self.assertIsNone(desktop.battery_preflight_result(text, air71=True))
+        self.assertIsNone(desktop.battery_preflight_result(other+header, air71=True))
         for bad in (header+rows,rows+done,text.replace('gpe_byte=15','gpe_byte=14'),text.replace('ec_status=0x0','ec_status=0x100'),text+'battery-preflight: REFUSED',text+header):
             self.assertIsNone(desktop.battery_preflight_result(bad))
 

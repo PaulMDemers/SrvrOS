@@ -539,7 +539,7 @@ def main():
     storage_only_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-storage-only-","ram-usb-v2-storage-only-","ram-usb-v3-storage-only-")))
     storage_wait_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-storage-wait-"))
     desktop_idle_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v25-","ram-usb-v26-")))
-    battery_preflight=bool(probe and manifest["config_version"].startswith("ram-usb-v60-"))
+    battery_preflight=bool(probe and manifest["config_version"].startswith(("ram-usb-v60-", "ram-usb-v1-air71-power-")))
     power_telemetry=bool(probe and manifest["config_version"].startswith(("ram-usb-v26-","ram-usb-v35-","ram-usb-v1-mwait-")))
     if args.probe_network and not (desktop_idle_capture and power_telemetry):
         parser.error("--probe-network requires the v26 desktop idle/power stage")

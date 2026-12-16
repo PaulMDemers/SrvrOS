@@ -840,8 +840,11 @@ def needs_attention(line):
     return (kind in ("audio","smc") and fields[kind+"_state"]==4) or (kind=="thermal" and fields.get("flags",0)&8)!=0
 
 
-def battery_preflight_result(text):
-    header=re.findall(r"^battery-preflight: model=MacBookAir6,1 pm1_control=(0x[0-9a-f]+) pm1_status=(0x[0-9a-f]+) pm1_enable=(0x[0-9a-f]+) ec_status=(0x[0-9a-f]+) SCI=9 EC_GPE=0x4e$",text,re.M)
+def battery_preflight_result(text, *, air71=False):
+    model = "MacBookAir7,1" if air71 else "MacBookAir6,1"
+    if text.count("battery-preflight: model=")!=1:
+        return None
+    header=re.findall(rf"^battery-preflight: model={model} pm1_control=(0x[0-9a-f]+) pm1_status=(0x[0-9a-f]+) pm1_enable=(0x[0-9a-f]+) ec_status=(0x[0-9a-f]+) SCI=9 EC_GPE=0x4e$",text,re.M)
     rows=re.findall(r"^battery-preflight: gpe_byte=(\d+) status=(0x[0-9a-f]+) enable=(0x[0-9a-f]+)$",text,re.M)
     if len(header)!=1 or len(rows)!=16 or [int(r[0]) for r in rows]!=list(range(16)):
         return None
@@ -1154,8 +1157,9 @@ def collect(mount, volume, output, *, radio_capture=None, cal5_cleanup_capture=F
             attention.append('collection: battery Text overlap completion missing or invalid')
         if 'srvros.capture=battery-desktop' in text and desktop_proof is None:
             attention.append('collection: battery desktop overlap completion missing or invalid')
-        preflight=battery_preflight_result(payload.get("exit.log",b"").decode("utf-8",errors="replace"))
-        if 'srvros.battery-preflight=air61' in text and preflight is None:
+        air71_preflight = 'srvros.battery-preflight=air71' in text
+        preflight=battery_preflight_result(payload.get("exit.log",b"").decode("utf-8",errors="replace"), air71=air71_preflight)
+        if (air71_preflight or 'srvros.battery-preflight=air61' in text) and preflight is None:
             attention.append('collection: passive battery preflight missing, refused or incomplete')
         from posix_capture_result import capture_result as posix_result
         posix_proof=posix_result(payload.get("exit.log",b"").decode("utf-8",errors="replace"))
