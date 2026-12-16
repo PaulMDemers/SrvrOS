@@ -1,5 +1,24 @@
 # MacBookAir6,1 — local bring-up
 
+## Smooth drag after moving the checkpoint (2026-12-15)
+
+Session `session-000662b6e7bc532e-00` on `8b113354934f6747` felt smooth.
+The operator was unsure when the button came up. All 167 movement
+intervals from requests 13 through 180 took at most 16,761 µs. The
+newest queued event waited at most 187 µs. The log checkpoint finished
+before GPU wake. One four-refresh interval at flip 2 preceded the drag.
+Every armed flip latched on the next refresh. The inherited surface
+returned on 1574 and stayed live through 1577. Mapping and wake
+restoration passed. Both archives and 61 earlier files verified.
+Ubuntu returned with an empty next_entry.
+
+The controller saw two button transitions and ended button-up with
+one contact. The window moved through the last frame. The desktop saw
+no completed release, so input acceptance is still open. The next
+trial changes the title to “Release now” after eight movement frames.
+“Released - hands off” requires the normal compositor drop path. Check
+the prompt and release frame numbers alongside the physical transitions.
+
 ## Short drag and periodic USB save (2026-12-15)
 
 Session `session-000662b6ab2d4eb5-00` on `fb8c398c4be2c8d8` felt
@@ -115,7 +134,7 @@ Use the dedicated v19 profile with `--haswell-desktop --haswell-drag`.
 Keep AC and USB attached. The guest displays the checklist for five
 seconds before wake. When Type study appears, the pointer starts on
 the title bar. Physically click and hold, drag
-a short distance and release immediately. Watch for tears, trails and pauses.
+until the title says “Release now” and lift your finger. Watch for tears, trails and pauses.
 Return is automatic. Power cycle if stalled for two minutes and
 collect in Ubuntu before considering another boot.
 

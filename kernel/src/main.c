@@ -4022,7 +4022,7 @@ void kmain(void) {
                 if(sampled) {
                     console_write("Trackpad test starts in 5 seconds. Keep AC and USB connected.\n"
                         "When Type study appears, the pointer starts on its title bar.\n"
-                        "Click immediately, drag a short distance, then release right away.\n"
+                        "Click and drag. Lift your finger when the title says Release now.\n"
                         "Watch for tearing or pauses. Ubuntu returns automatically.\n");
                     console_sync();
                     uint64_t start=timer_monotonic_us();

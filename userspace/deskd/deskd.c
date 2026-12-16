@@ -3032,7 +3032,7 @@ int main(int argc,char **argv) {
     int air_window=air_drag || air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
     int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
     uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
-    unsigned air_moves=0,air_releases=0;
+    unsigned air_moves=0,air_releases=0,air_prompt_frame=0,air_release_frame=0;
     uint64_t air_visible=0;
     if(air_sweep && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
         return 1;
@@ -3201,7 +3201,7 @@ int main(int argc,char **argv) {
         s.scene.automatic_test=1;
         if(air_window) {
             strcpy(s.scene.notice,air_drag?
-                "Click now, drag a short distance and release right away. Automatic return.":
+                "Drag until the title says Release now, then lift your finger. Automatic return.":
                 "Watch the moving window for tears or trails. No input needed.");
             spawn_client(&s);
         } else strcpy(s.scene.notice,"Automatic display check. Watch the pointer sweep across the desktop. No input needed.");
@@ -4257,6 +4257,17 @@ int main(int argc,char **argv) {
                     continue;
                 }
                 if(window_moved)air_moves++;
+                /* Cue from actual displacement, independent of the initial wait.
+                 * Only the normal mouse release path can confirm the drop. */
+                if(air_releases && !air_release_frame) {
+                    air_release_frame=frames+1;
+                    strcpy(w->title,"Released - hands off");
+                    damage_window(&s,0);
+                } else if(!air_releases && air_moves>=8 && !air_prompt_frame) {
+                    air_prompt_frame=frames+1;
+                    strcpy(w->title,"Release now");
+                    damage_window(&s,0);
+                }
                 cursor_damage(&s);
             } else {
                 cursor_damage(&s);
@@ -4821,6 +4832,8 @@ int main(int argc,char **argv) {
         /* No input still permits a clean hardware return. Score the
          * operator exercise separately from the presentation lease. */
         if(s.child_reaped!=1 || s.child_errors)failed=1;
+        desk_log("air61-cue: prompt_frame=%u release_frame=%u buttons=%u\n",
+            air_prompt_frame,air_release_frame,(unsigned)buttons);
         desk_log("air61-drag: frames=%llu moves=%u releases=%u reaped=%u errors=%u\n",
             (unsigned long long)frames,air_moves,air_releases,s.child_reaped,s.child_errors);
     } else if(air_window) {
