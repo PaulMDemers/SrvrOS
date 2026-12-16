@@ -1,6 +1,21 @@
 # MacBookAir6,1 — local bring-up
 
-## Bounded Home desktop with motion-aware USB saves (awaiting hardware)
+## Bounded Home desktop with motion-aware USB saves
+
+Release `577cf6f84d49a577` on `8dd7964b5`, session
+`session-000662b818da5a76-00`, presented 652 frames. The operator
+reported good tear-free motion. All 653 surface changes including
+handback latched on the next refresh. All 2,112 entries were restored,
+GPU wake was released and Text exited with status 0.
+
+The two drag ranges recorded 488 moves. None of the 485 measured
+intervals exceeded 25 ms (maximum 16,977 µs). After 26 deferrals
+the verified USB save ran from 15,009,647 to 15,346,131 µs, between
+the first drag ending at 14,727,837 µs and the second starting at
+18,394,613 µs. This run does not establish pacing during a forced save.
+One drop registered, but the second drag remained held at timeout
+(`buttons=1`). The Home verifier correctly reported an incomplete
+drag. Final button release remains unverified for this run.
 
 The opt-in v21 profile adds `--haswell-home` to v20. Build with
 `make air61-home-probe`. The RAM image includes the normal app bundles.
