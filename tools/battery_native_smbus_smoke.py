@@ -20,17 +20,17 @@ def main():
     models=parser.add_mutually_exclusive_group()
     models.add_argument('--air71',action='store_true',help='exercise bounded Air7,1 admission in disposable model')
     models.add_argument('--air61',action='store_true',help='exercise bounded Air6,1 admission in disposable model')
-    parser.add_argument('--transitions',action='store_true',help='attended parked Air6,1 transition model')
+    parser.add_argument('--transitions',action='store_true',help='attended parked Air transition model')
     parser.add_argument('--files',action='store_true')
     parser.add_argument('--case',choices=(*CASES,'incoherent','timeout','sustained','stop-read','stop-ack','stop-uncertain','event-limit'),default='completion');args=parser.parse_args()
-    if args.air71 and (args.files or args.transitions):parser.error('Air7,1 supports short parked capture only')
+    if args.air71 and args.files:parser.error('Air7,1 requires parked storage without file access')
     if args.case not in CASES and not args.files and not args.transitions:parser.error('case requires --files')
     cases=dict(CASES);fatal=dict(FATAL)
     if args.files:
         cases.update(completion=80,sustained=76,**{'stop-read':77,'stop-ack':78,'stop-uncertain':79,'event-limit':81})
         fatal.update({'stop-uncertain':'SMBus event','event-limit':'SMBus capture event limit'})
     if args.transitions:
-        if not args.air61 or args.files:parser.error('transition model requires --air61 and parked storage')
+        if not (args.air61 or args.air71) or args.files:parser.error('transition model requires --air61 or --air71 and parked storage')
         cases={'completion':85,'incoherent':86,'timeout':87,'unsupported':88,'alarm-darwin':89,'native-refusal':85,'profile-refusal':15}
         if args.case not in cases:parser.error('unsupported transition case')
     checker=check_files if args.files else check
@@ -100,7 +100,7 @@ def main():
             if positive:
                 if not args.files:result.update(checker(data,vm=True))
             elif args.transitions and args.case=='profile-refusal':
-                assert b'battery: REFUSED Air6,1 parked AC transition owner' in data
+                assert b'battery: REFUSED bounded parked AC transition owner' in data
                 assert b'battery-service: retired ' not in data
                 result.update(outcome='transition profile refused')
             elif args.transitions and args.case=='timeout':

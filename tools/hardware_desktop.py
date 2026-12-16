@@ -124,6 +124,17 @@ def air71_battery_identity(lines):
     return identity[0]
 
 
+def air71_ac_result(text):
+    result = battery_smbus_transitions_result(text)
+    identity = air71_battery_identity(text.splitlines())
+    if not result or not identity or "battery-native: REFUSED" in text:
+        return None
+    if not (text.index("battery-smbus-transitions: begin ") < text.index(identity)
+            < text.index("battery-smbus-return:")):
+        return None
+    return result
+
+
 def air71_smbus_result(text):
     result = battery_smbus_result(text)
     if not result:

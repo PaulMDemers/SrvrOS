@@ -2835,3 +2835,26 @@ with Ubuntu's 72%. Preserve both denominators for display decisions.
 This establishes a short AC-connected sample only. Natural alarm handling,
 discharge and AC reconnection still need hardware evidence before continuous
 Home monitoring. The next bounded test should cover AC, battery, then AC.
+
+### Attended AC transition objective
+
+Extend only the parked battery service to the three-phase charger test.
+Reuse the bounded transition consumer, with its own Air7,1 staging profile,
+installer allowlist, disposable VM and saved evidence checks. Keep files,
+mounted Home, charger control and additional AML permissions excluded.
+
+The `--air71-battery-transitions` laptop probe uses SrvrPorts
+`eab9bab3cf38e7aa7ca3bec617ccd27fb824b99f`. In the captured DSDT,
+_Q21 reads EACP, updates PWRS, notifies ADP1 and calls PNOT. Offline
+replay of initialization and the allowed queries with both lid and AC
+bits varied returned _PSR 0, 0, 1, 1 without denials, leaks or errors.
+The disposable Air7,1 VM showed all prompts in order, required replacement
+of an incoherent reading and handled a simulated alarm.
+
+Start on AC, keep USB attached and leave the lid open. At phase 2 unplug
+the charger only. At phase 3 reconnect it and leave it connected. Allow
+both boot menus to expire. Each phase needs three consecutive coherent
+samples within 120 seconds. Require negative current during discharge
+and nonnegative current on AC. Save the aggregate event and retirement
+receipts. A timeout is incomplete. Photograph any fault immediately.
+If stuck for three minutes in one phase, restore AC and restart into Ubuntu.

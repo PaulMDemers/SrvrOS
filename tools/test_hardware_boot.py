@@ -3386,6 +3386,9 @@ class InstallTests(unittest.TestCase):
     def test_air71_automatic_smbus(self):
         self.check_air71_automatic_capture('air71-smbus','smbus','v46')
 
+    def test_air71_ac_transitions(self):
+        self.check_air71_automatic_capture('air71-ac','ac','v63')
+
     def check_air71_automatic_capture(self, option, profile, version_number):
         version=f'ram-usb-v1-air71-{profile}-laptop-probe-6ada85bb-auto-return'
         for other in ('battery_smbus_files','battery_smbus','battery_air61','battery_service','battery_preflight','battery_transitions',

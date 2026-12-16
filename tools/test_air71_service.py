@@ -162,7 +162,13 @@ class ServiceTests(unittest.TestCase):
             check(service.POWER_PROFILE)
             check(service.SAMPLE_PROFILE)
             check(service.SMBUS_PROFILE)
-            self.assertEqual(verify.call_count,3)
+            check(service.AC_PROFILE)
+            self.assertEqual(verify.call_count,4)
+            for wrong in (service.AC_PROFILE.replace('6ada85bb','12345678'),
+                          service.AC_PROFILE.removesuffix('-auto-return'),
+                          service.AC_PROFILE.replace('air71-ac','air71-ac-files')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
             for wrong in (service.SMBUS_PROFILE.replace('6ada85bb','12345678'),
                           service.SMBUS_PROFILE.removesuffix('-auto-return'),
                           service.SMBUS_PROFILE.replace('smbus','smbus-files')):

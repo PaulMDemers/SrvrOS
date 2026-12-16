@@ -8,6 +8,15 @@ PHASES=b''.join((f'battery-smbus-transitions: accepted={i} stable=3 first_gen={i
 PROOF=HEADER+RETIRE+PHASES+b'battery-smbus-transitions: outcome=completed phases=3 events=144 alarms=0 acknowledgements=0 unknown=0 generation=9 invalid_through=0 retired=yes parked=1\nbattery-smbus-transitions-capture: returned=yes clean=yes; physical accuracy NOT_TESTED\nlaptop-capture: completed=yes\n'
 
 class Proof(unittest.TestCase):
+    def test_air71_identity(self):
+        from hardware_desktop import air71_ac_result
+        identity='battery-native: matched Air7,1 EC=0x62/0x66 SCI=9 GPE=0x4e IGDM=0x8ad03190 mode=0; foreign GPE66/GPE72 retained\n'
+        text='laptop-capture: boot options=srvros.capture=battery-smbus-transitions\n'+PROOF.decode().replace(
+            '0000062f','0000189c').replace('0000062e','0000189e').replace('battery-smbus-return:',identity+'battery-smbus-return:')
+        self.assertEqual(air71_ac_result(text)['events'],144)
+        for a,b in ((identity,''),(identity,identity*2),('Air7,1','Air7,2'),('current_ua=-250000','current_ua=0')):
+            self.assertIsNone(air71_ac_result(text.replace(a,b)))
+
     def test_valid_and_collector(self):
         self.assertEqual(check(PROOF,vm=True)['generation'],9)
         native=PROOF.replace(b'0000062f',b'0000189c').replace(b'0000062e',b'0000189e')

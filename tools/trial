@@ -662,6 +662,10 @@ def collect(run_dir, archive):
             run.get("profile") == f"ram-usb-v1-air71-smbus-laptop-probe-{volume}-auto-return"):
         report["air71_smbus"] = desktop.air71_smbus_result(data.get("exit.log", b"").decode("utf-8", "replace"))
         complete = complete and report["air71_smbus"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-air71-ac-laptop-probe-{volume}-auto-return"):
+        report["air71_ac"] = desktop.air71_ac_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = complete and report["air71_ac"] is not None
     return report, data, complete
 
 
@@ -711,6 +715,10 @@ def comparison_input(path):
             if "air71_smbus" in report:
                 result = desktop.air71_smbus_result(data.get("exit.log", b"").decode("utf-8", "replace"))
                 require(report["air71_smbus"] == result, "Saved Air7,1 SMBus evidence differs from replay")
+                complete = complete and result is not None
+            if "air71_ac" in report:
+                result = desktop.air71_ac_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+                require(report["air71_ac"] == result, "Saved Air7,1 AC transition evidence differs from replay")
                 complete = complete and result is not None
             if "air71_battery" in report:
                 result = desktop.air71_battery_diagnostic(data.get("exit.log", b"").decode("utf-8", "replace"))
