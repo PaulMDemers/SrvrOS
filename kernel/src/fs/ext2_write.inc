@@ -1,16 +1,7 @@
-/* Explicit writable admission only. Reserve and flush new allocations before
- * publishing references. Retire old blocks only after the switch is durable.
- * A failed write/barrier leaves the mount quarantined for offline checking. */
-static void put16(uint8_t *p,unsigned n) { p[0]=n;p[1]=n>>8; }
-static void put32(uint8_t *p,unsigned n) { put16(p,n);put16(p+2,n>>16); }
-static void zero(uint8_t *p,unsigned n) { for(unsigned i=0;i<n;i++) p[i]=0; }
+/* Stage existing metadata. Only fresh allocations bypass the log. */
 static unsigned now(void) {
     int64_t us=timer_realtime_us();
     return us>0?(unsigned)(us/1000000):1;
-}
-static bool transport(struct volume *v) {
-    struct block_device *parent=block_parent(v->device);
-    return v->device->write && parent && parent->flush && block_device_online(v->device);
 }
 static bool can_write(struct volume *v) {
     return v->ready && v->writable && !v->failed && transport(v);
@@ -20,7 +11,7 @@ static unsigned group_size(struct volume *v,unsigned index) {
     return left<v->bpg?left:v->bpg;
 }
 static bool admit_writes(struct volume *v) {
-    if(!transport(v)) return false;
+    if(v->writable && !transport(v)) return false;
     unsigned free=0,used=9; /* reserved inodes 1..10 excluding root */
     for(unsigned k=0;k<10;k++) if(!bit(v->group[0].inodes,k)) return false;
     for(struct entry *e=v->head;e;e=e->next) if(e->owner) used++;
@@ -43,19 +34,8 @@ static bool publish_entry(struct entry *e) {
     if(!rw) return vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
     return vfs_register_file_with_metadata(e->path,e->inode->size,e,read_all,release,&file);
 }
-static bool store(struct volume *v,uint64_t pos,const uint8_t *p,unsigned n) {
-    return can_write(v) && block_write(v->device,pos,p,n) && can_write(v);
-}
-static bool barrier(struct volume *v) {
-    struct block_device *parent=block_parent(v->device);
-    return can_write(v) && parent->flush(parent) && can_write(v);
-}
 static bool store_block(struct volume *v,unsigned b,const uint8_t *p) {
     return b && b<v->blocks && store(v,(uint64_t)b*v->unit,p,v->unit);
-}
-static bool clean_flag(struct volume *v,bool clean) {
-    uint8_t state[2]={clean,0};
-    return store(v,1024+58,state,2) && barrier(v);
 }
 static bool save_groups(struct volume *v) {
     uint8_t counts[8];
@@ -70,7 +50,7 @@ static bool save_groups(struct volume *v) {
     put32(counts,v->free);put32(counts+4,v->unused);
     if(!store(v,1024+12,counts,8)) return false;
     put32(counts,now());
-    return store(v,1024+48,counts,4) && barrier(v);
+    return store(v,1024+48,counts,4);
 }
 static uint64_t inode_pos(struct volume *v,unsigned number) {
     unsigned i=number-1;
@@ -94,6 +74,7 @@ static bool reserve_blocks(struct volume *v,unsigned *out,unsigned n) {
         struct group *g=v->group+i;
         if(!g->free) continue;
         for(unsigned k=0;k<group_size(v,i) && n;k++) if(!bit(g->allocated,k)) {
+            if(probe_block(v,v->first+i*v->bpg+k)) continue;
             g->allocated[k/8]|=1u<<(k%8);
             g->changed=true;g->free--;v->free--;
             *out++=v->first+i*v->bpg+k;n--;
@@ -177,10 +158,10 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
         if(slot.split) put16(p+4,slot.split);
         record(v,p+slot.split,span-slot.split,name,child->number,child->directory);
     }
-    if(!store_block(v,slot.block,buf) || !barrier(v)) return false;
+    if(!(grow?payload(v,slot.block,buf):store_block(v,slot.block,buf))) return false;
     if(grow && !save_groups(v)) return false;
     uint64_t pos=inode_pos(v,dir->number);
-    if(!block_read(v->device,pos,buf,128)) return false;
+    if(!meta_read(v,pos,buf,128)) return false;
     if(grow) {
         put32(buf+40+4*dir->count,slot.block);
         dir->map[dir->count++]=slot.block;dir->size+=v->unit;
@@ -194,7 +175,7 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
         put16(buf+26,dir->links);
     }
     put32(buf+12,now());put32(buf+16,now());
-    return store(v,pos,buf,128) && barrier(v);
+    return store(v,pos,buf,128);
 }
 
 static unsigned pointer_blocks(unsigned count,unsigned per) {
@@ -216,26 +197,26 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
             for(unsigned j=0;j<bytes;j++) buf[j]=data[i*v->unit+j];
             zero(buf+bytes,v->unit-bytes);
         }
-        if(!store_block(v,f->map[i],buf)) return false;
+        if(!payload(v,f->map[i],buf)) return false;
         if(i<12) put32(raw+40+4*i,f->map[i]);
     }
     /* Pointer blocks follow the data map in mount-walk order. */
     if(n>12) {
         put32(raw+88,f->map[n]);
         for(unsigned i=0;i<per;i++) put32(buf+4*i,12+i<n?f->map[12+i]:0);
-        if(!store_block(v,f->map[n],buf)) return false;
+        if(!payload(v,f->map[n],buf)) return false;
     }
     if(n>12+per) {
         put32(raw+92,f->map[n+1]);
         for(unsigned k=0;k<f->indirect-2;k++) {
             unsigned start=12+per*(1+k);
             for(unsigned i=0;i<per;i++) put32(buf+4*i,start+i<n?f->map[start+i]:0);
-            if(!store_block(v,f->map[n+2+k],buf)) return false;
+            if(!payload(v,f->map[n+2+k],buf)) return false;
         }
         for(unsigned i=0;i<per;i++) put32(buf+4*i,i<f->indirect-2?f->map[n+2+i]:0);
-        if(!store_block(v,f->map[n+1],buf)) return false;
+        if(!payload(v,f->map[n+1],buf)) return false;
     }
-    return barrier(v) && save_groups(v);
+    return save_groups(v);
 }
 
 enum operation { WRITE, MKDIR, UNLINK, RMDIR, RENAME };
@@ -277,7 +258,7 @@ static bool unlink_inode(struct volume *v,struct inode *f,uint8_t *raw) {
     put16(raw+26,last?0:f->links-1);
     if(last) put32(raw+20,now());
     put32(raw+12,now());
-    return store(v,inode_pos(v,f->number),raw,v->isize) && barrier(v) &&
+    return store(v,inode_pos(v,f->number),raw,v->isize) &&
            (!last || retire(v,f,true));
 }
 static void forget(struct volume *v,struct entry *e) {
@@ -343,23 +324,23 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
 
     /* Install the destination before removing the source. A replacement
      * reuses the occupied record, even when no directory space is free. */
-    bool ok=clean_flag(v,false) &&
+    bool ok=journal_begin(v) &&
         edit_dir(v,target->inode,dest,f,insert,old?REPLACE:INSERT,buf);
     if(ok && reparent) {
         ok=read_block(v,up.block,buf) && le32(buf+up.offset)==parent->inode->number;
         if(ok) {
             put32(buf+up.offset,target->inode->number);
-            ok=store_block(v,up.block,buf) && barrier(v);
+            ok=store_block(v,up.block,buf);
         }
     }
     if(ok) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf);
     if(ok) {
         uint8_t stamp[4];
         put32(stamp,now());
-        ok=store(v,inode_pos(v,f->number)+12,stamp,4) && barrier(v);
+        ok=store(v,inode_pos(v,f->number)+12,stamp,4);
     }
     if(ok && old) ok=unlink_inode(v,old,raw);
-    if(ok) ok=clean_flag(v,true);
+    if(ok) ok=journal_commit(v);
     if(ok) {
         uint64_t flags=vfs_view_write_begin();
         if(victim) ok=vfs_unregister_path(victim->path);
@@ -416,8 +397,8 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     if(old && !block_read(v->device,inode_pos(v,old->number),raw,v->isize)) {
         kfree(fresh);kfree(added);return false;
     }
-    /* All memory and capacity checks precede the first media change. */
-    bool ok=clean_flag(v,false);
+    /* Only fresh blocks may reach disk before journal_commit. */
+    bool ok=journal_begin(v);
     if(ok && fresh) {
         if(create) {
             fresh->number=reserve_inode(v,dir);
@@ -430,12 +411,12 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
         }
         put32(raw+12,now());put32(raw+16,now());
         ok=fresh->number && write_map(v,fresh,data,parent->inode->number,raw,buf) &&
-           store(v,inode_pos(v,fresh->number),raw,v->isize) && barrier(v);
+           store(v,inode_pos(v,fresh->number),raw,v->isize);
         if(ok && old) ok=retire(v,old,false);
     }
     if(ok && create) ok=edit_dir(v,parent->inode,name,fresh,slot,INSERT,buf);
     if(ok && remove) ok=edit_dir(v,parent->inode,name,old,slot,REMOVE,buf) && unlink_inode(v,old,raw);
-    if(ok) ok=clean_flag(v,true);
+    if(ok) ok=journal_commit(v);
     if(ok && remove) ok=vfs_unregister_path(path);
     if(ok && added) {
         added->inode=fresh;added->owner=true;

@@ -1,0 +1,266 @@
+/* Transient redo log for classic ext2. Scratch blocks stay free in both
+ * allocation maps. Only the locator makes the staged images authoritative. */
+static void put16(uint8_t *p,unsigned n) { p[0]=n;p[1]=n>>8; }
+static void put32(uint8_t *p,unsigned n) { put16(p,n);put16(p+2,n>>16); }
+static void zero(uint8_t *p,unsigned n) { for(unsigned i=0;i<n;i++) p[i]=0; }
+static bool transport(struct volume *v) {
+    struct block_device *parent=block_parent(v->device);
+    return v->device->write && parent && parent->flush && block_device_online(v->device);
+}
+
+#define LOG_MAX 80u
+#define PROBES 32u
+struct log_page {
+    unsigned home,prior,redo;
+    uint8_t *old,*new;
+};
+struct ext_log {
+    unsigned count,locator,index,identity;
+    struct log_page pages[LOG_MAX];
+    uint8_t *scratch,*entries;
+    uint8_t memory[];
+};
+static bool log_alloc(struct volume *v) {
+    struct ext_log *j=kcalloc(1,sizeof(*j)+(2+2*LOG_MAX)*v->unit);
+    if(!j) return false;
+    v->log=j;
+    j->scratch=j->memory;
+    j->entries=j->memory+v->unit;
+    for(unsigned i=0;i<LOG_MAX;i++) {
+        j->pages[i].old=j->memory+(2+2*i)*v->unit;
+        j->pages[i].new=j->pages[i].old+v->unit;
+    }
+    return true;
+}
+static unsigned checksum(unsigned crc,const uint8_t *bytes,unsigned n) {
+    for(unsigned i=0;i<n;i++) {
+        crc^=bytes[i];
+        for(unsigned k=0;k<8;k++) crc=(crc>>1)^((crc&1)?0xedb88320u:0);
+    }
+    return crc;
+}
+static bool mutable_super(unsigned i) {
+    return (i>=12 && i<20) || (i>=48 && i<52) || i==58;
+}
+static unsigned identity(const uint8_t *s) {
+    unsigned crc=~0u;
+    for(unsigned i=0;i<256;i++) if(!mutable_super(i)) crc=checksum(crc,s+i,1);
+    return crc;
+}
+static unsigned digest(struct volume *v) {
+    struct ext_log *j=v->log;
+    unsigned crc=checksum(j->identity,j->entries,v->unit);
+    for(unsigned i=0;i<j->count;i++) {
+        crc=checksum(crc,j->pages[i].old,v->unit);
+        crc=checksum(crc,j->pages[i].new,v->unit);
+    }
+    return crc;
+}
+static struct log_page *log_lookup(struct volume *v,unsigned b) {
+    struct ext_log *j=v->log;
+    if(j) for(unsigned i=0;i<j->count;i++) if(j->pages[i].home==b) return j->pages+i;
+    return NULL;
+}
+static bool meta_read(struct volume *v,uint64_t pos,uint8_t *out,unsigned n) {
+    unsigned off=pos%v->unit;
+    if(n>v->unit-off || pos/v->unit>=v->blocks) return false;
+    struct log_page *p=log_lookup(v,pos/v->unit);
+    if(!p) return block_read(v->device,pos,out,n);
+    const uint8_t *data=v->before?p->old:p->new;
+    for(unsigned i=0;i<n;i++) out[i]=data[off+i];
+    return true;
+}
+static bool store(struct volume *v,uint64_t pos,const uint8_t *data,unsigned n) {
+    struct ext_log *j=v->log;
+    unsigned off=pos%v->unit,b=pos/v->unit;
+    if(n>v->unit-off || pos/v->unit>=v->blocks) return false;
+    struct log_page *p=log_lookup(v,b);
+    if(!p) {
+        if(j->count>=LOG_MAX) return false;
+        p=j->pages+j->count++;
+        p->home=b;
+        if(!block_read(v->device,(uint64_t)b*v->unit,p->old,v->unit)) return false;
+        for(unsigned k=0;k<v->unit;k++) p->new[k]=p->old[k];
+    }
+    for(unsigned k=0;k<n;k++) p->new[off+k]=data[k];
+    return true;
+}
+static bool journal_begin(struct volume *v) {
+    const uint8_t state[2]={1,0};
+    return !v->log->count && store(v,1082,state,2);
+}
+static bool payload(struct volume *v,unsigned b,const uint8_t *data) {
+    return v->writable && transport(v) && b<v->blocks &&
+           block_write(v->device,(uint64_t)b*v->unit,data,v->unit);
+}
+static bool barrier(struct volume *v) {
+    struct block_device *d=block_parent(v->device);
+    return transport(v) && d->flush(d) && transport(v);
+}
+static unsigned candidate(struct volume *v,unsigned i) {
+    unsigned range=v->blocks-v->first;
+    return v->blocks-1-(i<8?i:(unsigned)((uint64_t)range*(i-7)/25));
+}
+static bool probe_block(struct volume *v,unsigned b) {
+    for(unsigned i=0;i<PROBES;i++) if(candidate(v,i)==b) return true;
+    return false;
+}
+static bool available(struct volume *v,unsigned b) {
+    if(b<=v->first || b>=v->blocks) return false;
+    unsigned i=b-v->first;
+    return !bit(v->group[i/v->bpg].allocated,i%v->bpg);
+}
+/* Exclude the old allocation map too, including blocks retired by this
+ * transaction. Descending scratch addresses give a simple uniqueness check. */
+static bool plan(struct volume *v) {
+    struct ext_log *j=v->log;
+    unsigned remaining=1+2*j->count,group=v->groups;
+    j->locator=0;
+    for(unsigned b=v->blocks-1;b>v->first;b--) {
+        if(!available(v,b)) continue;
+        unsigned i=b-v->first;
+        if(group!=i/v->bpg) {
+            group=i/v->bpg;
+            if(!block_read(v->device,(uint64_t)v->group[group].bm*v->unit,j->scratch,v->unit)) return false;
+        }
+        if(bit(j->scratch,i%v->bpg)) continue;
+        if(probe_block(v,b)) {
+            if(!j->locator) j->locator=b;
+        } else if(remaining) {
+            unsigned n=1+2*j->count-remaining--;
+            if(!n) j->index=b;
+            else if(n%2) j->pages[n/2].prior=b;
+            else j->pages[n/2-1].redo=b;
+        }
+        if(j->locator && !remaining) return true;
+    }
+    return false;
+}
+/* A committed log remains replayable until the clean superblock is durable.
+ * Mark dirty before changing any other home location. */
+static bool journal_apply(struct volume *v) {
+    struct ext_log *j=v->log;
+    uint8_t dirty[2]={0};
+    if(!v->writable || !transport(v) || !block_write(v->device,1082,dirty,2) || !barrier(v)) return false;
+    for(unsigned i=1;i<j->count;i++)
+        if(!payload(v,j->pages[i].home,j->pages[i].new)) return false;
+    if(!barrier(v) || !payload(v,v->first,j->pages[0].new) || !barrier(v)) return false;
+    zero(j->scratch,v->unit);
+    if(!payload(v,j->locator,j->scratch) || !barrier(v)) return false;
+    j->count=0;v->pending=false;
+    return true;
+}
+static const uint8_t signature[]="SRVRE201";
+static bool journal_commit(struct volume *v) {
+    struct ext_log *j=v->log;
+    if(!plan(v)) return false;
+    zero(j->entries,v->unit);
+    zero(j->scratch,v->unit);
+    if(!payload(v,j->locator,j->scratch)) return false;
+    for(unsigned i=0;i<j->count;i++) {
+        struct log_page *p=j->pages+i;
+        uint8_t *e=j->entries+12*i;
+        put32(e,p->home);put32(e+4,p->prior);put32(e+8,p->redo);
+        if(!payload(v,p->prior,p->old) || !payload(v,p->redo,p->new)) return false;
+    }
+    if(!payload(v,j->index,j->entries) || !barrier(v)) return false;
+    uint8_t *h=j->scratch;
+    for(unsigned i=0;i<8;i++) h[i]=signature[i];
+    put32(h+8,j->identity);put32(h+12,j->locator);put32(h+16,j->count);
+    put32(h+20,j->index);put32(h+24,digest(v));put32(h+28,checksum(~0u,h,28));
+    for(unsigned i=0;i<32;i++) h[v->unit/2+i]=h[i];
+    return payload(v,j->locator,h) && barrier(v) && journal_apply(v);
+}
+
+/* Discovery only needs immutable group descriptor pointers. Ignore ordinary
+ * file contents at probe addresses, even if they resemble a locator. */
+static bool discover(struct volume *v,const uint8_t *s,uint8_t *buf) {
+    unsigned id=identity(s),expected=0;
+    if(v->writable && !log_alloc(v)) return false;
+    for(unsigned i=0;i<PROBES;i++) {
+        unsigned b=candidate(v,i);
+        if(b<=v->first || (v->pending && v->log->locator==b)) continue;
+        if(!block_read(v->device,(uint64_t)b*v->unit,buf,v->unit)) return false;
+        unsigned half=v->unit/2;
+        bool match=false;
+        for(unsigned k=0;k<v->unit;k+=half) {
+            unsigned n=0;
+            while(n<8 && buf[k+n]==signature[n]) n++;
+            if(n==8) match=true;
+        }
+        if(!match) continue;
+        unsigned rel=b-v->first;
+        uint8_t ptr[4],mask;
+        if(!block_read(v->device,(uint64_t)(v->first+1)*v->unit+32*(rel/v->bpg),ptr,4) ||
+           le32(ptr)>=v->blocks || !block_read(v->device,(uint64_t)le32(ptr)*v->unit+
+           (rel%v->bpg)/8,&mask,1)) return false;
+        if(mask&(1u<<(rel%v->bpg%8))) continue;
+        if(v->pending || (!v->log && !log_alloc(v))) return false;
+        const uint8_t *h=NULL;
+        for(unsigned k=0;k<v->unit;k+=half) {
+            unsigned n=0;
+            while(n<half && !buf[k+n]) n++;
+            if(n==half) continue;
+            const uint8_t *copy=buf+k;
+            for(n=0;n<8;n++) if(copy[n]!=signature[n]) return false;
+            if(le32(copy+8)!=id || le32(copy+12)!=b || le32(copy+28)!=checksum(~0u,copy,28)) return false;
+            if(h) for(n=0;n<32;n++) if(h[n]!=copy[n]) return false;
+            for(n=32;n<half;n++) if(copy[n]) return false;
+            h=copy;
+        }
+        if(!h) return false;
+        v->pending=true;
+        v->log->locator=b;v->log->count=le32(h+16);v->log->index=le32(h+20);
+        expected=le32(h+24);
+    }
+    struct ext_log *j=v->log;
+    if(j) j->identity=id;
+    if(!v->pending) return true;
+    if(!j->count || j->count>LOG_MAX || j->index<=v->first || j->index>=v->blocks ||
+       probe_block(v,j->index) ||
+       !block_read(v->device,(uint64_t)j->index*v->unit,j->entries,v->unit)) return false;
+    unsigned limit=j->index;
+    for(unsigned i=0;i<j->count;i++) {
+        struct log_page *p=j->pages+i;
+        uint8_t *e=j->entries+12*i;
+        p->home=le32(e);p->prior=le32(e+4);p->redo=le32(e+8);
+        if((!i && p->home!=v->first) || p->home>=v->blocks ||
+           p->prior>=limit || p->redo>=p->prior || p->redo<=v->first ||
+           probe_block(v,p->prior) || probe_block(v,p->redo) ||
+           log_lookup(v,p->home)!=p) return false;
+        limit=p->redo;
+        if(!block_read(v->device,(uint64_t)p->prior*v->unit,p->old,v->unit) ||
+           !block_read(v->device,(uint64_t)p->redo*v->unit,p->new,v->unit) ||
+           !block_read(v->device,(uint64_t)p->home*v->unit,buf,v->unit)) return false;
+        for(unsigned k=0;k<v->unit;k++) {
+            /* Torn home writes can contain either image at each byte. */
+            if(buf[k]!=p->old[k] && buf[k]!=p->new[k] &&
+               (i || k!=1082%v->unit || buf[k])) return false;
+            if(p->old[k]==p->new[k]) continue;
+            if(!i && !mutable_super(k-1024%v->unit)) return false;
+            if(p->home>v->first && p->home-v->first<=((v->groups*32+v->unit-1)/v->unit)
+               && (k%32<12 || k%32>=18)) return false;
+        }
+    }
+    return digest(v)==expected;
+}
+/* Both validated trees must classify every target as metadata and every
+ * scratch block as free. Never replay into file payload or indirect maps. */
+static bool checked_log(struct volume *v) {
+    struct ext_log *j=v->log;
+    if(!available(v,j->locator) || !available(v,j->index)) return false;
+    for(unsigned i=0;i<j->count;i++) {
+        struct log_page *p=j->pages+i;
+        unsigned b=p->home;
+        if(!available(v,p->prior) || !available(v,p->redo)) return false;
+        if(b>=v->first && b<=v->first+(v->groups*32+v->unit-1)/v->unit) continue;
+        if(b<v->first) return false;
+        struct group *g=v->group+(b-v->first)/v->bpg;
+        if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) continue;
+        bool directory=false;
+        for(struct entry *e=v->head;e;e=e->next) if(e->inode->directory)
+            for(unsigned k=0;k<e->inode->count;k++) if(e->inode->map[k]==b) directory=true;
+        if(!directory) return false;
+    }
+    return true;
+}
