@@ -2884,3 +2884,40 @@ The gauge reported 97% throughout. Its remaining/full estimates changed
 from 3661/3807 to 3767/3921 mAh, matching Ubuntu before and after.
 This confirms discharge and AC detection. Positive charging current,
 capacity accuracy and continuous monitoring in Home remain unverified.
+
+### Continuous Home monitoring objective
+
+Bind the existing Home battery monitor and indicator to this unit's
+firmware gate for a timed three-minute Home/Text session with a held
+workspace. Review the uACPI owner, disposable Home model, staging,
+installer and return checks. Keep normal startup unchanged until the
+mounted runtime and desktop have demonstrated clean retirement.
+
+Use `--air71-battery-home-desktop` with the unit's laptop-probe volume.
+Home opens Text and starts the monitor without input. Keep the lid open
+and AC and the workspace USB attached throughout. Allow both menus to
+expire. The desktop stays open for 180 seconds. It captures the panel,
+retires clients, stops monitoring and releases the filesystem before
+returning. A mounted fault must halt without attempting a reset or
+unmount. Photograph a halt or a stall past five minutes, then restart
+into Ubuntu without removing the USB.
+
+The first VM run logged 104,744 bytes before the final snapshot footer.
+The ordinary 64 KiB tail lost the startup and hold receipts. Timed idle
+Home battery captures now request the existing non-rolling 256 KiB
+snapshot capacity. Historical complete 64 KiB receipts remain readable.
+Ordinary desktop logging, attended AC and work captures are unchanged.
+
+For collection, use `tools/trial collect build/trials/air71-home-power --save`.
+Require an exact matching session, boot, session-a, session-b and exit
+snapshots, a complete monitor receipt, and the 1366×768 screenshot.
+Inspect the battery label against the AC baseline. Preserve the saved
+Screenshots directory alongside the session logs for archive replay.
+Verify prior-file hashes, offline allocation, Ubuntu default and recovery.
+
+SrvrPorts `dd7d3d1d583c20abb33500399b9876f2fda1e06c` passed the disposable
+Air7,1 model. The repeated idle run reached generation 77 and 2,472 events.
+The screenshot displayed AC · 86% for the model. The final log retained
+the hold, monitor, client and logger lifecycle. Profile and query refusals
+retired cleanly. An uncertain acknowledgement halted without releasing the
+mounted volume. Native results remain pending.

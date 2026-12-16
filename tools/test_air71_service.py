@@ -163,7 +163,13 @@ class ServiceTests(unittest.TestCase):
             check(service.SAMPLE_PROFILE)
             check(service.SMBUS_PROFILE)
             check(service.AC_PROFILE)
-            self.assertEqual(verify.call_count,4)
+            check(service.MONITOR_PROFILE)
+            self.assertEqual(verify.call_count,5)
+            for wrong in (service.MONITOR_PROFILE.replace('6ada85bb','12345678'),
+                          service.MONITOR_PROFILE.removesuffix('-auto-return'),
+                          service.MONITOR_PROFILE.replace('monitor','monitor-work')):
+                with self.assertRaises(ValueError):
+                    check(wrong)
             for wrong in (service.AC_PROFILE.replace('6ada85bb','12345678'),
                           service.AC_PROFILE.removesuffix('-auto-return'),
                           service.AC_PROFILE.replace('air71-ac','air71-ac-files')):

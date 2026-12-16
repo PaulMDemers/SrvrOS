@@ -546,6 +546,21 @@ def air71_efi_result(data, release, profile, trace, *, panel=False, peers=False,
     return result
 
 
+def monitor_evidence(workspace, data):
+    text = data.get("exit.log", b"").decode("utf-8", "replace")
+    result = desktop.air71_monitor_result(text)
+    if not result or not all(name in data for name in ("boot.log", "session-a.log", "session-b.log")):
+        return None
+    try:
+        (info, image), = desktop.read_home_desktop_screenshots(workspace, text)
+    except (ValueError, OSError):
+        return None
+    if (info["width"], info["height"]) != (1366, 768):
+        return None
+    data["home.bmp"] = image
+    return dict(result, screenshot=info)
+
+
 def collect(run_dir, archive):
     run = record(directory(run_dir) / "run.json")
     release = run["release"]
@@ -666,6 +681,10 @@ def collect(run_dir, archive):
             run.get("profile") == f"ram-usb-v1-air71-ac-laptop-probe-{volume}-auto-return"):
         report["air71_ac"] = desktop.air71_ac_result(data.get("exit.log", b"").decode("utf-8", "replace"))
         complete = complete and report["air71_ac"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-air71-monitor-laptop-probe-{volume}-auto-return"):
+        report["air71_monitor"] = monitor_evidence(logs / session if archive else workspace, data)
+        complete = complete and report["air71_monitor"] is not None
     return report, data, complete
 
 
@@ -675,7 +694,12 @@ def save(report, data):
     destination = Path(tempfile.mkdtemp(prefix=report["release"] + "-", dir=parent))
     try:
         for name, raw in data.items():
-            (destination / name).write_bytes(raw)
+            if name == "home.bmp":
+                shots = destination / "Screenshots"
+                shots.mkdir()
+                (shots / report["air71_monitor"]["screenshot"]["name"]).write_bytes(raw)
+            else:
+                (destination / name).write_bytes(raw)
         (destination / "return.json").write_text(json.dumps(report, indent=2) + "\n")
     except BaseException:
         shutil.rmtree(destination)
@@ -719,6 +743,10 @@ def comparison_input(path):
             if "air71_ac" in report:
                 result = desktop.air71_ac_result(data.get("exit.log", b"").decode("utf-8", "replace"))
                 require(report["air71_ac"] == result, "Saved Air7,1 AC transition evidence differs from replay")
+                complete = complete and result is not None
+            if "air71_monitor" in report:
+                result = monitor_evidence(path, data)
+                require(report["air71_monitor"] == result, "Saved Air7,1 Home monitor evidence differs from replay")
                 complete = complete and result is not None
             if "air71_battery" in report:
                 result = desktop.air71_battery_diagnostic(data.get("exit.log", b"").decode("utf-8", "replace"))

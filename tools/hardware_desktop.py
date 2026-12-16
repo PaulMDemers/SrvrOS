@@ -124,6 +124,17 @@ def air71_battery_identity(lines):
     return identity[0]
 
 
+def air71_monitor_result(text):
+    result = battery_home_desktop_result(text)
+    identity = air71_battery_identity(text.splitlines())
+    if not result or not identity or "battery-native: REFUSED" in text:
+        return None
+    if not (text.index("battery-workspace-hold: acquired ") < text.index(identity)
+            < text.index("battery-home-return:")):
+        return None
+    return result
+
+
 def air71_ac_result(text):
     result = battery_smbus_transitions_result(text)
     identity = air71_battery_identity(text.splitlines())
@@ -578,8 +589,8 @@ def battery_home_desktop_result(exit_text):
     except (AssertionError,ValueError):return None
 
 
-def verify_home_desktop_screenshot(workspace, text, saved, count=1):
-    """Copy only the exact, bounded screenshot named by this completed session."""
+def read_home_desktop_screenshots(workspace, text, count=1):
+    """Read only the exact, bounded screenshot named by this completed session."""
     rows=re.findall(r'^deskd: screenshot saved status=0 path=/work/srvros-work/Screenshots/(Screen-[A-Za-z0-9-]+\.bmp)$',text,re.M)
     captures=re.findall(r'^deskd: screenshot captured path=/work/srvros-work/Screenshots/(Screen-[A-Za-z0-9-]+\.bmp) width=(\d+) height=(\d+)$',text,re.M)
     if len(rows)!=count or len(captures)!=count or len(set(rows))!=count or [r[0] for r in captures]!=rows:raise ValueError('Home desktop screenshot receipt missing or ambiguous')
@@ -589,9 +600,16 @@ def verify_home_desktop_screenshot(workspace, text, saved, count=1):
         if folder.is_symlink() or image.is_symlink() or not image.is_file() or not 54<image.stat().st_size<=8*1024*1024+54:raise ValueError('Home desktop screenshot missing or unsafe')
         data=image.read_bytes();width,height=int(w),int(h)
         if len(data)!=54+width*height*4 or data[:2]!=b'BM' or struct.unpack_from('<I',data,2)[0]!=len(data) or struct.unpack_from('<IIiiHHI',data,10)!=(54,40,width,height,1,32,0):raise ValueError('Home desktop screenshot invalid')
-        copy=saved/name;copy.write_bytes(data)
+        result.append((dict(name=name,width=width,height=height,sha256=hashlib.sha256(data).hexdigest()),data))
+    return result
+
+
+def verify_home_desktop_screenshot(workspace, text, saved, count=1):
+    result=[]
+    for info,data in read_home_desktop_screenshots(workspace,text,count):
+        copy=saved/info['name'];copy.write_bytes(data)
         if copy.read_bytes()!=data:raise OSError('Home desktop screenshot copy verification failed')
-        result.append(dict(name=name,width=width,height=height,sha256=hashlib.sha256(data).hexdigest()))
+        result.append(info)
     return result[0] if count==1 else result
 
 

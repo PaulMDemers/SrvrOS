@@ -3603,7 +3603,11 @@ void kmain(void) {
             else if(air61_sustained)started=workspace_log_start_large_capture();
             else
 #endif
-            if(!automatic_wifi_firmware)started=workspace_log_start();
+            /* Preserve the startup and mount receipts through three minutes
+             * of periodic filesystem, device and battery telemetry. */
+            if(!automatic_wifi_firmware && home_desktop_battery && !home_work_battery && !home_transitions_battery)
+                started=workspace_log_start_large_capture();
+            else if(!automatic_wifi_firmware)started=workspace_log_start();
             else if((wifi_stack5_trial || wifi_early5_trial) && wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1") && (wifi_early5_trial || cmdline_has_token(cmdline,"srvros.wifi-cal5-cleanup=1")))started=workspace_log_start_cal5_capture();
             else if(wifi_5ghz_prereq && cmdline_has_token(cmdline,"srvros.wifi-held-channel=1"))started=workspace_log_start_radio_capture();
             else if(wifi_5ghz_prereq || cmdline_has_token(cmdline,"srvros.wifi-channel-bbp=1"))started=workspace_log_start_extended_capture();

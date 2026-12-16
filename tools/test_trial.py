@@ -160,6 +160,46 @@ class TrialTest(unittest.TestCase):
         self.assertIsNone(report["air71_ac"])
         self.assertFalse(complete)
 
+    def test_air71_monitor_saves_exact_panel_screenshot(self):
+        import struct
+        folder = self.session()
+        name = "Screen-11-1.bmp"
+        text = (f"deskd: screenshot captured path=/work/srvros-work/Screenshots/{name} width=1366 height=768\n"
+                f"deskd: screenshot saved status=0 path=/work/srvros-work/Screenshots/{name}\n")
+        data = dict.fromkeys(("boot.log", "session-a.log", "session-b.log"), b"snapshot")
+        data["exit.log"] = text.encode()
+        raw = bytearray(54+1366*768*4)
+        struct.pack_into("<2sI4xIIiiHHI", raw, 0, b"BM", len(raw), 54, 40, 1366, 768, 1, 32, 0)
+        shot = folder / "Screenshots" / name
+        shot.parent.mkdir()
+        with patch.object(trial.desktop, "air71_monitor_result", return_value={"last_generation": 76}):
+            self.assertIsNone(trial.monitor_evidence(folder, data))
+            shot.write_bytes(raw)
+            result = trial.monitor_evidence(folder, data)
+            self.assertEqual(result["screenshot"]["sha256"], hashlib.sha256(raw).hexdigest())
+            with patch.object(trial.boot, "ROOT", self.root):
+                saved = trial.save(dict(release=RELEASE, air71_monitor=result), data)
+            self.assertEqual((saved / "Screenshots" / name).read_bytes(), raw)
+            self.assertEqual(trial.monitor_evidence(saved, data), result)
+            shot.write_bytes(raw[:-1])
+            self.assertIsNone(trial.monitor_evidence(folder, data))
+
+    def test_air71_monitor_require_more_than_receipt_prefixes(self):
+        folder = self.session()
+        self.run.update(model="MacBookAir7,1",
+                        profile="ram-usb-v1-air71-monitor-laptop-probe-abcd0123-auto-return",
+                        expected_receipts=["battery-native:", "battery:", "battery-home-desktop-capture:", "exit.log"])
+        write_json(self.root / "run.json", self.run)
+        body = (b"battery-native: REFUSED check=pci-gpu\n"
+                b"battery: REFUSED platform/resource ownership preflight\n"
+                b"battery-home-desktop-capture: returned=yes clean=NO; physical accuracy NOT_TESTED\n")
+        (folder / "exit.log").write_bytes(framed("exit.log", body))
+        report, data, complete = self.report()
+        self.assertTrue(all(report["observed_receipts"].values()))
+        self.assertEqual(report["exit_snapshot"], "verified")
+        self.assertIsNone(report["air71_monitor"])
+        self.assertFalse(complete)
+
     def test_air71_observer(self):
         import air_efi_trace as trace
         profile = trial.boot.AIR_OBSERVER + "laptop-probe-abcd0123-auto-return"
