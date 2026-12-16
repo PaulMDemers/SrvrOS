@@ -2007,6 +2007,36 @@ descriptor, header, permitted frame type, channel and hardware readback.
 Record the last check and verify that PCI mastering was disabled before
 any new trial.
 
+#### Air BCM4360 WPA2 peer verification
+
+Use the association procedure with `--air-bcm4360-wpa-proof` as the sole
+trial profile. Both Q35 paths must show `WPA2 trial` and retire the
+unsupported board before any credential prompt. On the Air, keep AC
+and the workspace connected. After clean attach, type the Home Wi-Fi
+password at the hidden SrvrOS prompt using the US keyboard layout and
+press Return. Enter 8 to 63 printable ASCII characters. Empty Return
+or two minutes without completing entry skips the check. Never enter
+credentials in chat, the launch command, the serial monitor or a log.
+The Air should return to Ubuntu automatically.
+
+Require all association and teardown checks, plus one extra TX mapping,
+channel check and release for the EAPOL response. Count up to 13 TX
+packets. Only queue 3 and the recorded response queue may have used
+heads. Check the per-queue completions when they differ. Require
+`proof_step=7 rx_result=1 m2=1`, queue 0 through 3, kind 8 with 153
+bytes or QoS kind 0x88 with 155 bytes, `check=4` and 1 to 10000 polls.
+The lengths exclude the 128-byte TX header and FCS. Require at least
+one valid first message and two delivered EAPOL frames. The supplicant
+checks the third message against the selected peer, nonce, replay
+counter, MIC, wrapped key data and negotiated RSN parameters.
+
+Accept only `proof_released=1 m3=1 verified=1 erased=1 installed=0`
+and `phase=peer-verified retired=1 ready=1`. Stage 8 covers the WPA2
+exchange. On failure, inspect the step, response frame check, queue,
+release and receive result. Do not collect packet dumps. This trial
+ends before installing keys or sending message 4. Network access
+requires separate testing.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

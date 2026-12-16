@@ -1,5 +1,5 @@
 /* Private bounded station association. Only the selected Home peer can
- * advance the exchange. No data or key frame can be published here. */
+ * advance the exchange. The opt-in proof allows exactly one EAPOL reply. */
 
 static void link_rx(const uint8_t *data) {
     struct sta_link *l=bus->link;
@@ -62,14 +62,36 @@ static bool link_elements(const uint8_t *f,unsigned n,bool assoc) {
  * receive a single departure during the explicit disconnect call. */
 enum { STA_DEAUTH_LEAVING=3, STA_DISASSOC_LEAVING=8 };
 
+/* Accept only STA's unencrypted, unfragmented ToDS encoding of our
+ * exact M2. No other Ethernet payload or destination can be published. */
+static bool proof_frame(const uint8_t *f,unsigned n) {
+    static const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
+    struct sta_link *l=bus->link;
+    unsigned h=f[0]==0x88?26:24;
+    l->m2_length=n;l->m2_kind=f[0];l->m2_queue=l->queue;
+    l->m2_check=1;
+    if(!bus->proof || !l->sending || !l->associated || l->m2 || bus->hold->phase!=2 ||
+       (f[0]!=8 && f[0]!=0x88) || f[1]!=1 || (f[22]&15) ||
+       n!=h+sizeof snap+sizeof bus->proof->reply)return false;
+    l->m2_check=2;
+    if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6) ||
+       osl_memcmp(f+16,bus->join+36,6) || (h==26 && ((f[24]&0xf8) || f[25])))return false;
+    l->m2_check=3;
+    if(osl_memcmp(f+h,snap,sizeof snap) ||
+       osl_memcmp(f+h+sizeof snap,bus->proof->reply,sizeof bus->proof->reply))return false;
+    l->m2_check=4;
+    return true;
+}
+
 /* Re-read the next descriptor after the guarded callback returns. The
  * pinned rev 42 STA uses a 128-byte D11 header on this management queue. */
 static bool link_frame(void) {
     struct sta_link *l=bus->link;
     const struct sta_scan *s=bus->scan;
-    unsigned slot=l->published,base=s->tx_base[3],room=(slot+2)*16;
+    if(l->queue>=4 || (!l->sending && l->queue!=3))return false;
+    unsigned slot=l->done[l->queue],base=s->tx_base[l->queue],room=(slot+2)*16;
     l->check=1;
-    if(!holding() || l->blocked_stage || slot>=STA_LINK_MAX || slot!=l->finished || l->queued!=slot+1 ||
+    if(!holding() || l->blocked_stage || l->published>=STA_LINK_MAX || l->published!=l->finished || l->queued!=l->published+1 ||
        l->queued!=bus->hold->maps || bus->hold->requests!=l->queued || result->refused ||
        !s->policy_verified || s->policy_restored || !s->live_peer || !bus->probe->matching ||
        s->tx_paused || s->tx_min_bytes<room || !inside(base,bus->physical,bus->capacity,room))return false;
@@ -89,6 +111,10 @@ static bool link_frame(void) {
     unsigned n=l->length-l->header;
     l->kind=f[0];
     link_tx_header(f,false);
+    if(l->sending) {
+        l->check=5;
+        return proof_frame(f,n);
+    }
     if((f[1]&~8u) || (f[22]&15) || osl_memcmp(f+10,s->station,6))return false;
     bool addressed=!osl_memcmp(f+4,bus->join+36,6),bssid=!osl_memcmp(f+16,bus->join+36,6);
     bool peer=addressed && bssid;
@@ -119,8 +145,12 @@ static bool link_frame(void) {
 static bool link_queue(unsigned off,unsigned width,unsigned value) {
     struct sta_link *l=bus->link;
     l->check=0;
-    if(width!=4 || off!=0x2c4 || l->queued!=l->published || l->published>=STA_LINK_MAX ||
-       value!=bus->scan->tx_base[3]+(l->published+1)*16 || !live_queue((void *)bus->regs))return false;
+    if(width!=4 || off<0x204 || off>0x2c4 || (off-0x204)%64 ||
+       l->queued!=l->published || l->published>=STA_LINK_MAX)return false;
+    l->queue=(off-0x204)/64;
+    if((!l->sending && l->queue!=3) ||
+       value!=bus->scan->tx_base[l->queue]+(l->done[l->queue]+1)*16 ||
+       !live_queue((void *)bus->regs))return false;
     l->queued++;
     if(link_frame())return true;
     /* A rejected frame on an intact, idle queue can stay held while
@@ -156,6 +186,12 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
     l->width=l->primary=l->live_spec=l->spec_error=0;
     if(first[2])return CHANNEL_MISMATCH;
     if(first[0]==161) {
+        if(l->sending) {
+            unsigned bytes=bus->hold->length-bus->hold->header;
+            if(l->header_flags || l->tx_spec!=0xd0a1 || l->probe_spec!=l->tx_spec ||
+               (l->probe_bytes!=bytes && l->probe_bytes!=bytes+4) ||
+               l->tx_bytes!=l->length-l->header+(l->probe_bytes-bytes))return CHANNEL_MISMATCH;
+        }
         l->primary=161;l->width=20;
         return CHANNEL_MATCH;
     }
@@ -202,8 +238,9 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
         l->blocked_stage=l->stage;
         return true;
     }
-    volatile uint32_t *q=d+0x2c0/4;
-    unsigned base=bus->scan->tx_base[3],tail=base+16*l->queued;
+    unsigned queue=l->queue;
+    volatile uint32_t *q=d+0x200/4+16*queue;
+    unsigned base=bus->scan->tx_base[queue],tail=base+16*(l->done[queue]+1);
     l->check=7;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     q[1]=tail;
@@ -211,17 +248,18 @@ static bool link_publish(volatile uint32_t *d,void *iface) {
     l->published++;
     for(unsigned i=0;i<500;i++) {
         if(!bus->delay(100) || bus->read(0x80)!=0x18001000 || (bus->read(4)&0x406)!=0x406 ||
-           q[2]!=base || q[3]!=0x80000000 || q[0]!=bus->scan->tx_control[3] ||
+           q[2]!=base || q[3]!=0x80000000 || q[0]!=bus->scan->tx_control[queue] ||
            q[1]!=(tail&0xffff) || (q[5]>>28) || (q[4]>>28)>2)abandon_probe();
         if(q[4]!=(0x20000000u|(tail&0xffff)))continue;
-        l->finished++;
+        l->finished++;l->done[queue]++;
         if(!live_queue(d))abandon_probe();
         l->check=8;
         if(l->kind!=0x40) {
             l->channel_checks++;
             if(l->width>20 && l->live_spec!=l->tx_spec)l->home_checks++;
         }
-        if(l->kind==0x40)l->probes++;
+        if(l->sending)l->m2++;
+        else if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;
         else if(!l->kind)l->assoc++;
         else l->leave++;
@@ -260,6 +298,8 @@ static bool link_drain_leave(volatile uint32_t *d) {
     return live_queue(d);
 }
 
+#include "bcm4360_proof.inc"
+
 /* Service shared RX and TX status under the same interrupt guard.
  * Only a successful association response AND matching STA readback
  * establish the link. A timeout still proceeds to cancellation. */
@@ -273,7 +313,7 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
     inspect_responses();
     if(p->gate!=7 || !p->matching)return true;
     l->stage=1;
-    l->queued=l->published=l->finished=l->probes=1;
+    l->queued=l->published=l->finished=l->probes=l->done[3]=1;
     step(24,"Checking Home association");
     uint64_t start=bus->now(),joined=0;
     for(;l->polls<20000 && bus->now()-start<2000000;l->polls++) {
@@ -309,6 +349,7 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
         if(l->auth_status || l->assoc_status)break;
         if(!bus->delay(100))return false;
     }
+    if(l->associated && bus->proof && !link_proof(d,iface,start))return false;
     l->stage=6;
     return true;
 }

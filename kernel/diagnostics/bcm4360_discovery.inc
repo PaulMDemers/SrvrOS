@@ -190,8 +190,11 @@ static bool build_join(unsigned i,struct air_join *join,bool live) {
     } else {
         unsigned dirty=15u^scan.tx_empty_after;
         if(scan.station_ready!=7 || !scan.policy_restored)return false;
+        unsigned used=proposal.queue<4?1u<<proposal.queue:0;
+        if(link_result.m2 && link_result.m2_released && link_result.m2_queue<4)
+            used|=1u<<link_result.m2_queue;
         if(dirty && (!tx_hold || !proposal.idle || !proposal.held || proposal.queue>=4 ||
-                     dirty!=(1u<<proposal.queue)))return false;
+                     (dirty&~used)))return false;
     }
     const struct wifi_observation *r=&discovery.rows[i];
     const struct air_ap *ap=&discovery.ap[i];

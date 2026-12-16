@@ -288,13 +288,23 @@ and policy and MAC restoration were incomplete. No EAPOL was delivered
 before cancellation. RX stopped, PCI was fenced, all 457 RX and five
 TX mappings retired and Ubuntu recovered wl.
 
-The next trial distinguishes disassociation reason 8 from deauthentication
-reason 3 and checks release of the departure packet before retuning.
-It allows a short receive window for the first WPA2 message without
-retaining it or sending a response. No keys, IP traffic or ordinary
-Home integration yet. Keep the tested `4c6372139` baseline and companion
-pins for comparison. Recheck USB logging and shared boot changes through
-`cd4a62e46` before merging.
+Release `79120218b86f4a12` from `7295dbfde` passed association and
+disconnect. The Air found 64 networks in a partial scan, including 14
+WPA2 candidates. Two probes, open system authentication, association
+and disassociation all completed. The peer sent a well-formed first
+WPA2 message at listen poll 40. The Air sent no WPA2 response.
+Disassociation used reason 8 with both peer addresses verified. STA
+released the packet at drain poll 44 before retuning. The BSSID cleared,
+the station address, policy and channel 1 returned, and all 479 RX and
+five TX mappings retired. Ubuntu recovered the built-in radio.
+
+The next trial uses the existing SrvrOS supplicant since this STA build
+reports unsupported for `sup_wpa`. It accepts a password locally, sends
+one checked WPA2 response and verifies message 3 before disconnecting.
+No key installation, IP traffic or ordinary Home integration yet. Keep
+the tested `4c6372139` baseline and companion pins for comparison. Recheck
+USB logging, filesystems and shared boot changes through `0c66cbb85`
+before merging.
 
 ## USB hot-plug and removable media
 

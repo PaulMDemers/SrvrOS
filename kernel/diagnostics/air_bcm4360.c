@@ -208,6 +208,42 @@ static void progress(unsigned step,const char *name) {
 
 #include "bcm4360_discovery.inc"
 
+/* One boot, one peer, one challenge. Secrets stay outside the STA DMA
+ * arena. No export or installation of the resulting session keys. */
+static bool prove_mode,proof_erased;
+static struct {
+    struct wpa2_handshake hs;
+    struct sta_proof wire;
+    uint8_t pmk[32],nonce[32];
+} secret;
+
+static bool advance_proof(bool third) {
+    struct wpa2_handshake *hs=&secret.hs;
+    struct sta_proof *w=&secret.wire;
+    const struct wpa2_hs_peer *peer=&live_join.peer;
+    if(!prove_mode || !link_result.associated || !w->size || w->size>sizeof w->rx)return false;
+    bool ok=third?wpa2_hs_tx_result(hs,1,WPA2_HS_CONFIRMED):
+        wpa2_hs_start(hs,peer,secret.pmk,secret.nonce,1);
+    erase_private(secret.pmk,sizeof secret.pmk);
+    erase_private(secret.nonce,sizeof secret.nonce);
+    ok=ok && wpa2_hs_receive(hs,1,peer->aa,peer->spa,w->rx,w->size);
+    link_result.proof_error=hs->last_rx;
+    erase_private(w->rx,sizeof w->rx);
+    w->size=0;
+    if(third)return ok && hs->phase==WPA2_HS_KEYS_READY && !hs->keys_may_live;
+    return ok && wpa2_hs_emit(hs,1,w->reply,sizeof w->reply)==sizeof w->reply;
+}
+
+static void clear_proof(void) {
+    if(secret.hs.generation) (void)wpa2_hs_retire(&secret.hs,1,false);
+    erase_private(&secret,sizeof secret);
+    volatile const uint8_t *p=(const volatile uint8_t *)&secret;
+    unsigned any=0;
+    for(unsigned i=0;i<sizeof secret;i++)any|=p[i];
+    proof_erased=!any;
+}
+
+
 static bool station_rsn_valid(const uint8_t *ie,unsigned bytes) {
     struct mt76_rsn_profile security;
     return mt76_rsn_psk_ccmp(ie,bytes,&security)==MT76_RSN_OK;
@@ -228,6 +264,7 @@ static void attach(void) {
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
+            .proof=prove_mode?&secret.wire:NULL,
             .link=association_mode?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
             .probe=probe_once_mode?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold?&proposal:NULL,.join=tx_hold?live_join.request:NULL,
@@ -247,7 +284,11 @@ static void attach(void) {
         }
     }
     if((pci_read_config16(card,4)&MASTER) || !drained())retired=false;
-    else if(!exposed)pmm_free_frame_range(pool,ARENA);
+    else {
+        if(prove_mode && radio_result.fenced && radio_result.stopped)
+            erase_private(pmm_phys_to_virt(pool),ARENA*4096);
+        if(!exposed)pmm_free_frame_range(pool,ARENA);
+    }
 }
 
 static void run_stage(void) {
@@ -335,6 +376,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     tx_hold=probe_once_mode || mode==STA_TX_HOLD;
     passive=tx_hold || mode==STA_PASSIVE;
     run_stage();
+    if(prove_mode)clear_proof();
     if(passive) {
         if(passed && retired && radio_result.fenced && radio_result.filter_restored)
             passed=decode_surveys();
@@ -358,14 +400,32 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
-                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave &&
+                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->m2 &&
                     l->queued==total && l->published==total && l->finished==total && l->freed==total &&
                     (!l->leave || l->leave_released) &&
-                    l->probes+l->auth+l->assoc+l->leave==total;
+                    l->probes+l->auth+l->assoc+l->leave+l->m2==total;
                 phase=passed?"associated":"association-incomplete";
+                if(prove_mode) {
+                    passed=passed && l->m1 && l->m2==1 && l->m2_released && l->m3 &&
+                        l->verified && l->proof_step==7 && proof_erased;
+                    phase=passed?"peer-verified":"proof-incomplete";
+                }
             } else phase=passed?"probe-reply":"probe-incomplete";
         } else phase=passed?"tx-held":"tx-incomplete";
     }
+}
+
+void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32]) {
+    bool ready=probe_passed && !preparing && !prove_mode;
+    if(ready)for(unsigned i=0;i<32;i++) {
+        secret.pmk[i]=pmk[i];
+        secret.nonce[i]=nonce[i];
+    }
+    erase_private(pmk,32);erase_private(nonce,32);
+    if(!ready)return;
+    prove_mode=true;
+    secret.wire.advance=advance_proof;
+    air_bcm4360_prepare(STA_ASSOCIATE);
 }
 
 bool air_bcm4360_retired(void) { return retired; }
@@ -490,6 +550,12 @@ void air_bcm4360_result(void) {
                             U(l->startup_spec),U(l->startup_error),U(l->home_checks));
                         console_printf("air-bcm4360: link_auth_format=%u auth_check=%u blocked_stage=%u\n",
                             U(l->auth_format),U(l->auth_check),U(l->blocked_stage));
+                        if(prove_mode) {
+                            console_printf("air-bcm4360: proof_step=%u rx_result=%u m2=%u queue=%u kind=%x length=%u check=%u polls=%u\n",
+                                U(l->proof_step),U(l->proof_error),U(l->m2),U(l->m2_queue),U(l->m2_kind),U(l->m2_length),U(l->m2_check),U(l->m2_polls));
+                            console_printf("air-bcm4360: proof_released=%u m3=%u verified=%u erased=%u installed=0\n",
+                                U(l->m2_released),U(l->m3),U(l->verified),U(proof_erased));
+                        }
                         console_printf("air-bcm4360: link_leave_reason=%u peer_mask=%u drain_polls=%u released=%u listen_polls=%u m1=%u\n",
                             U(l->leave_reason),U(l->leave_peer),U(l->leave_polls),U(l->leave_released),U(l->listen_polls),U(l->m1));
                         console_printf("air-bcm4360: link_auth_reply=%u status=%u assoc_reply=%u status=%u read_error=%x associated=%u disconnected=%u\n",

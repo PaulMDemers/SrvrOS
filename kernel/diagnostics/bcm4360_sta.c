@@ -7,6 +7,7 @@
 extern bool wlc_chipmatch(uint16_t,uint16_t);
 extern void *wlc_attach(void *,uint16_t,uint16_t,unsigned,bool,void *,void *,unsigned,void *,unsigned *);
 extern int wlc_up(void *);
+extern bool wlc_sendpkt(void *,void *,void *);
 extern unsigned wlc_down(void *);
 extern void wlc_reset(void *);
 extern void wlc_init(void *);
@@ -386,6 +387,9 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     bool tx=dir==1 && servicing && holding();
     if(dir==1 && bus->hold && !tx) { refuse(BAD_MAP,n);return 0; }
     bool follow=tx && bus->link && bus->link->stage && bus->link->published;
+    if(follow && bus->link->associated && !bus->link->sending && bus->hold->phase!=3) {
+        refuse(BAD_QUEUE,n);return 0;
+    }
     if(tx && (bus->hold->phase>(follow?3u:2u) || result->refused || !bus->scan->live_peer ||
               !bus->scan->policy_verified || bus->scan->policy_restored ||
               (follow?(result->tx_maps>=STA_LINK_MAX || bus->link->queued!=bus->link->published ||
@@ -637,6 +641,14 @@ void wl_sendup(void *wl,void *iface,void *pkt,int count) {
         bus->link->eapol++;
         if(bus->link->assoc_reply && !bus->link->assoc_status && bus->hold->phase==2 &&
            bus->valid_m1 && bus->valid_m1(f+14,p->length-14))bus->link->m1++;
+        struct sta_proof *proof=bus->proof;
+        if(proof && !proof->size && bus->hold->phase==2 && bus->link->assoc_reply &&
+           !bus->link->assoc_status && p->length>=14+99 && p->length<=14+sizeof proof->rx &&
+           ((!bus->link->proof_step && bus->valid_m1(f+14,p->length-14)) ||
+            (bus->link->m2 && !bus->link->m3 && f[15]==3 && f[19]==0x13 && f[20]==0xca))) {
+            proof->size=p->length-14;
+            osl_memcpy(proof->rx,f+14,proof->size);
+        }
     }
     osl_pktfree(NULL,p,false);
 }
@@ -786,7 +798,7 @@ enum { TX_SUSPEND=2, TX_FLUSH=16 };
 /* A passive channel change can mute transmission. Every enabled TX
  * engine must still own its original empty ring, with producer and
  * reader parked together. Only the independent probe owner can move
- * the expected idle position, exactly once and by one descriptor. */
+ * each expected idle position, by one checked descriptor at a time. */
 static bool scan_tx_idle(volatile uint32_t *d) {
     struct sta_scan *s=bus->scan;
     if(!s)return true;
@@ -794,8 +806,8 @@ static bool scan_tx_idle(volatile uint32_t *d) {
     for(unsigned i=0;i<4;i++) {
         volatile uint32_t *q=d+0x200/4+16*i;
         unsigned expected=s->tx_control[i]|((s->tx_paused&(1u<<i))?TX_SUSPEND:0);
-        unsigned done=bus->link && bus->link->finished?bus->link->finished:1;
-        unsigned advance=bus->probe && bus->probe->consumed && i==3?16*done:0;
+        unsigned done=bus->link && bus->link->finished?bus->link->done[i]:(i==3);
+        unsigned advance=bus->probe && bus->probe->consumed?16*done:0;
         if(q[0]!=expected || q[2]!=s->tx_base[i] || !idle_at(q,advance)) {
             result->tx_fault=i+1;result->tx_index=q[1];result->tx_status=q[4];
             return false;

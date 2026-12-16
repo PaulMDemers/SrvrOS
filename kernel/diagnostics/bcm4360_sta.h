@@ -11,9 +11,18 @@ struct sta_revision {
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
 enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD, STA_PROBE_ONCE, STA_ASSOCIATE };
-enum { STA_LINK_MAX=12 };
+enum { STA_LINK_MAX=13 };
+/* One directed exchange. Only public wire messages cross this boundary.
+ * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
+struct sta_proof {
+    bool (*advance)(bool third);
+    unsigned size;
+    uint8_t rx[1123],reply[121];
+};
 struct sta_link {
     unsigned stage,check,kind,header,length,queued,published,finished,freed;
+    unsigned queue,done[4],proof_step,proof_error,m2,m2_queue,m2_length,m2_kind,m2_check,m2_polls;
+    bool sending,m2_released,m3,verified;
     unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;
@@ -76,6 +85,7 @@ struct sta_bus {
     struct sta_hold *hold;
     struct sta_probe *probe;
     struct sta_link *link;
+    struct sta_proof *proof;
     bool (*valid_m1)(const uint8_t *,size_t);
     bool (*station_rsn)(const uint8_t *,unsigned);
     bool (*match_rsn)(const uint8_t *,unsigned);
@@ -123,6 +133,7 @@ bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
 bool air_bcm4360_probe(void);
 void air_bcm4360_prepare(enum sta_mode mode);
+void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32]);
 void air_bcm4360_result(void);
 bool air_bcm4360_retired(void);
 #endif
