@@ -230,6 +230,9 @@ static void report(const struct observation *o,const char *status) {
         status,(uint64_t)o->samples,(uint64_t)o->mapped,(uint64_t)o->retired,(uint64_t)o->edges);
 }
 
+#ifdef SRVROS_PRO112_WAKE
+#include "pro112_wake.inc"
+#endif
 extern bool pro112_reservation_trial(uint64_t base);
 
 static bool reserve_after_retirement(const struct ggtt_audit *a,bool clean) {
@@ -275,8 +278,15 @@ bool pro112_display_boot(const struct limine_framebuffer_response *r,const struc
         (uint64_t)stable,(uint64_t)g.retired,(uint64_t)(stable && gt_nvs(mem,a.endpoint.asls)),
         (uint64_t)(g.poison || g.reg));
 #ifdef SRVROS_PRO112_OPREGION
+#ifdef SRVROS_PRO112_WAKE
+    bool idle=
+#endif
     op_report(&g,mem,stable && !a.sample[0].requests && !a.sample[0].ack &&
               a.endpoint.asls==OP112 && a.endpoint.swsci==0x8000);
+#ifdef SRVROS_PRO112_WAKE
+    if (!g.poison && !g.reg)
+        return wake_trial112(&g,mem,idle && pro112_route_pair_matches(&routes[0],&routes[1]));
+#endif
 #endif
     return !g.poison && !g.reg;
 #else

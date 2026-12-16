@@ -1034,6 +1034,23 @@ uncertain release. Halt visibly on uncertainty. Keep Ubuntu first and
 the known-good recovery image. Replay both VM cases and host faults
 before a native attempt.
 
+Build `make build/pro112-wake/srvros.elf test-pro112-display test-air61-wake`.
+Use `SRVROS_PRO112_WAKE=1 tools/trial qualify retina --uuid 0e535900` and
+check the private ELF digest and exact `srvros.pro112-wake=once` recipe.
+Only the verified Pro internal panel can enter the transaction. The
+firmware and GT observers above run first. Their zero-write receipts
+describe only those stages. The separate wake receipt must show two
+masked stores to 0xa188, two identical 22-word samples and confirmed
+withdrawal with request and acknowledgement both clear. Only the
+request page is writable. The observer retires it first. The confirmed
+route and idle OpRegion fields are required before and after the core.
+On uncertain withdrawal, photograph the halt and power off, with no
+second attempt. Otherwise allow automatic USB save and Ubuntu return.
+
+Replay `python3 tools/pro112_wake.py SESSION`. A successful observation
+can include enabled rings. Equal head and tail offsets do not establish
+engine quiescence, backing ownership or permission to change the GGTT.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

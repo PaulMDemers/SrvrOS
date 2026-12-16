@@ -5,6 +5,7 @@
 #define SRVROS_PRO112_GT
 #define SRVROS_PRO112_OPREGION
 #define SRVROS_PRO112_ROUTE
+#define SRVROS_PRO112_WAKE
 #define PRO112_HOST
 #include "../kernel/diagnostics/pro112_display.c"
 #include "../kernel/diagnostics/pro112_route_profile.h"
@@ -64,9 +65,13 @@ static unsigned index_of(uint64_t cr3,uint64_t va) {
 bool vmm_virt_to_phys_in_space(uint64_t cr3,uint64_t va,uint64_t *pa) {
     *pa=slot[index_of(cr3,va)];return *pa!=0;
 }
+static bool wake_fixture;
 bool vmm_map_page_in_space(uint64_t cr3,uint64_t va,uint64_t pa,uint64_t flags) {
     unsigned i=index_of(cr3,va);
-    assert(!slot[i] && (pa==page_pa(i) || (!i && (pa==BASE+0xa000 || pa==BASE+0x130000))) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
+    if (wake_fixture && i>=COUNT(pages)) {
+        assert(!slot[i] && i<COUNT(pages)+8 && pa==BASE+wake_pages112[i-COUNT(pages)]);
+        assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|(i==COUNT(pages)?VMM_PAGE_WRITABLE:0)));
+    } else assert(!slot[i] && (pa==page_pa(i) || (!i && (pa==BASE+0xa000 || pa==BASE+0x130000))) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
     if (i+1==fail_map) return false;
     slot[i]=pa;return true;
 }
@@ -80,6 +85,13 @@ void console_printf(const char *fmt, ...){(void)fmt;}
 static unsigned route_reads,well_reads,drop_well;
 static bool routing;
 uint32_t pro112_test_read(unsigned reg) {
+    if (wake_fixture) {
+        if (reg>=0x45400 && reg<=0x4540c) return reg==0x45400 ? 0xc0000000 : 0x40000000;
+        const uint32_t raw[]={0,0,0,0xc0000008,0x30000,0x30000,0x30000,0x82010006,0x98000400,
+            0,0,0,0,0,0,0,0,0x800000,0,0,0x80000017,0,0,0,0x80,0x80002900};
+        for (unsigned i=0;i<26;i++) if (reg==display_resource_offsets[i]) return raw[i]^(reg==bad_reg);
+        assert(0);
+    }
     if (routing) {
         if (reg>=0x45400 && reg<=0x4540c) return ++well_reads==drop_well ? 0 : 1u<<30;
         unsigned i=route_reads++%DISPLAY_RESOURCE_COUNT;
@@ -370,6 +382,7 @@ static void route_test(void) {
     assert(!route112_capture(&o,&r[0]));
 }
 
+#include "test_pro112_wake.inc"
 int main(void) {
     bind_test();
     struct ggtt_audit a={.passes=2,.runs=5,.reserved_ram=true,.reserved_table=true,
@@ -401,6 +414,7 @@ int main(void) {
     gt_test();
     route_test();
     route_profile_test();
+    wake_test112();
     struct limine_memmap_entry memory={.base=TABLE,.length=TOP-TABLE,.type=LIMINE_MEMMAP_RESERVED};
     entries[0]=&memory;
     assert(covered(&map,TABLE,STOLEN) && covered(&map,STOLEN,TOP));

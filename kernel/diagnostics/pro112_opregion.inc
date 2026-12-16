@@ -69,7 +69,13 @@ static bool op_probe(struct op112 *f,struct intel_fw_result *r) {
     const struct intel_fw_io io={f,op_guard,op_endpoint,op_open,op_read,op_close,gt_now};
     return intel_fw_observe(r,&io) && op_cache(f) && f->checks==3;
 }
-static void op_report(struct gt112 *g,const struct limine_memmap_response *m,bool quiet) {
+static bool op_idle112(const struct intel_fw_result *r) {
+    if (r->sample[0].reads!=13 || r->sample[1].reads!=13 ||
+        r->sample[0].words[5]!=0x02000000 || r->sample[0].words[6]!=31) return false;
+    for (unsigned i=7;i<13;i++) if (r->sample[0].words[i]) return false;
+    return true;
+}
+static bool op_report(struct gt112 *g,const struct limine_memmap_response *m,bool quiet) {
     struct op112 f={.gt=g,.mem=m};
     struct intel_fw_result r={0};
 #ifndef PRO112_HOST
@@ -82,7 +88,7 @@ static void op_report(struct gt112 *g,const struct limine_memmap_response *m,boo
 #endif
     console_printf("pro112-opregion: v=1 complete=%u status=%u checks=%u views=%u active=%u mappings=0 writes=0 ownership=0\n",
         (uint64_t)ok,(uint64_t)r.status,(uint64_t)f.checks,(uint64_t)r.maps,(uint64_t)f.active);
-    if (!ok) return;
+    if (!ok) return false;
     for (unsigned n=0;n<2;n++) {
         const struct intel_fw_sample *s=&r.sample[n];
         console_printf("pro112-fw-sample: phase=%u reads=%u begin=%u end=%u\n",
@@ -91,4 +97,5 @@ static void op_report(struct gt112 *g,const struct limine_memmap_response *m,boo
             console_printf("pro112-fw-word: phase=%u index=%u value=%x\n",
                 (uint64_t)n,(uint64_t)i,(uint64_t)s->words[i]);
     }
+    return op_idle112(&r);
 }

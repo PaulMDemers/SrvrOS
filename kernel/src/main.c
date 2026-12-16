@@ -297,6 +297,9 @@ static bool trusted_local_signin(void) {
 }
 
 /* Exact new probe recipes reject duplicate tokens before capture admission. */
+#ifdef SRVROS_PRO112_WAKE
+#include "../diagnostics/pro112_wake_recipe.h"
+#endif
 #ifdef SRVROS_PRO112_SERIES
 static bool pro112_window_option(const char *text,const char *expected) {
     const char key[]="srvros.vtd-window=";
@@ -3174,7 +3177,12 @@ void kmain(void) {
 #endif
 #ifdef SRVROS_PRO112_GT
         boot_set_framebuffer_quiet(false);
+#ifdef SRVROS_PRO112_WAKE
+        qualified=qualified && pro112_wake_recipe(cmdline);
+        console_write("Pro11,2 one temporary forcewake and engine inspection. Automatic USB save and return. No input needed.\n");
+#else
         console_write("Pro11,2 automatic GT inspection. Saving to USB then returning to Ubuntu. No input needed.\n");
+#endif
         console_sync();
         bool display_allowed=qualified;
 #else

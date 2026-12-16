@@ -99,3 +99,29 @@ bool pro112_opregion_wb(uint64_t root) {
         m==6 && p==6 && e==6;
 }
 #endif
+
+#ifdef SRVROS_PRO112_WAKE
+/* The complete sole-root census precedes the observer's temporary mappings.
+ * Exclude every present leaf overlapping BAR0, including large aliases. */
+bool pro112_wake_cache(uint64_t root,const unsigned *offsets,unsigned count) {
+ if(root!=hac_root_pa || hac_result.status!=1 || !hac_result.pages ||
+    hac_result.pages>HAC_TABLE_CAP || !pro112_opregion_wb(root))return false;
+ for(unsigned n=0;n<hac_result.pages;n++) {
+  const struct hac_page *p=&hac_result.table[n];
+  if(p->level>3)return false;
+  for(unsigned i=0;i<512;i++) {
+   uint64_t w=p->word[i];
+   if(!(w&1) || (p->level!=3 && !(w&128)))continue;
+   uint64_t bytes=1ull<<(39-p->level*9);
+   uint64_t base=w&((1ull<<39)-1)&~(bytes-1);
+   if(base<0xa0400000ull && base+bytes>0xa0000000ull)return false;
+  }
+ }
+ for(unsigned i=0;i<count;i++) {
+  unsigned m,p,e;
+  if(offsets[i]>=0x400000 || (offsets[i]&4095) ||
+     !x86_cache_page(&hcc_cpu[1],0xa0000000ull+offsets[i],2,&m,&p,&e) || e)return false;
+ }
+ return true;
+}
+#endif

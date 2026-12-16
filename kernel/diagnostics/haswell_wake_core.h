@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Air6,1 only. Wake transitions are serialized with interrupts
+/* Haswell diagnostics. Wake transitions are serialized with interrupts
  * excluded on the boot CPU. No generic write callback. */
 enum { HSW_REQ=0xa188, HSW_ACK=0x130044, HSW_THREAD=0x13805c, HSW_ARB=0x4030,
        HSW_POLL_LIMIT=4096, HSW_WAIT_US=5000 };

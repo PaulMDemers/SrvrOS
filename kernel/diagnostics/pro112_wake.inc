@@ -1,0 +1,151 @@
+/* Dedicated one-shot diagnostic. The observer has retired every prior
+ * mapping. Recheck the route and firmware in the sole boot root. */
+#include "pro112_route_profile.h"
+#if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_AIR61_MOTION)
+#error "Pro wake observation cannot include engine or display programming"
+#endif
+#include "haswell_wake_core.h"
+static const unsigned wake_pages112[]={0xa000,0x130000,0x138000,0x2000,0x12000,0x1a000,0x22000,0x4000};
+#define WAKE112_VA (WINDOW+4096ull*COUNT(pages))
+extern bool pro112_wake_cache(uint64_t,const unsigned *,unsigned);
+
+/* No callback context in the shared wake core. Only valid inside the
+ * single IRQ-excluded transaction. Never retain a stack pointer on exit. */
+static struct observation *wake_owner112;
+static bool wake_used112;
+static bool wake_mapping112(unsigned i) {
+    return vmm_kernel_mmio_page_matches(wake_owner112->cr3,WAKE112_VA+4096ull*i,
+                                        BASE+wake_pages112[i],39,i==0);
+}
+static bool wake_identity112(void) {
+    return wake_owner112 && display_profile_is_pro112_board() &&
+        vmm_diagnostic_sole_kernel_root(wake_owner112->cr3) && bridge(wake_owner112) &&
+        wake_mapping112(0);
+}
+static uint32_t wake_read112(unsigned off) {
+    bool allowed=off==HSW_REQ || off==HSW_ACK || off==HSW_THREAD;
+    for (unsigned i=0;i<HSW_EXTRA;i++) if (off==hsw_extra[i]) allowed=true;
+    for (unsigned i=0;i<4;i++) if (off>=hsw_engines[i]+0x30 && off<=hsw_engines[i]+0x3c &&
+                                    !(off&3)) allowed=true;
+    if (allowed && wake_owner112) for (unsigned i=0;i<COUNT(wake_pages112);i++) {
+        if ((off&~4095u)!=wake_pages112[i]) continue;
+#ifdef PRO112_HOST
+        extern uint32_t pro112_test_wake_read(unsigned);
+        return pro112_test_wake_read(off);
+#else
+        return *(volatile const uint32_t *)(WAKE112_VA+4096ull*i+(off&4095));
+#endif
+    }
+    return UINT32_MAX;
+}
+static void wake_request112(bool on) {
+    uint32_t mask=on ? 0x00010001u : 0x00010000u;
+#ifdef PRO112_HOST
+    extern void pro112_test_wake_store(uint32_t);
+    pro112_test_wake_store(mask);
+#else
+    *(volatile uint32_t *)(WAKE112_VA+(HSW_REQ&4095))=mask;
+#endif
+    (void)wake_read112(HSW_REQ);
+}
+static bool wake_firmware112(struct gt112 *g,const struct limine_memmap_response *m) {
+    struct op112 f={.gt=g,.mem=m};
+    struct intel_fw_result r={0};
+    return op_probe(&f,&r) && op_idle112(&r);
+}
+static bool wake_route112(struct observation *o) {
+    struct display_resource_snapshot s={0};
+    for (unsigned i=0;i<COUNT(pages);i++)
+        if (!vmm_kernel_mmio_page_matches(o->cr3,WINDOW+4096ull*i,page_pa(i),39,false)) return false;
+    return route112_capture(o,&s) && pro112_route_matches(&s);
+}
+struct wake112_result {
+    struct hsw_wake_result core;
+    unsigned mapped,retired;
+    bool before,after,ok,uncertain;
+};
+static void wake_locked112(struct observation *o,struct gt112 *g,const struct limine_memmap_response *m,
+                           struct wake112_result *w) {
+    const struct hsw_wake_io io={wake_identity112,wake_read112,wake_request112,timer_monotonic_us};
+    if (!vmm_diagnostic_sole_kernel_root(o->cr3) || !gt_guard(g) ||
+        !pro112_wake_cache(o->cr3,wake_pages112,COUNT(wake_pages112)) ||
+        !pro112_wake_cache(o->cr3,pages,COUNT(pages)) || !wake_firmware112(g,m)) return;
+    wake_owner112=o;
+    for (unsigned i=0;i<COUNT(wake_pages112);i++) if (!wake_mapping112(i)) goto done;
+    if (!wake_route112(o)) goto done;
+    w->before=true;
+    w->ok=hsw_wake_run(&w->core,&io);
+    if (w->core.writes && (!w->core.released || w->core.writes!=2)) {
+        w->uncertain=true;
+        goto done;
+    }
+    /* Recheck after the last engine load. Do not use an old ready
+     * sample to infer either release or ongoing engine inactivity. */
+    w->after=wake_route112(o) && wake_firmware112(g,m);
+done:
+    wake_owner112=NULL;
+}
+static void wake_report112(const struct wake112_result *w,bool clean) {
+    const struct hsw_wake_result *r=&w->core;
+    console_printf("pro112-wake: v=1 ok=%u before=%u after=%u writes=%u ack=%u samples=%u stable=%u released=%u mapped=%u retired=%u clean=%u engine_writes=0 ownership=0\n",
+        (uint64_t)(w->ok && w->after && clean),(uint64_t)w->before,(uint64_t)w->after,
+        (uint64_t)r->writes,(uint64_t)r->acknowledged,(uint64_t)r->samples,(uint64_t)r->stable,
+        (uint64_t)r->released,(uint64_t)w->mapped,(uint64_t)w->retired,(uint64_t)clean);
+    console_printf("pro112-wake-state: start=%u end=%u acquire=%u release=%u first_req=%x first_ack=%x on_req=%x on_ack=%x thread=%x final_req=%x final_ack=%x\n",
+        r->start,r->last,(uint64_t)r->polls[0],(uint64_t)r->polls[1],(uint64_t)r->first_req,
+        (uint64_t)r->first_ack,(uint64_t)r->on_req,(uint64_t)r->on_ack,(uint64_t)r->on_thread,
+        (uint64_t)r->req,(uint64_t)r->ack);
+    for (unsigned p=0;p<r->samples;p++) for (unsigned i=0;i<HSW_WORDS;i++) {
+        unsigned reg=i<16 ? hsw_engines[i/4]+0x30+4*(i%4) : hsw_extra[i-16];
+        console_printf("pro112-engine: phase=%u index=%u offset=%x value=%x\n",
+            (uint64_t)p,(uint64_t)i,(uint64_t)reg,(uint64_t)r->words[p][i]);
+    }
+}
+static bool wake_trial112(struct gt112 *g,const struct limine_memmap_response *m,bool admitted) {
+    struct wake112_result w={0};
+    struct observation o=*g->o;
+    o.mapped=o.retired=0;
+    bool clean=true;
+    if (!admitted || wake_used112 || !gt_guard(g) || !pro112_wake_cache(o.cr3,wake_pages112,COUNT(wake_pages112)))
+        goto report;
+    wake_used112=true;
+    if (map_until(&o,COUNT(pages))) goto cleanup;
+    for (unsigned i=0;i<COUNT(wake_pages112);i++) {
+        uint64_t va=WAKE112_VA+4096ull*i,pa=BASE+wake_pages112[i],actual;
+        if (vmm_virt_to_phys_in_space(o.cr3,va,&actual)) goto cleanup;
+        bool ok=vmm_map_page_in_space(o.cr3,va,pa,VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|
+                                      (i==0 ? VMM_PAGE_WRITABLE : 0));
+        bool live=vmm_virt_to_phys_in_space(o.cr3,va,&actual);
+        if (ok || live) w.mapped++;
+        if (!ok || !live || actual!=pa) goto cleanup;
+    }
+#ifndef PRO112_HOST
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+#endif
+    wake_locked112(&o,g,m,&w);
+#ifndef PRO112_HOST
+    if (w.uncertain) {
+        console_write("Pro11,2 forcewake release uncertain. Power off. Do not retry.\n");
+        console_sync();
+        for (;;) __asm__ volatile("cli; hlt");
+    }
+    __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+#else
+    if (w.uncertain) return false;
+#endif
+cleanup:
+    /* Retire the only writable mapping first. */
+    for (unsigned i=0;i<w.mapped;i++) {
+        uint64_t va=WAKE112_VA+4096ull*i,pa=BASE+wake_pages112[i],actual;
+        if (vmm_current_address_space()!=o.cr3 || !vmm_virt_to_phys_in_space(o.cr3,va,&actual) ||
+            actual!=pa || !vmm_unmap_page_in_space(o.cr3,va,&actual) || actual!=pa ||
+            vmm_virt_to_phys_in_space(o.cr3,va,&actual)) break;
+        w.retired++;
+    }
+    clean=retire(&o) && w.retired==w.mapped;
+    if (!clean) console_write("Pro11,2 wake mapping cleanup uncertain. Power off. Do not retry.\n");
+report:
+    wake_report112(&w,clean);
+    return clean;
+}
