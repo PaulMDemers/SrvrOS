@@ -24,7 +24,7 @@ def early(text, exit_text, session):
     return proof, stamp
 
 
-def verify(folder):
+def verified_receipt(folder):
     boot = (folder/'boot.log').read_text()
     exit_text = (folder/'exit.log').read_text()
     receipt = (folder/'ecam.log').read_text()
@@ -41,6 +41,11 @@ def verify(folder):
     for a, b in zip(proof['cpus'], late['cpu_samples']):
         require(a['raw'][:10] == b['raw'][:10] and a['raw'][21:] == b['raw'][21:] and
                 all(a[k] == b[k] for k in ('root','cr4','hhdm')), 'changed CPU/cache state')
+    return proof
+
+
+def verify(folder):
+    proof = verified_receipt(folder)
     return dict(session=folder.name, adopted=True, large_pages=78, equivalent_pages=39936,
                 elapsed_us=proof['end']-proof['begin'], frame=proof['frame'], root=proof['root'],
                 words=proof['words'], processors=proof['policy'][0][-2],

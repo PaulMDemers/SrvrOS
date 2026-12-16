@@ -1139,6 +1139,26 @@ PRO112_ECAM_BASE := $(filter-out build/kernel/src/arch/x86_64/pci.c.o build/kern
 build/pro112-ecam/srvros.elf: $(PRO112_ECAM_OBJ) $(filter-out build/pro112-display/main.o build/pro112-display/workspace_log.o,$(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+# Isolate the pre-display RAM census from both earlier Pro images.
+PRO112_ALIAS_OBJ := build/pro112-alias/main.o build/pro112-alias/fw-adapter.o build/pro112-alias/alias-core.o
+build/pro112-alias/main.o: kernel/src/main.c
+build/pro112-alias/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_observer_profile.h
+build/pro112-alias/alias-core.o: kernel/diagnostics/haswell_alias_core.c
+$(PRO112_ALIAS_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_ALIAS -c $(filter %.c,$^) -o $@
+-include $(PRO112_ALIAS_OBJ:.o=.d)
+build/pro112-alias/srvros.elf: $(PRO112_ALIAS_OBJ) $(filter-out build/pro112-ecam/main.o,$(PRO112_ECAM_OBJ)) $(filter-out build/pro112-display/main.o build/pro112-display/workspace_log.o build/pro112-display/fw-adapter.o,$(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-pro112-alias
+test-core: test-pro112-alias
+test-pro112-alias: build/tests/pro112-alias$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_alias.py
+build/tests/pro112-alias$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c kernel/diagnostics/haswell_cache_context.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_alias_core.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -DSRVROS_HAC_HOST_TEST -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ALIAS -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
 PRO81_BASE := $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/pro81_display_probe.c.o,$(KERNEL_OBJ))
 PRO81_DIRS := build/pro81-own build/pro81-flip build/pro81-wake build/pro81-ring build/pro81-present build/pro81-motion build/pro81-desktop

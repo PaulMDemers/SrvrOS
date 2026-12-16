@@ -34,7 +34,7 @@ def alias_result(text):
     except (ValueError, KeyError, IndexError, struct.error): return None
 
 
-def _parse(text):
+def _parse(text, *, context=cache_result, firmware=firmware_result):
     lines = [x for x in text.splitlines() if x.startswith('hsw-alias:')]
     if len(lines) != 1: return None
     m = re.fullmatch(SUMMARY, lines[0])
@@ -61,7 +61,7 @@ def _parse(text):
         key = (int(match[1]), int(match[2])); data = base64.b64decode(match[3], validate=True)
         if key in chunks or not 1 <= len(data) <= 512 or base64.b64encode(data).decode() != match[3]: raise ValueError('chunk encoding')
         chunks[key] = data
-    cache = cache_result(text)
+    cache = context(text)
     if status != 1:
         if chunks or 'laptop-capture: completed=yes' in text: return None
         return dict(status='REFUSED' if cache and cache['status']=='REFUSED' else 'FAILED', source_status=status, step=step, cursor=dict(physical=cursor_pa,index=cursor_index,expected=expected,observed=observed),
@@ -84,7 +84,7 @@ def _parse(text):
     if cursor_index != 511 or cursor_pa != next(reversed(pages)) or expected != observed or observed != pages[cursor_pa]['raw'][511]:
         raise ValueError('final cursor')
     if root not in pages or pages[root]['level'] != 0: raise ValueError('root coverage')
-    catalog = firmware_result(text)['samples'][0]['catalog']; addr = ((1 << 39)-1) & ~4095
+    catalog = firmware(text)['samples'][0]['catalog']; addr = ((1 << 39)-1) & ~4095
     for pa in pages:
         rows = [r for r in catalog if r[0] < pa+4096 and pa < r[0]+r[1]]
         if len(rows) != 1 or not rows[0][0] <= pa < pa+4096 <= rows[0][0]+rows[0][1] or rows[0][2] not in (0, 2, 3, 5, 6) or pa in (UNIT, UNIT+4096):

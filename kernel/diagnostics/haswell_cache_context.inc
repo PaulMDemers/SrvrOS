@@ -97,7 +97,7 @@ static void hcc_report(unsigned status) {
   }
  }
 }
-#ifndef SRVROS_PRO112_DISPLAY
+#if !defined(SRVROS_PRO112_DISPLAY) || defined(SRVROS_PRO112_ALIAS)
 #include "haswell_alias_adapter.inc"
 static bool hcc_reported;
 static uint64_t hcc_pre_begin,hcc_pre_end;
@@ -141,7 +141,7 @@ static bool hcc_run(bool (*alias)(void),bool deferred) {
 }
 
 bool haswell_cache_context_run(void){return !hcc_prepared && hcc_run(NULL,false);}
-#ifndef SRVROS_PRO112_DISPLAY
+#if !defined(SRVROS_PRO112_DISPLAY) || defined(SRVROS_PRO112_ALIAS)
 bool haswell_alias_context_run(void){
  if(hcc_prepared)return false;
  bool ok=hcc_run(hac_run,false);

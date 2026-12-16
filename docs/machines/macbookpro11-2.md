@@ -641,6 +641,21 @@ Keep the shared Air parser pinned to its own model. Require native
 evidence and a fresh live resource and retirement check before register
 sampling. No VT-d mappings, GPU writes or DMA ownership in this step.
 
+Build `build/pro112-alias/srvros.elf` and set only
+`SRVROS_PRO112_ALIAS=1` for Retina qualification. This variant uses a
+256 KiB capture. A single guarded preparation and two exact passes
+share 100 ms, with at most 64 tables and 32,768 entries per traversal.
+A refusal allows the CPU desktop to continue. A working desktop is
+insufficient evidence of a complete census.
+
+Run `make test-pro112-alias test-pro112-ecam test-pro112-cache test-haswell-alias-context`.
+After return use `python3 tools/pro112_alias.py SESSION_DIRECTORY`.
+The decoder verifies both passes, both DRHD physical addresses and
+the ECAM path from the same session. Review any alias before proceeding.
+An empty list covers only that managed root at capture time. The
+prospective uncached leaf is a model, not a device mapping. A separate
+zero-load mapping and retirement trial must precede VT-d register reads.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

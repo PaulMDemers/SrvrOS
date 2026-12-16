@@ -1247,7 +1247,11 @@ static void retina_desktop_trial(const char *cmdline) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
 #ifdef SRVROS_PRO112_ECAM
     } else if (!(display_profile_is_pro112_board() && !sound_trial ?
+#ifdef SRVROS_PRO112_ALIAS
+                 workspace_log_start_large_capture() : workspace_log_start())) {
+#else
                  workspace_log_start_capture() : workspace_log_start())) {
+#endif
 #else
     } else if (!(sound_trial ? workspace_log_start_sound_trial() : workspace_log_start())) {
 #endif
@@ -3033,7 +3037,11 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.storage=ram") &&
         !cmdline_has_token(cmdline,"srvros.sound-trial=1");
     if(retina_ecam) {
+#ifdef SRVROS_PRO112_ALIAS
+        bootlog_extend_capture_to(BOOTLOG_LARGE_CAPTURE_CAPACITY);
+#else
         bootlog_extend_capture();
+#endif
         boot_status("Pro11,2: checking large PCI configuration pages before enumeration");
         bool prepared=haswell_ecam_boot_prepare();
         if((prepared && !haswell_ecam_boot_handoff()) ||
@@ -3105,7 +3113,14 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_DISPLAY
     if (pro112_observe) {
         /* Independent measurement. A refusal still permits the CPU-only trial. */
+#ifdef SRVROS_PRO112_ALIAS
+        const struct ecam_boot_result *ecam=vmm_ecam_boot_result();
+        bool captured=retina_ecam && timer_reference_ready() && ecam->state==ECAM_ACTIVE &&
+            ecam->adoptions==1 && ecam->invalidations==39936 && haswell_alias_context_run();
+        console_printf("pro112-alias: v=1 phase=post-pci complete=%u vt_d_reads=0 gpu_writes=0\n",(uint64_t)captured);
+#else
         bool captured=timer_reference_ready() && haswell_cache_context_run();
+#endif
         console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
         extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
         if (!pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
