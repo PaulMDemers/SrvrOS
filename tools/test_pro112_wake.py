@@ -36,3 +36,37 @@ class Wake(unittest.TestCase):
                 observation(bad, bad)
             with self.assertRaises(ValueError):
                 observation(log, bad)
+
+    def test_blitter(self):
+        import struct
+        from unittest.mock import patch
+        from pro112_wake import BCS_HEADER, BCS_OFFSETS, BCS_STATUS, backing, blitter_profile
+        words = [0]*12+[32, 32, 0x3ef0000, 0xf001, 0, 512, 32, 0, 0, 0, 0, 21, 0, 0, 0, 0]
+        self.assertEqual(blitter_profile(words)['fifo_free'], 21)
+        for i in range(len(words)):
+            bad = words[:]
+            bad[i] ^= 1
+            with self.assertRaises(ValueError):
+                blitter_profile(bad)
+        table = bytearray(2097152)
+        for i in range(0x3ef0, 0x3f00):
+            struct.pack_into('<I', table, i*4, 0x7ba00001+i*4096)
+        rows = fixture().splitlines()[:3]
+        rows[1:2] = [BCS_HEADER, BCS_STATUS]
+        for p in range(2):
+            for j, offset in enumerate(BCS_OFFSETS):
+                rows.append(f'pro112-engine: phase={p} index={j} offset={offset:#018x} value={words[j]:#018x}')
+        log = '\n'.join(rows+['pro112-gt-auto: desktop=0 saving=1'])
+        with patch('pro112_wake.reconstruct', return_value=(table, 0)):
+            self.assertEqual(observation(log, log)['blitter']['position'], '0x20')
+            for a, b in [('profile=1', 'profile=0'), ('backing=1', 'backing=0'),
+                         ('index=27', 'index=26'), ('0x0000000000000015', '0x0000000000000014')]:
+                bad = log.replace(a, b)
+                with self.assertRaises(ValueError):
+                    observation(bad, bad)
+        for i in (0, 0x3ef0, 524287):
+            saved = table[i*4:i*4+4]
+            struct.pack_into('<I', table, i*4, 0x7f8ff001)
+            with self.assertRaises(ValueError):
+                backing(table)
+            table[i*4:i*4+4] = saved

@@ -8,7 +8,12 @@ enum { HSW_REQ=0xa188, HSW_ACK=0x130044, HSW_THREAD=0x13805c, HSW_ARB=0x4030,
        HSW_POLL_LIMIT=4096, HSW_WAIT_US=5000 };
 static const unsigned hsw_engines[4]={0x2000,0x12000,0x1a000,0x22000};
 /* ARB_MODE, then BCS MI_MODE, ACTHD, INSTPM, BBSTATE and BBADDR. */
-static const unsigned hsw_extra[]={HSW_ARB,0x2209c,0x22074,0x220c0,0x22110,0x22140};
+static const unsigned hsw_extra[]={HSW_ARB,0x2209c,0x22074,0x220c0,0x22110,0x22140,
+#ifdef SRVROS_PRO112_WAKE
+ /* GT FIFO debug/free, then Gen7 fault registers in RCS,VCS,VECS,BCS order. */
+ 0x120000,0x120008,0x4094,0x4194,0x4394,0x4294,
+#endif
+};
 enum { HSW_EXTRA=sizeof hsw_extra/sizeof hsw_extra[0], HSW_WORDS=16+HSW_EXTRA };
 struct hsw_wake_io {
  bool (*identity)(void);

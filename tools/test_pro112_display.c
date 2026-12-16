@@ -69,7 +69,7 @@ static bool wake_fixture;
 bool vmm_map_page_in_space(uint64_t cr3,uint64_t va,uint64_t pa,uint64_t flags) {
     unsigned i=index_of(cr3,va);
     if (wake_fixture && i>=COUNT(pages)) {
-        assert(!slot[i] && i<COUNT(pages)+8 && pa==BASE+wake_pages112[i-COUNT(pages)]);
+        assert(!slot[i] && i<COUNT(pages)+COUNT(wake_pages112) && pa==BASE+wake_pages112[i-COUNT(pages)]);
         assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|(i==COUNT(pages)?VMM_PAGE_WRITABLE:0)));
     } else assert(!slot[i] && (pa==page_pa(i) || (!i && (pa==BASE+0xa000 || pa==BASE+0x130000))) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
     if (i+1==fail_map) return false;

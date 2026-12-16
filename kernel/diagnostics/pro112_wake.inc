@@ -5,7 +5,7 @@
 #error "Pro wake observation cannot include engine or display programming"
 #endif
 #include "haswell_wake_core.h"
-static const unsigned wake_pages112[]={0xa000,0x130000,0x138000,0x2000,0x12000,0x1a000,0x22000,0x4000};
+static const unsigned wake_pages112[]={0xa000,0x130000,0x138000,0x2000,0x12000,0x1a000,0x22000,0x4000,0x120000};
 #define WAKE112_VA (WINDOW+4096ull*COUNT(pages))
 extern bool pro112_wake_cache(uint64_t,const unsigned *,unsigned);
 
@@ -59,10 +59,35 @@ static bool wake_route112(struct observation *o) {
         if (!vmm_kernel_mmio_page_matches(o->cr3,WINDOW+4096ull*i,page_pa(i),39,false)) return false;
     return route112_capture(o,&s) && pro112_route_matches(&s);
 }
+/* Validate only the retired two-pass snapshot. No claim about later DMA. */
+static bool bcs_backing112(void) {
+    enum { first=0x03ef0000/4096, end=first+16 };
+    _Static_assert(end<(unsigned)SLOT112 && first>(unsigned)FENCED, "blitter outside scanout");
+    for (unsigned i=0;i<FULL;i++) {
+        uint32_t word=entries112[i];
+        if (i>=first && i<end) {
+            if (word!=STOLEN+4096*i+1) return false;
+        } else if ((word&1) && decoded(word)>=STOLEN+4096*first &&
+                   decoded(word)<STOLEN+4096*end) return false;
+    }
+    return true;
+}
+static bool bcs_expected112(const uint32_t *w) {
+    /* Firmware work can vary across boots. Require identical raw offsets
+     * within a boot and an aligned consumed position inside this ring. */
+    uint32_t pos=w[12];
+    if (!pos || pos>=0x10000 || (pos&7) || w[23]==UINT32_MAX || (w[23]&127)<=20) return false;
+    const uint32_t expected[HSW_WORDS]={
+        [12]=pos,[13]=pos,[14]=0x03ef0000,[15]=0xf001,[17]=0x200,[18]=pos,[23]=w[23]
+    };
+    /* Require zero debug and all four raw fault words, even stale bits. */
+    for (unsigned i=0;i<HSW_WORDS;i++) if (w[i]!=expected[i]) return false;
+    return true;
+}
 struct wake112_result {
     struct hsw_wake_result core;
     unsigned mapped,retired;
-    bool before,after,ok,uncertain;
+    bool before,after,ok,uncertain,backing;
 };
 static void wake_locked112(struct observation *o,struct gt112 *g,const struct limine_memmap_response *m,
                            struct wake112_result *w) {
@@ -87,10 +112,13 @@ done:
 }
 static void wake_report112(const struct wake112_result *w,bool clean) {
     const struct hsw_wake_result *r=&w->core;
-    console_printf("pro112-wake: v=1 ok=%u before=%u after=%u writes=%u ack=%u samples=%u stable=%u released=%u mapped=%u retired=%u clean=%u engine_writes=0 ownership=0\n",
+    console_printf("pro112-wake: v=2 ok=%u before=%u after=%u writes=%u ack=%u samples=%u stable=%u released=%u mapped=%u retired=%u clean=%u engine_writes=0 ownership=0\n",
         (uint64_t)(w->ok && w->after && clean),(uint64_t)w->before,(uint64_t)w->after,
         (uint64_t)r->writes,(uint64_t)r->acknowledged,(uint64_t)r->samples,(uint64_t)r->stable,
         (uint64_t)r->released,(uint64_t)w->mapped,(uint64_t)w->retired,(uint64_t)clean);
+    console_printf("pro112-bcs: v=1 backing=%u profile=%u engine_writes=0 fault_clears=0 ownership=0\n",
+        (uint64_t)w->backing,(uint64_t)(w->backing && w->ok && w->after && clean &&
+                                       bcs_expected112(r->words[0]) && bcs_expected112(r->words[1])));
     console_printf("pro112-wake-state: start=%u end=%u acquire=%u release=%u first_req=%x first_ack=%x on_req=%x on_ack=%x thread=%x final_req=%x final_ack=%x\n",
         r->start,r->last,(uint64_t)r->polls[0],(uint64_t)r->polls[1],(uint64_t)r->first_req,
         (uint64_t)r->first_ack,(uint64_t)r->on_req,(uint64_t)r->on_ack,(uint64_t)r->on_thread,
@@ -108,6 +136,8 @@ static bool wake_trial112(struct gt112 *g,const struct limine_memmap_response *m
     bool clean=true;
     if (!admitted || wake_used112 || !gt_guard(g) || !pro112_wake_cache(o.cr3,wake_pages112,COUNT(wake_pages112)))
         goto report;
+    w.backing=bcs_backing112();
+    if (!w.backing) goto report;
     wake_used112=true;
     if (map_until(&o,COUNT(pages))) goto cleanup;
     for (unsigned i=0;i<COUNT(wake_pages112);i++) {

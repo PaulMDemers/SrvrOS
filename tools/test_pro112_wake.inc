@@ -12,7 +12,7 @@ bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned
     return slot[index_of(root,va)]==pa && !(fault112==MAPPING112 && va==WAKE112_VA+4096);
 }
 bool pro112_wake_cache(uint64_t root,const unsigned *offsets,unsigned count) {
-    assert(root==0x1000 && ((offsets==pages && count==14) || (offsets==wake_pages112 && count==8)));
+    assert(root==0x1000 && ((offsets==pages && count==14) || (offsets==wake_pages112 && count==9)));
     return fault112!=CACHE112;
 }
 void pro112_test_wake_store(uint32_t value) {
@@ -28,9 +28,10 @@ uint32_t pro112_test_wake_read(unsigned offset) {
     }
     assert(stores112==1);
     if (offset==HSW_THREAD) return fault112==THREAD112 ? 7 : 0;
-    unsigned i=words112++%22;
+    unsigned i=words112++%HSW_WORDS;
     assert(offset==(i<16 ? hsw_engines[i/4]+0x30+4*(i%4) : hsw_extra[i-16]));
-    return fault112==DRIFT112 && words112==44 ? 8 : i;
+    return fault112==DRIFT112 && words112==2*HSW_WORDS ? 8 : i==23 ? 64 :
+           i==12 || i==13 || i==18 ? 0x868 : i==14 ? 0x3ef0000 : i==15 ? 0xf001 : i==17 ? 512 : 0;
 }
 static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
@@ -46,12 +47,39 @@ static void wake_test112(void) {
         .ddi=0x82010006,.conf=0xc0000008,.source=0x0b3f0707,.plane={0x98000400,0,11776},
         .fence={1,0x021ff05b}};
     struct gt112 g={.o=&o};
+    _Static_assert(HSW_WORDS==28,"complete BCS sample");
+    unsigned extra[]={0x120000,0x120008,0x4094,0x4194,0x4394,0x4294};
+    assert(!memcmp(hsw_extra+6,extra,sizeof(extra)));
+    uint32_t good[28]={[12]=0x868,[13]=0x868,[14]=0x3ef0000,[15]=0xf001,
+                       [17]=512,[18]=0x868,[23]=21};
+    assert(bcs_expected112(good));
+    for (unsigned i=0;i<28;i++) {
+        good[i]^=1;
+        assert(!bcs_expected112(good));
+        good[i]^=1;
+    }
+    good[23]=UINT32_MAX;
+    assert(!bcs_expected112(good));
+    good[23]=64;
+    for (unsigned i=0;i<3;i++) {
+        good[12]=good[13]=good[18]=i==0 ? 0 : i==1 ? 7 : 65536;
+        assert(!bcs_expected112(good));
+    }
     wake_fixture=true;
+    memset(entries112,0,sizeof(entries112));
+    for (unsigned i=0x3ef0;i<0x3f00;i++) entries112[i]=STOLEN+4096*i+1;
+    assert(bcs_backing112());
+    entries112[FULL-1]=entries112[0x3eff];
+    assert(!bcs_backing112() && wake_trial112(&g,&map,true) && !wake_used112 && !stores112);
+    entries112[FULL-1]=0;
+    entries112[0x3ef0]^=2;
+    assert(!bcs_backing112());
+    entries112[0x3ef0]^=2;
     assert(wake_trial112(&g,&map,false) && !wake_used112 && !stores112);
-    for (fail_map=1;fail_map<=22;fail_map++) {
+    for (fail_map=1;fail_map<=23;fail_map++) {
         wake_used112=false;
         assert(wake_trial112(&g,&map,true) && !stores112);
-        for (unsigned i=0;i<22;i++) assert(!slot[i]);
+        for (unsigned i=0;i<23;i++) assert(!slot[i]);
     }
     fail_map=0;
     for (fault112=NORMAL112;fault112<=IDENTITY112;fault112++) {
@@ -64,8 +92,8 @@ static void wake_test112(void) {
         assert(stores112==(fault112>=CACHE112 && fault112<=BUSY112 ? 0u :
                            fault112==IDENTITY112 ? 1u : 2u));
         assert(words112==(fault112>=CACHE112 && fault112<=THREAD112 ? 0u :
-                          fault112==LOST112 ? 7u : 44u));
-        if (clean) for (unsigned i=0;i<22;i++) assert(!slot[i]);
+                          fault112==LOST112 ? 7u : 2*HSW_WORDS));
+        if (clean) for (unsigned i=0;i<23;i++) assert(!slot[i]);
         else memset(slot,0,sizeof(slot)); /* Simulate a cold reset after the halt. */
         if (fault112==NORMAL112) assert(wake_trial112(&g,&map,true) && stores112==2);
     }

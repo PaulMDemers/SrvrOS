@@ -3,8 +3,9 @@ import argparse
 import json
 from pathlib import Path
 import re
+import struct
 
-from pro112_binding import require
+from pro112_binding import require, reconstruct
 import pro112_route
 
 BASES = (0x2000, 0x12000, 0x1a000, 0x22000)
@@ -12,17 +13,47 @@ OFFSETS = [b+i for b in BASES for i in (0x30, 0x34, 0x38, 0x3c)]
 OFFSETS += [0x4030, 0x2209c, 0x22074, 0x220c0, 0x22110, 0x22140]
 HEADER = ('pro112-wake: v=1 ok=1 before=1 after=1 writes=2 ack=1 samples=2 stable=1 released=1 '
           'mapped=8 retired=8 clean=1 engine_writes=0 ownership=0')
+BCS_HEADER = HEADER.replace('v=1', 'v=2').replace('mapped=8 retired=8', 'mapped=9 retired=9')
+BCS_STATUS = 'pro112-bcs: v=1 backing=1 profile=1 engine_writes=0 fault_clears=0 ownership=0'
+BCS_OFFSETS = OFFSETS + [0x120000, 0x120008, 0x4094, 0x4194, 0x4394, 0x4294]
 RECIPE = (r'srvros\.storage=ram srvros\.workspace-volume=[0-9a-f]{8} srvros\.trackpad=gestures '
           r'srvros\.desktop=retina-trial srvros\.desktop-release=[0-9a-f]{16} '
           r'srvros\.vtd-window=pro112-no-read srvros\.pro112-wake=once')
 
 
+def backing(raw):
+    require(len(raw) == 524288*4, 'table length')
+    for i, (word,) in enumerate(struct.iter_unpack('<I', raw)):
+        address = (word & 0xfffff000) | ((word & 0x7f0) << 28)
+        if 0x3ef0 <= i < 0x3f00:
+            require(word == 0x7ba00001 + 4096*i, 'ring backing')
+        else:
+            require(not word & 1 or not 0x7f8f0000 <= address < 0x7f900000, 'ring alias')
+
+
+def blitter_profile(values):
+    pos, fifo = values[12], values[23]
+    require(0 < pos < 65536 and not pos & 7 and fifo < 0xffffffff and (fifo & 127) > 20,
+            'position or FIFO headroom')
+    expected = [0]*12+[pos, pos, 0x3ef0000, 0xf001, 0, 512, pos, 0, 0, 0, 0, fifo, 0, 0, 0, 0]
+    require(values == expected, 'blitter, FIFO debug or ring fault')
+    return dict(position=hex(pos), fifo_raw=hex(fifo), fifo_free=fifo & 127, debug=0,
+                faults=dict.fromkeys(('RCS', 'VCS', 'VECS', 'BCS'), 0))
+
+
 def observation(boot, final):
     def records(text):
-        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine'))]
+        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs'))]
     rows = records(boot)
-    require(len(rows) == 46 and rows == records(final) and rows[0] == HEADER, 'wake handback')
-    require(boot.index('pro112-fw-word: phase=1 index=12 ') < boot.index(HEADER) and
+    extended = rows[:1] == [BCS_HEADER]
+    offsets = BCS_OFFSETS if extended else OFFSETS
+    header = BCS_HEADER if extended else HEADER
+    require(rows == records(final), 'snapshot mismatch')
+    if extended:
+        require(rows[1:2] == [BCS_STATUS], 'blitter qualification')
+        rows.pop(1)
+    require(len(rows) == 2+2*len(offsets) and rows[0] == header, 'wake handback')
+    require(boot.index('pro112-fw-word: phase=1 index=12 ') < boot.index(header) and
             final.index(rows[-1]) < final.index('pro112-gt-auto:'), 'wake order')
     m = re.fullmatch(r'pro112-wake-state: start=(\d+) end=(\d+) acquire=(\d+) release=(\d+) ' +
                      ' '.join(k+r'=(0x[0-9a-f]{16})' for k in
@@ -36,9 +67,9 @@ def observation(boot, final):
     phases = []
     for p in range(2):
         values = []
-        for j, offset in enumerate(OFFSETS):
+        for j, offset in enumerate(offsets):
             m = re.fullmatch(f'pro112-engine: phase={p} index={j} offset={offset:#018x} ' +
-                             r'value=(0x[0-9a-f]{16})', rows[2+22*p+j])
+                             r'value=(0x[0-9a-f]{16})', rows[2+len(offsets)*p+j])
             require(m and int(m[1], 0) < 0xffffffff, 'engine sample')
             values.append(int(m[1], 0))
         phases.append(values)
@@ -49,8 +80,11 @@ def observation(boot, final):
         rings[name] = dict(base=hex(BASES[i]), tail=hex(tail), head=hex(head), start=hex(address),
                            control=hex(ctl), enabled=bool(ctl & 1),
                            equal_offsets=(tail & 0x1ffff8) == (head & 0x1ffffc))
-    bcs = dict(zip(('mode', 'active', 'instpm', 'state', 'batch'), map(hex, values[17:]), strict=True))
+    bcs = dict(zip(('mode', 'active', 'instpm', 'state', 'batch'), map(hex, values[17:22]), strict=True))
     bcs.update(idle_bit=bool(values[17] & 512), stop_bit=bool(values[17] & 256))
+    if extended:
+        bcs.update(blitter_profile(values))
+        backing(reconstruct(boot)[0])
     return dict(elapsed_us=end-start, acquire_polls=on, release_polls=off, first=[req, ack],
                 thread=hex(thread), released=True, rings=rings, arbitration=hex(values[16]),
                 blitter=bcs, engine_writes=0, hardware_ownership=False)
@@ -65,7 +99,22 @@ def verify(folder):
     return dict(session=profile['session'], wake=observation(boot, final))
 
 
+def compare(folder, prior):
+    first, second = verify(prior), verify(folder)
+    pro112_route.compare(pro112_route.verify(prior), pro112_route.verify(folder))
+    def recipe(path):
+        cmd, = [x for x in (path/'boot.log').read_text().splitlines() if x.startswith('cmdline: ')]
+        return cmd
+    require(recipe(folder) == recipe(prior), 'different image or volume')
+    profiles = [result['wake']['blitter'] for result in (first, second)]
+    require(all('fifo_free' in x for x in profiles), 'need two blitter runs')
+    return dict(second, comparison_session=first['session'],
+                positions=[x['position'] for x in profiles], fifo_free=[x['fifo_free'] for x in profiles])
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    print(json.dumps(verify(parser.parse_args().folder), indent=2))
+    parser.add_argument('--compare', type=Path)
+    args = parser.parse_args()
+    print(json.dumps(compare(args.folder, args.compare) if args.compare else verify(args.folder), indent=2))
