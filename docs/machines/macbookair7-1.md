@@ -3238,3 +3238,13 @@ considering longer waits. Retain input and storage completion coverage.
 Archive replay matched. The 230 prior files were unchanged. Offline
 inspection reported 337 files and 682 clusters with no errors. The used
 request was cleared and Ubuntu remains the default.
+
+#### USB polling attribution objective
+
+On the same v35 wake image path, measure the xHCI worker deadline at
+CPU0 timer returns and count worker passes with no events or observed
+maintenance. Compare HID, trackpad, storage, hub and key repeat work
+over idle, load and recovery. Limit scheduler and xHCI instrumentation
+to the Air7,1 wake build. Preserve all timer, USB, power and input
+policies and the matched userspace. Require a new cpu-usb receipt for
+this trial only. No changes to the shared USB Wi-Fi paths or other units.
