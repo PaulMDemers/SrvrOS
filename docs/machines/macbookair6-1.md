@@ -1,5 +1,26 @@
 # MacBookAir6,1 — local bring-up
 
+## Integrated Home with battery monitoring (native return, 2026-12-16)
+
+Release `867daf00b0a87b9a` at `6d5697e24`, session
+`session-000662c59e56135a-00`, passed HPTC admission. The operator
+reported plausible readings with brief stale indications at startup and
+during AC disconnect and reconnect. The strict zero-rejection check
+failed. The cache accepted 35 of 36 attempts. One SMBus alarm was
+acknowledged, invalidating through generation 8. The final accepted
+generation was 36. The log does not identify the rejected poll's cause.
+Controls drained and the battery service detached with no outstanding
+heap, errors or denied accesses. Thermal and SMC each logged 106 samples.
+
+All 1,121 display changes including handback latched on time. The kernel
+restored 2,112 mappings and released GPU wake. None of nine periodic saves
+overlapped the single 1.11 s recorded drag. Its longest interval was
+59.129 ms. This short drag does not verify the longer stationary hold
+tested in the VM. Two taps were filtered by duration. There were no
+malformed input reports or overflows. All 88 previous file hashes matched.
+Ubuntu returned and the installed image was verified and archived.
+Audio was idle on this run. See the first integrated return for playback.
+
 ## Held pointer during quiet-time saves
 
 The v2 VM run `f58a0dcd6f38f35b` exposed a save at 23.558 s before the
