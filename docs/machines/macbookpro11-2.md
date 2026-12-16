@@ -335,16 +335,39 @@ clear and release receipts. All 32 prior files were unchanged, offline
 exFAT was clean, both EFI images matched their archives and Ubuntu
 remained default with both one-shot selectors clear.
 
-#### CPU shadow presentation trial
+#### Native CPU shadow presentation · December 15
 
-Base `10f4d7654`. Reuse the shared desktop compositor and
-`display_present_prepare_session` path used by the Pro8,1. Adapt the
-Air7,2 and Pro8,1 128 × 8 damage masks to 23 columns, including a
-64-pixel final column. Use one pitched RAM shadow. Keep the firmware
-framebuffer visible with CPU copies. This trial measures copy integrity,
-not vblank timing. No GPU programming or publication of the shadow.
-Check padding during desktop activity, retire the display session, then
-verify zeroing and release. The common desktop and other Macs stay unchanged.
+**CPU copy integrity and cleanup passed for one Help session.**
+Private kernel `82633eeb7`, release `b8fb468bc1efbeda`, session
+`session-000662b6f2e82485-00`. Both exact-image VM cases passed on
+retry after two interleaved serial lines obscured the Settings focus
+marker. The Pro11,2 reused the Pro8,1 presentation session and adapted
+the Air7,2 and Pro8,1 damage masks to 23 columns of 128 × 8 tiles with
+a 64-pixel last column. Scanout stayed on the firmware buffer throughout.
+
+The desktop and presenter each counted 771 frames. The presenter copied
+232,880,640 pixels across 227,792 tiles into pitched RAM and made
+350,332,928 pixel comparisons including 25 full images with zero faults.
+Both periodic padding checks and the exit check passed. The single
+presentation session ended idle. After verified clearing, free frames
+rose from 4,008,484 to 4,013,659, returning all 5,175 pages. There were
+no GPU register or GGTT writes. Device visibility, mapping ownership
+and tear-free flips remain untested.
+
+The operator saw slight slowness and no stale or corrupt pixels. Help
+moved and resized twice. The compositor discarded 106 obsolete commits
+and accepted the final resize. Software draw and blit time averaged
+20.661 ms and peaked at 151.532 ms. This exceeds the 16.67 ms refresh
+budget on average. The timing includes diagnostic work and excludes
+scanout. The boot and exit snapshots were 27.15 seconds apart. The
+planned 45-second run and Text coverage remain open. The previous
+multi-window run used a different workload, so the cost of verification
+alone is unknown. The known hub port 1 and 2 enumeration failures recurred.
+
+Live collection and offline replay verified all four snapshots. The
+36 prior files were unchanged, offline exFAT was clean, both EFI images
+matched their archives and Ubuntu remained default with both one-shot
+selectors clear.
 
 ### December 1 Wi-Fi handoff
 
