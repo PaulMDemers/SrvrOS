@@ -10,7 +10,12 @@ struct sta_revision {
     uint32_t vendor, device, radio, chiprev, core, board, board_vendor, boardrev;
     uint32_t driver, ucode, bus, chip, phy, phyrev, analog, package, nvram;
 };
-enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE };
+enum sta_mode { STA_PREPARE, STA_RECEIVE, STA_PASSIVE, STA_TX_HOLD };
+struct sta_hold {
+    unsigned phase,error,cancel,events,event,status,waits;
+    unsigned maps,unmaps,requests,queue,offset,length,flags,control,kind,header;
+    bool active,held,verified,idle,cleared;
+};
 struct sta_scan {
     bool allowed[197],visited[197];
     unsigned passive,phase,error,polls,visits,events,status,mac,refreshes,bytes,version,count;
@@ -48,6 +53,8 @@ struct sta_bus {
     const char *target;
     unsigned target_size,target_channel;
     bool (*prepare_peer)(void);
+    struct sta_hold *hold;
+    const uint8_t *join;
     void (*beacon)(const uint8_t *,unsigned,unsigned);
 };
 struct sta_result {

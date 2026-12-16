@@ -112,14 +112,17 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*5):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*6):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = True
             trial = self.stage / boot.stage(**opts)
+            held = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="tx-hold")
             receive = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="receive")
             prepare = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="prepare")
             home = self.stage / boot.stage(desktop_volume="37d8c5d0")
+        self.assertEqual(boot.verify(held)["config_version"], boot.AIR_BCM4360_HOLD+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=tx-hold", (held / "limine.conf").read_text())
         self.assertEqual(boot.verify(receive)["config_version"], boot.AIR_BCM4360_RECEIVE+"v22-desktop-37d8c5d0")
         self.assertIn("srvros.bcm4360=receive", (receive / "limine.conf").read_text())
         self.assertEqual(boot.verify(prepare)["config_version"], boot.AIR_BCM4360_PREPARE+"v22-desktop-37d8c5d0")

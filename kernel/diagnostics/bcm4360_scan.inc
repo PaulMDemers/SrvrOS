@@ -1,7 +1,7 @@
 /* Private STA 6.30 passive discovery. The command list is closed, the
  * optional SSID filter never enables probes or transmit DMA. */
-enum { SCAN_GET_INFRA=19, SCAN_SET_INFRA=20, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23, SCAN_GET_CHANNEL=29, SCAN_GET_PASSIVE=48, SCAN_SET_PASSIVE=49,
-       SCAN_START=50, SCAN_RESULTS=51, SCAN_GET_WSEC=133, SCAN_SET_WSEC=134,
+enum { SCAN_GET_INFRA=19, SCAN_SET_INFRA=20, SCAN_GET_AUTH=21, SCAN_GET_BSSID=23, STA_SET_SSID=26, SCAN_GET_CHANNEL=29, STA_SET_CHANNEL=30, SCAN_GET_PASSIVE=48, SCAN_SET_PASSIVE=49,
+       SCAN_START=50, SCAN_RESULTS=51, STA_CANCEL=52, SCAN_GET_WSEC=133, SCAN_SET_WSEC=134,
        SCAN_GET_VAR=262, SCAN_SET_VAR=263, SCAN_NOTASSOCIATED=-17,
        STA_WPA2_PSK=0x80, STA_AES=4,
        SCAN_SHORT=-14, SCAN_BUSY=-16, SCAN_UNSUPPORTED=-23, SCAN_NOTREADY=-25,
@@ -52,7 +52,7 @@ int bcm4360_scan_service(void *ctx) {
     return wlc_ioctl(controller,call->command,call->data,call->bytes,call->iface);
 }
 
-/* Like timers, these synchronous ioctls may never post or retire buffers.
+/* Synchronous calls cannot submit RX buffers or publish TX descriptors.
  * The STA callback and the owner's postcondition run on the boot CPU. */
 static bool guarded_query(volatile uint32_t *d,void *iface,unsigned cmd,void *data,
                           unsigned bytes,unsigned *error) {
@@ -61,7 +61,8 @@ static bool guarded_query(volatile uint32_t *d,void *iface,unsigned cmd,void *da
     if(r->refused || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
     struct scan_call call={iface,cmd,data,bytes};
     int rc=-1;
-    s->query=cmd!=SCAN_START;
+    bool move=cmd==SCAN_START || (holding() && (cmd==STA_SET_SSID || cmd==STA_CANCEL || cmd==STA_SET_CHANNEL));
+    s->query=!move;
     began=bus->now();
     servicing=firing=true;
     if(!bus->watch(bcm4360_scan_service,&call,&rc,r))timeout(POLL_TIMEOUT,25);
@@ -73,11 +74,11 @@ static bool guarded_query(volatile uint32_t *d,void *iface,unsigned cmd,void *da
     unsigned raw=d[MAC_CTL];
     if(cmd==SCAN_START)s->start_mac=raw;
     bool station=cmd<=SCAN_GET_BSSID || cmd>=SCAN_GET_WSEC;
-    if(!station)s->mac=raw;
+    if(!station && !holding())s->mac=raw;
     if(!reader_count(d[0x230/4],&done) ||
        !valid_span(r->initial_base,r->refill_target,r->refilled))return false;
     if(rc || station)return raw==listening_control();
-    return keep_listening(d,raw,&s->refreshes,cmd==SCAN_START);
+    return keep_listening(d,raw,&s->refreshes,move);
 }
 
 static bool scan_command(volatile uint32_t *d,void *iface,unsigned cmd,void *data,unsigned bytes) {
@@ -180,6 +181,63 @@ static bool station_identity(volatile uint32_t *d,void *iface,unsigned bit) {
     return true;
 }
 
+/* One scoped request to the local STA. Keep RX serviced if STA first
+ * listens for a beacon. Stop on its first TX producer, which the MMIO
+ * adapter consumes without writing hardware. No keys or data traffic. */
+static bool hold_join(volatile uint32_t *d,void *iface) {
+    struct sta_hold *h=bus->hold;
+    struct sta_scan *s=bus->scan;
+    struct sta_result *r=result;
+    if(!h || h->phase || !bus->join || !s->live_peer || !s->policy_verified ||
+       s->station_ready!=3 || s->station_error || s->tx_paused || s->delta ||
+       s->scan_channel || s->hw_channel!=r->channel || r->tx_maps ||
+       !live_queue(d) || empty_tx_heads(s)!=15)return false;
+    _Alignas(4) uint8_t request[50];
+    osl_memcpy(request,bus->join,sizeof request);
+    if(request[0]!=bus->target_size || request[1] || request[2] || request[3] ||
+       osl_memcmp(request+4,bus->target,bus->target_size) || (request[36]&1) ||
+       request[44]!=1 || request[45] || request[46] || request[47] ||
+       request[48]!=bus->target_channel || request[49]!=0xd0)return false;
+    step(23,"Submitting the Home join with transmit queues held");
+    h->phase=1;h->active=true;
+    bool called=guarded_query(d,iface,STA_SET_SSID,request,sizeof request,&h->error);
+    osl_memset(request,0,sizeof request);
+    if(!called)return false;
+    h->phase=2;
+    uint64_t start=bus->now();
+    while(!h->error && !h->held && h->waits<20000 && bus->now()-start<2000000) {
+        if(!(h->waits&63) && !service_timers(d))return false;
+        if(h->held)break;
+        r->rx_after=d[0x230/4];
+        r->rx_error|=d[0x234/4]&0xf0000000;
+        if(r->rx_error || (r->rx_after>>28)>2 || !reader_count(r->rx_after,&r->completed))return false;
+        if(r->completed>r->refilled && (d[MAC_IRQ]&0x8000) && (d[RX_IRQ]&0x10000)) {
+            if(!replenish(d))return false;
+            if(h->held)break;
+        }
+        h->waits++;
+        if(!bus->delay(100))return false;
+    }
+    h->phase=3;
+    /* Cancel even when the driver accepted the command asynchronously.
+     * A stale/no-link response is acceptable only with an idle readback. */
+    unsigned reason[3]={3,0,0};
+    osl_memcpy(reason+1,bus->join+36,6);
+    if(!guarded_query(d,iface,STA_CANCEL,reason,sizeof reason,&h->cancel) ||
+       (h->cancel && h->cancel!=(unsigned)SCAN_NOTASSOCIATED))return false;
+    h->phase=4;
+    unsigned ch[3]={0},home=r->channel;
+    if(!scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return false;
+    if(ch[0]!=home || ch[2] || s->delta) {
+        if(!scan_command(d,iface,STA_SET_CHANNEL,&home,sizeof home) ||
+           !scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return false;
+    }
+    if(ch[0]!=r->channel || ch[2] || s->tx_paused || s->delta || !live_queue(d))return false;
+    h->active=false;
+    h->phase=5;
+    return true;
+}
+
 static bool station_policy(volatile uint32_t *d,void *iface) {
     struct sta_scan *s=bus->scan;
     unsigned *err=&s->policy_error,*restore=&s->restore_error;
@@ -201,6 +259,7 @@ static bool station_policy(volatile uint32_t *d,void *iface) {
         if(!station_identity(d,iface,2))return false;
         if(s->station_ready==3 && bus->prepare_peer)
             s->live_peer=bus->prepare_peer();
+        if(s->live_peer && bus->hold && !hold_join(d,iface))return false;
     }
     /* Restore both controls even if a failed write changed the device. */
     if(!policy_io(d,iface,true,false,s->prior_wsec,restore) ||

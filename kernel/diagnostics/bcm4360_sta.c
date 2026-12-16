@@ -308,6 +308,15 @@ struct buffer {
     bool completed;
 };
 static struct buffer buffers[MAX_BUFFERS];
+static struct buffer *held_buffer;
+static bool live_queue(volatile uint32_t *d);
+
+static unsigned held_count(void) {
+    return bus->hold?bus->hold->maps-bus->hold->unmaps:0;
+}
+static bool holding(void) {
+    return bus->hold && bus->hold->active;
+}
 
 /* A returned packet cannot be republished during the same refill. Keep
  * these allocations charged until handed back to STA or finally drained. */
@@ -361,7 +370,16 @@ static struct buffer *owner(struct packet *p) {
  * direction and exact size must come back on unmap before packet release. */
 unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     struct buffer *b=owner(pkt);
-    if(servicing && (firing || dir!=2 || n!=2048 || result->rx_maps>=result->staged+result->consumed)) {
+    bool tx=dir==1 && servicing && holding();
+    if(dir==1 && bus->hold && !tx) { refuse(BAD_MAP,n);return 0; }
+    if(tx && (bus->hold->phase>2 || result->refused || !bus->scan->live_peer ||
+              !bus->scan->policy_verified || bus->scan->policy_restored ||
+              result->tx_maps || !b || !pkt || n<24 || n>2048 || b->pkt->length!=n ||
+              b->pkt->start>b->pkt->capacity || va!=b->pkt->data+b->pkt->start ||
+              !live_queue((void *)bus->regs))) {
+        refuse(BAD_MAP,n);return 0;
+    }
+    if(servicing && !tx && (firing || dir!=2 || n!=2048 || result->rx_maps>=result->staged+result->consumed)) {
         refuse(BAD_MAP,n);return 0;
     }
     if(!controller || !pkt || !b || b->mapping.length || (dir!=1 && dir!=2) ||
@@ -369,7 +387,11 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
         refuse(BAD_MAP,n);return 0;
     }
     unsigned pa=bus->physical+((uint8_t *)va-bus->pool);
-    if(servicing)posted_rx[result->rx_maps%POSTED]=pa;
+    if(tx) {
+        held_buffer=b;
+        bus->hold->maps++;
+        bus->hold->length=n;
+    } else if(servicing)posted_rx[result->rx_maps%POSTED]=pa;
     b->mapping=(struct region){pa,n};b->direction=dir;b->completed=false;
     milestone(7,"Mapping the first packet");
     result->map_count++;result->active++;
@@ -382,7 +404,12 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     return pa;
 }
 void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
-    if(servicing) {
+    bool tx=dir==1 && bus->hold;
+    if(tx) {
+        if(!held_buffer || held_buffer->mapping.pa!=pa || held_buffer->mapping.length!=n ||
+           held_count()!=1 || (!result->fenced && (!servicing || !bus->hold->held ||
+           !live_queue((void *)bus->regs)))) { refuse(BAD_MAP,n);return; }
+    } else if(servicing) {
         volatile uint32_t *d=(void *)bus->regs;
         unsigned done=0;
         if(firing || !reader_count(d[0x230/4],&done) || result->consumed>=MAX_CONSUMED ||
@@ -397,11 +424,12 @@ void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             /* A scan can deliver one frame per channel. Copy each sample
              * on confirmed completion, before STA may reuse its storage. */
-            if(servicing && bus->scan && result->consumed<SAMPLE_LIMIT)
+            if(servicing && !tx && bus->scan && result->consumed<SAMPLE_LIMIT)
                 osl_memcpy(saved_rx[result->consumed],bus->pool+(pa-bus->physical),2048);
             b->mapping=(struct region){0};b->direction=0;
-            b->completed=servicing;
-            if(servicing)result->consumed++;
+            b->completed=servicing && !tx;
+            if(tx)bus->hold->unmaps++;
+            else if(servicing)result->consumed++;
             result->active--;result->unmaps++;
             return;
         }
@@ -421,10 +449,15 @@ struct packet *osl_pktget(void *os,unsigned n) {
     return p;
 }
 void osl_pktfree(void *os,struct packet *p,bool send) {
-    if(send)refuse(UNEXPECTED_IO,3);
+    if(send && (!bus->hold || !p || !held_buffer || held_buffer->pkt!=p ||
+                !bus->hold->unmaps || p->next))refuse(UNEXPECTED_IO,3);
     while(p && packets) {
         struct buffer *b=owner(p);
         if(!b || b->mapping.length) { refuse(BAD_PACKET,1);return; }
+        if(b==held_buffer) {
+            held_buffer=NULL;
+            bus->hold->cleared=true;
+        }
         b->pkt=NULL;
         struct packet *next=p->next;
         packets--;
@@ -529,6 +562,11 @@ void wl_event(void *wl,char *name,void *event) {
     uint32_t type,status;
     osl_memcpy(&type,(uint8_t *)event+4,4);
     osl_memcpy(&status,(uint8_t *)event+8,4);
+    if(holding()) {
+        struct sta_hold *h=bus->hold;
+        h->events++;h->event=type;h->status=status;
+        return;
+    }
     if(type!=SCAN_EVENT)return;
     struct sta_scan *s=bus->scan;
     if(s->phase<3 || s->phase>5) { refuse(UNEXPECTED_IO,type);return; }
@@ -605,9 +643,9 @@ static bool matched_air(const struct sta_revision *r) {
  * every live mapping agree. Thereafter the size is immutable. */
 static bool valid_span(unsigned low,unsigned tail,unsigned skipped) {
     result->fill_check=1;
-    unsigned count=result->active;
-    if(!count || count>=MAX_BUFFERS || result->tx_maps || count+skipped!=result->rx_maps ||
-       result->unmaps!=skipped || (low&15))return false;
+    unsigned count=result->active-held_count();
+    if(!count || count>=MAX_BUFFERS || result->tx_maps!=(bus->hold?bus->hold->maps:0) ||
+       count+skipped!=result->rx_maps || result->unmaps!=skipped+(bus->hold?bus->hold->unmaps:0) || (low&15))return false;
     result->fill_check=2;
     unsigned total=count+skipped,slots=result->ring_slots;
     if(!skipped) {
@@ -688,11 +726,12 @@ enum { TX_SUSPEND=2, TX_FLUSH=16 };
 
 /* A passive channel change can mute transmission. Every enabled TX
  * engine must still own its original empty ring, with producer and
- * reader parked together. No TX mappings or producer writes are allowed. */
+ * reader parked together. Only the isolated hold can have a CPU-tracked
+ * TX mapping. STA is never allowed to publish it. */
 static bool scan_tx_idle(volatile uint32_t *d) {
     struct sta_scan *s=bus->scan;
     if(!s)return true;
-    if(result->tx_maps || result->tx_idle!=15)return false;
+    if(result->tx_maps!=(bus->hold?bus->hold->maps:0) || result->tx_idle!=15)return false;
     for(unsigned i=0;i<4;i++) {
         volatile uint32_t *q=d+0x200/4+16*i;
         unsigned expected=s->tx_control[i]|((s->tx_paused&(1u<<i))?TX_SUSPEND:0);
@@ -724,7 +763,7 @@ static bool timer_repeat(unsigned value) {
     r->timer_refilled=r->refilled;
     r->timer_expected=r->initial_base+16*slot;
     r->timer_readback=UINT32_MAX;
-    if(r->refused || (!bus->scan && r->rounds<2) || r->staged!=POSTED || r->active!=POSTED ||
+    if(r->refused || (!bus->scan && r->rounds<2) || r->staged!=POSTED || r->active!=POSTED+held_count() ||
        r->refilled!=r->consumed || r->refill_target!=r->timer_expected || !live_queue(d))return false;
     r->timer_readback=d[0x224/4];
     if(r->timer_readback!=r->live_tail ||
@@ -744,7 +783,7 @@ static bool scan_tx_request(unsigned off,unsigned width,unsigned value) {
     s->tx_offset=off;s->tx_width=width;s->tx_wanted=value;
     s->tx_before=s->tx_after=s->tx_state=UINT32_MAX;
     if(width!=4 || (off&63) || off>=0x300 || s->query || s->passive!=1 ||
-       (s->phase!=3 && s->phase!=4) || !result->published || !live_queue(d))return false;
+       (s->phase!=3 && s->phase!=4 && !holding()) || !result->published || !live_queue(d))return false;
     unsigned i=(off-0x200)/64,bit=1u<<i;
     volatile uint32_t *q=d+off/4;
     unsigned before=s->tx_before=q[0];
@@ -764,6 +803,54 @@ static bool scan_tx_request(unsigned off,unsigned width,unsigned value) {
     return live_queue(d);
 }
 
+/* D11 adds a hardware header. Classify only an unambiguous open-system
+ * authentication request or a directed probe for the pinned peer. The
+ * offset is diagnostic, never authorization to send a frame. */
+static unsigned held_kind(const uint8_t *p,unsigned n,unsigned *header) {
+    unsigned kind=0;
+    for(unsigned i=0;i<=256 && i+26<=n;i++) {
+        const uint8_t *f=p+i;
+        if((f[0]!=0xb0 && f[0]!=0x40) || (f[1]&~8u) ||
+           osl_memcmp(f+10,bus->scan->station,6))continue;
+        bool peer=!osl_memcmp(f+4,bus->join+36,6) && !osl_memcmp(f+16,bus->join+36,6);
+        if(f[0]==0xb0) {
+            if(!peer || i+30>n || f[24] || f[25] || f[26]!=1 || f[27] || f[28] || f[29])continue;
+        } else {
+            const uint8_t broadcast[6]={255,255,255,255,255,255};
+            if(!peer && (osl_memcmp(f+4,broadcast,6) || osl_memcmp(f+16,broadcast,6)))continue;
+            if(f[24] || f[25]!=bus->target_size || i+26+bus->target_size>n ||
+               osl_memcmp(f+26,bus->target,bus->target_size))continue;
+        }
+        if(kind)return 0;
+        kind=f[0];*header=i;
+    }
+    return kind;
+}
+
+static bool hold_producer(unsigned off,unsigned width,unsigned value) {
+    struct sta_hold *h=bus->hold;
+    struct sta_scan *s=bus->scan;
+    volatile uint32_t *d=(void *)bus->regs;
+    unsigned q=(off-0x204)/64;
+    h->requests++;
+    if(result->refused || h->held || width!=4 || q>=4 || h->phase>2 ||
+       !held_buffer || held_count()!=1 || !live_queue(d))return false;
+    unsigned base=s->tx_base[q];
+    h->queue=q;h->offset=value-base;
+    if(value!=base+16 || s->tx_min_bytes<32 || s->tx_paused ||
+       !inside(base,bus->physical,bus->capacity,32))return false;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    const volatile uint32_t *desc=(const void *)(bus->pool+(base-bus->physical));
+    h->control=desc[0];h->flags=desc[1];
+    if((h->control&0xd0000000)!=0xc0000000 || (h->flags&0x37fff)!=h->length ||
+       desc[2]!=held_buffer->mapping.pa || desc[3]!=0x80000000 ||
+       desc[4] || desc[5] || desc[6] || desc[7])return false;
+    h->held=true;
+    h->kind=held_kind(bus->pool+(held_buffer->mapping.pa-bus->physical),h->length,&h->header);
+    h->verified=h->kind!=0;
+    return live_queue(d);
+}
+
 /* The packet mapping is a CPU bookkeeping operation. A producer write
  * makes descriptors visible to the engine. Never issue that write
  * through STA. Only the independent receive owner can release a checked fill.
@@ -771,6 +858,10 @@ static bool scan_tx_request(unsigned off,unsigned width,unsigned value) {
 static bool handle_queue_write(uintptr_t address,unsigned width,unsigned value) {
     uintptr_t off=address-(uintptr_t)bus->regs;
     if(servicing && off>=0x200 && off<0x380) {
+        if(holding() && (off&63)==4) {
+            if(!hold_producer((unsigned)off,width,value))refuse(BAD_QUEUE,(unsigned)off);
+            return true;
+        }
         if(off!=0x224 || width!=4) {
             if(!scan_tx_request((unsigned)off,width,value))refuse(BAD_QUEUE,(unsigned)off);
             return true;
@@ -977,7 +1068,7 @@ int bcm4360_timer_service(void *context) {
 static bool keep_listening(volatile uint32_t *d,unsigned raw,unsigned *refreshes,bool excursion) {
     struct sta_scan *s=bus->scan;
     unsigned next=raw|BEACON_FILTER,change=next^listening_control();
-    if(change && (!s || !excursion || s->passive!=1 || (s->phase!=3 && s->phase!=4) ||
+    if(change && (!s || !excursion || s->passive!=1 || (s->phase!=3 && s->phase!=4 && !holding()) ||
                   (change&~(MAC_WAKE|MAC_GMODE))))return false;
     if(next!=raw) {
         if((result->mac_before&BEACON_FILTER) || !live_queue(d) || d[MAC_CTL]!=raw)return false;
@@ -1031,6 +1122,7 @@ static bool service_timers(volatile uint32_t *d) {
         if(!bus->watch(bcm4360_timer_service,&call,&rc,result))timeout(POLL_TIMEOUT,24);
         servicing=firing=false;
         if(!finish_timer(d,rc))return false;
+        if(holding() && bus->hold->held)return true;
     }
     return true;
 }
@@ -1079,7 +1171,7 @@ static bool replenish(volatile uint32_t *d) {
     servicing=false;
     if(rc!=1 || r->refused || r->service_more)return false;
     r->service_gate=2;
-    if(r->consumed<r->completed || r->consumed<=r->refilled || r->consumed>MAX_CONSUMED || r->active!=r->staged ||
+    if(r->consumed<r->completed || r->consumed<=r->refilled || r->consumed>MAX_CONSUMED || r->active!=r->staged+held_count() ||
        r->refill_requests==previous)return false;
     r->service_gate=3;
     if(!valid_span(r->initial_base,r->refill_target,r->consumed))return false;
@@ -1243,7 +1335,10 @@ static void receive_batch(void *iface) {
         refuse(BAD_QUEUE,r->fenced && r->stopped?0x120:0x220);
         __builtin_longjmp(escape,1);
     }
-    if(bus->scan && r->fenced)bus->scan->tx_empty_after=empty_tx_heads(bus->scan);
+    if(bus->scan && r->fenced) {
+        bus->scan->tx_empty_after=empty_tx_heads(bus->scan);
+        if(bus->hold)bus->hold->idle=scan_tx_idle(d) && !bus->scan->tx_paused;
+    }
     if(r->stopped && r->completed && !r->rx_error && (r->rx_after>>28)<=2) {
         for(unsigned i=0;i<r->completed && i<SAMPLE_LIMIT;i++) {
             unsigned n=*(const volatile uint16_t *)samples[i];
@@ -1337,7 +1432,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
        ((ops->physical|(uintptr_t)ops->pool)&4095) || !ops->read || !ops->write ||
        !ops->now || !ops->delay || !sta_matches(0x14e4,0x43a0))return false;
     *out=(struct sta_result){0};
-    bus=ops;result=out;packets=used=0;
+    bus=ops;result=out;packets=used=0;held_buffer=NULL;
     osl_memset(rings,0,sizeof rings);
     osl_memset(buffers,0,sizeof buffers);
     window=bus->read(0x80);
@@ -1355,7 +1450,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         timers=NULL;controller=NULL;starting=stopping=false;
         osl_memset(rings,0,sizeof rings);
         osl_memset(buffers,0,sizeof buffers);
-        bus=NULL;result=NULL;
+        held_buffer=NULL;bus=NULL;result=NULL;
         return false;
     }
     struct {
@@ -1380,7 +1475,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         out->reclaimed++;
     }
     out->packets=packets;
-    bus=NULL;result=NULL;
+    held_buffer=NULL;bus=NULL;result=NULL;
     return out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
         !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&
         (!prepare || !ops->master || out->received) &&

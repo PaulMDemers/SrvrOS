@@ -186,7 +186,12 @@ static bool build_join(unsigned i,struct air_join *join,bool live) {
        !scan.policy_verified || scan.station_error)return false;
     if(live) {
         if(scan.station_ready!=3 || scan.policy_restored)return false;
-    } else if(scan.station_ready!=7 || !scan.policy_restored || scan.tx_empty_after!=15)return false;
+    } else {
+        unsigned dirty=15u^scan.tx_empty_after;
+        if(scan.station_ready!=7 || !scan.policy_restored)return false;
+        if(dirty && (!tx_hold || !proposal.idle || !proposal.held || proposal.queue>=4 ||
+                     dirty!=(1u<<proposal.queue)))return false;
+    }
     const struct wifi_observation *r=&discovery.rows[i];
     const struct air_ap *ap=&discovery.ap[i];
     if(r->channel!=AIR_HOME_CHANNEL || !scan.allowed[r->channel] ||

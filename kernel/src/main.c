@@ -2542,7 +2542,8 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
 #ifdef SRVROS_AIR_BCM4360
-    bool bcm_receive=cmdline_has_token(cmdline,"srvros.bcm4360=receive");
+    bool bcm_hold=cmdline_has_token(cmdline,"srvros.bcm4360=tx-hold");
+    bool bcm_receive=bcm_hold || cmdline_has_token(cmdline,"srvros.bcm4360=receive");
     bool bcm_prepare=bcm_receive || cmdline_has_token(cmdline,"srvros.bcm4360=prepare");
     bool bcm_trial=bcm_prepare || cmdline_has_token(cmdline,"srvros.bcm4360=attach");
     if(!bcm_trial)halt_forever();
@@ -3392,7 +3393,8 @@ void kmain(void) {
         console_set_framebuffer_muted(false);
         console_clear();
         console_write("SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
-        if(bcm_receive)console_write("BCM4360  Receive-only trial. Listening for networks on enabled channels for up to 15 seconds.\n");
+        if(bcm_hold)console_write("BCM4360  Held TX trial. Checking the first Home packet without releasing the transmit queue.\n");
+        else if(bcm_receive)console_write("BCM4360  Receive-only trial. Listening for networks on enabled channels for up to 15 seconds.\n");
         console_write("BCM4360  0  Saving the startup log before checking the card.\n");
         console_sync();
         bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
@@ -3407,7 +3409,7 @@ void kmain(void) {
                 logging=workspace_log_pause();
                 if(logging) {
                     __asm__ volatile("cli" ::: "memory");
-                    air_bcm4360_prepare(bcm_receive?STA_PASSIVE:STA_PREPARE);
+                    air_bcm4360_prepare(bcm_hold?STA_TX_HOLD:bcm_receive?STA_PASSIVE:STA_PREPARE);
                     __asm__ volatile("sti" ::: "memory");
                 }
             }

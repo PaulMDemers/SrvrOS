@@ -207,13 +207,21 @@ cannot identify which getter was unsupported. The WPA2 policy and
 rollback passed. All 480 RX mappings retired without TX and Ubuntu
 reconnected.
 
-The next trial uses the local STA public interface to read the active
-station address and records separate outcomes for each getter. It
-configures infrastructure mode and open system authentication before
-radio startup. Prepare the exact Home request from CPU-owned results
-during the WPA2 policy check and compare it with a second preparation
-after fencing. The trial keeps TX disabled. Association, key exchange,
-IP and Home integration remain open.
+Release `019dc0c87d72ef9b` from `2881792cc` identified the unsupported
+getter as `cur_etheraddr` (-23). The local STA public interface provided
+the same valid station address on all three reads. Infrastructure and
+open system authentication read back correctly. The filtered pass made
+38 channel visits and found one eligible Home AP. The partial wildcard
+pass visited 19 channels and returned 36 APs on 2.4 GHz and 28 on 5 GHz,
+including 17 WPA2 PSK/CCMP candidates. The peer and 50-byte join request
+matched before and after shutdown. All 464 RX mappings retired, the four
+TX queues stayed empty and Ubuntu recovered the built-in interface.
+
+The separate held TX trial asks STA to start the join, intercepts the
+first proposed transmit descriptor and cancels. Verify the frame, idle
+hardware queues, channel return and cleanup on the Air before enabling
+radio transmission. Association, key exchange, IP and Home integration
+remain open.
 
 ## USB hot-plug and removable media
 

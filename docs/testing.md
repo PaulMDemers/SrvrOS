@@ -1621,8 +1621,8 @@ interrupts disabled may still require a manual restart.
 
 #### Air BCM4360 bounded receive service
 
-Only `--air-bcm4360-receive` requests PCI bus mastering. Stage this
-profile separately and verify both paths on the exact release. Q35
+The `--air-bcm4360-receive` and held TX profiles request PCI bus
+mastering. Stage each separately and verify both paths on the exact release. Q35
 must refuse before opening the receive window. The Air repeats the
 attach and radio checks above, initially holding the receive producer.
 The current receive build requests a passive network scan, with no
@@ -1790,7 +1790,7 @@ may omit that AP but any matching BSSID must agree. Require
 rebuild and compare both addresses, RSN element and 50-byte request.
 Require `join_prepared=1`. Check the local STA 6.30 `wl_join_params_t`
 layout without tail padding. Erase both lists, the station address and
-the request without calling SET_SSID. Only the retired owner may publish
+the request. The receive profile never calls SET_SSID. Only the retired owner may publish
 the read-only list.
 
 Keep a private copy of the first eight completions before processing.
@@ -1842,6 +1842,31 @@ discovery), `networks <= decoded` and
 `service=1 snapshot=1 removed=1`. Verify the read-only snapshot through
 the same service as Settings, then require a stale owner after removal.
 This profile returns automatically without launching Home.
+
+#### Air BCM4360 held transmit request
+
+Use `--air-bcm4360-tx-hold` alone with the private desktop volume.
+Both Q35 paths must identify the held trial, refuse the missing board,
+save the result and return. On the Air require the same attach, scan,
+station, live peer, replay and restoration checks as the receive trial.
+After both passive scans, the driver submits the 50-byte SET_SSID request
+under the verified WPA2 policy. It services timers and RX for up to two
+seconds waiting for the first transmit proposal. No password is needed.
+
+Require one TX mapping from the owning packet and one attempted 16-byte
+producer advance on a registered queue. The MMIO wrapper suppresses
+the write. Check the descriptor address, flags, length, empty next slot
+and a single recognizable open system authentication request to the selected
+AP or directed probe for the configured SSID. Verify the station source.
+Only the held queue may have a nonzero descriptor after fencing. The
+hardware producer and reader must stay parked on all four queues.
+
+Require cancellation (success or -17 with independent idle checks), return
+to the original channel, an unassociated station and exact policy rollback.
+Require `join_phase=5`, `tx_held=1 checked=1 parked=1 maps=1 unmaps=1 released=1`,
+one more unmap than RX mappings and `phase=tx-held retired=1 ready=1`.
+A watchdog escape fences DMA without calling the interrupted driver again.
+A held request proves neither transmission nor association.
 
 ### USB hot-plug and Files
 
