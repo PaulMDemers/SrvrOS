@@ -3372,3 +3372,12 @@ repeat and pending transfers before suppressing ticks.
 Both archives replayed identically. All 238 prior files were unchanged.
 Offline checks passed for 345 files and 692 clusters. The service cleared
 the used request and verified recovery and Ubuntu as default.
+
+#### Isolating idle waits
+
+Continue #640 on the pinned Air7,1 branch. Main cf5e97b5e adds unrelated
+ext3 metadata work. Compare original idle with longer recovery waits
+in the diagnostic kernel and an explicit threadstress capture mode.
+Measure requested sleeps, scheduler deadlines, USB intervals and the
+existing hub counters. Keep the periodic timer, normal applications,
+ordinary CPU workload, firmware and service permissions unchanged.
