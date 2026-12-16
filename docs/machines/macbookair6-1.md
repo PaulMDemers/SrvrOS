@@ -1,6 +1,35 @@
 # MacBookAir6,1 — local bring-up
 
-## Sustained presentation with system services (awaiting hardware)
+## Sustained presentation with USB logging verified (2026-12-15)
+
+Release `59fd05696ff3eeaa` on `667d02fea`, session
+`session-000662b79c28d7d6-00`, completed 900 frames on the internal
+panel. The operator reported smooth motion. Init and svscan were
+present at desktop entry and exit (mask 3). The trial did not exercise
+webd. The prompt appeared on frame 22 and the drop registered on
+frame 197. All 182 intervals between the 183 manual moves were at
+most 16,900 µs. Slot 7 reported both button transitions and no errors,
+malformed reports or overflows.
+
+The 673 automatic moves included one interval over 25 ms. The gap
+from 12,558,184 to 12,640,224 µs lasted 82,040 µs. It overlaps the
+verified session-a.log save from 12,556,847 to 12,624,140 µs (67,293 µs).
+Flip 239 latched at refresh 1399 and flip 240 at 1404. Four refreshes
+passed without a new image. The other eight skipped refreshes after
+the initial wait occurred at flips 3 through 6 before dragging.
+Every armed surface change latched on the next refresh. Investigate
+scheduling during saves before claiming uninterrupted 60 Hz motion.
+One overlapping write cannot establish the cause.
+
+All 1,800 service callbacks ran. The service tree retired and the
+inherited surface returned at refresh 2064 through 2067. All 2,112
+entries were restored, 16 temporary mappings retired and GPU wake
+released. Both installed payloads matched their archives and 67
+previous workspace files verified. Ubuntu returned with an empty
+next_entry. This verifies the bounded single-client RAM trial.
+The ordinary desktop boot path remains unchanged.
+
+## Sustained presentation procedure
 
 The opt-in v20 trial adds `--haswell-sustained` to the attended drag
 profile. Use the dedicated Air desktop probe on the internal panel.
