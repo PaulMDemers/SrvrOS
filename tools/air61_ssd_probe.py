@@ -35,7 +35,7 @@ def require(wanted, message):
         raise ValueError(message)
 
 
-def _gpt_layout(primary, backup):
+def _gpt_layout(primary, backup, *, air62=False):
     require(len(primary) == 34 * SECTOR and len(backup) == 33 * SECTOR, "Short GPT sample")
     require(primary[510:512] == b"\x55\xaa", "Missing protective MBR signature")
     entries = [primary[i:i + 16] for i in range(446, 510, 16)]
@@ -79,7 +79,12 @@ def _gpt_layout(primary, backup):
         guids.add(identity)
         partitions.append((start, end, kind))
     ordered = sorted(partitions)
-    require(ordered and ordered[0][::2] == (2048, EFI), "Expected EFI partition at LBA 2048")
+    if air62:
+        linux = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le
+        require(partitions == [(4096, 618495, EFI), (618496, 236978109, linux)] and
+                any(primary_table[:16]) and any(primary_table[128:144]), "Unexpected Air6,2 GPT layout")
+    else:
+        require(ordered and ordered[0][::2] == (2048, EFI), "Expected EFI partition at LBA 2048")
     require(all(left[1] < right[0] for left, right in zip(ordered, ordered[1:])),
             "Overlapping GPT partitions")
     return partitions
@@ -101,18 +106,23 @@ def _direct_read(fd, size, offset):
         return buffer[skip:skip + size]
 
 
-def _read_samples(fd, *, direct=False, partition=False):
+AIR62_SAMPLES = (*SAMPLES[:2], (4096, 1))
+
+
+def _read_samples(fd, *, direct=False, partition=False, air62=False):
+    ranges = AIR62_SAMPLES if air62 else SAMPLES
     read = _direct_read if direct else os.pread
-    data = [read(fd, count * SECTOR, start * SECTOR) for start, count in SAMPLES]
-    require(all(len(content) == count * SECTOR for (_, count), content in zip(SAMPLES, data)),
+    data = [read(fd, count * SECTOR, start * SECTOR) for start, count in ranges[:2]]
+    layout = _gpt_layout(*data, air62=air62)
+    data.append(read(fd, SECTOR, ranges[2][0] * SECTOR))
+    require(all(len(content) == count * SECTOR for (_, count), content in zip(ranges, data)),
             "Short SSD read")
-    layout = _gpt_layout(*data[:2])
     require(data[2][510:512] == b"\x55\xaa", "Missing ESP boot-sector signature")
     report = {
         "gpt": "PASS",
         "partitions": len(layout),
         "samples": [dict(lba=lba, sectors=count, sha256=hashlib.sha256(content).hexdigest())
-                    for (lba, count), content in zip(SAMPLES, data)],
+                    for (lba, count), content in zip(ranges, data)],
     }
     if partition:
         efi = [(start, end - start + 1) for start, end, kind in layout if kind == EFI]
@@ -137,10 +147,10 @@ def read_samples(fd):
     return report
 
 
-def _ubuntu_capture(disk, *, direct=False, partition=False):
+def _ubuntu_capture(disk, *, direct=False, partition=False, air62=False):
     disk = Path(disk).resolve(strict=True)
     model = Path("/sys/class/dmi/id/product_name").read_text().strip()
-    require(model == "MacBookAir6,1", "Wrong machine model")
+    require(model == ("MacBookAir6,2" if air62 else "MacBookAir6,1"), "Wrong machine model")
     sysfs = (Path("/sys/block") / disk.name).resolve(strict=True)
     device = Path("/sys/bus/pci/devices") / PCI
     require(device.resolve(strict=True) in sysfs.parents, "Disk is outside the captured Marvell controller")
@@ -160,6 +170,11 @@ def _ubuntu_capture(disk, *, direct=False, partition=False):
     require(identify_model == MODEL and int((sysfs / "size").read_text()) == SECTORS and
             int((sysfs / "queue/logical_block_size").read_text()) == SECTOR,
             "SSD model or geometry mismatch")
+    if air62:
+        require(Path("/sys/class/dmi/id/board_name").read_text().strip() == "Mac-7DF21CB3ED6977E5" and
+                int(words[106], 16) == 0x6003 and int(words[83], 16) & 1024 and
+                int((sysfs / "queue/physical_block_size").read_text()) == 4096,
+                "Air6,2 board or SSD sector geometry mismatch")
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
     if direct:
         flags |= os.O_DIRECT
@@ -169,7 +184,7 @@ def _ubuntu_capture(disk, *, direct=False, partition=False):
         require(stat.S_ISBLK(info.st_mode) and
                 f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}" == (sysfs / "dev").read_text().strip(),
                 "Opened device does not match sysfs")
-        return _read_samples(fd, direct=direct, partition=partition)
+        return _read_samples(fd, direct=direct, partition=partition, air62=air62)
     finally:
         os.close(fd)
 
@@ -185,7 +200,7 @@ def _find_efi(*args):
     return result.stdout.splitlines()
 
 
-def _efi_mount(disk, mountpoint):
+def _efi_mount(disk, mountpoint, *, air62=False):
     rows = _find_efi("-M", str(mountpoint), "-o", "SOURCE,FSTYPE,OPTIONS")
     require(len(rows) == 1, "Expected a single mounted EFI filesystem")
     fields = rows[0].split()
@@ -195,7 +210,7 @@ def _efi_mount(disk, mountpoint):
     sysfs = Path("/sys/class/block")
     identity = (sysfs / partition.name).resolve(strict=True)
     backing = (sysfs / Path(disk).resolve(strict=True).name).resolve(strict=True)
-    require(identity.parent == backing and int((identity / "start").read_text()) == SAMPLES[2][0],
+    require(identity.parent == backing and int((identity / "start").read_text()) == (4096 if air62 else 2048),
             "EFI mount does not match the SSD boot-sector sample")
     fstab = _find_efi("--fstab", "--evaluate", "-M", str(mountpoint), "-o", "SOURCE,FSTYPE")
     fields_fstab = fstab[0].split() if len(fstab) == 1 else []
@@ -207,17 +222,18 @@ def _efi_mount(disk, mountpoint):
     return partition, frozenset(fields[2].split(","))
 
 
-def clean_ubuntu_reference(disk, mountpoint=Path("/boot/efi"), *, partition=False):
+def clean_ubuntu_reference(disk, mountpoint=Path("/boot/efi"), *, partition=False, air62=False):
     """Capture the whole sector in each mount state and restore Ubuntu's EFI mount."""
-    efi_partition, options = _efi_mount(disk, mountpoint)
+    profile = {"air62": True} if air62 else {}
+    efi_partition, options = _efi_mount(disk, mountpoint, **profile)
     # The raw disk and its mounted partition can have different page-cache
     # entries. Bypass the raw-device cache on both sides of the clean unmount.
-    mounted, mounted_sector = _ubuntu_capture(disk, direct=True)
+    mounted, mounted_sector = _ubuntu_capture(disk, direct=True, **profile)
     try:
         subprocess.run(("umount", "--", str(mountpoint)), check=True, timeout=20)
         require(not _find_efi("-M", str(mountpoint)) and not _find_efi("-S", str(efi_partition)),
                 "EFI partition is still mounted")
-        clean, clean_sector = _ubuntu_capture(disk, direct=True, partition=partition)
+        clean, clean_sector = _ubuntu_capture(disk, direct=True, partition=partition, **profile)
         require(not _find_efi("-M", str(mountpoint)) and not _find_efi("-S", str(efi_partition)),
                 "EFI partition was mounted during the clean capture")
         require(clean["samples"][:2] == mounted["samples"][:2], "GPT changed across the EFI unmount")
@@ -225,7 +241,7 @@ def clean_ubuntu_reference(disk, mountpoint=Path("/boot/efi"), *, partition=Fals
         if not _find_efi("-M", str(mountpoint)):
             require(not _find_efi("-S", str(efi_partition)), "EFI moved to another mount during capture")
             subprocess.run(("mount", "--", str(mountpoint)), check=True, timeout=20)
-        require(_efi_mount(disk, mountpoint) == (efi_partition, options), "Ubuntu EFI mount was not restored")
+        require(_efi_mount(disk, mountpoint, **profile) == (efi_partition, options), "Ubuntu EFI mount was not restored")
     return clean, clean_sector, mounted_sector
 
 
@@ -243,10 +259,10 @@ def probe_profile(release, volume, port_state, reset=False, partition=False, dis
     return profile
 
 
-def read_reset_status(lines):
-    rows = [line for line in lines if line.startswith("air61-ssd-reset:")]
+def read_reset_status(lines, prefix="air61-ssd"):
+    rows = [line for line in lines if line.startswith(prefix + "-reset:")]
     require(len(rows) == 1, "Missing or duplicate SATA reset status")
-    match = re.fullmatch(r"air61-ssd-reset: result=(ready|refused|pulse-unproved|timeout|"
+    match = re.fullmatch(prefix + r"-reset: result=(ready|refused|pulse-unproved|timeout|"
                          r"release-unproved|ownership-lost) attempts=([01]) hold_us=([0-9]{1,20}) "
                          r"wait_us=([0-9]{1,20})", rows[0])
     require(match is not None, "Malformed SATA reset status")
@@ -286,17 +302,17 @@ def read_port_trace(receipt, release, volume, *, reset=False, partition=False, d
                                        reset=reset)
 
 
-def read_port_trace_for_profile(receipt, profile, *, reset=False):
+def read_port_trace_for_profile(receipt, profile, *, reset=False, prefix="air61-ssd"):
     lines = receipt.splitlines()
     require(lines.count(profile) == 1, "Port trace release or workspace differs")
-    controllers = [line for line in lines if line.startswith("air61-ssd-controller:")]
+    controllers = [line for line in lines if line.startswith(prefix + "-controller:")]
     require(len(controllers) == 1, "Missing or duplicate AHCI controller snapshot")
-    match = re.fullmatch(r"air61-ssd-controller: firmware_ghc=0x0{8}([0-9a-f]{8}) firmware_port=([01])",
+    match = re.fullmatch(prefix + r"-controller: firmware_ghc=0x0{8}([0-9a-f]{8}) firmware_port=([01])",
                          controllers[0])
     require(match is not None, "Malformed AHCI controller snapshot")
     ghc = int(match[1], 16)
     phases = ["before-stop", "after-stop", "buffers-programmed", "fis-enabled"]
-    reset_status = read_reset_status(lines) if reset else None
+    reset_status = read_reset_status(lines, prefix) if reset else None
     if reset_status:
         if reset_status["attempts"]:
             phases.extend(("reset-asserted", "reset-released"))
@@ -304,7 +320,7 @@ def read_port_trace_for_profile(receipt, profile, *, reset=False):
     if not reset_status or reset_status["status"] == "ready":
         phases.extend(("engine-started", "identify-return"))
     phases.append("retire-return")
-    rows = [line for line in lines if line.startswith("air61-ssd-port:")]
+    rows = [line for line in lines if line.startswith(prefix + "-port:")]
     if match[2] == "1":
         require(ghc & (1 << 31), "Firmware port sampled with AHCI disabled")
         phases.insert(0, "firmware")
@@ -313,7 +329,7 @@ def read_port_trace_for_profile(receipt, profile, *, reset=False):
     fields = ["phase", "port", "us", *registers, "fis_valid", "pio", "d2h", "sdb"]
     snapshots = []
     for line, phase in zip(rows, phases):
-        pairs = [word.split("=", 1) for word in line.removeprefix("air61-ssd-port: ").split()]
+        pairs = [word.split("=", 1) for word in line.removeprefix(prefix + "-port: ").split()]
         require([pair[0] for pair in pairs] == fields and all(len(pair) == 2 for pair in pairs),
                 "Malformed AHCI port fields")
         row = dict(pairs)

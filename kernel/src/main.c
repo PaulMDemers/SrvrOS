@@ -1051,6 +1051,23 @@ static void air61_ssd_refuse(void) {
     halt_forever();
 }
 
+static void ssd_save_receipt(const char *cmdline, const char *receipt, bool discovery) {
+    console_write("Saving the SSD probe receipt to the USB workspace.\n");
+    if (!discovery) xhci_init();
+    arch_enable_interrupts();
+    workspace_boot(cmdline);
+    bool saved = workspace_active() && !vfs_lookup(receipt) && bootlog_persist(receipt);
+    bool unmounted = !workspace_active() || workspace_unmount();
+    if (saved && unmounted) {
+        console_write("SSD probe receipt saved. Returning to Ubuntu.\n");
+        console_sync();
+        arch_reboot_unattended();
+    }
+    console_write("SSD probe receipt unavailable or USB teardown failed. Photograph this screen and restart manually.\n");
+    console_sync();
+    halt_forever();
+}
+
 static void air61_ssd_trial(const char *cmdline, bool discovery) {
     bool port_state = cmdline_has_token(cmdline, "srvros.ssd-port-state=1");
     bool reset = cmdline_has_token(cmdline, "srvros.ssd-reset=port0");
@@ -1078,20 +1095,7 @@ static void air61_ssd_trial(const char *cmdline, bool discovery) {
     }
     console_printf("air61-ssd: result=%s internal_mounted=no ata_writes=0\n",
         result == AHCI_PROBE_PASS ? "PASS" : "FAIL");
-    console_write("Saving the SSD probe receipt to the USB workspace.\n");
-    if (!discovery) xhci_init();
-    arch_enable_interrupts();
-    workspace_boot(cmdline);
-    bool saved = workspace_active() && !vfs_lookup(receipt) && bootlog_persist(receipt);
-    bool unmounted = !workspace_active() || workspace_unmount();
-    if (saved && unmounted) {
-        console_write("SSD probe receipt saved. Returning to Ubuntu.\n");
-        console_sync();
-        arch_reboot_unattended();
-    }
-    console_write("SSD probe receipt unavailable or USB teardown failed. Photograph this screen and restart manually.\n");
-    console_sync();
-    halt_forever();
+    ssd_save_receipt(cmdline, receipt, discovery);
 }
 
 static unsigned scratch_hex(char c) {
@@ -1106,6 +1110,38 @@ static bool scratch_take(const char **cursor, const char *literal) {
         (*cursor)++;
     }
     return true;
+}
+
+static bool air62_ssd_profile(const char *p) {
+    if (!scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
+        return false;
+    for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
+    if (!scratch_take(&p, " srvros.ssd-release=")) return false;
+    for (unsigned i = 0; i < 16; i++) if (scratch_hex(*p++) >= 16) return false;
+    return !*p;
+}
+
+static void air62_ssd_trial(const char *cmdline) {
+    boot_set_framebuffer_quiet(false);
+    console_clear();
+    if (!display_profile_is_air62_board() || !air62_ssd_profile(cmdline)) {
+        console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
+        console_sync();
+        halt_forever();
+    }
+    console_write("Air6,2 read-only SSD check. Leave USB connected. Automatic return to Ubuntu.\n");
+    console_printf("air62-ssd: profile %s\n", cmdline);
+    pci_init();
+    enum ahci_probe_result result = ahci_air62_probe();
+    if (result == AHCI_PROBE_UNSAFE || result == AHCI_PROBE_REFUSED) {
+        console_printf("air62-ssd: %s. Photograph this screen and restart manually.\n",
+            result == AHCI_PROBE_UNSAFE ? "HALTED AHCI quiescence unproved" : "REFUSED controller or disk");
+        console_sync();
+        halt_forever();
+    }
+    console_printf("air62-ssd: result=%s internal_mounted=no ata_writes=0\n",
+        result == AHCI_PROBE_PASS ? "PASS" : "FAIL");
+    ssd_save_receipt(cmdline, "/work/srvros-work/air62-ssd-probe.log", false);
 }
 
 static bool scratch_profile(const char *cmdline, bool internal, char volume[9], char identity[129], uint8_t proof[64]) {
@@ -2818,6 +2854,11 @@ void kmain(void) {
     }
     if (mouse_ready) {
         ioapic_route_isa_irq(12, 44);
+    }
+    if (cmdline_has_token(cmdline, "srvros.capture=air62-ssd-read-only")) {
+        bootlog_extend_capture();
+        air62_ssd_trial(cmdline);
+        halt_forever();
     }
     bool window_requested=cmdline_has_token(cmdline,"srvros.vtd-window=air61-no-read");
 #ifdef SRVROS_AIR61_READ_QUALIFICATION

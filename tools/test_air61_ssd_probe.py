@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import air61_ssd_probe as probe
+import air62_ssd_probe as air62
 import hardware_boot as boot
 from mk_usb_image import gpt_entry, gpt_header
 
@@ -55,6 +56,45 @@ def reset_trace(release, volume, ready=True):
 
 
 class Probe(unittest.TestCase):
+    def test_air62_raw_profile(self):
+        mbr = fixture()[2]
+        last = probe.SECTORS - 34
+        entries = bytearray(128 * 128)
+        entries[:128] = gpt_entry(uuid.UUID(bytes_le=probe.EFI), uuid.UUID(int=1), 4096, 618495, "ESP")
+        entries[128:256] = gpt_entry(uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4"),
+                                     uuid.UUID(int=2), 618496, 236978109, "Linux")
+        crc, guid = zlib.crc32(entries), uuid.UUID(int=4)
+        primary = mbr + gpt_header(1, probe.SECTORS - 1, 34, last, 2, 128, crc, guid) + entries
+        backup = entries + gpt_header(probe.SECTORS - 1, 1, 34, last, probe.SECTORS - 33, 128, crc, guid)
+        with self.assertRaises(ValueError):
+            probe.verify_gpt(primary, backup)
+        with self.assertRaises(ValueError):
+            probe._gpt_layout(*fixture()[:2], air62=True)
+        with patch.object(probe.os, "pread", side_effect=[primary, backup, mbr]) as read:
+            baseline, _ = probe._read_samples(7, air62=True)
+            read.assert_called_with(7, 512, 4096 * 512)
+        cfg = boot.limine_config(RELEASE, f"ram-usb-v1-air62-ssd-{VOLUME}")
+        cmdline = next(s.split("cmdline: ")[1] for s in cfg.splitlines() if "cmdline: " in s)
+        self.assertEqual(cmdline, "srvros.storage=ram srvros.capture=air62-ssd-read-only "
+                         f"srvros.workspace-volume={VOLUME} srvros.ssd-release={RELEASE}")
+        rows = ["air62-ssd: profile " + cmdline, probe.IDENTITY.replace("air61", "air62")]
+        rows.extend("air62-ssd-sample: lba={lba} sectors={sectors} sha256={sha256}".format(**s)
+                    for s in baseline["samples"])
+        rows.extend(row.replace("air61", "air62") for row in reset_trace(RELEASE, VOLUME)[1:])
+        rows.append(probe.PASS.replace("air61", "air62"))
+        text = "\n".join(rows)
+        self.assertEqual(air62.compare_receipt(text, RELEASE, VOLUME, baseline)["status"], "PASS")
+        ready = "\n".join(row.replace("tfd=0x0000000000000080", "tfd=0x0000000000000050")
+                          for row in rows if "reset" not in row)
+        self.assertEqual(air62.compare_receipt(ready, RELEASE, VOLUME, baseline)["status"], "PASS")
+        for bad in (text.replace("4096", "2048"), text.replace(RELEASE, "f" * 16),
+                    text.replace("ata_writes=0", "ata_writes=1"), text.replace("retire-return", "lost"),
+                    text.replace("sha256=", "sha256=a"), text.replace("air62", "air61"), text + "\n" + rows[-1]):
+            with self.assertRaises(ValueError):
+                air62.compare_receipt(bad, RELEASE, VOLUME, baseline)
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air61_ssd_probe_volume=VOLUME)
+
     def test_direct_read_hashes_only_the_requested_slice(self):
         chunk = bytes(range(256)) * 32
 

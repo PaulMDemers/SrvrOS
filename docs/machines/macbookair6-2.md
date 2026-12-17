@@ -787,3 +787,57 @@ playback. A detected plug cancels audio and blocks new playback until
 removal. Require a new playback request after unplugging. Keep headphone
 routing in the attended profile pending a separate listening check.
 Physical acceptance so far covers the attended speaker tone only.
+
+## 2026-12-17 — internal SSD qualification scope
+
+From main 63604478e with unchanged companion pins. Scope covers the
+standalone RAM boot gate, AHCI read-only probe, GPT checks, Ubuntu
+reference and receipt verification, staging and foreign-machine tests.
+Keep normal AHCI discovery, startup journal, Air6,1 scratch authority
+and desktop boot separate. No internal filesystem mounts or write trials.
+
+### First SSD read recipe
+
+Use the matched default kernel. Stage with
+`python3 tools/hardware_boot.py stage --air62-ssd-probe-volume YOUR_USB_UUID`.
+The exact grammar accepts only RAM storage, this capture, a compact USB
+UUID and the staged release. The initramfs is empty. Run
+`tools/hardware_boot_smoke.py` with the release on both GRUB paths and
+require foreign-board refusal before PCI storage or workspace access.
+
+The SD0128F on 04:00.0 shares the Air6,1 transport and capacity. This
+unit reports ATA word 106 = 6003h. After checking for active slots and
+taking ownership of DMA buffers the trial permits one port 0 COMRESET
+only for BSY/DRQ. It permits IDENTIFY and 68 single-sector reads. Both
+GPT headers, CRCs, arrays and the two expected extents must agree before
+sampling EFI at LBA 4096. The boot partition ends at 618495. Ubuntu spans
+618496–236978109. No Ubuntu data sectors are sampled. No block device
+is published. Unproved ownership or retirement halts the machine.
+
+After installation on Ubuntu, use
+`sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda > reference.json`
+with the reference stored outside the ESP. This checks the mounted EFI
+identity, temporarily unmounts it for direct reads and restores the mount.
+Preserve the installed manifest, baseline, Ubuntu boot ID and recovery
+state. Require a fresh receipt path and offline USB checks. Leave the
+workspace attached during boot. Expect automatic return after saving and
+unmounting. Photograph a halt or refusal before manual restart.
+
+On return compare the saved baseline using
+`python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-probe.log RELEASE COMPACT_UUID`.
+Verify the boot ID changed, Ubuntu remains default and the workspace is
+clean. Require independent cold and warm evidence before expanding access.
+
+### Architecture decision
+
+Keep the bounded polled AHCI transport, slot retirement and block layer.
+The normal initializer publishes writable callbacks and the existing
+primary GPT scan publishes partition views. Neither belongs in raw
+qualification. The new mirror validator works directly on captured bytes
+without publishing anything. The issuer enforces the read allowlist even
+if a caller requests a different operation. Linux DMA configuration does
+not establish firmware handoff behavior. Native transfer and retirement
+remain unverified. Before ordinary internal storage access, separate
+controller acquisition from publication and carry explicit per-device
+read-only permissions through partition discovery, mount and recovery.
+Do not grant a journal replay path merely because a filesystem is readable.

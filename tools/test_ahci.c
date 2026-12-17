@@ -89,7 +89,7 @@ bool timer_delay_us(uint64_t delay) {
 static void make_air61_identify(uint8_t *identify) {
     const char name[] = "APPLE SSD SD0128F";
     for (unsigned i = 0; i < 40; i++) identify[54 + (i ^ 1)] = i < sizeof(name) - 1 ? name[i] : ' ';
-    for (unsigned i = 0; i < 8; i++) identify[200 + i] = AIR61_SSD_SECTORS >> (8 * i);
+    for (unsigned i = 0; i < 8; i++) identify[200 + i] = AIR6_SSD_SECTORS >> (8 * i);
     identify[167] = 4;
 }
 
@@ -141,9 +141,9 @@ uint64_t timer_monotonic_us(void) {
                 if (lba < 34) {
                     assert(lba + count <= 34);
                     memcpy(buffer, primary_gpt + lba * AHCI_SECTOR_SIZE, size);
-                } else if (lba >= AIR61_SSD_SECTORS - 33) {
-                    assert(lba + count <= AIR61_SSD_SECTORS);
-                    memcpy(buffer, backup_gpt + (lba - (AIR61_SSD_SECTORS - 33)) * AHCI_SECTOR_SIZE, size);
+                } else if (lba >= AIR6_SSD_SECTORS - 33) {
+                    assert(lba + count <= AIR6_SSD_SECTORS);
+                    memcpy(buffer, backup_gpt + (lba - (AIR6_SSD_SECTORS - 33)) * AHCI_SECTOR_SIZE, size);
                 } else {
                     assert(lba >= model_scratch_lba && lba + count <= model_scratch_lba + 24);
                     memcpy(buffer, scratch_medium + (lba - model_scratch_lba) * AHCI_SECTOR_SIZE, size);
@@ -186,6 +186,18 @@ uint64_t timer_monotonic_us(void) {
             probe_reads[probe_count++] = (uint64_t)table.cfis[4] |
                 (uint64_t)table.cfis[5] << 8 | (uint64_t)table.cfis[6] << 16 |
                 (uint64_t)table.cfis[8] << 24;
+            if (disks[0].air62_read_only) {
+                uint64_t n = probe_reads[probe_count - 1];
+                if (n < 34) memcpy(buffer, primary_gpt + 512 * n, 512);
+                else if (n >= AIR6_SSD_SECTORS - 33)
+                    memcpy(buffer, backup_gpt + 512 * (n - (AIR6_SSD_SECTORS - 33)), 512);
+                else {
+                    assert(n == 4096);
+                    memset(buffer, 0, 512);
+                    buffer[510] = 0x55;
+                    buffer[511] = 0xaa;
+                }
+            }
             header.prdbc = behavior == 18 ? 512 : 511;
             model.ci = 0;
         }
@@ -255,7 +267,7 @@ static void air61_probe_contract(void) {
     probe_count = 0;
     assert(air61_read_samples(&disk, 0) && probe_count == 68);
     for (unsigned i = 0; i < 34; i++) assert(probe_reads[i] == i);
-    for (unsigned i = 0; i < 33; i++) assert(probe_reads[34 + i] == AIR61_SSD_SECTORS - 33 + i);
+    for (unsigned i = 0; i < 33; i++) assert(probe_reads[34 + i] == AIR6_SSD_SECTORS - 33 + i);
     assert(probe_reads[67] == 2048);
     assert(!air61_read_sector(&disk, ATA_CMD_WRITE_DMA_EXT, 0));
 
@@ -284,7 +296,7 @@ static uint32_t fixture_crc(const uint8_t *bytes, unsigned count) {
 static void air61_partition_contract(void) {
     primary_gpt[450] = 0xee;
     put_le(primary_gpt + 454, 1, 4);
-    put_le(primary_gpt + 458, AIR61_SSD_SECTORS - 1, 4);
+    put_le(primary_gpt + 458, AIR6_SSD_SECTORS - 1, 4);
     put_le(primary_gpt + 510, 0xaa55, 2);
     uint8_t *gpt = primary_gpt + 512;
     uint8_t *entries = primary_gpt + 1024;
@@ -292,9 +304,9 @@ static void air61_partition_contract(void) {
     put_le(gpt + 8, 0x10000, 4);
     put_le(gpt + 12, 92, 4);
     put_le(gpt + 24, 1, 8);
-    put_le(gpt + 32, AIR61_SSD_SECTORS - 1, 8);
+    put_le(gpt + 32, AIR6_SSD_SECTORS - 1, 8);
     put_le(gpt + 40, 34, 8);
-    put_le(gpt + 48, AIR61_SSD_SECTORS - 34, 8);
+    put_le(gpt + 48, AIR6_SSD_SECTORS - 34, 8);
     gpt[56] = 1;
     put_le(gpt + 72, 2, 8);
     put_le(gpt + 80, 128, 4);
@@ -346,7 +358,7 @@ static void start_scratch_model(struct ahci_disk *disk) {
     block_init();
     *disk = setup(22);
     disk->probe_partition = true;
-    disk->sectors = AIR61_SSD_SECTORS;
+    disk->sectors = AIR6_SSD_SECTORS;
     disk->block = block_register("ahci0", AHCI_SECTOR_SIZE, disk->sectors, ahci_read, NULL, disk);
     assert(disk->block && !disk->block->write && !disk->block->flush);
     disk->block->max_transfer_bytes = AHCI_IO_PAGE_BYTES;
@@ -363,9 +375,9 @@ static void air61_scratch_proof(uint8_t proof[64]) {
     memcpy(backup_gpt, entries, 128 * 128);
     uint8_t *backup_header = backup_gpt + 128 * 128;
     memcpy(backup_header, gpt, 512);
-    put_le(backup_header + 24, AIR61_SSD_SECTORS - 1, 8);
+    put_le(backup_header + 24, AIR6_SSD_SECTORS - 1, 8);
     put_le(backup_header + 32, 1, 8);
-    put_le(backup_header + 72, AIR61_SSD_SECTORS - 33, 8);
+    put_le(backup_header + 72, AIR6_SSD_SECTORS - 33, 8);
     put_le(backup_header + 16, 0, 4);
     put_le(backup_header + 16, fixture_crc(backup_header, 92), 4);
     sha256_digest(primary_gpt, sizeof(primary_gpt), proof);
@@ -460,6 +472,49 @@ static void air61_work_contract(void) {
     start_scratch_model(&disk);
     assert(air61_scratch_io(&disk, proof, true, true) && !model_writes && !model_flushes);
     puts("air61-ahci-work: PASS exact internal layout, protected ranges, write/flush and read-only reboot verification");
+}
+
+static void air62_raw_contract(void) {
+    uint8_t *efi = primary_gpt + 1024;
+    uint8_t proof[64];
+    memset(efi + 256, 0, 128);
+    put_le(efi + 32, 4096, 8);
+    put_le(efi + 40, 618495, 8);
+    put_le(efi + 128 + 32, 618496, 8);
+    put_le(efi + 128 + 40, 236978109, 8);
+    air61_scratch_proof(proof);
+    block_init();
+    struct ahci_disk *disk = &disks[0];
+    *disk = setup(18);
+    disk->air62_read_only = true;
+    probe_count = 0;
+    assert(!issue_command(disk, ATA_CMD_WRITE_DMA_EXT, 4096, 1, true));
+    assert(!issue_command(disk, ATA_CMD_FLUSH_CACHE_EXT, 0, 0, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 2048, 1, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 618496, 1, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 33, 2, false));
+    assert(!commands_issued && air62_samples(disk, 0));
+    assert(probe_count == 68 && commands_issued == 68 && probe_reads[67] == 4096);
+    assert(!disk->block && !block_find("airssd") && !block_find("ahci0"));
+    for (unsigned i = 0; i < 4; i++) {
+        uint8_t *bad[] = {backup_gpt, backup_gpt + 16384 + 16, primary_gpt + 528, primary_gpt + 510};
+        *bad[i] ^= 1;
+        probe_count = 0;
+        assert(!air62_samples(disk, 0) && probe_count == 67);
+        *bad[i] ^= 1;
+    }
+    put_le(efi + 32, 2048, 8);
+    air61_scratch_proof(proof);
+    probe_count = 0;
+    assert(!air62_samples(disk, 0) && probe_count == 67);
+    behavior = 19;
+    probe_count = 0;
+    assert(!air62_samples(disk, 0) && probe_count == 1);
+    now = AIR61_SSD_PROBE_US;
+    probe_count = 0;
+    assert(!air62_samples(disk, 0) && !probe_count);
+    *disk = (struct ahci_disk){0};
+    puts("air62-ahci: PASS raw-only command bounds, GPT mirrors, geometry, short DMA and deadline");
 }
 
 static void air61_port_trace_contract(void) {
@@ -594,6 +649,7 @@ int main(void) {
     air61_partition_contract();
     air61_scratch_contract();
     air61_work_contract();
+    air62_raw_contract();
     air61_port_trace_contract();
     air61_reset_contract();
     air61_normal_init_contract();
