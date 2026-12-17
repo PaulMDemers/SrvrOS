@@ -1719,6 +1719,17 @@ The operator reported smooth motion. Ubuntu remained first (0000,0080)
 with neither one-shot set. The offline exFAT check was clean with
 50 directories and 184 files.
 
+### Pro11,2 bounded interactive lease
+
+Private pre-init trial on the internal panel. Adapt Air6,1's deskd drag
+and broker callbacks to Retina X tiles and the existing Pro wake,
+blitter and dual-slot guards. Permit kernel-root publication only inside
+a pinned broker lease. Keep sole-root checks for setup and GGTT teardown.
+Exercise 180 live frames and restore firmware on exit or clean refusal.
+Retain and halt on uncertain hardware. Test the client in RAM in both VM
+modes and inject failures in host fixtures. No system services, indefinite
+lease, ordinary boot changes or companion pin changes.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
