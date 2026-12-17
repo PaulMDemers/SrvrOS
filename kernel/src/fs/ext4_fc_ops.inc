@@ -11,7 +11,7 @@ struct fc_file {
     struct fc_record *snapshot,*ranges,*last;
     struct inode *inode,*tree;
     unsigned ino,parent,from,to;
-    bool fresh,linked,has_link;
+    bool fresh,linked,has_link,deleting;
 };
 struct fc_plan {
     struct fc_record *head,*tail;
@@ -83,15 +83,21 @@ static bool fc_allocate(struct volume *v,unsigned b) {
     return true;
 }
 
+/* The orphan walk has already separated the live prefix from blocks
+ * beyond EOF. Only a mapping retained at the same offset may reuse it. */
+static unsigned fc_original(struct inode *f,unsigned i) {
+    if(i>=f->count) return 0;
+    unsigned unwritten=f->map[f->count+f->aux_limit+i];
+    return unwritten?unwritten|EXT4_UNWRITTEN:f->map[i];
+}
+
 static bool fc_map(struct volume *v,struct fc_plan *plan,struct fc_file *p,
                    uint8_t *raw,unsigned *map,unsigned count) {
     struct inode *f=p->inode;
+    unsigned size=le32(raw+4),keep=(size+v->unit-1)/v->unit,used=0;
     if(!p->fresh) {
-        for(unsigned i=0;i<f->count;i++) {
-            unsigned unwritten=f->map[f->count+f->aux_limit+i];
-            map[i]=unwritten?unwritten|EXT4_UNWRITTEN:f->map[i];
-        }
-        if(!free_blocks(v,f->map,f->count+f->indirect)) return false;
+        for(unsigned i=0;i<f->count;i++) map[i]=fc_original(f,i);
+        if(!f->truncating && !free_blocks(v,f->map,f->count+f->indirect)) return false;
     }
     for(struct fc_record *r=p->ranges;r;r=r->range) {
         uint8_t *e=r->data+4;
@@ -102,16 +108,27 @@ static bool fc_map(struct volume *v,struct fc_plan *plan,struct fc_file *p,
             if(len>32768) { len-=32768;b|=EXT4_UNWRITTEN; }
             if(len>v->blocks-(b&~EXT4_UNWRITTEN)) return false;
         }
+        if(f->truncating && r->tag==FC_DEL) {
+            /* A deletion may span blocks already excluded by i_size. */
+            unsigned limit=STREAM_LIMIT/v->unit;
+            if(!len || start>=limit || len>limit-start) return false;
+            if(start>=count) continue;
+            if(len>count-start) len=count-start;
+        }
         if(!len || start>=count || len>count-start || len>MAP_LIMIT-plan->work) return false;
         plan->work+=len;
         for(unsigned k=0;k<len;k++) map[start+k]=b?b+k:0;
     }
-    unsigned size=le32(raw+4),keep=(size+v->unit-1)/v->unit,used=0;
+    /* Growth must replace or punch a partial old EOF block. Its old
+     * slack can contain bytes discarded by the interrupted truncate. */
+    if(f->truncating && size>f->size && f->size%v->unit && f->map[f->count-1] &&
+       map[f->count-1]==f->map[f->count-1]) return false;
     for(unsigned i=0;i<count;i++) if(map[i]) {
-        if(i>=keep || !fc_allocate(v,map[i]&~EXT4_UNWRITTEN)) return false;
+        bool retained=f->truncating && map[i]==fc_original(f,i);
+        if(i>=keep || (!retained && !fc_allocate(v,map[i]&~EXT4_UNWRITTEN))) return false;
         used++;
     }
-    p->tree->count=keep;p->tree->seed=f->seed;
+    p->tree->size=size;p->tree->count=keep;p->tree->seed=f->seed;
     ext4_layout(v,p->tree,&p->tree->indirect);
     put32(raw+28,(used+p->tree->indirect)*(v->unit/512));
     return true;
@@ -153,7 +170,7 @@ static bool fc_prepare(struct volume *v,struct fc_plan *plan,struct fc_file *p,u
     unsigned len=snap?p->snapshot->len-4:0;
     if(snap && (len%4 || len!=128+(v->isize>128 && len>128?le16(snap+128):0) ||
                 le32(snap+4)>STREAM_LIMIT || le32(snap+108) || le32(snap+104) ||
-                le32(snap+116) || le32(snap+20))) return false;
+                le32(snap+116) || (le32(snap+20) && (!f || !f->truncating)))) return false;
     if(p->parent) {
         if(f || !snap) return false;
         unsigned mode=le16(snap)&0170000,index=p->ino-1,k=index%v->ipg;
@@ -176,10 +193,11 @@ static bool fc_prepare(struct volume *v,struct fc_plan *plan,struct fc_file *p,u
         if(dir) return true;
         if(link) return fc_symlink(v,p,raw);
     } else {
-        if(!f || f->protected || (f->link && p->ranges) || f->journal_data || f->truncating ||
+        if(!f || f->protected || (f->link && p->ranges) || f->journal_data ||
            !meta_read(v,inode_pos(v,p->ino),raw,v->isize)) return false;
         p->inode=f;
         if(snap) {
+            if(le32(snap+20) && le32(snap+20)!=le32(raw+20)) return false;
             if((le16(raw)&0170000)!=(le16(snap)&0170000) || le32(raw+100)!=le32(snap+100) ||
                le32(raw+32)!=le32(snap+32) ||
                (!f->directory && !p->ranges && le32(raw+4)!=le32(snap+4))) return false;
@@ -199,6 +217,12 @@ static bool fc_prepare(struct volume *v,struct fc_plan *plan,struct fc_file *p,u
         plan->work+=count;
         p->tree=new_map(v,count,false);
         if(!p->tree || !fc_map(v,plan,p,raw,p->tree->map,count)) return false;
+        /* Reserve even a transient mapping to catch conflicting claims.
+         * Do not publish a new tree for an expected final unlink. */
+        if(f->truncating && !le16(snap+26)) {
+            p->deleting=true;
+            return true;
+        }
     }
     return save_inode(v,f,raw);
 }
@@ -329,8 +353,36 @@ static bool fc_finish(struct volume *v,struct fc_file *p,uint8_t *buf) {
         unsigned size=le32(p->snapshot->data+8);
         if(size!=f->size && size!=le32(buf+4)) return false;
     }
+    if(p->deleting) {
+        /* Link counts matched the snapshot. Cleanup will release the
+         * original map, so cancel only the new reservations here. */
+        for(unsigned i=0;i<p->tree->count;i++) {
+            unsigned b=p->tree->map[i];
+            if(!b || b==fc_original(f,i)) continue;
+            b&=~EXT4_UNWRITTEN;
+            if(!free_blocks(v,&b,1)) return false;
+        }
+        return true;
+    }
+    if(f->truncating && p->tree) {
+        /* All allocation decisions are complete. Retire the old tree
+         * and reclaim the unchanged prefix without allowing other inodes
+         * to claim it between the two operations. */
+        struct inode *tree=p->tree;
+        if(!f->links || !free_blocks(v,f->map,f->count+f->indirect) || !release_tail(v,f))
+            return false;
+        for(unsigned i=0;i<tree->count;i++) {
+            unsigned b=tree->map[i];
+            if(b && b==fc_original(f,i) && !fc_allocate(v,b&~EXT4_UNWRITTEN)) return false;
+        }
+        put32(buf+20,0);
+        f->truncating=false;
+        put16(buf+26,f->links);
+        return save_inode(v,f,buf) && clear_slack(v,tree,buf);
+    }
     if(!f->links) {
         if(p->fresh || p->ranges) return false;
+        if(f->truncating) return true; /* Orphan cleanup owns the final unlink. */
         put32(buf+20,now());
         if(!retire(v,f,true,0)) return false;
     }
@@ -348,10 +400,10 @@ static bool fc_stage(struct volume *v,struct fc_plan *plan,uint8_t *buf) {
     /* Keep every orphan allocation pinned until all explicit ranges,
      * directory allocations and inode creations have been resolved. */
     for(unsigned i=0;i<v->orphan_count;i++)
-        if(fc_find(plan,v->orphans[i]->number)) return false;
+        if(!v->orphans[i]->truncating && fc_find(plan,v->orphans[i]->number)) return false;
     for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_prepare(v,plan,p,buf);
     for(struct fc_file *p=plan->files;ok && p;p=p->next)
-        if(p->tree) ok=fc_encode(v,p,buf);
+        if(p->tree && !p->deleting) ok=fc_encode(v,p,buf);
     for(struct fc_record *r=plan->head;ok && r;r=r->next)
         if(r->tag>=FC_CREATE && r->tag<=FC_UNLINK) ok=fc_name(v,plan,r,buf);
     while(v->fc_dirs) {

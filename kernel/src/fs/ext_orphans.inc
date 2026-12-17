@@ -44,6 +44,20 @@ static bool collect_orphans(struct volume *v,uint8_t *buf) {
     return true;
 }
 
+static bool release_tail(struct volume *v,struct inode *f) {
+    return free_blocks(v,f->map+f->count+f->aux_limit-f->dropped,f->dropped);
+}
+
+static bool clear_slack(struct volume *v,struct inode *f,uint8_t *buf) {
+    unsigned end=f->size%v->unit;
+    if(!end) return true;
+    unsigned b=f->map[f->count-1];
+    if(!b || (v->ext4 && (b&EXT4_UNWRITTEN))) return true;
+    if(!read_block(v,b,buf)) return false;
+    zero(buf+end,v->unit-end);
+    return store_block(v,b,buf);
+}
+
 static bool finish_truncate(struct volume *v,struct inode *f,uint8_t *raw) {
     if(v->ext4) {
         if(le16(raw+42)>4) return false;
@@ -54,29 +68,27 @@ static bool finish_truncate(struct volume *v,struct inode *f,uint8_t *raw) {
     }
     put32(raw+20,0);
     put32(raw+28,le32(raw+28)-f->dropped*(v->unit/512));
-    if(!save_inode(v,f,raw) ||
-       !free_blocks(v,f->map+f->count+f->aux_limit-f->dropped,f->dropped) ||
-       !save_groups(v)) return false;
+    if(!save_inode(v,f,raw) || !release_tail(v,f) || !save_groups(v)) return false;
     f->truncating=false;
-    unsigned end=f->size%v->unit;
-    if(!end || !f->map[f->count-1]) return true;
-    unsigned b=f->map[f->count-1];
-    if(!read_block(v,b,raw)) return false;
-    zero(raw+end,v->unit-end);
-    return store_block(v,b,raw);
+    return clear_slack(v,f,raw);
 }
 
 /* Only edit the caller's overlay. During fast replay the caller already
  * owns a transaction containing the committed prefix and namespace edits. */
 static bool stage_orphans(struct volume *v,uint8_t *buf) {
     bool ok=true;
-    for(struct trim_page *p=v->trim;ok && p;p=p->next)
-        ok=store_block(v,p->home,p->bytes);
     for(unsigned i=0;ok && i<v->orphan_count;i++) {
         struct inode *f=v->orphans[i];
+        if(v->fc_capture && f->links && !f->truncating) continue;
         ok=meta_read(v,inode_pos(v,f->number),buf,v->isize);
+        if(ok && !f->links && f->truncating) ok=release_tail(v,f);
         if(ok) ok=f->links?finish_truncate(v,f,buf):unlink_inode(v,f,buf);
         if(ok && !f->links) v->mapped-=f->count;
+    }
+    for(struct trim_page *p=v->trim;ok && p;p=p->next) {
+        /* A new tree or final unlink can retire this boundary node. */
+        if(v->fc_capture && available(v,p->home)) continue;
+        ok=store_block(v,p->home,p->bytes);
     }
     if(ok && v->orphan_head) {
         put32(buf,0);
