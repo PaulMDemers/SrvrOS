@@ -3484,7 +3484,7 @@ int main(int argc,char **argv) {
     uint64_t home_begin=bounded_apps?(uint64_t)srv_monotonic_us():0;
     unsigned home_moves=0,home_drops=0;
     bool home_ready=false,pair_ready=false;
-    uint64_t heartbeat=home_begin;
+    uint64_t heartbeat=home_begin,pair_since=0;
     int pair_focus=-1;
     unsigned switches=0;
     while (!quit) {
@@ -4683,10 +4683,15 @@ int main(int argc,char **argv) {
             if(pro_apps && home_ready && w && w->pixels && w->application==DESK_APP_HELP) {
                 struct desktop_window *h=desktop_window_at(&s.scene,1);
                 if(h && h->pixels && h->application==DESK_APP_TEXT) {
-                    if(!pair_ready)desk_log("pro112-apps-ready: help=%llu text=%llu x=%d y=%d\n",
-                        (unsigned long long)session_client(&s,0)->pid,(unsigned long long)session_client(&s,1)->pid,
-                        h->frame.x,h->frame.y);
-                    pair_ready=true;
+                    /* Keep the readiness line out of Text's asynchronous file-open burst. */
+                    uint64_t now=(uint64_t)srv_monotonic_us();
+                    if(!pair_since)pair_since=now;
+                    if(!pair_ready && now-pair_since>=500000) {
+                        pair_ready=true;
+                        desk_log("pro112-apps-ready: help=%llu text=%llu x=%d y=%d\n",
+                            (unsigned long long)session_client(&s,0)->pid,(unsigned long long)session_client(&s,1)->pid,
+                            h->frame.x,h->frame.y);
+                    }
                     if(s.scene.focus==0 || s.scene.focus==1) {
                         if(pair_focus>=0 && pair_focus!=s.scene.focus)switches++;
                         pair_focus=s.scene.focus;
