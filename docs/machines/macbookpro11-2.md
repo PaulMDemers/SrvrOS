@@ -1318,6 +1318,14 @@ Use the automatic GT, firmware, route and read-only VT-d observations.
 Exclude forcewake, blitter, GGTT and plane stores from the pair image.
 No desktop changes. Verify native evidence before live publication.
 
+Build `make build/pro112-pair/srvros.elf test-pro112-pair` and qualify
+`SRVROS_PRO112_PAIR=1 tools/trial qualify retina --uuid 0e535900`.
+Replay `python3 tools/pro112_pair.py SESSION PRIOR_STATIC_SESSION`.
+Require a 10,350-page reservation, partial rollback after 7,762 entries,
+both packed physical spans modeled at 0x14000000 and 0x15800000,
+12,290 journal words verified, 5,299,200 words scrubbed and the entire
+reservation released. No card is expected.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

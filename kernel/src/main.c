@@ -297,7 +297,7 @@ static bool trusted_local_signin(void) {
 }
 
 /* Exact new probe recipes reject duplicate tokens before capture admission. */
-#ifdef SRVROS_PRO112_WAKE
+#if defined(SRVROS_PRO112_WAKE) || defined(SRVROS_PRO112_PAIR)
 #include "../diagnostics/pro112_wake_recipe.h"
 #endif
 #ifdef SRVROS_PRO112_SERIES
@@ -3159,11 +3159,11 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_SAMPLE
         bool selected=captured && cmdline_tokens_unique(cmdline) &&
             pro112_window_option(cmdline,"srvros.vtd-window=pro112-read-only");
-#ifdef SRVROS_PRO112_REHEARSE
+#if defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_PAIR)
         selected=selected && pro112_wake_recipe(cmdline);
 #endif
         bool sampled=selected && haswell_air61_register_sample();
-#ifdef SRVROS_PRO112_REHEARSE
+#if defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_PAIR)
         bool qualified=sampled;
 #endif
         console_printf("pro112-sample: attempted=%u complete=%u unit=0 target_writes=0\n",
@@ -3186,7 +3186,7 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
 #ifdef SRVROS_PRO112_FLIP
-        console_write("Pro11,2 one-second SRVROS test card and return. Power off if halted. No retry.\n");
+        console_write("Pro11,2 five-second SRVROS test card and return. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_REHEARSE)
         console_write("Pro11,2 idle blitter disable and off-screen GGTT bind/restore. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_PARK_ONCE)
@@ -3194,6 +3194,8 @@ void kmain(void) {
 #else
         console_write("Pro11,2 one temporary forcewake and engine inspection. Automatic USB save and return. No input needed.\n");
 #endif
+#elif defined(SRVROS_PRO112_PAIR)
+        console_write("Pro11,2 two-buffer RAM test. Saving to USB then returning to Ubuntu. No input needed.\n");
 #else
         console_write("Pro11,2 automatic GT inspection. Saving to USB then returning to Ubuntu. No input needed.\n");
 #endif

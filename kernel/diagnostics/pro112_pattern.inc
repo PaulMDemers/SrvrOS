@@ -3,7 +3,7 @@
  * before exit. Scan with the caller's IRQ state, outside the PMM guard. */
 #include <srvros/vmm.h>
 enum { PATTERN_WORDS=DISPLAY_FRAMES*(PMM_FRAME_SIZE/8) };
-_Static_assert(PATTERN_WORDS*8==11776*1800,"full pitched Retina span");
+_Static_assert(PATTERN_WORDS*8==FRAME112_COUNT*11776*1800,"full pitched Retina span");
 static bool pattern_written, shadow_mode;
 
 #ifdef SRVROS_PRO112_FLIP
@@ -53,7 +53,7 @@ static void pattern_start(uint64_t base) {
 /* Transfer only the visible columns to the private CPU presenter. */
 void *pro112_shadow_memory(void) {
     uint64_t base=desktop_ticket.base;
-    if (!pattern_written || failed_sample || !base || !pattern_mapping(base)) return NULL;
+    if (FRAME112_COUNT!=1 || !pattern_written || failed_sample || !base || !pattern_mapping(base)) return NULL;
     shadow_mode=true;
     return pmm_phys_to_virt(base);
 }

@@ -1,6 +1,7 @@
 /* Private PMM build. Each transition uses its own boot CPU IRQ guard.
  * Normal allocation continues between checks. CPU access only through the direct map. */
-enum { DISPLAY_FRAMES=5175 };
+#include "pro112_layout.h"
+enum { DISPLAY_FRAMES=RAM112_PAGES };
 struct display_ticket { uint64_t base, generation; };
 static struct display_ticket display_hold;
 static uint64_t display_generation;

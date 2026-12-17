@@ -1,7 +1,8 @@
 /* Pro11,2 private observer. Full 2 MiB table of 32-bit Haswell
  * GGTT entries. Never dereference a decoded page or program a translation. */
 #include <srvros/pmm.h>
-enum { LIVE=5175, FENCED=8704, APERTURE=65536, TABLE_PAGES=512, FULL=TABLE_PAGES*1024, RUN_LIMIT=128,
+#include "pro112_layout.h"
+enum { LIVE=FRAME112_PAGES, FENCED=8704, APERTURE=65536, TABLE_PAGES=512, FULL=TABLE_PAGES*1024, RUN_LIMIT=128,
        STOLEN=0x7ba00000, TOP=0x7fa00000, TABLE=0x7b800000 };
 static uint32_t entries112[FULL];
 struct segment {
@@ -60,8 +61,11 @@ static uint64_t decoded(uint32_t v) {
 }
 static bool available(uint64_t base) {
     /* The PMM deliberately limits observation to 4096 frames per IRQ guard. */
-    return pmm_frames_have_tag(base,4096,PMM_FRAME_FREE) &&
-        pmm_frames_have_tag(base+4096ull*4096,LIVE-4096,PMM_FRAME_FREE);
+    for (unsigned i=0;i<RAM112_PAGES;i+=4096) {
+        unsigned count=RAM112_PAGES-i;
+        if (!pmm_frames_have_tag(base+4096ull*i,count>4096 ? 4096 : count,PMM_FRAME_FREE)) return false;
+    }
+    return true;
 }
 static uint64_t find_candidate(const struct limine_memmap_response *m) {
     static uint8_t referenced[TABLE/4096/8];
@@ -78,10 +82,10 @@ static uint64_t find_candidate(const struct limine_memmap_response *m) {
         if (!base) base=0x200000;
         uint64_t end=e->base+e->length;
         if (end>TABLE) end=TABLE;
-        for (;base+LIVE*4096<=end;base+=0x200000) {
+        for (;base+RAM112_PAGES*4096<=end;base+=0x200000) {
             unsigned page=base/4096, i=0;
-            for (;i<LIVE;i++) if (referenced[(page+i)/8]&(1u<<((page+i)%8))) break;
-            if (i==LIVE && available(base)) return base;
+            for (;i<RAM112_PAGES;i++) if (referenced[(page+i)/8]&(1u<<((page+i)%8))) break;
+            if (i==RAM112_PAGES && available(base)) return base;
         }
     }
     return 0;

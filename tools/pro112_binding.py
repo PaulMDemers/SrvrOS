@@ -55,7 +55,9 @@ def digest(data):
     return value
 
 
-def reconstruct(text):
+def reconstruct(text, *, pages=PAGES):
+    require(pages in (PAGES, 2*PAGES), "surface count")
+
     def rows(tag):
         prefix = 'pro112-' + tag + ': '
         return [dict(item.split('=', 1) for item in line[len(prefix):].split())
@@ -67,9 +69,9 @@ def reconstruct(text):
     base = int(held['base'], 0)
     require(g['status'] == 'observed' and int(g['reads']) == 2 * FULL and
             g['passes'] == '2' and g['ownership'] == g['writes'] == '0', 'GGTT')
-    require(held['status'] == 'held' and int(held['pages']) == PAGES and
+    require(held['status'] == 'held' and int(held['pages']) == pages and
             held['gpu_writes'] == '0' and int(owner['candidate'], 0) == base and
-            owner['rechecked'] == '1' and 0 < base <= 0x7b800000 - PAGES * 4096
+            owner['rechecked'] == '1' and 0 < base <= 0x7b800000 - pages * 4096
             and base % 2097152 == 0, 'reservation')
     runs = rows('run')
     require(0 < len(runs) == int(owner['runs']) == int(owner['emitted']) <= 128, 'run count')
@@ -82,7 +84,7 @@ def reconstruct(text):
         for j in range(count):
             word = raw + j * 4096 * step
             pa = (word & 0xfffff000) | ((word & 0x7f0) << 28)
-            require(not word & 1 or not base <= pa < base + PAGES * 4096, 'alias')
+            require(not word & 1 or not base <= pa < base + pages * 4096, 'alias')
             data.extend(struct.pack('<I', word))
     require(len(data) == 4 * FULL and digest(data) == int(g['hash'], 0) and
             digest(data[:4 * APERTURE]) == int(owner['aperture_hash'], 0), 'table hashes')

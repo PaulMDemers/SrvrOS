@@ -50,19 +50,21 @@ def verify(folder):
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     rehearsal = any(line.startswith('cmdline: ') and line.endswith((' srvros.pro112-rehearse=once', ' srvros.pro112-flip=once'))
                     for line in boot.splitlines())
-    sample = pro112_sample.verify(folder, qualification=not rehearsal, automatic_gt=True)
-    if rehearsal:
+    pair = any(line.startswith('cmdline: ') and line.endswith(' srvros.pro112-pair=once')
+               for line in boot.splitlines())
+    sample = pro112_sample.verify(folder, qualification=not (rehearsal or pair), automatic_gt=True)
+    if rehearsal or pair:
         expected = (0, 16, 0xc00000, 0x20660462, 0xc00000, 0, 0xf0101a, 0, 0, 0, 0, 0)
         require([tuple(v for _, v in raw) for raw in sample['raw_samples']] == [expected, expected],
                 'graphics DRHD changed')
-    lease = pro112_lease.verify(boot, final, automatic=True, retained=rehearsal)
+    lease = pro112_lease.verify(boot, final, automatic=True, retained=rehearsal, pair=pair)
     base = lease['base']
     patterns = [x for x in final.splitlines() if x.startswith('pro112-pattern:')]
     require([x.split()[1] for x in patterns if 'phase=periodic' not in x] ==
             ['phase=fill', 'phase=launch', 'phase=exit', 'phase=clear'], 'pattern order')
     for line in patterns:
         row = dict(x.split('=') for x in line.split()[1:])
-        require(int(row['base'], 0) == base and row['checked'] == '2649600' and
+        require(int(row['base'], 0) == base and row['checked'] == ('5299200' if pair else '2649600') and
                 (row['phase'] == 'clear' or row['mapped'] == '1'), 'RAM check')
     result = observations(boot, final, firmware(boot, completion=CACHE_DONE)['samples'][0]['catalog'])
     cpu, second = cache_proof(boot)['cpu_samples']

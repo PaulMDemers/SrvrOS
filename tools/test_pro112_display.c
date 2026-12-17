@@ -167,7 +167,7 @@ static void run(const char *expected,unsigned mapped) {
     for(unsigned i=0;i<COUNT(pages);i++)assert(!!slot[i]==(fail_unmap==i+1));
 }
 bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
-    assert(tag==PMM_FRAME_FREE && (count==4096 || count==LIVE-4096));
+    assert(tag==PMM_FRAME_FREE && (count==4096 || count==RAM112_PAGES%4096));
     assert(pa>=0x400000 && pa+count*4096<=TABLE);
     if (mode==9 && ptes==2*FULL) return false;
     return mode!=10 && pa>=0x600000;
@@ -240,7 +240,7 @@ static void bind_test(void) {
     plane.fence[4]=1; assert(!plan112(&a,&plane)); plane.fence[4]=0;
     for (unsigned i=0;i<3;i++) {
         unsigned index=i==0 ? APERTURE-1 : FULL-1;
-        entries112[index]=i==0 ? base+4096*(LIVE-1)+1 : i==1 ? 0 : STOLEN+4097;
+        entries112[index]=i==0 ? base+4096*(RAM112_PAGES-1)+1 : i==1 ? 0 : STOLEN+4097;
         a.hash=hash112(entries112,FULL);
         assert(!plan112(&a,&plane));
         entries112[index]=STOLEN+1;
@@ -248,15 +248,22 @@ static void bind_test(void) {
     assert(!plan112(&a,&plane));
     a.hash=hash112(entries112,FULL);
     assert(plan112(&a,&plane) && !plan112(&a,&plane));
-    assert(!apply112(0,LIVE) && !apply112(1,LIVE+1));
-    unsigned prefixes[]={0,1,1023,1024,LIVE/2,LIVE-1,LIVE};
+    assert(!apply112(0,LIVE) && !apply112(1,RAM112_PAGES+1));
+    unsigned prefixes[]={0,1,1023,1024,LIVE/2,LIVE-1,LIVE,PARTIAL112,RAM112_PAGES-1,RAM112_PAGES};
     for (unsigned i=0;i<COUNT(prefixes);i++) {
         assert(apply112(5,prefixes[i]) && !apply112(6,LIVE) && !undo112(4));
         assert(undo112(5) && !undo112(5) && matches112(0));
     }
     assert(!pro112_bind_begin(base+4096,7) && pro112_bind_begin(base,7));
     assert(!pro112_bind_end(base,6) && !pro112_bind_end(base+4096,7));
-    unsigned corrupt[]={0,1,LIVE,LIVE+1,WORDS112+1};
+    for (unsigned b=0;b<FRAME112_COUNT;b++) {
+        for (unsigned i=0;i<SLOT112_PAGES;i++) {
+            unsigned expected=i<LIVE ? base+(b*LIVE+i)*4096+1 : STOLEN+1;
+            assert(lease112.copy[1+b*SLOT112_PAGES+i]==expected);
+        }
+    }
+    unsigned corrupt[]={0,1,LIVE,LIVE+1,LIVE+128,WORDS112-SLOT112_PAGES+1,
+                        WORDS112-SLOT112_PAGES+LIVE,WORDS112-SLOT112_PAGES+LIVE+128,WORDS112+1};
     for (unsigned i=0;i<COUNT(corrupt);i++) {
         lease112.copy[corrupt[i]]^=1;
         assert(!pro112_bind_end(base,7) && lease112.generation==7);

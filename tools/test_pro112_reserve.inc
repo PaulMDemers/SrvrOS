@@ -5,9 +5,11 @@ uint64_t vmm_kernel_address_space(void) { return 0x1000; }
 bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
                           unsigned bits,struct vmm_alias_observation *out) {
     assert(!irq_enabled && root==0x1000 && bits==39 && va==hhdm+pa);
-    assert((pa==0x800000 && pages==4096) || (pa==0x1800000 && pages==1079));
+    assert(pa>=0x800000 && !((pa-0x800000)%0x1000000));
+    unsigned offset=(pa-0x800000)/4096;
+    assert(offset<DISPLAY_FRAMES && pages==(DISPLAY_FRAMES-offset>4096 ? 4096 : DISPLAY_FRAMES-offset));
     out->pat_index=mapping_failure==2;
-    return !(mapping_failure==1 && pa==0x1800000);
+    return !(mapping_failure==1 && offset+pages==DISPLAY_FRAMES);
 }
 static void reject_display_free(uint64_t base,uint64_t count) {
     expect_halt=true;
@@ -111,6 +113,13 @@ static void test_display_reservation(void) {
     assert(pro112_hold_finish(true) && failed_sample && !pattern_written);
     assert(pattern_compare(data,true)==PATTERN_WORDS && free_count==before);
     assert(pattern_fixture[0]==guard && pattern_fixture[PATTERN_WORDS+1]==guard);
+#ifdef SRVROS_PRO112_PAIR
+    assert(pro112_reservation_trial(base) && !pro112_shadow_memory() && !shadow_mode);
+    data[PATTERN_WORDS-1]^=1;
+    pro112_hold_check(true);
+    assert(failed_sample && pattern_compare(data,false)==PATTERN_WORDS-1);
+    assert(pro112_hold_finish(false) && pattern_compare(data,true)==PATTERN_WORDS);
+#else
     assert(pro112_reservation_trial(base) && pro112_shadow_memory()==data);
     data[0]=0;
     data[1439]=0;
@@ -124,6 +133,7 @@ static void test_display_reservation(void) {
     data[PATTERN_WORDS-1]^=1;
     assert(check_padding(data)==57599);
     assert(pro112_hold_finish(true) && pattern_compare(data,true)==PATTERN_WORDS);
+#endif
     assert(!pro112_shadow_memory() && free_count==before);
 #ifdef SRVROS_PRO112_REHEARSE
     assert(pro112_reservation_trial(base));

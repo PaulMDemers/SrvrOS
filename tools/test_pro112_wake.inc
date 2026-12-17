@@ -36,7 +36,11 @@ uint32_t pro112_test_wake_read(unsigned offset) {
 static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=e24fd3b003d41c43 "
+#ifdef SRVROS_PRO112_PAIR
+        "srvros.vtd-window=pro112-read-only srvros.pro112-pair=once";
+#else
         "srvros.vtd-window=pro112-no-read srvros.pro112-wake=once";
+#endif
     assert(pro112_wake_recipe(cmd) && !pro112_wake_recipe(NULL) && !pro112_wake_recipe(cmd+1));
     cmd[sizeof(cmd)-2]=0;
     assert(!pro112_wake_recipe(cmd));
