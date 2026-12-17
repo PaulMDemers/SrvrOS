@@ -1284,6 +1284,29 @@ frames and a six-second Pro diagnostic wake bound. Verify version 2
 and preserve version 1 replay. Check lettering, six solid bars, border
 and any residual grid before considering motion.
 
+### Pro11,2 static Retina scanout confirmed
+
+Source `213c9e3f8`, release `2a5b6cbb10245b2b`, run `retina-tcuf6n0l`,
+session `000662cc2dca8d41-00`. The operator confirmed the five-second
+card looked correct and identified the previously reported colors
+as the graphic's border. No unexpected grid reported.
+
+All four snapshots agreed on the 62 wake and flip records. Both changes
+latched in one frame (1404 → 1405 and 1705 → 1706), counter 3 → 4 → 5.
+The private surface held for 300 frames and firmware for three before
+rollback. Three checks of both 5,303-page spans passed. All 5,175 GGTT
+entries were restored, both full-table checks passed and RAM stayed
+pinned until reset. Forcewake elapsed 5,102,874 µs, release verified,
+25 mappings retired. The recurring xHCI slot 4 descriptor failure did
+not prevent USB capture. The exit log contained all expected markers
+and all 147 prior files were unchanged.
+
+exFAT clean, Ubuntu default, order 0000,0080 and no one-shot pending.
+This confirms static scanout and return on the internal panel. Motion
+remains untested. Before alternating two private surfaces, qualify two
+disjoint Retina slots including prefetch coverage and rollback. The
+Air's 8 MiB spacing would overlap a single 5,175-page Retina surface.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
