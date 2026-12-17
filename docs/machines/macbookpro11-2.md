@@ -1518,6 +1518,16 @@ The earlier possible split did not recur with the pauses. Repeat the
 original immediate motion with the same scanline instrumentation
 before attributing the difference to startup timing. No desktop ran.
 
+### Pro11,2 immediate motion comparison
+
+#616 from `50a308683`. Reviewed main `87056bfbc` (ext recovery).
+Keep the same companion pins, scanline probes, rollback checks and
+firmware hold. Restore the original motion phase with no private
+surface holds. Use a separate Pro11,2 recipe, kernel and replay
+validation. No ordinary desktop, Air or display mode changes.
+Run host failure tests and both VM cases before one automatic
+internal-panel capture with `srvros.pro112-immediate=once`.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
