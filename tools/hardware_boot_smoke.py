@@ -828,12 +828,11 @@ def main():
                             drag_event("rel", axis="x", value=delta)
                         drag_event("btn", button="left", down=False)
                         if apps_trial:
-                            # Help's exposed title is one cascade step above Text.
-                            drag_event("rel", axis="y", value=-24)
-                            drag_event("btn", button="left", down=True)
-                            for _ in range(10):
-                                drag_event("rel", axis="x", value=8)
-                            drag_event("btn", button="left", down=False)
+                            # Switch to Help and back without relying on window overlap.
+                            for _ in range(2):
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                  "arguments":{"command-line":"sendkey alt-tab"}})
+                                time.sleep(.6)
                 if args.retina_missing_workspace:
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
