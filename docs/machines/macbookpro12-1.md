@@ -3360,3 +3360,47 @@ no mapping writes or retirement. Shared translation remained off, peer
 snapshots matched, SSD pins and running engines were preserved and
 Wi-Fi stayed fenced. USB timing was unchanged. Recovery was verified
 and the one-shot boot entry cleared.
+
+#### Desktop upload observation
+
+Scope is the dedicated automatic kernel only. Bracket existing gfx blit
+calls in the kernel address space and report after desktop exit. Preserve
+the exact userspace archive and boot recipe. Do not use samples for
+scheduling, submit GPU work, change USB service or activate translation.
+
+After the earlier sealed boot observation and the Wi-Fi exit fence,
+revalidate the device identity and two reserved display pages. Use
+temporary supervisor-only read-only NX views of the power well and
+pipe A. Verify their cache attributes in the kernel address space,
+recheck the mode at close and verify unmapping before automatic return.
+A retained mapping blocks the normal return. The observer has no GPU
+write callback, userspace mapping, polling loop or new user ABI.
+
+Only the dedicated automatic syscall object samples scale-one uploads.
+Read frame, line, frame between monotonic timestamps immediately before
+the first kernel blit and immediately after the last successful blit.
+The existing 64 KiB staging loop, address-space switches and service
+checkpoints are unchanged. Time between stamps includes intermediate
+staging and any interruptions. Initial staging precedes the first stamp.
+The last stamp precedes return and the existing userspace CPU fence.
+These observations cannot prove when pixels became visible.
+
+Buffer up to 80 records in RAM and log them after desktop exit. No logging
+or sleep occurs in the sampled path. The unchanged benchmark supplies
+54 uploads in 24 batches. Match their exact rectangles, ordering and
+timestamps, retaining other desktop uploads separately. Reject overflow,
+missing pairs and invalid cleanup. Mark frame-straddling stamps, brackets
+over 50 µs, possible hidden refreshes and timing mismatches for review.
+A scanline intersecting a rounded vertical damage band measures geometry
+only. It does not establish tearing or grant permission to schedule.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_upload test_pro121_copy test_pro121_cycle test_pro121_dsl
+python3 tools/pro121_upload.py --release RELEASE COLLECTION/session-ID
+```
+
+The host adapter exercises both views, refused identity, wrong root,
+mapping and cleanup failures, mode mismatch, software seal loss,
+invalid lines and capacity. The prior kernel link reproduced the verified
+release before rebuilding the automatic main, probe and syscall objects.
+The userspace archive matches release `2d191659987164a4` byte for byte.

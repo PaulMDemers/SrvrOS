@@ -2829,6 +2829,9 @@ static int64_t syscall_gfx_fill_rect(uint64_t x, uint64_t y, uint64_t width, uin
     return ok ? 0 : -1;
 }
 
+#ifdef SRVROS_PRO121_UPLOAD
+#include "../../drivers/pro121_upload.h"
+#endif
 static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint64_t scale,struct service_window *window) {
     uint64_t x = request.x;
     uint64_t y = request.y;
@@ -2862,6 +2865,9 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         return -1;
     }
 
+#ifdef SRVROS_PRO121_UPLOAD
+    unsigned upload_token=0;
+#endif
     for (uint64_t row = 0; row < height; row += chunk_rows) {
         uint64_t pid;
         if (!gfx_writer_pid(&pid)) { kfree(copy); return -1; }
@@ -2883,7 +2889,13 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(kernel);
         }
+#ifdef SRVROS_PRO121_UPLOAD
+        if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
+#endif
         ok = console_blit_rgb_scaled_for(pid, x, y + row * scale, width, rows, copy, width, scale);
+#ifdef SRVROS_PRO121_UPLOAD
+        if(ok && row+rows==height)pro121_upload_end(upload_token);
+#endif
         if (kernel != 0 && previous != kernel) {
             vmm_switch_address_space(previous);
         }

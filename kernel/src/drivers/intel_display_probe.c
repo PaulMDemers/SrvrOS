@@ -422,6 +422,9 @@ static bool backing_read(void *opaque,uint32_t off,uint32_t *value) {
 #include "pro121_owner.inc"
 #include "pro121_gt.inc"
 #include "pro121_private.inc"
+#ifdef SRVROS_PRO121_UPLOAD
+#include "pro121_upload.inc"
+#endif
 #endif
 /* Private comparison storage, never the Air backing or handoff object.
  * Only aggregate counts leave this observer. No pixel or target reads. */

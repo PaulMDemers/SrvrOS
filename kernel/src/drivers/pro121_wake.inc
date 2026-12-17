@@ -278,6 +278,9 @@ out:
     if(g->uncertain)console_printf("pro121-wake: STOP phase=%u reason=%u writes=%u\n",
         (uint64_t)w->phase,(uint64_t)w->lease.reason,(uint64_t)w->lease.writes);
 }
+#ifdef SRVROS_PRO121_UPLOAD
+static bool upload_boot_ok;
+#endif
 static void p121_report_wake(const struct p121_wake *w) {
 #ifdef SRVROS_PRO121_TIMELINE
     p121_route_report(w);
@@ -304,6 +307,9 @@ static void p121_report_wake(const struct p121_wake *w) {
     p121_bcs_report(w);
     console_printf("pro121-port: bcs_sealed=%u firmware_excluded=0 peers_excluded=0 grant=0\n",
         (uint64_t)intel_bdw_bcs_port_sealed());
+#ifdef SRVROS_PRO121_UPLOAD
+    upload_boot_ok=p121_initialize(w)!=P121_BLOCKED;
+#endif
     console_printf("pro121-init: state=%u first=16111 pages=16 protected=%u backing=%u writes=0 retire=0 grant=0\n",
         (uint64_t)p121_initialize(w),(uint64_t)p121_ring_held(),(uint64_t)p121_ring_verified);
 #endif

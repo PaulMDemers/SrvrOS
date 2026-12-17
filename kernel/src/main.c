@@ -1,6 +1,9 @@
 #include <srvros/filesystem.h>
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
+#ifdef SRVROS_PRO121_UPLOAD
+#include "drivers/pro121_upload.h"
+#endif
 #include <srvros/intel_display_hda.h>
 #include <srvros/intel_hda_owner.h>
 #include <srvros/sync_timing.h>
@@ -4534,8 +4537,14 @@ void kmain(void) {
             } else {
 #ifdef SRVROS_PRO121_AUTO
                 unsigned cycle_status=1;
+#ifdef SRVROS_PRO121_UPLOAD
+                if(cycle_pro && bcm43602_exit_fenced())pro121_upload_open();
+#endif
                 bool exited=process_run_elf_args_status("/fat/bin/deskd","--pro121-cycle",&cycle_status);
                 bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced();
+#ifdef SRVROS_PRO121_UPLOAD
+                if(cycle_pro && !pro121_upload_close())cycle_safe=false;
+#endif
                 console_printf("pro121-cycle: desktop_returned=%u status=%u safe=%u\n",
                     (uint64_t)exited,(uint64_t)cycle_status,(uint64_t)cycle_safe);
 #else
