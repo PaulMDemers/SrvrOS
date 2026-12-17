@@ -3608,3 +3608,33 @@ positive margins in us. Failed startup checks disable projections.
 The live timer keeps running at 100 Hz. Masked countdown costs exclude
 interrupt delivery, changing timer mode and subsequent periodic rearm.
 No evidence from this test alone qualifies live tick suppression.
+
+#### Native deadline programming validation
+
+Release `c6277ca612c2b761` (191af207a) completed the three 30-second
+phases in `session-000662cbb885deb5-00`. CPU0 calibrated at 62,499
+counts per 10 ms. Both expired and short-budget requests refused before
+writing. All eight masked countdowns expired 199–200 us ahead of their
+absolute targets. Programming and readback totaled 5 us with a 1 us
+peak at microsecond resolution. Periodic setup and final readiness
+passed. The exact EFI rehearsal had instead recorded a 196 us first
+attempt, cost fault 7 and successful periodic fallback.
+
+All 571 retained pre-idle candidates passed both HLT checks and matched
+the expected expiry. Entry-to-expiry budgets ranged from 19,750 to
+19,973 us. After charging 50 us for programming, all 571 projections
+had 149–150 us left before the observed target. No fallback or unsafe
+projection occurred. IRQ0 remained periodic. Interrupt delivery latency,
+mode switching and rearm overhead remain unmeasured. Next test a
+bounded delivered one-shot with periodic restoration and an independent
+timeout before considering skipped ticks.
+
+The 24-second recovery window had 470 clear returns out of 2,362
+(19.9%, previously 10.8%). All 476 extended USB waits returned on time.
+The hub recorded 5,028 stable replies without errors. Package means
+were 3.559, 4.899 and 3.560 W. The lower baseline and unchanged zero
+deep residency preclude attributing a power saving to the projections.
+
+Both archives replayed identically and all 254 prior files were
+unchanged. Offline inspection passed for 361 files and 712 clusters.
+The service cleared the used request and verified Ubuntu and recovery.
