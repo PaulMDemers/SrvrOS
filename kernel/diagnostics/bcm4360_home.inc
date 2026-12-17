@@ -58,7 +58,6 @@ static bool home_prepare_peer(void) {
 
 static void home_connected(void) {
     home.connected=home.connect && wifi_service_finish(home.owner,&home,&home.command,true);
-    home.disconnect=home.connected && home_request(SRV_WIFI_DISCONNECT,4000000);
 }
 
 static void home_finish(bool clean) {

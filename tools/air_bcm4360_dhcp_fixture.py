@@ -78,10 +78,10 @@ def checksum(data):
     return pack('!H', total ^ 65535)
 
 
-def tcp(client, pn, flags, seq, ack, payload=b'', wrong=False, window=32768):
+def tcp(client, pn, flags, seq, ack, payload=b'', wrong=False, window=32768, flow=0):
     web = bytes([192, 0, 2, 1+wrong])
     addresses = ADDRESS + web if client else web + ADDRESS
-    ports = (49152, 80) if client else (80, 49152)
+    ports = (49152+flow, 80) if client else (80, 49152+flow)
     mss = pack('!BBH', 2, 4, 1400) if client and flags == 2 else b''
     segment = pack('!HHIIBBHHH', *ports, seq, ack, 96 if mss else 80, flags, window, 0, 0) + mss + payload
     pseudo = addresses + pack('!HH', 6, len(segment))
@@ -96,20 +96,24 @@ def http():
     request = b'GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n'
     reply = b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
     first, second = reply[:11], reply[11:]
-    client, peer = 0x6372c000, 987654
-    sent, received = client+1+len(request), peer+1+len(reply)
     yield 'http_router', arp(False, SERVER, extra=13)
-    yield 'synack', tcp(False, 17, 18, peer, client+1)
-    yield 'wrong_peer', tcp(False, 17, 18, peer, client+1, wrong=True)
-    yield 'http_first', tcp(False, 18, 24, peer+1, sent, first)
-    yield 'http_second', tcp(False, 19, 24, peer+1+len(first), sent, second)
-    yield 'http_bad', tcp(False, 18, 24, peer+1, sent, reply.replace(b'200', b'503'))
-    yield 'http_syn', tcp(True, 6, 2, client, 0)
-    yield 'http_ack', tcp(True, 7, 16, client+1, peer+1)
-    yield 'http_get', tcp(True, 8, 24, client+1, peer+1, request)
-    yield 'http_part', tcp(True, 9, 16, sent, peer+1+len(first), window=32768-len(first))
-    yield 'http_last', tcp(True, 10, 16, sent, received, window=32768-len(reply))
-    yield 'http_reset', tcp(True, 11, 20, sent, received, window=32768-len(reply))
+    for flow in range(3):
+        suffix = str(flow+1) if flow else ''
+        client, peer = 0x6372c000+flow, 987654+flow
+        sent, received = client+1+len(request), peer+1+len(reply)
+        rx, tx = 17+3*flow, 6+6*flow
+        yield 'synack'+suffix, tcp(False, rx, 18, peer, client+1, flow=flow)
+        if not flow:
+            yield 'wrong_peer', tcp(False, rx, 18, peer, client+1, wrong=True)
+        yield 'http_first'+suffix, tcp(False, rx+1, 24, peer+1, sent, first, flow=flow)
+        yield 'http_second'+suffix, tcp(False, rx+2, 24, peer+1+len(first), sent, second, flow=flow)
+        yield 'http_bad'+suffix, tcp(False, rx+1, 24, peer+1, sent, reply.replace(b'200', b'503'), flow=flow)
+        yield 'http_syn'+suffix, tcp(True, tx, 2, client, 0, flow=flow)
+        yield 'http_ack'+suffix, tcp(True, tx+1, 16, client+1, peer+1, flow=flow)
+        yield 'http_get'+suffix, tcp(True, tx+2, 24, client+1, peer+1, request, flow=flow)
+        yield 'http_part'+suffix, tcp(True, tx+3, 16, sent, peer+1+len(first), window=32768-len(first), flow=flow)
+        yield 'http_last'+suffix, tcp(True, tx+4, 16, sent, received, window=32768-len(reply), flow=flow)
+        yield 'http_reset'+suffix, tcp(True, tx+5, 20, sent, received, window=32768-len(reply), flow=flow)
 
 
 def fixture():

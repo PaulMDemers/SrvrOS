@@ -519,13 +519,14 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
                             (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid)) &&
                             l->data_tx==lease.discover+lease.request+lease.arp+lease.queries+
-                                lease.http_arp+lease.syn+lease.acks+lease.get+lease.reset &&
+                                lease.http_arp+3*series.completed+series.acks &&
+                            series.completed==NET_HTTP_SERIES_COUNT && series.turns>=2 && series.span>=2500000 &&
                             lease.offer && lease.ack && lease.arp==1 && lease.resolved &&
                             lease.queries && lease.answer && lease.dns_end==NET_DNS_ANSWER &&
                             lease.http_resolved && lease.http_arp==!lease.gateway && lease.syn==1 &&
                             lease.acks>=2 && lease.get==1 && lease.reset==1 && lease.tcp_rx>=2 &&
                             lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
-                            lease.turns>=lease.packets && lease.packets==lease.tcp_rx &&
+                            lease.turns>=lease.packets && lease.packets==series.received &&
                             lease.http_end==NET_HTTP_ANSWER && lease.http_status>=200 && lease.http_status<400;
                         phase=passed?"home-complete":home.connected?"home-incomplete":lease.worker?"worker-incomplete":
                             lease.answer?"handoff-incomplete":

@@ -2325,9 +2325,9 @@ Require the scheduled TCP and refill checks above with final phase
 `home-complete` in place of `worker-complete`. Require
 `desktop_ready=1 exited=1 status=0 display_closed=1` and
 `home_started=1 published=1 connect=1 connected=1 disconnect=1 closed=1 exited=1 removed=1`.
-After a successful HTTP response the desktop must observe a configured
-link and running worker for two seconds before it requests
-Disconnect. It checks the closed row, stopped worker, cleared address
+After the first successful HTTP response the desktop observes the
+configured link and worker for at least five seconds before requesting
+Disconnect. Earlier single-request images used two seconds. It checks the closed row, stopped worker, cleared address
 and empty TCP table before exiting. The supervisor reaps the desktop,
 restores the display and removes the control row before the read-only
 survey replay. The model runs the same desktop state machine and checks
@@ -2384,6 +2384,33 @@ Home scan samples, at least two Settings scan draws and a connected draw.
 The adapter must transition from scanning to one verified row. Check
 the last trackpad contact and button totals separately. A connected
 session with input cannot verify that the list updates hands-free.
+
+#### Air BCM4360 repeated HTTP
+
+Images with `http_series` run three fixed GETs to example.com on port
+80. Keep the Air untouched. Require the scan, display, DMA and Home
+checks above. The first response publishes Connected. Two further
+requests use the same association, keys, DNS answer, route and worker.
+Each uses a new TCP source port. The 14-second network deadline starts
+before DHCP and never resets. Wait at least 1.25 seconds between
+requests and service Home and RX during both waits. On any failure,
+stop the series and retire the link without retrying.
+
+Require `http_series=3`, at least two scheduler turns between flows
+in total and a span of at least 2.5 seconds. The last `http_status`
+line describes only the final flow. Each exchange requires a 2xx or
+3xx header, one SYN, two to nine pure ACKs, one GET and one released
+reset. Across all flows, compare the TCP receive total with the worker
+packet count and add nine plus the aggregate ACK count to the bootstrap
+and ARP transmission counts. The protected TX ceiling is 44. Require
+the desktop to see at least six worker packets and an empty TCP table
+before Disconnect. A single-request pass is insufficient.
+
+Run `make test-air72-bcm4360 test-net-bounded-probe test-net-prepared-worker`.
+The host access point checks all 18 outbound TCP frames in the normal
+split-response case against independent AES-CCM vectors. Negative cases
+cover a second HTTP 503, a stalled third response, port reuse, expiration
+during the first gap and loss of Home. Q35 covers board refusal only.
 
 ### USB hot-plug and Files
 

@@ -15,10 +15,15 @@ static struct {
     uint64_t supervisor,service,turns,packets;
     unsigned http_arp,syn,acks,get,reset,tcp_rx,http_status,http_end;
 } lease;
+_Static_assert(STA_HTTP_TX_MAX==1+NET_HTTP_SERIES_COUNT*12,"gateway ARP and capped TCP flows");
+static struct {
+    unsigned completed,acks,received,turns;
+    uint64_t start,span;
+} series;
 /* Only retain these addresses while the production stack owns the link. */
 static struct {
     uint32_t local,router,server,target,http_ip;
-    uint16_t client;
+    uint16_t client,ports[NET_HTTP_SERIES_COUNT];
     uint8_t mac[6];
 } route;
 static struct net_bounded_probe lease_probe;
@@ -46,7 +51,7 @@ static uint32_t lease_ip(const uint8_t *f) {
     return (uint32_t)f[0]<<24 | (uint32_t)f[1]<<16 | (uint32_t)f[2]<<8 | f[3];
 }
 
-/* The only TCP flow is the stack's fixed example.com GET via the router.
+/* Each TCP flow is the stack's fixed example.com GET via the router.
  * Bind the ephemeral port once. Do not follow redirects or accept payload
  * on any other segment. */
 static bool lease_tcp(const uint8_t *f,unsigned n) {
@@ -59,7 +64,9 @@ static bool lease_tcp(const uint8_t *f,unsigned n) {
     uint16_t port=f[34]*256+f[35];
     if(!route.client) {
         if(port<49152 || n!=58 || f[46]!=0x60 || f[47]!=2)return false;
-        route.client=port;
+        if(series.completed>=NET_HTTP_SERIES_COUNT)return false;
+        for(unsigned i=0;i<series.completed;i++)if(route.ports[i]==port)return false;
+        route.ports[series.completed]=route.client=port;
         lease.syn++;
     } else if(route.client!=port || f[46]!=0x50)return false;
     else if(n==54 && f[47]==16 && lease.acks<9)lease.acks++;
@@ -159,7 +166,7 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
                 else lease.resolved=true;
             }
         } else if(local && route.http_ip) {
-            deliver=n>=48 && route.client && bytes_equal(e+6,route.mac,6) &&
+            deliver=n>=48 && route.client && !lease.reset && bytes_equal(e+6,route.mac,6) &&
                 e[12]==8 && !e[13] && e[14]==0x45 && e[23]==6 && !(e[20]&0x3f) && !e[21] &&
                 lease_ip(e+26)==route.http_ip && lease_ip(e+30)==route.local &&
                 lease_ip(e+34)==(80u<<16 | route.client);
@@ -199,6 +206,37 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
     return received;
 }
 
+/* Count only complete exchanges. The CCMP counters and worker remain
+ * live across TCP slots. Do not carry over the old port or ACK budget. */
+static bool lease_complete(unsigned completed,int64_t status) {
+    lease.http_end=lease_probe.http_observation.end_reason;
+    lease.http_status=status>0?(unsigned)status:0;
+    if(completed!=series.completed+1 || completed>NET_HTTP_SERIES_COUNT ||
+       status<200 || status>=400 || lease.http_end!=NET_HTTP_ANSWER ||
+       lease.syn!=1 || lease.get!=1 || lease.reset!=1 || lease.acks<2 ||
+       lease.acks>lease.tcp_rx || !lease_idle(&secret.wire.data,1))return false;
+    series.completed=completed;
+    series.acks+=lease.acks;
+    series.received+=lease.tcp_rx;
+    series.span=timer_monotonic_us()-series.start;
+    return true;
+}
+
+static bool lease_between(unsigned completed,int64_t status) {
+    if(!lease_complete(completed,status))return false;
+    if(completed==1)home_connected();
+    if(!home.connected)return false;
+    uint64_t start=timer_monotonic_us();
+    do {
+        if(++series.turns>500 || !air_bcm4360_home_turn() ||
+           !lease_serviceable() || !lease_idle(&secret.wire.data,1) ||
+           wifi_service_take(home.owner,&home,&home.command))return false;
+    } while(timer_monotonic_us()-start<1250000);
+    route.client=0;
+    lease.syn=lease.acks=lease.get=lease.reset=lease.tcp_rx=0;
+    return true;
+}
+
 /* Reject local, private, shared, link-local and multicast destinations.
  * A separate LAN resolver may have populated only its own ARP entry. */
 static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_probe *p,uint32_t ip) {
@@ -219,16 +257,12 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
      * them the supervisor sleeps and the network worker services STA. */
     lease.worker=net_bounded_connection_start_worker(p,lease_serviceable);
     if(!lease.worker)return;
-    int64_t status=net_http_status_worker(p,ip,io);
-    lease.http_end=p->http_observation.end_reason;
-    if(status>=200 && status<400 && lease.http_end==NET_HTTP_ANSWER && lease_idle(io->context,1))
-        home_connected();
+    series.start=timer_monotonic_us();
+    int64_t status=net_http_series_worker(p,ip,io,lease_between);
+    if(lease_complete(series.completed+1,status) && series.completed==NET_HTTP_SERIES_COUNT)
+        home.disconnect=home_request(SRV_WIFI_DISCONNECT,4000000);
     lease.stopped=net_bounded_connection_stop_worker(p);
-    if(!lease.stopped || !lease_idle(io->context,1)) {
-        link_result.data_fault=true;
-        return;
-    }
-    if(status>0)lease.http_status=status;
+    if(!lease.stopped || !lease_idle(io->context,1))link_result.data_fault=true;
 }
 
 static void lease_network(struct sta_data *a) {
@@ -297,6 +331,9 @@ static void lease_report(const struct sta_link *l) {
     console_printf("air-bcm4360: net_worker=%u distinct=%u turns=%u packets=%u stopped=%u\n",
         (uint64_t)lease.worker,(uint64_t)(lease.service && lease.service!=lease.supervisor),
         lease.turns,lease.packets,(uint64_t)lease.stopped);
+    console_printf("air-bcm4360: http_series=%u acks=%u tcp_rx=%u turns=%u span_us=%u\n",
+        (uint64_t)series.completed,(uint64_t)series.acks,(uint64_t)series.received,
+        (uint64_t)series.turns,series.span);
     console_printf("air-bcm4360: http_status=%u end=%u arp=%u resolved=%u syn=%u acks=%u get=%u reset=%u tcp_rx=%u\n",
         (uint64_t)lease.http_status,(uint64_t)lease.http_end,(uint64_t)lease.http_arp,(uint64_t)lease.http_resolved,
         (uint64_t)lease.syn,(uint64_t)lease.acks,(uint64_t)lease.get,(uint64_t)lease.reset,(uint64_t)lease.tcp_rx);

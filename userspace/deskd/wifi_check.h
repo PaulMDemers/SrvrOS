@@ -49,9 +49,8 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         c->connected_at=now;
         c->phase=2;
     }
-    /* Leave room for a full refresh even if Settings polled just before
-     * the connection was published. The worker remains responsible for RX. */
-    if(now-c->connected_at<2000000)return 0;
+    /* Stay connected through two further scheduled TCP exchanges. */
+    if(now-c->connected_at<5000000 || net.rx_worker_packets<6 || net.tcp_connection_count)return 0;
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
     c->phase=3;

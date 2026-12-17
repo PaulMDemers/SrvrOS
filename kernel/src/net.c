@@ -4089,6 +4089,25 @@ int64_t net_http_status_worker(struct net_bounded_probe *p,uint32_t remote_ip,
     return http_status(p,remote_ip,&local);
 }
 
+int64_t net_http_series_worker(struct net_bounded_probe *p,uint32_t ip,
+    const struct net_bounded_probe_io *io,bool (*between)(unsigned,int64_t)) {
+    if(!io || !between)return -1;
+    struct net_bounded_probe_io local=*io;
+    for(unsigned completed=1;;completed++) {
+        int64_t status=http_status(p,ip,&local);
+        if(status<200 || status>=400 || completed==NET_HTTP_SERIES_COUNT)return status;
+        /* Keep the original epoch, clock limits and DNS result. Only
+         * rearm the HTTP observation after the private slot and its
+         * final TX have retired, on both sides of the scheduler wait. */
+        if(p->http_observation.end_reason!=NET_HTTP_ANSWER || !probe_worker_table_empty() ||
+           !http_worker_current(p,&local) || !local.retry_ready(local.context,p->epoch) ||
+           !between(completed,status) || !http_worker_current(p,&local) || p->busy ||
+           p->http_observation.end_reason!=NET_HTTP_ANSWER || !probe_worker_table_empty() ||
+           !local.retry_ready(local.context,p->epoch))return -1;
+        p->http_observation=(struct net_http_observation){0};
+    }
+}
+
 int64_t net_ping_bounded(struct net_bounded_probe *p,uint32_t remote_ip,uint16_t sequence,uint64_t *elapsed_ticks_out) {
     if (!bounded_probe_enter(p)) return -1;
     int64_t result=-1;bool started=false;unsigned polls=0;uint8_t mac[6]={0};

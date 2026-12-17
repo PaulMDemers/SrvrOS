@@ -491,19 +491,32 @@ the directed probe. These records do not time the first contact against
 the row. The radio polled both surveys with little scheduling time for
 Home and published no adapter until it had verified the peer.
 
-Next check the read-only scanning state, scheduler turns between polls
-and timed Settings refresh with no input. Require visible scan progress,
-a fresh selectable owner, a connected redraw, HTTP and cleanup. The
-scope covers the Wi-Fi snapshot ABI, service, private radio, deskd
+The scan progress change covers the Wi-Fi snapshot ABI, service, private radio, deskd
 check, SrvrApps Settings and return checks. Pair SrvrApps `861e6ebfb`
 with SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. The 640×400 and
 760×500 host fixtures and disposable 1024×768 and 1280×800 guests
 updated without input. Both guests used a synthetic adapter for the
 Settings check and redrew the scanning state 20 times before the row
-appeared. Hardware evidence is still needed. Ordinary Home still needs
-a reusable owner and reconnect support. Keep the tested `4c6372139`
-OS baseline for this trial. Review shared changes through `b43929236`
-before merging.
+appeared.
+
+Release `3054c89f83dad7ce` from `f599a84f0` passed on the Air. Startup
+and both surveys took 9.29 seconds. Home got 113 scheduler turns and
+sampled the scanning adapter 66 times. Settings drew the scanning state
+31 times, received the verified row and drew Connected twice. The
+trackpad recorded zero contacts and zero button presses. The worker
+delivered four TCP segments in 247 turns and HTTP returned 200. All ten
+protected transmissions completed. The system disconnected, reaped
+Settings, removed the provider and retired 1,126 RX and 20 TX mappings.
+The native presenter submitted 35 frames and restored the display.
+Ubuntu recovered wl and confirmed input removal.
+
+Next verify [three HTTP requests](../testing.md#air-bcm4360-repeated-http)
+on one lease with Settings open, a fresh TCP port per flow and a
+single network worker. Changes cover the private provider, bounded TCP
+check, deskd test client, encrypted model and Ubuntu return checks.
+Keep the same companion pins and tested OS baseline `4c6372139` for
+this check. Review shared changes through `f705df140` before merging.
+Ordinary Home still needs a reusable owner and reconnect support.
 
 ## USB hot-plug and removable media
 

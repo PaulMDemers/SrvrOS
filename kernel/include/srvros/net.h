@@ -299,6 +299,11 @@ int64_t net_http_status_bounded(struct net_bounded_probe *probe,uint32_t remote_
  * connection must remain pinned until stop, even after request failure. */
 int64_t net_http_status_worker(struct net_bounded_probe *probe,uint32_t remote_ip,
     const struct net_bounded_probe_io *io);
+/* Fixed three-request check on the same worker and destination. The
+ * supervisor may stop between requests. No retry after a failed request. */
+enum { NET_HTTP_SERIES_COUNT=3 };
+int64_t net_http_series_worker(struct net_bounded_probe *probe,uint32_t remote_ip,
+    const struct net_bounded_probe_io *io,bool (*between)(unsigned completed,int64_t status));
 int64_t net_ping_bounded(struct net_bounded_probe *probe,uint32_t remote_ip,
     uint16_t sequence,uint64_t *elapsed_ticks_out);
 /* Final owner/clock check,then clear callback/context/MAC references and close

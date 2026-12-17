@@ -16,7 +16,7 @@ static inline unsigned sta_tid_queue(unsigned tid) {
     static const uint8_t fifo[8]={1,0,0,1,2,2,3,3};
     return tid<8?fifo[tid]:4;
 }
-enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_HTTP_TX_MAX=13,
+enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_HTTP_TX_MAX=1+3*12,
        STA_LINK_MAX=23+STA_HTTP_TX_MAX+STA_RX_BA_MAX, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
