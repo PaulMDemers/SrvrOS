@@ -1,8 +1,8 @@
 /* Unattended internal-radio check. Exercise the public control requests
  * against the same row shown by the Settings client, without key input. */
 struct home_wifi_check {
-    uint64_t owner,generation,connected_at,scanning;
-    unsigned scan_samples;
+    uint64_t owner,generation,connected_at,scanning,previous_packets;
+    unsigned scan_samples,cycles;
     unsigned phase;
 };
 
@@ -21,10 +21,26 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     if(!view.owner || !view.generation || view.adapter_count!=1 || view.count!=1 ||
        strcmp(view.adapter,"Broadcom BCM4360") || view.row[0].channel!=161 ||
        view.row[0].index || !(view.row[0].flags&SRV_WIFI_ROW_SELECTABLE) ||
-       (c->owner && (view.owner!=c->owner || view.generation!=c->generation)))return -1;
+       (c->owner && view.owner!=c->owner))return -1;
     const unsigned base=SRV_WIFI_READY|SRV_WIFI_CONTROL;
     struct srv_wifi_select request={.version=SRV_WIFI_VERSION,.size=sizeof request,
         .owner=view.owner,.generation=view.generation,.index=0};
+    if(c->phase==3 && view.flags==(base|SRV_WIFI_DISCONNECTED)) {
+        struct srv_net_status_info idle;
+        if(c->cycles || view.generation!=c->generation+1 || view.selected!=SRV_WIFI_NONE ||
+           srv_net_status_info(&idle) || idle.worker_started || idle.dhcp_configured ||
+           idle.local_ip || idle.tcp_connection_count)return -1;
+        request.generation=c->generation;
+        if(srv_wifi_connect(&request)!=SRV_WIFI_STALE)return -1;
+        request.generation=view.generation;
+        if(srv_wifi_connect(&request)!=SRV_WIFI_OK)return -1;
+        c->generation=view.generation;
+        c->previous_packets=idle.rx_worker_packets;
+        ++c->cycles;
+        c->phase=1;
+        return 0;
+    }
+    if(c->owner && view.generation!=c->generation)return -1;
     if(!c->phase) {
         if(view.flags!=base || view.selected!=SRV_WIFI_NONE || srv_wifi_connect(&request)!=SRV_WIFI_OK)return -1;
         c->owner=view.owner;
@@ -39,6 +55,7 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     if(c->phase==3) {
         if(view.flags!=(base|SRV_WIFI_CLOSED) || view.selected!=SRV_WIFI_NONE ||
            net.worker_started || net.dhcp_configured || net.local_ip || net.tcp_connection_count)return -1;
+        ++c->cycles;
         c->phase=4;
         return 1;
     }
@@ -50,7 +67,8 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         c->phase=2;
     }
     /* Stay connected through two further scheduled TCP exchanges. */
-    if(now-c->connected_at<5000000 || net.rx_worker_packets<6 || net.tcp_connection_count)return 0;
+    if(now-c->connected_at<5000000 || net.rx_worker_packets<c->previous_packets ||
+       net.rx_worker_packets-c->previous_packets<6 || net.tcp_connection_count)return 0;
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
     c->phase=3;

@@ -3428,9 +3428,17 @@ void kmain(void) {
                     if(input==BCM_AUTOMATIC)
                         console_write("BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
                     if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
-                        __asm__ volatile("cli" ::: "memory");
-                        air_bcm4360_prove(pmk,nonce,true);
-                        __asm__ volatile("sti" ::: "memory");
+                        uint8_t next_nonce[32];
+                        if(wpa2_nonce_generate(next_nonce)) {
+                            __asm__ volatile("cli" ::: "memory");
+                            air_bcm4360_prove(pmk,nonce,true,next_nonce);
+                            __asm__ volatile("sti" ::: "memory");
+                        } else {
+                            bcm_forget(pmk,sizeof pmk);
+                            bcm_forget(nonce,sizeof nonce);
+                            bcm_forget(next_nonce,sizeof next_nonce);
+                            console_write("BCM4360  Reconnect challenge unavailable. Returning to Ubuntu.\n");
+                        }
                     } else if(input==BCM_BAD_INPUT)console_write("BCM4360  Automatic Wi-Fi input refused. Returning to Ubuntu.\n");
                     else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
                 } else if(logging) {

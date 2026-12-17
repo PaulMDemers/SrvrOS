@@ -1,4 +1,4 @@
-/* A single verified peer and one command pair. Only the boot supervisor
+/* One verified peer and a fresh generation for each command pair. Only the boot supervisor
  * consumes commands. No STA calls, secrets or packet buffers in the UI. */
 static struct {
     bool attempted,started,connect,connected,disconnect,closed,exited,removed;
@@ -23,7 +23,9 @@ static bool home_scan_start(void) {
 }
 
 static bool home_scan_turn(void) {
-    if(!home.scanning || home.owner || !home.started || !air_bcm4360_home_turn())return false;
+    if(!home.started || !air_bcm4360_home_turn())return false;
+    if(epoch==2)return home.owner && home.connect && !home.connected;
+    if(!home.scanning || home.owner)return false;
     ++home.turns;
     return true;
 }
@@ -48,6 +50,8 @@ static bool home_request(unsigned operation,unsigned timeout_us) {
 static bool home_prepare_peer(void) {
     if(!prepare_live_peer())return false;
     if(!home.attempted)return true;
+    if(epoch==2)return home.owner && home.connect && home.command.serial==3 &&
+        bytes_equal(rejoin.station,scan.station,6);
     if(!home.scanning || !home.turns)return false;
     home_scan_end();
     home.owner=wifi_service_publish_fixed(&home_provider,1,AIR_HOME_CHANNEL,

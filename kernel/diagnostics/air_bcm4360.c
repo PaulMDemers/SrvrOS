@@ -246,9 +246,15 @@ static void progress(unsigned step,const char *name) {
 
 #include "bcm4360_discovery.inc"
 
-/* One boot, one peer, one challenge. Secrets stay outside the STA DMA
+/* One verified peer, a distinct challenge for each association. Secrets stay outside the STA DMA
  * arena. Only the private software CCMP owner receives keys. */
 static bool prove_mode,proof_erased;
+static uint64_t epoch=1;
+static struct {
+    bool enabled,first,second;
+    uint64_t pool,worker;
+    uint8_t station[6],pmk[32],nonce[32];
+} rejoin;
 static struct {
     struct wpa2_handshake hs;
     struct wpa2_ccmp ccmp;
@@ -261,11 +267,11 @@ static bool advance_proof(bool third) {
     struct sta_proof *w=&secret.wire;
     const struct wpa2_hs_peer *peer=&live_join.peer;
     if(!prove_mode || !link_result.associated || !w->size || w->size>sizeof w->rx)return false;
-    bool ok=third?wpa2_hs_tx_result(hs,1,WPA2_HS_CONFIRMED):
-        wpa2_hs_start(hs,peer,secret.pmk,secret.nonce,1);
+    bool ok=third?wpa2_hs_tx_result(hs,epoch,WPA2_HS_CONFIRMED):
+        wpa2_hs_start(hs,peer,secret.pmk,secret.nonce,epoch);
     erase_private(secret.pmk,sizeof secret.pmk);
     erase_private(secret.nonce,sizeof secret.nonce);
-    ok=ok && wpa2_hs_receive(hs,1,peer->aa,peer->spa,w->rx,w->size);
+    ok=ok && wpa2_hs_receive(hs,epoch,peer->aa,peer->spa,w->rx,w->size);
     link_result.proof_error=hs->last_rx;
     erase_private(w->rx,sizeof w->rx);
     w->size=0;
@@ -275,7 +281,7 @@ static bool advance_proof(bool third) {
     unsigned bytes=link_result.station_bytes;
     link_result.default_ie=bytes==sizeof standard &&
         mt76_rsn_station_ie(standard,sizeof standard)==bytes && bytes_equal(standard,w->station_ie,bytes);
-    w->reply_size=wpa2_hs_emit_assoc_m2(hs,1,w->station_ie,bytes,w->reply,sizeof w->reply);
+    w->reply_size=wpa2_hs_emit_assoc_m2(hs,epoch,w->station_ie,bytes,w->reply,sizeof w->reply);
     return w->reply_size==99+bytes;
 }
 
@@ -286,24 +292,24 @@ static bool install_proof(void) {
     if(!prove_mode || !l->verified || !l->m2_released || l->peer_exit || l->rx_conflict ||
        l->installed || hs->phase!=WPA2_HS_KEYS_READY)return false;
     struct wpa2_hs_keys keys={0};
-    l->installed=wpa2_hs_take_keys(hs,1,&keys) && wpa2_ccmp_install(&secret.ccmp,hs,&keys);
+    l->installed=wpa2_hs_take_keys(hs,epoch,&keys) && wpa2_ccmp_install(&secret.ccmp,hs,&keys);
     erase_private(&keys,sizeof keys);
     erase_private(w->reply,sizeof w->reply);
     w->reply_size=0;
-    if(!l->installed || !wpa2_hs_install_result(hs,1,WPA2_HS_CONFIRMED))return false;
-    w->reply_size=wpa2_hs_emit(hs,1,w->reply,99);
+    if(!l->installed || !wpa2_hs_install_result(hs,epoch,WPA2_HS_CONFIRMED))return false;
+    w->reply_size=wpa2_hs_emit(hs,epoch,w->reply,99);
     return w->reply_size==99;
 }
 
 static bool activate_proof(void) {
     const struct sta_link *l=&link_result;
     return l->installed && l->m4==1 && l->m4_released && !l->peer_exit && !l->repeat_m3 &&
-        wpa2_hs_tx_result(&secret.hs,1,WPA2_HS_CONFIRMED) &&
+        wpa2_hs_tx_result(&secret.hs,epoch,WPA2_HS_CONFIRMED) &&
         wpa2_ccmp_activate(&secret.ccmp,&secret.hs);
 }
 
 static bool verify_protected(const uint8_t *frame,size_t size) {
-    return link_result.active && wpa2_ccmp_verify(&secret.ccmp,1,frame,size);
+    return link_result.active && wpa2_ccmp_verify(&secret.ccmp,epoch,frame,size);
 }
 
 #include "bcm4360_home.inc"
@@ -311,9 +317,9 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
 
 static void clear_proof(void) {
     bool removed=secret.ccmp.phase==WPA2_CCMP_EMPTY ||
-        (wpa2_ccmp_retire(&secret.ccmp,1) && wpa2_ccmp_erased(&secret.ccmp,1));
+        (wpa2_ccmp_retire(&secret.ccmp,epoch) && wpa2_ccmp_erased(&secret.ccmp,epoch));
     link_result.removed=link_result.installed && removed && secret.ccmp.phase==WPA2_CCMP_CLOSED;
-    bool closed=!secret.hs.generation || wpa2_hs_retire(&secret.hs,1,removed);
+    bool closed=!secret.hs.generation || wpa2_hs_retire(&secret.hs,epoch,removed);
     erase_private(&secret,sizeof secret);
     volatile const uint8_t *p=(const volatile uint8_t *)&secret;
     unsigned any=0;
@@ -335,6 +341,8 @@ static void attach(uint64_t root) {
     uint64_t pool=pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
     phase="pool";
     if(!pool)return;
+    if(epoch==2 && (pool>=rejoin.pool?pool-rejoin.pool:rejoin.pool-pool)<ARENA*4096)return;
+    if(rejoin.enabled && preparing && epoch==1)rejoin.pool=pool;
     if(pool<=(1ull<<32)-ARENA*4096) {
         const struct sta_bus ops={
             .regs=(volatile void *)(aperture+REG-RAM),.ram=(volatile void *)aperture,
@@ -358,7 +366,7 @@ static void attach(uint64_t root) {
                 dma_owner.physical=pool;
                 dma_owner.pool=ops.pool;
                 home.attempted=true;
-                home.started=home_scan_start();
+                if(epoch==1)home.started=home_scan_start();
             }
             passed=(!home.attempted || (home.started && home_dma_valid())) && sta_prepare(&ops,&radio_result);
             phase=receiving?(passed?"received":"receive"):(passed?"prepared":"radio");
@@ -380,6 +388,8 @@ static void attach(uint64_t root) {
     dma_owner.root=dma_owner.physical=0;
     dma_owner.pool=NULL;
 }
+
+static void restart_radio(uint64_t root);
 
 static void run_stage(void) {
     card=NULL;
@@ -430,6 +440,7 @@ static void run_stage(void) {
                cfg_write(WINDOW,original[0]) && identity(card) &&
                pci_read_config16(card,4)==(leave|INTX_OFF|MEM) && drained())attach(root);
         }
+        if(rejoin.enabled && preparing && passed && retired)restart_radio(root);
         if(!restore_windows())retired=false;
     }
     while(count) {
@@ -458,31 +469,10 @@ bool air_bcm4360_probe(void) {
     return probe_passed;
 }
 
-void air_bcm4360_prepare(enum sta_mode mode) {
-    if(!probe_passed || preparing)return;
-    preparing=true;receiving=mode!=STA_PREPARE;
-    association_mode=mode==STA_ASSOCIATE;
-    probe_once_mode=association_mode || mode==STA_PROBE_ONCE;
-    tx_hold=probe_once_mode || mode==STA_TX_HOLD;
-    passive=tx_hold || mode==STA_PASSIVE;
-    run_stage();
-    if(prove_mode)clear_proof();
-    if(passive) {
-        if(passed && retired && radio_result.fenced && radio_result.filter_restored)
-            passed=decode_surveys();
-        if(!passed && scan.complete)phase="scan";
-        erase_private(scan.data,sizeof scan.data);
-        erase_private(focused.data,sizeof focused.data);
-        erase_private(scan.station,sizeof scan.station);
-        erase_private(&live_join,sizeof live_join);
-    }
-    if(home.attempted && retired)
-        home_finish(passed && radio_result.fenced && link_result.disconnected && link_result.leave_released &&
-            lease.stopped && lease.cleared && lease.retired && proof_erased);
-    if(receiving)discovery_trial();
+static void validate_transfer(bool first) {
     if(tx_hold && passed) {
         unsigned total=association_mode?link_result.finished:1;
-        passed=binding.ready && networks.verified && networks.removed &&
+        passed=binding.ready && (first || (networks.verified && networks.removed)) &&
             proposal.phase==5 && !proposal.error && proposal.verified && proposal.idle &&
             proposal.maps==total && proposal.unmaps==total && proposal.requests==total && proposal.cleared;
         if(probe_once_mode) {
@@ -509,8 +499,9 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                         l->verified && l->proof_step==11 && l->installed && l->m4==1 &&
                         l->m4_released && l->active && !l->repeat_m3 && l->removed && proof_erased;
                     if(lease.requested) {
-                        passed=passed && dma_owner.passes==2 && home.closed && home.exited && home.removed &&
-                            lease.configured && lease.cleared && lease.retired &&
+                        passed=passed && dma_owner.passes==2 &&
+                            (first ? home.disconnect && provider_live : home.closed && home.exited && home.removed) &&
+                            lease.configured && lease.cleared && (first || lease.retired) &&
                             !l->data_fault && l->data_tx==l->data_released &&
                             radio_result.idle_requests==radio_result.idle_suppressed &&
                             radio_result.idle_suppressed<=l->tx_only &&
@@ -538,21 +529,123 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     }
 }
 
-void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp) {
-    bool ready=probe_passed && !preparing && !prove_mode;
-    if(ready)for(unsigned i=0;i<32;i++) {
+static void arm_proof(const uint8_t *pmk,const uint8_t *nonce,bool dhcp) {
+    for(unsigned i=0;i<32;i++) {
         secret.pmk[i]=pmk[i];
         secret.nonce[i]=nonce[i];
     }
-    erase_private(pmk,32);erase_private(nonce,32);
-    if(!ready)return;
-    prove_mode=true;
     lease.requested=dhcp;
     if(dhcp)secret.wire.network=lease_network;
     secret.wire.advance=advance_proof;
     secret.wire.install=install_proof;
     secret.wire.activate=activate_proof;
     secret.wire.verify=verify_protected;
+}
+
+/* Keep the BAR mappings and the parked network worker. Finish the
+ * entire first STA lifetime, including key retirement, before making
+ * generation two selectable. Never recycle an exposed DMA allocation. */
+static void restart_radio(uint64_t root) {
+    clear_proof();
+    const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
+    passed=net_device_sole_selected_idle(&id) && exposed && radio_result.stopped && radio_result.fenced && radio_result.filter_restored &&
+        !radio_result.active && radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps &&
+        !rejected && !config_refused && restore_windows() && identity(card) && drained() &&
+        pci_read_config16(card,4)==(MEM|INTX_OFF) && cfg_read(cap_pcie)==cap_header &&
+        cfg_read(WINDOW)==original[0] && pmm_frames_have_tag(rejoin.pool,ARENA,PMM_FRAME_DMA) &&
+        decode_surveys();
+    validate_transfer(true);
+    if(!passed)return;
+    rejoin.first=true;
+    rejoin.worker=lease.service;
+    for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
+    console_printf("air-bcm4360: first_series=%u status=%u packets=%u tx=%u unmaps=%u dma=%u erased=%u\n",
+        (uint64_t)series.completed,(uint64_t)lease.http_status,lease.packets,(uint64_t)link_result.data_released,
+        (uint64_t)radio_result.unmaps,(uint64_t)dma_owner.passes,(uint64_t)proof_erased);
+    passed=false;
+    phase="rearm";
+    if(!wifi_service_rearm_connection(home.owner,&home,&home.command,2))return;
+    home.connect=home.connected=home.disconnect=false;
+    if(!home_request(SRV_WIFI_CONNECT,3000000) || home.command.serial!=3)return;
+    home.connect=true;
+    epoch=2;
+    exposed=false;
+    proof_erased=false;
+    erase_private(&dma_owner,sizeof dma_owner);
+    erase_private(&scan,sizeof scan);
+    erase_private(&focused,sizeof focused);
+    erase_private(&live_join,sizeof live_join);
+    erase_private(&binding,sizeof binding);
+    erase_private(&networks,sizeof networks);
+    erase_private(&discovery,sizeof discovery);
+    erase_private(&proposal,sizeof proposal);
+    erase_private(&probe_result,sizeof probe_result);
+    erase_private(&link_result,sizeof link_result);
+    erase_private(&radio_result,sizeof radio_result);
+    erase_private(&series,sizeof series);
+    erase_private(&lease,sizeof lease);
+    arm_proof(rejoin.pmk,rejoin.nonce,true);
+    erase_private(rejoin.pmk,sizeof rejoin.pmk);
+    erase_private(rejoin.nonce,sizeof rejoin.nonce);
+    attach(root);
+}
+
+void air_bcm4360_prepare(enum sta_mode mode) {
+    if(!probe_passed || preparing)return;
+    preparing=true;receiving=mode!=STA_PREPARE;
+    association_mode=mode==STA_ASSOCIATE;
+    probe_once_mode=association_mode || mode==STA_PROBE_ONCE;
+    tx_hold=probe_once_mode || mode==STA_TX_HOLD;
+    passive=tx_hold || mode==STA_PASSIVE;
+    run_stage();
+    erase_private(rejoin.pmk,sizeof rejoin.pmk);
+    erase_private(rejoin.nonce,sizeof rejoin.nonce);
+    erase_private(rejoin.station,sizeof rejoin.station);
+    if(provider_live)lease.retired=retire_provider();
+    if(prove_mode && !proof_erased)clear_proof();
+    if(passive) {
+        if(passed && retired && radio_result.fenced && radio_result.filter_restored)
+            passed=decode_surveys();
+        if(!passed && scan.complete)phase="scan";
+        erase_private(scan.data,sizeof scan.data);
+        erase_private(focused.data,sizeof focused.data);
+        erase_private(scan.station,sizeof scan.station);
+        erase_private(&live_join,sizeof live_join);
+    }
+    if(home.attempted && retired)
+        home_finish(passed && radio_result.fenced && link_result.disconnected && link_result.leave_released &&
+            lease.stopped && lease.cleared && lease.retired && proof_erased);
+    if(receiving)discovery_trial();
+    validate_transfer(false);
+    if(rejoin.enabled) {
+        rejoin.second=epoch==2 && passed && rejoin.first && lease.service==rejoin.worker;
+        if(!rejoin.second) {
+            if(passed)phase="reconnect-incomplete";
+            passed=false;
+        }
+        console_printf("air-bcm4360: reconnect_first=%u epoch=%u second=%u same_worker=%u\n",
+            (uint64_t)rejoin.first,epoch,(uint64_t)rejoin.second,
+            (uint64_t)(epoch==2 && lease.service && lease.service==rejoin.worker));
+    }
+}
+
+void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32]) {
+    bool ready=probe_passed && !preparing && !prove_mode;
+    if(next_nonce) {
+        ready=ready && dhcp && !bytes_equal(nonce,next_nonce,32);
+        if(ready) {
+            rejoin.enabled=true;
+            for(unsigned i=0;i<32;i++) {
+                rejoin.pmk[i]=pmk[i];
+                rejoin.nonce[i]=next_nonce[i];
+            }
+        }
+        erase_private(next_nonce,32);
+    }
+    if(ready)arm_proof(pmk,nonce,dhcp);
+    erase_private(pmk,32);erase_private(nonce,32);
+    if(!ready)return;
+    prove_mode=true;
     air_bcm4360_prepare(STA_ASSOCIATE);
 }
 

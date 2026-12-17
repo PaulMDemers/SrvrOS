@@ -30,20 +30,20 @@ static struct net_bounded_probe lease_probe;
 static uint8_t lease_frame[NET_DEVICE_FRAME_MAX],lease_plain[WPA2_CCMP_DATA_MAX];
 static const uint8_t lease_snap[]={0xaa,0xaa,3,0,0,0,8,0};
 
-static bool lease_current(void *ctx,uint64_t epoch) {
+static bool lease_current(void *ctx,uint64_t token) {
     const struct sta_link *l=&link_result;
-    return ctx==&secret.wire.data && epoch==1 && l->active && l->data_mode &&
+    return ctx==&secret.wire.data && token==epoch && l->active && l->data_mode &&
         !l->data_fault && !l->repeat_m3 && !l->peer_exit && !l->blocked_stage;
 }
 
-static bool lease_idle(void *ctx,uint64_t epoch) {
-    return lease_current(ctx,epoch) && !secret.wire.data.tx_size &&
+static bool lease_idle(void *ctx,uint64_t token) {
+    return lease_current(ctx,token) && !secret.wire.data.tx_size &&
         link_result.data_tx==link_result.data_released &&
         link_result.rxba_mapped==link_result.rxba_released;
 }
 
 static bool lease_link(void *ctx,struct net_device_link *link) {
-    *link=(struct net_device_link){.up=lease_current(ctx,1)};
+    *link=(struct net_device_link){.up=lease_current(ctx,epoch)};
     return true;
 }
 
@@ -84,7 +84,7 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     static const uint8_t question[]={7,'e','x','a','m','p','l','e',3,'c','o','m',0,0,1,0,1};
     struct sta_data *a=ctx;
     const struct sta_link *l=&link_result;
-    if(!lease_idle(ctx,1) || l->data_tx>=STA_LEASE_TX_MAX || !f || n<42 ||
+    if(!lease_idle(ctx,epoch) || l->data_tx>=STA_LEASE_TX_MAX || !f || n<42 ||
        !bytes_equal(f+6,scan.station,6))return false;
     if(!lease.configured) {
         if(n!=STA_LEASE_PLAIN+6 || !bytes_equal(f,broadcast,6) || f[12]!=8 || f[13] ||
@@ -121,8 +121,8 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     }
     h[24]=l->m2_tid;
     for(unsigned i=12;i<n;i++)lease_plain[i-6]=f[i];
-    a->tx_size=qos?wpa2_ccmp_seal_qos(&secret.ccmp,1,h,lease_plain,n-6,a->tx,sizeof a->tx):
-        wpa2_ccmp_seal(&secret.ccmp,1,h,lease_plain,n-6,a->tx,sizeof a->tx);
+    a->tx_size=qos?wpa2_ccmp_seal_qos(&secret.ccmp,epoch,h,lease_plain,n-6,a->tx,sizeof a->tx):
+        wpa2_ccmp_seal(&secret.ccmp,epoch,h,lease_plain,n-6,a->tx,sizeof a->tx);
     erase_private(lease_plain,sizeof lease_plain);
     return a->tx_size==(qos?26u:24u)+n-6+16;
 }
@@ -131,16 +131,16 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
     (void)verbose;
     struct sta_data *a=ctx;
     struct sta_link *l=&link_result;
-    if(!budget || !lease_current(ctx,1) || !a->pump())return 0;
+    if(!budget || !lease_current(ctx,epoch) || !a->pump())return 0;
     /* An offer can arrive with the TX status. Defer stack delivery until
      * its synchronous Request callback can reserve a fresh packet. */
-    if(!l->data_pending || !lease_idle(ctx,1))return 0;
+    if(!l->data_pending || !lease_idle(ctx,epoch))return 0;
     struct sta_ciphertext *c=&a->rx[a->head];
     const uint8_t *f=c->frame;
     a->head=(a->head+1)%STA_DATA_RX;
     l->data_pending--;
     l->protected_checked++;
-    unsigned n=wpa2_ccmp_open(&secret.ccmp,1,f,c->size,lease_plain,sizeof lease_plain);
+    unsigned n=wpa2_ccmp_open(&secret.ccmp,epoch,f,c->size,lease_plain,sizeof lease_plain);
     if(!n)return 0;
     l->protected_valid=true;
     lease.received++;
@@ -188,7 +188,7 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
  * TCP maintenance reenter this provider while the worker owns it. */
 static bool lease_serviceable(void) {
     return lease.worker && !lease.stopped && !lease.dispatch &&
-        lease_current(&secret.wire.data,1);
+        lease_current(&secret.wire.data,epoch);
 }
 
 static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
@@ -214,7 +214,7 @@ static bool lease_complete(unsigned completed,int64_t status) {
     if(completed!=series.completed+1 || completed>NET_HTTP_SERIES_COUNT ||
        status<200 || status>=400 || lease.http_end!=NET_HTTP_ANSWER ||
        lease.syn!=1 || lease.get!=1 || lease.reset!=1 || lease.acks<2 ||
-       lease.acks>lease.tcp_rx || !lease_idle(&secret.wire.data,1))return false;
+       lease.acks>lease.tcp_rx || !lease_idle(&secret.wire.data,epoch))return false;
     series.completed=completed;
     series.acks+=lease.acks;
     series.received+=lease.tcp_rx;
@@ -229,7 +229,7 @@ static bool lease_between(unsigned completed,int64_t status) {
     uint64_t start=timer_monotonic_us();
     do {
         if(++series.turns>500 || !air_bcm4360_home_turn() ||
-           !lease_serviceable() || !lease_idle(&secret.wire.data,1) ||
+           !lease_serviceable() || !lease_idle(&secret.wire.data,epoch) ||
            wifi_service_take(home.owner,&home,&home.command))return false;
     } while(timer_monotonic_us()-start<1250000);
     route.client=0;
@@ -252,7 +252,7 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     }
     lease.supervisor=scheduler_current_thread_id();
     if(!lease.supervisor || net_prepare_route_bounded(p,ip)!=0 ||
-       !lease.http_resolved || !lease_idle(io->context,1))return;
+       !lease.http_resolved || !lease_idle(io->context,epoch))return;
     /* CPU0 remains IRQ-masked across publication and stop. Between
      * them the supervisor sleeps and the network worker services STA. */
     lease.worker=net_bounded_connection_start_worker(p,lease_serviceable);
@@ -262,7 +262,19 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     if(lease_complete(series.completed+1,status) && series.completed==NET_HTTP_SERIES_COUNT)
         home.disconnect=home_request(SRV_WIFI_DISCONNECT,4000000);
     lease.stopped=net_bounded_connection_stop_worker(p);
-    if(!lease.stopped || !lease_idle(io->context,1))link_result.data_fault=true;
+    if(!lease.stopped || !lease_idle(io->context,epoch))link_result.data_fault=true;
+}
+
+/* Park the selected adapter between leases. The registry is sealed at
+ * bootstrap. The callback identity and station must remain unchanged. */
+static bool provider_live;
+
+static bool retire_provider(void) {
+    if(!provider_live)return false;
+    const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
+    if(!net_device_retire(&id))return false;
+    provider_live=false;
+    return true;
 }
 
 static void lease_network(struct sta_data *a) {
@@ -271,23 +283,27 @@ static void lease_network(struct sta_data *a) {
     for(unsigned i=0;i<6;i++)provider.mac[i]=scan.station[i];
     const struct net_bounded_probe_io io={.context=a,.current=lease_current,.retry_ready=lease_idle};
     struct net_bounded_probe *p=&lease_probe;
-    lease.registered=net_device_registry_empty() && net_device_register(&provider);
+    if(epoch==1)provider_live=net_device_registry_empty() && net_device_register(&provider);
+    lease.registered=provider_live && (epoch==1 || net_device_sole_selected_idle(&provider));
     if(!lease.registered)return;
-    lease.admitted=net_bounded_probe_init_connection(p,&io,&provider,1,timer_monotonic_us()+14000000);
+    struct srv_net_status_info info={0};
+    if(epoch==2 && (net_status_info(&info) || info.worker_started || info.local_ip ||
+       info.dhcp_configured || info.tcp_connection_count))return;
+    uint64_t polls=info.rx_worker_polls,packets=info.rx_worker_packets;
+    lease.admitted=net_bounded_probe_init_connection(p,&io,&provider,epoch,timer_monotonic_us()+14000000);
     if(lease.admitted) {
         int64_t ip=net_dhcp_request_bounded(p);
-        struct srv_net_status_info info;
         const struct net_dhcp_observation *o=&p->dhcp_observation;
         lease.discover=o->discover_queued;lease.request=o->request_queued;
         lease.offer=o->accepted_offer;lease.ack=o->accepted_ack;
         lease.end=o->end_reason;lease.reject=o->last_reject;
-        lease.configured=ip>0 && o->success && lease_idle(a,1) &&
+        lease.configured=ip>0 && o->success && lease_idle(a,epoch) &&
             net_status_info(&info)==0 && info.dhcp_configured && info.local_ip==(uint32_t)ip;
         if(lease.configured && info.dns_ip && info.router_ip) {
             route.local=info.local_ip;route.router=info.router_ip;route.server=info.dns_ip;
             uint32_t answer=0;
             lease.answer=net_dns_resolve_bounded(p,"example.com",&answer)==0 && answer &&
-                p->arp_resolutions==1 && p->dns_queries==lease.queries && lease_idle(a,1);
+                p->arp_resolutions==1 && p->dns_queries==lease.queries && lease_idle(a,epoch);
             lease.dns_end=p->dns_observation.end_reason;
             if(lease.answer && lease.resolved)lease_http(&io,p,answer);
             erase_private(&answer,sizeof answer);
@@ -298,13 +314,13 @@ static void lease_network(struct sta_data *a) {
             p->failed?net_bounded_connection_abort_bootstrap(p):net_bounded_probe_disconnect(p);
         lease.cleared=closed && net_status_info(&info)==0 && !info.dhcp_configured &&
             !info.worker_started && !info.tcp_connection_count && !info.local_ip && !info.router_ip && !info.dns_ip;
-        if(lease.worker && lease.cleared) {
-            lease.turns=info.rx_worker_polls;
-            lease.packets=info.rx_worker_packets;
+        if(lease.worker && lease.cleared && info.rx_worker_polls>=polls && info.rx_worker_packets>=packets) {
+            lease.turns=info.rx_worker_polls-polls;
+            lease.packets=info.rx_worker_packets-packets;
         }
     }
-    lease.retired=net_device_retire(&provider);
-    if(lease.retired)erase_private(p,sizeof *p);
+    if(!rejoin.enabled || epoch==2)lease.retired=retire_provider();
+    if(lease.retired || lease.cleared)erase_private(p,sizeof *p);
 }
 
 static void lease_report(const struct sta_link *l) {

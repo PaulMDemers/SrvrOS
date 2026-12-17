@@ -2327,13 +2327,14 @@ Require the scheduled TCP and refill checks above with final phase
 `home_started=1 published=1 connect=1 connected=1 disconnect=1 closed=1 exited=1 removed=1`.
 After the first successful HTTP response the desktop observes the
 configured link and worker for at least five seconds before requesting
-Disconnect. Earlier single-request images used two seconds. It checks the closed row, stopped worker, cleared address
+Disconnect. Earlier single-request images used two seconds. It checks
+the closed row, stopped worker, cleared address
 and empty TCP table before exiting. The supervisor reaps the desktop,
 restores the display and removes the control row before the read-only
 survey replay. The model runs the same desktop state machine and checks
 that losing the client after HTTP still retires the network and fails
-the trial. Q35 checks the missing-board refusal only. A second connection
-and interactive use remain separate hardware checks.
+the trial. Q35 checks the missing-board refusal only. The reconnect image below
+adds a second connection. Interactive use remains a separate check.
 
 For images with `home_display`, require native acquisition and one
 completed display session. The console drain follows the init readiness
@@ -2411,6 +2412,37 @@ The host access point checks all 18 outbound TCP frames in the normal
 split-response case against independent AES-CCM vectors. Negative cases
 cover a second HTTP 503, a stalled third response, port reuse, expiration
 during the first gap and loss of Home. Q35 covers board refusal only.
+
+#### Air BCM4360 reconnect
+
+The `reconnect_first` image allows 70 seconds for two automated cycles
+with the same Home, Settings window and adapter owner. Leave the Air
+untouched. Each cycle includes a survey, WPA2 handshake, DHCP, DNS,
+three HTTP GETs and a disconnect. The desktop checks that the first
+worker has stopped, the address and TCP slots are clear, and an old
+Connect request receives `SRV_WIFI_STALE` before it requests generation
+two. The second survey runs while the adapter shows Connecting.
+
+The single-use input supplies one PMK. Generate two distinct station
+challenges before opening the radio. Retain the second challenge and
+a copy of the PMK outside the DMA pool only until rearming or failure.
+Retire the first association keys, detach STA, drain writes and fence
+bus mastering before rearming. Keep the pre-Home BAR mappings, the
+registered network adapter and its parked worker. Leave the first DMA
+pool reserved until reboot. Check the second pool for overlap, then
+repeat the two DMA checks and verify the station address before joining.
+Count worker packets and polls separately for each generation.
+
+Require `first_series=3`, the first final HTTP status in the 200–399
+range, two first-session DMA checks and erased first-session keys.
+Require `air-home-wifi: cycles=2`, `reconnect_first=1 epoch=2 second=1
+same_worker=1` and the full Home and HTTP series records for generation
+two. Check final provider retirement, display restoration and Ubuntu
+recovery. Run `make test-wpa2-nonce test-air72-bcm4360 test-net-worker
+test-net-prepared-worker test-wifi-service`. The simulated AP repeats
+its own challenge to test fresh station keys. Also check rejection of
+the prior handshake, duplicate station challenge, overlapping pool,
+failed second startup and loss of Home between cycles.
 
 ### USB hot-plug and Files
 

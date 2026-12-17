@@ -12,7 +12,10 @@
 #define SRVROS_BCM4360_MODEL
 #include "../kernel/diagnostics/air_bcm4360.c"
 
-static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
+static _Alignas(4096) uint8_t arenas[2][ARENA*4096],bars[PAGES*4096];
+#define memory (arenas[epoch-1])
+#define PA_BASE (0x1000000u+(unsigned)(epoch-1)*ARENA*4096u)
+#define WIRE(name) (epoch==2?lease_again_##name:lease_##name)
 static struct pci_device dev={.bus=3,.vendor_id=0x14e4,.device_id=0x43a0,.revision=3,
     .class_code=2,.subclass=0x80,.bar={REG|4,0,RAM|4,0}};
 static uint32_t cfg[64];
@@ -40,7 +43,7 @@ uint8_t pci_read_config8(const struct pci_device *p,uint8_t off) { return cfg[of
 void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
     assert(p==&dev && off==4);
     if(v&MASTER) {
-        assert(rx_mode && !grants && v==0x406 && maps==PAGES && radio_result.verified==256);
+        assert(rx_mode && grants==epoch-1 && v==0x406 && maps==PAGES && radio_result.verified==256);
         assert(radio_result.ring_valid && radio_result.tx_idle==15 && !radio_result.other_rx);
         assert(radio_result.mac_listen==(radio_result.mac_before|BEACON_FILTER));
         if(user_roots)assert(dma_owner.passes==2 && dma_owner.bar_pages==PAGES);
@@ -267,7 +270,7 @@ static void link_device(uint32_t *regs) {
         }
     }
     unsigned index=radio_result.refilled;
-    uint8_t *data=memory+(posted_rx[index%POSTED]-0x1000000);
+    uint8_t *data=memory+(posted_rx[index%POSTED]-PA_BASE);
     memset(data,0,2048);
     uint8_t *f=data+46;
     if(l->associated)f[0]=8;
@@ -285,7 +288,7 @@ static void link_device(uint32_t *regs) {
     if(waiting_dns) {
         waiting_dns=false;
         length=sizeof lease_answer;
-        memcpy(f,lease_answer,length);
+        memcpy(f,WIRE(answer),length);
     } else if(wire_case() && l->kind==0x84) {
         unsigned h=PROOF("pairbarwireplain")?24:26;
         const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
@@ -314,22 +317,22 @@ static void link_device(uint32_t *regs) {
             return;
         }
         length=sizeof lease_reply;
-        memcpy(f,lease_reply,length);
+        memcpy(f,WIRE(reply),length);
     } else if(l->sending && l->data_mode) {
         assert(lease_case() && l->m4_released && l->active && l->data_check==5);
         unsigned attempt=l->data_tx;
         bool retry=PROOF("pairbarleaseretry") || PROOF("pairbarleasewrong") ||
             PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
-        const uint8_t *tx=memory+(tx_mapping-0x1000000)+128;
+        const uint8_t *tx=memory+(tx_mapping-PA_BASE)+128;
         assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]==attempt+1);
         bool routed=PROOF("pairbarleasegateway");
         if(route.http_ip) {
             unsigned flow=series.completed;
             bool rejected=PROOF("pairbarleasehttpbad") || (flow==1 && PROOF("pairbarleaseseriesbad"));
             assert(flow<3);
-            const uint8_t *synack[]={lease_synack,lease_synack2,lease_synack3};
-            const uint8_t *first[]={lease_http_first,lease_http_first2,lease_http_first3};
-            const uint8_t *second[]={lease_http_second,lease_http_second2,lease_http_second3};
+            const uint8_t *synack[]={WIRE(synack),WIRE(synack2),WIRE(synack3)};
+            const uint8_t *first[]={WIRE(http_first),WIRE(http_first2),WIRE(http_first3)};
+            const uint8_t *second[]={WIRE(http_second),WIRE(http_second2),WIRE(http_second3)};
             const uint8_t *bad[]={lease_http_bad,lease_http_bad2,lease_http_bad3};
             /* Check every outbound segment against the independent
              * oracle, including fresh source ports and consecutive PNs. */
@@ -345,7 +348,7 @@ static void link_device(uint32_t *regs) {
             if(!route.client) {
                 assert(!routed && l->data_length==sizeof lease_gateway);
                 length=sizeof lease_http_router;
-                memcpy(f,lease_http_router,length);
+                memcpy(f,WIRE(http_router),length);
             } else if(!lease.acks) {
                 assert(lease.syn==1 && l->data_length==94);
                 length=sizeof lease_synack;
@@ -373,9 +376,9 @@ static void link_device(uint32_t *regs) {
         } else if(PROOF("pairbarleasemax")) {
             /* Lose the first Discover and two DNS replies. Verify every
              * retransmission against a fresh independent CCMP vector. */
-            const uint8_t *wire[]={lease_discover,lease_discover2,lease_request3,
+            const uint8_t *wire[]={WIRE(discover),lease_discover2,lease_request3,
                 lease_arp4,lease_query5,lease_query6,lease_query7};
-            const uint8_t *rx[]={NULL,lease_offer,lease_ack,lease_reply,NULL,NULL,lease_third};
+            const uint8_t *rx[]={NULL,WIRE(offer),WIRE(ack),WIRE(reply),NULL,NULL,lease_third};
             unsigned size=attempt<3?sizeof lease_discover:attempt==3?sizeof lease_arp:sizeof lease_query;
             assert(attempt<7 && l->data_length==size && !memcmp(tx,wire[attempt],size));
             if(!rx[attempt]) {
@@ -385,16 +388,16 @@ static void link_device(uint32_t *regs) {
             length=attempt<3?sizeof lease_offer:attempt==3?sizeof lease_reply:sizeof lease_third;
             memcpy(f,rx[attempt],length);
         } else if(attempt==2) {
-            assert(l->data_length==sizeof lease_arp && !memcmp(tx,routed?lease_gateway:lease_arp,sizeof lease_arp));
+            assert(l->data_length==sizeof lease_arp && !memcmp(tx,routed?lease_gateway:WIRE(arp),sizeof lease_arp));
             length=sizeof lease_reply;
             if(rxba_case() && !peer_early()) {
                 length=33;f[0]=0xd0;f[24]=3;f[25]=0;f[26]=11;f[27]=2|(peer_tid()<<2);f[28]=16;
                 if(PROOF("pairbarleaserxbaforeign"))f[10]^=2;
                 if(PROOF("pairbarleaserxbadelayed"))f[27]=0;
-            } else memcpy(f,routed?lease_router:PROOF("pairbarleasearp")?lease_mismatch:lease_reply,length);
+            } else memcpy(f,routed?lease_router:PROOF("pairbarleasearp")?lease_mismatch:WIRE(reply),length);
         } else if(attempt>=3) {
             assert(l->data_length==sizeof lease_query);
-            if(attempt==3)assert(!memcmp(tx,routed?lease_external:lease_query,sizeof lease_query));
+            if(attempt==3)assert(!memcmp(tx,routed?lease_external:WIRE(query),sizeof lease_query));
             if(attempt==4)assert(!memcmp(tx,lease_retry,sizeof lease_retry));
             if(attempt==3 && repeat_refill_case() && !PROOF("pairbarleaserefillworker")) {
                 /* A TX status and RX interrupt precede the DNS frame.
@@ -410,23 +413,23 @@ static void link_device(uint32_t *regs) {
                 return;
             }
             const uint8_t *answer=routed || PROOF("pairbarleasednspeer")?lease_routed:
-                PROOF("pairbarleasednsretry")?(attempt==3?lease_stale:lease_second):lease_answer;
+                PROOF("pairbarleasednsretry")?(attempt==3?lease_stale:lease_second):WIRE(answer);
             length=sizeof lease_answer;
             memcpy(f,answer,length);
             if(PROOF("pairbarleasednsmic"))f[length-1]^=1;
         } else {
             assert(l->data_length==sizeof lease_discover);
-            if(!attempt || !retry)assert(!memcmp(tx,attempt?lease_request:lease_discover,sizeof lease_discover));
+            if(!attempt || !retry)assert(!memcmp(tx,attempt?WIRE(request):WIRE(discover),sizeof lease_discover));
             if(PROOF("pairbarleasetimeout"))return;
             if((!attempt && PROOF("pairbarleaseretry")) || (attempt && retry)) {
                 regs[MAC_IRQ]=regs[0x12c/4]=0x80;
                 return;
             }
-            const uint8_t *packet=attempt?lease_ack:lease_offer;
+            const uint8_t *packet=attempt?WIRE(ack):WIRE(offer);
             if(!attempt && PROOF("pairbarleasegroup"))packet=lease_group;
             if(!attempt && PROOF("pairbarleasewrong"))packet=lease_wrong;
             if(attempt && routed)packet=lease_remote;
-            if(attempt && PROOF("pairbarleasereplay"))packet=lease_offer;
+            if(attempt && PROOF("pairbarleasereplay"))packet=WIRE(offer);
             length=sizeof lease_offer;
             memcpy(f,packet,length);
             if(PROOF("pairbarleasemic"))f[length-1]^=1;
@@ -464,9 +467,9 @@ static void link_device(uint32_t *regs) {
         unsigned count=PROOF("pairbarleaserxbaburst")?STA_DATA_RX+1:2;
         for(unsigned i=1;i<=count;i++) {
             index++;
-            uint8_t *buf=memory+(posted_rx[index%POSTED]-0x1000000);
+            uint8_t *buf=memory+(posted_rx[index%POSTED]-PA_BASE);
             memset(buf,0,2048);
-            memcpy(buf+46,lease_offer,sizeof lease_offer);
+            memcpy(buf+46,WIRE(offer),sizeof lease_offer);
             if(i!=count-(count>STA_DATA_RX))buf[46+sizeof lease_offer-1]^=1;
             model_fcs(buf+46,sizeof lease_offer);
             *(uint16_t *)buf=sizeof lease_offer+10;
@@ -495,7 +498,7 @@ static void probe_device(uint32_t *regs) {
     }
     if(probe_result.polls!=8 || IS("rxscanfocustxprobesilent"))return;
     unsigned index=probe_result.before;
-    uint8_t *data=memory+(posted_rx[index%POSTED]-0x1000000);
+    uint8_t *data=memory+(posted_rx[index%POSTED]-PA_BASE);
     unsigned prefix=IS("rxscanfocustxprobepad")?8:6;
     uint8_t *f=data+40+prefix;
     memset(data,0,2048);
@@ -574,7 +577,7 @@ bool timer_delay_us(uint64_t n) {
             }
             regs[0x230/4]=IS("rxbadindex")?0x20008001:0x20008010;
             if(IS("rxerror"))regs[0x234/4]=0x10000000;
-            uint32_t *desc=(void *)(memory+(regs[0x228/4]-0x1000000));
+            uint32_t *desc=(void *)(memory+(regs[0x228/4]-PA_BASE));
             regs[MAC_IRQ]=0x8000;
             regs[RX_IRQ]=0x10000;
             unsigned count=IS("rxburst") || IS("rxlatebad") || discovery_case() || live_case() || wrap_case() || scan_case()?burst_size():1;
@@ -582,7 +585,7 @@ bool timer_delay_us(uint64_t n) {
             if(scan_case() || count>1)regs[0x230/4]=0x20008000+16*((begin+count)%slots);
             if(IS("rxwraprewind") && begin==512)regs[0x230/4]=0x20009ff0;
             for(unsigned i=0;i<count;i++) {
-                uint8_t *p=memory+(desc[4*((begin+i)%slots)+2]-0x1000000);
+                uint8_t *p=memory+(desc[4*((begin+i)%slots)+2]-PA_BASE);
                 if(IS("rxempty") || (i==7 && IS("rxlatebad")))continue;
                 unsigned prefix=(IS("rxpad") || (i&1))?8:6;
                 if(discovery_case() || live_case() || wrap_case() || scan_case()){test_advertisement(p,prefix,i);continue;}
@@ -608,12 +611,12 @@ bool vmm_kernel_root_current(uint64_t root) {
     return !PROOF("pairbarleasedmaearly") && !(dma_owner.passes && PROOF("pairbarleasedmaroot"));
 }
 bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
-    assert(pa==0x1000000 && count==ARENA && tag==PMM_FRAME_DMA);
+    assert(pa==PA_BASE && count==ARENA && tag==PMM_FRAME_DMA);
     return !(dma_owner.passes && PROOF("pairbarleasedmatag"));
 }
 bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
                           unsigned bits,struct vmm_alias_observation *out) {
-    assert(user_roots && root==1 && va==(uintptr_t)memory && pa==0x1000000 && pages==ARENA && bits==39);
+    assert(user_roots && root==1 && va==(uintptr_t)memory && pa==PA_BASE && pages==ARENA && bits==39);
     *out=(struct vmm_alias_observation){.pages=ARENA,.writable=1,
         .pat_index=dma_owner.passes && PROOF("pairbarleasedmapat")};
     return !(dma_owner.passes && PROOF("pairbarleasedmapool"));
@@ -637,7 +640,8 @@ bool vmm_unmap_page_in_space(uint64_t root,uint64_t va,uint64_t *pa) {
 }
 uint64_t pmm_alloc_frames_tagged(uint64_t n,enum pmm_frame_tag tag) {
     assert(n==ARENA && tag==PMM_FRAME_DMA);
-    return 0x1000000;
+    if(epoch==2 && PROOF("pairbarleaserejoinpool"))return rejoin.pool;
+    return PA_BASE;
 }
 void *pmm_phys_to_virt(uint64_t pa) { return memory; }
 void pmm_free_frame_range(uint64_t pa,uint64_t count) { assert(!(cfg[1]&MASTER));frees++; }
@@ -785,6 +789,7 @@ bool air_bcm4360_home_start(void) {
 }
 bool air_bcm4360_home_turn(void) {
     assert(!servicing && !watching && !running_service);
+    if(rejoin.first && PROOF("pairbarleaserejoinexit"))return false;
     if(home.scanning) {
         assert(!home.owner && !lease.worker && radio_result.published && !(radio_result.tx_maps));
         if(PROOF("pairbarleasescanexit"))return false;
@@ -1025,7 +1030,7 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
         assert(secret.ccmp.phase==WPA2_CCMP_ACTIVE);
         for(unsigned i=14;i<p->length;i++)assert(!eth[i]);
     } else if(fourth) {
-        assert(secret.ccmp.phase==WPA2_CCMP_INSTALLED && !memcmp(eth+14,hs_m4,sizeof hs_m4));
+        assert(secret.ccmp.phase==WPA2_CCMP_INSTALLED && !memcmp(eth+14,epoch==2?lease_again_m4:hs_m4,sizeof hs_m4));
         assert(!install_proof() && !activate_proof());
         if(PROOF("pairbarfournone")) {
             osl_pktfree(core,p,false);
@@ -1034,7 +1039,7 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     } else if(ie_size!=22 || PROOF("pairbarrsne")) {
         assert(eth[14+98]==ie_size && eth[14+100]==ie_size-2 && !link_result.default_ie);
         if(ie_size>=22)assert(eth[14+119]==(PROOF("pairbarrsne")?12:0));
-    } else if(!PROOF("badkey"))assert(!memcmp(eth+14,hs_m2,sizeof hs_m2));
+    } else if(!PROOF("badkey"))assert(!memcmp(eth+14,epoch==2?lease_again_m2:hs_m2,sizeof hs_m2));
     if(pair_case() && !fourth) {
         propose_addba(core);
         if(link_result.blocked_stage || PROOF("pairalone")) {
@@ -1170,7 +1175,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             if(wake_case())regs[MAC_CTL]=0xc4020403;
             if(IS("rxscanmac"))regs[MAC_CTL]=3|MAC_WAKE|(1u<<24);
             if(IS("rxscanswap")) {
-                uint32_t *desc=(void *)(memory+(regs[0x228/4]-0x1000000));
+                uint32_t *desc=(void *)(memory+(regs[0x228/4]-PA_BASE));
                 unsigned tmp=desc[2];desc[2]=desc[6];desc[6]=tmp;
             }
             if(IS("rxscanmuteentry"))set_mute(regs,true);
@@ -1437,7 +1442,7 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
             if(IS("rxscanfocustxprobelinkleavemalformed"))key[3]--;
             if(proof_case()) {
                 if(third) {
-                    memcpy(key,hs_m3,sizeof hs_m3);
+                    memcpy(key,epoch==2 && !PROOF("pairbarleaserejoinmic")?lease_again_m3:hs_m3,sizeof hs_m3);
                     if(PROOF("mic"))key[81]^=1;
                     if(PROOF("wrongpeer"))f[6]^=1;
                     if(PROOF("replay"))key[16]=7;
@@ -1610,7 +1615,7 @@ void wlc_init(void *core) {
         if(wake_case())regs[MAC_CTL]=0xc0020403;
         if(IS("rxpromisc"))regs[MAC_CTL]|=1u<<24;
         if(IS("rxpad") || IS("rxwrapinherited"))regs[MAC_CTL]|=BEACON_FILTER;
-        if(IS("rxstale"))*(uint16_t *)(memory+(extra_pa[5]-0x1000000))=1;
+        if(IS("rxstale"))*(uint16_t *)(memory+(extra_pa[5]-PA_BASE))=1;
         regs[0x230/4]=IS("rxreader")?0x20008010:0x20008000;
         unsigned allocations=IS("rxscanfocustxprobelinkvendorwidesix")?4:5;
         for(unsigned i=0;i<allocations;i++) {
@@ -1666,8 +1671,13 @@ void wlc_init(void *core) {
     if(IS("moved"))regs[0x228/4]+=16;
 }
 int wlc_up(void *core) {
-    assert(detaches==1 && calls==2 && controller==core);
+    assert(detaches==epoch && calls==epoch+1 && controller==core);
     starts++;
+    if(epoch==2) {
+        assert(!servicing && !eligible(NULL) && !link_result.active && !lease_current(&secret.wire.data,1));
+        scans=policy_writes=idle_reads=spec_reads=retunes=periodic_calls=one_shots=0;
+        if(PROOF("pairbarleaserejoinup"))return -5;
+    }
     if(IS("upfail"))return -5;
     wl_init(core);
     if(wrap_case() || scan_case()) {
@@ -1838,7 +1848,33 @@ int main(int argc,char **argv) {
         uint8_t pmk[32],sn[32];
         memcpy(pmk,hs_pmk,32);memcpy(sn,hs_sn,32);
         if(PROOF("badkey"))pmk[1]^=1;
-        air_bcm4360_prove(pmk,sn,lease_case());
+        uint8_t next[32];
+        memcpy(next,lease_again_sn,32);
+        bool twice=PROOF("pairbarleaserejoin") || PROOF("pairbarleaserejoinpool") ||
+            PROOF("pairbarleaserejoinmic") || PROOF("pairbarleaserejoinup") ||
+            PROOF("pairbarleaserejoinsamenonce") || PROOF("pairbarleaserejoinexit");
+        if(PROOF("pairbarleaserejoinsamenonce"))memcpy(next,sn,32);
+        air_bcm4360_prove(pmk,sn,lease_case(),twice?next:NULL);
+        if(twice) {
+            for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i] && !next[i] && !rejoin.pmk[i] && !rejoin.nonce[i]);
+            assert(retired && !maps && !bus && !session_os && !(cfg[1]&MASTER) && !provider_live);
+            if(PROOF("pairbarleaserejoinsamenonce"))assert(!preparing && !grants && !rejoin.enabled);
+            else {
+                assert(proof_erased && rejoin.first && home.removed && !running_service && !eligible(NULL));
+                if(PROOF("pairbarleaserejoin")) {
+                    assert(passed && rejoin.second && grants==2 && calls==3 && detaches==3 && frees==1);
+                    assert(home.closed && home.exited && client.phase==4 && client.cycles==2 && client.generation==2);
+                    assert(lease.service==rejoin.worker && lease.stopped && lease.retired && lease.cleared);
+                    assert(lease.packets==9 && series.completed==3 && lease.http_status==200 && lease.ack);
+                    assert(link_result.disconnected && link_result.removed && radio_result.fenced);
+                } else {
+                    assert(!passed && !rejoin.second && grants==1+PROOF("pairbarleaserejoinmic"));
+                    if(PROOF("pairbarleaserejoinmic"))assert(link_result.m2 && !link_result.verified && !lease.admitted);
+                }
+            }
+            printf("PASS BCM4360 %s\n",scenario);
+            return 0;
+        }
         for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i]);
         assert(proof_erased);
     } else if(!IS("attach")) {

@@ -510,13 +510,23 @@ Settings, removed the provider and retired 1,126 RX and 20 TX mappings.
 The native presenter submitted 35 frames and restored the display.
 Ubuntu recovered wl and confirmed input removal.
 
-Next verify [three HTTP requests](../testing.md#air-bcm4360-repeated-http)
-on one lease with Settings open, a fresh TCP port per flow and a
-single network worker. Changes cover the private provider, bounded TCP
-check, deskd test client, encrypted model and Ubuntu return checks.
-Keep the same companion pins and tested OS baseline `4c6372139` for
-this check. Review shared changes through `f705df140` before merging.
-Ordinary Home still needs a reusable owner and reconnect support.
+Release `abd2dc0b8789b62a` from `6f80d512e` passed the
+[three-request check](../testing.md#air-bcm4360-repeated-http).
+Home started and scanned in 6.97 seconds with no trackpad reports.
+Settings drew the scanning state 23 times and Connected five times.
+One association and lease supported three TCP flows in 3.52 seconds.
+The final status was HTTP 200. The worker delivered ten segments in
+556 turns. All 20 protected transmissions completed. No RX frames
+were dropped and no redundant refill was requested. After Disconnect
+the driver released 1,638 RX and 30 TX mappings and restored the
+display after 30 frames. Ubuntu recovered wl and verified input removal.
+
+Next test [two cycles in one Home session](../testing.md#air-bcm4360-reconnect).
+Scope covers the private radio and its early boot caller, the deskd
+client, synthetic peer and Ubuntu collector. Retain the same companion
+pins and tested OS baseline `4c6372139`. Review shared changes through
+`3ecd8488b` before merging. Ordinary Home still needs a persistent
+radio owner, runtime DMA reuse and support for application traffic.
 
 ## USB hot-plug and removable media
 

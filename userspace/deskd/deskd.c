@@ -3353,7 +3353,7 @@ int main(int argc,char **argv) {
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
     struct home_wifi_check wifi_check={0};
-    uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+35000000:0;
+    uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+70000000:0;
     bool settings_ready=false;
     bool wifi_lid_link_ready=false;
     bool ehci_wifi_exit=false;
@@ -4888,7 +4888,8 @@ int main(int argc,char **argv) {
     }
     for(int i=0;i<session_capacity(&s);i++)if(session_client(&s,i)->pid)forget(&s,i);
     if(home_check) {
-        if(!settings_ready || wifi_check.phase!=4 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        if(!settings_ready || wifi_check.phase!=4 || wifi_check.cycles!=2 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        desk_log("air-home-wifi: cycles=%u\n",wifi_check.cycles);
         desk_log("air-home-wifi: scan_samples=%u\n",wifi_check.scan_samples);
         desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",
             settings_ready,wifi_check.phase,s.child_reaped,s.child_errors);

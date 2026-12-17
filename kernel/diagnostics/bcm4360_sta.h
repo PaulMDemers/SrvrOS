@@ -189,7 +189,7 @@ bool air_bcm4360_home_turn(void);
 bool air_bcm4360_home_stop(void);
 bool air_bcm4360_probe(void);
 void air_bcm4360_prepare(enum sta_mode mode);
-void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp);
+void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32]);
 void air_bcm4360_result(void);
 bool air_bcm4360_retired(void);
 #endif
