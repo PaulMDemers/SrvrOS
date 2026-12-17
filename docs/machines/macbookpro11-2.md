@@ -1764,6 +1764,38 @@ was set and exFAT was clean (51 directories, 188 files).
 
 Repeat on the same image to check drag release and visual behavior.
 
+### December 17 · live drag and release confirmed
+
+Repeat of `c9dd7a398fd5c708` in session `session-000662dbb7645a46-00`.
+The operator reported normal movement and drop. The window moved 41
+times from frame 47 to 126. The cue appeared in the client record on
+frame 77 and a single release registered on frame 126. The remaining
+54 presentations had no further window movement. The trackpad ended
+with no contacts or buttons, 119 reports and zero malformed packets
+or errors.
+
+All 181 plane changes latched in one refresh. The longer intervals
+of 72, 5, 5 and 14 refreshes leading into frames 2–5 account for all
+92 extra refreshes before the drag. From the first move through firmware
+return, every interval was one refresh. Consecutive moves peaked at
+16.696 ms across 19 intervals. There were 21 gaps over 25 ms between
+moves while held (maximum 216.649 ms). Frames continued during those
+gaps. The logs cannot establish whether the finger was moving throughout.
+
+Both final buffers matched their mirrors. All 360 service checkpoints
+completed and the client was reaped. Firmware scanout held for three
+additional refreshes. All 10,350 GGTT entries were restored, both table
+comparisons passed and all 31 wake mappings retired. Staging and mirrors
+were freed. Scanout pages were cleared and retained until reset with
+the blitter disabled. All 26 routing controls matched the held drag.
+Four snapshots agreed, exit verified and all 185 prior files remained
+unchanged. Ubuntu was first (0000,0080), no one-shot remained and
+offline exFAT was clean (52 directories, 192 files).
+
+This accepts a bounded live drag with normal release and handback on
+this internal panel. Client failure paths were exercised in host fixtures.
+A native forced client exit and sustained desktop use remain untested.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
