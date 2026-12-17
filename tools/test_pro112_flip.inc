@@ -31,12 +31,12 @@ static bool fp112_pause(void) {
 }
 #ifdef SRVROS_PRO112_MOTION
 bool pro112_motion_draw(uint64_t base,uint64_t ticket,unsigned n,unsigned back) {
-    assert(base==0x800000 && ticket==1 && n==fp112.latches && n<300 && back==n%2);
+    assert(base==0x800000 && ticket==1 && n==fp112.latches && n<FP112_N-1 && back==n%2);
     assert(test_live==test_surf && test_live!=(back ? 0x15800000u : 0x14000000u));
 #if defined(SRVROS_PRO112_COMPOSITE) || defined(SRVROS_PRO112_PRESENT)
     if (fail==FIRST_REFUSAL && !n) return false;
 #endif
-    if (fail==EARLY && n==0) clock_us+=7000000;
+    if (fail==EARLY && n==0) clock_us+=HSW_HELD_US-1000000;
     if (fail==REVERT && n==1) test_live=0;
     return !(fail==DRAW_STOP && n==151);
 }
@@ -67,9 +67,9 @@ bool live112_client(void) {
     uint32_t data=0;
     live112_checkpoint(test_service,&data);
     unsigned n=0;
-    while (n<(fail==CLIENT_EXIT ? 90u : 180u) && live112_frame(n,&data,&data)) n++;
+    while (n<(fail==CLIENT_EXIT ? 90u : PRO112_CLIENT_LIMIT) && live112_frame(n,&data,&data)) n++;
     live112_checkpoint(NULL,NULL);
-    bool clean=live112_end(&data,n,n!=180);
+    bool clean=live112_end(&data,n,n!=PRO112_CLIENT_LIMIT);
     test_users=false;
     return clean;
 }

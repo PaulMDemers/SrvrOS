@@ -88,7 +88,9 @@ static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
 #ifdef SRVROS_PRO112_MOTION
-#ifdef SRVROS_PRO112_LIVE
+#ifdef SRVROS_PRO112_APPS
+        "srvros.vtd-window=pro112-read-only srvros.pro112-apps=once";
+#elif defined(SRVROS_PRO112_LIVE)
         "srvros.vtd-window=pro112-read-only srvros.pro112-live=once";
 #elif defined(SRVROS_PRO112_PRESENT)
         "srvros.vtd-window=pro112-read-only srvros.pro112-present=once";
@@ -184,8 +186,8 @@ static void wake_test112(void) {
         if (fail==RH_OK) {
 #ifdef SRVROS_PRO112_MOTION
 #ifdef SRVROS_PRO112_LIVE
-            assert(live112.retired && live112.compared && live112.returned && live112.checkpoints==360);
-            assert(fp112.arms==181 && fp112.latches==181 && fp112.spans==182 && !test_live && !test_surf);
+            assert(live112.retired && live112.compared && live112.returned && live112.checkpoints==2*PRO112_CLIENT_LIMIT);
+            assert(fp112.arms==FP112_N && fp112.latches==FP112_N && fp112.spans==FP112_N+1 && !test_live && !test_surf);
 #else
             assert(fp112.arms==301 && fp112.latches==301 && fp112.spans==302 && test_count==306 && !plane_rw);
             for (unsigned i=0;i<301;i++) {

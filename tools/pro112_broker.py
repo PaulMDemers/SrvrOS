@@ -44,11 +44,11 @@ def verify_apps(text, vm):
         return tuple(map(int, m.groups()))
 
     help_pid, text_pid, _, _ = one('pro112-apps-ready:', r' help=(\d+) text=(\d+) x=(\d+) y=(\d+)')
-    frames, moves, drops, switches, elapsed = one('pro112-apps:',
-        r' frames=(\d+) moves=(\d+) drops=(\d+) switches=(\d+) buttons=0 elapsed_us=(\d+)')
+    frames, moves, drops, switches, elapsed, reaped = one('pro112-apps:',
+        r' frames=(\d+) moves=(\d+) drops=(\d+) switches=(\d+) buttons=0 elapsed_us=(\d+) reaped=(\d+) errors=0 clean=1')
     peak, = one('pro112-tree:', r' peak=(\d+) remaining=0 retired=1')
-    if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or not 12<=frames<=900
-            or not 14500000<=elapsed<=18000000 or (vm and not (moves and drops))):
+    if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or reaped<2 or not 12<=frames<=900
+            or not 14500000<=elapsed<=18000000 or (vm and not (moves and drops and switches))):
         raise ValueError('Incomplete application session')
     one('pro112-broker-end:', ' exited=1 status=0 clean=1 stale_denied=1 staging_free=1 freed=1 live='+str(int(not vm)))
     repeats, = one('pro112-repeat:', r' frames=(\d+)')
@@ -59,13 +59,13 @@ def verify_apps(text, vm):
     if not vm:
         one('pro112-live-input:', ' ready=1')
         one('pro112-live:', f' submitted={frames} checkpoints={2*frames} returned=1 compared=1 retired=1 uncertain=0')
-    markers = ['deskd: gfx-present begin','pro112-apps-ready:', 'pro112-apps:', 'deskd: gfx-present end',
+    markers = ['deskd: gfx-present begin','pro112-apps-ready:', 'pro112-apps:',
                'run: pid=1 exited status=0','pro112-tree:', 'pro112-broker:', 'pro112-broker-end:']
     positions = [text.index(marker) for marker in markers]
     if positions != sorted(positions):
         raise ValueError('Application teardown order')
     return dict(vm=vm, frames=frames, pid=1, moves=moves, drops=drops, switches=switches,
-                elapsed_us=elapsed, peak=peak, tiles=tiles, clean=True)
+                elapsed_us=elapsed, peak=peak, reaped=reaped, tiles=tiles, clean=True)
 
 
 def verify(text, *, vm=False, queued=False, live=False, forced=False, apps=False):

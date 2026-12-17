@@ -5089,12 +5089,8 @@ int main(int argc,char **argv) {
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
 
     if(air_sweep && frames!=air_limit)failed=1;
-    if(pro_apps) {
-        if(!pair_ready || frames<12 || frames>900 || !s.exiting || s.child_errors)failed=1;
-        desk_log("pro112-apps: frames=%llu moves=%u drops=%u switches=%u buttons=%u elapsed_us=%llu\n",
-            (unsigned long long)frames,home_moves,home_drops,switches,(unsigned)buttons,
-            (unsigned long long)((uint64_t)srv_monotonic_us()-home_begin));
-    }
+    uint64_t apps_elapsed=pro_apps?(uint64_t)srv_monotonic_us()-home_begin:0;
+    if(pro_apps && (!pair_ready || frames<12 || frames>900 || !s.exiting))failed=1;
     if(air_home) {
         if(!home_ready || !frames || frames>900 || !s.exiting)failed=1;
         desk_log("air61-home: frames=%llu moves=%u drops=%u buttons=%u elapsed_us=%llu\n",
@@ -5251,6 +5247,12 @@ int main(int argc,char **argv) {
         desk_log("air-home-wifi: scan_samples=%u\n",wifi_check.scan_samples);
         desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",
             settings_ready,wifi_check.phase,s.child_reaped,s.child_errors);
+    }
+    if(pro_apps) {
+        if(s.child_reaped<2 || s.child_errors || !present_lease)failed=1;
+        desk_log("pro112-apps: frames=%llu moves=%u drops=%u switches=%u buttons=%u elapsed_us=%llu reaped=%u errors=%u clean=%u\n",
+            (unsigned long long)frames,home_moves,home_drops,switches,(unsigned)buttons,
+            (unsigned long long)apps_elapsed,s.child_reaped,s.child_errors,(unsigned)!failed);
     }
     if(air_drag) {
         /* No input still permits a clean hardware return. Score the

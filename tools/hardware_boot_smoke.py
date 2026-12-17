@@ -827,6 +827,13 @@ def main():
                         for delta in [9]*12 + [-9]*12:
                             drag_event("rel", axis="x", value=delta)
                         drag_event("btn", button="left", down=False)
+                        if apps_trial:
+                            # Help's exposed title is one cascade step above Text.
+                            drag_event("rel", axis="y", value=-24)
+                            drag_event("btn", button="left", down=True)
+                            for _ in range(10):
+                                drag_event("rel", axis="x", value=8)
+                            drag_event("btn", button="left", down=False)
                 if args.retina_missing_workspace:
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
@@ -2034,9 +2041,9 @@ def main():
                             shortcut("meta_l-w")
                             wait_for(serial,lambda s:"deskterm: exited failure=0" in s,process,30)
                         shortcut("meta_l-spc");type_text("Text new app");ui.key("ret")
-                        text = wait_for(serial,lambda s:"desktools: starting role=text" in s,process,30)
+                        text = wait_for(serial,lambda s:"desktools: starting role=text" in s.split("init: started")[-1],process,30)
                         if args.retina_fractional:
-                            opened_text = text.index("desktools: starting role=text")
+                            opened_text = text.rindex("desktools: starting role=text")
                             wait_for(serial,lambda s:"deskd: commit pid=" in s[opened_text:],process,30)
                         payload = "Retina fractional Aa09" if args.retina_fractional else "Retina 2x Aa09" if retina_desktop else "Pro scaled desktop USB test."
                         filename = "retina-fractional-proof.txt" if args.retina_fractional else "retina-scaling-proof.txt" if retina_desktop else "Untitled.txt"
@@ -2050,7 +2057,7 @@ def main():
                             shortcut("ctrl-o")
                             wait_for(serial,lambda s:"picker ready mode=1" in s,process,30)
                             shortcut("tab");type_text(filename);ui.key("ret")
-                            wait_for(serial,lambda s:"file-result role=text op=1 status=0" in s,process,30)
+                            wait_for(serial,lambda s:"file-result role=text op=1 status=0" in s.split("init: started")[-1],process,30)
                         shortcut("meta_l-shift-3")
                         text=wait_for(serial,lambda s:"deskd: screenshot saved status=0 path=/work/" in s,process,60)
                         shot=re.search(r"deskd: screenshot saved status=0 path=(/work/[^\s]+)",text)[1]

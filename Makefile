@@ -2811,7 +2811,7 @@ test-pro112-immediate: build/tests/pro112-immediate$(HOST_EXE) build/tests/pro11
 test-pro112-startup: build/tests/pro112-startup$(HOST_EXE) build/tests/pro112-startup-pin$(HOST_EXE)
 	build/tests/pro112-startup-pin$(HOST_EXE)
 	$<
-build/tests/pro112-live$(HOST_EXE) build/tests/pro112-present$(HOST_EXE) build/tests/pro112-composite$(HOST_EXE) build/tests/pro112-immediate$(HOST_EXE) build/tests/pro112-startup$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_startup.inc kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
+build/tests/pro112-apps$(HOST_EXE) build/tests/pro112-live$(HOST_EXE) build/tests/pro112-present$(HOST_EXE) build/tests/pro112-composite$(HOST_EXE) build/tests/pro112-immediate$(HOST_EXE) build/tests/pro112-startup$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_startup.inc kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_PRO112_STARTUP $(PRO112_TRACE_FLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 
@@ -11333,6 +11333,10 @@ build/tests/air72-wifi-profiles$(HOST_EXE): $(AIR_PROFILE_TEST_SRC) tools/exfat_
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $(AIR_PROFILE_TEST_SRC) -Wl,--gc-sections -o $@
 build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
+.PHONY: test-pro112-apps
+test-pro112-apps: build/tests/pro112-apps$(HOST_EXE) test-pro112-live
+	$<
+build/tests/pro112-apps$(HOST_EXE) build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_limits.h tools/test_pro112_flip.inc kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
 .PHONY: test-pro112-live
 test-pro112-live: build/tests/pro112-live$(HOST_EXE) test-pro112-present
 	$<
