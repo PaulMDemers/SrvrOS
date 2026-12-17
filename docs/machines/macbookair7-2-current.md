@@ -603,13 +603,21 @@ packets. All 21,961 and 878 DMA mappings retired, the pool was scrubbed
 twice, and Home restored the display after 119 frames. Ubuntu recovered
 wl and verified all eight files and temporary input removal.
 
-Next replace the fixed two-connection controller with a loop driven by
-Home requests and desktop exit. Exercise three leases including an idle
-connection between the two HTTP clients. Scope covers the private Air
-controller, deskd check, synthetic fixtures, host and return tests. Keep
-the pins and baseline `4c6372139`. Reviewed integration through
-`066b7539a`. The fixed peer, private STA object and opt-in image remain
-in use. Ordinary Home startup is still pending.
+Release `c7dcda81bd5b6e3c` passed three connections on the same worker.
+Home ran seven HTTP transfers, disconnected, held a second connection
+idle for two seconds and reconnected for the eighth file. Ubuntu verified
+all eight files and recovered wl. The gateway answered 1,040 of 1,041
+requests. All 19,418, 882 and 719 DMA mappings retired across the three
+leases. The pool was scrubbed after each lease.
+
+Next retire the passive survey before offering Connect in Settings. Wait
+with bus mastering disabled and the DMA pool scrubbed, then revalidate
+the peer on a fresh attach. Delay the first automated request beyond the
+old 1.5 second window and repeat all three leases. Scope covers the private
+Air controller, deskd check, host and return tests. Keep the pins and
+baseline `4c6372139`. Reviewed integration through `066b7539a`. The
+fixed peer, private STA object and opt-in image remain in use. Ordinary
+Home startup is still pending.
 
 ## USB hot-plug and removable media
 
