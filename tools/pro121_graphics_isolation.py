@@ -1,0 +1,99 @@
+"""Replay the Pro's graphics-only isolation proposal without hardware access."""
+import argparse
+import json
+from pathlib import Path
+
+from bcm43602_inventory import inventory
+from intel_display_capture import pro121_session
+from pro121_exclusion import audit, receipt
+
+PAGE = 4096
+APERTURE = 65536
+PRIVATE = (65536, 69760)
+
+
+def analyze(display, exclusion, dma):
+    """Accept only the archived geometry. Report possible routes, never authority."""
+    peers = exclusion['peers']
+    config = exclusion['peer_config']
+    init = display['initialization']
+    samples = dma['audit']['inherited']['ahci']['samples']
+    if (peers['unit'] != '0xfed91000' or peers['translation'] or
+            len(dma['requesters']['functions']) != 26 or
+            len(peers['bridges']) != 11 or len(peers['other_functions']) != 12 or
+            config['changed'] or config['command_changes'] or
+            dma['ssd']['pinned_pages'] != 2 or not samples or
+            not all(s['list_running'] and s['receive_running'] for s in samples)):
+        raise ValueError('peer or SSD baseline changed')
+    if (not exclusion['software_sealed'] or exclusion['native_retirement_allowed'] or
+            init['state'] != exclusion['state'] or
+            init['state'] not in ('preserve_disabled', 'preserve_firmware') or
+            init['firmware_excluded'] or init['peers_excluded'] or
+            init['mapping_allowed'] or init['retirement_allowed']):
+        raise ValueError('unexpected submission policy')
+
+    fb, = display['rows']['framebuffer']
+    base = fb['physical']
+    ids = display['rows']['identity']
+    if (base != 0xb0000000 or len(ids) != 2 or
+            any((i['bar3'] << 32 | (i['bar2'] & ~15)) != base or
+                i['command'] != 7 for i in ids)):
+        raise ValueError('unexpected GMADR decode')
+    fence = display['fence_observation']
+    layout = display['inherited_layout']
+    psr = display['psr_observation']
+    shared = display['shared_page']
+    span = fence['span_pages']
+    start, limit = psr['run_gpu_pages']
+    ring, end = init['reserved_gpu_pages']
+    if (fence['windows'] != {0: dict(first=0, end=8704, pitch=10240, y=0)} or
+            layout['tiling'] != 'X' or layout['required_translations'] != 4128 or
+            span != 4160 or (start, limit) != (8704, 16127) or
+            psr['span_gpu_pages'] != [start, start + span] or
+            (ring, end) != (16111, limit) or init['protected_bytes'] != (end-ring)*PAGE):
+        raise ValueError('unexpected fence, spare run or blitter reservation')
+    if (shared['aperture_ranges'] != [[0, 1], [16383, APERTURE]] or
+            not shared['guard_match'] or shared['reuse_allowed'] or
+            shared['total_references'] != fence['entries'] - APERTURE + shared['aperture_matches']):
+        raise ValueError('unexpected shared-page aliases')
+
+    def linear(lo, hi):
+        if not start <= lo < hi <= APERTURE:
+            raise ValueError('range outside linear GMADR')
+        return [hex(base + p*PAGE) for p in (lo, hi)]
+
+    # Count overlapping alternatives, not simultaneous allocations.
+    choices = range(start, ring - span + 1, 64)
+    for first in choices:
+        linear(first, first + span)
+    aliases = shared['aperture_ranges'][1]
+    private = [[p, p + span] for p in PRIVATE]
+    if any(lo < APERTURE or hi > fence['entries'] - 1 for lo, hi in private):
+        raise ValueError('private proposal overlaps aperture or guard')
+    return dict(session=exclusion['session'], release=exclusion['release'], state=init['state'],
+                shared_unit=peers['unit'], shared_masters=len(peers['other_functions']),
+                enabled_bridges=len(peers['bridges']),
+                possible_linear_writes=dict(first_image_page_aliases=linear(*aliases),
+                                            spare=linear(start, start + span),
+                                            protected_blitter=linear(ring, end)),
+                linear_alias_pages=aliases[1] - aliases[0],
+                linear_spare_choices=len(choices), last_start_page=choices[-1],
+                two_surface_shortfall_pages=2*span - (ring - start),
+                private_gpu_pages=private, private_ram_peer_exclusion_proven=False,
+                prior_peer_writes_drained=False, graphics_only_sufficient=False,
+                native_vtd_allowed=False, mapping_allowed=False, native_retirement_allowed=False)
+
+
+def replay(folder, release):
+    exclusion = audit(folder, release, require_peers=True)
+    text = receipt(folder, release)
+    display = pro121_session(text, release, require_init=True, require_port=True)
+    return analyze(display, exclusion, inventory(text, release, require_pins=True))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--release', required=True)
+    parser.add_argument('session', type=Path)
+    args = parser.parse_args()
+    print(json.dumps(replay(args.session, args.release), indent=2))

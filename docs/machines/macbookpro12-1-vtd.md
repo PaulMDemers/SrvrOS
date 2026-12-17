@@ -566,3 +566,84 @@ writers while preserving receive DMA. Neither is available in the
 reviewed evidence. Additional quiet boots alone cannot close this gap.
 Even a valid submission hold would still leave whole-page ownership,
 prior command drain and uninterrupted receive delivery to prove.
+
+## Can the graphics unit alone isolate the Pro?
+
+Keep both remappers unchanged. The dedicated unit at `0xfed90000`
+covers requests from 00:02.0. It cannot enforce a destination policy
+on behalf of the other 25 functions assigned to `0xfed91000`. In the
+complete capture, shared translation was off and 11 bridges and 12
+other functions had bus mastering enabled. Bridge counts describe
+routing state. They do not count independent writers.
+
+The key distinction is between direct DRAM addresses and aliases through
+the graphics aperture. [Intel's Broadwell mobile datasheet, volume 2,
+§§2.11 and 2.14](https://www.mouser.com/pdfdocs/5th-gen-core-family-datasheet-vol-2.pdf#page=32)
+describes incoming linear GMADR writes including DMI VC0. Restrictions
+on direct stolen memory accesses do not establish exclusion through
+GMADR. Unsupported X/Y writes give no documented guarantee of rejection.
+Even assuming perfect rejection for tiled addresses, the live first
+image page also has linear aliases. This is an analysis of possible
+routes. It supplies no evidence that a peer actually issued a write.
+
+Replay of release `872795e8fe96eea4`, session `000662cf298639b0-00`,
+preserved the disabled queue. The sole X fence covers pages [0,8704).
+All ranges below are half open, with 4096 bytes per page. The last
+column gives bus addresses in BAR2, distinct from backing RAM.
+
+| Object | GGTT pages | Linear GMADR range |
+| --- | --- | --- |
+| First possible spare | [8704,12864) | [0xb2200000,0xb3240000) |
+| Reserved blitter buffer | [16111,16127) | [0xb3eef000,0xb3eff000) |
+| 49,153 aliases of image page zero | [16383,65536) | [0xb3fff000,0xc0000000) |
+
+The single-reference run ends at page 16127. Preserving the last 16
+pages for the blitter leaves 7407 pages. Each surface needs 4000 image,
+128 fetch-tail and 32 padding pages. All 51 possible 64-page-aligned
+starts from 8704 through 11904 are linear. They overlap. Even before
+adding a gap, two surfaces would need 913 more pages in this run.
+No row grants ownership.
+
+The private pair at GPU pages [65536,69696) and [69760,73920) would
+avoid direct BAR2 addressing of the new surfaces. Their proposed slots
+currently repeat the same live page as the final guard. Replacing them
+requires exclusive table ownership and reader retirement. Furthermore,
+OS allocation of ordinary backing RAM does not restrict other DMA
+sources from addressing it directly. Neither moving the slots nor
+changing only the graphics root protects the inherited blitter range.
+A [drain](../intel-vtd-drain.md) alone cannot prevent new peer writes.
+
+To reopen this route require independently verified, continuous
+source or destination protection for the backing pages, aperture
+aliases, control paths and tables, plus completion of earlier writes
+and exclusion of firmware submissions. No such mechanism was identified
+in this evidence. Keep native retirement, table changes, flips and
+VT-d activation blocked.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_graphics_isolation test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_graphics_isolation.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+```
+
+Tests exercise both queue policies synthetically. The older enabled
+capture from `e06dc09c36e78007` fails the PCI check for 00:1f.6.
+Do not combine the two boots to claim a complete enabled observation.
+
+### Presentation with the inherited mapping
+
+A separate experiment could schedule CPU copies of small dirty regions
+into the existing front buffer. This avoids new mappings and GPU
+submission. It does not supply isolation or atomic presentation.
+At the observed mode's nominal 268.50 MHz and 2720 pixels per line,
+46 blank lines allow at most 466.0 microseconds. Moving 16,384,000
+bytes in that time requires about 35.2 GB/s of payload alone. Do not
+assume a full redraw fits.
+
+First simulate whole damage batches with scanline wrap, tile-row
+rounding, prefetch margins, delayed scheduling and posted-write
+completion. Require a bounded copy time before scheduling behind the
+scanout. Skip the optimization if bounds are missing, the batch spans
+too many rows or timing is stale. Keep the existing presenter available
+and avoid spinning or delaying USB service. No copy timings or tear-free
+behavior have been demonstrated by this replay.

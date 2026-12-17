@@ -3081,3 +3081,14 @@ The RAM-only recipe and inspected Apple task-file methods do not
 establish continuous exclusion of firmware writers. Keep the running
 SSD undisturbed, Wi-Fi fenced and native VT-d activation and GPU
 retirement blocked. No new hardware trial was scheduled.
+
+#### Graphics-only isolation investigation
+
+The [offline aperture replay](macbookpro12-1-vtd.md#can-the-graphics-unit-alone-isolate-the-pro)
+found possible incoming write paths to the reserved blitter buffer,
+every aligned spare in the observed run and linear aliases of the first
+image page. The graphics remapper alone cannot establish exclusion.
+The private pair also needs protection from direct peer DMA into RAM.
+Keep native retirement, VT-d changes and mapping writes blocked. This
+work changes only host analysis, tests and documentation. No boot,
+SSD operation, USB timing change or Wi-Fi enablement is required.
