@@ -1,5 +1,6 @@
 /* Host-only model. The hardware client runs once per kernel boot. */
 #include <assert.h>
+#include "../userspace/init/http_trial.h"
 #include <setjmp.h>
 #include <stdlib.h>
 #include <srvros/scheduler.h>
@@ -134,9 +135,13 @@ bool process_should_exit_current(void) { return false; }
 static scheduler_thread_fn net_service;
 static scheduler_wait_condition_fn eligible;
 static jmp_buf net_sleep;
-static bool running_service;
+static bool running_service,user_client;
+struct process *process_current(void) {
+    return user_client && !running_service?(struct process *)&user_client:NULL;
+}
+bool process_signal_pending_current(void) { return false; }
 uint64_t scheduler_current_thread_id(void) {
-    return running_service && !PROOF("pairbarleaseworkersame")?2:1;
+    return running_service && !PROOF("pairbarleaseworkersame")?2:user_client?3:1;
 }
 bool scheduler_spawn(const char *name,scheduler_thread_fn fn,void *arg) { abort(); }
 bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *arg,scheduler_wait_condition_fn ready) {
@@ -163,7 +168,7 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condit
     assert(end==timer_ticks()+1 && net_service && lease.worker && !lease.stopped);
     if(running_service)longjmp(net_sleep,1);
     assert(eligible(NULL) && !lease.dispatch);
-    assert(!net_bounded_connection_stop_worker(&lease_probe));
+    if(!user_client)assert(!net_bounded_connection_stop_worker(&lease_probe));
     simulated_us+=10000;
     net_timer_tick();
     if(PROOF("pairbarleaseworkerstarve"))return true;
@@ -325,8 +330,30 @@ static void link_device(uint32_t *regs) {
             PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
         const uint8_t *tx=memory+(tx_mapping-PA_BASE)+128;
         assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]==attempt+1);
-        bool routed=PROOF("pairbarleasegateway");
-        if(route.http_ip) {
+        bool routed=PROOF("pairbarleasegateway") || (client_mode && epoch==1);
+        if(client_mode && route.client) {
+            /* The first resolver is off-link and shares the HTTP router.
+             * Generation two uses a local resolver and a separate ARP. */
+            assert(lease.gateway==routed && lease.http_arp==!routed);
+            attempt+=routed;
+            bool empty=PROOF("pairbarleaseclientempty");
+            if(attempt==5) {
+                length=sizeof lease_user_synack;
+                memcpy(f,WIRE(user_synack),length);
+            } else if(attempt==7) {
+                assert(l->data_length==146);
+                length=empty?sizeof lease_user_empty:sizeof lease_user_body;
+                memcpy(f,empty?WIRE(user_empty):WIRE(user_body),length);
+            } else if(attempt==10) {
+                assert(lease.fin && l->data_length==90);
+                length=sizeof lease_user_body_ack;
+                memcpy(f,empty?WIRE(user_empty_ack):WIRE(user_body_ack),length);
+            } else {
+                assert(attempt<10 && l->data_length==90);
+                regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                return;
+            }
+        } else if(route.http_ip || lease.http_arp) {
             unsigned flow=series.completed;
             bool rejected=PROOF("pairbarleasehttpbad") || (flow==1 && PROOF("pairbarleaseseriesbad"));
             assert(flow<3);
@@ -397,8 +424,8 @@ static void link_device(uint32_t *regs) {
             } else memcpy(f,routed?lease_router:PROOF("pairbarleasearp")?lease_mismatch:WIRE(reply),length);
         } else if(attempt>=3) {
             assert(l->data_length==sizeof lease_query);
-            if(attempt==3)assert(!memcmp(tx,routed?lease_external:WIRE(query),sizeof lease_query));
-            if(attempt==4)assert(!memcmp(tx,lease_retry,sizeof lease_retry));
+            if(attempt==3 && !(client_mode && epoch==2))assert(!memcmp(tx,routed?lease_external:WIRE(query),sizeof lease_query));
+            if(attempt==4)assert(!memcmp(tx,routed?lease_external_retry:lease_retry,sizeof lease_retry));
             if(attempt==3 && repeat_refill_case() && !PROOF("pairbarleaserefillworker")) {
                 /* A TX status and RX interrupt precede the DNS frame.
                  * STA asks to refill without consuming a descriptor. */
@@ -416,10 +443,10 @@ static void link_device(uint32_t *regs) {
                 PROOF("pairbarleasednsretry")?(attempt==3?lease_stale:lease_second):WIRE(answer);
             length=sizeof lease_answer;
             memcpy(f,answer,length);
-            if(PROOF("pairbarleasednsmic"))f[length-1]^=1;
+            if(PROOF("pairbarleasednsmic") || PROOF("pairbarleaseclientdns"))f[length-1]^=1;
         } else {
             assert(l->data_length==sizeof lease_discover);
-            if(!attempt || !retry)assert(!memcmp(tx,attempt?WIRE(request):WIRE(discover),sizeof lease_discover));
+            if((!attempt || !retry) && !(client_mode && epoch==2))assert(!memcmp(tx,attempt?WIRE(request):WIRE(discover),sizeof lease_discover));
             if(PROOF("pairbarleasetimeout"))return;
             if((!attempt && PROOF("pairbarleaseretry")) || (attempt && retry)) {
                 regs[MAC_IRQ]=regs[0x12c/4]=0x80;
@@ -803,6 +830,59 @@ bool air_bcm4360_home_turn(void) {
         run_service(1);
     }
     return home_wifi_check_step(&client,simulated_us)==0;
+}
+/* Bridge the actual init HTTP client to the production stack. */
+static int64_t socket_handle;
+static bool defer_read_ack;
+long srv_monotonic_us(void) { return timer_monotonic_us(); }
+long srv_sleep_ticks(uint64_t n) {
+    assert(n==1 && user_client && eligible(NULL));
+    if(defer_read_ack) {
+        /* Wake the client before the worker drains its window update.
+         * The FIN must queue behind the sealed ACK. */
+        assert(secret.wire.data.tx_size && !deferred.size);
+        defer_read_ack=false;
+        simulated_us+=10000;
+        return 0;
+    }
+    simulated_us+=10000;
+    net_timer_tick();
+    run_service(1);
+    return 0;
+}
+long srv_net_dns(const char *name,uint32_t *ip) { return net_dns_resolve(name,ip); }
+long srv_net_connect(uint32_t ip,uint16_t port,uint64_t flags) {
+    assert(user_client && !socket_handle && port==80 && flags==SRV_FD_NONBLOCK);
+    socket_handle=net_connect(ip,port,true);
+    return socket_handle>0?7:-1;
+}
+long srv_net_error(int fd) { assert(fd==7);return net_error(socket_handle); }
+static bool client_current(void *ctx) { return ctx==&socket_handle && user_client && socket_handle>0; }
+long srv_net_respond_try(int fd,const void *bytes,size_t n) {
+    const struct net_transfer transfer={.context=&socket_handle,.current=client_current};
+    assert(fd==7);
+    return net_respond_try_checked(socket_handle,bytes,n,&transfer);
+}
+long srv_socket_try_io(int fd,uint64_t op,void *bytes,size_t n,struct srv_socket_peer *peer) {
+    if(fd==-1 && op==SRV_SOCKET_TCP_SEND_TRY)return SRV_SOCKET_TCP_TRY_ABI_VERSION;
+    assert(fd==7 && op==SRV_SOCKET_RECV && !peer);
+    long count=net_read(socket_handle,bytes,n,true);
+    if(count>0 && PROOF("pairbarleaseclient") && epoch==2)defer_read_ack=true;
+    return count;
+}
+long srv_close(int fd) {
+    assert(fd==7);
+    int64_t status=net_close(socket_handle);
+    socket_handle=0;
+    return status;
+}
+bool air_bcm4360_home_http(void) {
+    assert(!running_service && lease.worker && home.connected && !lease.stopped && !watching);
+    if(PROOF("pairbarleaseclientstart"))return false;
+    user_client=true;
+    int status=air_home_http_main();
+    user_client=false;
+    return !status;
 }
 bool air_bcm4360_home_stop(void) {
     assert(!(cfg[1]&MASTER) && !watching && !servicing);
@@ -1850,11 +1930,27 @@ int main(int argc,char **argv) {
         if(PROOF("badkey"))pmk[1]^=1;
         uint8_t next[32];
         memcpy(next,lease_again_sn,32);
-        bool twice=PROOF("pairbarleaserejoin") || PROOF("pairbarleaserejoinpool") ||
+        bool app=PROOF("pairbarleaseclient") || PROOF("pairbarleaseclientempty") ||
+            PROOF("pairbarleaseclientstart") || PROOF("pairbarleaseclientdns");
+        bool twice=app || PROOF("pairbarleaserejoin") || PROOF("pairbarleaserejoinpool") ||
             PROOF("pairbarleaserejoinmic") || PROOF("pairbarleaserejoinup") ||
             PROOF("pairbarleaserejoinsamenonce") || PROOF("pairbarleaserejoinexit");
         if(PROOF("pairbarleaserejoinsamenonce"))memcpy(next,sn,32);
-        air_bcm4360_prove(pmk,sn,lease_case(),twice?next:NULL);
+        air_bcm4360_prove(pmk,sn,lease_case(),twice?next:NULL,app);
+        if(app) {
+            assert(proof_erased && !maps && retired && !(cfg[1]&MASTER) && !provider_live && !deferred.size);
+            assert(!socket_handle && !user_client && !running_service && !eligible(NULL));
+            if(PROOF("pairbarleaseclient")) {
+                assert(passed && rejoin.second && client.cycles==2 && lease.client && lease.cleared && lease.retired);
+                assert(lease.stopped && lease.queued && lease.fin==1 && !lease.reset && lease.packets==6);
+            } else {
+                assert(!passed && !rejoin.first && !lease.client && grants==1);
+                if(PROOF("pairbarleaseclientempty"))assert(lease.get && lease.tcp_rx>=2);
+                else assert(!lease.syn);
+            }
+            printf("PASS BCM4360 %s\n",scenario);
+            return 0;
+        }
         if(twice) {
             for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i] && !next[i] && !rejoin.pmk[i] && !rejoin.nonce[i]);
             assert(retired && !maps && !bus && !session_os && !(cfg[1]&MASTER) && !provider_live);

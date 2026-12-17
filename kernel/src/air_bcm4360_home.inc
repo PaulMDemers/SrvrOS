@@ -35,6 +35,20 @@ bool air_bcm4360_home_turn(void) {
     return bcm_home_pid>0 && !process_exit_status(bcm_home_pid,NULL);
 }
 
+/* Run the ordinary client syscalls off the compositor thread. The
+ * supervisor never calls STA here. The worker alone polls the link. */
+bool air_bcm4360_home_http(void) {
+    int64_t pid=process_spawn_background_elf_args_quiet("/init","--air-home-http");
+    uint64_t deadline=timer_monotonic_us()+10000000,status=UINT64_MAX;
+    while(pid>0 && !process_exit_status(pid,NULL) && timer_monotonic_us()<deadline)
+        if(!air_bcm4360_home_turn())break;
+    if(pid>0 && !process_exit_status(pid,NULL))process_kill_pid(pid);
+    bool done=pid>0 && process_wait(pid,&status,false)==pid;
+    console_printf("air-home-wifi: http_client=%u exited=%u status=%u\n",
+        (uint64_t)(pid>0),(uint64_t)done,status);
+    return done && !status;
+}
+
 bool air_bcm4360_home_stop(void) {
     __asm__ volatile("sti":::"memory");
     uint64_t deadline=timer_monotonic_us()+40000000,status=UINT64_MAX;

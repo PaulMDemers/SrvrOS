@@ -3431,7 +3431,7 @@ void kmain(void) {
                         uint8_t next_nonce[32];
                         if(wpa2_nonce_generate(next_nonce)) {
                             __asm__ volatile("cli" ::: "memory");
-                            air_bcm4360_prove(pmk,nonce,true,next_nonce);
+                            air_bcm4360_prove(pmk,nonce,true,next_nonce,true);
                             __asm__ volatile("sti" ::: "memory");
                         } else {
                             bcm_forget(pmk,sizeof pmk);

@@ -2938,7 +2938,9 @@ int64_t net_dns_resolve(const char *name, uint32_t *ip_out) {
     int64_t result = -1;
     dns_server_ip = configured_dns_server();
     uint8_t server_mac[6];
-    if (!resolve_ipv4_mac(dns_server_ip, server_mac)) {
+    /* The DNS server can be off-link. Resolve the next hop just as
+     * bounded DNS and normal UDP do, retaining the server IP on wire. */
+    if (!resolve_route_mac(dns_server_ip, server_mac)) {
         goto done;
     }
 

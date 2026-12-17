@@ -2444,6 +2444,36 @@ its own challenge to test fresh station keys. Also check rejection of
 the prior handshake, duplicate station challenge, overlapping pool,
 failed second startup and loss of Home between cycles.
 
+#### Air BCM4360 userspace client
+
+The `client_http` image keeps the two automated Home cycles. It replaces
+each kernel header series with one userspace HTTP transaction. After
+DHCP the driver hands polling to the worker and publishes Connected.
+The boot supervisor starts `/init --air-home-http` alongside Settings.
+The client uses the public resolver and a nonblocking TCP socket. It
+requires a successful example.com lookup, HTTP 200, a complete header,
+body data, remote EOF and successful close. The driver still restricts
+the test to that query and the fixed GET on port 80.
+
+Require one successful `air-home-wifi: http_client` exit on either side
+of `first_client=1`, then two completed Home cycles and the same worker.
+Check the first TX, DMA and key retirement totals. For generation two
+require `client_route=1`, `client_http=1`, a released FIN and a cleared
+TCP table. Worker packet counts now include ARP and DNS. Compare them
+with the delivered total after subtracting the two bootstrap DHCP replies.
+TCP ACKs also include window updates on application reads. The single
+deferred TX slot holds a sealed frame behind the active packet, with
+no second hardware publication until STA releases its predecessor.
+
+Run `make test-air72-bcm4360 test-air-http test-net-tcp-try
+test-dns-response test-net-worker`. The host client uses the production
+resolver, socket stack and HTTP reader with simulated descriptor calls.
+It tests a remote resolver through the router and a local resolver
+followed by separate gateway ARP. It forces a FIN behind a pending ACK
+and checks refusal of missing body data, invalid DNS ciphertext and a
+failed client start. Q35 verifies board refusal and boot recovery. Only
+a physical return verifies the client process and radio together.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

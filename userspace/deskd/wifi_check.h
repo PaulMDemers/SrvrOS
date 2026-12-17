@@ -66,9 +66,9 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         c->connected_at=now;
         c->phase=2;
     }
-    /* Stay connected through two further scheduled TCP exchanges. */
+    /* Allow the HTTP client to close and the worker to retire its TCP slot. */
     if(now-c->connected_at<5000000 || net.rx_worker_packets<c->previous_packets ||
-       net.rx_worker_packets-c->previous_packets<6 || net.tcp_connection_count)return 0;
+       net.rx_worker_packets-c->previous_packets<5 || net.tcp_connection_count)return 0;
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
     c->phase=3;

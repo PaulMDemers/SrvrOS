@@ -248,7 +248,7 @@ static void progress(unsigned step,const char *name) {
 
 /* One verified peer, a distinct challenge for each association. Secrets stay outside the STA DMA
  * arena. Only the private software CCMP owner receives keys. */
-static bool prove_mode,proof_erased;
+static bool prove_mode,proof_erased,client_mode;
 static uint64_t epoch=1;
 static struct {
     bool enabled,first,second;
@@ -509,16 +509,11 @@ static void validate_transfer(bool first) {
                             l->data_rx<=l->protected_rx && l->data_peak<=STA_DATA_RX &&
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
                             (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid)) &&
-                            l->data_tx==lease.discover+lease.request+lease.arp+lease.queries+
-                                lease.http_arp+3*series.completed+series.acks &&
-                            series.completed==NET_HTTP_SERIES_COUNT && series.turns>=2 && series.span>=2500000 &&
-                            lease.offer && lease.ack && lease.arp==1 && lease.resolved &&
-                            lease.queries && lease.answer && lease.dns_end==NET_DNS_ANSWER &&
+                            lease.offer && lease.ack && lease.arp==1 && lease.resolved && lease.queries &&
                             lease.http_resolved && lease.http_arp==!lease.gateway && lease.syn==1 &&
-                            lease.acks>=2 && lease.get==1 && lease.reset==1 && lease.tcp_rx>=2 &&
+                            lease.acks>=2 && lease.get==1 && lease.tcp_rx>=2 &&
                             lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
-                            lease.turns>=lease.packets && lease.packets==series.received &&
-                            lease.http_end==NET_HTTP_ANSWER && lease.http_status>=200 && lease.http_status<400;
+                            lease.turns>=lease.packets && lease_transfer_valid(l);
                         phase=passed?"home-complete":home.connected?"home-incomplete":lease.worker?"worker-incomplete":
                             lease.answer?"handoff-incomplete":
                             lease.configured?"dns-incomplete":"dhcp-incomplete";
@@ -559,7 +554,10 @@ static void restart_radio(uint64_t root) {
     rejoin.first=true;
     rejoin.worker=lease.service;
     for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
-    console_printf("air-bcm4360: first_series=%u status=%u packets=%u tx=%u unmaps=%u dma=%u erased=%u\n",
+    if(client_mode)console_printf("air-bcm4360: first_client=%u packets=%u tx=%u unmaps=%u dma=%u erased=%u\n",
+        (uint64_t)lease.client,lease.packets,(uint64_t)link_result.data_released,
+        (uint64_t)radio_result.unmaps,(uint64_t)dma_owner.passes,(uint64_t)proof_erased);
+    else console_printf("air-bcm4360: first_series=%u status=%u packets=%u tx=%u unmaps=%u dma=%u erased=%u\n",
         (uint64_t)series.completed,(uint64_t)lease.http_status,lease.packets,(uint64_t)link_result.data_released,
         (uint64_t)radio_result.unmaps,(uint64_t)dma_owner.passes,(uint64_t)proof_erased);
     passed=false;
@@ -629,7 +627,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     }
 }
 
-void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32]) {
+void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client) {
     bool ready=probe_passed && !preparing && !prove_mode;
     if(next_nonce) {
         ready=ready && dhcp && !bytes_equal(nonce,next_nonce,32);
@@ -642,6 +640,7 @@ void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_
         }
         erase_private(next_nonce,32);
     }
+    client_mode=ready && client && dhcp;
     if(ready)arm_proof(pmk,nonce,dhcp);
     erase_private(pmk,32);erase_private(nonce,32);
     if(!ready)return;
