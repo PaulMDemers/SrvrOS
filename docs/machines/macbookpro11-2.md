@@ -1796,6 +1796,20 @@ This accepts a bounded live drag with normal release and handback on
 this internal panel. Client failure paths were exercised in host fixtures.
 A native forced client exit and sustained desktop use remain untested.
 
+### Pro11,2 forced owner exit and sustained desktop scope
+
+First isolate involuntary lease retirement. The private image runs a
+childless deskd cursor sweep, signals only its pinned foreground owner
+after successful presentation 90 and observes the normal process cleanup
+path. Require status 137, no client END, exact firmware handback, memory
+retirement and USB recovery. Exercise the same exit in both VM modes
+using RAM. Do not inject a fault into a pending plane transition.
+
+After native verification, extend the bounded live broker to a timed
+multi-application session using the Air client and lifecycle patterns.
+Keep child retirement and hardware rollback independently verified.
+No changes to ordinary boot, the Air recipes or companion pins.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
