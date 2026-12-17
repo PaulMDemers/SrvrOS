@@ -3407,3 +3407,36 @@ recovery against that trial as well as the current idle window. Report
 worker passes, quiet turns, timer deadlines and power separately.
 The two recovery changes can interact. No periodic interrupts are
 suppressed. Clear classifications are candidates for further analysis.
+
+#### Native idle wait comparison
+
+Release `9a1e40decc0f2fb3` (5a67ae92a) completed all three 30-second
+phases in `session-000662cafa22bf71-00`. The workload completed 3,000
+one-tick sleeps in idle and 601 five-tick sleeps in recovery. The rows
+below cover about 24 seconds per phase. Sleep blocks are system-wide.
+
+| Phase | One-tick blocks | USB passes | IRQ0 idle returns | Clear | Package mean |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Idle | 2413 | 2400 | 2383 | 0 | 3.554 W |
+| Load | 0 | 1200 | 0 | 0 | 4.854 W |
+| Recovery | 0 | 1921 | 2383 | 278 | 3.557 W |
+
+All 478 extended worker waits in recovery returned on the requested
+tick. No hub change, timeout or transfer error appeared in the hub
+receipts. The prior hub-only recovery had 2,400 passes, 2,382 returns
+and zero clear. USB was still due on 1,907 returns, alone on 1,519.
+Of 2,383 returns, 278 (11.7%) had no observed due deadline or veto.
+None met the long-gap threshold. The timer remained periodic and all
+seven deep residency counters stayed zero. This unattended run did
+not measure physical input latency.
+
+Power was lower than the previous run even during baseline idle
+(3.554 versus 5.984 W). The last logged recovery package temperature
+was 52 versus 63 degrees C. No causal power saving can be assigned to
+the changed waits. Next measure the exact distance to the next deadline
+and cross-check predicted wake times against actual interrupts before
+changing timer programming.
+
+Both archives replayed identically and all 242 prior files were
+unchanged. Offline checks passed for 349 files and 697 clusters.
+The service cleared the used request and verified Ubuntu and recovery.
