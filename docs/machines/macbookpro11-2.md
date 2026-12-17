@@ -1689,6 +1689,36 @@ Abort on incomplete capture, retain and halt on uncertain GPU state.
 No interactive lease or GPU mappings in userspace. Qualify the exact
 image in both VM modes with RAM replay before native testing.
 
+### December 17 · queued userspace scanout result
+
+Release `edaaec848f46cb1f` from `106849a65`, session
+`session-000662cf2d657fd2-00`. Both exact-image VM cases and the native
+run captured 180 deskd frames, 179 moves and 25,146 distinct tiles.
+The first VM build rejected frame 42 at its 16,384-tile limit and freed
+the queue. The revised trial reserves space for 98,304 tiles. A Settings
+geometry line was interrupted during VM qualification. Both cases passed
+on the unchanged rerun.
+
+The client exited, staging and the RAM pair were freed and stale access
+was denied before scanout. The fresh 46-table walk found no BAR0 alias.
+All 26 route controls matched the earlier compositor trial. The panel
+showed 180 forward frames and 120 in reverse order. All 301 plane changes
+including firmware handback latched in one refresh, with no missed
+intervals. The first motion interval was bracketed at 16.603–16.816 ms.
+Firmware scanout held for three additional refreshes.
+
+Both GGTT comparisons passed, all 10,350 entries were restored and
+all 31 wake mappings retired. The queue was freed. Both scanout surfaces
+were cleared and pinned until reset, with the blitter disabled until
+reset. Four snapshots were saved, exit verified and all 177 prior files
+were unchanged. The recurring xHCI slot 4 and 5 descriptor failures
+did not prevent capture. This proves queued playback after client
+retirement. Concurrent interactive presentation remains untested.
+
+The operator reported smooth motion. Ubuntu remained first (0000,0080)
+with neither one-shot set. The offline exFAT check was clean with
+50 directories and 184 files.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
