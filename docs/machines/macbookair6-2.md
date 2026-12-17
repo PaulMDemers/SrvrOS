@@ -942,4 +942,22 @@ unmount and verify claim release before retiring AHCI. Uncertain
 teardown halts before USB logging. The final internal mount flag describes
 state after cleanup. Native acceptance requires the Ubuntu collector to
 verify all eleven hashes, mount and unmount evidence, port retirement,
-zero ATA writes and a successful Ubuntu return. Physical trial pending.
+zero ATA writes and a successful Ubuntu return.
+
+### 2026-12-17 — physical EFI FAT32 trial passed
+
+Release `a03969f785d46bc1` from `e8e6d3993` mounted the internal EFI
+view read-only and enumerated all five files in `/EFI/ubuntu`. All
+4,651,450 bytes were hashed. Each file size and SHA-256 digest matched
+the Ubuntu launch reference and the files checked on return. All six
+raw and partition sample hashes matched as well.
+
+The driver released the mount before AHCI retirement. Both engines
+stopped with no active commands or SATA errors. The probe reported zero
+ATA writes. Ubuntu returned with the one-shot cleared and both SrvrOS
+releases matching their archives. The archived receipt passed replay.
+The SanDisk gained only the receipt and a workspace metadata update.
+No offline USB filesystem check was performed after return.
+
+Acceptance covers this standalone read-only EFI profile. The Linux
+partition remained unmounted and its data was outside the read allowlist.
