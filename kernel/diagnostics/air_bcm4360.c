@@ -1,6 +1,6 @@
-/* A one-shot internal radio client. Runs on the boot CPU after the display
- * handoff, before the first user address space. The scheduled network
- * worker services TCP after bootstrap. Device INTx stays masked. */
+/* A one-shot internal radio client. The boot CPU maps both BARs before
+ * creating user address spaces. Home keeps the same kernel mappings and
+ * DMA allocation through TCP service and retirement. INTx stays masked. */
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
 #include <srvros/wpa2_ccmp.h>
@@ -172,6 +172,43 @@ static bool fence(unsigned target) {
     return pci_read_config16(card,4)==target && drained();
 }
 
+/* Home starts after the sole-root mapping check. Other address spaces
+ * now exist, but the boot CPU must still be running on the original
+ * kernel root with interrupts masked. Recheck the complete private pool
+ * and every BAR page after startup and again at the actual DMA grant. */
+static struct {
+    uint64_t root,physical;
+    const uint8_t *pool;
+    unsigned passes,bar_pages;
+    bool current,tagged,alias;
+} dma_owner;
+
+static bool home_dma_valid(void) {
+    struct vmm_alias_observation a;
+    dma_owner.bar_pages=0;
+    dma_owner.tagged=dma_owner.alias=false;
+    dma_owner.current=vmm_kernel_root_current(dma_owner.root);
+    if(!dma_owner.current)return false;
+    dma_owner.tagged=pmm_frames_have_tag(dma_owner.physical,ARENA,PMM_FRAME_DMA);
+    if(!dma_owner.tagged)return false;
+    dma_owner.alias=pmm_phys_to_virt(dma_owner.physical)==dma_owner.pool &&
+        vmm_kernel_dma_alias(dma_owner.root,(uintptr_t)dma_owner.pool,dma_owner.physical,ARENA,39,&a) &&
+        a.pat_index==0;
+    if(!dma_owner.alias)return false;
+    for(unsigned i=0;i<PAGES;i++) {
+        if(!vmm_kernel_mmio_pat3_matches(dma_owner.root,aperture+i*4096,RAM+i*4096,39,true))
+            return false;
+        ++dma_owner.bar_pages;
+    }
+    ++dma_owner.passes;
+    return true;
+}
+
+static bool dma_admitted(void) {
+    if(!dma_owner.root)return vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space());
+    return dma_owner.passes==1 && home_dma_valid();
+}
+
 /* This is private to the PCI owner. STA configuration writes cannot
  * reach the command register. A pool ever exposed to the device stays
  * reserved until reboot, including on failed command readback. */
@@ -184,7 +221,7 @@ static bool receive_master(bool enable) {
     if(!receiving || !preparing || !probe_passed || exposed || !retired ||
        !identity(card) || rejected || cfg_read(cap_pcie)!=cap_header ||
        pci_read_config16(card,4)!=(MEM|INTX_OFF) || (pci_read_config16(card,cap_pm+4)&3) ||
-       cfg_read(WINDOW)!=COMMON+4096 || !vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) ||
+       cfg_read(WINDOW)!=COMMON+4096 || !dma_admitted() ||
        !drained())return false;
     /* A suffix of ones is ambiguous if the PCIe device also reports
      * an unsupported request, non-fatal error or fatal error. */
@@ -294,7 +331,7 @@ static bool match_peer_rsn(const uint8_t *ie,unsigned bytes) {
     return bytes==live_join.peer.rsne_size && bytes_equal(ie,live_join.peer.rsne,bytes);
 }
 
-static void attach(void) {
+static void attach(uint64_t root) {
     uint64_t pool=pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
     phase="pool";
     if(!pool)return;
@@ -316,10 +353,13 @@ static void attach(void) {
         };
         if(preparing) {
             if(lease.requested) {
+                dma_owner.root=root;
+                dma_owner.physical=pool;
+                dma_owner.pool=ops.pool;
                 home.attempted=true;
                 home.started=air_bcm4360_home_start();
             }
-            passed=(!home.attempted || home.started) && sta_prepare(&ops,&radio_result);
+            passed=(!home.attempted || (home.started && home_dma_valid())) && sta_prepare(&ops,&radio_result);
             phase=receiving?(passed?"received":"receive"):(passed?"prepared":"radio");
         } else {
             uint64_t start=timer_monotonic_us();
@@ -332,8 +372,12 @@ static void attach(void) {
     else {
         if(prove_mode && radio_result.fenced && radio_result.stopped)
             erase_private(pmm_phys_to_virt(pool),ARENA*4096);
-        if(!exposed)pmm_free_frame_range(pool,ARENA);
+        /* Never return an allocation whose ownership was lost. */
+        if(!exposed && (!dma_owner.root || pmm_frames_have_tag(pool,ARENA,PMM_FRAME_DMA)))
+            pmm_free_frame_range(pool,ARENA);
     }
+    dma_owner.root=dma_owner.physical=0;
+    dma_owner.pool=NULL;
 }
 
 static void run_stage(void) {
@@ -383,7 +427,7 @@ static void run_stage(void) {
             if(chip==0x15034360 && erom==0x1810a000 && cfg_write(WINDOW,erom) &&
                read_layout(cc,256) &&
                cfg_write(WINDOW,original[0]) && identity(card) &&
-               pci_read_config16(card,4)==(leave|INTX_OFF|MEM) && drained())attach();
+               pci_read_config16(card,4)==(leave|INTX_OFF|MEM) && drained())attach(root);
         }
         if(!restore_windows())retired=false;
     }
@@ -464,7 +508,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
                         l->verified && l->proof_step==11 && l->installed && l->m4==1 &&
                         l->m4_released && l->active && !l->repeat_m3 && l->removed && proof_erased;
                     if(lease.requested) {
-                        passed=passed && home.closed && home.exited && home.removed &&
+                        passed=passed && dma_owner.passes==2 && home.closed && home.exited && home.removed &&
                             lease.configured && lease.cleared && lease.retired &&
                             !l->data_fault && l->data_tx==l->data_released &&
                             radio_result.idle_requests==radio_result.idle_suppressed &&
@@ -520,6 +564,9 @@ static void report_step(const char *session,const struct sta_result *r) {
 void air_bcm4360_result(void) {
     report_step("attach",&air_result);
     if(preparing)report_step("radio",&radio_result);
+    if(home.attempted)
+        console_printf("air-bcm4360: home_dma=%u current=%u tagged=%u alias=%u bar_pages=%u\n",
+            U(dma_owner.passes),U(dma_owner.current),U(dma_owner.tagged),U(dma_owner.alias),U(dma_owner.bar_pages));
     console_printf("air-bcm4360: rom_words=%u gen2_rev=%u wrappers=%x translated=%u rejected=%u\n",
         U(rom_words),U(pcie2),U(wrapper_pages),U(translated),U(rejected));
     if(rom_words && !pcie2)

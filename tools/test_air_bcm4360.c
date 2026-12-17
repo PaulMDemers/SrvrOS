@@ -26,6 +26,7 @@ static unsigned maps, frees, calls, detaches, writes, delays;
 static const char *scenario;
 static bool rx_mode;
 static unsigned grants;
+static bool user_roots;
 static unsigned long tx_pa[5];
 static void *tx_mem[5];
 static unsigned tx_len[5];
@@ -42,6 +43,7 @@ void pci_write_config16(const struct pci_device *p,uint8_t off,uint16_t v) {
         assert(rx_mode && !grants && v==0x406 && maps==PAGES && radio_result.verified==256);
         assert(radio_result.ring_valid && radio_result.tx_idle==15 && !radio_result.other_rx);
         assert(radio_result.mac_listen==(radio_result.mac_before|BEACON_FILTER));
+        if(user_roots)assert(dma_owner.passes==2 && dma_owner.bar_pages==PAGES);
         grants++;
         if(IS("rxdenied"))return;
     }
@@ -590,7 +592,29 @@ bool timer_delay_us(uint64_t n) {
     assert(n==10);delays++;return true;
 }
 uint64_t vmm_kernel_address_space(void) { return 1; }
-bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==1; }
+bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==1 && !user_roots; }
+bool vmm_kernel_root_current(uint64_t root) {
+    assert(user_roots && root==1 && !(cfg[1]&MASTER) && maps==PAGES);
+    return !PROOF("pairbarleasedmaearly") && !(dma_owner.passes && PROOF("pairbarleasedmaroot"));
+}
+bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
+    assert(pa==0x1000000 && count==ARENA && tag==PMM_FRAME_DMA);
+    return !(dma_owner.passes && PROOF("pairbarleasedmatag"));
+}
+bool vmm_kernel_dma_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t pages,
+                          unsigned bits,struct vmm_alias_observation *out) {
+    assert(user_roots && root==1 && va==(uintptr_t)memory && pa==0x1000000 && pages==ARENA && bits==39);
+    *out=(struct vmm_alias_observation){.pages=ARENA,.writable=1,
+        .pat_index=dma_owner.passes && PROOF("pairbarleasedmapat")};
+    return !(dma_owner.passes && PROOF("pairbarleasedmapool"));
+}
+bool vmm_kernel_mmio_pat3_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
+    unsigned offset=4096*dma_owner.bar_pages;
+    assert(user_roots && root==1 && va==aperture+offset && pa==RAM+offset && bits==39 && writable);
+    assert(maps==PAGES && !(cfg[1]&MASTER));
+    return !(dma_owner.passes && ((PROOF("pairbarleasedmaram") && pa==REG-4096) ||
+        (PROOF("pairbarleasedmaregs") && pa==REG+7*4096)));
+}
 bool vmm_virt_to_phys_in_space(uint64_t root,uint64_t va,uint64_t *pa) { return false; }
 bool vmm_map_page_in_space(uint64_t root,uint64_t va,uint64_t pa,uint64_t flags) {
     assert(va==aperture+4096*maps && pa==RAM+4096*maps && !(cfg[1]&MASTER));
@@ -743,6 +767,9 @@ static int64_t srv_net_status_info(struct srv_net_status_info *v) {
 static struct home_wifi_check client;
 bool air_bcm4360_home_start(void) {
     assert(lease_case() && !(cfg[1]&MASTER) && !watching && !servicing);
+    assert(!user_roots && dma_owner.root==1 && maps==PAGES);
+    user_roots=true;
+    assert(!vmm_diagnostic_sole_kernel_root(dma_owner.root));
     assert(!home_wifi_check_step(&client,simulated_us) && !client.phase);
     return true;
 }
@@ -1802,6 +1829,20 @@ int main(int argc,char **argv) {
         air_bcm4360_prepare(mode);
     }
     assert(!air_bcm4360_probe());
+    assert(!dma_owner.root && !dma_owner.physical && !dma_owner.pool);
+    if(PROOF("pairbarleasedmaearly") || PROOF("pairbarleasedmaroot") || PROOF("pairbarleasedmatag") ||
+       PROOF("pairbarleasedmapat") || PROOF("pairbarleasedmapool") || PROOF("pairbarleasedmaram") ||
+       PROOF("pairbarleasedmaregs")) {
+        bool early=PROOF("pairbarleasedmaearly");
+        assert(user_roots && home.started && !home.owner && !grants && !exposed && !(cfg[1]&MASTER));
+        assert(!passed && retired && !maps && !bus && !session_os && !lease.admitted && !radio_result.published);
+        assert(dma_owner.passes==!early && radio_result.attempted==!early && frees==2-PROOF("pairbarleasedmatag"));
+        if(!early)assert(radio_result.verified==256 && radio_result.detail==0x220);
+        if(PROOF("pairbarleasedmaram"))assert(dma_owner.bar_pages==511);
+        if(PROOF("pairbarleasedmaregs"))assert(dma_owner.bar_pages==519);
+        printf("PASS BCM4360 %s\n",scenario);
+        return 0;
+    }
     if(proof_case()) {
         bool ok=PROOF("pairbarleaserefill") || PROOF("pairbarleaserefilllow") ||
                 PROOF("pairbarleaserefillworker") || peer_early() || (rxba_case() && peer_tid()) || PROOF("pairbarleaserxba") || PROOF("pairbarleasemax") || PROOF("pairbarleasegateway") || PROOF("pairbarleasednsretry") || PROOF("pairbarlease") || PROOF("pairbarleasegroup") || PROOF("") || PROOF("plain") || PROOF("shared") ||

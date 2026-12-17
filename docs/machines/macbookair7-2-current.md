@@ -457,14 +457,29 @@ the proof erased, the PCI owner retired and Ubuntu recovered wl.
 
 The display was idle and accessible after the refused claim. A shared
 reader such as a deferred console paint can produce that sequence. The
-log cannot identify the reader. Drain init output and allow a bounded
-retry in the Broadwell display driver. Keep the exclusive access check
-and the firmware surface recovery path intact. The next run must verify
-a real Home frame, both Wi-Fi commands, HTTP and native display release.
-Ordinary Home still needs a reusable owner and reconnect support. Keep
-the tested `4c6372139` baseline and companion pins for the trial. Review
-shared startup, boot, USB, filesystem and Air7,1 display changes through
-`b7d1f9cfd` before merging.
+log cannot identify the reader.
+
+Release `430c76454bb6a347` from `65092f91a` drained the console after
+init. Home opened Settings on the Air display with zero claim retries.
+Four frames and the return flip retired, the original surface was
+restored, and the display closed without a fault. Settings reached
+phase 0 only. The radio checked all 256 RX buffers but refused before
+bus mastering or queue publication. It reported code 12, detail
+`0x220` during cleanup. The failed STA session recorded 256 active
+software mappings, zero TX and zero unmaps. The outer PCI owner retired
+with no DMA grant. Ubuntu recovered wl and confirmed input removal.
+
+The grant repeated a sole-kernel-root assertion after Home created user
+roots. The host model had always returned true for that assertion.
+Keep the sole-root check at mapping time. The next
+[Home cycle](../testing.md#air-bcm4360-home-cycle) revalidates kernel
+ownership of the DMA pool and both BARs while Home runs. Scope is the
+private PCI owner, model and return checker. Require the Wi-Fi row,
+both commands, HTTP and clean teardown on the Air. Ordinary Home still
+needs a reusable owner and reconnect support. Keep the tested
+`4c6372139` baseline and companion pins for the trial. Review shared
+startup, boot, USB, filesystem and Air7,1 display changes through
+`b43929236` before merging.
 
 ## USB hot-plug and removable media
 

@@ -2348,6 +2348,23 @@ at least one frame, one extra retirement for the return flip, 5,936
 GGTT writes, two invalidations and step 9 with the original surface
 restored, no active mappings and no fault.
 
+The `home_dma` image still requires a sole kernel root to create the
+device mappings. After Settings opens, and again immediately before
+enabling PCI bus mastering, require CPU0 with interrupts masked on
+that same kernel root. Check all 1,024 tagged DMA pages against the
+original supervisor-writable direct mapping with PAT index 0. Check
+each of the 520 device pages against its original physical address,
+supervisor RW/NX permissions and PAT index 3. Keep the PCI identity,
+power, command, transaction, ring and queue checks. Require
+`home_dma=2 current=1 tagged=1 alias=1 bar_pages=520`. That record
+alone cannot establish DMA, association or cleanup.
+
+Run `make test-air72-bcm4360 test-pmm test-vmm-prepare test-vmm-kernel-alias`.
+The radio fixture now rejects a sole-root check once Home starts.
+It injects a wrong current root at both boundaries, a lost DMA tag,
+a changed pool translation or PAT, and drift on the final page of
+each BAR. Every refusal must prevent the PCI grant and queue publication.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
