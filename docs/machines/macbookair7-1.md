@@ -3854,3 +3854,31 @@ and none outside. Power savings require separate interpretation.
 Keep AC and the workspace USB attached, lid open, no input during the
 usual 90-second workload. Photograph a stuck screen and restart into
 Ubuntu if startup stalls for a minute or the workload stops progressing.
+
+#### Repeated idle suppression result
+
+Release 5d43a5cb1ece6f14 (7b8492121), session-000662cd94e93589-00,
+completed all three 30-second phases. All 119 repeated attempts skipped
+one physical interrupt each and verified the original timeout owner.
+Maximum programming and restoration costs were 2 and 1 µs. No alignment
+overshoot was measured. Periodic recovery and RTC cleanup passed.
+
+| Recovery window | Logical ticks | Timer IRQs | HLT wakes | Skips | Package mW |
+|---|---:|---:|---:|---:|---:|
+| Periodic 1 | 600 | 600 | 600 | 0 | 6015.6 |
+| Paired 1 | 600 | 540 | 533 | 60 | 6022.7 |
+| Paired 2 | 600 | 541 | 534 | 59 | 6020.0 |
+| Periodic 2 | 600 | 600 | 600 | 0 | 6007.1 |
+
+Each window covered about six seconds with six RTC edges. Timer IRQs
+fell from 100.002 to 90.085/s and HLT wakes from 100.002 to 88.918/s.
+Package means were 6.011 W periodic and 6.021 W paired. This short run
+shows no measurable saving. Recovery temperatures were 61–62 °C and
+all seven measured deeper residency ratios remained zero. Four of 312
+separate periodic recovery predictions were interrupted. The other 308
+matched. The last retained USB checkpoint had 593 extended waits and
+593 on-time returns with no early or late returns.
+
+Both archives replayed identically. All 270 prior files were unchanged.
+Offline inspection passed for 377 files and 732 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
