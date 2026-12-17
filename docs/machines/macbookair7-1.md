@@ -3923,3 +3923,29 @@ unit's acceptance or its Haswell-specific AP ownership code.
 
 Keep AC and workspace USB connected, lid open, no input during the same
 90-second test. Photograph any halt and restart into Ubuntu if necessary.
+
+#### CPU0 MONITOR/MWAIT result
+
+Release 296b564a9afe70fc (301a57ce2), session-000662cdfa739e66-00,
+completed the 90-second capture. All 32 C1 requests and 32 C3 requests
+returned, with maximum masked waits of 9,952 and 9,949 µs respectively.
+Both stages recorded 32 subsequent HLT entries, advancing ticks and
+zero faults. Eight RTC edges were observed. Configuration was unchanged.
+
+The C3 brackets covered 508,317,660 TSC ticks with exactly zero core
+C3 ticks and zero package C3 ticks. This verifies bounded wakeup only.
+The seven measured deeper residency ratios were zero in all three phases.
+Package means were 6.142, 7.336 and 6.195 W over approximately 24 seconds
+each. Recorded package temperatures spanned 64–67 °C.
+
+The independent 15-second Ubuntu hardware sample showed 94.714% and
+94.210% core C7 residency, 70.270% package C2 and 21.591% package C3.
+The platform can reach package C3. The workloads and requests differ.
+With one managed processor and no MP request, the state of the SMT
+sibling and second physical core is unknown. Test secondary processor
+ownership, rendezvous and retirement separately before comparing CPU0-only
+and coordinated waits. Track shared core counters once per physical core.
+
+Both archives replayed identically. All 274 prior files were unchanged.
+Offline inspection passed for 381 files and 737 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
