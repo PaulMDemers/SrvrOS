@@ -1,5 +1,13 @@
 # MacBookAir6,1 — local bring-up
 
+## Scheduler latency investigation
+
+Base `3ecd8488b`. Measure scheduler decisions across workloads and
+compare against retained Home drag intervals. Scope includes the
+shared scheduler, kernel reporting and host tests. No dependency
+changes. Next checkpoint is a reproducible host comparison before
+changing scheduling behavior.
+
 ## Normal Home adaptive wake (extended native return verified)
 
 Ordinary v5 release `07fd2c892af89730` on `9bb0b4199`, session

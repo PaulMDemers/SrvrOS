@@ -83,6 +83,9 @@ struct thread {
     uint64_t switches;
     uint64_t sampled_ticks;
     uint64_t account_at;
+    uint64_t ready_at;
+    unsigned ready_kind;
+    bool ready_excluded;
     bool account_user;
     uint64_t timeout_wakes, signal_wakes;
     struct {
@@ -303,6 +306,43 @@ static void irq_restore(uint64_t flags) {
 
 #include "launch_gate_trace.inc"
 
+/* CPU0, IRQs masked. Track completed READY intervals across all workers
+ * during workspace observation. First dispatch and idle are not samples.
+ * A gate rejection marks overlap only, never the duration of the exclusion. */
+struct ready_summary {
+    uint64_t count,total,over_4ms,over_16ms,excluded,invalid;
+    uint64_t worst,identity,end,worst_excluded;
+};
+static struct {
+    struct ready_summary by_kind[3]; /* reschedule, signal, timeout */
+    uint64_t searches,slots,misses;
+} runqueue;
+
+static void ready_start(struct thread *t,unsigned kind,uint64_t at) {
+    t->ready_kind=kind+1;
+    t->ready_at=at;
+    t->ready_excluded=false;
+}
+
+static void ready_finish(struct thread *t,uint64_t now) {
+    if(!t->ready_kind)return;
+    struct ready_summary *v=&runqueue.by_kind[t->ready_kind-1];
+    t->ready_kind=0;
+    if(now<t->ready_at) {v->invalid++;return;}
+    uint64_t elapsed=now-t->ready_at;
+    v->count++;
+    v->total+=elapsed;
+    v->excluded+=t->ready_excluded;
+    v->over_4ms+=elapsed>4000;
+    v->over_16ms+=elapsed>16000;
+    if(v->count==1 || elapsed>v->worst) {
+        v->worst=elapsed;
+        v->identity=t->identity;
+        v->end=now;
+        v->worst_excluded=t->ready_excluded;
+    }
+}
+
 bool scheduler_io_observe_reset(void) {
     uint64_t flags=irq_save();
     if(!initialized || switching || io_depth || !timer_reference_ready()) {
@@ -310,6 +350,8 @@ bool scheduler_io_observe_reset(void) {
     }
     io_observed=(__typeof__(io_observed)){.enabled=true};
     io_gates=(__typeof__(io_gates)){0};
+    runqueue=(__typeof__(runqueue)){0};
+    for(uint64_t i=0;i<thread_capacity;i++)thread_at(i)->ready_kind=0;
     launch_trace_reset();
     irq_restore(flags);return true;
 }
@@ -344,6 +386,8 @@ void scheduler_print_io_owners(void) {
     struct io_gate_sample gates[IO_OBSERVE_ROWS+1];
     uint64_t flags=irq_save();
     if(!io_observed.enabled || io_depth) {irq_restore(flags);return;}
+    const __typeof__(runqueue) rq=runqueue;
+    uint64_t capacity=thread_capacity;
     uint64_t at=timer_monotonic_us(),scopes=io_observed.scopes,
         total=io_observed.long_scopes,invalid=io_observed.invalid;
     unsigned count=total<IO_OBSERVE_ROWS?(unsigned)total:IO_OBSERVE_ROWS;
@@ -356,6 +400,15 @@ void scheduler_print_io_owners(void) {
     if(io_gates.exit_worst.end && !exit_retained)gates[gate_count++]=io_gates.exit_worst;
     irq_restore(flags);
     /* No allocation, console output or device operations occur in recording. */
+    console_printf("scheduler-scan: version=1 at_us=%u searches=%u slots=%u misses=%u capacity=%u\n",
+        at,rq.searches,rq.slots,rq.misses,capacity);
+    static const char *const kind[]={"reschedule","signal","timeout"};
+    for(unsigned i=0;i<3;i++) {
+        const struct ready_summary *v=&rq.by_kind[i];
+        console_printf("scheduler-ready: version=1 at_us=%u kind=%s count=%u total_us=%u over_4ms=%u over_16ms=%u excluded=%u invalid=%u max_us=%u thread=%u end_us=%u max_excluded=%u\n",
+            at,kind[i],v->count,v->total,v->over_4ms,v->over_16ms,v->excluded,v->invalid,
+            v->worst,v->identity,v->end,v->worst_excluded);
+    }
     console_printf("io-owner-snapshot: version=1 at_us=%u scopes=%u long_scopes=%u retained=%u overwritten=%u invalid=%u min_us=%u\n",
         at,scopes,total,(uint64_t)count,total-count,invalid,(uint64_t)IO_OBSERVE_MIN_US);
     for(unsigned i=0;i<count;i++) {
@@ -375,8 +428,11 @@ void scheduler_print_io_owners(void) {
 /* Opt-in observations only: never influence eligibility, wakeups or selection. */
 static void trace_ready(struct thread *t,uint64_t reason) {
     capture_gate_state(t,2);
-    if(!t->trace.active)return;
+    bool observe=reason && io_observed.enabled;
+    if(!observe && !t->trace.active)return;
     uint64_t now=timer_monotonic_us();
+    if(observe)ready_start(t,(unsigned)reason,now);
+    if(!t->trace.active)return;
     if(now<t->trace.since) {t->trace.out.invalid++;return;}
     if(t->trace.state==1)t->trace.out.blocked_us+=now-t->trace.since;
     else if(t->trace.state!=0) {t->trace.out.invalid++;return;}
@@ -506,6 +562,7 @@ static bool io_thread_allowed(uint64_t index) {
     if(!allowed && thread->state==THREAD_READY) {
         io_gate_request(thread);
         capture_gate_exclusion(thread);
+        if(thread->ready_kind)thread->ready_excluded=true;
         if(io_observed.enabled && io_observed.active.seq)io_observed.active.exclusions++;
         if(thread->trace.active) {thread->trace.out.exclusions++;thread->trace.exclusions++;}
     }
@@ -1074,8 +1131,13 @@ static uint64_t next_ready_thread(uint64_t old_index) {
         if (candidate != old_index && thread_at(candidate)->state == THREAD_RUNNING) {
             thread_at(candidate)->state = THREAD_READY;
         }
-        if (candidate!=idle_thread && thread_at(candidate)->state == THREAD_READY && io_thread_allowed(candidate))
+        if (candidate!=idle_thread && thread_at(candidate)->state == THREAD_READY && io_thread_allowed(candidate)) {
+            if(io_observed.enabled) {runqueue.searches++;runqueue.slots+=i;}
             return candidate;
+        }
+    }
+    if(io_observed.enabled) {
+        runqueue.searches++;runqueue.slots+=thread_capacity;runqueue.misses++;
     }
     /* Idle is a fallback, never a peer that steals a runnable worker's turn. */
     if(old_index!=idle_thread && thread_at(old_index)->state==THREAD_RUNNING) return old_index;
@@ -1151,6 +1213,7 @@ static void yield_to(uint64_t preferred) {
     }
 
     if (next_index == old_index) {
+        if(thread_at(old_index)->ready_kind)ready_finish(thread_at(old_index),timer_monotonic_us());
         thread_at(old_index)->memory_park_queue=NULL;
         capture_gate_state(thread_at(old_index),0);
         if(thread_at(old_index)->trace.active)trace_run(thread_at(old_index),timer_monotonic_us());
@@ -1169,10 +1232,12 @@ static void yield_to(uint64_t preferred) {
     }
 
     if (old->state == THREAD_RUNNING) {
+        if(io_observed.enabled && old_index!=idle_thread)ready_start(old,0,account_now);
         trace_ready(old,0);
         old->state = THREAD_READY;
         io_ready_request(old);
     }
+    ready_finish(next,account_now);
     capture_gate_state(next,0);
     if(next->trace.active)trace_run(next,timer_monotonic_us());
     next->memory_park_queue=NULL;
