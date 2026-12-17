@@ -4060,3 +4060,30 @@ the later check and the BSP release window. Cross-CPU TSC offsets and
 counter read overhead limit timing inference. Neither timing nor the
 command identifies the hardware wake source by itself. Keep rejected
 attempts separate from the 32-round totals. No change to the installer.
+
+### Coordinated C3 with wake tracing — native pass
+
+Release `3ecb780344c14246` from `2f7d56e7c` produced one matching
+session `session-000662cf2847a71d-00`. All 32 coordinated rounds passed
+in 301,954 µs summed round time, maximum 9,998 µs. Every peer completed
+32 waits with zero early returns and retired in state 2 without faults.
+All three final wake samples saw resume. The earlier APIC 2 failure did
+not recur. Its cause and native failed-round capture remain unverified.
+
+| Counter | C3 ticks | Bracket TSC ticks | Residency |
+| --- | ---: | ---: | ---: |
+| Core represented by APIC 0 | 479,452,160 | 480,921,216 | 99.69% |
+| Core represented by APIC 2 | 480,452,688 | 482,949,452 | 99.48% |
+| Package via BSP | 0 | 480,921,216 | 0% |
+
+Round 1 lasted 20 µs with no C3 ticks. Both cores recorded C3 in each
+of rounds 2–32. These ratios cover only the coordinated brackets. The
+later idle, load and recovery windows each covered about 24 seconds,
+averaging 5.833, 7.072 and 5.987 W with zero measured deeper residency.
+No sustained power savings established. Next repeat with read-only
+package C2 deltas inside each coordinated round to distinguish package
+C2 activity from no observed package entry.
+
+Both archives replayed identically. All 284 prior files were unchanged.
+Offline checks passed for 391 files and 750 clusters. The used request
+was cleared and Ubuntu default and recovery verified.
