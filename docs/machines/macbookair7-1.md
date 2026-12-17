@@ -4216,3 +4216,30 @@ or incomplete sample cannot establish idle policy.
 Compare with the Air7,2 reference in the completion prerequisites
 (0x90040000, 0x40000, 625 ticks). This early measurement cannot exclude
 transient requests later in the 90-second coordinated idle diagnostic.
+
+### Native inherited GPU idle configuration
+
+Release `284335e019d4a8d4` (source `8b117390d`) returned one session
+`session-000662dbd6867966-00`. EFI import and the after-wake stop
+were verified. All 92 engine census reads completed with stable samples,
+15 mappings retired and audio restored. No reset, GGTT write or flip.
+
+| Phase | Request DWORD | Active low bits | ACK |
+| --- | --- | --- | --- |
+| Both preflight samples | 0x00010000 | 0 | 0 |
+| SrvrOS owner | 0xffff0001 | 1 | 1 |
+| Release | 0xffff0000 | 0 | 0 |
+
+RC_CTRL0 was 0x90040000, RC_CTRL1 was 0x00040000 and the threshold
+was 625 (800 µs). All match the Air7,2 reference. Neither disabled
+RC6 nor a persistent foreign forcewake request was evident at handoff.
+The readings do not prove actual RC6 entry. Next correlate unforced
+residency with release timing and inspect context backing, engine idle
+and outstanding graphics memory traffic under ownership before changing
+policy. Keep the separate 90-second run distinct from this early sample.
+
+Both archived reports replayed identically. Hub slot 1 ports 1 and 2
+failed child enumeration. The workspace saved a verified exit snapshot
+with all 296 previous files intact. Offline checks passed for 401 files
+and 763 clusters. The service cleared the used ticket and verified
+Ubuntu as default and the recovery image.
