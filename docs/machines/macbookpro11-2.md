@@ -1485,6 +1485,39 @@ microseconds. Polling bounds the transition between reads. It cannot
 identify the precise display latch line or establish visual continuity.
 The original 300-frame trial remains available separately.
 
+### Pro11,2 startup timing result · December 17
+
+Release `ab979e02e5b5c9c1` from `63e9a88cf` passed both VM boot cases
+and one internal-panel trial. The operator reported smooth motion
+throughout, including entry, the stationary swap and motion onset.
+All four snapshots agreed on 191 graphics records. Exit verified.
+
+| Change | Store line | Last old → first new line | Frame counter | Poll bracket |
+| --- | ---: | ---: | ---: | ---: |
+| Firmware to stationary | 1534 | 1790 → 1801 | 1566 → 1567 | 107 µs |
+| Identical stationary swap | 294 | 1795 → 1807 | 1603 → 1604 | 107 µs |
+| First movement | 311 | 1788 → 1800 | 1640 → 1641 | 106 µs |
+| Firmware return | 196 | 1789 → 1801 | 1938 → 1939 | 106 µs |
+
+All 13 sampled transitions straddled or touched raw line 1799,
+where five earlier frame counter changes were observed. Each bracket
+was 106–107 µs wide. These bounds describe live address observations,
+not an exact panel latch time. All 301 changes latched within one
+refresh. The two holds added 36 refreshes each. No refresh was missed
+across 300 private frames and handback. Firmware held for three more
+refreshes before cleanup.
+
+All 302 span checks passed. Both GGTT comparisons matched, all 10,350
+entries were restored and backing RAM stayed pinned until reset.
+Forcewake released, all 31 mappings retired and all 26 route controls
+matched the prior motion trial. The recurring xHCI slot 4 and 5
+descriptor failures did not block capture. All 163 prior files were
+unchanged. exFAT clean, Ubuntu default, order 0000,0080, no one-shot.
+
+The earlier possible split did not recur with the pauses. Repeat the
+original immediate motion with the same scanline instrumentation
+before attributing the difference to startup timing. No desktop ran.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
