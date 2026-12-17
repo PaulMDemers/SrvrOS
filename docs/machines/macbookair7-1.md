@@ -4279,3 +4279,33 @@ The traffic regression run also exposed a stale one-argument call in
 the shared bootstrap receipt parser. Include a host-only correction and
 a mismatched-subsystem regression. Use the same independent display
 layout selection as the projected v25 ring entry. No driver change.
+
+### Native GPU context and traffic observations
+
+Release `a2fa0d62276a942f` (source `663a4e25e`) saved one session
+`session-000662dc6f87c8f5-00`. Both 18-word samples agreed across the
+92-read engine census. BOOTMSG was 0x0fc004c1 (dual slice, selections
+0 and 1, restore bit set). The saved context contents remain unverified.
+The four timers read 0x280000, 125000, 25 and 0. Hardware RC6 and the
+800 µs threshold persisted. The request and ACK cleared on release.
+
+All five ring enable and pending masks were clear, both checked parsers
+reported idle and there were no sampled flip waits or pending TLB
+invalidations. GAM reported idle with admission 0x7f. All four video
+reference and prefetch counts were zero. DONE_REG 0x07ffffff leaves
+bits 31–27 clear, while GAMT_DONE was 0xffffffff. This pair matches
+seven of eight Air7,2 i915 samples under forcewake and both brackets
+of release `bbf8071e043619b2`. It does not prove a global drain.
+
+MAX_IDLE was 10 for RCS, VCS0, VECS and BCS, but 64 for VCS1.
+This matches Air7,2 before reset. Its park trial `ca0caeabad167f12`
+observed 1,676 RC6 ticks with VCS1 temporarily at 10. Next compare
+matched wake-released intervals at the inherited setting and with only
+VCS1 changed, verifying restoration and unchanged scanout. This run
+sampled under forcewake and cannot establish that VCS1 blocked RC6.
+
+Both archives replayed identically. The two hub child descriptor failures
+recurred on ports 1 and 2. The workspace exit snapshot verified, all
+298 previous files matched and offline checks passed for 403 files and
+766 clusters. The service cleared the used request and verified Ubuntu
+default and recovery.
