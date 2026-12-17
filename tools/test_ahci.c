@@ -18,7 +18,7 @@ static struct ahci_disk *active_disk;
 static const char *failure_phase,*failure_reason;
 static uint64_t failure_ci,failure_is,failure_elapsed;
 static unsigned failure_logs;
-static uint64_t probe_reads[72];
+static uint64_t probe_reads[74];
 static bool short_efi, changed_efi;
 static unsigned probe_count;
 static uint8_t primary_gpt[34 * AHCI_SECTOR_SIZE];
@@ -183,8 +183,8 @@ uint64_t timer_monotonic_us(void) {
         }
         if (behavior == 18 || behavior == 19) {
             unsigned count = table.cfis[12];
-            assert(table.cfis[2] == ATA_CMD_READ_DMA_EXT && count == (probe_count < 68 ? 1 : 8) &&
-                   !(header.flags & (1u << 6)) && probe_count < 72);
+            assert(table.cfis[2] == ATA_CMD_READ_DMA_EXT && count == (probe_count < 68 || probe_count >= 72 ? 1 : 8) &&
+                   !(header.flags & (1u << 6)) && probe_count < 74);
             probe_reads[probe_count++] = (uint64_t)table.cfis[4] |
                 (uint64_t)table.cfis[5] << 8 | (uint64_t)table.cfis[6] << 16 |
                 (uint64_t)table.cfis[8] << 24;
@@ -194,7 +194,7 @@ uint64_t timer_monotonic_us(void) {
                 else if (n >= AIR6_SSD_SECTORS - 33)
                     memcpy(buffer, backup_gpt + 512 * (n - (AIR6_SSD_SECTORS - 33)), 512);
                 else {
-                    if (count == 1) assert(n == 4096);
+                    if (count == 1 && probe_count <= 72) assert(n == 4096);
                     for (unsigned i = 0; i < count; i++) memset(buffer + i * 512, n + i, 512);
                     if (n == 4096) {
                         buffer[510] = 0x55;
@@ -479,6 +479,24 @@ static void air61_work_contract(void) {
     puts("air61-ahci-work: PASS exact internal layout, protected ranges, write/flush and read-only reboot verification");
 }
 
+static enum ahci_probe_result efi_outcome;
+static enum ahci_probe_result check_efi_bounds(struct block_device *efi) {
+    struct ahci_disk *disk = &disks[0];
+    uint8_t out[512];
+    assert(disk->air62_fs_active && efi == block_find("airssdp1"));
+    assert(!block_read(block_find("airssdp2"), 0, out, sizeof(out)));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 0, 1, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 4095, 1, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 618495, 2, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, UINT64_MAX, 1, false));
+    assert(!issue_command(disk, ATA_CMD_WRITE_DMA_EXT, 4096, 1, true));
+    assert(!issue_command(disk, ATA_CMD_FLUSH_CACHE_EXT, 0, 0, false));
+    assert(block_read(efi, 512 * 9, out, sizeof(out)));
+    assert(block_read(efi, 512 * 614399, out, sizeof(out)));
+    assert(probe_count == 74 && probe_reads[72] == 4105 && probe_reads[73] == 618495);
+    return efi_outcome;
+}
+
 static void air62_raw_contract(void) {
     uint8_t *efi = primary_gpt + 1024;
     uint8_t proof[64];
@@ -533,6 +551,18 @@ static void air62_raw_contract(void) {
         assert(!block_read(esp, 0, out, sizeof(out)) && commands_issued == 72);
     }
     short_efi = changed_efi = false;
+    for (efi_outcome = AHCI_PROBE_FAILED; efi_outcome <= AHCI_PROBE_UNSAFE; efi_outcome++) {
+        block_init();
+        *disk = setup(18);
+        disk->air62_read_only = disk->probe_partition = true;
+        disk->check_efi = check_efi_bounds;
+        probe_count = 0;
+        assert(air62_samples(disk, 0) == (efi_outcome == AHCI_PROBE_PASS));
+        assert(probe_count == 74 && !disk->air62_fs_active && !disk->air62_efi_reads);
+        assert(disk->air62_unsafe == (efi_outcome == AHCI_PROBE_UNSAFE));
+        block_invalidate(disk->block);
+    }
+    puts("air62-efi: PASS filesystem DMA bounds, write refusal, callback failure and cleanup");
     block_init();
     *disk = setup(18);
     disk->air62_read_only = disk->probe_partition = true;

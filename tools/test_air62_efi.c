@@ -1,0 +1,40 @@
+#include <stdarg.h>
+#define console_printf fixture_printf
+#define main exfat_fixture_main
+#include "exfat_host_driver.c"
+#undef main
+#undef console_printf
+#include <srvros/air62_efi.h>
+
+/* Decode the kernel formatter's 64-bit %u arguments for independent checks. */
+void console_printf(const char *fmt, ...) {
+    if (strncmp(fmt, "air62-ssd-file:", 15)) return;
+    va_list args;
+    va_start(args, fmt);
+    const char *name = va_arg(args, const char *);
+    uint64_t size = va_arg(args, uint64_t);
+    const char *hash = va_arg(args, char *);
+    printf("%s %llu %s\n", name, (unsigned long long)size, hash);
+    va_end(args);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 3);
+    fd = open(argv[1], O_RDONLY);
+    struct stat st;
+    assert(fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode));
+    struct block_device d = {.used=true, .name="esp", .block_size=512,
+        .block_count=st.st_size/512, .read=block_read, .write=block_write, .flush=flush};
+    assert(vfs_register_directory("/"));
+    uint64_t baseline = live_bytes;
+    assert(air62_efi_check(&d) == AHCI_PROBE_FAILED);
+    d.write = NULL;
+    assert(air62_efi_check(&d) == AHCI_PROBE_FAILED);
+    d.flush = NULL;
+    for (unsigned i = 0; i < 2; i++) {
+        assert(air62_efi_check(&d) == (!strcmp(argv[2], "pass") ? AHCI_PROBE_PASS : AHCI_PROBE_FAILED));
+        assert(vfs_count() == 1 && !vfs_lookup("/air62esp") && block_claim_available(&d, NULL));
+        assert(!writes && !flushes && !io_depth && live_bytes == baseline);
+    }
+    close(fd);
+}

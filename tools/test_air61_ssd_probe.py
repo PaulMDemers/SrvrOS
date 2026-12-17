@@ -124,6 +124,31 @@ class Probe(unittest.TestCase):
         with self.assertRaises(ValueError):
             air62.compare_receipt(good, RELEASE, VOLUME, ref)
 
+        cfg3 = boot.limine_config(RELEASE, f"ram-usb-v3-air62-ssd-{VOLUME}")
+        self.assertEqual(cfg3, cfg2.replace("partition-read=1", "partition-read=1 srvros.ssd-efi-fat32=1"))
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_efi_fat32=True)
+        with tempfile.TemporaryDirectory() as folder:
+            for name in air62.EFI_NAMES:
+                (Path(folder) / name).write_bytes(name.encode())
+            ref["efi_files"] = air62.efi_reference(Path(folder))
+            (Path(folder) / "extra").touch()
+            with self.assertRaises(ValueError):
+                air62.efi_reference(Path(folder))
+        fat = [proof[0] + " srvros.ssd-efi-fat32=1", *proof[1:10],
+               "air62-ssd-mount: type=fat32 read_only=yes", "air62-ssd-dir: path=/EFI/ubuntu files=5"]
+        fat.extend(f"air62-ssd-file: name={n} bytes={len(n)} sha256={hashlib.sha256(n.encode()).hexdigest()}"
+                   for n in air62.EFI_NAMES)
+        fat.extend(["air62-ssd-unmount: released=yes", *proof[10:]])
+        receipt = "\n".join(fat)
+        self.assertTrue(air62.compare_receipt(receipt, RELEASE, VOLUME, ref, partition=True,
+                                              fat=True)["fat32_unmounted"])
+        for bad in (good, receipt.replace("released=yes", "released=no"), receipt.replace("files=5", "files=4"),
+                    receipt.replace("grub.cfg", "grub.CFG"), receipt.replace(fat[12], fat[12] + "0"),
+                    receipt.replace(fat[12], fat[13]), receipt.replace("read_only=yes", "read_only=no")):
+            with self.assertRaises(ValueError):
+                air62.compare_receipt(bad, RELEASE, VOLUME, ref, partition=True, fat=True)
+
     def test_air62_clean_reference_restores_masks_on_failure(self):
         disk, esp = Path("/dev/test"), Path("/dev/test1")
         mounted = (esp, frozenset(("rw", "dmask=0022", "fmask=0022")))

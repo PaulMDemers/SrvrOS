@@ -911,3 +911,35 @@ both installed SrvrOS releases matched their archives. The archived USB
 receipt passed replay. No offline USB filesystem check was performed
 after return. This qualifies GPT discovery and bounded EFI reads only.
 Linux partition data and filesystem mounts remain untested.
+
+### EFI FAT32 trial
+
+2026-12-17. Continue on the SSD unit branch from `1c3cee9f4`, main
+`63604478e`, with unchanged companion pins. This standalone v3 profile
+runs the v2 GPT and partition checks before admitting FAT32 reads. It
+does not affect desktop storage discovery or the Air6,1 profiles.
+
+Build the default kernel, stage and rehearse the exact release through
+both GRUB paths. After installation, capture the reference from Ubuntu
+and repeat it just before the one-shot boot. Require identical references
+and a fresh receipt on the designated SanDisk.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read --air62-ssd-efi-fat32
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition --fat32 > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-fat.log RELEASE 554b27a0 --partition --fat32
+```
+
+The existing FAT32 driver scans the validated EFI view under
+`/air62esp`. During this phase the controller permits only READ DMA EXT
+within LBAs 4096 through 618495, at most eight sectors per command.
+Both partition views remain read-only. No Linux data reads are allowed.
+Require exactly the five regular files in `/EFI/ubuntu` (BOOTX64.CSV,
+grub.cfg, grubx64.efi, mmx64.efi and shimx64.efi), each nonempty and
+at most 4 MiB. Compare stored names case-insensitively for ASCII and
+emit canonical names, sizes and SHA-256 digests. Release file buffers,
+unmount and verify claim release before retiring AHCI. Uncertain
+teardown halts before USB logging. The final internal mount flag describes
+state after cleanup. Native acceptance requires the Ubuntu collector to
+verify all eleven hashes, mount and unmount evidence, port retirement,
+zero ATA writes and a successful Ubuntu return. Physical trial pending.

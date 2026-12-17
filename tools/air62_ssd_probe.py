@@ -2,6 +2,7 @@
 """Capture a clean Ubuntu reference or verify a standalone Air6,2 SSD receipt."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -9,18 +10,38 @@ import re
 from air61_ssd_probe import AIR62_SAMPLES, clean_ubuntu_reference, read_port_trace_for_profile, require
 
 RECEIPT = "srvros-work/air62-ssd-probe.log"
+FAT_RECEIPT = "srvros-work/air62-ssd-fat.log"
+EFI_NAMES = ("BOOTX64.CSV", "grub.cfg", "grubx64.efi", "mmx64.efi", "shimx64.efi")
 PARTITION_RECEIPT = "srvros-work/air62-ssd-partition.log"
 LAYOUT = [dict(lba=4096, sectors=614400, efi=1), dict(lba=618496, sectors=236359614, efi=0)]
 WINDOWS = [(0, 8, 1), (32, 16, 2), (614392, 8, 1)]
 
 
-def compare_receipt(receipt, release, volume, baseline, *, partition=False):
+def efi_reference(directory=Path("/boot/efi/EFI/ubuntu")):
+    entries = list(directory.iterdir())
+    expected = {n.lower() for n in EFI_NAMES}
+    require(len(entries) == len(expected) and all(
+        p.name.isascii() and p.name.lower() in expected and not p.is_symlink() and p.is_file()
+        and 0 < p.stat().st_size <= 4 * 1024 * 1024 for p in entries), "Unexpected Ubuntu EFI directory")
+    paths = {p.name.lower(): p for p in entries}
+    require(paths.keys() == expected, "Duplicate or missing EFI name")
+    files = []
+    for name in EFI_NAMES:
+        data = paths[name.lower()].read_bytes()
+        files.append(dict(name=name, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+    return files
+
+
+def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False):
+    require(not fat or partition, "FAT32 requires partition proof")
     require(re.fullmatch("[0-9a-f]{16}", release) and re.fullmatch("[0-9a-f]{8}", volume),
             "Invalid release or volume")
     profile = ("air62-ssd: profile srvros.storage=ram srvros.capture=air62-ssd-read-only "
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
     if partition:
         profile += " srvros.ssd-partition-read=1"
+    if fat:
+        profile += " srvros.ssd-efi-fat32=1"
     require(baseline["gpt"] == "PASS" and baseline["partitions"] == 2 and
             tuple((s["lba"], s["sectors"]) for s in baseline["samples"]) == AIR62_SAMPLES and
             all(re.fullmatch("[0-9a-f]{64}", s["sha256"]) for s in baseline["samples"]),
@@ -45,6 +66,15 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False):
                         for p in LAYOUT)
         expected.extend("air62-ssd-partition: offset={offset} sectors={sectors} commands={commands} sha256={sha256}".format(**s)
                         for s in samples)
+    if fat:
+        files = baseline.get("efi_files", [])
+        require(tuple(f["name"] for f in files) == EFI_NAMES and all(
+            type(f["size"]) is int and 0 < f["size"] <= 4 * 1024 * 1024 and
+            re.fullmatch("[0-9a-f]{64}", f["sha256"]) for f in files), "Invalid EFI file reference")
+        expected.extend(["air62-ssd-mount: type=fat32 read_only=yes",
+                         f"air62-ssd-dir: path=/EFI/ubuntu files={len(files)}"])
+        expected.extend("air62-ssd-file: name={name} bytes={size} sha256={sha256}".format(**f) for f in files)
+        expected.append("air62-ssd-unmount: released=yes")
     expected.append("air62-ssd: result=PASS internal_mounted=no ata_writes=0")
     require([line for line in rows if not line.startswith(
         ("air62-ssd-controller:", "air62-ssd-reset:", "air62-ssd-port:"))] == expected and
@@ -52,6 +82,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False):
     result = dict(status="PASS", release=release, volume=volume, samples=baseline["samples"], trace=trace)
     if partition:
         result.update(partition_layout=LAYOUT, partition_samples=samples, partition_read_commands=4)
+    if fat:
+        result.update(efi_files=files, fat32_unmounted=True)
     return result
 
 
@@ -67,12 +99,17 @@ def main():
     check.add_argument("volume")
     for command in (reference, check):
         command.add_argument("--partition", action="store_true", help="require the v2 GPT and EFI partition proof")
+        command.add_argument("--fat32", action="store_true", help="require the v3 EFI directory and file proof")
     args = parser.parse_args()
+    if args.fat32 and not args.partition:
+        parser.error("--fat32 requires --partition")
     if args.action == "reference":
         result, _, _ = clean_ubuntu_reference(args.disk, air62=True, partition=args.partition)
+        if args.fat32:
+            result["efi_files"] = efi_reference()
     else:
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
-                                 json.loads(args.baseline.read_text()), partition=args.partition)
+                                 json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32)
     print(json.dumps(result, indent=2))
 
 
