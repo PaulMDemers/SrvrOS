@@ -6,11 +6,13 @@ static bool fc_inode(struct volume *v,const uint8_t *data,unsigned len) {
     if(ino<11 || ino>v->inodes || ino==v->orphan) return false;
     struct inode f={.number=ino};
     uint8_t *raw=v->log->entries;
-    if(!ext4_raw(v,ino,raw,&f.seed) || (le16(raw)&0170000)!=VFS_MODE_IFREG ||
+    if(!ext4_raw(v,ino,raw,&f.seed)) return false;
+    unsigned type=le16(raw)&0170000;
+    if((type!=VFS_MODE_IFREG && type!=VFS_MODE_IFLNK) ||
        !le16(raw+26) || le32(raw+20) || (le32(raw+32)&0x30)) return false;
     unsigned extra=v->isize>128?le16(raw+128):0;
     data+=4;len-=4;
-    if(len!=128+extra || (le16(data)&0170000)!=VFS_MODE_IFREG) return false;
+    if(len!=128+extra || (le16(data)&0170000)!=type) return false;
     for(unsigned i=0;i<len;i++) {
         /* Mode, owner, timestamps and inode version. Never change size,
          * allocation, links, generation, flags or extent topology. */

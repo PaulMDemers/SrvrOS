@@ -455,7 +455,8 @@ and the reserved blocks.
 
 On an explicit writable mount, the driver checks the transaction ID,
 record lengths and CRC32C tails before applying the fast log. It supports
-metadata updates to regular files and the following structural changes.
+metadata updates to regular files and symbolic links, along with the
+following structural changes.
 
 - Add or delete file ranges, resize a file with its inode snapshot, and
   rebuild checksummed extent trees while preserving holes and unwritten
@@ -466,8 +467,23 @@ metadata updates to regular files and the following structural changes.
   Grow linear directories, including the root and directories created in
   the same log. Rebuild fragmented extent trees once per grown directory.
 - Compact or split HTree leaves, promote a full root and split interior
-  nodes up to one interior level. Subsequent records
-  use the updated index and block map.
+  nodes up to one interior level. Subsequent records use the updated
+  index and block map.
+- Pair directory LINK and UNLINK records in either order. A move between
+  parents rewrites `..`, updates both parent link counts and seals the
+  directory block or HTree root. Each pair for an inode must finish before
+  the next starts. Unpaired links, cycles and unreachable subtrees fail
+  validation before publication.
+- Create, rename and unlink symbolic links. New targets of 1–59 bytes
+  occupy the inode. Targets of 60–1,023 bytes require one initialized
+  ADD_RANGE at logical block zero. Recovery checks the target and its
+  terminator without following the link. Existing targets cannot be
+  rewritten through a metadata update.
+
+[Linux ext4](https://github.com/torvalds/linux/blob/master/fs/ext4/namei.c)
+marks directory renames ineligible for fast commit. Linux directory
+renames continue through full JBD2 replay. The paired directory records
+above are tested with synthetic logs.
 
 The driver stages new directory blocks, index nodes and extent metadata
 in memory. A directory snapshot may report the initial or final size.
@@ -481,8 +497,8 @@ header to that transaction before checkpointing home blocks. Recovery
 requires the sector containing the journal header fields to be atomic.
 If the replacement does not fit, the original logs remain intact.
 
-Use external recovery for directory moves, deletion of a directory created
-or grown in the same log, deeper indexes, symlinks, protected files,
+Use external recovery for deletion of a directory created or grown in
+the same log, deeper indexes, symlink target changes, protected files,
 active orphan inodes alongside structural fast commits, or unsupported
 records. The recovery plan allows up to 4,096 changed inodes, 16 MiB of
 record payload and 1,048,576 combined file-map slots and range updates.
@@ -493,7 +509,9 @@ names. Growth fixtures interleave three directories on 1, 2 and 4 KiB
 filesystems and force HTree root promotion and interior splits at 1 KiB.
 The tests compare range updates and new files against e2fsck
 directly. For the nested-directory fixture, e2fsck 1.47.2 reports no
-directory space when replaying the original fast log. The tests verify
+directory space when replaying the original fast log. Direct replay of
+the synthetic symlink records with that version also loses the inline
+link and leaves unattached inodes. The tests verify
 that e2fsck can replay the replacement JBD2 transaction and check the
 result with `e2fsck -fn`.
 
