@@ -37,6 +37,20 @@ class Startup(unittest.TestCase):
             with self.assertRaises(ValueError):
                 motion_result(fixture(pause), startup=True, immediate=True)
 
+    def test_frame_edge_inside_old_address_poll(self):
+        # Native composite flip 5 read LIVE before FRAME across lines 1798–1799.
+        rows = fixture(0)
+        old = 78+5*4
+        rows[old] = (rows[old].replace('delta=0 frame=105', 'delta=1 frame=106')
+                     .replace('line0=1788', 'line0=1798').replace('line1=1788', 'line1=1799'))
+        for i in (old+1,old+2):
+            rows[i] = rows[i].replace('1799', '1810')
+        proof = motion_result(rows, startup=True, immediate=True)
+        scan = proof['scans'][5]
+        self.assertEqual(scan['old']['frame'], scan['new']['frame'])
+        self.assertEqual(scan['old']['lines'], [1798,1799])
+        self.assertEqual((scan['latch']-scan['arm'], proof['missed_refreshes']), (1,0))
+
     def test_stationary(self):
         rows = fixture()
         proof = motion_result(rows, startup=True)

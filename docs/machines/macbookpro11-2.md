@@ -1592,6 +1592,38 @@ shorten the run and return to firmware. Reject shortened trials even
 after clean recovery. Uncertain live state still stops the transaction
 without removing possibly active mappings.
 
+### Pro11,2 bounded compositor result · December 17
+
+Release `141399c2b1c43690` from `008441fff` passed both VM boot paths
+and one automatic internal-panel run. The operator reported smooth
+motion. The deskd scene renderer produced 300 frames with no refusals.
+Drag, resize and scroll each completed 100 frames with zero extra
+refreshes. All 301 surface changes including handback latched in one
+refresh. The interval sequence matched the immediate bar trial.
+
+All 13 live-address poll brackets included raw line 1799 and spanned
+105–107 µs. On flip 5 the last old-address poll crossed lines 1798–1799.
+The driver reads LIVE before FRAME. Both that poll and the first new
+address poll at line 1810 reported frame 1393, one after arm. This
+bounds the change without identifying the precise latch line.
+
+Firmware held for three more refreshes. All 302 span checks and both
+GGTT comparisons passed. All 10,350 entries were restored. Forcewake
+released after 5,091,380 µs and all 31 temporary mappings retired.
+FIFO debug and all four fault words were zero. All 26 route controls
+matched the immediate trial. RAM passed the exit and clear checks and
+remained pinned until reset.
+
+All four snapshots agreed on 192 graphics records. Exit verified.
+Recurring xHCI slot 4 and 5 descriptor failures did not block capture.
+All 171 prior files were unchanged. exFAT clean, Ubuntu default,
+order 0000,0080, no pending one-shot.
+
+This run exercised normal automatic rollback. Producer refusal was
+tested on the host only. The scene used scripted content in the sole
+boot root. Before interactive scanout, test the display broker with
+userspace address spaces, bounded client exit and RAM-backed surfaces.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
