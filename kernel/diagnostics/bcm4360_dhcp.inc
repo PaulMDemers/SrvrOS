@@ -388,7 +388,7 @@ static void lease_network(struct sta_data *a) {
     lease.registered=provider_live && (epoch==1 || net_device_sole_selected_idle(&provider));
     if(!lease.registered)return;
     struct srv_net_status_info info={0};
-    if(epoch==2 && (net_status_info(&info) || info.worker_started || info.local_ip ||
+    if(epoch>1 && (net_status_info(&info) || info.worker_started || info.local_ip ||
        info.dhcp_configured || info.tcp_connection_count))return;
     uint64_t polls=info.rx_worker_polls,packets=info.rx_worker_packets;
     lease.admitted=net_bounded_probe_init_connection(p,&io,&provider,epoch,timer_monotonic_us()+14000000);
@@ -423,7 +423,7 @@ static void lease_network(struct sta_data *a) {
             lease.packets=info.rx_worker_packets-packets;
         }
     }
-    if(!rejoin.enabled || epoch==2)lease.retired=retire_provider();
+    if(!rejoin.enabled)lease.retired=retire_provider();
     if(lease.retired || lease.cleared)erase_private(p,sizeof *p);
 }
 

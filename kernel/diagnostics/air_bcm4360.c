@@ -4,6 +4,7 @@
 #include "bcm4360_sta.h"
 #include <srvros/console.h>
 #include <srvros/wpa2_ccmp.h>
+#include <srvros/wpa2_nonce.h>
 #include <srvros/display_profile.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
@@ -251,7 +252,7 @@ static void progress(unsigned step,const char *name) {
 static bool prove_mode,proof_erased,client_mode;
 static uint64_t epoch=1;
 static struct {
-    bool enabled,first,second;
+    bool enabled,first,complete,ended;
     uint64_t worker;
     /* A single reservation for this PCI owner, never lent to another
      * device or returned to the PMM after the first DMA grant. */
@@ -527,10 +528,10 @@ bool air_bcm4360_probe(void) {
     return probe_passed;
 }
 
-static void validate_transfer(bool first) {
+static void validate_transfer(bool between) {
     if(tx_hold && passed) {
         unsigned total=association_mode?link_result.finished:1;
-        passed=binding.ready && (first || (networks.verified && networks.removed)) &&
+        passed=binding.ready && (between || (networks.verified && networks.removed)) &&
             proposal.phase==5 && !proposal.error && proposal.verified && proposal.idle &&
             proposal.maps==total && proposal.unmaps==total && proposal.requests==total && proposal.cleared;
         if(probe_once_mode) {
@@ -558,8 +559,8 @@ static void validate_transfer(bool first) {
                         l->m4_released && l->active && !l->repeat_m3 && l->removed && proof_erased;
                     if(lease.requested) {
                         passed=passed && dma_owner.passes==2 &&
-                            (first ? home.disconnect && provider_live : home.closed && home.exited && home.removed) &&
-                            lease.configured && lease.cleared && (first || lease.retired) &&
+                            (between ? home.disconnect && provider_live : home.closed && home.exited && home.removed) &&
+                            lease.configured && lease.cleared && (between || lease.retired) &&
                             !l->data_fault && l->data_tx==l->data_released &&
                             radio_result.idle_requests==radio_result.idle_suppressed &&
                             radio_result.idle_suppressed<=l->tx_only &&
@@ -596,23 +597,32 @@ static void arm_proof(const uint8_t *pmk,const uint8_t *nonce,bool dhcp) {
     secret.wire.verify=verify_protected;
 }
 
-/* Keep the BAR mappings and the parked network worker. Finish the
- * entire first STA lifetime, including key retirement, before making
- * generation two selectable. Only this radio can reclaim its reservation. */
-static void restart_radio(uint64_t root) {
+/* Check the complete radio lifetime before publishing another generation.
+ * The same parked worker and DMA reservation remain private to this owner. */
+static bool finish_generation(uint64_t root) {
     clear_proof();
     const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
     passed=net_device_sole_selected_idle(&id) && exposed && radio_result.stopped && radio_result.fenced && radio_result.filter_restored &&
         !radio_result.active && radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps &&
         !rejected && !config_refused && restore_windows() && identity(card) && drained() &&
         pci_read_config16(card,4)==(MEM|INTX_OFF) && cfg_read(cap_pcie)==cap_header &&
-        cfg_read(WINDOW)==original[0] && rejoin.scrubs==1 && pool_owned(root) &&
+        cfg_read(WINDOW)==original[0] && rejoin.scrubs==epoch && pool_owned(root) &&
+        home.command.serial==2*epoch && lease.service && (!rejoin.first || lease.service==rejoin.worker) &&
         decode_surveys();
     validate_transfer(true);
-    if(!passed)return;
-    rejoin.first=true;
-    rejoin.worker=lease.service;
-    for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
+    if(!passed)return false;
+    if(!rejoin.first) {
+        rejoin.first=true;
+        rejoin.worker=lease.service;
+        for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
+    }
+    console_printf("air-bcm4360: lease_epoch=%u worker=1 cleared=1 scrubbed=1 erased=1 tx=%u rx=%u syn=%u fin=%u unmaps=%u\n",
+        epoch,(uint64_t)link_result.data_tx,lease.packets,(uint64_t)lease.syn,(uint64_t)lease.fin,
+        (uint64_t)radio_result.unmaps);
+    return true;
+}
+
+static void report_first_generation(void) {
     if(client_mode) {
         const struct sta_link *l=&link_result;
         unsigned q=l->data_queue;
@@ -635,13 +645,9 @@ static void restart_radio(uint64_t root) {
     else console_printf("air-bcm4360: first_series=%u status=%u packets=%u tx=%u unmaps=%u dma=%u erased=%u\n",
         (uint64_t)series.completed,(uint64_t)lease.http_status,lease.packets,(uint64_t)link_result.data_released,
         (uint64_t)radio_result.unmaps,(uint64_t)dma_owner.passes,(uint64_t)proof_erased);
-    passed=false;
-    phase="rearm";
-    if(!wifi_service_rearm_connection(home.owner,&home,&home.command,2))return;
-    home.connect=home.connected=home.disconnect=false;
-    if(!home_request(SRV_WIFI_CONNECT,3000000) || home.command.serial!=3)return;
-    home.connect=true;
-    epoch=2;
+}
+
+static void reset_generation(void) {
     exposed=false;
     proof_erased=false;
     erase_private(&dma_owner,sizeof dma_owner);
@@ -657,10 +663,38 @@ static void restart_radio(uint64_t root) {
     erase_private(&radio_result,sizeof radio_result);
     erase_private(&series,sizeof series);
     erase_private(&lease,sizeof lease);
-    arm_proof(rejoin.pmk,rejoin.nonce,true);
-    erase_private(rejoin.pmk,sizeof rejoin.pmk);
-    erase_private(rejoin.nonce,sizeof rejoin.nonce);
-    attach(root);
+}
+
+/* Home owns the number of connections. A completed Disconnect first
+ * exposes a fresh selectable generation, including on the final lease.
+ * The foreground owner verifies the actual desktop exit status later. */
+static void restart_radio(uint64_t root) {
+    while(passed && retired) {
+        if(!finish_generation(root))return;
+        if(epoch==1)report_first_generation();
+        if(!passed)return;
+        passed=false;
+        phase="rearm";
+        if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+1))return;
+        uint64_t deadline=timer_monotonic_us()+180000000;
+        while(!wifi_service_take(home.owner,&home,&home.command)) {
+            if(timer_monotonic_us()>=deadline)return;
+            if(!air_bcm4360_home_turn()) {
+                rejoin.ended=true;
+                passed=true;
+                return;
+            }
+        }
+        if(home.command.operation!=SRV_WIFI_CONNECT || home.command.serial!=2*epoch+1)return;
+        home.connected=home.disconnect=false;
+        phase="fresh-nonce";
+        if(epoch>1 && !wpa2_nonce_generate(rejoin.nonce))return;
+        ++epoch;
+        reset_generation();
+        arm_proof(rejoin.pmk,rejoin.nonce,true);
+        erase_private(rejoin.nonce,sizeof rejoin.nonce);
+        attach(root);
+    }
 }
 
 void air_bcm4360_prepare(enum sta_mode mode) {
@@ -677,7 +711,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     if(provider_live)lease.retired=retire_provider();
     if(prove_mode && !proof_erased)clear_proof();
     if(passive) {
-        if(passed && retired && radio_result.fenced && radio_result.filter_restored)
+        if(!rejoin.ended && passed && retired && radio_result.fenced && radio_result.filter_restored)
             passed=decode_surveys();
         if(!passed && scan.complete)phase="scan";
         erase_private(scan.data,sizeof scan.data);
@@ -691,17 +725,17 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     if(receiving)discovery_trial();
     validate_transfer(false);
     if(rejoin.enabled) {
-        rejoin.second=epoch==2 && passed && rejoin.first && lease.service==rejoin.worker &&
-            rejoin.reuses==1 && rejoin.scrubs==2;
+        rejoin.complete=rejoin.ended && passed && rejoin.first && lease.service==rejoin.worker &&
+            rejoin.reuses+1==epoch && rejoin.scrubs==epoch;
         console_printf("air-bcm4360: pool_pages=%u reuses=%u scrubs=%u reserved=%u\n",
             (uint64_t)ARENA,(uint64_t)rejoin.reuses,(uint64_t)rejoin.scrubs,(uint64_t)(exposed || rejoin.scrubs));
-        if(!rejoin.second) {
+        if(!rejoin.complete) {
             if(passed)phase="reconnect-incomplete";
             passed=false;
         }
-        console_printf("air-bcm4360: reconnect_first=%u epoch=%u second=%u same_worker=%u\n",
-            (uint64_t)rejoin.first,epoch,(uint64_t)rejoin.second,
-            (uint64_t)(epoch==2 && lease.service && lease.service==rejoin.worker));
+        console_printf("air-bcm4360: reconnect_first=%u epoch=%u complete=%u same_worker=%u\n",
+            (uint64_t)rejoin.first,epoch,(uint64_t)rejoin.complete,
+            (uint64_t)(lease.service && lease.service==rejoin.worker));
     }
 }
 

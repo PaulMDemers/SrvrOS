@@ -2666,6 +2666,44 @@ Neither counter is required to rise on a clean link. Zero leaves the
 corresponding overlap unverified on hardware. Require the same eight
 files, 1,040 gateway replies, queue wrap, reconnect and clean teardown.
 
+#### Air BCM4360 desktop-controlled reconnects
+
+The `lease_epoch` image lets Home choose when to reconnect and when to
+exit. A complete Disconnect retires the association keys, stops the worker,
+clears the IP configuration and scrubs the reserved DMA pool before a
+new generation becomes selectable. The parked worker and adapter must
+keep their identities. The controller keeps a private in-memory PMK for
+reconnects until the desktop exits or a check fails. Each connection
+uses a fresh station nonce. A failed nonce request must end the run
+before another DMA grant. No credential or key bytes belong in logs.
+
+Run `make test-air72-bcm4360 test-air-http test-net-worker
+test-net-bounded-probe test-wifi-service test-wpa2-nonce`. Regenerate the
+independent synthetic peer with `python3 -B tools/air_bcm4360_dhcp_fixture.py`
+and compare its output with `tools/fixtures/air-bcm4360-dhcp.h`.
+Check the older single-lease and two-lease paths, both three-lease ring
+sizes, failed fresh nonce acquisition, generation rejection and early exit.
+
+On the Air leave the desktop untouched for up to 180 seconds with AC and
+the workspace attached. Require the following in order.
+
+1. The first lease completes the [transmit wrap workload](#air-bcm4360-transmit-ring-wrap)
+   through GET seven. Check 1,040 replies, the queue wrap and buffer reuse.
+2. A new connection stays idle for at least two seconds with no HTTP
+   client and no TCP open or close. Background ARP is allowed.
+3. A third connection performs a new DNS lookup and GET eight. Home
+   rejects a stale Connect after each disconnect, including the last,
+   then exits from the disconnected state.
+
+Require three consecutive `lease_epoch` reports with one worker, balanced
+retirement and two pool reuses across three scrubs. Match first and final
+packet and unmap totals to their detailed records. Require
+`idle_lease_us` of at least 2,000,000, two reaped clients, three completed
+cycles and `epoch=3 complete=1 same_worker=1`. Verify controller return,
+display restoration, eight independent file checks, Ubuntu network
+recovery and temporary input removal. This unattended workload still
+has a deadline and a fixed peer.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

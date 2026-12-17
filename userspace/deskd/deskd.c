@@ -3443,9 +3443,12 @@ int main(int argc,char **argv) {
                              seconds);
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
                 }
-            } else if(wifi_check.cycles && !result && strcmp(s.scene.notice,"Checking Wi-Fi after reconnect")) {
-                strcpy(s.scene.notice,"Checking Wi-Fi after reconnect");
-                desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+            } else if(wifi_check.cycles && !result) {
+                const char *notice=wifi_check.cycles==1?"Checking idle Wi-Fi connection":"Checking Wi-Fi after reconnect";
+                if(strcmp(s.scene.notice,notice)) {
+                    strcpy(s.scene.notice,notice);
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+                }
             }
             if(result) {
                 if(result<0)failed=1;
@@ -4925,8 +4928,9 @@ int main(int argc,char **argv) {
             while(srv_wait(wifi_check.http_pid,&status,0)==SRV_ERR_INTR) {}
             failed=1;
         }
+        desk_log("air-home-wifi: idle_lease_us=%llu\n",(unsigned long long)wifi_check.idle_us);
         desk_log("air-home-wifi: desktop_clients=%u\n",wifi_check.completed);
-        if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=4 || wifi_check.cycles!=2 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=4 || wifi_check.cycles!=3 || wifi_check.idle_us<2000000 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
         desk_log("air-home-wifi: cycles=%u\n",wifi_check.cycles);
         desk_log("air-home-wifi: scan_samples=%u\n",wifi_check.scan_samples);
         desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",

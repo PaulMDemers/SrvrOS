@@ -7,6 +7,7 @@ struct home_wifi_check {
     char *directory;
     long http_pid;
     unsigned completed;
+    uint64_t idle_us;
 };
 
 static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
@@ -30,16 +31,20 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         .owner=view.owner,.generation=view.generation,.index=0};
     if(c->phase==3 && view.flags==(base|SRV_WIFI_DISCONNECTED)) {
         struct srv_net_status_info idle;
-        if(c->cycles || view.generation!=c->generation+1 || view.selected!=SRV_WIFI_NONE ||
+        if(view.generation!=c->generation+1 || view.selected!=SRV_WIFI_NONE ||
            srv_net_status_info(&idle) || idle.worker_started || idle.dhcp_configured ||
            idle.local_ip || idle.tcp_connection_count)return -1;
         request.generation=c->generation;
         if(srv_wifi_connect(&request)!=SRV_WIFI_STALE)return -1;
+        ++c->cycles;
+        if(c->cycles==(c->directory?3u:2u)) {
+            c->phase=4;
+            return 1;
+        }
         request.generation=view.generation;
         if(srv_wifi_connect(&request)!=SRV_WIFI_OK)return -1;
         c->generation=view.generation;
         c->previous_packets=idle.rx_worker_packets;
-        ++c->cycles;
         c->phase=1;
         return 0;
     }
@@ -56,7 +61,7 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     struct srv_net_status_info net;
     if(srv_net_status_info(&net))return -1;
     if(c->phase==3) {
-        if(view.flags!=(base|SRV_WIFI_CLOSED) || view.selected!=SRV_WIFI_NONE ||
+        if(c->directory || view.flags!=(base|SRV_WIFI_CLOSED) || view.selected!=SRV_WIFI_NONE ||
            net.worker_started || net.dhcp_configured || net.local_ip || net.tcp_connection_count)return -1;
         ++c->cycles;
         c->phase=4;
@@ -65,29 +70,36 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     if(view.flags!=(base|SRV_WIFI_CONNECTED) || view.selected!=0 ||
        !net.worker_started || !net.dhcp_configured || !net.local_ip ||
        !(net.link_flags&SRV_NET_LINK_UP))return -1;
+    /* Exercise a complete lease without starting a client. Background
+     * station traffic may still arrive while the desktop is idle. */
+    bool idle_lease=c->directory && c->cycles==1;
     if(c->phase==1) {
         c->connected_at=now;
         c->phase=2;
-        if(c->directory) {
-            c->http_pid=home_http_start(c->directory,c->cycles+1);
+        if(c->directory && !idle_lease) {
+            c->http_pid=home_http_start(c->directory,c->completed+1);
             if(c->http_pid<=0) { c->http_pid=0;return -1; }
             return 0;
         }
     }
-    if(c->directory) {
+    if(idle_lease) {
+        if(now<c->connected_at || c->http_pid || c->completed!=1)return -1;
+        c->idle_us=now-c->connected_at;
+        if(c->idle_us<2000000)return 0;
+    } else if(c->directory) {
         if(c->http_pid) {
             uint64_t status=UINT64_MAX;
             long done=srv_wait(c->http_pid,&status,SRV_WAIT_NOHANG);
             if(!done || done==SRV_ERR_INTR)return 0;
             if(done!=c->http_pid)return -1;
             c->http_pid=0;
-            home_http_record(c->cycles+1,status,now-c->connected_at);
+            home_http_record(c->completed+1,status,now-c->connected_at);
             if(status)return -1;
             ++c->completed;
         }
-        if(c->completed!=c->cycles+1)return -1;
+        if(c->completed!=(c->cycles?2u:1u))return -1;
     } else if(now-c->connected_at<5000000u)return 0;
-    if(net.rx_worker_packets<c->previous_packets || net.rx_worker_packets-c->previous_packets<5 ||
+    if(net.rx_worker_packets<c->previous_packets || (!idle_lease && net.rx_worker_packets-c->previous_packets<5) ||
        net.tcp_connection_count || net.pending_count)return 0;
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
