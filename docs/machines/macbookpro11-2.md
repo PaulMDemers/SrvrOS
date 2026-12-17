@@ -1372,6 +1372,32 @@ The CPU verifies the contents and the kernel reads back the GGTT entries.
 This does not test GPU fetches or motion. Wait for automatic USB save
 and Ubuntu return. Photograph any halt, power off and do not retry.
 
+### Pro11,2 live off-screen dual binding confirmed
+
+Source `6b28e8c8a`, release `3ea38d879655d369`, run `retina-r1fwgzbs`,
+session `000662cca5d4107f-00`. All four archived snapshots agree on
+62 wake, engine and binding records. All 26 route controls match the
+RAM-only trial. The graphics VT-d sample completed 24 reads without
+writes. All four engine fault words and FIFO debug were zero. The
+idle blitter was disabled once with two verified postchecks.
+
+Both slots at `0x14000000` and `0x15800000` were bound and restored
+in reverse order. All 10,350 entries, three 12,290-word comparisons,
+two invalidations and both full-table comparisons passed. There were
+zero plane writes. Forcewake elapsed 32,017 µs, release verified, all
+25 temporary mappings retired. The CPU checked 5,299,200 words at
+fill, launch, exit and clear. All 10,350 pages remained pinned until
+reset. This verifies the translations and CPU memory checks. Reading
+the second surface through the display engine remains untested.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+capture. All 155 prior workspace files remained unchanged.
+exFAT clean, Ubuntu default, order 0000,0080, no pending one-shot.
+No separate visual assessment was recorded. Next verify a bounded
+alternating animation on the internal display, including the live
+address and counter on each latch and firmware restoration before
+reverse unbinding.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
