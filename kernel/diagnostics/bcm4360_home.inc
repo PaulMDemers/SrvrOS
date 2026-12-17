@@ -1,7 +1,7 @@
 /* One verified peer and a fresh generation for each command pair. Only the radio controller
  * consumes commands. No STA calls, secrets or packet buffers in the UI. */
 static struct {
-    bool attempted,started,connect,connected,disconnect,closed,exited,removed;
+    bool attempted,started,connect,connected,disconnect,closed,exited,removed,exit_connected;
     uint64_t owner,scanning,scan_start,scan_us;
     unsigned turns;
     struct wifi_service_command command;
@@ -58,7 +58,8 @@ static bool home_publish_peer(void) {
  * at least one clean Disconnect completes the automated desktop run. */
 static bool home_wait_connect(uint64_t serial) {
     uint64_t deadline=timer_monotonic_us()+180000000;
-    while(timer_monotonic_us()<deadline && pci_read_config16(card,4)==(MEM|INTX_OFF)) {
+    while((air_bcm4360_interactive() || timer_monotonic_us()<deadline) &&
+          pci_read_config16(card,4)==(MEM|INTX_OFF)) {
         if(wifi_service_take(home.owner,&home,&home.command))
             return home.command.operation==SRV_WIFI_CONNECT && home.command.serial==serial;
         if(!air_bcm4360_home_turn()) {
@@ -83,6 +84,22 @@ static bool home_prepare_peer(void) {
 
 static void home_connected(void) {
     home.connected=home.connect && wifi_service_finish(home.owner,&home,&home.command,true);
+}
+
+/* Only a confirmed, successful process exit may ask the controller
+ * to disconnect on Home's behalf. Use the same checked command stream
+ * as Settings and honor an already queued Disconnect first. */
+static bool home_exit_disconnect(void) {
+    if(!air_bcm4360_home_exited())return false;
+    if(!wifi_service_take(home.owner,&home,&home.command)) {
+        const struct srv_wifi_select request={
+            .version=SRV_WIFI_VERSION,.size=sizeof request,.owner=home.owner,
+            .generation=epoch,.index=SRV_WIFI_NONE};
+        if(wifi_service_request(SRV_WIFI_DISCONNECT,&request)!=SRV_WIFI_OK ||
+           !wifi_service_take(home.owner,&home,&home.command))return false;
+        home.exit_connected=true;
+    }
+    return home.command.operation==SRV_WIFI_DISCONNECT && home.command.serial==2*epoch;
 }
 
 static void home_finish(bool clean) {

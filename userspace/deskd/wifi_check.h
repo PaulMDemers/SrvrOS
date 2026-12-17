@@ -105,6 +105,13 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     } else if(now-c->connected_at<5000000u)return 0;
     if(net.rx_worker_packets<c->previous_packets || (!idle_lease && net.rx_worker_packets-c->previous_packets<5) ||
        net.tcp_connection_count || net.pending_count)return 0;
+    /* Exit through the normal Home path while the third lease is live.
+     * The controller must observe process exit before it tears down Wi-Fi. */
+    if(c->directory && c->cycles==2) {
+        ++c->cycles;
+        c->phase=5;
+        return 1;
+    }
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
     c->phase=3;

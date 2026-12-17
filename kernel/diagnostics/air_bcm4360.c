@@ -706,6 +706,12 @@ static void restart_radio(uint64_t root) {
         if(epoch==1)report_first_generation();
         if(!passed)return;
         passed=false;
+        if(home.exit_connected) {
+            /* No desktop remains to consume a new selectable generation. */
+            rejoin.ended=wifi_service_finish(home.owner,&home,&home.command,true);
+            passed=rejoin.ended;
+            return;
+        }
         phase="rearm";
         if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+1))return;
         if(!home_wait_connect(2*epoch+1)) {
@@ -748,6 +754,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         erase_private(scan.station,sizeof scan.station);
         erase_private(&live_join,sizeof live_join);
     }
+    if(client_mode)console_printf("air-bcm4360: exit_connected=%u epoch=%u stopped=%u cleared=%u retired=%u\n",
+        (uint64_t)home.exit_connected,epoch,(uint64_t)lease.stopped,(uint64_t)lease.cleared,(uint64_t)lease.retired);
     if(home.attempted && retired)
         home_finish(passed && radio_result.fenced && link_result.disconnected && link_result.leave_released &&
             lease.stopped && lease.cleared && lease.retired && proof_erased);

@@ -338,12 +338,16 @@ static void lease_client(struct net_bounded_probe *p) {
     if(!lease.worker)return;
     home_connected();
     uint64_t deadline=timer_monotonic_us()+125000000;
-    while(home.connected && lease_serviceable() && timer_monotonic_us()<deadline) {
+    while(home.connected && lease_serviceable() &&
+          (air_bcm4360_interactive() || timer_monotonic_us()<deadline)) {
         if(wifi_service_take(home.owner,&home,&home.command)) {
             home.disconnect=home.command.operation==SRV_WIFI_DISCONNECT;
             break;
         }
-        if(!air_bcm4360_home_turn())break;
+        if(!air_bcm4360_home_turn()) {
+            home.disconnect=lease_serviceable() && home_exit_disconnect();
+            break;
+        }
     }
     lease.client=home.disconnect;
     lease.stopped=net_bounded_connection_stop_worker(p);

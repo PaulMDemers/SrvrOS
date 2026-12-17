@@ -3100,7 +3100,8 @@ int main(int argc,char **argv) {
     int audio_io_smoke=argc==2 && (!strcmp(argv[1],"--audio-io-smoke") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io=audio_io_attended || audio_io_smoke || (argc==2 && !strcmp(argv[1],"--audio-io-stress"));
     bool home_check=argc==3 && !strcmp(argv[1],"--home-wifi-check") && argv[2][0];
-    int home_wifi=home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
+    bool internal_home=argc==3 && !strcmp(argv[1],"--home-wifi") && !strcmp(argv[2],"--internal");
+    int home_wifi=internal_home || home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
     int ordinary_home=home_wifi || wifi_radio_failed || wifi_discovery_failed ||
@@ -3226,6 +3227,7 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
     else if(home_wifi) {
         s.wifi_input_budget=32;
+        if(internal_home)strcpy(s.scene.notice,"Choose Connect in Settings. Exit Home to return to Ubuntu.");
         spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
     }
     else if(s.account_session && !strcmp(s.home,"/fat/home/local-owner") && !access("/fat/account-trial/Checklist.txt",R_OK))
@@ -3419,9 +3421,10 @@ int main(int argc,char **argv) {
                 s.park_requested=SRV_SCOPE_DESKTOP_LOCK;
             }
         }
-        if(home_check && !s.exiting && loop_now>=home_next) {
+        bool wifi_due=(home_check || (internal_home && !settings_ready)) && !s.exiting && loop_now>=home_next;
+        bool visible=false;
+        if(wifi_due) {
             home_next=loop_now+50000;
-            bool visible=false;
             for(int i=0;i<session_capacity(&s);i++) {
                 const struct client *client=session_client(&s,i);
                 const struct desktop_window *window=desktop_window_at(&s.scene,i);
@@ -3431,6 +3434,8 @@ int main(int argc,char **argv) {
             }
             if(!settings_ready && visible && frames && srv_syscall0(SYS_PROC_READY)==0)
                 settings_ready=true;
+        }
+        if(home_check && wifi_due) {
             int result=loop_now>=home_deadline || s.child_errors || (settings_ready && !visible)?
                 -1:settings_ready?home_wifi_check_step(&wifi_check,loop_now):0;
             if(!result && !wifi_check.phase && wifi_check.owner) {
@@ -4936,7 +4941,7 @@ int main(int argc,char **argv) {
         }
         desk_log("air-home-wifi: idle_lease_us=%llu\n",(unsigned long long)wifi_check.idle_us);
         desk_log("air-home-wifi: desktop_clients=%u\n",wifi_check.completed);
-        if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=4 || wifi_check.cycles!=3 || wifi_check.idle_us<2000000 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=5 || wifi_check.cycles!=3 || wifi_check.idle_us<2000000 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
         desk_log("air-home-wifi: cycles=%u\n",wifi_check.cycles);
         desk_log("air-home-wifi: scan_samples=%u\n",wifi_check.scan_samples);
         desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",

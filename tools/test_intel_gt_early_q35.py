@@ -97,6 +97,9 @@ def verify_saved(root, expected, desktop):
             assert b"Opening one receive window" not in final
             assert b"Listening for beacons and servicing" not in final
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
+            if b"srvros.bcm4360=home" in start:
+                assert b"Interactive Home." in start and b"Automatic Wi-Fi input" not in final
+                assert b"Input is hidden." not in final and b"proof_step=" not in final
             if b"srvros.bcm4360=wpa-proof" in start:
                 assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
                 assert b"WPA2 trial" in start and b"WPA2 peer check" not in final and b"proof_step=" not in final
@@ -194,7 +197,7 @@ def exercise_home(root, serial, vm, usb_hotplug=False):
 
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO

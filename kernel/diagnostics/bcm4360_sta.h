@@ -191,6 +191,8 @@ bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
 bool air_bcm4360_packet_owner(uint64_t supervisor,uint64_t worker);
 bool air_bcm4360_home_start(void);
 bool air_bcm4360_home_turn(void);
+bool air_bcm4360_home_exited(void);
+bool air_bcm4360_interactive(void);
 bool air_bcm4360_home_stop(void);
 bool air_bcm4360_probe(void);
 void air_bcm4360_prepare(enum sta_mode mode);

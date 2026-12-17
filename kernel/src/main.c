@@ -2548,7 +2548,8 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
 #ifdef SRVROS_AIR_BCM4360
-    bool bcm_proof=cmdline_has_token(cmdline,"srvros.bcm4360=wpa-proof");
+    bcm_interactive=cmdline_has_token(cmdline,"srvros.bcm4360=home");
+    bool bcm_proof=bcm_interactive || cmdline_has_token(cmdline,"srvros.bcm4360=wpa-proof");
     bool bcm_assoc=bcm_proof || cmdline_has_token(cmdline,"srvros.bcm4360=associate");
     bool bcm_probe=bcm_assoc || cmdline_has_token(cmdline,"srvros.bcm4360=probe-once");
     bool bcm_hold=bcm_probe || cmdline_has_token(cmdline,"srvros.bcm4360=tx-hold");
@@ -3405,7 +3406,8 @@ void kmain(void) {
         console_set_framebuffer_muted(false);
         console_clear();
         console_write("SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
-        if(bcm_proof)console_write("BCM4360  WPA2 trial. Checking the adapter before Wi-Fi setup.\n");
+        if(bcm_interactive)console_write("BCM4360  Interactive Home. Checking the adapter before opening Settings.\n");
+        else if(bcm_proof)console_write("BCM4360  WPA2 trial. Checking the adapter before Wi-Fi setup.\n");
         else if(bcm_assoc)console_write("BCM4360  Association trial. Checking the Home link and disconnecting without keys.\n");
         else if(bcm_probe)console_write("BCM4360  Single probe trial. Checking for a reply from the Home access point.\n");
         else if(bcm_hold)console_write("BCM4360  Held TX trial. Checking the first Home packet without releasing the transmit queue.\n");
@@ -3426,10 +3428,12 @@ void kmain(void) {
                     uint8_t pmk[32],nonce[32];
                     enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
                     if(input==BCM_AUTOMATIC)
-                        console_write("BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
+                        console_write(bcm_interactive?"BCM4360  Automatic Wi-Fi input consumed. Opening interactive Home.\n":
+                            "BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
                     if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
                         uint8_t next_nonce[32];
                         if(wpa2_nonce_generate(next_nonce)) {
+                            console_printf("air-bcm4360: interactive=%u\n",(uint64_t)bcm_interactive);
                             bcm_controller_run(pmk,nonce,next_nonce,true);
                         } else {
                             bcm_forget(pmk,sizeof pmk);

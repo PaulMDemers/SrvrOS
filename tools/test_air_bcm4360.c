@@ -947,6 +947,16 @@ static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
 }
 #include "../userspace/deskd/wifi_check.h"
 static struct home_wifi_check client;
+static bool model_exit;
+
+bool air_bcm4360_interactive(void) {
+    return PROOF("pairbarleaseclientmanual") || PROOF("pairbarleaseclientcrash");
+}
+
+bool air_bcm4360_home_exited(void) {
+    assert(bcm_is_owner() && bcm_state()==BCM_RUNNING && home.connected);
+    return model_exit && !PROOF("pairbarleaseclientcrash");
+}
 static bool bcm_desktop_start(void) {
     assert(!on_controller && bcm_state()==BCM_OPEN_HOME);
     if(PROOF("pairbarleaseowneropen"))return false;
@@ -955,6 +965,7 @@ static bool bcm_desktop_start(void) {
     user_roots=true;
     client.directory=client_mode?"/test":NULL;
     assert(!vmm_diagnostic_sole_kernel_root(dma_owner.root));
+    if(air_bcm4360_interactive())return true;
     assert(!home_wifi_check_step(&client,simulated_us) && !client.phase);
     return true;
 }
@@ -986,7 +997,26 @@ bool air_bcm4360_home_turn(void) {
         net_timer_tick();
         run_service(1);
     }
-    return home_wifi_check_step(&client,simulated_us)==0;
+    if(air_bcm4360_interactive()) {
+        static unsigned idle,online;
+        if(home.scanning || (home.connect && !home.connected))return true;
+        struct srv_wifi_snapshot v;
+        assert(srv_wifi_snapshot(0,&v)==SRV_WIFI_OK && v.owner==home.owner && v.generation==1);
+        if(!home.connect) {
+            assert(v.selected==SRV_WIFI_NONE && v.flags==(SRV_WIFI_READY|SRV_WIFI_CONTROL));
+            if(!idle++) { simulated_us+=190000000;return true; }
+            const struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,.owner=v.owner,.generation=v.generation};
+            assert(srv_wifi_connect(&r)==SRV_WIFI_OK);
+            return true;
+        }
+        assert(home.connected && lease.worker && (v.flags&SRV_WIFI_CONNECTED));
+        if(!online++) { simulated_us+=130000000;return true; }
+        model_exit=true;
+        return false;
+    }
+    int step=home_wifi_check_step(&client,simulated_us);
+    if(step==1 && client.phase==5)model_exit=true;
+    return step==0;
 }
 /* Bridge the actual init HTTP client to the production stack. */
 static int64_t socket_handle;
@@ -1094,6 +1124,7 @@ static bool bcm_desktop_stop(void) {
     if(PROOF("pairbarleaseowneropen"))return false;
     assert(!(cfg[1]&MASTER) && !watching && !servicing);
     if(PROOF("pairbarleaserejoinexit"))return false;
+    if(model_exit)return !PROOF("pairbarleaseclientcrash");
     return client.phase==4 || home_wifi_check_step(&client,simulated_us)==1;
 }
 
@@ -2294,7 +2325,7 @@ int main(int argc,char **argv) {
         uint8_t next[32];
         memcpy(next,lease_again_sn,32);
         bool parked_error=PROOF("pairbarleaseclientparkexit") || PROOF("pairbarleaseclientparkpool");
-        bool app=parked_error || missing_address() || long_client() || bad_sync() || PROOF("pairbarleaseclientempty") ||
+        bool app=air_bcm4360_interactive() || parked_error || missing_address() || long_client() || bad_sync() || PROOF("pairbarleaseclientempty") ||
             PROOF("pairbarleaseclientstart") || PROOF("pairbarleaseclientdns");
         if(app)memcpy(next,lease_idle_sn,32);
         bool twice=app || PROOF("pairbarleaserejointag") || PROOF("pairbarleaserejoinalias") ||
@@ -2324,7 +2355,14 @@ int main(int argc,char **argv) {
             assert(!socket_handle && !user_client && !running_service && (!eligible || !eligible(NULL)));
             for(unsigned i=0;i<32;i++)assert(!rejoin.nonce[i] && !rejoin.pmk[i]);
             assert(rejoin.surveyed && home.removed);
-            if(parked_error) {
+            if(air_bcm4360_interactive()) {
+                bool ok=PROOF("pairbarleaseclientmanual");
+                assert(model_exit && !client.phase && !client.completed && !client.http_pid);
+                assert(home.exit_connected==ok && home.closed==ok && home.exited==ok && passed==ok);
+                assert(rejoin.complete==ok && rejoin.ended==ok && epoch==1 && home.connected);
+                assert(lease.stopped && lease.cleared && lease.retired && radio_result.fenced);
+                assert(grants==2 && rejoin.scrubs==2 && pool_blank());
+            } else if(parked_error) {
                 assert(!passed && !rejoin.first && !home.connect && !home.closed && !lease.worker);
                 assert(grants==1 && calls==2 && detaches==2 && !rejoin.reuses && rejoin.scrubs==1);
                 assert(pool_blank()==PROOF("pairbarleaseclientparkexit"));
@@ -2344,6 +2382,7 @@ int main(int argc,char **argv) {
             } else if(long_client()) {
                 assert(bcm_job.started && bcm_job.closed && bcm_job.owner==1 && bcm_job.caller==4);
                 assert(epoch==3 && client.idle_us>=2000000 && client.generation==3 && grants==4 && detaches==5);
+                assert(model_exit && home.exit_connected && home.closed && client.phase==5 && home.command.serial==6);
                 assert(passed && rejoin.complete && client.cycles==3 && lease.client && lease.cleared && lease.retired);
                 assert(allocations==2 && frees==1 && rejoin.scrubs==4 && rejoin.reuses==3 && pool_blank());
                 assert(!client.http_pid && client.completed==2 && waits==6);

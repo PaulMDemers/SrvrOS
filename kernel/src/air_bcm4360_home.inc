@@ -2,11 +2,15 @@
  * after the diagnostic has checked the sole root and mapped both BARs.
  * No bus mastering or STA callback may overlap desktop startup/teardown. */
 static int64_t bcm_home_pid;
+static bool bcm_interactive;
+
+bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
 
 static bool bcm_desktop_start(void) {
     bcm_home_safe=false;
-    console_write("BCM4360  Opening Home and Settings. Wi-Fi check runs automatically.\n");
+    if(bcm_interactive)console_write("Opening Home. Use Settings to connect. Exit Home to return to Ubuntu.\n");
+    else console_write("BCM4360  Opening Home and Settings. Wi-Fi check runs automatically.\n");
     console_sync();
     if(boot_system_init_mode(home_options,true,true)) {
         /* Init emits console output after the first sync. Drain those
@@ -19,7 +23,9 @@ static bool bcm_desktop_start(void) {
             const char *dir=workspace_log_directory();
             char args[128]="--home-wifi-check ";
             unsigned used=sizeof("--home-wifi-check ")-1;
-            if(dir && *dir) {
+            if(bcm_interactive)
+                bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi --internal");
+            else if(dir && *dir) {
                 while(*dir && used<sizeof args-1)args[used++]=*dir++;
                 args[used]=0;
                 if(!*dir)bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",args);
@@ -44,7 +50,7 @@ static bool bcm_desktop_turn(void) {
 static bool bcm_desktop_stop(void) {
     uint64_t deadline=timer_monotonic_us()+40000000,status=UINT64_MAX;
     while(bcm_home_pid>0 && !process_exit_status(bcm_home_pid,NULL) &&
-          timer_monotonic_us()<deadline)bcm_desktop_turn();
+          ((bcm_interactive && bcm_home_ready) || timer_monotonic_us()<deadline))bcm_desktop_turn();
     bool exited=bcm_home_pid>0 && process_exit_status(bcm_home_pid,NULL) &&
         process_wait(bcm_home_pid,&status,false)==bcm_home_pid;
     bcm_home_safe=(bcm_home_pid<=0 || exited) && (!bcm_home_opened || home_close());
@@ -58,4 +64,11 @@ static bool bcm_desktop_stop(void) {
 
 bool air_bcm4360_home_turn(void) {
     return bcm_is_owner() && bcm_state()==BCM_RUNNING && bcm_desktop_turn();
+}
+
+/* A failed scheduling turn or a crashed desktop is not a clean exit. */
+bool air_bcm4360_home_exited(void) {
+    uint64_t status=UINT64_MAX;
+    return bcm_is_owner() && bcm_state()==BCM_RUNNING && bcm_home_pid>0 &&
+        process_exit_status(bcm_home_pid,&status) && !status;
 }

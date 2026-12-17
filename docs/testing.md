@@ -2761,6 +2761,45 @@ separately. Verify the first bootstrap TX count and final connection's
 DHCP, Ethernet and worker totals. Keep all eight file, teardown and
 Ubuntu recovery checks. The records contain counts and durations only.
 
+#### Air BCM4360 interactive Home and connected exit
+
+The private `air72-bcm4360` kernel supports two separate Home recipes.
+Stage with the Air workspace and exactly one radio option. Run both Q35
+boot paths for the exact release before a physical trial. Q35 should
+refuse the hardware profile before credential input, radio or Home startup.
+
+* `--air-bcm4360-wpa-proof` runs the [DHCP backoff workload](#air-bcm4360-dhcp-backoff).
+  With the `exit_connected` marker, leave Home untouched. The first two
+  disconnects still come from the desktop. After the eighth GET, wait for
+  idle TCP, verified file readback and the final HTTP process exit. Home
+  exits while connected. Require `settings=1 phase=5 reaped=1 errors=0`
+  before the third lease retirement, then `exit_connected=1 epoch=3`
+  with the worker stopped, address cleared and provider retired. Check
+  all earlier return conditions including four scrubs and display release.
+* `--air-bcm4360-home` runs interactive Home. Settings opens the Wi-Fi
+  page. Select Connect when the configured network appears. Use Home
+  normally. Exit Home while connected to check automatic shutdown.
+  Manual Disconnect and reconnect are also supported. Closing Settings
+  alone should leave the connection up. The desktop does not start HTTP
+  clients or write test samples. Match the actual connection count to
+  the address, worker and pool records. An exit without a connection
+  does not verify Wi-Fi.
+
+The controller accepts a clean desktop exit in place of a final manual
+Disconnect only after confirming that the same process exited successfully.
+It consumes any already queued Disconnect first. Otherwise it requests
+Disconnect against the current owner and generation. A crash or scheduling
+failure must not count as a successful exit. The interactive path removes
+the unattended selection and connection deadlines. The device still has
+bounded packet and DMA budgets, a single configured WPA2 peer and a private
+STA dependency. This remains an opt-in Air build.
+
+Use `make test-air72-bcm4360 test-wifi-service test-net-worker`. Check
+the host cases ending in `clientmanual` and `clientcrash` for a user delay
+longer than 180 seconds and an idle connection beyond 125 seconds. Both
+must retire the mappings, stop the worker, erase keys and remove the row.
+Only a clean exit should produce a successful result.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
