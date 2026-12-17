@@ -60,6 +60,13 @@ def qualification(path):
     for case in CASES:
         result = json.loads((path.parent / case / RESULT).read_bytes())
         validate_vm(case, result, staged)
+        if manifest["config_version"].startswith("ram-usb-v1-retina-pro112-broker-"):
+            # Reconstruct the extra proof from the raw VM log. The generic
+            # smoke result has only desktop and workspace fields.
+            from pro112_broker import verify
+            serial = path.parent / case / RESULT.with_name("hardware-grub-serial.log")
+            require("broker" not in result, "Unexpected inline broker proof")
+            result["broker"] = verify(serial.read_text(errors="replace"), vm=True)
         require(result == receipt["cases"][case], f"Saved {case} VM result disagrees with qualification")
     serial = path.parent / "present/build/review/hardware-grub-serial.log"
     with serial.open("rb") as stream:
