@@ -4138,3 +4138,12 @@ as possible explanations.
 Both archived copies replayed identically and all 288 prior files were
 unchanged. Offline inspection passed for 395 files and 755 clusters.
 The service cleared the used request and verified Ubuntu default and recovery.
+
+### GPU RC6 and latency observation scope
+
+PR #640 continues from f199afae5 with origin/main 066b7539a and unchanged
+pins. Add an isolated Broadwell read-only backend for the platform profile,
+the existing retained power checkpoints, staging, collection and local
+installer. Limit GPU access to the status and RC6 counters. Use ECAM
+for PCIe latency tolerance registers. Keep the Haswell backend separate.
+No power policy, forcewake, device state or ordinary boot changes.
