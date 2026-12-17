@@ -24,9 +24,18 @@ static bool live112_boundary(unsigned n) {
 }
 bool live112_frame(unsigned n,const void *pair,const uint32_t *dirty) {
     if (n>=FP112_N-1 || n!=live112.submitted || !live112_boundary(n) ||
-        live112.r->last-live112.r->start>=HSW_HELD_US-1200000 ||
-        !pro112_live_copy(rh112.base,rh112.ticket,n,pair,dirty) ||
-        !live112_boundary(n)) return false;
+        live112.r->last-live112.r->start>=HSW_HELD_US-1200000) return false;
+#ifdef SRVROS_PRO112_APPS
+    pipeline112[n].checked=timer_monotonic_us();
+#endif
+    if (!pro112_live_copy(rh112.base,rh112.ticket,n,pair,dirty)) return false;
+#ifdef SRVROS_PRO112_APPS
+    pipeline112[n].copied=timer_monotonic_us();
+#endif
+    if (!live112_boundary(n)) return false;
+#ifdef SRVROS_PRO112_APPS
+    pipeline112[n].guarded=timer_monotonic_us();
+#endif
     /* Never yield from the final coverage check through latch confirmation. */
     if (!fp112_one(live112.r,live112.io,n)) {
         live112.uncertain=true;

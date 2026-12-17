@@ -1,0 +1,46 @@
+import unittest
+
+from pro112_pipeline import DIGITS, join, summary
+
+
+def encode(*values):
+    return ''.join(DIGITS[(v >> shift) & 63] for v in values for shift in (12, 6, 0))
+
+
+class Pipeline(unittest.TestCase):
+    def setUp(self):
+        self.proof = dict(vm=False, frames=3, moves=2, tiles=10351, elapsed_us=14500000)
+        self.motion = dict(frames=3, intervals=[1, 2, 1, 1], latch_frames=[1]*4)
+        self.client = 'pipe112-u: 1 '+encode(2, 20, 14000, 2000, 17200, 1600,
+                                          3, 10, 7000, 1000, 8350, 900)
+        self.kernel = 'pipe112-k: 1 '+encode(0, 0, 5175, 4000, 50, 4500, 50, 500, 3500, 5,
+                                           0, 16100, 5175, 3000, 50, 3500, 50, 500, 10000, 5,
+                                           0, 8300, 1, 200, 50, 10, 50, 500, 7500, 5)
+
+    def test_join(self):
+        rows = join(self.client+'\n'+self.kernel, self.proof, self.motion)
+        self.assertEqual(rows[0]['to_arm'], 23205)
+        self.assertEqual(rows[0]['other_before_arm'], 85)
+        self.assertEqual(rows[0]['syscall_other'], 95)
+        self.assertEqual(rows[1]['refreshes'], 1)
+        self.assertEqual(summary(rows)['median']['compose'], 10500)
+
+    def test_reject(self):
+        log = self.client+'\n'+self.kernel
+        for bad in [self.client, self.kernel, log[:-1], log+'\n'+self.client,
+                    log.replace('k: 1','k: 2'), log.replace(encode(3,10),encode(2,10)),
+                    log.replace(encode(3500),encode(262143)),
+                    log.replace(encode(16100),encode(100)),
+                    log.replace(encode(17200),encode(17000)),
+                    log.replace(encode(5175),encode(5174))]:
+            with self.assertRaises(ValueError):
+                join(bad, self.proof, self.motion)
+
+    def test_vm(self):
+        log = self.client+'\npipe112-k: 1 '+''.join(
+            encode(0, 123 if n else 0, 5175 if n<2 else 1, 50, 0, 0, 0, 0, 0, 0)
+            for n in range(3))
+        proof = dict(self.proof, vm=True)
+        self.assertEqual(len(join(log, proof)), 2)
+        with self.assertRaises(ValueError):
+            join(self.client+'\n'+self.kernel, proof)

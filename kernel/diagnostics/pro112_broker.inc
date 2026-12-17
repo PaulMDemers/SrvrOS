@@ -64,6 +64,9 @@ static void b112_mark(uint32_t x,uint32_t y,uint32_t w,uint32_t h) {
 }
 static bool b112_frame(const void *pixels,uint64_t pitch) {
     uint64_t n=broker112.frames,pa;
+#ifdef SRVROS_PRO112_APPS
+    uint64_t entry=timer_monotonic_us();
+#endif
     if (!b112_context() || !broker112.active || broker112.fault || n>=PRO112_CLIENT_LIMIT ||
         process_pid(process_current())!=broker112.pid || !pixels || pitch!=B112_W*4 ||
         !vmm_virt_to_phys((uint64_t)pixels,&pa) || (pa&4095) ||
@@ -78,6 +81,11 @@ static bool b112_frame(const void *pixels,uint64_t pitch) {
 #endif
     int copied=b112_pack(&broker112.tiles,back,(uint32_t *)broker112.fb.address+back*B112_WORDS,pixels,audit);
     if (copied<0 || (n<2 && copied!=B112_PAGES) || !b112_context()) goto bad;
+#ifdef SRVROS_PRO112_APPS
+    pipeline112[n].entry=entry;
+    pipeline112[n].tiles=copied;
+    pipeline112[n].packed=timer_monotonic_us();
+#endif
 #ifndef SRVROS_PRO112_LIVE
     if (!copied) goto bad;
 #else
@@ -90,6 +98,9 @@ static bool b112_frame(const void *pixels,uint64_t pitch) {
 #endif
 #ifdef SRVROS_PRO112_LIVE
     if (!broker112.vm && !live112_frame(n,broker112.fb.address,dirty)) goto bad;
+#endif
+#ifdef SRVROS_PRO112_APPS
+    pipeline112[n].complete=timer_monotonic_us();
 #endif
     broker112.audits+=audit;
     broker112.copied+=copied;
@@ -124,7 +135,13 @@ static const struct display_present_backend b112_backend={
     .begin=b112_begin,.damage=b112_mark,.frame=b112_frame,.end=b112_end,.report_end=b112_retired
 };
 
+#ifdef SRVROS_PRO112_APPS
+#include "pro112_pipeline.inc"
+#endif
 static void broker112_report(void) {
+#ifdef SRVROS_PRO112_APPS
+    pipeline112_report();
+#endif
     console_printf("pro112-broker: v=1 vm=%u prepared=%u excluded=%u pid=%u begins=%u damage=%u frames=%u tiles=%u audits=%u ends=%u fault=%u\n",
         (uint64_t)broker112.vm,(uint64_t)broker112.prepared,(uint64_t)broker112.excluded,broker112.pid,
         broker112.begins,broker112.damages,broker112.frames,broker112.copied,broker112.audits,broker112.ends,(uint64_t)broker112.fault);

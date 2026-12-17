@@ -42,6 +42,11 @@
 #include <srvros/calendar.h>
 
 #include <srvros/account_lock.h>
+#include <srvros/retina_trace.h>
+
+struct retina_drag_sample {
+    uint64_t seq,input,compose,upload,present,kib;
+};
 
 struct present_frame {
     struct desk_canvas *canvas;
@@ -3485,6 +3490,8 @@ int main(int argc,char **argv) {
     unsigned home_moves=0,home_drops=0;
     bool home_ready=false,pair_ready=false;
     uint64_t heartbeat=home_begin,pair_since=0;
+    static struct retina_drag_sample retina_drag[900];
+    unsigned retina_moves=0;
     int pair_focus=-1;
     unsigned switches=0;
     while (!quit) {
@@ -4632,6 +4639,7 @@ int main(int argc,char **argv) {
         struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
+        uint64_t before_bytes=bytes;
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
@@ -4661,6 +4669,11 @@ int main(int argc,char **argv) {
             }
             if(paced) {
                 uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
+                if(pro_apps && moved && s.damage.count && retina_moves<900) {
+                    retina_drag[retina_moves++]=(struct retina_drag_sample){
+                        frames+1,(uint64_t)render_start-poll_time,upload-(uint64_t)render_start,
+                        submit-upload,moved-submit,(bytes-before_bytes+1023)/1024};
+                }
                 desktop_timing_drag(&timing,moved);
                 desktop_trace_drag(&drags,!failed && s.damage.count && fenced_present,drag>=0,
                     poll_time,render_start>0?(uint64_t)render_start:0,upload,submit,moved,snap_from,s.scene.snap_preview);
@@ -5255,6 +5268,21 @@ int main(int argc,char **argv) {
     }
     if(pro_apps) {
         if(s.child_reaped<2 || s.child_errors || !present_lease)failed=1;
+        /* The plane has been handed back and child logging has stopped. */
+        for(unsigned i=0;i<retina_moves;i+=10) {
+            char data[10*6*3+1],*p=data;
+            for(unsigned j=i;j<i+10 && j<retina_moves;j++) {
+                const struct retina_drag_sample *r=&retina_drag[j];
+                p=retina_field(p,r->seq);
+                p=retina_field(p,r->input);
+                p=retina_field(p,r->compose);
+                p=retina_field(p,r->upload);
+                p=retina_field(p,r->present);
+                p=retina_field(p,r->kib);
+            }
+            *p=0;
+            desk_log("pipe112-u: %u %s\n",i+1,data);
+        }
         desk_log("pro112-apps: frames=%llu moves=%u drops=%u switches=%u buttons=%u elapsed_us=%llu reaped=%u errors=%u clean=%u\n",
             (unsigned long long)frames,home_moves,home_drops,switches,(unsigned)buttons,
             (unsigned long long)apps_elapsed,s.child_reaped,s.child_errors,(unsigned)!failed);

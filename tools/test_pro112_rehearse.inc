@@ -188,6 +188,14 @@ static void wake_test112(void) {
 #ifdef SRVROS_PRO112_LIVE
             assert(live112.retired && live112.compared && live112.returned && live112.checkpoints==2*PRO112_CLIENT_LIMIT);
             assert(fp112.arms==FP112_N && fp112.latches==FP112_N && fp112.spans==FP112_N+1 && !test_live && !test_surf);
+#ifdef SRVROS_PRO112_APPS
+            for (unsigned i=0;i<PRO112_CLIENT_LIMIT;i++) {
+                const struct pipeline112_frame *f=&pipeline112[i];
+                assert(f->checked && f->checked<f->copied && f->copied<f->guarded &&
+                       f->guarded<f->armed && f->armed<f->accepted);
+                if (i) assert(pipeline112[i-1].accepted<f->checked);
+            }
+#endif
 #else
             assert(fp112.arms==301 && fp112.latches==301 && fp112.spans==302 && test_count==306 && !plane_rw);
             for (unsigned i=0;i<301;i++) {

@@ -1,4 +1,8 @@
 #include "pro112_limits.h"
+#ifdef SRVROS_PRO112_APPS
+#include "pro112_live.h"
+struct pipeline112_frame pipeline112[PRO112_CLIENT_LIMIT];
+#endif
 /* Pro11,2 one-shot adaptation of the Air primary flip. No change to stride,
  * fences, timing, offsets or control. Never unbind on an uncertain latch. */
 enum { FP112_PRIVATE=SLOT112*4096, FP112_SURF=0x7019c, FP112_LIVE=0x701ac,
@@ -117,6 +121,9 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
     struct start112_trace *trace=n<START112_EARLY ? &startup112[n] : !to ? &startup112[START112_EARLY] : NULL;
     if (trace) *trace=(struct start112_trace){0};
 #endif
+#ifdef SRVROS_PRO112_APPS
+    if (to && n<PRO112_CLIENT_LIMIT) pipeline112[n].armed=timer_monotonic_us();
+#endif
     uint32_t first=load(FP112_FRAME),previous=first;
     if ((n && first<fp112.last[n-1]) || first>=UINT32_MAX-hold-40) return false;
     fp112.first[n]=first;
@@ -160,6 +167,9 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
             if (live!=to || delta!=1 || frame==first) continue;
 #ifdef SRVROS_PRO112_STARTUP
             if (trace) trace->accepted=sample;
+#endif
+#ifdef SRVROS_PRO112_APPS
+            if (to && n<PRO112_CLIENT_LIMIT) pipeline112[n].accepted=timer_monotonic_us();
 #endif
             fp112.latch[n]=frame;
             fp112.latches++;
