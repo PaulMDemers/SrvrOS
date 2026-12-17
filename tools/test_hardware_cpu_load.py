@@ -382,6 +382,23 @@ class LoadCaptureTests(unittest.TestCase):
         self.assertIsNone(mwait_result(text+deep));self.assertIsNone(mwait_result(text.replace(deep,'')))
         self.assertEqual(mwait_result('cpu-mwait: v=2 admitted=0 fallback=hlt\n'),{'status':'refused','fallback':'hlt'})
 
+    def test_air71_mwait(self):
+        from hardware_cpu_load import air71_mwait_result as parse, mwait_result
+        text = self.prereq_fixture()+(
+            "cpu-mwait: v=2 admitted=1 epoch=1 hint=16 ext=1 cap=32 limit_us=20000 tries=32 returns=32 max_us=10000 fault=0 hlt=32 rechecks=0 tick_begin=520 tick_end=551\n"
+            "cpu-mwait-deep: v=1 epoch=1 arat=1 timer=1 tsc=640000000 core_c3=320000000 package_c3=0\n")
+        row = "cpu-air71-mwait: v=1 counts=4,0,7,1,32,32,32,9999,320,351,0\n"
+        cpu = dict(mwait=mwait_result(text),pair=dict(passed=True),wake=dict(managed_cpu=0))
+        r = parse(row,cpu)
+        self.assertTrue(r["passed"])
+        self.assertEqual((r["core_c3_bp"],r["package_c3_bp"],r["remote_state"]),(5000,0,"unknown"))
+        for old,new in (("4,0","4,3"), ("0,7","0,1"), ("32,32","31,31"),
+                        ("9999","20001"), ("351","521")):
+            self.assertFalse(parse(row.replace(old,new),cpu)["passed"])
+        self.assertIsNone(parse(row+row,cpu))
+        self.assertFalse(parse(row,dict(cpu,pair=None))["passed"])
+        self.assertFalse(parse(row,dict(cpu,mwait=None))["passed"])
+
     def test_profile_is_distinct(self):
         dp='ram-usb-v1-mwait-c3-laptop-probe-12345678'
         self.assertTrue(boot.LAPTOP_PROBE_RE.fullmatch(dp))

@@ -698,7 +698,8 @@ def collect(run_dir, archive):
         report["air71_home_ac"] = monitor_evidence(logs / session if archive else workspace, data, transitions=True)
         complete = complete and report["air71_home_ac"] is not None
     if (run["model"] == "MacBookAir7,1" and
-            run.get("profile") == f"ram-usb-v35-laptop-probe-{volume}"):
+            run.get("profile") in (f"ram-usb-v35-laptop-probe-{volume}",
+                                   f"ram-usb-v1-mwait-c3-laptop-probe-{volume}")):
         from hardware_cpu_load import load_result, air71_baseline_complete
         cpu = load_result(data.get("exit.log", b"").decode("utf-8", "replace"))
         cpu["baseline_complete"] = air71_baseline_complete(cpu)
@@ -753,6 +754,12 @@ def collect(run_dir, archive):
             if cpu.get("ticks"):
                 cpu["ticks"]["scope"] = "Actual HLT timer returns. Skipped ticks are counted separately."
             complete = complete and cpu["repeat"] is not None and cpu["repeat"]["passed"]
+        if run["profile"] == f"ram-usb-v1-mwait-c3-laptop-probe-{volume}":
+            from hardware_cpu_load import air71_mwait_result
+            cpu["air71_mwait"] = air71_mwait_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            if cpu.get("idle_prerequisites"):
+                cpu["idle_prerequisites"]["scope"] = "CPU0 C1/C3 trial. No AP startup, IPI or power-policy writes."
+            complete = complete and cpu["air71_mwait"] is not None and cpu["air71_mwait"]["passed"]
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

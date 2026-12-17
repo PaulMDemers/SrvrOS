@@ -175,11 +175,14 @@ class ServiceTests(unittest.TestCase):
             check(service.MONITOR_PROFILE)
             check(service.HOME_AC_PROFILE)
             check(service.CPU_PROFILE)
-            self.assertEqual(verify.call_count,7)
+            check(service.MWAIT_PROFILE)
+            self.assertEqual(verify.call_count,8)
             for wrong in (service.CPU_PROFILE.replace("6ada85bb", "12345678"),
                           service.CPU_PROFILE + "-auto-return",
                           service.CPU_PROFILE.replace("v35", "v1-mwait"),
-                          service.CPU_PROFILE.replace("v35", "v1-mwait-c3")):
+                          service.MWAIT_PROFILE+"-auto-return",
+                          service.MWAIT_PROFILE.replace("6ada85bb","12345678"),
+                          service.MWAIT_PROFILE.replace("mwait-c3","ap-c3")):
                 with self.assertRaises(ValueError):
                     check(wrong)
             for wrong in (service.HOME_AC_PROFILE.replace('6ada85bb','12345678'),

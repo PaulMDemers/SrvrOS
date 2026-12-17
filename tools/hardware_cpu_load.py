@@ -287,6 +287,34 @@ def mwait_result(text):
     return result
 
 
+def air71_mwait_result(text, cpu):
+    """Validate C1 before C3. CPU0 counters cannot identify a remote blocker."""
+    lines = [s for s in text.splitlines() if s.startswith("cpu-air71-mwait:")]
+    if len(lines) != 1:
+        return None
+    m = re.fullmatch(r'cpu-air71-mwait: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){10})', lines[0])
+    if not m:
+        return None
+    v = tuple(map(int, m[1].split(',')))
+    stage, fault, edges, epoch, tries, returns, hlt, peak, first, last, shallow_fault = v
+    if max(v) >= 2**64 or stage > 4 or fault > 5 or max(tries, returns, hlt) > 32:
+        return None
+    keys = ("stage", "fault", "rtc_edges", "epoch", "c1_tries", "c1_returns", "hlt",
+            "c1_max_us", "tick_begin", "tick_end", "c1_fault")
+    report = dict(zip(keys,v), passed=False, remote_state="unknown")
+    test = cpu.get("mwait") or {}
+    if (test.get("status") != "PASS" or test.get("v") != 2 or not cpu.get("pair") or
+            not cpu["pair"]["passed"] or not cpu.get("wake") or
+            not (stage == 4 and not fault and not shallow_fault and 2 <= edges <= 11 and
+                 epoch == test["epoch"] and tries == returns == hlt == 32 and
+                 0 < peak <= 20000 and 0 < first < last < test["tick_begin"])):
+        return report
+    deep = test["residency"]
+    report.update(passed=True, core_c3_bp=deep["core_c3"]*10000//deep["tsc"],
+                  package_c3_bp=deep["package_c3"]*10000//deep["tsc"])
+    return report
+
+
 def load_result(text):
     try:text=expand_capture(text)
     except ValueError:text+="\ncpu-load: completed=NO reason=malformed-capture-format\n"

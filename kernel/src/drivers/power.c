@@ -85,6 +85,9 @@ static uint64_t read_msr(unsigned n) {
 static void cpuid(unsigned leaf,uint32_t *a,uint32_t *b,uint32_t *c,uint32_t *d) {
     cpuid_count(leaf,0,a,b,c,d);
 }
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_mwait.inc"
+#endif
 static void sample(void) {
     /* A handful of CPU-local reads; no sleeping/I/O while IRQs are masked. */
     uint64_t f=lock();
@@ -98,7 +101,8 @@ static void sample(void) {
         idle.tsc_end=read_msr(0x10);power_idle_sample(&snapshot.idle,idle);
     }
 #ifdef SRVROS_AIR71_CPU_WAKE
-    if (capturing && air71_counting) {
+    if (capturing && mwait_capture) air71_idle_sample(raw.us-air71_wakes.hub.start_us);
+    else if (capturing && air71_counting) {
         uint64_t wakes=0;
         for (unsigned i=0;i<17;i++) wakes+=air71_wakes.lines[i];
         air71_repeat_sample(raw.us,raw.us-air71_wakes.hub.start_us,(uint32_t)raw.energy,
@@ -144,8 +148,11 @@ void power_init(void) {
         cpuid(0x80000007,&a,&b,&c,&ed);
         snapshot.idle.supported=power_idle_supported(sig,ed);
         if(snapshot.idle.supported) {
-            /* Read-only Broadwell admission does not admit Haswell MWAIT trials. */
+#ifdef SRVROS_AIR71_CPU_WAKE
+            idle_mwait_profile=sig==0x306d4 && snapshot.idle.supported==POWER_IDLE_BROADWELL_MASK;
+#else
             idle_mwait_profile=snapshot.idle.supported==POWER_IDLE_MASK;
+#endif
             idle_max_leaf=max;
             idle_monitor=(fc>>3)&1;
             if(idle_monitor) cpuid(5,&idle_leaf5[0],&idle_leaf5[1],&idle_leaf5[2],&idle_leaf5[3]);
@@ -201,7 +208,11 @@ static bool capture_start(bool mwait,bool deep) {
             !(idle_misc_start&(1ull<<18)) || (idle_apic_start&0xd00)!=0x900 ||
             (deep && (!idle_arat || !timer_idle_wakeup_ready() ||
                 ((idle_leaf5[3]>>8)&15)==0 || (idle_config_start&15)<2 || (idle_config_start&15)>8)) ||
+#ifdef SRVROS_AIR71_CPU_WAKE
+            !air71_idle_start(deep))) {
+#else
             !scheduler_mwait_test_start(deep?0x10:0))) {
+#endif
             struct scheduler_idle_audit ignored;scheduler_idle_audit_stop(&ignored);
             idle_auditing=false;unlock(f);return false;
         }
@@ -212,7 +223,7 @@ static bool capture_start(bool mwait,bool deep) {
     air71_wakes=(struct wake_counts){0};
     air71_wakes.hub.start_us=capture_last;
     air71_program.periodic=air71_program.periodic && timer_idle_wakeup_ready();
-    air71_counting=idle_auditing && !mwait;
+    air71_counting=idle_auditing;
 #endif
     capturing=true;unlock(f);return true;
 }
@@ -235,13 +246,20 @@ bool power_capture_start(void) {
     return started;
 }
 bool power_capture_mwait_start(void) { return capture_start(true,false); }
-bool power_capture_deep_start(void) { return capture_start(true,true); }
+bool power_capture_deep_start(void) {
+    bool started=capture_start(true,true);
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (!started) report_inventory();
+#endif
+    return started;
+}
 bool power_capture_mwait_passed(void) { return mwait_passed; }
 void power_capture_stop(void) {
     uint64_t f=lock();
     if(!capturing) { unlock(f);return; }
 #ifdef SRVROS_AIR71_CPU_WAKE
-    air71_repeat_stop();
+    if (mwait_capture) air71_idle_end();
+    else air71_repeat_stop();
     air71_counting=false;
 #endif
     capturing=false;unsigned count=capture_count;bool overflow=capture_overflow;
@@ -249,12 +267,20 @@ void power_capture_stop(void) {
     uint64_t apic_end=0,misc_end=0;
     bool tested=mwait_capture;struct scheduler_mwait_test mt={0};
     if(tested) {
-        scheduler_mwait_test_stop(&mt);mwait_capture=false;
+#ifdef SRVROS_AIR71_CPU_WAKE
+        mt=air71_idle.deep;
+#else
+        scheduler_mwait_test_stop(&mt);
+#endif
+        mwait_capture=false;
         mwait_passed=mt.attempts==SCHEDULER_MWAIT_ATTEMPTS && mt.returns==mt.attempts &&
             mt.hlt==SCHEDULER_MWAIT_ATTEMPTS && !mt.fault && mt.max_us &&
             mt.max_us<=SCHEDULER_MWAIT_LIMIT_US && mt.tick_end>mt.tick_begin &&
             mt.hint==(deep_capture?0x10u:0u) && (!deep_capture || (mt.tsc_ticks && timer_idle_wakeup_ready()));
     }
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (tested && (air71_idle.fault || air71_idle.stage!=4)) mwait_passed=false;
+#endif
     if(audited) {
         scheduler_idle_audit_stop(&final);config_end=read_msr(0xe2);
         apic_end=read_msr(0x1b);misc_end=read_msr(0x1a0);idle_auditing=false;
@@ -263,6 +289,7 @@ void power_capture_stop(void) {
     unlock(f);
 #ifdef SRVROS_AIR71_CPU_WAKE
     report_inventory();
+    if (tested) air71_idle_report();
 #endif
     /* The bootstrap caller owns start/stop; sampling cannot modify these
      * records after stop. Printing happens outside the IRQ-masked scope and

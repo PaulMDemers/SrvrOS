@@ -30,6 +30,37 @@ static void repeat_interrupt(uint64_t vector) {
     }
 }
 
+/* Separate lifetime from the v35 repeat test. No suppression while
+ * qualifying MWAIT. Reuse the IRQ8 route and restoration checks. */
+static struct rtc_guard mwait_saved;
+static bool backup_active;
+bool air71_backup_start(void) {
+    if (backup_active || trial.active || !guard.clean || guard.fault || delivery.fault ||
+        !delivery.delivered || !air71_pair.credit || !air71_pair.expired ||
+        air71_pair.wake!=air71_pair.target || air71_pair.samples!=1 ||
+        air71_pair.preemptions!=1 || air71_pair.follow!=air71_pair.target+3 ||
+        !timer_idle_wakeup_ready()) return false;
+    mwait_saved=guard;
+    guard=(struct rtc_guard){0};
+    backup_active=true;
+    if (guard_start()) return true;
+    air71_backup_stop();
+    return false;
+}
+bool air71_backup_ready(void) {
+    return backup_active && !guard.invalid && guard.edges>=2 && guard.gap>=990000 &&
+        guard.gap<=1010000 && timer_monotonic_us()-guard.last<=1010000 &&
+        guard_route(40) && guard_read(0xb)==(guard.saved|0x10) && timer_idle_wakeup_ready();
+}
+uint64_t air71_backup_stop(void) {
+    if (!backup_active) return 0;
+    uint64_t edges=guard.edges;
+    if (!guard_stop() || !timer_idle_wakeup_ready()) arch_reboot_unattended();
+    guard=mwait_saved;
+    backup_active=false;
+    return edges;
+}
+
 void air71_repeat_sample(uint64_t us,uint64_t age,uint32_t energy,uint64_t wakes,uint64_t timer) {
     if (age<60000000 || trial.n==5 || trial.fault) return;
     if (!trial.active) {

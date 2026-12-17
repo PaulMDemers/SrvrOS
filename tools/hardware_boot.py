@@ -1866,10 +1866,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
           pro121_power=False, pro121_brightness=False, pro121_audio=False, pro121_wifi_inventory=False, pro121_wifi_layout=False, pro121_wifi_halted=False, pro121_wifi_start=False, pro121_wifi_copy=False, pro121_wifi_rings=False, pro121_wifi_control=False, pro121_wifi_isolation=False, pro121_wifi_requesters=False, pro121_wifi_engines=False, pro121_display=False, pro121_ggtt=False, pro121_fences=False, pro121_events=False, pro121_keys=False, pro121_illumination=False, pro121_private=False,
           air71_cpu_wake=False):
     if air71_cpu_wake:
-        allowed = {"air71_cpu_wake", "cpu_load_capture", "laptop_probe_volume", "repeat", "desktop_scale"}
+        allowed = {"air71_cpu_wake", "mwait_deep_test", "cpu_load_capture", "laptop_probe_volume", "repeat", "desktop_scale"}
         if (not cpu_load_capture or not laptop_probe_volume or repeat != 1 or desktop_scale != 1 or
                 any(v for k, v in locals().copy().items() if k not in allowed and k != "allowed")):
-            raise ValueError("Air7,1 wake tracing requires a standalone v35 CPU load capture")
+            raise ValueError("Air7,1 wake tracing requires a standalone CPU load capture (v35 or C3)")
     if pro121_power or pro121_brightness or pro121_audio or pro121_wifi_inventory or pro121_wifi_layout or pro121_wifi_halted or pro121_wifi_start or pro121_wifi_copy or pro121_wifi_rings or pro121_wifi_control or pro121_wifi_isolation or pro121_wifi_requesters or pro121_wifi_engines or pro121_display or pro121_ggtt or pro121_fences or pro121_events or pro121_keys or pro121_illumination or pro121_private:
         if sum((pro121_power,pro121_brightness,pro121_audio,pro121_wifi_inventory,pro121_wifi_layout,pro121_wifi_halted,pro121_wifi_start,pro121_wifi_copy,pro121_wifi_rings,pro121_wifi_control,pro121_wifi_isolation,pro121_wifi_requesters,pro121_wifi_engines,pro121_display,pro121_ggtt,pro121_fences,pro121_events,pro121_keys,pro121_illumination,pro121_private))!=1:
             raise ValueError("Choose one Pro12,1 desktop trial")
@@ -2741,7 +2741,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
     if air71_cpu_wake:
-        if version != "ram-usb-v35-laptop-probe-6ada85bb":
+        if version != ("ram-usb-v1-mwait-c3-laptop-probe-6ada85bb" if mwait_deep_test else "ram-usb-v35-laptop-probe-6ada85bb"):
             raise ValueError("Wrong Air7,1 wake capture profile")
         sources["srvros.elf"] = ROOT / "build/air71-cpu-wake/srvros.elf"
     elif haswell_desktop:
@@ -3557,9 +3557,9 @@ def main():
     parser.add_argument("--ap-platform-audit",action="store_true",help="Read-only graphics and latency diagnostics; requires package audit")
     parser.add_argument("--ap-package-audit",action="store_true",help="Read-only package/PCI diagnostics during coordinated C3")
     parser.add_argument("--ap-ownership-test",action="store_true",help="separate MP diagnostic kernel with bounded secondary-CPU mailboxes")
-    parser.add_argument("--mwait-deep-test",action="store_true",help="explicit bounded Haswell C3 hint trial; requires --cpu-load-capture")
+    parser.add_argument("--mwait-deep-test",action="store_true",help="explicit bounded Haswell or Air7,1 C3 hint trial; requires --cpu-load-capture")
     parser.add_argument("--mwait-wakeup-test",action="store_true",help="explicit native shallow wakeup trial; requires --cpu-load-capture")
-    parser.add_argument("--air71-cpu-wake", action="store_true", help="instrument v35 HLT returns on Air7,1")
+    parser.add_argument("--air71-cpu-wake", action="store_true", help="instrument v35 or explicit C3 capture on Air7,1")
     capture.add_argument("--cpu-load-capture",action="store_true",help="bounded idle/load/recovery diagnostic; save and return on handled failure")
     capture.add_argument("--keyboard-capture",action="store_true",help="guided typing test, save results and return automatically")
     capture.add_argument("--desktop-idle-capture",action="store_true",help="measure the desktop for 60 seconds, save screenshot/logs, unmount and return")

@@ -231,6 +231,15 @@ int main(void) {
     assert(air71_guarded_test() && !air71_pair.credit && !guard.entered && !writes);
     reset(24);
     assert(air71_guarded_test() && !air71_pair.request && !writes && guard.fault==3);
+    assert(!air71_backup_start());
+    reset(13);assert(air71_guarded_test() && !guard.fault);
+    air71_pair.wake=air71_pair.target;
+    air71_pair.expired=air71_pair.samples=air71_pair.preemptions=1;
+    assert(air71_backup_start() && !air71_backup_ready());
+    now+=1000000;rtc_edge();now+=1000000;rtc_edge();
+    assert(air71_backup_ready() && !air71_pair.request && !trial.active);
+    now+=1100000;assert(!air71_backup_ready());
+    assert(air71_backup_stop()==2 && guard.clean && mode==2 && !registered);
     reset(14);mode=0x22;
     assert(air71_guarded_test() && guard.fault==2 && !writes && mode==0x22);
     reset(15);route=40;

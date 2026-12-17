@@ -1709,7 +1709,7 @@ void scheduler_mwait_test_stop(struct scheduler_mwait_test *out) {
     uint64_t flags=irq_save();mwait_active=false;*out=mwait_test;irq_restore(flags);
 }
 /* These fixed read-only registers are reachable only after the power service's
- * exact 06_45/invariant-TSC gate. No inferred wrap or residency on invalid data. */
+ * admitted Haswell or Air7,1 invariant-TSC gate. No inferred wrap or residency on invalid data. */
 static uint64_t mwait_read(unsigned reg) {
 #if defined(SRVROS_MWAIT_HOST_TEST)
     extern uint64_t scheduler_test_mwait_read(unsigned);
@@ -1727,6 +1727,9 @@ static bool mwait_step(void) {
         if(mwait_test.hlt<SCHEDULER_MWAIT_ATTEMPTS)mwait_test.hlt++;
         return false;
     }
+#if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
+    if (!air71_backup_ready()) { mwait_test.fault=4;return false; }
+#endif
 #if defined(SRVROS_MWAIT_HOST_TEST)
     extern void scheduler_test_monitor(void *);
     scheduler_test_monitor((void *)mwait_line);
@@ -1754,7 +1757,7 @@ static bool mwait_step(void) {
     extern void scheduler_test_mwait(uint32_t);
     scheduler_test_mwait((uint32_t)mwait_test.hint);
 #elif !defined(SRVROS_SCHEDULER_HOST_TEST)
-    __asm__ volatile("mwait"::"a"((uint32_t)mwait_test.hint),"c"(1):"memory"); /* Exact gated C1 or Haswell C3. */
+    __asm__ volatile("mwait"::"a"((uint32_t)mwait_test.hint),"c"(1):"memory"); /* Gated C1 or C3 hint. */
 #endif
     uint64_t after=timer_monotonic_us();mwait_test.returns++;
     mwait_test.tick_end=timer_ticks();

@@ -3891,3 +3891,35 @@ and this USB only. Touch the diagnostic timer, scheduler and power capture,
 staging, service and evidence checks. Require shallow wake proof before
 32 CPU0 C3 requests. Compare core and package counters with Ubuntu.
 No MP request, AP startup, IPIs, policy writes or inferred remote state.
+
+Ubuntu identifies a 0x306d4 i5-5250U. Linux CPU 0/2 share physical
+core 0 (APIC 0/1), CPU 1/3 share core 1 (APIC 2/3). intel_idle exposes
+MWAIT 0x00 for C1 and 0x10 for C3. A 15-second sysfs sample recorded
+853, 3227, 1196 and 247 C3 uses respectively. These are driver statistics,
+not hardware package residency. The previous native audit reported
+CPUID.5 64/64/3/0x11142120, E2 0x408 and zero deeper residency.
+
+Use --cpu-load-capture --air71-cpu-wake --mwait-deep-test with volume
+6ADA-85BB. The service adds only ram-usb-v1-mwait-c3-laptop-probe-6ada85bb.
+The explicit CPU0 trial retains the guarded startup pair. It disables
+repeated suppression during measurement. Require exact Broadwell identity,
+valid topology, masked interrupt break, ARAT, periodic timer progress,
+the prior pair checks and independent RTC backup. The power worker checks
+the RTC and firmware near 3, 5 and 7 seconds. First request 32 C1 waits,
+then require 32 subsequent HLT entries, advancing ticks and no fault
+before requesting 32 C3 waits. Require another 32 HLT entries. The 20 ms
+wait limit is evaluated on return. Simultaneous loss of both wake sources
+can still hang the test. No CPU power-policy writes are made.
+
+cpu-air71-mwait v1 retains stage, fault, RTC count, epoch, C1 attempts,
+returns, fallback HLT count, peak µs, first and last tick and C1 fault.
+cpu-mwait v2 and cpu-mwait-deep retain C3 execution and per-wait TSC,
+core and package counters. Zero residency is a valid measurement. Only
+the bootstrap processor is managed. A missing MP request gives no evidence
+of remote live state. In the Air6,1 comparison, coordinated waits enabled
+core C3 while package C3 stayed zero. This motivates independent tests
+of the sibling and package hypotheses here, without transferring that
+unit's acceptance or its Haswell-specific AP ownership code.
+
+Keep AC and workspace USB connected, lid open, no input during the same
+90-second test. Photograph any halt and restart into Ubuntu if necessary.
