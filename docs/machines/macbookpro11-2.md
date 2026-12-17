@@ -1361,6 +1361,17 @@ neighbors and the active firmware plane. Keep the RAM-only image
 separate. Test partial failures and both VM cases before a native
 trial. Halt on uncertain handback. No motion or desktop in this step.
 
+Build `make build/pro112-dual/srvros.elf test-pro112-dual` and qualify
+`SRVROS_PRO112_DUAL=1 tools/trial qualify retina --uuid 0e535900`.
+Use the exact `srvros.pro112-dual=once` recipe with the read-only VT-d
+sampler. Replay `python3 tools/pro112_wake.py SESSION`. Require slots
+0x14000000 and 0x15800000, 10,350 binds and reverse restores, two
+invalidations, three 12,290-word checks, both full table comparisons,
+25 mapping retirements, zero plane writes and RAM retained until reset.
+The CPU verifies the contents and the kernel reads back the GGTT entries.
+This does not test GPU fetches or motion. Wait for automatic USB save
+and Ubuntu return. Photograph any halt, power off and do not retry.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

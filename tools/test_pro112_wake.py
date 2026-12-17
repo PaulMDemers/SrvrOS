@@ -17,6 +17,26 @@ def fixture():
 
 
 class Wake(unittest.TestCase):
+    def test_dual_session(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from pro112_wake import verify
+        cmd = ('srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures '
+               'srvros.desktop=retina-trial srvros.desktop-release=1234567890abcdef '
+               'srvros.vtd-window=pro112-read-only srvros.pro112-dual=once')
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root/'boot.log').write_text('cmdline: '+cmd)
+            (root/'exit.log').write_text('retina-trial: boot options='+cmd)
+            with patch('pro112_route.verify', return_value={'session': 'native'}), patch(
+                    'pro112_wake.observation', return_value={}) as observe:
+                self.assertEqual(verify(root)['session'], 'native')
+                self.assertEqual(observe.call_args.kwargs, dict(park=True, rehearse=True, flip=False, dual=True))
+                (root/'boot.log').write_text('cmdline: '+cmd.replace('dual','pair'))
+                with self.assertRaises(ValueError):
+                    verify(root)
+
     def test_verified(self):
         log = fixture()
         result = observation(log, log)
@@ -89,6 +109,19 @@ class Wake(unittest.TestCase):
                 bad = trial.replace(a, b)
                 with self.assertRaises(ValueError):
                     observation(bad, bad, park=True, rehearse=True)
+            dual_stamp = ('pro112-dual: v=1 slots=2 first=81920 second=88064 pages=5175 tail=969 journal=12290')
+            dual = trial.replace(stamp, dual_stamp+'\n'+stamp.replace('5175', '10350')).replace(
+                'mapped=19 retired=19', 'mapped=25 retired=25')
+            flags = dict(park=True, rehearse=True, dual=True)
+            self.assertEqual(observation(dual, dual, **flags)['rehearsal']['restored'], 10350)
+            for a, b in [('restored=10350','restored=5175'), ('second=88064','second=87095'),
+                         ('tail=969','tail=0'), ('journal=12290','journal=6146'), ('retired=25','retired=24'),
+                         ('plane_writes=0','plane_writes=1'), (dual_stamp, '')]:
+                bad = dual.replace(a,b)
+                with self.assertRaises(ValueError):
+                    observation(bad, bad, **flags)
+            with self.assertRaises(ValueError):
+                observation(dual, dual, park=True, rehearse=True)
             visible = ('pro112-flip: v=1 arms=2 latches=2 spans=3 pages=5303 count0=5 count1=6 count2=7 '
                        'first0=100 latch0=101 last0=161 first1=162 latch1=163 last1=166')
             flip = (trial.replace(stamp, stamp+'\n'+visible).replace('plane_writes=0', 'plane_writes=2')

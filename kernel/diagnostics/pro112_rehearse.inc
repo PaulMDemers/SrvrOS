@@ -1,8 +1,7 @@
-/* One binding pinned until reset. Only the flip image can change the plane. */
+/* All bindings pinned until reset. Only the flip image can change the plane. */
 #include <srvros/air61_read_window.h>
-enum { RH112_FIRST=11, RH112_FLUSH=18 };
-_Static_assert(SLOT112==81920 && LIVE==5175 && WORDS112==6144 &&
-               COUNT(wake_pages112)>=19,"Pro11,2 slot and map geometry");
+_Static_assert(SLOT112==81920 && LIVE==5175 && WORDS112==6144*FRAME112_COUNT &&
+               COUNT(wake_pages112)>RH112_FLUSH,"Pro11,2 slot and map geometry");
 extern bool pro112_pinned(uint64_t,uint64_t);
 extern bool pro112_pin_flush(uint64_t,uint64_t);
 extern bool pro112_publication_cache(uint64_t,uint64_t);
@@ -76,12 +75,12 @@ static bool rh112_table(const struct observation *source,bool *clean) {
 static bool rh112_prepare(const struct observation *o,bool *clean) {
     rh112.base=lease112.candidate;
     rh112.ticket=lease112.generation;
-    if (!rh112.base || rh112.base%2097152 || rh112.base>TABLE-LIVE*4096 ||
-        !rh112.ticket || lease112.used!=LIVE || !matches112(LIVE) ||
+    if (!rh112.base || rh112.base%2097152 || rh112.base>TABLE-RAM112_PAGES*4096 ||
+        !rh112.ticket || lease112.used!=RAM112_PAGES || !matches112(RAM112_PAGES) ||
         hash112(entries112,FULL)!=lease112.original || !rh112_dma(o->cr3) ||
         !pro112_pinned(rh112.base,rh112.ticket) ||
         wake_pages112[RH112_FLUSH]!=0x101000) return false;
-    for (unsigned i=0;i<8;i++)
+    for (unsigned i=0;i<WORDS112/1024+2;i++)
         if (wake_pages112[RH112_FIRST-1+i]!=0x200000+4*SLOT112+(i*4096)-4096) return false;
     for (unsigned i=SLOT112-1;i<=SLOT112+WORDS112;i++)
         if (entries112[i]!=STOLEN+1) return false;
@@ -137,10 +136,14 @@ static bool rh112_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
 #ifdef SRVROS_PRO112_FLIP
         if (pass && !fp112_pair(r,io)) return false;
 #endif
-        for (unsigned j=0;j<LIVE;j++) {
-            if (!(j%128) && !rh112_guard(r,io)) return false;
-            unsigned k=pass ? LIVE-1-j : j;
-            uint32_t old=entries112[SLOT112+k],entry=(uint32_t)rh112.base+4096*k+1;
+        /* The physical pages are packed. Skip every slot tail in both
+         * directions and revalidate at each surface boundary. */
+        for (unsigned j=0;j<RAM112_PAGES;j++) {
+            if ((!(j%128) || !(j%LIVE)) && !rh112_guard(r,io)) return false;
+            unsigned page=pass ? RAM112_PAGES-1-j : j;
+            unsigned k=journal112(page)-1;
+            if (k>=WORDS112 || k%SLOT112_PAGES>=LIVE) return false;
+            uint32_t old=entries112[SLOT112+k],entry=(uint32_t)rh112.base+4096*page+1;
             if (old!=STOLEN+1 || entry!=lease112.copy[k+1] ||
                 rh112_read(k+1)!=(pass ? entry : old)) return false;
             uint32_t next=pass ? old : entry;
@@ -159,6 +162,9 @@ static void rh112_report(void) {
     unsigned plane_writes=0;
 #ifdef SRVROS_PRO112_FLIP
     plane_writes=fp112.arms;
+#endif
+#ifdef SRVROS_PRO112_DUAL
+    console_printf("pro112-dual: v=1 slots=2 first=81920 second=88064 pages=5175 tail=969 journal=12290\n");
 #endif
     console_printf("pro112-rehearse: v=1 base=%x ticket=%u first=81920 bound=%u restored=%u invalidations=%u checks=%u tables=%u done=%u plane_writes=%u ownership=0\n",
         rh112.base,rh112.ticket,(uint64_t)rh112.bound,(uint64_t)rh112.restored,

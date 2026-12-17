@@ -9,19 +9,27 @@ static const unsigned wake_pages112[]={0xa000,0x130000,0x138000,0x2000,0x12000,0
 #ifdef SRVROS_PRO112_PARK_ONCE
     0x20f000, /* GGTT indices 0x3c00..0x3fff, read only */
 #ifdef SRVROS_PRO112_REHEARSE
-    0x24f000,0x250000,0x251000,0x252000,0x253000,0x254000,0x255000,0x256000,0x101000,
+    0x24f000,0x250000,0x251000,0x252000,0x253000,0x254000,0x255000,0x256000,
+#ifdef SRVROS_PRO112_DUAL
+    0x257000,0x258000,0x259000,0x25a000,0x25b000,0x25c000,
+#endif
+    0x101000,
 #ifdef SRVROS_PRO112_FLIP
     0x200000,0x201000,0x202000,0x203000,0x204000,0x205000, /* firmware PTEs, RO */
 #endif
 #endif
 #endif
 };
+#ifdef SRVROS_PRO112_REHEARSE
+/* One read-only neighbor at each end of the consecutive PTE pages. */
+enum { RH112_FIRST=11, RH112_FLUSH=RH112_FIRST+WORDS112/1024+1 };
+#endif
 static bool wake_writable112(unsigned i) {
 #ifdef SRVROS_PRO112_PARK_ONCE
     if (i==6) return true; /* BCS only */
 #endif
 #ifdef SRVROS_PRO112_REHEARSE
-    if ((i>=11 && i<=16) || i==18) return true;
+    if ((i>=RH112_FIRST && i<RH112_FLUSH-1) || i==RH112_FLUSH) return true;
 #endif
     return i==0;
 }

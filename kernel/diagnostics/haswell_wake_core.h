@@ -78,7 +78,7 @@ enum { HSW_HELD_US=8000000 };
 enum { HSW_HELD_US=6000000 }; /* Includes 300 private and 3 restored frames. */
 #else
 #ifdef SRVROS_PRO112_REHEARSE
-enum { HSW_HELD_US=200000 }; /* 5,175 entries twice plus readback and guards. */
+enum { HSW_HELD_US=200000 }; /* Up to 10,350 entries twice plus readback and guards. */
 #else
 enum { HSW_HELD_US=10000 };
 #endif

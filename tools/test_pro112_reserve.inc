@@ -113,7 +113,7 @@ static void test_display_reservation(void) {
     assert(pro112_hold_finish(true) && failed_sample && !pattern_written);
     assert(pattern_compare(data,true)==PATTERN_WORDS && free_count==before);
     assert(pattern_fixture[0]==guard && pattern_fixture[PATTERN_WORDS+1]==guard);
-#ifdef SRVROS_PRO112_PAIR
+#if defined(SRVROS_PRO112_PAIR) || defined(SRVROS_PRO112_DUAL)
     assert(pro112_reservation_trial(base) && !pro112_shadow_memory() && !shadow_mode);
     data[PATTERN_WORDS-1]^=1;
     pro112_hold_check(true);
@@ -150,6 +150,9 @@ static void test_display_reservation(void) {
     assert(card_pixel112(2879,1799)==0xffffff && card_pixel112(180,1180)==0xff414b);
 #endif
     assert(!pro112_pin_flush(base,desktop_ticket.generation+1));
+    data[PATTERN_WORDS-1]^=1;
+    assert(!pro112_pin_flush(base,desktop_ticket.generation) && !retain112);
+    data[PATTERN_WORDS-1]^=1;
     data[1]^=1;
     assert(!pro112_pin_flush(base,desktop_ticket.generation));
     data[1]^=1;

@@ -52,7 +52,7 @@ def qualification(path):
     volume = host.volume_id(receipt["workspace_uuid"])
     require(boot.RELEASE_RE.fullmatch(release) and manifest["release"] == release and
             manifest["config_version"] in {f"ram-usb-v1-retina{profile}-desktop-{volume}"
-                                           for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair")}, "Wrong recipe, volume or release")
+                                           for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair", "-pro112-dual")}, "Wrong recipe, volume or release")
     require(set(manifest["sha256"]) == set(boot.FILES) and
             all(re.fullmatch(r"[0-9a-f]{64}", h) for h in manifest["sha256"].values()), "Invalid payload hashes")
     inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}

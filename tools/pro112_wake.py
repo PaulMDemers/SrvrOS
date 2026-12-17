@@ -72,25 +72,33 @@ def flip_result(row):
                 coverage_pages=5303, restored=True)
 
 
-def rehearsal_result(row, base, ticket, writes=0):
+DUAL = 'pro112-dual: v=1 slots=2 first=81920 second=88064 pages=5175 tail=969 journal=12290'
+
+
+def rehearsal_result(row, base, ticket, writes=0, *, dual=False):
+    pages = 10350 if dual else 5175
     require(ticket > 0 and row == (
-        f'pro112-rehearse: v=1 base={base:#018x} ticket={ticket} first=81920 bound=5175 restored=5175 '
+        f'pro112-rehearse: v=1 base={base:#018x} ticket={ticket} first=81920 bound={pages} restored={pages} '
         f'invalidations=2 checks=3 tables=2 done=1 plane_writes={writes} ownership=0'), 'GGTT rehearsal')
-    return dict(base=hex(base), slot='0x14000000', bound=5175, restored=5175, invalidations=2,
+    result = dict(base=hex(base), slot='0x14000000', bound=pages, restored=pages, invalidations=2,
                 table_comparisons=2, plane_writes=writes, retained_until_reset=True)
+    if dual:
+        result.update(second_slot='0x15800000', journal_words=12290)
+    return result
 
 
-def observation(boot, final, *, park=False, rehearse=False, flip=False):
+def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=False):
     def records(text):
-        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse', 'pro112-flip'))]
+        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse', 'pro112-flip', 'pro112-dual'))]
     rows = records(boot)
     require(not flip or rehearse, 'flip requires binding')
+    require(not dual or (rehearse and not flip), 'dual requires off-screen binding')
     extended = park or rows[:1] == [BCS_HEADER]
     offsets = BCS_OFFSETS if extended else OFFSETS
     header = PARK_HEADER if park else BCS_HEADER if extended else HEADER
     if rehearse:
         require(park and len(rows) > 3, 'missing park or rehearsal')
-        pages = 25 if flip else 19
+        pages = 25 if flip or dual else 19
         header = header.replace('mapped=10 retired=10', f'mapped={pages} retired={pages}')
     require(rows == records(final), 'snapshot mismatch')
     if extended:
@@ -100,10 +108,12 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False):
         require(len(rows) > 1, 'missing park receipt')
         disabled = park_result(rows.pop(1))
     if rehearse:
-        _, base = reconstruct(boot)
+        table, base = reconstruct(boot, pages=10350 if dual else 5175)
         bind, = [x for x in boot.splitlines() if x.startswith('pro112-bind: ')]
         ticket = int(dict(field.split('=') for field in bind.split()[1:])['ticket'])
-        rehearsal = rehearsal_result(rows.pop(1), base, ticket, 2 if flip else 0)
+        if dual:
+            require(len(rows)>1 and rows.pop(1)==DUAL, 'dual geometry')
+        rehearsal = rehearsal_result(rows.pop(1), base, ticket, 2 if flip else 0, dual=dual)
     if flip:
         require(len(rows)>1, 'missing flip')
         display = flip_result(rows.pop(1))
@@ -142,7 +152,7 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False):
     bcs.update(idle_bit=bool(values[17] & 512), stop_bit=bool(values[17] & 256))
     if extended:
         bcs.update(blitter_profile(values))
-        backing(reconstruct(boot)[0])
+        backing(table if rehearse else reconstruct(boot)[0])
     result = dict(elapsed_us=end-start, acquire_polls=on, release_polls=off, first=[req, ack],
                 thread=hex(thread), released=True, rings=rings, arbitration=hex(values[16]),
                 blitter=bcs, engine_writes=int(park), hardware_ownership=False)
@@ -161,14 +171,16 @@ def verify(folder):
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
     flip = cmd.endswith(' srvros.pro112-flip=once')
-    rehearse = flip or cmd.endswith(' srvros.pro112-rehearse=once')
+    dual = cmd.endswith(' srvros.pro112-dual=once')
+    rehearse = dual or flip or cmd.endswith(' srvros.pro112-rehearse=once')
     park = rehearse or cmd.endswith(' srvros.pro112-park=once')
     recipe = RECIPE.replace('pro112-wake', 'pro112-park') if park else RECIPE
     if rehearse:
-        recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', 'pro112-flip' if flip else 'pro112-rehearse')
+        option = 'pro112-dual' if dual else 'pro112-flip' if flip else 'pro112-rehearse'
+        recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', option)
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
-    return dict(session=profile['session'], wake=observation(boot, final, park=park, rehearse=rehearse, flip=flip))
+    return dict(session=profile['session'], wake=observation(boot, final, park=park, rehearse=rehearse, flip=flip, dual=dual))
 
 
 def compare(folder, prior):

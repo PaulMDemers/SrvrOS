@@ -38,7 +38,7 @@ def verify(boot, exit_log, *, automatic=False, retained=False, pair=False):
 
     surfaces = 2 if pair else 1
     pages = surfaces*PAGES
-    require(not pair or (automatic and not retained), 'pair profile')
+    require(not pair or automatic, 'pair profile')
     proof = plan(boot, surfaces=surfaces)
     if pair:
         require(int(row('hold')['before'])-int(row('hold')['during']) == pages, 'pair reservation')
@@ -64,7 +64,7 @@ def verify(boot, exit_log, *, automatic=False, retained=False, pair=False):
     require(order == sorted(order), 'lease order')
     if retained:
         require(automatic and 'pro112-release:' not in exit_log and
-                row('retain') == dict(base=f'{base:#018x}', pages=str(PAGES), intact='1',
+                row('retain') == dict(base=f'{base:#018x}', pages=str(pages), intact='1',
                                       released='0', until_reset='1'), 'pin retention')
         return proof
     require('pro112-retain:' not in exit_log, 'unexpected retention')
