@@ -399,6 +399,7 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
     fs_scope_leave(&scope);
     return ok;
 }
+#define VOLUME_STREAM_WRITES
 #include "read_stream.inc"
 static void release(const struct vfs_node *node,const uint8_t *data) {
     (void)node;kfree((void *)data);

@@ -108,15 +108,33 @@ def main():
 
         run_guest("qemu-system-x86_64", iso, devices, [
             ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("run /ext4-links append", "volume stream append PASS"),
             ("run /ext4-links write", "ext4 libc mutations PASS"),
             ("unmount /vol", b""),
             ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/stream.bin", b"first second\r\n"),
             ("cat /vol/indir/alias", b"hello\r\n"),
             ("cat /vol/short", "cat: not found"),
             ("unmount /vol", b""),
         ], out/"link-write.log")
         clean(disk)
         print("ext4 guest indexed edits, symlink creation, rename and unlink PASS", flush=True)
+
+        disk.unlink()
+        with disk.open("xb") as f:
+            f.truncate(16*1024*1024)
+        subprocess.run(["mkfs.fat", "-F", "16", disk], check=True)
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount -w fat16 usb0 /vol", "type=fat16 mode=rw"),
+            ("run /ext4-links append", "volume stream append PASS"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=fat16 mode=ro"),
+            ("cat /vol/stream.bin", b"first second\r\n"),
+            ("unmount /vol", b""),
+        ], out/"fat-append.log")
+        subprocess.run(["fsck.fat", "-n", disk], check=True)
+        assert subprocess.check_output(["mtype", "-i", disk, "::stream.bin"]) == b"first second"
+        print("fat16 guest stream append and remount PASS", flush=True)
 
         disk.unlink()
         optical = Path(tmp)/"optical"

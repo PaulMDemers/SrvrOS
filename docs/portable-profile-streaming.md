@@ -108,19 +108,23 @@ successful exec and all process retirement paths close it, while failed exec
 retains it. Tokens never repeat during a boot; exhaustion refuses rather than
 wrapping. Reserve a free global slot and one of at most 65 process slots before
 exclusive output creation; at most 256 handles exist globally. Kernel resources
-are tied to a stable exFAT inode/mount/file slot and retain no payload snapshot.
+are tied to a driver lease and retain no payload snapshot.
 
 The version-1 fixed request is 80 bytes: uint32 version, size, operation, flags;
 uint64 handle, path pointer, buffer pointer, length, offset, mode, reserved[2].
 Flags and reserved fields are zero. Operations are OPEN_READ, CREATE_APPEND,
-PREAD, APPEND, STAT, SYNC and CLOSE. Open-read admits only regular, single-link
-exFAT data files, and create-append admits only an exclusively new regular file
+PREAD, APPEND, STAT, SYNC and CLOSE. The exFAT reader admits only regular, single-link
+data files. Create-append admits only an exclusively new regular file
 with the caller's existing creation mode/umask. Internal filesystem metadata
 paths are unsupported. Reads use an explicit offset; writes append only. Each
 transfer is at most 65536 bytes, including bounded kernel copy and backend data
 bounce buffers. STAT uses the existing fixed-width srv_stat shape without
 reading payload. Other unused request fields must be zero. Unknown operations,
 versions, sizes, flags and pointer/length combinations refuse before mutation.
+
+See [filesystem drivers](filesystem-drivers.md) for FAT and ext streams,
+ISO 9660 reads, per-format permissions and file-size limits. The profile
+qualification results below describe the exFAT backend.
 
 The manager and syscall bridge own process lifetime, token/quota validation,
 namespace/user copies and existing file-size resource-limit semantics. The
