@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import unittest
 
+from pro121_exclusion import routes
 from hardware_boot import limine_config
 from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline, pro121_guards, pro121_blitter, pro121_initialization
 
@@ -14,17 +15,28 @@ class ProCompletion(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
         cfg = limine_config('a'*16, 'ram-usb-v1-pro121-wake-desktop-8adf57e0')
         cmd = cfg.split('cmdline: ')[1].splitlines()[0]
-        for case in range(18):
+        for case in range(21):
             with self.subTest(case=case):
                 text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
                                                text=True, env=dict(os.environ, PRO121_REPORT='1'))
                 self.assertEqual(text.count('pro121-port: bcs_sealed=1 firmware_excluded=0 peers_excluded=0 grant=0'), 1)
+                if case >= 18:
+                    with self.assertRaises(ValueError):
+                        routes(text, {}, {})
+                    continue
                 if case in (16,17):
                     wake=pro121_wake(text)
                     completion=pro121_retirement(text,wake)
                     trace=pro121_timeline(text,wake,completion)
                     guards=pro121_guards(text,wake,trace)
                     bcs=pro121_blitter(text,wake,guards,trace)
+                    observation = routes(text, wake, bcs)
+                    self.assertFalse(observation['ownership_verified'] or observation['retirement_allowed'])
+                    self.assertEqual(observation['changed'], ['parm_nonzero','parm_changed'] if case==17 else [])
+                    for old, new in [('phase=2 begin=', 'phase=1 begin='), ('subsystem=013f106b','subsystem=011b106b'),
+                                     ('ownership=0','ownership=1'), ('acpi=128','acpi=0'), ('wake_begin=', 'wake_begin=9')]:
+                        with self.assertRaises(ValueError):
+                            routes(text.replace(old,new), wake, bcs)
                     policy=pro121_initialization(text,wake,completion,bcs,require_port=True)
                     self.assertTrue(policy['bcs_software_sealed'])
                     self.assertFalse(policy['firmware_excluded'] or policy['peers_excluded'])

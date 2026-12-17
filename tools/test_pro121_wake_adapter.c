@@ -24,7 +24,9 @@ static uint64_t now(void *ctx) {
     return ++clock_us;
 }
 static bool p121_irq_off(void){return true;}
-struct backing {struct {uint64_t cr3;} common;};
+#include <srvros/pci.h>
+#include "../kernel/src/arch/x86_64/io.h"
+struct backing {struct {uint64_t cr3; const struct pci_device *pch,*gpu;} common;};
 struct pro121_gt {
     struct backing *a;
     struct display_access_token token;
@@ -53,7 +55,43 @@ static void mock_printf(const char *fmt,...) {
 #define console_printf mock_printf
 volatile struct limine_bootloader_info_request bootloader_info_request;
 volatile struct limine_executable_cmdline_request executable_cmdline_request;
-#define pci_read_config32(gpu,reg) ((reg)==0xa4?0x03060013u:fault_case==13?256u:0u)
+static const struct pci_device config[]={{.device=0},{.device=3},{.device=31},{.device=2}};
+static unsigned smi_reads;
+uint64_t pci_device_count(void){return 4;}
+const struct pci_device *pci_device_at(uint64_t i){return &config[i];}
+uint32_t pci_read_config32(const struct pci_device *p,uint8_t reg) {
+    if(p==config && !reg)return 0x16048086;
+    if(p==config+1) {
+        if(!reg)return 0x160c8086;
+        if(reg==8)return 0x04030009;
+        if(reg==0x2c)return fault_case==18?0x011b106b:0x013f106b;
+        if(reg==0x10)return 0xc1810004;
+        if(reg==0x14)return 0;
+    }
+    if(p==config+2 && !reg)return 0x9cc38086;
+    if(p==config+2 && reg==0x40)return fault_case==20?0x1800:0x1801;
+    if(p==config+3 && reg==0xe8)return 0x8000;
+    if(p==config+3 && reg==0xa4)return 0x03060013;
+    assert(p==config+3 && reg==0xa8);
+    return fault_case==13?256:0;
+}
+uint16_t pci_read_config16(const struct pci_device *p,uint8_t reg) {
+    if(p==config+1 && reg==4)return 6;
+    assert(p==config+2 && reg==0xa0);
+    return 0;
+}
+uint8_t pci_read_config8(const struct pci_device *p,uint8_t reg) {
+    if(p==config && reg==0x54)return 32;
+    assert(p==config+2 && reg==0x44);
+    return 128;
+}
+static uint32_t mock_inl(uint16_t port) {
+    assert(port==0x1830+(smi_reads%2)*4);
+    smi_reads++;
+    if(fault_case==17 && smi_reads==3)pages[1][0x204/4]=1;
+    return fault_case==19 && smi_reads==4?UINT32_MAX:0;
+}
+#define inl mock_inl
 #define SRVROS_PRO121_TIMELINE
 #include "../kernel/src/drivers/pro121_wake.inc"
 _Static_assert(P121_SA_STATUS==INTEL_GGTT_INVALIDATE_REGISTER,"wrong System Agent offset");
@@ -136,7 +174,7 @@ int main(int argc,char **argv) {
     struct limine_bootloader_info_response b={.name="Limine",.version="11.4.1"};
     struct limine_firmware_type_response efi={.firmware_type=LIMINE_FIRMWARE_TYPE_EFI64};
     executable_cmdline_request.response=&cmd;bootloader_info_request.response=&b;p121_efi.response=&efi;
-    struct backing a={.common.cr3=1};
+    struct backing a={.common={.cr3=1,.pch=config+2,.gpu=config+3}};
     struct pro121_gt g={.a=&a,.asls=0x400000,.swsci=0x8000,.view=2,.retired=6,.nvs=true};
     struct intel_gt_preflight_result gt={.status=GTP_OBSERVED,.maps=4};
     struct intel_fw_result fw={.status=IFW_OBSERVED,.maps=2};
@@ -184,6 +222,14 @@ int main(int argc,char **argv) {
     assert(display_access_acquire(123,&g.token));
     p121_run_wake(&w,&gt);
     p121_report_wake(&w);
+    if(fault_case>=18) {
+        assert(!g.uncertain && w.maps==16 && w.retired==16);
+        if(fault_case==19)assert(w.routes==1 && w.released && w.lease.writes==3);
+        else assert(!w.routes && !w.lease.writes && !smi_reads);
+        assert(display_access_release(&g.token,true));
+        return 0;
+    }
+    if(fault_case==16 || fault_case==17)assert(w.routes==3 && smi_reads==6);
     assert(intel_bdw_bcs_port_sealed() && !intel_bdw_bcs_port_claim(&w));
     assert(!intel_bdw_bcs_port_release(&p121_ring) && !intel_bdw_bcs_port_lend(&p121_ring,&w));
     assert(p121_ring_held());

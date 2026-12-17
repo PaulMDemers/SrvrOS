@@ -29,6 +29,11 @@ struct p121_wake {
     uint32_t packet[2][P121_PACKET_WORDS];
     unsigned packets;
 #ifdef SRVROS_PRO121_TIMELINE
+    unsigned routes;
+    struct p121_route {
+        uint64_t begin,end;
+        uint32_t cmd,bar,high,aude,acpi,pmcon,enable,status,swsci,active,parm,delay;
+    } route[3];
     struct p121_stamp {uint64_t start,end;uint32_t word[5];} timeline[6];
     struct p121_stamp guard_sample[10];
     uint64_t awake_us,extra_us[10];
@@ -131,6 +136,7 @@ static enum intel_gt_write p121_store(void *ctx,uint32_t reg,uint32_t value) {
 }
 static void p121_pause(void *p) {(void)p;__asm__ volatile("pause":::"memory");}
 #ifdef SRVROS_PRO121_TIMELINE
+#include "pro121_routes.inc"
 /* Called only at verified wake/check boundaries. Capture the same BCS
  * register group as the census. Never follow the ring start address. */
 static bool p121_bcs(struct p121_wake *w,unsigned point,uint32_t *census) {
@@ -223,6 +229,9 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     w->phase=4;
     while(w->maps<P_COUNT)if(!p121_map_next(w))goto out;
     w->phase=5;
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!p121_route_sample(w,0))goto out;
+#endif
     if(!p121_held(w) || !intel_gt_access_open(&w->lease,&g->token,w->grants,
         (struct intel_gt_io){w,p121_held,p121_read_wake,p121_store,now,p121_pause,NULL}))goto out;
     w->phase=6;
@@ -239,7 +248,8 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
             p121_quiet(w);
             if(w->quiet_complete) {
                 w->guard_complete=p121_guard_series(w,1);
-                if(w->guard_complete && !p121_bcs(w,4,NULL))goto release;
+                if(w->guard_complete && p121_bcs(w,4,NULL))
+                    (void)p121_route_sample(w,1);
             }
 #endif
         }
@@ -252,6 +262,9 @@ release:
        !(p121_load(P_REQ,INTEL_GT_REQUEST)&65535) && !p121_load(P_ACK,INTEL_GT_ACK)) {
         w->released=true;
         w->phase=8;
+#ifdef SRVROS_PRO121_TIMELINE
+        if(w->routes==2)(void)p121_route_sample(w,2);
+#endif
     }
 out:
     if(w->lease.pinned || (w->lease.writes && !w->released))g->uncertain=true;
@@ -266,6 +279,9 @@ out:
         (uint64_t)w->phase,(uint64_t)w->lease.reason,(uint64_t)w->lease.writes);
 }
 static void p121_report_wake(const struct p121_wake *w) {
+#ifdef SRVROS_PRO121_TIMELINE
+    p121_route_report(w);
+#endif
     const struct intel_engine_census *c=&w->engines;
     console_printf("pro121-wake: phase=%u maps=%u retired=%u writes=%u reason=%u released=%u mapping_writes=0\n",
         (uint64_t)w->phase,(uint64_t)w->maps,(uint64_t)w->retired,(uint64_t)w->lease.writes,

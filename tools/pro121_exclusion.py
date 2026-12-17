@@ -57,7 +57,44 @@ def receipt(folder, release):
     return text
 
 
-def audit(folder, release):
+def routes(text, wake, bcs):
+    """Validate wake-relative timing and retain differences as evidence."""
+    lines = [s for s in text.splitlines() if s.startswith('pro121-route:')]
+    if len(lines) != 4:
+        raise ValueError('incomplete Pro firmware routing report')
+    header = re.fullmatch(r'pro121-route: samples=3 released=1 wake_begin=(\d+) wake_end=(\d+) '
+                          r'writes=0 ownership=0 retirement=0', lines[0])
+    if not header:
+        raise ValueError('invalid Pro route summary')
+    start, stop = map(int, header.groups())
+    if not start or stop-start != wake['elapsed_us']:
+        raise ValueError('route and wake intervals disagree')
+    fields = 'cmd bar_assigned bar_changed aude acpi pmcon smi_en smi_sts swsci active parm_nonzero parm_changed delay'.split()
+    limits = [65534, 1, 1, 254, 254, 65534, 0xfffffffe, 0xfffffffe, 0xffffffff, 63, 1, 1, 0xffffffff]
+    samples = []
+    for i, line in enumerate(lines[1:]):
+        match = re.fullmatch(fr'pro121-route: phase={i} begin=(\d+) end=(\d+) hdau=160c8086 subsystem=013f106b'
+                             + ''.join(fr' {k}=(\d+)' for k in fields), line)
+        if not match:
+            raise ValueError('unexpected Pro display audio sample')
+        begin, end, *values = map(int, match.groups())
+        if (not begin or not 0 <= end-begin <= 1000 or
+                (i == 0 and end > start) or (i == 2 and begin < stop) or
+                (i == 1 and not start+bcs['samples'][-1]['end_us'] <= begin <= end <= stop)):
+            raise ValueError('misplaced Pro route sample')
+        row = dict(zip(fields, values))
+        if (any(x > limit for x, limit in zip(values, limits)) or not row['acpi'] & 128 or
+                (not i and (row['bar_changed'] or row['parm_changed'])) or
+                (i and not row['parm_changed'] and row['parm_nonzero'] != samples[0]['parm_nonzero'])):
+            raise ValueError('invalid Pro route fields')
+        row.update(begin_us=begin-start, end_us=end-start, audio_enabled=bool(row['aude'] & 32),
+                   bus_master=bool(row['cmd'] & 4), gsse=bool(row['swsci'] & 1))
+        samples.append(row)
+    return dict(samples=samples, changed=[k for k in fields if any(s[k] != samples[0][k] for s in samples)],
+                ownership_verified=False, retirement_allowed=False)
+
+
+def audit(folder, release, require_routes=False):
     text = receipt(folder, release)
     verify_exit(text)
     if tuple(p for line in text.splitlines() for p in ORDER if line.startswith(p)) != ORDER:
@@ -68,7 +105,10 @@ def audit(folder, release):
         raise ValueError('unexpected seal on historical release')
     gt = report['gt_observation']
     traffic = report['traffic_observation']
-    return dict(session=folder.name, release=release, state=init['state'],
+    route = None
+    if require_routes or 'pro121-route:' in text:
+        route = routes(text, report['wake'], report['blitter_sequence'])
+    return dict(routes=route, session=folder.name, release=release, state=init['state'],
                 software_sealed=init.get('bcs_software_sealed', False),
                 sampled_fields=gt['sampled_fields'], nonzero_fields=gt['nonzero_fields'],
                 swsci=gt['swsci_low16'], widi_open=[s['widi_open'] for s in traffic['samples']],
@@ -80,9 +120,10 @@ def audit(folder, release):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--require-routes', action='store_true')
     parser.add_argument('--release', required=True)
     parser.add_argument('sessions', type=Path, nargs='+')
     args = parser.parse_args()
     if len({p.name for p in args.sessions}) != len(args.sessions):
         parser.error('duplicate session')
-    print(json.dumps([audit(p, args.release) for p in args.sessions], indent=2))
+    print(json.dumps([audit(p, args.release, args.require_routes) for p in args.sessions], indent=2))

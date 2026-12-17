@@ -2870,3 +2870,30 @@ of earlier peer writes must be established independently. Matching
 bookends cannot supply the live ownership required by
 `intel_bdw_boot_drain.h`. Leave native retirement, invalidation and
 mapping writes disabled.
+
+#### Pro-only wake route trial
+
+Scope limited to the dedicated Pro automatic observer and offline
+exclusion replay. Reuse the existing read-only OpRegion view and
+Pro PCI inventory. No sibling dependencies, shared driver changes,
+new mappings, submission, retirement or ownership grants.
+
+The three samples bracket GT access, with the middle sample after
+the final BCS read and before release. The observer checks HDAU PCI
+identity and subsystem, command and BAR assignment/change, host AUDE,
+PCH ACPI control and PMCON, SMI enable/status under validated PMBASE
+decode, GPU SWSCI and the six OpRegion status words. PARM is compared
+privately with the first sample. Only its nonzero and change flags are
+logged. DSLP is sampled at 0x208. No HDAU MMIO, commands, status
+acknowledgements or AML evaluation. A failed first sample skips wake.
+A later failure leaves the existing release path intact. Sampled SMI
+status may be sticky and gives no attribution to a firmware handler.
+
+Use `tools/pro121_exclusion.py --require-routes` with the release and
+collected session to require all three samples and cross-check their
+times with wake duration and the last BCS read. This measures changes
+visible at the sample points. HDAU engine ownership, GNVS ASLB and
+GSMI, intervening SMM work and peer isolation remain unresolved.
+Synthetic tests exercise both queue states, mailbox activity, wrong
+subsystem, invalid PMBASE and failed in-wake observation. Physical
+acceptance pending.
