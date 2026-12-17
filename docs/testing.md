@@ -2591,7 +2591,7 @@ and fragment bits, the primary channel and the 12-bit starting sequence.
 Allow the next sequence or a position within the previous negotiated
 window, relative to the most recent sealed data descriptor. Recheck the
 offset and descriptor before moving the producer. Allow at most 16 per
-connection, one outstanding at a time. These requests have separate
+connection, one published at a time. These requests have separate
 counts from the handshake BAR and peer-initiated receive setup.
 
 Run `make test-air72-bcm4360`. The host injects requests after protected
@@ -2636,6 +2636,35 @@ closure, all eight files and Ubuntu radio recovery. Q35 exercises the
 board refusal and recovery routes. The physical Air is required for
 the actual scheduled radio transfer. The dedicated image still limits
 the controller to two connections and the selected WPA2 peer.
+
+#### Air BCM4360 overlapping Block Ack requests
+
+Release `b38230ae73ee5f86` completed a valid data-phase Block Ack
+Request and then refused a second 148-byte proposal before recording
+the first release. The `data_chain` image repeats the
+[controller test](#air-bcm4360-radio-controller). A TX status callback
+may propose one successor after hardware completion. Hold the producer.
+If the prior packet still belongs to STA, validate the successor's frame
+and remember its proposed tail without clearing a reused ring slot.
+After service returns, require all published descriptors completed,
+unmapped and freed. Count releases before allowing the next publication.
+Recheck the producer, descriptor, peer, sequence window and channel.
+The existing per-connection cap of 16 requests still applies.
+
+Run `make test-air72-bcm4360`. Both host ring sizes now exercise a
+three-request sequence at data send 402 and a two-request sequence at
+1,030. Check both nested callbacks and requests made after packet free
+in the same service turn. Cover a changed tail, missing unmap or free,
+timer entry, second resume, and a malformed successor during DNS. The
+last case must fail without publishing the bad frame or leaking packets.
+
+On the Air require `first_chain` and `data_chain` before their respective
+sync records. Each must have `parked=0`. The chain count is the number
+of BAR successors seen before accounting for the previous BAR release.
+The deferred count includes BARs offered during a data packet release.
+Neither counter is required to rise on a clean link. Zero leaves the
+corresponding overlap unverified on hardware. Require the same eight
+files, 1,040 gateway replies, queue wrap, reconnect and clean teardown.
 
 ### USB hot-plug and Files
 

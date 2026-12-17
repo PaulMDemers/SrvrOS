@@ -55,6 +55,27 @@ static bool seal_descriptor(unsigned seq) {
 
 static void *data_iface;
 static bool pump_abandoned;
+/* Only the published prefix can retire here. A successor may already
+ * be mapped and queued, but it has no hardware producer yet. */
+static bool retire_data_prefix(struct sta_link *l) {
+    if(l->finished!=l->published || l->freed!=l->published ||
+       bus->hold->unmaps!=l->published)return false;
+    l->data_released=l->data_tx;
+    l->rxba_released=l->rxba_sent;
+    l->sync_released=l->sync_sent;
+    return true;
+}
+
+static bool resume_bar(struct sta_link *l) {
+    if(servicing || !l->sync_parked || l->sync_seq!=l->queued || l->queued!=l->published+1 ||
+       !data_bar_window(l) || !link_tx_queue(l,l->queued) || held_count()!=1 ||
+       l->freed!=l->published || bus->hold->unmaps!=l->published ||
+       !tx_producer(l,l->sync_tail,false))return false;
+    l->sync_parked=false;
+    l->sync_tail=0;
+    return true;
+}
+
 static bool pump_once(volatile uint32_t *d) {
     struct sta_link *l=bus->link;
     struct sta_data *a=&bus->proof->data;
@@ -73,16 +94,13 @@ static bool pump_once(volatile uint32_t *d) {
         a->tx_size=0;
     }
     if(!link_service(d) || l->blocked_stage || l->peer_exit || l->repeat_m3 || result->refused)return false;
+    bool retired=retire_data_prefix(l);
     if(l->queued!=l->published) {
+        if(!retired || (l->sync_parked && !resume_bar(l)))return false;
         if(!((l->rxba_seq==l->queued && rxba_window(l)) ||
              (l->sync_seq==l->queued && data_bar_window(l))) ||
            !link_publish(d,data_iface) || l->blocked_stage ||
            l->rxba_sent!=l->rxba_mapped || l->sync_sent!=l->sync_mapped)return false;
-    }
-    if(l->freed==l->published && bus->hold->unmaps==l->published) {
-        l->data_released=l->data_tx;
-        l->rxba_released=l->rxba_sent;
-        l->sync_released=l->sync_sent;
     }
     return bus->delay(100);
 }

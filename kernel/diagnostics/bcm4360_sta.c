@@ -425,7 +425,14 @@ static bool data_bar_window(const struct sta_link *l) {
     return control_window(l) && l->data_tx && l->m4_kind==0x88 &&
         l->ba_sent==1 && l->ba_tid==l->m2_tid && l->ba_reply==5 &&
         l->ba_accepted && l->ba_accepted<=l->ba_window && l->bar_sent==1 &&
-        l->bar_released && l->sync_sent<STA_DATA_BAR_MAX && l->sync_sent==l->sync_released;
+        l->bar_released && l->sync_sent<STA_DATA_BAR_MAX &&
+        (l->sync_sent==l->sync_released ||
+         /* STA may offer one successor from the preceding BAR's TX
+          * completion. Only the callback can hold it. Outside service
+          * the prior release must already have been accounted for. */
+         (servicing && !firing && l->sync_sent==l->sync_released+1 &&
+          ((l->sync_mapped==l->sync_sent && l->sync_seq==l->published) ||
+           (l->sync_mapped==l->sync_sent+1 && l->sync_seq==l->published+1))));
 }
 
 /* No DMA address may point outside a live packet's own data area. The
@@ -482,6 +489,7 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
         }
         b->tx_sequence=++bus->hold->maps;
         if(sync) {
+            if(bus->link->sync_sent!=bus->link->sync_released)bus->link->sync_chained++;
             bus->link->sync_mapped++;
             bus->link->sync_seq=b->tx_sequence;
             bus->link->sync_check=0;

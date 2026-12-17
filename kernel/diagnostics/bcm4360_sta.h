@@ -67,6 +67,8 @@ struct sta_link {
     bool bar_released;
     unsigned data_sequence,sync_seq,sync_check,sync_fifo,sync_kind,sync_lag;
     unsigned sync_mapped,sync_sent,sync_released;
+    unsigned sync_chained,sync_deferred,sync_tail;
+    bool sync_parked;
     /* Inbound ADDBA and the corresponding STA response are independent
      * of our outbound ADDBA/M2 pair. A request expires at callback exit. */
     unsigned rxba_seen,rxba_valid,rxba_mapped,rxba_check,rxba_sent,rxba_released;

@@ -428,6 +428,8 @@ static void lease_network(struct sta_data *a) {
 }
 
 static void lease_report(const struct sta_link *l) {
+    console_printf("air-bcm4360: data_chain=%u deferred=%u parked=%u\n",
+        (uint64_t)l->sync_chained,(uint64_t)l->sync_deferred,(uint64_t)l->sync_parked);
     console_printf("air-bcm4360: data_sync=%u mapped=%u released=%u check=%u fifo=%u lag=%u kind=%x\n",
         (uint64_t)l->sync_sent,(uint64_t)l->sync_mapped,(uint64_t)l->sync_released,(uint64_t)l->sync_check,
         (uint64_t)l->sync_fifo,(uint64_t)l->sync_lag,(uint64_t)l->sync_kind);

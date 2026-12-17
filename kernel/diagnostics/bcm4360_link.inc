@@ -317,6 +317,11 @@ static bool link_tx_queue(const struct sta_link *l,unsigned seq) {
     return l->queue==3;
 }
 
+static struct buffer *link_buffer(unsigned seq) {
+    for(unsigned i=0;i<MAX_BUFFERS;i++)if(buffers[i].tx_sequence==seq)return &buffers[i];
+    return NULL;
+}
+
 static bool link_frame(unsigned seq) {
     struct sta_link *l=bus->link;
     const struct sta_scan *s=bus->scan;
@@ -337,8 +342,7 @@ static bool link_frame(unsigned seq) {
        !s->policy_verified || s->policy_restored || !s->live_peer || !bus->probe->matching ||
        s->tx_paused || s->tx_min_bytes<room || !inside(base,bus->physical,bus->capacity,room))return false;
     l->check=2;
-    struct buffer *b=NULL;
-    for(unsigned i=0;i<MAX_BUFFERS;i++)if(buffers[i].tx_sequence==seq)b=&buffers[i];
+    struct buffer *b=link_buffer(seq);
     bool sync=l->data_mode && !l->sending && seq==l->sync_seq;
     bool bar=sync || bar_window(l);
     if(!b || b->direction!=1 || !b->pkt || b->pkt->next ||
@@ -429,6 +433,24 @@ static bool tx_producer(struct sta_link *l,unsigned value,bool second) {
     return true;
 }
 
+/* A nested TX completion can still own its packet. Capture the new
+ * request without touching even the following slot of a reused ring.
+ * The pump must retire the predecessor and run the full producer,
+ * descriptor and channel checks after service returns. */
+static bool park_bar(struct sta_link *l,unsigned value) {
+    struct buffer *b=link_buffer(l->queued);
+    if(!servicing || firing || l->sync_parked || l->freed+1!=l->published ||
+       bus->hold->unmaps<l->freed || bus->hold->unmaps>l->published ||
+       bus->hold->maps!=l->queued || bus->hold->requests!=l->queued ||
+       !b || !b->pkt || b->pkt->next || b->direction!=1 || b->mapping.length!=STA_BAR_BYTES ||
+       !inside(b->mapping.pa,bus->physical,bus->capacity,STA_BAR_BYTES))return false;
+    l->sync_parked=true;
+    l->sync_tail=value;
+    l->sync_deferred++;
+    l->check=5;
+    return data_bar(bus->pool+(b->mapping.pa-bus->physical)+128,l->queued);
+}
+
 static bool link_queue(unsigned off,unsigned width,unsigned value) {
     struct sta_link *l=bus->link;
     l->check=0;
@@ -438,10 +460,11 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     l->queue=(off-0x204)/64;
     if(l->data_mode && !l->sending && l->sync_seq==l->queued+1)l->sync_fifo=l->queue;
     if(l->data_mode && !l->sending && l->rxba_seq==l->queued+1)l->rxba_fifo=l->queue;
-    if(!link_tx_queue(l,l->queued+1) ||
-       !live_queue((void *)bus->regs) || !tx_producer(l,value,second))return false;
+    if(!link_tx_queue(l,l->queued+1) || !live_queue((void *)bus->regs))return false;
+    bool park=l->data_mode && !l->sending && l->sync_seq==l->queued+1 && l->freed!=l->published;
+    if(!park && !tx_producer(l,value,second))return false;
     l->queued++;
-    if(link_frame(l->queued))return true;
+    if(park?park_bar(l,value):link_frame(l->queued))return true;
     /* A rejected frame on an intact, idle queue can stay held while
      * STA cancels. A queue or mapping failure still ends service now. */
     if(l->check!=5 || (bus->hold->phase!=2 && bus->hold->phase!=3))return false;
@@ -576,7 +599,7 @@ static bool link_commit(volatile uint32_t *d) {
 
 static bool link_publish(volatile uint32_t *d,void *iface) {
     struct sta_link *l=bus->link;
-    if(l->queued!=l->published+1 || !link_validate(d,iface,l->queued))return false;
+    if(l->sync_parked || l->queued!=l->published+1 || !link_validate(d,iface,l->queued))return false;
     if(l->blocked_stage)return true;
     if(l->sending && l->kind==0xd0)return false;
     return link_commit(d);
