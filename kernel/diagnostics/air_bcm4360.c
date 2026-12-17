@@ -541,10 +541,10 @@ static void validate_transfer(bool first) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
-                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->rxba_sent &&
+                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->sync_sent+l->rxba_sent &&
                     l->queued==total && l->published==total && l->finished==total && l->freed==total &&
                     (!l->leave || l->leave_released) &&
-                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->rxba_sent==total;
+                    l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->sync_sent+l->rxba_sent==total;
                 phase=passed?"associated":"association-incomplete";
                 if(prove_mode) {
                     passed=passed && ((!l->ba_seq && !l->ba_check && !l->ba_sent) ||
@@ -565,6 +565,8 @@ static void validate_transfer(bool first) {
                             radio_result.idle_suppressed<=l->tx_only &&
                             l->data_rx==l->protected_checked+l->data_pending+l->data_drops &&
                             l->data_rx<=l->protected_rx && l->data_peak<=STA_DATA_RX &&
+                            l->sync_sent==l->sync_mapped && l->sync_sent==l->sync_released &&
+                            (!l->sync_sent || (l->sync_check==6 && l->sync_sent<=STA_DATA_BAR_MAX)) &&
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
                             (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid)) &&
                             lease.offer && lease.ack && lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
@@ -613,6 +615,9 @@ static void restart_radio(uint64_t root) {
         const struct sta_link *l=&link_result;
         unsigned q=l->data_queue;
         if(q>=4) { passed=false;return; }
+        console_printf("air-bcm4360: first_sync=%u mapped=%u released=%u check=%u fifo=%u lag=%u kind=%x\n",
+            (uint64_t)l->sync_sent,(uint64_t)l->sync_mapped,(uint64_t)l->sync_released,(uint64_t)l->sync_check,
+            (uint64_t)l->sync_fifo,(uint64_t)l->sync_lag,(uint64_t)l->sync_kind);
         console_printf("air-bcm4360: tx_ring=%u slots=%u wraps=%u finished=%u recycled=%u consumed=%u peak=%u\n",
             (uint64_t)q,(uint64_t)l->tx_slots[q],(uint64_t)l->tx_wraps[q],(uint64_t)l->done[q],
             (uint64_t)l->tx_recycled,(uint64_t)radio_result.consumed,(uint64_t)radio_result.peak);
@@ -685,7 +690,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         rejoin.second=epoch==2 && passed && rejoin.first && lease.service==rejoin.worker &&
             rejoin.reuses==1 && rejoin.scrubs==2;
         console_printf("air-bcm4360: pool_pages=%u reuses=%u scrubs=%u reserved=%u\n",
-            (uint64_t)ARENA,(uint64_t)rejoin.reuses,(uint64_t)rejoin.scrubs,(uint64_t)!!rejoin.scrubs);
+            (uint64_t)ARENA,(uint64_t)rejoin.reuses,(uint64_t)rejoin.scrubs,(uint64_t)(exposed || rejoin.scrubs));
         if(!rejoin.second) {
             if(passed)phase="reconnect-incomplete";
             passed=false;

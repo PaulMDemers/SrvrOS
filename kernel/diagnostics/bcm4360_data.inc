@@ -46,6 +46,7 @@ static bool seal_descriptor(unsigned seq) {
         osl_memcpy(f,a->tx,a->tx_size);
         __atomic_thread_fence(__ATOMIC_SEQ_CST);
         if(osl_memcmp(f,a->tx,a->tx_size))return false;
+        l->data_sequence=link16(f+22)>>4;
         l->data_check=5;
         return true;
     }
@@ -60,7 +61,8 @@ static bool pump_once(volatile uint32_t *d) {
     if(l->blocked_stage || l->peer_exit || l->repeat_m3 || !l->active ||
        !l->data_mode || !data_iface || result->refused || !live_queue(d))return false;
     l->data_polls++;
-    if(a->tx_size && l->data_released==l->data_tx && l->rxba_released==l->rxba_sent) {
+    if(a->tx_size && l->data_released==l->data_tx && l->rxba_released==l->rxba_sent &&
+       l->sync_mapped==l->sync_released) {
         l->sending=true;
         unsigned rc=0;
         bool ok=guarded_query(d,data_iface,STA_EAPOL,NULL,0,&rc) && !rc &&
@@ -72,12 +74,15 @@ static bool pump_once(volatile uint32_t *d) {
     }
     if(!link_service(d) || l->blocked_stage || l->peer_exit || l->repeat_m3 || result->refused)return false;
     if(l->queued!=l->published) {
-        if(!rxba_window(l) || l->rxba_seq!=l->queued || !link_publish(d,data_iface) ||
-           l->blocked_stage || l->rxba_sent!=l->rxba_mapped)return false;
+        if(!((l->rxba_seq==l->queued && rxba_window(l)) ||
+             (l->sync_seq==l->queued && data_bar_window(l))) ||
+           !link_publish(d,data_iface) || l->blocked_stage ||
+           l->rxba_sent!=l->rxba_mapped || l->sync_sent!=l->sync_mapped)return false;
     }
     if(l->freed==l->published && bus->hold->unmaps==l->published) {
         l->data_released=l->data_tx;
         l->rxba_released=l->rxba_sent;
+        l->sync_released=l->sync_sent;
     }
     return bus->delay(100);
 }

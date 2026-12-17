@@ -2566,8 +2566,9 @@ trial allows 4,096 protected sends and 65,536 RX completions per lease.
 
 Run the preceding Home targets and `make test-air-http test-air72-bcm4360`.
 The host exercises 256- and 1,024-entry TX rings with alternating small
-and full-MTU sends followed by HTTP and reconnect. Check no growth in
-the allocation high-water mark across these sends. Negative cases
+and full-MTU sends followed by HTTP and reconnect. Check that protected
+data sends reuse their storage. Account separately for the bounded
+control packets described below. Negative cases
 cover an invalid end marker, changed tail, short allocation, outstanding
 mapping, unreleased packet and a changed high packet-number byte.
 On the Air require the `air-gateway` summary between GETs six and seven.
@@ -2576,6 +2577,36 @@ the actual number of completions on that queue and a buffer reuse for
 every protected send after the first. Reconcile DMA unmaps with consumed
 RX, 256 posted buffers and all TX queues. Verify both pool scrubs and
 independent file readback after Ubuntu returns.
+
+#### Air BCM4360 data-phase Block Ack Requests
+
+Repeat the [transmit ring test](#air-bcm4360-transmit-ring-wrap) without
+deliberately inducing losses. Release `f60154db40e9d27c` received 353
+gateway replies before refusing a 148-byte proposal. Length alone cannot
+identify a frame. The `data_sync` image holds a proposal of that size
+during live QoS traffic with an established outgoing agreement. Require
+a 128-byte D11 header and a 20-byte compressed single-TID Block Ack
+Request on the negotiated traffic queue. Check both addresses, control
+and fragment bits, the primary channel and the 12-bit starting sequence.
+Allow the next sequence or a position within the previous negotiated
+window, relative to the most recent sealed data descriptor. Recheck the
+offset and descriptor before moving the producer. Allow at most 16 per
+connection, one outstanding at a time. These requests have separate
+counts from the handshake BAR and peer-initiated receive setup.
+
+Run `make test-air72-bcm4360`. The host injects requests after protected
+sends 402 and 1,030, including sequence rollover and reused ring slots.
+Exercise all 4,096 offsets, changes across checks, incorrect addresses,
+priority and control fields. A malformed request during DNS must stay
+unpublished. Require worker stop, network deconfiguration, DMA fencing,
+zero live allocations and a failed trial.
+
+On the Air check `first_sync` and `data_sync` for the two connections.
+Zero requests is valid and leaves live recovery untested. Otherwise
+require `kind=0x84`, `check=6`, matching mapped, sent and released
+counts and a lag within the accepted window. Count each in the channel
+and DMA totals. Require the same eight file checks, wrap and reconnect.
+Do not record packet contents, addresses or sequence numbers.
 
 ### USB hot-plug and Files
 

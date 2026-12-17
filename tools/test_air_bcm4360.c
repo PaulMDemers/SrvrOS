@@ -167,6 +167,11 @@ static void run_service(int expected) {
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *a,uint64_t end) {
     assert(end==timer_ticks()+1 && net_service && lease.worker && !lease.stopped);
     if(running_service)longjmp(net_sleep,1);
+    if(PROOF("pairbarleaseclientsyncbad") && link_result.data_fault) {
+        assert(!eligible(NULL));
+        simulated_us+=10000;
+        return true;
+    }
     assert(eligible(NULL) && !lease.dispatch);
     if(!user_client)assert(!net_bounded_connection_stop_worker(&lease_probe));
     simulated_us+=10000;
@@ -257,6 +262,12 @@ static void link_device(uint32_t *regs) {
             return;
         }
         if(l->sending && (PROOF("timeout") || (l->installed && PROOF("pairbarfourtimeout"))))return;
+        if(l->data_mode && l->kind==0x84) {
+            assert(long_client() && l->sync_mapped==l->sync_sent+1 && l->sync_check==6);
+            assert(l->bar_sent==1 && l->sync_lag==(l->sync_sent?1u:0u));
+            regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+            return;
+        }
         if(l->kind==0x84) {
             assert(bar_case() && l->ba_reply==5 && l->bar_check==6 && l->m2 && !l->verified && !l->bar_sent);
             if(PROOF("pairbarsame")) {
@@ -931,6 +942,11 @@ static bool simulated_http(unsigned cycle) {
     assert(cycle==epoch && client.http_pid==101);
     uint32_t ip=0;
     int status=srv_net_dns("example.com",&ip);
+    if(PROOF("pairbarleaseclientsyncbad")) {
+        assert(link_result.data_fault);
+        user_client=false;
+        return false;
+    }
     uint64_t start=simulated_us;
     for(unsigned i=0;!status && i<(cycle==1?7u:1u);i++) {
         while(simulated_us<start+i*5000000u)srv_sleep_ticks(1);
@@ -941,7 +957,7 @@ static bool simulated_http(unsigned cycle) {
             memcpy(f,hs_aa,6);memcpy(f+6,hs_spa,6);
             f[12]=8;f[14]=0x45;f[23]=1;
             assert(link_result.data_tx==40 && lease_idle(&secret.wire.data,epoch));
-            unsigned peak=used;
+            unsigned peak=used,controls=0;
             for(unsigned j=0;j<MODEL_BURST;j++) {
                 unsigned n=(j&1)?1514:54;
                 f[16]=(n-14)>>8;f[17]=n-14;
@@ -950,8 +966,14 @@ static bool simulated_http(unsigned cycle) {
                     assert(tries<8);
                     srv_sleep_ticks(1);
                 }
+                if(link_result.sync_sent!=controls) {
+                    assert(link_result.sync_sent==++controls && link_result.sync_released==controls);
+                    assert(used>=peak && used-peak<=512);
+                    peak=used;
+                }
                 assert(used==peak && link_result.data_released==41+j);
             }
+            assert(controls==2 && link_result.sync_mapped==controls && link_result.bar_sent==1);
             assert(link_result.tx_recycled==link_result.data_tx-1);
             assert(link_result.tx_slots[3]==model_tx_slots());
             assert(link_result.tx_wraps[3]==MODEL_BURST/model_tx_slots());
@@ -1156,22 +1178,27 @@ static void propose_bar(void *core) {
     f[0]=0x84;
     memcpy(f+4,hs_aa,6);memcpy(f+10,hs_spa,6);
     f[16]=4;f[17]=0x70;
+    if(link_result.data_mode) {
+        unsigned ssn=(link_result.data_sequence+1-link_result.sync_sent)&4095;
+        f[18]=ssn<<4;f[19]=ssn>>4;
+    }
     if(PROOF("pairbarframe"))f[0]=0x94;
     if(PROOF("pairbarpeer"))f[4]^=2;
     if(PROOF("pairbaraddr"))f[10]^=2;
-    if(PROOF("pairbarcontrol"))f[16]|=2;
+    if(PROOF("pairbarcontrol") || (link_result.data_mode && PROOF("pairbarleaseclientsyncbad")))f[16]|=2;
     if(PROOF("pairbartraffic"))f[17]^=0x10;
     if(PROOF("pairbarfragment"))f[18]=1;
     if(PROOF("pairbaradvance"))f[19]=2;
     if(PROOF("pairbarchannel"))bytes[11]=0xe2;
     tx_mapping=osl_dma_map(core,bytes,148,1,outgoing,NULL);
     assert(tx_mapping);
-    unsigned slot=link_result.done[3];
+    unsigned slot=link_result.done[3]%model_tx_slots();
     uint32_t *desc=(uint32_t *)tx_mem[3]+slot*4;
-    desc[0]=0xe0000000;desc[1]=148;desc[2]=tx_mapping;desc[3]=0x80000000;
+    desc[0]=slot+1==model_tx_slots()?0xf0000000:0xe0000000;
+    desc[1]=148;desc[2]=tx_mapping;desc[3]=0x80000000;
     uint32_t *q=(void *)(bars+(REG-RAM)+0x2c0);
     unsigned ptr=q[1];
-    osl_writel(tx_pa[3]+16*(slot+1),q+1);
+    osl_writel(tx_pa[3]+16*((slot+1)%model_tx_slots()),q+1);
     assert(q[1]==ptr);
 }
 static void release_addba(void *core) {
@@ -1217,6 +1244,10 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     f[0]=h==24?8:0x88;f[1]=1;
     memcpy(f+4,hs_aa,6);memcpy(f+10,hs_spa,6);memcpy(f+16,hs_aa,6);
     if(h==26)f[24]=7;
+    if(data && long_client() && epoch==1 && link_result.data_tx>=40 && link_result.data_tx<40+MODEL_BURST) {
+        unsigned seq=(4096-402+link_result.data_tx)&4095;
+        f[22]=seq<<4;f[23]=seq>>4;
+    }
     const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
     memcpy(f+h,snap,8);
     if(PROOF("peer"))f[16]^=2;
@@ -1583,6 +1614,11 @@ bool wlc_dpc(void *core,bool bounded,struct sta_dpc_info *info) {
         else if(!link_result.auth && !vendor_case())propose_link(core,0xb0);
         else if(link_result.auth_reply && !link_result.assoc)propose_link(core,0);
         else if(link_result.data_mode) {
+            if(PROOF("pairbarleaseclientsyncbad") && link_result.data_tx==4 && !link_result.sync_mapped)
+                propose_bar(core);
+            if(long_client() && epoch==1 &&
+               ((link_result.data_tx==402 && !link_result.sync_sent) ||
+                (link_result.data_tx==1030 && link_result.sync_sent==1)))propose_bar(core);
             if(rxba_case() && link_result.data_tx==(peer_early()?1u:3u) && !link_result.rxba_sent)propose_rxba(core);
             assert(link_result.active && link_result.m4_released);
         }
@@ -1957,6 +1993,40 @@ static void test_join_wire(void) {
     scan.policy_restored=true;scan.allowed[161]=false;assert(!build_join(0,&join,false));
     assert(!wpa2_hs_peer_valid(NULL));
 }
+static void sync_boundaries(void) {
+    struct sta_scan s={0};
+    struct sta_hold h={.phase=2};
+    struct sta_link l={.data_mode=true,.stage=8,.proof_step=11,.associated=true,.active=true,
+        .m4_released=true,.m4_kind=0x88,.ba_sent=1,.ba_tid=7,.m2_tid=7,.ba_reply=5,
+        .ba_accepted=32,.ba_window=64,.bar_sent=1,.bar_released=true,.data_tx=400,
+        .queue=3,.sync_fifo=3,.sync_seq=411,.sync_mapped=1,.sync_kind=0x84,
+        .published=410,.finished=410,.data_sequence=4095};
+    uint8_t peer[42]={0},f[20]={[0]=0x84,[16]=4,[17]=0x70};
+    struct sta_bus ops={.scan=&s,.hold=&h,.join=peer,.proof=&secret.wire,.link=&l};
+    bus=&ops;servicing=true;
+    assert(data_bar(f,411) && !l.sync_lag);
+    servicing=false;
+    assert(data_bar(f,411));
+    f[18]=0xf0;f[19]=255;
+    assert(!data_bar(f,411)); /* changed after callback */
+    servicing=true;
+    for(unsigned lag=0;lag<4096;lag++) {
+        unsigned seq=(4096-lag)&4095;
+        f[18]=seq<<4;f[19]=seq>>4;l.sync_check=0;
+        assert(data_bar(f,411)==(lag<=32));
+    }
+    f[18]=f[19]=0;
+    unsigned offsets[]={0,1,4,10,16,17,18};
+    for(unsigned i=0;i<sizeof offsets/sizeof offsets[0];i++) {
+        f[offsets[i]]^=1;l.sync_check=0;
+        assert(!data_bar(f,411));f[offsets[i]]^=1;
+    }
+    l.sync_check=0;l.queue=1;assert(!link_tx_queue(&l,411));
+    l.queue=3;l.ba_reply=4;assert(!data_bar_window(&l));
+    l.ba_reply=5;l.sync_sent=1;assert(!data_bar_window(&l));
+    l.sync_sent=l.sync_released=STA_DATA_BAR_MAX;assert(!data_bar_window(&l));
+    servicing=false;bus=NULL;
+}
 static void tx_boundaries(void) {
     struct sta_scan s={.tx_base={PA_BASE},.tx_min_bytes=4096};
     struct sta_hold h={.maps=256,.unmaps=255};
@@ -2031,6 +2101,7 @@ int main(int argc,char **argv) {
     assert(argc==2);scenario=argv[1];
     if(IS("homewidth")) {
         desktop_boundaries();
+        sync_boundaries();
         for(unsigned v=0;v<65536;v++)
             assert(sta_home_width(v)==(v==0xd0a1?20u:v==0xd99f?40u:v==0xe39b?80u:0u));
         assert(!sta_home_width(0xffffe39b));
@@ -2084,7 +2155,7 @@ int main(int argc,char **argv) {
         if(PROOF("badkey"))pmk[1]^=1;
         uint8_t next[32];
         memcpy(next,lease_again_sn,32);
-        bool app=long_client() || PROOF("pairbarleaseclientempty") ||
+        bool app=long_client() || PROOF("pairbarleaseclientsyncbad") || PROOF("pairbarleaseclientempty") ||
             PROOF("pairbarleaseclientstart") || PROOF("pairbarleaseclientdns");
         bool twice=app || PROOF("pairbarleaserejointag") || PROOF("pairbarleaserejoinalias") ||
             PROOF("pairbarleaserejoin") || PROOF("pairbarleaserejoinpool") ||
@@ -2102,6 +2173,12 @@ int main(int argc,char **argv) {
                 assert(lease.stopped && lease.queued && lease.fin==1 && !lease.reset && lease.packets==6);
             } else {
                 assert(!passed && !rejoin.first && !lease.client && grants==1);
+                if(PROOF("pairbarleaseclientsyncbad")) {
+                    assert(link_result.sync_mapped==1 && link_result.sync_check==3 && !link_result.sync_sent);
+                    assert(link_result.blocked_stage==8 && link_result.queued==link_result.published+1);
+                    assert(lease.stopped && lease.cleared && lease.retired && radio_result.fenced);
+                    assert(!radio_result.active && !radio_result.allocated && !packets && !outgoing);
+                }
                 if(PROOF("pairbarleaseclientempty"))assert(lease.syn && lease.frames_rx>=4);
                 else assert(!lease.syn);
             }

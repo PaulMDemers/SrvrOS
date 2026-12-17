@@ -45,7 +45,8 @@ static bool lease_current(void *ctx,uint64_t token) {
 static bool lease_idle(void *ctx,uint64_t token) {
     return lease_current(ctx,token) && !deferred.size && !secret.wire.data.tx_size &&
         link_result.data_tx==link_result.data_released &&
-        link_result.rxba_mapped==link_result.rxba_released;
+        link_result.rxba_mapped==link_result.rxba_released &&
+        link_result.sync_mapped==link_result.sync_released;
 }
 
 static bool lease_link(void *ctx,struct net_device_link *link) {
@@ -344,7 +345,7 @@ static void lease_client(struct net_bounded_probe *p) {
     lease.client=home.disconnect;
     lease.stopped=net_bounded_connection_stop_worker(p);
     if(!lease.stopped) {
-        (void)net_bounded_connection_lost(p);
+        lease.stopped=net_bounded_connection_lost(p);
         link_result.data_fault=true;
     }
     if(!lease_idle(&secret.wire.data,epoch))link_result.data_fault=true;
@@ -427,6 +428,9 @@ static void lease_network(struct sta_data *a) {
 }
 
 static void lease_report(const struct sta_link *l) {
+    console_printf("air-bcm4360: data_sync=%u mapped=%u released=%u check=%u fifo=%u lag=%u kind=%x\n",
+        (uint64_t)l->sync_sent,(uint64_t)l->sync_mapped,(uint64_t)l->sync_released,(uint64_t)l->sync_check,
+        (uint64_t)l->sync_fifo,(uint64_t)l->sync_lag,(uint64_t)l->sync_kind);
     console_printf("air-bcm4360: rxba_seen=%u valid=%u candidate=%u mapped=%u check=%u sent=%u released=%u\n",
         (uint64_t)l->rxba_seen,(uint64_t)l->rxba_valid,(uint64_t)l->rxba_candidate,(uint64_t)l->rxba_mapped,
         (uint64_t)l->rxba_check,(uint64_t)l->rxba_sent,(uint64_t)l->rxba_released);

@@ -408,12 +408,24 @@ static bool bar_window(const struct sta_link *l) {
         l->published==l->ba_seq+1 && l->finished==l->published;
 }
 
-static bool rxba_window(const struct sta_link *l) {
+static bool control_window(const struct sta_link *l) {
     return bus->proof && l && l->data_mode && l->stage==8 && l->proof_step==11 &&
         !l->sending && !l->blocked_stage && !l->peer_exit && !l->repeat_m3 &&
         l->associated && l->active && l->m4_released && bus->hold->phase==2 &&
-        l->rxba_sent<STA_RX_BA_MAX && l->rxba_released==l->rxba_sent &&
         l->finished==l->published;
+}
+
+static bool rxba_window(const struct sta_link *l) {
+    return control_window(l) && l->rxba_sent<STA_RX_BA_MAX && l->rxba_released==l->rxba_sent;
+}
+
+/* A TX status callback can request resynchronization of the established
+ * outgoing agreement. This is independent of the peer's RX agreement. */
+static bool data_bar_window(const struct sta_link *l) {
+    return control_window(l) && l->data_tx && l->m4_kind==0x88 &&
+        l->ba_sent==1 && l->ba_tid==l->m2_tid && l->ba_reply==5 &&
+        l->ba_accepted && l->ba_accepted<=l->ba_window && l->bar_sent==1 &&
+        l->bar_released && l->sync_sent<STA_DATA_BAR_MAX && l->sync_sent==l->sync_released;
 }
 
 /* No DMA address may point outside a live packet's own data area. The
@@ -441,13 +453,16 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
        !inside((uintptr_t)va,(uintptr_t)b->pkt->data,b->pkt->capacity,n)) {
         refuse(BAD_MAP,n);return 0;
     }
-    bool response=false;
+    bool response=false,sync=false;
     if(follow && bus->link->associated && !bus->link->sending && bus->hold->phase!=3 &&
        !(n==STA_BAR_BYTES && !firing && bar_window(bus->link) && !bus->link->bar_seq)) {
         struct sta_link *l=bus->link;
         /* Classify only a fully bounded STA-owned buffer. Do not log
          * frame bytes, addresses or action tokens, even on refusal. */
-        if(l->data_mode) {
+        if(l->data_mode && n==STA_BAR_BYTES) {
+            l->sync_kind=((const uint8_t *)va)[128];
+            sync=!firing && data_bar_window(l) && l->sync_mapped==l->sync_sent;
+        } else if(l->data_mode) {
             l->rxba_candidate=n;
             l->rxba_type=3;
             if(n==STA_RX_BA_BYTES) {
@@ -457,7 +472,7 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
         }
         response=n==STA_RX_BA_BYTES && !firing && rxba_window(l) &&
             l->rxba_pending && l->rxba_mapped==l->rxba_sent;
-        if(!response) { refuse(BAD_QUEUE,n);return 0; }
+        if(!response && !sync) { refuse(BAD_QUEUE,n);return 0; }
     }
     unsigned pa=bus->physical+((uint8_t *)va-bus->pool);
     if(tx) {
@@ -466,6 +481,11 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
             bus->hold->length=n;
         }
         b->tx_sequence=++bus->hold->maps;
+        if(sync) {
+            bus->link->sync_mapped++;
+            bus->link->sync_seq=b->tx_sequence;
+            bus->link->sync_check=0;
+        }
         if(response) {
             bus->link->rxba_mapped++;
             bus->link->rxba_seq=b->tx_sequence;

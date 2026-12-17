@@ -276,6 +276,32 @@ static bool proof_bar(const uint8_t *f,unsigned seq) {
     return true;
 }
 
+/* Sequence numbers wrap every 4096 frames, independently of CCMP
+ * packet numbers and DMA slots. Accept the next SSN or one in the
+ * preceding negotiated window. Pin the offset across channel reads. */
+static bool data_bar(const uint8_t *f,unsigned seq) {
+    struct sta_link *l=bus->link;
+    bool first=!l->sync_check;
+    l->sync_check=1;
+    if(!data_bar_window(l) || l->sync_seq!=seq || seq!=l->published+1 ||
+       l->sync_mapped!=l->sync_sent+1 || l->queue!=sta_tid_queue(l->ba_tid) ||
+       l->sync_fifo!=l->queue || l->sync_kind!=0x84 || f[0]!=0x84 || (f[1]&~8u))return false;
+    l->sync_check=2;
+    if(osl_memcmp(f+4,bus->join+36,6) || osl_memcmp(f+10,bus->scan->station,6))return false;
+    l->sync_check=3;
+    if(link16(f+16)!=((l->ba_tid<<12)|4) || (f[18]&15))return false;
+    l->sync_check=4;
+    unsigned lag=(l->data_sequence+1-(link16(f+18)>>4))&4095;
+    if(first) {
+        if(!servicing || firing)return false;
+        l->sync_lag=lag;
+    }
+    l->sync_check=5;
+    if(lag!=l->sync_lag || lag>l->ba_accepted)return false;
+    l->sync_check=6;
+    return true;
+}
+
 /* Re-read the next descriptor after the guarded callback returns. The
  * pinned rev 42 STA uses a 128-byte D11 header on this management queue. */
 /* An inbound setup response uses the requested traffic priority.
@@ -284,6 +310,8 @@ static bool proof_bar(const uint8_t *f,unsigned seq) {
 static bool link_tx_queue(const struct sta_link *l,unsigned seq) {
     if(l->queue>=4)return false;
     if(l->sending)return true;
+    if(l->data_mode && l->sync_seq==seq)
+        return data_bar_window(l) && l->sync_fifo==l->queue && l->queue==sta_tid_queue(l->ba_tid);
     if(l->data_mode && l->rxba_seq==seq)
         return rxba_window(l) && l->rxba_fifo==l->queue && l->queue==sta_tid_queue(l->rxba_tid);
     return l->queue==3;
@@ -311,7 +339,8 @@ static bool link_frame(unsigned seq) {
     l->check=2;
     struct buffer *b=NULL;
     for(unsigned i=0;i<MAX_BUFFERS;i++)if(buffers[i].tx_sequence==seq)b=&buffers[i];
-    bool bar=bar_window(l);
+    bool sync=l->data_mode && !l->sending && seq==l->sync_seq;
+    bool bar=sync || bar_window(l);
     if(!b || b->direction!=1 || !b->pkt || b->pkt->next ||
        (bar?b->mapping.length!=STA_BAR_BYTES:b->mapping.length<152) ||
        b->mapping.length>2048 || !inside(b->mapping.pa,bus->physical,bus->capacity,b->mapping.length))return false;
@@ -330,7 +359,7 @@ static bool link_frame(unsigned seq) {
     link_tx_header(f,false);
     if(bar) {
         l->check=5;
-        return proof_bar(f,seq);
+        return sync?data_bar(f,seq):proof_bar(f,seq);
     }
     if(l->data_mode && !l->sending && seq==l->rxba_seq) {
         l->check=5;
@@ -407,6 +436,7 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     if(width!=4 || off<0x204 || off>0x2c4 || (off-0x204)%64 ||
        (!second && l->queued!=l->published) || l->queued>=STA_LINK_MAX)return false;
     l->queue=(off-0x204)/64;
+    if(l->data_mode && !l->sending && l->sync_seq==l->queued+1)l->sync_fifo=l->queue;
     if(l->data_mode && !l->sending && l->rxba_seq==l->queued+1)l->rxba_fifo=l->queue;
     if(!link_tx_queue(l,l->queued+1) ||
        !live_queue((void *)bus->regs) || !tx_producer(l,value,second))return false;
@@ -533,6 +563,7 @@ static bool link_commit(volatile uint32_t *d) {
             l->rxba_queues|=1u<<queue;
             l->rxba_tids|=1u<<l->rxba_tid;
         }
+        else if(l->kind==0x84 && l->data_mode)l->sync_sent++;
         else if(l->kind==0x84)l->bar_sent++;
         else if(l->kind==0x40)l->probes++;
         else if(l->kind==0xb0)l->auth++;

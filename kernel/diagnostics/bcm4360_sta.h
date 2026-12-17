@@ -17,7 +17,7 @@ static inline unsigned sta_tid_queue(unsigned tid) {
     return tid<8?fifo[tid]:4;
 }
 enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_HTTP_TX_MAX=1+3*12, STA_LEASE_TX_MAX=4096,
-       STA_LINK_MAX=16+STA_LEASE_TX_MAX+STA_RX_BA_MAX, STA_BAR_BYTES=128+16+4 };
+       STA_DATA_BAR_MAX=16, STA_LINK_MAX=16+STA_LEASE_TX_MAX+STA_RX_BA_MAX+STA_DATA_BAR_MAX, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
 enum { STA_LEASE_PLAIN=336, STA_DATA_BODY_MAX=1500+8+16, STA_GET_BYTES=56 };
@@ -65,6 +65,8 @@ struct sta_link {
     uint8_t ba_body[9];
     unsigned ba_reply,ba_accepted,bar_seq,bar_check,bar_advance,bar_sent;
     bool bar_released;
+    unsigned data_sequence,sync_seq,sync_check,sync_fifo,sync_kind,sync_lag;
+    unsigned sync_mapped,sync_sent,sync_released;
     /* Inbound ADDBA and the corresponding STA response are independent
      * of our outbound ADDBA/M2 pair. A request expires at callback exit. */
     unsigned rxba_seen,rxba_valid,rxba_mapped,rxba_check,rxba_sent,rxba_released;
