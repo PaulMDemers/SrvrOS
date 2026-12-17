@@ -2730,3 +2730,12 @@ its buffers pinned and Wi-Fi fenced. Both inherited queue dispositions
 are now physically verified. Firmware exclusion, exclusive submission
 control and independent completion remain unproved. Native retirement,
 translation invalidation and mapping writes remain blocked.
+
+#### Submission exclusion work block
+
+Starting at `92aecee7d` on the device branch, with upstream main inspected
+at `ad5ab33b4`, reserve the shared Broadwell software blitter port for
+the Pro observer before checking ring backing. Exercise competing claims
+and independent firmware, proxy and peer holds in the hosted pipeline.
+The next checkpoint is a linked diagnostic and host fault tests. Preserve
+the installed release and keep native retirement and mapping blocked.
