@@ -299,8 +299,9 @@ static bool link_frame(unsigned seq) {
     bool pair=l->sending && l->ba_seq==l->published+1 && l->queued==l->published+2;
     bool first=pair && seq==l->ba_seq;
     bool adjacent=pair && (first?l->m2_queue:l->queue)==3;
-    unsigned slot=l->done[l->queue]+(adjacent && !first);
-    unsigned base=s->tx_base[l->queue],room=(slot+2)*16;
+    unsigned slot=tx_slot(l,l->queue,adjacent && !first);
+    bool end=slot+1==l->tx_slots[l->queue];
+    unsigned base=s->tx_base[l->queue],room=(slot+(end?1:2))*16;
     l->check=1;
     if(!holding() || l->blocked_stage || l->published>=STA_LINK_MAX || l->published!=l->finished ||
        seq<=l->published || seq>l->queued || l->queued!=l->published+1+pair ||
@@ -317,9 +318,10 @@ static bool link_frame(unsigned seq) {
     l->length=b->mapping.length;
     const volatile uint32_t *desc=(const void *)(bus->pool+(base-bus->physical)+slot*16);
     l->check=3;
-    if(desc[0]!=0xe0000000 || desc[1]!=l->length || desc[2]!=b->mapping.pa ||
+    const volatile uint32_t *next=end?desc-4*slot:desc+4;
+    if(desc[0]!=(end?0xf0000000u:0xe0000000u) || desc[1]!=l->length || desc[2]!=b->mapping.pa ||
        desc[3]!=0x80000000 ||
-       (!(first && adjacent) && (desc[4] || desc[5] || desc[6] || desc[7])))return false;
+       (!(first && adjacent) && (next[0] || next[1] || next[2] || next[3])))return false;
     l->check=4;
     l->header=128;
     const uint8_t *f=bus->pool+(b->mapping.pa-bus->physical)+l->header;
@@ -366,6 +368,38 @@ static bool link_frame(unsigned seq) {
         (f[24]&19)==17 && link_elements(f,n,true);
 }
 
+/* STA owns descriptor construction. Discover the queue length only
+ * from an exact full-address return to base and a matching end marker.
+ * The count is monotone even when the hardware position wraps. */
+static bool tx_producer(struct sta_link *l,unsigned value,bool second) {
+    unsigned q=l->queue,base=bus->scan->tx_base[q],slots=l->tx_slots[q];
+    unsigned advance=1+(second && q==3);
+    if(!slots && value==base) {
+        unsigned count=l->done[q]+1;
+        if(second || !l->data_mode || count<256 || count>MAX_SLOTS || (count&(count-1)) ||
+           count*16>bus->scan->tx_min_bytes || !inside(base,bus->physical,bus->capacity,count*16))return false;
+        const volatile uint32_t *last=(const void *)(bus->pool+(base-bus->physical)+(count-1)*16);
+        if(last[0]!=0xf0000000u)return false;
+        slots=count;
+    }
+    unsigned count=l->done[q]+advance;
+    unsigned next=slots?count%slots:count;
+    if(value!=base+next*16)return false;
+    if(slots) {
+        /* Only one new proposal may exist. The following descriptor
+         * belongs to a completed lap. Clear it while the producer is
+         * held and require a blank sentinel on every later validation. */
+        if(second || l->freed!=l->published || l->finished!=l->published ||
+           bus->hold->unmaps!=l->published || held_count()!=1 ||
+           slots*16>bus->scan->tx_min_bytes || !inside(base,bus->physical,bus->capacity,slots*16))return false;
+        l->tx_slots[q]=slots;
+        volatile uint32_t *sentinel=(void *)(bus->pool+(base-bus->physical)+next*16);
+        for(unsigned i=0;i<4;i++)sentinel[i]=0;
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    }
+    return true;
+}
+
 static bool link_queue(unsigned off,unsigned width,unsigned value) {
     struct sta_link *l=bus->link;
     l->check=0;
@@ -375,8 +409,7 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     l->queue=(off-0x204)/64;
     if(l->data_mode && !l->sending && l->rxba_seq==l->queued+1)l->rxba_fifo=l->queue;
     if(!link_tx_queue(l,l->queued+1) ||
-       value!=bus->scan->tx_base[l->queue]+(l->done[l->queue]+1+(second && l->queue==3))*16 ||
-       !live_queue((void *)bus->regs))return false;
+       !live_queue((void *)bus->regs) || !tx_producer(l,value,second))return false;
     l->queued++;
     if(link_frame(l->queued))return true;
     /* A rejected frame on an intact, idle queue can stay held while
@@ -471,7 +504,7 @@ static bool link_commit(volatile uint32_t *d) {
     struct sta_link *l=bus->link;
     unsigned queue=l->queue;
     volatile uint32_t *q=d+0x200/4+16*queue;
-    unsigned base=bus->scan->tx_base[queue],tail=base+16*(l->done[queue]+1);
+    unsigned base=bus->scan->tx_base[queue],tail=base+16*tx_slot(l,queue,1);
     if(l->sending && l->data_mode && !seal_descriptor(l->queued))return false;
     l->check=7;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
@@ -484,6 +517,7 @@ static bool link_commit(volatile uint32_t *d) {
            q[1]!=(tail&0xffff) || (q[5]>>28) || (q[4]>>28)>2)abandon_probe();
         if(q[4]!=(0x20000000u|(tail&0xffff)))continue;
         l->finished++;l->done[queue]++;
+        if(tail==base)l->tx_wraps[queue]++;
         if(!live_queue(d))abandon_probe();
         l->check=8;
         if(l->kind!=0x40) {

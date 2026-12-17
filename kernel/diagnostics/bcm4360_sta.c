@@ -32,7 +32,7 @@ static struct sta_result *result;
 static unsigned used,window;
 static void *controller;
 static bool starting,stopping,servicing,firing;
-enum { SAMPLE_LIMIT=8, POSTED=256, MAX_SLOTS=2048, MAX_CONSUMED=16384 };
+enum { SAMPLE_LIMIT=8, POSTED=256, MAX_SLOTS=2048, MAX_CONSUMED=65536 };
 static unsigned posted_rx[POSTED];
 static uint8_t saved_rx[SAMPLE_LIMIT][2048] __attribute__((aligned(16)));
 enum { MAX_RINGS=32, MAX_BUFFERS=512 };
@@ -172,7 +172,7 @@ int osl_sprintf(char *s,const char *f,...) {
 }
 
 /* The whole contiguous allocation is retired together with the fenced
- * client. Only completed, unmapped RX packets have a separate reuse path. */
+ * client. Only released, unmapped packets qualify for reuse. */
 static void *allocate(unsigned n,unsigned alignment) {
     uint64_t p=(uint64_t)bus->physical+used+16;
     p=(p+alignment-1)&~(uint64_t)(alignment-1);
@@ -337,6 +337,11 @@ static bool holding(void) {
  * these allocations charged until handed back to STA or finally drained. */
 static struct { struct packet *pkt; unsigned round; } cache[64];
 static unsigned cached;
+/* The polling owner has at most one encrypted data template in flight.
+ * The vendor may replace or decline it. Retain only this exact packet
+ * after final TX status, unmap and callback return. */
+enum { DATA_ALLOCATION=128+14+STA_DATA_BODY_MAX-8 };
+static struct packet *data_buffer,*returned_data;
 static struct packet *take_packet(unsigned n) {
     for(unsigned i=0;i<cached;i++) {
         struct packet *p=cache[i].pkt;
@@ -349,6 +354,10 @@ static struct packet *take_packet(unsigned n) {
     return NULL;
 }
 static void drain_packets(void) {
+    if(returned_data) {
+        osl_mfree(NULL,returned_data,sizeof(struct packet)+DATA_ALLOCATION+256);
+        returned_data=NULL;
+    }
     while(cached) {
         struct packet *p=cache[--cached].pkt;
         cache[cached].pkt=NULL;
@@ -532,6 +541,25 @@ struct packet *osl_pktget(void *os,unsigned n) {
     if(p) { p->length=n;p->start=128;p->capacity=n+256;packets++; }
     return p;
 }
+static struct packet *data_packet(unsigned n) {
+    if(n>DATA_ALLOCATION || data_buffer || !servicing || !holding() || !bus->link)return NULL;
+    if(returned_data) {
+        struct buffer *b=owner(NULL);
+        if(!b || owner(returned_data) || returned_data->capacity!=DATA_ALLOCATION+256)return NULL;
+        data_buffer=returned_data;
+        returned_data=NULL;
+        osl_memset(data_buffer,0,sizeof *data_buffer+DATA_ALLOCATION+256);
+        data_buffer->start=128;
+        data_buffer->capacity=DATA_ALLOCATION+256;
+        b->pkt=data_buffer;
+        b->completed=false;
+        packets++;
+        bus->link->tx_recycled++;
+    } else data_buffer=osl_pktget(session_os,DATA_ALLOCATION);
+    if(data_buffer)data_buffer->length=n;
+    return data_buffer;
+}
+
 void osl_pktfree(void *os,struct packet *p,bool send) {
     if(send && bus->link) {
         struct buffer *b=owner(p);
@@ -546,6 +574,14 @@ void osl_pktfree(void *os,struct packet *p,bool send) {
     while(p && packets) {
         struct buffer *b=owner(p);
         if(!b || b->mapping.length) { refuse(BAD_PACKET,1);return; }
+        bool recycle=false;
+        if(p==data_buffer) {
+            recycle=send && servicing && !result->refused && !result->fenced &&
+                bus->link && bus->link->data_mode && b->tx_sequence &&
+                b->tx_sequence<=bus->link->finished && !p->next && !returned_data &&
+                p->capacity==DATA_ALLOCATION+256;
+            data_buffer=NULL;
+        }
         if(b->tx_sequence && bus->link)bus->link->freed++;
         b->tx_sequence=0;
         if(b==held_buffer) {
@@ -555,7 +591,8 @@ void osl_pktfree(void *os,struct packet *p,bool send) {
         b->pkt=NULL;
         struct packet *next=p->next;
         packets--;
-        if(servicing && b->completed && cached<sizeof cache/sizeof cache[0]) {
+        if(recycle)returned_data=p;
+        else if(servicing && b->completed && cached<sizeof cache/sizeof cache[0]) {
             cache[cached].pkt=p;
             cache[cached++].round=result->rounds;
             if(cached>result->cached_peak)result->cached_peak=cached;
@@ -866,6 +903,10 @@ enum { TX_SUSPEND=2, TX_FLUSH=16 };
  * engine must still own its original empty ring, with producer and
  * reader parked together. Only the independent probe owner can move
  * each expected idle position, by one checked descriptor at a time. */
+static unsigned tx_slot(const struct sta_link *l,unsigned queue,unsigned advance) {
+    unsigned count=l->done[queue]+advance,slots=l->tx_slots[queue];
+    return slots?count%slots:count;
+}
 static bool scan_tx_idle(volatile uint32_t *d) {
     struct sta_scan *s=bus->scan;
     if(!s)return true;
@@ -873,7 +914,7 @@ static bool scan_tx_idle(volatile uint32_t *d) {
     for(unsigned i=0;i<4;i++) {
         volatile uint32_t *q=d+0x200/4+16*i;
         unsigned expected=s->tx_control[i]|((s->tx_paused&(1u<<i))?TX_SUSPEND:0);
-        unsigned done=bus->link && bus->link->finished?bus->link->done[i]:(i==3);
+        unsigned done=bus->link && bus->link->finished?tx_slot(bus->link,i,0):(i==3);
         unsigned advance=bus->probe && bus->probe->consumed?16*done:0;
         if(q[0]!=expected || q[2]!=s->tx_base[i] || !idle_at(q,advance)) {
             result->tx_fault=i+1;result->tx_index=q[1];result->tx_status=q[4];
@@ -1649,6 +1690,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
        !ops->now || !ops->delay || !sta_matches(0x14e4,0x43a0))return false;
     *out=(struct sta_result){0};
     bus=ops;result=out;packets=used=0;held_buffer=NULL;
+    data_buffer=returned_data=NULL;
     osl_memset(rings,0,sizeof rings);
     osl_memset(buffers,0,sizeof buffers);
     window=bus->read(0x80);
@@ -1661,6 +1703,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
             (void)close_receive();
         }
         clear_sample();
+        data_buffer=returned_data=NULL;
         cached=0;osl_memset(cache,0,sizeof cache);
         result->packets=packets;
         timers=NULL;controller=NULL;starting=stopping=false;
@@ -1689,6 +1732,7 @@ static bool session(const struct sta_bus *ops,struct sta_result *out,bool prepar
         out->reclaimed++;
     }
     out->packets=packets;
+    data_buffer=returned_data=NULL;
     session_os=NULL;held_buffer=NULL;bus=NULL;result=NULL;
     return out->ring_count==out->ring_frees && out->queried && !out->pending && !out->refused && !out->allocated && !out->timers &&
         !out->active && !out->packets && !out->error && !out->down_pending && matched_air(&out->rev) &&

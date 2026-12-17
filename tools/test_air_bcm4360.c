@@ -222,6 +222,11 @@ static void model_fcs(uint8_t *f,unsigned length) {
     }
     for(unsigned i=0;i<4;i++)f[length+i]=(uint8_t)(~crc>>(8*i));
 }
+static bool long_client(void) {
+    return PROOF("pairbarleaseclient") || PROOF("pairbarleaseclientwide");
+}
+static unsigned model_tx_slots(void) { return PROOF("pairbarleaseclientwide")?1024:256; }
+enum { MODEL_BURST=1040 };
 static void link_device(uint32_t *regs) {
     struct sta_link *l=&link_result;
     assert(!servicing && l->published>=l->finished);
@@ -241,9 +246,10 @@ static void link_device(uint32_t *regs) {
         delayed=false;
     } else {
         uint32_t *q=regs+0x200/4+16*l->queue;
-        unsigned tail=tx_pa[l->queue]+16*(l->done[l->queue]+1);
+        unsigned old=tx_pa[l->queue]+16*(l->done[l->queue]%model_tx_slots());
+        unsigned tail=tx_pa[l->queue]+16*((l->done[l->queue]+1)%model_tx_slots());
         if(IS("rxscanfocustxprobelinkstall") || (l->data_mode && PROOF("pairbarleasestall"))) { q[1]=tail&65535;return; }
-        assert(q[1]==tail && q[4]==(0x20000000|((tail-16)&65535)));
+        assert(q[1]==tail && q[4]==(0x20000000|(old&65535)));
         q[1]=tail&65535;
         q[4]=0x20000000|q[1];
         if(l->sending && l->kind==0xd0) {
@@ -329,7 +335,15 @@ static void link_device(uint32_t *regs) {
         bool retry=PROOF("pairbarleaseretry") || PROOF("pairbarleasewrong") ||
             PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
         const uint8_t *tx=memory+(tx_mapping-PA_BASE)+128;
-        assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]==attempt+1);
+        assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]+256u*tx[27]==attempt+1);
+        if(long_client() && epoch==1 && attempt>=40) {
+            if(attempt<40+MODEL_BURST) {
+                assert(l->data_length==((attempt&1)?1550:90));
+                regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                return;
+            }
+            attempt-=MODEL_BURST;
+        }
         bool routed=PROOF("pairbarleasegateway") || (client_mode && epoch==1);
         if(client_mode && attempt>=(routed?4u:5u) && !PROOF("pairbarleaseclientdns")) {
             /* The first resolver is off-link and shares the HTTP router.
@@ -832,7 +846,7 @@ static long srv_wait(uint64_t pid,uint64_t *status,uint64_t flags) {
     return pid;
 }
 static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
-    assert(cycle==epoch && elapsed && (status==0)==PROOF("pairbarleaseclient"));
+    assert(cycle==epoch && elapsed && (status==0)==long_client());
 }
 #include "../userspace/deskd/wifi_check.h"
 static struct home_wifi_check client;
@@ -902,7 +916,7 @@ long srv_socket_try_io(int fd,uint64_t op,void *bytes,size_t n,struct srv_socket
     if(fd==-1 && op==SRV_SOCKET_TCP_SEND_TRY)return SRV_SOCKET_TCP_TRY_ABI_VERSION;
     assert(fd==7 && op==SRV_SOCKET_RECV && !peer);
     long count=net_read(socket_handle,bytes,n,true);
-    if(count>0 && PROOF("pairbarleaseclient") && epoch==2)defer_read_ack=true;
+    if(count>0 && long_client() && epoch==2)defer_read_ack=true;
     return count;
 }
 long srv_close(int fd) {
@@ -920,6 +934,28 @@ static bool simulated_http(unsigned cycle) {
     uint64_t start=simulated_us;
     for(unsigned i=0;!status && i<(cycle==1?7u:1u);i++) {
         while(simulated_us<start+i*5000000u)srv_sleep_ticks(1);
+        if(i==6 && long_client()) {
+            /* Independent of the HTTP peer, send alternating small and
+             * full-MTU frames. The device reports only TX completion. */
+            uint8_t f[1514]={0};
+            memcpy(f,hs_aa,6);memcpy(f+6,hs_spa,6);
+            f[12]=8;f[14]=0x45;f[23]=1;
+            assert(link_result.data_tx==40 && lease_idle(&secret.wire.data,epoch));
+            unsigned peak=used;
+            for(unsigned j=0;j<MODEL_BURST;j++) {
+                unsigned n=(j&1)?1514:54;
+                f[16]=(n-14)>>8;f[17]=n-14;
+                assert(lease_send(&secret.wire.data,f,n));
+                for(unsigned tries=0;!lease_idle(&secret.wire.data,epoch);tries++) {
+                    assert(tries<8);
+                    srv_sleep_ticks(1);
+                }
+                assert(used==peak && link_result.data_released==41+j);
+            }
+            assert(link_result.tx_recycled==link_result.data_tx-1);
+            assert(link_result.tx_slots[3]==model_tx_slots());
+            assert(link_result.tx_wraps[3]==MODEL_BURST/model_tx_slots());
+        }
         status=trial_http_get(ip,NULL,NULL)!=200;
         struct srv_net_status_info info;
         for(unsigned turn=0;;turn++) {
@@ -1043,12 +1079,12 @@ static void propose_link(void *core,unsigned kind) {
     if(IS("rxscanfocustxprobelinkdata"))f[0]=8;
     tx_mapping=osl_dma_map(core,bytes,n+128,1,outgoing,NULL);
     assert(tx_mapping);
-    unsigned slot=link_result.done[3];
+    unsigned slot=link_result.done[3]%model_tx_slots();
     uint32_t *desc=(uint32_t *)tx_mem[3]+slot*4;
     desc[0]=0xe0000000;desc[1]=n+128;desc[2]=tx_mapping;desc[3]=0x80000000;
     uint32_t *q=(void *)(bars+(REG-RAM)+0x2c0);
     unsigned ptr=q[1];
-    osl_writel(tx_pa[3]+16*(slot+1),q+1);
+    osl_writel(tx_pa[3]+16*((slot+1)%model_tx_slots()),q+1);
     assert(q[1]==ptr);
 }
 static void propose_addba(void *core) {
@@ -1208,12 +1244,12 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     outgoing=p;
     tx_mapping=osl_dma_map(core,bytes,p->length,1,p,NULL);
     assert(tx_mapping);
-    unsigned slot=link_result.done[queue]+(ba_packet && queue==3);
+    unsigned slot=(link_result.done[queue]+(ba_packet && queue==3))%model_tx_slots();
     uint32_t *desc=(uint32_t *)tx_mem[queue]+slot*4;
-    desc[0]=0xe0000000;desc[1]=p->length;desc[2]=tx_mapping;desc[3]=0x80000000;
+    desc[0]=slot+1==model_tx_slots()?0xf0000000:0xe0000000;desc[1]=p->length;desc[2]=tx_mapping;desc[3]=0x80000000;
     uint32_t *q=(void *)(bars+(REG-RAM)+0x200+64*queue);
     unsigned ptr=q[1];
-    osl_writel(tx_pa[queue]+16*(slot+1),q+1);
+    osl_writel(tx_pa[queue]+16*((slot+1)%model_tx_slots()),q+1);
     if(PROOF("pairthird")) {
         struct packet *third=osl_pktget(core,283);
         assert(!osl_dma_map(core,osl_pktdata(core,third),283,1,third,NULL));
@@ -1746,7 +1782,7 @@ void wlc_init(void *core) {
         regs[0x230/4]=IS("rxreader")?0x20008010:0x20008000;
         unsigned allocations=IS("rxscanfocustxprobelinkvendorwidesix")?4:5;
         for(unsigned i=0;i<allocations;i++) {
-            tx_mem[i]=osl_dma_alloc_consistent(core,4096,12,tx_len+i,tx_pa+i);
+            tx_mem[i]=osl_dma_alloc_consistent(core,16*model_tx_slots(),12,tx_len+i,tx_pa+i);
             assert(tx_mem[i]);
             if(i>=4)continue;
             uint32_t *tx=regs+0x200/4+16*i;
@@ -1921,7 +1957,43 @@ static void test_join_wire(void) {
     scan.policy_restored=true;scan.allowed[161]=false;assert(!build_join(0,&join,false));
     assert(!wpa2_hs_peer_valid(NULL));
 }
+static void tx_boundaries(void) {
+    struct sta_scan s={.tx_base={PA_BASE},.tx_min_bytes=4096};
+    struct sta_hold h={.maps=256,.unmaps=255};
+    struct sta_bus ops={.pool=memory,.physical=PA_BASE,.capacity=sizeof memory,.scan=&s,.hold=&h};
+    struct sta_link l={.data_mode=true,.done={255},.finished=255,.freed=255,.published=255};
+    bus=&ops;
+    uint32_t *ring=(void *)memory;
+    ring[0]=123;
+    assert(!tx_producer(&l,PA_BASE,false));
+    ring[4*255]=0xf0000000;
+    assert(!tx_producer(&l,PA_BASE+16,false));
+    assert(!tx_producer(&l,PA_BASE,true));
+    s.tx_min_bytes=4080;
+    assert(!tx_producer(&l,PA_BASE,false));
+    s.tx_min_bytes=4096;
+    h.unmaps--;
+    assert(!tx_producer(&l,PA_BASE,false));
+    h.unmaps++;
+    l.freed--;
+    assert(!tx_producer(&l,PA_BASE,false));
+    l.freed++;
+    assert(!l.tx_slots[0] && ring[0]==123);
+    assert(tx_producer(&l,PA_BASE,false) && l.tx_slots[0]==256 && !ring[0]);
+    l.done[0]++;
+    assert(!tx_producer(&l,PA_BASE,false));
+    assert(!tx_producer(&l,PA_BASE+257*16,false));
+    bus=NULL;
+    uint8_t pn[]={0,1,0,0x20,0,0,0,0};
+    assert(data_packet_number(pn,256) && !data_packet_number(pn,255));
+    pn[7]=1;
+    assert(!data_packet_number(pn,256) && data_packet_number(pn,(1ull<<40)+256));
+    pn[3]=0;
+    assert(!data_packet_number(pn,(1ull<<40)+256));
+}
+
 static void desktop_boundaries(void) {
+    tx_boundaries();
     uint8_t frame[NET_DEVICE_FRAME_MAX]={0};
     frame[12]=8;frame[14]=0x45;frame[16]=5;frame[17]=220;
     assert(lease_ethernet(frame,sizeof frame,true) && !lease_ethernet(frame,sizeof frame-1,true));
@@ -2012,7 +2084,7 @@ int main(int argc,char **argv) {
         if(PROOF("badkey"))pmk[1]^=1;
         uint8_t next[32];
         memcpy(next,lease_again_sn,32);
-        bool app=PROOF("pairbarleaseclient") || PROOF("pairbarleaseclientempty") ||
+        bool app=long_client() || PROOF("pairbarleaseclientempty") ||
             PROOF("pairbarleaseclientstart") || PROOF("pairbarleaseclientdns");
         bool twice=app || PROOF("pairbarleaserejointag") || PROOF("pairbarleaserejoinalias") ||
             PROOF("pairbarleaserejoin") || PROOF("pairbarleaserejoinpool") ||
@@ -2023,7 +2095,7 @@ int main(int argc,char **argv) {
         if(app) {
             assert(proof_erased && !maps && retired && !(cfg[1]&MASTER) && !provider_live && !deferred.size);
             assert(!socket_handle && !user_client && !running_service && !eligible(NULL));
-            if(PROOF("pairbarleaseclient")) {
+            if(long_client()) {
                 assert(passed && rejoin.second && client.cycles==2 && lease.client && lease.cleared && lease.retired);
                 assert(allocations==2 && frees==1 && rejoin.scrubs==2 && rejoin.reuses==1 && pool_blank());
                 assert(!client.http_pid && client.completed==2 && waits==6);

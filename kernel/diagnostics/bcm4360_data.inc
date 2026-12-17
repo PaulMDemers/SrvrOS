@@ -2,6 +2,12 @@
  * same-size long D11 header, queue and packet lifetime. The zero body
  * cannot be published. Only the polling owner replaces it, after STA
  * returns, with an independently sealed ToDS MPDU of the same size. */
+static bool data_packet_number(const uint8_t *c,uint64_t expected) {
+    uint64_t pn=c[0]|(uint64_t)c[1]<<8;
+    for(unsigned i=2;i<6;i++)pn|=(uint64_t)c[i+2]<<(8*i);
+    return !c[2] && c[3]==0x20 && pn && pn==expected;
+}
+
 static bool data_template(const uint8_t *f,unsigned n) {
     static const uint8_t snap[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
     struct sta_link *l=bus->link;
@@ -22,10 +28,9 @@ static bool data_template(const uint8_t *f,unsigned n) {
     l->data_check=4;
     const uint8_t *m=a->tx;
     if(m[0]!=f[0] || m[1]!=0x41 || osl_memcmp(m+4,f+4,12) ||
-       (h==26 && link16(m+24)!=l->m2_tid) || m[h]!=l->data_tx+1 || m[h+3]!=0x20)return false;
+       (h==26 && link16(m+24)!=l->m2_tid) || !data_packet_number(m+h,l->data_tx+1))return false;
     if(osl_memcmp(m+16,a->destination,6))return false;
     if(m[16]&1)for(unsigned i=16;i<22;i++)if(m[i]!=255)return false;
-    for(unsigned i=1;i<8;i++)if(i!=3 && m[h+i])return false;
     return true;
 }
 

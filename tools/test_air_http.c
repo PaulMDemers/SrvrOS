@@ -87,8 +87,21 @@ long srv_socket_try_io(int fd,uint64_t op,void *p,size_t n,struct srv_socket_pee
     assert(strlen(msg)<n);memcpy(p,msg,strlen(msg));return (long)strlen(msg);
 }
 long srv_close(int fd){assert(fd==11 && live);live=false;return 0;}
+static unsigned echoes;
+static long last_echo;
+long srv_net_ping(uint32_t ip,uint16_t sequence,uint64_t timeout,uint64_t *elapsed){
+    assert(internal && requests==6 && !live && ip==0xc0a80101 && timeout==25 && !elapsed);
+    assert(!echoes || now-last_echo>=50000);
+    last_echo=now;
+    ++echoes;
+    assert(sequence==0x5100+echoes);
+    now+=echoes==7?100000:10000;
+    return fault==12 || echoes==9?-1:0;
+}
 long srv_net_status_info(struct srv_net_status_info *info){
-    *info=(struct srv_net_status_info){.worker_started=1,.pending_count=fault==10};return 0;
+    *info=(struct srv_net_status_info){.worker_started=1,.pending_count=fault==10,
+        .dhcp_configured=1,.local_ip=0xc0a80102,
+        .router_ip=fault==13?0xc0000202:fault==14 && echoes>=6?0xc0a80103:0xc0a80101};return 0;
 }
 int main(void){
     assert(air_edimax_replug_main("/work/srvros-work/Logs/session-../../x",false)==1);
@@ -105,12 +118,15 @@ int main(void){
     internal=true;
     const char *dir="/work/srvros-work/Logs/session-0123456789abcdef-00";
     assert(air_home_http_main(dir,3)==2 && air_home_http_main("../other",1)==2);
-    for(fault=0;fault<=11;fault++) {
+    for(fault=0;fault<=14;fault++) {
         if(fault==6 || fault==7)continue;
-        state=SRV_WIFI_CONNECTED;requests=0;now=1;
+        state=SRV_WIFI_CONNECTED;requests=echoes=0;now=1;
         assert(air_home_http_main(dir,1)==(fault?3:0));
         if(fault==11)assert(!requests);
-        if(!fault)assert(now>=30000001 && !air_home_http_main(dir,2) && requests==8);
+        if(fault==12)assert(echoes==4 && requests==6);
+        if(fault==13)assert(!echoes && requests==6);
+        if(fault==14)assert(echoes==6 && requests==6);
+        if(!fault)assert(now>=77000000 && !air_home_http_main(dir,2) && requests==8 && echoes==1041);
         assert(!live);
     }
     puts("PASS Air HTTP pacing, in-flight file verification, replacement, stale owner, HTTP, file and TCP failure paths");

@@ -58,7 +58,6 @@ static uint32_t lease_ip(const uint8_t *f) {
 }
 
 _Static_assert(NET_DEVICE_FRAME_MAX-6+16==STA_DATA_BODY_MAX,"Ethernet MTU");
-_Static_assert(STA_LEASE_TX_MAX<256,"single-byte PN check");
 
 /* After DHCP the desktop stack owns addressing, transport and payloads.
  * Keep the station boundary and the supported Ethernet types here. */
@@ -334,7 +333,7 @@ static void lease_client(struct net_bounded_probe *p) {
     lease.worker=lease.supervisor && net_bounded_connection_start_worker(p,lease_serviceable);
     if(!lease.worker)return;
     home_connected();
-    uint64_t deadline=timer_monotonic_us()+60000000;
+    uint64_t deadline=timer_monotonic_us()+125000000;
     while(home.connected && lease_serviceable() && timer_monotonic_us()<deadline) {
         if(wifi_service_take(home.owner,&home,&home.command)) {
             home.disconnect=home.command.operation==SRV_WIFI_DISCONNECT;

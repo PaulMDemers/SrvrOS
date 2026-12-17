@@ -566,8 +566,9 @@ The radio released 55 then 11 protected sends and retired 6,672 then
 input. Ubuntu recovered wl, verified all eight samples and confirmed
 the temporary input was removed.
 
-Next test transmit ring wrap, packet recycling and CCMP packet numbers
-past 255 on the Air. Scope covers the private STA adapter, userspace
+Next test [transmit ring wrap](../testing.md#air-bcm4360-transmit-ring-wrap),
+packet recycling and CCMP packet numbers past 255 on the Air.
+Scope covers the private STA adapter, userspace
 Air client, Home test timing, host peer and return checks. Keep the
 existing pins and baseline `4c6372139`. Reviewed integration through
 `87056bfbc`. Ordinary Home still needs a long-lived owner. This trial

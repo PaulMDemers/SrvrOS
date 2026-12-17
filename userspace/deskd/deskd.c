@@ -3367,7 +3367,7 @@ int main(int argc,char **argv) {
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
     struct home_wifi_check wifi_check={.directory=home_check?argv[2]:NULL};
-    uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+110000000:0;
+    uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+180000000:0;
     bool settings_ready=false;
     bool wifi_lid_link_ready=false;
     bool ehci_wifi_exit=false;
@@ -3438,8 +3438,9 @@ int main(int argc,char **argv) {
                 static unsigned shown;
                 if(shown!=seconds+1) {
                     shown=seconds+1;
-                    snprintf(s.scene.notice,sizeof s.scene.notice,"Checking Wi-Fi and files   %u / 30 seconds",
-                             seconds>30?30:seconds);
+                    snprintf(s.scene.notice,sizeof s.scene.notice,
+                             seconds<26?"Checking Wi-Fi and files   %u seconds":"Checking sustained Wi-Fi   %u seconds",
+                             seconds);
                     desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
                 }
             } else if(wifi_check.cycles && !result && strcmp(s.scene.notice,"Checking Wi-Fi after reconnect")) {

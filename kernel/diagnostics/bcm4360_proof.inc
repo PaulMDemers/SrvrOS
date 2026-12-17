@@ -16,7 +16,7 @@ static int proof_submit(void *iface) {
     unsigned body=data?bus->proof->data.tx_size-(l->m4_kind==0x88?26:24):0;
     if(data && !sta_data_body(body))return -1;
     unsigned n=14+(data?body-8:bus->proof->reply_size);
-    struct packet *p=osl_pktget(session_os,n+128);
+    struct packet *p=data?data_packet(n+128):osl_pktget(session_os,n+128);
     if(!p || !osl_pktpull(session_os,p,128))return -1;
     uint8_t *f=osl_pktdata(session_os,p);
     osl_memcpy(f,bus->join+36,6);

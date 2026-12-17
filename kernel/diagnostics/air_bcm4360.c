@@ -609,6 +609,14 @@ static void restart_radio(uint64_t root) {
     rejoin.first=true;
     rejoin.worker=lease.service;
     for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
+    if(client_mode) {
+        const struct sta_link *l=&link_result;
+        unsigned q=l->data_queue;
+        if(q>=4) { passed=false;return; }
+        console_printf("air-bcm4360: tx_ring=%u slots=%u wraps=%u finished=%u recycled=%u consumed=%u peak=%u\n",
+            (uint64_t)q,(uint64_t)l->tx_slots[q],(uint64_t)l->tx_wraps[q],(uint64_t)l->done[q],
+            (uint64_t)l->tx_recycled,(uint64_t)radio_result.consumed,(uint64_t)radio_result.peak);
+    }
     if(client_mode)console_printf("air-bcm4360: first_ethernet=%u rx=%u syn=%u fin=%u queued=%u bootstrap=%u\n",
         (uint64_t)lease.frames_tx,(uint64_t)lease.frames_rx,(uint64_t)lease.syn,(uint64_t)lease.fin,
         (uint64_t)lease.queued,(uint64_t)(lease.discover+lease.request));

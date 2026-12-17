@@ -2539,6 +2539,44 @@ second startup. Use the sustained test targets above and
 `make test-pmm test-vmm-kernel-alias test-wifi-service test-wifi-syscall`.
 This trial retains a fixed peer and two associations.
 
+#### Air BCM4360 transmit ring wrap
+
+The `tx_ring` image retains Home supervision, both connections, eight
+HTTP and USB file checks, and the reserved DMA pool. Allow three minutes
+with AC and the workspace connected. Leave Home untouched. After six
+GETs the client requests 1,040 ICMP echo replies from the current DHCP
+gateway. It accepts only a private gateway, keeps one request in flight
+and spaces attempts by at least 50 ms. It stops on changed addressing,
+four consecutive misses, 1,060 attempts or 80 seconds. A silent gateway
+leaves the test incomplete. Require another HTTP 200 after the echo
+series and one after reconnect. The first connection has a 125-second
+control deadline. The worker still owns radio polling.
+
+Keep per-queue completion totals independent of descriptor offsets.
+A first return to the exact ring base must coincide with the end marker,
+a power-of-two count of at least 256 and a verified allocation large
+enough for that count. Freeze that length for this queue. Compare the
+producer and idle reader at every step. Only clear the following stale
+slot with a held proposal and all prior mappings and packets retired.
+Recheck the descriptor and blank following slot before publication.
+The data template uses one MTU-sized allocation. Only a completed and
+unmapped packet returned by STA can be cleared for reuse. Verify all
+48 bits of the CCMP packet number, including across slot reuse. The
+trial allows 4,096 protected sends and 65,536 RX completions per lease.
+
+Run the preceding Home targets and `make test-air-http test-air72-bcm4360`.
+The host exercises 256- and 1,024-entry TX rings with alternating small
+and full-MTU sends followed by HTTP and reconnect. Check no growth in
+the allocation high-water mark across these sends. Negative cases
+cover an invalid end marker, changed tail, short allocation, outstanding
+mapping, unreleased packet and a changed high packet-number byte.
+On the Air require the `air-gateway` summary between GETs six and seven.
+Check `tx_ring` for at least one complete lap, the observed slot count,
+the actual number of completions on that queue and a buffer reuse for
+every protected send after the first. Reconcile DMA unmaps with consumed
+RX, 256 posted buffers and all TX queues. Verify both pool scrubs and
+independent file readback after Ubuntu returns.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

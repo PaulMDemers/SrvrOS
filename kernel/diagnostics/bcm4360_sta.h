@@ -16,7 +16,7 @@ static inline unsigned sta_tid_queue(unsigned tid) {
     static const uint8_t fifo[8]={1,0,0,1,2,2,3,3};
     return tid<8?fifo[tid]:4;
 }
-enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_HTTP_TX_MAX=1+3*12, STA_LEASE_TX_MAX=128,
+enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_HTTP_TX_MAX=1+3*12, STA_LEASE_TX_MAX=4096,
        STA_LINK_MAX=16+STA_LEASE_TX_MAX+STA_RX_BA_MAX, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
@@ -53,6 +53,7 @@ struct sta_proof {
 };
 struct sta_link {
     unsigned stage,check,kind,header,length,queued,published,finished,freed;
+    unsigned tx_slots[4],tx_wraps[4],tx_recycled;
     unsigned queue,done[4],proof_step,proof_error,m2,m2_queue,m2_length,m2_kind,m2_check,m2_polls;
     bool sending,m2_released,m3,verified;
     unsigned m4,m4_check,m4_length,m4_queue,m4_kind,m4_polls,protected_rx,protected_checked;
