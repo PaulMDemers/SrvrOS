@@ -620,15 +620,24 @@ Offer is unknown. The Air left the network, retired all 881 mappings,
 scrubbed the pool a second time, removed the row and restored the display.
 Ubuntu recovered wl and verified temporary input removal. This run failed.
 
-Next add an opt-in bounded DHCP retry schedule for the Air Home client.
-Keep one transaction per connection and require prior TX retirement before
-each retry. Exercise delayed Offer and ACK, expiry, and the parked survey
-with all three leases. Scope covers the DHCP loop in `kernel/src/net.c`,
-its header, Air provider, host tests and return verification. PR #590
-also touches the net files for adapter selection in separate functions.
-Keep the pins and baseline `4c6372139`. Reviewed integration through
-`63604478e`. The private STA object, fixed peer and opt-in image remain.
-Ordinary Home startup is still pending.
+Release `fe1122183e708658` from `deb007200` passed. The passive survey
+retired 420 mappings and waited 3.012 seconds with TX disabled. All three
+connections received an address on the first attempt in 213, 140 and
+220 ms. This confirms the normal DHCP path. Backoff remains host-tested.
+All 1,040 gateway requests received replies and the eight HTTP samples
+matched on USB. The 1,024-slot TX queue wrapped and reused 1,095 buffers.
+The three leases retired 19,036, 929 and 847 DMA mappings. The display
+returned after 135 frames, the temporary input was removed and Ubuntu
+recovered wl.
+
+Next let interactive Home use the onboard controller through the ordinary
+Settings client. Keep the unattended proof as a separate way to exercise
+the same controller. Test Home exit during a live connection after GET
+eight, including worker stop, key erasure, DMA retirement and display
+return. Scope covers Air startup and staging, BCM4360 controller, deskd,
+host tests and local return tools. Keep the pins and baseline `4c6372139`.
+Reviewed integration through `63604478e`. Keep the private STA object
+and fixed peer opt-in. No changes to the shared network stack or Edimax.
 
 ## USB hot-plug and removable media
 
