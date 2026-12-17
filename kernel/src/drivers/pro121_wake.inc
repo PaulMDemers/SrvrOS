@@ -286,6 +286,8 @@ static void p121_report_wake(const struct p121_wake *w) {
     p121_timeline_report(w);
     p121_guard_report(w);
     p121_bcs_report(w);
+    console_printf("pro121-port: bcs_sealed=%u firmware_excluded=0 peers_excluded=0 grant=0\n",
+        (uint64_t)intel_bdw_bcs_port_sealed());
     console_printf("pro121-init: state=%u first=16111 pages=16 protected=%u backing=%u writes=0 retire=0 grant=0\n",
         (uint64_t)p121_initialize(w),(uint64_t)p121_ring_held(),(uint64_t)p121_ring_verified);
 #endif

@@ -2739,3 +2739,39 @@ the Pro observer before checking ring backing. Exercise competing claims
 and independent firmware, proxy and peer holds in the hosted pipeline.
 The next checkpoint is a linked diagnostic and host fault tests. Preserve
 the installed release and keep native retirement and mapping blocked.
+
+#### Broadwell software submission block
+
+The Pro automatic diagnostic closes the shared BCS software port before
+importing the firmware interval. It competes for the same atomic slot
+as the standalone blitter submitter and the command mapping owner.
+An existing owner or outstanding loan stops the observer before wake.
+Once closed, the port stays unavailable until reset, even if the ring
+import fails, the queue is disabled or the display lease ends. No caller
+receives a releasable or lendable identity. The normal Air path does
+not request this closure.
+
+Use `tools/intel_display_capture.py --pro121 --require-port --release RELEASE --log LOG`
+for this image. Require the software closure and the protected queue
+record in each snapshot. Older logs can still verify initialization
+with `--require-init` alone. The new receipt describes participating
+SrvrOS BCS clients only. It leaves firmware, peer DMA and hardware
+ownership unproved. It changes no GPU register or page table.
+
+In the hosted pipeline, bind the reservation serial, owner epoch and
+aligned address-space root to independent continuous holds on firmware,
+display proxies, peer access and all five submission paths. Reject a
+missing hold or partial engine mask before requesting traffic closure.
+A changed generation after a possible side effect retains the transaction,
+including during reopening. These synthetic holds have no native provider.
+Quiet OpRegion fields cannot substitute for them. In particular, the
+previously identified GPE handler can clear evidence between samples.
+
+Host checkpoint on the Pro at this change: the separate diagnostic
+linked with the seal and query symbols. The pipeline passed 173 cases.
+The standalone submitter passed 2,519 cases in each of three build
+configurations and rejected direct and borrowed submission after the
+seal. Both archived queue states passed legacy replay and rejected
+`--require-port` until a synthetic port line was supplied. This is
+parser coverage only. Release `4f863d030184a82a` predates this change.
+The new image has no VM or physical acceptance yet.

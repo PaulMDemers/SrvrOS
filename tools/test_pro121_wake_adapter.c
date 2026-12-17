@@ -92,7 +92,12 @@ static void protect_ring(void) {
     static uint64_t pt[1048576];
     struct scanout_interval other={0};
     const uint64_t base=0x80000000,end=0x84000000;
-    assert(!p121_ring_held());
+    assert(!p121_ring_held() && !intel_bdw_bcs_port_sealed());
+    assert(intel_bdw_bcs_port_claim(&other));
+    assert(!p121_reserve_ring() && !p121_ring_serial);
+    assert(intel_bdw_bcs_port_lend(&other,pt));
+    assert(!p121_reserve_ring() && intel_bdw_bcs_port_lent(&other,pt));
+    assert(intel_bdw_bcs_port_return(&other,pt) && intel_bdw_bcs_port_release(&other));
     assert(p121_reserve_ring() && p121_reserve_ring());
     scanout_interval_release(&p121_ring);
     assert(p121_ring_held());
@@ -179,6 +184,8 @@ int main(int argc,char **argv) {
     assert(display_access_acquire(123,&g.token));
     p121_run_wake(&w,&gt);
     p121_report_wake(&w);
+    assert(intel_bdw_bcs_port_sealed() && !intel_bdw_bcs_port_claim(&w));
+    assert(!intel_bdw_bcs_port_release(&p121_ring) && !intel_bdw_bcs_port_lend(&p121_ring,&w));
     assert(p121_ring_held());
     if(fault_case==16 || fault_case==17) {
         assert(p121_initialize(&w)==(fault_case==16?P121_DISABLED:P121_FIRMWARE));

@@ -4,17 +4,25 @@
 #error "Pro pipeline model requires a synthetic provider"
 #endif
 #include <srvros/intel_bdw_traffic.h>
+#include <srvros/intel_bdw_bcs_port.h>
 #include <srvros/intel_completion_audit.h>
 #include <srvros/intel_ggtt_invalidate.h>
 
 enum p121_result { P121_NEW, P121_REFUSED, P121_RETAINED, P121_RETURNED };
 enum { P121_ALL=(1u<<INTEL_ENGINE_COUNT)-1, P121_LIMIT=256 };
 enum p121_queue { QUEUE_UNKNOWN, QUEUE_DISABLED, QUEUE_FIRMWARE };
+/* Independent continuous holds, never inferred from idle queues. A provider
+ * must advance a generation on any lapse, even between observations. */
+struct p121_exclusion {
+    uint64_t epoch,serial,root,firmware,proxy,peer,submission;
+    uint32_t engines;
+};
 struct p121_snapshot {
     uint64_t serial;
     uint32_t first,pages,backing_first,backing_pages;
     uint32_t words[INTEL_ENGINE_COUNT][6];
-    bool protected,submissions_frozen;
+    bool protected;
+    struct p121_exclusion exclusion;
 };
 /* Synthetic independent evidence. One new generation per block, with
  * cumulative engine masks. Idle register samples cannot supply it. */
@@ -47,6 +55,7 @@ struct p121_model {
     enum p121_queue queue;
     uint64_t serial,baseline;
     struct p121_progress progress;
+    struct p121_exclusion exclusion;
     unsigned retirement_polls;
     unsigned polls,attempts,issued,completed;
     bool posted;
@@ -55,9 +64,15 @@ struct p121_model {
  * must exclude submissions continuously, including during reopening. */
 static bool model_queue(struct p121_model *m) {
     struct p121_snapshot s={0};
-    if(!m->io.snapshot(m->io.ctx,&s) || !s.serial || !s.protected ||
-       !s.submissions_frozen || s.first!=16111 || s.pages!=16 ||
+    if(!intel_bdw_bcs_port_sealed() || !m->io.snapshot(m->io.ctx,&s) || !s.serial || !s.protected ||
+       s.first!=16111 || s.pages!=16 ||
        s.backing_first!=16112 || s.backing_pages!=16)return false;
+    const struct p121_exclusion *x=&s.exclusion,*old=&m->exclusion;
+    if(x->epoch!=m->epoch || x->serial!=s.serial || x->engines!=P121_ALL ||
+       !x->root || (x->root&4095) || !x->firmware || !x->proxy || !x->peer ||
+       !x->submission)return false;
+    if(m->serial && (x->root!=old->root || x->firmware!=old->firmware ||
+       x->proxy!=old->proxy || x->peer!=old->peer || x->submission!=old->submission))return false;
     enum p121_queue q=QUEUE_DISABLED;
     for(unsigned i=0;i<INTEL_ENGINE_COUNT;i++) {
         const uint32_t *v=s.words[i];
@@ -67,6 +82,7 @@ static bool model_queue(struct p121_model *m) {
         q=QUEUE_FIRMWARE;
     }
     if(!m->serial) {
+        m->exclusion=*x;
         m->serial=s.serial;
         m->queue=q;
     }

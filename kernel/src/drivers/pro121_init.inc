@@ -1,6 +1,7 @@
 /* Pro12,1 cooperative EFI observer only. The imported interval is private,
  * never lent or released. An empty ring is not permission to reuse it. */
 #include <srvros/scanout_space.h>
+#include <srvros/intel_bdw_bcs_port.h>
 enum { P121_RING_FIRST=16111, P121_RING_PAGES=16, P121_RING_END=16127,
        P121_RING_FENCE=8704*4096 };
 _Static_assert(P121_RING_FIRST*4096==0x03eef000 &&
@@ -12,13 +13,15 @@ static bool p121_ring_verified;
 static const struct scanout_space_range p121_ring_range={P121_RING_FIRST,P121_RING_PAGES};
 
 static bool p121_ring_held(void) {
-    return p121_ring_serial && p121_ring.serial==p121_ring_serial &&
+    return intel_bdw_bcs_port_sealed() && p121_ring_serial && p121_ring.serial==p121_ring_serial &&
         p121_ring.firmware && !p121_ring.lender && !p121_ring.driver &&
         p121_ring.address_pages==65536 &&
         scanout_interval_boot_framebuffer_matches(0xc0000000,0xb0000000,0x10000000,P121_RING_FENCE) &&
         scanout_interval_held(&p121_ring,0xc0000000,0xb0000000,0x10000000,P121_RING_FENCE,p121_ring_range);
 }
 static bool p121_reserve_ring(void) {
+    /* A failed interval import must never reopen the inherited port. */
+    if(!intel_bdw_bcs_port_seal())return false;
     if(p121_ring_serial)return p121_ring_held();
     if(!scanout_interval_protect_boot_framebuffer(0xc0000000,0xb0000000,0x10000000,P121_RING_FENCE) ||
        !scanout_interval_import_firmware(&p121_ring,0xc0000000,0xb0000000,0x10000000,

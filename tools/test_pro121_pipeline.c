@@ -6,10 +6,10 @@ enum fault {OK,NO_OWNER,FROZEN,RESET,NO_BLOCK,EARLY_L3,NO_WIDI,NO_PEER,NO_MEMORY
     MEDIA_BUSY,NO_POLICY,BAD_FUSE,OLD_REQ,UNCERTAIN,STUCK,RESERVED,LOST_PLANE,
     LOST_HOLD,SHIFTED_SURFACE,LATE,POST_FAIL,RELEASE_FAIL,NO_REOPEN,
     BAD_START,BAD_CTL,NONEMPTY,OTHER_ENGINE,NO_PIN,SHORT_RING,BAD_BACKING,
-    NO_FREEZE,CHANGED_ENTRY,OLD_BASELINE,
+    NO_FREEZE,MISSING_HOLD,PARTIAL_MASK,WRONG_EPOCH,WRONG_SERIAL,CHANGED_ENTRY,OLD_BASELINE,
     SWITCH_STATE,LOST_FREEZE,REPLACED_PIN,STALE,FOREIGN,OLD_EPOCH,RECYCLED,
     EXTRA_BIT,EARLY_MEMORY,PIPE_REGRESSION,MISSING_PIPE,MISSING_MEMORY,
-    TIMEOUT,BACKWARDS,LATE_REGRESSION,PIN_ON_RETURN,STOPPED_CLOCK,LAST_POLL,END};
+    TIMEOUT,BACKWARDS,LATE_REGRESSION,PIN_ON_RETURN,STOPPED_CLOCK,LAST_POLL,NEW_HOLD,RETURN_HOLD,END};
 struct simulation {
     enum fault fault;
     uint64_t time,ticket;
@@ -48,7 +48,11 @@ static bool snapshot(void *ctx,struct p121_snapshot *p) {
     struct simulation *s=ctx;
     ++s->snapshots;
     *p=(struct p121_snapshot){.serial=9,.first=16111,.pages=16,.backing_first=16112,
-        .backing_pages=16,.protected=true,.submissions_frozen=true};
+        .backing_pages=16,.protected=true,
+        .exclusion={.epoch=7,.serial=9,.root=4096,.firmware=11,.proxy=12,.peer=13,
+                    .submission=14,.engines=P121_ALL}};
+    struct p121_exclusion *x=&p->exclusion;
+    uint64_t *holds[]={&x->root,&x->firmware,&x->proxy,&x->peer,&x->submission};
     for(unsigned i=0;i<INTEL_ENGINE_COUNT;i++)p->words[i][4]=1;
     uint32_t *b=p->words[4];
     bool change=(s->fault==CHANGED_ENTRY && s->snapshots>1) ||
@@ -62,8 +66,14 @@ static bool snapshot(void *ctx,struct p121_snapshot *p) {
     case NO_PIN:p->protected=false;break;
     case SHORT_RING:p->pages--;break;
     case BAD_BACKING:p->backing_first++;break;
-    case NO_FREEZE:p->submissions_frozen=false;break;
-    case LOST_FREEZE:if(s->samples)p->submissions_frozen=false;break;
+    case NO_FREEZE:x->submission=0;break;
+    case WRONG_EPOCH:x->epoch++;break;
+    case WRONG_SERIAL:x->serial++;break;
+    case PARTIAL_MASK:x->engines^=1u<<s->index;break;
+    case MISSING_HOLD:*holds[s->index]=0;break;
+    case NEW_HOLD:if(s->writes)*holds[s->index]+=4096;break;
+    case RETURN_HOLD:if(s->release)*holds[s->index]+=4096;break;
+    case LOST_FREEZE:if(s->samples)x->submission=0;break;
     case REPLACED_PIN:if(s->writes)p->serial++;break;
     case PIN_ON_RETURN:if(s->release)p->protected=false;break;
     default:break;
@@ -186,11 +196,11 @@ static void run(enum fault f,bool enabled,unsigned index) {
         bool refused=f<=RESET || (f>=BAD_START && f<=OLD_BASELINE);
         assert(m.state==(refused?P121_REFUSED:P121_RETAINED) && s.blocks==!refused);
         if(f==UNCERTAIN)assert(s.writes==index+1 && m.issued==index);
-        else if((f>=STUCK && f<=LATE) || f==REPLACED_PIN || f==LATE_REGRESSION)
+        else if((f>=STUCK && f<=LATE) || f==REPLACED_PIN || f==NEW_HOLD || f==LATE_REGRESSION)
             assert(s.writes==1);
-        else if((f>=POST_FAIL && f<=NO_REOPEN) || f==PIN_ON_RETURN)assert(s.writes==6);
+        else if((f>=POST_FAIL && f<=NO_REOPEN) || f==PIN_ON_RETURN || f==RETURN_HOLD)assert(s.writes==6);
         else assert(!s.writes);
-        assert(s.release==(f==RELEASE_FAIL || f==NO_REOPEN || f==PIN_ON_RETURN));
+        assert(s.release==(f==RELEASE_FAIL || f==NO_REOPEN || f==PIN_ON_RETURN || f==RETURN_HOLD));
         if(f==MISSING_PIPE || f==MISSING_MEMORY)
             assert(m.retirement_polls==256 && s.samples==256 && !s.bank_mask);
     }
@@ -198,9 +208,17 @@ static void run(enum fault f,bool enabled,unsigned index) {
     assert(!p121_model_run(&m,io,7) && s.reads==old);
 }
 int main(void) {
-    unsigned cases=0;
+    struct simulation s={.plane=true};
+    struct p121_model m={0};
+    struct p121_model_io io={&s,clock_us,held,read_word,select_bank,block,peer,
+        snapshot,progress,issue,release,pause_step};
+    assert(intel_bdw_bcs_port_claim(&s) && !intel_bdw_bcs_port_seal());
+    assert(!p121_model_run(&m,io,7) && m.state==P121_REFUSED && !s.blocks && !s.reads);
+    assert(intel_bdw_bcs_port_release(&s) && intel_bdw_bcs_port_seal());
+    unsigned cases=1;
     for(unsigned enabled=0;enabled<2;enabled++)for(enum fault f=OK;f<END;f++) {
-        unsigned count=f==UNCERTAIN?6:(f==MISSING_PIPE || f==MISSING_MEMORY)?5:1;
+        unsigned count=f==UNCERTAIN?6:(f==MISSING_PIPE || f==MISSING_MEMORY ||
+            f==MISSING_HOLD || f==PARTIAL_MASK || f==NEW_HOLD || f==RETURN_HOLD)?5:1;
         for(unsigned i=0;i<count;i++) {
             run(f,enabled,i);
             ++cases;

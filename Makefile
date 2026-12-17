@@ -10335,7 +10335,11 @@ build/pro121-auto/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIM
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_WAKE -DSRVROS_PRO121_AUTO -c $< -o $@
 -include build/pro121-auto/main.d build/pro121-auto/probe.d build/pro121-auto/deskd.d
-build/pro121-auto/srvros.elf: build/pro121-auto/main.o build/pro121-auto/probe.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+build/pro121-auto/bcs-port.o: kernel/diagnostics/intel_bdw_bcs_port.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+-include build/pro121-auto/bcs-port.d
+build/pro121-auto/srvros.elf: build/pro121-auto/bcs-port.o build/pro121-auto/main.o build/pro121-auto/probe.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
@@ -10349,7 +10353,7 @@ build/pro121-wake/srvros.elf: build/pro121-wake/probe.o $(filter-out build/kerne
 test-core: test-pro121-pipeline
 test-pro121-pipeline: build/tests/pro121-pipeline$(HOST_EXE)
 	$<
-build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c kernel/diagnostics/pro121_pipeline.h kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
+build/tests/pro121-pipeline$(HOST_EXE): tools/test_pro121_pipeline.c kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/pro121_pipeline.h kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_gt_access.c kernel/src/display_access.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
 
@@ -10359,7 +10363,7 @@ test-pro121-wake: build/tests/pro121-wake$(HOST_EXE) build/tests/pro121-wake-ada
 	$<
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_completion.py
 	$(PYTHON) -m unittest discover -s tools -p test_pro121_i915.py
-build/tests/pro121-wake-adapter$(HOST_EXE): tools/test_pro121_wake_adapter.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/pro121-wake-adapter$(HOST_EXE): tools/test_pro121_wake_adapter.c kernel/diagnostics/intel_bdw_bcs_port.c kernel/src/scanout_space.c kernel/src/drivers/pro121_init.inc kernel/src/drivers/pro121_timeline.inc kernel/src/drivers/pro121_traffic.inc kernel/src/drivers/pro121_completion.inc kernel/src/drivers/intel_completion_audit.c kernel/src/drivers/intel_reader_audit.c kernel/src/drivers/pro121_wake.inc kernel/src/drivers/pro121_wake_policy.h kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_gt_firmware.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 build/tests/pro121-wake$(HOST_EXE): tools/test_pro121_wake.c kernel/src/drivers/intel_gt_boot.c kernel/src/drivers/intel_gt_access.c kernel/src/drivers/intel_engine_census.c kernel/src/display_access.c $(KERNEL_HEADERS)

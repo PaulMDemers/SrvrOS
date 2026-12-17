@@ -18,13 +18,24 @@ class ProCompletion(unittest.TestCase):
             with self.subTest(case=case):
                 text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
                                                text=True, env=dict(os.environ, PRO121_REPORT='1'))
+                self.assertEqual(text.count('pro121-port: bcs_sealed=1 firmware_excluded=0 peers_excluded=0 grant=0'), 1)
                 if case in (16,17):
                     wake=pro121_wake(text)
                     completion=pro121_retirement(text,wake)
                     trace=pro121_timeline(text,wake,completion)
                     guards=pro121_guards(text,wake,trace)
                     bcs=pro121_blitter(text,wake,guards,trace)
-                    policy=pro121_initialization(text,wake,completion,bcs)
+                    policy=pro121_initialization(text,wake,completion,bcs,require_port=True)
+                    self.assertTrue(policy['bcs_software_sealed'])
+                    self.assertFalse(policy['firmware_excluded'] or policy['peers_excluded'])
+                    port=next(line for line in text.splitlines() if line.startswith('pro121-port:'))
+                    legacy=text.replace(port,'')
+                    self.assertNotIn('bcs_software_sealed',pro121_initialization(legacy,wake,completion,bcs))
+                    for bad in ('',port+'\n'+port,port.replace('sealed=1','sealed=0'),
+                                port.replace('firmware_excluded=0','firmware_excluded=1'),
+                                port.replace('peers_excluded=0','peers_excluded=1'),port.replace('grant=0','grant=1')):
+                        with self.assertRaises(ValueError):
+                            pro121_initialization(text.replace(port,bad),wake,completion,bcs,require_port=True)
                     self.assertEqual(policy['state'],'preserve_disabled' if case==16 else 'preserve_firmware')
                     self.assertFalse(policy['retirement_allowed'] or policy['mapping_allowed'])
                     for old,new in [('protected=1','protected=0'),('backing=1','backing=0'),
