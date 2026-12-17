@@ -9,7 +9,12 @@ bool air_bcm4360_home_start(void) {
     console_write("BCM4360  Opening Home and Settings. Wi-Fi check runs automatically.\n");
     console_sync();
     if(boot_system_init_mode(home_options,true,true)) {
+        /* Init emits console output after the first sync. Drain those
+         * updates before handing exclusive access to the display driver. */
+        bool synced=console_sync();
         bcm_home_opened=home_open();
+        console_printf("air-bcm4360: home_display=%u console_sync=%u\n",
+            (uint64_t)home_attached,(uint64_t)synced);
         if(bcm_home_opened && home_attached) {
             bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi-check");
             bcm_home_ready=bcm_home_pid>0 && process_wait_startup(bcm_home_pid,1000);

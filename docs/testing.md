@@ -2335,6 +2335,19 @@ that losing the client after HTTP still retires the network and fails
 the trial. Q35 checks the missing-board refusal only. A second connection
 and interactive use remain separate hardware checks.
 
+For images with `home_display`, require native acquisition and one
+completed display session. The console drain follows the init readiness
+message. A held shared reference may defer the exclusive claim for up
+to 64 yields with a 100 ms retry budget. Drop the service window before
+yielding and recheck readiness and presentation state on return. A busy
+owner, masked interrupts or an unavailable service window precludes
+waiting. Run `make test-intel-gt-desktop test-console test-display-present`
+to exercise delayed release, a stuck reader, a competing owner and
+readiness loss. In the Air log check `home_display=1`, the yield count,
+at least one frame, one extra retirement for the return flip, 5,936
+GGTT writes, two invalidations and step 9 with the original surface
+restored, no active mappings and no fault.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

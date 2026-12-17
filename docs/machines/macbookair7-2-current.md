@@ -447,12 +447,24 @@ provider retired and the client erased the keys and confirmed disconnect.
 All 642 RX and 19 TX mappings were released with no packets or allocation
 left. Ubuntu recovered wl and the wrapped input was gone.
 
-Next is the [automated Home cycle](../testing.md#air-bcm4360-home-cycle).
-It opens Settings on the native display and uses the public control API
-for one connection and disconnect. Ordinary Home still needs a reusable
-owner and reconnect support. Keep the tested `4c6372139` baseline and
-companion pins for the trial. Review shared startup, boot, USB, filesystem
-and device changes through `cf5e97b5e` before merging.
+Release `f780825caf7cb33d` from `57b195dfd` stopped before radio startup
+in the [automated Home cycle](../testing.md#air-bcm4360-home-cycle).
+The attach checkpoint passed and init became ready. The display reserved
+its backing but stopped at step 6 and fell back to the framebuffer. Home
+requires native presentation for this check. No Settings process, Wi-Fi
+provider, association or RX/TX mappings followed. The input was removed,
+the proof erased, the PCI owner retired and Ubuntu recovered wl.
+
+The display was idle and accessible after the refused claim. A shared
+reader such as a deferred console paint can produce that sequence. The
+log cannot identify the reader. Drain init output and allow a bounded
+retry in the Broadwell display driver. Keep the exclusive access check
+and the firmware surface recovery path intact. The next run must verify
+a real Home frame, both Wi-Fi commands, HTTP and native display release.
+Ordinary Home still needs a reusable owner and reconnect support. Keep
+the tested `4c6372139` baseline and companion pins for the trial. Review
+shared startup, boot, USB, filesystem and Air7,1 display changes through
+`b7d1f9cfd` before merging.
 
 ## USB hot-plug and removable media
 

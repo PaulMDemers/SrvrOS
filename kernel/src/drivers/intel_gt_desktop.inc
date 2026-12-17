@@ -2,7 +2,6 @@
  * the scheduler. Normal device drivers own their DMA allocations. This
  * backend is the sole graphics client and never submits an engine job. */
 #include "intel_bdw_desktop.inc"
-#include <srvros/service_window.h>
 
 #define DESK_BASE (CAPTURE_VA+0x300000ull)
 static const uint32_t desk_pages[]={
@@ -263,8 +262,7 @@ bool intel_air_desktop_reserve(void)
 bool intel_air_desktop_open(struct limine_framebuffer *fb)
 {
     struct service_window service=service_window_begin();
-    bool ok=air_display.ready && display_present_handoff_idle() &&
-        display_access_acquire(0x4149524445534bull,&desk.token);
+    bool ok=desk_claim_display(&service,&air_display.ready);
     if (ok) {
         air_display.step=7;
         if (!display_access_pin(&desk.token)) {
@@ -317,6 +315,7 @@ bool intel_air_desktop_recent_frame(void)
 
 void intel_air_desktop_report(void)
 {
+    console_printf("intel-desktop-claim: yields=%u\n",(uint64_t)desk.claim_yields);
     if (air_display.step!=9) {
         console_printf("intel-desktop-refusal: maps=%u claims=%u ggtt=%u expected=%x actual=%x arm=%u reason=%u polls=%u live=%x\n",
             (uint64_t)air_display.maps,(uint64_t)air_display.claims,(uint64_t)air_display.mismatch,
