@@ -571,12 +571,25 @@ Release `f60154db40e9d27c` completed six HTTP and file checks and
 the run after 401 completed data sends, before a transmit wrap. Its
 length fits a Block Ack Request but the old receipt cannot prove that.
 DMA was fenced with zero mappings left and two packets outstanding.
-Next validate data-phase Block Ack Requests in the private STA adapter,
-exercise the host peer and return checks, and repeat the
-[transmit ring wrap](../testing.md#air-bcm4360-transmit-ring-wrap) workload.
-Keep the pins and baseline `4c6372139`. Reviewed integration through
-`81286f990`. Ordinary Home still needs a long-lived owner. This trial
-uses a fixed peer, an opt-in image and a private STA object.
+
+Release `4bdbeb47568336ea` from `33f88784c` passed
+[transmit ring wrap](../testing.md#air-bcm4360-transmit-ring-wrap).
+All 1,040 gateway replies arrived in 58.57 seconds. Queue 3 completed
+1,110 descriptors on 1,024 slots with one wrap and 1,100 data buffer
+reuses. Both connections completed with the same worker, retiring
+22,457 and 874 DMA mappings. Seven HTTP 200 responses took 85.92 seconds
+and the eighth completed on reconnect. Ubuntu verified all eight files,
+wl recovery and temporary input removal. The display restored after 118
+frames. No live recovery BAR was needed on either connection. That path
+has host coverage only.
+
+Next separate the radio controller from the boot thread while keeping
+desktop launch, exit and storage with the foreground owner. Scope covers
+the Air image entry point, the private controller and host and return
+checks. Repeat both connections with distinct control and network threads.
+Keep the existing pins and baseline `4c6372139`. Reviewed integration
+through `e4b6889e5`. Ordinary Home still needs a long-lived owner. This
+trial uses a fixed peer, an opt-in image and a private STA object.
 
 ## USB hot-plug and removable media
 
