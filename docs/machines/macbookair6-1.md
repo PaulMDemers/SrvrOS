@@ -1,6 +1,36 @@
 # MacBookAir6,1 — local bring-up
 
-## Normal Home adaptive wake (pending extended native return)
+## Normal Home adaptive wake (extended native return verified)
+
+Ordinary v5 release `07fd2c892af89730` on `9bb0b4199`, session
+`session-000662cb88d576c4-00`, ran for 1,207.759 s. The operator
+reported immediate and smooth movement throughout. The broker
+completed 2,398 releases totaling 1,146.995 s. The last started
+at 1,205.378 s on frame 3,288, beyond both former trial limits.
+Maximum wake and verification took 871 µs. RC6 advanced 894,193,884
+ticks, nominally 1,144.568 s or 94.8% of the client session.
+
+Across 64 complete 8–12 s battery intervals within 160–720 s and
+790–890 s of boot, sampled pack draw averaged 10.570 W and package
+power averaged 3.958 W. The two windows exclude the drag, pointer
+exercise and power transitions. The first and last fresh on-battery
+checkpoints reported 96% and 87%. Package power averaged 3.990 W
+in three quiet AC intervals before the first pointer exercise and
+4.062 W in five quiet AC intervals after reconnection.
+
+All 3,289 flips latched on time. Wake stayed held for 889 frames.
+During the 16.283 s drag, 59 of 878 adjacent software intervals
+exceeded 25 ms, maximum 68.004 ms. The rolling log retained only
+later periodic save timings, so USB overlap during this drag is
+unknown. Input errors, malformed packets and overflows were zero.
+
+All 259 battery polls succeeded. Services retired cleanly and both
+buffers were restored. All 2,112 bindings and 16 CPU mappings were
+retired, all 4,798 wake writes accounted for and both wake bits
+clear. The collector flagged no attention records and verified
+all 120 prior workspace files. The release was archived for recovery.
+
+### Normal policy and repeat validation
 
 On this board `make air61-services` and ordinary `--desktop-volume`
 staging select v5 Home with `srvros.hsw-wake=home-adaptive`.
@@ -21,8 +51,8 @@ the one-hour RC6 reporting bound limit telemetry only.
 Validate for 20 minutes, including unheld pointer motion and a drag
 after minute 12. Verify more than 256 completed releases and a final
 release after 540 s, held frames, RC6 advance and clean handback.
-Compare battery and AC intervals separately. Retain the previous
-payload for recovery until native validation completes.
+Compare battery and AC intervals separately. Keep a verified prior
+payload for recovery.
 
 ## Sustained Home battery comparison (first native return)
 
