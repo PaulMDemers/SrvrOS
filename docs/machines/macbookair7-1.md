@@ -3503,3 +3503,12 @@ This run alone does not validate skipping the intermediate interrupt.
 Both archives replayed identically. All 246 prior files were unchanged.
 Offline inspection passed for 353 files and 702 clusters. The service
 cleared the used request and verified recovery and Ubuntu as default.
+
+#### Pre-idle two-tick objective
+
+Continue #640 with the same Air7,1 diagnostic workload and USB policy.
+Main b43929236 adds unrelated ext4 work. Predict two-tick deadlines
+before HLT in the diagnostic scheduler. Compare against the intervening
+interrupt, scheduler activity and actual expiry. Measure tick spacing
+and remaining time at idle entry separately. Keep IRQ0 periodic, preserve
+the STI shadow and make no changes to production idle or timer setup.
