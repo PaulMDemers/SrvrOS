@@ -453,12 +453,39 @@ least 1,024 blocks. SrvrOS writes full transactions and clears the active
 journal flag when retiring the log. It preserves the filesystem feature
 and the reserved blocks.
 
-Explicit writable recovery accepts checksummed inode metadata updates to
-existing regular files, including permission, ownership and timestamp
-changes. It validates the transaction ID, record lengths and CRC32C tails
-and applies changes to the pending journal view before validating the tree.
-Changes to size, mappings, generation, flags or links, directory operations,
-unrecognized tags and incomplete records require external recovery.
+On an explicit writable mount, the driver checks the transaction ID,
+record lengths and CRC32C tails before applying the fast log. It supports
+metadata updates to regular files and the following structural changes.
+
+- Add or delete file ranges, resize a file with its inode snapshot, and
+  rebuild checksummed extent trees while preserving holes and unwritten
+  allocations.
+- Create files, add and remove hard links, move files through ordered link
+  and unlink records, and reclaim files after their last link disappears.
+- Create one-block directories with their own dot entries, remove empty
+  directories and edit existing directories with available record space.
+
+For structural changes the driver validates the original tree, assembles
+the new block maps and names in memory, and validates ownership and link
+counts again. It writes a replacement full JBD2 transaction into unused
+contiguous ring space. After flushing the commit, it switches the journal
+header to that transaction before checkpointing home blocks. Recovery
+requires the sector containing the journal header fields to be atomic.
+If the replacement does not fit, the original logs remain intact.
+
+Use external recovery for directory moves, directory growth or index
+splits during replay, symlinks, protected files, active orphan inodes
+alongside structural fast commits, or unsupported records. The recovery
+plan allows up to 4,096 changed inodes, 16 MiB of record payload and
+1,048,576 combined file-map slots and range updates.
+
+Run `tools/host-env.sh make test-ext4-fast` to test structural replay,
+interrupted writes and flushes, and rejection of invalid mappings and
+names. The tests compare range updates and new files against e2fsck
+directly. For the nested-directory fixture, e2fsck 1.47.2 reports no
+directory space when replaying the original fast log. The tests verify
+that e2fsck can replay the replacement JBD2 transaction and check the
+result with `e2fsck -fn`.
 
 Run `tools/host-env.sh make test-ext-recovery` for large transactions,
 scan limits and fast-commit replay. The tests interrupt checkpoints and

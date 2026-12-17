@@ -1,5 +1,8 @@
 /* Extent-based ext4. All addresses must fit 32 bits. */
 #define EXT4_EXTENTS 0x80000u
+/* Private extent-builder flag. The volume geometry limits physical
+ * addresses to less than 2^31. Never expose tagged values to file reads. */
+#define EXT4_UNWRITTEN 0x80000000u
 #define EXT4_INODE_UNINIT 1u
 #define EXT4_BLOCK_UNINIT 2u
 
@@ -259,7 +262,10 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
                 if(logical+k>=f->count) {
                     if(!drop_block(f,b+k)) return false;
                 } else if(!unwritten) f->map[logical+k]=b+k;
-                else if(!ext4_retain(f,b+k)) return false;
+                else {
+                    if(!ext4_retain(f,b+k)) return false;
+                    if(v->fc_capture) f->map[f->count+f->aux_limit+logical+k]=b+k;
+                }
             }
             *used+=len;next=logical+len;
         }
@@ -300,7 +306,9 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsign
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) goto done;
     unsigned count=size/v->unit+(size%v->unit!=0),used=0;
     if(fast) count=0;
-    unsigned slots=count+(link?(size+4)/4:0);
+    /* Recovery also needs the physical address of each unwritten block.
+     * Keep those addresses outside the zero-filled logical read map. */
+    unsigned slots=count+(link?(size+4)/4:0)+(v->fc_capture?count:0);
     unsigned aux=v->writable && !hidden && !fast?le32(raw+28)/(v->unit/512):0;
     bool truncating=next && links;
     if(count>MAP_LIMIT-v->mapped || (truncating?aux>MAP_LIMIT-v->trim_slots:aux>6*count) ||

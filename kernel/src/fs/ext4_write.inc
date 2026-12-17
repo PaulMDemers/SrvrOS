@@ -49,7 +49,8 @@ static bool save_inode(struct volume *v,struct inode *f,uint8_t *raw) {
 static bool fresh_block(struct volume *,struct inode *,unsigned,const uint8_t *);
 static unsigned ext4_span(const struct inode *f,unsigned i) {
     unsigned n=1;
-    while(n<32768 && i+n<f->count && f->map[i+n]==f->map[i]+n) n++;
+    unsigned limit=(f->map[i]&EXT4_UNWRITTEN)?32767:32768;
+    while(n<limit && i+n<f->count && f->map[i+n]==f->map[i]+n) n++;
     return n;
 }
 /* Fill each level in logical order. The recursion is bounded by the
@@ -60,12 +61,15 @@ static bool ext4_emit(struct volume *v,struct inode *f,struct extent_cursor *c,
     unsigned max=root?4:(v->unit-12)/12,n=0;
     zero(p,root?60:v->unit);
     put16(p,0xf30a);put16(p+4,max);put16(p+6,depth);
-    while(c->logical<f->count && n<max) {
+    for(;;) {
+        while(c->logical<f->count && !f->map[c->logical]) c->logical++;
+        if(c->logical==f->count || n==max) break;
         uint8_t *e=p+12+12*n++;
         put32(e,c->logical);
         if(!depth) {
             unsigned span=ext4_span(f,c->logical);
-            put16(e+4,span);put32(e+8,f->map[c->logical]);
+            unsigned b=f->map[c->logical];
+            put16(e+4,span+((b&EXT4_UNWRITTEN)?32768:0));put32(e+8,b&~EXT4_UNWRITTEN);
             c->logical+=span;
         } else {
             if(c->node>=f->indirect) return false;
@@ -73,7 +77,8 @@ static bool ext4_emit(struct volume *v,struct inode *f,struct extent_cursor *c,
             put32(e+4,b);
             uint8_t *child=kmalloc(v->unit);
             if(!child) return false;
-            bool ok=ext4_emit(v,f,c,child,depth-1,false) && fresh_block(v,f,b,child);
+            bool ok=ext4_emit(v,f,c,child,depth-1,false) &&
+                    (v->fc_promote?store_block(v,b,child):fresh_block(v,f,b,child));
             kfree(child);
             if(!ok) return false;
         }
@@ -87,7 +92,10 @@ static bool ext4_emit(struct volume *v,struct inode *f,struct extent_cursor *c,
 }
 static unsigned ext4_layout(struct volume *v,struct inode *f,unsigned *nodes) {
     unsigned fan=(v->unit-12)/12,runs=0,depth=0;
-    for(unsigned i=0;i<f->count;i+=ext4_span(f,i)) runs++;
+    for(unsigned i=0;i<f->count;) {
+        if(!f->map[i]) { i++;continue; }
+        runs++;i+=ext4_span(f,i);
+    }
     *nodes=0;
     while(runs>4) {
         runs=(runs+fan-1)/fan;

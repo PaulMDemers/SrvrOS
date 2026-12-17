@@ -22,8 +22,9 @@ static bool fc_inode(struct volume *v,const uint8_t *data,unsigned len) {
     return save_inode(v,&f,raw);
 }
 
-static bool ext4_fast_replay(struct volume *v,uint8_t *buf) {
-    enum { FC_INODE=6,FC_PAD=7,FC_TAIL=8,FC_HEAD=9 };
+#include "ext4_fc_ops.inc"
+
+static bool fc_scan(struct volume *v,uint8_t *buf,struct fc_plan *plan) {
     unsigned first=v->ring_end+1,crc=0,records=0;
     bool complete=false;
     for(unsigned b=first;b<v->journal->count;b++) {
@@ -56,7 +57,7 @@ static bool ext4_fast_replay(struct volume *v,uint8_t *buf) {
                     if(off || b!=first) return false;
                 } else if(tag==FC_PAD) {
                     if(end!=v->unit) return false;
-                } else if(tag!=FC_INODE || !fc_inode(v,data,len)) return false;
+                } else if(!fc_collect(v,plan,tag,data,len)) return false;
                 crc=jbd_crc32c(crc,buf+off,4+len);
             }
             off=end;
@@ -65,4 +66,14 @@ static bool ext4_fast_replay(struct volume *v,uint8_t *buf) {
     if(!complete) return false;
     v->sequence++;
     return true;
+}
+
+static bool ext4_fast_replay(struct volume *v,uint8_t *buf) {
+    struct fc_plan plan={0};
+    bool ok=fc_scan(v,buf,&plan);
+    if(ok && plan.structural) ok=fc_apply(v,&plan,buf);
+    else if(ok) for(struct fc_record *r=plan.head;ok && r;r=r->next)
+        ok=fc_inode(v,r->data,r->len);
+    fc_release(&plan);
+    return ok;
 }

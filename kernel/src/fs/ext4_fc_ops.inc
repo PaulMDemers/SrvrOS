@@ -1,0 +1,256 @@
+/* Fast commits describe outcomes. Keep the ordered range and name changes
+ * and the last inode snapshot until every tail has passed its checksum. */
+enum fc_tag { FC_ADD=1,FC_DEL,FC_CREATE,FC_LINK,FC_UNLINK,FC_INODE,FC_PAD,FC_TAIL,FC_HEAD };
+struct fc_record {
+    struct fc_record *next,*range;
+    unsigned tag,len;
+    uint8_t data[];
+};
+struct fc_file {
+    struct fc_file *next;
+    struct fc_record *snapshot,*ranges,*last;
+    struct inode *inode,*tree;
+    unsigned ino,parent;
+    bool fresh,linked;
+};
+struct fc_plan {
+    struct fc_record *head,*tail;
+    struct fc_file *files;
+    unsigned bytes,count,work;
+    bool structural;
+};
+static void fc_release(struct fc_plan *plan) {
+    while(plan->head) {
+        struct fc_record *r=plan->head;
+        plan->head=r->next;kfree(r);
+    }
+    while(plan->files) {
+        struct fc_file *p=plan->files;
+        plan->files=p->next;
+        kfree(p->tree);
+        if(p->fresh) kfree(p->inode);
+        kfree(p);
+    }
+}
+static struct fc_file *fc_find(struct fc_plan *plan,unsigned ino) {
+    for(struct fc_file *p=plan->files;p;p=p->next) if(p->ino==ino) return p;
+    return NULL;
+}
+static bool fc_collect(struct volume *v,struct fc_plan *plan,unsigned tag,const uint8_t *d,unsigned len) {
+    bool name=tag>=FC_CREATE && tag<=FC_UNLINK;
+    if(!tag || tag>FC_INODE || (name && (len<=8 || len>8+SRV_NAME_MAX)) ||
+       (tag==FC_ADD && len!=16) || (tag==FC_DEL && len!=12) ||
+       (tag==FC_INODE && (len<132 || len>4+v->isize))) return false;
+    unsigned ino=le32(d+(name?4:0));
+    if(ino<11 || ino>v->inodes || ino==v->orphan || len>DIRECTORY_LIMIT-plan->bytes) return false;
+    plan->bytes+=len;
+    if(tag!=FC_INODE) plan->structural=true;
+    struct fc_file *p=fc_find(plan,ino);
+    if(!p) {
+        if(++plan->count>NODE_LIMIT || !(p=kcalloc(1,sizeof(*p)))) return false;
+        p->ino=ino;p->next=plan->files;plan->files=p;
+    }
+    struct fc_record *r=kcalloc(1,sizeof(*r)+len);
+    if(!r) return false;
+    if(plan->tail) plan->tail->next=r;
+    else plan->head=r;
+    plan->tail=r;r->tag=tag;r->len=len;
+    for(unsigned i=0;i<len;i++) r->data[i]=d[i];
+    if(tag==FC_INODE) p->snapshot=r;
+    if(tag==FC_CREATE) {
+        if(p->parent || !le32(d)) return false;
+        p->parent=le32(d);
+    }
+    if(tag==FC_ADD || tag==FC_DEL) {
+        if(p->last) p->last->range=r;
+        else p->ranges=r;
+        p->last=r;
+    }
+    return true;
+}
+static struct inode *fc_existing(struct volume *v,unsigned ino) {
+    for(struct entry *e=v->head;e;e=e->next) if(e->inode->number==ino) return e->inode;
+    return NULL;
+}
+static bool fc_allocate(struct volume *v,unsigned b) {
+    if(b<v->first || b>=v->blocks || !b) return false;
+    unsigned index=b-v->first,k=index%v->bpg;
+    struct group *g=v->group+index/v->bpg;
+    if(!g->free || bit(g->allocated,k)) return false;
+    g->allocated[k/8]|=1u<<(k%8);
+    g->free--;v->free--;g->changed=true;
+    return true;
+}
+
+static bool fc_map(struct volume *v,struct fc_plan *plan,struct fc_file *p,
+                   uint8_t *raw,unsigned *map,unsigned count) {
+    struct inode *f=p->inode;
+    if(!p->fresh) {
+        for(unsigned i=0;i<f->count;i++) {
+            unsigned unwritten=f->map[f->count+f->aux_limit+i];
+            map[i]=unwritten?unwritten|EXT4_UNWRITTEN:f->map[i];
+        }
+        if(!free_blocks(v,f->map,f->count+f->indirect)) return false;
+    }
+    for(struct fc_record *r=p->ranges;r;r=r->range) {
+        uint8_t *e=r->data+4;
+        unsigned start=le32(e),b=0,len=le32(e+4);
+        if(r->tag==FC_ADD) {
+            len=le16(e+4);b=le32(e+8);
+            if(le16(e+6) || !b || b>=v->blocks) return false;
+            if(len>32768) { len-=32768;b|=EXT4_UNWRITTEN; }
+            if(len>v->blocks-(b&~EXT4_UNWRITTEN)) return false;
+        }
+        if(!len || start>=count || len>count-start || len>MAP_LIMIT-plan->work) return false;
+        plan->work+=len;
+        for(unsigned k=0;k<len;k++) map[start+k]=b?b+k:0;
+    }
+    unsigned size=le32(raw+4),keep=(size+v->unit-1)/v->unit,used=0;
+    for(unsigned i=0;i<count;i++) if(map[i]) {
+        if(i>=keep || !fc_allocate(v,map[i]&~EXT4_UNWRITTEN)) return false;
+        used++;
+    }
+    p->tree->count=keep;p->tree->seed=f->seed;
+    ext4_layout(v,p->tree,&p->tree->indirect);
+    put32(raw+28,(used+p->tree->indirect)*(v->unit/512));
+    return true;
+}
+
+/* Allocate tree nodes only after all explicit data ranges have been
+ * reserved. No allocator choice may consume a subsequent ADD_RANGE. */
+static bool fc_encode(struct volume *v,struct fc_file *p,uint8_t *raw) {
+    struct inode *f=p->tree;
+    return meta_read(v,inode_pos(v,p->ino),raw,v->isize) &&
+           reserve_blocks(v,f->map+f->count,f->indirect) &&
+           ext4_encode(v,f,raw) && save_inode(v,p->inode,raw);
+}
+
+static bool fc_prepare(struct volume *v,struct fc_plan *plan,struct fc_file *p,uint8_t *raw) {
+    struct inode *f=fc_existing(v,p->ino);
+    const uint8_t *snap=p->snapshot?p->snapshot->data+4:NULL;
+    unsigned len=snap?p->snapshot->len-4:0;
+    if(snap && (len%4 || len!=128+(v->isize>128 && len>128?le16(snap+128):0) ||
+                le32(snap+4)>STREAM_LIMIT || le32(snap+108) || le32(snap+104) ||
+                le32(snap+116) || le32(snap+20))) return false;
+    if(p->parent) {
+        if(f || !snap || le32(snap+32)!=EXT4_EXTENTS) return false;
+        unsigned mode=le16(snap)&0170000,index=p->ino-1,k=index%v->ipg;
+        bool dir=mode==VFS_MODE_IFDIR;
+        struct group *g=v->group+index/v->ipg;
+        if((!dir && mode!=VFS_MODE_IFREG) || !g->unused || bit(g->inodes,k)) return false;
+        if(dir && (le32(snap+4)!=v->unit || p->ranges)) return false;
+        g->inodes[k/8]|=1u<<(k%8);g->unused--;v->unused--;g->changed=true;
+        if(dir) g->dirs++;
+        f=new_map(v,dir?1:0,dir);
+        if(!f) return false;
+        p->fresh=true;p->inode=f;
+        f->number=p->ino;f->directory=dir;f->links=dir?2:0;
+        f->seed=ext4_number_crc(ext4_number_crc(v->ext4_seed,p->ino),le32(snap+100));
+        zero(raw,v->isize);
+        for(unsigned i=0;i<len;i++) raw[i]=snap[i];
+        if(dir) return true;
+    } else {
+        if(!f || f->protected || f->link || f->journal_data || f->truncating ||
+           !meta_read(v,inode_pos(v,p->ino),raw,v->isize)) return false;
+        p->inode=f;
+        if(snap) {
+            if((le16(raw)&0170000)!=(le16(snap)&0170000) || le32(raw+100)!=le32(snap+100) ||
+               le32(raw+32)!=le32(snap+32) || (!p->ranges && le32(raw+4)!=le32(snap+4))) return false;
+            for(unsigned i=0;i<len;i++)
+                if(i<4 || (i>=8 && i<20) || (i>=24 && i<26) || (i>=36 && i<40) ||
+                   (i>=120 && i<124) || (i>=132 && i<156)) raw[i]=snap[i];
+            put32(raw+4,le32(snap+4));
+        }
+    }
+    if(p->ranges || p->fresh) {
+        if(f->directory || !snap) return false;
+        unsigned count=(le32(raw+4)+v->unit-1)/v->unit;
+        if(count<f->count) count=f->count;
+        if(count>MAP_LIMIT-plan->work) return false;
+        plan->work+=count;
+        p->tree=new_map(v,count,false);
+        if(!p->tree || !fc_map(v,plan,p,raw,p->tree->map,count)) return false;
+    }
+    return save_inode(v,f,raw);
+}
+
+static bool fc_mkdir(struct volume *v,struct fc_file *p,uint8_t *buf) {
+    struct inode *f=p->inode;
+    if(!reserve_blocks(v,f->map,1)) return false;
+    f->count=1;f->size=v->unit;
+    zero(buf,v->unit);
+    record(v,buf,12,".",f->number,true);
+    record(v,buf+12,directory_space(v)-12,"..",p->parent,true);
+    seal_directory(v,f,buf);
+    if(!store_block(v,f->map[0],buf)) return false;
+    zero(buf,v->isize);
+    for(unsigned i=0;i<p->snapshot->len-4;i++) buf[i]=p->snapshot->data[i+4];
+    put32(buf+28,v->unit/512);put16(buf+26,2);
+    return ext4_encode(v,f,buf) && save_inode(v,f,buf);
+}
+static bool fc_name(struct volume *v,struct fc_plan *plan,struct fc_record *r,uint8_t *buf) {
+    unsigned parent=le32(r->data),ino=le32(r->data+4);
+    struct fc_file *p=fc_find(plan,ino),*d=fc_find(plan,parent);
+    struct inode *dir=d?d->inode:fc_existing(v,parent),*f=p->inode;
+    if(!dir || !dir->directory || dir->protected || !dir->links || dir==f ||
+       (d && d->fresh && !d->linked)) return false;
+    char name[SRV_NAME_MAX+1];
+    for(unsigned i=8;i<r->len;i++) {
+        unsigned c=r->data[i];
+        if(c<32 || c==127 || c=='/') return false;
+        name[i-8]=c;
+    }
+    name[r->len-8]=0;
+    if(same(name,".") || same(name,"..")) return false;
+    bool remove=r->tag==FC_UNLINK;
+    if(r->tag==FC_CREATE) {
+        if(!p->fresh || p->linked || (f->directory && !fc_mkdir(v,p,buf))) return false;
+        p->linked=true;
+    } else if((p->fresh && !p->linked) || (f->directory && !remove)) return false;
+    if(remove && (!f->links || (f->directory && (!empty_dir(v,f) || p->fresh)))) return false;
+    struct slot slot;
+    /* No direct payload writes, directory growth or HTree splits while
+     * assembling the recovery overlay. */
+    if(!locate(v,dir,name,remove?ino:0,buf,&slot) || !slot.block ||
+       !edit_dir(v,dir,name,f,slot,remove?REMOVE:INSERT,buf)) return false;
+    if(remove) f->links=f->directory?0:f->links-1;
+    else if(!f->directory && ++f->links>65535) return false;
+    return true;
+}
+static bool fc_finish(struct volume *v,struct fc_file *p,uint8_t *buf) {
+    struct inode *f=p->inode;
+    if(!meta_read(v,inode_pos(v,p->ino),buf,v->isize)) return false;
+    if(p->snapshot && le16(p->snapshot->data+4+26)!=f->links) return false;
+    if(!f->links) {
+        if(p->fresh || p->ranges) return false;
+        put32(buf+20,now());
+        if(!retire(v,f,true,0)) return false;
+    }
+    put16(buf+26,f->links);
+    return save_inode(v,f,buf);
+}
+
+/* Walk the original journal view before interpreting any physical block
+ * numbers. All changes are confined to log pages until a second complete
+ * walk validates the resulting filesystem and publish reserves VFS space. */
+static bool fc_apply(struct volume *v,struct fc_plan *plan,uint8_t *buf) {
+    struct volume base=*v;
+    base.claim=0;base.fc_capture=true;base.fc_promote=true;v->group=NULL;
+    bool ok=ext4_hidden(&base,buf) && collect_orphans(&base,buf) && !base.orphan_count &&
+            walk(&base,buf) && validate_ownership(&base) && checked_log(&base);
+    for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_prepare(&base,plan,p,buf);
+    for(struct fc_file *p=plan->files;ok && p;p=p->next)
+        if(p->tree) ok=fc_encode(&base,p,buf);
+    for(struct fc_record *r=plan->head;ok && r;r=r->next)
+        if(r->tag>=FC_CREATE && r->tag<=FC_UNLINK) ok=fc_name(&base,plan,r,buf);
+    for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_finish(&base,p,buf);
+    if(ok) ok=save_groups(&base);
+    base.log=NULL;base.journal=NULL;
+    discard(&base);
+    if(!ok) return false;
+    struct log_page *sb=log_lookup(v,v->first);
+    if(!sb) return false;
+    jbd_super(v,sb->new+1024%v->unit,true);
+    v->mapped=0;v->fc_promote=true;
+    return ext4_geometry(v->device,v)==FS_MATCH && open_jbd(v,buf);
+}
