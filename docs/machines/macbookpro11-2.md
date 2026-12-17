@@ -1456,6 +1456,18 @@ should separate the switch from firmware, the first switch between
 identical stationary private images and the onset of motion. Record
 the scanline around the initial flips. No desktop workload ran.
 
+### Pro11,2 motion startup isolation
+
+#616 from `85f2ced9e`. Reviewed main `bc3ecb7f0` (ext orphan recovery).
+Keep pins and normal desktop unchanged. Compare against the first
+300-frame motion capture. Separate firmware handoff, the first swap
+between identical stationary images, and movement. Sample the existing
+pipe A scanline register and monotonic clock around early surface
+changes and the return. Preserve the original timeout, live address,
+counter, prefetch, cleanup and rollback requirements. No timing,
+mode or stride programming. Test failure cases and both VM paths
+before one automatic internal-panel trial.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
