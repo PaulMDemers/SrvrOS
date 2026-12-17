@@ -4369,3 +4369,35 @@ Prefer one repeat of the unchanged image to isolate the timer variable.
 If the enabled entry persists, evaluate the separately qualified
 state-aware blitter path with a fresh post-disable census before
 considering a timer store. Do not treat an idle parser as disabled.
+
+### Native VCS1 repeat with verified RC6 entry and restoration
+
+Release `1abe9325161c161e` at `af7ceab24` saved one session
+`session-000662dd0219419f-00`. Kernel, initramfs and both EFI binaries
+matched the refused trial byte for byte. Only the release ID changed in
+the boot configuration. This time both engine samples showed all rings
+disabled. The existing admission checks passed without a blitter write.
+
+| VCS1 MAX_IDLE | RC6 counter pair | Delta (ticks) | Nominal residency |
+| --- | --- | ---: | ---: |
+| Inherited 64 | 1698099 → 1698099 | 0 | 0 ms |
+| Temporary 10 | 1704671 → 1708442 | 3771 | 4.827 ms |
+| Restored 64 | 1723801 → 1723801 | 0 | 0 ms |
+
+Both samples at 10 reported core status 0x10800303. The 2 ms delay
+excluded register access and guard time. The temporary pair bounds
+elapsed time to 2.000–7.633 ms. Do not infer a percentage or attribute
+between-pair ticks to a setting. The driver reread 10 before restoring
+and verifying 64. Three wake leases closed, all 15 mappings retired,
+audio returned and scanout stayed stable. No resets or flips occurred.
+
+This supports VCS1 as a barrier to RC6 under the measured conditions.
+Next compare longer matched windows with the same reversible change and
+measure package C2/C3 alongside RC6 before considering a persistent
+policy. No package residency or battery savings were measured here.
+
+Both archives replayed identically. The two hub child enumeration
+failures recurred. All 302 prior workspace files matched, the exit
+snapshot verified and offline inspection passed for 407 files and
+772 clusters. The service cleared the used request and verified
+Ubuntu as default and the recovery image.
