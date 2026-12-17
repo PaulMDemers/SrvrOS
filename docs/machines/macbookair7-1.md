@@ -3566,3 +3566,13 @@ Both archives replayed identically and all 250 prior files were
 unchanged. Offline checks passed for 357 files and 707 clusters.
 The service cleared the used ticket and verified recovery and Ubuntu
 as default.
+
+#### Deadline programming objective
+
+Continue #640 with the same v35 Air7,1 wake diagnostic. Main f705df140
+adds unrelated ext4 journal work. Exercise calibrated local APIC initial
+counts only inside the existing masked startup calibration window. Check
+absolute deadlines, programming cost and refusal paths, then verify
+ordinary periodic service. During pre-idle validation project counts
+without touching the running timer. No suppression or production policy
+changes. Retain the previous workload, USB guards and reference clock.
