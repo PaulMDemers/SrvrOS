@@ -7,8 +7,10 @@ for the captured 113 GiB SD0128F with EFI starting at LBA 4096. The
 [partition trial](machines/macbookair6-2.md#2026-12-17--read-only-partition-trial-scope)
 adds read-only GPT views and bounded EFI reads. The optional
 [EFI FAT32 trial](machines/macbookair6-2.md#efi-fat32-trial) mounts only
-the EFI view to verify the Ubuntu boot files. Keep its
-Ubuntu reference and USB receipt separate from the Air6,1 trials below.
+the EFI view to verify the Ubuntu boot files. The separate
+[ext4 superblock trial](machines/macbookair6-2.md#ubuntu-ext4-superblock-trial)
+checks Ubuntu metadata without mounts or replay. Keep each Ubuntu
+reference and USB receipt separate from the Air6,1 trials below.
 
 ## MacBookAir6,1 internal SSD probe
 

@@ -11,8 +11,8 @@ struct block_device;
  * or scheduler service turns are admitted by AHCI during the operation. */
 bool ahci_run_polled(struct block_device *device,bool (*work)(void *),void *context);
 enum ahci_probe_result { AHCI_PROBE_REFUSED, AHCI_PROBE_FAILED, AHCI_PROBE_PASS, AHCI_PROBE_UNSAFE };
-typedef enum ahci_probe_result (*ahci_efi_check_fn)(struct block_device *efi);
-enum ahci_probe_result ahci_air62_probe(bool partition, ahci_efi_check_fn check);
+typedef enum ahci_probe_result (*ahci_view_check_fn)(struct block_device *view);
+enum ahci_probe_result ahci_air62_probe(bool partition, bool ext4, ahci_view_check_fn check);
 enum ahci_probe_result ahci_air61_probe(bool port_state, bool reset, bool partition);
 enum ahci_probe_result ahci_air61_discovery(void);
 enum ahci_probe_result ahci_air61_scratch(const uint8_t proof[64], bool verify, bool internal);

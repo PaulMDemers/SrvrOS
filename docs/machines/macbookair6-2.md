@@ -961,3 +961,39 @@ No offline USB filesystem check was performed after return.
 
 Acceptance covers this standalone read-only EFI profile. The Linux
 partition remained unmounted and its data was outside the read allowlist.
+
+### Ubuntu ext4 superblock trial
+
+2026-12-17. Continue on the SSD unit branch from `6895c3693`, main
+`63604478e`, unchanged companion pins. The live Ubuntu inventory shows
+29,544,951 blocks of 4 KiB, 902 groups of up to 32,768 blocks, 7,389,184
+inodes of 256 bytes, 64-byte descriptors, journal inode 8 and orphan
+file inode 12. This fits the ext4 geometry probe's 1,024-group limit.
+A full root mount would need a separate design for on-demand lookups.
+The existing driver's eager tree walk has a 4,096-node limit.
+
+Use the standalone v4 profile on the dedicated SanDisk. Rehearse the
+exact release with both GRUB paths. Capture the reference after installing,
+then require the same reference again immediately before one-shot launch.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read --air62-ssd-ext4-super
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition --ext4 > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-ext4.log RELEASE 554b27a0 --partition --ext4
+```
+
+Repeat v2's GPT and EFI sample checks without the v3 FAT32 mount. After
+validating both partition views, discard the cached samples and admit
+one two-sector DMA read at LBA 618498, byte offset 1024 in partition 2.
+Run the ext4 driver's read-only probe on that same cached superblock.
+No mounts, directory or file reads, journal access, replay or SSD writes
+are permitted. Retire the controller before logging to USB.
+
+Linux sets needs_recovery and orphan_present while running. Validate the
+live CRC32C before excluding these two bits from the reference. Require
+both clear in SrvrOS, a clean state, no orphan chain, valid CRC32C and
+matching feature masks, geometry and SHA-256 of UUID plus checksum seed.
+Do not compare mutable counters or the whole superblock across shutdown.
+A refusal is evidence to investigate, never permission to replay or repair.
+Acceptance also requires the six earlier hashes, exactly one superblock
+command, safe AHCI retirement and Ubuntu return. Physical trial pending.

@@ -5,11 +5,20 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import os
 import re
+import stat
+import subprocess
+import uuid
 
 from air61_ssd_probe import AIR62_SAMPLES, clean_ubuntu_reference, read_port_trace_for_profile, require
 
 RECEIPT = "srvros-work/air62-ssd-probe.log"
+EXT4_RECEIPT = "srvros-work/air62-ssd-ext4.log"
+# Captured Air6,2 layout, with the two Linux runtime flags cleared.
+EXT4 = dict(blocks=29544951, block_size=4096, inodes=7389184, inode_size=256,
+            blocks_per_group=32768, inodes_per_group=8192, descriptor=64, journal=8,
+            orphan_file=12, compat=0x103c, incompat=0x22c2, ro_compat=0x46b)
 FAT_RECEIPT = "srvros-work/air62-ssd-fat.log"
 EFI_NAMES = ("BOOTX64.CSV", "grub.cfg", "grubx64.efi", "mmx64.efi", "shimx64.efi")
 PARTITION_RECEIPT = "srvros-work/air62-ssd-partition.log"
@@ -32,7 +41,54 @@ def efi_reference(directory=Path("/boot/efi/EFI/ubuntu")):
     return files
 
 
-def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False):
+def ext4_metadata(s):
+    """Check the live superblock independently. Never edit or replay it."""
+    require(len(s) == 1024, "Short Ubuntu superblock")
+    def field(offset, size=4):
+        return int.from_bytes(s[offset:offset+size], "little")
+    crc = 0xffffffff
+    for byte in s[:1020]:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0x82f63b78 if crc & 1 else 0)
+    require(field(56, 2) == 0xef53 and field(58, 2) == 1 and field(76) == 1 and
+            field(72) == field(90, 2) == field(20) == field(228) == field(232) == 0 and
+            not any(s[208:224] + s[336:348]) and field(84) == 11 and field(24) == field(28) == 2
+            and field(36) == field(32) and s[373] == 1 and crc == field(1020),
+            "Ubuntu ext4 state, geometry or CRC32C differs")
+    # Mounted Ubuntu sets RECOVER and ORPHAN_PRESENT. Neither is accepted in
+    # the native receipt. Only the Linux reference masks these transient bits.
+    fields = dict(blocks=field(4), block_size=1024 << field(24), inodes=field(0), inode_size=field(88, 2),
+                  blocks_per_group=field(32), inodes_per_group=field(40), descriptor=field(254, 2),
+                  journal=field(224), orphan_file=field(640), compat=field(92),
+                  incompat=field(96) & ~4, ro_compat=field(100) & ~0x10000)
+    require(fields == EXT4 and any(s[104:120]), "Unexpected Ubuntu ext4 features or geometry")
+    return dict(identity=hashlib.sha256(s[104:120] + s[624:628]).hexdigest(), **fields)
+
+
+def ext4_reference(disk):
+    root = Path(subprocess.check_output(["findmnt", "-nro", "SOURCE", "-t", "ext4", "-M", "/"],
+                                       text=True).strip()).resolve(strict=True)
+    sysfs = (Path("/sys/class/block") / root.name).resolve(strict=True)
+    require(sysfs.parent == (Path("/sys/block") / disk.resolve(strict=True).name).resolve(strict=True)
+            and int((sysfs / "partition").read_text()) == 2
+            and int((sysfs / "start").read_text()) == LAYOUT[1]["lba"]
+            and int((sysfs / "size").read_text()) == LAYOUT[1]["sectors"], "Wrong Ubuntu partition")
+    fd = os.open(root, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISBLK(info.st_mode) and info.st_rdev == os.stat("/").st_dev, "Root device changed")
+        s = os.pread(fd, 1024, 1024)
+    finally:
+        os.close(fd)
+    result = ext4_metadata(s)
+    require((Path("/dev/disk/by-uuid") / str(uuid.UUID(bytes=s[104:120]))).resolve(strict=True) == root,
+            "Root UUID differs")
+    return result
+
+
+def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False):
+    require(not ext4 or (partition and not fat), "ext4 requires the partition proof without FAT32")
     require(not fat or partition, "FAT32 requires partition proof")
     require(re.fullmatch("[0-9a-f]{16}", release) and re.fullmatch("[0-9a-f]{8}", volume),
             "Invalid release or volume")
@@ -42,6 +98,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         profile += " srvros.ssd-partition-read=1"
     if fat:
         profile += " srvros.ssd-efi-fat32=1"
+    if ext4:
+        profile += " srvros.ssd-ext4-super=1"
     require(baseline["gpt"] == "PASS" and baseline["partitions"] == 2 and
             tuple((s["lba"], s["sectors"]) for s in baseline["samples"]) == AIR62_SAMPLES and
             all(re.fullmatch("[0-9a-f]{64}", s["sha256"]) for s in baseline["samples"]),
@@ -75,6 +133,17 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                          f"air62-ssd-dir: path=/EFI/ubuntu files={len(files)}"])
         expected.extend("air62-ssd-file: name={name} bytes={size} sha256={sha256}".format(**f) for f in files)
         expected.append("air62-ssd-unmount: released=yes")
+    if ext4:
+        meta = baseline.get("ext4", {})
+        require(re.fullmatch("[0-9a-f]{64}", meta.get("identity", "")) and
+                meta == dict(EXT4, identity=meta["identity"]), "Invalid Ubuntu ext4 reference")
+        expected.extend([
+            "air62-ssd-ext4: identity={identity} blocks={blocks} block_size={block_size} inodes={inodes} inode_size={inode_size}".format(**meta),
+            "air62-ssd-groups: blocks_per_group={blocks_per_group} inodes_per_group={inodes_per_group} descriptor={descriptor} journal={journal} orphan_file={orphan_file}".format(**meta),
+            "air62-ssd-features: compat={compat} incompat={incompat} ro_compat={ro_compat} state=1 last_orphan=0".format(**meta),
+            "air62-ssd-ext4: superblock=compatible crc32c=valid mounted=no replay=no",
+            "air62-ssd-super: lba=618498 sectors=2 commands=1",
+        ])
     expected.append("air62-ssd: result=PASS internal_mounted=no ata_writes=0")
     require([line for line in rows if not line.startswith(
         ("air62-ssd-controller:", "air62-ssd-reset:", "air62-ssd-port:"))] == expected and
@@ -84,6 +153,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         result.update(partition_layout=LAYOUT, partition_samples=samples, partition_read_commands=4)
     if fat:
         result.update(efi_files=files, fat32_unmounted=True)
+    if ext4:
+        result.update(ext4=meta, superblock_compatible=True, mounted=False, replay=False)
     return result
 
 
@@ -100,16 +171,21 @@ def main():
     for command in (reference, check):
         command.add_argument("--partition", action="store_true", help="require the v2 GPT and EFI partition proof")
         command.add_argument("--fat32", action="store_true", help="require the v3 EFI directory and file proof")
+        command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
     args = parser.parse_args()
+    if args.ext4 and (args.fat32 or not args.partition):
+        parser.error("--ext4 requires --partition without --fat32")
     if args.fat32 and not args.partition:
         parser.error("--fat32 requires --partition")
     if args.action == "reference":
         result, _, _ = clean_ubuntu_reference(args.disk, air62=True, partition=args.partition)
         if args.fat32:
             result["efi_files"] = efi_reference()
+        if args.ext4:
+            result["ext4"] = ext4_reference(args.disk)
     else:
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
-                                 json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32)
+                                 json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32, ext4=args.ext4)
     print(json.dumps(result, indent=2))
 
 

@@ -149,6 +149,30 @@ class Probe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 air62.compare_receipt(bad, RELEASE, VOLUME, ref, partition=True, fat=True)
 
+        cfg4 = boot.limine_config(RELEASE, f"ram-usb-v4-air62-ssd-{VOLUME}")
+        self.assertEqual(cfg4, cfg2.replace("partition-read=1", "partition-read=1 srvros.ssd-ext4-super=1"))
+        for partition, fat32 in ((False, False), (True, True)):
+            with self.assertRaises(ValueError):
+                boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_partition_read=partition,
+                           air62_ssd_efi_fat32=fat32, air62_ssd_ext4_super=True)
+        identity = "a" * 64
+        ref["ext4"] = dict(air62.EXT4, identity=identity)
+        ext = [proof[0] + " srvros.ssd-ext4-super=1", *proof[1:10],
+               f"air62-ssd-ext4: identity={identity} blocks=29544951 block_size=4096 inodes=7389184 inode_size=256",
+               "air62-ssd-groups: blocks_per_group=32768 inodes_per_group=8192 descriptor=64 journal=8 orphan_file=12",
+               "air62-ssd-features: compat=4156 incompat=8898 ro_compat=1131 state=1 last_orphan=0",
+               "air62-ssd-ext4: superblock=compatible crc32c=valid mounted=no replay=no",
+               "air62-ssd-super: lba=618498 sectors=2 commands=1", *proof[10:]]
+        text = "\n".join(ext)
+        self.assertTrue(air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True,
+                                              ext4=True)["superblock_compatible"])
+        for bad in (good, receipt, text.replace(identity, "b"*64), text.replace("8898", "8902"),
+                    text.replace("mounted=no", "mounted=yes"), text.replace("replay=no", "replay=yes"),
+                    text.replace("crc32c=valid", "crc32c=invalid"), text.replace("618498", "618499"),
+                    text.replace(ext[14], ""), text.replace(ext[13], ext[12])):
+            with self.assertRaises(ValueError):
+                air62.compare_receipt(bad, RELEASE, VOLUME, ref, partition=True, ext4=True)
+
     def test_air62_clean_reference_restores_masks_on_failure(self):
         disk, esp = Path("/dev/test"), Path("/dev/test1")
         mounted = (esp, frozenset(("rw", "dmask=0022", "fmask=0022")))

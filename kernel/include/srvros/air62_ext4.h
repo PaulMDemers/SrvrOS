@@ -1,0 +1,6 @@
+#ifndef SRVROS_AIR62_EXT4_H
+#define SRVROS_AIR62_EXT4_H
+#include <srvros/ahci.h>
+
+enum ahci_probe_result air62_ext4_check(struct block_device *root);
+#endif

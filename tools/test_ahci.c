@@ -183,7 +183,9 @@ uint64_t timer_monotonic_us(void) {
         }
         if (behavior == 18 || behavior == 19) {
             unsigned count = table.cfis[12];
-            assert(table.cfis[2] == ATA_CMD_READ_DMA_EXT && count == (probe_count < 68 || probe_count >= 72 ? 1 : 8) &&
+            assert(table.cfis[2] == ATA_CMD_READ_DMA_EXT && count ==
+                   (disks[0].air62_ext4 && disks[0].air62_fs_active ? 2 :
+                    probe_count < 68 || probe_count >= 72 ? 1 : 8) &&
                    !(header.flags & (1u << 6)) && probe_count < 74);
             probe_reads[probe_count++] = (uint64_t)table.cfis[4] |
                 (uint64_t)table.cfis[5] << 8 | (uint64_t)table.cfis[6] << 16 |
@@ -497,6 +499,25 @@ static enum ahci_probe_result check_efi_bounds(struct block_device *efi) {
     return efi_outcome;
 }
 
+static enum ahci_probe_result check_super_bounds(struct block_device *root) {
+    struct ahci_disk *disk = &disks[0];
+    uint8_t out[1024];
+    assert(disk->air62_fs_active && root == block_find("airssdp2"));
+    assert(!block_read(block_find("airssdp1"), 0, out, sizeof(out)));
+    assert(!block_read(root, 0, out, sizeof(out)));
+    assert(!block_read(root, 2048, out, sizeof(out)));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 618498, 3, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 618498, 1, false));
+    assert(!issue_command(disk, ATA_CMD_WRITE_DMA_EXT, 618498, 2, true));
+    assert(!issue_command(disk, ATA_CMD_FLUSH_CACHE_EXT, 0, 0, false));
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 0, 1, false));
+    assert(block_read(root, 1024, out, sizeof(out)));
+    assert(block_read(root, 1024, out, sizeof(out))); /* driver hits parent cache */
+    assert(!issue_command(disk, ATA_CMD_READ_DMA_EXT, 618498, 2, false));
+    assert(probe_count == 73 && probe_reads[72] == 618498);
+    return efi_outcome;
+}
+
 static void air62_raw_contract(void) {
     uint8_t *efi = primary_gpt + 1024;
     uint8_t proof[64];
@@ -555,7 +576,7 @@ static void air62_raw_contract(void) {
         block_init();
         *disk = setup(18);
         disk->air62_read_only = disk->probe_partition = true;
-        disk->check_efi = check_efi_bounds;
+        disk->check_view = check_efi_bounds;
         probe_count = 0;
         assert(air62_samples(disk, 0) == (efi_outcome == AHCI_PROBE_PASS));
         assert(probe_count == 74 && !disk->air62_fs_active && !disk->air62_efi_reads);
@@ -563,6 +584,17 @@ static void air62_raw_contract(void) {
         block_invalidate(disk->block);
     }
     puts("air62-efi: PASS filesystem DMA bounds, write refusal, callback failure and cleanup");
+    for (efi_outcome = AHCI_PROBE_FAILED; efi_outcome <= AHCI_PROBE_PASS; efi_outcome++) {
+        block_init();
+        *disk = setup(18);
+        disk->air62_read_only = disk->probe_partition = disk->air62_ext4 = true;
+        disk->check_view = check_super_bounds;
+        probe_count = 0;
+        assert(air62_samples(disk, 0) == (efi_outcome == AHCI_PROBE_PASS));
+        assert(probe_count == 73 && !disk->air62_fs_active && !disk->air62_efi_reads);
+        block_invalidate(disk->block);
+    }
+    puts("air62-ext4: PASS one superblock DMA, cache reuse, adjacent reads and writes refused");
     block_init();
     *disk = setup(18);
     disk->air62_read_only = disk->probe_partition = true;
