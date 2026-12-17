@@ -168,6 +168,9 @@ static void test_display_reservation(void) {
         assert(!pro112_motion_draw(base,ticket,n,1-n%2));
         assert(pro112_motion_draw(base,ticket,n,n%2));
         assert(!pro112_motion_draw(base,ticket,n,n%2));
+#ifdef SRVROS_PRO112_COMPOSITE
+        c112_check_full(data+(n&1)*M112_WORDS);
+#else
         /* Independent forward X-tile walk across both surfaces, including
          * previous bar locations, turnarounds and invisible padding. */
         for (unsigned b=0;b<2;b++) {
@@ -187,6 +190,7 @@ static void test_display_reservation(void) {
                 assert(data[b*M112_WORDS+off/2]==want*0x100000001ull);
             }
         }
+#endif
     }
     assert(!pro112_motion_draw(base,ticket,300,0) && pattern_compare(data,false)==PATTERN_WORDS);
     assert(pattern_fixture[0]==guard && pattern_fixture[PATTERN_WORDS+1]==guard);

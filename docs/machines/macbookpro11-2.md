@@ -1572,6 +1572,26 @@ reverse GGTT restore. No userspace clients, input, Air changes or
 normal desktop activation. Check full-frame equivalence on the host,
 rollback faults and both exact-image VM paths before native use.
 
+Build `make build/pro112-composite/srvros.elf test-pro112-composite`
+and qualify `SRVROS_PRO112_COMPOSITE=1 tools/trial qualify retina --uuid 0e535900`.
+The dedicated image accepts only `srvros.pro112-composite=once` with
+the read-only VT-d recipe. It links the existing deskd scene renderer
+and widget drawing code with the kernel ABI and uses fixed local
+content. Each 1440×900 logical frame expands twofold into X tiles.
+Each slot retains its own previous window bounds. Host tests compare
+all 300 tiled frames including padding against unclipped full redraws.
+
+Watch Text move over Reference, grow and shrink, then scroll (100
+frames each). No input. Expect firmware restoration after about five
+seconds, USB capture and automatic return. If halted, photograph,
+power off and return to Ubuntu without retry. Replay with
+`python3 tools/pro112_wake.py SESSION`. Require 300 frames, no
+producer refusal, 301 verified flips, 13 timing records and complete
+cleanup. A time limit or rejected draw before the plane store can
+shorten the run and return to firmware. Reject shortened trials even
+after clean recovery. Uncertain live state still stops the transaction
+without removing possibly active mappings.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

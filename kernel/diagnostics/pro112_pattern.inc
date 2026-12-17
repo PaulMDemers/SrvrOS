@@ -10,12 +10,20 @@ static bool pattern_written, shadow_mode;
 #include "pro112_motion.h"
 _Static_assert(PATTERN_WORDS==2*M112_WORDS,"two packed X-tiled surfaces");
 static unsigned motion_draws112;
+#ifdef SRVROS_PRO112_COMPOSITE
+#include "pro112_composite.h"
+_Static_assert((unsigned)C112_FRAMES==M112_N,"scene length");
+#endif
 static uint64_t pattern_word(unsigned i) {
     unsigned slot=i/M112_WORDS;
     i%=M112_WORDS;
     unsigned tile=i/512,x=(tile%23)*128+(i%64)*2,y=(tile/23)*8+(i/64)%8;
+#ifdef SRVROS_PRO112_COMPOSITE
+    return x<2880 ? c112_pixels[slot][y/2][x/2]*0x100000001ull : 0;
+#else
     unsigned n=motion_draws112<=slot ? M112_N : motion_draws112-1-((motion_draws112-1-slot)&1);
     return m112_pixel(x,y,n)*0x100000001ull;
+#endif
 }
 #elif defined(SRVROS_PRO112_FLIP)
 #include "pro112_card.h"
@@ -54,6 +62,9 @@ static void pattern_start(uint64_t base) {
     motion_draws112=0;
 #endif
     pattern_written=pattern_mapping(base);
+#ifdef SRVROS_PRO112_COMPOSITE
+    pattern_written=pattern_written && c112_init();
+#endif
     unsigned checked=0;
     if (pattern_written) {
         volatile uint64_t *data=pmm_phys_to_virt(base);

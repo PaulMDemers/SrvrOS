@@ -14,6 +14,10 @@ _Static_assert(FP112_SPAN<=(unsigned)SLOT112_PAGES && FP112_SPAN<=6*1024 &&
                !(FP112_PRIVATE&0x3ffff) && COUNT(wake_pages112)==FP112_ORIGINAL+6,"Retina flip coverage");
 static struct {
     unsigned arms,latches,spans,total;
+#ifdef SRVROS_PRO112_COMPOSITE
+    unsigned produced;
+    bool refused;
+#endif
     uint32_t count[FP112_N+1],first[FP112_N],latch[FP112_N],last[FP112_N];
 } fp112;
 #ifdef PRO112_HOST
@@ -77,9 +81,26 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
     unsigned hold=to ? 300 : 3;
 #ifdef SRVROS_PRO112_MOTION
     if (to) {
-        if (to!=FP112_PRIVATE+(n&1)*SLOT112_PAGES*4096 ||
-            !pro112_motion_draw(rh112.base,rh112.ticket,n,n&1) || !fp112_state(r,io,n)) return false;
-        hold=0;
+        if (to!=FP112_PRIVATE+(n&1)*SLOT112_PAGES*4096) return false;
+        bool drawn=pro112_motion_draw(rh112.base,rh112.ticket,n,n&1);
+#ifdef SRVROS_PRO112_COMPOSITE
+        if (!drawn) {
+            /* No plane store for this frame. Revalidate the previous
+             * latch and all three spans before a normal handback. Never
+             * try this after an uncertain store, count or address. */
+            fp112.refused=true;
+            fp112.spans--;
+            fp112.total=n ? n+1 : 0;
+            if (!n) return true; /* Final coverage below checks firmware. */
+            if (!fp112_coverage(r,io,n)) return false;
+            to=0;
+            hold=3;
+        } else fp112.produced++;
+#else
+        if (!drawn) return false;
+#endif
+        if (!fp112_state(r,io,n)) return false;
+        if (to) hold=0;
     }
 #endif
 #ifdef SRVROS_PRO112_STARTUP
@@ -165,6 +186,10 @@ static bool fp112_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
 static void fp112_report(void) {
 #ifdef SRVROS_PRO112_MOTION
     unsigned end=fp112.latches;
+#ifdef SRVROS_PRO112_COMPOSITE
+    console_printf("pro112-composite: v=1 scene=deskd logical=1440x900 scale=2 produced=%u refused=%u\n",
+                   (uint64_t)fp112.produced,(uint64_t)fp112.refused);
+#endif
     console_printf("pro112-motion: v=1 arms=%u latches=%u spans=%u pages=5303 count0=%u count1=%u first=%u last=%u\n",
         (uint64_t)fp112.arms,(uint64_t)end,(uint64_t)fp112.spans,(uint64_t)fp112.count[0],
         (uint64_t)fp112.count[end],(uint64_t)fp112.first[0],(uint64_t)(end ? fp112.last[end-1] : 0));

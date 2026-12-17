@@ -3185,7 +3185,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_IMMEDIATE)
+#ifdef SRVROS_PRO112_COMPOSITE
+        console_write("Pro11,2: automatic desktop drag, resize and scroll. Watch for trails or breaks. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_IMMEDIATE)
         console_write("Pro11,2: bar stays still for 1.2 seconds, then moves. Watch for splits. Automatic return. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_MOTION)
         console_write("Pro11,2 motion: watch the orange bar for breaks or trails. Automatic return. Power off if halted. No retry.\n");
