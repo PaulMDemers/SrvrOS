@@ -18,7 +18,8 @@ static struct ahci_disk *active_disk;
 static const char *failure_phase,*failure_reason;
 static uint64_t failure_ci,failure_is,failure_elapsed;
 static unsigned failure_logs;
-static uint64_t probe_reads[68];
+static uint64_t probe_reads[72];
+static bool short_efi, changed_efi;
 static unsigned probe_count;
 static uint8_t primary_gpt[34 * AHCI_SECTOR_SIZE];
 static uint8_t backup_gpt[33 * AHCI_SECTOR_SIZE], scratch_medium[3 * AHCI_IO_PAGE_BYTES];
@@ -181,8 +182,9 @@ uint64_t timer_monotonic_us(void) {
             model.ci = 0;
         }
         if (behavior == 18 || behavior == 19) {
-            assert(table.cfis[2] == ATA_CMD_READ_DMA_EXT && table.cfis[12] == 1 &&
-                   !(header.flags & (1u << 6)) && probe_count < 68);
+            unsigned count = table.cfis[12];
+            assert(table.cfis[2] == ATA_CMD_READ_DMA_EXT && count == (probe_count < 68 ? 1 : 8) &&
+                   !(header.flags & (1u << 6)) && probe_count < 72);
             probe_reads[probe_count++] = (uint64_t)table.cfis[4] |
                 (uint64_t)table.cfis[5] << 8 | (uint64_t)table.cfis[6] << 16 |
                 (uint64_t)table.cfis[8] << 24;
@@ -192,13 +194,16 @@ uint64_t timer_monotonic_us(void) {
                 else if (n >= AIR6_SSD_SECTORS - 33)
                     memcpy(buffer, backup_gpt + 512 * (n - (AIR6_SSD_SECTORS - 33)), 512);
                 else {
-                    assert(n == 4096);
-                    memset(buffer, 0, 512);
-                    buffer[510] = 0x55;
-                    buffer[511] = 0xaa;
+                    if (count == 1) assert(n == 4096);
+                    for (unsigned i = 0; i < count; i++) memset(buffer + i * 512, n + i, 512);
+                    if (n == 4096) {
+                        buffer[510] = 0x55;
+                        buffer[511] = 0xaa;
+                        if (count == 8 && changed_efi) buffer[0] ^= 1;
+                    }
                 }
             }
-            header.prdbc = behavior == 18 ? 512 : 511;
+            header.prdbc = count * 512 - (behavior == 19 || (count == 8 && short_efi));
             model.ci = 0;
         }
         if((behavior==11 || behavior==12) && ++issued_polls==2) {
@@ -496,11 +501,48 @@ static void air62_raw_contract(void) {
     assert(!commands_issued && air62_samples(disk, 0));
     assert(probe_count == 68 && commands_issued == 68 && probe_reads[67] == 4096);
     assert(!disk->block && !block_find("airssd") && !block_find("ahci0"));
+    for (unsigned scenario = 0; scenario < 3; scenario++) {
+        block_init();
+        *disk = setup(18);
+        disk->air62_read_only = disk->probe_partition = true;
+        probe_count = 0;
+        short_efi = scenario == 1;
+        changed_efi = scenario == 2;
+        assert(air62_samples(disk, 0) == (scenario == 0));
+        assert(!disk->air62_efi_reads && !disk->probe_primary);
+        if (scenario) {
+            assert(probe_count == 69);
+            continue;
+        }
+        assert(probe_count == 72 && commands_issued == 72);
+        assert(probe_reads[68] == 4096 && probe_reads[69] == 4128 &&
+               probe_reads[70] == 4136 && probe_reads[71] == 618488);
+        struct block_device *esp = block_find("airssdp1"), *root = block_find("airssdp2");
+        assert(esp && root && !esp->write && !root->write && !esp->flush && !root->flush);
+        assert(!block_enable_partition_writes(esp) && !block_enable_partition_writes(root));
+        uint8_t out[4096];
+        disk->air62_efi_reads = true;
+        assert(!block_read(root, 0, out, sizeof(out)));
+        assert(!block_read(esp, 614393ull * 512, out, sizeof(out)));
+        assert(!block_read(esp, 8 * 512, out, sizeof(out)));
+        assert(!block_write(esp, 0, out, sizeof(out)));
+        assert(!issue_command(disk, ATA_CMD_FLUSH_CACHE_EXT, 0, 0, false));
+        assert(!issue_command(disk, ATA_CMD_WRITE_DMA_EXT, 4096, 1, true));
+        disk->air62_efi_reads = false;
+        block_invalidate(disk->block);
+        assert(!block_read(esp, 0, out, sizeof(out)) && commands_issued == 72);
+    }
+    short_efi = changed_efi = false;
+    block_init();
+    *disk = setup(18);
+    disk->air62_read_only = disk->probe_partition = true;
+    puts("air62-partitions: PASS mirrored GPT, two read-only views, four EFI transfers and bounds");
     for (unsigned i = 0; i < 4; i++) {
         uint8_t *bad[] = {backup_gpt, backup_gpt + 16384 + 16, primary_gpt + 528, primary_gpt + 510};
         *bad[i] ^= 1;
         probe_count = 0;
         assert(!air62_samples(disk, 0) && probe_count == 67);
+        assert(!disk->block && !block_find("airssd"));
         *bad[i] ^= 1;
     }
     put_le(efi + 32, 2048, 8);

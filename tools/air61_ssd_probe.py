@@ -226,6 +226,12 @@ def clean_ubuntu_reference(disk, mountpoint=Path("/boot/efi"), *, partition=Fals
     """Capture the whole sector in each mount state and restore Ubuntu's EFI mount."""
     profile = {"air62": True} if air62 else {}
     efi_partition, options = _efi_mount(disk, mountpoint, **profile)
+    # A private launcher umask must not change Ubuntu's EFI permissions.
+    remount = ("mount",)
+    if air62:
+        masks = sorted(o for o in options if re.fullmatch(r"[df]mask=[0-7]{4}", o))
+        require(len(masks) == 2, "Cannot preserve EFI mount masks")
+        remount += ("-o", ",".join(masks))
     # The raw disk and its mounted partition can have different page-cache
     # entries. Bypass the raw-device cache on both sides of the clean unmount.
     mounted, mounted_sector = _ubuntu_capture(disk, direct=True, **profile)
@@ -240,7 +246,7 @@ def clean_ubuntu_reference(disk, mountpoint=Path("/boot/efi"), *, partition=Fals
     finally:
         if not _find_efi("-M", str(mountpoint)):
             require(not _find_efi("-S", str(efi_partition)), "EFI moved to another mount during capture")
-            subprocess.run(("mount", "--", str(mountpoint)), check=True, timeout=20)
+            subprocess.run((*remount, "--", str(mountpoint)), check=True, timeout=20)
         require(_efi_mount(disk, mountpoint, **profile) == (efi_partition, options), "Ubuntu EFI mount was not restored")
     return clean, clean_sector, mounted_sector
 

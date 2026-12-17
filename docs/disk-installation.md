@@ -3,7 +3,9 @@
 ## MacBookAir6,2 internal SSD probe
 
 Use the [Air6,2 raw read recipe](machines/macbookair6-2.md#first-ssd-read-recipe)
-for the captured 113 GiB SD0128F with EFI starting at LBA 4096. Keep its
+for the captured 113 GiB SD0128F with EFI starting at LBA 4096. The
+[partition trial](machines/macbookair6-2.md#2026-12-17--read-only-partition-trial-scope)
+adds read-only GPT views and bounded EFI reads. Keep its
 Ubuntu reference and USB receipt separate from the Air6,1 trials below.
 
 ## MacBookAir6,1 internal SSD probe

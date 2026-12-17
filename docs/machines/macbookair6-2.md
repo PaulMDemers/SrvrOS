@@ -860,3 +860,39 @@ binaries matched their archives. The cold return added the probe receipt
 and updated workspace metadata. Offline USB fsck after return remains
 unverified. Acceptance covers standalone raw reads only. Next qualify
 read-only GPT partition views before filesystem access.
+
+### 2026-12-17 — read-only partition trial scope
+
+Continue on the unit branch from 3cd18829a, main 63604478e and the same
+companion pins. Extend only the standalone Air6,2 AHCI probe, staging,
+receipt checks and tests. Keep raw v1, Air6,1 profiles, regular discovery
+and filesystem startup unchanged.
+
+Build the default kernel and use the same SanDisk as the raw trials.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read
+```
+
+The standalone v2 profile repeats the 68-sector proof. Only after both
+GPTs agree does the block scanner parse the captured primary bytes and
+register two read-only views. Both must match the expected parent, type,
+offset and length. No filesystem is mounted on either view. The scan
+cache is discarded before reading through the EFI view. Four fresh 4 KiB
+DMA reads cover relative sectors 0–7, 32–47 and 614392–614399. The first
+sector must equal the raw sample. The controller rejects reads of Ubuntu
+data, other transfer windows, writes and flushes. Retirement invalidates
+the parent and both views before USB logging.
+
+After installing, capture the reference with the EFI partition temporarily
+unmounted. Keep both existing raw receipts on the USB. Verify a fresh
+`srvros-work/air62-ssd-partition.log` against this release after return.
+
+```sh
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-partition.log RELEASE 554b27a0 --partition
+```
+
+Require both read-only extents, six matching SHA-256 digests, command
+counts 1/2/1, safe port retirement and Ubuntu recovery. Native partition
+reads remain pending.

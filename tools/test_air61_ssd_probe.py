@@ -56,7 +56,7 @@ def reset_trace(release, volume, ready=True):
 
 
 class Probe(unittest.TestCase):
-    def test_air62_raw_profile(self):
+    def test_air62_raw_and_partition_profiles(self):
         mbr = fixture()[2]
         last = probe.SECTORS - 34
         entries = bytearray(128 * 128)
@@ -94,6 +94,46 @@ class Probe(unittest.TestCase):
                 air62.compare_receipt(bad, RELEASE, VOLUME, baseline)
         with self.assertRaises(ValueError):
             boot.stage(air62_ssd_probe_volume=VOLUME, air61_ssd_probe_volume=VOLUME)
+
+        cfg2 = boot.limine_config(RELEASE, f"ram-usb-v2-air62-ssd-{VOLUME}")
+        self.assertEqual(cfg2, cfg.replace(cmdline, cmdline + " srvros.ssd-partition-read=1"))
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_partition_read=True)
+        with patch.object(probe.os, "pread", side_effect=[
+                primary, backup, mbr, mbr + bytes(3584), bytes(8192), b"a" * 4096]) as read:
+            ref, _ = probe._read_samples(7, air62=True, partition=True)
+            self.assertEqual([c.args[1:] for c in read.call_args_list[-3:]],
+                             [(4096, 4096 * 512), (8192, 4128 * 512), (4096, 618488 * 512)])
+        proof = [rows[0] + " srvros.ssd-partition-read=1", *rows[1:5]]
+        proof.extend("air62-ssd-gpt: lba={lba} sectors={sectors} efi={efi} read_only=yes".format(**p)
+                     for p in ref["partition_layout"])
+        proof.extend("air62-ssd-partition: offset={offset} sectors={sectors} commands={commands} sha256={sha256}".format(**s)
+                     for s in ref["partition_samples"])
+        proof.extend(rows[5:])
+        good = "\n".join(proof)
+        result = air62.compare_receipt(good, RELEASE, VOLUME, ref, partition=True)
+        self.assertEqual(result["partition_read_commands"], 4)
+        for bad in (text, good.replace("commands=2", "commands=1"), good.replace("offset=614392", "offset=614393"),
+                    good.replace("read_only=yes", "read_only=no"), good.replace("lba=618496", "lba=618497"),
+                    good.replace(proof[7], ""), good.replace(proof[8], proof[9]),
+                    good.replace(ref["partition_samples"][2]["sha256"], "0" * 64)):
+            with self.assertRaises(ValueError):
+                air62.compare_receipt(bad, RELEASE, VOLUME, ref, partition=True)
+        with self.assertRaises(ValueError):
+            air62.compare_receipt(good, RELEASE, VOLUME, baseline, partition=True)
+        with self.assertRaises(ValueError):
+            air62.compare_receipt(good, RELEASE, VOLUME, ref)
+
+    def test_air62_clean_reference_restores_masks_on_failure(self):
+        disk, esp = Path("/dev/test"), Path("/dev/test1")
+        mounted = (esp, frozenset(("rw", "dmask=0022", "fmask=0022")))
+        with (patch.object(probe, "_efi_mount", return_value=mounted),
+              patch.object(probe, "_find_efi", return_value=[]),
+              patch.object(probe, "_ubuntu_capture", side_effect=[({}, bytes(512)), OSError("read fault")]),
+              patch.object(probe.subprocess, "run") as run):
+            with self.assertRaisesRegex(OSError, "read fault"):
+                probe.clean_ubuntu_reference(disk, air62=True, partition=True)
+            self.assertEqual(run.call_args.args[0], ("mount", "-o", "dmask=0022,fmask=0022", "--", "/boot/efi"))
 
     def test_direct_read_hashes_only_the_requested_slice(self):
         chunk = bytes(range(256)) * 32

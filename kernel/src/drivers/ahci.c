@@ -124,6 +124,8 @@ struct ahci_disk {
     struct block_device *block;
     bool probe_partition;
     bool air62_read_only;
+    bool air62_efi_reads;
+    const uint8_t *probe_primary;
     bool scratch_armed;
     uint8_t scratch_writes, scratch_flushes;
     uint64_t scratch_lba;
@@ -376,11 +378,14 @@ static bool service_wait(const struct ahci_request *request, uint64_t caller_spa
 
 static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64_t lba,
     uint16_t sectors, bool write, const struct ahci_request *request) {
-    if (disk->air62_read_only && (write ||
-        !((command == ATA_CMD_IDENTIFY && !sectors && !lba) ||
-          (command == ATA_CMD_READ_DMA_EXT && sectors == 1 &&
-           (lba < 34 || (lba >= AIR6_SSD_SECTORS - 33 && lba < AIR6_SSD_SECTORS) || lba == 4096)))))
-        return false;
+    if (disk->air62_read_only) {
+        bool identify = command == ATA_CMD_IDENTIFY && !sectors && !lba;
+        bool raw = sectors == 1 && (lba < 34 ||
+            (lba >= AIR6_SSD_SECTORS - 33 && lba < AIR6_SSD_SECTORS) || lba == 4096);
+        bool efi = disk->probe_partition && disk->air62_efi_reads && sectors == 8 &&
+            (lba == 4096 || lba == 4128 || lba == 4136 || lba == 618488);
+        if (write || !(identify || (command == ATA_CMD_READ_DMA_EXT && (raw || efi)))) return false;
+    }
     bool scratch_operation = disk->probe_partition &&
         (write || (command != ATA_CMD_IDENTIFY && command != ATA_CMD_READ_DMA_EXT));
     if (scratch_operation) {
@@ -915,12 +920,35 @@ static bool air61_read_samples(struct ahci_disk *disk, uint64_t start) {
     return true;
 }
 
+static bool air6_efi_samples(struct ahci_disk *disk, struct block_device *efi,
+    uint64_t start, const char *model, const uint8_t *boot_sector) {
+    static uint8_t bytes[2 * AHCI_IO_PAGE_BYTES];
+    const uint64_t offsets[] = {0, 32, efi->block_count - 8};
+    const uint64_t counts[] = {8, 16, 8};
+    block_forget(disk->block);
+    for (unsigned i = 0; i < 3; i++) {
+        uint64_t before = commands_issued;
+        uint64_t size = counts[i] * AHCI_SECTOR_SIZE;
+        if (timer_monotonic_us() - start >= AIR61_SSD_PROBE_US ||
+            !block_read(efi, offsets[i] * AHCI_SECTOR_SIZE, bytes, size) ||
+            commands_issued - before != size / AHCI_IO_PAGE_BYTES) return false;
+        if (!i && boot_sector) {
+            for (unsigned k = 0; k < AHCI_SECTOR_SIZE; k++)
+                if (bytes[k] != boot_sector[k]) return false;
+        }
+        char hash[65];
+        air61_hash(bytes, size, hash);
+        console_printf("%s-ssd-partition: offset=%u sectors=%u commands=%u sha256=%s\n",
+            model, offsets[i], counts[i], commands_issued - before, hash);
+    }
+    return timer_monotonic_us() - start < AIR61_SSD_PROBE_US;
+}
+
 static bool air61_partition_samples(struct ahci_disk *disk, uint64_t start) {
     static const uint8_t efi_type[16] = {
         0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b
     };
     static struct block_gpt_map map;
-    static uint8_t bytes[2 * AHCI_IO_PAGE_BYTES];
     if (!disk->block || disk->block->write || disk->block->flush ||
         !air61_read_samples(disk, start) || !block_gpt_scan(disk->block, &map)) return false;
     struct block_device *efi = NULL;
@@ -940,21 +968,7 @@ static bool air61_partition_samples(struct ahci_disk *disk, uint64_t start) {
     }
     if (!efi) return false;
 
-    const uint64_t offsets[] = {0, 32, efi->block_count - 8};
-    const uint64_t counts[] = {8, 16, 8};
-    block_forget(disk->block);
-    for (unsigned i = 0; i < 3; i++) {
-        uint64_t before = commands_issued;
-        uint64_t size = counts[i] * AHCI_SECTOR_SIZE;
-        if (timer_monotonic_us() - start >= AIR61_SSD_PROBE_US ||
-            !block_read(efi, offsets[i] * AHCI_SECTOR_SIZE, bytes, size) ||
-            commands_issued - before != size / AHCI_IO_PAGE_BYTES) return false;
-        char hash[65];
-        air61_hash(bytes, size, hash);
-        console_printf("air61-ssd-partition: offset=%u sectors=%u commands=%u sha256=%s\n",
-            offsets[i], counts[i], commands_issued - before, hash);
-    }
-    return timer_monotonic_us() - start < AIR61_SSD_PROBE_US;
+    return air6_efi_samples(disk, efi, start, "air61", NULL);
 }
 
 static bool air61_reset_idle(const struct ahci_disk *disk) {
@@ -1048,7 +1062,54 @@ static bool air61_register_probe(struct ahci_disk *disk, uint64_t start) {
     return air61_partition_samples(disk, start);
 }
 
-/* Standalone raw reads only. Never publish this disk to the block registry. */
+static const struct block_gpt_expected air62_layout[] = {
+    {{0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b}, 4096, 618495},
+    {{0xaf,0x3d,0xc6,0x0f,0x83,0x84,0x72,0x47,0x8e,0x79,0x3d,0x69,0xd8,0x47,0x7d,0xe4}, 618496, 236978109}
+};
+
+/* Scan the exact primary bytes validated by the mirror comparison.
+ * Do not let a second, different on-disk table select the read ranges. */
+static bool air62_probe_read(struct block_device *device, uint64_t offset, void *out, uint64_t length) {
+    struct ahci_disk *disk = device->private_data;
+    if (disk->air62_efi_reads) return ahci_read(device, offset, out, length);
+    const uint8_t *primary = disk->probe_primary;
+    if (!primary) return false;
+    const uint64_t size = 34 * AHCI_SECTOR_SIZE;
+    if (offset > size || length > size - offset) return false;
+    for (uint64_t i = 0; i < length; i++) ((uint8_t *)out)[i] = primary[offset + i];
+    return true;
+}
+
+static bool air62_partition_samples(struct ahci_disk *disk, uint64_t start,
+    const uint8_t *primary, const uint8_t *esp) {
+    static struct block_gpt_map map;
+    disk->sectors = AIR6_SSD_SECTORS;
+    disk->probe_start_us = start;
+    disk->probe_primary = primary;
+    disk->block = block_register("airssd", AHCI_SECTOR_SIZE, disk->sectors, air62_probe_read, NULL, disk);
+    if (!disk->block || disk->block->write || disk->block->flush ||
+        !block_gpt_scan(disk->block, &map) || map.count != 2) return false;
+    for (unsigned i = 0; i < map.count; i++) {
+        const struct block_gpt_expected *layout = &air62_layout[i];
+        const struct block_gpt_partition *part = &map.partitions[i];
+        struct block_device *view = part->view;
+        if (!view || view->write || view->flush || block_parent(view) != disk->block ||
+            view->block_size != AHCI_SECTOR_SIZE || view->backing_offset != layout->first * AHCI_SECTOR_SIZE ||
+            view->block_count != layout->last - layout->first + 1) return false;
+        for (unsigned k = 0; k < 16; k++) if (part->type[k] != layout->type[k]) return false;
+        console_printf("air62-ssd-gpt: lba=%u sectors=%u efi=%u read_only=yes\n",
+            layout->first, view->block_count, (uint64_t)(i == 0));
+    }
+    /* No other clients run during this terminal probe. Discard the scan
+     * cache before switching the parent to the actual DMA transport. */
+    disk->probe_primary = NULL;
+    disk->block->max_transfer_bytes = AHCI_IO_PAGE_BYTES;
+    disk->air62_efi_reads = true;
+    bool ok = air6_efi_samples(disk, map.partitions[0].view, start, "air62", esp);
+    disk->air62_efi_reads = false;
+    return ok;
+}
+
 static bool air62_samples(struct ahci_disk *disk, uint64_t start) {
     static uint8_t primary[34 * 512], backup[33 * 512];
     uint8_t esp[512];
@@ -1063,11 +1124,7 @@ static bool air62_samples(struct ahci_disk *disk, uint64_t start) {
         }
         if (timer_monotonic_us() - start >= AIR61_SSD_PROBE_US) return false;
         if (i == 1) {
-            static const struct block_gpt_expected expected[] = {
-                {{0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b}, 4096, 618495},
-                {{0xaf,0x3d,0xc6,0x0f,0x83,0x84,0x72,0x47,0x8e,0x79,0x3d,0x69,0xd8,0x47,0x7d,0xe4}, 618496, 236978109}
-            };
-            if (!block_gpt_verify_pair512(primary, backup, AIR6_SSD_SECTORS, expected, 2)) return false;
+            if (!block_gpt_verify_pair512(primary, backup, AIR6_SSD_SECTORS, air62_layout, 2)) return false;
         }
         if (i == 2 && (esp[510] != 0x55 || esp[511] != 0xaa)) return false;
         char hash[65];
@@ -1075,7 +1132,7 @@ static bool air62_samples(struct ahci_disk *disk, uint64_t start) {
         console_printf("air62-ssd-sample: lba=%u sectors=%u sha256=%s\n",
             ranges[i].lba, (uint64_t)ranges[i].count, hash);
     }
-    return true;
+    return !disk->probe_partition || air62_partition_samples(disk, start, primary, esp);
 }
 
 static enum ahci_probe_result air6_probe(struct ahci_port_trace *trace, bool reset, bool partition, bool air62) {
@@ -1089,7 +1146,7 @@ static enum ahci_probe_result air6_probe(struct ahci_port_trace *trace, bool res
     }
     if (!device || hba || disk_count || !timer_reference_ready() || (partition && !reset))
         return AHCI_PROBE_REFUSED;
-    if (air62 && (!trace || partition || !reset ||
+    if (air62 && (!trace || !reset ||
         (pci_read_config32(device, 0x10 + AHCI_BAR * 4) & 0xfff))) return AHCI_PROBE_REFUSED;
     if (!init_controller(device, trace)) return AHCI_PROBE_FAILED;
 
@@ -1180,9 +1237,9 @@ static void air6_print_trace(const struct ahci_port_trace *trace, const char *mo
     }
 }
 
-enum ahci_probe_result ahci_air62_probe(void) {
+enum ahci_probe_result ahci_air62_probe(bool partition) {
     struct ahci_port_trace trace = {0};
-    enum ahci_probe_result result = air6_probe(&trace, true, false, true);
+    enum ahci_probe_result result = air6_probe(&trace, true, partition, true);
     air6_print_trace(&trace, "air62");
     return result;
 }

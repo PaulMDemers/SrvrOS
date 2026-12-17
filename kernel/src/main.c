@@ -1112,19 +1112,21 @@ static bool scratch_take(const char **cursor, const char *literal) {
     return true;
 }
 
-static bool air62_ssd_profile(const char *p) {
+static bool air62_ssd_profile(const char *p, bool partition) {
     if (!scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
         return false;
     for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
     if (!scratch_take(&p, " srvros.ssd-release=")) return false;
     for (unsigned i = 0; i < 16; i++) if (scratch_hex(*p++) >= 16) return false;
+    if (partition && !scratch_take(&p, " srvros.ssd-partition-read=1")) return false;
     return !*p;
 }
 
 static void air62_ssd_trial(const char *cmdline) {
     boot_set_framebuffer_quiet(false);
     console_clear();
-    if (!display_profile_is_air62_board() || !air62_ssd_profile(cmdline)) {
+    bool partition = cmdline_has_token(cmdline, "srvros.ssd-partition-read=1");
+    if (!display_profile_is_air62_board() || !air62_ssd_profile(cmdline, partition)) {
         console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
         console_sync();
         halt_forever();
@@ -1132,7 +1134,7 @@ static void air62_ssd_trial(const char *cmdline) {
     console_write("Air6,2 read-only SSD check. Leave USB connected. Automatic return to Ubuntu.\n");
     console_printf("air62-ssd: profile %s\n", cmdline);
     pci_init();
-    enum ahci_probe_result result = ahci_air62_probe();
+    enum ahci_probe_result result = ahci_air62_probe(partition);
     if (result == AHCI_PROBE_UNSAFE || result == AHCI_PROBE_REFUSED) {
         console_printf("air62-ssd: %s. Photograph this screen and restart manually.\n",
             result == AHCI_PROBE_UNSAFE ? "HALTED AHCI quiescence unproved" : "REFUSED controller or disk");
@@ -1141,7 +1143,8 @@ static void air62_ssd_trial(const char *cmdline) {
     }
     console_printf("air62-ssd: result=%s internal_mounted=no ata_writes=0\n",
         result == AHCI_PROBE_PASS ? "PASS" : "FAIL");
-    ssd_save_receipt(cmdline, "/work/srvros-work/air62-ssd-probe.log", false);
+    ssd_save_receipt(cmdline, partition ? "/work/srvros-work/air62-ssd-partition.log" :
+        "/work/srvros-work/air62-ssd-probe.log", false);
 }
 
 static bool scratch_profile(const char *cmdline, bool internal, char volume[9], char identity[129], uint8_t proof[64]) {
