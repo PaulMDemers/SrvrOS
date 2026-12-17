@@ -14,7 +14,7 @@ static void retired(struct block_device *d,uint64_t baseline) {
 int main(int argc,char **argv) {
     assert(argc==5);
     const char *type=argv[4];
-    bool ext3=!strcmp(type,"ext3");
+    bool ext3=!strcmp(type,"ext3"),ext4=!strcmp(type,"ext4");
     fd=open(argv[1],O_RDONLY);
     struct stat st;
     assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
@@ -23,6 +23,14 @@ int main(int argc,char **argv) {
     const struct fs_driver *driver=fs_driver_named(type);
     assert(driver && !driver->removable_writes && vfs_register_directory("/"));
     uint64_t base=live_bytes;
+    if(!strcmp(argv[2],"ext4-only")) {
+        const struct fs_driver *modern=fs_driver_named("ext4");
+        assert(modern && !ext4 && !fs_mount_request(type,"/vol",&d));
+        assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+        assert(fs_mount_request(NULL,"/vol",&d)==modern);
+        assert(!fs_is_writable("/vol") && fs_unmount("/vol"));
+        retired(&d,base);close(fd);return 0;
+    }
     if(!strcmp(argv[2],"reject")) {
         assert(!fs_mount_request(NULL,"/vol",&d));
         assert(!fs_mount_request(type,"/vol",&d));
@@ -30,6 +38,12 @@ int main(int argc,char **argv) {
     }
     assert(fs_probe(&d)==driver);
     assert(!fs_mount_request(ext3?"ext2":"ext3","/vol",&d));
+    if(ext4) {
+        assert(!fs_mount_request("ext2","/vol",&d));
+        assert(!driver->write && !driver->rename && !driver->replace);
+        assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+        retired(&d,base);
+    }
     if(ext3) {
         assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
         assert(fs_is_writable("/vol") && fs_unmount("/vol"));
@@ -55,7 +69,7 @@ int main(int argc,char **argv) {
            info.blocks_free && !info.blocks_available);
     struct srv_mount_snapshot snap={.version=SRV_MOUNT_SNAPSHOT_VERSION};
     assert(!fs_mount_snapshot(&snap,0,0) && snap.count==2);
-    assert(snap.entries[1].filesystem==(ext3?SRV_MOUNT_EXT3:SRV_MOUNT_EXT2) && snap.entries[1].flags==SRV_MOUNT_READONLY);
+    assert(snap.entries[1].filesystem==(ext4?SRV_MOUNT_EXT4:ext3?SRV_MOUNT_EXT3:SRV_MOUNT_EXT2) && snap.entries[1].flags==SRV_MOUNT_READONLY);
     equal("/vol/Hello",(const uint8_t *)"hello",5);
     equal("/vol/hello",(const uint8_t *)"lower",5);
     equal("/vol/nested/link",(const uint8_t *)"hello",5);
@@ -69,6 +83,17 @@ int main(int argc,char **argv) {
     equal("/vol/data",expected,n);
     memset(expected,0,n);expected[n-1]=42;
     equal("/vol/sparse",expected,n);
+    if(ext4 && !strcmp(argv[2],"extents")) {
+        unsigned block=info.block_size;
+        memset(expected,0,17*block);
+        for(unsigned k=0;k<17;k+=2) memset(expected+k*block,k+1,block);
+        equal("/vol/fragmented",expected,17*block);
+        if(block==1024) {
+            memset(expected,0,1600*block);
+            for(unsigned k=0;k<1600;k+=2) memset(expected+k*block,k%253+1,block);
+            equal("/vol/deep",expected,1600*block);
+        }
+    }
     free(expected);
     const struct vfs_node *node=vfs_lookup("/vol/Hello");
     assert(node && node->immutable && !vfs_update_file_size(node->path,0));

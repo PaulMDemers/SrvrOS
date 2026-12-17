@@ -1,0 +1,243 @@
+/* Clean extent-based ext4. Build the same immutable maps as classic ext,
+ * without opening either recovery path. All addresses must fit 32 bits. */
+#define EXT4_EXTENTS 0x80000u
+#define EXT4_INODE_UNINIT 1u
+#define EXT4_BLOCK_UNINIT 2u
+
+static unsigned ext4_number_crc(unsigned seed,unsigned number) {
+    uint8_t bytes[4];
+    put32(bytes,number);
+    return jbd_crc32c(seed,bytes,4);
+}
+static unsigned ext4_free_bits(const uint8_t *map,unsigned count) {
+    unsigned n=0;
+    for(unsigned i=0;i<count;i++) if(!bit(map,i)) n++;
+    return n;
+}
+static bool ext4_bitmap(struct volume *v,const uint8_t *desc,bool inode,uint8_t *map) {
+    unsigned count=inode?v->ipg:v->bpg,flag=inode?EXT4_INODE_UNINIT:EXT4_BLOCK_UNINIT;
+    if(le16(desc+18)&flag) {
+        /* Synthesize unused inode groups. For uninitialized block groups
+         * permit structural reservations only, then remove all free bits. */
+        for(unsigned i=0;i<v->unit;i++) map[i]=inode?0:255;
+        return true;
+    }
+    if(!read_block(v,le32(desc+(inode?4:0)),map)) return false;
+    if(!v->metadata_csum) return true;
+    unsigned crc=jbd_crc32c(v->ext4_seed,map,count/8);
+    return le16(desc+(inode?26:24))==(crc&65535) &&
+        (!v->wide || le16(desc+(inode?58:56))==crc>>16);
+}
+static bool ext4_groups(struct volume *v,unsigned reserved) {
+    unsigned stride=v->wide?64:32,span=v->ipg*v->isize/v->unit;
+    unsigned backups=1+(v->groups*stride+v->unit-1)/v->unit+reserved;
+    unsigned free=0,unused=0;
+    v->group=kcalloc(v->groups,sizeof(*v->group));
+    if(!v->group) return false;
+    for(unsigned i=0;i<v->groups;i++) {
+        uint8_t d[64];
+        if(!meta_read(v,(uint64_t)(v->first+1)*v->unit+i*stride,d,stride)) return false;
+        if(v->metadata_csum) {
+            unsigned expected=le16(d+30);
+            put16(d+30,0);
+            if((jbd_crc32c(ext4_number_crc(v->ext4_seed,i),d,stride)&65535)!=expected) return false;
+        }
+        if(v->wide && (le32(d+32) || le32(d+36) || le32(d+40) || le32(d+44) ||
+                       le32(d+48) || le32(d+52))) return false;
+        unsigned flags=le16(d+18);
+        if((flags&~7u) || (!v->metadata_csum && (flags&3)) || le32(d+20)) return false;
+        struct group *g=v->group+i;
+        g->bm=le32(d);g->im=le32(d+4);g->table=le32(d+8);
+        g->free=le16(d+12);g->unused=le16(d+14);g->dirs=le16(d+16);
+        g->uninit=flags&EXT4_BLOCK_UNINIT;
+        if(!g->bm || !g->im || !g->table || g->bm>=v->blocks || g->im>=v->blocks ||
+           g->table>=v->blocks || span>v->blocks-g->table) return false;
+        g->blocks=kmalloc(v->unit);g->inodes=kmalloc(v->unit);
+        if(!g->blocks || !g->inodes || !ext4_bitmap(v,d,false,g->blocks) ||
+           !ext4_bitmap(v,d,true,g->inodes)) return false;
+        unsigned n=v->blocks-v->first-i*v->bpg;
+        if(n>v->bpg) n=v->bpg;
+        if((!g->uninit && ext4_free_bits(g->blocks,n)!=g->free) ||
+           ext4_free_bits(g->inodes,v->ipg)!=g->unused) return false;
+        if(!i || power(i,3) || power(i,5) || power(i,7)) {
+            if(backups>n) return false;
+            for(unsigned k=0;k<backups;k++) if(!take(g->blocks,k)) return false;
+        }
+        free+=g->free;unused+=g->unused;
+    }
+    if(free!=v->free || unused!=v->unused) return false;
+    /* flex_bg can store bitmaps and tables in a different group. */
+    for(unsigned i=0;i<v->groups;i++) {
+        struct group *g=v->group+i;
+        if(!claim(v,g->bm) || !claim(v,g->im)) return false;
+        for(unsigned k=0;k<span;k++) if(!claim(v,g->table+k)) return false;
+    }
+    for(unsigned i=0;i<v->groups;i++) {
+        struct group *g=v->group+i;
+        if(!g->uninit) continue;
+        unsigned n=v->blocks-v->first-i*v->bpg;
+        if(n>v->bpg) n=v->bpg;
+        if(n-ext4_free_bits(g->blocks,n)!=g->free) return false;
+        zero(g->blocks,v->unit);
+    }
+    return true;
+}
+static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume *v) {
+    uint8_t s[1024];
+    if(block_device_size(dev)<2048) return FS_NO_MATCH;
+    if(!block_read(dev,1024,s,sizeof s)) return FS_PROBE_ERROR;
+    unsigned compat=le32(s+92),incompat=le32(s+96),ro=le32(s+100);
+    /* filetype + extents distinguish this from the classic drivers.
+     * Require sparse_super. Reject RECOVER, orphan_present and bigalloc. */
+    if(le16(s+56)!=0xef53 || le32(s+76)!=1 || le32(s+72) || le16(s+58)!=1 ||
+       le32(s+84)!=11 || le16(s+90) || le32(s+232) || (compat&~0x103cu) ||
+       (incompat&0x42)!=0x42 || (incompat&~0x22c2u) || !(ro&1) || (ro&~0x46bu))
+        return FS_NO_MATCH;
+    bool csum=ro&0x400,wide=incompat&128;
+    if((csum && (s[373]!=1 || jbd_crc32c(~0u,s,1020)!=le32(s+1020))) ||
+       (!csum && (incompat&0x2000)) || le32(s+336) || le32(s+340) || le32(s+344) ||
+       (wide?le16(s+254)!=64:(le16(s+254) && le16(s+254)!=32))) return FS_NO_MATCH;
+    unsigned shift=le32(s+24),blocks=le32(s+4),first=le32(s+20);
+    if(shift>2 || le32(s+28)!=shift || first!=(shift==0) || blocks<=first) return FS_NO_MATCH;
+    unsigned unit=1024u<<shift,bpg=le32(s+32),ipg=le32(s+40),isize=le16(s+88);
+    if((uint64_t)blocks*unit>block_device_size(dev) || !bpg || bpg%8 || bpg>8*unit ||
+       le32(s+36)!=bpg || ipg<11 || ipg%8 || ipg>8*unit || isize<128 || isize>unit ||
+       unit%isize || ipg*isize%unit) return FS_NO_MATCH;
+    unsigned groups=1+(blocks-first-1)/bpg;
+    if(groups>GROUP_LIMIT || groups*ipg!=le32(s) || le32(s+224)!=((compat&4)?8u:0u) ||
+       le32(s+228) || ((compat&4096) && (le32(s+640)<11 || le32(s+640)>le32(s))))
+        return FS_NO_MATCH;
+    for(unsigned k=208;k<224;k++) if(s[k]) return FS_NO_MATCH;
+    if(!v) return FS_MATCH;
+    v->unit=unit;v->first=first;v->blocks=blocks;v->groups=groups;v->types=true;
+    v->bpg=bpg;v->ipg=ipg;v->isize=isize;v->inodes=le32(s);
+    v->free=le32(s+12);v->unused=le32(s+16);
+    v->wide=wide;v->metadata_csum=csum;v->has_journal=compat&4;v->resize=compat&16;
+    v->orphan=(compat&4096)?le32(s+640):0;
+    for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
+    v->ext4_seed=(incompat&0x2000)?le32(s+624):jbd_crc32c(~0u,v->uuid,16);
+    return ext4_groups(v,v->resize?le16(s+206):0)?FS_MATCH:FS_NO_MATCH;
+}
+static enum fs_probe_result probe_ext4(struct block_device *dev) {
+    return ext4_geometry(dev,NULL);
+}
+static bool ext4_raw(struct volume *v,unsigned ino,uint8_t *raw,unsigned *seed) {
+    unsigned index=(ino-1)%v->ipg;
+    struct group *g=v->group+(ino-1)/v->ipg;
+    if(!bit(g->inodes,index) ||
+       !meta_read(v,(uint64_t)g->table*v->unit+index*v->isize,raw,v->isize)) return false;
+    *seed=jbd_crc32c(ext4_number_crc(v->ext4_seed,ino),raw+100,4);
+    if(!v->metadata_csum) return true;
+    unsigned extra=v->isize>128?le16(raw+128):0;
+    if(extra>v->isize-128 || extra%4) return false;
+    unsigned expected=le16(raw+124);
+    put16(raw+124,0);
+    if(extra>=4) {
+        expected|=(unsigned)le16(raw+130)<<16;
+        put16(raw+130,0);
+    }
+    unsigned sum=jbd_crc32c(*seed,raw,v->isize);
+    return expected==(extra>=4?sum:sum&65535);
+}
+
+/* Each index key bounds a disjoint logical range. Physical ownership is
+ * consumed even for unwritten extents, whose map stays zero-filled. */
+static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned depth,
+                      unsigned low,unsigned high,bool root,unsigned *used) {
+    unsigned n=le16(p+2),max=root?4:(v->unit-12)/12;
+    if(depth>5 || le16(p)!=0xf30a || le16(p+6)!=depth || le16(p+4)!=max ||
+       n>max || (!n && (depth || !root))) return false;
+    unsigned tail=12+max*12;
+    if(!root && v->metadata_csum && jbd_crc32c(f->seed,p,tail)!=le32(p+tail)) return false;
+    unsigned next=low;
+    for(unsigned i=0;i<n;i++) {
+        const uint8_t *e=p+12+i*12;
+        unsigned logical=le32(e);
+        if(logical<next || logical>=high || (!root && !i && logical!=low)) return false;
+        if(depth) {
+            unsigned block=le32(e+4),end=i+1<n?le32(e+12):high;
+            if(end<=logical || end>high || le16(e+8) || !claim(v,block)) return false;
+            (*used)++;
+            uint8_t *buf=kmalloc(v->unit);
+            if(!buf) return false;
+            bool ok=read_block(v,block,buf) && ext4_tree(v,f,buf,depth-1,logical,end,false,used);
+            kfree(buf);
+            if(!ok) return false;
+            next=end;
+        } else {
+            unsigned b=le32(e+8),len=le16(e+4);
+            bool unwritten=len>32768;
+            if(unwritten) len-=32768;
+            if(!len || len>high-logical || le16(e+6) || b>=v->blocks || len>v->blocks-b)
+                return false;
+            for(unsigned k=0;k<len;k++) {
+                if(!claim(v,b+k)) return false;
+                if(!unwritten) f->map[logical+k]=b+k;
+            }
+            *used+=len;next=logical+len;
+        }
+    }
+    return true;
+}
+static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden) {
+    if(!ino || ino>v->inodes || (!hidden && ((ino!=2 && ino<11) || ino==v->orphan))) return NULL;
+    uint8_t *raw=kmalloc(v->isize);
+    if(!raw) return NULL;
+    struct inode *f=NULL;
+    unsigned seed;
+    if(!ext4_raw(v,ino,raw,&seed)) goto done;
+    unsigned mode=le16(raw)&0170000,flags=le32(raw+32),size=le32(raw+4),links=le16(raw+26);
+    bool dir=mode==VFS_MODE_IFDIR;
+    if((!dir && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) || le32(raw+104) ||
+       le32(raw+108) || le32(raw+116) || !(flags&EXT4_EXTENTS) || (flags&~0x940f8u) ||
+       (!hidden && size>READ_LIMIT) || (hidden && (dir || links!=1 || !size || size%v->unit)) ||
+       (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) goto done;
+    unsigned count=size/v->unit+(size%v->unit!=0),used=0;
+    if(count>MAP_LIMIT-v->mapped || !(f=new_map(v,count,dir))) goto done;
+    f->seed=seed;f->number=ino;f->directory=dir;f->count=count;
+    f->size=size;f->links=links;f->refs=dir?2:1;
+    if(!ext4_tree(v,f,raw+40,le16(raw+46),0,count,true,&used) ||
+       (uint64_t)used*(v->unit/512)!=le32(raw+28)) goto invalid;
+    if(dir || hidden) for(unsigned k=0;k<count;k++) if(!f->map[k]) goto invalid;
+    v->mapped+=count;
+    if(dir) { v->dir_bytes+=size;v->group[(ino-1)/v->ipg].found++; }
+    goto done;
+invalid:
+    kfree(f);f=NULL;
+done:
+    kfree(raw);
+    return f;
+}
+static bool ext4_hidden(struct volume *v,uint8_t *buf) {
+    unsigned seed;
+    if(v->resize && (!ext4_raw(v,7,buf,&seed) || !claim(v,le32(buf+92)))) return false;
+    if(v->has_journal) {
+        struct inode *j=ext4_inode(v,8,true);
+        if(!j) return false;
+        bool ok=j->count>=1024 && read_block(v,j->map[0],buf) && be32(buf)==JBD_MAGIC &&
+            be32(buf+4)==4 && be32(buf+12)==v->unit && be32(buf+16)==j->count &&
+            be32(buf+20)==1 && !be32(buf+28) && !be32(buf+32) && !be32(buf+44) &&
+            be32(buf+64)==1 && jbd_features(v,buf);
+        for(unsigned i=0;ok && i<16;i++) ok=buf[48+i]==v->uuid[i];
+        kfree(j);
+        if(!ok) return false;
+    }
+    if(!v->orphan) return true;
+    struct inode *f=ext4_inode(v,v->orphan,true);
+    if(!f) return false;
+    unsigned tail=v->unit-8;
+    bool ok=f->size<=DIRECTORY_LIMIT;
+    for(unsigned i=0;ok && i<f->count;i++) {
+        unsigned crc=ext4_number_crc(ext4_number_crc(f->seed,f->map[i]),0);
+        ok=read_block(v,f->map[i],buf) && le32(buf+tail)==0x0b10ca04 &&
+           (!v->metadata_csum || jbd_crc32c(crc,buf,tail)==le32(buf+tail+4));
+        for(unsigned k=0;ok && k<tail;k+=4) if(le32(buf+k)) ok=false;
+    }
+    kfree(f);
+    return ok;
+}
+static bool ext4_directory_tail(struct volume *v,struct inode *f,const uint8_t *buf) {
+    unsigned n=v->unit-12;
+    return !le32(buf+n) && le32(buf+n+4)==0xde00000c &&
+           le32(buf+n+8)==jbd_crc32c(f->seed,buf,n);
+}
