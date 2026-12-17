@@ -3674,3 +3674,23 @@ covers these paths including loss of the reference clock.
 Keep AC and the workspace USB connected and the lid open for the same
 unattended 30 s idle, 30 s load and 30 s recovery capture. No tick is
 skipped. This test cannot establish a tickless power saving.
+
+#### One-shot interrupt delivery result
+
+Release ac3b0a24cd77fbc9 (0e30c5d0a), session-000662cc10faa99e-00,
+passed the single startup substitution and all three 30-second phases.
+All eight masked probes expired. Programming the live count of 61,123
+took 1 µs. Vector 32 arrived after 9,781 of the remaining 9,980 µs,
+199 µs ahead of the original expiry. Periodic restoration took 1 µs.
+All three subsequent intervals passed, with first and last intervals
+of 10,001 and 10,000 µs. The periodic timer was still running at capture.
+
+All 382 recovery predictions matched, with 149–152 µs of projected
+margin. The window counted 478 extended USB waits started and 477
+on-time returns, with no early or late returns recorded. Package means
+were 3.557, 4.867 and 3.559 W. The startup poll did not exercise HLT
+on a one-shot timer or suppress any ticks.
+
+Both archives replayed identically. All 258 prior files were unchanged.
+Offline inspection passed for 365 files and 717 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
