@@ -1118,6 +1118,17 @@ exclusive control. Before considering a separate blitter disable trial,
 rehearse the Air handoff and failure paths on the host with the Pro
 profile, including refusal on stale backing, FIFO drift or new faults.
 
+### December 16 · Pro11,2 single blitter disable trial
+
+Unit #616 from 9219fe96f. Reviewed main b7d1f9cfd (ext4), Air #567
+and Broadwell #627. Companion pins unchanged. Private kernel, exact
+one-shot boot recipe, Pro profile and live ring PTE check only. Adapt
+the Air BCS handoff under temporary wake, test refusal and post-store
+halts on host, qualify both VM cases and run one monitored native boot.
+No restore write, retry, fault clear, GGTT write, plane change or
+ownership grant. Leave the ring disabled until reset. Power off on
+uncertainty. Keep Ubuntu first and the known-good recovery image.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
