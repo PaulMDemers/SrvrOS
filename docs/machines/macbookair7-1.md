@@ -3537,3 +3537,32 @@ span with 20,000 us separately from the shorter entry-to-expiry budget.
 A timed comparison records evidence, not permission to sleep for a
 fixed 20 ms from entry. No interrupt is skipped and the measured budget
 includes intermediate interrupt handling and a second idle entry.
+
+#### Native pre-idle validation
+
+Release `bfb90f9c4afa7005` (8717a3132) completed all three phases in
+`session-000662cb6bdc921c-00`. All 354 retained two-tick predictions
+had a clear intermediate return, re-entered idle and matched the same
+worker's expiry. None were cancelled or pending. The independent
+post-interrupt forecast also matched 354 times. Absolute two-tick
+spacing error totaled 136 us with a 1 us maximum.
+
+From the entry sample to the target IRQ, the measured interval averaged
+19,943.55 us (range 19,639–19,974 us). A fixed 20 ms delay beginning
+at that sample would have overshot all 354 observed targets by 26–361 us.
+Keep the original absolute tick deadline. Next validate the remaining
+interval including timer programming overhead and a guard for short
+budgets before considering suppression. These observations include
+the intermediate IRQ and a second HLT, with no actual tick skipped.
+
+Within the 24-second recovery window, 256 of 2,362 IRQ0 idle returns
+were clear (10.8%). The worker requested 477 longer waits, with 476
+on-time returns, none early or late and one outstanding at the last
+checkpoint. All 4,984 retained hub replies were stable and error free.
+Package means were 6.054, 7.375 and 6.215 W for idle, load and recovery.
+All seven deeper residency counters remained zero.
+
+Both archives replayed identically and all 250 prior files were
+unchanged. Offline checks passed for 357 files and 707 clusters.
+The service cleared the used ticket and verified recovery and Ubuntu
+as default.
