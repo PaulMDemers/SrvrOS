@@ -894,5 +894,20 @@ python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-
 ```
 
 Require both read-only extents, six matching SHA-256 digests, command
-counts 1/2/1, safe port retirement and Ubuntu recovery. Native partition
-reads remain pending.
+counts 1/2/1, safe port retirement and Ubuntu recovery.
+
+### 2026-12-17 — physical partition trial passed
+
+Release `660318cd93d67e90` from `a888c18d6` registered both GPT views
+read-only on a warm restart. The EFI view started at LBA 4096 and covered
+614400 sectors. The Linux view started at LBA 618496 and covered 236359614
+sectors. All three raw hashes and all three EFI view hashes matched the
+Ubuntu reference. The EFI reads used four fresh DMA commands (1/2/1)
+for 16 KiB. The port retired cleanly with no outstanding commands.
+SrvrOS reported zero ATA writes and no internal mounts.
+
+Ubuntu returned with the one-shot selection cleared. Ubuntu EFI files and
+both installed SrvrOS releases matched their archives. The archived USB
+receipt passed replay. No offline USB filesystem check was performed
+after return. This qualifies GPT discovery and bounded EFI reads only.
+Linux partition data and filesystem mounts remain untested.
