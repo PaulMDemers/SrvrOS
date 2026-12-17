@@ -194,6 +194,8 @@ int main(int argc,char **argv) {
         .read=block_read,.write=block_write,.flush=flush};
     const struct fs_driver *driver=fs_driver_named(argc>=6?argv[5]:"ext2");
     assert(driver && vfs_register_directory("/"));
+    if(!strcmp(op,"links") || !strcmp(op,"indexed-link"))
+        assert(vfs_reserve_nodes(1024)); /* Capacity survives unmount. */
     uint64_t base=live_bytes;
     d.flush=NULL;
     assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
@@ -227,6 +229,10 @@ int main(int argc,char **argv) {
             if(after) equal(target,pattern,length);
             else assert(hard || !node);
             if(hard) equal("/vol/nested/link",after?pattern:(const uint8_t *)"hello",after?length:5);
+        } else if(!strcmp(op,"indexed-link")) {
+            after=vfs_link_node("/vol/index/alias")!=NULL;
+            equal("/vol/index/entry",(const uint8_t *)"indexed",7);
+            if(after) equal("/vol/indir/alias",(const uint8_t *)"hello",5);
         } else if(!strcmp(op,"external")) {
             equal("/vol/hello",(const uint8_t *)"other",5);
             after=1;
@@ -274,6 +280,53 @@ int main(int argc,char **argv) {
                 assert(fs_unmount("/vol"));
             }
             assert(failed==!!at);
+        } else if(!strcmp(mode,"permissions")) {
+            const struct fs_stream_ops *ops=fs_stream_for("/vol/Hello");
+            int64_t h=ops->open_read("/vol/Hello");
+            assert(h>0 && ops->busy("/vol/nested/link",false));
+            assert(!fs_write_file("/vol/nested/link",NULL,0));
+            assert(!fs_delete_file("/vol/Hello") && !fs_unmount("/vol"));
+            assert(!vfs_chmod("/vol/Hello",0777) && !writes && !ops->close(h));
+            assert(vfs_chmod("/vol/nested/link",0640));
+            assert(vfs_chown("/vol/Hello",70000,80000));
+            assert(vfs_utime("/vol/nested/link",1700000001,1700000002));
+            assert(vfs_chmod("/vol/nested",0750));
+            for(unsigned pass=0;pass<2;pass++) {
+                const struct vfs_node *a=vfs_lookup("/vol/Hello"),*b=vfs_lookup("/vol/nested/link");
+                assert(a && b && a->metadata.uid==70000 && b->metadata.gid==80000);
+                assert((a->metadata.mode&0777)==0640 && (b->metadata.mode&0777)==0640);
+                assert(a->metadata.atime==1700000001 && b->metadata.mtime==1700000002);
+                assert((vfs_lookup("/vol/nested")->metadata.mode&0777)==0750);
+                if(!pass) assert(fs_unmount("/vol") && fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+            }
+        } else if(!strcmp(mode,"range")) {
+            const struct fs_stream_ops *ops=fs_stream_for("/vol/huge");
+            int64_t h=ops->open_read("/vol/huge");
+            unsigned end=65*1024*1024;
+            uint8_t buf[12];
+            assert(h>0 && ops->pread(h,buf,12,end-4)==8);
+            assert(!memcmp(buf,"\0\0\0\0tail",8));
+            assert(!ops->close(h) && !writes && !flushes);
+        } else if(!strcmp(mode,"links")) {
+            equal("/vol/short",(const uint8_t *)"hello",5);
+            equal("/vol/long",(const uint8_t *)"hello",5);
+            equal("/vol/indir/up",(const uint8_t *)"hello",5);
+            assert(!fs_write_file("/vol/short",NULL,0));
+            assert(!fs_symlink("missing","/vol/short"));
+            assert(fs_symlink("../Hello","/vol/index/alias"));
+            assert(fs_symlink("./././././././././././././././././././././././././././././././Hello","/vol/created"));
+            assert(fs_rename("/vol/index/alias","/vol/index/moved"));
+            assert(fs_delete_file("/vol/short"));
+            assert(fs_delete_file("/vol/long"));
+            assert(fs_rename("/vol/created","/vol/loose"));
+            assert(fs_write_file("/vol/index/new",payload,sizeof payload-1));
+            assert(fs_unmount("/vol"));
+            assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+            assert(!vfs_link_node("/vol/short") && !vfs_link_node("/vol/long"));
+            equal("/vol/loose",(const uint8_t *)"hello",5);
+            equal("/vol/indir/moved",(const uint8_t *)"hello",5);
+            equal("/vol/index/new",payload,sizeof payload-1);
+            equal("/vol/index/entry",(const uint8_t *)"indexed",7);
         } else if(!strcmp(mode,"exercise")) exercise(&d,driver);
         else if(!strcmp(mode,"moves")) moves(&d,driver);
         else if(!strcmp(mode,"full")) {
@@ -311,6 +364,7 @@ int main(int argc,char **argv) {
                 free(data);
             } else if(!strcmp(op,"mkdir")) changed=fs_create_directory("/vol/new");
             else if(!strcmp(op,"move")) changed=fs_rename("/vol/hello","/vol/nested/moved");
+            else if(!strcmp(op,"indexed-link")) changed=fs_symlink("../Hello","/vol/index/alias");
             else if(!strcmp(op,"tree")) changed=fs_rename("/vol/nested","/vol/lost+found/moved");
             else if(!strcmp(op,"dir-replace")) changed=fs_rename("/vol/nested","/vol/lost+found");
             else if(!strcmp(op,"replace") || !strcmp(op,"metadata-chain")) {

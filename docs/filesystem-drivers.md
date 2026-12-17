@@ -1,7 +1,9 @@
 # Filesystem drivers
 
+See the [filesystem roadmap](filesystem-roadmap.md) for current limits and media tests.
+
 The kernel routes storage operations through [filesystem.h](../kernel/include/srvros/filesystem.h).
-The registry includes exFAT, FAT12, FAT16, FAT32, ext2, ext3 and ext4. Lookup, directory enumeration and
+The registry includes exFAT, FAT12, FAT16, FAT32, ext2, ext3, ext4 and ISO 9660. Lookup, directory enumeration and
 ordinary reads still use VFS nodes. User programs keep their syscall numbers,
 stream tokens, mount snapshot layout and paths.
 
@@ -43,6 +45,30 @@ Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
 the workspace owner's sync, unmount and write-disable sequence. Use
 `workspace mount UUID` to activate a workspace.
 
+## Streamed reads
+
+FAT12/16/32, ext2/3/4 and ISO 9660 implement the read side of
+`SYS_FILE_STREAM`. Open a reader, issue positional reads of up to 64 KiB,
+and close the token. Reads stop at EOF. Sparse holes and unwritten blocks
+return zeroes. The driver retains a lease on the file and prevents a
+conflicting mutation or unmount while it is open. Stream append and
+creation remain exFAT-specific. The 64 MiB limit still applies to whole-file
+operations on the FAT and ext families. Ext streams accept up to 512 MiB
+within each format's block map and the shared mapping budget.
+
+## ISO 9660 media
+
+Use `mount iso9660 usb0 /vol` on a data image with 2,048-byte logical
+blocks. Selection is explicit because a repartitioned drive may retain
+a stale volume descriptor. The driver reads the primary tree, strips
+the `;1` file version and a trailing dot, and preserves stored case.
+It checks dual-endian fields, directory parents, bounds, duplicate names
+and directory cycles. It accepts a single volume and contiguous records.
+Joliet, Rock Ridge extensions, alternate versions, multi-extent files and
+interleaving are outside this implementation. All mounts are read-only.
+Run `tools/host-env.sh make test-iso9660` with xorriso installed.
+See [ECMA-119](https://ecma-international.org/publications-and-standards/standards/ecma-119/).
+
 ## Ext2 media
 
 Use automatic detection or name the driver explicitly. For example, on a
@@ -57,7 +83,7 @@ unmount /vol
 ```
 
 Both normal and removable mounts are read-only, including on write-enabled
-devices. The driver provides no repair, stream, boot-image or workspace
+devices. The driver provides no repair, boot-image or workspace
 hooks. The mount snapshot reports `SRV_MOUNT_EXT2` and sets
 `SRV_MOUNT_READONLY` for read-only mounts. Free blocks come from the volume.
 Available blocks are zero unless the mount accepts writes.
@@ -66,22 +92,20 @@ The driver accepts clean revision 0 and 1 filesystems with 1, 2 or 4 KiB
 blocks. See the [ext2 layout reference](https://cdn.kernel.org/doc/html/latest/filesystems/ext2.html)
 for the on-disk structures. It reads regular files, nested directories, hard-linked names
 and sparse files using direct, single-indirect and double-indirect blocks.
-Names are case-sensitive. The VFS presents synthetic metadata,
-including separate VFS nodes for names sharing an ext2 inode. It does not
-import Linux permissions, ownership, timestamps or extended attributes.
+Names are case-sensitive. Read-only mounts present synthetic permissions.
+Hard links have separate VFS identities. The ext family also accepts
+indexed directories and symbolic links as described below for ext4.
 
 Admission checks group layout, allocation bitmaps for referenced objects,
 block ownership, directory records, parent links and link counts before
 publishing the tree. A failed read or inconsistent tree aborts the mount.
 These checks cover reachable entries and do not replace an offline
 `e2fsck`. The driver declines journaled filesystems, extents, unsupported
-features, indexed directory inodes, external attribute blocks, symbolic
-links, special files and names containing control bytes. Encountering any
+features, external attribute blocks, special files and names containing control bytes. Encountering any
 of these in the reachable tree refuses the entire mount.
 
 Each mount supports at most 1,024 block groups, 4,096 nodes, 16 MiB of
-directory data, 1,048,576 mapped logical blocks including holes and 64 MiB
-per file. The mountpoint must fit in 159 bytes and complete paths must fit
+directory data and 1,048,576 mapped logical blocks including holes. The mountpoint must fit in 159 bytes and complete paths must fit
 in 1,023 bytes. The four-volume budget is shared across all drivers.
 
 ### Opt-in ext2 writes
@@ -100,8 +124,13 @@ Writable admission additionally requires Linux-format inodes, a primary
 superblock, a device block size of at least 512 bytes dividing the filesystem
 block size, consistent group and superblock counts, and no unaccounted blocks
 or inodes. The driver refuses mutations of immutable and append-only inodes.
-Only root-owned creation requests are supported. There is no chmod, chown
-or general metadata writeback.
+Only root-owned creation requests are supported. Writable ext2/3/4 mounts
+persist regular file and directory modes, Linux 32-bit owner and group IDs,
+and second-resolution access, modification and change times through the
+journal. Explicit time updates are limited to 1970 through the signed
+32-bit cutoff in 2038. Ownership changes clear set-ID bits. Hard-linked
+names are refreshed after commit. The local access guard continues to
+deny unprivileged access to these removable volumes.
 
 Root can create, overwrite, truncate and unlink regular files, create and
 remove empty directories and rename files or entire directory trees within
@@ -367,12 +396,12 @@ for recovery. The fault tests model interrupted calls and half writes.
 They cannot guarantee recovery from arbitrary media corruption or a
 device that acknowledges a flush before persisting the data.
 
-- New allocations must fit four inline extents. Directory growth is
-  limited to 12 blocks and requires a spare extent slot.
-- Indexed directories, inodes with external extent nodes or unwritten
-  extents and files marked for full data journaling are protected from edits.
-- Volumes with symbolic links, no journal or a full data journaling default
-  require read-only access. Link creation is unsupported.
+- The writer first tries to fit regular files in four inline extents.
+  When needed it builds a new checksummed extent tree and reclaims the
+  old data, unwritten allocations and tree blocks at commit. Directory
+  growth still requires a spare inline extent and at most 12 blocks.
+- The default and per-inode full data journaling settings use the same
+  staged write protocol as ext3. A mount without a journal is read-only.
 - Both narrow and wide journal tags are accepted for 32-bit block addresses.
   The shared journal scan limits apply. Fast commits, external journals,
   active orphan lists and general Linux filesystem repair are unsupported.
@@ -399,6 +428,9 @@ are supported. At mount time the reader checks the index root, up to one
 interior level, ordered hash boundaries, checksums when present and unique
 coverage of every directory block. It enumerates all leaves into the VFS.
 Lookups use the complete names, so hash collisions preserve distinct names.
+The first directory edit atomically converts the HTree to linear records
+in the same transaction. This preserves all existing leaves and clears
+the index flag. Index creation and rebalancing are not implemented.
 
 The reader follows [symbolic links](https://docs.kernel.org/filesystems/ext4/ifork.html)
 stored in the inode or in extents. Relative targets start at the containing
@@ -414,7 +446,9 @@ With a matched kernel and libc, `stat()` follows the final link and
 `lstat()` reports the link itself. `readlink()` copies the stored target
 without a terminating NUL and truncates it to the supplied capacity.
 These queries use the `SRV_PATH_LSTAT` and `SRV_PATH_READLINK` operations
-of `SYS_PATH_CONTEXT`.
+of `SYS_PATH_CONTEXT`. The `SRV_PATH_SYMLINK` operation lets root create
+short and block-backed links through `symlink()` on writable ext mounts.
+Unlink and rename operate on the final link itself.
 
 The entire mount fails on unsupported layouts, including device nodes,
 large_dir, legacy block maps in visible files, external extended attribute
@@ -465,8 +499,7 @@ selected FAT32 active table, and cluster ownership before publishing nodes.
 It rejects cycles, shared clusters and file chains inconsistent with their
 length. Validation covers reachable objects and does not repair lost chains.
 Allocation counts come from the retained table. On read-only mounts `df`
-reports zero available blocks. Driver-specific `fsck` and stream
-handles are unavailable. Use VFS whole-file reads such as `cat`.
+reports zero available blocks. Driver-specific `fsck` is unavailable.
 
 The shared four-volume budget includes exFAT and ext2. Each FAT volume supports up to
 4,096 nodes including its root, 65,536 scanned directory slots, a 16 MiB
@@ -515,7 +548,7 @@ The driver stores simple names in 8.3 form where possible. For mixed case, space
 VFAT UTF-16 entries and a checksum-linked numbered short alias. Components
 may contain up to 255 UTF-8 bytes. Trailing spaces, trailing periods, invalid
 UTF-8 and FAT-reserved characters are rejected. Read-only attributes
-are honored. POSIX metadata persistence and stream handles remain unsupported.
+are honored. POSIX metadata persistence and streaming writes remain unsupported.
 Timestamps are not updated.
 
 Whole-file writes need enough free space for a separate replacement chain
@@ -629,7 +662,7 @@ and controllers that lose previously flushed data remain outside the guarantee.
 | `FS_CLEAN` | Refuse recovery requirements and avoid writes during admission |
 | `FS_AUTHENTICATED` | Also require complete validated metadata for the installed root |
 | `FS_REMOVABLE` | Existing portable media rules and removable write restrictions |
-| `FS_REQUIRE_WRITE` | Rejected by exFAT. Only the FAT family supports this explicit policy. |
+| `FS_REQUIRE_WRITE` | Rejected by exFAT. The FAT and ext families support this explicit policy. |
 
 An unsupported or failed admission must fail without retrying a weaker policy.
 The exFAT driver retains boot-region selection, allocation, sidecars, dirty

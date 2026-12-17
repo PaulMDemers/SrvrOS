@@ -49,6 +49,8 @@ bool fs_write_file_retryable(const char *path,const uint8_t *data,uint64_t size,
 bool fs_create_directory(const char *path);
 bool fs_create_directory_mode(const char *path,uint64_t mode);
 bool fs_create_directory_owned(const char *path,uint64_t mode,uint64_t uid,uint64_t gid);
+bool fs_can_symlink(const char *path);
+bool fs_symlink(const char *target,const char *path);
 bool fs_delete_file(const char *path);
 bool fs_delete_directory(const char *path);
 bool fs_same_mount(const char *first,const char *second);

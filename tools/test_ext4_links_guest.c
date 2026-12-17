@@ -1,4 +1,4 @@
-/* Exercise the real libc and path context ABI on the read-only USB image. */
+/* Exercise the real libc and path context ABI on disposable USB images. */
 #include <dirent.h>
 #include <errno.h>
 #include <string.h>
@@ -6,9 +6,10 @@
 #include <unistd.h>
 #include <srvros/sys.h>
 
-int main(void) {
+int main(int argc,char **argv) {
     struct stat st;
     char buf[128]={0};
+    if(symlink("target","/unsupported-link")!=-1 || errno!=ENOSYS) return 21;
     if(stat("/vol/short",&st) || !S_ISREG(st.st_mode) || st.st_size!=5) return 1;
     if(lstat("/vol/short",&st) || !S_ISLNK(st.st_mode) || st.st_size!=5) return 2;
     if(lstat("/vol/loose",&st) || !S_ISLNK(st.st_mode) || !stat("/vol/loose",&st)) return 3;
@@ -28,6 +29,24 @@ int main(void) {
         if(!strcmp(e->d_name,"up") && e->d_type==DT_LNK) seen|=2;
     }
     if(closedir(dir) || seen!=3) return 11;
+    struct srv_file_stream_request request={.version=SRV_FILE_STREAM_VERSION,.size=sizeof(request),
+        .operation=SRV_FILE_STREAM_OPEN_READ,.path=(uintptr_t)"/vol/short"};
+    long token=srv_file_stream(&request);
+    if(token<=0) return 18;
+    request.path=0;request.handle=token;request.operation=SRV_FILE_STREAM_PREAD;
+    request.buffer=(uintptr_t)buf;request.length=sizeof buf;request.offset=1;
+    if(srv_file_stream(&request)!=4 || memcmp(buf,"ello",4)) return 19;
+    request.operation=SRV_FILE_STREAM_CLOSE;request.buffer=request.length=request.offset=0;
+    if(srv_file_stream(&request)) return 20;
+    if(argc==2 && !strcmp(argv[1],"write")) {
+        if(symlink("../Hello","/vol/index/newlink")) return 13;
+        if(rename("/vol/index/newlink","/vol/index/alias")) return 14;
+        if(readlink("/vol/index/alias",buf,sizeof buf)!=8 || memcmp(buf,"../Hello",8)) return 15;
+        if(unlink("/vol/short") || unlink("/vol/loose") || unlink("/vol/loop")) return 16;
+        if(!lstat("/vol/short",&st) || stat("/vol/Hello",&st) || st.st_size!=5) return 17;
+        srv_puts("ext4 libc mutations PASS\n");
+        return 0;
+    }
     srv_puts("ext4 libc links PASS\n");
     return 0;
 }

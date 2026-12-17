@@ -232,7 +232,7 @@ static int64_t storage_name(const char *path,char *out,size_t capacity,const cha
 }
 
 int64_t vfs_namespace_rename_destination(const char *path,char *out,size_t capacity,const char *from) {
-    return storage_name(path,out,capacity,from,true);
+    return storage_name(path,out,capacity,from,from==NULL);
 }
 
 int64_t vfs_namespace_nofollow(const char *path,char *out,size_t capacity) {

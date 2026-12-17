@@ -5,6 +5,7 @@
 #undef main
 #include <srvros/fs_driver.h>
 #include <srvros/mount_snapshot.h>
+#include "test_volume_stream.h"
 
 static void retired(struct block_device *d,uint64_t baseline) {
     assert(!vfs_lookup("/vol") && !fs_same_mount("/vol","/vol") && live_bytes==baseline);
@@ -57,6 +58,7 @@ int main(int argc,char **argv) {
     uint8_t expected[9001];
     for(unsigned i=0;i<sizeof expected;i++) expected[i]=(uint8_t)(i*17+3);
     equal("/vol/DATA.BIN",expected,sizeof expected);
+    check_range("/vol/DATA.BIN","/vol/data.bin",expected,sizeof expected);
     equal("/vol/NEST/Long File Name.txt",(const uint8_t *)"nested",6);
     equal("/vol/NEST/Empty File.txt",NULL,0);
     equal("/vol/nest/LONG FILE NAME.TXT",(const uint8_t *)"nested",6);

@@ -10,7 +10,7 @@
 
  #if defined(__ANDROID__) && (__ANDROID_API__ < 26)
  #include <mntent.h>
-@@ -510,8 +513,72 @@
+@@ -510,8 +513,73 @@
    return mount_point;
  }
 
@@ -54,6 +54,7 @@
 +      else if (item->filesystem == SRV_MOUNT_EXT2) type = "ext2";
 +      else if (item->filesystem == SRV_MOUNT_EXT3) type = "ext3";
 +      else if (item->filesystem == SRV_MOUNT_EXT4) type = "ext4";
++      else if (item->filesystem == SRV_MOUNT_ISO9660) type = "iso9660";
 +      else goto invalid;
 +      if (!memchr (item->mount_path, 0, sizeof item->mount_path) ||
 +          !memchr (item->root_path, 0, sizeof item->root_path) ||
@@ -84,7 +85,7 @@
 
  #ifdef HAVE_LIBMOUNT
 
-@@ -1121,7 +1188,9 @@
+@@ -1121,7 +1189,9 @@
  static char *
  get_fstab_file (void)
  {
@@ -95,7 +96,7 @@
    return (char *) mnt_get_fstab_path ();
  #else
  #if defined(HAVE_SYS_MNTCTL_H) && defined(HAVE_SYS_VMOUNT_H) && defined(HAVE_SYS_VFS_H)
-@@ -1137,8 +1206,27 @@
+@@ -1137,8 +1207,27 @@
  #endif
  }
 
@@ -124,7 +125,7 @@
 
  #ifdef HAVE_LIBMOUNT
 
-@@ -2014,6 +2102,37 @@
+@@ -2014,6 +2103,37 @@
 
    g_return_val_if_fail (file_path != NULL, NULL);
 
@@ -162,7 +163,7 @@
    entry = g_unix_mount_entry_at (file_path, time_read);
    if (entry == NULL)
      {
-@@ -2028,6 +2147,7 @@
+@@ -2028,6 +2148,7 @@
      }
 
    return entry;
@@ -170,7 +171,7 @@
  }
 
  static gpointer
-@@ -2369,6 +2489,11 @@
+@@ -2369,6 +2490,11 @@
    gboolean has_changed = FALSE;
 
    current_mounts = _g_get_unix_mounts ();
@@ -182,7 +183,7 @@
 
    for ( new_it = current_mounts, old_it = mount_poller_mounts;
          new_it != NULL && old_it != NULL;
-@@ -2393,7 +2518,11 @@
+@@ -2393,7 +2519,11 @@
        mount_poller_time = (guint64) g_get_monotonic_time ();
        G_UNLOCK (proc_mounts_source);
 

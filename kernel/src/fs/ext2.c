@@ -17,6 +17,7 @@
 #define NODE_LIMIT 4096u
 #define GROUP_LIMIT 1024u
 #define MAP_LIMIT (1024u*1024u)
+#define STREAM_LIMIT (512u*1024u*1024u)
 #define READ_LIMIT (64u*1024u*1024u)
 #define DIRECTORY_LIMIT (16u*1024u*1024u)
 
@@ -31,7 +32,9 @@ struct inode {
     unsigned number,links,refs,size,count;
     bool directory,protected,journal_data,indexed;
     char *link;
-    unsigned indirect,seed;
+    unsigned indirect,seed,aux_limit;
+    bool metadata_dirty;
+    struct vfs_metadata metadata;
     uint32_t map[];
 };
 struct entry {
@@ -138,7 +141,7 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
         if(v->pending && !meta_read(v,1024,s,sizeof s)) return FS_PROBE_ERROR;
         if(le16(s+58)!=1 || le32(s+232) || (!bootstrap && le32(s+12)>blocks)) return FS_NO_MATCH;
         v->free=le32(s+12);
-        v->types=le32(s+96)&2;
+        v->types=le32(s+96)&2;v->dir_index=le32(s+92)&32;
         v->unused=le32(s+16);
         if((v->writable || v->pending) && (le32(s+72)!=0 || le16(s+90) || bpg%8 || ipg%8 ||
            v->device->block_size<512 || unit%v->device->block_size)) return FS_NO_MATCH;
@@ -217,11 +220,24 @@ static struct inode *new_map(struct volume *v,unsigned count,bool dir) {
     unsigned slots=count;
     if(v->writable) {
         if(dir && slots<12) slots=12;
-        if(count>12) slots+=2+(count-13)/(v->unit/4);
+        if(v->ext4) {
+            /* Worst case, one extent per logical block. */
+            unsigned fan=(v->unit-12)/12;
+            for(unsigned n=count;n>4;) { n=(n+fan-1)/fan;slots+=n; }
+        } else if(count>12) slots+=2+(count-13)/(v->unit/4);
     }
     return kcalloc(1,sizeof(struct inode)+sizeof(uint32_t)*slots);
 }
 
+/* Writable mounts require the Linux inode layout. Keep namespace inode
+ * identities local, but import persistent fields for each hard-linked name. */
+static void inode_metadata(struct inode *f,const uint8_t *raw) {
+    f->metadata=(struct vfs_metadata){
+        .mode=le16(raw),.nlink=le16(raw+26),
+        .uid=le16(raw+2)|(le16(raw+120)<<16),.gid=le16(raw+24)|(le16(raw+122)<<16),
+        .atime=le32(raw+8),.mtime=le32(raw+16),.ctime=le32(raw+12)
+    };
+}
 #include "ext4_read.inc"
 
 static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
@@ -233,30 +249,37 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
     if(!bit(g->inodes,i) ||
        !meta_read(v,(uint64_t)g->table*v->unit+i*v->isize,raw,sizeof raw)) return NULL;
     unsigned mode=le16(raw)&0170000,size=le32(raw+4),links=le16(raw+26);
-    bool dir=mode==VFS_MODE_IFDIR;
+    bool dir=mode==VFS_MODE_IFDIR,link=mode==VFS_MODE_IFLNK;
+    bool fast=link && !le32(raw+28),indexed=le32(raw+32)&0x1000;
+    if((link && (journal || !size || size>=SRV_PATH_MAX || (fast && size>=60))) ||
+       (indexed && (!dir || !v->dir_index))) return NULL;
     if(journal && (dir || links!=1 || le32(raw+32) || size%v->unit ||
                    size/v->unit<1024 || size/v->unit>12+v->unit/4+(v->unit/4)*(v->unit/4))) return NULL;
-    if((!dir && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) ||
-       le32(raw+104) || le32(raw+108) || le32(raw+112) || le32(raw+96) ||
-       (le32(raw+32)&~(v->ext3?0x140f8u:0x100f8u)) || (!journal && size>READ_LIMIT) ||
+    if((!dir && !link && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) ||
+       le32(raw+104) || le32(raw+108) || le32(raw+112) || (!fast && le32(raw+96)) ||
+       (le32(raw+32)&~(v->ext3?0x150f8u:0x110f8u)) || (!journal && size>STREAM_LIMIT) ||
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) return NULL;
-    unsigned count=(size+v->unit-1)/v->unit;
-    if(count>MAP_LIMIT-v->mapped) return NULL;
-    struct inode *f=new_map(v,count,dir);
+    unsigned count=fast?0:(size+v->unit-1)/v->unit;
+    unsigned per=v->unit/4;
+    if(count>MAP_LIMIT-v->mapped || count>12+per+per*per) return NULL;
+    struct inode *f=new_map(v,count+(link?(size+4)/4:0),dir);
     if(!f) return NULL;
     if(v->writable || v->pending) {
         f->protected=(le32(raw+32)&0x30)!=0;
         if(dir) g->found++;
     }
+    inode_metadata(f,raw);
+    f->indexed=indexed;
     f->journal_data=v->ext3 && (le32(raw+32)&0x4000);
     f->number=number;f->directory=dir;f->size=size;f->count=count;f->links=links;
     f->refs=dir?2:1;
     unsigned used=0;
-    for(unsigned k=0;k<14;k++) {
+    for(unsigned k=0;!fast && k<14;k++) {
         unsigned start=k<13?k:12+v->unit/4;
         if(!map_tree(v,f,le32(raw+40+k*4),k<12?0:k-11,start,&used)) { kfree(f);return NULL; }
     }
     if(used*(v->unit/512)!=le32(raw+28)) { kfree(f);return NULL; }
+    if(link && !load_link(v,f,raw,fast)) { kfree(f);return NULL; }
     v->mapped+=count;
     if(dir) v->dir_bytes+=size;
     return f;
@@ -379,23 +402,31 @@ static bool walk(struct volume *v,uint8_t *buf) {
     return true;
 }
 
+static bool same_file(const struct entry *a,const struct entry *b) { return a->inode==b->inode; }
+static bool read_range(const struct entry *e,uint8_t *out,unsigned pos,unsigned count,
+                       unsigned *index,unsigned *cluster) {
+    (void)index;(void)cluster;
+    struct volume *v=e->volume;
+    while(count) {
+        unsigned b=e->inode->map[pos/v->unit],within=pos%v->unit,n=v->unit-within;
+        if(n>count) n=count;
+        if(!b) zero(out,n);
+        else if(!meta_read(v,(uint64_t)b*v->unit+within,out,n)) return false;
+        out+=n;pos+=n;count-=n;
+    }
+    return true;
+}
 static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
     struct fs_scope scope;
     if(!data || !size || !fs_scope_enter(&scope)) return false;
     const struct entry *e=node->private_data;
     struct volume *v=e->volume;
     const struct inode *f=e->inode;
-    bool ok=v->ready && !v->failed && !v->active && block_device_online(v->device);
+    bool ok=f->size<=READ_LIMIT && v->ready && !v->failed && !v->active && block_device_online(v->device);
     if(ok) {
         v->active=true;
-        uint8_t *out=kcalloc(f->size?f->size:1,1);
-        ok=out!=NULL;
-        for(unsigned i=0;ok && i<f->count;i++) {
-            if(!f->map[i]) continue;
-            unsigned n=f->size-i*v->unit;
-            if(n>v->unit) n=v->unit;
-            ok=meta_read(v,(uint64_t)f->map[i]*v->unit,out+i*v->unit,n);
-        }
+        uint8_t *out=kmalloc(f->size?f->size:1);
+        ok=out && read_range(e,out,0,f->size,NULL,NULL);
         ok=ok && block_device_online(v->device);
         if(ok) { *data=out;*size=f->size; }
         else kfree(out);
@@ -404,6 +435,7 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
     fs_scope_leave(&scope);
     return ok;
 }
+#include "read_stream.inc"
 static void release(const struct vfs_node *node,const uint8_t *data) {
     (void)node;kfree((void *)data);
 }
@@ -440,7 +472,7 @@ static bool publish(struct volume *v) {
     }
     for(struct entry *e=v->head;e;e=e->next)
         if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
-    if(v->has_links) {
+    if(v->has_links || v->writable) {
         vfs_set_link_resolver(ext4_links);
 #ifdef SRVROS_EXFAT_HOST_TEST
         if(vfs_namespace_set_links)
@@ -475,8 +507,6 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
         }
         if(ok && ext4) ok=ext4_hidden(v,buf);
         if(ok) ok=walk(v,buf);
-        /* Final-link mutation semantics are not shared by all callers. */
-        if(ok && ext4 && v->writable && v->has_links) ok=false;
         if(ok && (ext4 || v->writable || v->pending)) ok=validate_ownership(v);
         if(ok && v->pending && uses_jbd(v)) ok=checked_log(v);
         if(ok && v->pending && !uses_jbd(v)) {
@@ -512,7 +542,7 @@ static bool unmount_classic(const char *path) {
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=mounts+i;
         if(!v->ready || v->active || !same(path,v->path)) continue;
-        if(process_has_open_vfs_prefix(path)) break;
+        if(reader_busy(path,true) || process_has_open_vfs_prefix(path)) break;
         if(v->outstanding && !v->failed) {
             v->active=true;
             bool flushed=jbd_checkpoint(v);
@@ -550,21 +580,21 @@ static bool stat_classic(const char *path,struct fs_info *info) {
 }
 const struct fs_driver ext2_driver={
     .name="ext2",.filesystem=SRV_MOUNT_EXT2,.slots=SRV_MOUNT_VOLUME_MAX,
-    .volume=describe_ext2,.probe=probe,.mount=mount_ext2,.unmount=unmount_classic,.statfs=stat_classic,
-    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .volume=describe_ext2,.probe=probe,.mount=mount_ext2,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
+    .write=write_ext2,.mkdir=mkdir_ext2,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };
 
 const struct fs_driver ext3_driver={
     .name="ext3",.filesystem=SRV_MOUNT_EXT3,.slots=SRV_MOUNT_VOLUME_MAX,
-    .volume=describe_ext3,.probe=probe_ext3,.mount=mount_ext3,.unmount=unmount_classic,.statfs=stat_classic,
-    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .volume=describe_ext3,.probe=probe_ext3,.mount=mount_ext3,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
+    .write=write_ext2,.mkdir=mkdir_ext2,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };
 
 const struct fs_driver ext4_driver={
     .name="ext4",.filesystem=SRV_MOUNT_EXT4,.slots=SRV_MOUNT_VOLUME_MAX,
-    .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic,
-    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
+    .write=write_ext2,.mkdir=mkdir_ext2,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true
 };

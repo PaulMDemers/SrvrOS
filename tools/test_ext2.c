@@ -6,6 +6,7 @@
 #include <srvros/fs_driver.h>
 #include <srvros/vfs_namespace.h>
 #include <srvros/mount_snapshot.h>
+#include "test_volume_stream.h"
 
 static void retired(struct block_device *d,uint64_t baseline) {
     assert(!vfs_lookup("/vol") && !vfs_lookup("/vol/Hello") && !fs_same_mount("/vol","/vol"));
@@ -29,6 +30,30 @@ int main(int argc,char **argv) {
         assert(vfs_reserve_nodes(1024)); /* VFS retains slot capacity after unmount. */
     }
     uint64_t base=live_bytes;
+    if(!strcmp(type,"iso9660")) {
+        assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+        assert(!fs_mount_request(NULL,"/vol",&d));
+        if(!strcmp(argv[2],"reject")) {
+            assert(!fs_mount_request(type,"/vol",&d));
+        } else {
+            assert(fs_mount_request(type,"/vol",&d)==driver);
+            assert(!fs_is_writable("/vol") && !fs_write_file("/vol/HELLO.TXT",NULL,0));
+            struct srv_mount_snapshot mounts;
+            assert(!fs_mount_snapshot(&mounts,0,0));
+            assert(mounts.entries[1].filesystem==SRV_MOUNT_ISO9660 &&
+                   mounts.entries[1].flags==SRV_MOUNT_READONLY);
+            struct fs_info info;
+            assert(fs_statfs("/vol",&info) && info.block_size==2048 && info.files==3);
+            equal("/vol/HELLO.TXT",(const uint8_t *)"hello",5);
+            equal("/vol/SUB/EMPTY",NULL,0);
+            uint8_t expected[9001];
+            for(unsigned i=0;i<sizeof expected;i++) expected[i]=i&255;
+            check_range("/vol/SUB/DATA.BIN","/vol/SUB/DATA.BIN",expected,sizeof expected);
+            equal("/vol/SUB/DATA.BIN",expected,sizeof expected);
+            assert(fs_unmount("/vol"));
+        }
+        retired(&d,base);close(fd);return 0;
+    }
     if(!strcmp(argv[2],"ext4-only")) {
         const struct fs_driver *modern=fs_driver_named("ext4");
         assert(modern && !ext4 && !fs_mount_request(type,"/vol",&d));
@@ -49,7 +74,7 @@ int main(int argc,char **argv) {
         assert(driver->write && driver->rename && driver->replace);
         uint8_t compat;
         assert(pread(fd,&compat,1,1024+92)==1);
-        bool writable=(compat&4) && !links;
+        bool writable=compat&4;
         assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE)==writable);
         if(writable) assert(fs_is_writable("/vol") && fs_unmount("/vol"));
         retired(&d,base);
@@ -91,8 +116,10 @@ int main(int argc,char **argv) {
     assert(expected);
     for(unsigned i=0;i<n;i++) expected[i]=(i*13+7)&255;
     equal("/vol/data",expected,n);
+    check_range("/vol/data","/vol/data",expected,n);
     memset(expected,0,n);expected[n-1]=42;
     equal("/vol/sparse",expected,n);
+    check_range("/vol/sparse","/vol/sparse",expected,n);
     if(ext4 && !strcmp(argv[2],"extents")) {
         unsigned block=info.block_size;
         memset(expected,0,17*block);

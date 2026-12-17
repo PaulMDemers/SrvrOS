@@ -1012,10 +1012,11 @@ int link(const char *old_path, const char *new_path) {
 }
 
 int symlink(const char *target, const char *link_path) {
-    (void)target;
-    (void)link_path;
-    errno = ENOSYS;
-    return -1;
+    if(!target || !link_path) { errno=EFAULT;return -1; }
+    long result=srv_path_context(SRV_PATH_SYMLINK,link_path,(char *)target,0);
+    if(result==SRV_ERR_NOTSUP) { errno=ENOSYS;return -1; }
+    if(result<0) { errno=(int)-result;return -1; }
+    return 0;
 }
 
 int chown(const char *path, uid_t owner, gid_t group) {

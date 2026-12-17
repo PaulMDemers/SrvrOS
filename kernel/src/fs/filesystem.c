@@ -197,6 +197,14 @@ bool fs_create_directory_mode(const char *path,uint64_t mode) {
 bool fs_create_directory(const char *path) {
     return fs_create_directory_mode(path,UINT64_MAX);
 }
+bool fs_can_symlink(const char *path) {
+    const struct fs_driver *d=resolve(path).driver;
+    return d && d->symlink;
+}
+bool fs_symlink(const char *target,const char *path) {
+    const struct fs_driver *d=writer(path);
+    return d && d->symlink && d->symlink(target,path);
+}
 bool fs_delete_file(const char *path) {
     const struct fs_driver *d=writer(path);
     return d && d->unlink && d->unlink(path);

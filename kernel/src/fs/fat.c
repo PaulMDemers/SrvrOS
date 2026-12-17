@@ -361,6 +361,25 @@ static bool scan_directory(struct volume *v,struct entry *dir,uint8_t *buf,unsig
     return !strict || !l.slots;
 }
 
+static bool same_file(const struct entry *a,const struct entry *b) { return a==b; }
+static bool read_range(const struct entry *e,uint8_t *out,unsigned pos,unsigned count,
+                       unsigned *index,unsigned *cluster) {
+    struct volume *v=e->volume;
+    unsigned unit=v->g.unit;
+    if(!*cluster || pos/unit<*index) { *cluster=e->first;*index=0; }
+    while(count) {
+        while(*index<pos/unit) {
+            if(*cluster<2 || *cluster>v->g.clusters+1) return false;
+            *cluster=link_at(v,*cluster);(*index)++;
+        }
+        unsigned within=pos%unit,n=unit-within;
+        if(n>count) n=count;
+        if(*cluster<2 || *cluster>v->g.clusters+1 ||
+           !block_read(v->device,offset(v,*cluster)+within,out,n)) return false;
+        out+=n;pos+=n;count-=n;
+    }
+    return true;
+}
 static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
     struct fs_scope scope;
     if(!data || !size || !fs_scope_enter(&scope)) return false;
@@ -371,13 +390,8 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
         v->active++;
         uint8_t *out=kmalloc(e->size?e->size:1);
         ok=out!=NULL;
-        unsigned c=e->first;
-        for(unsigned i=0;ok && i<e->size;) {
-            unsigned n=e->size-i;
-            if(n>v->g.unit) n=v->g.unit;
-            ok=block_read(v->device,offset(v,c),out+i,n);
-            c=link_at(v,c);i+=n;
-        }
+        unsigned index=0,cluster=0;
+        if(ok) ok=read_range(e,out,0,e->size,&index,&cluster);
         if(ok) { *data=out;*size=e->size; }
         else kfree(out);
         v->active--;
@@ -385,6 +399,7 @@ static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *
     fs_scope_leave(&scope);
     return ok;
 }
+#include "read_stream.inc"
 static void release(const struct vfs_node *node,const uint8_t *data) {
     (void)node;kfree((void *)data);
 }
@@ -473,7 +488,7 @@ static bool unmount_fat(const char *path) {
     for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
         struct volume *v=&mounts[i];
         if(!v->ready || v->active || !under(path,v->path) || length(path)!=length(v->path)) continue;
-        if(process_has_open_vfs_prefix(path)) break;
+        if(reader_busy(path,true) || process_has_open_vfs_prefix(path)) break;
         v->ready=false;
         vfs_unregister_prefix(path);
         discard(v);ok=true;break;
@@ -517,7 +532,7 @@ static enum fs_probe_result identify(unsigned bits,struct block_device *d) {
     } \
     const struct fs_driver fat##N##_driver={ \
         .name="fat" #N,.filesystem=SRV_MOUNT_FAT##N,.slots=SRV_MOUNT_VOLUME_MAX, \
-        .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat, \
+        .volume=volume##N,.probe=probe##N,.mount=mount##N,.unmount=unmount_fat,.statfs=stat_fat,.streams=&read_streams, \
         .replace=replace_fat,.replace_empty_directory=true, \
         .write=write_fat,.unlink=unlink_fat,.mkdir=mkdir_fat,.rmdir=rmdir_fat,.rename=rename_fat \
     }

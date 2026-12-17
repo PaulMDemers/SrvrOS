@@ -61,6 +61,12 @@ def check(driver, folder, block, legacy, kind):
         subprocess.run(["e2fsck", "-fn", image], check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
 
+    attempt("permissions")
+    clean()
+    record = subprocess.check_output(["debugfs", "-R", "stat /Hello", image], stderr=subprocess.DEVNULL)
+    assert b"70000" in record and b"80000" in record and b"0640" in record
+    print(f"{kind} {block} stream leases and hard-linked metadata persistence PASS", flush=True)
+    image.write_bytes(baseline)
     attempt("moves")
     clean()
     assert read("/archive/tree/Long name.txt") == b"nested"
@@ -122,6 +128,10 @@ def check(driver, folder, block, legacy, kind):
     if ext4:
         from test_ext4_journal import interoperability
         interoperability(driver, folder, image, block, baseline, root, table, inode)
+        from test_ext4_trees import trees
+        trees(driver, folder, image, block, baseline)
+        from test_ext4_links import writable_links
+        writable_links(driver, folder, block)
     if kind == "ext3":
         # e2fsprogs -> SrvrOS. Change one directory entry without changing
         # record lengths, ownership or any other metadata.

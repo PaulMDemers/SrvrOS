@@ -1919,15 +1919,39 @@ static int64_t syscall_utime(const char *user_path, uint64_t atime, uint64_t mti
     return process_path_utime(path,atime,mtime);
 }
 
+/* Directory entry operations follow ancestors only. Never remove a
+ * link's referent when the final name is dangling or a directory alias. */
+static int64_t copy_entry_path(const char *input,char *out,uint64_t capacity) {
+    char requested[MAX_PATH_LENGTH],logical[MAX_PATH_LENGTH];
+    int64_t error=copy_exec_string(input,requested,sizeof(requested),SRV_ERR_NAMETOOLONG);
+    if(!error) error=process_path_context(SRV_PATH_RESOLVE,requested,logical,sizeof(logical));
+    if(!error) error=vfs_namespace_nofollow(logical,out,capacity);
+    if(error) return error;
+    unsigned n=0;while(requested[n]) n++;
+    if(n && requested[n-1]=='/' && vfs_link_node(out)) return SRV_ERR_NOTDIR;
+    return 0;
+}
+static int64_t create_link(const char *input,const char *target) {
+    if(process_get_credentials(process_current()).uid) return SRV_ERR_PERM;
+    char path[MAX_PATH_LENGTH],bytes[MAX_PATH_LENGTH];
+    int64_t error=copy_entry_path(input,path,sizeof(path));
+    if(!error) error=copy_exec_string(target,bytes,sizeof(bytes),SRV_ERR_NAMETOOLONG);
+    if(error) return error;
+    if(!bytes[0]) return SRV_ERR_NOENT;
+    if(!fs_can_symlink(path)) return SRV_ERR_NOTSUP;
+    if(vfs_link_node(path) || vfs_lookup(path)) return SRV_ERR_EXIST;
+    return fs_symlink(bytes,path)?0:SRV_ERR_IO;
+}
 static int64_t syscall_unlink(const char *user_path) {
     char path[MAX_PATH_LENGTH];
-    int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
+    int64_t error=copy_entry_path(user_path,path,sizeof(path));
     if(error) return error;
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
         error=vfs_check_parent_access(path,credentials.uid,credentials.gid,3);
         if(error<0)return error;
     }
+    if(vfs_link_node(path)) return fs_delete_file(path)?0:SRV_ERR_IO;
     return process_unlink_file(path);
 }
 
@@ -1949,7 +1973,7 @@ static int64_t syscall_mkdir(const char *user_path,uint64_t mode) {
 
 static int64_t syscall_rmdir(const char *user_path) {
     char path[MAX_PATH_LENGTH];
-    int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
+    int64_t error=copy_entry_path(user_path,path,sizeof(path));
     if(error) return error;
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
@@ -1957,6 +1981,7 @@ static int64_t syscall_rmdir(const char *user_path) {
         if(error<0)return error;
     }
     if(vfs_namespace_system_protects(path)) return SRV_ERR_BUSY;
+    if(vfs_link_node(path)) return SRV_ERR_NOTDIR;
     const struct vfs_node *directory=vfs_lookup(path);
     if(!directory) return SRV_ERR_NOENT;
     if(directory->type!=VFS_NODE_DIRECTORY) return SRV_ERR_NOTDIR;
@@ -1973,7 +1998,7 @@ static int64_t syscall_rmdir(const char *user_path) {
 static int64_t syscall_rename(const char *user_old_path, const char *user_new_path) {
     char old_path[MAX_PATH_LENGTH];
     char new_path[MAX_PATH_LENGTH];
-    int64_t error=copy_storage_path(user_old_path,old_path,sizeof(old_path),false);
+    int64_t error=copy_entry_path(user_old_path,old_path,sizeof(old_path));
     if(error) return error;
     char requested[MAX_PATH_LENGTH],logical[MAX_PATH_LENGTH];
     error=copy_exec_string(user_new_path,requested,sizeof(requested),SRV_ERR_NAMETOOLONG);
@@ -1987,6 +2012,11 @@ static int64_t syscall_rename(const char *user_old_path, const char *user_new_pa
         error=vfs_check_parent_access(new_path,credentials.uid,credentials.gid,3);
         if(error<0)return error;
     }
+    if(vfs_link_node(old_path) || vfs_link_node(new_path)) {
+        if(!fs_same_mount(old_path,new_path)) return SRV_ERR_XDEV;
+        if(vfs_namespace_system_protects(old_path) || vfs_namespace_system_protects(new_path)) return SRV_ERR_BUSY;
+        return fs_rename(old_path,new_path)?0:SRV_ERR_IO;
+    }
     return process_rename_file(old_path,new_path);
 }
 
@@ -1997,8 +2027,8 @@ static int64_t syscall_file_change(const struct srv_file_change *user_request) {
     struct srv_file_change q;char path[MAX_PATH_LENGTH],destination[MAX_PATH_LENGTH];
     if(abi_user_struct_size(user_request,sizeof(q),SRV_ABI_VERSION)!=sizeof(q) ||
         !copy_from_user(&q,user_request,sizeof(q)) || q.operation<SRV_FILE_RENAME || q.operation>SRV_FILE_DUPLICATE ||
-        !q.expected_inode || q.expected_type>VFS_NODE_DIRECTORY || copy_storage_path(q.path,path,sizeof(path),false)) return SRV_FILE_INVALID;
-    if(q.operation!=SRV_FILE_DELETE && (copy_storage_path(q.destination,destination,sizeof(destination),false))) return SRV_FILE_INVALID;
+        !q.expected_inode || q.expected_type>VFS_NODE_DIRECTORY || copy_entry_path(q.path,path,sizeof(path)) || vfs_link_node(path)) return SRV_FILE_INVALID;
+    if(q.operation!=SRV_FILE_DELETE && (copy_entry_path(q.destination,destination,sizeof(destination)) || vfs_link_node(destination))) return SRV_FILE_INVALID;
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
         if(q.expected_type!=VFS_NODE_FILE ||
@@ -4137,6 +4167,7 @@ static int64_t syscall_directory(uint64_t operation,uint64_t fd,void *out,uint64
 
 static int64_t syscall_path_context(uint64_t operation,const char *input,char *out,uint64_t capacity) {
     char path[MAX_PATH_LENGTH],result[MAX_PATH_LENGTH];
+    if(operation==SRV_PATH_SYMLINK) return create_link(input,out);
     if(operation>SRV_PATH_READLINK) return SRV_ERR_INVAL;
     if(operation!=SRV_PATH_GETCWD) {
         int64_t error=copy_exec_string(input,path,sizeof(path),SRV_ERR_NAMETOOLONG);

@@ -1,4 +1,4 @@
-"""Read-only indexed ext4 directories and symbolic links."""
+"""Indexed directories and symbolic links on the ext family."""
 import argparse
 import hashlib
 import os
@@ -11,8 +11,8 @@ from test_ext2 import create
 from test_ext4 import clean, debugfs
 
 
-def indexed(tree, disk, block, checksums=True, names=620):
-    create(tree, disk, block, kind="ext4")
+def indexed(tree, disk, block, checksums=True, names=620, kind="ext4"):
+    create(tree, disk, block, kind=kind)
     directory = tree/"index"
     directory.mkdir()
     # Long components force an interior index level with 1 KiB blocks.
@@ -29,12 +29,13 @@ def indexed(tree, disk, block, checksums=True, names=620):
         (tree/name).symlink_to(target)
     disk.unlink()
     opts = "metadata_csum" if checksums else "^metadata_csum,^metadata_csum_seed"
-    subprocess.run(["mke2fs", "-q", "-t", "ext4", "-F", "-b", str(block), "-O", opts,
+    features = ["-O", opts] if kind == "ext4" else []
+    subprocess.run(["mke2fs", "-q", "-t", kind, "-F", "-b", str(block), *features,
                     "-d", tree, disk, "32M"], check=True)
     result = subprocess.run(["e2fsck", "-fyD", disk], capture_output=True)
     assert result.returncode in (0, 1), result.stderr
     clean(disk)
-    assert b"0x81000" in debugfs(disk, "stat /index")
+    assert (b"0x81000" if kind == "ext4" else b"0x1000") in debugfs(disk, "stat /index")
 
 
 def check(driver, folder, block, checksums):
@@ -101,3 +102,24 @@ if __name__ == "__main__":
         for checksums in (True, False):
             with tempfile.TemporaryDirectory(prefix="srvros-ext4-links-") as tmp:
                 check(args.driver, Path(tmp), size, checksums)
+
+
+def writable_links(driver, folder, block):
+    for kind in ("ext2", "ext3", "ext4"):
+        disk = folder/(kind+"-indexed.img")
+        indexed(folder/(kind+"-indexed"), disk, block, names=620 if block == 1024 else 36, kind=kind)
+        original = disk.read_bytes()
+        commit = 2 if kind == "ext2" else 4
+        for cut in (commit-1, commit):
+            disk.write_bytes(original)
+            attempt = subprocess.run([driver, disk, "flush-cut", str(cut), "indexed-link", kind])
+            assert attempt.returncode == 78
+            state = subprocess.check_output([driver, disk, "replay-ok", "0", "indexed-link", kind])
+            assert int(state.split()[0]) == (cut == commit)
+            clean(disk)
+        disk.write_bytes(original)
+        subprocess.run([driver, disk, "links", "0", "links", kind], check=True)
+        clean(disk)
+        assert debugfs(disk, "cat /index/new") == b"replacement payload"
+        assert b"../Hello" in debugfs(disk, "stat /index/moved")
+        print(f"{kind} {block} indexed edits and symbolic link lifecycle PASS", flush=True)

@@ -19,14 +19,15 @@ def main():
     root = Path(__file__).resolve().parents[1]
     out = root/"build/review/ext4-volume"
     out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="srvros-ext4-boot-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="srvros-ext4-boot-") as tmp, \
+            tempfile.TemporaryDirectory(prefix="srvros-media-", dir=os.getenv("SRVROS_TEST_MEDIA_DIR")) as media:
         archive = Path(tmp)/"initramfs.tar"
         shutil.copyfile(root/"build/iso_root/boot/initramfs.tar", archive)
         with tarfile.open(archive, "a", format=tarfile.USTAR_FORMAT) as bundle:
             bundle.add(root/"build/userspace/test_ext4_links_guest.elf", arcname="./ext4-links")
         iso = build_iso(str(root), tmp, 800, 600, os.environ.copy(), initramfs_path=archive,
                         cmdline="srvros.storage=ram srvros.usb-storage=rw")
-        disk, tree = Path(tmp)/"ext4.img", Path(tmp)/"tree"
+        disk, tree = Path(media)/"ext4.img", Path(tmp)/"tree"
         devices = ["-drive", f"if=none,id=card,file={disk},format=raw,cache=writethrough",
                    "-device", "usb-storage,drive=card"]
 
@@ -87,7 +88,6 @@ def main():
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)
         check([
-            ("mount -w ext4 usb0 /vol", "mount: failed"),
             ("mount usb0 /vol", "type=ext4 mode=ro"),
             ("run /ext4-links", "ext4 libc links PASS"),
             ("cat /vol/short", b"hello\r\n"),
@@ -105,6 +105,32 @@ def main():
         ], "links.log")
         clean(disk)
         print("ext4 guest HTree, symlinks, write refusal and unchanged disk PASS", flush=True)
+
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("run /ext4-links write", "ext4 libc mutations PASS"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/indir/alias", b"hello\r\n"),
+            ("cat /vol/short", "cat: not found"),
+            ("unmount /vol", b""),
+        ], out/"link-write.log")
+        clean(disk)
+        print("ext4 guest indexed edits, symlink creation, rename and unlink PASS", flush=True)
+
+        disk.unlink()
+        optical = Path(tmp)/"optical"
+        optical.mkdir()
+        (optical/"HELLO.TXT").write_bytes(b"optical")
+        subprocess.run(["xorriso", "-as", "mkisofs", "-quiet", "-o", disk, optical], check=True)
+        check([
+            ("mount -w iso9660 usb0 /vol", "mount: failed"),
+            ("mount iso9660 usb0 /vol", "type=iso9660 mode=ro"),
+            ("cat /vol/HELLO.TXT", b"optical\r\n"),
+            ("write /vol/HELLO.TXT refused", "write: failed"),
+            ("unmount /vol", b""),
+        ], "iso9660.log")
+        print("ISO 9660 guest explicit mount, read and unchanged image PASS", flush=True)
 
 
 if __name__ == "__main__":

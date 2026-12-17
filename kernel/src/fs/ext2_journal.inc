@@ -281,7 +281,6 @@ static bool checked_log(struct volume *v) {
     /* Staged images were excluded from the mount overlay. No inode
      * references them yet, so retire the log without writing free space. */
     if(j->staging) {
-        if(v->ext4) return false;
         for(unsigned i=0;i<j->count;i++) if(!available(v,j->pages[i].home)) return false;
         j->count=0;j->staging=false;
         return true;
