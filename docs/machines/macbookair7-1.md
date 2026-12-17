@@ -4016,3 +4016,26 @@ C3. Do not add sibling counters. The CPU0 scheduler audit covers only the
 boot processor. The AP records establish coordination separately. Zero
 residency remains a valid measurement. VM simulation cannot establish
 physical residency. Native results pending.
+
+### Coordinated C3 first return — failed on the first wait
+
+Release `ee5783cc4bae54f4` from `070461b00`, session
+`session-000662ce6e132b4b-00`. All three peers completed 32 C1 exchanges,
+armed and attempted the first C3 wait. APIC 2 returned while its command
+still held the arm value (early=1). The finish check rejected the round
+(coordination fault 7, scheduler fault 4). Zero of 32 rounds qualified.
+All three peers retired in state 2 without processor faults. E2 stayed
+0x408. All three 30-second workload phases finished, but the combined
+capture correctly failed.
+
+The one CPU0 wait lasted 2,957 µs. Its bracket recorded 4,698,864 core C3
+ticks in 4,735,828 TSC ticks (99.22%) and zero package C3 ticks. The prior
+CPU0-only run recorded zero core and package C3 ticks. The partial interval
+shows core C3 activity only. The failed round has no saved peer deltas,
+so the second core's residency and the reason for early return are unknown.
+Next retain per-peer timing and deltas on the failed path, including BSP
+release timing, without relaxing early-return rejection or the 20 ms bound.
+
+Both archived copies reproduced the failure with matching verified snapshots.
+All 280 prior files were unchanged. Offline checks passed for 387 files and
+745 clusters. The used request was cleared, Ubuntu default and recovery verified.
