@@ -2589,3 +2589,16 @@ the reservation check. Native retirement stays blocked pending a physical
 state 2 result with verified protection, independent ownership and
 completion evidence. The hosted tests exercise both states, including
 completion on poll 256, without supplying any native authorization.
+
+#### Power-on comparison on `4f863d030184a82a`
+
+The launching Ubuntu journals reached `reboot.target` for the three
+runs above and `poweroff.target` for session `000662cbc98dd261-00`.
+All three snapshots of the power-on run agreed. The five blitter samples
+remained disabled, the 64 KiB reservation and backing checks passed,
+and wake was released after 107.006 ms. The recorded pre-wake configuration
+and engine queues matched all three warm runs. Earlier release
+`55a8856be40f84fd` produced both queue states after warm restarts.
+Startup type alone cannot explain the variation. The one-shot comparison
+ended without an enabled sample under the current protection policy.
+Native retirement and mapping remain blocked.
