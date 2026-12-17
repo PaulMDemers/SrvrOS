@@ -212,7 +212,16 @@ def settings_refocused(text, pid):
             continue
         if not re.fullmatch(r"pid=\d+ role=2 window=1 stage=close-ack edge=event at_us=\d+ elapsed_us=0 lane=0", detail):
             continue
-        for suffix in lines[i+1:i+14]:
+        for j in range(i+1, min(len(lines), i+14)):
+            suffix = lines[j]
+            # The canvas worker can itself interrupt the UI's dispose timing.
+            # Skip a continuation only when both timing records reconstruct.
+            outer, nested, inner = lines[j-1].rpartition("app-timing: ")
+            if nested and outer.startswith("app-timing: "):
+                owner = re.escape(detail.split()[0])
+                if (re.fullmatch(owner + r" role=2 window=1 stage=canvas-unmap edge=(begin|end) at_us=\d+ elapsed_us=\d+ lane=1", inner)
+                        and re.fullmatch("app-timing: " + owner + r" role=2 window=1 stage=window-dispose edge=end at_us=\d+ elapsed_us=\d+ lane=0", outer+suffix)):
+                    continue
             if re.fullmatch(re.escape(marker) + r"window=1 identity=[1-9]\d*", prefix + suffix):
                 return True
             if not re.fullmatch(r"(?:(?:app-timing: |text-runtime: |app-phase-sched: ).{1,512}|[0-9 ]*(?:lane|ane|ne|e)?=0)", suffix) or "deskd:" in suffix:
