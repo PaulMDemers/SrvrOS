@@ -167,7 +167,11 @@ static bool intel_display_test_traffic_read(uint32_t reg,uint32_t *v) {
     assert(traffic_calls<36 && reg==expected[traffic_calls%18]);
     *v=reg==0x8504?0x4000000:reg==0x40b0?0xffffffe6:reg==0x4ac0?0xffffffff:
         reg==0x8028?127:reg==0x8040?1:reg==0x1c054?64:(reg&4095)==0x54?10:
+        #ifdef SRVROS_AIR71_VCS1
+        0;
+#else
         reg==0x12870 && traffic_calls<18?0x30000:0;
+#endif
     traffic_calls++;
     return !traffic_fault || traffic_calls!=36;
 }
@@ -357,7 +361,12 @@ static enum intel_gt_write intel_display_test_wake_write(uint32_t v){
  ++wake_writes;
  unsigned step=wake_writes;
 #ifdef SRVROS_INTEL_GT_FLUSH
- assert(step<=6); step=(step-1)%3+1;
+#ifdef SRVROS_AIR71_VCS1
+ assert(step<=9);
+#else
+ assert(step<=6);
+#endif
+ step=(step-1)%3+1;
 #endif
  assert((step==1 && v==0xffff0000u) || (step==2 && v==0x10001) || (step==3 && v==0x10000));
  }
@@ -863,6 +872,8 @@ bool vmm_map_page_in_space(uint64_t space,uint64_t v,uint64_t p,uint64_t flags) 
 #endif
 #ifdef SRVROS_INTEL_GT_RING_CHECK
     if(v>=WAKE_VA && v<WAKE_VA+WAKE_MAPS*4096)writable=v==WAKE_VA || v==WAKE_VA+7*4096;
+#elif defined(SRVROS_AIR71_VCS1)
+    if(v>=WAKE_VA && v<WAKE_VA+WAKE_MAPS*4096)writable=v==WAKE_VA || v==WAKE_VA+6*4096;
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
     if(v>=WAKE_VA && v<WAKE_VA+WAKE_MAPS*4096)writable=v==WAKE_VA;
 #elif defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
@@ -1543,6 +1554,8 @@ int main(int argc,char **argv) {
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-ring-check-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-entry-check-v1",completion_recipe);
+#elif defined(SRVROS_AIR71_VCS1)
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_SCANOUT)
@@ -1776,7 +1789,9 @@ shutdown_check_lifetime();
  }
 #endif
 if(good){
-#if defined(SRVROS_INTEL_GT_FLUSH) && !defined(SRVROS_INTEL_GT_WAKE_ONLY) && !defined(SRVROS_INTEL_GT_PRESENT)
+#ifdef SRVROS_AIR71_VCS1
+ assert(wake_writes==9);
+#elif defined(SRVROS_INTEL_GT_FLUSH) && !defined(SRVROS_INTEL_GT_WAKE_ONLY) && !defined(SRVROS_INTEL_GT_PRESENT)
  assert(wake_writes==6);
 #else
  assert(wake_writes==3);

@@ -136,11 +136,11 @@ class ServiceTests(unittest.TestCase):
                                 dict(config_version=service.EFI_DESKTOP_PROFILE.replace("paced-", ""))):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
-            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3)):
+            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4)):
                 with self.subTest(profile=profile), patch.dict(data, config_version=profile):
                     with self.assertRaises(ValueError):
                         receive()
-                    for wrong in {1, 2, 3} - {version}:
+                    for wrong in {1, 2, 3, 4} - {version}:
                         with patch.dict(data, wake_census_version=wrong), self.assertRaises(ValueError):
                             receive()
                     with patch.dict(data, wake_census_version=version):

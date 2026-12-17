@@ -389,7 +389,9 @@ static bool wake_map_admitted(struct wake_adapter *a,unsigned i) {
     uint64_t flags=VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|(i?0:VMM_PAGE_WRITABLE);
     /* The state-aware profile adds just the blitter control page.
      * The wake and disabled-only checks retain a single writable alias. */
-#ifdef SRVROS_INTEL_GT_RING_CHECK
+#ifdef SRVROS_AIR71_VCS1
+    if(i==6)flags|=VMM_PAGE_WRITABLE; /* Air7,1-only admission before mapping */
+#elif defined(SRVROS_INTEL_GT_RING_CHECK)
     if(i==7)flags|=VMM_PAGE_WRITABLE;
 #elif !defined(SRVROS_INTEL_GT_WAKE_ONLY)
 #if defined(SRVROS_INTEL_BLITTER_TRIAL) || defined(SRVROS_INTEL_RESET_READY_TRIAL) || defined(SRVROS_INTEL_BCS_RESET_TRIAL) || defined(SRVROS_INTEL_RING_TRANSITION)
@@ -734,6 +736,9 @@ static void idle_config_read(struct wake_adapter *a, const struct intel_gt_acces
         idle_config.target!=UINT32_MAX && idle_config.threshold!=UINT32_MAX;
 }
 #endif
+#ifdef SRVROS_AIR71_VCS1
+#include "intel_air71_vcs1.inc"
+#endif
 static void wake_census_report(void)
 {
 #ifdef AIR71_IDLE_CENSUS
@@ -746,6 +751,9 @@ static void wake_census_report(void)
             IDLE_VALUE(released),IDLE_VALUE(post),IDLE_VALUE(final_ack));
 #undef IDLE_VALUE
         traffic_report();
+#ifdef SRVROS_AIR71_VCS1
+        vcs1_report();
+#endif
     }
 #endif
     console_printf("intel-wake-check: grants=%u maps=%u retired=%u rc6=%u admission=%u hda=%u opened=%u checked=%u closed=%u writes=%u state=%u reason=%u restored=%u complete=%u reset=0 ggtt=0 flip=0\n",
@@ -977,6 +985,8 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
     uint32_t grants=0;uint64_t begin=0,end=0;
 #ifdef SRVROS_INTEL_GT_RING_CHECK
     console_write("intel-ring-check: pause display audio, verify idle engines, disable only an empty enabled blitter, inspect GGTT. No reset or flip.\n");
+#elif defined(SRVROS_AIR71_VCS1)
+    console_write("intel-wake-check: compare RC6 at VCS1 MAX_IDLE 64, 10 and restored 64. No reset or flip.\n");
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
     console_write("intel-wake-check: temporary display audio exclusion and forcewake for two engine samples\n");
 #elif defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
@@ -1092,6 +1102,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                     fresh_gt.endpoint.swsci==gt_saved.endpoint.swsci &&
                     fresh_gt.sample[0].requests==0x10000 && fresh_gt.sample[1].requests==0x10000;
             grants=intel_gt_boot_grants(&f);
+#if defined(SRVROS_AIR71_VCS1) && !defined(SRVROS_INTEL_DISPLAY_HOST_TEST)
+            if(result.after.subsystem!=0x011a106b || !air71_wake_recipe())grants=0;
+#endif
             bool mapped=grants!=0;
             for(unsigned i=0;mapped && i<WAKE_MAPS;i++)mapped=wake_map(&a,i);
 #ifdef SRVROS_INTEL_GT_FLUSH
@@ -1226,7 +1239,11 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                 }
 #endif
                 if (checked && !a.uncertain)
+#ifdef SRVROS_AIR71_VCS1
+                    closed = vcs1_run(&a,&owner,&completion,grants);
+#else
                     closed = SKIP_IDLE_TRIAL ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
+#endif
 #ifdef AIR71_IDLE_CENSUS
                 idle_config.released=closed;
                 idle_config.post=owner.requests;
@@ -1289,8 +1306,16 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
         .reason=owner.reason,.admission=joint.admission,.audio=joint.scope.state,.rc6=air_rc6_count,
         .opened=opened,.checked=checked,.closed=closed,.restored=restored,.engines=completion,
         .complete=restored && !wake_terminal_retained && grants==GT_ACCESS_REQUIRED &&
-            air_rc6_count==2 && opened && checked && completion.complete &&
+#ifdef SRVROS_AIR71_VCS1
+            vcs1.complete && air_rc6_count==8 &&
+#else
+            air_rc6_count==2 &&
+#endif
+            opened && checked && completion.complete &&
             begin && end>begin && end-begin<=INTEL_DIAGNOSTIC_OUTER_US};
+#ifdef SRVROS_AIR71_VCS1
+    if(vcs1.leases)wake_census.writes=vcs1.writes;
+#endif
     wake_census.engines.object=NULL;
     wake_census.engines.parent=NULL;
     joint_report();

@@ -298,6 +298,40 @@ def observed_receipts(markers, data):
             for m in markers}
 
 
+def air71_vcs1_result(startup, final, copies):
+    """Compare only the three pairs under the same audio and display exclusion."""
+    def records(lines):
+        return [s for s in lines if s.startswith(("air71-vcs1:", "air71-cold:"))]
+
+    rows = records(startup)
+    require(copies in (1, 2) and len(rows) == copies * 7 and rows == rows[:7] * copies
+            and records(final) == rows, "Incomplete or conflicting VCS1 reports")
+    require(rows[0] == ("air71-vcs1: original=64 applied=10 persisted=10 restored=64 "
+                        "stores=2 leases=3 wake_writes=9 complete=1"), "VCS1 timer or lease mismatch")
+    fields = ("begin", "end", "status", "ticks", "plane", "programmed", "live")
+    pattern = "".join(f" {key}=(0|[1-9][0-9]{{0,19}})" for key in fields)
+    samples = []
+    for i, row in enumerate(rows[1:7]):
+        match = re.fullmatch(f"air71-cold: n={i}" + pattern, row)
+        require(match, "Invalid VCS1 RC6 sample")
+        s = dict(zip(fields, map(int, match.groups())))
+        require(0 < s["begin"] < s["end"] < 2**64 and s["end"] - s["begin"] <= 10000 and
+                all(s[k] < 0xffffffff for k in fields[2:]), "Invalid VCS1 timing or data")
+        require(s["plane"] & (1 << 31) and (s["programmed"] & ~8) == s["live"] and
+                (not samples or (samples[-1]["end"] <= s["begin"] and
+                 all(s[k] == samples[0][k] for k in ("plane", "live")))), "VCS1 display or clock drift")
+        samples.append(s)
+    intervals = []
+    for phase, limit, a, b in zip(("before", "temporary", "restored"), (64, 10, 64), samples[::2], samples[1::2]):
+        lower = b["begin"] - a["end"]
+        upper = b["end"] - a["begin"]
+        ticks = (b["ticks"] - a["ticks"]) & 0xffffffff
+        require(2000 <= lower <= 12000 and ticks * 1280 <= upper * 1000 + 1280, "Implausible RC6 interval")
+        intervals.append(dict(phase=phase, max_idle=limit, min_us=lower, max_us=upper,
+                              delta_ticks=ticks, nominal_ns=ticks * 1280))
+    return dict(intervals=intervals, samples=samples, restored=True)
+
+
 def air71_traffic_result(startup, final, copies):
     """Two powered snapshots. Empty sampled queues cannot prove a global drain."""
     rows = [s for s in startup if s.startswith("air71-traffic:")]
@@ -352,7 +386,7 @@ def air71_idle_result(startup, final, copies):
                 target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
 
 
-def air71_wake_result(startup, final, copies, *, full=False):
+def air71_wake_result(startup, final, copies, *, full=False, vcs1=False):
     from intel_completion_audit import completion_result
     expected = ("intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
                 "opened=1 checked=1 closed=1 writes=3 state=3 reason=0 restored=1 "
@@ -361,6 +395,8 @@ def air71_wake_result(startup, final, copies, *, full=False):
     def records(lines):
         return [line for line in lines if line.startswith(("intel-wake-check: grants=", "intel-wake-census-"))]
 
+    if vcs1:
+        expected = expected.replace("rc6=2", "rc6=8").replace("writes=3 ", "writes=9 ")
     # One receipt, ten engine rows, two context rows and one summary per report.
     rows = records(startup)
     block = rows[:14]
@@ -555,8 +591,12 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            require(writes == "3" and len(later) == len(rows), "Wrong forcewake write or report count")
-            source = air71_wake_result(startup, final, len(rows), full=True)
+            vcs1 = profile.startswith(boot.AIR_VCS1)
+            require(writes == ("9" if vcs1 else "3") and len(later) == len(rows), "Wrong forcewake write or report count")
+            source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
+            if vcs1:
+                traffic = idle = True
+                result["vcs1"] = air71_vcs1_result(startup, final, len(rows))
             result["wake_census"] = source["summary"]
             if traffic:
                 require(idle and not ring, "Wrong GT traffic profile")
@@ -652,7 +692,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))

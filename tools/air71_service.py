@@ -29,7 +29,8 @@ SERIAL = Path('/dev/disk/by-id/usb-_USB_DISK_3.0_071C56D68BF37909-0:0-part2')
 EFI_PROFILE = boot.AIR_OBSERVER + 'laptop-probe-6ada85bb-auto-return'
 EFI_WAKE_PROFILE = boot.AIR_WAKE_CHECK + 'laptop-probe-6ada85bb-auto-return'
 EFI_RING_PROFILE = boot.AIR_RING_CHECK + 'laptop-probe-6ada85bb-auto-return'
-EFI_CENSUS = {EFI_WAKE_PROFILE: 1, EFI_RING_PROFILE: 3}
+EFI_VCS1_PROFILE = boot.AIR_VCS1 + 'laptop-probe-6ada85bb-auto-return'
+EFI_CENSUS = {EFI_VCS1_PROFILE: 4, EFI_WAKE_PROFILE: 1, EFI_RING_PROFILE: 3}
 EFI_SCANOUT_PROFILE = boot.AIR_PROGRESS + 'laptop-probe-6ada85bb-auto-return'
 EFI_DESKTOP_PROFILE = boot.AIR_DESKTOP_PACED + 'laptop-probe-6ada85bb-auto-return'
 # v35 returns after a saved, unmounted capture, including sensor refusals.

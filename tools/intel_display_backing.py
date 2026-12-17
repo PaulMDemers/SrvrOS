@@ -93,7 +93,7 @@ def backing_result(text):
         # where the interval/consumer never opened; this is no memory grant.
         # capture_result has already matched the entire Air7,1 observer recipe.
         paired_preflight = ('air71_layout' in capture and len(boot)==1
-                            and boot[0].endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1',
+                            and boot[0].endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1',
                                 ' srvros.intel-ring=gt-bootstrap-ring-check-v1')))
         if paired_preflight and wake:
             raise ValueError('unexpected wake on EFI observer')

@@ -4318,3 +4318,30 @@ collector and tests for matched wake-released RC6 intervals at inherited
 through restoration. No GT reset, submissions, other engine changes,
 RC policy programming or Home changes. Baseline origin/main 63604478e.
 Pins unchanged at ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
+
+Stage with `--intel-gt-vcs1-air71` after building
+`build/intel-gt-wake-check-vcs1/srvros.elf` and running
+`test-air71-vcs1` and `test-intel-gt-wake-check`. The new kernel accepts
+the VCS1 command only. The service binds census version 4 to the Air7,1
+EFI helper and the unit workspace. The earlier wake-only image stays
+read-only on the engine pages.
+
+The two original pre-audio points stay outside the comparison. Under
+one display and audio exclusion, require two complete traffic snapshots,
+stable inactive rings, idle render and blitter parsers and matching
+RC6 settings. Release forcewake and measure at 64. Reacquire, recheck
+the five engine timers and write only VCS1 MAX_IDLE (0x1c054) from 64
+to 10. Verify 10, release and measure. Reacquire, check persistence,
+restore and verify 64 before the final released pair. Each pair checks
+clear ACK and stable scanout around two reads separated by a 2 ms
+delay. Record time bounds and modulo-32-bit residency deltas in ticks
+(1,280 ns nominal). A flat counter is a valid observation. This short
+comparison does not establish sustained power savings.
+
+A missed sample or bad apply readback still takes the guarded rollback
+path. If ownership or restoration cannot be verified, retain exclusion
+and block normal startup. Do not overwrite an unexpected third value.
+The host adapter exercises refusal, rollback, lost readback, clock and
+counter validation, and handback failures. Require nine wake writes,
+two timer stores, three completed leases, all mappings retired and
+matching reports in both logs for a successful native comparison.

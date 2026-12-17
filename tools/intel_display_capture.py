@@ -115,15 +115,16 @@ def capture_result(text, *, pro121=False):
             if len(options) != 1:
                 raise ValueError('Air7,1 requires one diagnostic command')
             option = options.pop()
-            if option.endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1',
+            if option.endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1',
                                 ' srvros.intel-ring=gt-bootstrap-ring-check-v1')):
-                from hardware_boot import AIR_OBSERVER, AIR_WAKE_CHECK, AIR_RING_CHECK, limine_config
+                from hardware_boot import AIR_OBSERVER, AIR_VCS1, AIR_WAKE_CHECK, AIR_RING_CHECK, limine_config
                 ids_match = re.match(r'srvros\.storage=ram srvros\.workspace-volume=([0-9a-f]{8}) '
                                      r'srvros\.desktop-release=([0-9a-f]{16}) ', option)
                 if not ids_match:
                     raise ValueError('missing EFI observer identity')
                 volume, release = ids_match.groups()
                 prefix = (AIR_RING_CHECK if option.endswith('gt-bootstrap-ring-check-v1') else
+                          AIR_VCS1 if option.endswith('gt-bootstrap-wake-check-vcs1-v1') else
                           AIR_WAKE_CHECK if option.endswith('gt-bootstrap-wake-check-v1') else AIR_OBSERVER)
                 profile = prefix + 'laptop-probe-' + volume + '-auto-return'
                 if option != limine_config(release, profile).split('cmdline: ')[1].splitlines()[0]:

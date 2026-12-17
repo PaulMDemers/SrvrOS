@@ -236,7 +236,7 @@ def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
             assert "intel_observation_report" in symbols
         ring = "gt-bootstrap-ring-check-v1" in recipe
         entry = ring or "gt-bootstrap-entry-check-v1" in recipe
-        wake = entry or "gt-bootstrap-wake-check-v1" in recipe
+        wake = entry or "gt-bootstrap-wake-check-v1" in recipe or "gt-bootstrap-wake-check-vcs1-v1" in recipe
         assert ("intel_ring_entry_run" in symbols) == (present or entry)
         assert ("intel_gt_wake_probe_report" in symbols) == (present or wake)
         assert ("intel_air_desktop_open" in symbols) == (home or "gt-desktop-v" in recipe)

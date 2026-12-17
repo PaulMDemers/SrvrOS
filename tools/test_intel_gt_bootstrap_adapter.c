@@ -192,7 +192,11 @@ static bool bf(const char *mode,unsigned n) {
  }return yes;
 }
 #ifdef SRVROS_INTEL_GT_FLUSH
+#ifdef SRVROS_AIR71_VCS1
+static uint32_t model_max_idle[5]={10,10,10,64,10};
+#else
 static uint32_t model_max_idle[5]={14,15,16,17,18};
+#endif
 static unsigned model_idle_stores;
 static uint32_t model_park_vcs1 = PARK_VCS1_INHERITED;
 static unsigned model_park_vcs1_stores;
@@ -400,6 +404,11 @@ static uint32_t intel_display_test_idle_load(unsigned i) {
              (!strcmp(bootstrap_mode,"park-cold-vcs1-drift") && air_park.cold_count == 2))) return 11;
         return model_park_vcs1;
     }
+#ifdef SRVROS_AIR71_VCS1
+    if (i==3 && !model_idle_stores && !strcmp(bootstrap_mode,"timer-original")) return 11;
+    if (i==3 && model_idle_stores==1 && !vcs1.applied && !strcmp(bootstrap_mode,"timer-apply")) return 11;
+    if (i==3 && model_idle_stores==2 && !strcmp(bootstrap_mode,"timer-restore")) return 10;
+#endif
     if (air_idle.restore_owner.state==GT_ACCESS_AWAKE && model_max_idle[i]==10 && bf("idle-drift",i+1)) return 64;
     if (!model_idle_stores && bf("idle-capture-mismatch",i+1)) return UINT32_MAX;
     if (model_idle_stores && model_idle_stores<=5 && bf("idle-apply-mismatch",model_idle_stores)) return 11;
@@ -415,7 +424,11 @@ static void intel_display_test_idle_store(unsigned i,uint32_t value) {
         model_park_vcs1 = value;
         return;
     }
+#ifdef SRVROS_AIR71_VCS1
+    assert(i==3 && model_idle_stores<2 && value==(model_idle_stores?64:10));
+#else
     assert(value==10 || value==i+14);
+#endif
     model_max_idle[i]=value;
     ++model_idle_stores;
 }
@@ -441,16 +454,26 @@ bool timer_delay_us(uint64_t us) {
 }
 static void intel_display_test_cold_sample(unsigned n, uint32_t *core, uint32_t *residency,
                                           uint32_t *plane, uint32_t *programmed, uint32_t *live) {
+#ifdef SRVROS_AIR71_VCS1
+    if (n>=2) assert(joint.scope.state==IHG_ACTIVE && joint.h.initial.command==2);
+    assert(model_max_idle[3]==(n==4 || n==5 ? 10 : 64));
+#else
     if (n >= 6) assert(joint.scope.state == IHG_CLOSED && joint.h.initial.command == 6 && !joint_terminal());
     assert(park_model[0] == PARK_AUTO && !air_park.active);
     if (n >= 2 && n <= 5) assert(joint.scope.state == IHG_ACTIVE && joint.h.initial.command == 2);
     for (unsigned i=0; i<5; ++i) assert(model_max_idle[i] == (n>=2 && n<=5 ? 10 : 14+i));
+#endif
     *plane = FIX_PLANE;
     *programmed = 0;
     *live = bf("cold-surface", n + 1) ? 0x1000 : 0;
     assert(!wake_ack && !(wake_request & 0xffff) && wake_irq && !display_access_allowed());
     *core = bf("cold-float", n + 1) ? UINT32_MAX : (n == 2 ? 0 : 3);
+#ifdef SRVROS_AIR71_VCS1
+    *residency = n<5?0xffffff00u:744;
+    if(n==5 && !strcmp(bootstrap_mode,"timer-sample")) *core=UINT32_MAX;
+#else
     *residency = n == 0 ? 0xffffff00u : 1000 * n;
+#endif
 }
 static bool parser_stopped;
 static uint32_t intel_display_test_bcs_stop_read(uint32_t offset) {
@@ -1418,7 +1441,12 @@ static bool intel_display_test_bootstrap_expected(void) {
 #endif
 #ifdef AIR71_IDLE_CENSUS
  traffic_fault=!strcmp(bootstrap_mode,"traffic-fault");
+#ifdef SRVROS_AIR71_VCS1
+ if(strcmp(bootstrap_mode,"timer-engine")) ring_ctl=0;
+#endif
+#ifndef SRVROS_AIR71_VCS1
  if(traffic_fault)return true;
+#endif
 #endif
  wake_cache_fail=!strcmp(bootstrap_mode,"wake-cache");
  wake_map_fail=!strcmp(bootstrap_mode,"wake-map");
@@ -2592,6 +2620,22 @@ int main(int argc,char **argv) {
  assert(!ring_native.result.object && !gt_bootstrap_native.object && !native.stage && !native.stores &&
         !bcommands && !bwrites && !pulses && !model_arms && !air_idle.attempted && gpu_command==7);
 #ifdef AIR71_IDLE_CENSUS
+#ifdef SRVROS_AIR71_VCS1
+ if(!strcmp(bootstrap_mode,"pass")) {
+  assert(vcs1.complete && wake_census.complete && model_idle_stores==2 && wake_writes==9);
+  assert(display_access_allowed() && model_max_idle[3]==64 && !intel_gt_wake_retained());
+ } else {
+  assert(!wake_census.complete);
+  if(wake_retire_fail || wake_fw_after)
+   assert(vcs1.complete && vcs1.restored==64 && intel_gt_wake_retained());
+  else assert(!vcs1.complete);
+  if(!strcmp(bootstrap_mode,"timer-original") || traffic_fault)assert(!model_idle_stores);
+  if(!strcmp(bootstrap_mode,"timer-sample") || !strcmp(bootstrap_mode,"timer-apply"))
+   assert(vcs1.restored==64 && model_idle_stores==2 && display_access_allowed());
+  if(!strcmp(bootstrap_mode,"timer-restore"))assert(intel_gt_wake_retained() && !display_access_allowed());
+ }
+ return code;
+#endif
  if(traffic_fault) {
   assert(traffic_calls==36 && !traffic_samples[1].valid && traffic_samples[1].count==17);
   assert(wake_census.restored && wake_writes==3 && display_access_allowed());
