@@ -1265,6 +1265,25 @@ and live-address latch per write within four frames, holds of at least
 is 1.5 seconds. Counter and address telemetry cannot prove pixel layout
 or sustained tear-free motion. Record visual confirmation separately.
 
+### Retina flip visual follow-up
+
+Source `14f7fc274`, release `6271129fb5f4d5e5`, run `retina-4g51t33g`,
+session `000662cc0de648d1-00`. Four snapshots agreed on 62 records.
+Flip counter 3 → 4 → 5, both latches in one frame, holds 60 and 3.
+All three span checks, 5,175 reverse restores, both table comparisons
+and 25 mapping retirements passed. Forcewake elapsed 1,090,067 µs.
+All 143 prior files unchanged, exFAT clean, Ubuntu default, no one-shot.
+The operator saw a possible green or purple grid. The card drew two
+blue pixels every 120 pixels. The quarter-size preview sampled offset
+two and missed both lines. Color and layout remain unconfirmed.
+
+#616 follow-up after reviewing main `097ce8006` (Air idle wake).
+Keep pins and the single flip transaction. Use a uniform navy background
+without grid lines, 300 frames (about five seconds), three restored
+frames and a six-second Pro diagnostic wake bound. Verify version 2
+and preserve version 1 replay. Check lettering, six solid bars, border
+and any residual grid before considering motion.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
