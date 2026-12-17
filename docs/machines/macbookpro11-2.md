@@ -1236,6 +1236,17 @@ row, check the Air flip guard of 128 trailing valid entries for both
 surfaces and exercise latch and restoration failures on the host.
 Never unbind a buffer still potentially selected for scanout.
 
+### Pro11,2 first visible Retina flip
+
+Unit #616 from ca968dde8. Reviewed main f705df140 (ext4), Air #567
+and Broadwell #627. Matched pins unchanged. Dedicated one-shot kernel
+only. Test a CPU-generated X-tiled card, check both GGTT spans and 128
+trailing entries each, switch the primary surface once for 60 frames
+and restore firmware scanout for at least three frames before rollback.
+No mode, fence or stride changes. Halt without retry or unbinding on
+an uncertain latch. Exercise host failures and qualify both VM cases
+before one monitored native boot with the internal panel only.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
