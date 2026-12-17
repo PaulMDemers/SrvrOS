@@ -3404,3 +3404,36 @@ mapping and cleanup failures, mode mismatch, software seal loss,
 invalid lines and capacity. The prior kernel link reproduced the verified
 release before rebuilding the automatic main, probe and syscall objects.
 The userspace archive matches release `2d191659987164a4` byte for byte.
+
+#### Desktop upload return · 2026-12-17 · incomplete
+
+Release `764e7265891e1865` from `674a42443`, session
+`000662dcf814d7ee-00`, returned to Ubuntu. All three snapshots verified.
+The upload observer reported `active=0 valid=0 clean=1 count=0 dropped=0`.
+The verifier correctly refused the run. There are **zero of 54** expected
+pairs. The original header cannot distinguish a skipped entry from a
+failed prerequisite, mapping or mode check. Do not infer upload phase or
+enable scheduling from this run.
+
+The independent boot trace accepted 1998 samples with 45 saved anchors,
+a 3 µs maximum bracket and 11 µs maximum gap. Nominal timing remained
+consistent. The frame change was bracketed by lines 1598 and 1599, and
+the line wrap by 1645 and 0. All 24 ordinary benchmark records survived.
+Median copy times in µs were 26.5 for the nearby cursor, 24 for the
+long jump, 1852.5 for the window and 4520.5 for the full image.
+
+This boot also captured the enabled firmware blitter with zero head and
+tail at all five observations, verified 64 KiB protection, the software
+seal and a complete unchanged peer census in one session. This does not
+establish firmware or peer exclusion. Wake was released, no GPU mapping
+writes or native retirement occurred, shared translation stayed off,
+SSD pins and running engines were observed and Wi-Fi remained fenced.
+Recovery verified and the one-shot entry cleared.
+
+The follow-up records the first refusal after cleanup without additional
+hardware reads. For `identity-field`, indices 0–8 mean device ID, class
+and revision, subsystem, PCH, command, power state, power validity,
+firmware match and MMIO safety. Indices 9–12 are BAR0–3. Mode fields
+are register offsets. Map and leaf fields are capture page indices.
+The host fixture checks skipped entry, refusal details and cleanup.
+This reporting change has not been booted.

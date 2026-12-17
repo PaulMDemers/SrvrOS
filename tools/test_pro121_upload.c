@@ -76,11 +76,18 @@ static bool read_word(struct adapter *a,unsigned reg,uint32_t *value){
     }
     return true;
 }
-static void console_printf(const char *fmt,...){(void)fmt;}
+static unsigned reports;
+static void console_printf(const char *fmt,...) {
+    if(strstr(fmt,"pro121-upload-check:"))reports++;
+}
 #include "../kernel/src/drivers/pro121_upload.inc"
 
 int main(void) {
+    assert(pro121_upload_close() && reports==1);
+    const char *reasons[]={NULL,"ring",NULL,"kernel-root","identity-field",
+                           "map",NULL,"mode",NULL,"boot",NULL};
     for(fault=0;fault<=10;fault++) {
+        reports=0;
         memset(&upload,0,sizeof(upload));memset(live,0,sizeof(live));
         maps=unmaps=reads=0;
         upload_boot_ok=fault!=9;
@@ -101,6 +108,11 @@ int main(void) {
         }
         assert(pro121_upload_close()==(fault!=6));
         assert(!upload.active && (maps==unmaps || fault==6));
+        assert(reports==(fault>0 && fault<10));
+        if(reasons[fault])assert(upload.reason && !strcmp(upload.reason,reasons[fault]));
+        if(fault==7)assert(upload.field==0x70188 && upload.value==0);
+        if(fault==4)assert(upload.field==9);
+        if(fault==5)assert(upload.field==UP_PIPE);
     }
     puts("Pro upload observer: PASS");
 }

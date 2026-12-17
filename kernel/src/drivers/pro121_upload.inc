@@ -12,15 +12,33 @@ static struct {
     struct upload_pair pair[UP_LIMIT];
     unsigned count,dropped;
     bool active,failed;
+    const char *stage,*reason;
+    uint32_t field,value;
 } upload;
 
+/* Save only the first failure, using values already read by admission.
+ * Delay output until after cleanup, never log inside the timed blit. */
+static bool upload_refuse(const char *reason,uint32_t field,uint32_t value) {
+    if(!upload.reason) {
+        upload.reason=reason;
+        upload.field=field;
+        upload.value=value;
+    }
+    return false;
+}
 static bool upload_identity(void) {
     struct intel_capture_identity id;
-    return timer_reference_ready() && p121_ring_held() && identity(&upload.a,&id) &&
-        id.id==0x162b8086 && id.class_rev==0x03000009 && id.subsystem==0x013f106b &&
-        id.pch==0x9cc38086 && id.command==7 && !id.pm && id.power_valid &&
-        id.firmware_match && id.mmio_safe && id.bar[0]==0xc0000004 && !id.bar[1] &&
-        id.bar[2]==0xb000000c && !id.bar[3];
+    if(!timer_reference_ready())return upload_refuse("clock",0,0);
+    if(!p121_ring_held())return upload_refuse("ring",0,0);
+    if(!identity(&upload.a,&id))return upload_refuse("identity",0,0);
+    const uint32_t actual[]={id.id,id.class_rev,id.subsystem,id.pch,id.command,id.pm,
+        !!id.power_valid,!!id.firmware_match,!!id.mmio_safe,id.bar[0],id.bar[1],id.bar[2],id.bar[3]};
+    const uint32_t expected[]={0x162b8086,0x03000009,0x013f106b,0x9cc38086,7,0,
+        1,1,1,0xc0000004,0,0xb000000c,0};
+    _Static_assert(sizeof(actual)==sizeof(expected),"Pro upload identity field count");
+    for(unsigned i=0;i<sizeof(actual)/sizeof(actual[0]);i++)
+        if(actual[i]!=expected[i])return upload_refuse("identity-field",i,actual[i]);
+    return true;
 }
 static bool upload_leaf(unsigned i) {
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
@@ -39,10 +57,12 @@ static bool upload_mode(void) {
         {0x45400,0xc0000000},{0x45404,0x40000000},{0x45408,0x40000000},{0x4540c,0x40000000},
         {0x70180,0x98000400},{0x70188,10240},{0x7019c,0},{0x701a4,0},{0x701ac,0}
     };
-    if(!upload_leaf(UP_WELL) || !upload_leaf(UP_PIPE))return false;
+    if(!upload_leaf(UP_WELL))return upload_refuse("leaf",UP_WELL,0);
+    if(!upload_leaf(UP_PIPE))return upload_refuse("leaf",UP_PIPE,0);
     for(unsigned i=0;i<sizeof(expected)/sizeof(expected[0]);i++) {
         uint32_t v;
-        if(!read_word(&upload.a,expected[i][0],&v) || v!=expected[i][1])return false;
+        if(!read_word(&upload.a,expected[i][0],&v))return upload_refuse("read",expected[i][0],0);
+        if(v!=expected[i][1])return upload_refuse("mode",expected[i][0],v);
     }
     return true;
 }
@@ -57,7 +77,11 @@ static bool upload_unmap(void) {
 }
 void pro121_upload_open(void) {
     struct adapter *a=&upload.a;
-    if(!upload_boot_ok || a->cr3)return;
+    upload.stage="entry";
+    if(!upload_boot_ok || a->cr3) {
+        upload_refuse("boot",0,upload_boot_ok);
+        return;
+    }
     a->cr3=vmm_kernel_address_space();
     a->verify_pro121=laptop_pro121_identity;
     for(uint64_t i=0;i<pci_device_count();i++) {
@@ -66,14 +90,22 @@ void pro121_upload_open(void) {
         if(p->device==2)a->gpu=p;
         if(p->device==31 && p->class_code==6 && p->subclass==1)a->pch=p;
     }
-    if(!a->cr3 || vmm_current_address_space()!=a->cr3 || !upload_identity())return;
+    if(!a->cr3 || vmm_current_address_space()!=a->cr3) {
+        upload_refuse("kernel-root",0,0);
+        return;
+    }
+    upload.stage="before-map";
+    if(!upload_identity())return;
     for(unsigned i=UP_WELL;i<=UP_PIPE;i+=UP_PIPE) {
         uint64_t pa=0xc0000000ull+intel_capture_pages[i];
-        if(!backing_range_reserved(pa,4096) || !map_page(a,i,pa)) {
+        bool reserved=backing_range_reserved(pa,4096);
+        if(!reserved || !map_page(a,i,pa)) {
+            upload_refuse(reserved?"map":"reservation",i,0);
             (void)upload_unmap();
             return;
         }
     }
+    upload.stage="after-map";
     if(!upload_identity() || !upload_mode()) {
         (void)upload_unmap();
         return;
@@ -108,8 +140,15 @@ void pro121_upload_end(unsigned token) {
 bool pro121_upload_close(void) {
     bool active=upload.active;
     upload.active=false;
+    if(active)upload.stage="close";
     bool valid=active && upload_identity() && upload_mode() && !upload.failed;
     bool clean=upload_unmap();
+    if(!valid || !clean) {
+        console_printf("pro121-upload-check: stage=%s reason=%s field=%u value=%u clean=%u\n",
+            upload.stage?upload.stage:"not-entered",upload.reason?upload.reason:
+            (!upload.stage?"exit-fence":!clean?"cleanup":"sample"),
+            (uint64_t)upload.field,(uint64_t)upload.value,(uint64_t)clean);
+    }
     console_printf("pro121-blit: v=1 active=%u valid=%u clean=%u count=%u dropped=%u writes=0 schedule=0\n",
         (uint64_t)active,(uint64_t)valid,(uint64_t)clean,(uint64_t)upload.count,(uint64_t)upload.dropped);
     for(unsigned i=0;i<upload.count;i++) {
