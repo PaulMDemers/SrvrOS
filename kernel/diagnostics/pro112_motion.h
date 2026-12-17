@@ -8,6 +8,10 @@ enum { M112_N=300, M112_WIDTH=128, M112_STEP=32, M112_LEFT=176,
 _Static_assert(M112_LEFT+75*M112_STEP+M112_WIDTH<=2880 && M112_WORDS*2==2944*1800,
                "motion stays inside the Retina pitch");
 static inline unsigned m112_x(unsigned n) {
+#ifdef SRVROS_PRO112_STARTUP
+    /* The first two surfaces must have identical pixels. */
+    if (n) n--;
+#endif
     unsigned p=n%150;
     return M112_LEFT+M112_STEP*(p<=75 ? p : 150-p);
 }

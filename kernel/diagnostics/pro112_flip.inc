@@ -34,6 +34,9 @@ static uint32_t fp112_surface(unsigned n) {
     if (!n || n==fp112.total) return 0;
     return FP112_PRIVATE+((n-1)&1)*SLOT112_PAGES*4096;
 }
+#ifdef SRVROS_PRO112_STARTUP
+#include "pro112_startup.inc"
+#endif
 static bool fp112_page(void) {
     return wake_owner112 && wake_owner112->flip_window && pages[6]==0x70000 &&
         vmm_kernel_mmio_page_matches(wake_owner112->cr3,WINDOW+6*4096,BASE+0x70000,39,true);
@@ -79,22 +82,55 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
         hold=0;
     }
 #endif
+#ifdef SRVROS_PRO112_STARTUP
+    if (to && n<2) hold=36;
+    struct start112_trace *trace=n<START112_EARLY ? &startup112[n] : !to ? &startup112[START112_EARLY] : NULL;
+    if (trace) *trace=(struct start112_trace){0};
+#endif
     uint32_t first=load(FP112_FRAME),previous=first;
     if ((n && first<fp112.last[n-1]) || first>=UINT32_MAX-hold-40) return false;
     fp112.first[n]=first;
     fp112.arms++;
+#ifdef SRVROS_PRO112_STARTUP
+    if (trace) trace->before=start112_lo();
+#endif
     fp112_store(to);
     if (load(FP112_SURF)!=to) return false;
+#ifdef SRVROS_PRO112_STARTUP
+    if (trace) trace->after=start112_hi();
+#endif
     for (unsigned poll=0;poll<HSW_HELD_US/100;poll++) {
         if (!fp112_pause() || !hsw_wake_held(r,io) || !fp112_page()) return false;
+#ifdef SRVROS_PRO112_STARTUP
+        struct start112_poll sample={0};
+        if (trace && fp112.latches==n) sample.lo=start112_lo();
+#endif
         uint32_t live=load(FP112_LIVE),delta=load(FP112_COUNT)-fp112.count[n];
         uint32_t frame=load(FP112_FRAME);
+#ifdef SRVROS_PRO112_STARTUP
+        if (trace && fp112.latches==n) {
+            sample.hi=start112_hi();
+            sample.live=live;
+            sample.delta=delta;
+            sample.frame=frame;
+            trace->polls++;
+            if (!trace->first_new) {
+                if (live==to) {
+                    trace->first_new=trace->polls;
+                    trace->changed=sample;
+                } else trace->old=sample;
+            }
+        }
+#endif
         if (delta>1 || frame<previous || frame-first>hold+6 ||
             (live!=from && live!=to) || load(FP112_SURF)!=to) return false;
         previous=frame;
         if (fp112.latches==n) {
             if (frame-first>4) return false;
             if (live!=to || delta!=1 || frame==first) continue;
+#ifdef SRVROS_PRO112_STARTUP
+            if (trace) trace->accepted=sample;
+#endif
             fp112.latch[n]=frame;
             fp112.latches++;
             wake_owner112->expected_surface=to;
@@ -141,6 +177,9 @@ static void fp112_report(void) {
         }
         console_printf("pro112-motion-frames: index=%u data=%x\n",(uint64_t)i,word);
     }
+#ifdef SRVROS_PRO112_STARTUP
+    start112_report();
+#endif
 #else
     console_printf("pro112-flip: v=2 arms=%u latches=%u spans=%u pages=5303 count0=%u count1=%u count2=%u first0=%u latch0=%u last0=%u first1=%u latch1=%u last1=%u\n",
         (uint64_t)fp112.arms,(uint64_t)fp112.latches,(uint64_t)fp112.spans,

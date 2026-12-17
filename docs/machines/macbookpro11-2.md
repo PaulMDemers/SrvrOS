@@ -1468,6 +1468,23 @@ counter, prefetch, cleanup and rollback requirements. No timing,
 mode or stride programming. Test failure cases and both VM paths
 before one automatic internal-panel trial.
 
+Build `make build/pro112-startup/srvros.elf test-pro112-startup` and
+qualify `SRVROS_PRO112_STARTUP=1 tools/trial qualify retina --uuid 0e535900`.
+Use `srvros.pro112-startup=once`. The first and second private images
+show the same stationary bar for 36 extra refreshes each. Watch for
+a split on entry, a disturbance halfway through the initial 1.2 seconds,
+or a break when the bar starts moving. Automatic return. Photograph
+any halt or stuck picture, power off and boot Ubuntu without retry.
+
+Replay `python3 tools/pro112_wake.py SESSION`. For flips 0 through 11 and
+300, the trace brackets the surface store and posting read, the last
+old address poll if available, first new address poll and accepted
+counter and frame. Phase 0 is empty when the first poll sees the new
+address. Lines are raw pipe A observations and timestamps are monotonic
+microseconds. Polling bounds the transition between reads. It cannot
+identify the precise display latch line or establish visual continuity.
+The original 300-frame trial remains available separately.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

@@ -83,7 +83,11 @@ static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
 #ifdef SRVROS_PRO112_MOTION
+#ifdef SRVROS_PRO112_STARTUP
+        "srvros.vtd-window=pro112-read-only srvros.pro112-startup=once";
+#else
         "srvros.vtd-window=pro112-read-only srvros.pro112-motion=once";
+#endif
     assert(COUNT(wake_pages112)==31 && RH112_FLUSH==24);
     for (unsigned i=0;i<31;i++)
         assert(wake_writable112(i)==(i==0 || i==6 || (i>=11 && i<=22) || i==24));
@@ -142,7 +146,19 @@ static void wake_test112(void) {
             assert(fp112.arms==301 && fp112.latches==301 && fp112.spans==302 && test_count==306 && !plane_rw);
             for (unsigned i=0;i<301;i++) {
                 assert(fp112.latch[i]==fp112.first[i]+1 && fp112.count[i]==5+i);
+#ifdef SRVROS_PRO112_STARTUP
+                assert(fp112.last[i]==fp112.latch[i]+(i<2 ? 36u : i==300 ? 3u : 0u));
+                if (i<12 || i==300) {
+                    const struct start112_trace *t=&startup112[i==300 ? 12 : i];
+                    assert(t->before.us<t->after.us && t->after.us<t->old.lo.us);
+                    assert(t->old.hi.us<t->changed.lo.us && t->first_new==160 && t->polls==160);
+                    assert(t->old.live==fp112_surface(i) && !t->old.delta);
+                    assert(t->accepted.live==fp112_surface(i+1) && t->accepted.delta==1);
+                    assert(t->changed.lo.line==1799 && t->accepted.hi.line==1799);
+                }
+#else
                 assert(fp112.last[i]==fp112.latch[i]+(i==300 ? 3u : 0u));
+#endif
             }
 #elif defined(SRVROS_PRO112_FLIP)
             assert(fp112.arms==2 && fp112.latches==2 && fp112.spans==3 && test_count==7 && !plane_rw);

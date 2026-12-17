@@ -106,6 +106,9 @@ uint32_t pro112_test_read(unsigned reg) {
         for (unsigned i=0;i<26;i++) if (reg==display_resource_offsets[i]) return raw[i]^(reg==bad_reg);
 #ifdef SRVROS_PRO112_REHEARSE
 #ifdef SRVROS_PRO112_FLIP
+#ifdef SRVROS_PRO112_STARTUP
+        if (reg==START112_DSL) return (1799+(ticks%160)*1852/160)%1852;
+#endif
         if (reg==FP112_SURF) return test_surf;
         if (reg==FP112_LIVE) return test_live;
         if (reg==FP112_FRAME) return test_frame;

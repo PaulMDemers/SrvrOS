@@ -33,7 +33,7 @@ static bool fp112_pause(void) {
 bool pro112_motion_draw(uint64_t base,uint64_t ticket,unsigned n,unsigned back) {
     assert(base==0x800000 && ticket==1 && n==fp112.latches && n<300 && back==n%2);
     assert(test_live==test_surf && test_live!=(back ? 0x15800000u : 0x14000000u));
-    if (fail==EARLY && n==2) clock_us+=7000000;
+    if (fail==EARLY && n==0) clock_us+=7000000;
     if (fail==REVERT && n==1) test_live=0;
     return !(fail==DRAW_STOP && n==151);
 }
