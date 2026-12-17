@@ -89,7 +89,29 @@ static void protocol_tests(void) {
     assert(!command_calls&&!data_calls&&!status_calls);
     assert(battery_transfer_test_flags==(1ull<<9));
 }
+static void home_intervals(void) {
+    struct battery_cache c={.last_attempt_ok=true};
+    c.value.state=BATTERY_SERVICE_ACTIVE;
+    c.value.flags=BATTERY_CACHE_VALID;
+    c.value.sample.relative_soc=90;
+    assert(home_sample_interval(true,false,true,false,&c)==4000000);
+    assert(home_sample_interval(false,false,true,false,&c)==2000000);
+    assert(home_sample_interval(true,true,true,false,&c)==2000000);
+    assert(home_sample_interval(true,false,false,false,&c)==2000000);
+    c.value.flags|=BATTERY_CACHE_AC_PRESENT;
+    assert(home_sample_interval(true,false,true,false,&c)==2000000);
+    assert(home_sample_interval(true,false,true,true,&c)==4000000);
+    c.value.sample.relative_soc=25;
+    assert(home_sample_interval(true,false,true,true,&c)==2000000);
+    c.value.sample.relative_soc=26;
+    c.last_attempt_ok=false;
+    assert(home_sample_interval(true,false,true,true,&c)==2000000);
+    c.last_attempt_ok=true;
+    c.value.state=BATTERY_SERVICE_STOPPING;
+    assert(home_sample_interval(true,false,true,true,&c)==2000000);
+}
 int main(int argc,char **argv) {
+    home_intervals();
     if(argc==2&&!strcmp(argv[1],"--protocol-clean")){reset();protocol_failure_report("retired",1);fputs(report,stdout);return 0;}
     if(argc==2&&!strcmp(argv[1],"--protocol-failure")){protocol_tests();fputs(report,stdout);return 0;}
     reset();uint8_t value=0;

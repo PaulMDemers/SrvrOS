@@ -323,11 +323,46 @@ class InstallTests(unittest.TestCase):
             self.assertNotRegex(cfg, r"hsw-client=drag|hsw-session=home")
             if selected:
                 self.assertEqual((stage / "srvros.elf").read_text(), "air61-services/srvros.elf")
-                self.assertEqual(m["config_version"], "ram-usb-v2-air61-home-37d8c5d0")
+                self.assertEqual(m["config_version"], "ram-usb-v5-air61-home-37d8c5d0")
                 old = boot.limine_config(release,"ram-usb-v1-air61-home-37d8c5d0")
                 self.assertIn("srvros.desktop=session srvros.air61-services=home",cfg)
-                self.assertEqual(cfg.replace(" srvros.air61-services=home",""),old)
+                prior = boot.limine_config(release,"ram-usb-v2-air61-home-37d8c5d0")
+                self.assertIn("srvros.hsw-wake=home-adaptive ", cfg)
+                self.assertEqual(cfg.replace("home-adaptive","kernel-bit-once"),prior)
+                self.assertEqual(prior.replace(" srvros.air61-services=home",""),old)
                 self.assertEqual((stage / "initramfs.tar").read_text(), "air61-home/initramfs.tar")
+
+    def test_air61_idle_trial(self):
+        for name in ("limine-binary/BOOTX64.EFI", "air61-idle/srvros.elf", "air61-home/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        for host,basic in ((False,False),(True,True),(True,False)):
+            self.air61_host.return_value = host
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                opts = dict(desktop_volume="37d8c5d0", desktop_basic=basic, air61_idle_trial=True)
+                if not host or basic:
+                    with self.assertRaises(ValueError):
+                        boot.stage(**opts)
+                    continue
+                release = boot.stage(**opts)
+            stage = self.stage / release
+            self.assertEqual(boot.verify(stage)["config_version"], "ram-usb-v3-air61-home-37d8c5d0")
+            self.assertEqual((stage/"srvros.elf").read_text(), "air61-idle/srvros.elf")
+            cfg = (stage/"limine.conf").read_text()
+            self.assertIn("srvros.hsw-wake=home-idle-trial",cfg)
+            self.assertEqual(cfg.replace("home-idle-trial","kernel-bit-once"),
+                             boot.limine_config(release,"ram-usb-v2-air61-home-37d8c5d0"))
+
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                adaptive = boot.stage(desktop_volume="37d8c5d0", air61_idle_trial="adaptive")
+            self.assertNotEqual(adaptive, release)
+            trial = self.stage / adaptive
+            self.assertEqual(boot.verify(trial)["config_version"], "ram-usb-v4-air61-home-37d8c5d0")
+            self.assertEqual((trial / "limine.conf").read_text(),
+                             cfg.replace(release, adaptive).replace("home-idle-trial", "home-adaptive-trial"))
 
     def test_ordinary_air_desktop(self):
         for prefix, kernel, helper in ((boot.AIR_HOME, "air72-desktop", "intel-gt-early"),
