@@ -87,20 +87,23 @@ def rehearsal_result(row, base, ticket, writes=0, *, dual=False):
     return result
 
 
-def motion_result(rows, *, startup=False, immediate=False):
+def motion_result(rows, *, startup=False, immediate=False, live=False):
+    frames = 180 if live else 300
+    writes = frames + 1
+    base = 1 + (writes+3)//4
     require(not immediate or startup, "immediate requires scanlines")
-    require(len(rows)==(129 if startup else 77), 'motion record count')
-    match = re.fullmatch(r'pro112-motion: v=1 arms=301 latches=301 spans=302 pages=5303 '
+    require(len(rows)==base+(52 if startup else 0), 'motion record count')
+    match = re.fullmatch(f'pro112-motion: v=1 arms={writes} latches={writes} spans={writes+1} pages=5303 '
                          r'count0=(\d+) count1=(\d+) first=(\d+) last=(\d+)', rows[0])
     require(match, 'motion handback')
     start, end, first, last = map(int, match.groups())
-    require(end==start+301 and end<0xffffffff and first<last<0xffffffff, 'motion counters')
+    require(end==start+writes and end<0xffffffff and first<last<0xffffffff, 'motion counters')
     intervals, waits = [], []
-    for i in range(0,301,4):
+    for i in range(0,writes,4):
         row = re.fullmatch(f'pro112-motion-frames: index={i} data=(0x[0-9a-f]{{16}})', rows[1+i//4])
         require(row, 'motion frame record')
         word = int(row[1], 0)
-        for j in range(i,min(i+4,301)):
+        for j in range(i,min(i+4,writes)):
             gap, wait = divmod(word & 65535, 256)
             require(1<=wait<=4 and gap<255 and (j or not gap), 'motion latch')
             intervals.append(gap+wait)
@@ -111,18 +114,18 @@ def motion_result(rows, *, startup=False, immediate=False):
     stationary = 0
     if startup:
         from pro112_startup import decode
-        scans = decode(rows[77:], first, intervals, waits, immediate=immediate)
+        scans = decode(rows[base:], first, intervals, waits, immediate=immediate)
         stationary = scans[0]['hold']+scans[1]['hold']
         require(scans[-1]['latch']+scans[-1]['hold'] == last, 'startup restore end')
         extra.update(scans=scans, stationary=stationary)
     restored = last-first-sum(intervals)-stationary
     require(3<=restored<=9-waits[-1], 'motion restore hold')
-    return dict(frames=300, plane_writes=301, restored_frames=restored, counts=[start,end],
-                max_latch=max(waits), missed_refreshes=sum(intervals[1:300])-299,
-                max_interval=max(intervals[1:300]), intervals=intervals, latch_frames=waits, **extra)
+    return dict(frames=frames, plane_writes=writes, restored_frames=restored, counts=[start,end],
+                max_latch=max(waits), missed_refreshes=sum(intervals[1:frames])-(frames-1),
+                max_interval=max(intervals[1:frames]), intervals=intervals, latch_frames=waits, **extra)
 
 
-def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=False, startup=False, immediate=False, composite=False):
+def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=False, startup=False, immediate=False, composite=False, live=False):
     def records(text):
         return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse', 'pro112-flip', 'pro112-dual', 'pro112-motion', 'pro112-start:', 'pro112-scan:', 'pro112-composite:'))]
     rows = records(boot)
@@ -150,14 +153,14 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=Fal
         ticket = int(dict(field.split('=') for field in bind.split()[1:])['ticket'])
         if dual:
             require(len(rows)>1 and rows.pop(1)==DUAL, 'dual geometry')
-        rehearsal = rehearsal_result(rows.pop(1), base, ticket, 301 if motion else 2 if flip else 0, dual=dual)
+        rehearsal = rehearsal_result(rows.pop(1), base, ticket, 181 if live else 301 if motion else 2 if flip else 0, dual=dual)
     if composite:
         require(immediate and startup and motion and len(rows)>1 and rows.pop(1)==
                 'pro112-composite: v=1 scene=deskd logical=1440x900 scale=2 produced=300 refused=0',
                 'incomplete compositor sequence')
     if motion:
-        stop = 130 if startup else 78
-        display = motion_result(rows[1:stop], startup=startup, immediate=immediate)
+        stop = 100 if live else 130 if startup else 78
+        display = motion_result(rows[1:stop], startup=startup, immediate=immediate, live=live)
         if composite:
             display['compositor'] = dict(scene='deskd', logical=[1440,900], scale=2,
                                          drag=100, resize=100, scroll=100)
@@ -225,7 +228,8 @@ def verify(folder):
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
     composite = cmd.endswith(" srvros.pro112-composite=once")
     queued = cmd.endswith(" srvros.pro112-present=once")
-    immediate = queued or composite or cmd.endswith(" srvros.pro112-immediate=once")
+    live = cmd.endswith(" srvros.pro112-live=once")
+    immediate = live or queued or composite or cmd.endswith(" srvros.pro112-immediate=once")
     startup = immediate or cmd.endswith(' srvros.pro112-startup=once')
     motion = startup or cmd.endswith(' srvros.pro112-motion=once')
     flip = motion or cmd.endswith(' srvros.pro112-flip=once')
@@ -236,14 +240,20 @@ def verify(folder):
     if rehearse:
         option = 'pro112-motion' if motion else 'pro112-dual' if dual else 'pro112-flip' if flip else 'pro112-rehearse'
         if startup:
-            option = 'pro112-present' if queued else 'pro112-composite' if composite else 'pro112-immediate' if immediate else 'pro112-startup'
+            option = 'pro112-live' if live else 'pro112-present' if queued else 'pro112-composite' if composite else 'pro112-immediate' if immediate else 'pro112-startup'
         recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', option)
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
     flags = dict(park=park, rehearse=rehearse, flip=flip, dual=dual)
     if startup:
         flags.update(startup=True, immediate=immediate, composite=composite)
+    if live:
+        flags.update(live=True)
     result = dict(session=profile['session'], wake=observation(boot, final, **flags))
+    if live:
+        from pro112_broker import verify as broker
+        result['broker'] = broker(boot, live=True)
+        require(result['broker'] == broker(final, live=True), 'live lease mismatch')
     if queued:
         from pro112_broker import verify as broker
         result['broker'] = broker(boot, queued=True)

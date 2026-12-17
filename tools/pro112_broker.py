@@ -5,10 +5,25 @@ from pathlib import Path
 import re
 
 
-def verify(text, *, vm=False, queued=False):
+def verify(text, *, vm=False, queued=False, live=False):
     lines = text.splitlines()
-    rows = [s for s in lines if s.startswith(('pro112-client:', 'pro112-broker:', 'pro112-broker-end:'))]
-    if len(rows) != 3 or rows[0] != 'pro112-client: frames=180 moves=179 reaped=1 errors=0':
+    rows = [s for s in lines if s.startswith(('pro112-client:', 'pro112-drag:', 'pro112-broker:', 'pro112-broker-end:'))]
+    moves, extra = 179, {}
+    if live:
+        drag = re.fullmatch(r'pro112-drag: frames=180 moves=(\d+) releases=(\d+) reaped=1 errors=0',
+                            rows[0]) if len(rows)==3 else None
+        if not drag or queued:
+            raise ValueError('Incomplete live client session')
+        moves, releases = map(int,drag.groups())
+        extra = dict(releases=releases, interactive=moves>=8 and releases>0)
+        if vm and not extra['interactive']:
+            raise ValueError('VM drag or release missing')
+        if not vm:
+            proof = [s for s in lines if s.startswith(('pro112-live:', 'pro112-live-input:'))]
+            if proof != ['pro112-live-input: ready=1',
+                         'pro112-live: submitted=180 checkpoints=360 returned=1 compared=1 retired=1 uncertain=0']:
+                raise ValueError('Live broker handback missing')
+    elif len(rows) != 3 or rows[0] != 'pro112-client: frames=180 moves=179 reaped=1 errors=0':
         raise ValueError('Incomplete or ambiguous RAM client session')
     match = re.fullmatch(r'pro112-broker: v=1 vm=(\d) prepared=1 excluded=1 pid=([1-9]\d*) begins=1 '
                          r'damage=(\d+) frames=180 tiles=(\d+) audits=8 ends=1 fault=0', rows[1])
@@ -17,10 +32,10 @@ def verify(text, *, vm=False, queued=False):
     guest, pid, damage, tiles = map(int, match.groups())
     if guest != int(vm) or not damage or not 2*5175+178 <= tiles <= 180*5175:
         raise ValueError('Unexpected environment or damage accounting')
+    suffix = f'live={int(not vm)}' if live else 'gpu_writes=0'
     if rows[2] != ('pro112-broker-end: exited=1 status=0 clean=1 stale_denied=1 '
-                   'staging_free=1 freed=1 gpu_writes=0'):
+                   f'staging_free=1 freed=1 {suffix}'):
         raise ValueError('RAM broker did not retire cleanly')
-    extra = {}
     if queued:
         proof = [s for s in lines if s.startswith('pro112-queue:')]
         clean = [s for s in lines if s.startswith('pro112-queue-end:')]
@@ -31,7 +46,7 @@ def verify(text, *, vm=False, queued=False):
         if vm and clean != ['pro112-queue-end: freed=1']:
             raise ValueError('Missing VM queue cleanup')
         extra = dict(unique=int(m[1]), replay=300)
-    return dict(**extra, vm=vm, pid=pid, damage=damage, tiles=tiles, frames=180, moves=179,
+    return dict(**extra, vm=vm, pid=pid, damage=damage, tiles=tiles, frames=180, moves=moves,
                 reaped=1, audits=8, staging_pages=5063, pair_pages=10350, clean=True)
 
 

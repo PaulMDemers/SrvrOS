@@ -2798,7 +2798,7 @@ build/tests/pro112-park$(HOST_EXE): tools/test_pro112_park.inc kernel/diagnostic
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 
-PRO112_TRACE_FLAGS = $(if $(findstring pro112-present,$@),-DSRVROS_PRO112_PRESENT -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-immediate,$@),-DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-composite,$@),-DSRVROS_PRO112_IMMEDIATE -DSRVROS_PRO112_COMPOSITE)
+PRO112_TRACE_FLAGS = $(if $(findstring pro112-live,$@),-DSRVROS_PRO112_LIVE -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-present,$@),-DSRVROS_PRO112_PRESENT -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-immediate,$@),-DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-composite,$@),-DSRVROS_PRO112_IMMEDIATE -DSRVROS_PRO112_COMPOSITE)
 .PHONY: test-pro112-composite
 test-pro112-composite: build/tests/pro112-composite$(HOST_EXE) build/tests/pro112-composite-pin$(HOST_EXE)
 	build/tests/pro112-composite-pin$(HOST_EXE)
@@ -2811,7 +2811,7 @@ test-pro112-immediate: build/tests/pro112-immediate$(HOST_EXE) build/tests/pro11
 test-pro112-startup: build/tests/pro112-startup$(HOST_EXE) build/tests/pro112-startup-pin$(HOST_EXE)
 	build/tests/pro112-startup-pin$(HOST_EXE)
 	$<
-build/tests/pro112-present$(HOST_EXE) build/tests/pro112-composite$(HOST_EXE) build/tests/pro112-immediate$(HOST_EXE) build/tests/pro112-startup$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_startup.inc kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
+build/tests/pro112-live$(HOST_EXE) build/tests/pro112-present$(HOST_EXE) build/tests/pro112-composite$(HOST_EXE) build/tests/pro112-immediate$(HOST_EXE) build/tests/pro112-startup$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_startup.inc kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_PRO112_STARTUP $(PRO112_TRACE_FLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 
@@ -7271,17 +7271,20 @@ build/pro112-composite/render/%.o: %.c $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -I userspace/lib/include -Dsnprintf=c112_no_format -Dmemcmp=c112_memcmp -fstack-usage -c $< -o $@
 -include $(PRO112_SCENE_OBJ:.o=.d) $(PRO112_COMPOSITE_OBJ:.o=.d)
+PRO112_LIVE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-live/%)
 PRO112_PRESENT_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-present/%)
 PRO112_IMMEDIATE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-immediate/%)
-build/pro112-present/display.o build/pro112-composite/display.o build/pro112-immediate/display.o build/pro112-startup/display.o: kernel/diagnostics/pro112_display.c
-build/pro112-present/pmm.o build/pro112-composite/pmm.o build/pro112-immediate/pmm.o build/pro112-startup/pmm.o: kernel/src/memory/pmm.c
-build/pro112-present/main.o build/pro112-composite/main.o build/pro112-immediate/main.o build/pro112-startup/main.o: kernel/src/main.c
-build/pro112-present/fw-adapter.o build/pro112-composite/fw-adapter.o build/pro112-immediate/fw-adapter.o build/pro112-startup/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
-$(PRO112_PRESENT_OBJ) $(PRO112_COMPOSITE_OBJ) $(PRO112_IMMEDIATE_OBJ) $(PRO112_STARTUP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro112-live/display.o build/pro112-present/display.o build/pro112-composite/display.o build/pro112-immediate/display.o build/pro112-startup/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-live/pmm.o build/pro112-present/pmm.o build/pro112-composite/pmm.o build/pro112-immediate/pmm.o build/pro112-startup/pmm.o: kernel/src/memory/pmm.c
+build/pro112-live/main.o build/pro112-present/main.o build/pro112-composite/main.o build/pro112-immediate/main.o build/pro112-startup/main.o: kernel/src/main.c
+build/pro112-live/fw-adapter.o build/pro112-present/fw-adapter.o build/pro112-composite/fw-adapter.o build/pro112-immediate/fw-adapter.o build/pro112-startup/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_LIVE_OBJ) $(PRO112_PRESENT_OBJ) $(PRO112_COMPOSITE_OBJ) $(PRO112_IMMEDIATE_OBJ) $(PRO112_STARTUP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_PRO112_STARTUP $(PRO112_TRACE_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
--include $(PRO112_STARTUP_OBJ:.o=.d) $(PRO112_IMMEDIATE_OBJ:.o=.d) $(PRO112_PRESENT_OBJ:.o=.d)
+-include $(PRO112_STARTUP_OBJ:.o=.d) $(PRO112_IMMEDIATE_OBJ:.o=.d) $(PRO112_PRESENT_OBJ:.o=.d) $(PRO112_LIVE_OBJ:.o=.d)
 build/pro112-composite/srvros.elf: $(PRO112_COMPOSITE_OBJ) $(PRO112_SCENE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-live/srvros.elf: $(PRO112_LIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 build/pro112-present/srvros.elf: $(PRO112_PRESENT_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
@@ -11323,6 +11326,11 @@ AIR_PROFILE_TEST_SRC := tools/test_air_bcm4360_profiles.c kernel/src/fs/exfat.c 
 build/tests/air72-wifi-profiles$(HOST_EXE): $(AIR_PROFILE_TEST_SRC) tools/exfat_host_driver.c kernel/diagnostics/bcm4360_profiles.inc kernel/diagnostics/bcm4360_sta.h $(FS_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $(AIR_PROFILE_TEST_SRC) -Wl,--gc-sections -o $@
+build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
+.PHONY: test-pro112-live
+test-pro112-live: build/tests/pro112-live$(HOST_EXE) test-pro112-present
+	$<
+
 .PHONY: test-pro112-present
 test-pro112-present: build/tests/pro112-present$(HOST_EXE) test-pro112-broker test-pro112-immediate test-pro112-composite
 	$<

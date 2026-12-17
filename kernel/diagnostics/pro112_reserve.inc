@@ -139,7 +139,9 @@ bool pro112_pin_flush(uint64_t base,uint64_t generation) {
     retain112=true;
     return pro112_pinned(base,generation);
 }
-#ifdef SRVROS_PRO112_MOTION
+#ifdef SRVROS_PRO112_LIVE
+#include "pro112_live_copy.inc"
+#elif defined(SRVROS_PRO112_MOTION)
 #include "pro112_motion.inc"
 #endif
 #endif

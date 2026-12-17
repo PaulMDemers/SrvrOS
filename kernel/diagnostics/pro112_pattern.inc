@@ -19,6 +19,10 @@ _Static_assert((unsigned)Q112_OUT==M112_N && B112_WORDS==2*M112_WORDS,"broker la
 _Static_assert((unsigned)C112_FRAMES==M112_N,"scene length");
 #endif
 static uint64_t pattern_word(unsigned i) {
+#ifdef SRVROS_PRO112_LIVE
+    (void)i;
+    return 0;
+#else
     unsigned slot=i/M112_WORDS;
     i%=M112_WORDS;
 #ifdef SRVROS_PRO112_PRESENT
@@ -32,6 +36,7 @@ static uint64_t pattern_word(unsigned i) {
 #else
     unsigned n=motion_draws112<=slot ? M112_N : motion_draws112-1-((motion_draws112-1-slot)&1);
     return m112_pixel(x,y,n)*0x100000001ull;
+#endif
 #endif
 #endif
 }

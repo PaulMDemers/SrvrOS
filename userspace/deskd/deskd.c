@@ -3108,9 +3108,10 @@ int main(int argc,char **argv) {
     /* The emulated RAM path runs without the native wake lease. */
     int air_long=argc==2 && (!strcmp(argv[1],"--air61-sustained") || !strcmp(argv[1],"--air61-sustained-ram"));
     unsigned air_limit=air_long?900:180;
-    int air_drag=air_long || (argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram")));
+    int pro_live=argc==2 && (!strcmp(argv[1],"--pro112-live") || !strcmp(argv[1],"--pro112-live-ram"));
+    int air_drag=pro_live || air_long || (argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram")));
     int pro_ram=argc==2 && !strcmp(argv[1],"--pro112-broker-ram");
-    int air_ram=pro_ram || (argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram")));
+    int air_ram=pro_ram || (pro_live && !strcmp(argv[1],"--pro112-live-ram")) || (argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram")));
     int air_window=air_drag || air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
     int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
     uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
@@ -3119,7 +3120,7 @@ int main(int argc,char **argv) {
     unsigned air_auto=0,air_slow=0;
     int air_step=6;
     if((air_sweep || air_home) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) ||
-       (pro_ram ? (info.width!=2880 || info.height!=1800 || scale!=2) :
+       ((pro_ram || pro_live) ? (info.width!=2880 || info.height!=1800 || scale!=2) :
                   (info.width!=1366 || info.height!=768 || scale!=1))))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
@@ -5229,7 +5230,7 @@ int main(int argc,char **argv) {
             (unsigned long long)air_gap,(unsigned long long)air_gap_end);
         desk_log("air61-cue: prompt_frame=%u release_frame=%u buttons=%u\n",
             air_prompt_frame,air_release_frame,(unsigned)buttons);
-        desk_log("air61-drag: frames=%llu moves=%u releases=%u reaped=%u errors=%u\n",
+        desk_log("%s: frames=%llu moves=%u releases=%u reaped=%u errors=%u\n",pro_live?"pro112-drag":"air61-drag",
             (unsigned long long)frames,air_moves,air_releases,s.child_reaped,s.child_errors);
     } else if(air_window) {
         if(air_moves!=179 || s.child_reaped!=1 || s.child_errors)failed=1;

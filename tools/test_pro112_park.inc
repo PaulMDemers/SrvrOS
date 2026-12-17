@@ -4,7 +4,11 @@ enum injection { OK, PTE, BAD_PROFILE, LOW, FAULT, MOVED, WRONG_MAP, NO_POST, LO
                  POST_FAULT, POST_PTE, LATE, STUCK, HANDOFF, TIMEOUT, CLEANUP };
 static enum injection problem;
 static unsigned requests,disables;
-bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==0x1000; }
+static bool test_users;
+bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return !test_users && root==0x1000; }
+#ifdef SRVROS_PRO112_LIVE
+bool vmm_kernel_root_current(uint64_t root) { return root==0x1000; }
+#endif
 bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
 #ifdef SRVROS_PRO112_REHEARSE
 #ifdef SRVROS_PRO112_FLIP

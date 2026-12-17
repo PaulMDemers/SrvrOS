@@ -781,15 +781,30 @@ def main():
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
                     print(f"Air6,1 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
                     return
+                if manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-"):
+                    wait_for(serial, lambda s: "air61-drag-ready:" in s, process, args.boot_wait)
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+                        qmp.settimeout(5)
+                        qmp.connect(str(qmp_path))
+                        qmp.recv(4096)
+                        qmp_command(qmp, {"execute":"qmp_capabilities"})
+                        def drag_event(kind, **data):
+                            qmp_command(qmp, {"execute":"input-send-event", "arguments":{
+                                "events":[{"type":kind,"data":data}]}})
+                            time.sleep(0.05)
+                        drag_event("btn", button="left", down=True)
+                        for delta in [9]*12 + [-9]*12:
+                            drag_event("rel", axis="x", value=delta)
+                        drag_event("btn", button="left", down=False)
                 if args.retina_missing_workspace:
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "retina-trial: workspace unavailable; desktop skipped" in text
-                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-")):
+                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-")):
                         # One off-screen deskd must finish before workspace discovery.
                         # The normal desktop must still be skipped without the USB.
                         from pro112_broker import verify
-                        verify(text, vm=True, queued="-pro112-present-" in manifest["config_version"])
+                        verify(text, vm=True, live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
                         assert text.count("deskd: ready")==1 and text.count("run: entering pid=")>=1
                         assert (text.index("deskd: ready") < text.index("pro112-client:") <
                                 text.index("deskd: exited frames=180 ") < text.index("init: started") <

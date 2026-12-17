@@ -3129,7 +3129,7 @@ void kmain(void) {
     unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
-#if defined(SRVROS_PRO112_BROKER) && !defined(SRVROS_PRO112_PRESENT)
+#if defined(SRVROS_PRO112_BROKER) && !defined(SRVROS_PRO112_PRESENT) && !defined(SRVROS_PRO112_LIVE)
     intel_client=INTEL_BOOT_BLOCKED;
 #endif
 #ifdef SRVROS_PRO81_PRIVATE
@@ -3203,7 +3203,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#ifdef SRVROS_PRO112_PRESENT
+#ifdef SRVROS_PRO112_LIVE
+        console_write("Pro11,2 live drag. Click and drag the title, then release on cue. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_PRESENT)
         console_write("Pro11,2 queued desktop. Automatic return. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_COMPOSITE)
         console_write("Pro11,2: automatic desktop drag, resize and scroll. Watch for trails or breaks. Automatic return. Power off if halted. No retry.\n");
@@ -3232,7 +3234,7 @@ void kmain(void) {
 #else
         bool display_allowed=true;
 #endif
-#ifdef SRVROS_PRO112_PRESENT
+#if defined(SRVROS_PRO112_PRESENT) || defined(SRVROS_PRO112_LIVE)
         qualified112=display_allowed;
 #else
         extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
@@ -4130,7 +4132,9 @@ void kmain(void) {
 #else
     const bool air61_preinit=false;
 #endif
-#ifdef SRVROS_PRO112_PRESENT
+#ifdef SRVROS_PRO112_LIVE
+    if (timer_running && pro112_wake_recipe(cmdline)) live112_run();
+#elif defined(SRVROS_PRO112_PRESENT)
     if (timer_running && pro112_wake_recipe(cmdline)) present112_run();
 #elif defined(SRVROS_PRO112_BROKER)
     if (timer_running && pro112_wake_recipe(cmdline))

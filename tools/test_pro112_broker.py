@@ -29,3 +29,13 @@ class Broker(unittest.TestCase):
         for bad in ('ready=1','unique=500','replay=300','native=0','freed=1'):
             with self.assertRaises(ValueError):
                 verify(log.replace(bad,'invalid'), vm=True, queued=True)
+
+    def test_live(self):
+        log = LOG.replace('pro112-client: frames=180 moves=179', 'pro112-drag: frames=180 moves=13 releases=1')
+        log = 'pro112-live-input: ready=1\n' + log.replace('gpu_writes=0','live=1')
+        log += 'pro112-live: submitted=180 checkpoints=360 returned=1 compared=1 retired=1 uncertain=0\n'
+        self.assertTrue(verify(log, live=True)['interactive'])
+        self.assertFalse(verify(log.replace('moves=13','moves=0'), live=True)['interactive'])
+        for key in ('ready','submitted','checkpoints','returned','compared','retired','uncertain','live=1'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(log.replace(key,'invalid'), live=True)

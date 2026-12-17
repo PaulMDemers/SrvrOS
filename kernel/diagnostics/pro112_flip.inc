@@ -5,7 +5,11 @@ enum { FP112_PRIVATE=SLOT112*4096, FP112_SURF=0x7019c, FP112_LIVE=0x701ac,
 #ifdef SRVROS_PRO112_MOTION
 #include "pro112_motion.h"
 extern bool pro112_motion_draw(uint64_t,uint64_t,unsigned,unsigned);
+#ifdef SRVROS_PRO112_LIVE
+enum { FP112_N=181 };
+#else
 enum { FP112_N=M112_N+1 };
+#endif
 #else
 enum { FP112_N=2 };
 #endif
@@ -82,6 +86,7 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
 #ifdef SRVROS_PRO112_MOTION
     if (to) {
         if (to!=FP112_PRIVATE+(n&1)*SLOT112_PAGES*4096) return false;
+#ifndef SRVROS_PRO112_LIVE
         bool drawn=pro112_motion_draw(rh112.base,rh112.ticket,n,n&1);
 #if defined(SRVROS_PRO112_COMPOSITE) || defined(SRVROS_PRO112_PRESENT)
         if (!drawn) {
@@ -98,6 +103,7 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
         } else fp112.produced++;
 #else
         if (!drawn) return false;
+#endif
 #endif
         if (!fp112_state(r,io,n)) return false;
         if (to) hold=0;
@@ -167,12 +173,19 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
     }
     return false;
 }
+#ifdef SRVROS_PRO112_LIVE
+#include "pro112_live.inc"
+#endif
 static bool fp112_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     if (rh112.bound!=RAM112_PAGES || rh112.restored || rh112.flushes!=1 || fp112.arms || !fp112_page())
         return false;
     fp112.count[0]=load(FP112_COUNT);
     if (fp112.count[0]>=UINT32_MAX-FP112_N) return false;
     fp112.total=FP112_N;
+#ifdef SRVROS_PRO112_LIVE
+    extern bool pro112_live_clear(uint64_t,uint64_t);
+    return live112_session(r,io) && pro112_live_clear(rh112.base,rh112.ticket);
+#else
     for (unsigned n=0;n<fp112.total;n++) {
 #ifdef SRVROS_PRO112_MOTION
         /* Leave a full second for normal restoration if cadence slips.
@@ -182,10 +195,16 @@ static bool fp112_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
         if (!fp112_one(r,io,n)) return false;
     }
     return fp112_coverage(r,io,fp112.total);
+#endif
 }
 static void fp112_report(void) {
 #ifdef SRVROS_PRO112_MOTION
     unsigned end=fp112.latches;
+#ifdef SRVROS_PRO112_LIVE
+    console_printf("pro112-live: submitted=%u checkpoints=%u returned=%u compared=%u retired=%u uncertain=%u\n",
+        (uint64_t)live112.submitted,(uint64_t)live112.checkpoints,(uint64_t)live112.returned,
+        (uint64_t)live112.compared,(uint64_t)live112.retired,(uint64_t)live112.uncertain);
+#endif
 #ifdef SRVROS_PRO112_COMPOSITE
     console_printf("pro112-composite: v=1 scene=deskd logical=1440x900 scale=2 produced=%u refused=%u\n",
                    (uint64_t)fp112.produced,(uint64_t)fp112.refused);

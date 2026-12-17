@@ -44,9 +44,21 @@ static bool wake_mapping112(unsigned i) {
     return vmm_kernel_mmio_page_matches(wake_owner112->cr3,WAKE112_VA+4096ull*i,
                                         BASE+wake_pages112[i],39,wake_writable112(i));
 }
+#ifdef SRVROS_PRO112_LIVE
+#include "pro112_live.h"
+static bool live112_root(uint64_t root) {
+    return vmm_diagnostic_sole_kernel_root(root) ||
+        (live112_pending() && live112_pinned() && vmm_kernel_root_current(root));
+}
+#endif
 static bool wake_identity112(void) {
     return wake_owner112 && display_profile_is_pro112_board() &&
-        vmm_diagnostic_sole_kernel_root(wake_owner112->cr3) && bridge(wake_owner112) &&
+#ifdef SRVROS_PRO112_LIVE
+        live112_root(wake_owner112->cr3) &&
+#else
+        vmm_diagnostic_sole_kernel_root(wake_owner112->cr3) &&
+#endif
+        bridge(wake_owner112) &&
         wake_mapping112(0);
 }
 static uint32_t wake_read112(unsigned off) {

@@ -1,5 +1,5 @@
-/* Pre-init only. No device mappings, GT lease, scanout stores or fallback
- * to the firmware framebuffer. The normal broker allocates linear staging. */
+/* Pre-init only. Linear staging and tiled mirrors stay private to the
+ * broker. Only the live build publishes through the pinned flip callback. */
 #include <srvros/display_access.h>
 #include "pro112_broker_tiles.h"
 #include "pro112_wake_recipe.h"
@@ -8,7 +8,12 @@
 #include "pro112_queue.h"
 struct q112 *queue112;
 static unsigned replay112,unique112;
+#endif
+#if defined(SRVROS_PRO112_PRESENT) || defined(SRVROS_PRO112_LIVE)
 static bool qualified112;
+#endif
+#ifdef SRVROS_PRO112_LIVE
+#include "pro112_live.h"
 #endif
 static struct {
     struct display_access_token token;
@@ -62,14 +67,17 @@ static bool b112_frame(const void *pixels,uint64_t pitch) {
     broker112.staging=pa;
     unsigned back=n&1;
     bool audit=n<2 || (n+1)%30==0;
-#ifdef SRVROS_PRO112_PRESENT
-    uint32_t dirty[B112_ROWS];
+#if defined(SRVROS_PRO112_PRESENT) || defined(SRVROS_PRO112_LIVE)
+    static uint32_t dirty[B112_ROWS];
     for (unsigned i=0;i<B112_ROWS;i++) dirty[i]=broker112.tiles.dirty[back][i];
 #endif
     int copied=b112_pack(&broker112.tiles,back,(uint32_t *)broker112.fb.address+back*B112_WORDS,pixels,audit);
     if (copied<=0 || (n<2 && copied!=B112_PAGES) || !b112_context()) goto bad;
 #ifdef SRVROS_PRO112_PRESENT
     if (!q112_append(queue112,n,(uint64_t *)broker112.fb.address+back*(B112_WORDS/2),dirty)) goto bad;
+#endif
+#ifdef SRVROS_PRO112_LIVE
+    if (!broker112.vm && !live112_frame(n,broker112.fb.address,dirty)) goto bad;
 #endif
     broker112.audits+=audit;
     broker112.copied+=copied;
@@ -81,6 +89,9 @@ bad:
 }
 static bool b112_end(void) {
     if (!b112_context() || !broker112.active) return false;
+#ifdef SRVROS_PRO112_LIVE
+    if (!broker112.vm && !live112_end(broker112.fb.address,broker112.frames,broker112.fault)) return false;
+#endif
     broker112.active=false;
     broker112.ends++;
     return true;
@@ -91,6 +102,9 @@ static void b112_retired(bool restored) {
         b112_tags(broker112.staging,B112_STAGE_PAGES,PMM_FRAME_FREE);
 }
 static const struct display_present_backend b112_backend={
+#ifdef SRVROS_PRO112_LIVE
+    .set_checkpoint=live112_checkpoint,
+#endif
     .prepare=b112_prepare,.available=b112_available,.active=b112_active,
     .begin=b112_begin,.damage=b112_mark,.frame=b112_frame,.end=b112_end,.report_end=b112_retired
 };
@@ -99,16 +113,26 @@ static void broker112_report(void) {
     console_printf("pro112-broker: v=1 vm=%u prepared=%u excluded=%u pid=%u begins=%u damage=%u frames=%u tiles=%u audits=%u ends=%u fault=%u\n",
         (uint64_t)broker112.vm,(uint64_t)broker112.prepared,(uint64_t)broker112.excluded,broker112.pid,
         broker112.begins,broker112.damages,broker112.frames,broker112.copied,broker112.audits,broker112.ends,(uint64_t)broker112.fault);
+#ifdef SRVROS_PRO112_LIVE
+    console_printf("pro112-broker-end: exited=%u status=%u clean=%u stale_denied=%u staging_free=%u freed=%u live=%u\n",
+        (uint64_t)broker112.exited,(uint64_t)broker112.status,(uint64_t)broker112.clean,(uint64_t)broker112.stale,
+        (uint64_t)broker112.stage_free,(uint64_t)broker112.freed,(uint64_t)!broker112.vm);
+#else
     console_printf("pro112-broker-end: exited=%u status=%u clean=%u stale_denied=%u staging_free=%u freed=%u gpu_writes=0\n",
         (uint64_t)broker112.exited,(uint64_t)broker112.status,(uint64_t)broker112.clean,(uint64_t)broker112.stale,(uint64_t)broker112.stage_free,(uint64_t)broker112.freed);
+#endif
 }
 static void broker112_run(void) {
     uint32_t a,b,c,d;
     __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
     broker112.vm=(c>>31)!=0;
     if (!broker112.vm && !display_profile_is_pro112_board()) return;
+#ifdef SRVROS_PRO112_LIVE
+    if (!broker112.vm && !live112_pending()) return;
+#else
     console_write("Pro11,2: automated off-screen window and ownership test. No input needed.\n");
     console_sync();
+#endif
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
     uint64_t root=vmm_kernel_address_space();
@@ -129,7 +153,12 @@ static void broker112_run(void) {
     broker112.status=255;
     if (broker112.excluded) {
         __asm__ volatile("sti":::"memory");
-        broker112.exited=process_run_elf_args_status("/fat/bin/deskd","--pro112-broker-ram --scale=2",&broker112.status);
+#ifdef SRVROS_PRO112_LIVE
+        const char *args=broker112.vm ? "--pro112-live-ram --scale=2" : "--pro112-live --scale=2";
+#else
+        const char *args="--pro112-broker-ram --scale=2";
+#endif
+        broker112.exited=process_run_elf_args_status("/fat/bin/deskd",args,&broker112.status);
         __asm__ volatile("cli":::"memory");
     }
     broker112.clean=vmm_diagnostic_sole_kernel_root(root) && !broker112.active &&
@@ -160,12 +189,12 @@ static void broker112_run(void) {
     }
     if (!broker112.clean || !broker112.freed) {
         broker112_report();
-        console_write("Pro11,2 RAM lease cleanup uncertain. Power off without retry.\n");
+        console_write("Pro11,2 broker cleanup uncertain. Power off without retry.\n");
         halt_forever();
     }
 done:
     __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
-#ifndef SRVROS_PRO112_PRESENT
+#if !defined(SRVROS_PRO112_PRESENT) && !defined(SRVROS_PRO112_LIVE)
     console_write("Pro11,2 RAM trial finished. Saving results and returning automatically.\n");
 #endif
 }
@@ -185,6 +214,8 @@ static bool q112_release(void) {
     console_printf("pro112-queue-end: freed=%u\n",(uint64_t)freed);
     return freed;
 }
+#endif
+#if defined(SRVROS_PRO112_PRESENT) || defined(SRVROS_PRO112_LIVE)
 /* User address spaces and USB initialization intervened since the
  * boot-time census. Require a fresh whole-root absence proof for BAR0. */
 #include "../src/drivers/intel_alias_ram.inc"
@@ -200,6 +231,8 @@ static bool q112_unmapped(void) {
         (uint64_t)ok,(uint64_t)inv.tables,(uint64_t)why.walk.reason,(uint64_t)why.walk.level);
     return ok;
 }
+#endif
+#ifdef SRVROS_PRO112_PRESENT
 static void present112_run(void) {
     extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
     queue_pa112=pmm_alloc_frames_tagged(Q112_PAGES,PMM_FRAME_GENERAL);
@@ -226,6 +259,39 @@ static void present112_run(void) {
             halt_forever();
         }
     } else if (!q112_release()) halt_forever();
+    __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+}
+#endif
+
+#ifdef SRVROS_PRO112_LIVE
+bool live112_pinned(void) {
+    return broker112.active && !broker112.vm && b112_context();
+}
+bool live112_client(void) {
+    broker112_run();
+    /* Client status is evidence, never a reason to skip safe rollback. */
+    return !broker112.active && !broker112.vm && display_present_handoff_idle() &&
+        display_access_allowed() && vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space());
+}
+static void live112_run(void) {
+    extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
+    extern bool xhci_pro112_trial_input_ready(void);
+    if (!display_profile_is_pro112_board()) {
+        broker112_run();
+        return;
+    }
+    bool input=xhci_pro112_trial_input_ready();
+    console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
+    if (!input || !qualified112) return;
+    console_write("Drag left and right immediately. Lift on Release now.\n");
+    console_sync();
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+    if (q112_unmapped() && !pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
+        console_write("Live display cleanup uncertain. Power off without retry.\n");
+        console_sync();
+        halt_forever();
+    }
     __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
 }
 #endif

@@ -19,7 +19,7 @@ static bool fp112_pause(void) {
 #ifdef SRVROS_PRO112_MOTION
     if (fail==SECOND_STALE && fp112.arms==2) return true;
     if (fail==MID_COUNT && fp112.arms==130) test_count++;
-    if (fail==LATE_SECOND && fp112.arms==299) live_table[SLOT112+6144+FP112_SPAN-1]=0;
+    if (fail==LATE_SECOND && fp112.arms==FP112_N-2) live_table[SLOT112+6144+FP112_SPAN-1]=0;
 #endif
     if (test_live!=test_surf) {
         test_live=test_surf;
@@ -39,5 +39,38 @@ bool pro112_motion_draw(uint64_t base,uint64_t ticket,unsigned n,unsigned back) 
     if (fail==EARLY && n==0) clock_us+=7000000;
     if (fail==REVERT && n==1) test_live=0;
     return !(fail==DRAW_STOP && n==151);
+}
+#endif
+#ifdef SRVROS_PRO112_LIVE
+bool live112_pinned(void) {
+    return test_users && !(fail==LOST_TOKEN && fp112.latches);
+}
+static void test_service(void *arg) {
+    assert(arg && fp112.arms==fp112.latches && test_users);
+}
+bool pro112_live_copy(uint64_t base,uint64_t ticket,unsigned n,const void *pair,const uint32_t *dirty) {
+    assert(test_users && pair && dirty);
+    if (fail==FIRST_REFUSAL) return false;
+    return pro112_motion_draw(base,ticket,n,n&1);
+}
+bool pro112_live_finish(uint64_t base,uint64_t ticket,const void *pair,unsigned n) {
+    assert(test_users && base==0x800000 && ticket==1 && pair && n==live112.submitted);
+    return true;
+}
+bool pro112_live_clear(uint64_t base,uint64_t ticket) {
+    assert(!test_users && base==0x800000 && ticket==1 && !test_live && !test_surf);
+    return true;
+}
+bool live112_client(void) {
+    if (fail==NO_BEGIN) return true;
+    test_users=true;
+    uint32_t data=0;
+    live112_checkpoint(test_service,&data);
+    unsigned n=0;
+    while (n<(fail==CLIENT_EXIT ? 9u : 180u) && live112_frame(n,&data,&data)) n++;
+    live112_checkpoint(NULL,NULL);
+    bool clean=live112_end(&data,n,n!=180);
+    test_users=false;
+    return clean;
 }
 #endif
