@@ -2704,6 +2704,31 @@ display restoration, eight independent file checks, Ubuntu network
 recovery and temporary input removal. This unattended workload still
 has a deadline and a fixed peer.
 
+#### Air BCM4360 idle wait before the first connection
+
+The `parked_scan` image starts with an independent passive survey. Home
+shows scanning until the controller detaches the radio, disables bus
+mastering, checks the DMA fence, scrubs the reserved pool and verifies
+the peer again from the saved observations. The survey has no transmit
+callbacks. The first Connect starts a new survey and association using
+the original station identity. Only the automated client imposes a
+three-second delay. The entire unattended test still has a 180-second
+deadline.
+
+Run the [desktop reconnect tests](#air-bcm4360-desktop-controlled-reconnects).
+The `clientparkexit` and `clientparkpool` cases simulate desktop exit and
+a late write to the last byte of the pool. Require exactly one DMA grant,
+no packet worker, key erasure and removal of the Settings row in both
+cases. Keep the contaminated pool reserved.
+
+On the Air leave Home untouched. Check the transition from scanning to
+one selectable row before the `parked_scan=1` record and the first HTTP
+transfer. Require zero TX and active mappings, one scrub, 256 initial
+RX unmaps plus one for each consumed buffer and at least 3,000,000
+microseconds of waiting. Repeat the three connections and all eight file
+checks above. Count **three reuses and four scrubs** with the extra survey.
+The passive survey does not consume a connection generation.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

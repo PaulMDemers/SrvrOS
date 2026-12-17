@@ -3433,7 +3433,13 @@ int main(int argc,char **argv) {
                 settings_ready=true;
             int result=loop_now>=home_deadline || s.child_errors || (settings_ready && !visible)?
                 -1:settings_ready?home_wifi_check_step(&wifi_check,loop_now):0;
-            if(!result && wifi_check.phase==2 && !wifi_check.cycles) {
+            if(!result && !wifi_check.phase && wifi_check.owner) {
+                const char *notice="Wi-Fi ready. Connecting in a moment.";
+                if(strcmp(s.scene.notice,notice)) {
+                    strcpy(s.scene.notice,notice);
+                    desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
+                }
+            } else if(!result && wifi_check.phase==2 && !wifi_check.cycles) {
                 unsigned seconds=(unsigned)((loop_now-wifi_check.connected_at)/1000000);
                 static unsigned shown;
                 if(shown!=seconds+1) {

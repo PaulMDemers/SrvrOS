@@ -1,7 +1,7 @@
 /* Unattended internal-radio check. Exercise the public control requests
  * against the same row shown by the Settings client, without key input. */
 struct home_wifi_check {
-    uint64_t owner,generation,connected_at,scanning,previous_packets;
+    uint64_t owner,generation,selectable_at,connected_at,scanning,previous_packets;
     unsigned scan_samples,cycles;
     unsigned phase;
     char *directory;
@@ -50,9 +50,13 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     }
     if(c->owner && view.generation!=c->generation)return -1;
     if(!c->phase) {
-        if(view.flags!=base || view.selected!=SRV_WIFI_NONE || srv_wifi_connect(&request)!=SRV_WIFI_OK)return -1;
+        if(view.flags!=base || view.selected!=SRV_WIFI_NONE)return -1;
+        if(!c->owner)c->selectable_at=now;
         c->owner=view.owner;
         c->generation=view.generation;
+        if(now<c->selectable_at)return -1;
+        if(c->directory && now-c->selectable_at<3000000)return 0;
+        if(srv_wifi_connect(&request)!=SRV_WIFI_OK)return -1;
         c->phase=1;
         return 0;
     }

@@ -24,7 +24,7 @@ static bool home_scan_start(void) {
 
 static bool home_scan_turn(void) {
     if(!home.started || !air_bcm4360_home_turn())return false;
-    if(epoch>1)return home.owner && home.connect && !home.connected;
+    if(epoch>1 || rejoin.surveyed)return home.owner && home.connect && !home.connected;
     if(!home.scanning || home.owner)return false;
     ++home.turns;
     return true;
@@ -47,16 +47,37 @@ static bool home_request(unsigned operation,unsigned timeout_us) {
     return false;
 }
 
-static bool home_prepare_peer(void) {
-    if(!prepare_live_peer())return false;
-    if(!home.attempted)return true;
-    if(epoch>1)return home.owner && home.connect && home.command.serial==2*epoch-1 &&
-        bytes_equal(rejoin.station,scan.station,6);
-    if(!home.scanning || !home.turns)return false;
+static bool home_publish_peer(void) {
     home_scan_end();
     home.owner=wifi_service_publish_fixed(&home_provider,1,AIR_HOME_CHANNEL,
         (const uint8_t *)AIR_HOME_SSID,AIR_HOME_SSID_SIZE,1);
-    home.connect=home.owner && home_request(SRV_WIFI_CONNECT,1500000);
+    return home.owner!=0;
+}
+
+/* Only wait for user input with PCI bus mastering disabled. Exit after
+ * at least one clean Disconnect completes the automated desktop run. */
+static bool home_wait_connect(uint64_t serial) {
+    uint64_t deadline=timer_monotonic_us()+180000000;
+    while(timer_monotonic_us()<deadline && pci_read_config16(card,4)==(MEM|INTX_OFF)) {
+        if(wifi_service_take(home.owner,&home,&home.command))
+            return home.command.operation==SRV_WIFI_CONNECT && home.command.serial==serial;
+        if(!air_bcm4360_home_turn()) {
+            rejoin.ended=rejoin.first;
+            break;
+        }
+    }
+    return false;
+}
+
+static bool home_prepare_peer(void) {
+    if(!prepare_live_peer())return false;
+    if(!home.attempted)return true;
+    if(epoch>1 || rejoin.surveyed)return home.owner && home.connect && home.command.serial==2*epoch-1 &&
+        bytes_equal(rejoin.station,scan.station,6);
+    if(!home.scanning || !home.turns)return false;
+    if(rejoin.surveying)return true;
+    if(!home_publish_peer())return false;
+    home.connect=home_request(SRV_WIFI_CONNECT,1500000);
     return home.connect;
 }
 
