@@ -3730,3 +3730,27 @@ qualification, wrong wake or return timing, cleanup and skipped entry.
 The collector also requires cpu-delivery and cpu-program to pass.
 The usual unattended AC and USB procedure applies. If startup stays
 stuck for a minute, photograph the screen and restart into Ubuntu.
+
+#### Guarded one-shot HLT result
+
+Release 23e2b689ecb9dfd1 (7192d9b8a), session-000662cc3d5d7a49-00,
+passed one guarded startup HLT. The two RTC updates were 1,000,095 µs
+apart and the second was 8,093 µs old at qualification. Vector 32 woke
+the kernel at the exact post-HLT address. The handler timestamp was
+9,786 µs into a 9,983 µs budget and execution returned at 9,820 µs.
+Programming took 1 µs and periodic restoration took 2 µs. All three
+follow-up ticks and RTC cleanup passed. The RTC fallback did not fire
+during HLT. Its missing-timer path remains simulated only.
+
+All three 30-second phases completed. The full projection checked 344
+deadlines with 149–151 µs margin. The recovery comparison matched 316
+of 316 predictions. Of 519 extended waits started in that window, 518
+returns were recorded on time and none early or late. Package means
+were 6.657, 7.798 and 6.599 W over 20, 28 and 28 seconds. The first idle
+sample was already 78 °C versus 54 °C on the previous run. Both the
+starting temperature and sample windows differed. No power saving or
+causal attribution follows from this single substitution.
+
+Both archives replayed identically. All 262 prior files were unchanged.
+Offline inspection passed for 369 files and 722 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
