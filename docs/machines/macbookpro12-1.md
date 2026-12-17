@@ -2639,3 +2639,17 @@ Some descriptors were inaccessible. This excludes other users and
 kernel work and cannot measure later shutdown or firmware activity.
 Keep any future pre-launch capture paired with its Ubuntu boot ID.
 Neither journal order nor client counters authorize native retirement.
+
+For a paired launch, finish the release and workspace checks first.
+Run the five-second sampler under the desktop UID before arming the
+one-shot reboot. Store both snapshots, the Ubuntu boot ID, a monotonic
+receipt timestamp, the release and the pre-launch workspace inventory
+digest together. Use `pro121_clients.verify_sample` at capture and replay.
+It requires comparable clients, a window of at least five seconds and
+a receipt within two seconds of the final sample (15 seconds overall).
+
+After return, use `pro121_clients.reboot_gap_ns` with the preceding
+Ubuntu journal to verify the same boot reached the system reboot target
+after the receipt. Record that unsampled interval alongside the one new
+SrvrOS session, its three verified log digests and the protected queue
+result. A valid pairing says nothing about GPU work during shutdown.

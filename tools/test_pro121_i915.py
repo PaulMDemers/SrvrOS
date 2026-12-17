@@ -73,3 +73,29 @@ class DesktopClients(unittest.TestCase):
             copy_ns=2, render_ns=7))
         b['clients'].clear()
         self.assertIsNone(clients.compare(a, b)['copy_ns'])
+
+    def test_sample_receipt(self):
+        import pro121_clients as clients
+        a = dict(start_ns=10, end_ns=100, clients={'4': [0, 30]})
+        b = dict(start_ns=5000000100, end_ns=5000000200, clients={'4': [0, 41]})
+        sample = dict(boot_id='a', native_grant=False, first=a, last=b, delta=clients.compare(a, b))
+        now = 5000000300
+        self.assertEqual(clients.verify_sample(sample, 'a', now)['render_ns'], 11)
+        for boot, stamp in [('b', now), ('a', now-500), ('a', now+3000000000)]:
+            with self.assertRaises(ValueError):
+                clients.verify_sample(sample, boot, stamp)
+        for change in (dict(delta={}), dict(native_grant=True),
+                       dict(last=dict(b, clients={'4': [-1, 41]})),
+                       dict(last=dict(b, start_ns=5000))):
+            with self.assertRaises(ValueError):
+                clients.verify_sample(dict(sample, **change), 'a', now)
+
+    def test_reboot_time(self):
+        import pro121_clients as clients
+        event = dict(_BOOT_ID='abcd', _PID='1', __MONOTONIC_TIMESTAMP='101',
+                     MESSAGE='Reached target reboot.target - System Reboot.')
+        self.assertEqual(clients.reboot_gap_ns([event], 'ab-cd', 100000), 1000)
+        for rows in ([], [event, event], [dict(event, _BOOT_ID='ef')],
+                     [dict(event, _PID='2')], [dict(event, __MONOTONIC_TIMESTAMP='95')]):
+            with self.assertRaises(ValueError):
+                clients.reboot_gap_ns(rows, 'ab-cd', 100000)

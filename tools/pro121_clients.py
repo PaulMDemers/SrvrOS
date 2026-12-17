@@ -69,6 +69,39 @@ def compare(first, last):
                    for i, name in enumerate(('copy_ns', 'render_ns'))})
 
 
+def verify_sample(sample, boot_id, recorded_ns):
+    """Check the saved desktop observation independently of the GPU verdict."""
+    if not boot_id or sample['boot_id'] != boot_id or sample['native_grant'] is not False:
+        raise ValueError('Wrong Ubuntu boot or unexpected authority')
+    a, b = sample['first'], sample['last']
+    if not (0 < a['start_ns'] <= a['end_ns'] <= b['start_ns'] <= b['end_ns'] <= recorded_ns
+            and b['start_ns'] - a['end_ns'] >= 5_000_000_000
+            and recorded_ns - a['start_ns'] <= 15_000_000_000
+            and recorded_ns - b['end_ns'] <= 2_000_000_000):
+        raise ValueError('Incomplete or stale desktop sample')
+    for snap in (a, b):
+        for values in snap['clients'].values():
+            if len(values) != 2 or any(type(v) is not int or v < 0 for v in values):
+                raise ValueError('Invalid engine counter')
+    delta = compare(a, b)
+    if not delta['matched'] or delta != sample['delta']:
+        raise ValueError('No comparable clients or inconsistent deltas')
+    return delta
+
+
+def reboot_gap_ns(events, boot_id, recorded_ns):
+    """Use journal monotonic time from the launching boot only."""
+    targets = []
+    for event in events:
+        if event['_BOOT_ID'] != boot_id.replace('-', ''):
+            raise ValueError('Wrong journal boot')
+        if event.get('_PID') == '1' and event['MESSAGE'].startswith('Reached target reboot.target '):
+            targets.append(int(event['__MONOTONIC_TIMESTAMP']) * 1000)
+    if len(targets) != 1 or targets[0] <= recorded_ns:
+        raise ValueError('Missing, ambiguous or out-of-order reboot')
+    return targets[0] - recorded_ns
+
+
 def collect():
     if (os.getuid() == 0 or Path('/sys/class/dmi/id/product_name').read_text().strip() != 'MacBookPro12,1'
             or (GPU / 'driver').resolve().name != 'i915' or (GPU / 'device').read_text().strip() != '0x162b'):
