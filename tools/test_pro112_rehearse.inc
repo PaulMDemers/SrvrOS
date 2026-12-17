@@ -1,0 +1,94 @@
+enum rh_failure { RH_OK, TRANSLATED, NO_PIN, BAD_CACHE, TABLE_DRIFT, BEFORE, GUARD, PARTIAL,
+                  PLANE, FLUSH1, BOUND, UNDO, FLUSH2, AFTER, LOST_PIN, FINAL_DRIFT };
+static enum rh_failure fail;
+static unsigned writes,posts;
+static struct air61_read_pass_result sample112;
+const struct air61_read_series_result *vmm_air61_read_window_result(void) {
+    static const struct air61_read_series_result s={.state=AIR61_READ_COMPLETE,.attempted=true,.started=2,.retired=2,.root=0x1000};
+    return &s;
+}
+const struct air61_read_pass_result *vmm_air61_read_window_pass(unsigned p) {
+    sample112=(struct air61_read_pass_result){.attempts=12,.reads=12,
+        .offsets={28,0,12,8,12,20,16,20,36,32,36,28},
+        .values={0,16,0xc00000,0x20660462,0xc00000,0,0xf0101a,0,0,0,0,0}};
+    if (p && fail==TRANSLATED) sample112.values[11]=1u<<31;
+    return &sample112;
+}
+bool pro112_publication_cache(uint64_t root,uint64_t base) {
+    return root==0x1000 && base==0x800000 && fail!=BAD_CACHE;
+}
+bool pro112_pinned(uint64_t base,uint64_t ticket) {
+    return base==0x800000 && ticket==1 && fail!=NO_PIN && !(posts==2 && fail==LOST_PIN);
+}
+bool pro112_pin_flush(uint64_t base,uint64_t ticket) { return pro112_pinned(base,ticket); }
+static uint32_t rh112_read(unsigned n) {
+    assert(n<=WORDS112+1 && requests==1 && disables==1);
+    bool wrong=(fail==BEFORE && !writes && n==LIVE) || (fail==GUARD && n==0) ||
+        (fail==BOUND && posts==1 && n==WORDS112) || (fail==AFTER && posts==2 && n==1);
+    return live_table[SLOT112-1+n]^wrong;
+}
+static void rh112_store(unsigned k,uint32_t word) {
+    assert(requests==1 && disables==1 && park112.verified==2 && k<LIVE);
+    assert(slot[COUNT(pages)+11+k/1024]==BASE+0x250000+4096*(k/1024));
+    assert(writes<2*LIVE && k==(writes<LIVE ? writes : 2*LIVE-1-writes));
+    assert(word==(writes<LIVE ? 0x800001+4096*k : STOLEN+1));
+    writes++;
+    if (fail==PLANE && writes==1) bad_reg=0x70188;
+    if ((fail==PARTIAL && writes==2587) || (fail==UNDO && writes==LIVE+1)) return;
+    live_table[SLOT112+k]=word;
+}
+static bool rh112_invalidate(void) {
+    assert(slot[COUNT(pages)+18]==BASE+0x101000 && writes==(posts+1)*LIVE);
+    posts++;
+    if (posts==2 && fail==FINAL_DRIFT) live_table[17]^=1;
+    return !(posts==1 && fail==FLUSH1) && !(posts==2 && fail==FLUSH2);
+}
+static void wake_test112(void) {
+    char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
+        "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
+        "srvros.vtd-window=pro112-read-only srvros.pro112-rehearse=once";
+    assert(pro112_wake_recipe(cmd));
+    *strstr(cmd,"read-only")='x';
+    assert(!pro112_wake_recipe(cmd));
+    struct limine_memmap_entry e={.base=OP_NVS112,.length=OP_SIZE112,.type=LIMINE_MEMMAP_ACPI_NVS};
+    entries[0]=&e;
+    struct observation o={.gpu=&gpu,.cr3=0x1000,.complete=true};
+    o.s[1]=(struct snapshot){.well={0xc0000000,0x40000000,0x40000000,0x40000000},
+        .ddi=0x82010006,.conf=0xc0000008,.source=0x0b3f0707,.plane={0x98000400,0,11776},
+        .fence={1,0x021ff05b}};
+    struct gt112 g={.o=&o};
+    wake_fixture=true;
+    op_boxes=31;
+    for (unsigned i=0;i<FULL;i++) entries112[i]=STOLEN+1+(i<16384 ? 4096*i : 0);
+    memset(&lease112,0,sizeof(lease112));
+    lease112.candidate=0x800000;
+    lease112.original=hash112(entries112,FULL);
+    memcpy(lease112.copy,entries112+SLOT112-1,sizeof(lease112.copy));
+    assert(pro112_bind_begin(0x800000,1));
+    for (fail=RH_OK;fail<=FINAL_DRIFT;fail++) {
+        reset_park();
+        writes=posts=0;
+        memset(&rh112,0,sizeof(rh112));
+        memcpy(live_table,entries112,sizeof(live_table));
+        if (fail==TABLE_DRIFT) live_table[FULL-1]^=1;
+        bool clean=wake_trial112(&g,&map,true);
+        assert(clean==(fail<BEFORE));
+        if (fail==RH_OK) {
+            assert(rh112.done && rh112.tables==2 && rh112.checks==3 && posts==2 && writes==2*LIVE);
+            assert(disables==1 && requests==2 && !memcmp(live_table,entries112,sizeof(live_table)));
+            for (unsigned i=0;i<COUNT(slot);i++) assert(!slot[i]);
+        } else if (fail<BEFORE) assert(!requests && !disables && !writes);
+        else {
+            assert(disables==1 && requests==(fail==FINAL_DRIFT ? 2u : 1u));
+            if (fail==PLANE) assert(writes==128 && !posts);
+            if (fail==PARTIAL) assert(writes==2587 && !posts);
+            if (fail==FLUSH1 || fail==BOUND) assert(writes==LIVE && posts==1);
+            if (fail==UNDO) assert(writes==LIVE+1 && posts==1);
+        }
+    }
+    assert(pro112_bind_end(0x800000,1));
+    reset_park();
+    wake_fixture=false;
+    entries[0]=&region;
+    puts("Pro11,2 offscreen GGTT: bind, reverse restore, retention and fault injections passed");
+}

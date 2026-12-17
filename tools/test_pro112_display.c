@@ -68,7 +68,7 @@ bool vmm_virt_to_phys_in_space(uint64_t cr3,uint64_t va,uint64_t *pa) {
 static bool wake_fixture;
 bool vmm_map_page_in_space(uint64_t cr3,uint64_t va,uint64_t pa,uint64_t flags) {
     unsigned i=index_of(cr3,va);
-    if (wake_fixture && i>=COUNT(pages)) {
+    if (wake_fixture && i>=COUNT(pages) && pa!=page_pa(i)) {
         assert(!slot[i] && i<COUNT(pages)+COUNT(wake_pages112) && pa==BASE+wake_pages112[i-COUNT(pages)]);
         assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|(wake_writable112(i-COUNT(pages))?VMM_PAGE_WRITABLE:0)));
     } else assert(!slot[i] && (pa==page_pa(i) || (!i && (pa==BASE+0xa000 || pa==BASE+0x130000))) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
@@ -90,6 +90,14 @@ uint32_t pro112_test_read(unsigned reg) {
         const uint32_t raw[]={0,0,0,0xc0000008,0x30000,0x30000,0x30000,0x82010006,0x98000400,
             0,0,0,0,0,0,0,0,0x800000,0,0,0x80000017,0,0,0,0x80,0x80002900};
         for (unsigned i=0;i<26;i++) if (reg==display_resource_offsets[i]) return raw[i]^(reg==bad_reg);
+#ifdef SRVROS_PRO112_REHEARSE
+        if (reg==0x6001c) return 0x0b3f0707;
+        if (reg==0x70188) return 11776^(reg==bad_reg);
+        if (reg==0x100000) return 1;
+        if (reg==0x100004) return 0x021ff05b;
+        if ((reg>=0x100000 && reg<0x100100) || reg==0x6f000 || reg==0x6f00c || reg==0x6f010) return 0;
+        for (unsigned i=0;i<COUNT(plane_regs);i++) if (reg==0x70000+plane_regs[i]) return 0;
+#endif
         assert(0);
     }
     if (routing) {
@@ -144,7 +152,13 @@ bool pmm_frames_have_tag(uint64_t pa,uint64_t count,enum pmm_frame_tag tag) {
     if (mode==9 && ptes==2*FULL) return false;
     return mode!=10 && pa>=0x600000;
 }
+#ifdef SRVROS_PRO112_REHEARSE
+static uint32_t live_table[FULL];
+#endif
 uint32_t pro112_test_pte(unsigned i) {
+#ifdef SRVROS_PRO112_REHEARSE
+    if (wake_fixture) return live_table[i];
+#endif
     assert(i==ptes%FULL && slot[COUNT(pages)+i/1024]==BASE+0x200000+4096*(i/1024));
     ptes++;
     if (mode==2 && i==19) return UINT32_MAX;

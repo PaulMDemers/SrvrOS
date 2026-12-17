@@ -2783,6 +2783,17 @@ build/tests/pro112-park$(HOST_EXE): tools/test_pro112_park.inc kernel/diagnostic
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 
+.PHONY: test-pro112-rehearse
+test-pro112-rehearse: build/tests/pro112-rehearse$(HOST_EXE) build/tests/pro112-pin$(HOST_EXE)
+	build/tests/pro112-pin$(HOST_EXE)
+	$<
+build/tests/pro112-rehearse$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+build/tests/pro112-pin$(HOST_EXE): tools/test_pmm.c tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_REHEARSE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 .PHONY: test-pro112-surface
 test-core: test-pro112-surface
 test-pro112-surface: build/tests/pro112-surface$(HOST_EXE)
@@ -7169,6 +7180,18 @@ $(PRO112_PARK_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	$(CC) $(CFLAGS) $(PRO112_SERIES_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
 -include $(PRO112_PARK_OBJ:.o=.d)
 build/pro112-park/srvros.elf: $(PRO112_PARK_OBJ) $(filter-out build/pro112-gt/main.o,$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_REHEARSE_OBJ := build/pro112-rehearse/pmm.o build/pro112-rehearse/display.o build/pro112-rehearse/main.o build/pro112-rehearse/fw-adapter.o
+build/pro112-rehearse/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-rehearse/pmm.o: kernel/src/memory/pmm.c
+build/pro112-rehearse/main.o: kernel/src/main.c
+build/pro112-rehearse/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_REHEARSE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_REHEARSE_OBJ:.o=.d)
+build/pro112-rehearse/srvros.elf: $(PRO112_REHEARSE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 build/pro112-route/srvros.elf: build/pro112-route/display.o build/pro112-opregion/fw-adapter.o $(PRO112_OP_BASE)

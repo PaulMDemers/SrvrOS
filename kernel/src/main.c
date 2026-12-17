@@ -3159,7 +3159,13 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_SAMPLE
         bool selected=captured && cmdline_tokens_unique(cmdline) &&
             pro112_window_option(cmdline,"srvros.vtd-window=pro112-read-only");
+#ifdef SRVROS_PRO112_REHEARSE
+        selected=selected && pro112_wake_recipe(cmdline);
+#endif
         bool sampled=selected && haswell_air61_register_sample();
+#ifdef SRVROS_PRO112_REHEARSE
+        bool qualified=sampled;
+#endif
         console_printf("pro112-sample: attempted=%u complete=%u unit=0 target_writes=0\n",
             (uint64_t)selected,(uint64_t)sampled);
 #elif defined(SRVROS_PRO112_SERIES)
@@ -3179,7 +3185,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#ifdef SRVROS_PRO112_PARK_ONCE
+#ifdef SRVROS_PRO112_REHEARSE
+        console_write("Pro11,2 idle blitter disable and off-screen GGTT bind/restore. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_PARK_ONCE)
         console_write("Pro11,2 one idle blitter disable until reset. Power off if halted. No retry.\n");
 #else
         console_write("Pro11,2 one temporary forcewake and engine inspection. Automatic USB save and return. No input needed.\n");

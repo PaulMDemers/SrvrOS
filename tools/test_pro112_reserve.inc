@@ -125,6 +125,26 @@ static void test_display_reservation(void) {
     assert(check_padding(data)==57599);
     assert(pro112_hold_finish(true) && pattern_compare(data,true)==PATTERN_WORDS);
     assert(!pro112_shadow_memory() && free_count==before);
+#ifdef SRVROS_PRO112_REHEARSE
+    assert(pro112_reservation_trial(base));
+    assert(!pro112_pin_flush(base,desktop_ticket.generation+1));
+    data[1]^=1;
+    assert(!pro112_pin_flush(base,desktop_ticket.generation));
+    data[1]^=1;
+    assert(pro112_pin_flush(base,desktop_ticket.generation));
+    assert(!pro112_pin_flush(base,desktop_ticket.generation));
+    assert(pro112_hold_finish(false) && pro112_hold_finish(false));
+    assert(free_count==before-DISPLAY_FRAMES && display_intact() && finished112);
+    reject_display_free(base,1);
+    assert(pattern_compare(data,true)==PATTERN_WORDS);
+    puts("Pro11,2 pin retained through scrub and repeated finish");
+    /* Cold boot for the independent allocator fixtures that follow. */
+    desktop_ticket=display_hold=(struct display_ticket){0};
+    retain112=finished112=false;
+    hhdm=0;
+    reset();
+    return;
+#endif
     hhdm=0;
     puts("Pro11,2 CPU pattern: mapping refusal, full pitch, corruption, guards and scrub passed");
     assert(pmm_alloc_frames_above(DISPLAY_FRAMES,base)==base);

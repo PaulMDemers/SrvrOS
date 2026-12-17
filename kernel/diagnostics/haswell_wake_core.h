@@ -77,7 +77,11 @@ enum { HSW_HELD_US=8000000 };
 #elif defined(SRVROS_AIR61_FLIP_ONCE)
 enum { HSW_HELD_US=1500000 }; /* Includes 60 private and 3 restored frames. */
 #else
+#ifdef SRVROS_PRO112_REHEARSE
+enum { HSW_HELD_US=200000 }; /* 5,175 entries twice plus readback and guards. */
+#else
 enum { HSW_HELD_US=10000 };
+#endif
 #endif
 /* Only the interactive client can outlive the transaction budget. Keep
  * entry, retirement, acknowledgement and individual latch bounds intact. */

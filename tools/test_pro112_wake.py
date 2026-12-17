@@ -78,6 +78,17 @@ class Wake(unittest.TestCase):
                 bad = parked.replace(a, b)
                 with self.assertRaises(ValueError):
                     observation(bad, bad, park=True)
+            stamp = ('pro112-rehearse: v=1 base=0x0000000000000000 ticket=1 first=81920 bound=5175 '
+                     'restored=5175 invalidations=2 checks=3 tables=2 done=1 plane_writes=0 ownership=0')
+            trial = ('pro112-bind: ticket=1\n' + parked.replace(receipt, receipt+'\n'+stamp)
+                     .replace('mapped=10 retired=10', 'mapped=19 retired=19'))
+            self.assertEqual(observation(trial, trial, park=True, rehearse=True)['rehearsal']['restored'], 5175)
+            for a, b in [('restored=5175', 'restored=5174'), ('tables=2', 'tables=1'),
+                         ('invalidations=2', 'invalidations=1'), ('plane_writes=0', 'plane_writes=1'),
+                         ('retired=19', 'retired=18'), ('done=1', 'done=0'), (stamp, '')]:
+                bad = trial.replace(a, b)
+                with self.assertRaises(ValueError):
+                    observation(bad, bad, park=True, rehearse=True)
         for i in (0, 0x3ef0, 524287):
             saved = table[i*4:i*4+4]
             struct.pack_into('<I', table, i*4, 0x7f8ff001)

@@ -57,13 +57,24 @@ def park_result(row):
                 ring_pte_checks=3, restores=0)
 
 
-def observation(boot, final, *, park=False):
+def rehearsal_result(row, base, ticket):
+    require(ticket > 0 and row == (
+        f'pro112-rehearse: v=1 base={base:#018x} ticket={ticket} first=81920 bound=5175 restored=5175 '
+        'invalidations=2 checks=3 tables=2 done=1 plane_writes=0 ownership=0'), 'GGTT rehearsal')
+    return dict(base=hex(base), slot='0x14000000', bound=5175, restored=5175, invalidations=2,
+                table_comparisons=2, plane_writes=0, retained_until_reset=True)
+
+
+def observation(boot, final, *, park=False, rehearse=False):
     def records(text):
-        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park'))]
+        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse'))]
     rows = records(boot)
     extended = park or rows[:1] == [BCS_HEADER]
     offsets = BCS_OFFSETS if extended else OFFSETS
     header = PARK_HEADER if park else BCS_HEADER if extended else HEADER
+    if rehearse:
+        require(park and len(rows) > 3, 'missing park or rehearsal')
+        header = header.replace('mapped=10 retired=10', 'mapped=19 retired=19')
     require(rows == records(final), 'snapshot mismatch')
     if extended:
         require(rows[1:2] == [PARK_STATUS if park else BCS_STATUS], 'blitter qualification')
@@ -71,6 +82,11 @@ def observation(boot, final, *, park=False):
     if park:
         require(len(rows) > 1, 'missing park receipt')
         disabled = park_result(rows.pop(1))
+    if rehearse:
+        _, base = reconstruct(boot)
+        bind, = [x for x in boot.splitlines() if x.startswith('pro112-bind: ')]
+        ticket = int(dict(field.split('=') for field in bind.split()[1:])['ticket'])
+        rehearsal = rehearsal_result(rows.pop(1), base, ticket)
     require(len(rows) == 2+2*len(offsets) and rows[0] == header, 'wake handback')
     require(boot.index('pro112-fw-word: phase=1 index=12 ') < boot.index(header) and
             final.index(rows[-1]) < final.index('pro112-gt-auto:'), 'wake order')
@@ -80,7 +96,7 @@ def observation(boot, final, *, park=False):
                      rows[1])
     require(m, 'wake state')
     start, end, on, off, req, ack, held, ready, thread, last, clear = (int(x, 0) for x in m.groups())
-    require(0 < start < end <= start+15000 and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')
+    require(0 < start < end <= start+(205000 if rehearse else 15000) and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')
     require(req <= 1 and ack <= 1 and (on > 1 or req == ack == 1) and held == ready == 1 and
             thread < 0xffffffff and not thread & 7 and last == clear == 0, 'request or release')
     phases = []
@@ -110,6 +126,8 @@ def observation(boot, final, *, park=False):
     if park:
         result['park'] = disabled
         result['rings_before_disable'] = result.pop('rings')
+    if rehearse:
+        result['rehearsal'] = rehearsal
     return result
 
 
@@ -117,11 +135,14 @@ def verify(folder):
     profile = pro112_route.verify(folder)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
-    park = cmd.endswith(' srvros.pro112-park=once')
+    rehearse = cmd.endswith(' srvros.pro112-rehearse=once')
+    park = rehearse or cmd.endswith(' srvros.pro112-park=once')
     recipe = RECIPE.replace('pro112-wake', 'pro112-park') if park else RECIPE
+    if rehearse:
+        recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', 'pro112-rehearse')
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
-    return dict(session=profile['session'], wake=observation(boot, final, park=park))
+    return dict(session=profile['session'], wake=observation(boot, final, park=park, rehearse=rehearse))
 
 
 def compare(folder, prior):

@@ -47,9 +47,15 @@ def observations(boot, final, catalog):
 
 
 def verify(folder):
-    pro112_sample.verify(folder, qualification=True, automatic_gt=True)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
-    lease = pro112_lease.verify(boot, final, automatic=True)
+    rehearsal = any(line.startswith('cmdline: ') and line.endswith(' srvros.pro112-rehearse=once')
+                    for line in boot.splitlines())
+    sample = pro112_sample.verify(folder, qualification=not rehearsal, automatic_gt=True)
+    if rehearsal:
+        expected = (0, 16, 0xc00000, 0x20660462, 0xc00000, 0, 0xf0101a, 0, 0, 0, 0, 0)
+        require([tuple(v for _, v in raw) for raw in sample['raw_samples']] == [expected, expected],
+                'graphics DRHD changed')
+    lease = pro112_lease.verify(boot, final, automatic=True, retained=rehearsal)
     base = lease['base']
     patterns = [x for x in final.splitlines() if x.startswith('pro112-pattern:')]
     require([x.split()[1] for x in patterns if 'phase=periodic' not in x] ==

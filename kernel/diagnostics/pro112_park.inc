@@ -20,7 +20,7 @@ static bool park_pages112(void) {
 #endif
         if (v!=entries112[i] || v!=STOLEN+4096*i+1) return false;
     }
-    park112.backing++;
+    if (park112.backing<3) park112.backing++;
     return true;
 }
 
@@ -35,7 +35,7 @@ static bool park_check112(struct hsw_wake_result *r,const struct hsw_wake_io *io
         uint32_t word=io->read(offset);
         if (j==23) {
             if (word==UINT32_MAX || (word&127)<=20) return false;
-            park112.fifo[phase]=word;
+            if (phase<3) park112.fifo[phase]=word;
         } else if (word!=(j==15 ? ctl : r->words[0][j])) return false;
     }
     park112.gate="final";
@@ -45,6 +45,9 @@ static bool park_check112(struct hsw_wake_result *r,const struct hsw_wake_io *io
         io->read(0x2203c)==ctl && hsw_wake_held(r,io);
 }
 
+#ifdef SRVROS_PRO112_REHEARSE
+#include "pro112_rehearse.inc"
+#endif
 static bool hsw_park(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     park112.gate="profile";
     if (park_attempts || !bcs_expected112(r->words[0]) || !park_check112(r,io,0)) return false;
@@ -62,6 +65,9 @@ static bool hsw_park(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     if (park112.control!=0xf000) return false;
     for (;park112.verified<2;park112.verified++)
         if (!park_check112(r,io,park112.verified+1)) return false;
+#ifdef SRVROS_PRO112_REHEARSE
+    if (!rh112_run(r,io)) return false;
+#endif
     park112.gate="verified";
     return true;
 }

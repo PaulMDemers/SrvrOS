@@ -8,11 +8,17 @@
 static const unsigned wake_pages112[]={0xa000,0x130000,0x138000,0x2000,0x12000,0x1a000,0x22000,0x4000,0x120000,
 #ifdef SRVROS_PRO112_PARK_ONCE
     0x20f000, /* GGTT indices 0x3c00..0x3fff, read only */
+#ifdef SRVROS_PRO112_REHEARSE
+    0x24f000,0x250000,0x251000,0x252000,0x253000,0x254000,0x255000,0x256000,0x101000,
+#endif
 #endif
 };
 static bool wake_writable112(unsigned i) {
 #ifdef SRVROS_PRO112_PARK_ONCE
     if (i==6) return true; /* BCS only */
+#endif
+#ifdef SRVROS_PRO112_REHEARSE
+    if ((i>=11 && i<=16) || i==18) return true;
 #endif
     return i==0;
 }
@@ -67,7 +73,12 @@ static bool wake_route112(struct observation *o) {
     struct display_resource_snapshot s={0};
     for (unsigned i=0;i<COUNT(pages);i++)
         if (!vmm_kernel_mmio_page_matches(o->cr3,WINDOW+4096ull*i,page_pa(i),39,false)) return false;
-    return route112_capture(o,&s) && pro112_route_matches(&s);
+    if (!route112_capture(o,&s) || !pro112_route_matches(&s)) return false;
+#ifdef SRVROS_PRO112_REHEARSE
+    struct snapshot live={0};
+    if (sample(&live) || !same(&live,&o->s[1])) return false;
+#endif
+    return true;
 }
 /* Validate only the retired two-pass snapshot. No claim about later DMA. */
 static bool bcs_backing112(void) {
@@ -137,6 +148,9 @@ static void wake_report112(const struct wake112_result *w,bool clean) {
                                        bcs_expected112(r->words[0]) && bcs_expected112(r->words[1])),(uint64_t)park_attempts);
 #ifdef SRVROS_PRO112_PARK_ONCE
     park_report112();
+#ifdef SRVROS_PRO112_REHEARSE
+    rh112_report();
+#endif
 #endif
     console_printf("pro112-wake-state: start=%u end=%u acquire=%u release=%u first_req=%x first_ack=%x on_req=%x on_ack=%x thread=%x final_req=%x final_ack=%x\n",
         r->start,r->last,(uint64_t)r->polls[0],(uint64_t)r->polls[1],(uint64_t)r->first_req,
@@ -158,6 +172,9 @@ static bool wake_trial112(struct gt112 *g,const struct limine_memmap_response *m
     w.backing=bcs_backing112();
     if (!w.backing) goto report;
     wake_used112=true;
+#ifdef SRVROS_PRO112_REHEARSE
+    if (!rh112_prepare(&o,&clean)) goto report;
+#endif
     if (map_until(&o,COUNT(pages))) goto cleanup;
     for (unsigned i=0;i<COUNT(wake_pages112);i++) {
         uint64_t va=WAKE112_VA+4096ull*i,pa=BASE+wake_pages112[i],actual;
@@ -177,6 +194,9 @@ static bool wake_trial112(struct gt112 *g,const struct limine_memmap_response *m
     if (w.uncertain) {
 #ifdef SRVROS_PRO112_PARK_ONCE
         park_report112();
+#ifdef SRVROS_PRO112_REHEARSE
+        rh112_report();
+#endif
 #endif
         console_write("Pro11,2 GPU transition uncertain. Power off. Do not retry.\n");
         console_sync();
@@ -196,6 +216,9 @@ cleanup:
         w.retired++;
     }
     clean=retire(&o) && w.retired==w.mapped;
+#ifdef SRVROS_PRO112_REHEARSE
+    if (clean && rh112.done) clean=rh112_table(&o,&clean) && clean;
+#endif
     if (!clean) console_write("Pro11,2 wake mapping cleanup uncertain. Power off. Do not retry.\n");
 report:
     wake_report112(&w,clean);

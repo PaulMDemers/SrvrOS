@@ -125,3 +125,18 @@ bool pro112_wake_cache(uint64_t root,const unsigned *offsets,unsigned count) {
  return true;
 }
 #endif
+
+#ifdef SRVROS_PRO112_REHEARSE
+/* Require WB RAM, UC GGTT and the same live cache policy as the census. */
+bool pro112_publication_cache(uint64_t root,uint64_t base) {
+    unsigned m,p,e,n,a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    if (a!=HFW_SIGNATURE || !(d&(1u<<19)) || ((b>>8)&255)!=8 ||
+        !pro112_opregion_wb(root) ||
+        !x86_cache_range(&hcc_cpu[1],0xa0200000,512,2,&m,&p,&e,&n) || e) return false;
+    for (unsigned i=0;i<5175;i+=4096)
+        if (!x86_cache_range(&hcc_cpu[1],base+4096ull*i,i ? 1079 : 4096,0,&m,&p,&e,&n) ||
+            m!=6 || p!=6 || e!=6) return false;
+    return true;
+}
+#endif

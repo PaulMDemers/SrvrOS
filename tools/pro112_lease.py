@@ -25,7 +25,7 @@ def plan(text):
                 upper_live_aliases=FULL-APERTURE, hardware_owned=False)
 
 
-def verify(boot, exit_log, *, automatic=False):
+def verify(boot, exit_log, *, automatic=False, retained=False):
     def row(tag, text=exit_log):
         prefix = 'pro112-'+tag+': '
         line, = [x for x in text.splitlines() if x.startswith(prefix)]
@@ -45,7 +45,7 @@ def verify(boot, exit_log, *, automatic=False):
     require(row('unbind') == dict(mode='ram', ticket=str(ticket), restored=str(PAGES),
             checked=str(WORDS+2), hash=f"{proof['restored']:#018x}", gpu_writes='0'), 'restore')
     if automatic:
-        phases = ('hold', 'bind', 'gt-auto', 'unbind', 'release')
+        phases = ('hold', 'bind', 'gt-auto', 'unbind', 'retain' if retained else 'release')
         require(row('gt-auto') == dict(desktop='0', saving='1') and
                 'pro112-shadow:' not in exit_log and 'pro112-input:' not in exit_log, 'automatic')
     else:
@@ -55,6 +55,12 @@ def verify(boot, exit_log, *, automatic=False):
         require(end['faults'] == '0' and end['idle'] == '1' and int(end['frames']) > 0, 'shadow')
     order = [exit_log.index('pro112-'+tag+': ') for tag in phases]
     require(order == sorted(order), 'lease order')
+    if retained:
+        require(automatic and 'pro112-release:' not in exit_log and
+                row('retain') == dict(base=f'{base:#018x}', pages=str(PAGES), intact='1',
+                                      released='0', until_reset='1'), 'pin retention')
+        return proof
+    require('pro112-retain:' not in exit_log, 'unexpected retention')
     released = row('release')
     require(int(released['base'], 0) == base and int(released['after'])-int(released['before']) == PAGES
             and released['returned'] == ('0' if automatic else '1')

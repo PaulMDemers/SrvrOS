@@ -1186,6 +1186,24 @@ until reset. No aperture accesses, plane writes, retry or claim of
 exclusive ownership. Halt on uncertainty after disable. Exercise host
 injections and both VM cases before one monitored machine boot.
 
+Build `make build/pro112-rehearse/srvros.elf test-pro112-rehearse test-air61-rehearse`.
+Use `SRVROS_PRO112_REHEARSE=1 tools/trial qualify retina --uuid 0e535900`.
+Verify the exact private ELF, `srvros.vtd-window=pro112-read-only` and
+`srvros.pro112-rehearse=once`. Boot once with only the internal panel,
+AC and the log USB connected. Photograph a halt and power off without
+retrying. A controlled refusal can return normally.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Require two matching
+graphics DRHD samples, write-back RAM and uncached MMIO, one BCS
+disable, three slot comparisons covering 6,146 words each, two posted
+invalidations, 5,175 binds and 5,175 reverse restores. Both full-table
+comparisons must match the initial two-pass census. The longer wake
+budget (200 ms) applies only to this image. Verify withdrawal and
+19 retired mappings. The RAM journal rollback and pattern scrub leave
+the physical pages reserved until reset. A posting read is insufficient
+evidence to recycle those pages. No scanout or GPU access to the new
+surface is requested.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

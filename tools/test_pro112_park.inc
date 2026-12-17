@@ -6,12 +6,17 @@ static enum injection problem;
 static unsigned requests,disables;
 bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==0x1000; }
 bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
+#ifdef SRVROS_PRO112_REHEARSE
+    assert(bits==39 && writable==(va>=WAKE112_VA && pa!=page_pa(index_of(root,va)) &&
+           wake_writable112((va-WAKE112_VA)/4096)));
+#else
     assert(bits==39 && writable==(va==WAKE112_VA || va==WAKE112_VA+6*4096));
+#endif
     return slot[index_of(root,va)]==pa &&
            !(problem==WRONG_MAP && requests && va==WAKE112_VA+6*4096);
 }
 bool pro112_wake_cache(uint64_t root,const unsigned *offsets,unsigned count) {
-    assert(root==0x1000 && ((offsets==pages && count==14) || (offsets==wake_pages112 && count==10)));
+    assert(root==0x1000 && ((offsets==pages && count==14) || (offsets==wake_pages112 && count==COUNT(wake_pages112))));
     return true;
 }
 void pro112_test_wake_store(uint32_t value) {
@@ -52,6 +57,9 @@ static void reset_park(void) {
     wake_used112=false;
     bad_reg=disables=requests=park_attempts=fail_unmap=0;
 }
+#ifdef SRVROS_PRO112_REHEARSE
+#include "test_pro112_rehearse.inc"
+#else
 static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
@@ -99,3 +107,4 @@ static void wake_test112(void) {
     wake_fixture=false;
     entries[0]=&region;
 }
+#endif

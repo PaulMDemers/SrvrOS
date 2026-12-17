@@ -115,8 +115,40 @@ void pro112_hold_check(bool periodic) {
         periodic ? "periodic" : "launch",base,n,(uint64_t)enabled,(uint64_t)ok,total);
 }
 
+#ifdef SRVROS_PRO112_REHEARSE
+/* Posting an invalidation does not prove that stale translations have
+ * retired. Once admitted, keep the entire PMM reservation until reset. */
+static bool retain112,finished112;
+bool pro112_pinned(uint64_t base,uint64_t generation) {
+    uint64_t flags=irq_save();
+    bool valid=desktop_ticket.base==base && desktop_ticket.generation==generation &&
+        !shadow_mode && !failed_sample && pattern_written && display_intact();
+    irq_restore(flags);
+    return valid;
+}
+bool pro112_pin_flush(uint64_t base,uint64_t generation) {
+    if (retain112 || !pro112_pinned(base,generation) || !pattern_mapping(base)) return false;
+    const uint64_t *p=pmm_phys_to_virt(base);
+    if (pattern_compare(p,false)!=PATTERN_WORDS) return false;
+#ifndef SRVROS_PMM_HOST_TEST
+    for (unsigned i=0;i<PATTERN_WORDS;i+=8)
+        __asm__ volatile("clflush (%0)"::"r"(p+i):"memory");
+    __asm__ volatile("mfence":::"memory");
+#endif
+    retain112=true;
+    return pro112_pinned(base,generation);
+}
+#endif
+
 bool pro112_hold_finish(bool returned) {
     uint64_t flags=irq_save();
+#ifdef SRVROS_PRO112_REHEARSE
+    if (finished112) {
+        bool ok=retain112 && display_intact() && !failed_sample;
+        irq_restore(flags);
+        return ok;
+    }
+#endif
     uint64_t base=desktop_ticket.base;
     if (!base) {
         bool idle=!display_hold.base;
@@ -133,6 +165,15 @@ bool pro112_hold_finish(bool returned) {
     flags=irq_save();
     uint64_t before=free_count,reserved=tag_counts[PMM_FRAME_RESERVED];
     bool intact=display_intact() && !failed_sample;
+#ifdef SRVROS_PRO112_REHEARSE
+    if (retain112) {
+        finished112=intact && !returned;
+        irq_restore(flags);
+        console_printf("pro112-retain: base=%x pages=%u intact=%u released=0 until_reset=1\n",
+                       base,(uint64_t)DISPLAY_FRAMES,(uint64_t)finished112);
+        return finished112;
+    }
+#endif
     /* Never release a changed range. Preserve it until reboot on failure. */
     bool released=display_release(desktop_ticket);
     if (released) desktop_ticket=(struct display_ticket){0};
