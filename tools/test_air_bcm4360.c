@@ -205,7 +205,15 @@ static void run_service(int expected) {
     assert(reason==expected);
     running_service=false;
 }
+static bool watching;
+static unsigned address_turns;
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *a,uint64_t end) {
+    if(client_mode && lease.admitted && !lease.configured && !lease.worker) {
+        assert(!servicing && !watching && !running_service && !lease.dispatch && end==timer_ticks()+1);
+        simulated_us+=10000;
+        ++address_turns;
+        return true;
+    }
     assert(end==timer_ticks()+1 && net_service && lease.worker && !lease.stopped);
     if(running_service)longjmp(net_sleep,1);
     if(bad_sync() && link_result.data_fault) {
@@ -698,9 +706,9 @@ bool timer_delay_us(uint64_t n) {
             } else assert(regs[MAC_CTL]==(3|BEACON_FILTER) || IS("rxmacdrift"));
             regs[TSF_LOW]+=100;
             if(scan_case()) {
-                simulated_us+=IS("rxscantimeout")?100000:stalled_scan()?16000:100;
+                simulated_us+=IS("rxscantimeout")?100000:stalled_scan()?16000:client_mode?350:100;
                 if(stalled_scan() && radio_result.polls>768)return true;
-                if(radio_result.polls%80)return true;
+                if(radio_result.polls%(client_mode?4u:lease_case()?12u:80u))return true;
             } else if(wrap_case()) {
                 simulated_us+=100;
                 if(radio_result.polls%8)return true;
@@ -902,7 +910,6 @@ static void test_scan_results(uint32_t *data) {
     }
     if(IS("rxscancount"))data[2]=0xffffffff;
 }
-static bool watching;
 static int srv_wifi_snapshot(uint64_t id,struct srv_wifi_snapshot *v) {
     return wifi_service_snapshot(id,v);
 }
@@ -2355,6 +2362,11 @@ int main(int argc,char **argv) {
             assert(!socket_handle && !user_client && !running_service && (!eligible || !eligible(NULL)));
             for(unsigned i=0;i<32;i++)assert(!rejoin.nonce[i] && !rejoin.pmk[i]);
             assert(rejoin.surveyed && home.removed);
+            if(home.connected) {
+                assert(connection_clock.turns>=2 && connection_clock.peak>=2000 && connection_clock.peak<=2350);
+                assert(connection_clock.connected>=connection_clock.address_start+lease.address_us);
+            }
+            if(missing_address() || delayed_address())assert(address_turns);
             if(air_bcm4360_interactive()) {
                 bool ok=PROOF("pairbarleaseclientmanual");
                 assert(model_exit && !client.phase && !client.completed && !client.http_pid);

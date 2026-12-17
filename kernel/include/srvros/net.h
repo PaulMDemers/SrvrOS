@@ -149,8 +149,9 @@ int64_t net_dhcp_request_discover_retry(const struct net_dhcp_retry_guard *guard
  * completion of the preceding DHCP TX with no pending/uncertain transmission.
  * Caller supplies the ORIGINAL absolute window deadline,at most15seconds away.
  * Last clocks and150000 aggregate polls persist across all calls and nested
- * ARP. Each transaction also has finite local time/poll caps. No guarded path
- * waits,yields or delays:only bounded provider polling and CPU relax.
+ * ARP. Each transaction also has finite local time/poll caps. Guarded
+ * polls never sleep. Only the opt-in paced and wireless DHCP policies
+ * may sleep between polls during bootstrap.
  * Failure is terminal for this object and never grants DMA retirement. */
 struct net_bounded_probe_io {
     void *context;
@@ -277,9 +278,10 @@ bool net_bounded_probe_poll(struct net_bounded_probe *probe);
  * 1second/100ticks/10000polls,then terminal refusal. Success leaves only cache. */
 int64_t net_prepare_route_bounded(struct net_bounded_probe *probe,uint32_t remote_ip);
 int64_t net_dhcp_request_bounded(struct net_bounded_probe *probe);
-/* Opt-in connection bootstrap. Retry both Discover and Request with
- * backoff inside ten seconds and the caller's original budget. The
- * provider's retry_ready must cover every preceding transmission. */
+/* A schedulable supervisor may wait one tick between polls after 2 ms
+ * of work. Retry Discover and Request with backoff within ten seconds
+ * and the caller's original deadline. The provider's retry_ready must
+ * cover every preceding transmission. */
 int64_t net_dhcp_request_wireless(struct net_bounded_probe *probe);
 /* Desktop connection only. The nonblocking callback proves the original
  * Request and its transport buffers settled for this exact current epoch. */

@@ -1,6 +1,6 @@
 /* Reuse the independent DHCP wire peer and actual stack/registry host stubs.
  * The historical main remains separate. Unpaced probe paths still refuse
- * waits. The desktop reconnect case explicitly uses the modeled tick wait. */
+ * waits. Desktop and wireless DHCP exercise the modeled tick wait. */
 #define main dhcp_legacy_test_main
 #define SRVROS_DHCP_RETRY_EMBEDDED
 #include "test_net_dhcp_retry.c"
@@ -175,7 +175,7 @@ static void connection_tests(const struct net_device_ops *ops){
    freeze_ticks=freeze_mono=false;
    scenario=radio[i];
    int64_t ip=net_dhcp_request_wireless(bounded);
-   assert(discovers==1);
+   assert(discovers==1 && waits && !bounded_poll_owner && !bounded->busy);
    if(scenario==DROP_FIRST_ACK){
     assert(ip==0x0a00020f && requests==2 && ready_calls==1 && bounded->dhcp_retries==1);
     assert(bounded->dhcp_observation.request_retries==1 && net_bounded_probe_disconnect(bounded));

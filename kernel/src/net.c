@@ -3800,7 +3800,7 @@ static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, enum d
     struct dhcp_bounded_wait wait={.owner=p,.started_us=us,
         .limit_us=wireless?DHCP_WIRELESS_WAIT_US:DHCP_BOUNDED_WAIT_US,
         .allow_nak=wireless || request_settled!=NULL};
-    uint64_t last_send=us,backoff=DHCP_DISCOVER_RETRY_US;
+    uint64_t last_send=us,backoff=DHCP_DISCOVER_RETRY_US,resumed=us;
     if (dhcp_in_progress || dhcp_retry_active) {o->end_reason=NET_DHCP_BUSY;goto done;}
     dhcp_retry_active=dhcp_in_progress=started=true;o->started=1;
     dhcp_bounded=&wait;
@@ -3887,7 +3887,14 @@ static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, enum d
             if (!bounded_probe_check(p)) goto done;
             p->dhcp_retries++;
         }
+        /* The wireless bootstrap runs before the RX worker starts.
+         * Sleep only between complete polls. Recheck the owner, XID and
+         * absolute deadline at the top of the loop on every wake. */
         if (paced) net_wait_tick();
+        else if (wireless && p->last_us-resumed>=2000) {
+            net_wait_tick();
+            resumed=timer_monotonic_us();
+        }
     }
 done:
     if (started) {

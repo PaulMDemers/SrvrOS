@@ -1548,22 +1548,33 @@ static void receive_batch(void *iface) {
             r->refill_target=r->requested;
             if(!start_scan(d,iface))refuse(BAD_QUEUE,0x500+scan->phase);
         }
+        /* Time spent running Home counts toward channel dwell and timer
+         * deadlines. Keep diagnostic runs on their original poll cadence. */
+        bool desktop=scan && bus->scan_turn;
+        uint64_t resumed=live_start,last_timer=live_start,last_query=live_start;
         unsigned idle_polls=0;
         for(unsigned i=0;r->published && !r->refused && i<360000 && (scan || idle_polls<8000);i++) {
-            if(!(i&63)) {
-                if(bus->now()-live_start>=(scan?15000000u:45000000u))break;
+            uint64_t now=desktop?bus->now():0;
+            bool query=scan && (desktop?(!i || now-last_query>=25600):!(i&255));
+            if(query || (desktop?(!i || now-last_timer>=6400):!(i&63))) {
+                last_timer=desktop?now:bus->now();
+                if(last_timer-live_start>=(scan?15000000u:45000000u))break;
                 if((scan || r->rounds>=2) && !service_timers(d))break;
-                if(scan && !(i&255)) {
+                if(query) {
+                    last_query=now;
                     if(!poll_scan(d,iface)) { refuse(BAD_QUEUE,0x500+scan->phase);break; }
                     if(scan->complete)break;
-                    /* Give Home a turn between passive polls, never in a
-                     * guarded call or while a transmit request is live. */
-                    if(bus->scan_turn && !(i&511) && (servicing || firing || r->tx_maps ||
-                       !bus->scan_turn())) {
-                        refuse(BAD_QUEUE,0x510);
-                        break;
-                    }
                 }
+            }
+            /* A 2 ms budget between safe points. Never suspend a guarded
+             * call, a timer callback or a live transmit request. */
+            if(desktop && (!i || bus->now()-resumed>=2000)) {
+                if(servicing || firing || r->tx_maps || !bus->scan_turn()) {
+                    refuse(BAD_QUEUE,0x510);
+                    break;
+                }
+                resumed=bus->now();
+                if(resumed-live_start>=15000000u)break;
             }
             idle_polls++;
             r->polls++;

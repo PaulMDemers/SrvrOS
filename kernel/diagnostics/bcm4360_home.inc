@@ -22,8 +22,25 @@ static bool home_scan_start(void) {
     return true;
 }
 
+/* Timings start at command acceptance, excluding the parked user wait.
+ * Separate initial reattach from gaps between cooperative scan turns. */
+static struct connection_clock {
+    uint64_t start,resumed,attach,peak,survey_end,address_start,connected,turns;
+} connection_clock;
+
+static void home_scan_gap(uint64_t now) {
+    uint64_t gap=now-connection_clock.resumed;
+    if(!connection_clock.turns)connection_clock.attach=gap;
+    else if(gap>connection_clock.peak)connection_clock.peak=gap;
+}
+
 static bool home_scan_turn(void) {
+    if(rejoin.surveyed)home_scan_gap(timer_monotonic_us());
     if(!home.started || !air_bcm4360_home_turn())return false;
+    if(rejoin.surveyed) {
+        ++connection_clock.turns;
+        connection_clock.resumed=timer_monotonic_us();
+    }
     if(epoch>1 || rejoin.surveyed)return home.owner && home.connect && !home.connected;
     if(!home.scanning || home.owner)return false;
     ++home.turns;
@@ -60,8 +77,12 @@ static bool home_wait_connect(uint64_t serial) {
     uint64_t deadline=timer_monotonic_us()+180000000;
     while((air_bcm4360_interactive() || timer_monotonic_us()<deadline) &&
           pci_read_config16(card,4)==(MEM|INTX_OFF)) {
-        if(wifi_service_take(home.owner,&home,&home.command))
-            return home.command.operation==SRV_WIFI_CONNECT && home.command.serial==serial;
+        if(wifi_service_take(home.owner,&home,&home.command)) {
+            if(home.command.operation!=SRV_WIFI_CONNECT || home.command.serial!=serial)return false;
+            uint64_t now=timer_monotonic_us();
+            connection_clock=(struct connection_clock){.start=now,.resumed=now};
+            return true;
+        }
         if(!air_bcm4360_home_turn()) {
             rejoin.ended=rejoin.first;
             break;
@@ -71,6 +92,10 @@ static bool home_wait_connect(uint64_t serial) {
 }
 
 static bool home_prepare_peer(void) {
+    if(rejoin.surveyed) {
+        connection_clock.survey_end=timer_monotonic_us();
+        home_scan_gap(connection_clock.survey_end);
+    }
     if(!prepare_live_peer())return false;
     if(!home.attempted)return true;
     if(epoch>1 || rejoin.surveyed)return home.owner && home.connect && home.command.serial==2*epoch-1 &&
@@ -84,6 +109,7 @@ static bool home_prepare_peer(void) {
 
 static void home_connected(void) {
     home.connected=home.connect && wifi_service_finish(home.owner,&home,&home.command,true);
+    if(home.connected && rejoin.surveyed)connection_clock.connected=timer_monotonic_us();
 }
 
 /* Only a confirmed, successful process exit may ask the controller

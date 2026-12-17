@@ -2800,6 +2800,34 @@ longer than 180 seconds and an idle connection beyond 125 seconds. Both
 must retire the mappings, stop the worker, erase keys and remove the row.
 Only a clean exit should produce a successful result.
 
+### Air BCM4360 responsiveness during Connect
+
+Use the unattended Home proof first. Leave input alone for all three
+connections. Match each `connect_epoch` to the following `address_epoch`
+and lease retirement. The controller starts timing at command acceptance
+and stops at Connected. The initial parked survey and user wait are
+excluded. Compare these values in microseconds.
+
+* `attach_us` includes setup through the first handoff to Home.
+* `survey_us` covers the rest of the two scans, including desktop time.
+  `turns` counts handoffs. `peak_us` records the longest scan work between
+  handoffs, including the last interval before peer preparation.
+* `link_us` runs from peer preparation to DHCP. Add DHCP `elapsed_us` to
+  the three phases. The sum cannot exceed `total_us`, which also covers
+  starting the worker and publishing the result.
+
+For each `air-home-wifi: connecting` record, check the event loop sample
+count, maximum gap and number of gaps over 50 ms. This measures how often
+Home ran from the Connect request until it observed Connected, including
+any time spent sleeping. Verify pointer response separately in interactive
+Home. Keep the existing traffic, file, disconnect and recovery checks.
+
+Run `make test-air72-bcm4360 test-net-bounded-probe`. The client model
+charges 350 us per receive poll and checks for handoffs within one poll
+of the 2 ms budget. Guarded calls can take longer on hardware. Delayed
+and missing DHCP responses must allow other tasks to run between polls
+while retaining the original absolute deadline and retry limits.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

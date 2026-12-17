@@ -3368,6 +3368,10 @@ int main(int argc,char **argv) {
     unsigned lid_cycles=0;
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
+    struct connect_progress {
+        uint64_t previous,peak;
+        unsigned samples,late;
+    } progress[3]={0};
     struct home_wifi_check wifi_check={.directory=home_check?argv[2]:NULL};
     uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+180000000:0;
     bool settings_ready=false;
@@ -3421,6 +3425,16 @@ int main(int argc,char **argv) {
                 s.park_requested=SRV_SCOPE_DESKTOP_LOCK;
             }
         }
+        /* Measure the actual event loop independently of the 50 ms
+         * Settings check. Include the first gap after submitting Connect. */
+        if(home_check && wifi_check.phase==1 && wifi_check.cycles<3) {
+            struct connect_progress *c=&progress[wifi_check.cycles];
+            uint64_t gap=loop_now-c->previous;
+            if(gap>c->peak)c->peak=gap;
+            if(gap>50000)++c->late;
+            ++c->samples;
+            c->previous=loop_now;
+        }
         bool wifi_due=(home_check || (internal_home && !settings_ready)) && !s.exiting && loop_now>=home_next;
         bool visible=false;
         if(wifi_due) {
@@ -3438,6 +3452,8 @@ int main(int argc,char **argv) {
         if(home_check && wifi_due) {
             int result=loop_now>=home_deadline || s.child_errors || (settings_ready && !visible)?
                 -1:settings_ready?home_wifi_check_step(&wifi_check,loop_now):0;
+            if(!result && wifi_check.phase==1 && wifi_check.cycles<3)
+                progress[wifi_check.cycles].previous=loop_now;
             if(!result && !wifi_check.phase && wifi_check.owner) {
                 const char *notice="Wi-Fi ready. Connecting in a moment.";
                 if(strcmp(s.scene.notice,notice)) {
@@ -4939,6 +4955,9 @@ int main(int argc,char **argv) {
             while(srv_wait(wifi_check.http_pid,&status,0)==SRV_ERR_INTR) {}
             failed=1;
         }
+        for(unsigned i=0;i<3;i++)
+            desk_log("air-home-wifi: connecting=%u samples=%u peak_us=%llu over_50ms=%u\n",
+                i+1,progress[i].samples,(unsigned long long)progress[i].peak,progress[i].late);
         desk_log("air-home-wifi: idle_lease_us=%llu\n",(unsigned long long)wifi_check.idle_us);
         desk_log("air-home-wifi: desktop_clients=%u\n",wifi_check.completed);
         if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=5 || wifi_check.cycles!=3 || wifi_check.idle_us<2000000 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
