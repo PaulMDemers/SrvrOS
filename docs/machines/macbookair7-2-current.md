@@ -630,14 +630,19 @@ The three leases retired 19,036, 929 and 847 DMA mappings. The display
 returned after 135 frames, the temporary input was removed and Ubuntu
 recovered wl.
 
-Next let interactive Home use the onboard controller through the ordinary
-Settings client. Keep the unattended proof as a separate way to exercise
-the same controller. Test Home exit during a live connection after GET
-eight, including worker stop, key erasure, DMA retirement and display
-return. Scope covers Air startup and staging, BCM4360 controller, deskd,
-host tests and local return tools. Keep the pins and baseline `4c6372139`.
-Reviewed integration through `63604478e`. Keep the private STA object
-and fixed peer opt-in. No changes to the shared network stack or Edimax.
+At 5c9271b11 the unattended Home run obtained three leases on the first
+attempt, received 1040 of 1040 replies over 58.33 seconds, matched eight
+4096-byte samples and exited connected. The worker stopped, keys cleared
+and display returned after 134 frames. Interactive Settings then connected
+and disconnected once. DHCP took 136726 us without retry. The display
+returned after 725 frames. The operator reported severe lag while connecting.
+
+Next bound radio work between desktop turns during the two fresh surveys
+and give Home time during address acquisition. Measure the gaps in the
+controller and the automated desktop across three connections. Keep the
+peer checks, guarded STA calls and teardown. Scope covers BCM4360, its
+opt-in wireless DHCP mode, deskd, tests and local return tools. No Edimax
+or pin changes. Keep baseline 4c6372139, reviewed through 63604478e.
 
 ## USB hot-plug and removable media
 
