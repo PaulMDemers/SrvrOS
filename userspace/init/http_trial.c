@@ -76,11 +76,3 @@ unsigned trial_http_get(uint32_t ip, void (*during)(void *), void *context) {
     unsigned result = http_result((int)fd, start + HTTP_WAIT_US, during, context);
     return srv_close((int)fd) == 0 ? result : 0;
 }
-
-/* Separate Home client. Success requires an actual DNS result, HTTP
- * 200 with body bytes, remote EOF and a successful descriptor close. */
-int air_home_http_main(void) {
-    uint32_t ip=0;
-    if(srv_net_dns("example.com",&ip) || !ip)return 2;
-    return trial_http_get(ip,NULL,NULL)==200?0:3;
-}

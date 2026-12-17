@@ -533,13 +533,23 @@ draws, ten connected draws and zero client errors. No trackpad reports
 were recorded. The display restored after 31 frames and Ubuntu recovered
 wl and verified input removal.
 
-Next verify [userspace traffic](../testing.md#air-bcm4360-userspace-client)
-in both generations. Scope includes the private provider, Home supervisor,
-init HTTP client, DNS routing, host peer and return checks. The public
-resolver now sends off-link queries via the router. Keep the companion
-pins above and the tested OS baseline `4c6372139`. Review shared changes
-through `3ecd8488b` before merging. Ordinary Home still needs a persistent
-owner, reusable DMA storage and general traffic support.
+Release `5cb1f85fce7043ff` from `c3d88554f` passed
+[userspace traffic](../testing.md#air-bcm4360-userspace-client) in both
+generations. Each client resolved example.com, saw HTTP 200, read body
+data through EOF and closed its socket. The worker delivered six packets
+per cycle. Both cycles released all 11 protected sends. On reconnect a
+sealed send queued behind its predecessor. No receive frames dropped
+in that cycle. The driver retired 1,752 mappings on the first disconnect
+and 1,848 on the second. Settings drew 22 scanning frames and ten
+connected frames without trackpad input. The display restored after
+31 frames. Ubuntu recovered wl and confirmed input removal.
+
+Next verify [sustained application traffic and file operations](../testing.md#air-bcm4360-sustained-application-traffic)
+through the IPv4 and ARP provider. The test still uses two bounded radio
+lifetimes, a fixed peer and a private STA object. Ordinary Home needs a
+persistent owner and reusable DMA storage. Keep the companion pins above
+and the tested OS baseline `4c6372139`. Review shared changes through
+`3ecd8488b` before merging.
 
 ## USB hot-plug and removable media
 

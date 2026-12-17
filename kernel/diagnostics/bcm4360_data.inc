@@ -24,9 +24,7 @@ static bool data_template(const uint8_t *f,unsigned n) {
     if(m[0]!=f[0] || m[1]!=0x41 || osl_memcmp(m+4,f+4,12) ||
        (h==26 && link16(m+24)!=l->m2_tid) || m[h]!=l->data_tx+1 || m[h+3]!=0x20)return false;
     if(osl_memcmp(m+16,a->destination,6))return false;
-    if(n!=h+STA_LEASE_BODY && n!=h+STA_ARP_BODY) {
-        if(m[16]&1)return false;
-    } else for(unsigned i=16;i<22;i++)if(m[i]!=255)return false;
+    if(m[16]&1)for(unsigned i=16;i<22;i++)if(m[i]!=255)return false;
     for(unsigned i=1;i<8;i++)if(i!=3 && m[h+i])return false;
     return true;
 }

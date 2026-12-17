@@ -509,10 +509,7 @@ static void validate_transfer(bool first) {
                             l->data_rx<=l->protected_rx && l->data_peak<=STA_DATA_RX &&
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
                             (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid)) &&
-                            lease.offer && lease.ack && lease.arp==1 && lease.resolved && lease.queries &&
-                            lease.http_resolved && lease.http_arp==!lease.gateway && lease.syn==1 &&
-                            lease.acks>=2 && lease.get==1 && lease.tcp_rx>=2 &&
-                            lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
+                            lease.offer && lease.ack && lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
                             lease.turns>=lease.packets && lease_transfer_valid(l);
                         phase=passed?"home-complete":home.connected?"home-incomplete":lease.worker?"worker-incomplete":
                             lease.answer?"handoff-incomplete":

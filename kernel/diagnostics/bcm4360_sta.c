@@ -32,7 +32,7 @@ static struct sta_result *result;
 static unsigned used,window;
 static void *controller;
 static bool starting,stopping,servicing,firing;
-enum { SAMPLE_LIMIT=8, POSTED=256, MAX_SLOTS=2048, MAX_CONSUMED=MAX_SLOTS+POSTED };
+enum { SAMPLE_LIMIT=8, POSTED=256, MAX_SLOTS=2048, MAX_CONSUMED=16384 };
 static unsigned posted_rx[POSTED];
 static uint8_t saved_rx[SAMPLE_LIMIT][2048] __attribute__((aligned(16)));
 enum { MAX_RINGS=32, MAX_BUFFERS=512 };

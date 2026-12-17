@@ -331,29 +331,40 @@ static void link_device(uint32_t *regs) {
         const uint8_t *tx=memory+(tx_mapping-PA_BASE)+128;
         assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]==attempt+1);
         bool routed=PROOF("pairbarleasegateway") || (client_mode && epoch==1);
-        if(client_mode && route.client) {
+        if(client_mode && attempt>=(routed?4u:5u) && !PROOF("pairbarleaseclientdns")) {
             /* The first resolver is off-link and shares the HTTP router.
              * Generation two uses a local resolver and a separate ARP. */
-            assert(lease.gateway==routed && lease.http_arp==!routed);
             attempt+=routed;
+            unsigned flow=(attempt-5)/6;
+            assert(flow<(epoch==1?7u:1u));
+            attempt-=flow*6;
+            const uint8_t *synack[]={WIRE(user_synack),
+                lease_user_1_synack,lease_user_2_synack,lease_user_3_synack,
+                lease_user_4_synack,lease_user_5_synack,lease_user_6_synack};
+            const uint8_t *body[]={WIRE(user_body),
+                lease_user_1_body,lease_user_2_body,lease_user_3_body,
+                lease_user_4_body,lease_user_5_body,lease_user_6_body};
+            const uint8_t *body_ack[]={WIRE(user_body_ack),
+                lease_user_1_body_ack,lease_user_2_body_ack,lease_user_3_body_ack,
+                lease_user_4_body_ack,lease_user_5_body_ack,lease_user_6_body_ack};
             bool empty=PROOF("pairbarleaseclientempty");
             if(attempt==5) {
                 length=sizeof lease_user_synack;
-                memcpy(f,WIRE(user_synack),length);
+                memcpy(f,synack[flow],length);
             } else if(attempt==7) {
                 assert(l->data_length==146);
                 length=empty?sizeof lease_user_empty:sizeof lease_user_body;
-                memcpy(f,empty?WIRE(user_empty):WIRE(user_body),length);
+                memcpy(f,empty?lease_user_empty:body[flow],length);
             } else if(attempt==10) {
                 assert(lease.fin && l->data_length==90);
                 length=sizeof lease_user_body_ack;
-                memcpy(f,empty?WIRE(user_empty_ack):WIRE(user_body_ack),length);
+                memcpy(f,empty?lease_user_empty_ack:body_ack[flow],length);
             } else {
                 assert(attempt<10 && l->data_length==90);
                 regs[MAC_IRQ]=regs[0x12c/4]=0x80;
                 return;
             }
-        } else if(route.http_ip || lease.http_arp) {
+        } else if(route.http_ip || lease.http_arp || (client_mode && !routed && attempt==4)) {
             unsigned flow=series.completed;
             bool rejected=PROOF("pairbarleasehttpbad") || (flow==1 && PROOF("pairbarleaseseriesbad"));
             assert(flow<3);
@@ -810,6 +821,7 @@ bool air_bcm4360_home_start(void) {
     assert(lease_case() && !(cfg[1]&MASTER) && !watching && !servicing);
     assert(!user_roots && dma_owner.root==1 && maps==PAGES);
     user_roots=true;
+    client.sustained=client_mode;
     assert(!vmm_diagnostic_sole_kernel_root(dma_owner.root));
     assert(!home_wifi_check_step(&client,simulated_us) && !client.phase);
     return true;
@@ -876,11 +888,24 @@ long srv_close(int fd) {
     socket_handle=0;
     return status;
 }
-bool air_bcm4360_home_http(void) {
+bool air_bcm4360_home_http(unsigned cycle) {
     assert(!running_service && lease.worker && home.connected && !lease.stopped && !watching);
     if(PROOF("pairbarleaseclientstart"))return false;
     user_client=true;
-    int status=air_home_http_main();
+    assert(cycle==epoch && !home_wifi_check_step(&client,simulated_us));
+    uint32_t ip=0;
+    int status=srv_net_dns("example.com",&ip);
+    uint64_t start=simulated_us;
+    for(unsigned i=0;!status && i<(cycle==1?7u:1u);i++) {
+        while(simulated_us<start+i*5000000u)srv_sleep_ticks(1);
+        status=trial_http_get(ip,NULL,NULL)!=200;
+        struct srv_net_status_info info;
+        for(unsigned turn=0;;turn++) {
+            assert(turn<200 && !net_status_info(&info));
+            if(!info.tcp_connection_count)break;
+            srv_sleep_ticks(1);
+        }
+    }
     user_client=false;
     return !status;
 }
@@ -1874,9 +1899,44 @@ static void test_join_wire(void) {
     scan.policy_restored=true;scan.allowed[161]=false;assert(!build_join(0,&join,false));
     assert(!wpa2_hs_peer_valid(NULL));
 }
+static void desktop_boundaries(void) {
+    uint8_t frame[NET_DEVICE_FRAME_MAX]={0};
+    frame[12]=8;frame[14]=0x45;frame[16]=5;frame[17]=220;
+    assert(lease_ethernet(frame,sizeof frame,true) && !lease_ethernet(frame,sizeof frame-1,true));
+    assert(!lease_ethernet(frame,sizeof frame+1,true));
+    frame[16]=0;frame[17]=20;
+    assert(lease_ethernet(frame,34,true) && !lease_ethernet(frame,33,true));
+    frame[14]=0x46;
+    assert(!lease_ethernet(frame,38,true));
+    frame[14]=0x45;frame[0]=2;
+    assert(!lease_ethernet(frame,34,false));
+    frame[0]=1;
+    assert(!lease_ethernet(frame,34,true));
+    memset(frame,255,6);
+    assert(lease_ethernet(frame,34,false));
+    frame[6]=1;
+    assert(!lease_ethernet(frame,34,false));
+    frame[6]=0;frame[13]=1;
+    assert(!lease_ethernet(frame,34,true));
+    frame[13]=6;
+    assert(!lease_ethernet(frame,34,true) && !lease_ethernet(frame,42,true));
+    assert(!sta_data_body(43) && sta_data_body(44) && sta_data_body(1524) && !sta_data_body(1525));
+    struct sta_result r={.initial_index=0x8000,.ring_slots=1024,.staged=POSTED};
+    result=&r;
+    for(unsigned i=0;i<MAX_CONSUMED;i++) {
+        unsigned done;
+        r.consumed=r.completed=r.refilled=i;
+        assert(reader_count(0x20008000+16*((i+1)%1024),&done) && done==i+1);
+        assert(!reader_count(0x20008000+16*((i+1023)%1024),&done));
+        assert(!reader_count(0x20008000+16*((i+POSTED+1)%1024),&done));
+    }
+    result=NULL;
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);scenario=argv[1];
     if(IS("homewidth")) {
+        desktop_boundaries();
         for(unsigned v=0;v<65536;v++)
             assert(sta_home_width(v)==(v==0xd0a1?20u:v==0xd99f?40u:v==0xe39b?80u:0u));
         assert(!sta_home_width(0xffffe39b));
@@ -1945,7 +2005,7 @@ int main(int argc,char **argv) {
                 assert(lease.stopped && lease.queued && lease.fin==1 && !lease.reset && lease.packets==6);
             } else {
                 assert(!passed && !rejoin.first && !lease.client && grants==1);
-                if(PROOF("pairbarleaseclientempty"))assert(lease.get && lease.tcp_rx>=2);
+                if(PROOF("pairbarleaseclientempty"))assert(lease.syn && lease.frames_rx>=4);
                 else assert(!lease.syn);
             }
             printf("PASS BCM4360 %s\n",scenario);

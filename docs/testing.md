@@ -2474,6 +2474,36 @@ and checks refusal of missing body data, invalid DNS ciphertext and a
 failed client start. Q35 verifies board refusal and boot recovery. Only
 a physical return verifies the client process and radio together.
 
+#### Air BCM4360 sustained application traffic
+
+The `ethernet_tx` build retains the two Home cycles and the DHCP
+bootstrap. Once configured, the worker accepts station IPv4 and ARP
+frames through the normal stack with a 1,500-byte MTU. The local station
+address, link generation, CCMP checks and DMA release rules still apply.
+The application selects the remote server and checks the response. The
+radio counts outgoing SYN and FIN flags for the trial report. Each radio
+lifetime allows up to 128 protected sends and 16,384 consumed RX buffers.
+
+Allow 110 seconds with AC and the workspace drive connected. Leave Home
+untouched. The first client schedules seven GETs five seconds apart.
+After each request and before the first read it exclusively creates,
+writes, closes, reopens and verifies a 4 KiB file under the current
+workspace log directory. After disconnect and reconnect the second
+client verifies one more transfer and file. The client waits for each
+TCP slot to retire. Require two successful client exits, ordered
+`file_cycle` counts of seven and one, a first span of at least 30 seconds
+and independent verification of `bcm4360-1.bin` through `bcm4360-8.bin`
+after remount. Byte offset i in sample k is
+`(i * 31 + (i >> 8) + k * 17) & 255`. No file contains network data.
+
+Check `first_client` for release and key cleanup. On reconnect reconcile
+`ethernet_tx` with protected sends minus DHCP, RX with worker packets and
+the delivered count minus two DHCP responses. Require both disconnects,
+a stopped worker and display restoration. Run the preceding client tests
+and `make test-air-home-wifi`. The synthetic peer exercises all eight
+ports, while the file harness tests failures and invalid destinations.
+Only a hardware return can confirm radio and storage progress together.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

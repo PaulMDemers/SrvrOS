@@ -11,12 +11,12 @@
 
 static unsigned fault,attempts,connects,disconnects,owner,state,requests;
 static long now;
-static bool surprise,live,sent,received,wrote,reopened;
+static bool internal,surprise,live,sent,received,wrote,reopened;
 static unsigned char file[4096];
 
 static int test_open(const char *name,int flags,...) {
     char path[128];
-    snprintf(path,sizeof path,"/work/srvros-work/Logs/session-0123456789abcdef-00/edimax-%u.bin",requests);
+    snprintf(path,sizeof path,"/work/srvros-work/Logs/session-0123456789abcdef-00/%s-%u.bin",internal?"bcm4360":"edimax",requests);
     assert(!strcmp(path,name) && live && sent && !received);
     if(flags==O_RDONLY){assert(wrote);reopened=true;}
     else assert(flags==(O_WRONLY|O_CREAT|O_EXCL) && !wrote);
@@ -65,9 +65,9 @@ long srv_wifi_disconnect(const struct srv_wifi_select *req){
     assert(!live && req->index==SRV_WIFI_NONE && req->owner==owner && requests==6+owner);
     disconnects++;state=SRV_WIFI_CLOSED;return SRV_WIFI_OK;
 }
-long srv_net_dns(const char *host,uint32_t *ip){assert(!strcmp(host,"example.com"));*ip=1;return 0;}
+long srv_net_dns(const char *host,uint32_t *ip){assert(!strcmp(host,"example.com"));*ip=fault==11?0xc0a80101:0xc0000201;return 0;}
 long srv_net_connect(uint32_t ip,uint16_t port,uint64_t flags){
-    assert(ip==1 && port==80 && flags==SRV_FD_NONBLOCK && !live && state==SRV_WIFI_CONNECTED);
+    assert(ip==0xc0000201 && port==80 && flags==SRV_FD_NONBLOCK && !live && state==SRV_WIFI_CONNECTED);
     live=true;sent=received=wrote=reopened=false;requests++;return 11;
 }
 long srv_net_error(int fd){assert(fd==11 && live);return SRV_NETERR_NONE;}
@@ -102,5 +102,16 @@ int main(void){
     surprise=true;owner=1;requests=7;now=1;fault=state=attempts=connects=disconnects=0;
     assert(!air_edimax_replug_main("/work/srvros-work/Logs/session-0123456789abcdef-00",true));
     assert(connects==1 && disconnects==1 && requests==8 && !live);
+    internal=true;
+    const char *dir="/work/srvros-work/Logs/session-0123456789abcdef-00";
+    assert(air_home_http_main(dir,3)==2 && air_home_http_main("../other",1)==2);
+    for(fault=0;fault<=11;fault++) {
+        if(fault==6 || fault==7)continue;
+        state=SRV_WIFI_CONNECTED;requests=0;now=1;
+        assert(air_home_http_main(dir,1)==(fault?3:0));
+        if(fault==11)assert(!requests);
+        if(!fault)assert(now>=30000001 && !air_home_http_main(dir,2) && requests==8);
+        assert(!live);
+    }
     puts("PASS Air HTTP pacing, in-flight file verification, replacement, stale owner, HTTP, file and TCP failure paths");
 }

@@ -39,7 +39,7 @@ static void home_scan_end(void) {
 
 static bool home_request(unsigned operation,unsigned timeout_us) {
     uint64_t deadline=timer_monotonic_us()+timeout_us;
-    for(unsigned turns=0;turns<500 && timer_monotonic_us()<deadline;turns++) {
+    for(unsigned turns=0;turns<800 && timer_monotonic_us()<deadline;turns++) {
         if(wifi_service_take(home.owner,&home,&home.command))
             return home.command.operation==operation;
         if(!air_bcm4360_home_turn())break;

@@ -4,6 +4,7 @@ struct home_wifi_check {
     uint64_t owner,generation,connected_at,scanning,previous_packets;
     unsigned scan_samples,cycles;
     unsigned phase;
+    bool sustained;
 };
 
 static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
@@ -67,7 +68,7 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         c->phase=2;
     }
     /* Allow the HTTP client to close and the worker to retire its TCP slot. */
-    if(now-c->connected_at<5000000 || net.rx_worker_packets<c->previous_packets ||
+    if(now-c->connected_at<(c->sustained && !c->cycles?32000000u:5000000u) || net.rx_worker_packets<c->previous_packets ||
        net.rx_worker_packets-c->previous_packets<5 || net.tcp_connection_count)return 0;
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;

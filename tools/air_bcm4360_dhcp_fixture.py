@@ -151,15 +151,18 @@ def http(again=False):
 
 
 def user_http():
-    # One ordinary socket per lease. The peer includes data and FIN on
-    # the same segment, then acknowledges the application's FIN.
-    for again in (False, True):
-        prefix = 'again_user_' if again else 'user_'
-        peer, client = 75319, 0x6372c000+again
+    # Seven sockets on one lease, then a fresh association and socket.
+    for index in range(8):
+        again = index == 7
+        prefix = 'again_user_' if again else 'user_' + (f'{index}_' if index else '')
+        peer, client = 75319, 0x6372c000+index
         def reply(pn, flags, seq, ack, data=b''):
-            return tcp(False, pn, flags, seq, ack, data, again=again, flow=-2*again)
+            return tcp(False, pn+(0 if again else 3*index), flags, seq, ack, data,
+                       again=again, flow=index-3*again)
         yield prefix+'synack', reply(17, 18, peer, client+1)
         for name, payload in [('body', b'ok'), ('empty', b'')]:
+            if index and name == 'empty':
+                continue
             response = b'HTTP/1.0 200 OK\r\nContent-Length: %d\r\n\r\n'%len(payload)+payload
             yield prefix+name, reply(18, 25, peer+1, client+57, response)
             yield prefix+name+'_ack', reply(19, 16, peer+2+len(response), client+58)

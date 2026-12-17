@@ -16,15 +16,14 @@ static inline unsigned sta_tid_queue(unsigned tid) {
     static const uint8_t fifo[8]={1,0,0,1,2,2,3,3};
     return tid<8?fifo[tid]:4;
 }
-enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_HTTP_TX_MAX=1+3*12,
-       STA_LINK_MAX=23+STA_HTTP_TX_MAX+STA_RX_BA_MAX, STA_BAR_BYTES=128+16+4 };
+enum { STA_RX_BA_MAX=4, STA_RX_BA_BYTES=128+33, STA_HTTP_TX_MAX=1+3*12, STA_LEASE_TX_MAX=128,
+       STA_LINK_MAX=16+STA_LEASE_TX_MAX+STA_RX_BA_MAX, STA_BAR_BYTES=128+16+4 };
 /* One directed exchange. Only public wire messages cross this boundary.
  * The password, PMK, PTK and unwrapped keys never enter the STA arena. */
-enum { STA_LEASE_PLAIN=336, STA_LEASE_BODY=STA_LEASE_PLAIN+16, STA_ARP_BODY=36+16, STA_DNS_BODY=65+16, STA_LEASE_TX_MAX=7+STA_HTTP_TX_MAX,
-       STA_TCP_BODY=8+20+20+16, STA_GET_BYTES=56 };
+enum { STA_LEASE_PLAIN=336, STA_DATA_BODY_MAX=1500+8+16, STA_GET_BYTES=56 };
 static inline bool sta_data_body(unsigned n) {
-    return n==STA_LEASE_BODY || n==STA_ARP_BODY || n==STA_DNS_BODY ||
-        n==STA_TCP_BODY || n==STA_TCP_BODY+4 || n==STA_TCP_BODY+STA_GET_BYTES;
+    /* LLC/SNAP, IPv4 header or ARP, and CCMP header plus tag. */
+    return n>=8+20+16 && n<=STA_DATA_BODY_MAX;
 }
 enum { STA_DATA_RX=16 };
 struct sta_ciphertext {
@@ -35,7 +34,7 @@ struct sta_data {
     bool (*pump)(void);
     unsigned tx_size;
     uint8_t destination[6];
-    uint8_t tx[26+STA_LEASE_BODY];
+    uint8_t tx[26+STA_DATA_BODY_MAX];
     unsigned head;
     struct sta_ciphertext rx[STA_DATA_RX];
 };
@@ -186,7 +185,7 @@ bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
 bool air_bcm4360_home_start(void);
 bool air_bcm4360_home_turn(void);
-bool air_bcm4360_home_http(void);
+bool air_bcm4360_home_http(unsigned cycle);
 bool air_bcm4360_home_stop(void);
 bool air_bcm4360_probe(void);
 void air_bcm4360_prepare(enum sta_mode mode);
