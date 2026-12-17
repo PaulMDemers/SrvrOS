@@ -62,7 +62,8 @@ struct volume {
     bool recover,revokes,journal_data,wide_tags;
     unsigned csum_version,csum_seed;
     unsigned sequence,outstanding,cursor,ring_end;
-    bool fast_commit,fc_active,fc_only;
+    bool fast_commit,fc_active,fc_only,fc_promote,fc_capture;
+    unsigned fc_start,fc_space;
     struct inode *journal;
     struct ext_log *log;
     bool pending,before;
@@ -517,7 +518,7 @@ static void release(const struct vfs_node *node,const uint8_t *data) {
 #include "ext2_write.inc"
 
 #include "ext_orphans.inc"
-#include "ext4_fast_commit.inc"
+
 
 static void free_groups(struct volume *v) {
     if(!v->group) return;
@@ -538,6 +539,8 @@ static void discard(struct volume *v) {
     if(v->claim) (void)block_claim_release(v->claim);
     *v=(struct volume){0};
 }
+#include "ext4_fast_commit.inc"
+
 static bool publish(struct volume *v) {
     for(uint64_t i=0;i<vfs_count();i++) {
         const struct vfs_node *node=vfs_node_at(i);
@@ -546,7 +549,10 @@ static bool publish(struct volume *v) {
     }
     if(!vfs_reserve_nodes(v->nodes)) return false;
     if(v->pending) {
-        if(v->writable && !(uses_jbd(v)?jbd_checkpoint(v):journal_apply(v))) return false;
+        if(v->fc_promote) {
+            for(unsigned i=0;i<v->log->count;i++) v->log->pages[i].dirty=true;
+            if(!jbd_commit(v,false)) return false;
+        } else if(v->writable && !(uses_jbd(v)?jbd_checkpoint(v):journal_apply(v))) return false;
         console_printf("%s: %s journal=%s\n",v->ext4?"ext4":v->ext3?"ext3":"ext2",v->path,v->writable?"replayed":"pending-read-only");
     }
     if(!cleanup_orphans(v)) return false;

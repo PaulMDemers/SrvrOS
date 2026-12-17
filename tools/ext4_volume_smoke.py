@@ -15,6 +15,7 @@ from test_ext4 import clean, debugfs, fragmented
 from test_ext4_links import indexed
 from test_ext_orphans import chain, detach
 from test_ext_recovery import fast_image
+from test_ext4_fast import fixture as fast_operations, verify as verify_operations
 
 
 def main():
@@ -124,6 +125,22 @@ def main():
         clean(disk)
         assert b"0604" in debugfs(disk, "stat /nested/link")
         print("ext4 guest full and fast commit replay, writes and remount PASS", flush=True)
+
+        disk.unlink()
+        fast_operations(Path(tmp)/"operations", disk, 1024)
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount usb0 /vol", "mount: failed"),
+            ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("cat /vol/box/moved", b"created\r\n"),
+            ("cat /vol/nested/alias", b"hello\r\n"),
+            ("write /vol/box/extra durable", "write: /vol/box/extra 7 bytes"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/box/extra", b"durable\r\n"),
+            ("unmount /vol", b""),
+        ], out/"fast-operations.log")
+        verify_operations(disk, 1024)
+        print("ext4 guest fast commit mappings and directory updates PASS", flush=True)
 
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)

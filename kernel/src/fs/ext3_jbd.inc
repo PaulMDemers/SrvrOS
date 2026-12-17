@@ -152,7 +152,7 @@ static bool jbd_commit(struct volume *v,bool staging) {
     uint8_t *desc=j->entries,*buf=j->scratch;
     if(staging && (v->outstanding || j->revoked_count || !j->count ||
                    j->count>JBD_STAGE_BLOCKS)) return false;
-    unsigned start=v->outstanding?v->cursor:1,pos=start;
+    unsigned start=v->fc_promote?v->fc_start:v->outstanding?v->cursor:1,pos=start;
     unsigned tag=jbd_tag_size(v),end=jbd_end(v),sum=~0u;
     unsigned per=(end-12-16)/tag,dirty=0;
     for(unsigned i=0;i<j->count;i++) if(j->pages[i].dirty) dirty++;
@@ -160,6 +160,7 @@ static bool jbd_commit(struct volume *v,bool staging) {
      * marker before writing anything. An append cannot wrap over its tail. */
     unsigned needed=dirty+(dirty+per-1)/per+(j->revoked_count!=0)+2;
     if(!dirty || !j->pages[0].dirty || start+needed>v->ring_end) return false;
+    if(v->fc_promote && (staging || v->outstanding || needed>v->fc_space)) return false;
 
     /* Retain the first descriptor for publication. Stream each subsequent
      * descriptor through scratch. The v1 sum follows descriptor/image order. */
@@ -231,12 +232,19 @@ static bool jbd_commit(struct volume *v,bool staging) {
     if(v->outstanding) {
         big32(desc,JBD_MAGIC);big32(desc+4,1);big32(desc+8,v->sequence);
         if(!jbd_write(v,start,desc) || !barrier(v)) return false;
-    } else if(!recovery_flag(v,true) || !jbd_tail(v,1)) return false;
+    } else if(!v->fc_promote && (!recovery_flag(v,true) || !jbd_tail(v,1))) return false;
     jbd_header(v,buf,2);
     if(v->csum_version==1) {
         buf[12]=1;buf[13]=4;big32(buf+16,sum);
     } else jbd_control_crc(v,buf,true);
     if(!jbd_write(v,pos,buf) || !barrier(v)) return false;
+    /* Keep both original logs authoritative until every replacement image
+     * and the commit are durable. Switch start, sequence and the FC flag
+     * in the same journal superblock sector before writing home blocks. */
+    if(v->fc_promote) {
+        if(!jbd_tail(v,start)) return false;
+        v->fc_promote=false;
+    }
     v->cursor=pos+1;v->outstanding++;v->sequence++;
     if(!v->ext4 && !staging && v->revokes && v->outstanding<8 && j->count<JBD_BATCH) return true;
     return jbd_checkpoint(v);
@@ -403,6 +411,15 @@ static bool jbd_scan(struct volume *v,unsigned start) {
     s->pos=start;s->left=v->ring_end-1;
     if(s->left>JBD_SCAN_LIMIT) s->left=JBD_SCAN_LIMIT;
     bool ok=jbd_prefix(v,s);
+    if(ok && v->fc_active) {
+        /* s->pos follows the terminator. Never overwrite it or any part
+         * of the scanned prefix, including when the ring wraps. */
+        v->fc_start=s->pos;
+        v->fc_space=(s->pos<=start?start:v->ring_end)-s->pos;
+        if(s->pos>start && start-1>v->fc_space) {
+            v->fc_start=1;v->fc_space=start-1;
+        }
+    }
     for(unsigned i=0;ok && i<s->count;i++) {
         struct jbd_target *t=s->targets+i;
         if(!t->image) continue;
