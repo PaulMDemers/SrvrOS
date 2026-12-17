@@ -1350,6 +1350,17 @@ exFAT clean, Ubuntu default, firmware order 0000,0080, no pending
 one-shot. Next test both bindings off-screen with full cache coverage,
 guarded readback and reverse restoration before attempting motion.
 
+### Pro11,2 off-screen dual binding
+
+#616 from `6fa1ef0cf`. Reviewed main `ad5ab33b4` (volume writes).
+No pin changes. Dedicated one-shot kernel only. Extend the verified
+pair layout to the temporary GGTT transaction. Cover both physical
+spans with WB checks, pin through reset, disable the idle blitter once
+and restore mappings in reverse order. Preserve both tails, outer
+neighbors and the active firmware plane. Keep the RAM-only image
+separate. Test partial failures and both VM cases before a native
+trial. Halt on uncertain handback. No motion or desktop in this step.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
