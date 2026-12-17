@@ -54,6 +54,35 @@ static bool desk_checkpoint(void) {
 
 #ifdef SRVROS_AIR61_HOME_IDLE
 #include "haswell_home_idle.inc"
+/* Serialized by the display broker. Record only successful slow backend
+ * calls, never the handback. Emit after retirement, outside the flip path.
+ * Each span includes any scheduling or interrupts inside it. */
+enum { DESK_PHASE_LIMIT=256 };
+struct desk_phase {uint64_t seq,start,prepared,serviced,flipped,checked,end;};
+static struct desk_phase phase_now,phase_rows[DESK_PHASE_LIMIT];
+static uint64_t phase_count,phase_invalid;
+static void phase_finish(void) {
+ struct desk_phase *p=&phase_now;
+ p->end=timer_monotonic_us();
+ if(!p->start || p->start>p->prepared || p->prepared>p->serviced ||
+    p->serviced>p->flipped || p->flipped>p->checked || p->checked>p->end) {
+  phase_invalid++;return;
+ }
+ if(p->end-p->start<=20000)return;
+ if(phase_count<DESK_PHASE_LIMIT)phase_rows[phase_count]=*p;
+ phase_count++;
+}
+static void phase_report(void) {
+ uint64_t kept=phase_count<DESK_PHASE_LIMIT?phase_count:DESK_PHASE_LIMIT;
+ console_printf("hsw-phases: v=1 over_20ms=%u dropped=%u invalid=%u\n",
+                phase_count,phase_count-kept,phase_invalid);
+ for(uint64_t i=0;i<kept;i++) {
+  const struct desk_phase *p=&phase_rows[i];
+  console_printf("hsw-phase: v1 %u %u %u %u %u %u %u\n",p->seq,p->start,
+    p->prepared-p->start,p->serviced-p->prepared,p->flipped-p->serviced,
+    p->checked-p->flipped,p->end-p->checked);
+ }
+}
 #endif
 static bool desk_prepare(uint64_t pa,uint32_t w,uint32_t h) {
  return pa==0xa0000000 && w==AIR_WIDTH && h==AIR_HEIGHT;
@@ -91,14 +120,27 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
   if(air61_session)air61_presented();
 #endif
   /* flip_one rechecks live state and every PTE after the checkpoint. */
+#ifdef SRVROS_AIR61_HOME_IDLE
+  if(air61_adaptive_home)phase_now.prepared=timer_monotonic_us();
+#endif
   if(!desk_checkpoint())return false;
+#ifdef SRVROS_AIR61_HOME_IDLE
+  if(air61_adaptive_home)phase_now.serviced=timer_monotonic_us();
+#endif
  }
  if(!flip_one(desk_wake,desk_io,n,to==AIR61_INHERITED))return false;
 #ifndef SRVROS_PLATFORM_HOST_TEST
  if(air61_home && to!=AIR61_INHERITED)air61_presented();
 #endif
  if(to==AIR61_INHERITED || !desk_service)return true;
- if(!desk_checkpoint() || !flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[(n+1)%(FLIP_N+1)]))return false;
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(air61_adaptive_home)phase_now.flipped=timer_monotonic_us();
+#endif
+ if(!desk_checkpoint())return false;
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(air61_adaptive_home)phase_now.checked=timer_monotonic_us();
+#endif
+ if(!flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[(n+1)%(FLIP_N+1)]))return false;
 #ifdef SRVROS_AIR61_HOME_IDLE
  return home_drop();
 #else
@@ -108,9 +150,15 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
 static const struct air61_provider desk_provider={desk_inactive,desk_publish};
 static bool desk_frame(const void *src,uint64_t pitch) {
 #ifdef SRVROS_AIR61_HOME_IDLE
+ if(air61_adaptive_home)
+  phase_now=(struct desk_phase){.seq=flip_arms+1,.start=timer_monotonic_us()};
  if(!home_resume())return false;
 #endif
- return air61_pair_frame(&desk_pair,&desk_provider,src,pitch);
+ bool ok=air61_pair_frame(&desk_pair,&desk_provider,src,pitch);
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(ok && air61_adaptive_home)phase_finish();
+#endif
+ return ok;
 }
 static bool desk_end(void) {
 #ifdef SRVROS_AIR61_HOME_IDLE

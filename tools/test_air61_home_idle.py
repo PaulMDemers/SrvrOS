@@ -12,6 +12,14 @@ class HomeIdleTests(unittest.TestCase):
 
     def test_normal_home(self):
         text = self.run_case("normal")
+        self.assertIn("hsw-phases: v=1 over_20ms=1 dropped=0 invalid=0", text)
+        phases = [line.split() for line in text.splitlines() if line.startswith("hsw-phase: ")]
+        self.assertEqual(len(phases), 1)
+        seq, start, prepare, pre, flip, post, tail = map(int, phases[0][2:])
+        self.assertEqual(seq, 6)
+        self.assertGreater(start, 0)
+        self.assertGreaterEqual(pre, 25000)
+        self.assertLess(max(prepare, flip, post, tail), 20000)
         stats = wake_gaps(text)
         self.assertEqual(stats["gaps"], 1998)
         self.assertEqual(stats["held_frames"], 4)

@@ -1,6 +1,7 @@
 #ifndef DESKD_INPUT_TIMING_H
 #define DESKD_INPUT_TIMING_H
 #include <srvros/perf_sample.h>
+#include <srvros/scheduler_abi.h>
 /* Software intervals only: no device arrival timestamp or display scanout. */
 struct desktop_input_timing {
     struct perf_sample poll_gap,active_gap,consume_to_blit,draw_blit;
@@ -23,13 +24,28 @@ static inline void desktop_timing_drag(struct desktop_input_timing *s,uint64_t e
 /* Retain only ranges and exceptions. A poll without a paint breaks the
  * original adjacent-loop metric, but must not hide a missed refresh while
  * the button remains down. Sequence numbers count fenced requests only. */
-enum { DRAG_RANGES=32, DRAG_STALLS=64 };
+enum { DRAG_RANGES=32, DRAG_STALLS=64, AIR61_STALLS=256 };
 struct drag_range { uint64_t first,last,moves,first_us,last_us; };
 struct drag_stall { uint64_t seq,previous,poll,draw,upload,submit,end; unsigned snap_from,snap_to; };
+struct drag_wait {
+    uint64_t start,end,ready,blocked,dispatches,exclusions;
+};
+/* A zero start marks a missing or invalid measurement. No nested trace
+ * is opened when the full render tracer owns this thread. */
+static inline struct drag_wait drag_wait_sample(const struct srv_sched_trace *q,
+                                               uint64_t submit,uint64_t end) {
+    if(!q || !submit || q->version!=SRV_SCHED_TRACE_VERSION || q->invalid ||
+       q->start_us<submit || q->end_us<q->start_us || q->end_us>end ||
+       q->ready_us>q->end_us-q->start_us ||
+       q->blocked_us>q->end_us-q->start_us-q->ready_us)return (struct drag_wait){0};
+    return (struct drag_wait){q->start_us,q->end_us,q->ready_us,q->blocked_us,
+                              q->dispatches,q->exclusions};
+}
 struct drag_trace {
     uint64_t requests,ranges,stalls,last_move;
     struct drag_range range[DRAG_RANGES];
-    struct drag_stall stall[DRAG_STALLS];
+    unsigned extended;
+    struct drag_stall stall[AIR61_STALLS];
 };
 static inline void desktop_trace_drag(struct drag_trace *t,int presented,int held,
         uint64_t poll,uint64_t draw,uint64_t upload,uint64_t submit,uint64_t end,
@@ -45,7 +61,7 @@ static inline void desktop_trace_drag(struct drag_trace *t,int presented,int hel
         }
         if (t->last_move && (end<=t->last_move || end-t->last_move>25000)) {
             uint64_t i=t->stalls++;
-            if (i<DRAG_STALLS)
+            if (i<(t->extended?AIR61_STALLS:DRAG_STALLS))
                 t->stall[i]=(struct drag_stall){t->requests,t->last_move,poll,draw,upload,submit,end,snap_from,snap_to};
         }
         t->last_move=end;

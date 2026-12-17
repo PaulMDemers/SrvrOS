@@ -38,5 +38,19 @@ int main(void) {
         desktop_trace_drag(&t,1,0,0,0,0,0,130000,0,0);
     }
     assert(t.ranges==DRAG_STALLS+4 && t.stalls==t.ranges && t.stall[0].seq==4);
+    struct drag_trace full={.extended=1};
+    desktop_trace_drag(&full,1,1,0,0,0,0,1,0,0);
+    for(unsigned i=1;i<=AIR61_STALLS+1;i++)
+        desktop_trace_drag(&full,1,1,0,0,0,0,1+i*30000,0,0);
+    assert(full.stalls==AIR61_STALLS+1 && full.stall[AIR61_STALLS-1].seq==AIR61_STALLS+1);
+    struct srv_sched_trace q={.version=SRV_SCHED_TRACE_VERSION,.start_us=10,.end_us=90,
+        .ready_us=51,.blocked_us=29,.dispatches=2,.exclusions=1};
+    struct drag_wait w=drag_wait_sample(&q,9,91);
+    assert(w.start==10 && w.end==90 && w.ready==51 && w.blocked==29 &&
+           w.dispatches==2 && w.exclusions==1);
+    assert(!drag_wait_sample(NULL,9,91).start && !drag_wait_sample(&q,11,91).start);
+    assert(!drag_wait_sample(&q,9,89).start);
+    q.blocked_us++;assert(!drag_wait_sample(&q,9,91).start);
+    q.blocked_us=0;q.invalid=1;assert(!drag_wait_sample(&q,9,91).start);
     assert(s.draw_blit.count==2);puts("desktop timing: PASS batching, idle gaps, failed draws, invalid/backward clocks");
 }

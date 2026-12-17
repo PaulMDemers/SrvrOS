@@ -1,0 +1,42 @@
+import unittest
+
+from air61_submit import analyze
+
+
+LOG = """desktop-drag-trace: requests=8 ranges=2 stalls=2 dropped=0
+desktop-drag-range: first=1 last=4 first_us=1000 last_us=42000
+desktop-drag-range: first=6 last=8 first_us=51000 last_us=91000
+air61-submit: v1 4 1000 1100 1200 1300 1500 42000 0 0 1600 41800 22000 1000 3 1
+air61-submit: v1 8 51000 78000 78100 78200 80000 91000 0 0 80100 90900 0 0 0 0
+hsw-phases: v=1 over_20ms=2 dropped=0 invalid=0
+hsw-phase: v1 2 20 100 20 22000 20 30
+hsw-phase: v1 4 1700 2000 24000 12500 1000 100
+hsw-session: latches=9
+hsw-desktop: frames=8
+"""
+
+
+class SubmitTests(unittest.TestCase):
+    def test_nested_and_short_backend(self):
+        a, b = analyze(LOG)["stalls"]
+        self.assertEqual((a["drag"], b["drag"]), (1, 2))
+        self.assertEqual(a["trace_less_wait_us"], 17200)
+        self.assertEqual(a["outside_trace_us"], 300)
+        self.assertEqual(a["backend"]["outside_us"], 600)
+        self.assertEqual(a["backend"]["min_checkpoint_wait_us"], 7800)
+        self.assertIsNone(b["backend"])
+        self.assertEqual(b["before_submit_us"], 29000)
+
+    def test_refuse_incomplete_or_impossible_records(self):
+        for old, new in [("stalls=2", "stalls=3"), ("dropped=0", "dropped=1"),
+                         ("invalid=0", "invalid=1"), ("latches=9", "latches=8"),
+                         ("4 1700", "4 1500"), ("4 1700", "2 1700"),
+                         ("22000 1000", "40000 1000"), ("1600 41800", "0 0"),
+                         ("first=6", "first=8"), ("over_20ms=2", "over_20ms=3"),
+                         ("v1 8", "v2 8"), ("24000", "26000")]:
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                analyze(LOG.replace(old, new))
+
+
+if __name__ == "__main__":
+    unittest.main()

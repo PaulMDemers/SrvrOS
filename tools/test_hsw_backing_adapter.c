@@ -27,6 +27,10 @@ void scheduler_io_checkpoint(void) {
  assert(hsw_test_space==0x4000 && flip_arms==flip_latches);
  if(!desk_servicing)return; /* Clearing the staging image. */
  assert(!display_present_owned_staging(7));
+#ifdef SRVROS_AIR61_HOME_IDLE
+ /* Inject a long pre-arm service turn on submission six only. */
+ if(air61_adaptive_home && desk_checkpoints==10)test_ticks+=25000;
+#endif
  if(flip_fault==12 && !flip_arms)rh_mock[RH_STEP+1040]^=4096;
  if(flip_fault==13 && flip_arms==1)sim_live=0;
 }

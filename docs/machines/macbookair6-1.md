@@ -1,5 +1,29 @@
 # MacBookAir6,1 — local bring-up
 
+## Submission timing investigation
+
+Base `3be4e1b77` with return record `4b89723c4`. On the scheduler draft,
+measure deskd waits around presentation and the Air6,1 Home backend
+phases. Scope includes deskd input timing, Haswell diagnostics, tests
+and an offline report. Keep the matched pins and scheduling policy.
+On normal Air6,1 Home, two extra scheduler trace syscalls bracket each
+moving-window submission. Other render traces retain their own scope.
+Up to 256 gaps over 25 ms and 256 backend calls over 20 ms are retained
+independently, with output only on exit. Match one-based request numbers
+with `python3 tools/air61_submit.py EXIT_LOG`. A missing backend row
+means the call did not exceed 20 ms only when the trace is complete.
+The final handback is excluded. A missing wait observation, overflow,
+bad clock or inconsistent match invalidates the report.
+
+Backend wall times cover preparation through copy and flush, pre-arm
+service, flip and latch verification, post-latch service, then final
+checks and wake policy. These include any time off CPU. The report
+subtracts READY and blocked time once from the scheduler span. The
+remainder includes IRQs, driver work, latch waits and syscall overhead.
+The minimum checkpoint wait is a lower bound on overlap, not another
+duration to add. Tracing may itself perturb pacing. Compare both drags
+and the slower clusters with the previous instrumented Home run.
+
 ## Normal Home startup comparison
 
 Release `08bbd0427c8a959c` on `3be4e1b77`, session
