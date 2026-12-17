@@ -4193,3 +4193,11 @@ and the different CPU idle depths as alternative explanations.
 Both archives replayed identically. All 292 prior files were unchanged.
 Offline inspection passed for 399 files and 760 clusters. The used
 request was cleared and Ubuntu default and recovery were verified.
+
+### Scope for the inherited GPU idle configuration check
+
+Extend the Air7,1 EFI wake census and its host checks and collection
+to record inherited RC6 policy under existing GT ownership and compare
+requesters before, during and after ownership. No new writes, idle policy
+changes, Home changes or submodule updates. Compared with origin/main
+63604478e, pins remain ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
