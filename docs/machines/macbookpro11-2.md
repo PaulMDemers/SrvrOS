@@ -1326,6 +1326,30 @@ both packed physical spans modeled at 0x14000000 and 0x15800000,
 12,290 journal words verified, 5,299,200 words scrubbed and the entire
 reservation released. No card is expected.
 
+### Pro11,2 paired RAM trial confirmed
+
+Source `e89a3ff38`, release `cca256eb80901ba0`, run `retina-kt2h155p`,
+session `000662cc6727f742-00`. Four archived snapshots agree on 70
+route, GT, sample, reservation, bind and fill records. All 26 controls
+match the five-second static trial. Both GT samples were quiet and
+the VT-d sampler completed 24 reads with no writes.
+
+The PMM reserved 10,350 pages starting at `0x02200000`. The second
+packed surface began at `0x03637000`. These addresses are specific to
+this boot. The RAM model used slots `0x14000000` and `0x15800000`,
+rolled back after 7,762 entries and then restored all 10,350 entries.
+Independent replay matched the bound and restored hashes over 12,290
+words, including the tails and outer neighbors. Fill, launch, exit and
+clear each checked 5,299,200 64-bit words. Release returned exactly
+10,350 pages. No live GPU mappings changed. The firmware still maps
+the upper slots as aliases. No free GGTT range or ownership inferred.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+capture. All 151 prior workspace files remained unchanged.
+exFAT clean, Ubuntu default, firmware order 0000,0080, no pending
+one-shot. Next test both bindings off-screen with full cache coverage,
+guarded readback and reverse restoration before attempting motion.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
