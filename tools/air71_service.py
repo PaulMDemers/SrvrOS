@@ -34,6 +34,7 @@ EFI_SCANOUT_PROFILE = boot.AIR_PROGRESS + 'laptop-probe-6ada85bb-auto-return'
 EFI_DESKTOP_PROFILE = boot.AIR_DESKTOP_PACED + 'laptop-probe-6ada85bb-auto-return'
 # v35 returns after a saved, unmounted capture, including sensor refusals.
 CPU_PROFILE = 'ram-usb-v35-laptop-probe-6ada85bb'
+AP_OWNER_PROFILE = 'ram-usb-v1-ap-owner-laptop-probe-6ada85bb-auto-return'
 MWAIT_PROFILE = 'ram-usb-v1-mwait-c3-laptop-probe-6ada85bb'
 HOME_AC_PROFILE = 'ram-usb-v1-air71-home-ac-laptop-probe-6ada85bb-auto-return'
 MONITOR_PROFILE = 'ram-usb-v1-air71-monitor-laptop-probe-6ada85bb-auto-return'
@@ -128,7 +129,7 @@ def verify_trial(folder, release):
                 re.fullmatch('[0-9a-f]{40}', manifest.get('git_head', '')), 'missing diagnostic source binding')
     require(set(manifest) == fields
             and manifest['release'] == release
-            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, CPU_PROFILE, MWAIT_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
+            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, CPU_PROFILE, MWAIT_PROFILE, AP_OWNER_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
             and set(manifest['sha256']) == set(payload_limits(manifest)) - {'manifest.json'}
             and manifest['sha256']['loader/BOOTX64.EFI'] == LOADER_HASH,
             'only pinned-loader diagnostics and standard Home for this workspace are allowed')

@@ -19,6 +19,20 @@ class APTests(unittest.TestCase):
         self.assertIsNone(ap_owner_result(self.fixture()+self.fixture()))
         self.assertIsNone(ap_owner_result(self.fixture().replace('id=2 seen=2','id=1 seen=1')))
         self.assertIsNone(ap_owner_result('\n'.join(self.fixture().splitlines()[1:])))
+    def test_air71_ownership(self):
+        from hardware_ap_owner import air71_ap_result
+        text = self.fixture().replace("263761", str(0x306d4)) + "laptop-capture: completed=yes\n"
+        self.assertEqual(len(air71_ap_result(text)["rows"]), 3)
+        self.assertIsNone(ap_owner_result(text))
+        for old, new in (("native", "vm"), (str(0x306d4), "263761"), ("state=2", "state=1"),
+                         ("retire_us=3", "retire_us=20001"), ("seen=2", "seen=3"),
+                         ("rounds=32 max", "rounds=31 max"), ("fault=0", "fault=1"),
+                         ("laptop-capture: completed=yes", "laptop-capture: completed=NO")):
+            with self.subTest(old=old):
+                self.assertIsNone(air71_ap_result(text.replace(old, new, 1)))
+        self.assertIsNone(air71_ap_result(text + "ap-c3: v=1\n"))
+        self.assertIsNone(air71_ap_result(text + text))
+
     def test_stage(self):
         v='ram-usb-v1-ap-owner-laptop-probe-6ada85bb-auto-return'
         s=boot.limine_config('0123456789abcdef',v)

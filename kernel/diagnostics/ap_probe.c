@@ -176,7 +176,26 @@ bool ap_probe_run(const char *cmdline) {
         mask|=1ull<<p->lapic_id;
     }
     valid=valid && (mask&(1ull<<bsp));
+#ifdef SRVROS_AIR71_AP_OWNER
+    /* This image only owns APs for the short mailbox test. Reject any
+     * coordinated run before publishing even the first goto_address. */
+    valid=valid && !requested && token(cmdline,"srvros.capture=ap-ownership") &&
+          token(cmdline,"srvros.workspace-volume=6ada85bb") &&
+          token(cmdline,"srvros.capture-failure=reboot");
+    if(!vm) {
+        valid=valid && intel && signature==0x306d4 && monitor && bsp==0 &&
+              r->cpu_count==4 && mask==15 && maxleaf>=0xb &&
+              c==3 && d==0x11142120; /* CPUID.5 above */
+        if(valid) {
+            cpuid(0xb,&a,&b,&c,&d);
+            valid=a==1 && b==2 && c==0x100 && d==0;
+            __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(0xb),"c"(1));
+            valid=valid && a==4 && b==4 && c==0x201 && d==0;
+        }
+    }
+#else
     if(!vm)valid=valid && intel && signature==0x40651 && monitor && bsp==0 && r->cpu_count==4 && mask==15;
+#endif
     if(!valid) {console_write("ap-owner: v=1 admitted=0 reason=identity-topology\n");return false;}
     bool simulation=vm && requested && token(cmdline,"srvros.ap-protocol=simulate");
     if(requested) {

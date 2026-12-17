@@ -3958,3 +3958,12 @@ Air7,1 image for workspace 6ADA-85BB. Check the three AP identities, bounded
 C1 mailbox exchanges and terminal retirement before reset. Scope includes
 the diagnostic build, staging, local installer and receipt validation.
 No AP scheduling, coordinated C3, policy changes or normal boot changes.
+
+Build `make build/air71-ap/srvros.elf` for the exact auto-return
+`--laptop-probe-volume 6ADA-85BB --ap-ownership-test` stage. Ubuntu CPUID
+on CPUs 0–3 reported APIC IDs 0, 2, 1, 3, signature 0x306d4 and leaf B
+levels 1/2/0x100 and 4/4/0x201. Require BSP 0, mask 15, matching MONITOR
+geometry and three unique native receipts with 32 exchanges each. Each
+startup, exchange and stop has a 20 ms limit. State 2 acknowledges the
+terminal halt path with storage retained until reset. A VM pass exercises
+the protocol only. Native acceptance and package residency remain open.

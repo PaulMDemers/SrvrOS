@@ -698,6 +698,11 @@ def collect(run_dir, archive):
         report["air71_home_ac"] = monitor_evidence(logs / session if archive else workspace, data, transitions=True)
         complete = complete and report["air71_home_ac"] is not None
     if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-ap-owner-laptop-probe-{volume}-auto-return"):
+        from hardware_ap_owner import air71_ap_result
+        report["air71_ap"] = air71_ap_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = complete and report["air71_ap"] is not None
+    if (run["model"] == "MacBookAir7,1" and
             run.get("profile") in (f"ram-usb-v35-laptop-probe-{volume}",
                                    f"ram-usb-v1-mwait-c3-laptop-probe-{volume}")):
         from hardware_cpu_load import load_result, air71_baseline_complete

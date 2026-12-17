@@ -2,6 +2,21 @@
 import re
 
 def ap_owner_result(text):
+    return _parse_owner(text, 0x40651)
+
+
+def air71_ap_result(text):
+    """Require native Broadwell ownership and successful standalone capture."""
+    lines = text.splitlines()
+    if any(line.startswith(("ap-c3", "ap-package", "ap-platform")) for line in lines):
+        return None
+    if [line for line in lines if line.startswith("laptop-capture: completed=")] != ["laptop-capture: completed=yes"]:
+        return None
+    result = _parse_owner(text, 0x306d4)
+    return result if result and result["mode"] == "native" else None
+
+
+def _parse_owner(text, native_signature):
     lines=[s for s in text.splitlines() if s.startswith(('ap-owner:', 'ap-owner-cpu:'))]
     header=r'ap-owner: v=1 admitted=1 mode=(native|vm) cpus=([0-9]+) bsp=([0-9]+) mask=([0-9]+) method=(monitor-c1|pause) rounds=32 limit_us=20000 retained=yes'
     if len(lines)<3 or not (m:=re.fullmatch(header,lines[0])):return None
@@ -17,7 +32,7 @@ def ap_owner_result(text):
         if row['id'] in seen or row['id']!=row['seen'] or not 0<=row['id']<4 or not mask&(1<<row['id']):return None
         if row['rounds']!=32 or row['state']!=2 or row['fault'] or any(row[k]>20000 for k in ('ready_us','max_us','retire_us')):return None
         if method=='monitor-c1' and not row['waits']:return None
-        if mode=='native' and row['signature']!=0x40651:return None
+        if mode=='native' and row['signature']!=native_signature:return None
         seen.add(row['id']);rows.append(row)
     if sum(1<<i for i in seen)!=mask:return None
     return {'status':'PASS','mode':mode,'cpus':n,'method':method,'rows':rows,'memory':'retained-until-reset','c3_requested':False}

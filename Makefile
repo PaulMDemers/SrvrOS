@@ -5132,6 +5132,13 @@ build/ap-probe/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 build/ap-probe/srvros.elf: $(AP_PROBE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AP_PROBE_OBJ) $(AP_PROBE_BASE) -o $@
 # Dedicated Air6,1 image. No wake writer in the ordinary AP probe.
+AIR71_AP_OBJ := $(filter-out build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap/probe.o
+build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -mno-sse -mno-sse2 -c $< -o $@
+build/air71-ap/srvros.elf: $(AIR71_AP_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR71_AP_OBJ) $(AP_PROBE_BASE) -o $@
+
 AIR61_WAKE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-wake/main.o build/air61-wake/platform.o
 .PHONY: air61-wake-probe test-air61-wake
 air61-wake-probe: build/air61-wake/srvros.elf build/air61-slots/initramfs.tar
