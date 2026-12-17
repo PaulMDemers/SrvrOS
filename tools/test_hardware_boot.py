@@ -323,10 +323,13 @@ class InstallTests(unittest.TestCase):
             self.assertNotRegex(cfg, r"hsw-client=drag|hsw-session=home")
             if selected:
                 self.assertEqual((stage / "srvros.elf").read_text(), "air61-services/srvros.elf")
-                self.assertEqual(m["config_version"], "ram-usb-v2-air61-home-37d8c5d0")
+                self.assertEqual(m["config_version"], "ram-usb-v5-air61-home-37d8c5d0")
                 old = boot.limine_config(release,"ram-usb-v1-air61-home-37d8c5d0")
                 self.assertIn("srvros.desktop=session srvros.air61-services=home",cfg)
-                self.assertEqual(cfg.replace(" srvros.air61-services=home",""),old)
+                prior = boot.limine_config(release,"ram-usb-v2-air61-home-37d8c5d0")
+                self.assertIn("srvros.hsw-wake=home-adaptive ", cfg)
+                self.assertEqual(cfg.replace("home-adaptive","kernel-bit-once"),prior)
+                self.assertEqual(prior.replace(" srvros.air61-services=home",""),old)
                 self.assertEqual((stage / "initramfs.tar").read_text(), "air61-home/initramfs.tar")
 
     def test_air61_idle_trial(self):

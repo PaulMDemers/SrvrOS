@@ -1,20 +1,21 @@
-/* Exclusive to the Air6,1 idle trial. Only the broker's serialized,
+/* Air6,1 Home and bounded trial profiles. Only the broker's serialized,
  * kernel-root frame and end callbacks can change this state. No timer,
  * service task or interrupt handler issues a wake request. */
 enum { HOME_MAX_GAPS=256, HOME_START_WINDOW_US=120000000 };
 #include <srvros/mouse.h>
 enum { HOME_CONTROL_US=210000000, HOME_ADAPTIVE_END_US=540000000 };
-bool air61_adaptive_trial;
+bool air61_adaptive_trial,air61_adaptive_home;
 static struct { uint64_t start,end; } home_gaps[HOME_MAX_GAPS];
 static struct {
  uint64_t begin,off_at,latch,total,longest,max_resume;
- unsigned completed,off_polls,on_polls,held;
+ uint64_t completed,off_polls,on_polls,held;
  bool pending,failed;
 } home_idle;
 
 /* Called after the desktop client has returned. Reconstruct overlap
  * without polling hardware or reading broker state from the logger. */
 uint64_t air61_released_at(uint64_t us) {
+ if(!air61_adaptive_trial)return 0;
  uint64_t total=0;
  for(unsigned i=0;i<home_idle.completed && home_gaps[i].start<us;i++) {
   uint64_t end=home_gaps[i].end;
@@ -43,14 +44,14 @@ static bool home_identity(void) {
 static bool home_drop(void) {
  struct hsw_wake_result *r=desk_wake;
  if(home_idle.failed || home_idle.pending)return home_uncertain();
- if(!desk_service || flip_latches<2 || home_idle.completed>=HOME_MAX_GAPS)return true;
+ if(!desk_service || flip_latches<2)return true;
+ if(!air61_adaptive_home && home_idle.completed>=HOME_MAX_GAPS)return true;
  uint64_t now=desk_io->now();
  if(now<r->last || now<home_idle.begin)return home_uncertain();
- /* Stop starting new gaps after the window. An open gap ends only on
-  * the next frame or handback, even if the desktop stays quiet longer. */
+ /* Only the two historical trials have start windows and gap limits. */
  uint64_t elapsed=now-home_idle.begin;
- if(air61_adaptive_trial) {
-  if(elapsed<HOME_CONTROL_US || elapsed>=HOME_ADAPTIVE_END_US)return true;
+ if(air61_adaptive_trial || air61_adaptive_home) {
+  if(air61_adaptive_trial && (elapsed<HOME_CONTROL_US || elapsed>=HOME_ADAPTIVE_END_US))return true;
   /* Hold through drags, including a stationary press. A subsequent
    * unheld frame re-arms idle without a timer or extra frame. */
   if(mouse_primary_held()) {
@@ -90,8 +91,11 @@ static bool home_resume(void) {
  if(gap>home_idle.longest)home_idle.longest=gap;
  if(resume>home_idle.max_resume)home_idle.max_resume=resume;
  home_idle.on_polls+=step.polls[0];
- home_gaps[home_idle.completed].start=home_idle.off_at;
- home_gaps[home_idle.completed].end=begin;
+ /* History is only needed for the bounded battery comparison. */
+ if(air61_adaptive_trial) {
+  home_gaps[home_idle.completed].start=home_idle.off_at;
+  home_gaps[home_idle.completed].end=begin;
+ }
  home_idle.completed++;
  home_idle.pending=false;
  return true;

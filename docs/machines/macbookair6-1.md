@@ -1,5 +1,29 @@
 # MacBookAir6,1 — local bring-up
 
+## Normal Home adaptive wake (pending extended native return)
+
+On this board `make air61-services` and ordinary `--desktop-volume`
+staging select v5 Home with `srvros.hsw-wake=home-adaptive`.
+After the second verified private frame the broker can release
+forcewake after each unheld frame. It reacquires and verifies before
+the next frame or handback. It keeps wake during primary-button
+drags and resumes releases on the next unheld frame. If no frame
+follows button release, wake can remain held until the next update.
+No timer or service callback changes GPU state.
+
+Normal Home has no baseline delay, release count cap or time window.
+The two trial profiles retain their original limits. Normal Home
+keeps 64-bit counters and last-release evidence without retaining a
+per-gap history. Acknowledgement, latch, mapping and retirement
+checks remain mandatory. The first 96 quiet power checkpoints and
+the one-hour RC6 reporting bound limit telemetry only.
+
+Validate for 20 minutes, including unheld pointer motion and a drag
+after minute 12. Verify more than 256 completed releases and a final
+release after 540 s, held frames, RC6 advance and clean handback.
+Compare battery and AC intervals separately. Retain the previous
+payload for recovery until native validation completes.
+
 ## Sustained Home battery comparison (first native return)
 
 Release `ca118e16e15fa3d2` on `6c4fc4f86`, session
@@ -29,7 +53,7 @@ succeeded and all 116 prior workspace files matched. The collector
 flagged one stationary 220.005 ms touch rejected for duration. The
 input counters showed zero errors, malformed packets or overflows.
 The operator did not notice a missed tap. Keep the attention record
-for input review. Ordinary Home is unchanged.
+for input review. At the time of this test ordinary Home still held wake.
 
 ### Trial scope and reproduction
 
@@ -91,7 +115,7 @@ and compare sustained motion with wake held and released.
 Build `make air61-idle` and stage with `--desktop-volume <uuid>
 --air61-idle-trial` on this board. The v3 trial kernel requires
 `srvros.hsw-wake=home-idle-trial` and the Home services profile.
-Ordinary v2 Home continues to hold wake. Both use the same Home
+The historical v2 Home build held wake. Both use the same Home
 RAM image and run the normal input, battery, sensor, audio and
 background workspace services.
 
@@ -325,8 +349,8 @@ still need confirmation. The previous release is archived for rollback.
 
 Build with `tools/host-env.sh make air61-services` and stage with
 `python3 tools/hardware_boot.py stage --desktop-volume 839F-12D0` on
-this board. Home v2 uses the normal untimed session, plus the supervised
-battery monitor from SrvrPorts `c388606d8ef0d7df71f8e1fa14570f045c087f7a`.
+this board. Home v5 uses the untimed session and the supervised
+battery monitor from the pinned SrvrPorts revision.
 The monitor borrows the Home logger. Its controls must retire before
 display handback and the final USB save. Only the pinned Air6,1 display
 owner can lend PWM access to the desktop during presentation.
@@ -395,7 +419,7 @@ survive, input has no errors and the original scanout is restored.
 
 * Exercise tear-free Home with the separately tested battery, AC,
   brightness, audio and sensor services. Check idle power, temperature
-  and battery endurance while GPU wake is held. Qualify lid sleep,
+  and battery endurance with adaptive GPU wake. Qualify lid sleep,
   resume and subsequent display ownership independently.
 * Qualify networking on this unit, especially the internal Broadcom
   14e4:43a0. Bluetooth and camera operation also lack unit evidence.
@@ -444,8 +468,9 @@ Home starts init, svscan and ordinary deskd with the USB workspace.
 The display lease spans the session. There is no frame or wall-clock
 limit on the client. Acquisition, each latch and handback remain
 bounded. The driver keeps the last eight flip receipts for exit and
-leaves the blitter disabled until reset. GPU wake is held even at
-idle. Power, long-duration thermal behavior and suspend are untested.
+leaves the blitter disabled until reset. The broker releases GPU wake
+between eligible frames. Long-duration thermal behavior and suspend
+need separate qualification.
 Keep AC and USB connected. Save work, then press Ctrl+Alt+Esc to
 close Home, retire services, restore the display, save logs, unmount
 and return to Ubuntu. A failed hardware handback halts for recovery.

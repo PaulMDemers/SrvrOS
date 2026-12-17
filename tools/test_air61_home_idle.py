@@ -10,6 +10,22 @@ class HomeIdleTests(unittest.TestCase):
         return subprocess.check_output([ROOT/"build/tests/air61-idle-adapter",
                                         "opregion", str(case), "session"], text=True)
 
+    def test_normal_home(self):
+        text = self.run_case("normal")
+        stats = wake_gaps(text)
+        self.assertEqual(stats["gaps"], 1998)
+        self.assertEqual(stats["held_frames"], 4)
+        self.assertGreater(stats["last_drop_us"], 900_000_000)
+        self.assertEqual(stats["last_latch"], 2003)
+        for old,new in (("hsw-home-adaptive:", "missing:"), ("last_latch=2003", "last_latch=100"),
+                        ("held_frames=4", "held_frames=5")):
+            with self.assertRaises(ValueError):
+                wake_gaps(text.replace(old, new))
+        failed = self.run_case("late-fault")
+        self.assertIn("failed=1", failed)
+        with self.assertRaises(ValueError):
+            wake_gaps(failed)
+
     def test_adaptive(self):
         text = self.run_case("adaptive")
         self.assertIn("held_frames=4", text)

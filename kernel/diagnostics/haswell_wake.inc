@@ -256,6 +256,9 @@ report: ;
       (uint64_t)desk_rc6_count,(uint64_t)desk_rc6[0],(uint64_t)desk_rc6[1],r.client_us);
 #endif
 #ifdef SRVROS_AIR61_HOME_IDLE
+ if(air61_adaptive_home)
+  console_printf("hsw-home-adaptive: held_frames=%u last_drop_us=%u last_latch=%u\n",
+   home_idle.held,home_idle.completed?home_idle.off_at-home_idle.begin:0,home_idle.latch);
  if(air61_adaptive_trial)
   console_printf("hsw-adaptive: begin_us=%u control_us=%u end_us=%u held_frames=%u\n",
    home_idle.begin,(uint64_t)HOME_CONTROL_US,(uint64_t)HOME_ADAPTIVE_END_US,(uint64_t)home_idle.held);

@@ -42,6 +42,9 @@ class IdleReportTests(unittest.TestCase):
         from air61_idle import rc6_delta
         row = "air61-rc6: samples=2 start=4294967294 end=1 client_us=120000000\n"
         self.assertEqual(rc6_delta(row), 3)
+        normal = "hsw-home-adaptive: held_frames=5 last_drop_us=999999999 last_latch=500\n" + row
+        self.assertEqual(rc6_delta(normal.replace("120000000", "1200000000")), 3)
+        self.assertIsNone(rc6_delta(normal.replace("120000000", "6000000000")))
         self.assertEqual(rc6_delta(row.replace("4294967294", "1")), 0)
         for invalid in (row + row, row.replace("samples=2", "samples=1"),
                         row.replace("4294967294", "4294967295"), row.replace("120000000", "700000000")):

@@ -23,7 +23,7 @@ def residency(before, after):
 
 
 def wake_gaps(text):
-    """Verify the isolated Home trial's release pairs and final handback."""
+    """Verify Home release pairs and final handback for both trials and normal sessions."""
     def fields(name):
         rows = [line for line in text.splitlines() if line.startswith(name + ": ")]
         if len(rows) != 1:
@@ -45,7 +45,17 @@ def wake_gaps(text):
         stats = {key: int(value) for key, value in idle.items()}
         n = stats["gaps"]
         frames = int(desktop["frames"])
-        ok = (1 <= n <= min(256, frames-1) and stats["pending"] == stats["failed"] == 0
+        if any(line.startswith("hsw-home-adaptive:") for line in text.splitlines()):
+            policy = fields("hsw-home-adaptive")
+            stats.update({key: int(policy[key]) for key in ("held_frames", "last_drop_us", "last_latch")})
+            if ("hsw-adaptive:" in text or stats["held_frames"] < 0
+                    or n + stats["held_frames"] > frames - 1
+                    or not n + 1 <= stats["last_latch"] <= frames
+                    or not 0 < stats["last_drop_us"] <= int(session["client_us"])):
+                raise ValueError("Inconsistent adaptive Home counters")
+        elif n > 256:
+            raise ValueError("Trial exceeded release limit")
+        ok = (1 <= n <= frames-1 and stats["pending"] == stats["failed"] == 0
               and 0 < stats["longest_us"] <= stats["total_us"] <= int(session["client_us"])
               and stats["max_resume_us"] >= 0
               and all(n <= stats[k] <= 4096*n for k in ("on_polls", "off_polls"))
@@ -71,7 +81,11 @@ def rc6_delta(text):
     if len(hits) != 1:
         return None
     start, end, duration = map(int, hits[0])
-    if max(start, end) >= 0xffffffff or not 0 < duration <= 600_000_000:
+    # Only report a modulo delta when a second wrap is impossible.
+    # Keep the historical trial limit. One hour is below the nominal
+    # 5,497 s wrap period and does not constrain the session itself.
+    limit = 3_600_000_000 if "hsw-home-adaptive:" in text else 600_000_000
+    if max(start, end) >= 0xffffffff or not 0 < duration <= limit:
         return None
     return (end - start) & 0xffffffff
 

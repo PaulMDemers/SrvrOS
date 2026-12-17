@@ -928,7 +928,7 @@ def main():
                                 # Hold still beyond Home's quiet interval while a save
                                 # is due. Resuming must remain in the same drag range.
                                 if (args.air61_sustained_drag and step == 288 and
-                                        manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-"))):
+                                        manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-"))):
                                     time.sleep(1.5)
                                 pointer_event("rel", axis="x", value=delta)
                             pointer_event("btn", button="left", down=False)
@@ -1155,12 +1155,15 @@ def main():
                             assert "srvros.desktop=session" in exit_log
                             assert "deskd: gfx-present end" in exit_log
                             assert "air61-home:" not in exit_log
-                            if manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-")):
+                            if manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-")):
                                 trial = manifest["config_version"].startswith("ram-usb-v3-air61-home-")
                                 assert ("srvros.hsw-wake=home-idle-trial" in exit_log) == trial
                                 adaptive = manifest["config_version"].startswith("ram-usb-v4-air61-home-")
                                 assert ("srvros.hsw-wake=home-adaptive-trial" in exit_log) == adaptive
-                                assert ("srvros.hsw-wake=kernel-bit-once" in exit_log) == (not trial and not adaptive)
+                                ordinary = manifest["config_version"].startswith("ram-usb-v5-air61-home-")
+                                assert ("srvros.hsw-wake=home-adaptive " in exit_log) == ordinary
+                                assert ("srvros.hsw-wake=kernel-bit-once" in exit_log) == (not trial and not adaptive and not ordinary)
+                                assert "hsw-home-adaptive:" not in exit_log
                                 assert "hsw-adaptive:" not in exit_log
                                 assert "hsw-home-idle:" not in exit_log
                                 assert "srvros.air61-services=home" in exit_log

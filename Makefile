@@ -10570,8 +10570,8 @@ AIR61_HOME_APPS := $(sort $(PRO81_RAM_APPS) $(AIR61_PROBE_APPS) playwav)
 air61-home-probe: build/air61-desktop/srvros.elf build/air61-home/initramfs.tar
 build/air61-services/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixture.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) -DSRVROS_AIR61_SERVICES -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
-AIR61_SERVICES_OBJ := $(filter-out build/air61-desktop/main.o $(UACPI_KERNEL_OBJ),$(AIR61_DESKTOP_OBJ) $(AP_PROBE_BASE)) build/air61-services/main.o $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-air61-battery/battery_native_platform.o
+	$(CC) $(CFLAGS) -DSRVROS_AIR61_HOME_DEFAULT -DSRVROS_AIR61_HOME_IDLE -DSRVROS_AIR61_SERVICES -DSRVROS_AP_PROBE -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -c $< -o $@
+AIR61_SERVICES_OBJ := $(filter-out build/air61-desktop/main.o build/air61-desktop/platform.o $(UACPI_KERNEL_OBJ),$(AIR61_DESKTOP_OBJ) $(AP_PROBE_BASE)) build/air61-services/main.o build/air61-idle/platform.o $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-air61-battery/battery_native_platform.o
 .PHONY: air61-services
 air61-services: build/air61-services/srvros.elf build/air61-home/initramfs.tar
 build/air61-services/srvros.elf: $(AIR61_SERVICES_OBJ) kernel/linker.ld
@@ -10584,7 +10584,7 @@ build/air61-idle/main.o: kernel/src/main.c kernel/diagnostics/air61_client_fixtu
 build/air61-idle/platform.o: kernel/diagnostics/platform_audit.c $(wildcard kernel/diagnostics/*.inc) kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/haswell_park.inc kernel/diagnostics/haswell_rehearse.inc kernel/diagnostics/haswell_flip.inc kernel/diagnostics/haswell_motion.inc kernel/diagnostics/haswell_desktop.inc kernel/diagnostics/haswell_home_idle.inc kernel/src/drivers/air61_present.h kernel/src/drivers/air61_tiles.h kernel/src/drivers/intel_cache_cpu.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR61_WAKE_ONCE -DSRVROS_AIR61_PARK_ONCE -DSRVROS_AIR61_REHEARSE -DSRVROS_AIR61_FLIP_ONCE -DSRVROS_AIR61_MOTION -DSRVROS_AIR61_DESKTOP -DSRVROS_AIR61_HOME_IDLE -c $< -o $@
-AIR61_IDLE_OBJ := $(filter-out build/air61-services/main.o build/air61-desktop/platform.o,$(AIR61_SERVICES_OBJ)) build/air61-idle/main.o build/air61-idle/platform.o
+AIR61_IDLE_OBJ := $(filter-out build/air61-services/main.o,$(AIR61_SERVICES_OBJ)) build/air61-idle/main.o
 .PHONY: air61-idle
 air61-idle: build/air61-idle/srvros.elf build/air61-home/initramfs.tar
 build/air61-idle/srvros.elf: $(AIR61_IDLE_OBJ) kernel/linker.ld

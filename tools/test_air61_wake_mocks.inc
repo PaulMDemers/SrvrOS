@@ -4,7 +4,7 @@ static unsigned cycle_fault;
 static unsigned fault_store=2;
 #elif defined(SRVROS_AIR61_HOME_IDLE)
 static unsigned idle_case;
-#define EXPECTED_WAKE_STORES (2u+2*HOME_MAX_GAPS)
+#define EXPECTED_WAKE_STORES (air61_adaptive_home?4006u:2u+2*HOME_MAX_GAPS)
 #else
 enum { EXPECTED_WAKE_STORES=2 };
 #endif

@@ -564,7 +564,7 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-AIR61_HOME_RE = re.compile(r"ram-usb-v[1234]-air61-home-([0-9a-f]{8})")
+AIR61_HOME_RE = re.compile(r"ram-usb-v[12345]-air61-home-([0-9a-f]{8})")
 
 
 def air61_desktop_host():
@@ -596,8 +596,10 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
                            legacy_wifi_calibration=legacy_wifi_calibration)
         return base.replace("srvros.smc=pro121-keys","srvros.smc=pro121-keys srvros.pro121-wait=events")
 
-    if version.startswith(("ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-")) and AIR61_HOME_RE.fullmatch(version):
+    if version.startswith(("ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-")) and AIR61_HOME_RE.fullmatch(version):
         base = limine_config(release, "ram-usb-v2-air61-home-" + version[-8:])
+        if version.startswith("ram-usb-v5-"):
+            return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-adaptive")
         if version.startswith("ram-usb-v4-"):
             return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-adaptive-trial")
         return base.replace("srvros.hsw-wake=kernel-bit-once", "srvros.hsw-wake=home-idle-trial")
@@ -2795,7 +2797,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["srvros.elf"] = ROOT / "build/air61-idle/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and air61_desktop_host():
-        version = f"ram-usb-v2-air61-home-{desktop_volume}"
+        version = f"ram-usb-v5-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-services/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
     elif home == AIR71_HOME:

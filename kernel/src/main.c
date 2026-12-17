@@ -1366,7 +1366,7 @@ struct limine_framebuffer *air61_desktop_fb(void) {
 bool air61_drag_trial,air61_sustained;
 bool air61_home,air61_session,air61_laptop_services;
 #ifdef SRVROS_AIR61_HOME_IDLE
-extern bool air61_adaptive_trial;
+extern bool air61_adaptive_trial,air61_adaptive_home;
 extern uint64_t air61_released_at(uint64_t us);
 #endif
 static uint64_t air61_last_present;
@@ -4408,7 +4408,11 @@ void kmain(void) {
 #endif
             extern bool air61_wake_once(void);
 #ifdef SRVROS_AIR61_HOME_IDLE
+#ifdef SRVROS_AIR61_HOME_DEFAULT
+            air61_adaptive_home=cmdline_has_token(cmdline,"srvros.hsw-wake=home-adaptive");
+#else
             air61_adaptive_trial=cmdline_has_token(cmdline,"srvros.hsw-wake=home-adaptive-trial");
+#endif
 #endif
 #ifdef SRVROS_AIR61_STATIONARY
             extern bool air61_stationary_three;
@@ -4438,7 +4442,11 @@ void kmain(void) {
                 (air61_stationary_three!=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-cycle")) &&
 #elif defined(SRVROS_AIR61_HOME_IDLE)
                 air61_laptop_services && air61_sustained && air61_home &&
+#ifdef SRVROS_AIR61_HOME_DEFAULT
+                air61_adaptive_home &&
+#else
                 (air61_adaptive_trial!=cmdline_has_token(cmdline,"srvros.hsw-wake=home-idle-trial")) &&
+#endif
 #else
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
 #endif

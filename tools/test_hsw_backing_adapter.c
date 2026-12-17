@@ -45,7 +45,16 @@ bool air61_desktop_client(void) {
   display_present_damage(0,0,1,1);
   if(!display_present_frame(7)){hsw_test_space=0x1000;return false;}
 #ifdef SRVROS_AIR61_HOME_IDLE
-  if(air61_adaptive_trial) {
+  if(air61_adaptive_home) {
+   if(i==1 || (i>=4 && i<=7))assert(!home_idle.pending && (wake_stores&1));
+   else assert(home_idle.pending && !(wake_stores&1));
+   if(i==350) {
+    assert(home_idle.completed>256);
+    test_ticks+=900000000;
+    sim_frame+=54000;
+    if(idle_case==10)rh_mock[RH_STEP+50]^=4096;
+   }
+  } else if(air61_adaptive_trial) {
    if(i<=2) {
     assert(wake_stores==1 && !home_idle.pending);
     if(i==2)test_ticks+=220000000;
@@ -166,7 +175,9 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_HOME_IDLE
   assert(air61_session);
   air61_adaptive_trial=!strcmp(argv[2],"adaptive");
-  idle_case=air61_adaptive_trial?0u:(unsigned)(argv[2][0]-'0');
+  air61_adaptive_home=!strcmp(argv[2],"normal") || !strcmp(argv[2],"late-fault");
+  idle_case=air61_adaptive_home?(!strcmp(argv[2],"late-fault")?10u:0u):
+            air61_adaptive_trial?0u:(unsigned)(argv[2][0]-'0');
 #endif
   air61_home=air61_session || (argc==4 && !strcmp(argv[3],"home"));
   if(air61_session){sim_frame=UINT32_MAX-500;sim_count=UINT32_MAX-900;}
@@ -241,6 +252,12 @@ int main(int argc,char **argv) {
 #ifdef SRVROS_AIR61_FLIP_ONCE
 #ifdef SRVROS_AIR61_MOTION
 #ifdef SRVROS_AIR61_HOME_IDLE
+   if(idle_case==10) {
+    assert(!air61_wake_once() && !air61_wake_once() && home_idle.failed);
+    assert(home_idle.completed>256 && flip_latches==350 && flip_arms==350);
+    assert(wake_mapped==65535 && !rh_restored && rh_flushes==1);
+    return 0;
+   }
    bool fault=(idle_case>=1 && idle_case<=6) || idle_case==9;
    assert(air61_wake_once()==!fault && !air61_wake_once());
    if(fault) {
@@ -250,7 +267,11 @@ int main(int argc,char **argv) {
     return 0;
    }
    assert(!home_idle.failed && !home_idle.pending && desk_clean && desk_exited && !sim_live);
-   if(air61_adaptive_trial) {
+   if(air61_adaptive_home) {
+    assert(home_idle.completed==1998 && home_idle.held==4 && home_idle.latch==2003);
+    assert(home_idle.off_at-home_idle.begin>=900000000);
+    assert(!home_gaps[0].start && !home_gaps[HOME_MAX_GAPS-1].end);
+   } else if(air61_adaptive_trial) {
     assert(home_idle.completed==2 && home_idle.held==4);
     assert(!air61_released_at(home_gaps[0].start));
     assert(air61_released_at(home_gaps[0].start+1234)==1234);
