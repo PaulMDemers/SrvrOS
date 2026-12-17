@@ -1174,6 +1174,18 @@ a verified exit snapshot. All 135 existing workspace files were unchanged.
 exFAT clean, Ubuntu default, order `0000,0080`, both one-shot selections
 empty and recovery `b9104e58fb899f42` retained.
 
+### December 16 · Pro11,2 off-screen GGTT binding rehearsal
+
+Unit #616 from 6864cc768. Reviewed main b43929236 (ext4), #567 and
+#627. Matched companion pins unchanged. Dedicated Pro-only image with
+fresh graphics VT-d samples, reserved RAM, cache writeback, full GGTT
+journal, one idle BCS disable and one guarded 5,175-entry bind and
+reverse restore at 0x14000000. Verify each store, both invalidation
+posting reads, untouched neighbors and final restoration. Retain RAM
+until reset. No aperture accesses, plane writes, retry or claim of
+exclusive ownership. Halt on uncertainty after disable. Exercise host
+injections and both VM cases before one monitored machine boot.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
