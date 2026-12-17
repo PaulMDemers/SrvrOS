@@ -1810,6 +1810,19 @@ multi-application session using the Air client and lifecycle patterns.
 Keep child retirement and hardware rollback independently verified.
 No changes to ordinary boot, the Air recipes or companion pins.
 
+### Pro11,2 forced exit accepted on December 17
+
+Release 3bcbe4b3e6ef1ab7 (retina-y4py47u8) terminated PID 1 after frame
+90 with status 137. Kernel teardown ended the lease once, freed staging,
+denied stale access and restored the firmware plane. All 91 latches took
+one refresh. The first submission interval took two refreshes and the
+remaining intervals took one each. Both GGTT comparisons passed with all
+10,350 entries restored and backing retained until reset. Four matching
+logs, 189 prior files unchanged, clean exFAT, Ubuntu first and no next
+entry. This covered the childless owner. The next private profile uses
+a foreground process lifetime to contain and drain application descendants
+before checking sole-root return.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
