@@ -704,6 +704,7 @@ def collect(run_dir, archive):
         complete = complete and report["air71_ap"] is not None
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") in (f"ram-usb-v35-laptop-probe-{volume}",
+                                   f"ram-usb-v1-ap-c3-laptop-probe-{volume}",
                                    f"ram-usb-v1-mwait-c3-laptop-probe-{volume}")):
         from hardware_cpu_load import load_result, air71_baseline_complete
         cpu = load_result(data.get("exit.log", b"").decode("utf-8", "replace"))
@@ -765,6 +766,12 @@ def collect(run_dir, archive):
             if cpu.get("idle_prerequisites"):
                 cpu["idle_prerequisites"]["scope"] = "CPU0 C1/C3 trial. No AP startup, IPI or power-policy writes."
             complete = complete and cpu["air71_mwait"] is not None and cpu["air71_mwait"]["passed"]
+        if run["profile"] == f"ram-usb-v1-ap-c3-laptop-probe-{volume}":
+            from hardware_ap_c3 import air71_c3_result
+            cpu["coordinated_c3"] = air71_c3_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+            complete = complete and cpu["coordinated_c3"] is not None
+            if cpu.get("idle_prerequisites"):
+                cpu["idle_prerequisites"]["scope"] = "CPU0 configuration only. See coordinated_c3 for peer measurements."
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

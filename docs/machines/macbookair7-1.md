@@ -4000,3 +4000,19 @@ participants, report separate physical core and package C3 counters,
 and exercise timeout and fault cleanup. Scope includes staging, local
 installer and collection. No platform audit, policy writes, scheduler
 changes or normal Home changes.
+
+Build `make build/air71-c3/srvros.elf` and stage with
+`--laptop-probe-volume 6ADA-85BB --cpu-load-capture --ap-coordinated-c3`.
+The dedicated gate requires the previous topology, C3 capabilities, ARAT,
+invariant TSC, timer wake readiness, enabled MONITOR and xAPIC, and E2
+0x408. Keep AC connected for the standard 30/30/30 s workload. This
+uses the standard CPU load worker and excludes the Air7,1 timer experiments.
+
+Require 32 bounded rounds with three peers armed before the BSP wait,
+no early returns, unchanged configuration, retirement and complete power
+capture. For the coordinated intervals use APIC 0 and 2 with their own
+TSC brackets for the two physical cores and the BSP bracket for package
+C3. Do not add sibling counters. The CPU0 scheduler audit covers only the
+boot processor. The AP records establish coordination separately. Zero
+residency remains a valid measurement. VM simulation cannot establish
+physical residency. Native results pending.

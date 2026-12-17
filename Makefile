@@ -5139,6 +5139,16 @@ build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_D
 build/air71-ap/srvros.elf: $(AIR71_AP_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(AIR71_AP_OBJ) $(AP_PROBE_BASE) -o $@
 
+AIR71_C3_OBJ := $(filter-out build/ap-probe/probe.o build/ap-probe/power.o,$(AP_PROBE_OBJ)) build/air71-c3/probe.o build/air71-c3/power.o
+build/air71-c3/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -mno-sse -mno-sse2 -c $< -o $@
+build/air71-c3/power.o: kernel/src/drivers/power.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -c $< -o $@
+build/air71-c3/srvros.elf: $(AIR71_C3_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR71_C3_OBJ) $(AP_PROBE_BASE) -o $@
+
 AIR61_WAKE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-wake/main.o build/air61-wake/platform.o
 .PHONY: air61-wake-probe test-air61-wake
 air61-wake-probe: build/air61-wake/srvros.elf build/air61-slots/initramfs.tar

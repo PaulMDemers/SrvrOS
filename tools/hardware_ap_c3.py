@@ -1,9 +1,9 @@
 """Coordinated C3 receipts: protocol success is distinct from observed residency."""
 import re
-from hardware_ap_owner import ap_owner_result
-from hardware_cpu_load import mwait_result
+from hardware_ap_owner import ap_owner_result, _parse_owner
+from hardware_cpu_load import idle_prerequisites, mwait_result
 
-def _result(text):
+def _result(text, *, air71=False):
     heads=[s for s in text.splitlines() if s.startswith('ap-c3:')]
     if len(heads)!=1:return None
     m=re.fullmatch(r'ap-c3: v=1 mode=(native|vm-simulation) epoch=([0-9]+) rounds=32 fault=0 config=([0-9]+) limit_us=20000 completed=yes retained=yes',heads[0])
@@ -17,7 +17,12 @@ def _result(text):
     if len(tails)!=1:return None
     original_heads=[s for s in text.splitlines() if s.startswith('ap-owner: v=')]
     if len(original_heads)>1:return None
-    owner=ap_owner_result('\n'.join([*(original_heads or [owner_header]),*owner_lines,*tails]))
+    if air71:
+        if not native or config != 0x408 or original_heads != [owner_header]:
+            return None
+        owner = _parse_owner(text, 0x306d4)
+    else:
+        owner=ap_owner_result('\n'.join([*(original_heads or [owner_header]),*owner_lines,*tails]))
     if not owner or owner['mode']!=('native' if native else 'vm') or owner['cpus']!=4:return None
     peer_lines=[s for s in text.splitlines() if s.startswith('ap-c3-peer:')];peers={}
     for line in peer_lines:
@@ -52,8 +57,39 @@ def _result(text):
                 bsp_totals=sums,bsp_core_c3_observed=bool(native and sums['core']),
                 package_c3_observed=bool(native and sums['package']),
                 peer_core_c3_observed={str(i):bool(native and any(c for row in rows for cpu,t,c in row['peers'] if cpu==i)) for i in (1,2,3)},
-                ownership=owner,rows=rows,scope='bounded coordination; residency zero is valid but unobserved; no energy or SMP scheduling acceptance')
+                ownership=dict(owner, c3_requested=True),rows=rows,scope='bounded coordination; residency zero is valid but unobserved; no energy or SMP scheduling acceptance')
 
 def ap_c3_result(text):
     try:return _result(text)
     except (ValueError,KeyError,OverflowError):return None
+
+def air71_c3_result(text):
+    """One representative per physical core. Each uses its own TSC bracket."""
+    try:
+        lines = text.splitlines()
+        if any(line.startswith(("ap-package", "ap-platform")) for line in lines):
+            return None
+        if [line for line in lines if line.startswith("laptop-capture: completed=")] != ["laptop-capture: completed=yes"]:
+            return None
+        result = _result(text, air71=True)
+        if not result:
+            return None
+        prereq = idle_prerequisites(text)
+        if prereq["raw_leaf_b"] != [[1, 2, 256, 0], [4, 4, 513, 0], [0, 0, 2, 0]]:
+            return None
+        # IDs 0/1 and 2/3 share counters. Never add sibling deltas.
+        bsp = result["bsp_totals"]
+        second = [(t, c) for row in result["rows"] for cpu, t, c in row["peers"] if cpu == 2]
+        ticks = sum(t for t, _ in second)
+        if not 0 < ticks < 2**64:
+            return None
+
+        def measurement(tsc, c3):
+            return dict(tsc=tsc, c3=c3, observed=bool(c3), basis_points=c3 * 10000 // tsc)
+
+        result["core_by_apic"] = {"0": measurement(bsp["tsc"], bsp["core"]),
+                                  "2": measurement(ticks, sum(c for _, c in second))}
+        result["package"] = measurement(bsp["tsc"], bsp["package"])
+        return result
+    except (ValueError, KeyError, OverflowError):
+        return None

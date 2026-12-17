@@ -148,7 +148,7 @@ void power_init(void) {
         cpuid(0x80000007,&a,&b,&c,&ed);
         snapshot.idle.supported=power_idle_supported(sig,ed);
         if(snapshot.idle.supported) {
-#ifdef SRVROS_AIR71_CPU_WAKE
+#if defined(SRVROS_AIR71_CPU_WAKE) || defined(SRVROS_AIR71_C3)
             idle_mwait_profile=sig==0x306d4 && snapshot.idle.supported==POWER_IDLE_BROADWELL_MASK;
 #else
             idle_mwait_profile=snapshot.idle.supported==POWER_IDLE_MASK;

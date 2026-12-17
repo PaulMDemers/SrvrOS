@@ -29,6 +29,26 @@ class CoordinatedTests(unittest.TestCase):
         for value in ('21000000','22000000','23000000'):vm=vm.replace(value,'0')
         proof=ap_c3_result(vm);self.assertEqual(proof['mode'],'vm-simulation');self.assertFalse(proof['bsp_core_c3_observed'])
         self.assertIsNone(ap_c3_result(vm.replace('p0=1,0,0','p0=1,1,0',1)))
+    def test_air71_physical_cores(self):
+        from hardware_ap_c3 import air71_c3_result
+        text = self.fixture().replace("263761", str(0x306d4)) + "laptop-capture: completed=yes\n"
+        self.assertIsNone(ap_c3_result(text))
+        text = text.replace("p1=2,22000000,10000000", "p1=2,22000000,5500000")
+        text = text.replace("package=0 ", "package=2000000 ").replace("package_c3=0", "package_c3=64000000")
+        result = air71_c3_result(text)
+        self.assertEqual({k:v["basis_points"] for k,v in result["core_by_apic"].items()}, {"0":5000, "2":2500})
+        self.assertEqual(result["package"]["basis_points"], 1000)
+        self.assertTrue(result["ownership"]["c3_requested"])
+        for a,b in ((str(0x306d4),"263761"), ("b0=1,2","b0=2,2"), ("early=0","early=1"),
+                    ("p1=2,", "p1=3,"), ("config=1032","config=1031"), ("seq=3 ","seq=4 "),
+                    ("package_c3=64000000","package_c3=0"), ("mode=native","mode=vm"),
+                    ("laptop-capture: completed=yes","laptop-capture: completed=NO")):
+            with self.subTest(a=a):
+                self.assertIsNone(air71_c3_result(text.replace(a,b,1)))
+        zero = self.fixture(True).replace("263761", str(0x306d4)) + "laptop-capture: completed=yes\n"
+        self.assertFalse(air71_c3_result(zero)["package"]["observed"])
+        self.assertIsNone(air71_c3_result(zero + "ap-platform: unexpected\n"))
+
     def test_profile(self):
         s=boot.limine_config('0123456789abcdef','ram-usb-v1-ap-c3-laptop-probe-6ada85bb')
         for v in ('srvros.capture=cpu-load','srvros.ap=c3-test','srvros.idle=mwait-c3-test'):self.assertIn(v,s)

@@ -176,12 +176,18 @@ bool ap_probe_run(const char *cmdline) {
         mask|=1ull<<p->lapic_id;
     }
     valid=valid && (mask&(1ull<<bsp));
-#ifdef SRVROS_AIR71_AP_OWNER
+#if defined(SRVROS_AIR71_AP_OWNER) || defined(SRVROS_AIR71_C3)
+#ifdef SRVROS_AIR71_C3
+    valid=valid && requested && !package_requested &&
+          token(cmdline,"srvros.capture=cpu-load") && token(cmdline,"srvros.idle=mwait-c3-test") &&
+          token(cmdline,"srvros.workspace-volume=6ada85bb") && token(cmdline,"srvros.power=read-only");
+#else
     /* This image only owns APs for the short mailbox test. Reject any
      * coordinated run before publishing even the first goto_address. */
     valid=valid && !requested && token(cmdline,"srvros.capture=ap-ownership") &&
           token(cmdline,"srvros.workspace-volume=6ada85bb") &&
           token(cmdline,"srvros.capture-failure=reboot");
+#endif
     if(!vm) {
         valid=valid && intel && signature==0x306d4 && monitor && bsp==0 &&
               r->cpu_count==4 && mask==15 && maxleaf>=0xb &&
@@ -208,6 +214,10 @@ bool ap_probe_run(const char *cmdline) {
             gated=gated && timer_idle_wakeup_ready();
             if(gated) {coord_config=read64(0xe2);gated=(coord_config&15)>=2 && (coord_config&15)<=8;}
         }
+#ifdef SRVROS_AIR71_C3
+        if(!vm)gated=gated && coord_config==0x408 && (read64(0x1b)&0xd00)==0x900 &&
+                      (read64(0x1a0)&(1ull<<18));
+#endif
         if(!gated || count || r->cpu_count!=4 || mask!=15) {
             console_write("ap-c3: v=1 admitted=0 reason=native-gates\n");return false;
         }
