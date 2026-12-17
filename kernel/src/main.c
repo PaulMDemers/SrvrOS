@@ -1235,7 +1235,13 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
     console_sync();halt_forever();
 }
 
+#ifdef SRVROS_PRO112_BROKER
+#include "../diagnostics/pro112_broker.inc"
+#endif
 static void retina_desktop_trial(const char *cmdline) {
+#ifdef SRVROS_PRO112_BROKER
+    broker112_report();
+#endif
     bool saved = false;
     bool sound_trial = cmdline_has_token(cmdline,"srvros.sound-trial=1");
     console_printf("retina-trial: boot options=%s\n", cmdline);
@@ -1279,6 +1285,9 @@ static void retina_desktop_trial(const char *cmdline) {
         const char *args = sound_trial ? "--sound-trial --scale=2" :
             cmdline_has_token(cmdline,"srvros.retina-screenshot=1") ? "--retina-screenshot" : "--retina-trial";
         bool launch=true;
+#ifdef SRVROS_PRO112_BROKER
+        launch=broker112.vm;
+#endif
 #ifdef SRVROS_PRO112_SERIES
         extern bool xhci_pro112_trial_input_ready(void);
         if(display_profile_is_pro112_board() && !sound_trial) {
@@ -3114,6 +3123,9 @@ void kmain(void) {
     unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
+#ifdef SRVROS_PRO112_BROKER
+    intel_client=INTEL_BOOT_BLOCKED;
+#endif
 #ifdef SRVROS_PRO81_PRIVATE
     intel_client = INTEL_BOOT_PRO81;
 #elif defined(PRO81_REGULAR_DISPLAY)
@@ -4105,6 +4117,10 @@ void kmain(void) {
     if(air61_preinit)console_write("init: deferred=air61-desktop; automatic capture before user services\n");
 #else
     const bool air61_preinit=false;
+#endif
+#ifdef SRVROS_PRO112_BROKER
+    if (timer_running && pro112_wake_recipe(cmdline))
+        broker112_run();
 #endif
     bool init_ready = !air61_preinit && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);

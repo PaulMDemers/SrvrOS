@@ -33,7 +33,7 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
             raise ValueError("Selected checkout lacks the Retina staging recipe")
         release = boot.stage(desktop_retina=True, desktop_volume=volume)
         manifest = boot.verify(stage / release, release)
-        profile = next(("-pro112-"+name for name in ("series","sample","wake","park","rehearse","flip","pair","dual","motion","startup","immediate","composite")
+        profile = next(("-pro112-"+name for name in ("series","sample","wake","park","rehearse","flip","pair","dual","motion","startup","immediate","composite","broker")
                         if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
         if any(os.environ.get("SRVROS_PRO112_"+key) == "1" for key in ("BIND", "GT", "OPREGION", "ROUTE")):
             profile = "-pro112-series"
@@ -111,6 +111,10 @@ def qualify(source, volume, parent, stage_parent, qemu):
                 run_step(case, source, stage, run, volume, qemu, release)
                 result = json.loads((run / case / RESULT).read_text())
                 validate_vm(case, result, staged)
+                if staged["manifest"].get("config_version","").startswith("ram-usb-v1-retina-pro112-broker-"):
+                    from pro112_broker import verify
+                    serial = run / case / RESULT.with_name("hardware-grub-serial.log")
+                    result["broker"] = verify(serial.read_text(errors="replace"), vm=True)
                 receipt["cases"][case] = result
             except (OSError, ValueError, RuntimeError) as exc:
                 receipt["cases"][case] = {"status": "failed", "error": str(exc)}

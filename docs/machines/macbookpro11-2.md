@@ -1634,6 +1634,21 @@ X-tiled RAM images. Test owner exclusion, kernel-root callbacks, child
 reaping, token retirement and cleanup in QEMU before a native trial.
 No GT, GGTT or plane programming. Preserve the normal Air workload.
 
+Build `make build/initramfs.tar build/pro112-broker/srvros.elf test-pro112-broker`.
+Qualify with `SRVROS_PRO112_BROKER=1 tools/trial qualify retina --uuid 0e535900`.
+The private image blocks the Intel boot client. With the exact
+`srvros.pro112-broker=ram` recipe, deskd runs before init with a real
+window client. The 180 presentations are off-screen. No trackpad input
+or visible window is expected on the laptop. Keep USB attached until
+automatic return. Photograph a halt and power off without retry.
+
+Both VM paths require the RAM session. With a workspace the VM also
+runs the regular Retina smoke test after cleanup. Without one it must
+skip that second desktop. Replay native evidence using
+`python3 tools/pro112_broker.py SESSION`. Require 179 moves, one child
+reaped, eight full comparisons, one owner, no faults and verified
+retirement of the staging allocation, both images and the display lease.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

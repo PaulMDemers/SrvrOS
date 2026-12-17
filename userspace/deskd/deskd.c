@@ -3109,7 +3109,8 @@ int main(int argc,char **argv) {
     int air_long=argc==2 && (!strcmp(argv[1],"--air61-sustained") || !strcmp(argv[1],"--air61-sustained-ram"));
     unsigned air_limit=air_long?900:180;
     int air_drag=air_long || (argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram")));
-    int air_ram=argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram"));
+    int pro_ram=argc==2 && !strcmp(argv[1],"--pro112-broker-ram");
+    int air_ram=pro_ram || (argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram")));
     int air_window=air_drag || air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
     int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
     uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
@@ -3117,7 +3118,9 @@ int main(int argc,char **argv) {
     uint64_t air_visible=0,air_first=0,air_last=0,air_gap=0,air_gap_end=0;
     unsigned air_auto=0,air_slow=0;
     int air_step=6;
-    if((air_sweep || air_home) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) || info.width!=1366 || info.height!=768 || scale!=1))
+    if((air_sweep || air_home) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) ||
+       (pro_ram ? (info.width!=2880 || info.height!=1800 || scale!=2) :
+                  (info.width!=1366 || info.height!=768 || scale!=1))))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
     int retina_screenshot=argc==2 && !strcmp(argv[1],"--retina-screenshot");
@@ -5230,7 +5233,7 @@ int main(int argc,char **argv) {
             (unsigned long long)frames,air_moves,air_releases,s.child_reaped,s.child_errors);
     } else if(air_window) {
         if(air_moves!=179 || s.child_reaped!=1 || s.child_errors)failed=1;
-        desk_log("air61-window: frames=%llu moves=%u reaped=%u errors=%u\n",
+        desk_log("%s: frames=%llu moves=%u reaped=%u errors=%u\n",pro_ram?"pro112-client":"air61-window",
             (unsigned long long)frames,air_moves,s.child_reaped,s.child_errors);
     }
     if(capacity_capture) {

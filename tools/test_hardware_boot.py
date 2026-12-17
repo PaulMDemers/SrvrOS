@@ -3882,7 +3882,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
     def test_pro112_series_and_sample_are_separate(self):
-        for profile, token in (("composite", "read-only"), ("immediate", "read-only"), ("startup", "read-only"), ("motion", "read-only"), ("dual", "read-only"), ("pair", "read-only"), ("flip", "read-only"), ("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
+        for profile, token in (("broker", None), ("composite", "read-only"), ("immediate", "read-only"), ("startup", "read-only"), ("motion", "read-only"), ("dual", "read-only"), ("pair", "read-only"), ("flip", "read-only"), ("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
             image = "pro112-" + profile + "/srvros.elf"
             for name in ("limine-binary/BOOTX64.EFI", image, "initramfs.tar"):
                 path = self.root / "build" / name
@@ -3898,8 +3898,10 @@ class InstallTests(unittest.TestCase):
                 release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
             folder = self.stage / release
             self.assertEqual((folder / "srvros.elf").read_text(), image)
-            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{profile if profile in ('composite', 'immediate', 'startup', 'motion', 'dual', 'pair', 'flip', 'rehearse', 'park', 'wake', 'sample') else 'series'}-desktop-0e535900")
+            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{profile if profile in ('broker', 'composite', 'immediate', 'startup', 'motion', 'dual', 'pair', 'flip', 'rehearse', 'park', 'wake', 'sample') else 'series'}-desktop-0e535900")
             args = (folder / "limine.conf").read_text().split()
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-broker=")],
+                             ["srvros.pro112-broker=ram"] if profile == "broker" else [])
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-composite=")],
                              ["srvros.pro112-composite=once"] if profile == "composite" else [])
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-immediate=")],
@@ -3920,7 +3922,7 @@ class InstallTests(unittest.TestCase):
                              ["srvros.pro112-park=once"] if profile == "park" else [])
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-wake=")],
                              ["srvros.pro112-wake=once"] if profile == "wake" else [])
-            self.assertEqual([a for a in args if a.startswith("srvros.vtd-window=")], ["srvros.vtd-window=pro112-"+token])
+            self.assertEqual([a for a in args if a.startswith("srvros.vtd-window=")], ["srvros.vtd-window=pro112-"+token] if token else [])
 
     def test_pro112_window_private_kernel(self):
         for name in ("limine-binary/BOOTX64.EFI", "pro112-window/srvros.elf", "initramfs.tar"):

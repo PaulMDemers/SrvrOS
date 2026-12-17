@@ -1103,6 +1103,21 @@ build/air71-cpu-wake/%.c.o: kernel/src/%.c kernel/src/air71_cpu_wake.h $(ZIG) $(
 build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(addsuffix .o,$(AIR71_WAKE_SRC))),$(KERNEL_OBJ)) $(AIR71_WAKE_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+.PHONY: test-pro112-broker
+test-pro112-broker: test-display-present build/tests/pro112-broker$(HOST_EXE)
+	build/tests/pro112-broker$(HOST_EXE)
+build/tests/pro112-broker$(HOST_EXE): tools/test_pro112_broker.c kernel/diagnostics/pro112_broker_tiles.h kernel/diagnostics/pro112_wake_recipe.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+# Pre-init userspace display lease with RAM surfaces only.
+build/pro112-broker/main.o: kernel/src/main.c kernel/diagnostics/pro112_broker.inc kernel/diagnostics/pro112_broker_tiles.h kernel/diagnostics/pro112_wake_recipe.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_BROKER -c $< -o $@
+-include build/pro112-broker/main.d
+build/pro112-broker/srvros.elf: build/pro112-broker/main.o $(filter-out build/kernel/src/main.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 # Private Pro11,2 kernel with read-only GPU observation. Ordinary images never link this probe.
 build/pro112-display/fw-core.o: kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_observer_profile.h
 build/pro112-display/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_observer_profile.h

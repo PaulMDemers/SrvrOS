@@ -1,0 +1,145 @@
+/* Pre-init only. No device mappings, GT lease, scanout stores or fallback
+ * to the firmware framebuffer. The normal broker allocates linear staging. */
+#include <srvros/display_access.h>
+#include "pro112_broker_tiles.h"
+#include "pro112_wake_recipe.h"
+
+static struct {
+    struct display_access_token token;
+    struct limine_framebuffer fb;
+    struct b112_tiles tiles;
+    uint64_t pa,pid,staging,frames,damages,copied,audits,begins,ends;
+    unsigned status;
+    bool vm,active,stage_free,fault,prepared,exited,clean,excluded,stale,freed;
+} broker112;
+
+enum { B112_STAGE_PAGES=(B112_W*B112_H*4+4095)/4096 };
+static bool b112_tags(uint64_t pa,unsigned pages,enum pmm_frame_tag tag) {
+    for (unsigned j=0;j<pages;j+=4096)
+        if (!pmm_frames_have_tag(pa+4096ull*j,pages-j>4096 ? 4096 : pages-j,tag)) return false;
+    return true;
+}
+static bool b112_context(void) {
+    return vmm_kernel_root_current(vmm_kernel_address_space()) &&
+        display_access_pinned(&broker112.token) && !display_access_allowed();
+}
+static bool b112_prepare(uint64_t pa,uint32_t w,uint32_t h) {
+    return pa==broker112.pa && w==B112_W && h==B112_H && b112_context();
+}
+static bool b112_active(void) { return broker112.active; }
+/* A failed copy has no hardware side effects. Permit broker teardown
+ * while refusing any further begin or frame with this lease. */
+static bool b112_available(void) { return display_access_pinned(&broker112.token); }
+static bool b112_begin(void) {
+    uint64_t pid=process_pid(process_current());
+    if (!pid || broker112.fault || broker112.begins || !b112_context()) return false;
+    broker112.pid=pid;
+    broker112.begins++;
+    broker112.active=b112_damage(&broker112.tiles,0,0,B112_W,B112_H);
+    return broker112.active;
+}
+static void b112_mark(uint32_t x,uint32_t y,uint32_t w,uint32_t h) {
+    uint64_t pid=broker112.pid;
+    /* Damage originates on the writer's root. Never touch a surface here. */
+    if (!broker112.active || pid!=process_pid(process_current()) || !display_access_pinned(&broker112.token) ||
+        !display_present_owned_staging(pid) || display_present_can_write(pid==1 ? 2 : 1) ||
+        !b112_damage(&broker112.tiles,x,y,w,h)) broker112.fault=true;
+    else broker112.damages++;
+}
+static bool b112_frame(const void *pixels,uint64_t pitch) {
+    uint64_t n=broker112.frames,pa;
+    if (!b112_context() || !broker112.active || broker112.fault || n>=180 ||
+        process_pid(process_current())!=broker112.pid || !pixels || pitch!=B112_W*4 ||
+        !vmm_virt_to_phys((uint64_t)pixels,&pa) || (pa&4095) ||
+        pixels!=pmm_phys_to_virt(pa) || (n && broker112.staging!=pa) ||
+        !(pa+B112_STAGE_PAGES*4096ull<=broker112.pa || pa>=broker112.pa+2*B112_WORDS*4ull)) goto bad;
+    broker112.staging=pa;
+    unsigned back=n&1;
+    bool audit=n<2 || (n+1)%30==0;
+    int copied=b112_pack(&broker112.tiles,back,(uint32_t *)broker112.fb.address+back*B112_WORDS,pixels,audit);
+    if (copied<=0 || (n<2 && copied!=B112_PAGES) || !b112_context()) goto bad;
+    broker112.audits+=audit;
+    broker112.copied+=copied;
+    broker112.frames++;
+    return true;
+bad:
+    broker112.fault=true;
+    return false;
+}
+static bool b112_end(void) {
+    if (!b112_context() || !broker112.active) return false;
+    broker112.active=false;
+    broker112.ends++;
+    return true;
+}
+static void b112_retired(bool restored) {
+    broker112.stage_free=restored && broker112.staging &&
+        !display_present_owned_staging(broker112.pid) &&
+        b112_tags(broker112.staging,B112_STAGE_PAGES,PMM_FRAME_FREE);
+}
+static const struct display_present_backend b112_backend={
+    .prepare=b112_prepare,.available=b112_available,.active=b112_active,
+    .begin=b112_begin,.damage=b112_mark,.frame=b112_frame,.end=b112_end,.report_end=b112_retired
+};
+
+static void broker112_report(void) {
+    console_printf("pro112-broker: v=1 vm=%u prepared=%u excluded=%u pid=%u begins=%u damage=%u frames=%u tiles=%u audits=%u ends=%u fault=%u\n",
+        (uint64_t)broker112.vm,(uint64_t)broker112.prepared,(uint64_t)broker112.excluded,broker112.pid,
+        broker112.begins,broker112.damages,broker112.frames,broker112.copied,broker112.audits,broker112.ends,(uint64_t)broker112.fault);
+    console_printf("pro112-broker-end: exited=%u status=%u clean=%u stale_denied=%u staging_free=%u freed=%u gpu_writes=0\n",
+        (uint64_t)broker112.exited,(uint64_t)broker112.status,(uint64_t)broker112.clean,(uint64_t)broker112.stale,(uint64_t)broker112.stage_free,(uint64_t)broker112.freed);
+}
+static void broker112_run(void) {
+    uint32_t a,b,c,d;
+    __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(1),"c"(0));
+    broker112.vm=(c>>31)!=0;
+    if (!broker112.vm && !display_profile_is_pro112_board()) return;
+    console_write("Pro11,2: automated off-screen window and ownership test. No input needed.\n");
+    console_sync();
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+    uint64_t root=vmm_kernel_address_space();
+    if (!vmm_diagnostic_sole_kernel_root(root) || !display_present_handoff_idle() ||
+        !display_access_allowed() || display_present_available()) goto done;
+    broker112.pa=pmm_alloc_frames_tagged(2*B112_PAGES,PMM_FRAME_GENERAL);
+    if (!broker112.pa) goto done;
+    broker112.fb=(struct limine_framebuffer){.address=pmm_phys_to_virt(broker112.pa),
+        .width=B112_W,.height=B112_H,.pitch=2944*4,.bpp=32,.memory_model=LIMINE_FRAMEBUFFER_RGB,
+        .red_mask_size=8,.red_mask_shift=16,.green_mask_size=8,.green_mask_shift=8,.blue_mask_size=8};
+    console_set_graphics_framebuffer(&broker112.fb);
+    struct display_access_token *t=&broker112.token,other={0};
+    bool owned=display_access_acquire(0x112,&broker112.token);
+    bool pinned=owned && display_access_pin(t);
+    broker112.prepared=pinned && display_present_prepare_owned(&broker112.fb,&b112_backend,t);
+    broker112.excluded=broker112.prepared && !display_access_acquire(0x113,&other) &&
+        !display_access_release(t,true) && !display_present_can_write(1);
+    broker112.status=255;
+    if (broker112.excluded) {
+        __asm__ volatile("sti":::"memory");
+        broker112.exited=process_run_elf_args_status("/fat/bin/deskd","--pro112-broker-ram --scale=2",&broker112.status);
+        __asm__ volatile("cli":::"memory");
+    }
+    broker112.clean=vmm_diagnostic_sole_kernel_root(root) && !broker112.active &&
+        (!broker112.prepared || display_present_unprepare_owned(t)) &&
+        (!pinned || display_access_unpin(t)) && (!owned || display_access_release(t,true)) &&
+        display_present_handoff_idle() && display_access_allowed() && !display_present_available();
+    if (broker112.clean) {
+        console_set_graphics_framebuffer(NULL);
+        broker112.stale=owned && !display_access_held(t) && !display_access_pin(t);
+        if (b112_tags(broker112.pa,2*B112_PAGES,PMM_FRAME_GENERAL)) {
+            volatile uint64_t *ram=broker112.fb.address;
+            for (unsigned i=0;i<B112_WORDS;i++) ram[i]=0;
+            broker112.fb.address=NULL;
+            pmm_free_frame_range(broker112.pa,2*B112_PAGES);
+            broker112.freed=b112_tags(broker112.pa,2*B112_PAGES,PMM_FRAME_FREE);
+        }
+    }
+    if (!broker112.clean || !broker112.freed) {
+        broker112_report();
+        console_write("Pro11,2 RAM lease cleanup uncertain. Power off without retry.\n");
+        halt_forever();
+    }
+done:
+    __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+    console_write("Pro11,2 RAM trial finished. Saving results and returning automatically.\n");
+}
