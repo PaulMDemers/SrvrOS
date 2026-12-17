@@ -1,7 +1,7 @@
 enum rh_failure { RH_OK,
 #ifdef SRVROS_PRO112_MOTION
                   EARLY,
-#ifdef SRVROS_PRO112_COMPOSITE
+#if defined(SRVROS_PRO112_COMPOSITE) || defined(SRVROS_PRO112_PRESENT)
                   FIRST_REFUSAL,
 #endif
 #endif
@@ -86,7 +86,9 @@ static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
 #ifdef SRVROS_PRO112_MOTION
-#ifdef SRVROS_PRO112_COMPOSITE
+#ifdef SRVROS_PRO112_PRESENT
+        "srvros.vtd-window=pro112-read-only srvros.pro112-present=once";
+#elif defined(SRVROS_PRO112_COMPOSITE)
         "srvros.vtd-window=pro112-read-only srvros.pro112-composite=once";
 #elif defined(SRVROS_PRO112_IMMEDIATE)
         "srvros.vtd-window=pro112-read-only srvros.pro112-immediate=once";
@@ -140,7 +142,7 @@ static void wake_test112(void) {
         memcpy(live_table,entries112,sizeof(live_table));
         if (fail==TABLE_DRIFT) live_table[FULL-1]^=1;
         bool clean=wake_trial112(&g,&map,true);
-#ifdef SRVROS_PRO112_COMPOSITE
+#if defined(SRVROS_PRO112_COMPOSITE) || defined(SRVROS_PRO112_PRESENT)
         if (fail==DRAW_STOP || fail==FIRST_REFUSAL) {
             unsigned count=fail==DRAW_STOP ? 152 : 0;
             assert(clean && rh112.done && rh112.restored==RAM112_PAGES && posts==2);

@@ -3,10 +3,10 @@
 
 /* Immutable once sealed. The index is per frame, including unchanged tiles.
  * Hashes only select a bucket. Reuse requires an exact 4 KiB comparison. */
-enum { Q112_LIMIT=16384, Q112_BUCKETS=32768, Q112_COUNT=180, Q112_OUT=300 };
+enum { Q112_LIMIT=98304, Q112_BUCKETS=131072, Q112_COUNT=180, Q112_OUT=300 };
 struct q112 {
     unsigned count,used;
-    uint16_t head[Q112_BUCKETS],next[Q112_LIMIT],id[Q112_COUNT][B112_PAGES];
+    uint32_t head[Q112_BUCKETS],next[Q112_LIMIT],id[Q112_COUNT][B112_PAGES];
     uint64_t tile[Q112_LIMIT][512];
 };
 extern struct q112 *queue112;

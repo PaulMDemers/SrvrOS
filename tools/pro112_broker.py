@@ -26,7 +26,7 @@ def verify(text, *, vm=False, queued=False):
         clean = [s for s in lines if s.startswith('pro112-queue-end:')]
         m = re.fullmatch(r'pro112-queue: ready=1 unique=(\d+) replay=300 native=' + str(int(not vm)),
                          proof[0]) if len(proof)==1 else None
-        if not m or not 1 <= int(m[1]) <= 16384 or not lines.index(rows[0]) < lines.index(proof[0]) < lines.index(rows[1]):
+        if not m or not 1 <= int(m[1]) <= 98304 or not lines.index(rows[0]) < lines.index(proof[0]) < lines.index(rows[1]):
             raise ValueError('Incomplete queue or unsafe handoff')
         if vm and clean != ['pro112-queue-end: freed=1']:
             raise ValueError('Missing VM queue cleanup')

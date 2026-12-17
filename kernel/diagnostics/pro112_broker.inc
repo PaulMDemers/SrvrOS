@@ -185,6 +185,21 @@ static bool q112_release(void) {
     console_printf("pro112-queue-end: freed=%u\n",(uint64_t)freed);
     return freed;
 }
+/* User address spaces and USB initialization intervened since the
+ * boot-time census. Require a fresh whole-root absence proof for BAR0. */
+#include "../src/drivers/intel_alias_ram.inc"
+static bool q112_unmapped(void) {
+    static struct intel_alias_ram_catalog ram;
+    struct vmm_alias_inventory inv={0};
+    struct vmm_unmapped_detail why={0};
+    const struct vmm_physical_span bar={0xa0000000,1024};
+    bool ok=intel_alias_ram_prepare(&ram,memmap_request.response) &&
+        vmm_diagnostic_kernel_physical_unmapped(vmm_kernel_address_space(),&bar,1,39,
+            ram.ranges,ram.count,&inv,&why);
+    console_printf("pro112-post-client: absent=%u tables=%u reason=%u level=%u\n",
+        (uint64_t)ok,(uint64_t)inv.tables,(uint64_t)why.walk.reason,(uint64_t)why.walk.level);
+    return ok;
+}
 static void present112_run(void) {
     extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
     queue_pa112=pmm_alloc_frames_tagged(Q112_PAGES,PMM_FRAME_GENERAL);
@@ -199,7 +214,7 @@ static void present112_run(void) {
         display_present_handoff_idle() && display_access_allowed() &&
         vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) &&
         b112_tags(queue_pa112,Q112_PAGES,PMM_FRAME_GENERAL);
-    bool native=ready && qualified112 && !broker112.vm && display_profile_is_pro112_board();
+    bool native=ready && qualified112 && !broker112.vm && display_profile_is_pro112_board() && q112_unmapped();
     console_printf("pro112-queue: ready=%u unique=%u replay=%u native=%u\n",
         (uint64_t)ready,(uint64_t)unique112,(uint64_t)replay112,(uint64_t)native);
     if (native) {
