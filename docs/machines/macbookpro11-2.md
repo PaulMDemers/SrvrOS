@@ -1307,6 +1307,17 @@ remains untested. Before alternating two private surfaces, qualify two
 disjoint Retina slots including prefetch coverage and rollback. The
 Air's 8 MiB spacing would overlap a single 5,175-page Retina surface.
 
+### Pro11,2 preparation for alternating scanout
+
+#616, reviewed main `3ecd8488b` (ext4) and Air idle wake #651.
+Keep current pins. First prove both 5,175-page surfaces fit in one
+atomic PMM reservation, with separate 24 MiB GGTT slots modeled in
+RAM. Check CPU fill and scrub, inactive padding and 128 prefetch
+entries per slot, interrupted rollback, alias rejection and release.
+Use the automatic GT, firmware, route and read-only VT-d observations.
+Exclude forcewake, blitter, GGTT and plane stores from the pair image.
+No desktop changes. Verify native evidence before live publication.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
