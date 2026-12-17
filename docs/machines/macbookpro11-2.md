@@ -1676,7 +1676,18 @@ and 5 descriptor failures did not block capture. Exit verified and all
 175 prior workspace files were unchanged.
 
 Ubuntu booted first (0000,0080) with no pending one-shot. The
-privileged GRUB and offline exFAT checks are pending.
+privileged GRUB check confirmed Ubuntu default and offline exFAT was clean (49 directories, 180 files).
+
+### Pro11,2 queued userspace presentation trial
+
+Opt-in once, internal panel only. Capture the broker's 180 real deskd
+frames in bounded kernel RAM. Require client exit, staging retirement,
+exclusive kernel root and complete capture before live hardware changes.
+Play forward and retrace 120 frames with the existing dual-slot guards,
+idle blitter disable until reset, firmware flip back and GGTT restoration.
+Abort on incomplete capture, retain and halt on uncertain GPU state.
+No interactive lease or GPU mappings in userspace. Qualify the exact
+image in both VM modes with RAM replay before native testing.
 
 ### December 1 Wi-Fi handoff
 
