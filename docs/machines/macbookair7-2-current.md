@@ -566,12 +566,16 @@ The radio released 55 then 11 protected sends and retired 6,672 then
 input. Ubuntu recovered wl, verified all eight samples and confirmed
 the temporary input was removed.
 
-Next test [transmit ring wrap](../testing.md#air-bcm4360-transmit-ring-wrap),
-packet recycling and CCMP packet numbers past 255 on the Air.
-Scope covers the private STA adapter, userspace
-Air client, Home test timing, host peer and return checks. Keep the
-existing pins and baseline `4c6372139`. Reviewed integration through
-`87056bfbc`. Ordinary Home still needs a long-lived owner. This trial
+Release `f60154db40e9d27c` completed six HTTP and file checks and
+353 of 354 gateway echoes. A 148-byte unsolicited STA proposal stopped
+the run after 401 completed data sends, before a transmit wrap. Its
+length fits a Block Ack Request but the old receipt cannot prove that.
+DMA was fenced with zero mappings left and two packets outstanding.
+Next validate data-phase Block Ack Requests in the private STA adapter,
+exercise the host peer and return checks, and repeat the
+[transmit ring wrap](../testing.md#air-bcm4360-transmit-ring-wrap) workload.
+Keep the pins and baseline `4c6372139`. Reviewed integration through
+`81286f990`. Ordinary Home still needs a long-lived owner. This trial
 uses a fixed peer, an opt-in image and a private STA object.
 
 ## USB hot-plug and removable media
