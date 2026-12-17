@@ -3324,3 +3324,39 @@ calls for inspection of the actual clock, scanout and sample latency.
 The simulated frame increment at line 1600 is a fixture input only.
 A consistent boot trace cannot establish desktop sampling latency, the
 pixel fetch origin, prefetch lead or visible write completion.
+
+#### Native scanline timing return · 2026-12-17
+
+Release `2d191659987164a4` from `b912b0022`, session
+`000662dcacfaae1e-00`, passed the three-snapshot and exit checks.
+All 1999 frame–line–frame samples in the boot interval were accepted.
+The longest read bracket was 3 µs and the largest start-to-start gap
+was 11 µs. All 45 saved anchors were consistent with the nominal
+10.13035 µs line period. The endpoint interval was 10.12563–10.13793 µs.
+This was one boot interval with one observed frame change and one wrap.
+
+| Timestamp bracket (µs) | Pipe A line | Frame |
+| --- | ---: | ---: |
+| 845640–845641 | 1598 | 675 |
+| 845650–845651 | 1599 | 676 |
+| 846120–846121 | 1645 | 676 |
+| 846130–846131 | 0 | 676 |
+
+The first new frame reading preceded the first zero-line reading by
+480 µs. Keep frame and line transitions independent. Using a frame
+increment as line zero would misplace the beam near the end of the
+active image. The trace does not identify the pixel fetch boundary.
+
+The repeated desktop workload passed all 24 samples. The maximum ready
+delay was 95 µs. Window and full-image maxima through the CPU fence rose
+to 1963 and 4559 µs from 1928 and 4510 µs. Preserve both sets of raw
+results. The earlier model uses a single run and supplies no hard bound.
+Next compare post-composition samples against upload completion in
+observation mode, including delays around both counter transitions.
+Keep live scheduling disabled pending display visibility evidence.
+
+The blitter remained disabled and sealed. GPU wake was released with
+no mapping writes or retirement. Shared translation remained off, peer
+snapshots matched, SSD pins and running engines were preserved and
+Wi-Fi stayed fenced. USB timing was unchanged. Recovery was verified
+and the one-shot boot entry cleared.
