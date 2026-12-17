@@ -4274,3 +4274,8 @@ as observations. A failed read must still allow normal owner cleanup.
 See [Broadwell PRM 2c](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
 pp. 202, 403–405, 528, 532, 587–588, 994 and 1034, and the
 [earlier traffic observations](../intel-completion-prerequisites.md#graphics-memory-arbitration-observations).
+
+The traffic regression run also exposed a stale one-argument call in
+the shared bootstrap receipt parser. Include a host-only correction and
+a mismatched-subsystem regression. Use the same independent display
+layout selection as the projected v25 ring entry. No driver change.
