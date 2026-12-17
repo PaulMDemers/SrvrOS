@@ -2794,3 +2794,22 @@ verified the software block in state 1 only. The earlier state 2 boot
 predates the block. Firmware and peer exclusion remain unproved.
 No pipeline retirement, translation invalidation or GPU mapping writes
 occurred.
+
+#### Controlled copy with software port closure on `3175fb57ea53b80f`
+
+Session `000662cd0d269fdb-00` was inconclusive for enabled BCS. The
+same Ubuntu helper as in `000662cc604b9c03-00` verified 15 private
+4096-byte copies. Client counters reported 0, 18,080, 11,760, 4,240
+and 8,400 ns, totaling 42,480 ns excluding warm-up. The reboot target
+followed helper exit by 3.913 s. The earlier enabled trial used a
+different SrvrOS image and included prior Ubuntu rehearsals. Verified
+copy activity alone does not reliably reproduce enabled BCS.
+
+All three logs confirmed the software port closure and protected 64 KiB
+backing. All five BCS samples were disabled and empty. The recorded
+pre-wake configuration and all queues matched the passive boot of this
+image. Only BCS differed from the earlier enabled trial. Wake released
+after 107.231 ms and all 16 temporary views were removed. The SSD stayed
+running with buffers pinned, Wi-Fi stayed fenced, and desktop exit and
+cleanup passed. No native retirement, invalidation or GPU mapping writes
+occurred. State 2 with the software block remains unverified.
