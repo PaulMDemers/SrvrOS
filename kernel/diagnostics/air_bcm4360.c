@@ -606,6 +606,7 @@ static void arm_proof(const uint8_t *pmk,const uint8_t *nonce,bool dhcp) {
 /* Check the complete radio lifetime before publishing another generation.
  * The same parked worker and DMA reservation remain private to this owner. */
 static bool finish_generation(uint64_t root) {
+    lease_address_report();
     clear_proof();
     const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
     passed=net_device_sole_selected_idle(&id) && exposed && radio_result.stopped && radio_result.fenced && radio_result.filter_restored &&
@@ -734,12 +735,14 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     erase_private(rejoin.pmk,sizeof rejoin.pmk);
     erase_private(rejoin.nonce,sizeof rejoin.nonce);
     erase_private(rejoin.station,sizeof rejoin.station);
+    if(retired)lease_address_report();
     if(provider_live)lease.retired=retire_provider();
     if(prove_mode && !proof_erased)clear_proof();
     if(passive) {
         if(!rejoin.ended && passed && retired && radio_result.fenced && radio_result.filter_restored)
             passed=decode_surveys();
-        if(!passed && scan.complete)phase="scan";
+        if(!passed && lease.admitted && !lease.configured)phase="dhcp-incomplete";
+        else if(!passed && scan.complete)phase="scan";
         erase_private(scan.data,sizeof scan.data);
         erase_private(focused.data,sizeof focused.data);
         erase_private(scan.station,sizeof scan.station);

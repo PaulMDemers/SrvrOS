@@ -9,6 +9,9 @@
 static struct {
     bool requested,registered,admitted,configured,cleared,retired;
     unsigned discover,offer,request,ack,end,reject,received,delivered;
+    uint64_t address_us;
+    unsigned bootstrap_rx;
+    bool address_reported;
     unsigned arp,queries,dns_end;
     bool resolved,gateway,answer,http_resolved;
     bool worker,stopped,client;
@@ -356,7 +359,7 @@ static bool lease_transfer_valid(const struct sta_link *l) {
     unsigned base=lease.discover+lease.request+lease.arp+lease.queries+lease.http_arp;
     if(client_mode) {
         return lease.client && l->data_tx==lease.discover+lease.request+lease.frames_tx &&
-            lease.packets==lease.frames_rx && lease.packets==lease.delivered-2;
+            lease.packets==lease.frames_rx && lease.delivered==lease.packets+lease.bootstrap_rx && lease.bootstrap_rx>=2;
     }
     return lease.arp==1 && lease.resolved && lease.queries && lease.http_resolved &&
         lease.http_arp==!lease.gateway && lease.syn==1 && lease.acks>=2 && lease.get==1 &&
@@ -393,10 +396,12 @@ static void lease_network(struct sta_data *a) {
     uint64_t polls=info.rx_worker_polls,packets=info.rx_worker_packets;
     lease.admitted=net_bounded_probe_init_connection(p,&io,&provider,epoch,timer_monotonic_us()+14000000);
     if(lease.admitted) {
-        int64_t ip=net_dhcp_request_bounded(p);
+        int64_t ip=client_mode?net_dhcp_request_wireless(p):net_dhcp_request_bounded(p);
         const struct net_dhcp_observation *o=&p->dhcp_observation;
         lease.discover=o->discover_queued;lease.request=o->request_queued;
         lease.offer=o->accepted_offer;lease.ack=o->accepted_ack;
+        lease.address_us=o->elapsed_us;
+        lease.bootstrap_rx=lease.delivered;
         lease.end=o->end_reason;lease.reject=o->last_reject;
         lease.configured=ip>0 && o->success && lease_idle(a,epoch) &&
             net_status_info(&info)==0 && info.dhcp_configured && info.local_ip==(uint32_t)ip;
@@ -425,6 +430,16 @@ static void lease_network(struct sta_data *a) {
     }
     if(!rejoin.enabled)lease.retired=retire_provider();
     if(lease.retired || lease.cleared)erase_private(p,sizeof *p);
+}
+
+/* Record aggregate bootstrap counts after the radio has stopped.
+ * Do not print addresses, frame contents or transaction identifiers. */
+static void lease_address_report(void) {
+    if(!client_mode || !lease.admitted || lease.address_reported)return;
+    lease.address_reported=true;
+    console_printf("air-bcm4360: address_epoch=%u discover=%u offer=%u request=%u ack=%u delivered=%u end=%u elapsed_us=%u\n",
+        epoch,(uint64_t)lease.discover,(uint64_t)lease.offer,(uint64_t)lease.request,(uint64_t)lease.ack,
+        (uint64_t)lease.bootstrap_rx,(uint64_t)lease.end,lease.address_us);
 }
 
 static void lease_report(const struct sta_link *l) {

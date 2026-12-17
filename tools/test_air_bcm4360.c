@@ -271,6 +271,12 @@ static void model_fcs(uint8_t *f,unsigned length) {
 static bool long_client(void) {
     return PROOF("pairbarleaseclient") || PROOF("pairbarleaseclientwide") || PROOF("pairbarleaseclientnonce");
 }
+static bool delayed_address(void) {
+    return epoch==2 && PROOF("pairbarleaseclientwide");
+}
+static bool missing_address(void) {
+    return PROOF("pairbarleaseclientnooffer") || PROOF("pairbarleaseclientnoack");
+}
 static unsigned model_tx_slots(void) { return PROOF("pairbarleaseclientwide")?1024:256; }
 enum { MODEL_BURST=1040 };
 static void link_device(uint32_t *regs) {
@@ -390,6 +396,26 @@ static void link_device(uint32_t *regs) {
             PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
         const uint8_t *tx=memory+(tx_mapping-PA_BASE)+128;
         assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]+256u*tx[27]==attempt+1);
+        if(delayed_address() || missing_address()) {
+            /* Drop replies, still report TX completion. The PN check above
+             * covers each retry. The AP's Offer and ACK bind the same XID. */
+            static uint64_t prior;
+            bool no_ack=PROOF("pairbarleaseclientnoack");
+            unsigned offers=no_ack?1:delayed_address()?3:4;
+            assert(l->data_length==sizeof lease_discover && attempt<offers+3);
+            if(attempt && attempt!=offers) {
+                unsigned retry=attempt<offers?attempt:attempt-offers;
+                uint64_t gap=1000000u<<(retry-1);
+                assert(simulated_us-prior>=gap && simulated_us-prior<gap+50000);
+            }
+            prior=simulated_us;
+            if(PROOF("pairbarleaseclientnooffer") || attempt+1<offers ||
+               (attempt>=offers && (no_ack || attempt<offers+2))) {
+                regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                return;
+            }
+            attempt=attempt>=offers;
+        }
         if(long_client() && epoch==1 && attempt>=40) {
             if(attempt<40+MODEL_BURST) {
                 assert(l->data_length==((attempt&1)?1550:90));
@@ -644,7 +670,8 @@ bool timer_delay_us(uint64_t n) {
     if(rx_mode && (cfg[1]&MASTER)) {
         uint32_t *regs=(void *)(bars+(REG-RAM));
         if(n==100 && probe_case() && probe_result.sent) {
-            simulated_us+=100;
+            simulated_us+=link_result.data_mode && !lease.configured &&
+                (delayed_address() || missing_address()) && lease_idle(&secret.wire.data,epoch)?10000:100;
             if(PROOF("pairbarleaserefilllow") || PROOF("pairbarleaserefillworker")) {
                 assert(regs[0x224/4]==radio_result.live_tail);
                 radio_result.live_tail=regs[0x224/4]&=0xffff;
@@ -893,6 +920,11 @@ bool wpa2_nonce_generate(uint8_t out[32]) {
     assert(rejoin.scrubs==3 && pool_blank() && proof_erased);
     assert(lease.stopped && lease.cleared && lease.service==rejoin.worker &&
            !lease.syn && !lease.fin && !lease.frames_tx && !lease.frames_rx && !lease.packets);
+    if(delayed_address()) {
+        assert(lease.discover==3 && lease.request==3 && lease.offer==1 && lease.ack==1);
+        assert(lease.address_us>=6000000 && lease.address_us<6100000 && lease.bootstrap_rx==2);
+        assert(link_result.data_tx==6 && link_result.data_released==6 && lease.address_reported);
+    }
     if(PROOF("pairbarleaseclientnonce"))return false;
     memcpy(out,lease_again_sn,32);
     return true;
@@ -2262,7 +2294,7 @@ int main(int argc,char **argv) {
         uint8_t next[32];
         memcpy(next,lease_again_sn,32);
         bool parked_error=PROOF("pairbarleaseclientparkexit") || PROOF("pairbarleaseclientparkpool");
-        bool app=parked_error || long_client() || bad_sync() || PROOF("pairbarleaseclientempty") ||
+        bool app=parked_error || missing_address() || long_client() || bad_sync() || PROOF("pairbarleaseclientempty") ||
             PROOF("pairbarleaseclientstart") || PROOF("pairbarleaseclientdns");
         if(app)memcpy(next,lease_idle_sn,32);
         bool twice=app || PROOF("pairbarleaserejointag") || PROOF("pairbarleaserejoinalias") ||
@@ -2296,6 +2328,15 @@ int main(int argc,char **argv) {
                 assert(!passed && !rejoin.first && !home.connect && !home.closed && !lease.worker);
                 assert(grants==1 && calls==2 && detaches==2 && !rejoin.reuses && rejoin.scrubs==1);
                 assert(pool_blank()==PROOF("pairbarleaseclientparkexit"));
+            } else if(missing_address()) {
+                bool offer=PROOF("pairbarleaseclientnoack");
+                assert(!passed && !rejoin.first && home.connect && !home.connected && !lease.worker);
+                assert(lease.address_reported && lease.cleared && lease.retired && !lease.configured);
+                assert(lease.end==NET_DHCP_TIME_LIMIT && lease.address_us>=10000000 && lease.address_us<10100000);
+                assert(lease.discover==(offer?1u:4u) && lease.offer==offer &&
+                       lease.request==(offer?3u:0u) && !lease.ack && lease.bootstrap_rx==offer);
+                assert(link_result.data_tx==4 && link_result.data_released==4 && !radio_result.active);
+                assert(grants==2 && rejoin.scrubs==2 && pool_blank());
             } else if(PROOF("pairbarleaseclientnonce")) {
                 assert(!passed && !rejoin.complete && !rejoin.ended && !home.closed && home.removed);
                 assert(epoch==2 && grants==3 && rejoin.scrubs==3 && rejoin.reuses==2 && pool_blank());

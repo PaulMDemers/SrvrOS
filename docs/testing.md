@@ -2729,6 +2729,38 @@ microseconds of waiting. Repeat the three connections and all eight file
 checks above. Count **three reuses and four scrubs** with the extra survey.
 The passive survey does not consume a connection generation.
 
+#### Air BCM4360 DHCP backoff
+
+The `address_epoch` image opts into `net_dhcp_request_wireless` for
+each desktop connection. A two-second silence after association previously
+ended the test. Keep one transaction ID and the existing provider, clock
+and packet budgets. Send Discover immediately, then retry after intervals
+of one, two and four seconds while waiting for an Offer. The first Request
+starts a separate retry clock with one and two second intervals. All
+sends and receive admission share the ten-second limit and any earlier
+owner deadline. Each retry requires the previous TX to have completed.
+Stop on a validated NAK, loss of ownership or uncertain transmission.
+
+Run `make test-air72-bcm4360 test-net-bounded-probe test-net-dhcp-retry
+test-net-bootstrap-abort test-xhci-stack5 test-xhci-wifi-desktop
+test-stack5-dhcp-receipts`. The wide-ring Air case drops two Offers and two
+ACKs on the middle lease. Check six completed protected sends with fresh
+packet numbers and an address after six seconds. The final HTTP client
+must still finish. The `clientnooffer` and `clientnoack` cases exhaust
+the deadline with four Discovers or one Discover and three Requests.
+Require no worker start, no remaining address, no pending mappings and a
+scrubbed pool. The network tests also cover a copied scope, a shorter
+owner deadline, uncertain TX and owner loss at retry.
+
+On the Air repeat the [delayed Connect test](#air-bcm4360-idle-wait-before-the-first-connection).
+Check one `address_epoch` record before each corresponding `lease_epoch`.
+Require one accepted Offer and ACK, `end=1`, and one to four Discovers
+and one to three Requests consistent with the elapsed time. A first-try
+success verifies the ordinary path only. Report any physical retries
+separately. Verify the first bootstrap TX count and final connection's
+DHCP, Ethernet and worker totals. Keep all eight file, teardown and
+Ubuntu recovery checks. The records contain counts and durations only.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

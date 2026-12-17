@@ -211,6 +211,7 @@ static bool net_probe_quiet;
 static uint32_t dhcp_retry_source_ip,dhcp_retry_relay_ip;
 enum {
     DHCP_BOUNDED_WAIT_US=2000000,
+    DHCP_WIRELESS_WAIT_US=10000000,
     DHCP_DISCOVER_RETRY_US=1000000,
     DHCP_CONNECTION_REQUEST_RETRY_US=250000,
     DHCP_POLL_WINDOW_US=1000,
@@ -219,7 +220,7 @@ enum {
 };
 struct dhcp_bounded_wait {
     struct net_bounded_probe *owner;
-    uint64_t started_us;
+    uint64_t started_us,limit_us;
     bool allow_nak,nak;
 };
 static struct dhcp_bounded_wait *dhcp_bounded;
@@ -981,7 +982,7 @@ static void handle_dhcp_packet(const uint8_t *payload, uint16_t length,uint32_t 
         }
         if (dhcp_bounded &&
             (dhcp_bounded->owner!=bounded_poll_owner || dhcp_bounded->nak ||
-             bounded_poll_owner->last_us-dhcp_bounded->started_us>=DHCP_BOUNDED_WAIT_US)) {
+             bounded_poll_owner->last_us-dhcp_bounded->started_us>=dhcp_bounded->limit_us)) {
             (void)dhcp_rx_refused(NET_DHCP_RX_OWNER);return;
         }
         unsigned type=0;
@@ -3780,8 +3781,12 @@ static bool bounded_dhcp_wait_for_window(struct net_bounded_probe *p,uint64_t st
     return false;
 }
 
-static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, bool paced, bool retry_request,
+enum dhcp_policy { DHCP_PROBE, DHCP_PACED, DHCP_PACED_RETRY, DHCP_DESKTOP, DHCP_WIRELESS };
+
+static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, enum dhcp_policy policy,
     bool (*request_settled)(void *,uint64_t)) {
+    bool paced=policy==DHCP_PACED || policy==DHCP_PACED_RETRY;
+    bool wireless=policy==DHCP_WIRELESS;
     if (paced && (!p || !p->connection_scope)) return -1;
     if (!bounded_probe_enter(p)) return -1;
     int64_t result=-1;bool started=false,retried=false;unsigned polls=0;
@@ -3792,7 +3797,10 @@ static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, bool p
     clear_bytes((uint8_t *)o,sizeof *o);o->version=1;o->end_reason=NET_DHCP_GUARD_FAILED;
     clear_bytes((uint8_t *)&p->dhcp_identity,sizeof p->dhcp_identity);p->dhcp_identity.version=1;
     uint64_t tick=p->last_tick,us=p->last_us;
-    struct dhcp_bounded_wait wait={.owner=p,.started_us=us,.allow_nak=request_settled!=NULL};
+    struct dhcp_bounded_wait wait={.owner=p,.started_us=us,
+        .limit_us=wireless?DHCP_WIRELESS_WAIT_US:DHCP_BOUNDED_WAIT_US,
+        .allow_nak=wireless || request_settled!=NULL};
+    uint64_t last_send=us,backoff=DHCP_DISCOVER_RETRY_US;
     if (dhcp_in_progress || dhcp_retry_active) {o->end_reason=NET_DHCP_BUSY;goto done;}
     dhcp_retry_active=dhcp_in_progress=started=true;o->started=1;
     dhcp_bounded=&wait;
@@ -3811,7 +3819,7 @@ static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, bool p
     for (;;) {
         if (!bounded_probe_check(p) || dhcp_xid!=xid) goto done;
         uint64_t elapsed=p->last_us-us;
-        if (elapsed>=DHCP_BOUNDED_WAIT_US) {o->end_reason=NET_DHCP_TIME_LIMIT;goto done;}
+        if (elapsed>=wait.limit_us) {o->end_reason=NET_DHCP_TIME_LIMIT;goto done;}
         if (dhcp_configured) {if (dhcp_have_offer && dhcp_request_sent) result=(int64_t)local_ip;goto done;}
         uint64_t current_window=elapsed/DHCP_POLL_WINDOW_US;
         if (current_window!=window) {window=current_window;window_polls=0;}
@@ -3826,14 +3834,14 @@ static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, bool p
         /* Receive admission checks the clock at delivery. A valid ACK can
          * already be committed when the poll returns across the deadline. */
         if (dhcp_configured) {if (dhcp_have_offer && dhcp_request_sent) result=(int64_t)local_ip;goto done;}
-        if (p->last_us-us>=DHCP_BOUNDED_WAIT_US) {o->end_reason=NET_DHCP_TIME_LIMIT;goto done;}
+        if (p->last_us-us>=wait.limit_us) {o->end_reason=NET_DHCP_TIME_LIMIT;goto done;}
         if (dhcp_have_offer && !dhcp_request_sent) {o->end_reason=NET_DHCP_REQUEST_FAILED;goto done;}
         if (request_settled && dhcp_request_sent && !o->request_retries) {
             if (!request_observed) {request_at=p->last_us;request_observed=true;}
             if (p->last_us-request_at>=DHCP_CONNECTION_REQUEST_RETRY_US) {
                 bool settled=request_settled(p->io.context,p->epoch);
                 if (!bounded_probe_check(p) || dhcp_xid!=xid) goto done;
-                if (p->last_us-us>=DHCP_BOUNDED_WAIT_US) {
+                if (p->last_us-us>=wait.limit_us) {
                     o->end_reason=NET_DHCP_TIME_LIMIT;goto done;
                 }
                 if (settled && dhcp_have_offer && dhcp_request_sent && !dhcp_configured && !wait.nak) {
@@ -3847,16 +3855,29 @@ static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, bool p
             }
         }
         bool awaiting_offer = !dhcp_have_offer && !dhcp_request_sent;
-        bool awaiting_ack = retry_request && dhcp_have_offer && dhcp_request_sent;
-        if (!retried && (awaiting_offer || awaiting_ack) &&
-            p->last_us-us>=DHCP_DISCOVER_RETRY_US) {
+        bool awaiting_ack = (wireless || policy==DHCP_PACED_RETRY) && dhcp_have_offer && dhcp_request_sent;
+        /* A Request starts its own retry clock. Keep the XID, selected
+         * server and absolute receive deadline across both phases. */
+        if (wireless && awaiting_ack && !request_observed) {
+            request_observed=true;
+            last_send=p->last_us;
+            backoff=DHCP_DISCOVER_RETRY_US;
+        }
+        bool retry_due=wireless ?
+            p->last_us-last_send>=backoff && (awaiting_ack?o->requests<3:o->discovers<4) :
+            !retried && p->last_us-us>=DHCP_DISCOVER_RETRY_US;
+        if (retry_due && (awaiting_offer || awaiting_ack)) {
             if (!bounded_probe_table(p) || !p->io.retry_ready(p->io.context,p->epoch) || !bounded_probe_check(p)) {o->end_reason=NET_DHCP_RETRY_FAILED;goto done;}
+            if (p->last_us-us>=wait.limit_us) {o->end_reason=NET_DHCP_TIME_LIMIT;goto done;}
             if (dhcp_configured || dhcp_have_offer != awaiting_ack || dhcp_request_sent != awaiting_ack) continue;
             retried=true;
+            last_send=p->last_us;
+            backoff*=2;
             if (awaiting_ack) {
                 o->requests++;
                 queued=send_dhcp_message(DHCP_REQUEST,dhcp_offered_ip_bytes,dhcp_server_ip_bytes);
                 o->request_queued+=queued;
+                if (wireless && queued) o->request_retries++;
             } else {
                 o->discovers++;
                 queued=send_dhcp_message(DHCP_DISCOVER,0,0);
@@ -3883,22 +3904,28 @@ done:
 }
 
 int64_t net_dhcp_request_bounded(struct net_bounded_probe *p) {
-    return net_dhcp_request_bounded_mode(p, false, false, NULL);
+    return net_dhcp_request_bounded_mode(p, DHCP_PROBE, NULL);
 }
 
 int64_t net_dhcp_request_bounded_paced(struct net_bounded_probe *p) {
-    return net_dhcp_request_bounded_mode(p, true, false, NULL);
+    return net_dhcp_request_bounded_mode(p, DHCP_PACED, NULL);
 }
 
 int64_t net_dhcp_request_bounded_paced_retry_request(struct net_bounded_probe *p) {
-    return net_dhcp_request_bounded_mode(p, true, true, NULL);
+    return net_dhcp_request_bounded_mode(p, DHCP_PACED_RETRY, NULL);
+}
+
+int64_t net_dhcp_request_wireless(struct net_bounded_probe *p) {
+    if (!p || !p->connection_scope || bounded_connection.scope_identity!=(uintptr_t)p ||
+        bounded_connection.resident)return -1;
+    return net_dhcp_request_bounded_mode(p,DHCP_WIRELESS,NULL);
 }
 
 int64_t net_dhcp_request_connection(struct net_bounded_probe *p,
     bool (*request_settled)(void *,uint64_t)) {
     if (!p || !request_settled || !p->connection_scope ||
         bounded_connection.scope_identity!=(uintptr_t)p || bounded_connection.resident)return -1;
-    return net_dhcp_request_bounded_mode(p,false,false,request_settled);
+    return net_dhcp_request_bounded_mode(p,DHCP_DESKTOP,request_settled);
 }
 
 int64_t net_dns_resolve_bounded(struct net_bounded_probe *p,const char *name,uint32_t *ip_out) {
