@@ -77,13 +77,14 @@ def reject(driver, disk, block, records, op):
     assert disk.read_bytes() == before
 
 
-def exercise(driver, disk, op, check):
+def exercise(driver, disk, op, check, all_writes=False):
     def run(mode, at=0, code=0):
         return mount(driver, disk, "ext4", mode, op, at, code)
 
     image = disk.read_bytes()
     run("orphan-ro")
     after, writes, flushes = run("replay-ok")
+    assert flushes == 6  # One promoted transaction, including checkpoint.
     check(disk)
     assert run("replay-ok") == (after, 0, 0)
     disk.write_bytes(image)
@@ -92,7 +93,7 @@ def exercise(driver, disk, op, check):
     check(disk)
     for mode, count, code in [("flush-cut", flushes, 78), ("flush", flushes, 0),
                               ("cut", writes, 77), ("tear", writes, 79), ("write", writes, 0)]:
-        points = range(1, count+1) if "flush" in mode else (1, count//2, count)
+        points = range(1, count+1) if all_writes or "flush" in mode else (1, count//2, count)
         for at in points:
             disk.write_bytes(image)
             run("replay-"+mode, at, code)

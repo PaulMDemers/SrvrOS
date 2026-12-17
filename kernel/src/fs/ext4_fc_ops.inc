@@ -338,26 +338,65 @@ static bool fc_finish(struct volume *v,struct fc_file *p,uint8_t *buf) {
     return save_inode(v,f,buf);
 }
 
+static bool fc_stage(struct volume *v,struct fc_plan *plan,uint8_t *buf) {
+    bool ok=true;
+    if(!plan->structural) {
+        for(struct fc_record *r=plan->head;ok && r;r=r->next)
+            ok=fc_inode(v,r->data,r->len);
+        return ok;
+    }
+    /* Keep every orphan allocation pinned until all explicit ranges,
+     * directory allocations and inode creations have been resolved. */
+    for(unsigned i=0;i<v->orphan_count;i++)
+        if(fc_find(plan,v->orphans[i]->number)) return false;
+    for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_prepare(v,plan,p,buf);
+    for(struct fc_file *p=plan->files;ok && p;p=p->next)
+        if(p->tree) ok=fc_encode(v,p,buf);
+    for(struct fc_record *r=plan->head;ok && r;r=r->next)
+        if(r->tag>=FC_CREATE && r->tag<=FC_UNLINK) ok=fc_name(v,plan,r,buf);
+    while(v->fc_dirs) {
+        struct fc_dir *d=v->fc_dirs;
+        v->fc_dirs=d->next;
+        if(ok) ok=fc_save_dir(v,d,buf);
+        kfree(d->grown);kfree(d);
+    }
+    for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_finish(v,p,buf);
+    return ok;
+}
+
+/* The incoming journal may contain the only valid copy of an extent
+ * node that cleanup has now freed. Omit that image from the replacement
+ * transaction. Keep its buffer in the unused suffix for trim_images().
+ * The final walk must prove ownership again for every retained node. */
+static void fc_prune_trees(struct volume *v) {
+    struct ext_log *j=v->log;
+    for(unsigned i=0;i<j->count;) {
+        struct log_page *p=j->pages+i;
+        if(p->tree && available(v,p->home)) {
+            struct log_page tmp=*p;
+            *p=j->pages[--j->count];
+            j->pages[j->count]=tmp;
+            continue;
+        }
+        p->tree=false;
+        i++;
+    }
+    reindex(j);
+}
+
 /* Walk the original journal view before interpreting any physical block
  * numbers. All changes are confined to log pages until a second complete
  * walk validates the resulting filesystem and publish reserves VFS space. */
 static bool fc_apply(struct volume *v,struct fc_plan *plan,uint8_t *buf) {
     struct volume base=*v;
-    base.claim=0;base.fc_capture=true;base.fc_promote=true;v->group=NULL;
-    bool ok=ext4_hidden(&base,buf) && collect_orphans(&base,buf) && !base.orphan_count &&
+    base.claim=0;base.fc_capture=plan->structural;base.fc_promote=true;v->group=NULL;
+    bool ok=ext4_hidden(&base,buf) && collect_orphans(&base,buf) &&
             walk(&base,buf) && validate_ownership(&base) && checked_log(&base);
-    for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_prepare(&base,plan,p,buf);
-    for(struct fc_file *p=plan->files;ok && p;p=p->next)
-        if(p->tree) ok=fc_encode(&base,p,buf);
-    for(struct fc_record *r=plan->head;ok && r;r=r->next)
-        if(r->tag>=FC_CREATE && r->tag<=FC_UNLINK) ok=fc_name(&base,plan,r,buf);
-    while(base.fc_dirs) {
-        struct fc_dir *d=base.fc_dirs;
-        base.fc_dirs=d->next;
-        if(ok) ok=fc_save_dir(&base,d,buf);
-        kfree(d->grown);kfree(d);
+    if(ok) ok=fc_stage(&base,plan,buf);
+    if(ok && (base.orphan_head || base.orphan_present)) {
+        ok=stage_orphans(&base,buf);
+        if(ok) fc_prune_trees(&base);
     }
-    for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_finish(&base,p,buf);
     if(ok) ok=save_groups(&base);
     base.log=NULL;base.journal=NULL;
     discard(&base);

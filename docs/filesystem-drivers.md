@@ -497,11 +497,21 @@ header to that transaction before checkpointing home blocks. Recovery
 requires the sector containing the journal header fields to be atomic.
 If the replacement does not fit, the original logs remain intact.
 
-Use external recovery for deletion of a directory created or grown in
-the same log, deeper indexes, symlink target changes, protected files,
-active orphan inodes alongside structural fast commits, or unsupported
-records. The recovery plan allows up to 4,096 changed inodes, 16 MiB of
-record payload and 1,048,576 combined file-map slots and range updates.
+When the committed journal view contains an active orphan chain or
+orphan file, the replacement transaction also reclaims unlinked files,
+finishes interrupted truncations and clears both trackers. This applies
+to metadata-only fast commits as well. Orphan allocations stay reserved
+while the driver applies fast records. Cleanup drops earlier journal images
+of extent nodes it frees. The final walk rechecks ownership and journal
+targets. If the combined transaction cannot fit, the driver refuses the
+mount before writing.
+
+Use external recovery for structural fast logs that also target a tracked
+orphan inode or claim its blocks, deletion of a directory created or grown
+in the same log, deeper indexes, symlink target changes, protected files
+or unsupported records. The recovery plan allows up to 4,096 changed
+inodes, 16 MiB of record payload and 1,048,576 combined file-map slots
+and range updates.
 
 Run `tools/host-env.sh make test-ext4-fast` to test structural replay,
 interrupted writes and flushes, and rejection of invalid mappings and
@@ -514,6 +524,12 @@ the synthetic symlink records with that version also loses the inline
 link and leaves unattached inodes. The tests verify
 that e2fsck can replay the replacement JBD2 transaction and check the
 result with `e2fsck -fn`.
+
+The combined orphan tests cover both tracking formats separately and
+together. One fixture places the active markers only in a preceding
+committed superblock image. At 1 KiB the tests interrupt each write and
+flush of that combined recovery. They also check hard links, zeroing past
+EOF, malformed checksums, conflicting allocations and a full journal.
 
 Run `tools/host-env.sh make test-ext-recovery` for large transactions,
 scan limits and fast-commit replay. The tests interrupt checkpoints and
@@ -540,8 +556,9 @@ The directory walk must account for every link to each tracked regular
 file. Cycles, duplicates, protected files, inconsistent link counts and
 unsupported inode layouts prevent mounting.
 
-After checkpointing incoming transactions, the driver reclaims unlinked
-files and finishes interrupted truncations of linked files. The recorded
+With an active fast log, ext4 stages cleanup during replay as described
+above. Otherwise the driver checkpoints incoming transactions before
+reclaiming unlinked files and finishing interrupted truncations. The recorded
 inode size determines the surviving prefix for every hard link. Recovery
 removes mappings beyond EOF, updates indirect blocks or extent nodes,
 and zeroes the unused suffix of the last initialized block. Holes and
