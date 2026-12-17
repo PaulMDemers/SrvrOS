@@ -2813,3 +2813,60 @@ after 107.231 ms and all 16 temporary views were removed. The SSD stayed
 running with buffers pinned, Wi-Fi stayed fenced, and desktop exit and
 cleanup passed. No native retirement, invalidation or GPU mapping writes
 occurred. State 2 with the software block remains unverified.
+
+#### Firmware and peer exclusion audit
+
+Replayed six sessions on `4f863d030184a82a` and two on
+`3175fb57ea53b80f`. Only `000662cc604b9c03-00` inherited enabled BCS,
+before the software seal existed. Both sealed boots inherited disabled
+BCS. Keep native retirement blocked. Even a sealed state 2 receipt would
+only verify the software path.
+
+Run `python3 tools/pro121_exclusion.py --release 3175fb57ea53b80f COLLECTION/session-000662cd0d269fdb-00`
+with the collected directory substituted for COLLECTION. The offline
+report verifies the manifest hashes, cumulative snapshots, observer
+sequence and desktop exit. Supply the older release explicitly for
+historical comparisons. Each result describes one boot independently.
+
+All eight boots had SWSCI low word 0x8000 and zero sampled DRDY, CSTS,
+CEVT, SCIC, ARDY and ASLC. The Pro wake checks compare a subset of the
+OpRegion and check GT wake requests and acknowledgement. The local
+requester check concerns forcewake. It gives no PCI exclusion. Both
+WiDi observations reported open on every boot.
+
+The captured DSDT (SHA-256
+`b98865fbfe9b5212d039f43ec94878946b9bc62022a120faf84f71054c5d57ce`)
+contains a display audio path. GPE _L66 can dispatch IGPU.GSCI when
+GSSE is set and GSMI clear. GEFC 6 selects SBCB. For GESF 0x15, PARM 1
+sets PCI0.AUDE bit 5 and calls HDAU.ASTR, AINI and CXDC, which can
+initialize the controller and issue codec commands. PARM 0 clears the
+bit. Both cases notify PCI0 and the method clears GESF and PARM.
+PARM at offset 0x204 is outside the six status fields. The early
+observer parses ACPI tables without evaluating this handler. There is
+no evidence it ran. Quiet samples cannot exclude intervening work or
+SMM, and the GNVS ASLB to PCI ASLS correspondence remains unresolved.
+
+The shared VT-d unit at 0xfed91000 reported GSTS 0x41000000 twice
+before wake, with a root present and translation off. The graphics
+unit at 0xfed90000 was outside this observation. PCI command samples
+span driver initialization. Excluding graphics and fenced Wi-Fi,
+23 functions had bus mastering enabled at both ends, including 11
+PCI bridges. Enablement alone tells us nothing about active transfers.
+
+* Of the other 12 functions, xHCI and speaker HDA showed no run bits
+  and had unavailable pending status. HDA command changed from 0x006
+  to 0x406, preserving bus mastering. SSD command list and FIS receive
+  remained running with no issued or active commands sampled. The
+  two pinned pages protect the inherited buffers from reallocation.
+* Nine functions lacked engine samples, including camera and HDAU
+  at 00:03.0 (command 0x006 both times). Speaker HDA at 00:1b.0
+  cannot cover HDAU. Ubuntu identifies display audio as 8086:160c,
+  subsystem 106b:013f. The Air proxy expects 106b:011b.
+
+Next inspect Pro HDAU identity, firmware routing and mailbox coverage
+around wake without taking over audio. Continuous firmware and display
+audio exclusion, verified peer destination isolation and retirement
+of earlier peer writes must be established independently. Matching
+bookends cannot supply the live ownership required by
+`intel_bdw_boot_drain.h`. Leave native retirement, invalidation and
+mapping writes disabled.
