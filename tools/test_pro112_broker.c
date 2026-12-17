@@ -31,6 +31,7 @@ int main(void) {
             assert(images[back][off]==(col<2880 ? source[row][col] : 0));
         }
     }
+    assert(b112_pack(&t,1,images[1],src,true)==0);
     images[1][B112_WORDS-1]=1;
     assert(b112_pack(&t,1,images[1],src,true)<0);
     images[1][B112_WORDS-1]=0;

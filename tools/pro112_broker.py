@@ -8,7 +8,7 @@ import re
 def verify(text, *, vm=False, queued=False, live=False):
     lines = text.splitlines()
     rows = [s for s in lines if s.startswith(('pro112-client:', 'pro112-drag:', 'pro112-broker:', 'pro112-broker-end:'))]
-    moves, extra = 179, {}
+    moves, extra, repeats = 179, {}, 0
     if live:
         drag = re.fullmatch(r'pro112-drag: frames=180 moves=(\d+) releases=(\d+) reaped=1 errors=0',
                             rows[0]) if len(rows)==3 else None
@@ -16,6 +16,11 @@ def verify(text, *, vm=False, queued=False, live=False):
             raise ValueError('Incomplete live client session')
         moves, releases = map(int,drag.groups())
         extra = dict(releases=releases, interactive=moves>=8 and releases>0)
+        repeat = [s for s in lines if s.startswith('pro112-repeat:')]
+        m = re.fullmatch(r'pro112-repeat: frames=(\d+)', repeat[0]) if len(repeat)==1 else None
+        if not m or int(m[1])>178:
+            raise ValueError('Invalid repeated frame count')
+        repeats = extra['repeats'] = int(m[1])
         if vm and not extra['interactive']:
             raise ValueError('VM drag or release missing')
         if not vm:
@@ -30,7 +35,7 @@ def verify(text, *, vm=False, queued=False, live=False):
     if not match:
         raise ValueError('Missing ownership or frame proof')
     guest, pid, damage, tiles = map(int, match.groups())
-    if guest != int(vm) or not damage or not 2*5175+178 <= tiles <= 180*5175:
+    if guest != int(vm) or not damage or not 2*5175+178-repeats <= tiles <= (180-repeats)*5175:
         raise ValueError('Unexpected environment or damage accounting')
     suffix = f'live={int(not vm)}' if live else 'gpu_writes=0'
     if rows[2] != ('pro112-broker-end: exited=1 status=0 clean=1 stale_denied=1 '

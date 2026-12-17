@@ -14,6 +14,7 @@ static bool qualified112;
 #endif
 #ifdef SRVROS_PRO112_LIVE
 #include "pro112_live.h"
+static unsigned repeats112;
 #endif
 static struct {
     struct display_access_token token;
@@ -72,7 +73,14 @@ static bool b112_frame(const void *pixels,uint64_t pitch) {
     for (unsigned i=0;i<B112_ROWS;i++) dirty[i]=broker112.tiles.dirty[back][i];
 #endif
     int copied=b112_pack(&broker112.tiles,back,(uint32_t *)broker112.fb.address+back*B112_WORDS,pixels,audit);
-    if (copied<=0 || (n<2 && copied!=B112_PAGES) || !b112_context()) goto bad;
+    if (copied<0 || (n<2 && copied!=B112_PAGES) || !b112_context()) goto bad;
+#ifndef SRVROS_PRO112_LIVE
+    if (!copied) goto bad;
+#else
+    /* Waiting for a button or release can generate a paced present with
+     * no changed pixels. Both slots must already have been initialized. */
+    if (!copied) repeats112++;
+#endif
 #ifdef SRVROS_PRO112_PRESENT
     if (!q112_append(queue112,n,(uint64_t *)broker112.fb.address+back*(B112_WORDS/2),dirty)) goto bad;
 #endif
@@ -114,6 +122,7 @@ static void broker112_report(void) {
         (uint64_t)broker112.vm,(uint64_t)broker112.prepared,(uint64_t)broker112.excluded,broker112.pid,
         broker112.begins,broker112.damages,broker112.frames,broker112.copied,broker112.audits,broker112.ends,(uint64_t)broker112.fault);
 #ifdef SRVROS_PRO112_LIVE
+    console_printf("pro112-repeat: frames=%u\n",(uint64_t)repeats112);
     console_printf("pro112-broker-end: exited=%u status=%u clean=%u stale_denied=%u staging_free=%u freed=%u live=%u\n",
         (uint64_t)broker112.exited,(uint64_t)broker112.status,(uint64_t)broker112.clean,(uint64_t)broker112.stale,
         (uint64_t)broker112.stage_free,(uint64_t)broker112.freed,(uint64_t)!broker112.vm);
