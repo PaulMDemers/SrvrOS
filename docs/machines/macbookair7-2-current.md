@@ -610,14 +610,25 @@ all eight files and recovered wl. The gateway answered 1,040 of 1,041
 requests. All 19,418, 882 and 719 DMA mappings retired across the three
 leases. The pool was scrubbed after each lease.
 
-Next retire the passive survey before offering Connect in Settings. Wait
-with bus mastering disabled and the DMA pool scrubbed, then revalidate
-the peer on a fresh attach. Delay the first automated request beyond the
-old 1.5 second window and repeat all three leases. Scope covers the private
-Air controller, deskd check, host and return tests. Keep the pins and
-baseline `4c6372139`. Reviewed integration through `066b7539a`. The
-fixed peer, private STA object and opt-in image remain in use. Ordinary
-Home startup is still pending.
+Release `60dcbbb7e10bc45b` from `706a4e237` passed passive discovery
+and delayed Connect. The first scan used zero TX mappings, retired 410
+RX mappings and waited 3.143 seconds before Connect. The new attach
+associated and completed WPA2. DHCP expired after two Discovers and
+two seconds. Four protected frames decrypted but none reached DHCP.
+No Offer, worker or HTTP transfer followed. The cause of the missing
+Offer is unknown. The Air left the network, retired all 881 mappings,
+scrubbed the pool a second time, removed the row and restored the display.
+Ubuntu recovered wl and verified temporary input removal. This run failed.
+
+Next add an opt-in bounded DHCP retry schedule for the Air Home client.
+Keep one transaction per connection and require prior TX retirement before
+each retry. Exercise delayed Offer and ACK, expiry, and the parked survey
+with all three leases. Scope covers the DHCP loop in `kernel/src/net.c`,
+its header, Air provider, host tests and return verification. PR #590
+also touches the net files for adapter selection in separate functions.
+Keep the pins and baseline `4c6372139`. Reviewed integration through
+`63604478e`. The private STA object, fixed peer and opt-in image remain.
+Ordinary Home startup is still pending.
 
 ## USB hot-plug and removable media
 
