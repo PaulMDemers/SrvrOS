@@ -1,4 +1,4 @@
-/* Only private, unadvertised, reserved RAM. No scanout aperture access.
+/* Only private reserved RAM. No scanout aperture access.
  * The boot caller serializes initialization and joins the periodic reader
  * before exit. Scan with the caller's IRQ state, outside the PMM guard. */
 #include <srvros/vmm.h>
@@ -6,11 +6,16 @@ enum { PATTERN_WORDS=DISPLAY_FRAMES*(PMM_FRAME_SIZE/8) };
 _Static_assert(PATTERN_WORDS*8==11776*1800,"full pitched Retina span");
 static bool pattern_written, shadow_mode;
 
+#ifdef SRVROS_PRO112_FLIP
+#include "pro112_card.h"
+#define pattern_word card_word112
+#else
 static uint64_t pattern_word(unsigned index) {
     /* An odd multiplier gives distinct 64-bit words at distinct offsets. */
     return 0xd1b54a32d192ed03ull ^ (0x9e3779b97f4a7c15ull*(index+1));
 }
 
+#endif
 static bool pattern_mapping(uint64_t base) {
     uint64_t flags=irq_save();
     bool ok=desktop_ticket.base==base && display_intact() && hhdm &&

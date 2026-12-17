@@ -1,5 +1,5 @@
 /* Boot-only, private Pro11,2 Retina kernel. Observe the inherited display
- * without the legacy PCI initializer. No ownership or surface writes. */
+ * without the legacy PCI initializer. Only the private flip image may arm a surface. */
 #include <limine.h>
 #include <stddef.h>
 #include <srvros/console.h>
@@ -31,6 +31,10 @@ struct observation {
     const struct pci_device *gpu;
     uint64_t cr3;
     bool complete;
+#ifdef SRVROS_PRO112_FLIP
+    bool flip_window;
+    uint32_t expected_surface;
+#endif
     unsigned mapped, retired, samples, edges;
     struct snapshot s[2];
     struct edge edge[5];
@@ -142,11 +146,20 @@ static const char *measure(struct observation *o) {
 static uint64_t page_pa(unsigned i) {
     return BASE+(i<COUNT(pages) ? pages[i] : 0x200000+4096*(i-COUNT(pages)));
 }
+static bool plane_write112(const struct observation *o,unsigned i) {
+#ifdef SRVROS_PRO112_FLIP
+    return o->flip_window && i<COUNT(pages) && pages[i]==0x70000;
+#else
+    (void)o; (void)i;
+    return false;
+#endif
+}
 static const char *map_until(struct observation *o,unsigned limit) {
     for (unsigned i=o->mapped;i<limit;i++) {
         uint64_t va=WINDOW+4096*i,pa=page_pa(i),actual;
         if (vmm_virt_to_phys_in_space(o->cr3,va,&actual)) return "occupied";
-        bool ok=vmm_map_page_in_space(o->cr3,va,pa,VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE);
+        bool ok=vmm_map_page_in_space(o->cr3,va,pa,VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|
+                                      (plane_write112(o,i) ? VMM_PAGE_WRITABLE : 0));
         bool present=vmm_virt_to_phys_in_space(o->cr3,va,&actual);
         if (present || ok) o->mapped++;
         if (!ok || !present || actual!=pa) return "mapping";

@@ -7,6 +7,10 @@ static unsigned requests,disables;
 bool vmm_diagnostic_sole_kernel_root(uint64_t root) { return root==0x1000; }
 bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,unsigned bits,bool writable) {
 #ifdef SRVROS_PRO112_REHEARSE
+#ifdef SRVROS_PRO112_FLIP
+    if (va==WINDOW+6*4096) assert(writable==plane_rw && bits==39);
+    else
+#endif
     assert(bits==39 && writable==(va>=WAKE112_VA && pa!=page_pa(index_of(root,va)) &&
            wake_writable112((va-WAKE112_VA)/4096)));
 #else

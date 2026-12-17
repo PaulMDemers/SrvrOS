@@ -2,7 +2,7 @@
  * mapping. Recheck the route and firmware in the sole boot root. */
 #include "pro112_route_profile.h"
 #if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_AIR61_MOTION)
-#error "Pro wake observation cannot include engine or display programming"
+#error "Pro image cannot include Air engine or display programming"
 #endif
 #include "haswell_wake_core.h"
 static const unsigned wake_pages112[]={0xa000,0x130000,0x138000,0x2000,0x12000,0x1a000,0x22000,0x4000,0x120000,
@@ -10,6 +10,9 @@ static const unsigned wake_pages112[]={0xa000,0x130000,0x138000,0x2000,0x12000,0
     0x20f000, /* GGTT indices 0x3c00..0x3fff, read only */
 #ifdef SRVROS_PRO112_REHEARSE
     0x24f000,0x250000,0x251000,0x252000,0x253000,0x254000,0x255000,0x256000,0x101000,
+#ifdef SRVROS_PRO112_FLIP
+    0x200000,0x201000,0x202000,0x203000,0x204000,0x205000, /* firmware PTEs, RO */
+#endif
 #endif
 #endif
 };
@@ -72,11 +75,16 @@ static bool wake_firmware112(struct gt112 *g,const struct limine_memmap_response
 static bool wake_route112(struct observation *o) {
     struct display_resource_snapshot s={0};
     for (unsigned i=0;i<COUNT(pages);i++)
-        if (!vmm_kernel_mmio_page_matches(o->cr3,WINDOW+4096ull*i,page_pa(i),39,false)) return false;
+        if (!vmm_kernel_mmio_page_matches(o->cr3,WINDOW+4096ull*i,page_pa(i),39,plane_write112(o,i))) return false;
     if (!route112_capture(o,&s) || !pro112_route_matches(&s)) return false;
 #ifdef SRVROS_PRO112_REHEARSE
     struct snapshot live={0};
-    if (sample(&live) || !same(&live,&o->s[1])) return false;
+    if (sample(&live)) return false;
+#ifdef SRVROS_PRO112_FLIP
+    if (live.plane[3]!=o->expected_surface || live.plane[5]!=o->expected_surface) return false;
+    live.plane[3]=live.plane[5]=0; /* Compare all remaining words to the original. */
+#endif
+    if (!same(&live,&o->s[1])) return false;
 #endif
     return true;
 }
@@ -174,6 +182,9 @@ static bool wake_trial112(struct gt112 *g,const struct limine_memmap_response *m
     wake_used112=true;
 #ifdef SRVROS_PRO112_REHEARSE
     if (!rh112_prepare(&o,&clean)) goto report;
+#ifdef SRVROS_PRO112_FLIP
+    o.flip_window=true;
+#endif
 #endif
     if (map_until(&o,COUNT(pages))) goto cleanup;
     for (unsigned i=0;i<COUNT(wake_pages112);i++) {
@@ -217,6 +228,9 @@ cleanup:
     }
     clean=retire(&o) && w.retired==w.mapped;
 #ifdef SRVROS_PRO112_REHEARSE
+#ifdef SRVROS_PRO112_FLIP
+    o.flip_window=false;
+#endif
     if (clean && rh112.done) clean=rh112_table(&o,&clean) && clean;
 #endif
     if (!clean) console_write("Pro11,2 wake mapping cleanup uncertain. Power off. Do not retry.\n");

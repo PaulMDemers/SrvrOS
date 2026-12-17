@@ -3185,7 +3185,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#ifdef SRVROS_PRO112_REHEARSE
+#ifdef SRVROS_PRO112_FLIP
+        console_write("Pro11,2 one-second SRVROS test card and return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_REHEARSE)
         console_write("Pro11,2 idle blitter disable and off-screen GGTT bind/restore. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_PARK_ONCE)
         console_write("Pro11,2 one idle blitter disable until reset. Power off if halted. No retry.\n");

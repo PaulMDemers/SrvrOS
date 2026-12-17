@@ -1247,6 +1247,24 @@ No mode, fence or stride changes. Halt without retry or unbinding on
 an uncertain latch. Exercise host failures and qualify both VM cases
 before one monitored native boot with the internal panel only.
 
+Build `make build/pro112-flip/srvros.elf test-pro112-flip test-air61-flip`
+and qualify `SRVROS_PRO112_FLIP=1 tools/trial qualify retina --uuid 0e535900`.
+Require the exact ELF and `srvros.pro112-flip=once` with read-only VT-d
+sampling. The test card is X tiled (23 by 225 tiles of 128 by 8 pixels).
+Expect white SRVROS lettering on navy, six color bars, a striped edge
+and a continuous white border for about one second. Check all four
+edges and the return to the firmware surface. On a halt or a stuck
+card, photograph the panel, power off completely and boot Ubuntu
+without retrying.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Require three comparisons
+of 5,303 entries on both sides, two surface writes, one counter advance
+and live-address latch per write within four frames, holds of at least
+60 and three frames, the full reverse restore, both full-table checks,
+25 retired wake mappings and reservation through reset. The wake limit
+is 1.5 seconds. Counter and address telemetry cannot prove pixel layout
+or sustained tear-free motion. Record visual confirmation separately.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

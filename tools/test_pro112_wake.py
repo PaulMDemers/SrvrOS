@@ -89,6 +89,18 @@ class Wake(unittest.TestCase):
                 bad = trial.replace(a, b)
                 with self.assertRaises(ValueError):
                     observation(bad, bad, park=True, rehearse=True)
+            visible = ('pro112-flip: v=1 arms=2 latches=2 spans=3 pages=5303 count0=5 count1=6 count2=7 '
+                       'first0=100 latch0=101 last0=161 first1=162 latch1=163 last1=166')
+            flip = (trial.replace(stamp, stamp+'\n'+visible).replace('plane_writes=0', 'plane_writes=2')
+                    .replace('mapped=19 retired=19', 'mapped=25 retired=25').replace('end=500', 'end=1090000'))
+            flags = dict(park=True, rehearse=True, flip=True)
+            self.assertEqual(observation(flip, flip, **flags)['flip']['held_frames'], [60, 3])
+            for a, b in [('arms=2', 'arms=3'), ('latches=2', 'latches=1'), ('pages=5303', 'pages=5302'),
+                         ('count2=7', 'count2=8'), ('latch0=101', 'latch0=105'), ('last0=161', 'last0=160'),
+                         ('last1=166', 'last1=165'), ('plane_writes=2', 'plane_writes=0'), (visible, '')]:
+                bad = flip.replace(a, b)
+                with self.assertRaises(ValueError):
+                    observation(bad, bad, **flags)
         for i in (0, 0x3ef0, 524287):
             saved = table[i*4:i*4+4]
             struct.pack_into('<I', table, i*4, 0x7f8ff001)

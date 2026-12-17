@@ -48,7 +48,7 @@ def observations(boot, final, catalog):
 
 def verify(folder):
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
-    rehearsal = any(line.startswith('cmdline: ') and line.endswith(' srvros.pro112-rehearse=once')
+    rehearsal = any(line.startswith('cmdline: ') and line.endswith((' srvros.pro112-rehearse=once', ' srvros.pro112-flip=once'))
                     for line in boot.splitlines())
     sample = pro112_sample.verify(folder, qualification=not rehearsal, automatic_gt=True)
     if rehearsal:

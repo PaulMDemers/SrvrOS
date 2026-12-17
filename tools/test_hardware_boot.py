@@ -3882,7 +3882,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
     def test_pro112_series_and_sample_are_separate(self):
-        for profile, token in (("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
+        for profile, token in (("flip", "read-only"), ("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
             image = "pro112-" + profile + "/srvros.elf"
             for name in ("limine-binary/BOOTX64.EFI", image, "initramfs.tar"):
                 path = self.root / "build" / name
@@ -3898,8 +3898,10 @@ class InstallTests(unittest.TestCase):
                 release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
             folder = self.stage / release
             self.assertEqual((folder / "srvros.elf").read_text(), image)
-            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{profile if profile in ('rehearse', 'park', 'wake', 'sample') else 'series'}-desktop-0e535900")
+            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{profile if profile in ('flip', 'rehearse', 'park', 'wake', 'sample') else 'series'}-desktop-0e535900")
             args = (folder / "limine.conf").read_text().split()
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-flip=")],
+                             ["srvros.pro112-flip=once"] if profile == "flip" else [])
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-rehearse=")],
                              ["srvros.pro112-rehearse=once"] if profile == "rehearse" else [])
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-park=")],

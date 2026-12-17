@@ -57,24 +57,39 @@ def park_result(row):
                 ring_pte_checks=3, restores=0)
 
 
-def rehearsal_result(row, base, ticket):
+def flip_result(row):
+    fields = ('count0', 'count1', 'count2', 'first0', 'latch0', 'last0', 'first1', 'latch1', 'last1')
+    m = re.fullmatch('pro112-flip: v=1 arms=2 latches=2 spans=3 pages=5303 ' +
+                     ' '.join(k+r'=(\d+)' for k in fields), row)
+    require(m, 'flip or prefetch coverage')
+    c, d, e, a, b, f, g, h, j = map(int, m.groups())
+    require(c < 0xffffffff-2 and (d, e) == (c+1, c+2), 'flip counters')
+    require(a <= f <= g < 0xffffffff-100 and 1 <= b-a <= 4 and 60 <= f-b and f-a <= 66 and
+            1 <= h-g <= 4 and 3 <= j-h and j-g <= 9, 'latch or hold')
+    return dict(counts=[c, d, e], latch_frames=[b-a, h-g], held_frames=[f-b, j-h],
+                coverage_pages=5303, restored=True)
+
+
+def rehearsal_result(row, base, ticket, writes=0):
     require(ticket > 0 and row == (
         f'pro112-rehearse: v=1 base={base:#018x} ticket={ticket} first=81920 bound=5175 restored=5175 '
-        'invalidations=2 checks=3 tables=2 done=1 plane_writes=0 ownership=0'), 'GGTT rehearsal')
+        f'invalidations=2 checks=3 tables=2 done=1 plane_writes={writes} ownership=0'), 'GGTT rehearsal')
     return dict(base=hex(base), slot='0x14000000', bound=5175, restored=5175, invalidations=2,
-                table_comparisons=2, plane_writes=0, retained_until_reset=True)
+                table_comparisons=2, plane_writes=writes, retained_until_reset=True)
 
 
-def observation(boot, final, *, park=False, rehearse=False):
+def observation(boot, final, *, park=False, rehearse=False, flip=False):
     def records(text):
-        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse'))]
+        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse', 'pro112-flip'))]
     rows = records(boot)
+    require(not flip or rehearse, 'flip requires binding')
     extended = park or rows[:1] == [BCS_HEADER]
     offsets = BCS_OFFSETS if extended else OFFSETS
     header = PARK_HEADER if park else BCS_HEADER if extended else HEADER
     if rehearse:
         require(park and len(rows) > 3, 'missing park or rehearsal')
-        header = header.replace('mapped=10 retired=10', 'mapped=19 retired=19')
+        pages = 25 if flip else 19
+        header = header.replace('mapped=10 retired=10', f'mapped={pages} retired={pages}')
     require(rows == records(final), 'snapshot mismatch')
     if extended:
         require(rows[1:2] == [PARK_STATUS if park else BCS_STATUS], 'blitter qualification')
@@ -86,7 +101,10 @@ def observation(boot, final, *, park=False, rehearse=False):
         _, base = reconstruct(boot)
         bind, = [x for x in boot.splitlines() if x.startswith('pro112-bind: ')]
         ticket = int(dict(field.split('=') for field in bind.split()[1:])['ticket'])
-        rehearsal = rehearsal_result(rows.pop(1), base, ticket)
+        rehearsal = rehearsal_result(rows.pop(1), base, ticket, 2 if flip else 0)
+    if flip:
+        require(len(rows)>1, 'missing flip')
+        display = flip_result(rows.pop(1))
     require(len(rows) == 2+2*len(offsets) and rows[0] == header, 'wake handback')
     require(boot.index('pro112-fw-word: phase=1 index=12 ') < boot.index(header) and
             final.index(rows[-1]) < final.index('pro112-gt-auto:'), 'wake order')
@@ -96,7 +114,7 @@ def observation(boot, final, *, park=False, rehearse=False):
                      rows[1])
     require(m, 'wake state')
     start, end, on, off, req, ack, held, ready, thread, last, clear = (int(x, 0) for x in m.groups())
-    require(0 < start < end <= start+(205000 if rehearse else 15000) and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')
+    require(0 < start < end <= start+(1505000 if flip else 205000 if rehearse else 15000) and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')
     require(req <= 1 and ack <= 1 and (on > 1 or req == ack == 1) and held == ready == 1 and
             thread < 0xffffffff and not thread & 7 and last == clear == 0, 'request or release')
     phases = []
@@ -128,6 +146,8 @@ def observation(boot, final, *, park=False, rehearse=False):
         result['rings_before_disable'] = result.pop('rings')
     if rehearse:
         result['rehearsal'] = rehearsal
+    if flip:
+        result['flip'] = display
     return result
 
 
@@ -135,14 +155,15 @@ def verify(folder):
     profile = pro112_route.verify(folder)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
-    rehearse = cmd.endswith(' srvros.pro112-rehearse=once')
+    flip = cmd.endswith(' srvros.pro112-flip=once')
+    rehearse = flip or cmd.endswith(' srvros.pro112-rehearse=once')
     park = rehearse or cmd.endswith(' srvros.pro112-park=once')
     recipe = RECIPE.replace('pro112-wake', 'pro112-park') if park else RECIPE
     if rehearse:
-        recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', 'pro112-rehearse')
+        recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', 'pro112-flip' if flip else 'pro112-rehearse')
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
-    return dict(session=profile['session'], wake=observation(boot, final, park=park, rehearse=rehearse))
+    return dict(session=profile['session'], wake=observation(boot, final, park=park, rehearse=rehearse, flip=flip))
 
 
 def compare(folder, prior):

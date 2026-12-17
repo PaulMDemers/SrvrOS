@@ -66,8 +66,19 @@ bool vmm_virt_to_phys_in_space(uint64_t cr3,uint64_t va,uint64_t *pa) {
     *pa=slot[index_of(cr3,va)];return *pa!=0;
 }
 static bool wake_fixture;
+#ifdef SRVROS_PRO112_FLIP
+static bool plane_rw;
+static uint32_t test_surf,test_live,test_frame,test_count,ticks;
+#endif
 bool vmm_map_page_in_space(uint64_t cr3,uint64_t va,uint64_t pa,uint64_t flags) {
     unsigned i=index_of(cr3,va);
+#ifdef SRVROS_PRO112_FLIP
+    if (wake_fixture && i==6 && (flags&VMM_PAGE_WRITABLE)) {
+        assert(pa==BASE+0x70000 && !plane_rw);
+        plane_rw=true;
+        flags&=~(uint64_t)VMM_PAGE_WRITABLE;
+    }
+#endif
     if (wake_fixture && i>=COUNT(pages) && pa!=page_pa(i)) {
         assert(!slot[i] && i<COUNT(pages)+COUNT(wake_pages112) && pa==BASE+wake_pages112[i-COUNT(pages)]);
         assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|(wake_writable112(i-COUNT(pages))?VMM_PAGE_WRITABLE:0)));
@@ -79,6 +90,9 @@ bool vmm_unmap_page_in_space(uint64_t cr3,uint64_t va,uint64_t *pa) {
     unsigned i=index_of(cr3,va);
     assert(slot[i]);
     if (i+1==fail_unmap) return false;
+#ifdef SRVROS_PRO112_FLIP
+    if (i==6) plane_rw=false;
+#endif
     *pa=slot[i];slot[i]=0;return true;
 }
 void console_printf(const char *fmt, ...){(void)fmt;}
@@ -91,6 +105,12 @@ uint32_t pro112_test_read(unsigned reg) {
             0,0,0,0,0,0,0,0,0x800000,0,0,0x80000017,0,0,0,0x80,0x80002900};
         for (unsigned i=0;i<26;i++) if (reg==display_resource_offsets[i]) return raw[i]^(reg==bad_reg);
 #ifdef SRVROS_PRO112_REHEARSE
+#ifdef SRVROS_PRO112_FLIP
+        if (reg==FP112_SURF) return test_surf;
+        if (reg==FP112_LIVE) return test_live;
+        if (reg==FP112_FRAME) return test_frame;
+        if (reg==FP112_COUNT) return test_count;
+#endif
         if (reg==0x6001c) return 0x0b3f0707;
         if (reg==0x70188) return 11776^(reg==bad_reg);
         if (reg==0x100000) return 1;

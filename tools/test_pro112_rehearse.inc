@@ -1,7 +1,15 @@
 enum rh_failure { RH_OK, TRANSLATED, NO_PIN, BAD_CACHE, TABLE_DRIFT, BEFORE, GUARD, PARTIAL,
-                  PLANE, FLUSH1, BOUND, UNDO, FLUSH2, AFTER, LOST_PIN, FINAL_DRIFT };
+                  PLANE, FLUSH1, BOUND, UNDO, FLUSH2, AFTER, LOST_PIN,
+#ifdef SRVROS_PRO112_FLIP
+                  ORIGINAL, PRIVATE_GUARD, NO_SURF, NO_CLOCK, NO_LIVE, NO_COUNT, DOUBLE, REVERT,
+                  FOREIGN, RESTORE, LATE_GUARD, FROZEN, COUNT_WRAP, FRAME_WRAP, LATE_COUNT,
+#endif
+                  FINAL_DRIFT };
 static enum rh_failure fail;
 static unsigned writes,posts;
+#ifdef SRVROS_PRO112_FLIP
+#include "test_pro112_flip.inc"
+#endif
 static struct air61_read_pass_result sample112;
 const struct air61_read_series_result *vmm_air61_read_window_result(void) {
     static const struct air61_read_series_result s={.state=AIR61_READ_COMPLETE,.attempted=true,.started=2,.retired=2,.root=0x1000};
@@ -25,6 +33,9 @@ static uint32_t rh112_read(unsigned n) {
     assert(n<=WORDS112+1 && requests==1 && disables==1);
     bool wrong=(fail==BEFORE && !writes && n==LIVE) || (fail==GUARD && n==0) ||
         (fail==BOUND && posts==1 && n==WORDS112) || (fail==AFTER && posts==2 && n==1);
+#ifdef SRVROS_PRO112_FLIP
+    if (fail==PRIVATE_GUARD && posts==1 && n==FP112_SPAN && rh112.checks==2) wrong=true;
+#endif
     return live_table[SLOT112-1+n]^wrong;
 }
 static void rh112_store(unsigned k,uint32_t word) {
@@ -32,6 +43,10 @@ static void rh112_store(unsigned k,uint32_t word) {
     assert(slot[COUNT(pages)+11+k/1024]==BASE+0x250000+4096*(k/1024));
     assert(writes<2*LIVE && k==(writes<LIVE ? writes : 2*LIVE-1-writes));
     assert(word==(writes<LIVE ? 0x800001+4096*k : STOLEN+1));
+#ifdef SRVROS_PRO112_FLIP
+    if (writes==LIVE && fail==LATE_COUNT) test_count++;
+    if (writes>=LIVE) assert(fp112.latches==2 && fp112.spans==3 && !test_live && !test_surf);
+#endif
     writes++;
     if (fail==PLANE && writes==1) bad_reg=0x70188;
     if ((fail==PARTIAL && writes==2587) || (fail==UNDO && writes==LIVE+1)) return;
@@ -46,7 +61,11 @@ static bool rh112_invalidate(void) {
 static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
+#ifdef SRVROS_PRO112_FLIP
+        "srvros.vtd-window=pro112-read-only srvros.pro112-flip=once";
+#else
         "srvros.vtd-window=pro112-read-only srvros.pro112-rehearse=once";
+#endif
     assert(pro112_wake_recipe(cmd));
     *strstr(cmd,"read-only")='x';
     assert(!pro112_wake_recipe(cmd));
@@ -68,18 +87,36 @@ static void wake_test112(void) {
     for (fail=RH_OK;fail<=FINAL_DRIFT;fail++) {
         reset_park();
         writes=posts=0;
+#ifdef SRVROS_PRO112_FLIP
+        memset(&fp112,0,sizeof(fp112));
+        test_frame=fail==FRAME_WRAP ? UINT32_MAX-1 : 100;
+        test_count=fail==COUNT_WRAP ? UINT32_MAX-1 : 5;
+        test_surf=test_live=ticks=0;
+        plane_rw=false;
+#endif
         memset(&rh112,0,sizeof(rh112));
         memcpy(live_table,entries112,sizeof(live_table));
         if (fail==TABLE_DRIFT) live_table[FULL-1]^=1;
         bool clean=wake_trial112(&g,&map,true);
         assert(clean==(fail<BEFORE));
         if (fail==RH_OK) {
+#ifdef SRVROS_PRO112_FLIP
+            assert(fp112.arms==2 && fp112.latches==2 && fp112.spans==3 && test_count==7 && !plane_rw);
+            assert(fp112.last[0]-fp112.latch[0]==60 && fp112.last[1]-fp112.latch[1]==3);
+#endif
             assert(rh112.done && rh112.tables==2 && rh112.checks==3 && posts==2 && writes==2*LIVE);
             assert(disables==1 && requests==2 && !memcmp(live_table,entries112,sizeof(live_table)));
             for (unsigned i=0;i<COUNT(slot);i++) assert(!slot[i]);
         } else if (fail<BEFORE) assert(!requests && !disables && !writes);
         else {
             assert(disables==1 && requests==(fail==FINAL_DRIFT ? 2u : 1u));
+#ifdef SRVROS_PRO112_FLIP
+            if (fail>=ORIGINAL && fail<=FRAME_WRAP) assert(writes==LIVE && posts==1 && !rh112.restored);
+            if (fail==LATE_COUNT) assert(writes==LIVE+128 && posts==1);
+            if (fail==RESTORE) assert(fp112.latches==1 && test_live==FP112_PRIVATE);
+            if (fail==ORIGINAL || fail==PRIVATE_GUARD) assert(!fp112.arms);
+            if (fail==LATE_GUARD) assert(fp112.latches==2);
+#endif
             if (fail==PLANE) assert(writes==128 && !posts);
             if (fail==PARTIAL) assert(writes==2587 && !posts);
             if (fail==FLUSH1 || fail==BOUND) assert(writes==LIVE && posts==1);

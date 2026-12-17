@@ -127,6 +127,16 @@ static void test_display_reservation(void) {
     assert(!pro112_shadow_memory() && free_count==before);
 #ifdef SRVROS_PRO112_REHEARSE
     assert(pro112_reservation_trial(base));
+#ifdef SRVROS_PRO112_FLIP
+    /* Independently address every pixel through the forward X tile formula. */
+    for (unsigned y=0;y<1800;y++) for (unsigned x=0;x<2944;x++) {
+        unsigned off=(y&~7u)*2944+(x&~127u)*8+(y&7)*128+(x&127);
+        assert(off<2*PATTERN_WORDS);
+        uint32_t pixel=(uint32_t)(data[off/2]>>(32*(off%2)));
+        assert(pixel==(x>=2880 ? 0 : card_pixel112(x,y)));
+    }
+    assert(card_pixel112(2879,1799)==0xffffff && card_pixel112(180,1180)==0xff414b);
+#endif
     assert(!pro112_pin_flush(base,desktop_ticket.generation+1));
     data[1]^=1;
     assert(!pro112_pin_flush(base,desktop_ticket.generation));

@@ -1,9 +1,8 @@
-/* One off-screen hardware binding, pinned until reset. All GGTT indices are relative
- * to the first PTE. Neither the aperture nor a display plane is writable. */
+/* One binding pinned until reset. Only the flip image can change the plane. */
 #include <srvros/air61_read_window.h>
 enum { RH112_FIRST=11, RH112_FLUSH=18 };
 _Static_assert(SLOT112==81920 && LIVE==5175 && WORDS112==6144 &&
-               COUNT(wake_pages112)==19,"Pro11,2 slot and map geometry");
+               COUNT(wake_pages112)>=19,"Pro11,2 slot and map geometry");
 extern bool pro112_pinned(uint64_t,uint64_t);
 extern bool pro112_pin_flush(uint64_t,uint64_t);
 extern bool pro112_publication_cache(uint64_t,uint64_t);
@@ -109,7 +108,13 @@ static bool rh112_invalidate(void) {
 }
 #endif
 
+#ifdef SRVROS_PRO112_FLIP
+static bool fp112_return_valid(void);
+#endif
 static bool rh112_guard(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
+#ifdef SRVROS_PRO112_FLIP
+    if (!fp112_return_valid()) return false;
+#endif
     return park_check112(r,io,3) && rh112_read(0)==STOLEN+1 &&
         rh112_read(WORDS112+1)==STOLEN+1 && hsw_wake_held(r,io);
 }
@@ -122,10 +127,16 @@ static bool rh112_compare(struct hsw_wake_result *r,const struct hsw_wake_io *io
     rh112.checks++;
     return true;
 }
+#ifdef SRVROS_PRO112_FLIP
+#include "pro112_flip.inc"
+#endif
 static bool rh112_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     if (park112.verified!=2 || rh112.tables!=1 || rh112.bound || rh112.flushes ||
         !pro112_pinned(rh112.base,rh112.ticket) || !rh112_compare(r,io,false)) return false;
     for (unsigned pass=0;pass<2;pass++) {
+#ifdef SRVROS_PRO112_FLIP
+        if (pass && !fp112_pair(r,io)) return false;
+#endif
         for (unsigned j=0;j<LIVE;j++) {
             if (!(j%128) && !rh112_guard(r,io)) return false;
             unsigned k=pass ? LIVE-1-j : j;
@@ -145,7 +156,15 @@ static bool rh112_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     return rh112.done;
 }
 static void rh112_report(void) {
-    console_printf("pro112-rehearse: v=1 base=%x ticket=%u first=81920 bound=%u restored=%u invalidations=%u checks=%u tables=%u done=%u plane_writes=0 ownership=0\n",
+    unsigned plane_writes=0;
+#ifdef SRVROS_PRO112_FLIP
+    plane_writes=fp112.arms;
+#endif
+    console_printf("pro112-rehearse: v=1 base=%x ticket=%u first=81920 bound=%u restored=%u invalidations=%u checks=%u tables=%u done=%u plane_writes=%u ownership=0\n",
         rh112.base,rh112.ticket,(uint64_t)rh112.bound,(uint64_t)rh112.restored,
-        (uint64_t)rh112.flushes,(uint64_t)rh112.checks,(uint64_t)rh112.tables,(uint64_t)rh112.done);
+        (uint64_t)rh112.flushes,(uint64_t)rh112.checks,(uint64_t)rh112.tables,(uint64_t)rh112.done,
+        (uint64_t)plane_writes);
+#ifdef SRVROS_PRO112_FLIP
+    fp112_report();
+#endif
 }
