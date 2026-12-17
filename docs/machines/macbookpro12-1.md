@@ -3229,3 +3229,56 @@ mapping writes, retirement or VT-d activation. SSD pins and running
 engines, Wi-Fi fence and unchanged USB recipe verified. PCI snapshots
 matched. Ubuntu returned with an empty one-shot entry and recovery
 `f9cbab44a38847a8` intact. No new boot scheduled.
+
+#### Measured partial presentation development
+
+Scope is a Pro-specific RAM presenter and host tests using the pinned
+deskd geometry and SrvrUI damage merger. There is no production call
+site, live scanline read, new wake source or hardware grant.
+
+The [RAM presenter](../../userspace/deskd/pro121_partial.h) composes
+the complete pending batch before sampling. It checks the desktop
+generation, sample coherence, mode and age (at most 50 µs). A fallback
+uploads all pending rectangles immediately in normal order. A miss can
+defer the entire batch once if the caller already expects a pass within
+1 ms and both predicted line phases fit. A retry recomposes the latest
+merged damage, samples again and either fits or falls back. There is no
+sleep, polling or request for a new deadline. A failed upload preserves
+the batch for repaint. This cannot undo earlier visible writes.
+
+The profile charges 29 µs per rectangle plus 29 µs per 48 rows and
+1928 µs per 6,291,456 bytes, each term rounded up. This deliberately
+charges overlapping overheads. The latter rate is slower than the
+observed full-copy rate. Add 245 µs of hypothetical interruption and a
+separate **assumed** 50 µs visibility margin. Neither is a hard bound.
+An absent margin forces fallback. Use 15 µs sample age, the existing
+8-line prefetch and 2-line trailing margins, and one line of uncertainty.
+Only the hazard interval is rounded to tile rows.
+
+| Real damage merger input | Uploaded bytes | Model µs | Fits now | Retry candidate | Immediate fallback |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default arrow moved 8 logical pixels on each axis | 8,640 | 360 | 1542 | 100 | 4 |
+| Arrow from top left to bottom right | 7,104 | 401 | 0 | 0 | 1646 |
+| 512 × 384 logical window moved 16 pixels on each axis | 3,379,200 | 1844 | 652 | 100 | 894 |
+| Damage overflow to full image | 16,384,000 | 6312 | 0 | 0 | 1646 |
+
+Each row sweeps 1646 synthetic phases with a hypothetical existing pass
+in 1 ms. Without that pass every retry candidate falls back immediately.
+The nearby arrow becomes one 40 × 54 physical rectangle. The two window
+positions merge to 1056 × 800. These are illustrative workloads using
+real geometry, not captured desktop motion or measured success rates.
+
+Run the host tests and optionally validate the profile against the
+archived session from the previous section on Linux.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_partial test_pro121_scanline test_pro121_copy
+python3 tools/test_pro121_partial.py COLLECTION/session-000662dc6573df99-00
+```
+
+The host tests passed all 6584 phase comparisons, both retry prediction
+endpoints, rollover, freshness, clipping, failed uploads and retained
+damage. The archived profile replay and existing desktop presentation
+fixture passed. Before live use, establish coherent post-composition
+sampling, real visibility and interruption bounds and an existing
+deadline for any deferred work. Keep the native path unchanged.
