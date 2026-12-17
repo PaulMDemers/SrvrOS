@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from bcm43602_inventory import inventory
-from pro121_exclusion import FILES, coverage, receipt
+from pro121_exclusion import FILES, coverage, hdau, receipt
 from test_bcm43602_inventory import RELEASE, sample
 
 
@@ -23,6 +23,9 @@ class ExclusionTests(unittest.TestCase):
         self.assertEqual(result['pending_unavailable'], ['00:14.0', '00:1b.0'])
         self.assertEqual(result['sampled_activity']['04:00.0'], 'enabled_or_busy')
         self.assertEqual(result['command_changes']['00:1b.0'], [6, 1030])
+        observed = coverage(dma, {'summary': {'run': 0, 'dma': 1}})
+        self.assertNotIn('00:03.0', observed['no_engine_samples'])
+        self.assertEqual(observed['sampled_activity']['00:03.0'], 'enabled_or_busy')
         dma['requesters']['late_enabled'].remove('00:03.0')
         self.assertIn('00:03.0', coverage(dma)['no_engine_samples'])
 
@@ -50,3 +53,21 @@ class ExclusionTests(unittest.TestCase):
             manifest.write_text(json.dumps(dict(sessions=[row])))
             with self.assertRaises(ValueError):
                 receipt(folder, RELEASE)
+
+    def test_hdau(self):
+        text = ("pro121-route: phase=2 begin=100 end=110 hdau=160c8086\n"
+                "pro121-hdau: complete=1 reason=0 maps=1 retired=1 samples=2 reads=34 begin=111 end=120 "
+                "stable=0 run=1 dma=7 writes=0 followed=0 grant=0\n")
+        for i in range(2):
+            text += (f"pro121-hdau: pass={i} gcap=4097 gctl=1 intctl=0 corb=4096 corbctl={2*i} "
+                     f"rirb=8192 rirbctl={2*i} position={12288+i}\n"
+                     f"pro121-hdau: pass={i} stream=0 ctl={2*i} cbl=512 lvi=1 bdl=4294967296\n")
+        report = hdau(text)
+        self.assertEqual(report['samples'][0]['configured']['bdl0'], 1 << 32)
+        self.assertEqual(report['samples'][1]['configured']['position'], 12288)
+        self.assertFalse(report['dma_retired'] or report['ownership_verified'])
+        for field, bad in [('stable=0','stable=1'), ('run=1','run=0'), ('dma=7','dma=3'),
+                           ('begin=111','begin=109'), ('stream=0','stream=1'), ('retired=1','retired=0'),
+                           ('writes=0','writes=1'), ('followed=0','followed=1'), ('gcap=4097','gcap=0')]:
+            with self.assertRaises(ValueError):
+                hdau(text.replace(field,bad))

@@ -2920,3 +2920,27 @@ Native retirement, invalidation and mapping writes stayed blocked.
 All 16 temporary views were released. SSD buffers remained pinned,
 the SSD engines remained running at both observations and Wi-Fi stayed
 fenced. Desktop exit, cleanup, Ubuntu return and recovery hashes passed.
+
+#### Display audio DMA inspection
+
+Starting from `af13092a4` with integration baseline `81286f990` reviewed.
+Add a separate Pro12,1 endpoint to the shared read-only Intel HDA
+observer and call it only in the Pro automatic diagnostic after verified
+wake release. Keep both Air profiles and all requester ownership paths
+unchanged. No companion revision changes.
+
+The Pro profile requires 00:03.0, 8086:160c revision 9, subsystem
+106b:013f, PCI command 6, D0, AUDE 0x31 and BAR0 at 0xc1810000.
+After all three route samples and removal of the GT mappings, the
+observer checks cache attributes and existing aliases before mapping
+one read-only, non-executable register page. Two bounded passes sample
+CORB, RIRB, position buffer and up to eight stream descriptors. The
+observer never follows the addresses, accesses codec data, enables
+DMA, acknowledges events or resets the controller.
+
+Replay with `python3 tools/pro121_exclusion.py --release RELEASE --require-hdau SESSION`.
+The DMA mask uses bits 0, 1 and 2 for CORB, RIRB and position writes.
+Each run bit corresponds to one stream. A nonzero base can survive a
+stopped engine. Clear run bits cannot establish retirement of earlier
+writes. The new observer supplies no ownership or retirement grant.
+Physical validation pending.

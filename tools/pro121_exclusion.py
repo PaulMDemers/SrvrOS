@@ -18,18 +18,22 @@ ORDER = ('bcm43602-dma: observed=', 'bcm43602-pin: installed=',
          'bcm43602-pin: held=', 'bcm43602-peers:', 'workspace-log: snapshot=boot.log ')
 
 
-def coverage(dma):
+def coverage(dma, audio=None):
     pci = dma['requesters']
     rows = pci['functions']
     engines = {bdf(v['rid']): v for v in dma['audit']['inherited'].values() if v['samples']}
+    activity = {k: v['activity'] for k, v in engines.items()}
+    if audio:
+        status = audio['summary']
+        activity['00:03.0'] = 'enabled_or_busy' if status['run'] or status['dma'] else 'no_run_bits'
     # Use the union so that a change at either end cannot hide a requester.
     masters = sorted(set(pci['early_enabled']) | set(pci['late_enabled']))
     bridges = [k for k in masters if rows[k]['bridge']]
     others = [k for k in masters if k not in bridges]
     return dict(unit=dma['unit'], gsts=dma['gsts'], translation=dma['translation'],
                 root_present=dma['root_present'], bridges=bridges, other_functions=others,
-                no_engine_samples=[k for k in others if k not in engines],
-                sampled_activity={k: v['activity'] for k, v in engines.items()},
+                no_engine_samples=[k for k in others if k not in activity],
+                sampled_activity=activity,
                 pending_unavailable=[k for k, v in engines.items() if v['pending'] == 2],
                 display_audio_command=[rows['00:03.0'][s] for s in ('early', 'late')],
                 command_changes={k: [v['early'], v['late']] for k, v in rows.items()
@@ -94,7 +98,60 @@ def routes(text, wake, bcs):
                 ownership_verified=False, retirement_allowed=False)
 
 
-def audit(folder, release, require_routes=False):
+def hdau(text):
+    """Decode configuration only. Buffer addresses are never dereferenced."""
+    lines = iter(s for s in text.splitlines() if s.startswith('pro121-hdau:'))
+
+    def take(prefix, fields):
+        keys = fields.split()
+        match = re.fullmatch('pro121-hdau: ' + prefix + ''.join(fr' {k}=(\d+)' for k in keys),
+                             next(lines, ''))
+        if not match:
+            raise ValueError('missing or malformed display audio sample')
+        return dict(zip(keys, map(int, match.groups())))
+
+    summary = take('complete=1 reason=0 maps=1 retired=1 samples=2',
+                   'reads begin end stable run dma writes followed grant')
+    post = re.findall(r'^pro121-route: phase=2 begin=\d+ end=(\d+) ', text, re.M)
+    if (len(post) != 1 or summary['begin'] < int(post[0]) or
+            not 0 < summary['end']-summary['begin'] <= 200000 or
+            any(summary[k] for k in ('writes', 'followed', 'grant'))):
+        raise ValueError('unsafe display audio receipt')
+    samples = []
+    dma = run = 0
+    for i in range(2):
+        row = take(f'pass={i}', 'gcap gctl intctl corb corbctl rirb rirbctl position')
+        gcap = row['gcap']
+        count = (gcap >> 12) + ((gcap >> 8) & 15) + ((gcap >> 3) & 31)
+        if (not 1 <= count <= 8 or gcap & 6 == 6 or (i and gcap != samples[0]['gcap']) or
+                row['gctl'] >= 0xffffffff or row['intctl'] >= 0xffffffff or
+                max(row['corbctl'], row['rirbctl']) >= 255):
+            raise ValueError('invalid display audio topology')
+        streams = []
+        for j in range(count):
+            stream = take(f'pass={i} stream={j}', 'ctl cbl lvi bdl')
+            if (stream['ctl'] >> 16 >= 255 or stream['ctl'] & 65535 == 65535 or
+                    stream['cbl'] >= 0xffffffff or stream['lvi'] >= 65535):
+                raise ValueError('invalid stream descriptor')
+            if stream['ctl'] & 2:
+                run |= 1 << j
+            streams.append(stream)
+        bases = dict(corb=row['corb'], rirb=row['rirb'], position=row['position'] & ~1)
+        bases.update({f'bdl{j}': s['bdl'] for j, s in enumerate(streams)})
+        if (row['position'] & 0xffffffff == 0xffffffff or
+                any(v >> 32 >= 0xffffffff or v & 0xffffffff == 0xffffffff for v in bases.values())):
+            raise ValueError('invalid DMA base')
+        dma |= (row['corbctl'] & 2) >> 1 | (row['rirbctl'] & 2) | (row['position'] & 1) << 2
+        row.update(streams=streams, configured={k: v for k, v in bases.items() if v})
+        samples.append(row)
+    if (next(lines, None) is not None or summary['reads'] != 2*(11+6*count) or
+            summary['stable'] != int(samples[0] == samples[1]) or
+            summary['run'] != run or summary['dma'] != dma):
+        raise ValueError('inconsistent display audio summary')
+    return dict(summary=summary, samples=samples, ownership_verified=False, dma_retired=False)
+
+
+def audit(folder, release, require_routes=False, require_hdau=False):
     text = receipt(folder, release)
     verify_exit(text)
     if tuple(p for line in text.splitlines() for p in ORDER if line.startswith(p)) != ORDER:
@@ -106,13 +163,14 @@ def audit(folder, release, require_routes=False):
     gt = report['gt_observation']
     traffic = report['traffic_observation']
     route = None
-    if require_routes or 'pro121-route:' in text:
+    audio = hdau(text) if require_hdau or 'pro121-hdau:' in text else None
+    if audio or require_routes or 'pro121-route:' in text:
         route = routes(text, report['wake'], report['blitter_sequence'])
-    return dict(routes=route, session=folder.name, release=release, state=init['state'],
+    return dict(display_audio=audio, routes=route, session=folder.name, release=release, state=init['state'],
                 software_sealed=init.get('bcs_software_sealed', False),
                 sampled_fields=gt['sampled_fields'], nonzero_fields=gt['nonzero_fields'],
                 swsci=gt['swsci_low16'], widi_open=[s['widi_open'] for s in traffic['samples']],
-                peers=coverage(inventory(text, release, require_pins=True)),
+                peers=coverage(inventory(text, release, require_pins=True), audio),
                 missing=['continuous firmware exclusion', 'display audio exclusion',
                          'peer destination isolation', 'peer write retirement'],
                 native_retirement_allowed=False)
@@ -120,10 +178,11 @@ def audit(folder, release, require_routes=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--require-hdau', action='store_true')
     parser.add_argument('--require-routes', action='store_true')
     parser.add_argument('--release', required=True)
     parser.add_argument('sessions', type=Path, nargs='+')
     args = parser.parse_args()
     if len({p.name for p in args.sessions}) != len(args.sessions):
         parser.error('duplicate session')
-    print(json.dumps([audit(p, args.release, args.require_routes) for p in args.sessions], indent=2))
+    print(json.dumps([audit(p, args.release, args.require_routes, args.require_hdau) for p in args.sessions], indent=2))

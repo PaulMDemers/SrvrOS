@@ -161,6 +161,9 @@ static bool p121_gt_acquire(struct pro121_gt *g) {
 }
 #ifdef SRVROS_PRO121_WAKE
 #include "pro121_wake.inc"
+#ifdef SRVROS_PRO121_AUTO
+#include "pro121_hdau.inc"
+#endif
 #endif
 static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *cpu,
                             uint32_t asls,uint32_t swsci) {
@@ -181,6 +184,10 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
 #ifdef SRVROS_PRO121_WAKE
     struct p121_wake trial={.g=&g,.fw=&fw};
     p121_run_wake(&trial,&gt);
+#ifdef SRVROS_PRO121_AUTO
+    struct p121_hdau hdau={.g=&g};
+    p121_hdau_observe(&hdau,&trial);
+#endif
 #endif
     if(g.uncertain || a->mapped || gt.retained || fw.retained ||
        g.retired!=gt.maps+fw.maps || !display_access_release(&g.token,true)) {
@@ -201,5 +208,8 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
         (uint64_t)g.retired,(uint64_t)a->fenced());
 #ifdef SRVROS_PRO121_WAKE
     p121_report_wake(&trial);
+#ifdef SRVROS_PRO121_AUTO
+    p121_hdau_report(&hdau.result);
+#endif
 #endif
 }
