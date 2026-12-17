@@ -1398,6 +1398,18 @@ alternating animation on the internal display, including the live
 address and counter on each latch and firmware restoration before
 reverse unbinding.
 
+### Pro11,2 bounded Retina motion
+
+#616 from `f7fa783e3`. Reviewed main `024acdac6` (ext directory
+writes) and the Air motion path. Pins unchanged. One dedicated kernel
+will draw a white-edged orange bar on alternating X-tiled surfaces for
+300 frames, then restore firmware scanout before reverse unbinding.
+Require inactive-only CPU updates, cache flushes, all three prefetch
+spans, every live address and count, frame timing and full teardown.
+Keep the off-screen and single-card builds separate. Exercise failures
+and qualify both VM cases before testing only the internal panel.
+No compositor integration or change to normal desktop builds.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
