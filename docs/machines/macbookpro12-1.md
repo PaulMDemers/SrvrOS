@@ -2204,11 +2204,22 @@ must preserve these holds even across short gaps between samples.
    Check that the arbiter, five engines and WiDi are open. Apply a single
    10 ms model budget from admission through reopening, with at most 256
    polls per transition. Require bounded callbacks and clock progress.
+   At every guard check, preserve the exact five empty queue signatures,
+   the firmware reservation serial, GGTT pages [16111, 16127) and stolen
+   pages [16112, 16128). Only the blitter may be enabled. Keep submissions
+   frozen for both entry states through reopening. Sample a clean retirement
+   generation before taking the ticket.
 2. Acquire one traffic ticket. Require fresh closure of requests and
    replies, five flush acknowledgements, WiDi closure and quiet media
    queues. Require independent peer destination completion and a subsequent
-   low then rising L3 acknowledgement under the same ticket. Verify the
-   eight bank policies with both slices powered and restore the selector.
+   low then rising L3 acknowledgement under the same ticket.
+   Wait for independent pipeline and memory completion from all five
+   engines. The synthetic provider must report a newer generation bound
+   to the original epoch and active ticket. Once observed, that generation
+   must remain fixed. Each mask may only gain bits and memory completion
+   requires the corresponding pipeline bit. Reject stale, foreign or
+   regressing evidence. Verify the eight bank policies with both slices
+   powered and restore the selector.
 3. Revalidate the blocked state, Pipe A and independent memory retirement
    at each request. Check all five [translation controls](../intel-bdw-tlb-protocol.md)
    before issuing any request. Model a single request per engine and
@@ -2570,3 +2581,11 @@ passed. The wake lease closed after 107.280 ms and all 16 temporary
 CPU views were removed. No ring or GPU mapping writes, translation
 invalidation or pipeline retirement occurred. The SSD pins and Wi-Fi
 fence held. The enabled path still needs native evidence with this policy.
+
+Two more boots of the same release (sessions `000662cb4ff56ed4-00` and
+`000662cb8131693c-00`) also reported state 1. All 15 BCS observations
+across the three boots were disabled. Earlier enabled captures predate
+the reservation check. Native retirement stays blocked pending a physical
+state 2 result with verified protection, independent ownership and
+completion evidence. The hosted tests exercise both states, including
+completion on poll 256, without supplying any native authorization.
