@@ -2678,7 +2678,7 @@ desktop user. This mode opens only the render node and skips the panel
 queries and frame waits. It uses the same three private A/B/A copies
 and byte comparisons. Each destination wait has a one-second timeout.
 Read the fresh client's copy counter from its own fdinfo before submission
-and after destroying the context. Report success only after closing the
+and again while the context is live, after verifying the data. Report success only after closing the
 render node with positive measured copy time.
 
 Run the helper with an eight-second outer timeout after the passive
@@ -2689,3 +2689,21 @@ on the same image. The helper closes before shutdown, so its counter
 cannot establish that any queue state survives Linux driver teardown.
 Record earlier activity on the same Ubuntu boot separately. A rehearsal
 on this unit verified three 4096-byte copies and measured 10,400 ns.
+
+The first launch stopped before GRUB because the post-destroy counter
+was zero despite verified copies. Reproduction showed one live reading
+of 11,200 ns falling to zero immediately after destroy and returning to
+11,200 ns after 10 ms. Other clients reported zero throughout. Even
+a longer workload on one client sometimes reported zero.
+
+For the follow-up use `--measure-series` with an eight-second process
+timeout. Three warm-up copies use their own client. Five fresh clients
+then each run the same three alternating copies. Each must start at zero,
+verify all data, destroy its context and close. Sample live counters up
+to 20 times at 5 ms intervals without submitting further work. Preserve
+each reading including zeros. Require `verify_copy(..., series=True)`
+to check the five readings sum to a positive total excluding warm-up.
+Seven rehearsals passed including six after five-second gaps. Treat the
+total only as evidence of activity. The byte comparisons establish copy
+correctness. This Ubuntu boot also includes the earlier failed attempt
+and rehearsals, so it cannot isolate the effect of the final copies.

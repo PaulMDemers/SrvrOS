@@ -113,6 +113,20 @@ class DesktopClients(unittest.TestCase):
             return clients.verify_copy(sample, 'a', stamp, record, stamp+51000)
 
         self.assertEqual(verify(work), 10400)
+        series = dict(work, result=dict(result, copies=15, warmup_copies=3, warmup_ns=0,
+                                        clients_ns=[400, 0, 0, 10000, 0]))
+        self.assertEqual(clients.verify_copy(sample, 'a', stamp, series, stamp+51000, series=True), 10400)
+        with self.assertRaises(ValueError):
+            verify(series)
+        with self.assertRaises(ValueError):
+            clients.verify_copy(sample, 'a', stamp, work, stamp+51000, series=True)
+        with self.assertRaises(ValueError):
+            empty = dict(series, result=dict(series['result'], after_ns=0, warmup_ns=500))
+            clients.verify_copy(sample, 'a', stamp, empty, stamp+51000, series=True)
+        for counters in ([10400], [10400, 0, 0, 0, -1], [0]*5):
+            with self.assertRaises(ValueError):
+                bad = dict(series, result=dict(series['result'], clients_ns=counters))
+                clients.verify_copy(sample, 'a', stamp, bad, stamp+51000, series=True)
         for change in (dict(boot_id='b'), dict(start_ns=stamp-1), dict(end_ns=stamp+52000)):
             with self.assertRaises(ValueError):
                 verify(dict(work, **change))

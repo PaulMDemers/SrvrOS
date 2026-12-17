@@ -89,7 +89,7 @@ def verify_sample(sample, boot_id, recorded_ns):
     return delta
 
 
-def verify_copy(sample, boot_id, sampled_ns, workload, recorded_ns):
+def verify_copy(sample, boot_id, sampled_ns, workload, recorded_ns, *, series=False):
     """Require a fresh, finished private copy after the passive window."""
     verify_sample(sample, boot_id, sampled_ns)
     start = workload['start_ns']
@@ -99,11 +99,20 @@ def verify_copy(sample, boot_id, sampled_ns, workload, recorded_ns):
             or recorded_ns - end > 2_000_000_000):
         raise ValueError('Wrong boot or stale copy interval')
     result = workload['result']
-    if (result['copies'] != 3 or result['bytes_each'] != 4096
+    if (result['copies'] != (15 if series else 3) or result['bytes_each'] != 4096
             or result['verified'] is not True or result['closed'] is not True
             or type(result['before_ns']) is not int or result['before_ns'] != 0
             or type(result['after_ns']) is not int or not 0 < result['after_ns'] <= end - start):
         raise ValueError('Unverified private copy or invalid copy counter')
+    if series and (result.get('warmup_copies') != 3 or type(result.get('warmup_ns')) is not int
+                   or not 0 <= result['warmup_ns'] <= end - start - result['after_ns']):
+        raise ValueError('Invalid separate warm-up evidence')
+    if series:
+        readings = result.get('clients_ns')
+        if (not isinstance(readings, list) or len(readings) != 5
+                or any(type(v) is not int or v < 0 for v in readings)
+                or sum(readings) != result['after_ns']):
+            raise ValueError('Missing or inconsistent copy client measurements')
     return result['after_ns']
 
 
