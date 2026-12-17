@@ -1561,6 +1561,17 @@ This validates immediate motion for the bounded diagnostic. The
 desktop compositor was outside this trial. Next compare a bounded
 sequence of compositor frames using the same two surfaces and rollback.
 
+### Pro11,2 bounded compositor trial
+
+#616 from `9c88a6170`. Reviewed main `81286f990` (ext recovery).
+Run the deskd scene compositor on scripted window content in the
+isolated diagnostic, keeping the sole boot root and existing pins.
+Exercise alternating X-tiled buffers with per-buffer damage, movement,
+resize and scrolling. Preserve the timed handback, live checks and
+reverse GGTT restore. No userspace clients, input, Air changes or
+normal desktop activation. Check full-frame equivalence on the host,
+rollback faults and both exact-image VM paths before native use.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
