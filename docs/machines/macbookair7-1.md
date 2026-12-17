@@ -4243,3 +4243,12 @@ failed child enumeration. The workspace saved a verified exit snapshot
 with all 296 previous files intact. Offline checks passed for 401 files
 and 763 clusters. The service cleared the used ticket and verified
 Ubuntu as default and the recovery image.
+
+### Scope for GPU context and traffic observations
+
+Extend only the Air7,1 EFI wake diagnostic, host fixture and trial
+collector. Compare inherited context configuration and engine timers
+with local memory arbiter status and media queue counts under the same
+GT ownership. No policy writes, resets, submissions, additional wake
+cycles or Home changes. Baseline origin/main 63604478e, unchanged pins
+ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
