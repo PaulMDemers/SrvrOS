@@ -83,7 +83,9 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
     }
 #endif
 #ifdef SRVROS_PRO112_STARTUP
+#ifndef SRVROS_PRO112_IMMEDIATE
     if (to && n<2) hold=36;
+#endif
     struct start112_trace *trace=n<START112_EARLY ? &startup112[n] : !to ? &startup112[START112_EARLY] : NULL;
     if (trace) *trace=(struct start112_trace){0};
 #endif

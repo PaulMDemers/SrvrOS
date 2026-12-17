@@ -33,7 +33,7 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
             raise ValueError("Selected checkout lacks the Retina staging recipe")
         release = boot.stage(desktop_retina=True, desktop_volume=volume)
         manifest = boot.verify(stage / release, release)
-        profile = next(("-pro112-"+name for name in ("series","sample","wake","park","rehearse","flip","pair","dual","motion","startup")
+        profile = next(("-pro112-"+name for name in ("series","sample","wake","park","rehearse","flip","pair","dual","motion","startup","immediate")
                         if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
         if any(os.environ.get("SRVROS_PRO112_"+key) == "1" for key in ("BIND", "GT", "OPREGION", "ROUTE")):
             profile = "-pro112-series"

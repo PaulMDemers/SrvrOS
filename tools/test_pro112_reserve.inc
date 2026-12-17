@@ -172,7 +172,7 @@ static void test_display_reservation(void) {
          * previous bar locations, turnarounds and invisible padding. */
         for (unsigned b=0;b<2;b++) {
             unsigned frame=b==n%2 ? n : n-1;
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_IMMEDIATE)
             if (n==1 && !b) assert(!memcmp(data,data+M112_WORDS,M112_WORDS*8));
             unsigned phase=(frame && frame<300 ? frame-1 : frame)%150;
 #else

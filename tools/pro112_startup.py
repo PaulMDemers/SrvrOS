@@ -19,7 +19,7 @@ def point(values, earliest):
     return dict(lo_us=lo, hi_us=hi, lines=[line0, line1])
 
 
-def decode(rows, first, intervals, waits):
+def decode(rows, first, intervals, waits, *, immediate=False):
     require(len(rows) == 4*len(INDICES), 'startup record count')
     result = []
     time = 1
@@ -31,7 +31,7 @@ def decode(rows, first, intervals, waits):
         require(seq == n and target == surface(n) and 1 <= changed <= polls <= 80000, 'startup sequence')
         require(latch == first+sum(intervals[:n+1])+held and latch-arm == waits[n], 'startup frame')
         hold = last-latch
-        if n < 2:
+        if n < 2 and not immediate:
             require(36 <= hold <= 42-waits[n], 'stationary hold')
             held += hold
         elif n == 300:

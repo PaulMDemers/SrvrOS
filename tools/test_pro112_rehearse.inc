@@ -83,7 +83,9 @@ static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
 #ifdef SRVROS_PRO112_MOTION
-#ifdef SRVROS_PRO112_STARTUP
+#ifdef SRVROS_PRO112_IMMEDIATE
+        "srvros.vtd-window=pro112-read-only srvros.pro112-immediate=once";
+#elif defined(SRVROS_PRO112_STARTUP)
         "srvros.vtd-window=pro112-read-only srvros.pro112-startup=once";
 #else
         "srvros.vtd-window=pro112-read-only srvros.pro112-motion=once";
@@ -146,8 +148,12 @@ static void wake_test112(void) {
             assert(fp112.arms==301 && fp112.latches==301 && fp112.spans==302 && test_count==306 && !plane_rw);
             for (unsigned i=0;i<301;i++) {
                 assert(fp112.latch[i]==fp112.first[i]+1 && fp112.count[i]==5+i);
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_IMMEDIATE)
                 assert(fp112.last[i]==fp112.latch[i]+(i<2 ? 36u : i==300 ? 3u : 0u));
+#else
+                assert(fp112.last[i]==fp112.latch[i]+(i==300 ? 3u : 0u));
+#endif
+#ifdef SRVROS_PRO112_STARTUP
                 if (i<12 || i==300) {
                     const struct start112_trace *t=&startup112[i==300 ? 12 : i];
                     assert(t->before.us<t->after.us && t->after.us<t->old.lo.us);
@@ -156,8 +162,6 @@ static void wake_test112(void) {
                     assert(t->accepted.live==fp112_surface(i+1) && t->accepted.delta==1);
                     assert(t->changed.lo.line==1799 && t->accepted.hi.line==1799);
                 }
-#else
-                assert(fp112.last[i]==fp112.latch[i]+(i==300 ? 3u : 0u));
 #endif
             }
 #elif defined(SRVROS_PRO112_FLIP)

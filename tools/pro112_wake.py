@@ -87,7 +87,8 @@ def rehearsal_result(row, base, ticket, writes=0, *, dual=False):
     return result
 
 
-def motion_result(rows, *, startup=False):
+def motion_result(rows, *, startup=False, immediate=False):
+    require(not immediate or startup, "immediate requires scanlines")
     require(len(rows)==(129 if startup else 77), 'motion record count')
     match = re.fullmatch(r'pro112-motion: v=1 arms=301 latches=301 spans=302 pages=5303 '
                          r'count0=(\d+) count1=(\d+) first=(\d+) last=(\d+)', rows[0])
@@ -110,7 +111,7 @@ def motion_result(rows, *, startup=False):
     stationary = 0
     if startup:
         from pro112_startup import decode
-        scans = decode(rows[77:], first, intervals, waits)
+        scans = decode(rows[77:], first, intervals, waits, immediate=immediate)
         stationary = scans[0]['hold']+scans[1]['hold']
         require(scans[-1]['latch']+scans[-1]['hold'] == last, 'startup restore end')
         extra.update(scans=scans, stationary=stationary)
@@ -121,7 +122,7 @@ def motion_result(rows, *, startup=False):
                 max_interval=max(intervals[1:300]), intervals=intervals, latch_frames=waits, **extra)
 
 
-def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=False, startup=False):
+def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=False, startup=False, immediate=False):
     def records(text):
         return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse', 'pro112-flip', 'pro112-dual', 'pro112-motion', 'pro112-start:', 'pro112-scan:'))]
     rows = records(boot)
@@ -152,7 +153,7 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=Fal
         rehearsal = rehearsal_result(rows.pop(1), base, ticket, 301 if motion else 2 if flip else 0, dual=dual)
     if motion:
         stop = 130 if startup else 78
-        display = motion_result(rows[1:stop], startup=startup)
+        display = motion_result(rows[1:stop], startup=startup, immediate=immediate)
         del rows[1:stop]
     elif flip:
         require(len(rows)>1, 'missing flip')
@@ -215,7 +216,8 @@ def verify(folder):
     profile = pro112_route.verify(folder)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
-    startup = cmd.endswith(' srvros.pro112-startup=once')
+    immediate = cmd.endswith(" srvros.pro112-immediate=once")
+    startup = immediate or cmd.endswith(' srvros.pro112-startup=once')
     motion = startup or cmd.endswith(' srvros.pro112-motion=once')
     flip = motion or cmd.endswith(' srvros.pro112-flip=once')
     dual = motion or cmd.endswith(' srvros.pro112-dual=once')
@@ -225,13 +227,13 @@ def verify(folder):
     if rehearse:
         option = 'pro112-motion' if motion else 'pro112-dual' if dual else 'pro112-flip' if flip else 'pro112-rehearse'
         if startup:
-            option = 'pro112-startup'
+            option = 'pro112-immediate' if immediate else 'pro112-startup'
         recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', option)
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
     flags = dict(park=park, rehearse=rehearse, flip=flip, dual=dual)
     if startup:
-        flags['startup'] = True
+        flags.update(startup=True, immediate=immediate)
     return dict(session=profile['session'], wake=observation(boot, final, **flags))
 
 

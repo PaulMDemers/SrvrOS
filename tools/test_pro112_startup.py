@@ -3,14 +3,14 @@ import unittest
 from pro112_wake import motion_result
 
 
-def fixture():
+def fixture(pause=36):
     rows = ['pro112-motion: v=1 arms=301 latches=301 spans=302 pages=5303 '
-            'count0=3 count1=304 first=100 last=476']
+            f'count0=3 count1=304 first=100 last={404+2*pause}']
     rows += [f'pro112-motion-frames: index={i} data=0x0001000100010001' for i in range(0,300,4)]
     rows.append('pro112-motion-frames: index=300 data=0x0000000000000001')
     for n in (*range(12), 300):
-        arm = 100+n+min(2,n)*36
-        last = arm+1+(36 if n<2 else 3 if n==300 else 0)
+        arm = 100+n+min(2,n)*pause
+        last = arm+1+(pause if n<2 else 3 if n==300 else 0)
         old = 0 if n==0 else 0x14000000 if n%2 else 0x15800000
         target = 0 if n==300 else 0x15800000 if n%2 else 0x14000000
         t = arm*16670
@@ -26,6 +26,17 @@ def fixture():
 
 
 class Startup(unittest.TestCase):
+    def test_immediate(self):
+        rows = fixture(0)
+        proof = motion_result(rows, startup=True, immediate=True)
+        self.assertEqual((proof['stationary'], proof['missed_refreshes'], proof['restored_frames']), (0,0,3))
+        self.assertEqual([v['latch'] for v in proof['scans']], [*range(101,113),401])
+        with self.assertRaises(ValueError):
+            motion_result(rows, startup=True)
+        for pause in (1,36):
+            with self.assertRaises(ValueError):
+                motion_result(fixture(pause), startup=True, immediate=True)
+
     def test_stationary(self):
         rows = fixture()
         proof = motion_result(rows, startup=True)
