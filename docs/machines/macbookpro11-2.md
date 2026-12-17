@@ -1624,6 +1624,16 @@ tested on the host only. The scene used scripted content in the sole
 boot root. Before interactive scanout, test the display broker with
 userspace address spaces, bounded client exit and RAM-backed surfaces.
 
+### Pro11,2 RAM display broker
+
+#616 from `4cceaef41`. Reviewed main `e4b6889e5` (ext4 operations).
+Keep companion pins fixed. Adapt the Air6,1 pre-init window fixture
+and display_present owned backend to the Pro geometry. Use a private
+RAM framebuffer and staging, a bounded deskd client and two alternating
+X-tiled RAM images. Test owner exclusion, kernel-root callbacks, child
+reaping, token retirement and cleanup in QEMU before a native trial.
+No GT, GGTT or plane programming. Preserve the normal Air workload.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
