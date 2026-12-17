@@ -3477,3 +3477,29 @@ against the previous clear and long-clear classifications. A timed
 comparison needs at least one timed match. Even exact matches with
 periodic interrupts cannot establish safe suppression or wake latency
 under one-shot hardware.
+
+#### Native forecast validation
+
+Release `6154c8485b8f9ac8` (c92594af6) completed the three 30-second
+phases in `session-000662cb3899f450-00`. All 363 retained forecasts
+matched the expected thread expiry on the next tick. None were
+interrupted, busy, changed, late or pending. Reference intervals were
+9,999 or 10,000 us, with 95 us total absolute error (0.26 us mean).
+The peak was 1 us early. This measures periodic IRQ-to-IRQ spacing.
+
+The first recovery checkpoint already included 97 forecasts. Between
+the first and last recovery checkpoints (24 seconds), 266 of 2,362
+IRQ0 idle returns were clear (11.3%, previously 278 of 2,383). All
+266 matched. All 477 extended worker waits returned on time. The hub
+reported no changes, errors or timeouts. Idle, load and recovery package
+means were 6.035, 7.347 and 6.194 W. All seven deeper residency counters
+remained zero. No ticks were suppressed.
+
+A clear tick was already delivered when the prediction began. The next
+test should predict before HLT whether a two-tick interval is possible,
+then check the intermediate tick and actual expiry under periodic IRQ0.
+This run alone does not validate skipping the intermediate interrupt.
+
+Both archives replayed identically. All 246 prior files were unchanged.
+Offline inspection passed for 353 files and 702 clusters. The service
+cleared the used request and verified recovery and Ubuntu as default.
