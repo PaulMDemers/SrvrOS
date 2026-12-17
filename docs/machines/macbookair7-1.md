@@ -4309,3 +4309,12 @@ recurred on ports 1 and 2. The workspace exit snapshot verified, all
 298 previous files matched and offline checks passed for 403 files and
 766 clusters. The service cleared the used request and verified Ubuntu
 default and recovery.
+
+### Scope for the reversible VCS1 MAX_IDLE experiment
+
+Add a separate Air7,1-only early EFI recipe, build, service allowlist,
+collector and tests for matched wake-released RC6 intervals at inherited
+64, temporary 10 and restored 64. Keep audio and display exclusion
+through restoration. No GT reset, submissions, other engine changes,
+RC policy programming or Home changes. Baseline origin/main 63604478e.
+Pins unchanged at ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
