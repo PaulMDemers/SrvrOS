@@ -298,6 +298,27 @@ def observed_receipts(markers, data):
             for m in markers}
 
 
+def air71_idle_result(startup, final, copies):
+    """Decode only matching replays from a restored wake census."""
+    fields = "observed pre0 ack0 pre1 ack1 held request active thread ctl target threshold released post final_ack".split()
+    pattern = "air71-idle:" + "".join(f" {key}=(0|[1-9][0-9]{{0,9}})" for key in fields)
+    rows = [line for line in startup if line.startswith("air71-idle:")]
+    require(copies in (1, 2) and len(rows) == copies and len(set(rows)) == 1 and
+            rows == [line for line in final if line.startswith("air71-idle:")], "Missing or conflicting idle reports")
+    match = re.fullmatch(pattern, rows[0])
+    require(match, "Malformed idle registers")
+    raw = dict(zip(fields, map(int, match.groups())))
+    require(max(raw.values()) < 0xffffffff and raw["observed"] == raw["held"] == raw["released"] == 1,
+            "Invalid idle sample")
+    requests = [raw[k] & 0xffff for k in ("pre0", "pre1", "request", "post")]
+    require(raw["pre0"] == raw["pre1"] == 0x10000 and requests == [0, 0, 1, 0] and
+            raw["ack0"] == raw["ack1"] == raw["final_ack"] == 0 and raw["active"] == 1 and
+            not raw["thread"] & 7, "Unexpected forcewake state")
+    return dict(raw=raw, requester_bits=requests, hardware_control=bool(raw["ctl"] & (1 << 31)),
+                timeout_mode=bool(raw["ctl"] & (1 << 28)), rc6_enabled=bool(raw["ctl"] & (1 << 18)),
+                target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
+
+
 def air71_wake_result(startup, final, copies, *, full=False):
     from intel_completion_audit import completion_result
     expected = ("intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
@@ -436,7 +457,7 @@ def air71_motion_result(startup, final, copies, *, banner=False):
     return dict(positions=batches-1, checked=batches, max_line=line, max_us=elapsed, restored=True)
 
 
-def air71_efi_result(data, release, profile, trace, *, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
+def air71_efi_result(data, release, profile, trace, *, idle=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
     """Join the original EFI trace to the two kernel handoff reports."""
     command = boot.limine_config(release, profile).split("cmdline: ")[1].splitlines()[0]
     startup = data["boot.log"].decode(errors="replace").splitlines()
@@ -504,6 +525,8 @@ def air71_efi_result(data, release, profile, trace, *, panel=False, peers=False,
             require(writes == "3" and len(later) == len(rows), "Wrong forcewake write or report count")
             source = air71_wake_result(startup, final, len(rows), full=True)
             result["wake_census"] = source["summary"]
+            if idle:
+                result["idle_config"] = air71_idle_result(startup, final, len(rows))
             if ring:
                 result["ring"] = air71_ring_result(startup, final, len(rows), source)
                 if panel or peers or frame:
@@ -629,6 +652,7 @@ def collect(run_dir, archive):
             require("efi_trace" in report, report.get("efi_trace_error", "Missing EFI trace"))
             report["intel_display"] = air71_efi_result(
                 data, release, run["profile"], report["efi_trace"],
+                idle="air71-idle:" in run.get("expected_receipts", []),
                 panel="intel-panel-check:" in run.get("expected_receipts", []),
                 peers="intel-panel-peers:" in run.get("expected_receipts", []),
                 frame="intel-panel-frame:" in run.get("expected_receipts", []),

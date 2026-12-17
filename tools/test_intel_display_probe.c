@@ -158,6 +158,11 @@ static bool intel_display_test_wake_uc(uint64_t p,uint32_t o){assert(p==0xc00000
  return !wake_cache_fail;}
 static bool intel_display_test_wake_read(uint32_t reg,uint32_t *v) {
     assert(wake_irq && !display_access_allowed());
+    if(reg==0xa090 || reg==0xa094 || reg==0xa0b8) {
+        assert((wake_request&0xffff)==1 && wake_ack==1 && !wake_thread_stuck);
+        *v=reg==0xa090?0x90040000:reg==0xa094?0x40000:625;
+        return true;
+    }
     *v=reg==0xa188?wake_request:reg==0x130044?wake_ack:wake_thread_stuck?1:0;
 #ifdef SRVROS_INTEL_GT_PRESENT
     model_bank_power(reg,v);

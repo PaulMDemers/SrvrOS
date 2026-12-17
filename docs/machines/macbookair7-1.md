@@ -4201,3 +4201,18 @@ to record inherited RC6 policy under existing GT ownership and compare
 requesters before, during and after ownership. No new writes, idle policy
 changes, Home changes or submodule updates. Compared with origin/main
 63604478e, pins remain ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
+
+The Air7,1 EFI wake check now includes an `air71-idle:` receipt.
+Capture both preflight requester/ACK pairs. Only after the engine census
+succeeds, bracket three reads on the existing requester page with live
+ownership checks. Read RC_CTRL0 (0xa090), RC_CTRL1 (0xa094) and the RC6
+threshold (0xa0b8). Replay the saved owner check and release handshake.
+Bits 15:0 of the request register identify requests. The high write mask
+in 0x00010000 does not request wake. Require low bits 0, 0, 1, 0 and
+corresponding ACKs, three existing writes, audio restoration and identical
+receipts in both logs. Treat disabled policy as a measurement. A refusal
+or incomplete sample cannot establish idle policy.
+
+Compare with the Air7,2 reference in the completion prerequisites
+(0x90040000, 0x40000, 625 ticks). This early measurement cannot exclude
+transient requests later in the 90-second coordinated idle diagnostic.

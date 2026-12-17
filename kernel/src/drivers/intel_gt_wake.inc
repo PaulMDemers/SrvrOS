@@ -654,8 +654,46 @@ static struct {
     bool opened,checked,closed,restored,complete;
     struct intel_completion_result engines;
 } wake_census;
+#if defined(SRVROS_AIR71_EFI_WAKE) && !defined(SRVROS_INTEL_GT_ENTRY_CHECK)
+#define AIR71_IDLE_CENSUS
+/* The policy registers share the requester page, but unlike the requester
+ * they require a live GT owner. Never sample them on a preflight refusal. */
+static struct {
+    bool seen, observed, held, released;
+    uint32_t pre[2], ack[2], request, active, thread, ctl, target, threshold, post, final_ack;
+} idle_config;
+static void idle_config_read(struct wake_adapter *a, const struct intel_gt_access *g)
+{
+    if (!engine_guard(a)) return;
+    idle_config.request=g->requests;
+    idle_config.active=g->ack;
+    idle_config.thread=g->thread;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+    if (!intel_display_test_wake_read(0xa090,&idle_config.ctl) ||
+        !intel_display_test_wake_read(0xa094,&idle_config.target) ||
+        !intel_display_test_wake_read(0xa0b8,&idle_config.threshold)) return;
+#else
+    idle_config.ctl=*(volatile const uint32_t *)(WAKE_VA+0x90);
+    idle_config.target=*(volatile const uint32_t *)(WAKE_VA+0x94);
+    idle_config.threshold=*(volatile const uint32_t *)(WAKE_VA+0xb8);
+#endif
+    idle_config.held=engine_guard(a) && idle_config.ctl!=UINT32_MAX &&
+        idle_config.target!=UINT32_MAX && idle_config.threshold!=UINT32_MAX;
+}
+#endif
 static void wake_census_report(void)
 {
+#ifdef AIR71_IDLE_CENSUS
+    if (idle_config.seen) {
+#define IDLE_VALUE(field) ((uint64_t)idle_config.field)
+        console_printf("air71-idle: observed=%u pre0=%u ack0=%u pre1=%u ack1=%u held=%u request=%u active=%u thread=%u ctl=%u target=%u threshold=%u released=%u post=%u final_ack=%u\n",
+            IDLE_VALUE(observed),IDLE_VALUE(pre[0]),IDLE_VALUE(ack[0]),IDLE_VALUE(pre[1]),
+            IDLE_VALUE(ack[1]),IDLE_VALUE(held),IDLE_VALUE(request),IDLE_VALUE(active),
+            IDLE_VALUE(thread),IDLE_VALUE(ctl),IDLE_VALUE(target),IDLE_VALUE(threshold),
+            IDLE_VALUE(released),IDLE_VALUE(post),IDLE_VALUE(final_ack));
+#undef IDLE_VALUE
+    }
+#endif
     console_printf("intel-wake-check: grants=%u maps=%u retired=%u rc6=%u admission=%u hda=%u opened=%u checked=%u closed=%u writes=%u state=%u reason=%u restored=%u complete=%u reset=0 ggtt=0 flip=0\n",
         (uint64_t)wake_census.grants,(uint64_t)wake_census.maps,(uint64_t)wake_census.retired,
         (uint64_t)wake_census.rc6,(uint64_t)wake_census.admission,(uint64_t)wake_census.audio,
@@ -980,6 +1018,19 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
         if(before && fw_endpoint(&a.fw,&a.fw.endpoint)) {
             (void)intel_fw_observe(&fresh_fw,&(struct intel_fw_io){&a.fw,fw_guard,fw_endpoint,fw_map,fw_read,fw_unmap,now});
             if(!a.fw.uncertain)(void)intel_gt_preflight(&fresh_gt,&(struct intel_gt_preflight_io){&a.fw.gt,gt_guard,gt_endpoint,gt_map,gt_read,gt_unmap,now});
+#ifdef AIR71_IDLE_CENSUS
+#ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
+            if (result.after.subsystem==0x011a106b && result.air71_recipe==AIR71_EFI_WAKE)
+#endif
+            {
+                idle_config.seen=true;
+                idle_config.observed=fresh_gt.status==GTP_OBSERVED;
+                for(unsigned n=0;n<2;n++) {
+                    idle_config.pre[n]=fresh_gt.sample[n].requests;
+                    idle_config.ack[n]=fresh_gt.sample[n].ack;
+                }
+            }
+#endif
             f.firmware_quiet=wake_fw_quiet(&fresh_fw);
             f.requesters_quiet=fresh_gt.status==GTP_OBSERVED && !(fresh_gt.sample[0].requests&0xffffu) && !fresh_gt.sample[0].ack && !(fresh_gt.sample[1].requests&0xffffu) && !fresh_gt.sample[1].ack;
             if(result.after.subsystem==0x011a106b)
@@ -1109,8 +1160,17 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
 #endif
 #ifdef SRVROS_INTEL_GT_FLUSH
+#ifdef AIR71_IDLE_CENSUS
+                if (idle_config.seen && checked && completion.complete && !a.uncertain &&
+                    grants==GT_ACCESS_REQUIRED && f.recipe) idle_config_read(&a,&owner);
+#endif
                 if (checked && !a.uncertain)
                     closed = SKIP_IDLE_TRIAL ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
+#ifdef AIR71_IDLE_CENSUS
+                idle_config.released=closed;
+                idle_config.post=owner.requests;
+                idle_config.final_ack=owner.ack;
+#endif
 #else
                 if(checked && !a.uncertain)closed=intel_gt_access_close(&owner);
 #endif

@@ -19,6 +19,22 @@ assert "groups=10 samples=2 contexts=2 reads=92 reason=0 stable=1" in log
 validate = runpy.run_path(str(Path(__file__).with_name("trial")))["air71_wake_result"]
 reports = log.splitlines() * 2
 assert validate(reports, reports, 2)["reads"] == 92
+idle = runpy.run_path(str(Path(__file__).with_name("trial")))["air71_idle_result"]
+policy = idle(reports, reports, 2)
+assert policy["requester_bits"] == [0, 0, 1, 0] and policy["threshold_ns"] == 800000
+assert all(policy[k] for k in ("hardware_control", "timeout_mode", "rc6_enabled", "target_rc6"))
+disabled = log.replace("ctl=2416181248", "ctl=0").splitlines()
+assert not idle(disabled, disabled, 1)["rc6_enabled"]
+for before, after in (("held=1", "held=0"), ("post=65536", "post=65538"), ("thread=0", "thread=1"),
+                      ("ack1=0", "ack1=1"), ("threshold=625", "threshold=4294967295"),
+                      ("active=1", "active=x"), ("air71-idle:", "missing:")):
+    altered = log.replace(before, after).splitlines() * 2
+    for initial in (reports, altered):
+        try:
+            idle(initial, altered, 2)
+        except ValueError:
+            continue
+        raise AssertionError("accepted damaged idle report")
 for bad in (log.replace("restored=1", "restored=0"), log.replace("writes=3 ", "writes=2 "),
             log.replace("s=1 e=0", "s=1 e=1"), log.replace("reads=92", "reads=91")):
     altered = bad.splitlines() * 2
