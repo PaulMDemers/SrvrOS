@@ -338,3 +338,76 @@ No bus master changed between SrvrOS snapshots. The BCM43602 remained
 fenced and translation remained off. This closes the two-page allocator
 reservation task only. Camera DMA, other possible SSD targets and shared
 unit ownership remain open. No VT-d initialization or live request follows.
+
+## Complete-inventory simulation · 2026-12-17
+
+**Keep the inherited root and translation state.** The verified return
+`000662cf298639b0-00` on `872795e8fe96eea4` passed both PCI samples.
+Replaying the capture stops before root selection. The earlier return
+`000662cecdbb99c1-00` fails the independent thermal identity check and
+cannot substitute for this inventory. Its enabled BCS observation remains
+separate evidence about preservation of the graphics queue.
+
+### Candidate and admission
+
+The [host simulator](../../tools/pro121_vtd.py) requires the collected
+session directory and its parent collection manifest. It checks the
+original three cumulative snapshots, desktop cleanup, SSD reservations,
+Wi-Fi fence, route and HDAU observations and both PCI passes. All 26
+functions must match the topology fixture. Graphics stays on its own unit.
+The 25 functions on the shared unit have 21 minimum group boundaries,
+including Serial IO DMA with SPI, LPC with SMBus and thermal, and the
+Thunderbolt NHI with its immediate bridge. Record all eleven bridges.
+Require separate evidence for routing, source aliases, firmware access
+and hotplug exclusion. No forwarding bridge inherits a child mapping.
+
+Only xHCI and speaker HDA have contexts in the candidate. Separate domains
+use 4 KiB leaves. Display HDA, camera, Thunderbolt, Wi-Fi, SSD, other
+integrated functions and all unknown requesters have no context.
+An absent SSD context **would endanger continued operation** if translation
+were enabled while its engines could issue DMA. Reject the switch even if
+every other prerequisite is satisfied. Its two boot-lifetime reservations
+establish allocator protection only. Do not stop the SSD, map just those
+two pages as a workaround or open a broad identity window.
+
+A future SSD-compatible design needs independent proof of the complete
+set of reachable data and descriptor pages, directions, address stability,
+firmware submission ownership and a transition safe for an already
+running controller. Otherwise retain the inherited boot path. The
+hypothetical success case assumes lifetime exclusion of all requesters
+without contexts. It cannot satisfy the running-SSD requirement today.
+
+### What the rehearsal exercises
+
+* The [host fixture](../../tools/pro121_vtd_fixture.c) calls the existing
+  confined C encoder. It uses only the observed pool sizes, 57 USB and
+  189 speaker HDA pages. Addresses, holes, access directions and domains
+  are synthetic. The four-level encoding is a test assumption. No
+  native capability or real per-page permission is inferred.
+* An independent walk checks the full 12-page image, all present and
+  absent root and context slots, distinct domains, exact leaves and
+  permissions, and rejects shared, cyclic or unreachable table pages.
+  The two contexts leave 65,534 source IDs absent. The run produced
+  246 leaves and rejected 1,968 premature reuse attempts. Each modeled
+  page requires ownership, visibility before submission, completion,
+  removal, invalidation, drain and scrubbing in order. This models
+  event ordering only. No actual queue or remapper is exercised.
+* The model separately withholds each of 25 requester, 21 boundary
+  and 10 platform proofs. All 56 omissions stop before publication.
+  For each of 12 checkpoints it injects a missing response, fault,
+  timeout, epoch change and stale acknowledgement. Fifteen failures
+  discard unpublished tables. The other 45 retain both roots and
+  reachable storage because selection may already have taken effect.
+  The model never assumes a safe rollback or translation disable.
+* No snapshot establishes a continuous hold. The replay issues no live
+  tokens. The synthetic completion trace is an ordering test, never
+  authorization for a native switch, GPU retirement or Wi-Fi DMA.
+
+Run from SrvrOS with a host C compiler and Python. Replace COLLECTION
+with the directory containing the archived collection manifest.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_vtd test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_vtd.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+```

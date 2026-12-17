@@ -3053,3 +3053,12 @@ DMA and stream run masks. Native retirement, invalidation and mapping
 writes stayed blocked. The SSD remained running at both observations,
 pins held and Wi-Fi stayed fenced. Desktop exit, cleanup, Ubuntu
 return and recovery verification passed.
+
+#### Offline VT-d rehearsal with all 26 functions
+
+The [shared-unit simulation](macbookpro12-1-vtd.md#complete-inventory-simulation--2026-12-17)
+replayed `000662cf298639b0-00` and preserved the inherited root.
+Even with all other prerequisites supplied synthetically, the running
+SSD alone blocks the proposed two-context root. Keep the Wi-Fi fence,
+SSD reservations and existing USB timing. No native retirement or
+translation change. The simulation required no new boot.
