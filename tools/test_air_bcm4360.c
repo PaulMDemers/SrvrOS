@@ -1,5 +1,6 @@
 /* Host-only model. The hardware client runs once per kernel boot. */
 #include <assert.h>
+#include <pthread.h>
 #include "../userspace/init/http_trial.h"
 #include <setjmp.h>
 #include <stdlib.h>
@@ -132,6 +133,23 @@ void process_file_poll_wake(void) {}
 bool process_should_exit_current(void) { return false; }
 /* Run the actual production worker until its next sleep. A worker
  * turn cannot resume the supervisor through any radio escape. */
+static bool bcm_desktop_start(void);
+static bool bcm_desktop_stop(void);
+static void bcm_forget(void *p,size_t size) { memset(p,0,size); }
+#include "../kernel/src/air_bcm4360_owner.inc"
+
+/* Exercise the controller and foreground rendezvous on separate stacks.
+ * As on the Air, only the controller can drive the simulated radio. */
+static pthread_t controller_thread;
+static pthread_mutex_t rendezvous=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t event=PTHREAD_COND_INITIALIZER;
+static _Thread_local bool on_controller;
+static bool launched;
+static void *run_controller(void *arg) {
+    on_controller=true;
+    bcm_radio_main(arg);
+    return NULL;
+}
 static scheduler_thread_fn net_service;
 static scheduler_wait_condition_fn eligible;
 static jmp_buf net_sleep;
@@ -141,9 +159,16 @@ struct process *process_current(void) {
 }
 bool process_signal_pending_current(void) { return false; }
 uint64_t scheduler_current_thread_id(void) {
+    if(!on_controller || PROOF("pairbarleaseownerid"))return 4;
     return running_service && !PROOF("pairbarleaseworkersame")?2:user_client?3:1;
 }
-bool scheduler_spawn(const char *name,scheduler_thread_fn fn,void *arg) { abort(); }
+bool scheduler_spawn(const char *name,scheduler_thread_fn fn,void *arg) {
+    assert(!launched && !strcmp(name,"bcm4360") && fn==bcm_radio_main && arg==&bcm_job);
+    if(PROOF("pairbarleaseownerspawn"))return false;
+    launched=true;
+    assert(!pthread_create(&controller_thread,NULL,run_controller,arg));
+    return true;
+}
 bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *arg,scheduler_wait_condition_fn ready) {
     assert(!strcmp(name,"net-wifi") && !net_service && !arg && fn && ready && !ready(arg));
     if(PROOF("pairbarleaseworkerspawn"))return false;
@@ -152,11 +177,24 @@ bool scheduler_spawn_io_service(const char *name,scheduler_thread_fn fn,void *ar
     return true;
 }
 bool scheduler_wait(struct scheduler_wait_queue *q,scheduler_wait_condition_fn ready,void *arg) {
+    if(q==&bcm_job.radio || q==&bcm_job.foreground) {
+        assert(on_controller==(q==&bcm_job.radio));
+        assert(!pthread_mutex_lock(&rendezvous));
+        if(!ready(arg))assert(!pthread_cond_wait(&event,&rendezvous));
+        assert(!pthread_mutex_unlock(&rendezvous));
+        return true;
+    }
     assert(running_service && !ready(arg));
     longjmp(net_sleep,2);
 }
 void scheduler_yield(void) { assert(0); }
-void scheduler_wake_all(struct scheduler_wait_queue *q) {}
+void scheduler_wake_all(struct scheduler_wait_queue *q) {
+    if(q!=&bcm_job.radio && q!=&bcm_job.foreground)return;
+    assert(on_controller==(q==&bcm_job.foreground));
+    assert(!pthread_mutex_lock(&rendezvous));
+    assert(!pthread_cond_broadcast(&event));
+    assert(!pthread_mutex_unlock(&rendezvous));
+}
 static void run_service(int expected) {
     running_service=true;
     int reason=setjmp(net_sleep);
@@ -861,7 +899,9 @@ static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
 }
 #include "../userspace/deskd/wifi_check.h"
 static struct home_wifi_check client;
-bool air_bcm4360_home_start(void) {
+static bool bcm_desktop_start(void) {
+    assert(!on_controller && bcm_state()==BCM_OPEN_HOME);
+    if(PROOF("pairbarleaseowneropen"))return false;
     assert(lease_case() && !(cfg[1]&MASTER) && !watching && !servicing);
     assert(!user_roots && dma_owner.root==1 && maps==PAGES);
     user_roots=true;
@@ -871,6 +911,8 @@ bool air_bcm4360_home_start(void) {
     return true;
 }
 bool air_bcm4360_home_turn(void) {
+    assert(bcm_is_owner() && bcm_state()==BCM_RUNNING);
+    assert(!air_bcm4360_packet_owner(1,4) && !air_bcm4360_packet_owner(4,2));
     assert(!servicing && !watching && !running_service);
     if(rejoin.first && PROOF("pairbarleaserejoinexit"))return false;
     if(rejoin.first && epoch==1 && PROOF("pairbarleaserejoinpool")) {
@@ -989,7 +1031,9 @@ static bool simulated_http(unsigned cycle) {
     user_client=false;
     return !status;
 }
-bool air_bcm4360_home_stop(void) {
+static bool bcm_desktop_stop(void) {
+    assert(!on_controller && bcm_state()==BCM_CLOSE_HOME);
+    if(PROOF("pairbarleaseowneropen"))return false;
     assert(!(cfg[1]&MASTER) && !watching && !servicing);
     return home_wifi_check_step(&client,simulated_us)==1;
 }
@@ -2162,11 +2206,28 @@ int main(int argc,char **argv) {
             PROOF("pairbarleaserejoinmic") || PROOF("pairbarleaserejoinup") ||
             PROOF("pairbarleaserejoinsamenonce") || PROOF("pairbarleaserejoinexit");
         if(PROOF("pairbarleaserejoinsamenonce"))memcpy(next,sn,32);
-        air_bcm4360_prove(pmk,sn,lease_case(),twice?next:NULL,app);
+        if(lease_case()) {
+            bool early=PROOF("pairbarleaseownerspawn") || PROOF("pairbarleaseownerid") ||
+                PROOF("pairbarleaseowneropen");
+            bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
+            if(launched)assert(!pthread_join(controller_thread,NULL));
+            assert(bcm_state()==BCM_DONE && !bcm_job.pmk && !bcm_job.nonce && !bcm_job.next);
+            assert(!air_bcm4360_home_start() && !air_bcm4360_home_stop());
+            assert(!air_bcm4360_packet_owner(1,2));
+            for(unsigned i=0;i<32;i++)assert(!pmk[i] && !sn[i] && (!(twice || early) || !next[i]));
+            if(early) {
+                assert(!grants && !maps && !(cfg[1]&MASTER) && !bcm_job.started && !bcm_job.closed);
+                assert(launched==!PROOF("pairbarleaseownerspawn"));
+                assert(preparing==PROOF("pairbarleaseowneropen"));
+                printf("PASS BCM4360 %s\n",scenario);
+                return 0;
+            }
+        } else air_bcm4360_prove(pmk,sn,false,NULL,false);
         if(app) {
             assert(proof_erased && !maps && retired && !(cfg[1]&MASTER) && !provider_live && !deferred.size);
             assert(!socket_handle && !user_client && !running_service && !eligible(NULL));
             if(long_client()) {
+                assert(bcm_job.started && bcm_job.closed && bcm_job.owner==1 && bcm_job.caller==4);
                 assert(passed && rejoin.second && client.cycles==2 && lease.client && lease.cleared && lease.retired);
                 assert(allocations==2 && frees==1 && rejoin.scrubs==2 && rejoin.reuses==1 && pool_blank());
                 assert(!client.http_pid && client.completed==2 && waits==6);

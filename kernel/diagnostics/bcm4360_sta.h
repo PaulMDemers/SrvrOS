@@ -186,6 +186,7 @@ unsigned sta_home_width(unsigned spec);
 bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
+bool air_bcm4360_packet_owner(uint64_t supervisor,uint64_t worker);
 bool air_bcm4360_home_start(void);
 bool air_bcm4360_home_turn(void);
 bool air_bcm4360_home_stop(void);

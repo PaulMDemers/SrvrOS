@@ -1,4 +1,4 @@
-/* One verified peer and a fresh generation for each command pair. Only the boot supervisor
+/* One verified peer and a fresh generation for each command pair. Only the radio controller
  * consumes commands. No STA calls, secrets or packet buffers in the UI. */
 static struct {
     bool attempted,started,connect,connected,disconnect,closed,exited,removed;

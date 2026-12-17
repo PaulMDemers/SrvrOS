@@ -4,8 +4,8 @@
 static int64_t bcm_home_pid;
 static bool bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
 
-bool air_bcm4360_home_start(void) {
-    __asm__ volatile("sti":::"memory");
+static bool bcm_desktop_start(void) {
+    bcm_home_safe=false;
     console_write("BCM4360  Opening Home and Settings. Wi-Fi check runs automatically.\n");
     console_sync();
     if(boot_system_init_mode(home_options,true,true)) {
@@ -27,7 +27,6 @@ bool air_bcm4360_home_start(void) {
             bcm_home_ready=bcm_home_pid>0 && process_wait_startup(bcm_home_pid,1000);
         }
     }
-    __asm__ volatile("cli":::"memory");
     return bcm_home_ready && !process_exit_status(bcm_home_pid,NULL);
 }
 
@@ -35,24 +34,28 @@ static bool bcm_home_due(void *arg) {
     return timer_ticks()>=*(const uint64_t *)arg;
 }
 
-bool air_bcm4360_home_turn(void) {
+static bool bcm_desktop_turn(void) {
     static struct scheduler_wait_queue wait;
     uint64_t tick=timer_ticks()+1;
     if(!scheduler_wait_timeout(&wait,bcm_home_due,&tick,tick))scheduler_yield();
     return bcm_home_pid>0 && !process_exit_status(bcm_home_pid,NULL);
 }
 
-bool air_bcm4360_home_stop(void) {
-    __asm__ volatile("sti":::"memory");
+static bool bcm_desktop_stop(void) {
     uint64_t deadline=timer_monotonic_us()+40000000,status=UINT64_MAX;
     while(bcm_home_pid>0 && !process_exit_status(bcm_home_pid,NULL) &&
-          timer_monotonic_us()<deadline)air_bcm4360_home_turn();
+          timer_monotonic_us()<deadline)bcm_desktop_turn();
     bool exited=bcm_home_pid>0 && process_exit_status(bcm_home_pid,NULL) &&
         process_wait(bcm_home_pid,&status,false)==bcm_home_pid;
     bcm_home_safe=(bcm_home_pid<=0 || exited) && (!bcm_home_opened || home_close());
     if(bcm_home_safe)console_set_framebuffer_muted(false);
     console_printf("air-bcm4360: desktop_ready=%u exited=%u status=%u display_closed=%u\n",
         (uint64_t)bcm_home_ready,(uint64_t)exited,status,(uint64_t)bcm_home_safe);
-    __asm__ volatile("cli":::"memory");
     return bcm_home_safe && bcm_home_ready && exited && !status;
+}
+
+#include "air_bcm4360_owner.inc"
+
+bool air_bcm4360_home_turn(void) {
+    return bcm_is_owner() && bcm_state()==BCM_RUNNING && bcm_desktop_turn();
 }

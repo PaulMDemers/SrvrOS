@@ -259,7 +259,7 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
      * the network worker may cross into STA after the handoff. */
     if(!lease_serviceable() || (client_mode && process_current()))return 0;
     uint64_t id=scheduler_current_thread_id();
-    if(!id || id==lease.supervisor || (lease.service && id!=lease.service)) {
+    if(!air_bcm4360_packet_owner(lease.supervisor,id) || (lease.service && id!=lease.service)) {
         link_result.data_fault=true;
         return 0;
     }
@@ -326,8 +326,8 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     if(!lease.stopped || !lease_idle(io->context,epoch))link_result.data_fault=true;
 }
 
-/* After DHCP, only the worker and the desktop own traffic. The boot
- * supervisor waits for a public Disconnect command, independently of
+/* After DHCP, only the worker and the desktop own traffic. The radio
+ * controller waits for a public Disconnect command, independently of
  * which applications run. The one-shot image retains a fault deadline. */
 static void lease_client(struct net_bounded_probe *p) {
     lease.supervisor=scheduler_current_thread_id();

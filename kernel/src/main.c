@@ -3430,9 +3430,7 @@ void kmain(void) {
                     if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
                         uint8_t next_nonce[32];
                         if(wpa2_nonce_generate(next_nonce)) {
-                            __asm__ volatile("cli" ::: "memory");
-                            air_bcm4360_prove(pmk,nonce,true,next_nonce,true);
-                            __asm__ volatile("sti" ::: "memory");
+                            bcm_controller_run(pmk,nonce,next_nonce,true);
                         } else {
                             bcm_forget(pmk,sizeof pmk);
                             bcm_forget(nonce,sizeof nonce);

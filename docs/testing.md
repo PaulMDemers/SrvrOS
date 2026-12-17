@@ -2608,6 +2608,35 @@ counts and a lag within the accepted window. Count each in the channel
 and DMA totals. Require the same eight file checks, wrap and reconnect.
 Do not record packet contents, addresses or sequence numbers.
 
+#### Air BCM4360 radio controller
+
+The `controller` trial uses a dedicated kernel thread for PCI ownership,
+STA calls, scan, association, DHCP and both Wi-Fi command pairs. The
+foreground thread owns init, Home startup, desktop exit and workspace
+shutdown. The controller requests startup after mapping the radio with
+the sole kernel root. It waits for Home before granting DMA and requests
+desktop closure only after PCI retirement. The packet worker must be
+distinct from both threads and keep its identity across reconnect.
+The foreground thread must wait for controller completion before taking
+the final snapshot or releasing input storage. A failed launch erases
+the input and leaves the radio fenced.
+
+Use `make test-air72-bcm4360 test-net-worker test-net-bounded-probe
+test-wifi-service test-air-http`. The host runs foreground and controller
+on separate pthread stacks and drives the production packet worker in
+the simulated scheduler. Cover spawn failure, duplicate owner identity,
+Home startup failure, invalid packet ownership, stale requests, early
+exit, two connections, wrap and fault teardown.
+
+Repeat the [transmit ring workload](#air-bcm4360-transmit-ring-wrap).
+Require one `controller=1 distinct=1 started=1 closed=1 returned=1`
+record after `reconnect_first` and before the final DMA and network
+reports. Check both scrubs, one packet worker, both disconnects, desktop
+closure, all eight files and Ubuntu radio recovery. Q35 exercises the
+board refusal and recovery routes. The physical Air is required for
+the actual scheduled radio transfer. The dedicated image still limits
+the controller to two connections and the selected WPA2 peer.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.
