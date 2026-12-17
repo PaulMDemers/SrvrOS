@@ -2500,3 +2500,28 @@ Only the latest image measured BCS immediately after wake. These records
 cannot distinguish boot variation from changes in diagnostic order.
 Repeat the identical installed image before attributing the difference
 to firmware or extending the hardware procedure.
+
+#### Same-image repeat of `55a8856be40f84fd`
+
+The repeat used the same installed EFI payload, kernel, boot options and
+initramfs. Both preceding Ubuntu journals reached the reboot target and
+reported the same EFI, BIOS, kernel and i915 device. Both verified boot
+logs agreed on all pre-wake fields compared by `pro121_inheritance.py`.
+
+| Session | First BCS read after verified wake | START | CTL | Five samples |
+|---|---:|---:|---:|---|
+| `000662c867ac874d-00` | 0 µs | 0 | 0 | Disabled throughout sampling |
+| `000662cafb51a5c9-00` | 1 µs | 0x03eef000 | 0xf001 | Enabled throughout sampling |
+
+Both series showed zero head and tail, low status 1 and high status 0.
+The other four queues and the completion context samples matched.
+The reported wake thread word also varied (0xc0030000 versus 0x40030000).
+Earlier disabled boots also recorded 0x40030000, so this value cannot
+classify the queue. Both releases of wake succeeded without mapping writes.
+
+This reproduces the variation without changing builds. It was present
+before the early safety-check sequence. The observations do not isolate
+firmware, the earlier boot path or the mandatory wake handshake. Protect
+GGTT pages [16111, 16127) in both states. Neither reading proves reader
+retirement. The repeat added one enabled census to the six accepted
+sessions above.
