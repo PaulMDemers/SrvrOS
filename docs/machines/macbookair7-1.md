@@ -3754,3 +3754,13 @@ causal attribution follows from this single substitution.
 Both archives replayed identically. All 262 prior files were unchanged.
 Offline inspection passed for 369 files and 722 clusters. The service
 cleared the used request and verified Ubuntu default and recovery.
+
+#### Single skipped tick objective
+
+Continue #640 from b0fd82cbd on main baseline 3ecd8488b with the same
+pins. PR #652 also touches scheduler.c and tools/test_io_scheduler.c.
+Keep the Air7,1 scheduler changes in an isolated diagnostic include and
+a separate fixture. Qualify one bootstrap quantum with an explicit
+two-tick xHCI wait, RTC backup and no intervening deadline. Replace the
+pair with one interrupt. Verify elapsed time, logical ticks, quantum,
+actual USB wake and periodic restoration. Limit this to v35 CPU wake.
