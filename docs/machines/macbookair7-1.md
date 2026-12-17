@@ -4165,3 +4165,31 @@ with i915 enabled. All five PCIe LTR capabilities at 02:00.0, 03:00.0,
 snoop and no-snoop limits with those configured values. These reads
 cannot identify transient LTR messages or platform sleep permission.
 The measurements are observational and the two workloads differ.
+
+### Native GPU RC6 and PCIe latency observations
+
+Release `6c1bd445567499b3` from `7f1234cae` produced one matched session
+`session-000662dba8b12b8c-00`. All 32 coordinated rounds passed in
+305,417 µs summed round time with a maximum of 9,996 µs. Core C3 was
+99.71% and 99.54% on APIC 0 and 2 during those brackets. Package C2
+and C3 both recorded zero ticks. The later idle, load and recovery windows
+averaged 5.808, 6.979 and 5.940 W package power.
+
+All 17 samples over 90.055 seconds showed the same nonzero GPU RC6
+counter, 0x1934fa, while GT status varied between 0x00800000 and
+0x40800000. No RC6 time accrued during this diagnostic. Ubuntu i915
+recorded 43.590 seconds in roughly 90 seconds (48.44%) in a separate
+workload. This comparison does not establish causation or Home behavior.
+
+All 26 PCI identities matched. The same five LTR registers were enabled
+at both snapshots and held 0x10031003 throughout sampling, matching Ubuntu
+(3,145,728 ns for both snoop and no-snoop limits). The C3 interrupt
+response limit matched at 67,584 ns. Actual transient requests remain
+unknown. The seven D0 versus D3 differences from the prior run persisted.
+Next investigate inherited GPU idle controls and outstanding forcewake
+requests before considering policy changes. Keep device power states
+and the different CPU idle depths as alternative explanations.
+
+Both archives replayed identically. All 292 prior files were unchanged.
+Offline inspection passed for 399 files and 760 clusters. The used
+request was cleared and Ubuntu default and recovery were verified.
