@@ -75,15 +75,21 @@ class ExclusionTests(unittest.TestCase):
 
     def test_peer_config(self):
         from bcm43602_requesters import baseline
-        from pro121_exclusion import peer_config
+        from pro121_exclusion import PEER_IDS, peer_config
         with TemporaryDirectory() as tmp:
             binary = Path(tmp) / 'peers'
             root = Path(__file__).resolve().parents[1]
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Ikernel/include',
                             'tools/test_pro121_peers.c', '-o', binary], cwd=root, check=True)
             text = 'pro121-route: phase=2 begin=90 end=95 hdau=160c8086\n'
-            text += subprocess.check_output([binary], text=True)
-        functions = baseline()
+            functions = baseline()
+            inventory_rows = []
+            for name in PEER_IDS:
+                bus, device, function = (int(x, 16) for x in name.replace('.', ':').split(':'))
+                rid = bus << 8 | device << 3 | function
+                ref = functions[name]
+                inventory_rows.append(f"{rid:x} {ref['id']:x} {ref['class_rev']:x} {ref['header']:x}")
+            text += subprocess.check_output([binary], input='\n'.join(inventory_rows), text=True)
         for row in functions.values():
             row.update(early=6, late=6)
         audio = {'summary': {'begin': 120, 'end': 180}}

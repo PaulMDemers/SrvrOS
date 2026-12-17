@@ -37,7 +37,9 @@ int main(void) {
     const unsigned ids[]={0x157014e4,0,0x020200,0x9b0500,0x6b0605,0x070706,
                           0x013f106b,0x9ce08086,0x9ce68086,0x72708086,0x72708086,0x72708086};
     for(unsigned i=0;i<P121_PEERS;i++) {
-        const struct p121_peer_id *p=&p121_peers[i];
+        struct p121_peer_id input;
+        assert(scanf("%x%x%x%x",&input.rid,&input.id,&input.revision,&input.header)==4);
+        const struct p121_peer_id *p=&input;
         devices[i]=(struct pci_device){.bus=p->rid>>8,.device=(p->rid>>3)&31,.function=p->rid&7};
         uint32_t *v=words[i];
         v[0]=p->id; v[1]=6; v[2]=p->revision; v[3]=p->header<<16;

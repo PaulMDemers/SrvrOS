@@ -2997,3 +2997,35 @@ earlier and later command samples. Neither a clear pending bit nor
 unchanged fields prove DMA retirement. Camera firmware buffers, NHI
 rings and device-specific engine state remain outside this PCI check.
 Native acceptance pending.
+
+#### First native sealed enabled BCS and partial PCI observation
+
+On `e06dc09c36e78007` session `000662cecdbb99c1-00`, all three
+snapshots independently verified state 2 under the software submission
+block. All five BCS reads had start 65990656, control 61441 and zero
+head and tail. The 64 KiB reservation and backing were verified.
+The queue matched the earlier unsealed enabled boot. This verifies
+preservation of an enabled, empty queue under the software block.
+No pending work was submitted or retired. Firmware and peer exclusion
+remain unproved. Keep native retirement, invalidation and mappings blocked.
+
+Wake released after 107496 µs and all 16 temporary views were removed.
+Route samples agreed and both HDAU passes had clear run and DMA masks.
+SSD pins held, the SSD remained running at the sample points, Wi-Fi
+stayed fenced and desktop exit, cleanup and recovery verification passed.
+
+The strict PCI check failed on 00:1f.6 in both passes. The probe expected
+header 0x80 but the independent native inventory and Ubuntu baseline both
+show 0x00. Both passes rejected that function before sampling capabilities.
+The other seven functions and four bridges had matching valid observations.
+Camera, Thunderbolt NHI and their four upstream bridges were D0 with
+transactions pending and link training clear. MSI was disabled on all six,
+and NHI MSI-X was disabled. Serial IO DMA, SPI and MEI were D0. Host and
+LPC power state and pending status for all five integrated functions
+were unavailable. All eleven had bus mastering enabled. These are PCI
+observations only.
+
+Correct the exact thermal header without relaxing identity checks.
+The host test now takes PCI identity and header data from the independent
+topology fixture. It reproduced the failure before the correction and
+passed afterward. The thermal sample still requires a new native boot.
