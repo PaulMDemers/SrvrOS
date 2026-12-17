@@ -2653,3 +2653,20 @@ Ubuntu journal to verify the same boot reached the system reboot target
 after the receipt. Record that unsampled interval alongside the one new
 SrvrOS session, its three verified log digests and the protected queue
 result. A valid pairing says nothing about GPU work during shutdown.
+
+#### First paired warm return on `4f863d030184a82a`
+
+Session `000662cc1d2e1fea-00` followed a 5.025 s Ubuntu sample with
+11 matched i915 clients, 37.470 ms of aggregate render time and zero
+copy time. Both snapshots reported active runtime status. Two processes
+and 150 descriptor links were inaccessible in each snapshot. The reboot
+target followed the sample receipt by 3.930 s. Display audio had bound
+12.331 ms after fbcon at Ubuntu startup.
+
+All three SrvrOS logs agreed. BCS was disabled at all five checkpoints,
+matching the prior four boots of this image. The 64 KiB reservation and
+backing checks passed. Wake was released after 106.945 ms. All temporary
+views were removed, the SSD pins held and Wi-Fi stayed fenced. Desktop
+exit and cleanup passed. This observation leaves the cause of the queue
+state unresolved. The enabled path still lacks physical verification
+with the reservation in place.
