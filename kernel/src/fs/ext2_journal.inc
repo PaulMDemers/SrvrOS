@@ -300,6 +300,9 @@ static bool checked_log(struct volume *v) {
             g=v->group+k;
             if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) { found=true;break; }
         }
+        /* The orphan file has its own validated layout and CRCs. */
+        if(v->orphan_file) for(unsigned k=0;k<v->orphan_file->count;k++)
+            if(v->orphan_file->map[k]==b) { found=true;break; }
         for(struct entry *e=v->head;e && !found;e=e->next) {
             struct inode *f=e->inode;
             bool full=uses_jbd(v) && (v->journal_data || f->journal_data);

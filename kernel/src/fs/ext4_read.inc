@@ -100,12 +100,14 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     /* filetype + extents distinguish this from the classic drivers.
      * Require sparse_super. Replay requires explicit write admission. */
     if(le16(s+56)!=0xef53 || le32(s+76)!=1 || le32(s+72) || le16(s+58)!=1 ||
-       le32(s+84)!=11 || le16(s+90) || le32(s+232) || (compat&~0x103cu) ||
-       (incompat&0x42)!=0x42 || (incompat&~0x22c6u) || !(ro&1) || (ro&~0x46bu))
+       le32(s+84)!=11 || le16(s+90) || (compat&~0x103cu) ||
+       (incompat&0x42)!=0x42 || (incompat&~0x22c6u) || !(ro&1) || (ro&~0x1046bu))
         return FS_NO_MATCH;
     bool csum=ro&0x400,wide=incompat&128;
     bool writable=v && v->writable,dirty=incompat&EXT_RECOVER;
-    if((dirty && !writable) || (writable && (!(compat&4) || !transport(v)))) return FS_NO_MATCH;
+    if((ro&0x10000) && !(compat&4096)) return FS_NO_MATCH;
+    if((dirty || le32(s+232) || (ro&0x10000)) && !writable) return FS_NO_MATCH;
+    if(writable && (!(compat&4) || !transport(v))) return FS_NO_MATCH;
     /* The flag and checksum occupy different sectors. Accept a torn flag
      * update only when the opposite bit explains the exact CRC, or a
      * committed superblock replaces a torn checkpoint during the second pass. */
@@ -142,6 +144,7 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     v->unsigned_hash=(le32(s+352)&2)!=0;
     for(unsigned k=0;k<4;k++) v->hash_seed[k]=le32(s+236+4*k);
     v->journal_data=(le32(s+256)&0x60)==0x20;
+    v->orphan_head=le32(s+232);v->orphan_present=(ro&0x10000)!=0;
     v->orphan=(compat&4096)?le32(s+640):0;
     for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
     v->ext4_seed=(incompat&0x2000)?le32(s+624):jbd_crc32c(~0u,v->uuid,16);
@@ -239,7 +242,7 @@ static bool load_link(struct volume *v,struct inode *f,const uint8_t *raw,bool f
     v->has_links=true;
     return true;
 }
-static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden) {
+static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsigned *next) {
     if(!ino || ino>v->inodes || (!hidden && ((ino!=2 && ino<11) || ino==v->orphan))) return NULL;
     uint8_t *raw=kmalloc(v->isize);
     if(!raw) return NULL;
@@ -249,9 +252,13 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden) {
     unsigned mode=le16(raw)&0170000,flags=le32(raw+32),size=le32(raw+4),links=le16(raw+26);
     bool dir=mode==VFS_MODE_IFDIR,link=mode==VFS_MODE_IFLNK;
     bool fast=link && !(flags&EXT4_EXTENTS);
+    if(next) {
+        if(links || mode!=VFS_MODE_IFREG || (flags&0x30)) goto done;
+        *next=le32(raw+20);
+    } else if(!links || le32(raw+20)) goto done;
     if((link && (hidden || !size || size>=SRV_PATH_MAX || (fast && size>=60))) ||
        ((flags&0x1000) && (!dir || !v->dir_index)) ||
-       (!dir && !link && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) || le32(raw+104) ||
+       (!dir && !link && mode!=VFS_MODE_IFREG) || le32(raw+104) ||
        le32(raw+108) || le32(raw+116) || (!fast && !(flags&EXT4_EXTENTS)) || (flags&~0x950f8u) ||
        (!hidden && size>STREAM_LIMIT) || (hidden && (dir || links!=1 || !size || size%v->unit)) ||
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) goto done;
@@ -284,18 +291,8 @@ static bool ext4_hidden(struct volume *v,uint8_t *buf) {
     unsigned seed;
     if(v->resize && (!ext4_raw(v,7,buf,&seed) || !claim(v,le32(buf+92)))) return false;
     if(!v->orphan) return true;
-    struct inode *f=ext4_inode(v,v->orphan,true);
-    if(!f) return false;
-    unsigned tail=v->unit-8;
-    bool ok=f->size<=DIRECTORY_LIMIT;
-    for(unsigned i=0;ok && i<f->count;i++) {
-        unsigned crc=ext4_number_crc(ext4_number_crc(f->seed,f->map[i]),0);
-        ok=read_block(v,f->map[i],buf) && le32(buf+tail)==0x0b10ca04 &&
-           (!v->metadata_csum || jbd_crc32c(crc,buf,tail)==le32(buf+tail+4));
-        for(unsigned k=0;ok && k<tail;k+=4) if(le32(buf+k)) ok=false;
-    }
-    kfree(f);
-    return ok;
+    v->orphan_file=ext4_inode(v,v->orphan,true,NULL);
+    return v->orphan_file && v->orphan_file->size<=DIRECTORY_LIMIT;
 }
 static bool ext4_directory_tail(struct volume *v,struct inode *f,const uint8_t *buf) {
     unsigned n=v->unit-12;

@@ -13,6 +13,7 @@ from lower_device_smoke import run_guest
 from test_ext2 import create
 from test_ext4 import clean, debugfs, fragmented
 from test_ext4_links import indexed
+from test_ext_orphans import chain, detach
 
 
 def main():
@@ -84,6 +85,20 @@ def main():
         for name, expected in [("/data", b"lower"), ("/Hello", b"changed"), ("/nested/new", b"durable")]:
             assert debugfs(disk, "cat "+name) == expected
         print("ext4 guest replay, writes, remount and external checks PASS", flush=True)
+
+        chain(disk, [detach(disk, "/data"), detach(disk, "/nested/empty")])
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount ext4 usb0 /vol", "mount: failed"),
+            ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("cat /vol/Hello", b"changed\r\n"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/nested/new", b"durable\r\n"),
+            ("unmount /vol", b""),
+        ], out/"orphans.log")
+        clean(disk)
+        assert not debugfs(disk, "stat /data")
+        print("ext4 guest orphan cleanup and read-only remount PASS", flush=True)
 
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)
