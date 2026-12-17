@@ -4147,3 +4147,21 @@ the existing retained power checkpoints, staging, collection and local
 installer. Limit GPU access to the status and RC6 counters. Use ECAM
 for PCIe latency tolerance registers. Keep the Haswell backend separate.
 No power policy, forcewake, device state or ordinary boot changes.
+
+Build `make build/air71-platform/srvros.elf` and stage with
+`--laptop-probe-volume 6ADA-85BB --cpu-load-capture --ap-coordinated-c3 --ap-package-audit --ap-platform-audit`.
+Require 8086:1604, 8086:9cc3 and D0 8086:1626 with memory decode and
+BAR0 0xc0000000. Use a single read-only uncached NX mapping for GT status
+0x138060 and RC6 residency 0x138108. Retain two endpoints and the existing
+five-second power checkpoints. Check 32-bit wrap and nominal 1,280 ns
+ticks against elapsed bounds, retaining clock discrepancies without
+clamping. The counter covers the full diagnostic, including the workload.
+The Linux [i915 RC6 implementation](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/gt/intel_rc6.c)
+documents the counter units.
+
+The Ubuntu baseline observed 43,590 ms of RC6 in about 90 seconds
+with i915 enabled. All five PCIe LTR capabilities at 02:00.0, 03:00.0,
+04:00.0, 05:00.0 and 07:00.0 held 0x10031003. Compare the sampled
+snoop and no-snoop limits with those configured values. These reads
+cannot identify transient LTR messages or platform sleep permission.
+The measurements are observational and the two workloads differ.

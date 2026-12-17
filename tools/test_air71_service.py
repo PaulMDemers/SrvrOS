@@ -179,7 +179,8 @@ class ServiceTests(unittest.TestCase):
             check(service.AP_OWNER_PROFILE)
             check(service.AP_C3_PROFILE)
             check(service.AP_PACKAGE_PROFILE)
-            self.assertEqual(verify.call_count,11)
+            check(service.AP_PLATFORM_PROFILE)
+            self.assertEqual(verify.call_count,12)
             for wrong in (service.CPU_PROFILE.replace("6ada85bb", "12345678"),
                           service.CPU_PROFILE + "-auto-return",
                           service.CPU_PROFILE.replace("v35", "v1-mwait"),
@@ -192,7 +193,9 @@ class ServiceTests(unittest.TestCase):
                           service.AP_C3_PROFILE.replace("6ada85bb","12345678"),
                           service.AP_PACKAGE_PROFILE.replace("6ada85bb","12345678"),
                           service.AP_PACKAGE_PROFILE+"-auto-return",
-                          service.AP_C3_PROFILE.replace("ap-c3","ap-platform")):
+                          service.AP_PLATFORM_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_PLATFORM_PROFILE+"-auto-return",
+                          service.AP_PLATFORM_PROFILE.replace("ap-platform","ap-platform-write")):
                 with self.assertRaises(ValueError):
                     check(wrong)
             for wrong in (service.HOME_AC_PROFILE.replace('6ada85bb','12345678'),

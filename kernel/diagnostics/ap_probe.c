@@ -110,10 +110,15 @@ static uint32_t package_bdf[PCI_MAX_DEVICES];
 static uint32_t config_read(void *arg,unsigned offset) {
     return pci_read_config32(arg,(uint8_t)offset);
 }
+#ifdef SRVROS_AIR71_PLATFORM
+#include "air71_platform.inc"
+#endif
 static void package_snapshot(unsigned phase) {
     if(!package_requested || coord_mode!=1)return;
     package_snap_us[phase]=timer_monotonic_us();
+#ifndef SRVROS_AIR71_PLATFORM
     if(platform_requested)platform_audit_snapshot(phase);
+#endif
     package_irtl[phase]=read64(0x60a);
     uint64_t n=pci_device_count();
     if(!phase) {if(!n || n>PCI_MAX_DEVICES){package_fault=1;return;}pci_count=n;}
@@ -129,6 +134,9 @@ static void package_snapshot(unsigned phase) {
            v->class_code!=((uint32_t)dev->class_code<<16|(uint32_t)dev->subclass<<8|dev->prog_if) ||
            (phase && (v->id!=package_pci[0][i].id || v->class_code!=package_pci[0][i].class_code)))package_fault=1;
     }
+#ifdef SRVROS_AIR71_PLATFORM
+    if(platform_requested && !package_fault)air71_platform_snapshot(phase);
+#endif
 }
 static bool package_report(void) {
     if(!package_requested)return true;
@@ -220,7 +228,9 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && (mask&(1ull<<bsp));
 #if defined(SRVROS_AIR71_AP_OWNER) || defined(SRVROS_AIR71_C3)
 #ifdef SRVROS_AIR71_C3
-#ifdef SRVROS_AIR71_PACKAGE
+#ifdef SRVROS_AIR71_PLATFORM
+    valid=valid && platform_requested;
+#elif defined(SRVROS_AIR71_PACKAGE)
     valid=valid && package_requested && !platform_requested;
 #else
     valid=valid && !package_requested;
@@ -447,7 +457,11 @@ bool ap_c3_stop(void) {
     }
     bool audited=package_report();
     if(platform_requested) {
+#ifdef SRVROS_AIR71_PLATFORM
+        if(coord_mode==1)audited=air71_platform_report() && audited;
+#else
         if(coord_mode==1)audited=platform_audit_report() && audited;
+#endif
         else console_write("ap-platform: v=1 unavailable=vm policy_writes=0\n");
     }
     owner_pending=false;final_pass=ok && audited;return final_pass;

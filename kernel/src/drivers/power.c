@@ -116,7 +116,10 @@ static void sample(void) {
             wake_samples[capture_count]=air71_wakes;
 #endif
             capture[capture_count++]=snapshot;
-#ifdef SRVROS_AP_PROBE
+#ifdef SRVROS_AIR71_PLATFORM
+            extern void air71_platform_sample(uint64_t);
+            air71_platform_sample(raw.us);
+#elif defined(SRVROS_AP_PROBE)
             /* Reuse this retained checkpoint, with no new polling/worker.
              * The isolated platform backend is inert unless natively bound. */
             platform_audit_sample(raw.us);
