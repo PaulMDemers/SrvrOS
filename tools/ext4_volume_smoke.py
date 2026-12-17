@@ -13,6 +13,7 @@ from lower_device_smoke import run_guest
 from test_ext2 import create
 from test_ext4 import clean, debugfs, fragmented
 from test_ext4_links import indexed
+from test_ext4_fast_dirs import split_image, check_split
 from test_ext_orphans import chain, detach
 from test_ext_recovery import fast_image
 from test_ext4_fast import fixture as fast_operations, verify as verify_operations
@@ -141,6 +142,22 @@ def main():
         ], out/"fast-operations.log")
         verify_operations(disk, 1024)
         print("ext4 guest fast commit mappings and directory updates PASS", flush=True)
+
+        disk.unlink()
+        split_image(Path(tmp)/"split", disk)
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount usb0 /vol", "mount: failed"),
+            ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("cat /vol/index/recovered", b"hello\r\n"),
+            ("write /vol/index/extra durable", "write: /vol/index/extra 7 bytes"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/index/extra", b"durable\r\n"),
+            ("cat /vol/index/entry", b"indexed\r\n"),
+            ("unmount /vol", b""),
+        ], out/"fast-split.log")
+        check_split(disk)
+        print("ext4 guest fast commit root promotion and interior split PASS", flush=True)
 
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)

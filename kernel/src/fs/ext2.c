@@ -69,6 +69,7 @@ struct volume {
     bool pending,before;
     unsigned unused;
     unsigned unit,blocks,free,inodes,first,bpg,ipg,isize,groups;
+    struct fc_dir *fc_dirs;
     unsigned nodes,files,mapped,dir_bytes;
     struct group *group;
     struct entry *head,*tail;

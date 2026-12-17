@@ -123,6 +123,7 @@ static void record(struct volume *v,uint8_t *p,unsigned span,const char *name,un
 }
 static unsigned pointer_blocks(unsigned,unsigned);
 static bool write_map(struct volume *,struct inode *,const uint8_t *,unsigned,unsigned,uint8_t *,uint8_t *);
+static struct inode *fc_grow(struct volume *,struct inode *,unsigned);
 #include "ext_dx.inc"
 struct slot {
     unsigned block,offset,split,expected,growth;
@@ -171,6 +172,10 @@ static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned 
         *slot=(struct slot){.growth=slack>=record_size(len)?0:growth};
         return true;
     }
+    if(v->fc_capture && !existing) {
+        *slot=(struct slot){.growth=1};
+        return true;
+    }
     /* A new direct directory block needs no indirect pointer edits. */
     if(existing || dir->count>=12 || v->dir_bytes>DIRECTORY_LIMIT-v->unit) return false;
     if(v->ext4) {
@@ -185,9 +190,15 @@ enum edit { INSERT, REMOVE, REPLACE };
 static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct inode *child,
                      struct slot slot,enum edit action,uint8_t *buf) {
     if(dir->indexed && !slot.block) return action==INSERT && dx_split(v,dir,name,child,buf);
-    bool grow=!slot.block;
-    if(grow) {
-        if(!reserve_blocks(v,&slot.block,1)) return false;
+    /* Ordinary growth updates the inode here. Fast recovery stages the
+     * leaf now and encodes the directory map after the last insertion. */
+    bool direct=!slot.block && !v->fc_capture;
+    if(!slot.block) {
+        if(v->fc_capture) {
+            dir=fc_grow(v,dir,1);
+            if(!dir) return false;
+            slot.block=dir->map[dir->count-1];
+        } else if(!reserve_blocks(v,&slot.block,1)) return false;
         zero(buf,v->unit);put16(buf+4,directory_space(v));
     } else if(!read_block(v,slot.block,buf)) return false;
     uint8_t *p=buf+slot.offset;
@@ -205,13 +216,13 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
     if(v->types && action!=REMOVE)
         p[slot.split+7]=child->link?7:child->directory?2:1;
     seal_directory(v,dir,buf);
-    if(grow && !v->journal_data && !dir->journal_data) {
+    if(direct && !v->journal_data && !dir->journal_data) {
         if(!payload(v,slot.block,buf)) return false;
     } else if(!store_block(v,slot.block,buf)) return false;
-    if(grow && !save_groups(v)) return false;
+    if(direct && !save_groups(v)) return false;
     uint64_t pos=inode_pos(v,dir->number);
     if(!meta_read(v,pos,buf,v->isize)) return false;
-    if(grow) {
+    if(direct) {
         if(!v->ext4) put32(buf+40+4*dir->count,slot.block);
         dir->map[dir->count++]=slot.block;dir->size+=v->unit;
         if(v->ext4 && !ext4_encode(v,dir,buf)) return false;

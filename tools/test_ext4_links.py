@@ -11,7 +11,7 @@ from test_ext2 import create
 from test_ext4 import clean, debugfs
 
 
-def indexed(tree, disk, block, checksums=True, names=620, kind="ext4", algorithm=None):
+def indexed(tree, disk, block, checksums=True, names=620, kind="ext4", algorithm=None, fast=False):
     create(tree, disk, block, kind=kind)
     directory = tree/"index"
     directory.mkdir()
@@ -29,9 +29,11 @@ def indexed(tree, disk, block, checksums=True, names=620, kind="ext4", algorithm
         (tree/name).symlink_to(target)
     disk.unlink()
     opts = "metadata_csum" if checksums else "^metadata_csum,^metadata_csum_seed"
+    if fast:
+        opts += ",fast_commit"
     features = ["-O", opts] if kind == "ext4" else []
     subprocess.run(["mke2fs", "-q", "-t", kind, "-F", "-b", str(block), *features,
-                    "-d", tree, disk, "32M"], check=True)
+                    "-d", tree, disk, "64M" if fast else "32M"], check=True)
     if algorithm:
         debugfs(disk, "set_super_value def_hash_version "+algorithm, True)
     result = subprocess.run(["e2fsck", "-fyD", disk], capture_output=True)

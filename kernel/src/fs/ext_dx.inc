@@ -95,6 +95,7 @@ static bool dx_store(struct volume *v,struct inode *dir,unsigned logical,uint8_t
 /* Append logical blocks and replace only pointer/extent metadata. The
  * existing leaves keep their physical addresses throughout the edit. */
 static struct inode *dx_grow(struct volume *v,struct inode *old,unsigned add,uint8_t *buf) {
+    if(v->fc_capture) return fc_grow(v,old,add);
     unsigned n=old->count+add;
     if(add>MAP_LIMIT-v->mapped || add*v->unit>DIRECTORY_LIMIT-v->dir_bytes) return NULL;
     struct inode *f=new_map(v,n,true);

@@ -236,7 +236,8 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
             unsigned block=le32(e+4),end=i+1<n?le32(e+12):high;
             if(end<=logical || end>high || le16(e+8) || !claim(v,block)) return false;
             if(logical>=f->count?!drop_block(f,block):!ext4_retain(f,block)) return false;
-            if(f->number>=11 && f->number!=v->orphan) tree_target(v,block);
+            /* The root directory can also grow an external extent tree. */
+            if(f->number==2 || (f->number>=11 && f->number!=v->orphan)) tree_target(v,block);
             (*used)++;
             uint8_t *buf=kmalloc(v->unit);
             if(!buf) return false;

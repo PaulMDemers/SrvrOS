@@ -462,8 +462,16 @@ metadata updates to regular files and the following structural changes.
   allocations.
 - Create files, add and remove hard links, move files through ordered link
   and unlink records, and reclaim files after their last link disappears.
-- Create one-block directories with their own dot entries, remove empty
-  directories and edit existing directories with available record space.
+- Create directories with their own dot entries and remove empty directories.
+  Grow linear directories, including the root and directories created in
+  the same log. Rebuild fragmented extent trees once per grown directory.
+- Compact or split HTree leaves, promote a full root and split interior
+  nodes up to one interior level. Subsequent records
+  use the updated index and block map.
+
+The driver stages new directory blocks, index nodes and extent metadata
+in memory. A directory snapshot may report the initial or final size.
+Only replayed entries determine how many blocks to allocate.
 
 For structural changes the driver validates the original tree, assembles
 the new block maps and names in memory, and validates ownership and link
@@ -473,15 +481,17 @@ header to that transaction before checkpointing home blocks. Recovery
 requires the sector containing the journal header fields to be atomic.
 If the replacement does not fit, the original logs remain intact.
 
-Use external recovery for directory moves, directory growth or index
-splits during replay, symlinks, protected files, active orphan inodes
-alongside structural fast commits, or unsupported records. The recovery
-plan allows up to 4,096 changed inodes, 16 MiB of record payload and
-1,048,576 combined file-map slots and range updates.
+Use external recovery for directory moves, deletion of a directory created
+or grown in the same log, deeper indexes, symlinks, protected files,
+active orphan inodes alongside structural fast commits, or unsupported
+records. The recovery plan allows up to 4,096 changed inodes, 16 MiB of
+record payload and 1,048,576 combined file-map slots and range updates.
 
 Run `tools/host-env.sh make test-ext4-fast` to test structural replay,
 interrupted writes and flushes, and rejection of invalid mappings and
-names. The tests compare range updates and new files against e2fsck
+names. Growth fixtures interleave three directories on 1, 2 and 4 KiB
+filesystems and force HTree root promotion and interior splits at 1 KiB.
+The tests compare range updates and new files against e2fsck
 directly. For the nested-directory fixture, e2fsck 1.47.2 reports no
 directory space when replaying the original fast log. The tests verify
 that e2fsck can replay the replacement JBD2 transaction and check the
