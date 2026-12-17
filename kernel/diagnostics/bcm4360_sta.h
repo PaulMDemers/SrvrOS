@@ -132,6 +132,7 @@ struct sta_bus {
     struct sta_scan *scan,*focused;
     const char *target;
     unsigned target_size,target_channel;
+    bool (*scan_turn)(void);
     bool (*prepare_peer)(void);
     struct sta_hold *hold;
     struct sta_probe *probe;

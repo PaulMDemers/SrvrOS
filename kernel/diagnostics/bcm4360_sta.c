@@ -1487,6 +1487,13 @@ static void receive_batch(void *iface) {
                 if(scan && !(i&255)) {
                     if(!poll_scan(d,iface)) { refuse(BAD_QUEUE,0x500+scan->phase);break; }
                     if(scan->complete)break;
+                    /* Give Home a turn between passive polls, never in a
+                     * guarded call or while a transmit request is live. */
+                    if(bus->scan_turn && !(i&511) && (servicing || firing || r->tx_maps ||
+                       !bus->scan_turn())) {
+                        refuse(BAD_QUEUE,0x510);
+                        break;
+                    }
                 }
             }
             idle_polls++;

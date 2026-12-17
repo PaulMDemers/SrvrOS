@@ -2326,7 +2326,7 @@ Require the scheduled TCP and refill checks above with final phase
 `desktop_ready=1 exited=1 status=0 display_closed=1` and
 `home_started=1 published=1 connect=1 connected=1 disconnect=1 closed=1 exited=1 removed=1`.
 After a successful HTTP response the desktop must observe a configured
-link and running worker for at least one second before it requests
+link and running worker for two seconds before it requests
 Disconnect. It checks the closed row, stopped worker, cleared address
 and empty TCP table before exiting. The supervisor reaps the desktop,
 restores the display and removes the control row before the read-only
@@ -2364,6 +2364,26 @@ The radio fixture now rejects a sole-root check once Home starts.
 It injects a wrong current root at both boundaries, a lost DMA tag,
 a changed pool translation or PAT, and drift on the final page of
 each BAR. Every refusal must prevent the PCI grant and queue publication.
+
+#### Air BCM4360 scan progress
+
+Leave the keyboard and trackpad untouched until the automated return.
+The temporary `SRV_WIFI_SCANNING` owner exposes an adapter label with
+zero generation, no rows and no commands. The driver removes this owner
+before publishing the verified peer. Stale requests cannot target that
+peer. Home gets a scheduler turn between passive scan polls, outside
+guarded driver calls. The absolute scan deadline still applies. Settings
+uses monotonic time to refresh every 250 ms while scanning, connecting
+or disconnecting, and once a second otherwise.
+
+Run `make test-system test-settings test-wifi-service test-wifi-syscall
+test-air72-bcm4360`. Check both Settings sizes, redraws without input,
+malformed snapshots, stale requests and loss of Home during a scan.
+For the physical `scan_turns` build, check repeated scheduler turns,
+Home scan samples, at least two Settings scan draws and a connected draw.
+The adapter must transition from scanning to one verified row. Check
+the last trackpad contact and button totals separately. A connected
+session with input cannot verify that the list updates hands-free.
 
 ### USB hot-plug and Files
 

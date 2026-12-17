@@ -12,7 +12,7 @@ static struct provider {
     struct wifi_service_command command;
     uint64_t commands,failed_connect;
     unsigned connection_state;
-    bool controlled, processing;
+    bool controlled, processing, scanning;
     bool *connect_requested;
     bool selected;
 } providers[SRV_WIFI_ADAPTERS];
@@ -37,6 +37,17 @@ static struct provider *vacant(const struct wifi_service_provider *ops){
     }
     if(!available || serial==UINT64_MAX)return NULL;
     return available;
+}
+uint64_t wifi_service_publish_scanning(const struct wifi_service_provider *ops){
+    if(!ops || !ops->context || !ops->label || !*ops->label || !ops->present ||
+       !ops->present(ops->context))return 0;
+    struct provider *p=vacant(ops);
+    if(!p)return 0;
+    p->ops=*ops;
+    p->scanning=true;
+    p->id=++serial;
+    increment(&counts.published);
+    return p->id;
 }
 uint64_t wifi_service_publish_observations(const struct wifi_service_provider *ops,
         const struct wifi_observation *rows,unsigned count){
@@ -101,7 +112,7 @@ uint64_t wifi_service_publish(const struct wifi_service_provider *ops,
 }
 bool wifi_service_refresh(uint64_t id,const struct mt76_scan_batch *b,const struct mt76_selection_io *io){
     prune();struct provider *p=find(id);if(!p)return false;
-    if(p->controlled || p->catalog_count)return false;
+    if(p->scanning || p->controlled || p->catalog_count)return false;
     p->selected=false;scrub(&p->choice,sizeof p->choice);
     if(!io || io->context!=p->ops.context){mt76_selection_invalidate(&p->snapshot);return false;}
     bool ok=mt76_selection_publish(&p->snapshot,b,io);
@@ -133,6 +144,10 @@ static int read_snapshot(uint64_t id,unsigned offset,bool catalog,struct srv_wif
     }
     for(unsigned i=0;i<sizeof out->adapter-1 && p->ops.label[i];i++){
         unsigned char c=p->ops.label[i];out->adapter[i]=(c>=32 && c<=126)?(char)c:'?';
+    }
+    if(p->scanning){
+        out->flags=SRV_WIFI_SCANNING;
+        return SRV_WIFI_OK;
     }
     if(p->catalog_count){
         out->count=p->catalog_count-offset;
@@ -181,7 +196,7 @@ int wifi_service_observation_page(uint64_t id,unsigned offset,struct srv_wifi_sn
 int wifi_service_select(const struct srv_wifi_select *request){
     if(!request || request->version!=SRV_WIFI_VERSION || request->size!=sizeof *request || request->reserved || !request->owner){increment(&counts.refused);return SRV_WIFI_INVALID;}
     prune();struct provider *p=find(request->owner);if(!p){increment(&counts.stale);return SRV_WIFI_STALE;}
-    if(p->controlled || p->catalog_count)return SRV_WIFI_UNAVAILABLE;
+    if(p->scanning || p->controlled || p->catalog_count)return SRV_WIFI_UNAVAILABLE;
     struct mt76_selection_choice choice={0};
     enum mt76_selection_status status=mt76_selection_choose(&p->snapshot,request->generation,request->index,&choice);
     int result=SRV_WIFI_INVALID;

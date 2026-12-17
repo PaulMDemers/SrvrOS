@@ -346,6 +346,7 @@ static void attach(uint64_t root) {
             .link=association_mode?&link_result:NULL,.valid_m1=wpa2_hs_m1_valid,.station_rsn=station_rsn_valid,
             .probe=probe_once_mode?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold?&proposal:NULL,.join=tx_hold?live_join.request:NULL,
+            .scan_turn=lease.requested?home_scan_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=AIR_HOME_SSID,
             .target_size=AIR_HOME_SSID_SIZE,.target_channel=AIR_HOME_CHANNEL,
@@ -357,7 +358,7 @@ static void attach(uint64_t root) {
                 dma_owner.physical=pool;
                 dma_owner.pool=ops.pool;
                 home.attempted=true;
-                home.started=air_bcm4360_home_start();
+                home.started=home_scan_start();
             }
             passed=(!home.attempted || (home.started && home_dma_valid())) && sta_prepare(&ops,&radio_result);
             phase=receiving?(passed?"received":"receive"):(passed?"prepared":"radio");

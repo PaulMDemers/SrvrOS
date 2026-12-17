@@ -26,6 +26,8 @@ long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *out){
     if(wifi_bad==4 && out->count)out->row[0].flags|=SRV_WIFI_ROW_CONFLICT|SRV_WIFI_ROW_SELECTABLE;
     if(wifi_bad==5 && out->count)out->row[0].channel=0;
     if(wifi_bad==6 && out->count)out->row[0].channel=197;
+    if(wifi_bad==7)out->flags|=SRV_WIFI_READY;
+    if(wifi_bad==8)out->generation=1;
     return result;
 }
 long srv_wifi_select(const struct srv_wifi_select *request){
@@ -122,6 +124,46 @@ static void settings_click(struct tool *w,struct desk_rect target,unsigned id) {
     a=desk_ui_pointer(&w->ui,e,5050000);
     assert(a.id==id && (id==SYSTEM_WIFI_TABLE || (a.flags&DESK_WIDGET_ACTIVATED)));
     tool_wifi_action(w,a);
+}
+static void test_settings_scan(int width,int height) {
+    static struct tool w;
+    static uint32_t pixels[760*500],before[760*500];
+    struct desk_canvas c;
+    memset(&w,0,sizeof w);
+    w.settings_wifi=1;w.window.width=width;w.window.height=height;
+    bool live=true;
+    const struct wifi_service_provider provider={&live,"Test adapter",wifi_present};
+    uint64_t scanning=wifi_service_publish_scanning(&provider);
+    assert(scanning && !wifi_service_publish_scanning(&provider));
+    desk_ui_init(&w.ui);tool_wifi_init(&w);desk_ui_layout_changed(&w.ui);
+    assert(w.wifi_valid && w.wifi.owner==scanning && w.wifi.flags==SRV_WIFI_SCANNING);
+    assert(!w.wifi.count && !w.wifi.generation && !w.buttons[5].enabled && !w.buttons[7].enabled);
+    struct srv_wifi_select stale={SRV_WIFI_VERSION,sizeof stale,scanning,1,0,0};
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&stale)==SRV_WIFI_STALE);
+    assert(wifi_service_select(&stale)==SRV_WIFI_UNAVAILABLE);
+    assert(!wifi_service_refresh(scanning,NULL,NULL));
+    for(wifi_bad=7;wifi_bad<=8;wifi_bad++){tool_wifi_refresh(&w);assert(!w.wifi_valid);}
+    wifi_bad=0;
+    assert(!desk_canvas_init(&c,pixels,width,height,width));
+    memset(pixels,0,sizeof pixels);
+    tool_wifi_tick(&w,1000000);
+    tool_wifi_draw(&w,&c);
+    memcpy(before,pixels,sizeof pixels);
+    w.window.dirty=0;
+    tool_wifi_tick(&w,1249999);
+    assert(!w.window.dirty);
+    tool_wifi_tick(&w,1250000);
+    assert(w.window.dirty);
+    memset(pixels,0,sizeof pixels);
+    tool_wifi_draw(&w,&c);
+    assert(w.wifi_scan_draws==2 && memcmp(pixels,before,(size_t)width*height*4));
+    wifi_service_remove(scanning);
+    uint64_t owner=wifi_service_publish_fixed(&provider,1,161,(const uint8_t *)"Test",4,1);
+    assert(owner && owner!=scanning);
+    tool_wifi_tick(&w,1500000);
+    assert(w.wifi_valid && w.wifi.owner==owner && w.wifi.count==1 && !w.buttons[7].enabled);
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&stale)==SRV_WIFI_STALE);
+    wifi_service_remove(owner);
 }
 static void test_settings_reconnect(int width,int height) {
     static struct tool w;
@@ -297,6 +339,9 @@ int main(void) {
     wifi_live[1]=false;tool_system_refresh(&t,1);assert(t.wifi_valid && !t.wifi.owner && !t.wifi.count);
     test_managed_wifi(false);
     test_managed_wifi(true);
+    test_settings_scan(640,400);
+    test_settings_scan(760,500);
+    puts("system: PASS Wi-Fi scanning, timed repaint and fresh result without input");
     test_settings_reconnect(640,400);
     test_settings_reconnect(760,500);
     puts("system: PASS Settings pointer reconnect and both disconnects across focus and refresh");

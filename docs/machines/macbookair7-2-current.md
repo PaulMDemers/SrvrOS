@@ -471,15 +471,39 @@ with no DMA grant. Ubuntu recovered wl and confirmed input removal.
 
 The grant repeated a sole-kernel-root assertion after Home created user
 roots. The host model had always returned true for that assertion.
-Keep the sole-root check at mapping time. The next
-[Home cycle](../testing.md#air-bcm4360-home-cycle) revalidates kernel
-ownership of the DMA pool and both BARs while Home runs. Scope is the
-private PCI owner, model and return checker. Require the Wi-Fi row,
-both commands, HTTP and clean teardown on the Air. Ordinary Home still
-needs a reusable owner and reconnect support. Keep the tested
-`4c6372139` baseline and companion pins for the trial. Review shared
-startup, boot, USB, filesystem and Air7,1 display changes through
-`b43929236` before merging.
+
+Release `3a1234021e91c4ff` from `1e12fb29d` passed the first automated
+[Home cycle](../testing.md#air-bcm4360-home-cycle). Both runtime DMA
+checks covered the tagged pool and all 520 BAR pages. Settings progressed
+from zero adapters to one selectable row. Home connected, received an
+address and resolved the HTTP target. The independent worker delivered
+three TCP segments in 147 turns and the GET returned HTTP 200. All nine
+protected TX frames completed. Home requested Disconnect and closed
+Settings. The driver stopped the worker, cleared IPv4 and retired the
+provider, erased the keys and confirmed disassociation. All 826 RX and
+19 TX mappings retired. The desktop presented 62 frames and restored the
+original surface. Ubuntu recovered wl and confirmed removal of the input.
+
+The operator saw a blank list until touching the trackpad. The log has
+130 contact reports, zero button reports and an 8.79 s receive window
+including both surveys and the network test. Settings read a row before
+the directed probe. These records do not time the first contact against
+the row. The radio polled both surveys with little scheduling time for
+Home and published no adapter until it had verified the peer.
+
+Next check the read-only scanning state, scheduler turns between polls
+and timed Settings refresh with no input. Require visible scan progress,
+a fresh selectable owner, a connected redraw, HTTP and cleanup. The
+scope covers the Wi-Fi snapshot ABI, service, private radio, deskd
+check, SrvrApps Settings and return checks. Pair SrvrApps `861e6ebfb`
+with SrvrUI `4c05fc09c` and SrvrPorts `6c30b9a75`. The 640×400 and
+760×500 host fixtures and disposable 1024×768 and 1280×800 guests
+updated without input. Both guests used a synthetic adapter for the
+Settings check and redrew the scanning state 20 times before the row
+appeared. Hardware evidence is still needed. Ordinary Home still needs
+a reusable owner and reconnect support. Keep the tested `4c6372139`
+OS baseline for this trial. Review shared changes through `b43929236`
+before merging.
 
 ## USB hot-plug and removable media
 

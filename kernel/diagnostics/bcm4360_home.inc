@@ -2,12 +2,37 @@
  * consumes commands. No STA calls, secrets or packet buffers in the UI. */
 static struct {
     bool attempted,started,connect,connected,disconnect,closed,exited,removed;
-    uint64_t owner;
+    uint64_t owner,scanning,scan_start,scan_us;
+    unsigned turns;
     struct wifi_service_command command;
 } home;
 
 static bool home_present(void *context) {
-    return context==&home && home.started;
+    return context==&home && home.attempted;
+}
+
+static const struct wifi_service_provider home_provider={
+    .context=&home,.label="Broadcom BCM4360",.present=home_present
+};
+
+static bool home_scan_start(void) {
+    home.scanning=wifi_service_publish_scanning(&home_provider);
+    if(!home.scanning || !air_bcm4360_home_start())return false;
+    home.scan_start=timer_monotonic_us();
+    return true;
+}
+
+static bool home_scan_turn(void) {
+    if(!home.scanning || home.owner || !home.started || !air_bcm4360_home_turn())return false;
+    ++home.turns;
+    return true;
+}
+
+static void home_scan_end(void) {
+    if(!home.scanning)return;
+    if(home.started)home.scan_us=timer_monotonic_us()-home.scan_start;
+    wifi_service_remove(home.scanning);
+    home.scanning=0;
 }
 
 static bool home_request(unsigned operation,unsigned timeout_us) {
@@ -23,10 +48,9 @@ static bool home_request(unsigned operation,unsigned timeout_us) {
 static bool home_prepare_peer(void) {
     if(!prepare_live_peer())return false;
     if(!home.attempted)return true;
-    const struct wifi_service_provider ops={
-        .context=&home,.label="Broadcom BCM4360",.present=home_present
-    };
-    home.owner=wifi_service_publish_fixed(&ops,1,AIR_HOME_CHANNEL,
+    if(!home.scanning || !home.turns)return false;
+    home_scan_end();
+    home.owner=wifi_service_publish_fixed(&home_provider,1,AIR_HOME_CHANNEL,
         (const uint8_t *)AIR_HOME_SSID,AIR_HOME_SSID_SIZE,1);
     home.connect=home.owner && home_request(SRV_WIFI_CONNECT,1500000);
     return home.connect;
@@ -38,6 +62,8 @@ static void home_connected(void) {
 }
 
 static void home_finish(bool clean) {
+    home_scan_end();
+    console_printf("air-bcm4360: scan_turns=%u startup_scan_us=%u\n",(uint64_t)home.turns,home.scan_us);
     if(home.owner) {
         home.closed=clean && home.disconnect && wifi_service_finish(home.owner,&home,&home.command,true);
         wifi_service_seal_connection(home.owner,&home,home.closed);

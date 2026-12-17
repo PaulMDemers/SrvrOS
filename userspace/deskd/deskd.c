@@ -4889,6 +4889,7 @@ int main(int argc,char **argv) {
     for(int i=0;i<session_capacity(&s);i++)if(session_client(&s,i)->pid)forget(&s,i);
     if(home_check) {
         if(!settings_ready || wifi_check.phase!=4 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        desk_log("air-home-wifi: scan_samples=%u\n",wifi_check.scan_samples);
         desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",
             settings_ready,wifi_check.phase,s.child_reaped,s.child_errors);
     }

@@ -24,6 +24,8 @@
 #define SRV_WIFI_FAILED 32u
 #define SRV_WIFI_CLOSED 64u
 #define SRV_WIFI_DISCONNECTED 128u
+/* Provider present, no generation or rows until discovery completes. */
+#define SRV_WIFI_SCANNING 256u
 #define SRV_WIFI_ROW_HIDDEN 1u
 #define SRV_WIFI_ROW_CONFLICT 2u
 #define SRV_WIFI_ROW_PRIVACY 4u

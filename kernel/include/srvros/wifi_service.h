@@ -13,6 +13,9 @@ struct wifi_service_provider {
 };
 /* Register only after complete native cleanup/ownership proof. An owner ID is
  * never reused during this boot, including after remove/re-register. */
+/* A temporary, read-only owner advertises progress without network data.
+ * Remove before publishing a verified list under a fresh owner ID. */
+uint64_t wifi_service_publish_scanning(const struct wifi_service_provider *);
 /* A stopped native receiver can publish a copied, read-only list. The
  * transport groups observations by AP and validates channel and frame
  * integrity. No hardware identifiers or frame pointers enter this API. */

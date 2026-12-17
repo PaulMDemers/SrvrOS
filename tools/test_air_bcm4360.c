@@ -775,6 +775,10 @@ bool air_bcm4360_home_start(void) {
 }
 bool air_bcm4360_home_turn(void) {
     assert(!servicing && !watching && !running_service);
+    if(home.scanning) {
+        assert(!home.owner && !lease.worker && radio_result.published && !(radio_result.tx_maps));
+        if(PROOF("pairbarleasescanexit"))return false;
+    }
     simulated_us+=10000;
     if(lease.worker && !lease.stopped && eligible(NULL)) {
         if(PROOF("pairbarleasehomeexit"))return false;
@@ -1830,6 +1834,19 @@ int main(int argc,char **argv) {
     }
     assert(!air_bcm4360_probe());
     assert(!dma_owner.root && !dma_owner.physical && !dma_owner.pool);
+    if(lease_case() && retired) {
+        struct srv_wifi_snapshot snapshot;
+        assert(client.scanning && !home.scanning);
+        assert(wifi_service_snapshot(client.scanning,&snapshot)==SRV_WIFI_STALE);
+    }
+    if(PROOF("pairbarleasescanexit")) {
+        assert(!passed && retired && !maps && !bus && !session_os && !(cfg[1]&MASTER));
+        assert(home.started && !home.owner && !home.connect && !home.turns && !lease.admitted);
+        assert(radio_result.fenced && radio_result.stopped && radio_result.detail==0x510);
+        assert(!radio_result.tx_maps && !radio_result.packets && !radio_result.allocated);
+        printf("PASS BCM4360 %s\n",scenario);
+        return 0;
+    }
     if(PROOF("pairbarleasedmaearly") || PROOF("pairbarleasedmaroot") || PROOF("pairbarleasedmatag") ||
        PROOF("pairbarleasedmapat") || PROOF("pairbarleasedmapool") || PROOF("pairbarleasedmaram") ||
        PROOF("pairbarleasedmaregs")) {
@@ -1882,6 +1899,8 @@ int main(int argc,char **argv) {
             } else assert(!outgoing);
             if(ok) {
                 assert(home.closed && home.exited && home.removed && client.phase==4);
+                assert(home.turns && home.scan_us && client.scan_samples==home.turns+1);
+                assert(client.scanning!=client.owner && client.owner==home.owner);
                 assert(lease.cleared && lease.discover==1u+PROOF("pairbarleasemax") && lease.offer==1 && lease.request==1 && lease.ack==1);
                 unsigned rx=4+PROOF("pairbarleasednsretry");
                 unsigned n=PROOF("pairbarleasemax")?7:rx;

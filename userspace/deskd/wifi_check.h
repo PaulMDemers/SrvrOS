@@ -1,14 +1,23 @@
 /* Unattended internal-radio check. Exercise the public control requests
  * against the same row shown by the Settings client, without key input. */
 struct home_wifi_check {
-    uint64_t owner,generation,connected_at;
+    uint64_t owner,generation,connected_at,scanning;
+    unsigned scan_samples;
     unsigned phase;
 };
 
 static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     struct srv_wifi_snapshot view;
     if(srv_wifi_snapshot(c->owner,&view)!=SRV_WIFI_OK)return -1;
-    if(!c->owner && !view.owner)return 0;
+    if(!c->owner && view.flags==SRV_WIFI_SCANNING) {
+        if(!view.owner || view.adapter_count!=1 || view.generation || view.count ||
+           view.selected!=SRV_WIFI_NONE || strcmp(view.adapter,"Broadcom BCM4360") ||
+           (c->scanning && c->scanning!=view.owner))return -1;
+        c->scanning=view.owner;
+        ++c->scan_samples;
+        return 0;
+    }
+    if(!c->scanning || view.owner==c->scanning)return -1;
     if(!view.owner || !view.generation || view.adapter_count!=1 || view.count!=1 ||
        strcmp(view.adapter,"Broadcom BCM4360") || view.row[0].channel!=161 ||
        view.row[0].index || !(view.row[0].flags&SRV_WIFI_ROW_SELECTABLE) ||
@@ -40,7 +49,9 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         c->connected_at=now;
         c->phase=2;
     }
-    if(now-c->connected_at<1000000)return 0;
+    /* Leave room for a full refresh even if Settings polled just before
+     * the connection was published. The worker remains responsible for RX. */
+    if(now-c->connected_at<2000000)return 0;
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
     c->phase=3;
