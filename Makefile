@@ -10339,7 +10339,11 @@ build/pro121-auto/bcs-port.o: kernel/diagnostics/intel_bdw_bcs_port.c $(ZIG) $(K
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 -include build/pro121-auto/bcs-port.d
-build/pro121-auto/srvros.elf: build/pro121-auto/bcs-port.o build/pro121-auto/main.o build/pro121-auto/probe.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+build/pro121-auto/capture.o: kernel/src/drivers/intel_display_capture.c kernel/src/drivers/pro121_scanline.inc $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -c $< -o $@
+-include build/pro121-auto/capture.d
+build/pro121-auto/srvros.elf: build/pro121-auto/bcs-port.o build/pro121-auto/main.o build/pro121-auto/probe.o build/pro121-auto/capture.o $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

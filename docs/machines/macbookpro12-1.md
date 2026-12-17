@@ -3282,3 +3282,45 @@ damage. The archived profile replay and existing desktop presentation
 fixture passed. Before live use, establish coherent post-composition
 sampling, real visibility and interruption bounds and an existing
 deadline for any deferred work. Keep the native path unchanged.
+
+#### Read-only scanline timing diagnostic
+
+Scope is the Pro automatic image's existing boot observation interval,
+a host fixture and a saved-log verifier. Keep the desktop timing workload
+and hardware gates unchanged. No native scheduling decision uses this data.
+
+The dedicated automatic kernel replaces only the capture object in the
+verified kernel link. The exact Pro recipe, identity checks, firmware
+framebuffer, power wells and existing read-only mappings precede sampling.
+Require the observed pipe A source, X-tiled plane and eDP totals before
+reading the two already allowlisted registers. The first boot CPU samples
+during the existing 20 ms gap before USB startup. No new forcewake,
+mapping, interrupt, waiting loop or panel operation is requested.
+
+At most 2000 attempts, spaced at least 10 µs apart, bracket DSL
+(0x70000) with frame counts (0x70040) and monotonic timestamps.
+Discard a bracket crossing one frame transition. Reject larger jumps,
+invalid lines and register failures. Save roughly 500 µs anchors and
+both sides of every accepted line wrap and frame transition. The fixed
+64-entry trace is printed only after successful endpoint checks and
+unmapping. Missing coverage, overflow or retained mappings cannot pass.
+The unchanged automatic desktop still exercises the previous CPU copy
+benchmark after boot. The scanline diagnostic itself has no write path.
+
+Run the C-backed host test and, after a native return, the saved-log
+verifier with the release and collected session directory.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_dsl test_pro121_cycle test_pro121_copy
+python3 tools/pro121_dsl.py --release RELEASE COLLECTION/session-ID
+```
+
+The verifier unwraps DSL independently of the frame counter, reports
+the lines bracketing both transitions, and checks whether all retained
+timestamps permit a common line-zero origin at 5440/537 µs per line.
+Allow one line of phase and the microsecond timer resolution. Report
+excess phase separately from the endpoint rate interval. A mismatch
+calls for inspection of the actual clock, scanout and sample latency.
+The simulated frame increment at line 1600 is a fixture input only.
+A consistent boot trace cannot establish desktop sampling latency, the
+pixel fetch origin, prefetch lead or visible write completion.
