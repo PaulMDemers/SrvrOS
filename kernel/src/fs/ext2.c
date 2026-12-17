@@ -33,7 +33,8 @@ struct inode {
     bool directory,protected,journal_data,indexed;
     char *link;
     unsigned indirect,seed,aux_limit;
-    bool metadata_dirty;
+    bool metadata_dirty,truncating;
+    unsigned dropped;
     struct vfs_metadata metadata;
     uint32_t map[];
 };
@@ -51,7 +52,8 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned ext4_seed,orphan;
-    unsigned orphan_head,orphan_count;
+    unsigned orphan_head,orphan_count,trim_count,trim_slots;
+    struct trim_page *trim;
     bool orphan_present;
     struct inode *orphan_file,**orphans;
     unsigned hash_seed[4];
@@ -209,19 +211,61 @@ static enum fs_probe_result probe_ext3(struct block_device *d) { return geometry
 
 /* The 64 MiB whole-file limit fits the direct, single and double indirect
  * ranges even at 1 KiB. Missing subtrees represent zero-filled holes. */
+/* Save only the validated boundary nodes that straddle EOF. Keep these
+ * separate from the incoming journal overlay until it is checkpointed. */
+struct trim_page {
+    struct trim_page *next;
+    unsigned home;
+    uint8_t bytes[];
+};
+static bool queue_trim(struct volume *v,unsigned b,const uint8_t *buf) {
+    if(v->trim_count>=v->log->capacity) return false;
+    struct trim_page *p=kmalloc(sizeof(*p)+v->unit);
+    if(!p) return false;
+    p->home=b;p->next=v->trim;v->trim=p;v->trim_count++;
+    for(unsigned i=0;i<v->unit;i++) p->bytes[i]=buf[i];
+    return true;
+}
+static void tree_target(struct volume *v,unsigned b) {
+    if(v->pending && uses_jbd(v)) {
+        struct log_page *p=log_lookup(v,b);
+        if(p) p->tree=true;
+    }
+}
+/* Retained metadata grows from the front, retired blocks from the back.
+ * The on-disk sector count is untrusted until the full walk completes. */
+static bool drop_block(struct inode *f,unsigned b) {
+    if(!f->truncating || f->indirect+f->dropped>=f->aux_limit) return false;
+    f->map[f->count+f->aux_limit-1-f->dropped++]=b;
+    return true;
+}
 static bool map_tree(struct volume *v,struct inode *f,unsigned b,unsigned depth,
                      unsigned start,unsigned *used) {
     if(!b) return !f->directory || start>=f->count;
-    if(start>=f->count || !claim(v,b)) return false;
+    if(!claim(v,b)) return false;
     (*used)++;
-    if(!depth) { f->map[start]=b;return true; }
-    if(v->writable) f->map[f->count+f->indirect++]=b;
+    if(start>=f->count) {
+        if(!drop_block(f,b)) return false;
+    } else if(!depth) f->map[start]=b;
+    else if(v->writable) {
+        if(f->truncating && f->indirect+f->dropped>=f->aux_limit) return false;
+        f->map[f->count+f->indirect++]=b;
+    }
+    if(!depth) return true;
+    if(f->number>=11) tree_target(v,b);
     uint8_t *buf=kmalloc(v->unit);
     if(!buf) return false;
     bool ok=read_block(v,b,buf);
     unsigned step=depth==1?1:v->unit/4;
-    for(unsigned i=0;ok && i<v->unit/4;i++)
-        ok=map_tree(v,f,le32(buf+4*i),depth-1,start+i*step,used);
+    bool changed=false;
+    for(unsigned i=0;ok && i<v->unit/4;i++) {
+        unsigned child=le32(buf+4*i),logical=start+i*step;
+        ok=map_tree(v,f,child,depth-1,logical,used);
+        if(child && start<f->count && logical>=f->count) {
+            put32(buf+4*i,0);changed=true;
+        }
+    }
+    if(ok && changed) ok=queue_trim(v,b,buf);
     kfree(buf);
     return ok;
 }
@@ -268,7 +312,7 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal,un
     if(journal && (dir || links!=1 || le32(raw+32) || size%v->unit ||
                    size/v->unit<1024 || size/v->unit>12+v->unit/4+(v->unit/4)*(v->unit/4))) return NULL;
     if(next) {
-        if(links || mode!=VFS_MODE_IFREG || (le32(raw+32)&0x30)) return NULL;
+        if(mode!=VFS_MODE_IFREG || (le32(raw+32)&0x30)) return NULL;
         *next=le32(raw+20);
     } else if(!links || le32(raw+20)) return NULL;
     if((!dir && !link && mode!=VFS_MODE_IFREG) ||
@@ -278,8 +322,12 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal,un
     unsigned count=fast?0:(size+v->unit-1)/v->unit;
     unsigned per=v->unit/4;
     if(count>MAP_LIMIT-v->mapped || count>12+per+per*per) return NULL;
-    struct inode *f=new_map(v,count+(link?(size+4)/4:0),dir);
+    unsigned aux=next && links?le32(raw+28)/(v->unit/512):0;
+    if(aux>MAP_LIMIT-v->trim_slots) return NULL;
+    v->trim_slots+=aux;
+    struct inode *f=new_map(v,count+aux+(link?(size+4)/4:0),dir);
     if(!f) return NULL;
+    f->truncating=next && links;f->aux_limit=aux;
     if(v->writable || v->pending) {
         f->protected=(le32(raw+32)&0x30)!=0;
         if(dir) g->found++;
@@ -352,12 +400,20 @@ static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned t
         }
     }
     e->owner=!e->inode;
-    if(e->owner) e->inode=load_inode(v,number,false,NULL);
-    else e->inode->refs++;
-    if(!e->inode || (type && type!=(e->inode->directory?2u:e->inode->link?7u:1u))) {
-        if(e->owner) kfree(e->inode);
+    bool tracked=false;
+    if(!e->owner) e->inode->refs++;
+    else {
+        for(unsigned i=0;i<v->orphan_count;i++)
+            if(v->orphans[i]->number==number) {
+                e->inode=v->orphans[i];tracked=true;break;
+            }
+        if(!e->inode) e->inode=load_inode(v,number,false,NULL);
+    }
+    if(!e->inode || !e->inode->links || (type && type!=(e->inode->directory?2u:e->inode->link?7u:1u))) {
+        if(e->owner && !tracked) kfree(e->inode);
         kfree(e);return false;
     }
+    if(tracked) e->inode->refs=1;
     if(!e->inode->directory) v->files++;
     else if(parent) parent->inode->refs++;
     e->parent=parent?parent->inode->number:2;
@@ -527,7 +583,7 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
             ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,true))==FS_MATCH && open_jbd(v,buf);
         }
         if(ok && ext4) ok=ext4_hidden(v,buf);
-        if(ok) ok=walk(v,buf) && collect_orphans(v,buf);
+        if(ok) ok=collect_orphans(v,buf) && walk(v,buf);
         if(ok && (ext4 || v->writable || v->pending)) ok=validate_ownership(v);
         if(ok && v->pending && uses_jbd(v)) ok=checked_log(v);
         if(ok && v->pending && !uses_jbd(v)) {

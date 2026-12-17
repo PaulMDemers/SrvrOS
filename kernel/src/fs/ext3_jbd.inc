@@ -42,6 +42,9 @@ static bool jbd_features(struct volume *v,uint8_t *p) {
     unsigned modern=incompat&0x18;
     v->wide_tags=(incompat&2)!=0;
     if(v->wide_tags) incompat&=~2u;
+    /* Async-capable journals still use the same on-disk commit record.
+     * Require per-image and control CRCs. Keep our own ordered barriers. */
+    if(modern) incompat&=~4u;
     if((compat&~1u) || (incompat&~0x19u) || modern==0x18 || (compat && modern)) return false;
     v->csum_version=modern==16?3:modern==8?2:compat;
     v->csum_seed=jbd_crc32c(~0u,v->uuid,16);

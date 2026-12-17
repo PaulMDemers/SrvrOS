@@ -346,6 +346,11 @@ and these mutually exclusive checksum formats.
 | Incompatible checksum v2 | CRC32C for the journal superblock, descriptors, revokes and commits, with 16-bit truncated CRC32C image tags. |
 | Incompatible checksum v3 | The same control block checks with full 32-bit CRC32C image tags. |
 
+Ext3 and ext4 accept the [JBD2 async commit flag](https://docs.kernel.org/filesystems/ext4/journal.html)
+with checksum v2 or v3. SrvrOS retains the flag and uses ordered, synchronous
+commit barriers for its own writes. An async journal without these checksums
+or with a damaged transaction requires external recovery.
+
 The scanner checks logged images before applying revokes or accepting a
 transaction. A checksum mismatch refuses recovery. Checksums do not
 authenticate the disk or protect file contents after checkpoint.
@@ -447,14 +452,21 @@ tracking methods may be active together.
 
 Before writing, the driver checks the journal overlay, directory tree,
 block ownership, allocation counts and up to 4,096 distinct orphan inodes.
-Only unlinked, unprotected regular files within the normal mapping limits
-qualify. Cycles, duplicate entries, linked files undergoing truncation and
-unsupported inode layouts prevent mounting. Use Linux recovery tools for
-these cases.
+The directory walk must account for every link to each tracked regular
+file. Cycles, duplicates, protected files, inconsistent link counts and
+unsupported inode layouts prevent mounting.
 
-After checkpointing incoming transactions, the driver reclaims the files
-and clears the recovery markers in a single journal transaction before
-publishing paths. The entire cleanup must fit the journal and target budget.
+After checkpointing incoming transactions, the driver reclaims unlinked
+files and finishes interrupted truncations of linked files. The recorded
+inode size determines the surviving prefix for every hard link. Recovery
+removes mappings beyond EOF, updates indirect blocks or extent nodes,
+and zeroes the unused suffix of the last initialized block. Holes and
+unwritten extents within the file still read as zero.
+
+All edits and marker removal commit in one journal transaction before
+publishing paths. The transaction must fit the journal and target budget.
+Recovery allows up to 1,048,576 additional block slots across tracked
+linked files. Larger jobs and unsupported layouts require Linux recovery tools.
 Run `tools/host-env.sh make test-ext-orphans` to exercise recovery,
 interrupted writes and flushes, malformed records and wide ext3 journals.
 
