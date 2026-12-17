@@ -3788,3 +3788,24 @@ verified expiry and third follow-up tick. The collector selects paired
 timing only for this receipt in the run record. Replay of the prior
 single-tick capture retains its original limits. No recurring suppression
 is enabled. The unattended AC, USB and 90-second procedure is unchanged.
+
+#### Single skipped tick result
+
+Release 5121820425b8cc4a (7dc937e48), session-000662cca31c02d0-00,
+passed the guarded startup pair. From logical tick 170 the CPU woke on
+vector 32 after 19,772 µs. The handler aligned to the 19,968 µs deadline
+before crediting one omitted tick. The USB owner resumed by timeout at
+tick 172 with one scheduler sample and one preemption. Programming and
+periodic restoration each took 1 µs. The third periodic follow-up was
+tick 175. Both RTC qualification and cleanup passed.
+
+All three 30-second phases completed. Package temperatures ranged from
+59 to 65 °C. Package means were 5.989, 7.191 and 6.093 W over 21, 27 and
+26 seconds. All 498 extended recovery waits returned on time and all 496
+recovery predictions matched. The full projection checked 562 deadlines
+with 149–152 µs margin. Only the startup pair suppressed a physical tick.
+The workload retained periodic timing and cannot establish power savings.
+
+Both archives replayed identically. All 266 prior files were unchanged.
+Offline inspection passed for 373 files and 727 clusters. The service
+cleared the used request and verified Ubuntu default and recovery.
