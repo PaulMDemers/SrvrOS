@@ -2559,3 +2559,14 @@ Check for a protected range and verified backing with zero writes,
 retirement and grant. A missing record is not an accepted initialization.
 Run `make test-pro121-wake test-pro121-private test-scanout-space` for
 the adapter, backing corruption, interval conflict and RAM model cases.
+
+#### Native disabled-queue result on `4f863d030184a82a`
+
+All three snapshots of session `000662cb3b0989f6-00` agreed. The five
+BCS samples had zero head, tail, start and control and execution list
+status 1 and 0. Initialization selected state 1. The firmware reservation
+was held over all 16 GGTT pages [16111, 16127) and the backing checks
+passed. The wake lease closed after 107.280 ms and all 16 temporary
+CPU views were removed. No ring or GPU mapping writes, translation
+invalidation or pipeline retirement occurred. The SSD pins and Wi-Fi
+fence held. The enabled path still needs native evidence with this policy.
