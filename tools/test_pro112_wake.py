@@ -17,6 +17,31 @@ def fixture():
 
 
 class Wake(unittest.TestCase):
+    def test_motion_timing(self):
+        from pro112_wake import motion_result
+        header = ('pro112-motion: v=1 arms=301 latches=301 spans=302 pages=5303 '
+                  'count0=3 count1=304 first=100 last=404')
+        rows = [header] + [f'pro112-motion-frames: index={i} data=0x0001000100010001'
+                           for i in range(0,300,4)] + ['pro112-motion-frames: index=300 data=0x0000000000000001']
+        self.assertEqual(motion_result(rows)['missed_refreshes'], 0)
+        gap = rows.copy()
+        gap[0] = header.replace('last=404','last=406')
+        gap[2] = gap[2].replace('0001000100010001','0001000201010001')
+        timing = motion_result(gap)
+        self.assertEqual(timing['missed_refreshes'], 2)
+        self.assertEqual(timing['intervals'][4:8], [1,2,2,1])
+        self.assertEqual(timing['latch_frames'][4:8], [1,1,2,1])
+        for index, a, b in [(0,'arms=301','arms=200'), (0,'count1=304','count1=303'),
+                            (0,'last=404','last=403'), (0,'spans=302','spans=301'),
+                            (3,'index=8','index=4'), (1,'0001','0005'), (1,'0001','0000'),
+                            (-1,'00000000','00000100')]:
+            bad = rows.copy()
+            bad[index] = bad[index].replace(a,b)
+            with self.assertRaises(ValueError):
+                motion_result(bad)
+        with self.assertRaises(ValueError):
+            motion_result(rows[:-1])
+
     def test_dual_session(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

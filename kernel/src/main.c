@@ -3185,7 +3185,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#ifdef SRVROS_PRO112_FLIP
+#ifdef SRVROS_PRO112_MOTION
+        console_write("Pro11,2 motion: watch the orange bar for breaks or trails. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_FLIP)
         console_write("Pro11,2 five-second SRVROS test card and return. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_DUAL)
         console_write("Pro11,2 idle blitter disable and two off-screen GGTT binds. Automatic USB save and return. Power off if halted. No retry.\n");

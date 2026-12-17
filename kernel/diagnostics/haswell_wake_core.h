@@ -74,6 +74,8 @@ extern bool air61_sustained;
 #else
 enum { HSW_HELD_US=8000000 };
 #endif
+#elif defined(SRVROS_PRO112_MOTION)
+enum { HSW_HELD_US=8000000 };
 #elif defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_PRO112_FLIP)
 enum { HSW_HELD_US=6000000 }; /* Includes 300 private and 3 restored frames. */
 #else

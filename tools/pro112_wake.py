@@ -87,18 +87,45 @@ def rehearsal_result(row, base, ticket, writes=0, *, dual=False):
     return result
 
 
+def motion_result(rows):
+    require(len(rows)==77, 'motion record count')
+    match = re.fullmatch(r'pro112-motion: v=1 arms=301 latches=301 spans=302 pages=5303 '
+                         r'count0=(\d+) count1=(\d+) first=(\d+) last=(\d+)', rows[0])
+    require(match, 'motion handback')
+    start, end, first, last = map(int, match.groups())
+    require(end==start+301 and end<0xffffffff and first<last<0xffffffff, 'motion counters')
+    intervals, waits = [], []
+    for i in range(0,301,4):
+        row = re.fullmatch(f'pro112-motion-frames: index={i} data=(0x[0-9a-f]{{16}})', rows[1+i//4])
+        require(row, 'motion frame record')
+        word = int(row[1], 0)
+        for j in range(i,min(i+4,301)):
+            gap, wait = divmod(word & 65535, 256)
+            require(1<=wait<=4 and gap<255 and (j or not gap), 'motion latch')
+            intervals.append(gap+wait)
+            waits.append(wait)
+            word >>= 16
+        require(not word, 'motion record padding')
+    restored = last-first-sum(intervals)
+    require(3<=restored<=9-waits[-1], 'motion restore hold')
+    return dict(frames=300, plane_writes=301, restored_frames=restored, counts=[start,end],
+                max_latch=max(waits), missed_refreshes=sum(intervals[1:300])-299,
+                max_interval=max(intervals[1:300]), intervals=intervals, latch_frames=waits)
+
+
 def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=False):
     def records(text):
-        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse', 'pro112-flip', 'pro112-dual'))]
+        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park', 'pro112-rehearse', 'pro112-flip', 'pro112-dual', 'pro112-motion'))]
     rows = records(boot)
     require(not flip or rehearse, 'flip requires binding')
-    require(not dual or (rehearse and not flip), 'dual requires off-screen binding')
+    require(not dual or rehearse, 'dual requires binding')
+    motion = dual and flip
     extended = park or rows[:1] == [BCS_HEADER]
     offsets = BCS_OFFSETS if extended else OFFSETS
     header = PARK_HEADER if park else BCS_HEADER if extended else HEADER
     if rehearse:
         require(park and len(rows) > 3, 'missing park or rehearsal')
-        pages = 25 if flip or dual else 19
+        pages = 31 if motion else 25 if flip or dual else 19
         header = header.replace('mapped=10 retired=10', f'mapped={pages} retired={pages}')
     require(rows == records(final), 'snapshot mismatch')
     if extended:
@@ -113,8 +140,11 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=Fal
         ticket = int(dict(field.split('=') for field in bind.split()[1:])['ticket'])
         if dual:
             require(len(rows)>1 and rows.pop(1)==DUAL, 'dual geometry')
-        rehearsal = rehearsal_result(rows.pop(1), base, ticket, 2 if flip else 0, dual=dual)
-    if flip:
+        rehearsal = rehearsal_result(rows.pop(1), base, ticket, 301 if motion else 2 if flip else 0, dual=dual)
+    if motion:
+        display = motion_result(rows[1:78])
+        del rows[1:78]
+    elif flip:
         require(len(rows)>1, 'missing flip')
         display = flip_result(rows.pop(1))
     require(len(rows) == 2+2*len(offsets) and rows[0] == header, 'wake handback')
@@ -127,7 +157,9 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=Fal
     require(m, 'wake state')
     start, end, on, off, req, ack, held, ready, thread, last, clear = (int(x, 0) for x in m.groups())
     budget = 205000 if rehearse else 15000
-    if flip:
+    if motion:
+        budget = 8005000
+    elif flip:
         budget = 6005000 if display['version'] == 2 else 1505000
     require(0 < start < end <= start+budget and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')
     require(req <= 1 and ack <= 1 and (on > 1 or req == ack == 1) and held == ready == 1 and
@@ -162,7 +194,7 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=Fal
     if rehearse:
         result['rehearsal'] = rehearsal
     if flip:
-        result['flip'] = display
+        result['motion' if motion else 'flip'] = display
     return result
 
 
@@ -170,13 +202,14 @@ def verify(folder):
     profile = pro112_route.verify(folder)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
-    flip = cmd.endswith(' srvros.pro112-flip=once')
-    dual = cmd.endswith(' srvros.pro112-dual=once')
+    motion = cmd.endswith(' srvros.pro112-motion=once')
+    flip = motion or cmd.endswith(' srvros.pro112-flip=once')
+    dual = motion or cmd.endswith(' srvros.pro112-dual=once')
     rehearse = dual or flip or cmd.endswith(' srvros.pro112-rehearse=once')
     park = rehearse or cmd.endswith(' srvros.pro112-park=once')
     recipe = RECIPE.replace('pro112-wake', 'pro112-park') if park else RECIPE
     if rehearse:
-        option = 'pro112-dual' if dual else 'pro112-flip' if flip else 'pro112-rehearse'
+        option = 'pro112-motion' if motion else 'pro112-dual' if dual else 'pro112-flip' if flip else 'pro112-rehearse'
         recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', option)
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')

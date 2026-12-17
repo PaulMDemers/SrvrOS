@@ -139,6 +139,9 @@ bool pro112_pin_flush(uint64_t base,uint64_t generation) {
     retain112=true;
     return pro112_pinned(base,generation);
 }
+#ifdef SRVROS_PRO112_MOTION
+#include "pro112_motion.inc"
+#endif
 #endif
 
 bool pro112_hold_finish(bool returned) {

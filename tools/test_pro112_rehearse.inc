@@ -1,4 +1,8 @@
-enum rh_failure { RH_OK, TRANSLATED, NO_PIN, BAD_CACHE, TABLE_DRIFT, BEFORE, GUARD, PARTIAL,
+enum rh_failure { RH_OK,
+#ifdef SRVROS_PRO112_MOTION
+                  EARLY,
+#endif
+                  TRANSLATED, NO_PIN, BAD_CACHE, TABLE_DRIFT, BEFORE, GUARD, PARTIAL,
                   PLANE, FLUSH1, BOUND, UNDO, FLUSH2, AFTER, LOST_PIN,
 #ifdef SRVROS_PRO112_FLIP
                   ORIGINAL, PRIVATE_GUARD, NO_SURF, NO_CLOCK, NO_LIVE, NO_COUNT, DOUBLE, REVERT,
@@ -6,6 +10,9 @@ enum rh_failure { RH_OK, TRANSLATED, NO_PIN, BAD_CACHE, TABLE_DRIFT, BEFORE, GUA
 #endif
 #ifdef SRVROS_PRO112_DUAL
                   SECOND_BIND, FIRST_UNDO, INTERNAL_TAIL, SECOND_PREFETCH, SECOND_BEFORE,
+#endif
+#ifdef SRVROS_PRO112_MOTION
+                  DRAW_STOP, SECOND_STALE, MID_COUNT, LATE_SECOND,
 #endif
                   FINAL_DRIFT };
 static enum rh_failure fail;
@@ -54,8 +61,8 @@ static void rh112_store(unsigned k,uint32_t word) {
     assert(k==(page<LIVE ? page : page+969));
     assert(word==(writes<RAM112_PAGES ? 0x800001+4096*page : STOLEN+1));
 #ifdef SRVROS_PRO112_FLIP
-    if (writes==LIVE && fail==LATE_COUNT) test_count++;
-    if (writes>=LIVE) assert(fp112.latches==2 && fp112.spans==3 && !test_live && !test_surf);
+    if (writes==RAM112_PAGES && fail==LATE_COUNT) test_count++;
+    if (writes>=RAM112_PAGES) assert(fp112.latches==fp112.total && fp112.spans==fp112.total+1 && !test_live && !test_surf);
 #endif
     writes++;
     if (fail==PLANE && writes==1) bad_reg=0x70188;
@@ -75,7 +82,12 @@ static bool rh112_invalidate(void) {
 static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
-#ifdef SRVROS_PRO112_DUAL
+#ifdef SRVROS_PRO112_MOTION
+        "srvros.vtd-window=pro112-read-only srvros.pro112-motion=once";
+    assert(COUNT(wake_pages112)==31 && RH112_FLUSH==24);
+    for (unsigned i=0;i<31;i++)
+        assert(wake_writable112(i)==(i==0 || i==6 || (i>=11 && i<=22) || i==24));
+#elif defined(SRVROS_PRO112_DUAL)
         "srvros.vtd-window=pro112-read-only srvros.pro112-dual=once";
     assert(COUNT(wake_pages112)==25 && RH112_FLUSH==24);
     for (unsigned i=0;i<25;i++)
@@ -108,7 +120,7 @@ static void wake_test112(void) {
         writes=posts=0;
 #ifdef SRVROS_PRO112_FLIP
         memset(&fp112,0,sizeof(fp112));
-        test_frame=fail==FRAME_WRAP ? UINT32_MAX-200 : 100;
+        test_frame=fail==FRAME_WRAP ? UINT32_MAX-20 : 100;
         test_count=fail==COUNT_WRAP ? UINT32_MAX-1 : 5;
         test_surf=test_live=ticks=0;
         plane_rw=false;
@@ -118,8 +130,21 @@ static void wake_test112(void) {
         if (fail==TABLE_DRIFT) live_table[FULL-1]^=1;
         bool clean=wake_trial112(&g,&map,true);
         assert(clean==(fail<BEFORE));
+#ifdef SRVROS_PRO112_MOTION
+        if (fail==EARLY) {
+            assert(clean && fp112.total<FP112_N && fp112.total>=2 && fp112.latches==fp112.total);
+            assert(!plane_rw && !test_live && !test_surf && rh112.done && posts==2);
+            continue;
+        }
+#endif
         if (fail==RH_OK) {
-#ifdef SRVROS_PRO112_FLIP
+#ifdef SRVROS_PRO112_MOTION
+            assert(fp112.arms==301 && fp112.latches==301 && fp112.spans==302 && test_count==306 && !plane_rw);
+            for (unsigned i=0;i<301;i++) {
+                assert(fp112.latch[i]==fp112.first[i]+1 && fp112.count[i]==5+i);
+                assert(fp112.last[i]==fp112.latch[i]+(i==300 ? 3u : 0u));
+            }
+#elif defined(SRVROS_PRO112_FLIP)
             assert(fp112.arms==2 && fp112.latches==2 && fp112.spans==3 && test_count==7 && !plane_rw);
             assert(fp112.last[0]-fp112.latch[0]==300 && fp112.last[1]-fp112.latch[1]==3);
 #endif
@@ -130,11 +155,18 @@ static void wake_test112(void) {
         else {
             assert(disables==1 && requests==(fail==FINAL_DRIFT ? 2u : 1u));
 #ifdef SRVROS_PRO112_FLIP
-            if (fail>=ORIGINAL && fail<=FRAME_WRAP) assert(writes==LIVE && posts==1 && !rh112.restored);
-            if (fail==LATE_COUNT) assert(writes==LIVE+128 && posts==1);
-            if (fail==RESTORE) assert(fp112.latches==1 && test_live==FP112_PRIVATE);
+            if (fail>=ORIGINAL && fail<=FRAME_WRAP) assert(writes==RAM112_PAGES && posts==1 && !rh112.restored);
+            if (fail==LATE_COUNT) assert(writes==RAM112_PAGES+128 && posts==1);
+            if (fail==RESTORE) assert(fp112.latches==FP112_N-1 && test_live==fp112_surface(FP112_N-1));
             if (fail==ORIGINAL || fail==PRIVATE_GUARD) assert(!fp112.arms);
-            if (fail==LATE_GUARD) assert(fp112.latches==2);
+            if (fail==LATE_GUARD) assert(fp112.latches==FP112_N);
+#ifdef SRVROS_PRO112_MOTION
+            if (fail>=DRAW_STOP && fail<=LATE_SECOND) assert(writes==RAM112_PAGES && posts==1 && !rh112.restored);
+            if (fail==DRAW_STOP) assert(fp112.arms==151);
+            if (fail==SECOND_STALE) assert(fp112.latches==1);
+            if (fail==MID_COUNT) assert(fp112.latches==129);
+            if (fail==LATE_SECOND) assert(fp112.latches==299);
+#endif
 #endif
             if (fail==PLANE) assert(writes==128 && !posts);
             if (fail==PARTIAL) assert(writes==2587 && !posts);

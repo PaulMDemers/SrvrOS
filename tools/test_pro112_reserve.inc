@@ -137,7 +137,7 @@ static void test_display_reservation(void) {
     assert(!pro112_shadow_memory() && free_count==before);
 #ifdef SRVROS_PRO112_REHEARSE
     assert(pro112_reservation_trial(base));
-#ifdef SRVROS_PRO112_FLIP
+#if defined(SRVROS_PRO112_FLIP) && !defined(SRVROS_PRO112_MOTION)
     /* Independently address every pixel through the forward X tile formula. */
     for (unsigned y=0;y<1800;y++) for (unsigned x=0;x<2944;x++) {
         unsigned off=(y&~7u)*2944+(x&~127u)*8+(y&7)*128+(x&127);
@@ -158,6 +158,34 @@ static void test_display_reservation(void) {
     data[1]^=1;
     assert(pro112_pin_flush(base,desktop_ticket.generation));
     assert(!pro112_pin_flush(base,desktop_ticket.generation));
+#ifdef SRVROS_PRO112_MOTION
+    uint64_t ticket=desktop_ticket.generation;
+    assert(!pro112_motion_draw(base,ticket+1,0,0) && !pro112_motion_draw(base,ticket,1,1));
+    mapping_failure=1;
+    assert(!pro112_motion_draw(base,ticket,0,0));
+    mapping_failure=0;
+    for (unsigned n=0;n<300;n++) {
+        assert(!pro112_motion_draw(base,ticket,n,1-n%2));
+        assert(pro112_motion_draw(base,ticket,n,n%2));
+        assert(!pro112_motion_draw(base,ticket,n,n%2));
+        /* Independent forward X-tile walk across both surfaces, including
+         * previous bar locations, turnarounds and invisible padding. */
+        for (unsigned b=0;b<2;b++) {
+            unsigned frame=b==n%2 ? n : n-1;
+            unsigned phase=frame%150;
+            unsigned left=176+32*(phase>75 ? 150-phase : phase);
+            for (unsigned y=96;y<1704;y+=107) for (unsigned x=0;x<2944;x+=2) {
+                unsigned off=(y&~7u)*2944+(x&~127u)*8+(y&7)*128+(x&127);
+                unsigned dx=x-left;
+                uint32_t want=x>=2880 ? 0 : x<16 || x>=2864 ? 0xffffff :
+                    frame>=300 || dx>=128 ? 0x071629 : dx<16 || dx>=112 ? 0xffffff : 0xff741c;
+                assert(data[b*M112_WORDS+off/2]==want*0x100000001ull);
+            }
+        }
+    }
+    assert(!pro112_motion_draw(base,ticket,300,0) && pattern_compare(data,false)==PATTERN_WORDS);
+    assert(pattern_fixture[0]==guard && pattern_fixture[PATTERN_WORDS+1]==guard);
+#endif
     assert(pro112_hold_finish(false) && pro112_hold_finish(false));
     assert(free_count==before-DISPLAY_FRAMES && display_intact() && finished112);
     reject_display_free(base,1);

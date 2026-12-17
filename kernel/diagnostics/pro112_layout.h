@@ -2,8 +2,11 @@
 #if defined(SRVROS_PRO112_PAIR) && (defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_FLIP) || defined(SRVROS_PRO112_PARK_ONCE))
 #error "RAM-only pair cannot enable device stores"
 #endif
-#if defined(SRVROS_PRO112_DUAL) && (!defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_FLIP))
+#if defined(SRVROS_PRO112_DUAL) && (!defined(SRVROS_PRO112_REHEARSE) || (defined(SRVROS_PRO112_FLIP) && !defined(SRVROS_PRO112_MOTION)))
 #error "Dual binding requires the off-screen transaction"
+#endif
+#if defined(SRVROS_PRO112_MOTION) && (!defined(SRVROS_PRO112_DUAL) || !defined(SRVROS_PRO112_FLIP))
+#error "Motion needs two slots and guarded primary flips"
 #endif
 /* Backing is packed in physical RAM. In the GGTT each surface starts on
  * a new 1024-PTE boundary with room for the primary plane prefetch. */

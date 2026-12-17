@@ -6,7 +6,18 @@ enum { PATTERN_WORDS=DISPLAY_FRAMES*(PMM_FRAME_SIZE/8) };
 _Static_assert(PATTERN_WORDS*8==FRAME112_COUNT*11776*1800,"full pitched Retina span");
 static bool pattern_written, shadow_mode;
 
-#ifdef SRVROS_PRO112_FLIP
+#ifdef SRVROS_PRO112_MOTION
+#include "pro112_motion.h"
+_Static_assert(PATTERN_WORDS==2*M112_WORDS,"two packed X-tiled surfaces");
+static unsigned motion_draws112;
+static uint64_t pattern_word(unsigned i) {
+    unsigned slot=i/M112_WORDS;
+    i%=M112_WORDS;
+    unsigned tile=i/512,x=(tile%23)*128+(i%64)*2,y=(tile/23)*8+(i/64)%8;
+    unsigned n=motion_draws112<=slot ? M112_N : motion_draws112-1-((motion_draws112-1-slot)&1);
+    return m112_pixel(x,y,n)*0x100000001ull;
+}
+#elif defined(SRVROS_PRO112_FLIP)
 #include "pro112_card.h"
 #define pattern_word card_word112
 #else
@@ -39,6 +50,9 @@ static unsigned pattern_compare(const volatile uint64_t *data,bool zero) {
 }
 static void pattern_start(uint64_t base) {
     shadow_mode=false;
+#ifdef SRVROS_PRO112_MOTION
+    motion_draws112=0;
+#endif
     pattern_written=pattern_mapping(base);
     unsigned checked=0;
     if (pattern_written) {

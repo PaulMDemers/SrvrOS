@@ -1410,6 +1410,21 @@ Keep the off-screen and single-card builds separate. Exercise failures
 and qualify both VM cases before testing only the internal panel.
 No compositor integration or change to normal desktop builds.
 
+Build `make build/pro112-motion/srvros.elf test-pro112-motion` and
+qualify `SRVROS_PRO112_MOTION=1 tools/trial qualify retina --uuid 0e535900`.
+The `srvros.pro112-motion=once` image uses read-only VT-d sampling.
+Expect two round trips in about five seconds, with a straight orange
+bar, white edges and a navy background. Watch for horizontal splits,
+trails or pauses. Photograph a halt or stuck image and power off
+without retry. Automatic USB save and return, no desktop.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Require 301 latches,
+302 coverage checks, 31 retired mappings and confirmed return to
+firmware for at least three frames. Record missed refreshes separately
+from operator observations. A shortened animation can restore early
+after seven seconds but fails full replay. The wake bound is eight
+seconds. Both RAM buffers remain pinned until reset.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
