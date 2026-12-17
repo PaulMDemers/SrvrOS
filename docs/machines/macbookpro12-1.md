@@ -2944,3 +2944,27 @@ Each run bit corresponds to one stream. A nonzero base can survive a
 stopped engine. Clear run bits cannot establish retirement of earlier
 writes. The new observer supplies no ownership or retirement grant.
 Physical validation pending.
+
+#### Native display audio DMA observation on `3437356d7ffd311d`
+
+Session `000662ce63a2b435-00` from `c75a0b750` passed all three log
+checks. GT wake released after 107342 µs and all 16 views were removed.
+The HDAU census began 548 µs after release. Two matching passes took
+3910 µs total, with 58 reads and one temporary read-only page removed.
+
+GCAP was 0x3001, GCTL 1 and INTCTL 0. CORB, RIRB and position buffer
+bases and DMA enables were zero. All three output streams had control
+0x040000 with RUN clear and zero CBL, LVI and BDL base. No inherited
+buffer address was visible. The observer followed no addresses and
+issued no writes. PCI command remained 6 across the three route
+samples, with no sampled firmware change. PCI bus mastering remains
+enabled. These observations cannot prove earlier transfers drained or
+exclude firmware restarting the controller.
+
+Eight other bus-master-enabled functions outside the PCI bridge list
+still lack engine samples. Shared VT-d translation remained off.
+All five BCS samples were disabled and empty with the software block
+held. Enabled BCS under that block remains unverified. Native retirement,
+invalidation and mapping writes remained blocked. SSD engines were
+running at both samples, pins held, Wi-Fi stayed fenced and desktop
+cleanup, Ubuntu return and recovery verification passed.
