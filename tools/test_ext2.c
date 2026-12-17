@@ -46,8 +46,12 @@ int main(int argc,char **argv) {
     assert(!fs_mount_request(ext3?"ext2":"ext3","/vol",&d));
     if(ext4) {
         assert(!fs_mount_request("ext2","/vol",&d));
-        assert(!driver->write && !driver->rename && !driver->replace);
-        assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+        assert(driver->write && driver->rename && driver->replace);
+        uint8_t compat;
+        assert(pread(fd,&compat,1,1024+92)==1);
+        bool writable=(compat&4) && !links;
+        assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE)==writable);
+        if(writable) assert(fs_is_writable("/vol") && fs_unmount("/vol"));
         retired(&d,base);
     }
     if(ext3) {

@@ -1,4 +1,4 @@
-/* Classic big-endian JBD v2, 32-bit tags and optional revoke
+/* Big-endian JBD v2, optional wide ext4 tags and revoke
  * records. Never reuse journal space until checkpoint is durable. */
 #define JBD_MAGIC 0xc03b3998u
 #define JBD_ESCAPE 1u
@@ -40,6 +40,8 @@ static bool jbd_crc_field(uint8_t *p,unsigned n,unsigned off,uint32_t seed,bool 
 static bool jbd_features(struct volume *v,uint8_t *p) {
     unsigned compat=be32(p+36),incompat=be32(p+40);
     unsigned modern=incompat&0x18;
+    v->wide_tags=v->ext4 && (incompat&2);
+    if(v->wide_tags) incompat&=~2u;
     if((compat&~1u) || (incompat&~0x19u) || modern==0x18 || (compat && modern)) return false;
     v->csum_version=modern==16?3:modern==8?2:compat;
     v->csum_seed=jbd_crc32c(~0u,v->uuid,16);
@@ -47,7 +49,7 @@ static bool jbd_features(struct volume *v,uint8_t *p) {
     return p[80]==4 && jbd_crc_field(p,1024,252,~0u,false);
 }
 static unsigned jbd_tag_size(struct volume *v) {
-    return v->csum_version==3?16:v->csum_version==2?10:8;
+    return v->csum_version==3?16:(v->csum_version==2?10u:8u)+(v->wide_tags?4u:0u);
 }
 static unsigned jbd_end(struct volume *v) {
     return v->unit-(v->csum_version>=2?4:0);
@@ -82,7 +84,18 @@ static bool jbd_tail(struct volume *v,unsigned start) {
     if(v->csum_version>=2) jbd_crc_field(p,1024,252,~0u,true);
     return jbd_write(v,0,p) && barrier(v);
 }
+static void jbd_super(struct volume *v,uint8_t *s,bool set) {
+    if(set) s[96]|=EXT_RECOVER;
+    else s[96]&=~EXT_RECOVER;
+    if(v->metadata_csum) put32(s+1020,jbd_crc32c(~0u,s,1020));
+}
 static bool recovery_flag(struct volume *v,bool set) {
+    if(v->ext4) {
+        uint8_t *s=v->log->scratch;
+        if(!v->writable || !transport(v) || !block_read(v->device,1024,s,1024)) return false;
+        jbd_super(v,s,set);
+        return block_write(v->device,1024,s,1024) && barrier(v);
+    }
     uint8_t flags=(v->types?2:0)|(set?EXT_RECOVER:0);
     return v->writable && transport(v) &&
         block_write(v->device,1024+96,&flags,1) && barrier(v);
@@ -91,7 +104,7 @@ static bool jbd_checkpoint(struct volume *v) {
     struct ext_log *j=v->log;
     for(unsigned i=0;i<j->count;i++) {
         struct log_page *p=j->pages+i;
-        if(p->home==v->first) p->new[1024%v->unit+96]|=EXT_RECOVER;
+        if(p->home==v->first) jbd_super(v,p->new+1024%v->unit,true);
         if(!payload(v,p->home,p->new)) return false;
     }
     if(!barrier(v)) return false;
@@ -145,7 +158,7 @@ static bool jbd_commit(struct volume *v,bool staging) {
             if(!p->dirty) continue;
             dirty--;
             unsigned flags=off==12?0:JBD_SAME_UUID;
-            if(p->home==v->first) p->new[1024%v->unit+96]|=EXT_RECOVER;
+            if(p->home==v->first) jbd_super(v,p->new+1024%v->unit,true);
             if(be32(p->new)==JBD_MAGIC) {
                 flags|=JBD_ESCAPE;
                 big32(p->new,0);
@@ -186,8 +199,9 @@ static bool jbd_commit(struct volume *v,bool staging) {
     }
     if(j->revoked_count) {
         jbd_header(v,buf,5);
-        big32(buf+12,16+4*j->revoked_count);
-        for(unsigned k=0;k<j->revoked_count;k++) big32(buf+16+4*k,j->revoked[k]);
+        unsigned width=v->wide_tags?8:4;
+        big32(buf+12,16+width*j->revoked_count);
+        for(unsigned k=0;k<j->revoked_count;k++) big32(buf+12+width*(k+1),j->revoked[k]);
         jbd_control_crc(v,buf,true);
         if(!jbd_write(v,pos++,buf)) return false;
         j->revoked_count=0;
@@ -209,7 +223,7 @@ static bool jbd_commit(struct volume *v,bool staging) {
     } else jbd_control_crc(v,buf,true);
     if(!jbd_write(v,pos,buf) || !barrier(v)) return false;
     v->cursor=pos+1;v->outstanding++;v->sequence++;
-    if(!staging && v->revokes && v->outstanding<8 && j->count<JBD_BATCH) return true;
+    if(!v->ext4 && !staging && v->revokes && v->outstanding<8 && j->count<JBD_BATCH) return true;
     return jbd_checkpoint(v);
 }
 
@@ -242,9 +256,9 @@ static bool jbd_tags(struct volume *v,struct jbd_scan_state *s,const uint8_t *de
         struct jbd_target *t=jbd_target(v,s,be32(desc+off));
         unsigned flags=be32(desc+off+4);
         unsigned expected=0;
-        if(tag==10) { expected=flags>>16;flags&=0xffff; }
+        if(v->csum_version==2) { expected=flags>>16;flags&=0xffff; }
+        if((v->wide_tags || tag==16) && be32(desc+off+8)) return false;
         if(tag==16) {
-            if(be32(desc+off+8)) return false;
             expected=be32(desc+off+12);
         }
         if(!t || t->staged || (flags&~(JBD_ESCAPE|JBD_SAME_UUID|JBD_LAST)) ||
@@ -257,7 +271,7 @@ static bool jbd_tags(struct volume *v,struct jbd_scan_state *s,const uint8_t *de
             if(v->csum_version==1) s->sum=jbd_crc32(s->sum,image,v->unit);
             else {
                 unsigned crc=jbd_image_crc(v,desc,image);
-                if((tag==10?crc&0xffff:crc)!=expected) return false;
+                if((v->csum_version==2?crc&0xffff:crc)!=expected) return false;
             }
             t->staged_crc=jbd_crc32c(~0u,image,v->unit);
         }
@@ -286,9 +300,11 @@ static bool jbd_tags(struct volume *v,struct jbd_scan_state *s,const uint8_t *de
 }
 static bool jbd_revokes(struct volume *v,struct jbd_scan_state *s,const uint8_t *buf) {
     unsigned end=be32(buf+12);
-    if(!v->revokes || end<16 || end>jbd_end(v) || end%4) return false;
-    for(unsigned k=16;k<end;k+=4) {
-        struct jbd_target *t=jbd_target(v,s,be32(buf+k));
+    unsigned width=v->wide_tags?8:4;
+    if(!v->revokes || end<16 || end>jbd_end(v) || end%width) return false;
+    for(unsigned k=16;k<end;k+=width) {
+        if(v->wide_tags && be32(buf+k)) return false;
+        struct jbd_target *t=jbd_target(v,s,be32(buf+k+width-4));
         if(!t) return false;
         t->revoke=true;
     }
@@ -375,6 +391,15 @@ static bool jbd_scan(struct volume *v,unsigned start) {
         if(!block_read(v->device,(uint64_t)p->home*v->unit,p->old,v->unit)) return false;
         for(unsigned k=0;k<v->unit;k++) {
             if(p->new[k]==p->old[k]) continue;
+            if(v->ext4) {
+                unsigned off=k-1024%v->unit;
+                if(p->home==v->first && !mutable_super(off) &&
+                   !(v->metadata_csum && off>=1020 && off<1024)) return false;
+                unsigned stride=v->wide?64:32,d=k%stride;
+                if(p->home>v->first && p->home-v->first<=(v->groups*stride+v->unit-1)/v->unit &&
+                   !((d>=12 && d<=18) || (d>=24 && d<32) || (d>=56 && d<60))) return false;
+                continue;
+            }
             if(p->home==v->first && !mutable_super(k-1024%v->unit)) return false;
             if(p->home>v->first && p->home-v->first<=(v->groups*32+v->unit-1)/v->unit &&
                (k%32<12 || k%32>=18)) return false;

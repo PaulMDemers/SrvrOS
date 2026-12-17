@@ -1,5 +1,4 @@
-/* Clean extent-based ext4. Build the same immutable maps as classic ext,
- * without opening either recovery path. All addresses must fit 32 bits. */
+/* Extent-based ext4. All addresses must fit 32 bits. */
 #define EXT4_EXTENTS 0x80000u
 #define EXT4_INODE_UNINIT 1u
 #define EXT4_BLOCK_UNINIT 2u
@@ -59,6 +58,13 @@ static bool ext4_groups(struct volume *v,unsigned reserved) {
         if(n>v->bpg) n=v->bpg;
         if((!g->uninit && ext4_free_bits(g->blocks,n)!=g->free) ||
            ext4_free_bits(g->inodes,v->ipg)!=g->unused) return false;
+        if(v->writable) {
+            g->allocated=kmalloc(v->unit);
+            if(!g->allocated) return false;
+            for(unsigned k=0;k<v->unit;k++) g->allocated[k]=g->blocks[k];
+            if(flags&EXT4_INODE_UNINIT)
+                for(unsigned k=v->ipg/8;k<v->unit;k++) g->inodes[k]=255;
+        }
         if(!i || power(i,3) || power(i,5) || power(i,7)) {
             if(backups>n) return false;
             for(unsigned k=0;k<backups;k++) if(!take(g->blocks,k)) return false;
@@ -78,6 +84,10 @@ static bool ext4_groups(struct volume *v,unsigned reserved) {
         unsigned n=v->blocks-v->first-i*v->bpg;
         if(n>v->bpg) n=v->bpg;
         if(n-ext4_free_bits(g->blocks,n)!=g->free) return false;
+        /* Only structural claims have been consumed. Invert those bits
+         * to materialize an uninitialized allocation map, keeping padding set. */
+        if(v->writable) for(unsigned k=0;k<n;k++)
+            if(bit(g->blocks,k)) take(g->allocated,k);
         zero(g->blocks,v->unit);
     }
     return true;
@@ -85,16 +95,30 @@ static bool ext4_groups(struct volume *v,unsigned reserved) {
 static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume *v) {
     uint8_t s[1024];
     if(block_device_size(dev)<2048) return FS_NO_MATCH;
-    if(!block_read(dev,1024,s,sizeof s)) return FS_PROBE_ERROR;
+    if(!(v && v->pending?meta_read(v,1024,s,sizeof s):block_read(dev,1024,s,sizeof s))) return FS_PROBE_ERROR;
     unsigned compat=le32(s+92),incompat=le32(s+96),ro=le32(s+100);
     /* filetype + extents distinguish this from the classic drivers.
-     * Require sparse_super. Reject RECOVER, orphan_present and bigalloc. */
+     * Require sparse_super. Replay requires explicit write admission. */
     if(le16(s+56)!=0xef53 || le32(s+76)!=1 || le32(s+72) || le16(s+58)!=1 ||
        le32(s+84)!=11 || le16(s+90) || le32(s+232) || (compat&~0x103cu) ||
-       (incompat&0x42)!=0x42 || (incompat&~0x22c2u) || !(ro&1) || (ro&~0x46bu))
+       (incompat&0x42)!=0x42 || (incompat&~0x22c6u) || !(ro&1) || (ro&~0x46bu))
         return FS_NO_MATCH;
     bool csum=ro&0x400,wide=incompat&128;
-    if((csum && (s[373]!=1 || jbd_crc32c(~0u,s,1020)!=le32(s+1020))) ||
+    bool writable=v && v->writable,dirty=incompat&EXT_RECOVER;
+    if((dirty && !writable) || (writable && (!(compat&4) || !transport(v) ||
+       (le32(s+256)&0x60)==0x20))) return FS_NO_MATCH;
+    /* The flag and checksum occupy different sectors. Accept a torn flag
+     * update only when the opposite bit explains the exact CRC, or a
+     * committed superblock replaces a torn checkpoint during the second pass. */
+    if(csum && jbd_crc32c(~0u,s,1020)!=le32(s+1020)) {
+        if(!writable) return FS_NO_MATCH;
+        s[96]^=EXT_RECOVER;
+        bool flag_only=jbd_crc32c(~0u,s,1020)==le32(s+1020);
+        s[96]^=EXT_RECOVER;
+        if((!flag_only && (!dirty || v->pending)) || (v->pending && log_lookup(v,v->first))) return FS_NO_MATCH;
+        dirty=true;
+    }
+    if((csum && s[373]!=1) ||
        (!csum && (incompat&0x2000)) || le32(s+336) || le32(s+340) || le32(s+344) ||
        (wide?le16(s+254)!=64:(le16(s+254) && le16(s+254)!=32))) return FS_NO_MATCH;
     unsigned shift=le32(s+24),blocks=le32(s+4),first=le32(s+20);
@@ -109,6 +133,8 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
         return FS_NO_MATCH;
     for(unsigned k=208;k<224;k++) if(s[k]) return FS_NO_MATCH;
     if(!v) return FS_MATCH;
+    if(writable && (dev->block_size<512 || unit%dev->block_size)) return FS_NO_MATCH;
+    v->recover=dirty && !v->pending;
     v->unit=unit;v->first=first;v->blocks=blocks;v->groups=groups;v->types=true;
     v->bpg=bpg;v->ipg=ipg;v->isize=isize;v->inodes=le32(s);
     v->free=le32(s+12);v->unused=le32(s+16);
@@ -117,6 +143,15 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     v->orphan=(compat&4096)?le32(s+640):0;
     for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
     v->ext4_seed=(incompat&0x2000)?le32(s+624):jbd_crc32c(~0u,v->uuid,16);
+    if(v->recover) {
+        /* Checkpoint may have updated only some of the free counts and
+         * bitmaps. Read the journal via the fixed first inode table only. */
+        uint8_t d[64];
+        v->group=kcalloc(groups,sizeof(*v->group));
+        if(!v->group || !meta_read(v,(uint64_t)(first+1)*unit,d,wide?64:32)) return FS_NO_MATCH;
+        v->group[0].table=le32(d+8);
+        return v->group[0].table && v->group[0].table<blocks?FS_MATCH:FS_NO_MATCH;
+    }
     return ext4_groups(v,v->resize?le16(s+206):0)?FS_MATCH:FS_NO_MATCH;
 }
 static enum fs_probe_result probe_ext4(struct block_device *dev) {
@@ -125,7 +160,7 @@ static enum fs_probe_result probe_ext4(struct block_device *dev) {
 static bool ext4_raw(struct volume *v,unsigned ino,uint8_t *raw,unsigned *seed) {
     unsigned index=(ino-1)%v->ipg;
     struct group *g=v->group+(ino-1)/v->ipg;
-    if(!bit(g->inodes,index) ||
+    if((!v->recover && !bit(g->inodes,index)) ||
        !meta_read(v,(uint64_t)g->table*v->unit+index*v->isize,raw,v->isize)) return false;
     *seed=jbd_crc32c(ext4_number_crc(v->ext4_seed,ino),raw+100,4);
     if(!v->metadata_csum) return true;
@@ -168,7 +203,7 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
         } else {
             unsigned b=le32(e+8),len=le16(e+4);
             bool unwritten=len>32768;
-            if(unwritten) len-=32768;
+            if(unwritten) { len-=32768;f->protected=true; }
             if(!len || len>high-logical || le16(e+6) || b>=v->blocks || len>v->blocks-b)
                 return false;
             for(unsigned k=0;k<len;k++) {
@@ -201,6 +236,8 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden) {
     unsigned slots=count+(link?(size+4)/4:0);
     if(count>MAP_LIMIT-v->mapped || !(f=new_map(v,slots,dir))) goto done;
     f->indexed=flags&0x1000;
+    /* Do not retire an incomplete allocation map or edit HTree records. */
+    f->protected=f->indexed || (flags&0x4030) || (!fast && le16(raw+46));
     f->seed=seed;f->number=ino;f->directory=dir;f->count=count;
     f->size=size;f->links=links;f->refs=dir?2:1;
     if((!fast && !ext4_tree(v,f,raw+40,le16(raw+46),0,count,true,&used)) ||
@@ -227,17 +264,6 @@ done:
 static bool ext4_hidden(struct volume *v,uint8_t *buf) {
     unsigned seed;
     if(v->resize && (!ext4_raw(v,7,buf,&seed) || !claim(v,le32(buf+92)))) return false;
-    if(v->has_journal) {
-        struct inode *j=ext4_inode(v,8,true);
-        if(!j) return false;
-        bool ok=j->count>=1024 && read_block(v,j->map[0],buf) && be32(buf)==JBD_MAGIC &&
-            be32(buf+4)==4 && be32(buf+12)==v->unit && be32(buf+16)==j->count &&
-            be32(buf+20)==1 && !be32(buf+28) && !be32(buf+32) && !be32(buf+44) &&
-            be32(buf+64)==1 && jbd_features(v,buf);
-        for(unsigned i=0;ok && i<16;i++) ok=buf[48+i]==v->uuid[i];
-        kfree(j);
-        if(!ok) return false;
-    }
     if(!v->orphan) return true;
     struct inode *f=ext4_inode(v,v->orphan,true);
     if(!f) return false;

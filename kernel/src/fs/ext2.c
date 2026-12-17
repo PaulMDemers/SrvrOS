@@ -49,7 +49,7 @@ struct volume {
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned ext4_seed,orphan;
     uint8_t uuid[16];
-    bool recover,revokes,journal_data;
+    bool recover,revokes,journal_data,wide_tags;
     unsigned csum_version,csum_seed;
     unsigned sequence,outstanding,cursor;
     struct inode *journal;
@@ -62,6 +62,7 @@ struct volume {
     struct entry *head,*tail;
     char path[sizeof(((struct fs_info *)0)->mountpoint)];
 };
+static bool uses_jbd(const struct volume *v) { return v->ext3 || v->ext4; }
 static struct volume mounts[SRV_MOUNT_VOLUME_MAX];
 
 static uint32_t le16(const uint8_t *p) { return p[0] | ((uint32_t)p[1]<<8); }
@@ -85,6 +86,9 @@ static bool take(uint8_t *map,unsigned i) {
 }
 static bool claim(struct volume *v,unsigned b) {
     if(!b || b<v->first || b>=v->blocks) return false;
+    /* Bootstrap reads only the hidden journal. The complete overlay walk
+     * must independently prove ownership before any checkpoint. */
+    if(v->ext4 && v->recover && !v->pending) return true;
     unsigned i=b-v->first;
     return take(v->group[i/v->bpg].blocks,i%v->bpg);
 }
@@ -221,7 +225,7 @@ static struct inode *new_map(struct volume *v,unsigned count,bool dir) {
 #include "ext4_read.inc"
 
 static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
-    if(v->ext4) return ext4_inode(v,number,false);
+    if(v->ext4) return ext4_inode(v,number,journal);
     if(!number || number>v->inodes || (!journal && number!=2 && number<11)) return NULL;
     unsigned i=(number-1)%v->ipg;
     struct group *g=v->group+(number-1)/v->ipg;
@@ -263,7 +267,7 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
 static bool open_jbd(struct volume *v,uint8_t *buf) {
     struct inode *j=load_inode(v,8,true);
     if(!j) return false;
-    bool ok=true;
+    bool ok=!v->ext4 || j->count>=1024;
     for(unsigned i=0;i<j->count;i++) if(!j->map[i]) ok=false;
     if(v->pending) {
         ok=ok && j->count==v->journal->count;
@@ -431,8 +435,8 @@ static bool publish(struct volume *v) {
     }
     if(!vfs_reserve_nodes(v->nodes)) return false;
     if(v->pending) {
-        if(v->writable && !(v->ext3?jbd_checkpoint(v):journal_apply(v))) return false;
-        console_printf("%s: %s journal=%s\n",v->ext3?"ext3":"ext2",v->path,v->writable?"replayed":"pending-read-only");
+        if(v->writable && !(uses_jbd(v)?jbd_checkpoint(v):journal_apply(v))) return false;
+        console_printf("%s: %s journal=%s\n",v->ext4?"ext4":v->ext3?"ext3":"ext2",v->path,v->writable?"replayed":"pending-read-only");
     }
     for(struct entry *e=v->head;e;e=e->next)
         if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
@@ -448,7 +452,6 @@ static bool publish(struct volume *v) {
 }
 static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,unsigned kind) {
     bool ext3=kind==SRV_MOUNT_EXT3,ext4=kind==SRV_MOUNT_EXT4;
-    if(ext4 && policy==FS_REQUIRE_WRITE) return false;
     if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
         return false;
     struct fs_scope scope;
@@ -462,16 +465,21 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
         v->claim=block_claim_mount(d);
         uint8_t *buf=kmalloc(4096);
         ok=v->claim && buf;
-        if(ok && ext4) ok=ext4_geometry(d,v)==FS_MATCH && ext4_hidden(v,buf);
+        if(ok && ext4) {
+            ok=ext4_geometry(d,v)==FS_MATCH && (!v->has_journal || open_jbd(v,buf));
+        }
         else if(ok) ok=geometry(d,v,buf,ext3)==FS_MATCH && (!ext3 || open_jbd(v,buf));
         if(ok && v->recover) {
             free_groups(v);v->mapped=0;v->pending=true;
-            ok=geometry(d,v,buf,true)==FS_MATCH && open_jbd(v,buf);
+            ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,true))==FS_MATCH && open_jbd(v,buf);
         }
+        if(ok && ext4) ok=ext4_hidden(v,buf);
         if(ok) ok=walk(v,buf);
+        /* Final-link mutation semantics are not shared by all callers. */
+        if(ok && ext4 && v->writable && v->has_links) ok=false;
         if(ok && (ext4 || v->writable || v->pending)) ok=validate_ownership(v);
-        if(ok && v->pending && ext3) ok=checked_log(v);
-        if(ok && v->pending && !ext3) {
+        if(ok && v->pending && uses_jbd(v)) ok=checked_log(v);
+        if(ok && v->pending && !uses_jbd(v)) {
             struct volume old={.device=d,.log=v->log,.pending=true,.before=true};
             copy(old.path,path);
             ok=checked_log(v) && geometry(d,&old,buf,false)==FS_MATCH && walk(&old,buf) &&
@@ -556,5 +564,7 @@ const struct fs_driver ext3_driver={
 
 const struct fs_driver ext4_driver={
     .name="ext4",.filesystem=SRV_MOUNT_EXT4,.slots=SRV_MOUNT_VOLUME_MAX,
-    .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic
+    .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic,
+    .write=write_ext2,.mkdir=mkdir_ext2,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
+    .replace=replace_ext2,.replace_empty_directory=true
 };
