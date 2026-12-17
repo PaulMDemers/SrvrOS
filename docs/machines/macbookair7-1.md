@@ -3809,3 +3809,13 @@ The workload retained periodic timing and cannot establish power savings.
 Both archives replayed identically. All 266 prior files were unchanged.
 Offline inspection passed for 373 files and 727 clusters. The service
 cleared the used request and verified Ubuntu default and recovery.
+
+#### Repeated idle suppression objective
+
+Continue #640 from 5a2991a9d, unchanged pins, inspected main bc3ecb7f0.
+Keep #652 scheduler overlap confined to Air7,1 diagnostic hooks. Use
+four recovery windows with periodic timing bracketing two guarded
+suppression windows. Measure physical timer interrupts, HLT wakeups,
+logical ticks and package energy. Require fresh RTC backup, verified
+startup pair, no earlier deadlines, actual expiry and periodic readback.
+Keep ordinary kernels and the workload unchanged.
