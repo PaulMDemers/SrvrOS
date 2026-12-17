@@ -162,7 +162,7 @@ static void wake_test112(void) {
 #endif
 #ifdef SRVROS_PRO112_LIVE
         if (fail==FIRST_REFUSAL || fail==NO_BEGIN || fail==CLIENT_EXIT || fail==DRAW_STOP || fail==EARLY) {
-            unsigned expected=fail==CLIENT_EXIT ? 10 : fail==DRAW_STOP ? 152 : fail==EARLY ? 2 : 0;
+            unsigned expected=fail==CLIENT_EXIT ? 91 : fail==DRAW_STOP ? 152 : fail==EARLY ? 2 : 0;
             assert(clean && live112.retired && fp112.arms==expected && fp112.latches==expected);
             assert(!test_live && !test_surf && rh112.done && posts==2 && !plane_rw);
             assert(!memcmp(live_table,entries112,sizeof(live_table)));

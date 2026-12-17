@@ -39,3 +39,19 @@ class Broker(unittest.TestCase):
         for key in ('ready','submitted','checkpoints','returned','compared','retired','uncertain','live=1'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify(log.replace(key,'invalid'), live=True)
+
+    def test_involuntary_exit(self):
+        log = """deskd: gfx-present begin
+deskd: ready; independent clients, sealed surfaces
+run: pid=1 exited status=137
+pro112-broker: v=1 vm=1 prepared=1 excluded=1 pid=1 begins=1 damage=911 frames=90 tiles=11330 audits=5 ends=1 fault=0
+pro112-forced: frame=90 signal=1 cleanup=1 automatic=1 idle=1
+pro112-repeat: frames=0
+pro112-broker-end: exited=0 status=137 clean=1 stale_denied=1 staging_free=1 freed=1 live=0
+"""
+        self.assertTrue(verify(log,vm=True,forced=True)['automatic'])
+        for key in ('signal=1','frame=90','cleanup=1','automatic=1','idle=1','status=137','freed=1','ends=1'):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify(log.replace(key,'invalid'), vm=True,forced=True)
+        with self.assertRaises(ValueError):
+            verify('deskd: gfx-present end\n'+log,vm=True,forced=True)

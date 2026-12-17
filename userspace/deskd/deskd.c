@@ -3113,14 +3113,15 @@ int main(int argc,char **argv) {
     int pro_ram=argc==2 && !strcmp(argv[1],"--pro112-broker-ram");
     int air_ram=pro_ram || (pro_live && !strcmp(argv[1],"--pro112-live-ram")) || (argc==2 && (!strcmp(argv[1],"--air61-sustained-ram") || !strcmp(argv[1],"--air61-window-ram") || !strcmp(argv[1],"--air61-drag-ram")));
     int air_window=air_drag || air_ram || (argc==2 && !strcmp(argv[1],"--air61-window"));
-    int air_sweep=air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
+    int pro_forced=argc==2 && !strcmp(argv[1],"--pro112-forced");
+    int air_sweep=pro_forced || air_window || (argc==2 && !strcmp(argv[1],"--air61-sweep"));
     uint64_t air_start=air_window?(uint64_t)srv_monotonic_us():0;
     unsigned air_moves=0,air_releases=0,air_prompt_frame=0,air_release_frame=0;
     uint64_t air_visible=0,air_first=0,air_last=0,air_gap=0,air_gap_end=0;
     unsigned air_auto=0,air_slow=0;
     int air_step=6;
     if((air_sweep || air_home) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) ||
-       ((pro_ram || pro_live) ? (info.width!=2880 || info.height!=1800 || scale!=2) :
+       ((pro_ram || pro_live || pro_forced) ? (info.width!=2880 || info.height!=1800 || scale!=2) :
                   (info.width!=1366 || info.height!=768 || scale!=1))))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");

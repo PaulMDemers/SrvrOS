@@ -52,7 +52,7 @@ def qualification(path):
     volume = host.volume_id(receipt["workspace_uuid"])
     require(boot.RELEASE_RE.fullmatch(release) and manifest["release"] == release and
             manifest["config_version"] in {f"ram-usb-v1-retina{profile}-desktop-{volume}"
-                                           for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair", "-pro112-dual", "-pro112-motion", "-pro112-startup", "-pro112-immediate", "-pro112-composite", "-pro112-broker", "-pro112-present", "-pro112-live")}, "Wrong recipe, volume or release")
+                                           for profile in ("", "-pro112-series", "-pro112-sample", "-pro112-wake", "-pro112-park", "-pro112-rehearse", "-pro112-flip", "-pro112-pair", "-pro112-dual", "-pro112-motion", "-pro112-startup", "-pro112-immediate", "-pro112-composite", "-pro112-broker", "-pro112-present", "-pro112-live", "-pro112-forced")}, "Wrong recipe, volume or release")
     require(set(manifest["sha256"]) == set(boot.FILES) and
             all(re.fullmatch(r"[0-9a-f]{64}", h) for h in manifest["sha256"].values()), "Invalid payload hashes")
     inputs = {k: v for k, v in manifest["sha256"].items() if not k.endswith("limine.conf")}
@@ -60,13 +60,13 @@ def qualification(path):
     for case in CASES:
         result = json.loads((path.parent / case / RESULT).read_bytes())
         validate_vm(case, result, staged)
-        if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-")):
+        if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-")):
             # Reconstruct the extra proof from the raw VM log. The generic
             # smoke result has only desktop and workspace fields.
             from pro112_broker import verify
             serial = path.parent / case / RESULT.with_name("hardware-grub-serial.log")
             require("broker" not in result, "Unexpected inline broker proof")
-            result["broker"] = verify(serial.read_text(errors="replace"), vm=True, live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
+            result["broker"] = verify(serial.read_text(errors="replace"), vm=True, forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
         require(result == receipt["cases"][case], f"Saved {case} VM result disagrees with qualification")
     serial = path.parent / "present/build/review/hardware-grub-serial.log"
     with serial.open("rb") as stream:

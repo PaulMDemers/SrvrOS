@@ -25,6 +25,9 @@ static struct {
     bool vm,active,stage_free,fault,prepared,exited,clean,excluded,stale,freed;
 } broker112;
 
+#ifdef SRVROS_PRO112_FORCED
+#include "pro112_forced.inc"
+#endif
 enum { B112_STAGE_PAGES=(B112_W*B112_H*4+4095)/4096 };
 static bool b112_tags(uint64_t pa,unsigned pages,enum pmm_frame_tag tag) {
     for (unsigned j=0;j<pages;j+=4096)
@@ -100,6 +103,9 @@ static bool b112_end(void) {
 #ifdef SRVROS_PRO112_LIVE
     if (!broker112.vm && !live112_end(broker112.fb.address,broker112.frames,broker112.fault)) return false;
 #endif
+#ifdef SRVROS_PRO112_FORCED
+    forced112.automatic=forced112.in_cleanup && forced112.sent && broker112.frames==90;
+#endif
     broker112.active=false;
     broker112.ends++;
     return true;
@@ -122,6 +128,11 @@ static void broker112_report(void) {
         (uint64_t)broker112.vm,(uint64_t)broker112.prepared,(uint64_t)broker112.excluded,broker112.pid,
         broker112.begins,broker112.damages,broker112.frames,broker112.copied,broker112.audits,broker112.ends,(uint64_t)broker112.fault);
 #ifdef SRVROS_PRO112_LIVE
+#ifdef SRVROS_PRO112_FORCED
+    console_printf("pro112-forced: frame=%u signal=%u cleanup=%u automatic=%u idle=%u\n",
+        (uint64_t)forced112.frame,(uint64_t)forced112.sent,(uint64_t)forced112.cleanup,
+        (uint64_t)forced112.automatic,(uint64_t)forced112.idle);
+#endif
     console_printf("pro112-repeat: frames=%u\n",(uint64_t)repeats112);
     console_printf("pro112-broker-end: exited=%u status=%u clean=%u stale_denied=%u staging_free=%u freed=%u live=%u\n",
         (uint64_t)broker112.exited,(uint64_t)broker112.status,(uint64_t)broker112.clean,(uint64_t)broker112.stale,
@@ -162,7 +173,9 @@ static void broker112_run(void) {
     broker112.status=255;
     if (broker112.excluded) {
         __asm__ volatile("sti":::"memory");
-#ifdef SRVROS_PRO112_LIVE
+#ifdef SRVROS_PRO112_FORCED
+        const char *args="--pro112-forced --scale=2";
+#elif defined(SRVROS_PRO112_LIVE)
         const char *args=broker112.vm ? "--pro112-live-ram --scale=2" : "--pro112-live --scale=2";
 #else
         const char *args="--pro112-broker-ram --scale=2";
@@ -292,7 +305,11 @@ static void live112_run(void) {
     bool input=xhci_pro112_trial_input_ready();
     console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
     if (!input || !qualified112) return;
+#ifdef SRVROS_PRO112_FORCED
+    console_write("Automatic owner exit during cursor sweep. No input needed.\n");
+#else
     console_write("Drag left and right immediately. Lift on Release now.\n");
+#endif
     console_sync();
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");

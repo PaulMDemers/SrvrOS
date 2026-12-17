@@ -3203,7 +3203,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#ifdef SRVROS_PRO112_LIVE
+#ifdef SRVROS_PRO112_FORCED
+        console_write("Pro11,2 automated cursor sweep, forced client exit and return. No input needed. Power off if halted.\n");
+#elif defined(SRVROS_PRO112_LIVE)
         console_write("Pro11,2 live drag. Click and drag the title, then release on cue. Automatic return. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_PRESENT)
         console_write("Pro11,2 queued desktop. Automatic return. Power off if halted. No retry.\n");

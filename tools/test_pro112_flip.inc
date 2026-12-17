@@ -67,7 +67,7 @@ bool live112_client(void) {
     uint32_t data=0;
     live112_checkpoint(test_service,&data);
     unsigned n=0;
-    while (n<(fail==CLIENT_EXIT ? 9u : 180u) && live112_frame(n,&data,&data)) n++;
+    while (n<(fail==CLIENT_EXIT ? 90u : 180u) && live112_frame(n,&data,&data)) n++;
     live112_checkpoint(NULL,NULL);
     bool clean=live112_end(&data,n,n!=180);
     test_users=false;

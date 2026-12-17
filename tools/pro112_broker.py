@@ -5,7 +5,40 @@ from pathlib import Path
 import re
 
 
-def verify(text, *, vm=False, queued=False, live=False):
+def verify_forced(text, vm):
+    """Require involuntary owner cleanup before init or any other desktop."""
+    lines = text.splitlines()
+    exit_line = 'run: pid=1 exited status=137'
+    if lines.count(exit_line) != 1:
+        raise ValueError('Missing SIGKILL status')
+    first = lines[:lines.index(exit_line)]
+    if (first.count('deskd: gfx-present begin') != 1 or first.count('deskd: ready; independent clients, sealed surfaces') != 1
+            or any(s.startswith(('deskd: gfx-present end','deskd: exited','bg: entering pid=')) for s in first)):
+        raise ValueError('Expected a childless client without cooperative END')
+    proof = [s for s in lines if s.startswith(('pro112-forced:', 'pro112-broker:', 'pro112-broker-end:',
+                                              'pro112-repeat:', 'pro112-live:', 'pro112-live-input:'))]
+    if not vm:
+        if proof[:2] != ['pro112-live-input: ready=1',
+                         'pro112-live: submitted=90 checkpoints=180 returned=1 compared=1 retired=1 uncertain=0']:
+            raise ValueError('Incomplete live handback')
+        proof = proof[2:]
+    if len(proof)!=4 or proof[1:] != [
+            'pro112-forced: frame=90 signal=1 cleanup=1 automatic=1 idle=1',
+            'pro112-repeat: frames=0',
+            'pro112-broker-end: exited=0 status=137 clean=1 stale_denied=1 staging_free=1 freed=1 live='+str(int(not vm))]:
+        raise ValueError('Missing forced retirement')
+    m = re.fullmatch(r'pro112-broker: v=1 vm=(\d) prepared=1 excluded=1 pid=1 begins=1 '
+                     r'damage=(\d+) frames=90 tiles=(\d+) audits=5 ends=1 fault=0', proof[0])
+    if not m or int(m[1])!=int(vm) or not int(m[2]) or not 10350+88<=int(m[3])<=90*5175:
+        raise ValueError('Incomplete forced frame sequence')
+    return dict(vm=vm, pid=1, frames=90, tiles=int(m[3]), status=137, automatic=True, clean=True)
+
+
+def verify(text, *, vm=False, queued=False, live=False, forced=False):
+    if forced:
+        if queued or live:
+            raise ValueError("Conflicting presentation profiles")
+        return verify_forced(text, vm)
     lines = text.splitlines()
     rows = [s for s in lines if s.startswith(('pro112-client:', 'pro112-drag:', 'pro112-broker:', 'pro112-broker-end:'))]
     moves, extra, repeats = 179, {}, 0
