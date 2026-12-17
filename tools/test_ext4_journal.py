@@ -95,11 +95,6 @@ def interoperability(driver, folder, image, block, baseline, root, table, inode)
         assert attempt("protected") == (0, 0)
         assert image.read_bytes() == original
 
-    image.write_bytes(baseline)
-    subprocess.run(["tune2fs", "-o", "journal_data", image], capture_output=True, check=True)
-    original = image.read_bytes()
-    assert attempt("reject") == (0, 0)
-    assert image.read_bytes() == original
     for opts in ("^64bit,^metadata_csum_seed,metadata_csum", "^metadata_csum,^metadata_csum_seed"):
         image.unlink()
         subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", str(block), "-O", opts,
@@ -107,4 +102,4 @@ def interoperability(driver, folder, image, block, baseline, root, table, inode)
         attempt("exercise")
         clean(image)
         assert debugfs(image, "cat /nested/link") == b"replacement payload"
-    print(f"ext4 {block} protected files, full-data refusal and alternative layouts PASS", flush=True)
+    print(f"ext4 {block} protected files and alternative layouts PASS", flush=True)

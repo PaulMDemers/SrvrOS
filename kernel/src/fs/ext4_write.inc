@@ -1,5 +1,5 @@
-/* Ext4 shares the namespace transaction with classic ext. Encode only
- * inline extent roots and linear directories on the write path. */
+/* Ext4 shares the namespace transaction with classic ext. Build new
+ * extent nodes on fresh blocks before publishing the inode root. */
 static bool ext4_save_group(struct volume *v,unsigned i) {
     struct group *g=v->group+i;
     unsigned stride=v->wide?64:32;
@@ -41,28 +41,70 @@ static bool save_inode(struct volume *v,struct inode *f,uint8_t *raw) {
         put16(raw+124,sum);
         if(high) put16(raw+130,sum>>16);
     }
-    return store(v,inode_pos(v,f->number),raw,v->isize);
-}
-static bool ext4_encode(struct inode *f,uint8_t *raw) {
-    uint8_t *root=raw+40;
-    zero(root,60);
-    put32(raw+32,le32(raw+32)|EXT4_EXTENTS);
-    put16(root,0xf30a);put16(root+4,4);
-    unsigned entries=0;
-    for(unsigned i=0;i<f->count;) {
-        if(entries==4) return false;
-        unsigned n=1;
-        while(n<32768 && i+n<f->count && f->map[i+n]==f->map[i]+n) n++;
-        uint8_t *e=root+12+12*entries++;
-        put32(e,i);put16(e+4,n);put32(e+8,f->map[i]);
-        i+=n;
-    }
-    put16(root+2,entries);
+    if(!store(v,inode_pos(v,f->number),raw,v->isize)) return false;
+    inode_metadata(f,raw);
+    f->metadata_dirty=true;
     return true;
 }
+static bool fresh_block(struct volume *,struct inode *,unsigned,const uint8_t *);
+static unsigned ext4_span(const struct inode *f,unsigned i) {
+    unsigned n=1;
+    while(n<32768 && i+n<f->count && f->map[i+n]==f->map[i]+n) n++;
+    return n;
+}
+/* Fill each level in logical order. The recursion is bounded by the
+ * calculated tree depth, independent of any on-disk index fields. */
+struct extent_cursor { unsigned logical,node; };
+static bool ext4_emit(struct volume *v,struct inode *f,struct extent_cursor *c,
+                      uint8_t *p,unsigned depth,bool root) {
+    unsigned max=root?4:(v->unit-12)/12,n=0;
+    zero(p,root?60:v->unit);
+    put16(p,0xf30a);put16(p+4,max);put16(p+6,depth);
+    while(c->logical<f->count && n<max) {
+        uint8_t *e=p+12+12*n++;
+        put32(e,c->logical);
+        if(!depth) {
+            unsigned span=ext4_span(f,c->logical);
+            put16(e+4,span);put32(e+8,f->map[c->logical]);
+            c->logical+=span;
+        } else {
+            if(c->node>=f->indirect) return false;
+            unsigned b=f->map[f->count+c->node++];
+            put32(e+4,b);
+            uint8_t *child=kmalloc(v->unit);
+            if(!child) return false;
+            bool ok=ext4_emit(v,f,c,child,depth-1,false) && fresh_block(v,f,b,child);
+            kfree(child);
+            if(!ok) return false;
+        }
+    }
+    put16(p+2,n);
+    if(!root && v->metadata_csum) {
+        unsigned tail=12+12*max;
+        put32(p+tail,jbd_crc32c(f->seed,p,tail));
+    }
+    return true;
+}
+static unsigned ext4_layout(struct volume *v,struct inode *f,unsigned *nodes) {
+    unsigned fan=(v->unit-12)/12,runs=0,depth=0;
+    for(unsigned i=0;i<f->count;i+=ext4_span(f,i)) runs++;
+    *nodes=0;
+    while(runs>4) {
+        runs=(runs+fan-1)/fan;
+        *nodes+=runs;depth++;
+    }
+    return depth;
+}
+static bool ext4_encode(struct volume *v,struct inode *f,uint8_t *raw) {
+    unsigned nodes,depth=ext4_layout(v,f,&nodes);
+    struct extent_cursor c={0};
+    put32(raw+32,le32(raw+32)|EXT4_EXTENTS);
+    return nodes==f->indirect && ext4_emit(v,f,&c,raw+40,depth,true) &&
+        c.logical==f->count && c.node==nodes;
+}
 
-/* Prefer long free runs. Plan before changing allocation bits, so
- * fragmentation beyond the inline extent budget is a clean refusal. */
+/* Prefer four long runs for inline files. Fall back to a complete scan
+ * when no four runs suffice. Check the tree budget before reservation. */
 struct ext4_run { unsigned start,count; };
 static bool ext4_plan(struct volume *v,struct inode *f) {
     if(!f->count) return true;
@@ -90,7 +132,14 @@ ready:
     n=0;
     for(unsigned i=0;i<4;i++)
         for(unsigned k=0;k<runs[i].count && n<f->count;k++) f->map[n++]=runs[i].start+k;
-    return n==f->count;
+    if(n==f->count) return true;
+    n=0;
+    for(unsigned i=0;i<v->groups && n<f->count;i++)
+        for(unsigned k=0;k<group_size(v,i) && n<f->count;k++)
+            if(!bit(v->group[i].allocated,k)) f->map[n++]=v->first+i*v->bpg+k;
+    if(n!=f->count) return false;
+    ext4_layout(v,f,&f->indirect);
+    return n+f->indirect<=v->free;
 }
 static void ext4_reserve(struct volume *v,struct inode *f) {
     for(unsigned i=0;i<f->count;i++) {

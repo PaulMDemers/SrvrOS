@@ -1,0 +1,50 @@
+# Filesystem roadmap
+
+See [filesystem drivers](filesystem-drivers.md) for supported layouts, mount
+commands and failure handling. Data-volume support alone does not qualify a
+driver for an installed system.
+
+| Milestone | Implemented | Remaining work |
+| --- | --- | --- |
+| 1. ext4 extent trees | Replace fragmented files through fresh multilevel trees and retire old allocations | Extend directory growth beyond the direct allocation limits |
+| 2. ext4 directories and links | Edit indexed directories by converting them to linear form in the committing transaction. Create, rename and unlink symbolic links | Preserve and rebalance indexes on edits |
+| 3. ext4 recovery | Replay supported JBD2 logs and stage full data writes, including per-inode journaling | Support more journal features and active orphan cleanup |
+| 4. ext2 and ext3 parity | Validate indexed directories and support the same conversion and link operations | Preserve indexes during edits |
+| 5. Streams and metadata | Read ranges on FAT and ext volumes. Persist mode, owner, group and second-resolution timestamps on writable ext volumes | Add streaming writes beyond exFAT, expand large-file limits and extend timestamp handling |
+| 6. Interoperability | Host driver tests on removable storage, independent filesystem checks and QEMU USB tests | Native hardware trials with a dedicated test drive and controlled disconnects |
+| 7. More formats | Explicit read-only ISO 9660 primary volume mounts and range reads | Add read-only NTFS and UDF with malformed-image tests |
+| 8. Installation and boot | Existing exFAT installation and recovery paths remain in place | Define per-driver system volume admission, integrity, update and rollback requirements before enabling additional formats |
+
+## Removable storage checks on Linux
+
+Use a dedicated mounted test drive with at least 512 MiB free. Check its
+identity and mountpoint with `lsblk -o NAME,SERIAL,SIZE,FSTYPE,MOUNTPOINTS`.
+Use a local temporary filesystem that supports hard links for fixture trees.
+Install e2fsprogs, exfatprogs, dosfstools, mtools and xorriso.
+
+```sh
+tools/host-env.sh make build/tests/ext2-write-host build/tests/fat-write-host test-exfat-stream
+```
+
+Set `EXFAT_DRIVER` to the executable named `driver` in the evidence directory
+printed by that run. Set `MEDIA` to the verified mountpoint.
+
+```sh
+python3 tools/test_storage_media.py "$MEDIA" --exfat-driver "$EXFAT_DRIVER"
+```
+
+The test creates disposable regular files under a fresh temporary directory.
+It checks exFAT stream bytes, simulates ext2/3/4 interruptions at commit,
+and verifies FAT12/16/32 mutations. It flushes each image and requests cache
+eviction before readback. All formatters and checkers operate on image files.
+
+For guest coverage, prepare the [ext4 guest test](filesystem-drivers.md)
+and supply the same mountpoint for the image directory.
+
+```sh
+SRVROS_TEST_MEDIA_DIR="$MEDIA" tools/host-env.sh python3 tools/ext4_volume_smoke.py
+```
+
+The guest sees an emulated USB controller. These runs exercise host storage
+and the guest filesystem stack. Native USB transport, physical power failure
+and boot recovery need separate hardware trials.

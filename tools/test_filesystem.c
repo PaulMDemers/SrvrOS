@@ -127,6 +127,7 @@ int main(void) {
     assert(fs_mount_request(NULL,"/new",&device)==&beta && backups==1);
     spare=false;
     assert(fs_is_writable("/vol") && !fs_is_writable("/vol/x"));
+    assert(!fs_can_symlink("/vol/link") && !fs_symlink("target","/vol/link"));
     assert(!fs_is_writable("/pending") && !fs_same_mount("/pending","/pending/x"));
     assert(!fs_same_mount("/vol/x","/volume/x") && !fs_same_mount("/vol","/vol2"));
     assert(!fs_rename("/vol/x","/volume/y") && !fs_rename("/vol/x","/other/fs/y"));

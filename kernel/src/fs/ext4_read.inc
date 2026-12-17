@@ -105,8 +105,7 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
         return FS_NO_MATCH;
     bool csum=ro&0x400,wide=incompat&128;
     bool writable=v && v->writable,dirty=incompat&EXT_RECOVER;
-    if((dirty && !writable) || (writable && (!(compat&4) || !transport(v) ||
-       (le32(s+256)&0x60)==0x20))) return FS_NO_MATCH;
+    if((dirty && !writable) || (writable && (!(compat&4) || !transport(v)))) return FS_NO_MATCH;
     /* The flag and checksum occupy different sectors. Accept a torn flag
      * update only when the opposite bit explains the exact CRC, or a
      * committed superblock replaces a torn checkpoint during the second pass. */
@@ -140,6 +139,7 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     v->free=le32(s+12);v->unused=le32(s+16);
     v->wide=wide;v->metadata_csum=csum;v->has_journal=compat&4;v->resize=compat&16;
     v->dir_index=compat&32;
+    v->journal_data=(le32(s+256)&0x60)==0x20;
     v->orphan=(compat&4096)?le32(s+640):0;
     for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
     v->ext4_seed=(incompat&0x2000)?le32(s+624):jbd_crc32c(~0u,v->uuid,16);
@@ -176,6 +176,15 @@ static bool ext4_raw(struct volume *v,unsigned ino,uint8_t *raw,unsigned *seed) 
     return expected==(extra>=4?sum:sum&65535);
 }
 
+/* Keep tree and unwritten blocks outside the logical read map. Whole-file
+ * replacement must free both without ever exposing uninitialized bytes. */
+static bool ext4_retain(struct inode *f,unsigned b) {
+    if(!f->aux_limit) return true;
+    if(f->indirect>=f->aux_limit) return false;
+    f->map[f->count+f->indirect++]=b;
+    return true;
+}
+
 /* Each index key bounds a disjoint logical range. Physical ownership is
  * consumed even for unwritten extents, whose map stays zero-filled. */
 static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned depth,
@@ -192,7 +201,7 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
         if(logical<next || logical>=high || (!root && !i && logical!=low)) return false;
         if(depth) {
             unsigned block=le32(e+4),end=i+1<n?le32(e+12):high;
-            if(end<=logical || end>high || le16(e+8) || !claim(v,block)) return false;
+            if(end<=logical || end>high || le16(e+8) || !claim(v,block) || !ext4_retain(f,block)) return false;
             (*used)++;
             uint8_t *buf=kmalloc(v->unit);
             if(!buf) return false;
@@ -203,16 +212,29 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
         } else {
             unsigned b=le32(e+8),len=le16(e+4);
             bool unwritten=len>32768;
-            if(unwritten) { len-=32768;f->protected=true; }
+            if(unwritten) len-=32768;
             if(!len || len>high-logical || le16(e+6) || b>=v->blocks || len>v->blocks-b)
                 return false;
             for(unsigned k=0;k<len;k++) {
                 if(!claim(v,b+k)) return false;
                 if(!unwritten) f->map[logical+k]=b+k;
+                else if(!ext4_retain(f,b+k)) return false;
             }
             *used+=len;next=logical+len;
         }
     }
+    return true;
+}
+/* Both classic and extent-backed links fit in a single logical block.
+ * Retain the target with the inode so lookup never performs device I/O. */
+static bool load_link(struct volume *v,struct inode *f,const uint8_t *raw,bool fast) {
+    f->link=(char *)(f->map+f->count+f->indirect);
+    if(fast) {
+        for(unsigned i=0;i<f->size;i++) f->link[i]=raw[40+i];
+    } else if(!f->map[0] || !meta_read(v,(uint64_t)f->map[0]*v->unit,
+                                      (uint8_t *)f->link,f->size)) return false;
+    for(unsigned i=0;i<f->size;i++) if(!f->link[i]) return false;
+    v->has_links=true;
     return true;
 }
 static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden) {
@@ -229,29 +251,24 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden) {
        ((flags&0x1000) && (!dir || !v->dir_index)) ||
        (!dir && !link && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) || le32(raw+104) ||
        le32(raw+108) || le32(raw+116) || (!fast && !(flags&EXT4_EXTENTS)) || (flags&~0x950f8u) ||
-       (!hidden && size>READ_LIMIT) || (hidden && (dir || links!=1 || !size || size%v->unit)) ||
+       (!hidden && size>STREAM_LIMIT) || (hidden && (dir || links!=1 || !size || size%v->unit)) ||
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) goto done;
     unsigned count=size/v->unit+(size%v->unit!=0),used=0;
     if(fast) count=0;
     unsigned slots=count+(link?(size+4)/4:0);
-    if(count>MAP_LIMIT-v->mapped || !(f=new_map(v,slots,dir))) goto done;
+    unsigned aux=v->writable && !hidden && !fast?le32(raw+28)/(v->unit/512):0;
+    if(count>MAP_LIMIT-v->mapped || aux>6*count || !(f=new_map(v,slots+aux,dir))) goto done;
+    f->aux_limit=aux;
+    inode_metadata(f,raw);
     f->indexed=flags&0x1000;
-    /* Do not retire an incomplete allocation map or edit HTree records. */
-    f->protected=f->indexed || (flags&0x4030) || (!fast && le16(raw+46));
+    f->journal_data=flags&0x4000;
+    f->protected=flags&0x30;
     f->seed=seed;f->number=ino;f->directory=dir;f->count=count;
     f->size=size;f->links=links;f->refs=dir?2:1;
     if((!fast && !ext4_tree(v,f,raw+40,le16(raw+46),0,count,true,&used)) ||
        (uint64_t)used*(v->unit/512)!=le32(raw+28)) goto invalid;
     if(dir || hidden || link) for(unsigned k=0;k<count;k++) if(!f->map[k]) goto invalid;
-    if(link) {
-        /* Keep the target with the inode. Lookup must not perform disk I/O. */
-        f->link=(char *)(f->map+count);
-        if(fast) {
-            for(unsigned i=0;i<size;i++) f->link[i]=raw[40+i];
-        } else if(!meta_read(v,(uint64_t)f->map[0]*v->unit,(uint8_t *)f->link,size)) goto invalid;
-        for(unsigned i=0;i<size;i++) if(!f->link[i]) goto invalid;
-        v->has_links=true;
-    }
+    if(link && !load_link(v,f,raw,fast)) goto invalid;
     v->mapped+=count;
     if(dir) { v->dir_bytes+=size;v->group[(ino-1)/v->ipg].found++; }
     goto done;

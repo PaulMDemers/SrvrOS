@@ -366,6 +366,7 @@ static bool change_entry(enum change op,const char *path,const char *to,const ui
             copy(destination,to);
             if(!canonical_spelling(destination,sizeof destination,source)) break;
         }
+        if(reader_busy(source,true) || (to && reader_busy(destination,true))) break;
         v->active++;
         ok=mutate(v,op,source,to?destination:NULL,data,size,retryable,published);
         v->active--;
