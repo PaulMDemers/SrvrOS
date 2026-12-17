@@ -4039,3 +4039,12 @@ release timing, without relaxing early-return rejection or the 20 ms bound.
 Both archived copies reproduced the failure with matching verified snapshots.
 All 280 prior files were unchanged. Offline checks passed for 387 files and
 745 clusters. The used request was cleared, Ubuntu default and recovery verified.
+
+### Early C3 return investigation scope
+
+PR #640 continues from 58d7b5fe8 against origin/main 1e95d4b6d with
+unchanged pins. Add last-attempt diagnostics to the Air7,1 coordinated
+image, AP assembly and trial collector. Retain same-round core counters,
+command observations and release timing even on rejection. Preserve
+the 20 ms deadline, early-return rejection, retirement, existing installer
+profile and ordinary boot. No automatic retries or policy changes.
