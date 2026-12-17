@@ -806,7 +806,7 @@ def main():
                         from pro112_broker import verify
                         verify(text, vm=True, live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
                         assert text.count("deskd: ready")==1 and text.count("run: entering pid=")>=1
-                        assert (text.index("deskd: ready") < text.index("pro112-client:") <
+                        assert (text.index("deskd: ready") < text.index("pro112-drag:" if "-pro112-live-" in manifest["config_version"] else "pro112-client:") <
                                 text.index("deskd: exited frames=180 ") < text.index("init: started") <
                                 text.index("retina-trial: workspace unavailable"))
                     else:
