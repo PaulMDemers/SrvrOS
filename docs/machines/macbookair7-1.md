@@ -3638,3 +3638,13 @@ deep residency preclude attributing a power saving to the projections.
 Both archives replayed identically and all 254 prior files were
 unchanged. Offline inspection passed for 361 files and 712 clusters.
 The service cleared the used request and verified Ubuntu and recovery.
+
+#### One-shot interrupt delivery objective
+
+Continue #640 from ad1e79988 on the same v35 Air7,1 CPU wake kernel.
+Main f705df140 remains the integration baseline. Replace one upcoming
+periodic interrupt during startup after the five-tick check. Require
+calibration, masked programming qualification and a quiet vector 32.
+Validate delivery, restore periodic operation and check subsequent
+interrupts before I/O service admission. Use independent reference and
+iteration limits, retain the workload and avoid tick suppression.
