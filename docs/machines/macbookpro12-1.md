@@ -3193,3 +3193,39 @@ engine or visible panel completion. Do not subtract medians to infer a
 hardware latency. No sampled maximum authorizes a scheduling guarantee.
 Reject partial sequences, invalid scheduler traces and failed exits.
 Keep the existing presenter policy.
+
+#### Native framebuffer timing return · 2026-12-17
+
+Release `0cc2f84da7f3ba2a` from `3e41109b1`, session
+`000662dc6573df99-00`, passed all three snapshot and exit checks.
+Help ran for 15.004 seconds at 2560 × 1600, 2× scale. Six repetitions
+per case copied already composed pixels. The times include syscall and
+staging costs. Payload rates count overlapping regions separately.
+
+| Upload | Median µs | Range µs | Median MB/s | Maximum through CPU fence µs |
+| --- | ---: | ---: | ---: | ---: |
+| Nearby cursor | 25 | 24–27 | 122.88 | 29 |
+| Top-to-bottom cursor | 23 | 22–24 | 133.57 | 26 |
+| Two window rectangles | 1854 | 1825–1926 | 3393.45 | 1928 |
+| Full image | 4465.5 | 4456–4507 | 3669.02 | 4510 |
+
+All 24 waits included dispatch. Median ready delay was 40 µs and the
+maximum was 245 µs. No dispatch occurred during the upload traces.
+The 1–3 µs fence interval overlaps the 2–3 µs timer control range.
+Panel-visible completion remains unknown. Even the fastest full upload
+exceeded the nominal 466 µs blank by over nine times.
+
+For sensitivity, feed each maximum through-fence time into the scanline
+model as the whole cost with the original 15 µs sample age, two trailing
+and eight prefetch lines. In table order, 1599, 31, 644 and 0 of 1646
+phases fit. Adding 245 µs after sampling yields 1575, 7, 620 and 0.
+This added delay is hypothetical. The observed dispatch delays preceded
+the uploads. These illustrative counts omit unknown display visibility
+latency and cannot establish a tear-free guarantee. Prioritize sampling
+after dispatch and testing complete small damage batches offline.
+
+The disabled blitter queue stayed sealed. Wake was released, with zero
+mapping writes, retirement or VT-d activation. SSD pins and running
+engines, Wi-Fi fence and unchanged USB recipe verified. PCI snapshots
+matched. Ubuntu returned with an empty one-shot entry and recovery
+`f9cbab44a38847a8` intact. No new boot scheduled.
