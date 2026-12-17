@@ -593,13 +593,23 @@ network configuration cleared, and 16,896 DMA mappings retired, with
 two packet allocations outstanding. Home exited with status 1. Ubuntu
 verified all six files, input removal and wl recovery.
 
-Next handle a new control proposal during completion of its predecessor.
-Keep publication gated on confirmed packet release and unmap. Scope covers
-the private STA adapter, host peer and return checks. Repeat the controller
-and transmit wrap workload on the Air.
-Keep the existing pins and baseline `4c6372139`. Reviewed integration
-through `e4b6889e5`. Ordinary Home still needs a long-lived owner. This
-trial uses a fixed peer, an opt-in image and a private STA object.
+Release `fcf60340888daada` from `755ba6858` passed both connections
+with the dedicated controller and a separate packet worker. The first
+lease sent and released a live data-phase BAR. Neither connection needed
+an overlapping retry. The host covers that timing case. All 1,040
+gateway replies arrived in 58.66 seconds, queue 3 wrapped once, and
+1,096 TX buffers were reused. The same worker delivered 1,096 then eight
+packets. All 21,961 and 878 DMA mappings retired, the pool was scrubbed
+twice, and Home restored the display after 119 frames. Ubuntu recovered
+wl and verified all eight files and temporary input removal.
+
+Next replace the fixed two-connection controller with a loop driven by
+Home requests and desktop exit. Exercise three leases including an idle
+connection between the two HTTP clients. Scope covers the private Air
+controller, deskd check, synthetic fixtures, host and return tests. Keep
+the pins and baseline `4c6372139`. Reviewed integration through
+`066b7539a`. The fixed peer, private STA object and opt-in image remain
+in use. Ordinary Home startup is still pending.
 
 ## USB hot-plug and removable media
 
