@@ -3949,3 +3949,12 @@ and coordinated waits. Track shared core counters once per physical core.
 Both archives replayed identically. All 274 prior files were unchanged.
 Offline inspection passed for 381 files and 737 clusters. The service
 cleared the used request and verified Ubuntu default and recovery.
+
+### AP ownership trial scope
+
+PR #640 continues from 28661f349 with origin/main at 81286f990 and unchanged
+ports, apps and widgets pins. Reuse the Limine MP diagnostic in a separate
+Air7,1 image for workspace 6ADA-85BB. Check the three AP identities, bounded
+C1 mailbox exchanges and terminal retirement before reset. Scope includes
+the diagnostic build, staging, local installer and receipt validation.
+No AP scheduling, coordinated C3, policy changes or normal boot changes.
