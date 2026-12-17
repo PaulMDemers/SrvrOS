@@ -4096,3 +4096,14 @@ response time limit and conventional PCI snapshots in a separate Air7,1
 image. Compare with Ubuntu configuration and retain the existing C3
 and last-attempt checks. Scope includes staging, installer and collection.
 No Haswell platform backend activation, policy writes or Home changes.
+
+Build `make build/air71-package/srvros.elf` and stage with
+`--laptop-probe-volume 6ADA-85BB --cpu-load-capture --ap-coordinated-c3 --ap-package-audit`.
+Keep the coordinated C3 profile separate. Require 32 paired C2 brackets
+enclosing the BSP C3 brackets, matching epochs, stable package C3 interrupt
+response time limit, matching device identities and clean AP retirement.
+Compare conventional PCI power, bus mastering, link power management and
+latency tolerance controls with Ubuntu. Configuration reads can wake
+devices. These snapshots do not measure live latency requests, GPU RC6
+or platform permission. A difference is a lead for a separate test.
+Native results pending.

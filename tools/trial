@@ -704,6 +704,7 @@ def collect(run_dir, archive):
         complete = complete and report["air71_ap"] is not None
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") in (f"ram-usb-v35-laptop-probe-{volume}",
+                                   f"ram-usb-v1-ap-package-laptop-probe-{volume}",
                                    f"ram-usb-v1-ap-c3-laptop-probe-{volume}",
                                    f"ram-usb-v1-mwait-c3-laptop-probe-{volume}")):
         from hardware_cpu_load import load_result, air71_baseline_complete
@@ -766,13 +767,19 @@ def collect(run_dir, archive):
             if cpu.get("idle_prerequisites"):
                 cpu["idle_prerequisites"]["scope"] = "CPU0 C1/C3 trial. No AP startup, IPI or power-policy writes."
             complete = complete and cpu["air71_mwait"] is not None and cpu["air71_mwait"]["passed"]
-        if run["profile"] == f"ram-usb-v1-ap-c3-laptop-probe-{volume}":
+        package = run["profile"] == f"ram-usb-v1-ap-package-laptop-probe-{volume}"
+        if package or run["profile"] == f"ram-usb-v1-ap-c3-laptop-probe-{volume}":
             from hardware_ap_c3 import air71_c3_result, air71_last_attempt
-            if "air71-c3-last:" in run.get("expected_receipts", []):
-                trace = air71_last_attempt(data.get("exit.log", b"").decode("utf-8", "replace"))
+            evidence = data.get("exit.log", b"").decode("utf-8", "replace")
+            if package or "air71-c3-last:" in run.get("expected_receipts", []):
+                trace = air71_last_attempt(evidence)
                 cpu["last_attempt"] = trace
                 complete = complete and trace is not None and not trace["fault"]
-            cpu["coordinated_c3"] = air71_c3_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+            if package:
+                from hardware_package import air71_package_result
+                cpu["package_audit"] = air71_package_result(evidence)
+                complete = complete and cpu["package_audit"] is not None
+            cpu["coordinated_c3"] = air71_c3_result(evidence, package=package)
             complete = complete and cpu["coordinated_c3"] is not None
             if cpu.get("idle_prerequisites"):
                 cpu["idle_prerequisites"]["scope"] = "CPU0 configuration only. See coordinated_c3 for peer measurements."

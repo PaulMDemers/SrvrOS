@@ -22,6 +22,28 @@ class PackageTests(unittest.TestCase):
         self.assertIsNone(package_result(self.fixture()+self.fixture()))
         self.assertIsNone(package_result('\n'.join(self.fixture().splitlines()[:-1])))
         self.assertIsNone(package_result('ap-package: v=1 unavailable=vm policy_writes=0\n'))
+    def test_air71_package(self):
+        from hardware_package import air71_package_result
+        from hardware_ap_c3 import air71_c3_result
+        text = self.fixture().replace("263761", str(0x306d4)) + "laptop-capture: completed=yes\n"
+        self.assertIsNone(package_result(text))
+        self.assertIsNone(air71_c3_result(text))
+        self.assertEqual(air71_package_result(text)["rounds_with_c2"], 0)
+        full = text.replace("c2=0", "c2=10025000")
+        result = air71_package_result(full)
+        self.assertEqual(result["package_c2_basis_points"], 5000)
+        self.assertEqual(result["rounds_with_c2"], 32)
+        for a,b in (("tsc=20050000","tsc=19999999"), ("c2=10025000","c2=20050001"),
+                    ("phase=1","phase=0"), ("seq=2 tsc","seq=1 tsc"),
+                    ("id=2620481670","id=2620481671"), ("irtl=34882","irtl=34883"),
+                    ("epoch=1 rounds=32 fault=0 irtl", "epoch=2 rounds=32 fault=0 irtl"),
+                    ("early=0","early=1"), (str(0x306d4),"263761")):
+            with self.subTest(a=a):
+                self.assertIsNone(air71_package_result(full.replace(a,b,1)))
+        self.assertIsNone(air71_package_result(full+"ap-platform: unexpected\n"))
+        self.assertIsNone(air71_package_result(full.replace("c2=10025000","c2=20050000")
+                          .replace("package=0 ", "package=1 ").replace("package_c3=0","package_c3=32")))
+
     def test_profile(self):
         c=boot.limine_config('0123456789abcdef','ram-usb-v1-ap-package-laptop-probe-6ada85bb')
         for token in ('srvros.ap-package=read-only','srvros.ap=c3-test','srvros.capture=cpu-load','srvros.idle=mwait-c3-test'):self.assertIn(token,c)

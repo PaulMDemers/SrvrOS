@@ -63,11 +63,13 @@ def ap_c3_result(text):
     try:return _result(text)
     except (ValueError,KeyError,OverflowError):return None
 
-def air71_c3_result(text):
+def air71_c3_result(text, *, package=False):
     """One representative per physical core. Each uses its own TSC bracket."""
     try:
         lines = text.splitlines()
-        if any(line.startswith(("ap-package", "ap-platform")) for line in lines):
+        if any(line.startswith("ap-platform") for line in lines):
+            return None
+        if any(line.startswith("ap-package") for line in lines) != package:
             return None
         if [line for line in lines if line.startswith("laptop-capture: completed=")] != ["laptop-capture: completed=yes"]:
             return None

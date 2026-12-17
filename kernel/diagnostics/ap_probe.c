@@ -220,7 +220,12 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && (mask&(1ull<<bsp));
 #if defined(SRVROS_AIR71_AP_OWNER) || defined(SRVROS_AIR71_C3)
 #ifdef SRVROS_AIR71_C3
-    valid=valid && requested && !package_requested &&
+#ifdef SRVROS_AIR71_PACKAGE
+    valid=valid && package_requested && !platform_requested;
+#else
+    valid=valid && !package_requested;
+#endif
+    valid=valid && requested &&
           token(cmdline,"srvros.capture=cpu-load") && token(cmdline,"srvros.idle=mwait-c3-test") &&
           token(cmdline,"srvros.workspace-volume=6ada85bb") && token(cmdline,"srvros.power=read-only");
 #else
