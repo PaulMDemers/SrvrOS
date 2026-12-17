@@ -3029,3 +3029,27 @@ Correct the exact thermal header without relaxing identity checks.
 The host test now takes PCI identity and header data from the independent
 topology fixture. It reproduced the failure before the correction and
 passed afterward. The thermal sample still requires a new native boot.
+
+#### Native PCI audit with corrected thermal header
+
+Release `872795e8fe96eea4`, session `000662cf298639b0-00`, passed
+all three log checks. Both PCI passes agreed for all eight targets
+and four upstream bridges. The eleven previously valid rows matched
+the prior enabled BCS boot. No command changes were observed.
+
+The PCH thermal function 00:1f.6 reported subsystem 8086:7270, command
+0x006, D0 and MSI disabled. Its PCIe pending indicator was unavailable,
+as on the five other integrated targets. Camera, Thunderbolt NHI and
+their four upstream bridges had clear pending and link training bits.
+All twelve had bus mastering enabled. The shared VT-d unit still had
+translation off. The PCI audit is complete. Engine inactivity, earlier
+write retirement and continuous peer exclusion remain unproved.
+
+BCS was disabled under the software block on this boot. The previous
+boot independently verified preservation of enabled, empty BCS. GT
+wake released after 107505 µs and all 16 temporary views were removed.
+Firmware route samples agreed. Both display audio passes had clear
+DMA and stream run masks. Native retirement, invalidation and mapping
+writes stayed blocked. The SSD remained running at both observations,
+pins held and Wi-Fi stayed fenced. Desktop exit, cleanup, Ubuntu
+return and recovery verification passed.
