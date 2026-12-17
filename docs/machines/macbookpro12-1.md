@@ -3072,3 +3072,12 @@ ownership assumptions. A second synthetic image needed seven pages for
 two prepared commands. Both preserved the exact USB and audio mappings,
 excluded Wi-Fi and retained all SSD pages. No hardware trial or native
 retirement was authorized by this result.
+
+#### Firmware submission exclusion investigation
+
+The [AHCI handoff audit](macbookpro12-1-vtd.md#can-firmware-submissions-be-excluded-with-the-ssd-running)
+found no supported BIOS/OS handoff in the cached Ubuntu capabilities.
+The RAM-only recipe and inspected Apple task-file methods do not
+establish continuous exclusion of firmware writers. Keep the running
+SSD undisturbed, Wi-Fi fenced and native VT-d activation and GPU
+retirement blocked. No new hardware trial was scheduled.

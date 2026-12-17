@@ -480,3 +480,89 @@ PYTHONPATH=tools python3 -m unittest test_pro121_ssd test_pro121_vtd test_pro121
 python3 tools/pro121_ssd.py --release 872795e8fe96eea4 \
   COLLECTION/session-000662cf298639b0-00
 ```
+
+## Can firmware submissions be excluded with the SSD running?
+
+**No continuous exclusion is established for this unit.** Keep the
+inherited AHCI and translation state. A non-interrupting solution would
+need independent evidence binding all possible firmware writers across
+the entire interval. Idle samples, the allocator pins and a signed-off
+OS driver path alone cannot supply that guarantee.
+
+### Controller handoff
+
+On Ubuntu 7.0.0-48-generic, host2 resolved below 00:1c.5 and Samsung
+04:00.0 (144d:a801). The AHCI driver's cached `ahci_host_cap2` was zero.
+The journal had 76 distinct boot IDs with matching AHCI 1.3, 32-slot
+and flags records for that address. None advertised `boh`. These are
+corroborating reports from the same Linux driver, not independent
+measurements of the SrvrOS boot. In [Linux v7.0 libahci](https://github.com/torvalds/linux/blob/v7.0/drivers/ata/libahci.c#L250-L258)
+the sysfs attribute returns the driver's saved capability value.
+The [flags formatter](https://github.com/torvalds/linux/blob/v7.0/drivers/ata/libahci.c#L2495-L2500)
+uses the corresponding capability bit.
+
+[AHCI 1.3.1 §§3.1.10–11 and 10.6](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf#page=116)
+defines the optional BIOS/OS ownership protocol for background firmware
+access. With CAP2.BOH clear, BOHC is unimplemented. Do not probe it or
+request ownership. Even on a supporting controller, the capability alone
+cannot prove a completed handoff. The release sequence can involve
+firmware transaction completion and port cleanup. The current SrvrOS
+observer does not sample CAP2 or BOHC. No raw controller reads were
+added. A future passive CAP2 confirmation could check whether the boot
+environments agree but would not establish a writer hold.
+
+### Submission paths reviewed
+
+* The exact automatic Pro recipe in `pro121_wake_policy.h` selects RAM
+  storage without a startup journal. In `kernel/src/main.c` that avoids
+  both the diagnostic journal's AHCI initialization and ordinary AHCI
+  startup. The storage log confirms this choice. The controller remains
+  running. The normal command issue store in `kernel/src/drivers/ahci.c`
+  is outside this recipe. This does not exclude other firmware writers.
+* The saved Apple SataAhci SSDT (SHA-256
+  `bba6377166b9bf87dbfce7314bda2205d4363e2bb1f4ead74bfbfbf0ed9e9376`)
+  defines PRT0 under RP06.SSD0. Its _SDD prepares seven task-file
+  bytes in GTF0 and _GTF returns them. The captured DSDT (SHA-256
+  `b98865fbfe9b5212d039f43ec94878946b9bc62022a120faf84f71054c5d57ce`)
+  places GTF0 in GNVS. These methods supply data to an OS consumer
+  under [ACPI 6.4 §9.9](https://uefi.org/htmlspecs/ACPI_Spec_6_4_html/09_ACPI-Defined_Devices_and_Device-Specific_Objects/ACPIdefined_Devices_and_DeviceSpecificObjects.html).
+  No direct AHCI issue store was identified in those methods. The RP06
+  power methods can alter power and link state, and _L69 can notify
+  the bridge. No method was executed as part of this investigation.
+* The inspected AML cannot enumerate SMM handlers or option-ROM code.
+  The cooperative EFI wake assumption, local interrupt masking and
+  unchanged PCH SMI status do not prove exclusion. The samples of
+  PCH routing occur after the two AHCI samples. Neither the CPU-side
+  firmware store to a command register nor the origin of a descriptor
+  change can be ruled out by a device DMA page allowlist. A firmware
+  command using an unlisted target could fault the still-running SSD.
+
+### Offline evidence and next decision
+
+[The audit](../../tools/pro121_ssd_firmware.py) replays the complete
+inventory and original automatic recipe. For each of 32 synthetic slots,
+an issue, acceptance and completion between two samples produced the
+same two clear port masks as a quiet trace. Each positive control left
+a command active at the second sample and was detected. This is an
+observability counterexample with no timing or real command assumptions.
+It neither attributes work to firmware nor measures its probability.
+
+For replay, supply an exported JSON object containing `boot` (32 hex
+digits), `bdf`, `driver`, `pci_id` and numeric `cap2` from the matched
+Ubuntu host. The JSON-lines journal input contains only kernel records
+for that BDF beginning with the AHCI version or flags prefix and includes
+`_BOOT_ID` and `MESSAGE`. Keep raw exports outside source control.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_ssd_firmware test_pro121_ssd test_pro121_vtd test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_ssd_firmware.py --release 872795e8fe96eea4 \
+  --cached CACHE.json --journal JOURNAL.jsonl COLLECTION/session-000662cf298639b0-00
+```
+
+Before reconsidering a live change, require a verifiable platform
+contract excluding post-handoff autonomous submissions, or an independent
+mechanism that enforces exclusion of command-register and descriptor
+writers while preserving receive DMA. Neither is available in the
+reviewed evidence. Additional quiet boots alone cannot close this gap.
+Even a valid submission hold would still leave whole-page ownership,
+prior command drain and uninterrupted receive delivery to prove.
