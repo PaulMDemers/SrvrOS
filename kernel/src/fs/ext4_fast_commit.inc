@@ -9,7 +9,14 @@ static bool fc_inode(struct volume *v,const uint8_t *data,unsigned len) {
     if(!ext4_raw(v,ino,raw,&f.seed)) return false;
     unsigned type=le16(raw)&0170000;
     if((type!=VFS_MODE_IFREG && type!=VFS_MODE_IFLNK) ||
-       !le16(raw+26) || le32(raw+20) || (le32(raw+32)&0x30)) return false;
+       !le16(raw+26) || (le32(raw+32)&0x30)) return false;
+    /* A linked inode on the validated classic chain uses i_dtime as
+     * its next pointer. Keep it intact until cleanup clears the chain. */
+    if(le32(raw+20)) {
+        unsigned i=0;
+        while(i<v->orphan_count && v->orphans[i]->number!=ino) i++;
+        if(i==v->orphan_count || !v->orphans[i]->truncating) return false;
+    }
     unsigned extra=v->isize>128?le16(raw+128):0;
     data+=4;len-=4;
     if(len!=128+extra || (le16(data)&0170000)!=type) return false;
@@ -18,6 +25,7 @@ static bool fc_inode(struct volume *v,const uint8_t *data,unsigned len) {
          * allocation, links, generation, flags or extent topology. */
         if(i<4 || (i>=8 && i<20) || (i>=24 && i<26) || (i>=36 && i<40) ||
            (i>=120 && i<124) || (i>=132 && i<156)) raw[i]=data[i];
+        else if(i>=20 && i<24 && !le32(data+20)) continue;
         else if(v->metadata_csum && (i==124 || i==125 || i==130 || i==131)) continue;
         else if(raw[i]!=data[i]) return false;
     }

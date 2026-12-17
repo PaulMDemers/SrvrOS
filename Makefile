@@ -6275,6 +6275,7 @@ test-ext4-fast: build/tests/ext2-write-host$(HOST_EXE)
 	$(PYTHON) tools/test_ext4_fast_dirs.py --driver $<
 	$(PYTHON) tools/test_ext4_fast_links.py --driver $<
 	$(PYTHON) tools/test_ext4_fast_orphans.py --driver $<
+	$(PYTHON) tools/test_ext4_fast_truncate.py --driver $<
 
 .PHONY: test-ext-recovery
 test-ext-recovery: build/tests/ext2-write-host$(HOST_EXE)

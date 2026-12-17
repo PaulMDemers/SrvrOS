@@ -506,10 +506,22 @@ of extent nodes it frees. The final walk rechecks ownership and journal
 targets. If the combined transaction cannot fit, the driver refuses the
 mount before writing.
 
-Use external recovery for structural fast logs that also target a tracked
-orphan inode or claim its blocks, deletion of a directory created or grown
-in the same log, deeper indexes, symlink target changes, protected files
-or unsupported records. The recovery plan allows up to 4,096 changed
+A linked regular file undergoing truncation can itself receive fast
+metadata updates, link changes and range edits. Replay starts with the
+portion of its map below the recorded EOF. A deletion can span extents
+already discarded by the truncation. Replay reserves the original blocks
+until all allocations are decided, then retires the old extent tree and
+clears slack at the recovered EOF. A queued edit to a retired node is
+discarded. Removing the last name reclaims the file and cancels new
+reservations after verifying the final link count.
+
+To extend a file across a partially filled data block, the log must
+replace that block or make it a hole. This prevents exposing discarded
+bytes. A retained mapping must keep its physical block, logical offset
+and unwritten state. Use external recovery for conflicting allocations,
+fast records targeting an already unlinked orphan, deletion of a directory
+created or grown in the same log, deeper indexes, symlink target changes,
+protected files or unsupported records. The recovery plan allows up to 4,096 changed
 inodes, 16 MiB of record payload and 1,048,576 combined file-map slots
 and range updates.
 
@@ -530,6 +542,10 @@ together. One fixture places the active markers only in a preceding
 committed superblock image. At 1 KiB the tests interrupt each write and
 flush of that combined recovery. They also check hard links, zeroing past
 EOF, malformed checksums, conflicting allocations and a full journal.
+The same-inode cases replace a partial block, restore a sparse map with
+an unwritten extent, rename a hard link, shrink again and truncate to zero.
+They verify the contents through both names and check that discarded
+blocks are free after independent replay.
 
 Run `tools/host-env.sh make test-ext-recovery` for large transactions,
 scan limits and fast-commit replay. The tests interrupt checkpoints and

@@ -72,7 +72,8 @@ def combined(tree, disk, block, tracking="both"):
         f.write(b"saved".ljust(block, b"\0"))
     victims = [detach(disk, "/victim"), detach(disk, "/empty")]
     debugfs(disk, f"set_inode_field /partial size {12*block+5}", True)
-    tracked = victims+[partial]
+    # Give the linked inode a nonzero next pointer on the classic chain.
+    tracked = [partial]+victims
     if tracking != "file":
         chain(disk, tracked if tracking == "chain" else victims)
     orphan = None
@@ -124,18 +125,18 @@ def combined(tree, disk, block, tracking="both"):
                 f.seek(orphan*block)
                 assert not any(f.read(block-8))
 
-    return verify, records, metadata, partial, occupied, orphan
+    return verify, records, metadata, victims[0], occupied, orphan
 
 
 def check(driver, folder, block, tracking):
     disk = folder/"disk"
-    verify, records, metadata, partial, occupied, orphan = combined(folder/"tree", disk, block, tracking)
+    verify, records, metadata, victim, occupied, orphan = combined(folder/"tree", disk, block, tracking)
     pending = disk.read_bytes()
     if tracking == "chain":
         full_ring(driver, disk, block)
         disk.write_bytes(pending)
     if tracking != "both":
-        reject(driver, disk, block, records+[entry(4, 2, partial, "conflict")], "unlink")
+        reject(driver, disk, block, records+[entry(4, 2, victim, "conflict")], "unlink")
         fresh = struct.unpack_from("<I", records[0], 4)[0]
         reject(driver, disk, block, records+[add(fresh, 0, occupied)], "unlink")
         install(disk, block, [metadata])
