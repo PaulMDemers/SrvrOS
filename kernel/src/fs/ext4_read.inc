@@ -113,6 +113,7 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     v->bpg=bpg;v->ipg=ipg;v->isize=isize;v->inodes=le32(s);
     v->free=le32(s+12);v->unused=le32(s+16);
     v->wide=wide;v->metadata_csum=csum;v->has_journal=compat&4;v->resize=compat&16;
+    v->dir_index=compat&32;
     v->orphan=(compat&4096)?le32(s+640):0;
     for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
     v->ext4_seed=(incompat&0x2000)?le32(s+624):jbd_crc32c(~0u,v->uuid,16);
@@ -187,18 +188,33 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden) {
     unsigned seed;
     if(!ext4_raw(v,ino,raw,&seed)) goto done;
     unsigned mode=le16(raw)&0170000,flags=le32(raw+32),size=le32(raw+4),links=le16(raw+26);
-    bool dir=mode==VFS_MODE_IFDIR;
-    if((!dir && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) || le32(raw+104) ||
-       le32(raw+108) || le32(raw+116) || !(flags&EXT4_EXTENTS) || (flags&~0x940f8u) ||
+    bool dir=mode==VFS_MODE_IFDIR,link=mode==VFS_MODE_IFLNK;
+    bool fast=link && !(flags&EXT4_EXTENTS);
+    if((link && (hidden || !size || size>=SRV_PATH_MAX || (fast && size>=60))) ||
+       ((flags&0x1000) && (!dir || !v->dir_index)) ||
+       (!dir && !link && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) || le32(raw+104) ||
+       le32(raw+108) || le32(raw+116) || (!fast && !(flags&EXT4_EXTENTS)) || (flags&~0x950f8u) ||
        (!hidden && size>READ_LIMIT) || (hidden && (dir || links!=1 || !size || size%v->unit)) ||
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) goto done;
     unsigned count=size/v->unit+(size%v->unit!=0),used=0;
-    if(count>MAP_LIMIT-v->mapped || !(f=new_map(v,count,dir))) goto done;
+    if(fast) count=0;
+    unsigned slots=count+(link?(size+4)/4:0);
+    if(count>MAP_LIMIT-v->mapped || !(f=new_map(v,slots,dir))) goto done;
+    f->indexed=flags&0x1000;
     f->seed=seed;f->number=ino;f->directory=dir;f->count=count;
     f->size=size;f->links=links;f->refs=dir?2:1;
-    if(!ext4_tree(v,f,raw+40,le16(raw+46),0,count,true,&used) ||
+    if((!fast && !ext4_tree(v,f,raw+40,le16(raw+46),0,count,true,&used)) ||
        (uint64_t)used*(v->unit/512)!=le32(raw+28)) goto invalid;
-    if(dir || hidden) for(unsigned k=0;k<count;k++) if(!f->map[k]) goto invalid;
+    if(dir || hidden || link) for(unsigned k=0;k<count;k++) if(!f->map[k]) goto invalid;
+    if(link) {
+        /* Keep the target with the inode. Lookup must not perform disk I/O. */
+        f->link=(char *)(f->map+count);
+        if(fast) {
+            for(unsigned i=0;i<size;i++) f->link[i]=raw[40+i];
+        } else if(!meta_read(v,(uint64_t)f->map[0]*v->unit,(uint8_t *)f->link,size)) goto invalid;
+        for(unsigned i=0;i<size;i++) if(!f->link[i]) goto invalid;
+        v->has_links=true;
+    }
     v->mapped+=count;
     if(dir) { v->dir_bytes+=size;v->group[(ino-1)/v->ipg].found++; }
     goto done;
@@ -240,4 +256,113 @@ static bool ext4_directory_tail(struct volume *v,struct inode *f,const uint8_t *
     unsigned n=v->unit-12;
     return !le32(buf+n) && le32(buf+n+4)==0xde00000c &&
            le32(buf+n+8)==jbd_crc32c(f->seed,buf,n);
+}
+
+/* Walk the HTree once at admission. Lookup uses the validated directory
+ * entries, so hash collisions need no special lookup or name folding. */
+#define DX_INDEX 1u
+#define DX_LEAF 2u
+static bool ext4_dx_header(struct volume *v,struct inode *f,const uint8_t *buf,unsigned off) {
+    unsigned count=le16(buf+off+2),limit=(v->unit-off)/8-v->metadata_csum;
+    if(le16(buf+off)!=limit || !count || count>limit) return false;
+    if(!v->metadata_csum) return true;
+    unsigned crc=jbd_crc32c(f->seed,buf,off+8*count);
+    /* Include the reserved word and a zero checksum in the index tail. */
+    return !le32(buf+v->unit-8) &&
+        ext4_number_crc(ext4_number_crc(crc,0),0)==le32(buf+v->unit-4);
+}
+static bool ext4_dx(struct volume *v,struct inode *f,uint8_t *roles,unsigned b,
+                    unsigned lower,unsigned upper,uint8_t *buf) {
+    if(!read_block(v,f->map[b],buf)) return false;
+    unsigned off=b?8:32;
+    if(!b) {
+        /* Only the original one- and two-level layouts, without large_dir. */
+        if(le32(buf)!=f->number || le16(buf+4)!=12 || buf[6]!=1 || buf[8]!='.' ||
+           !le32(buf+12) || le16(buf+16)!=v->unit-12 || buf[18]!=2 ||
+           buf[20]!='.' || buf[21]!='.' || le32(buf+24) ||
+           buf[28]>5 || buf[29]!=8 || buf[30]>1 || buf[31]) return false;
+    } else if(le32(buf) || le32(buf+4)!=v->unit) return false;
+    if(!ext4_dx_header(v,f,buf,off)) return false;
+    unsigned n=le16(buf+off+2),last=lower;
+    bool branch=!b && buf[30];
+    for(unsigned i=0;i<n;i++) {
+        const uint8_t *d=buf+off+i*8;
+        unsigned hash=i?le32(d):lower,child=le32(d+4);
+        if(hash<last || hash>upper || child>=f->count || roles[child]) return false;
+        roles[child]=branch?DX_INDEX:DX_LEAF;
+        last=hash;
+    }
+    if(!branch) return true;
+    uint8_t *node=kmalloc(v->unit);
+    if(!node) return false;
+    bool ok=true;
+    for(unsigned i=0;ok && i<n;i++) {
+        const uint8_t *d=buf+off+i*8;
+        ok=ext4_dx(v,f,roles,le32(d+4),i?le32(d):lower,i+1<n?le32(d+8):upper,node);
+    }
+    kfree(node);
+    return ok;
+}
+static uint8_t *ext4_index(struct volume *v,struct inode *f,uint8_t *buf) {
+    uint8_t *roles=kcalloc(f->count,1);
+    if(!roles) return NULL;
+    roles[0]=DX_INDEX;
+    bool ok=ext4_dx(v,f,roles,0,0,~0u,buf);
+    for(unsigned i=1;ok && i<f->count;i++) if(!roles[i]) ok=false;
+    if(ok) return roles;
+    kfree(roles);
+    return NULL;
+}
+
+/* Link targets are immutable. Traverse just this volume's validated entries
+ * without I/O, recursive VFS calls, or crossing the root via "..". */
+static const char *ext4_follow(struct volume *v,const char *path,bool follow_final) {
+    const char *suffix[40],*p=path+length(v->path);
+    unsigned pending=0,followed=0,steps=0;
+    struct entry *dir=v->head;
+    for(;;) {
+        if(*p=='/' && !dir->inode->directory) return NULL;
+        while(*p=='/') p++;
+        if(!*p) {
+            if(!pending) return dir->path;
+            p=suffix[--pending];
+            continue;
+        }
+        if(++steps>SRV_PATH_MAX) return NULL;
+        const char *name=p;
+        while(*p && *p!='/') p++;
+        unsigned len=p-name;
+        if(len==1 && *name=='.') continue;
+        if(len==2 && name[0]=='.' && name[1]=='.') {
+            if(dir==v->head) return NULL;
+            struct entry *parent=v->head;
+            while(parent && parent->inode->number!=dir->parent) parent=parent->next;
+            if(!parent) return NULL;
+            dir=parent;
+            continue;
+        }
+        unsigned offset=length(dir->path)+1;
+        struct entry *e=v->head->next;
+        for(;e;e=e->next) {
+            if(e->parent!=dir->inode->number) continue;
+            const char *component=e->path+offset;
+            unsigned i=0;
+            while(i<len && component[i]==name[i]) i++;
+            if(i==len && !component[i]) break;
+        }
+        if(!e) return followed?NULL:path;
+        if(!e->inode->link) { dir=e;continue; }
+        if(!follow_final && !*p && !pending) return e->path;
+        if(++followed>40) return NULL;
+        if(*p) suffix[pending++]=p;
+        p=e->inode->link;
+        if(*p=='/') dir=v->head;
+    }
+}
+static const char *ext4_links(const char *path,bool follow_final) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(v->ready && v->has_links && under(path,v->path)) return ext4_follow(v,path,follow_final);
+    }
+    return path;
 }

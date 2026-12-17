@@ -31,6 +31,7 @@ static bool publish_entry(struct entry *e) {
     const struct vfs_metadata dir={.mode=VFS_MODE_IFDIR|(rw?0755:0555),.nlink=2};
     const struct vfs_metadata file={.mode=VFS_MODE_IFREG|0644,.nlink=1};
     if(e->inode->directory) return vfs_register_directory_with_metadata(e->path,&dir);
+    if(e->inode->link) return vfs_register_readonly_symlink(e->path,e->inode->link,e->inode->size);
     if(!rw) return vfs_register_readonly_file(e->path,e->inode->size,e,read_all,release);
     return vfs_register_file_with_metadata(e->path,e->inode->size,e,read_all,release,&file);
 }

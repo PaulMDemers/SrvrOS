@@ -6228,6 +6228,10 @@ build/tests/fat-host$(HOST_EXE): tools/test_fat.c tools/exfat_host_driver.c $(FS
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $< $(FS_CORE) kernel/src/fs/exfat.c kernel/src/vfs.c kernel/src/vfs_namespace.c -Wl,--gc-sections -o $@
 
+.PHONY: test-ext4-links
+test-ext4-links: build/tests/ext2-host$(HOST_EXE)
+	$(PYTHON) tools/test_ext4_links.py --driver $<
+
 .PHONY: test-ext4
 test-ext4: build/tests/ext2-host$(HOST_EXE)
 	$(PYTHON) tools/test_ext4.py --driver $<
@@ -6247,6 +6251,11 @@ build/userspace/test_ext2_rename_guest.elf: tools/test_ext2_rename_guest.c $(USE
 	mkdir -p build/userspace/ext2-rename
 	$(CC) $(USER_CFLAGS) -c tools/test_ext2_rename_guest.c -o build/userspace/ext2-rename/probe.o
 	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/ext2-rename/probe.o $(USER_LIB_OBJ) -o $@
+
+build/userspace/test_ext4_links_guest.elf: tools/test_ext4_links_guest.c $(USER_CRT0_OBJ) $(USER_LIB_OBJ) $(ZIG) userspace/app.ld
+	mkdir -p build/userspace/ext4-links
+	$(CC) $(USER_CFLAGS) -c tools/test_ext4_links_guest.c -o build/userspace/ext4-links/probe.o
+	$(LD) $(USER_APP_LDFLAGS) $(USER_CRT0_OBJ) build/userspace/ext4-links/probe.o $(USER_LIB_OBJ) -o $@
 
 .PHONY: test-ext3-metadata
 test-ext3-metadata: build/tests/ext2-write-host$(HOST_EXE)

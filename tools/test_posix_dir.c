@@ -58,12 +58,13 @@ long srv_directory(uint64_t operation,int fd,void *out,size_t size) {
     if(position<2) { strcpy(entry->name,position?"..":".");entry->type=1; }
     else if(position==202) { memset(entry->name,'x',120); }
     else snprintf(entry->name,sizeof(entry->name),"file%03d",position-2);
+    if(position==2) entry->type=2;
     position++;return 1;
 }
 int main(void) {
     DIR *d=opendir("/fat");assert(d && dirfd(d)==40 && (open_flags&O_CLOEXEC) && (open_flags&O_DIRECTORY));
     errno=EDOM;unsigned count=0;struct dirent *e;
-    while((e=readdir(d))) { assert(e->d_ino);count++; }
+    while((e=readdir(d))) { assert(e->d_ino);assert(e->d_type==(count<2?DT_DIR:count==2?DT_LNK:DT_REG));count++; }
     assert(count==203 && errno==EDOM);rewinddir(d);
     assert(!strcmp(readdir(d)->d_name,"."));long cookie=telldir(d);
     assert(!strcmp(readdir(d)->d_name,".."));seekdir(d,cookie);

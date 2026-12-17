@@ -8,6 +8,10 @@
 #include <srvros/process.h>
 #include <srvros/vfs.h>
 #include <srvros/timer.h>
+#include <srvros/vfs_namespace.h>
+#ifdef SRVROS_EXFAT_HOST_TEST
+#pragma weak vfs_namespace_set_links
+#endif
 #include "guard.h"
 
 #define NODE_LIMIT 4096u
@@ -25,7 +29,8 @@ struct group {
 };
 struct inode {
     unsigned number,links,refs,size,count;
-    bool directory,protected,journal_data;
+    bool directory,protected,journal_data,indexed;
+    char *link;
     unsigned indirect,seed;
     uint32_t map[];
 };
@@ -41,7 +46,7 @@ struct volume {
     struct block_device *device;
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
-    bool ext4,wide,metadata_csum,has_journal,resize;
+    bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned ext4_seed,orphan;
     uint8_t uuid[16];
     bool recover,revokes,journal_data;
@@ -306,7 +311,7 @@ static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned t
     e->owner=!e->inode;
     if(e->owner) e->inode=load_inode(v,number,false);
     else e->inode->refs++;
-    if(!e->inode || (type && type!=(e->inode->directory?2u:1u))) {
+    if(!e->inode || (type && type!=(e->inode->directory?2u:e->inode->link?7u:1u))) {
         if(e->owner) kfree(e->inode);
         kfree(e);return false;
     }
@@ -320,40 +325,50 @@ static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned t
     return true;
 }
 
+static bool directory_entries(struct volume *v,struct entry *e,uint8_t *buf,const uint8_t *roles) {
+    struct inode *f=e->inode;
+    unsigned dots=0;
+    for(unsigned b=0;b<f->count;b++) {
+        if(roles && b && roles[b]==DX_INDEX) continue;
+        if(!read_block(v,f->map[b],buf)) return false;
+        unsigned end=v->unit;
+        if(v->ext4 && v->metadata_csum && (!roles || b)) {
+            if(!ext4_directory_tail(v,f,buf)) return false;
+            end-=12;
+        }
+        for(unsigned pos=0;pos<end;) {
+            const uint8_t *d=buf+pos,*name=d+8;
+            if(end-pos<8) return false;
+            unsigned ino=le32(d),rec=le16(d+4),len=d[6],type=d[7];
+            if(rec<8 || rec%4 || rec>end-pos || len>rec-8) return false;
+            pos+=rec;
+            if(!ino) continue;
+            if(!len || (!v->types && type)) return false;
+            for(unsigned i=0;i<len;i++)
+                if(name[i]<32 || name[i]==127 || name[i]=='/') return false;
+            bool dot=len==1 && name[0]=='.';
+            bool up=len==2 && name[0]=='.' && name[1]=='.';
+            if(dots<2) {
+                if((type && type!=2) || (!dots?(!dot || ino!=f->number):(!up || ino!=e->parent)))
+                    return false;
+                dots++;
+            } else if(dot || up || !add(v,e,ino,type,name,len)) return false;
+        }
+    }
+    return dots==2;
+}
+
 /* Iterate directories in discovery order. Never recurse on media depth. */
 static bool walk(struct volume *v,uint8_t *buf) {
     if(!add(v,NULL,2,2,NULL,0)) return false;
     for(struct entry *e=v->head;e;e=e->next) {
         struct inode *f=e->inode;
         if(!f->directory) continue;
-        unsigned dots=0;
-        for(unsigned b=0;b<f->count;b++) {
-            if(!read_block(v,f->map[b],buf)) return false;
-            unsigned end=v->unit;
-            if(v->ext4 && v->metadata_csum) {
-                if(!ext4_directory_tail(v,f,buf)) return false;
-                end-=12;
-            }
-            for(unsigned pos=0;pos<end;) {
-                const uint8_t *d=buf+pos,*name=d+8;
-                if(end-pos<8) return false;
-                unsigned ino=le32(d),rec=le16(d+4),len=d[6],type=d[7];
-                if(rec<8 || rec%4 || rec>end-pos || len>rec-8) return false;
-                pos+=rec;
-                if(!ino) continue;
-                if(!len || (!v->types && type)) return false;
-                for(unsigned i=0;i<len;i++)
-                    if(name[i]<32 || name[i]==127 || name[i]=='/') return false;
-                bool dot=len==1 && name[0]=='.';
-                bool up=len==2 && name[0]=='.' && name[1]=='.';
-                if(dots<2) {
-                    if((type && type!=2) || (!dots?(!dot || ino!=f->number):(!up || ino!=e->parent)))
-                        return false;
-                    dots++;
-                } else if(dot || up || !add(v,e,ino,type,name,len)) return false;
-            }
-        }
-        if(dots!=2) return false;
+        uint8_t *roles=NULL;
+        if(f->indexed && !(roles=ext4_index(v,f,buf))) return false;
+        bool ok=directory_entries(v,e,buf,roles);
+        kfree(roles);
+        if(!ok) return false;
     }
     for(struct entry *e=v->head;e;e=e->next)
         if(e->inode->refs!=e->inode->links) return false;
@@ -421,6 +436,13 @@ static bool publish(struct volume *v) {
     }
     for(struct entry *e=v->head;e;e=e->next)
         if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
+    if(v->has_links) {
+        vfs_set_link_resolver(ext4_links);
+#ifdef SRVROS_EXFAT_HOST_TEST
+        if(vfs_namespace_set_links)
+#endif
+            vfs_namespace_set_links(ext4_links);
+    }
     fs_bind_vfs();v->ready=true;
     return true;
 }

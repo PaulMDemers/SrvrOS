@@ -357,7 +357,7 @@ file types, sparse superblocks and 1, 2 or 4 KiB blocks. It supports
 initialization, an optional clean internal journal and an empty orphan
 file. Block counts and physical addresses must fit in 32 bits.
 
-Regular files, linear directories, case-sensitive names and hard links
+Regular files, directories, case-sensitive names and hard links
 share the ext2 reader's VFS representation and size limits. Holes and
 unwritten extents read as zeroes. The driver validates the extent tree,
 allocation maps, block ownership, directory entries and link counts
@@ -366,18 +366,44 @@ before publishing any paths. When enabled, it verifies
 using the stored checksum seed or the filesystem UUID. These checks do
 not cover ordinary file data.
 
-The entire mount fails on unsupported layouts, including indexed
-directories, symbolic links, device nodes, legacy block maps in visible
-files, external extended attribute blocks, inline data, preallocation
-beyond the end of a file, bigalloc, encryption and case folding. A
-filesystem with the directory indexing feature can mount if all
-directories still use the linear format. Use a dedicated data volume
-containing supported file types.
+Both linear and [HTree directories](https://docs.kernel.org/filesystems/ext4/directory.html)
+are supported. At mount time the reader checks the index root, up to one
+interior level, ordered hash boundaries, checksums when present and unique
+coverage of every directory block. It enumerates all leaves into the VFS.
+Lookups use the complete names, so hash collisions preserve distinct names.
 
-Run `tools/host-env.sh make test-ext4` with e2fsprogs installed. With a
-staged ISO tree, `tools/host-env.sh python3 tools/ext4_volume_smoke.py`
-checks normal and dirty media in QEMU and compares the complete USB
-image before and after each boot.
+The reader follows [symbolic links](https://docs.kernel.org/filesystems/ext4/ifork.html)
+stored in the inode or in extents. Relative targets start at the containing
+directory. Absolute targets start at the root of the mounted ext4 volume.
+For example, a link to `/notes` on `/vol` opens `/vol/notes`. An attempt to
+step above the volume root fails. Links may point to directories and appear
+in intermediate path components. Dangling links and loops remain visible
+in directory listings but fail lookup. The monitor marks links with `@`
+and libc reports `DT_LNK` in directory entries. Link targets must fit in
+1,023 bytes. Lookup stops after 40 links or 1,024 component steps.
+
+With a matched kernel and libc, `stat()` follows the final link and
+`lstat()` reports the link itself. `readlink()` copies the stored target
+without a terminating NUL and truncates it to the supplied capacity.
+These queries use the `SRV_PATH_LSTAT` and `SRV_PATH_READLINK` operations
+of `SYS_PATH_CONTEXT`. Ext4 mounts remain read-only. Creating or changing
+links is unsupported.
+
+The entire mount fails on unsupported layouts, including device nodes,
+large_dir, legacy block maps in visible files, external extended attribute
+blocks, inline data, preallocation beyond the end of a file, bigalloc,
+encryption and case folding. Use a dedicated data volume containing
+supported file types.
+
+Run `tools/host-env.sh make test-ext4 test-ext4-links` with e2fsprogs
+installed. With a matched staged ISO tree, the following commands test
+clean, recovery-required and indexed volumes in QEMU. The harness
+compares the complete USB image before and after each boot.
+
+```sh
+tools/host-env.sh make build/userspace/test_ext4_links_guest.elf
+tools/host-env.sh python3 tools/ext4_volume_smoke.py
+```
 
 ## FAT media
 

@@ -1778,24 +1778,17 @@ static int64_t syscall_fs_append(const char *user_path, const uint8_t *buffer, u
     return result;
 }
 
-static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
-    char path[MAX_PATH_LENGTH];
+static int64_t stat_result(const char *path,struct syscall_stat *info,const struct vfs_node *link) {
     struct syscall_stat copy = {0};
     struct vfs_metadata metadata;
-    if(!info) return SRV_ERR_FAULT;
-    int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
-    if(error) return error;
-    struct process_credentials credentials=process_get_credentials(process_current());
-    if(credentials.uid) {
-        error=vfs_check_access(path,credentials.uid,credentials.gid,0);
-        if(error<0)return error;
+    if(link) {
+        metadata=link->metadata;
+        copy.size=link->size;
+        copy.type=link->type;
+    } else {
+        if(!vfs_stat(path,&metadata,&copy.size,&copy.type)) return SRV_ERR_NOENT;
+        (void)process_open_file_size(path,&copy.size);
     }
-
-    if (!vfs_stat(path, &metadata, &copy.size, &copy.type)) {
-        return SRV_ERR_NOENT;
-    }
-
-    (void)process_open_file_size(path,&copy.size);
     copy.abi_version = SRV_ABI_VERSION;
     copy.struct_size = sizeof(copy);
     copy.inode = metadata.inode;
@@ -1809,6 +1802,46 @@ static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
     copy.blksize = 4096;
     copy.blocks = (copy.size + 511) / 512;
     return copy_abi_struct_to_user(info, &copy, sizeof(copy), SRV_ABI_VERSION) ? 0 : SRV_ERR_FAULT;
+}
+
+static int64_t syscall_stat(const char *user_path, struct syscall_stat *info) {
+    char path[MAX_PATH_LENGTH];
+    if(!info) return SRV_ERR_FAULT;
+    int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
+    if(error) return error;
+    struct process_credentials credentials=process_get_credentials(process_current());
+    if(credentials.uid) {
+        error=vfs_check_access(path,credentials.uid,credentials.gid,0);
+        if(error<0)return error;
+    }
+    return stat_result(path,info,NULL);
+}
+
+/* Keep final links intact even when their targets are missing or cyclic.
+ * Resolve intervening links under the same process and namespace checks
+ * as stat. A trailing slash requires a directory, including at the leaf. */
+static int64_t link_query(uint64_t op,const char *input,void *out,uint64_t capacity) {
+    char logical[MAX_PATH_LENGTH],path[MAX_PATH_LENGTH];
+    int64_t error=process_path_context(SRV_PATH_RESOLVE,input,logical,sizeof(logical));
+    if(error) return error;
+    unsigned n=0;while(input[n]) n++;
+    error=n && input[n-1]=='/'?vfs_namespace_system_path(logical,path,sizeof(path)):
+                               vfs_namespace_nofollow(logical,path,sizeof(path));
+    if(error) return error;
+    const struct vfs_node *link=vfs_link_node(path);
+    struct process_credentials c=process_get_credentials(process_current());
+    if(c.uid) {
+        error=link?vfs_check_parent_access(path,c.uid,c.gid,1):vfs_check_access(path,c.uid,c.gid,0);
+        if(error<0) return error;
+    }
+    if(op==SRV_PATH_LSTAT) {
+        if(capacity!=sizeof(struct syscall_stat)) return SRV_ERR_INVAL;
+        return stat_result(path,out,link);
+    }
+    if(!link) return vfs_lookup(path)?SRV_ERR_INVAL:SRV_ERR_NOENT;
+    if(!capacity) return SRV_ERR_INVAL;
+    uint64_t bytes=min_u64(link->size,capacity);
+    return copy_to_user(out,link->private_data,bytes)?(int64_t)bytes:SRV_ERR_FAULT;
 }
 
 static int64_t syscall_statfs(const char *user_path, struct syscall_fsinfo *info) {
@@ -4104,11 +4137,13 @@ static int64_t syscall_directory(uint64_t operation,uint64_t fd,void *out,uint64
 
 static int64_t syscall_path_context(uint64_t operation,const char *input,char *out,uint64_t capacity) {
     char path[MAX_PATH_LENGTH],result[MAX_PATH_LENGTH];
-    if(operation>SRV_PATH_RESOLVE_DIRECTORY) return SRV_ERR_INVAL;
+    if(operation>SRV_PATH_READLINK) return SRV_ERR_INVAL;
     if(operation!=SRV_PATH_GETCWD) {
         int64_t error=copy_exec_string(input,path,sizeof(path),SRV_ERR_NAMETOOLONG);
         if(error) return error;
     }
+    if(operation==SRV_PATH_READLINK || operation==SRV_PATH_LSTAT)
+        return link_query(operation,path,out,capacity);
     if(operation!=SRV_PATH_CHDIR && (!out || !capacity ||
         !user_buffer_ok(out,capacity>sizeof(result)?sizeof(result):capacity,true))) return SRV_ERR_FAULT;
     int64_t error=process_path_context(operation,path,result,capacity>sizeof(result)?sizeof(result):capacity);
