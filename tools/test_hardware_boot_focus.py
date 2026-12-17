@@ -1,0 +1,19 @@
+import unittest
+
+from hardware_boot_smoke import settings_refocused
+
+
+class SettingsFocus(unittest.TestCase):
+    def test_interleaved_close(self):
+        line = 'deskd: focused pid=10 window=1 identity=2'
+        close = ('app-timing: pid=11 role=2 window=1 stage=close-ack edge=event at_us=941 elapsed_us=0 lane=0\n'
+                 'text-runtime: closed window=1 bytes=22\n15 lane=0\n')
+        self.assertTrue(settings_refocused(line, 10))
+        for n in (2, 13, 14, 15, 18):
+            split = line[:n] + close + line[n:]
+            self.assertTrue(settings_refocused(split, 10))
+            self.assertFalse(settings_refocused(split, 1))
+            self.assertFalse(settings_refocused(split, 11))
+            self.assertFalse(settings_refocused(line[:n] + close, 10))
+            self.assertFalse(settings_refocused(split.replace('close-ack', 'other'), 10))
+            self.assertFalse(settings_refocused(split.replace('15 lane=0', 'deskd: other'), 10))

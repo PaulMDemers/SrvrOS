@@ -200,6 +200,26 @@ def make_disk(path, loader, source, release, extra_files=None, *, ubuntu_grub=No
         stream.write(gpt_header(backup, 1, 34, backup - 33, backup - 32, 128, crc, guid))
 
 
+def settings_refocused(text, pid):
+    """A Text close can interrupt the serial focus line during its write."""
+    marker = f"deskd: focused pid={pid} "
+    if marker in text:
+        return True
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        prefix, sep, detail = line.partition("app-timing: ")
+        if not sep or not prefix or not marker.startswith(prefix):
+            continue
+        if not re.fullmatch(r"pid=\d+ role=2 window=1 stage=close-ack edge=event at_us=\d+ elapsed_us=0 lane=0", detail):
+            continue
+        for suffix in lines[i+1:i+14]:
+            if re.fullmatch(re.escape(marker) + r"window=1 identity=[1-9]\d*", prefix + suffix):
+                return True
+            if not re.fullmatch(r"(?:(?:app-timing: |text-runtime: |app-phase-sched: ).{1,512}|[0-9 ]*(?:lane|ane|ne|e)?=0)", suffix) or "deskd:" in suffix:
+                break
+    return False
+
+
 def wait_for(log, predicate, process, seconds):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -2025,7 +2045,7 @@ def main():
                             offset = len(text)
                             shortcut("ctrl-w")
                             wait_for(serial,lambda s:"exited role=text failure=0" in s[offset:],process,30)
-                            wait_for(serial,lambda s:f"deskd: focused pid={settings_pid} " in s[offset:],process,20)
+                            wait_for(serial,lambda s:settings_refocused(s[offset:], settings_pid),process,20)
                             try:
                                 select_scale(175,2,"keep")
                             except RuntimeError:
