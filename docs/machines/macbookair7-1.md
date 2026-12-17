@@ -3882,3 +3882,12 @@ matched. The last retained USB checkpoint had 593 extended waits and
 Both archives replayed identically. All 270 prior files were unchanged.
 Offline inspection passed for 377 files and 732 clusters. The service
 cleared the used request and verified Ubuntu default and recovery.
+
+#### CPU0 MONITOR/MWAIT and inactive processor investigation
+
+Continue #640 from 18a241b07, inspected main 87056bfbc and #652. Keep
+the same pins. Use the explicit C3 capture profile with the Air7,1 kernel
+and this USB only. Touch the diagnostic timer, scheduler and power capture,
+staging, service and evidence checks. Require shallow wake proof before
+32 CPU0 C3 requests. Compare core and package counters with Ubuntu.
+No MP request, AP startup, IPIs, policy writes or inferred remote state.
