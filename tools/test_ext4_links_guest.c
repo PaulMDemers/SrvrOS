@@ -6,7 +6,26 @@
 #include <unistd.h>
 #include <srvros/sys.h>
 
+static int output(void) {
+    struct srv_file_stream_request r={.version=SRV_FILE_STREAM_VERSION,.size=sizeof(r),
+        .operation=SRV_FILE_STREAM_CREATE_APPEND,.path=(uintptr_t)"/vol/stream.bin",.mode=0644};
+    long token=srv_file_stream(&r);
+    if(token<=0) return 22;
+    r.handle=token;r.path=r.mode=0;r.operation=SRV_FILE_STREAM_APPEND;
+    r.buffer=(uintptr_t)"first";r.length=5;
+    if(srv_file_stream(&r)!=5) return 23;
+    r.buffer=(uintptr_t)" second";r.length=7;
+    if(srv_file_stream(&r)!=7) return 24;
+    r.buffer=r.length=0;r.operation=SRV_FILE_STREAM_SYNC;
+    if(srv_file_stream(&r)) return 25;
+    r.operation=SRV_FILE_STREAM_CLOSE;
+    if(srv_file_stream(&r)) return 26;
+    srv_puts("volume stream append PASS\n");
+    return 0;
+}
+
 int main(int argc,char **argv) {
+    if(argc==2 && !strcmp(argv[1],"append")) return output();
     struct stat st;
     char buf[128]={0};
     if(symlink("target","/unsupported-link")!=-1 || errno!=ENOSYS) return 21;

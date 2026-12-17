@@ -106,7 +106,18 @@ static bool ext4_encode(struct volume *v,struct inode *f,uint8_t *raw) {
 /* Prefer four long runs for inline files. Fall back to a complete scan
  * when no four runs suffice. Check the tree budget before reservation. */
 struct ext4_run { unsigned start,count; };
-static bool ext4_plan(struct volume *v,struct inode *f) {
+static bool ext4_plan(struct volume *v,struct inode *f,unsigned keep) {
+    if(keep) {
+        unsigned at=keep;
+        for(unsigned i=0;i<v->groups && at<f->count;i++) {
+            if(!v->group[i].free) continue;
+            for(unsigned k=0;k<group_size(v,i) && at<f->count;k++)
+                if(!bit(v->group[i].allocated,k)) f->map[at++]=v->first+i*v->bpg+k;
+        }
+        if(at!=f->count) return false;
+        ext4_layout(v,f,&f->indirect);
+        return true;
+    }
     if(!f->count) return true;
     struct ext4_run runs[4]={0};
     unsigned n=0;
@@ -141,8 +152,8 @@ ready:
     ext4_layout(v,f,&f->indirect);
     return n+f->indirect<=v->free;
 }
-static void ext4_reserve(struct volume *v,struct inode *f) {
-    for(unsigned i=0;i<f->count;i++) {
+static void ext4_reserve(struct volume *v,struct inode *f,unsigned keep) {
+    for(unsigned i=keep;i<f->count;i++) {
         unsigned index=f->map[i]-v->first,k=index%v->bpg;
         struct group *g=v->group+index/v->bpg;
         g->allocated[k/8]|=1u<<(k%8);

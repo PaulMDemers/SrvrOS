@@ -45,16 +45,43 @@ Use `usbmedia` to confirm the device is safe to remove. An active `/work` uses
 the workspace owner's sync, unmount and write-disable sequence. Use
 `workspace mount UUID` to activate a workspace.
 
-## Streamed reads
+## Streaming files
 
 FAT12/16/32, ext2/3/4 and ISO 9660 implement the read side of
 `SYS_FILE_STREAM`. Open a reader, issue positional reads of up to 64 KiB,
 and close the token. Reads stop at EOF. Sparse holes and unwritten blocks
 return zeroes. The driver retains a lease on the file and prevents a
-conflicting mutation or unmount while it is open. Stream append and
-creation remain exFAT-specific. The 64 MiB limit still applies to whole-file
-operations on the FAT and ext families. Ext streams accept up to 512 MiB
-within each format's block map and the shared mapping budget.
+conflicting mutation or unmount while it is open.
+
+On explicitly writable FAT12/16/32 and ext2/3/4 mounts, use
+`SRV_FILE_STREAM_CREATE_APPEND` with a new pathname and creation mode,
+then send `SRV_FILE_STREAM_APPEND` requests of up to 64 KiB. Check the
+returned byte count, sync and close. Close also releases a failed handle.
+Reopen a reader to verify the result. The call refuses existing names.
+A successful create publishes an empty file and each successful append
+commits another prefix. For atomic publication of an entire transfer, write
+a temporary file and rename it after verification.
+
+Each append preserves complete data blocks, writes a partial tail and new
+data to fresh space, and journals the switch. FAT replaces the predecessor
+link or first cluster. Ext rebuilds the block pointers or extent tree and
+retires the superseded blocks. Allocation metadata grows with the file,
+but the kernel buffers only a chunk and tail of payload. Keep free space
+for these replacements and the filesystem's recovery log. After an uncertain
+I/O failure, close the stream and remount for recovery before resuming work.
+
+The 64 MiB limit still applies to whole-file operations. FAT streams use
+the 32-bit directory size field. Ext streams accept up to 512 MiB within
+the shared mapping budget. Ext2 and ext3 also require the block map to
+fit the direct, single-indirect and double-indirect pointers. FAT retains
+synthetic permissions and root-only access. Ext records 32-bit owner and
+group IDs and ordinary permission bits on stream creation.
+
+Run `tools/host-env.sh make test-volume-append` with e2fsprogs, dosfstools
+and mtools. The fixtures cross 64 MiB, measure additional driver heap,
+simulate interrupted appends and verify the files with independent readers.
+The ext4 guest smoke also tests FAT16 and ext4 stream creation, append,
+sync, close and readback after remount.
 
 ## ISO 9660 media
 
@@ -257,7 +284,7 @@ with the same `mount -w ext3` command in SrvrOS.
 Full data mode journals every new data and pointer block before writing
 it to its final location. Writes of up to 64 filesystem blocks share
 a transaction with their metadata. Larger writes can span multiple
-transactions up to the existing 64 MiB file limit, even when the file
+transactions up to the 64 MiB whole-file limit, even when the file
 is larger than the journal. The volume needs room for the complete new
 block map alongside the old file.
 
@@ -548,7 +575,7 @@ The driver stores simple names in 8.3 form where possible. For mixed case, space
 VFAT UTF-16 entries and a checksum-linked numbered short alias. Components
 may contain up to 255 UTF-8 bytes. Trailing spaces, trailing periods, invalid
 UTF-8 and FAT-reserved characters are rejected. Read-only attributes
-are honored. POSIX metadata persistence and streaming writes remain unsupported.
+are honored. POSIX metadata persistence remains unsupported.
 Timestamps are not updated.
 
 Whole-file writes need enough free space for a separate replacement chain

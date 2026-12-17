@@ -85,8 +85,8 @@ static bool reserve_blocks(struct volume *v,unsigned *out,unsigned n) {
     }
     return !n;
 }
-static bool retire(struct volume *v,struct inode *f,bool remove) {
-    for(unsigned i=0;i<f->count+f->indirect;i++) {
+static bool retire(struct volume *v,struct inode *f,bool remove,unsigned keep) {
+    for(unsigned i=keep;i<f->count+f->indirect;i++) {
         if(!f->map[i]) continue;
         if(v->outstanding && !jbd_revoke(v,f->map[i])) return false;
         unsigned index=f->map[i]-v->first;
@@ -237,20 +237,21 @@ static bool fresh_block(struct volume *v,struct inode *f,unsigned home,const uin
     return !staged_write(v,f->count,f->journal_data) ||
            v->log->count<JBD_STAGE_BLOCKS || jbd_commit(v,true);
 }
-static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsigned parent,
+static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsigned parent,unsigned keep,
                       uint8_t *raw,uint8_t *buf) {
     unsigned n=f->count,per=v->unit/4;
     if(v->ext4) {
-        ext4_reserve(v,f);
+        ext4_reserve(v,f,keep);
         if(!reserve_blocks(v,f->map+n,f->indirect)) return false;
     }
-    else if(!reserve_blocks(v,f->map,n+f->indirect)) return false;
+    else if(!reserve_blocks(v,f->map+keep,n-keep+f->indirect)) return false;
     zero(raw+40,60);put32(raw+4,f->size);put32(raw+28,(n+f->indirect)*(v->unit/512));
     if(f->link && !n) {
         for(unsigned i=0;i<f->size;i++) raw[40+i]=data[i];
         return save_groups(v);
     }
-    for(unsigned i=0;i<n;i++) {
+    if(!v->ext4) for(unsigned i=0;i<keep && i<12;i++) put32(raw+40+4*i,f->map[i]);
+    for(unsigned i=keep;i<n;i++) {
         unsigned bytes=f->size-i*v->unit;
         if(bytes>v->unit) bytes=v->unit;
         if(f->directory) {
@@ -258,7 +259,7 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
             record(v,buf+12,directory_space(v)-12,"..",parent,true);
             seal_directory(v,f,buf);
         } else {
-            for(unsigned j=0;j<bytes;j++) buf[j]=data[i*v->unit+j];
+            for(unsigned j=0;j<bytes;j++) buf[j]=data[(i-keep)*v->unit+j];
             zero(buf+bytes,v->unit-bytes);
         }
         if(!fresh_block(v,f,f->map[i],buf)) return false;
@@ -288,7 +289,7 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
     return save_groups(v);
 }
 
-enum operation { WRITE, SYMLINK, MKDIR, UNLINK, RMDIR, RENAME };
+enum operation { WRITE, APPEND, SYMLINK, MKDIR, UNLINK, RMDIR, RENAME };
 static struct entry *lookup(struct volume *v,const char *path) {
     for(struct entry *e=v->head;e;e=e->next) if(same(e->path,path)) return e;
     return NULL;
@@ -328,7 +329,7 @@ static bool unlink_inode(struct volume *v,struct inode *f,uint8_t *raw) {
     if(last) put32(raw+20,now());
     put32(raw+12,now());
     return save_inode(v,f,raw) &&
-           (!last || retire(v,f,true));
+           (!last || retire(v,f,true,0));
 }
 static void forget(struct volume *v,struct entry *e) {
     struct inode *f=e->inode;
@@ -426,10 +427,11 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
 }
 
 static bool mutate(struct volume *v,enum operation op,const char *path,
-                   const uint8_t *data,unsigned size,unsigned mode,bool *retryable,uint8_t *buf) {
+                   const uint8_t *data,unsigned size,unsigned mode,uint32_t uid,uint32_t gid,bool *retryable,uint8_t *buf) {
     struct entry *e=lookup(v,path);
     bool remove=op==UNLINK || op==RMDIR,dir=op==MKDIR || op==RMDIR;
     bool create=!e,link=op==SYMLINK;
+    if(op==APPEND && (!e || size<=e->inode->size)) return false;
     if(e && (link || (e->inode->link && !remove))) return false;
     if((create && remove) || (e && (e==v->head || e->inode->protected ||
        e->inode->directory!=dir || op==MKDIR))) return false;
@@ -442,14 +444,17 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     bool grow=!slot.block;
     unsigned count=op==MKDIR?1:(size+v->unit-1)/v->unit,extra=v->ext4?0:pointer_blocks(count,v->unit/4);
     if(link && size<60) count=0;
-    if(count+extra+grow>v->free || (create && !v->unused)) {
+    /* Preserve complete prefix blocks. Replace the partial tail and
+     * pointer tree on fresh blocks, then switch the inode atomically. */
+    unsigned keep=op==APPEND?e->inode->size/v->unit:0;
+    if(count-keep+extra+grow>v->free || (create && !v->unused)) {
         if(retryable) *retryable=true;
         return false;
     }
     struct inode *old=e?e->inode:NULL;
     bool flagged=old?old->journal_data:parent->inode->journal_data;
     bool staging=staged_write(v,count,flagged);
-    if(v->mapped+count+grow-(op==WRITE && old?old->count:0)>MAP_LIMIT ||
+    if(v->mapped+count+grow-((op==WRITE || op==APPEND) && old?old->count:0)>MAP_LIMIT ||
        v->dir_bytes+(grow+(op==MKDIR))*v->unit>DIRECTORY_LIMIT ||
        (create && (v->nodes>=NODE_LIMIT || vfs_lookup(path) || !vfs_reserve_nodes(1)))) return false;
     struct entry *added=NULL;
@@ -469,7 +474,8 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
         fresh->journal_data=flagged;
         fresh->size=dir?v->unit:size;fresh->directory=dir;
         fresh->count=count;fresh->indirect=extra;
-        if(v->ext4 && (!ext4_plan(v,fresh) || count+fresh->indirect+grow>v->free)) {
+        for(unsigned i=0;i<keep;i++) fresh->map[i]=old->map[i];
+        if(v->ext4 && (!ext4_plan(v,fresh,keep) || count-keep+fresh->indirect+grow>v->free)) {
             if(retryable) *retryable=true;
             kfree(fresh);kfree(added);return false;
         }
@@ -488,6 +494,8 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
             fresh->number=reserve_inode(v,dir);
             zero(raw,v->isize);
             put16(raw,(link?VFS_MODE_IFLNK:dir?VFS_MODE_IFDIR:VFS_MODE_IFREG)|mode);
+            put16(raw+2,uid);put16(raw+120,uid>>16);
+            put16(raw+24,gid);put16(raw+122,gid>>16);
             if(flagged) put32(raw+32,0x4000);
             put16(raw+26,fresh->links);put32(raw+8,now());
         } else {
@@ -499,9 +507,9 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
             fresh->seed=jbd_crc32c(ext4_number_crc(v->ext4_seed,fresh->number),raw+100,4);
         }
         put32(raw+12,now());put32(raw+16,now());
-        ok=fresh->number && write_map(v,fresh,data,parent->inode->number,raw,buf) &&
+        ok=fresh->number && write_map(v,fresh,data,parent->inode->number,keep,raw,buf) &&
            save_inode(v,fresh,raw);
-        if(ok && old) ok=retire(v,old,false);
+        if(ok && old) ok=retire(v,old,false,keep);
     }
     if(ok && create) ok=edit_dir(v,parent->inode,name,fresh,slot,INSERT,buf);
     if(ok && remove) ok=edit_dir(v,parent->inode,name,old,slot,REMOVE,buf) && unlink_inode(v,old,raw);
@@ -606,7 +614,7 @@ static bool change(enum operation op,const char *path,const char *to,const uint8
         v->active=true;
         uint8_t *buf=kmalloc(2*v->unit);
         if(buf) ok=op==RENAME?move_entry(v,path,to,published,buf):
-                              mutate(v,op,path,data,size,mode,retryable,buf);
+                              mutate(v,op,path,data,size,mode,0,0,retryable,buf);
         if(ok) refresh_metadata(v);
         kfree(buf);v->active=false;break;
     }
@@ -629,4 +637,32 @@ static bool rmdir_ext2(const char *path) { return change(RMDIR,path,NULL,NULL,0,
 static bool rename_ext2(const char *path,const char *to) { return change(RENAME,path,to,NULL,0,0,NULL,NULL); }
 static bool replace_ext2(const char *path,const char *to,bool *published) {
     return published && change(RENAME,path,to,NULL,0,0,NULL,published);
+}
+
+static int64_t stream_new(struct volume *v,char *path,unsigned mode,uint64_t uid,uint64_t gid) {
+    if(uid>UINT32_MAX || gid>UINT32_MAX || mode>0777) return SRV_ERR_INVAL;
+    if(lookup(v,path) || vfs_lookup(path)) return SRV_ERR_EXIST;
+    uint8_t *buf=kmalloc(2*v->unit);
+    if(!buf) return SRV_ERR_NOMEM;
+    bool full=false,ok=mutate(v,WRITE,path,NULL,0,mode,uid,gid,&full,buf);
+    kfree(buf);
+    if(ok) refresh_metadata(v);
+    return ok?0:full?SRV_ERR_NOSPC:SRV_ERR_IO;
+}
+
+static int64_t stream_extend(struct range_reader *h,struct entry *e,const uint8_t *data,unsigned n) {
+    struct volume *v=e->volume;
+    unsigned size=e->inode->size,per=v->unit/4,tail=size%v->unit;
+    if(size!=h->node->size || e->inode->links!=1) return SRV_ERR_IO;
+    if(n>STREAM_LIMIT-size || (!v->ext4 && (size+n+v->unit-1)/v->unit>12+per+per*per))
+        return SRV_ERR_FBIG;
+    uint8_t *buf=kmalloc(2*v->unit+tail+n);
+    if(!buf) return SRV_ERR_NOMEM;
+    uint8_t *suffix=buf+2*v->unit;
+    bool full=false,ok=!tail || read_range(e,suffix,size-tail,tail,NULL,NULL);
+    for(unsigned i=0;i<n;i++) suffix[tail+i]=data[i];
+    if(ok) ok=mutate(v,APPEND,e->path,suffix,size+n,0,0,0,&full,buf);
+    kfree(buf);
+    if(ok) refresh_metadata(v);
+    return ok?(int64_t)n:full?SRV_ERR_NOSPC:SRV_ERR_IO;
 }

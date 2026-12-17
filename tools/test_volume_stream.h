@@ -1,7 +1,8 @@
 /* The real backend, bypassing the process token wrapper tested separately. */
 static void check_range(const char *path,const char *alias,const uint8_t *data,unsigned size) {
     const struct fs_stream_ops *ops=fs_stream_for(path);
-    assert(ops && ops->open_read && !ops->create);
+    assert(ops && ops->open_read);
+    assert(!ops->create || ops->create("/vol/absent",0644,0,0)<0);
     int64_t handle=ops->open_read(path);
     assert(handle>0 && ops->busy(alias,false) && ops->busy("/vol",true));
     assert(ops->open_read(alias)<0 && !fs_unmount("/vol"));
