@@ -1,8 +1,12 @@
-/* Only fully mapped, unlinked regular files can be reclaimed. Directory
- * traversal has already claimed all visible data and structural blocks.
- * Ownership and journal validation finish before the first device write. */
+/* Load tracked files once, then let the directory walk adopt linked
+ * inodes. No checkpoint until ownership and all link counts agree. */
 static void release_orphans(struct volume *v) {
-    for(unsigned i=0;i<v->orphan_count;i++) kfree(v->orphans[i]);
+    while(v->trim) {
+        struct trim_page *p=v->trim;
+        v->trim=p->next;kfree(p);
+    }
+    for(unsigned i=0;i<v->orphan_count;i++)
+        if(!v->orphans[i]->refs) kfree(v->orphans[i]);
     kfree(v->orphans);v->orphans=NULL;v->orphan_count=0;
     kfree(v->orphan_file);v->orphan_file=NULL;
 }
@@ -14,6 +18,7 @@ static bool collect_one(struct volume *v,unsigned ino,unsigned *next) {
     for(unsigned i=0;i<v->orphan_count;i++) if(v->orphans[i]->number==ino) return false;
     struct inode *f=load_inode(v,ino,false,next);
     if(!f) return false;
+    f->refs=0;
     v->orphans[v->orphan_count++]=f;
     return true;
 }
@@ -39,6 +44,28 @@ static bool collect_orphans(struct volume *v,uint8_t *buf) {
     return true;
 }
 
+static bool finish_truncate(struct volume *v,struct inode *f,uint8_t *raw) {
+    if(v->ext4) {
+        if(le16(raw+42)>4) return false;
+        trim_extents(raw+40,f->count);
+    } else for(unsigned i=0;i<14;i++) {
+        unsigned start=i<13?i:12+v->unit/4;
+        if(start>=f->count) put32(raw+40+4*i,0);
+    }
+    put32(raw+20,0);
+    put32(raw+28,le32(raw+28)-f->dropped*(v->unit/512));
+    if(!save_inode(v,f,raw) ||
+       !free_blocks(v,f->map+f->count+f->aux_limit-f->dropped,f->dropped) ||
+       !save_groups(v)) return false;
+    f->truncating=false;
+    unsigned end=f->size%v->unit;
+    if(!end || !f->map[f->count-1]) return true;
+    unsigned b=f->map[f->count-1];
+    if(!read_block(v,b,raw)) return false;
+    zero(raw+end,v->unit-end);
+    return store_block(v,b,raw);
+}
+
 /* Checkpoint any incoming journal first. A single new transaction releases
  * all victims and clears both tracking mechanisms. An interrupted cleanup
  * therefore replays the committed state or discovers the original set. */
@@ -47,10 +74,13 @@ static bool cleanup_orphans(struct volume *v) {
     uint8_t *buf=kmalloc(v->unit);
     if(!buf) return false;
     bool ok=v->writable && uses_jbd(v) && journal_begin(v);
+    for(struct trim_page *p=v->trim;ok && p;p=p->next)
+        ok=store_block(v,p->home,p->bytes);
     for(unsigned i=0;ok && i<v->orphan_count;i++) {
         struct inode *f=v->orphans[i];
-        ok=meta_read(v,inode_pos(v,f->number),buf,v->isize) && unlink_inode(v,f,buf);
-        if(ok) v->mapped-=f->count;
+        ok=meta_read(v,inode_pos(v,f->number),buf,v->isize);
+        if(ok) ok=f->links?finish_truncate(v,f,buf):unlink_inode(v,f,buf);
+        if(ok && !f->links) v->mapped-=f->count;
     }
     if(ok && v->orphan_head) {
         put32(buf,0);

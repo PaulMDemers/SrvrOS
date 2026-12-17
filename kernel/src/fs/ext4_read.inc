@@ -184,10 +184,33 @@ static bool ext4_raw(struct volume *v,unsigned ino,uint8_t *raw,unsigned *seed) 
 /* Keep tree and unwritten blocks outside the logical read map. Whole-file
  * replacement must free both without ever exposing uninitialized bytes. */
 static bool ext4_retain(struct inode *f,unsigned b) {
-    if(!f->aux_limit) return true;
-    if(f->indirect>=f->aux_limit) return false;
+    if(!f->aux_limit) return !f->truncating;
+    if(f->indirect+f->dropped>=f->aux_limit) return false;
     f->map[f->count+f->indirect++]=b;
     return true;
+}
+
+/* Called only on a validated node whose first range survives, or the
+ * inline root. All later ranges can be removed without rebalancing. */
+static bool trim_extents(uint8_t *p,unsigned count) {
+    unsigned n=le16(p+2);
+    for(unsigned i=0;i<n;i++) {
+        uint8_t *e=p+12+12*i;
+        unsigned start=le32(e);
+        if(start>=count) {
+            zero(e,12*(n-i));put16(p+2,i);
+            if(!i) put16(p+6,0);
+            return true;
+        }
+        if(le16(p+6)) continue;
+        unsigned len=le16(e+4),flag=len>32768?32768:0;
+        if(len-flag>count-start) {
+            put16(e+4,flag+count-start);
+            zero(e+12,12*(n-i-1));put16(p+2,i+1);
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Each index key bounds a disjoint logical range. Physical ownership is
@@ -206,11 +229,20 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
         if(logical<next || logical>=high || (!root && !i && logical!=low)) return false;
         if(depth) {
             unsigned block=le32(e+4),end=i+1<n?le32(e+12):high;
-            if(end<=logical || end>high || le16(e+8) || !claim(v,block) || !ext4_retain(f,block)) return false;
+            if(end<=logical || end>high || le16(e+8) || !claim(v,block)) return false;
+            if(logical>=f->count?!drop_block(f,block):!ext4_retain(f,block)) return false;
+            if(f->number>=11 && f->number!=v->orphan) tree_target(v,block);
             (*used)++;
             uint8_t *buf=kmalloc(v->unit);
             if(!buf) return false;
             bool ok=read_block(v,block,buf) && ext4_tree(v,f,buf,depth-1,logical,end,false,used);
+            if(ok && f->truncating && logical<f->count && trim_extents(buf,f->count)) {
+                if(v->metadata_csum) {
+                    unsigned child_tail=12+12*((v->unit-12)/12);
+                    put32(buf+child_tail,jbd_crc32c(f->seed,buf,child_tail));
+                }
+                ok=queue_trim(v,block,buf);
+            }
             kfree(buf);
             if(!ok) return false;
             next=end;
@@ -222,7 +254,9 @@ static bool ext4_tree(struct volume *v,struct inode *f,const uint8_t *p,unsigned
                 return false;
             for(unsigned k=0;k<len;k++) {
                 if(!claim(v,b+k)) return false;
-                if(!unwritten) f->map[logical+k]=b+k;
+                if(logical+k>=f->count) {
+                    if(!drop_block(f,b+k)) return false;
+                } else if(!unwritten) f->map[logical+k]=b+k;
                 else if(!ext4_retain(f,b+k)) return false;
             }
             *used+=len;next=logical+len;
@@ -253,7 +287,7 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsign
     bool dir=mode==VFS_MODE_IFDIR,link=mode==VFS_MODE_IFLNK;
     bool fast=link && !(flags&EXT4_EXTENTS);
     if(next) {
-        if(links || mode!=VFS_MODE_IFREG || (flags&0x30)) goto done;
+        if(mode!=VFS_MODE_IFREG || (flags&0x30)) goto done;
         *next=le32(raw+20);
     } else if(!links || le32(raw+20)) goto done;
     if((link && (hidden || !size || size>=SRV_PATH_MAX || (fast && size>=60))) ||
@@ -266,7 +300,11 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsign
     if(fast) count=0;
     unsigned slots=count+(link?(size+4)/4:0);
     unsigned aux=v->writable && !hidden && !fast?le32(raw+28)/(v->unit/512):0;
-    if(count>MAP_LIMIT-v->mapped || aux>6*count || !(f=new_map(v,slots+aux,dir))) goto done;
+    bool truncating=next && links;
+    if(count>MAP_LIMIT-v->mapped || (truncating?aux>MAP_LIMIT-v->trim_slots:aux>6*count) ||
+       !(f=new_map(v,slots+aux,dir))) goto done;
+    if(truncating) v->trim_slots+=aux;
+    f->truncating=truncating;
     f->aux_limit=aux;
     inode_metadata(f,raw);
     f->indexed=flags&0x1000;
@@ -274,7 +312,7 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsign
     f->protected=flags&0x30;
     f->seed=seed;f->number=ino;f->directory=dir;f->count=count;
     f->size=size;f->links=links;f->refs=dir?2:1;
-    if((!fast && !ext4_tree(v,f,raw+40,le16(raw+46),0,count,true,&used)) ||
+    if((!fast && !ext4_tree(v,f,raw+40,le16(raw+46),0,truncating?STREAM_LIMIT/v->unit:count,true,&used)) ||
        (uint64_t)used*(v->unit/512)!=le32(raw+28)) goto invalid;
     if(dir || hidden || link) for(unsigned k=0;k<count;k++) if(!f->map[k]) goto invalid;
     if(link && !load_link(v,f,raw,fast)) goto invalid;

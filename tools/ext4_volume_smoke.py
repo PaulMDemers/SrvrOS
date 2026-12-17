@@ -86,19 +86,22 @@ def main():
             assert debugfs(disk, "cat "+name) == expected
         print("ext4 guest replay, writes, remount and external checks PASS", flush=True)
 
-        chain(disk, [detach(disk, "/data"), detach(disk, "/nested/empty")])
+        linked = int(debugfs(disk, "stat /nested/new").split()[1])
+        debugfs(disk, "set_inode_field /nested/new size 3", True)
+        chain(disk, [detach(disk, "/data"), linked, detach(disk, "/nested/empty")])
         run_guest("qemu-system-x86_64", iso, devices, [
             ("mount ext4 usb0 /vol", "mount: failed"),
             ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
             ("cat /vol/Hello", b"changed\r\n"),
             ("unmount /vol", b""),
             ("mount usb0 /vol", "type=ext4 mode=ro"),
-            ("cat /vol/nested/new", b"durable\r\n"),
+            ("cat /vol/nested/new", b"dur\r\n"),
             ("unmount /vol", b""),
         ], out/"orphans.log")
         clean(disk)
         assert not debugfs(disk, "stat /data")
-        print("ext4 guest orphan cleanup and read-only remount PASS", flush=True)
+        assert debugfs(disk, "cat /nested/new") == b"dur"
+        print("ext4 guest orphan cleanup, truncation and read-only remount PASS", flush=True)
 
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)

@@ -12,7 +12,12 @@ static unsigned group_size(struct volume *v,unsigned index) {
 }
 static bool validate_ownership(struct volume *v) {
     if(v->writable && !transport(v)) return false;
-    unsigned free=0,used=9+(v->orphan!=0)+v->orphan_count; /* reserved inodes 1..10 excluding root */
+    unsigned free=0,used=9+(v->orphan!=0); /* reserved inodes 1..10 excluding root */
+    for(unsigned i=0;i<v->orphan_count;i++) {
+        struct inode *f=v->orphans[i];
+        if(f->links!=f->refs) return false;
+        if(!f->links) used++;
+    }
     for(unsigned k=0;k<10;k++) if(!bit(v->group[0].inodes,k)) return false;
     for(struct entry *e=v->head;e;e=e->next) if(e->owner) used++;
     for(unsigned i=0;i<v->groups;i++) {
@@ -85,15 +90,19 @@ static bool reserve_blocks(struct volume *v,unsigned *out,unsigned n) {
     }
     return !n;
 }
-static bool retire(struct volume *v,struct inode *f,bool remove,unsigned keep) {
-    for(unsigned i=keep;i<f->count+f->indirect;i++) {
-        if(!f->map[i]) continue;
-        if(v->outstanding && !jbd_revoke(v,f->map[i])) return false;
-        unsigned index=f->map[i]-v->first;
+static bool free_blocks(struct volume *v,const unsigned *map,unsigned count) {
+    for(unsigned i=0;i<count;i++) {
+        if(!map[i]) continue;
+        if(v->outstanding && !jbd_revoke(v,map[i])) return false;
+        unsigned index=map[i]-v->first;
         struct group *g=v->group+index/v->bpg;
         if(!take(g->allocated,index%v->bpg)) return false;
         g->changed=true;g->free++;v->free++;
     }
+    return true;
+}
+static bool retire(struct volume *v,struct inode *f,bool remove,unsigned keep) {
+    if(!free_blocks(v,f->map+keep,f->count+f->indirect-keep)) return false;
     if(remove) {
         unsigned index=f->number-1;
         struct group *g=v->group+index/v->ipg;

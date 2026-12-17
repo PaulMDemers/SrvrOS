@@ -14,7 +14,7 @@ static bool transport(struct volume *v) {
 #define PROBES 32u
 struct log_page {
     unsigned home,prior,redo;
-    bool dirty;
+    bool dirty,tree;
     uint8_t *old,*new;
 };
 struct ext_log {
@@ -57,6 +57,7 @@ static struct log_page *log_append(struct volume *v) {
         p->new=p->old+v->unit;
         j->allocated++;
     }
+    p->tree=false;
     j->count++;
     return p;
 }
@@ -294,7 +295,7 @@ static bool checked_log(struct volume *v) {
         if(b<v->first) return false;
         struct group *g=v->group+(b-v->first)/v->bpg;
         if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) continue;
-        bool found=false;
+        bool found=uses_jbd(v) && p->tree;
         /* flex_bg metadata may be outside its nominal group. */
         if(v->ext4) for(unsigned k=0;k<v->groups;k++) {
             g=v->group+k;
@@ -306,7 +307,18 @@ static bool checked_log(struct volume *v) {
         for(struct entry *e=v->head;e && !found;e=e->next) {
             struct inode *f=e->inode;
             bool full=uses_jbd(v) && (v->journal_data || f->journal_data);
-            if(!e->owner || (!f->directory && !full)) continue;
+            if(!e->owner) continue;
+            if(!f->directory && !full) {
+                /* Ordered data may only zero slack past a verified EOF.
+                 * No byte exposed by the recovered inode may change. */
+                unsigned end=f->size%v->unit;
+                if(uses_jbd(v) && end && f->count && !f->link && f->map[f->count-1]==b) {
+                    for(unsigned k=0;k<v->unit;k++)
+                        if(p->new[k]!=(k<end?p->old[k]:0)) return false;
+                    found=true;
+                }
+                continue;
+            }
             unsigned n=f->count+(full?f->indirect:0);
             for(unsigned k=0;k<n;k++) if(f->map[k]==b) { found=true;break; }
         }

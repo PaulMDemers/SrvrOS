@@ -62,14 +62,17 @@ def interoperability(driver, folder, image, block, baseline, root, table, inode)
     assert image.read_bytes() == revoked
     print(f"ext4 {block} debugfs replay, wide revoke and malformed journal refusal PASS", flush=True)
 
-    for version in (0, 2, 3):
+    for version, asynchronous in [(0, False), (2, False), (3, False), (0, True), (2, True), (3, True)]:
         # Wide descriptors, revokes enabled and optional JBD2 CRC32C.
         data = bytearray(baseline)
-        struct.pack_into(">I", data, journal+40, 3 | {0: 0, 2: 8, 3: 16}[version])
+        struct.pack_into(">I", data, journal+40, (7 if asynchronous else 3) | {0: 0, 2: 8, 3: 16}[version])
         if version:
             data[journal+80] = 4
             struct.pack_into(">I", data, journal+252, crc32c(data[journal:journal+1024]))
         image.write_bytes(data)
+        if asynchronous and not version:
+            assert attempt("reject") == (0, 0) and image.read_bytes() == data
+            continue
         attempt("flush-cut", "replace", 4, 78)
         pending = image.read_bytes()
         assert attempt("replay-ok", "replace")[0] == 1
