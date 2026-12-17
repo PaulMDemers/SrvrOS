@@ -2774,4 +2774,23 @@ configurations and rejected direct and borrowed submission after the
 seal. Both archived queue states passed legacy replay and rejected
 `--require-port` until a synthetic port line was supplied. This is
 parser coverage only. Release `4f863d030184a82a` predates this change.
-The new image has no VM or physical acceptance yet.
+
+#### Native software port closure on `3175fb57ea53b80f`
+
+The exact image from `48e7e4f9a` passed the disposable Q35 rehearsal,
+including refusal of foreign hardware, automatic desktop exit, log save,
+clean workspace unmount and reset. Native session `000662ccb039c1db-00`
+passed `--require-port` in the boot, periodic and exit logs. The observer
+reported the software BCS port sealed. All five queue observations
+were disabled with no pending work. The 64 KiB firmware reservation
+and backing checks passed. The pre-wake configuration and all queues
+matched the earlier passive run. Only BCS differed from the earlier
+controlled copy run on `4f863d030184a82a`.
+
+Wake released after 107.100 ms and all 16 temporary CPU views were
+removed. SSD buffers stayed pinned, the controller remained running
+and Wi-Fi stayed fenced. Desktop exit and cleanup passed. This boot
+verified the software block in state 1 only. The earlier state 2 boot
+predates the block. Firmware and peer exclusion remain unproved.
+No pipeline retirement, translation invalidation or GPU mapping writes
+occurred.
