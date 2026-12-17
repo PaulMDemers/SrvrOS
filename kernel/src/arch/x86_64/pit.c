@@ -2,6 +2,9 @@
 #include <srvros/timer.h>
 #include <srvros/latency.h>
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../../air71_cpu_wake.h"
+#endif
 #include "io.h"
 #include "irq.h"
 
@@ -38,7 +41,13 @@ void timer_init(uint64_t frequency_hz) {
 void timer_handle_tick(void) {
     timer_irq_ticks++;
     /* Sample the 24-bit reference at 100 Hz to extend its wrap monotonically. */
-    if (timer_reference_ready()) latency_tick(timer_monotonic_us());
+    if (timer_reference_ready()) {
+        uint64_t stamp=timer_monotonic_us();
+#ifdef SRVROS_AIR71_CPU_WAKE
+        if (air71_tick.timer) air71_tick.stamp_us=stamp;
+#endif
+        latency_tick(stamp);
+    }
 }
 
 uint64_t timer_ticks(void) {

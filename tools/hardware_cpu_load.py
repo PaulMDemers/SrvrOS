@@ -563,6 +563,60 @@ def air71_wait_result(text, cpu):
                 comparison_complete=compared)
 
 
+@capture_input
+def air71_forecast_result(text, cpu):
+    """Cross-check clear IRQ0 observations and non-overlapping forecasts."""
+    if not cpu.get("ticks"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-forecast:")]
+    ticks = [s for s in text.splitlines() if s.startswith("cpu-tick:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(ticks) == len(entries) <= 24:
+        return None
+    keys = ("gap1", "gap2", "gap3", "gap4", "gap5", "farther", "absent", "max_gap",
+            "issued", "matched", "interrupted", "busy", "changed", "late", "timed",
+            "error_sum_us", "max_early_us", "max_late_us", "over_1ms")
+    previous = (0,)*len(keys)
+    samples = []
+    for i, (row, tick, entry) in enumerate(zip(rows, ticks, entries)):
+        m = re.fullmatch(r'cpu-forecast: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){18})', row)
+        if not m or int(m[1]) != i:
+            return None
+        c = tuple(map(int, m[2].split(',')))
+        delta = [v-old for v,old in zip(c, previous)]
+        if min(delta) < 0 or max(c) >= 2**64:
+            return None
+        # Tick and entry records have passed the earlier wake and tick checks.
+        t = list(map(int, tick.split("counts=")[1].split(",")))
+        if sum(c[:7]) != t[0] or sum(c[3:7]) != t[7]:
+            return None
+        peak = max((j+1 for j,n in enumerate(c[:6]) if n), default=0)
+        if (c[7] < peak if c[5] else c[7] != peak):
+            return None
+        if delta[8] > sum(delta[:6]) or c[8]-sum(c[9:14]) not in (0,1):
+            return None
+        if delta[18] > delta[14] or delta[14] > delta[9] or delta[15] < 1001*delta[18]:
+            return None
+        if max(c[16:18]) > c[15] or delta[15] > delta[14]*max(c[16:18]):
+            return None
+        if bool(c[18]) != (max(c[16:18]) > 1000):
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), c))
+        previous = c
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        # Peaks are capture-wide high-water marks, never subtract them.
+        phases[phase["name"]] = {k:b-a for k,a,b in zip(keys, selected[0], selected[-1])
+                                 if not k.startswith("max_")}
+    totals = dict(zip(keys, previous))
+    totals["pending"] = previous[8]-sum(previous[9:14])
+    return dict(phases=phases, totals=totals,
+                timed_comparison=totals["timed"] > 0 and totals["timed"] == totals["matched"])
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

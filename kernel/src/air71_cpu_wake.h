@@ -13,7 +13,8 @@ struct tick_counts {
 };
 struct tick_observation {
     bool timer, net, ready, io, sleep_due, other_due, near;
-    bool usb_due, other_wait;
+    bool usb_due, other_wait, target_expired;
+    uint64_t now, stamp_us, nearest, owner;
 };
 extern struct tick_observation air71_tick;
 bool air71_short_sleep(bool (*condition)(void *), void *arg);
@@ -54,12 +55,63 @@ struct hub_counts {
 struct wait_counts {
     uint64_t short_blocks, short_due, extended, on_time, late, early;
 };
+/* One outstanding forecast per uninterrupted run of clear timer returns.
+ * Store only the lifetime identity of the earliest waiter, never a pointer. */
+struct forecast_counts {
+    uint64_t gap[5], farther, absent, max_gap;
+    uint64_t issued, matched, interrupted, busy, changed, late;
+    uint64_t timed, error_sum, max_early, max_late, over_ms;
+    uint64_t target, owner, start_tick, start_us;
+};
+static inline void forecast_interrupt(struct forecast_counts *f) {
+    if (f->target) { f->interrupted++; f->target=0; }
+}
+static inline void forecast_match(struct forecast_counts *f,const struct tick_observation *o) {
+    f->matched++;
+    uint64_t ticks=f->target-f->start_tick;
+    if (!f->start_us || o->stamp_us<f->start_us || ticks>UINT64_MAX/10000) return;
+    uint64_t expected=ticks*10000, actual=o->stamp_us-f->start_us;
+    uint64_t error=actual>expected ? actual-expected : expected-actual;
+    uint64_t *peak=actual>expected ? &f->max_late : &f->max_early;
+    if (error>*peak) *peak=error;
+    f->timed++;
+    f->error_sum+=error;
+    f->over_ms+=error>1000;
+}
+static inline void forecast_tick(struct forecast_counts *f,const struct tick_observation *o) {
+    if (!o->timer) return;
+    bool busy=o->ready || o->net || o->io;
+    bool clear=!busy && !o->sleep_due && !o->other_due;
+    if (f->target) {
+        bool retain=false;
+        if (o->now>f->target) f->late++;
+        else if (busy) f->busy++;
+        else if (o->now==f->target && o->target_expired) forecast_match(f,o);
+        else if (!clear || o->nearest!=f->target || o->owner!=f->owner) f->changed++;
+        else retain=true; /* Keep the original prediction across intermediate ticks. */
+        if (!retain) f->target=0;
+    }
+    if (!clear) return;
+    if (o->nearest<=o->now) { f->absent++; return; }
+    uint64_t gap=o->nearest-o->now;
+    if (gap<=5) f->gap[gap-1]++;
+    else f->farther++;
+    if (gap>f->max_gap) f->max_gap=gap;
+    if (!f->target) {
+        f->issued++;
+        f->target=o->nearest;
+        f->owner=o->owner;
+        f->start_tick=o->now;
+        f->start_us=o->stamp_us;
+    }
+}
 struct wake_counts {
     uint64_t lines[17];
     struct tick_counts ticks;
     struct usb_counts usb;
     struct hub_counts hub;
     struct wait_counts waits;
+    struct forecast_counts forecast;
 };
 static inline void usb_deadline_record(struct usb_counts *u, const struct tick_observation *o) {
     if (!o->timer || !o->usb_due) return;

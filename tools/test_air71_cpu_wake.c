@@ -3,7 +3,47 @@
 #include <stdio.h>
 #include <string.h>
 
+static void test_forecast(void) {
+    struct forecast_counts f={0};
+    struct tick_observation o={.timer=true,.now=10,.nearest=12,.owner=9,.stamp_us=100000};
+    forecast_tick(&f,&o);
+    assert(f.gap[1]==1 && f.target==12 && f.issued==1);
+    o.now++;o.stamp_us+=10002;
+    forecast_tick(&f,&o);
+    assert(f.gap[0]==1 && f.issued==1 && f.start_tick==10);
+    o.now++;o.stamp_us+=10001;o.other_due=o.target_expired=true;o.nearest=0;
+    forecast_tick(&f,&o);
+    assert(!f.target && f.timed==1 && f.error_sum==3 && f.max_late==3 && !f.over_ms);
+    o=(struct tick_observation){.timer=true,.now=14,.nearest=15,.owner=8,.stamp_us=140000};
+    forecast_tick(&f,&o);
+    o.now++;o.other_due=true;
+    forecast_tick(&f,&o);
+    assert(f.changed==1 && !f.target); /* Same tick, different waiter. */
+    o=(struct tick_observation){.timer=true,.now=20,.nearest=26,.stamp_us=200000};
+    forecast_tick(&f,&o);
+    forecast_interrupt(&f);
+    forecast_interrupt(&f);
+    assert(f.interrupted==1 && f.farther==1 && f.max_gap==6 && !f.target);
+    forecast_tick(&f,&o);
+    o.ready=true;
+    forecast_tick(&f,&o);
+    assert(f.busy==1 && !f.target);
+    o.ready=false;
+    forecast_tick(&f,&o);
+    o.now=27;o.nearest=0;
+    forecast_tick(&f,&o);
+    assert(f.late==1 && f.absent==1 && !f.target);
+    o.nearest=28;o.stamp_us=270000;
+    forecast_tick(&f,&o);
+    o.now++;o.other_due=o.target_expired=true;o.stamp_us=278999;
+    forecast_tick(&f,&o);
+    assert(f.max_early==1001 && f.over_ms==1 && f.error_sum==1004);
+    assert(f.issued==f.matched+f.interrupted+f.busy+f.changed+f.late);
+    puts("PASS forecast distances, competing wakes, expiry identity and reference error");
+}
+
 int main(int argc, char **argv) {
+    test_forecast();
     struct tick_counts counts={0};
     struct tick_observation o={0};
     tick_classify(&counts,&o);

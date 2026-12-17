@@ -23,6 +23,11 @@ static void wake_report(unsigned index) {
     const struct usb_counts *u=&wake_samples[index].usb;
     const struct hub_counts *h=&wake_samples[index].hub;
     const struct wait_counts *w=&wake_samples[index].waits;
+    const struct forecast_counts *f=&wake_samples[index].forecast;
+    console_printf("cpu-forecast: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        (uint64_t)index,f->gap[0],f->gap[1],f->gap[2],f->gap[3],f->gap[4],f->farther,f->absent,
+        f->max_gap,f->issued,f->matched,f->interrupted,f->busy,f->changed,f->late,f->timed,
+        f->error_sum,f->max_early,f->max_late,f->over_ms);
     console_printf("cpu-waits: v=1 i=%u counts=%u,%u,%u,%u,%u,%u\n",
         (uint64_t)index,w->short_blocks,w->short_due,w->extended,w->on_time,w->late,w->early);
     console_printf("cpu-hub: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u ports=%u,%u,%u,%u\n",

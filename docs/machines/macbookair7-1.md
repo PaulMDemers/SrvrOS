@@ -3450,3 +3450,30 @@ clear idle returns. Validate predictions against actual timer returns,
 wait expiry and elapsed reference time. Limit changes to the diagnostic
 ELF, receipts, collector and tests. No interrupt suppression, timer
 programming, USB policy or application changes.
+
+Use the previous v35 idle wait procedure and add `cpu-forecast:` to the
+required receipts. Leave the charger and workspace connected and avoid
+input for all three 30-second phases. The wake kernel now also builds
+the PIT translation unit to reuse the existing latency timestamp.
+
+For every clear IRQ0 idle return, measure from that tick to the earliest
+future blocked deadline. Distances are in scheduler ticks, one less
+than the interval from the preceding tick. A gap of one means that the
+next tick is needed. Count gaps 1 through 5 individually, larger gaps
+together, missing deadlines separately and retain the exact maximum.
+Keep one prediction across intermediate clear ticks. Resolve it when
+the same thread identity reaches the scheduler timeout path on the
+target tick. Count other interrupts or non-idle returns, service vetoes,
+changed waits and late ticks separately. A checkpoint may straddle a
+prediction. No thread pointers are retained.
+
+The v1 row contains the seven gap counts and peak, issued, matched,
+interrupted, busy, changed, late, timed matches, total absolute error
+in microseconds, peak early and late error and errors over 1 ms.
+The last threshold describes the error distribution. It is not an
+acceptance limit. Peaks are cumulative. Compare elapsed PM reference
+time with 10,000 us per tick only for matches. Reconcile gap counts
+against the previous clear and long-clear classifications. A timed
+comparison needs at least one timed match. Even exact matches with
+periodic interrupts cannot establish safe suppression or wake latency
+under one-shot hardware.

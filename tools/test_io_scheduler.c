@@ -1557,7 +1557,21 @@ static void test_tick_attribution(void) {
     air71_tick=(struct tick_observation){.timer=true};
     preempt_tick(false);
     assert(air71_wakes.usb.due==1 && air71_wakes.usb.alone==1);
-    puts("PASS timer observation preserves due and pending waits");
+    threads[2].state=THREAD_BLOCKED;
+    threads[2].identity=22;
+    threads[2].blocked_deadline_ticks=15;
+    threads[3].identity=33;
+    for (unsigned tick=11;tick<=13;tick++) {
+        preempt_tick_accumulator=0;
+        clock_us=tick*10000;
+        air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+        preempt_tick(false);
+        if (tick<13) assert(air71_wakes.forecast.owner==33 && air71_wakes.forecast.target==13);
+    }
+    assert(threads[3].state==THREAD_READY && threads[2].state==THREAD_BLOCKED);
+    assert(air71_wakes.forecast.issued==1 && air71_wakes.forecast.matched==1);
+    assert(air71_wakes.forecast.timed==1 && !air71_wakes.forecast.error_sum);
+    puts("PASS timer observation preserves due and pending waits and predicts the nearest expiry");
 }
 #endif
 int main(void) {

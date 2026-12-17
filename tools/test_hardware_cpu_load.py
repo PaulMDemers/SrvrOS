@@ -124,6 +124,21 @@ class LoadCaptureTests(unittest.TestCase):
                                for i in range(9))
         idle = air71_tick_result(ticks, cpu)["phases"]["idle"]
         self.assertEqual((idle["clear"], idle["clear_long"]), (1998,2))
+        from hardware_cpu_load import air71_forecast_result
+        mixed = text + ''.join(f'cpu-tick: v=1 i={i} counts={i},0,{500+998*i},0,0,0,0,0,0\n'
+                               for i in range(9))
+        cpu["ticks"] = air71_tick_result(mixed, cpu)
+        forecast = mixed + ''.join(f'cpu-forecast: v=1 i={i} counts={i},0,0,0,0,0,0,{int(i>0)},'
+                                   f'{i},{i},0,0,0,0,{i},{3*i},{3 if i else 0},0,0\n' for i in range(9))
+        prediction = air71_forecast_result(forecast, cpu)
+        self.assertTrue(prediction["timed_comparison"])
+        self.assertEqual(prediction["phases"]["recovery"]["gap1"], 2)
+        self.assertEqual(prediction["totals"]["max_early_us"], 3)
+        for bad in (mixed, forecast+forecast, forecast.replace("8,24,3,0,0", "8,25,3,0,0"),
+                    forecast.replace("8,24,3,0,0", "8,24,3,0,1"),
+                    forecast.replace("8,8,0,0,0,0,8,24", "8,9,0,0,0,0,8,24"),
+                    forecast.replace("i=8 counts=8,0,0,0", "i=8 counts=7,0,0,0")):
+            self.assertIsNone(air71_forecast_result(bad, cpu))
         from hardware_cpu_load import air71_usb_result
         busy = text + ''.join(f'cpu-tick: v=1 i={i} counts=0,0,{500+999*i},0,0,0,0,0,0\n'
                               for i in range(9))

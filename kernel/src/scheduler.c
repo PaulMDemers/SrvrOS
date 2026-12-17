@@ -1340,6 +1340,9 @@ void scheduler_wake_all(struct scheduler_wait_queue *queue) {
 
 static void wake_expired_waits(void) {
     uint64_t now = timer_ticks();
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_tick.timer) air71_tick.now=now;
+#endif
     for (uint64_t i = 0; i < thread_capacity; i++) {
         struct thread *thread = thread_at(i);
 #ifdef SRVROS_AIR71_CPU_WAKE
@@ -1347,6 +1350,10 @@ static void wake_expired_waits(void) {
             if (thread->state==THREAD_BLOCKED) {
                 uint64_t deadline=thread->blocked_deadline_ticks;
                 tick_deadline(&air71_tick, now, deadline, thread->one_tick_sleep);
+                if (deadline>now && (!air71_tick.nearest || deadline<air71_tick.nearest)) {
+                    air71_tick.nearest=deadline;
+                    air71_tick.owner=thread->identity;
+                }
                 if (deadline && deadline<=now) {
                     if (thread->one_tick_sleep) air71_wakes.waits.short_due++;
                     if (thread->usb_wait) air71_tick.usb_due=true;
@@ -1363,6 +1370,11 @@ static void wake_expired_waits(void) {
             now < thread->blocked_deadline_ticks) {
             continue;
         }
+#ifdef SRVROS_AIR71_CPU_WAKE
+        /* Only count the actual timeout path, not a matching tick alone. */
+        if (air71_tick.timer && thread->blocked_deadline_ticks==air71_wakes.forecast.target &&
+            thread->identity==air71_wakes.forecast.owner) air71_tick.target_expired=true;
+#endif
         trace_ready(thread,2);detach_wait(thread);
         thread->state = THREAD_READY;
         thread->timeout_wakes++;
@@ -1384,6 +1396,7 @@ static void preempt_tick(bool user_return) {
         air71_tick.io=io_depth!=0 || current_thread!=idle_thread;
         tick_classify(&air71_wakes.ticks,&air71_tick);
         usb_deadline_record(&air71_wakes.usb,&air71_tick);
+        forecast_tick(&air71_wakes.forecast,&air71_tick);
         air71_tick.timer=false;
     }
 #endif
