@@ -99,3 +99,24 @@ class DesktopClients(unittest.TestCase):
                      [dict(event, _PID='2')], [dict(event, __MONOTONIC_TIMESTAMP='95')]):
             with self.assertRaises(ValueError):
                 clients.reboot_gap_ns(rows, 'ab-cd', 100000)
+
+    def test_copy_receipt(self):
+        import pro121_clients as clients
+        a = dict(start_ns=1, end_ns=100, clients={'2': [0, 1]})
+        b = dict(start_ns=5000000100, end_ns=5000000200, clients={'2': [0, 2]})
+        sample = dict(boot_id='a', native_grant=False, first=a, last=b, delta=clients.compare(a, b))
+        stamp = 5000000300
+        result = dict(copies=3, bytes_each=4096, verified=True, closed=True, before_ns=0, after_ns=10400)
+        work = dict(boot_id='a', start_ns=stamp+10, end_ns=stamp+50000, result=result)
+
+        def verify(record):
+            return clients.verify_copy(sample, 'a', stamp, record, stamp+51000)
+
+        self.assertEqual(verify(work), 10400)
+        for change in (dict(boot_id='b'), dict(start_ns=stamp-1), dict(end_ns=stamp+52000)):
+            with self.assertRaises(ValueError):
+                verify(dict(work, **change))
+        for change in (dict(copies=2), dict(bytes_each=1), dict(verified=False), dict(closed=False),
+                       dict(before_ns=1), dict(after_ns=0), dict(after_ns=True), dict(after_ns=50000)):
+            with self.assertRaises(ValueError):
+                verify(dict(work, result=dict(result, **change)))

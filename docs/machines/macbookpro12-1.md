@@ -2670,3 +2670,22 @@ views were removed, the SSD pins held and Wi-Fi stayed fenced. Desktop
 exit and cleanup passed. This observation leaves the cause of the queue
 state unresolved. The enabled path still lacks physical verification
 with the reservation in place.
+
+#### Controlled Ubuntu copy before a paired restart
+
+The Ubuntu page comparison helper accepts `--measure-copy` as the
+desktop user. This mode opens only the render node and skips the panel
+queries and frame waits. It uses the same three private A/B/A copies
+and byte comparisons. Each destination wait has a one-second timeout.
+Read the fresh client's copy counter from its own fdinfo before submission
+and after destroying the context. Report success only after closing the
+render node with positive measured copy time.
+
+Run the helper with an eight-second outer timeout after the passive
+sample. Save the binary digest, boot ID and monotonic invocation bounds.
+Use `pro121_clients.verify_copy` before requesting a single reboot and
+again on return. Compare the new queue evidence with the passive run
+on the same image. The helper closes before shutdown, so its counter
+cannot establish that any queue state survives Linux driver teardown.
+Record earlier activity on the same Ubuntu boot separately. A rehearsal
+on this unit verified three 4096-byte copies and measured 10,400 ns.

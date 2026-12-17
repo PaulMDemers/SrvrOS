@@ -44,18 +44,44 @@ static void verify(unsigned handle,const void *data) {
     CALL(ioctl(fd,DRM_IOCTL_I915_GEM_PREAD,&r));
     REQUIRE(!memcmp(buf,data,sizeof(buf)));
 }
-int main(void) {
+/* Measure this fresh render client alone, including retired contexts. */
+static unsigned long long copy_ns(void) {
+    char path[64],line[256],unit[16];
+    snprintf(path,sizeof(path),"/proc/self/fdinfo/%d",fd);
+    FILE *info=fopen(path,"r");
+    REQUIRE(info);
+    unsigned matches=0;
+    unsigned long long value=0;
+    while(fgets(line,sizeof(line),info)) {
+        if(sscanf(line,"drm-engine-copy: %llu %15s",&value,unit)==2) {
+            REQUIRE(!strcmp(unit,"ns"));
+            matches++;
+        }
+    }
+    REQUIRE(!ferror(info) && matches==1);
+    CALL(fclose(info));
+    return value;
+}
+static struct panel open_panel(void) {
     FILE *f=fopen("/sys/class/drm/card1-eDP-1/connector_id","r");
     REQUIRE(f && fscanf(f,"%u",&connector)==1);
     fclose(f);
     CALL(card=open("/dev/dri/card1",O_RDONLY|O_CLOEXEC));
+    return panel();
+}
+int main(int argc,char **argv) {
+    int measure=argc==2 && !strcmp(argv[1],"--measure-copy");
+    REQUIRE(argc==1 || (measure && getuid()!=0 && geteuid()!=0));
     CALL(fd=open("/dev/dri/renderD128",O_RDWR|O_CLOEXEC));
     char name[16]={0};
     struct drm_version driver={.name=name,.name_len=15};
     CALL(ioctl(fd,DRM_IOCTL_VERSION,&driver));
     REQUIRE(!strcmp(name,"i915") && param(I915_PARAM_CHIPSET_ID)==0x162b &&
             param(I915_PARAM_HAS_ALIASING_PPGTT)>=2 && param(I915_PARAM_HAS_EXEC_SOFTPIN)==1);
-    struct panel initial=panel();
+    struct panel initial={0};
+    if(!measure)initial=open_panel();
+    unsigned long long before=measure?copy_ns():0;
+    if(measure)REQUIRE(before==0);
     struct drm_i915_gem_context_create ctx={0};
     CALL(ioctl(fd,DRM_IOCTL_I915_GEM_CONTEXT_CREATE,&ctx));
     REQUIRE(ctx.ctx_id);
@@ -90,6 +116,7 @@ int main(void) {
         CALL(ioctl(fd,DRM_IOCTL_I915_GEM_WAIT,&wait));
         REQUIRE(objects[0].offset==SRC && objects[1].offset==DST && objects[2].offset==BATCH);
         verify(h[2],data[i%2]);verify(h[0],data[0]);verify(h[1],data[1]);verify(h[3],batch);
+        if(measure)continue;
         usleep(50000);
         struct panel p=panel();
         REQUIRE(p.encoder==initial.encoder && p.crtc==initial.crtc &&
@@ -100,5 +127,12 @@ int main(void) {
     }
     struct drm_i915_gem_context_destroy destroy={.ctx_id=ctx.ctx_id};
     CALL(ioctl(fd,DRM_IOCTL_I915_GEM_CONTEXT_DESTROY,&destroy));
-    CALL(close(fd));CALL(close(card));
+    unsigned long long after=measure?copy_ns():0;
+    CALL(close(fd));
+    if(!measure)CALL(close(card));
+    else {
+        REQUIRE(after>before);
+        printf("{\"copies\":3,\"bytes_each\":4096,\"verified\":true,\"closed\":true,"
+               "\"before_ns\":%llu,\"after_ns\":%llu}\n",before,after);
+    }
 }

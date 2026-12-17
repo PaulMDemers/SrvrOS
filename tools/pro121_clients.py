@@ -89,6 +89,24 @@ def verify_sample(sample, boot_id, recorded_ns):
     return delta
 
 
+def verify_copy(sample, boot_id, sampled_ns, workload, recorded_ns):
+    """Require a fresh, finished private copy after the passive window."""
+    verify_sample(sample, boot_id, sampled_ns)
+    start = workload['start_ns']
+    end = workload['end_ns']
+    if (workload['boot_id'] != boot_id or not sampled_ns <= start < end <= recorded_ns
+            or start - sampled_ns > 2_000_000_000 or end - start > 8_000_000_000
+            or recorded_ns - end > 2_000_000_000):
+        raise ValueError('Wrong boot or stale copy interval')
+    result = workload['result']
+    if (result['copies'] != 3 or result['bytes_each'] != 4096
+            or result['verified'] is not True or result['closed'] is not True
+            or type(result['before_ns']) is not int or result['before_ns'] != 0
+            or type(result['after_ns']) is not int or not 0 < result['after_ns'] <= end - start):
+        raise ValueError('Unverified private copy or invalid copy counter')
+    return result['after_ns']
+
+
 def reboot_gap_ns(events, boot_id, recorded_ns):
     """Use journal monotonic time from the launching boot only."""
     targets = []
