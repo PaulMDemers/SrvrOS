@@ -1088,6 +1088,36 @@ path unchanged. Compare independent boots of one qualified image with
 one temporary request per boot. No fault clearing, engine control,
 GGTT changes, display programming or ownership transfer.
 
+Release `50182200aeb47f6f` from `b0c433cf8` passed both VM cases and
+two independent internal-panel boots. Replay with
+`python3 tools/pro112_wake.py SECOND_SESSION --compare FIRST_SESSION`.
+The v2 wake receipt extends the original 22 words with GT FIFO debug
+and free space (0x120000 and 0x120008) and four ring fault registers
+(0x4094, 0x4194, 0x4394 and 0x4294 in RCS, VCS, VECS and BCS order).
+The profile requires more than 20 free entries, zero raw debug and fault
+words, and an aligned, nonzero consumed position below 64 KiB.
+
+| Session | Forcewake | Acquire / release polls | FIFO free | BCS head, tail and ACTHD |
+|---|---:|---:|---:|---:|
+| `session-000662cb014dcd7e-00` | 316 µs | 72 / 1 | 63 | `0x970` |
+| `session-000662cb16586376-00` | 261 µs | 72 / 1 | 63 | `0x970` |
+
+All four 28-word samples matched exactly across the two boots. All eight
+archived snapshots agree. Debug and all four fault words were zero.
+RCS, VCS and VECS were disabled. BCS was enabled and reported idle
+(control `0xf001`, mode `0x200`). Each boot confirmed the same 16 unique
+GGTT mappings at `0x03ef0000` in the two-pass snapshot. Keep the position
+variable across boots since the earlier wake-only image yielded `0x868`.
+
+Each boot used one masked wake request and withdrawal, verified both
+bits clear, retired all nine wake mappings and released 5,175 RAM pages.
+No engine writes or fault clears. The xHCI slot 4 and 5 descriptor
+failures recurred on both boots. All 127 and 131 pre-existing files
+respectively were unchanged. These observations do not establish
+exclusive control. Before considering a separate blitter disable trial,
+rehearse the Air handoff and failure paths on the host with the Pro
+profile, including refusal on stale backing, FIFO drift or new faults.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
