@@ -1,6 +1,37 @@
 # MacBookAir6,1 — local bring-up
 
-## Sustained Home battery comparison (pending native verification)
+## Sustained Home battery comparison (first native return)
+
+Release `ca118e16e15fa3d2` on `6c4fc4f86`, session
+`session-000662cb19226936-00`, ran Home for 514.236 s. The
+operator reported immediate and smooth movement and no missed tap.
+All 699 flips latched on time. The broker completed 146 gaps totaling
+264.918 s. The longest gap was 55.010 s and the slowest reacquisition
+including verification took 869 µs. RC6 advanced 206,743,028 ticks
+(nominally 264.631 s). All 294 wake writes completed. Request and
+acknowledgement ended clear. Both buffers, all 2,112 bindings and
+16 CPU mappings were retired.
+
+| Battery phase | Intervals | Wake released | Mean pack sample | Mean package | Mean package temperature |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Held | 13 | 0% | 11.864 W | 5.242 W | 56.4 °C |
+| Adaptive | 16 | 99.97% | 10.576 W | 3.979 W | 54.2 °C |
+
+Sampled whole-laptop draw fell about 1.29 W (10.9%) and package
+power fell 1.26 W (24.1%). Both phases ran on battery in a fixed
+order. This measures quiet periods in one session, not runtime.
+
+The broker skipped release on 539 frames with the button held.
+The 10.061 s drag had 45 of 535 software intervals over 25 ms,
+maximum 60.043 ms. No recorded periodic USB save overlapped it.
+Long intervals persisted while wake was held. All 109 battery polls
+succeeded and all 116 prior workspace files matched. The collector
+flagged one stationary 220.005 ms touch rejected for duration. The
+input counters showed zero errors, malformed packets or overflows.
+The operator did not notice a missed tap. Keep the attention record
+for input review. Ordinary Home is unchanged.
+
+### Trial scope and reproduction
 
 Build `make air61-idle` and stage on this board with
 `--desktop-volume <uuid> --air61-adaptive-trial`. This selects v4,
