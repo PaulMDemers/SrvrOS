@@ -1,3 +1,4 @@
+import subprocess
 import hashlib
 import json
 from pathlib import Path
@@ -71,3 +72,28 @@ class ExclusionTests(unittest.TestCase):
                            ('writes=0','writes=1'), ('followed=0','followed=1'), ('gcap=4097','gcap=0')]:
             with self.assertRaises(ValueError):
                 hdau(text.replace(field,bad))
+
+    def test_peer_config(self):
+        from bcm43602_requesters import baseline
+        from pro121_exclusion import peer_config
+        with TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'peers'
+            root = Path(__file__).resolve().parents[1]
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Ikernel/include',
+                            'tools/test_pro121_peers.c', '-o', binary], cwd=root, check=True)
+            text = 'pro121-route: phase=2 begin=90 end=95 hdau=160c8086\n'
+            text += subprocess.check_output([binary], text=True)
+        functions = baseline()
+        for row in functions.values():
+            row.update(early=6, late=6)
+        audio = {'summary': {'begin': 120, 'end': 180}}
+        result = peer_config(text, functions, audio)
+        self.assertEqual(result['changed'], ['02:00.0'])
+        self.assertFalse(result['peer_exclusion'] or result['engine_activity_verified'])
+        self.assertTrue(result['samples'][1]['functions']['02:00.0']['transactions_pending'])
+        self.assertIsNone(result['samples'][0]['functions']['07:00.0']['transactions_pending'])
+        for old, new in [('rid=512', 'rid=0'), ('valid=1', 'valid=0'), ('mmio=0', 'mmio=1'),
+                         ('begin=201', 'begin=110'), ('masked=2', 'masked=0'), ('grant=0', 'grant=1'),
+                         ('sub_or_buses=0 ', 'sub_or_buses=1 ')]:
+            with self.assertRaises(ValueError):
+                peer_config(text.replace(old, new), functions, audio)

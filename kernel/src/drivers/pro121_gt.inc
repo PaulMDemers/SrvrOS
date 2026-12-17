@@ -163,6 +163,7 @@ static bool p121_gt_acquire(struct pro121_gt *g) {
 #include "pro121_wake.inc"
 #ifdef SRVROS_PRO121_AUTO
 #include "pro121_hdau.inc"
+#include "pro121_peers.inc"
 #endif
 #endif
 static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *cpu,
@@ -186,7 +187,10 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
     p121_run_wake(&trial,&gt);
 #ifdef SRVROS_PRO121_AUTO
     struct p121_hdau hdau={.g=&g};
+    struct p121_peer_pass peers[2]={0};
+    p121_peer_sample(&trial,peers);
     p121_hdau_observe(&hdau,&trial);
+    p121_peer_sample(&trial,peers+1);
 #endif
 #endif
     if(g.uncertain || a->mapped || gt.retained || fw.retained ||
@@ -210,6 +214,7 @@ static void pro121_gt_audit(struct backing_adapter *a,const struct pro121_cpu *c
     p121_report_wake(&trial);
 #ifdef SRVROS_PRO121_AUTO
     p121_hdau_report(&hdau.result);
+    for(unsigned i=0;i<2;i++)p121_peer_report(peers+i,i);
 #endif
 #endif
 }

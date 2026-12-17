@@ -2968,3 +2968,32 @@ held. Enabled BCS under that block remains unverified. Native retirement,
 invalidation and mapping writes remained blocked. SSD engines were
 running at both samples, pins held, Wi-Fi stayed fenced and desktop
 cleanup, Ubuntu return and recovery verification passed.
+
+#### Remaining PCI requester audit
+
+Pro-only automatic diagnostic based on `58e1d1027`, reviewed against
+`origin/main` at `e4b6889e5`. Inspect conventional PCI configuration
+for the eight functions without engine samples and the four bridges
+on the camera and Thunderbolt paths. No changes to shared drivers,
+PCI configuration, the GPU lease, device mappings or dependency pins.
+
+Ubuntu sysfs showed no driver bound to the FaceTime camera at
+02:00.0. Thunderbolt NHI 07:00.0 shared group 15 with 06:00.0.
+Only domain0 and host router 0-0 were present. Domain security read
+`user` and `iommu_dma_protection` read 0. These are Linux observations
+only. Serial IO DMA 00:15.0 shared group 3 with SPI 00:15.4. All eight
+channels reported in_use, bytes_transferred and memcpy_count as zero.
+Other targets are the host bridge, MEI, LPC and PCH thermal function.
+A set bus master bit alone does not establish an active engine.
+
+The automatic observer takes two PCI samples after GT release, bracketing
+the HDAU observation. Replay with `python3 tools/pro121_exclusion.py
+--require-peers --release RELEASE SESSION`. Each pass checks BDF, device,
+revision, header and command stability and records subsystem or bridge
+bus numbers, PM state, PCIe transactions pending, link training, MSI
+and MSI-X enable and function mask. PM 4 and binary 2 mean unavailable.
+The replay compares both passes with the original topology and the
+earlier and later command samples. Neither a clear pending bit nor
+unchanged fields prove DMA retirement. Camera firmware buffers, NHI
+rings and device-specific engine state remain outside this PCI check.
+Native acceptance pending.
