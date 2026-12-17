@@ -617,6 +617,64 @@ def air71_forecast_result(text, cpu):
                 timed_comparison=totals["timed"] > 0 and totals["timed"] == totals["matched"])
 
 
+@capture_input
+def air71_preidle_result(text, cpu):
+    """Check two-HLT predictions against the independent post-IRQ forecast."""
+    if not cpu.get("forecast"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-preidle:")]
+    forecasts = [s for s in text.splitlines() if s.startswith("cpu-forecast:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(forecasts) == len(entries) <= 24:
+        return None
+    keys = ("issued", "clear", "reentered", "matched", "interrupted", "switched",
+            "busy", "changed", "wrong_tick", "timed", "span_error_us", "max_error_us",
+            "remaining_sum_us", "shortest_us", "longest_us", "under_20ms", "under_19ms")
+    previous = (0,)*len(keys)
+    samples = []
+    for i, (row, forecast, entry) in enumerate(zip(rows, forecasts, entries)):
+        m = re.fullmatch(r'cpu-preidle: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){16})', row)
+        if not m or int(m[1]) != i:
+            return None
+        c = tuple(map(int, m[2].split(',')))
+        delta = [v-old for v,old in zip(c, previous)]
+        if max(c) >= 2**64 or any(v<0 for k,v in enumerate(delta) if k!=13):
+            return None
+        # The forecast and entry rows have already passed their own checks.
+        f = list(map(int, forecast.split("counts=")[1].split(",")))
+        if not c[0] >= c[1] >= c[2] >= c[3] >= c[9] or c[1]>f[0] or c[3]>f[9]:
+            return None
+        if c[0]-sum(c[3:9]) not in (0,1) or delta[9]>delta[3]:
+            return None
+        if not delta[16] <= delta[15] <= delta[9]:
+            return None
+        if not c[11] <= c[10] or delta[10] > delta[9]*c[11]:
+            return None
+        if not c[9] and any(c[10:]):
+            return None
+        if c[9] and (not 0 < c[13] <= c[14] or (previous[9] and delta[13]>0)):
+            return None
+        if not c[13]*delta[9] <= delta[12] <= c[14]*delta[9]:
+            return None
+        if c[9] and (bool(c[15]) != (c[13]<20000) or bool(c[16]) != (c[13]<19000)):
+            return None
+        if not delta[9] and (delta[11] or delta[13] or delta[14]):
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), c))
+        previous = c
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        phases[phase["name"]] = {k:b-a for k,a,b in zip(keys, selected[0], selected[-1])
+                                 if k not in ("max_error_us", "shortest_us", "longest_us")}
+    totals = dict(zip(keys, previous))
+    totals["pending"] = previous[0]-sum(previous[3:9])
+    return dict(phases=phases, totals=totals,
+                timed_comparison=totals["timed"] > 0 and totals["timed"] == totals["matched"])
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)

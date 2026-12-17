@@ -1571,6 +1571,36 @@ static void test_tick_attribution(void) {
     assert(threads[3].state==THREAD_READY && threads[2].state==THREAD_BLOCKED);
     assert(air71_wakes.forecast.issued==1 && air71_wakes.forecast.matched==1);
     assert(air71_wakes.forecast.timed==1 && !air71_wakes.forecast.error_sum);
+    struct preidle_counts *p=&air71_wakes.preidle;
+    air71_counting=true;
+    p->tick=13;
+    p->tick_us=130000;
+    clock_us=130210;
+    assert(!p->issued);
+    preidle_predict(); /* Thread 3 is runnable. */
+    assert(!p->issued);
+    threads[3].state=THREAD_BLOCKED;
+    threads[3].blocked_deadline_ticks=14;
+    idle_step(); /* Earlier deadline prevents a two-tick prediction. */
+    assert(!p->issued);
+    threads[3].blocked_deadline_ticks=17;
+    idle_step();
+    assert(p->issued==1 && p->phase==PRE_FIRST && p->owner==22 && p->target==15);
+    clock_us=140000;
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+    preempt_tick(false);
+    assert(p->clear==1 && p->phase==PRE_RECHECK && threads[2].state==THREAD_BLOCKED);
+    idle_step();
+    assert(p->reentered==1 && p->phase==PRE_SECOND);
+    clock_us=150001;
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+    preempt_tick(false);
+    assert(p->matched==1 && p->timed==1 && p->phase==PRE_NONE && p->span_error==1);
+    assert(p->shortest==19791 && p->longest==19791 && p->under_20ms==1 && !p->under_19ms);
+    assert(threads[2].state==THREAD_READY);
+    puts("PASS pre-HLT readiness, intermediate recheck, timed expiry and remaining budget");
     puts("PASS timer observation preserves due and pending waits and predicts the nearest expiry");
 }
 #endif

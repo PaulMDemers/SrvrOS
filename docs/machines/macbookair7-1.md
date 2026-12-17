@@ -3512,3 +3512,28 @@ before HLT in the diagnostic scheduler. Compare against the intervening
 interrupt, scheduler activity and actual expiry. Measure tick spacing
 and remaining time at idle entry separately. Keep IRQ0 periodic, preserve
 the STI shadow and make no changes to production idle or timer setup.
+
+Use the same v35 wake staging, matched idle-waits userspace and AC-only
+90-second procedure. Add `cpu-preidle:` to the forecast receipts. The
+unchanged 100 Hz interrupt lets us check each intermediate tick.
+
+After readiness checks and before the original STI/HLT sequence, the
+diagnostic scans for a nearest blocked deadline exactly two ticks away.
+It rejects ready peers and active I/O, saves the waiter's lifetime ID
+and reads the reference clock once per new candidate. The first IRQ0
+must be a clear HLT return with that waiter still nearest. The scheduler
+must re-enter idle without switching threads and independently confirm
+the same deadline and identity. The second IRQ0 must return from HLT
+and expire that wait. A competing interrupt, context switch, service
+veto, change or unexpected tick ends the prediction.
+
+The v1 counts are issued, clear intermediate ticks, confirmed re-entries,
+matches, interrupt cancellations, switches, vetoes, changes, unexpected
+ticks, timed matches, sum and peak absolute two-tick timing error,
+sum, minimum and maximum remaining time and counts below 20 and 19 ms.
+All times are in microseconds. Extrema cover the whole retained capture.
+A snapshot can straddle one prediction. Compare the two-tick reference
+span with 20,000 us separately from the shorter entry-to-expiry budget.
+A timed comparison records evidence, not permission to sleep for a
+fixed 20 ms from entry. No interrupt is skipped and the measured budget
+includes intermediate interrupt handling and a second idle entry.

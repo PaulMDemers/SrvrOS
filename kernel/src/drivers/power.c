@@ -24,6 +24,11 @@ static void wake_report(unsigned index) {
     const struct hub_counts *h=&wake_samples[index].hub;
     const struct wait_counts *w=&wake_samples[index].waits;
     const struct forecast_counts *f=&wake_samples[index].forecast;
+    const struct preidle_counts *p=&wake_samples[index].preidle;
+    console_printf("cpu-preidle: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        (uint64_t)index,p->issued,p->clear,p->reentered,p->matched,p->interrupted,p->switched,
+        p->busy,p->changed,p->wrong_tick,p->timed,p->span_error,p->max_error,p->remaining_sum,
+        p->shortest,p->longest,p->under_20ms,p->under_19ms);
     console_printf("cpu-forecast: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         (uint64_t)index,f->gap[0],f->gap[1],f->gap[2],f->gap[3],f->gap[4],f->farther,f->absent,
         f->max_gap,f->issued,f->matched,f->interrupted,f->busy,f->changed,f->late,f->timed,

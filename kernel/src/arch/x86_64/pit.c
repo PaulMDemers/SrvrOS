@@ -44,6 +44,10 @@ void timer_handle_tick(void) {
     if (timer_reference_ready()) {
         uint64_t stamp=timer_monotonic_us();
 #ifdef SRVROS_AIR71_CPU_WAKE
+        if (air71_counting) {
+            air71_wakes.preidle.tick=timer_irq_ticks;
+            air71_wakes.preidle.tick_us=stamp;
+        }
         if (air71_tick.timer) air71_tick.stamp_us=stamp;
 #endif
         latency_tick(stamp);

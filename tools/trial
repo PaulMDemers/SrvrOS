@@ -726,6 +726,10 @@ def collect(run_dir, archive):
             from hardware_cpu_load import air71_forecast_result
             cpu["forecast"] = air71_forecast_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
             complete = complete and cpu["forecast"] is not None and cpu["forecast"]["timed_comparison"]
+        if "cpu-preidle:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_preidle_result
+            cpu["preidle"] = air71_preidle_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["preidle"] is not None and cpu["preidle"]["timed_comparison"]
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

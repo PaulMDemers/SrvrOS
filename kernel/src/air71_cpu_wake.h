@@ -13,7 +13,7 @@ struct tick_counts {
 };
 struct tick_observation {
     bool timer, net, ready, io, sleep_due, other_due, near;
-    bool usb_due, other_wait, target_expired;
+    bool usb_due, other_wait, target_expired, preidle_expired;
     uint64_t now, stamp_us, nearest, owner;
 };
 extern struct tick_observation air71_tick;
@@ -105,6 +105,49 @@ static inline void forecast_tick(struct forecast_counts *f,const struct tick_obs
         f->start_us=o->stamp_us;
     }
 }
+/* Observe two separate HLT returns. Never reprogram or suppress an IRQ. */
+enum preidle_phase { PRE_NONE, PRE_FIRST, PRE_RECHECK, PRE_SECOND };
+struct preidle_counts {
+    uint64_t issued, clear, reentered, matched, interrupted, switched, busy, changed, wrong_tick;
+    uint64_t timed, span_error, max_error, remaining_sum, shortest, longest, under_20ms, under_19ms;
+    uint64_t tick, tick_us, start_us, entry_us, target, owner;
+    enum preidle_phase phase;
+};
+static inline void preidle_cancel(struct preidle_counts *p,uint64_t *reason) {
+    if (p->phase!=PRE_NONE) { (*reason)++; p->phase=PRE_NONE; }
+}
+static inline void preidle_tick(struct preidle_counts *p,const struct tick_observation *o) {
+    if (p->phase==PRE_NONE) return;
+    if (!o->timer) { preidle_cancel(p,&p->interrupted); return; }
+    if (o->ready || o->net || o->io) { preidle_cancel(p,&p->busy); return; }
+    if (p->phase==PRE_FIRST && o->now==p->target-1) {
+        if (o->sleep_due || o->other_due || o->nearest!=p->target || o->owner!=p->owner) {
+            preidle_cancel(p,&p->changed);
+            return;
+        }
+        p->clear++;
+        p->phase=PRE_RECHECK;
+        return;
+    }
+    if (p->phase!=PRE_SECOND || o->now!=p->target) {
+        preidle_cancel(p,&p->wrong_tick);
+        return;
+    }
+    if (!o->preidle_expired) { preidle_cancel(p,&p->changed); return; }
+    p->phase=PRE_NONE;
+    p->matched++;
+    if (!p->start_us || p->entry_us<p->start_us || o->stamp_us<=p->entry_us) return;
+    uint64_t span=o->stamp_us-p->start_us, remaining=o->stamp_us-p->entry_us;
+    uint64_t error=span>20000 ? span-20000 : 20000-span;
+    p->timed++;
+    p->span_error+=error;
+    if (error>p->max_error) p->max_error=error;
+    p->remaining_sum+=remaining;
+    if (!p->shortest || remaining<p->shortest) p->shortest=remaining;
+    if (remaining>p->longest) p->longest=remaining;
+    p->under_20ms+=remaining<20000;
+    p->under_19ms+=remaining<19000;
+}
 struct wake_counts {
     uint64_t lines[17];
     struct tick_counts ticks;
@@ -112,6 +155,7 @@ struct wake_counts {
     struct hub_counts hub;
     struct wait_counts waits;
     struct forecast_counts forecast;
+    struct preidle_counts preidle;
 };
 static inline void usb_deadline_record(struct usb_counts *u, const struct tick_observation *o) {
     if (!o->timer || !o->usb_due) return;

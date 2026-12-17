@@ -134,6 +134,20 @@ class LoadCaptureTests(unittest.TestCase):
         self.assertTrue(prediction["timed_comparison"])
         self.assertEqual(prediction["phases"]["recovery"]["gap1"], 2)
         self.assertEqual(prediction["totals"]["max_early_us"], 3)
+        from hardware_cpu_load import air71_preidle_result
+        cpu["forecast"] = prediction
+        prestep = forecast + ''.join(
+            f'cpu-preidle: v=1 i={i} counts={i},{i},{i},{i},0,0,0,0,0,{i},{2*i},{2 if i else 0},'
+            f'{19800*i},{19800 if i else 0},{19800 if i else 0},{i},0\n' for i in range(9))
+        timing = air71_preidle_result(prestep, cpu)
+        self.assertTrue(timing["timed_comparison"])
+        self.assertEqual(timing["phases"]["recovery"]["remaining_sum_us"], 39600)
+        self.assertEqual(timing["totals"]["under_20ms"], 8)
+        for bad in (forecast, prestep+prestep, prestep.replace("8,8,8,8,0", "8,8,7,8,0"),
+                    prestep.replace("8,8,8,8,0", "8,8,8,8,1"),
+                    prestep.replace("158400,19800", "158401,19800"),
+                    prestep.replace("19800,19800,8,0", "19800,19800,8,2")):
+            self.assertIsNone(air71_preidle_result(bad, cpu))
         for bad in (mixed, forecast+forecast, forecast.replace("8,24,3,0,0", "8,25,3,0,0"),
                     forecast.replace("8,24,3,0,0", "8,24,3,0,1"),
                     forecast.replace("8,8,0,0,0,0,8,24", "8,9,0,0,0,0,8,24"),

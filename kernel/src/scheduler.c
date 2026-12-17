@@ -1180,6 +1180,9 @@ static void yield_to(uint64_t preferred) {
     next->switches++;
     context_switches++;
     next->account_at=account_now;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_counting) preidle_cancel(&air71_wakes.preidle,&air71_wakes.preidle.switched);
+#endif
     current_thread = next_index;
 
     /* A kernel continuation can temporarily use the kernel CR3 while still
@@ -1371,6 +1374,8 @@ static void wake_expired_waits(void) {
             continue;
         }
 #ifdef SRVROS_AIR71_CPU_WAKE
+        if (air71_tick.timer && thread->blocked_deadline_ticks==air71_wakes.preidle.target &&
+            thread->identity==air71_wakes.preidle.owner) air71_tick.preidle_expired=true;
         /* Only count the actual timeout path, not a matching tick alone. */
         if (air71_tick.timer && thread->blocked_deadline_ticks==air71_wakes.forecast.target &&
             thread->identity==air71_wakes.forecast.owner) air71_tick.target_expired=true;
@@ -1397,6 +1402,7 @@ static void preempt_tick(bool user_return) {
         tick_classify(&air71_wakes.ticks,&air71_tick);
         usb_deadline_record(&air71_wakes.usb,&air71_tick);
         forecast_tick(&air71_wakes.forecast,&air71_tick);
+        preidle_tick(&air71_wakes.preidle,&air71_tick);
         air71_tick.timer=false;
     }
 #endif
@@ -1776,6 +1782,47 @@ __attribute__((noinline)) static void wake_halt(void) {
     __asm__ volatile("sti; hlt; .globl air71_after_hlt\nair71_after_hlt: cli":::"memory");
 }
 #endif
+#ifdef SRVROS_AIR71_CPU_WAKE
+/* IRQs already masked. Recheck every blocked deadline without invoking
+ * service eligibility callbacks or retaining a thread pointer. */
+static void preidle_predict(void) {
+    struct preidle_counts *p=&air71_wakes.preidle;
+    if (io_depth || current_thread!=idle_thread || switching || s3_parked) {
+        preidle_cancel(p,&p->busy);
+        return;
+    }
+    uint64_t now=timer_ticks(),nearest=0,owner=0;
+    for (uint64_t i=0;i<thread_capacity;i++) {
+        struct thread *t=thread_at(i);
+        if (i!=idle_thread && (t->state==THREAD_READY || t->state==THREAD_RUNNING)) {
+            preidle_cancel(p,&p->busy);
+            return;
+        }
+        uint64_t due=t->blocked_deadline_ticks;
+        if (t->state==THREAD_BLOCKED && due && (!nearest || due<nearest)) {
+            nearest=due;
+            owner=t->identity;
+        }
+    }
+    if (p->phase!=PRE_NONE) {
+        if (p->phase!=PRE_RECHECK || now!=p->target-1 || nearest!=p->target || owner!=p->owner) {
+            preidle_cancel(p,&p->changed);
+            return;
+        }
+        p->reentered++;
+        p->phase=PRE_SECOND;
+        return;
+    }
+    if (nearest<=now || nearest-now!=2 || !owner || p->tick!=now || !p->tick_us) return;
+    p->issued++;
+    p->target=nearest;
+    p->owner=owner;
+    p->start_us=p->tick_us;
+    p->phase=PRE_FIRST;
+    /* Only the diagnostic samples entry time, once per candidate. */
+    p->entry_us=timer_monotonic_us();
+}
+#endif
 static void idle_step(void) {
     uint64_t flags=irq_save();
     if(has_ready_thread_except(current_thread)) {
@@ -1783,8 +1830,10 @@ static void idle_step(void) {
         irq_restore(flags);scheduler_yield();return;
     }
     if(mwait_step()) { irq_restore(flags);return; }
-    /* The default/fallback diagnostic does not change the readiness check or STI shadow.
-     * No clocks, I/O, allocation or printing in this IRQ-masked path. */
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (air71_counting) preidle_predict();
+#endif
+    /* Keep the original STI shadow and idle accounting boundary. */
     uint64_t epoch=idle_audit_enter();
 #if defined(SRVROS_AIR71_CPU_WAKE) && !defined(SRVROS_SCHEDULER_HOST_TEST)
     wake_halt();

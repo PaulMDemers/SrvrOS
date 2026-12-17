@@ -292,8 +292,10 @@ static void isr_dispatch_inner(struct isr_frame *frame) {
             .timer=air71_counting && !(frame->cs & 3) && frame->rip==(uintptr_t)air71_after_hlt
         };
     }
-    if (air71_counting && (frame->vector!=IRQ_VECTOR_BASE || !air71_tick.timer))
+    if (air71_counting && (frame->vector!=IRQ_VECTOR_BASE || !air71_tick.timer)) {
         forecast_interrupt(&air71_wakes.forecast);
+        preidle_cancel(&air71_wakes.preidle,&air71_wakes.preidle.interrupted);
+    }
     if (air71_counting)
         wake_record(&air71_wakes, frame->vector, frame->cs, frame->rip, (uintptr_t)air71_after_hlt);
 #endif

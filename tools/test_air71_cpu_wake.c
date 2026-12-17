@@ -3,6 +3,36 @@
 #include <stdio.h>
 #include <string.h>
 
+static void test_preidle(void) {
+    struct preidle_counts p={.phase=PRE_FIRST,.owner=11,.target=12};
+    struct tick_observation o={.timer=true,.now=11,.nearest=12,.owner=11,.net=true};
+    preidle_tick(&p,&o);
+    assert(p.busy==1 && p.phase==PRE_NONE);
+    p.phase=PRE_FIRST;o.net=false;o.sleep_due=true;
+    preidle_tick(&p,&o);
+    assert(p.changed==1 && !p.clear);
+    p.phase=PRE_FIRST;o.sleep_due=false;o.owner=12;
+    preidle_tick(&p,&o);
+    assert(p.changed==2 && !p.clear);
+    p.phase=PRE_FIRST;o.owner=11;
+    preidle_tick(&p,&o);
+    assert(p.clear==1 && p.phase==PRE_RECHECK);
+    o.now=12;o.preidle_expired=true;
+    preidle_tick(&p,&o); /* No return to HLT between ticks. */
+    assert(p.wrong_tick==1 && !p.matched);
+    p.phase=PRE_SECOND;o.preidle_expired=false;
+    preidle_tick(&p,&o);
+    assert(p.changed==3 && !p.matched);
+    p.phase=PRE_FIRST;
+    preidle_cancel(&p,&p.interrupted);
+    preidle_cancel(&p,&p.interrupted);
+    assert(p.interrupted==1 && p.phase==PRE_NONE);
+    p.phase=PRE_SECOND;
+    preidle_cancel(&p,&p.switched);
+    assert(p.switched==1 && p.phase==PRE_NONE);
+    puts("PASS pre-idle cancellation, owner change and missing re-entry checks");
+}
+
 static void test_forecast(void) {
     struct forecast_counts f={0};
     struct tick_observation o={.timer=true,.now=10,.nearest=12,.owner=9,.stamp_us=100000};
@@ -44,6 +74,7 @@ static void test_forecast(void) {
 
 int main(int argc, char **argv) {
     test_forecast();
+    test_preidle();
     struct tick_counts counts={0};
     struct tick_observation o={0};
     tick_classify(&counts,&o);
