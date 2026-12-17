@@ -1204,6 +1204,38 @@ the physical pages reserved until reset. A posting read is insufficient
 evidence to recycle those pages. No scanout or GPU access to the new
 surface is requested.
 
+Native pass on release `f6873104c22dfbfc` from `1da965e84`, session
+`session-000662cbcc8e2ddf-00`. Both VM configurations, the host bind
+and retention injections and 424 Python tests passed. All 56 expected
+receipts were present. All four archived snapshots agree on the wake,
+engine, disable and GGTT results.
+
+Both graphics DRHD samples completed 12 loads with translation disabled
+and retired cleanly. BCS was idle at `0x868`. One disable read back
+`0xf000` and passed both postchecks. FIFO free was 63 in all three
+reported checks. Forcewake took 16,741 µs including the binding rehearsal
+(71 acquire polls, one release poll). Both bits cleared, all 19 mappings
+retired, and no display plane was written.
+
+Bound 5,175 pages from physical `0x00800000` at GGTT `0x14000000`.
+All 5,175 entries were restored in reverse order. Both invalidation
+posting reads, three 6,146-word slot checks and both full 524,288-entry
+comparisons passed against this boot's census (hash `0xe3186593d0349e21`).
+Against the park and first BCS boots only indices 16,385 through 21,448
+differed. The CPU pattern checks and scrub covered 2,649,600 words each.
+The reservation stayed intact through exit for reset-only reclamation.
+
+The recurring slot 4 and 5 xHCI descriptor errors did not block the exit
+snapshot. All 139 prior files were unchanged. exFAT clean, Ubuntu first,
+order `0000,0080`, both one-shot selections empty and recovery
+`b9104e58fb899f42` intact.
+
+No scanout from the private buffer has been demonstrated. Before a
+visible trial, test the Pro-specific tiled layout at 11,776 bytes per
+row, check the Air flip guard of 128 trailing valid entries for both
+surfaces and exercise latch and restoration failures on the host.
+Never unbind a buffer still potentially selected for scanout.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
