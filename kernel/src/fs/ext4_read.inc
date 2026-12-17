@@ -100,11 +100,12 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     /* filetype + extents distinguish this from the classic drivers.
      * Require sparse_super. Replay requires explicit write admission. */
     if(le16(s+56)!=0xef53 || le32(s+76)!=1 || le32(s+72) || le16(s+58)!=1 ||
-       le32(s+84)!=11 || le16(s+90) || (compat&~0x103cu) ||
+       le32(s+84)!=11 || le16(s+90) || (compat&~0x143cu) ||
        (incompat&0x42)!=0x42 || (incompat&~0x22c6u) || !(ro&1) || (ro&~0x1046bu))
         return FS_NO_MATCH;
     bool csum=ro&0x400,wide=incompat&128;
     bool writable=v && v->writable,dirty=incompat&EXT_RECOVER;
+    if((compat&0x400) && !(compat&4)) return FS_NO_MATCH;
     if((ro&0x10000) && !(compat&4096)) return FS_NO_MATCH;
     if((dirty || le32(s+232) || (ro&0x10000)) && !writable) return FS_NO_MATCH;
     if(writable && (!(compat&4) || !transport(v))) return FS_NO_MATCH;
@@ -144,6 +145,7 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     v->unsigned_hash=(le32(s+352)&2)!=0;
     for(unsigned k=0;k<4;k++) v->hash_seed[k]=le32(s+236+4*k);
     v->journal_data=(le32(s+256)&0x60)==0x20;
+    v->fast_commit=(compat&0x400)!=0;
     v->orphan_head=le32(s+232);v->orphan_present=(ro&0x10000)!=0;
     v->orphan=(compat&4096)?le32(s+640):0;
     for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];

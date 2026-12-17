@@ -337,7 +337,7 @@ not perform general filesystem repair.
 
 ### Optional journal checksums
 
-SrvrOS preserves the journal feature flags. It supports unchecked journals
+SrvrOS preserves the journal checksum settings. It supports unchecked journals
 and these mutually exclusive checksum formats.
 
 | Journal feature | Protection |
@@ -374,10 +374,12 @@ extents and unsupported features prevent admission.
 The scanner supports multiple descriptors per transaction, narrow and
 wide tags and revoke entries, and escaped magic values. Ext3 and ext4
 reject addresses with nonzero high words. The scanner examines at most
-one ring traversal and
-16,384 log blocks, with at most 16,384 combined tags and revoke entries
-and 4,096 distinct targets. The writer and recovery code allocate image
-buffers on demand within that target budget and the journal size.
+one ring traversal and 65,536 log blocks, with at most 65,536 combined
+tags and revoke entries and 16,384 distinct targets. The log indexes
+targets by home block. Each commit processes only the targets touched
+in that transaction. Image pairs are allocated on demand, up to 128 MiB
+at the maximum target count with 4 KiB blocks. Available memory and
+usable journal space can limit recovery earlier.
 
 An atomic metadata update can span multiple descriptors under one commit.
 Before emitting any part of the transaction the writer checks that the
@@ -438,8 +440,35 @@ device that acknowledges a flush before persisting the data.
 - The default and per-inode full data journaling settings use the same
   staged write protocol as ext3. A mount without a journal is read-only.
 - Both narrow and wide journal tags are accepted for 32-bit block addresses.
-  The shared journal scan limits apply. Fast commits, external journals,
-  and general Linux filesystem repair are unsupported.
+  The shared journal scan limits apply. External journals and general
+  Linux filesystem repair are unsupported.
+
+### Ext4 fast commits
+
+Volumes created with `mke2fs -O fast_commit` reserve a suffix of the
+internal journal for [fast commits](https://docs.kernel.org/filesystems/ext4/journal.html).
+The driver excludes this space from full transactions and ring traversal
+even when the journal flag is clear. The normal ring must still have at
+least 1,024 blocks. SrvrOS writes full transactions and clears the active
+journal flag when retiring the log. It preserves the filesystem feature
+and the reserved blocks.
+
+Explicit writable recovery accepts checksummed inode metadata updates to
+existing regular files, including permission, ownership and timestamp
+changes. It validates the transaction ID, record lengths and CRC32C tails
+and applies changes to the pending journal view before validating the tree.
+Changes to size, mappings, generation, flags or links, directory operations,
+unrecognized tags and incomplete records require external recovery.
+
+Run `tools/host-env.sh make test-ext-recovery` for large transactions,
+scan limits and fast-commit replay. The tests interrupt checkpoints and
+check the recovered filesystems with `e2fsck -fn`. They compare SrvrOS and
+e2fsck replay from the same image for standalone fast commits and for a
+file move followed by a fast commit. For a replacement followed by a fast
+commit, e2fsck 1.47.2 reports a superblock checksum error when replaying
+both logs from the original synthetic image. The independent replacement
+test starts after the first superblock write. SrvrOS recovery tests start
+before that write.
 
 ### Orphan recovery on ext3 and ext4
 

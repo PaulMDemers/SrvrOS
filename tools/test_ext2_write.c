@@ -198,6 +198,7 @@ int main(int argc,char **argv) {
     assert(driver && vfs_register_directory("/"));
     if(!strcmp(op,"links") || !strcmp(op,"indexed-link"))
         assert(vfs_reserve_nodes(1024)); /* Capacity survives unmount. */
+    if(!strcmp(op,"many")) assert(vfs_reserve_nodes(4096));
     uint64_t base=live_bytes;
     if(!strcmp(mode,"orphan-ro")) {
         assert(!fs_mount_block(driver,"/vol",&d,FS_NORMAL) && !writes && !flushes && live_bytes==base);

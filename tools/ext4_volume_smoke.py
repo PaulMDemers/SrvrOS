@@ -14,6 +14,7 @@ from test_ext2 import create
 from test_ext4 import clean, debugfs, fragmented
 from test_ext4_links import indexed
 from test_ext_orphans import chain, detach
+from test_ext_recovery import fast_image
 
 
 def main():
@@ -102,6 +103,27 @@ def main():
         assert not debugfs(disk, "stat /data")
         assert debugfs(disk, "cat /nested/new") == b"dur"
         print("ext4 guest orphan cleanup, truncation and read-only remount PASS", flush=True)
+
+        disk.unlink()
+        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-b", "1024", "-O", "fast_commit",
+                        "-I", "256", "-d", Path(tmp)/"writes", disk, "64M"], check=True)
+        result = subprocess.run([root/"build/tests/ext2-write-host", disk,
+                                 "flush-cut", "4", "replace", "ext4"])
+        assert result.returncode == 78
+        disk.write_bytes(fast_image(disk, 1024, "/Hello", 0o604))
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount ext4 usb0 /vol", "mount: failed"),
+            ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("cat /vol/data", b"lower\r\n"),
+            ("write /vol/new recovered", "write: /vol/new 9 bytes"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/new", b"recovered\r\n"),
+            ("unmount /vol", b""),
+        ], out/"fast-commit.log")
+        clean(disk)
+        assert b"0604" in debugfs(disk, "stat /nested/link")
+        print("ext4 guest full and fast commit replay, writes and remount PASS", flush=True)
 
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)

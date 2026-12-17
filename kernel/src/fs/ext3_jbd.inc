@@ -40,6 +40,17 @@ static bool jbd_crc_field(uint8_t *p,unsigned n,unsigned off,uint32_t seed,bool 
 static bool jbd_features(struct volume *v,uint8_t *p) {
     unsigned compat=be32(p+36),incompat=be32(p+40);
     unsigned modern=incompat&0x18;
+    v->ring_end=v->journal->count;
+    v->fc_active=(incompat&32)!=0;
+    if(v->fast_commit) {
+        /* Linux clears the journal flag on clean unmount. The filesystem
+         * still reserves the fast-commit suffix for its next mount. */
+        unsigned reserved=be32(p+84);
+        if(!reserved) reserved=256;
+        if(reserved<2 || reserved>v->ring_end-1024) return false;
+        v->ring_end-=reserved;
+        incompat&=~32u;
+    }
     v->wide_tags=(incompat&2)!=0;
     if(v->wide_tags) incompat&=~2u;
     /* Async-capable journals still use the same on-disk commit record.
@@ -66,14 +77,14 @@ static bool jbd_control_crc(struct volume *v,uint8_t *p,bool set) {
     return jbd_crc_field(p,v->unit,off,v->csum_seed,set);
 }
 static unsigned advance(struct volume *v,unsigned pos) {
-    return pos+1==v->journal->count?1:pos+1;
+    return pos+1==v->ring_end?1:pos+1;
 }
 static bool jbd_read(struct volume *v,unsigned pos,uint8_t *out) {
     return pos<v->journal->count &&
         block_read(v->device,(uint64_t)v->journal->map[pos]*v->unit,out,v->unit);
 }
 static bool jbd_write(struct volume *v,unsigned pos,const uint8_t *data) {
-    return pos<v->journal->count && payload(v,v->journal->map[pos],data);
+    return pos<v->ring_end && payload(v,v->journal->map[pos],data);
 }
 static void jbd_header(struct volume *v,uint8_t *p,unsigned type) {
     zero(p,v->unit);
@@ -84,6 +95,7 @@ static bool jbd_tail(struct volume *v,unsigned start) {
     if(!jbd_read(v,0,p)) return false;
     if(v->csum_version>=2 && !jbd_crc_field(p,1024,252,~0u,false)) return false;
     big32(p+24,v->sequence);big32(p+28,start);
+    if(v->fast_commit) p[43]&=~32u; /* Only full commits are emitted. */
     if(v->csum_version>=2) jbd_crc_field(p,1024,252,~0u,true);
     return jbd_write(v,0,p) && barrier(v);
 }
@@ -112,7 +124,7 @@ static bool jbd_checkpoint(struct volume *v) {
     }
     if(!barrier(v)) return false;
     if(!jbd_tail(v,0) || !recovery_flag(v,false)) return false;
-    v->pending=false;v->outstanding=0;j->count=0;
+    v->pending=false;v->outstanding=0;j->count=0;reindex(j);
     trim_images(j,JBD_STAGE_BLOCKS);
     return true;
 }
@@ -127,7 +139,7 @@ static bool jbd_revoke(struct volume *v,unsigned b) {
     j->revoked[j->revoked_count++]=b;
     struct log_page tmp=*p;
     *p=j->pages[--j->count];
-    j->pages[j->count]=tmp;
+    j->pages[j->count]=tmp;reindex(j);
     return true;
 }
 /* Even with 1 KiB blocks and v3 tags, leave room after LAST for a
@@ -147,7 +159,7 @@ static bool jbd_commit(struct volume *v,bool staging) {
     /* Reserve the entire transaction including the commit and zero end
      * marker before writing anything. An append cannot wrap over its tail. */
     unsigned needed=dirty+(dirty+per-1)/per+(j->revoked_count!=0)+2;
-    if(!dirty || !j->pages[0].dirty || start+needed>v->journal->count) return false;
+    if(!dirty || !j->pages[0].dirty || start+needed>v->ring_end) return false;
 
     /* Retain the first descriptor for publication. Stream each subsequent
      * descriptor through scratch. The v1 sum follows descriptor/image order. */
@@ -232,23 +244,36 @@ static bool jbd_commit(struct volume *v,bool staging) {
 
 /* Keep positions, not data, until the committed prefix is known. Staged
  * changes never affect earlier transactions until their own commit. */
-#define JBD_SCAN_LIMIT 16384u
+#define JBD_SCAN_LIMIT 65536u
 struct jbd_target {
-    unsigned home,image,staged,crc,staged_crc;
+    unsigned home,image,staged,crc,staged_crc,next,changed;
     bool escape,staged_escape,revoke;
 };
 struct jbd_scan_state {
-    unsigned count,pos,left,records,sum;
+    unsigned count,pos,left,records,sum,changed;
+    unsigned buckets[JBD_TARGETS];
     struct jbd_target targets[JBD_TARGETS];
 };
 static struct jbd_target *jbd_target(struct volume *v,struct jbd_scan_state *s,unsigned home) {
     /* Revoke lists can pack thousands of repeated references into a few
      * blocks. Bound lookup work independently of the ring length. */
     if(home<v->first || home>=v->blocks || ++s->records>JBD_SCAN_LIMIT) return NULL;
-    for(unsigned i=0;i<s->count;i++) if(s->targets[i].home==home) return s->targets+i;
-    if(s->count==JBD_TARGETS) return NULL;
-    struct jbd_target *t=s->targets+s->count++;
-    t->home=home;
+    unsigned bucket=block_hash(home)%JBD_TARGETS;
+    unsigned n=s->buckets[bucket];
+    while(n && s->targets[n-1].home!=home) n=s->targets[n-1].next;
+    if(!n) {
+        if(s->count==JBD_TARGETS) return NULL;
+        n=++s->count;
+        s->targets[n-1].home=home;
+        s->targets[n-1].next=s->buckets[bucket];
+        s->buckets[bucket]=n;
+    }
+    /* A commit only needs to visit targets touched in this transaction. */
+    struct jbd_target *t=s->targets+n-1;
+    if(!t->staged && !t->revoke) {
+        t->changed=s->changed;
+        s->changed=n;
+    }
     return t;
 }
 static bool jbd_tags(struct volume *v,struct jbd_scan_state *s,const uint8_t *desc) {
@@ -324,8 +349,11 @@ static bool jbd_prefix(struct volume *v,struct jbd_scan_state *s) {
         if(be32(buf)!=JBD_MAGIC) {
             /* Between commits the descriptor may be primed behind a zero
              * header. Inside a transaction only a zero commit slot is safe. */
-            if(!committed && !active) return false;
-            for(unsigned i=0;i<(active?v->unit:12);i++) if(buf[i]) return false;
+            if(!committed && !active) {
+                if(!v->fc_active) return false;
+                v->fc_only=true;
+            }
+            for(unsigned i=0;i<((active || v->fc_only)?v->unit:12);i++) if(buf[i]) return false;
             v->sequence=seq;
             return true;
         }
@@ -353,8 +381,9 @@ static bool jbd_prefix(struct volume *v,struct jbd_scan_state *s) {
             if(!active || (!v->csum_version && (buf[12] || buf[13])) || (v->csum_version==1 &&
                (buf[12]!=1 || buf[13]!=4 || be32(buf+16)!=s->sum))) return false;
             s->sum=~0u;
-            for(unsigned i=0;i<s->count;i++) {
-                struct jbd_target *t=s->targets+i;
+            while(s->changed) {
+                struct jbd_target *t=s->targets+s->changed-1;
+                s->changed=t->changed;
                 if(t->revoke) t->image=0;
                 else if(t->staged) { t->image=t->staged;t->escape=t->staged_escape;t->crc=t->staged_crc; }
                 t->staged=0;t->revoke=false;
@@ -371,15 +400,14 @@ static bool jbd_scan(struct volume *v,unsigned start) {
     struct ext_log *j=v->log;
     struct jbd_scan_state *s=kcalloc(1,sizeof(*s));
     if(!s) return false;
-    s->pos=start;s->left=v->journal->count-1;
+    s->pos=start;s->left=v->ring_end-1;
     if(s->left>JBD_SCAN_LIMIT) s->left=JBD_SCAN_LIMIT;
     bool ok=jbd_prefix(v,s);
     for(unsigned i=0;ok && i<s->count;i++) {
         struct jbd_target *t=s->targets+i;
         if(!t->image) continue;
-        struct log_page *p=log_append(v);
+        struct log_page *p=log_append(v,t->home);
         if(!p) { ok=false;break; }
-        p->home=t->home;
         ok=jbd_read(v,t->image,p->new);
         if(ok && v->csum_version) ok=jbd_crc32c(~0u,p->new,v->unit)==t->crc;
         if(ok && t->escape) {
