@@ -70,7 +70,7 @@ bool vmm_map_page_in_space(uint64_t cr3,uint64_t va,uint64_t pa,uint64_t flags) 
     unsigned i=index_of(cr3,va);
     if (wake_fixture && i>=COUNT(pages)) {
         assert(!slot[i] && i<COUNT(pages)+COUNT(wake_pages112) && pa==BASE+wake_pages112[i-COUNT(pages)]);
-        assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|(i==COUNT(pages)?VMM_PAGE_WRITABLE:0)));
+        assert(flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE|(wake_writable112(i-COUNT(pages))?VMM_PAGE_WRITABLE:0)));
     } else assert(!slot[i] && (pa==page_pa(i) || (!i && (pa==BASE+0xa000 || pa==BASE+0x130000))) && flags==(VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE));
     if (i+1==fail_map) return false;
     slot[i]=pa;return true;
@@ -382,7 +382,11 @@ static void route_test(void) {
     assert(!route112_capture(&o,&r[0]));
 }
 
+#ifdef SRVROS_PRO112_PARK_ONCE
+#include "test_pro112_park.inc"
+#else
 #include "test_pro112_wake.inc"
+#endif
 int main(void) {
     bind_test();
     struct ggtt_audit a={.passes=2,.runs=5,.reserved_ram=true,.reserved_table=true,

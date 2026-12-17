@@ -2776,6 +2776,13 @@ build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c tools/test_pr
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
 
+.PHONY: test-pro112-park
+test-pro112-park: build/tests/pro112-park$(HOST_EXE)
+	$<
+build/tests/pro112-park$(HOST_EXE): tools/test_pro112_park.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
 .PHONY: test-pro112-surface
 test-core: test-pro112-surface
 test-pro112-surface: build/tests/pro112-surface$(HOST_EXE)
@@ -7151,6 +7158,17 @@ $(PRO112_WAKE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	$(CC) $(CFLAGS) $(PRO112_SERIES_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -c $(filter %.c,$^) -o $@
 -include $(PRO112_WAKE_OBJ:.o=.d)
 build/pro112-wake/srvros.elf: $(PRO112_WAKE_OBJ) $(filter-out build/pro112-gt/main.o,$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_PARK_OBJ := build/pro112-park/display.o build/pro112-park/main.o build/pro112-park/fw-adapter.o
+build/pro112-park/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-park/main.o: kernel/src/main.c
+build/pro112-park/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_PARK_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SERIES_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_PARK_OBJ:.o=.d)
+build/pro112-park/srvros.elf: $(PRO112_PARK_OBJ) $(filter-out build/pro112-gt/main.o,$(PRO112_OP_BASE))
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 build/pro112-route/srvros.elf: build/pro112-route/display.o build/pro112-opregion/fw-adapter.o $(PRO112_OP_BASE)

@@ -41,17 +41,36 @@ def blitter_profile(values):
                 faults=dict.fromkeys(('RCS', 'VCS', 'VECS', 'BCS'), 0))
 
 
-def observation(boot, final):
+PARK_HEADER = BCS_HEADER.replace('mapped=9 retired=9', 'mapped=10 retired=10').replace(
+    'engine_writes=0', 'engine_writes=1')
+PARK_STATUS = BCS_STATUS.replace('engine_writes=0', 'engine_writes=1')
+
+
+def park_result(row):
+    match = re.fullmatch(
+        r'pro112-park: v=1 gate=verified backing=3 pre=1 attempts=1 control=0x000000000000f000 verified=2 ' +
+        ' '.join(f'fifo{i}=(0x[0-9a-f]{{16}})' for i in range(3)) + r' restores=0 ownership=0', row)
+    require(match, 'blitter disable or verification')
+    fifo = [int(word, 0) for word in match.groups()]
+    require(all(word < 0xffffffff and (word & 127) > 20 for word in fifo), 'park FIFO')
+    return dict(control='0xf000', verified=2, fifo_free=[word & 127 for word in fifo],
+                ring_pte_checks=3, restores=0)
+
+
+def observation(boot, final, *, park=False):
     def records(text):
-        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs'))]
+        return [x for x in text.splitlines() if x.startswith(('pro112-wake', 'pro112-engine', 'pro112-bcs', 'pro112-park'))]
     rows = records(boot)
-    extended = rows[:1] == [BCS_HEADER]
+    extended = park or rows[:1] == [BCS_HEADER]
     offsets = BCS_OFFSETS if extended else OFFSETS
-    header = BCS_HEADER if extended else HEADER
+    header = PARK_HEADER if park else BCS_HEADER if extended else HEADER
     require(rows == records(final), 'snapshot mismatch')
     if extended:
-        require(rows[1:2] == [BCS_STATUS], 'blitter qualification')
+        require(rows[1:2] == [PARK_STATUS if park else BCS_STATUS], 'blitter qualification')
         rows.pop(1)
+    if park:
+        require(len(rows) > 1, 'missing park receipt')
+        disabled = park_result(rows.pop(1))
     require(len(rows) == 2+2*len(offsets) and rows[0] == header, 'wake handback')
     require(boot.index('pro112-fw-word: phase=1 index=12 ') < boot.index(header) and
             final.index(rows[-1]) < final.index('pro112-gt-auto:'), 'wake order')
@@ -85,18 +104,24 @@ def observation(boot, final):
     if extended:
         bcs.update(blitter_profile(values))
         backing(reconstruct(boot)[0])
-    return dict(elapsed_us=end-start, acquire_polls=on, release_polls=off, first=[req, ack],
+    result = dict(elapsed_us=end-start, acquire_polls=on, release_polls=off, first=[req, ack],
                 thread=hex(thread), released=True, rings=rings, arbitration=hex(values[16]),
-                blitter=bcs, engine_writes=0, hardware_ownership=False)
+                blitter=bcs, engine_writes=int(park), hardware_ownership=False)
+    if park:
+        result['park'] = disabled
+        result['rings_before_disable'] = result.pop('rings')
+    return result
 
 
 def verify(folder):
     profile = pro112_route.verify(folder)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
-    require(re.fullmatch(RECIPE, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
+    park = cmd.endswith(' srvros.pro112-park=once')
+    recipe = RECIPE.replace('pro112-wake', 'pro112-park') if park else RECIPE
+    require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
-    return dict(session=profile['session'], wake=observation(boot, final))
+    return dict(session=profile['session'], wake=observation(boot, final, park=park))
 
 
 def compare(folder, prior):

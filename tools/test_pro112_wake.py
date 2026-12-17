@@ -64,6 +64,20 @@ class Wake(unittest.TestCase):
                 bad = log.replace(a, b)
                 with self.assertRaises(ValueError):
                     observation(bad, bad)
+            from pro112_wake import PARK_HEADER, PARK_STATUS
+            receipt = ('pro112-park: v=1 gate=verified backing=3 pre=1 attempts=1 control=0x000000000000f000 '
+                       'verified=2 fifo0=0x000000000000003f fifo1=0x000000000000003e '
+                       'fifo2=0x000000000000003f restores=0 ownership=0')
+            parked = log.replace(BCS_HEADER, PARK_HEADER).replace(BCS_STATUS, PARK_STATUS+'\n'+receipt)
+            self.assertEqual(observation(parked, parked, park=True)['park']['fifo_free'], [63, 62, 63])
+            with self.assertRaises(ValueError):
+                observation(parked, parked)
+            for a, b in [('attempts=1', 'attempts=2'), ('verified=2', 'verified=1'), ('backing=3', 'backing=2'),
+                         ('f000', 'f001'), ('003e', '0014'), ('restores=0', 'restores=1'),
+                         ('engine_writes=1', 'engine_writes=0'), (receipt, ''), (receipt, receipt+'\n'+receipt)]:
+                bad = parked.replace(a, b)
+                with self.assertRaises(ValueError):
+                    observation(bad, bad, park=True)
         for i in (0, 0x3ef0, 524287):
             saved = table[i*4:i*4+4]
             struct.pack_into('<I', table, i*4, 0x7f8ff001)

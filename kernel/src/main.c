@@ -3179,7 +3179,11 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
+#ifdef SRVROS_PRO112_PARK_ONCE
+        console_write("Pro11,2 one idle blitter disable until reset. Power off if halted. No retry.\n");
+#else
         console_write("Pro11,2 one temporary forcewake and engine inspection. Automatic USB save and return. No input needed.\n");
+#endif
 #else
         console_write("Pro11,2 automatic GT inspection. Saving to USB then returning to Ubuntu. No input needed.\n");
 #endif

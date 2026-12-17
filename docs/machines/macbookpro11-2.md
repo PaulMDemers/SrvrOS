@@ -1129,6 +1129,24 @@ No restore write, retry, fault clear, GGTT write, plane change or
 ownership grant. Leave the ring disabled until reset. Power off on
 uncertainty. Keep Ubuntu first and the known-good recovery image.
 
+Build `make build/pro112-park/srvros.elf test-pro112-park test-air61-park`.
+Qualify with `SRVROS_PRO112_PARK=1 tools/trial qualify retina --uuid 0e535900`.
+Check the dedicated ELF and `srvros.pro112-park=once` command line. The
+older wake recipe cannot trigger a disable. Only the request and BCS
+pages are writable. Verify the 16 live PTEs against the prior census,
+resample the Pro profile and check the consumed offsets under wake.
+One 32-bit store of `0xf000` at BAR0 + `0x2203c` clears the ring valid
+bit. Require the control readback and two more complete checks including
+the route, ring PTEs, FIFO, faults and unchanged offsets. FIFO free space
+may vary above 20. On any uncertainty after the store, photograph the
+halt and power off without retry. Never write the original control back.
+
+Replay `python3 tools/pro112_wake.py SESSION`. Expect three backing checks,
+one attempt, two verifications, zero restores, confirmed wake withdrawal
+and ten wake mappings retired. The two logged engine snapshots precede
+the disable. The park receipt records its separate readback and checks.
+Controlled refusal can still save logs and return, so verify the receipt.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

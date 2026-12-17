@@ -4,7 +4,11 @@
 static inline bool pro112_wake_recipe(const char *text) {
     static const char pattern[]="srvros.storage=ram srvros.workspace-volume=######## "
         "srvros.trackpad=gestures srvros.desktop=retina-trial srvros.desktop-release=################ "
+#ifdef SRVROS_PRO112_PARK_ONCE
+        "srvros.vtd-window=pro112-no-read srvros.pro112-park=once";
+#else
         "srvros.vtd-window=pro112-no-read srvros.pro112-wake=once";
+#endif
     if (!text) return false;
     for (unsigned i=0;i<sizeof(pattern);i++) {
         char c=text[i];
