@@ -3990,3 +3990,13 @@ This passes isolated startup, C1 communication and retirement. No C3
 request or power policy write occurred. Next compare CPU0-only waits
 with coordinated waits under matched conditions, counting each physical
 core once and measuring package residency separately.
+
+### Coordinated C3 trial scope
+
+PR #640 continues from 499308b9d against origin/main e4b6889e5 with
+unchanged pins. Isolate the existing coordinated AP and power capture
+in a dedicated Air7,1 diagnostic ELF and USB profile. Validate all four
+participants, report separate physical core and package C3 counters,
+and exercise timeout and fault cleanup. Scope includes staging, local
+installer and collection. No platform audit, policy writes, scheduler
+changes or normal Home changes.
