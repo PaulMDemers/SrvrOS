@@ -6,6 +6,7 @@
 #include <string.h>
 #include "../kernel/src/arch/x86_64/lapic.c"
 
+void arch_reboot_unattended(void) { __builtin_trap(); }
 static unsigned scenario;
 struct air71_pair_state air71_pair;
 bool air71_pair_begin(uint64_t tick) {
@@ -98,6 +99,7 @@ static void guard_hlt(void) {
     delivery_poll();
 }
 static void delivery_poll(void) {
+    if (trial.armed) { now++; return; }
     if (guard.enabled && !delivery.count) {
         now+=10000;
         ticks++;
@@ -150,7 +152,54 @@ static void reset(unsigned s) {
     now=100000;ticks=6;writes=0;
 }
 
+static void repeated(unsigned fail) {
+    reset(13);
+    trial=(__typeof__(trial)){0};
+    assert(air71_guarded_test());
+    air71_pair.wake=air71_pair.target;
+    air71_pair.expired=air71_pair.samples=air71_pair.preemptions=1;
+    now=60000000;
+    air71_repeat_sample(now,now,0,0,0);
+    assert(trial.active && registered);
+    for (unsigned i=1;i<=9;i++) {
+        now+=1000000;
+        rtc_edge();
+        air71_repeat_sample(now,now,i*100000,0,0);
+        if (i<9) assert(!air71_repeat_arm(ticks));
+    }
+    assert(!air71_pair.request && trial.n==2);
+    CURRENT=62500;
+    IRR=1;
+    assert(!air71_repeat_arm(ticks));
+    IRR=0;
+    for (unsigned i=0;i<3;i++) {
+        assert(air71_repeat_arm(ticks) && INITIAL==123750);
+        if (fail==4) {
+            air71_halt_frame(40,0,0);
+            assert(!trial.armed && !trial.skips);
+            break;
+        }
+        CURRENT=0;ISR=1;
+        now+=19800;
+        assert(air71_repeat_tick(++ticks,now,true));
+        ISR=0;
+        ticks++;
+        air71_repeat_expiry(ticks,fail!=8);
+        assert(!air71_repeat_arm(ticks));
+        now+=fail==7 ? 12000 : 10000;
+        assert(!air71_repeat_tick(++ticks,now,false));
+        if (fail) break;
+    }
+    assert(trial.fault==fail && !trial.armed && timer_idle_wakeup_ready());
+    if (fail) assert(!air71_repeat_arm(ticks));
+    else assert(trial.skips==3 && trial.expired==3 && trial.irq==6);
+    air71_repeat_stop();
+    assert(!registered && trial.clean && guard.edges==2 && mode==2);
+}
+
 int main(void) {
+    repeated(0);repeated(4);repeated(7);repeated(8);
+    puts("PASS repeated HLT, RTC cleanup, unrelated wake, late periodic return and wrong expiry");
     reset(0);
     assert(air71_delivery_test() && !delivery.fault && delivery.delivered==1 && writes==8);
     assert(delivery.elapsed==7800 && delivery.rearm==1 && delivery.subsequent==3 && ticks==10);

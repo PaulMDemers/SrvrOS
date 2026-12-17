@@ -97,6 +97,14 @@ static void sample(void) {
             if(snapshot.idle.supported&(1u<<i)) idle.ticks[i]=read_msr(registers[i]);
         idle.tsc_end=read_msr(0x10);power_idle_sample(&snapshot.idle,idle);
     }
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (capturing && air71_counting) {
+        uint64_t wakes=0;
+        for (unsigned i=0;i<17;i++) wakes+=air71_wakes.lines[i];
+        air71_repeat_sample(raw.us,raw.us-air71_wakes.hub.start_us,(uint32_t)raw.energy,
+            wakes,air71_wakes.lines[0]);
+    }
+#endif
     if(capturing && (raw.us<capture_last || raw.us-capture_last>=5000000)) {
         if(idle_auditing) scheduler_idle_audit_snapshot(&snapshot.idle_entry);
         if(capture_count<POWER_CAPTURE_CAPACITY) {
@@ -233,6 +241,7 @@ void power_capture_stop(void) {
     uint64_t f=lock();
     if(!capturing) { unlock(f);return; }
 #ifdef SRVROS_AIR71_CPU_WAKE
+    air71_repeat_stop();
     air71_counting=false;
 #endif
     capturing=false;unsigned count=capture_count;bool overflow=capture_overflow;

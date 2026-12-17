@@ -7,7 +7,7 @@
 #include "irq.h"
 #include "io.h"
 
-static struct {
+static struct rtc_guard {
     volatile unsigned edges, invalid, waiting, vector, resume;
     volatile uint64_t last, gap;
     uint64_t token, age, returned;
@@ -35,6 +35,7 @@ static __attribute__((noinline)) void guard_hlt(void) {
 #endif
 
 void air71_halt_frame(uint64_t vector,uint64_t cs,uint64_t rip) {
+    repeat_interrupt(vector);
     if (!guard.waiting) return;
     guard.waiting=0;
     guard.vector=vector;
@@ -57,7 +58,7 @@ static bool guard_irq(void *unused) {
     guard.gap=now-guard.last;
     guard.last=now;
     guard.edges++;
-    if (guard.edges==2 && !guard.invalid) air71_pair.request=1;
+    if (guard.edges==2 && !guard.invalid && !air71_pair.target) air71_pair.request=1;
     return true;
 }
 

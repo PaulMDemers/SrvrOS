@@ -24,16 +24,34 @@ static inline uint64_t delivery_lock(void) {
 static inline void delivery_unlock(void) { __asm__ volatile("sti" ::: "memory"); }
 #endif
 
-static void delivery_restore(void) {
-    delivery.armed=0;
+static bool restore_periodic(void) {
     delivery_write(LAPIC_LVT_TIMER_OFFSET,LAPIC_TIMER_MASKED|32);
     delivery_write(LAPIC_TIMER_INITIAL_COUNT_OFFSET,0);
     delivery_write(LAPIC_LVT_TIMER_OFFSET,LAPIC_TIMER_PERIODIC|32);
     delivery_write(LAPIC_TIMER_INITIAL_COUNT_OFFSET,idle_timer_count);
-    delivery.restored=timer_idle_wakeup_ready();
+    return timer_idle_wakeup_ready();
 }
 
+static void delivery_restore(void) {
+    delivery.armed=0;
+    delivery.restored=restore_periodic();
+}
+
+static bool program_one_shot(uint32_t count) {
+    struct lapic_vector_state state;
+    delivery_write(LAPIC_LVT_TIMER_OFFSET,LAPIC_TIMER_MASKED|32);
+    delivery_write(LAPIC_TIMER_INITIAL_COUNT_OFFSET,0);
+    delivery_write(LAPIC_LVT_TIMER_OFFSET,32);
+    delivery_write(LAPIC_TIMER_INITIAL_COUNT_OFFSET,count);
+    uint32_t left=lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4];
+    return left && left<=count && lapic[LAPIC_LVT_TIMER_OFFSET/4]==32 &&
+        lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4]==count &&
+        lapic_vector_snapshot(32,&state) && !state.bits;
+}
+
+static void repeat_interrupt(uint64_t vector);
 #include "air71_halt.inc"
+#include "air71_repeat.inc"
 
 /* Entered with interrupts masked, before the normal EOI. No logging here. */
 bool air71_delivery_tick(uint64_t tick,uint64_t stamp) {
@@ -130,14 +148,7 @@ bool air71_delivery_test(void) {
         delivery_unlock();
         return true;
     }
-    delivery_write(LAPIC_LVT_TIMER_OFFSET,LAPIC_TIMER_MASKED|32);
-    delivery_write(LAPIC_TIMER_INITIAL_COUNT_OFFSET,0);
-    delivery_write(LAPIC_LVT_TIMER_OFFSET,32);
-    delivery_write(LAPIC_TIMER_INITIAL_COUNT_OFFSET,delivery.count);
-    uint32_t left=lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4];
-    bool ok=left && left<=delivery.count && lapic[LAPIC_LVT_TIMER_OFFSET/4]==32 &&
-        lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4]==delivery.count &&
-        lapic_vector_snapshot(32,&state) && !state.bits;
+    bool ok=program_one_shot(delivery.count);
     delivery.cost=timer_monotonic_us()-delivery.start;
     if (!ok || delivery.cost>AIR71_COST_LIMIT_US) {
         delivery.fault=3;
@@ -166,6 +177,7 @@ bool air71_delivery_test(void) {
 }
 
 void air71_delivery_report(void) {
+    repeat_report();
     guard_report();
     console_printf("cpu-delivery: v=1 counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         delivery.count,delivery.budget,delivery.cost,(uint64_t)delivery.delivered,delivery.elapsed,

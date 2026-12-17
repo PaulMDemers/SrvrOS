@@ -13,7 +13,7 @@ struct tick_counts {
     uint64_t clear, sleep_only, other_due, veto, ready, net, io, clear_long, sleep_long;
 };
 struct tick_observation {
-    bool timer, net, ready, io, sleep_due, other_due, near;
+    bool paired, timer, net, ready, io, sleep_due, other_due, near;
     bool usb_due, other_wait, target_expired, preidle_expired;
     uint64_t now, stamp_us, nearest, owner;
 };

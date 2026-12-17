@@ -155,6 +155,29 @@ class LoadCaptureTests(unittest.TestCase):
                          ("20090","20002"), ("123750","123749"), ("32,1","40,1")):
             self.assertFalse(parse((base+row).replace(old,new))["passed"])
 
+    def test_air71_repeat(self):
+        from hardware_cpu_load import air71_repeat_result as parse
+        cpu = dict(pair=dict(passed=True), phases=[dict(name="recovery", start_us=63000000,
+                   end_us=94000000, power=dict(average_package_mw=6000))])
+        rows = ["cpu-repeat: v=1 counts=5,200,200,200,30,2,3,1,1,0"]
+        for i, saved in enumerate((0,0,100,200,200)):
+            irq = i*600-saved
+            energy = (2**32-1000+i*6*6*16384) % 2**32
+            rows.append(f"cpu-window: i={i} counts={67000000+i*6000000},{energy},{6700+i*600},"
+                        f"{irq},{irq-4*i},{irq-8*i},{saved},{saved},{3+6*i}")
+        text = "\n".join(rows)
+        result = parse(text, cpu)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["paired"]["package_mw"], 6000)
+        self.assertEqual(result["periodic"]["irq_hz"], 100)
+        self.assertLess(result["paired"]["wakes_hz"], result["periodic"]["wakes_hz"])
+        for old,new in (("1,1,0\n","1,1,8\n"), ("30,2,3","30,51,3"), ("7900,1100","7900,1099"),
+                        ("100,100,15","100,99,15"), ("67000000","62000000")):
+            self.assertFalse(parse(text.replace(old,new), cpu)["passed"])
+        self.assertIsNone(parse(text+"\n"+rows[-1], cpu))
+        self.assertIsNone(parse(text.replace("i=2","i=1"), cpu))
+        self.assertFalse(parse("cpu-repeat: v=1 counts=0,0,0,0,0,0,0,0,0,1",cpu)["passed"])
+
     def test_air71_wake(self):
         from hardware_cpu_load import air71_wake_result
         text = self.audit_fixture().replace('supported=1023 valid=1023','supported=127 valid=127')

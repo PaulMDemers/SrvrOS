@@ -46,6 +46,10 @@ void timer_handle_tick(void) {
 #ifdef SRVROS_AIR71_CPU_WAKE
         if (air71_delivery_tick(timer_irq_ticks,stamp)) timer_irq_ticks++;
         if (air71_counting) {
+            if (air71_repeat_tick(timer_irq_ticks,stamp,air71_tick.timer)) {
+                timer_irq_ticks++;
+                air71_tick.paired=true;
+            }
             air71_wakes.preidle.tick=timer_irq_ticks;
             air71_wakes.preidle.tick_us=stamp;
         }

@@ -747,6 +747,12 @@ def collect(run_dir, archive):
             from hardware_cpu_load import air71_pair_result
             cpu["pair"] = air71_pair_result(data.get("exit.log", b"").decode("utf-8", "replace"))
             complete = complete and cpu["pair"] is not None and cpu["pair"]["passed"]
+        if "cpu-repeat:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_repeat_result
+            cpu["repeat"] = air71_repeat_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            if cpu.get("ticks"):
+                cpu["ticks"]["scope"] = "Actual HLT timer returns. Skipped ticks are counted separately."
+            complete = complete and cpu["repeat"] is not None and cpu["repeat"]["passed"]
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

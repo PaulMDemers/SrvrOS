@@ -3819,3 +3819,38 @@ suppression windows. Measure physical timer interrupts, HLT wakeups,
 logical ticks and package energy. Require fresh RTC backup, verified
 startup pair, no earlier deadlines, actual expiry and periodic readback.
 Keep ordinary kernels and the workload unchanged.
+
+The Air7,1 CPU wake diagnostic retains the startup pair. After 60 s
+the power worker checks its result and reacquires the RTC update guard.
+Sample five boundaries at or just after 63, 69, 75, 81 and 87 s from
+capture start. Require all five to fall within recovery. The outer
+intervals use periodic timing. Only the middle two permit suppression,
+for at most 12 seconds or 512 attempts. All four share the same worker
+cadence and RTC traffic. Capture stop restores the original RTC state.
+
+Before HLT require a fresh idle quantum, no other runnable thread or I/O
+owner, an identified nearest timeout exactly two ticks away, at least
+8 ms left in the current tick, two recent RTC edges, a quiet vector
+and a verified periodic timer. Keep at least 50 ms clear of the next
+nominal RTC edge. On wake require the idle HLT return address, the
+expired local timer, 50–250 µs lead, alignment to the second boundary
+within 50 µs, and the original thread's actual timeout. Restore periodic
+timing before EOI and verify a subsequent 9–11 ms tick before another
+attempt. An unexpected wake or failed attempt disables further skips.
+An unverified timer restore after retry or failed guard cleanup resets
+the machine. Simultaneous loss of both wake sources can still hang HLT.
+
+The cpu-repeat v1 fields are boundary count, attempts, skipped ticks,
+verified expiries, RTC edges, maximum arm, rearm and alignment costs
+in µs, cleanup and fault. Faults 1–9 cover startup, guard, programming,
+wake identity or timing, alignment, restoration, next tick, expiry and
+incomplete cleanup state. Each cpu-window record retains time in µs,
+raw package energy, logical ticks, timer IRQs, total and timer HLT wakes,
+skipped ticks, expiries and RTC edges. Compare duration-weighted IRQ
+and wake rates and package mW using unsigned 32-bit energy deltas at
+2^-14 J per unit. A timing pass requires skips in both middle windows
+and none outside. Power savings require separate interpretation.
+
+Keep AC and the workspace USB attached, lid open, no input during the
+usual 90-second workload. Photograph a stuck screen and restart into
+Ubuntu if startup stalls for a minute or the workload stops progressing.

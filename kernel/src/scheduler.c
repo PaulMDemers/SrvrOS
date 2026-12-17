@@ -1399,6 +1399,13 @@ static void preempt_tick(bool user_return) {
 #ifdef SRVROS_AIR71_CPU_WAKE
     if (air71_tick.timer) {
         air71_tick.io=io_depth!=0 || current_thread!=idle_thread;
+#if !defined(SRVROS_SCHEDULER_HOST_TEST) || defined(SRVROS_AIR71_REPEAT_TEST)
+        if (air71_tick.paired) {
+            air71_repeat_expiry(air71_tick.now,air71_tick.preidle_expired &&
+                !air71_tick.io && !air71_tick.net && !air71_tick.ready && !preempt_tick_accumulator);
+            preempt_tick_accumulator++;
+        }
+#endif
         tick_classify(&air71_wakes.ticks,&air71_tick);
         usb_deadline_record(&air71_wakes.usb,&air71_tick);
         forecast_tick(&air71_wakes.forecast,&air71_tick);
@@ -1814,6 +1821,13 @@ static void preidle_predict(void) {
         return;
     }
     if (nearest<=now || nearest-now!=2 || !owner || p->tick!=now || !p->tick_us) return;
+#if !defined(SRVROS_SCHEDULER_HOST_TEST) || defined(SRVROS_AIR71_REPEAT_TEST)
+    if (!preempt_tick_accumulator && io_services_enabled && air71_repeat_arm(now)) {
+        p->target=nearest;
+        p->owner=owner;
+        return;
+    }
+#endif
     p->issued++;
     p->target=nearest;
     p->owner=owner;

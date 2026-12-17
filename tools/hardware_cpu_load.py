@@ -764,6 +764,64 @@ def air71_pair_result(text):
     return dict(zip(keys, values), passed=passed)
 
 
+def air71_repeat_result(text, cpu):
+    """Compare bracketed recovery windows using physical IRQ and RAPL deltas."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-repeat:")]
+    windows = [s for s in text.splitlines() if s.startswith("cpu-window:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-repeat: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){9})', rows[0])
+    if not m:
+        return None
+    values = tuple(map(int, m[1].split(',')))
+    n, tries, skips, expired, edges, arm, rearm, lag, clean, fault = values
+    if (max(values) >= 2**64 or n != len(windows) or n > 5 or clean > 1 or fault > 9 or
+            not expired <= skips <= tries <= 512):
+        return None
+    keys = ("points", "attempts", "skips", "expired", "rtc_edges", "max_arm_us",
+            "max_rearm_us", "max_lag_us", "clean", "fault")
+    report = dict(zip(keys, values), passed=False, windows=[])
+    points = []
+    for i, line in enumerate(windows):
+        match = re.fullmatch(r'cpu-window: i=([0-4]) counts=([0-9]{1,20}(?:,[0-9]{1,20}){8})', line)
+        if not match or int(match[1]) != i:
+            return None
+        point = tuple(map(int, match[2].split(',')))
+        if max(point) >= 2**64 or point[1] >= 2**32:
+            return None
+        points.append(point)
+    if n != 5:
+        return report
+    recovery = [p for p in cpu.get("phases", []) if p["name"] == "recovery"]
+    if (len(recovery) != 1 or not recovery[0]["power"] or
+            not recovery[0]["start_us"] <= points[0][0] < points[-1][0] <= recovery[0]["end_us"]):
+        return report
+    valid = (not fault and clean and 0 < tries == skips == expired and
+             max(arm, rearm, lag) <= 50 and points[-1][8] <= edges and
+             points[0][6:8] == (0, 0) and points[-1][6:8] == (skips, expired))
+    for mode, a, b in zip(("periodic", "paired", "paired", "periodic"), points, points[1:]):
+        us, energy, ticks, irq, wakes, timer, saved, due, rtc = (y-x for x,y in zip(a,b))
+        energy %= 2**32
+        if (not 4500000 <= us <= 7500000 or not 0 < timer <= min(irq, wakes) or
+                not 4 <= rtc <= 8 or not 0 < energy < 2**24 or
+                abs(ticks*10000-us) > 30000 or not 0 <= saved <= irq):
+            return report
+        valid &= (irq+saved == ticks and saved == due and
+                  (saved > 0 if mode == "paired" else saved == 0))
+        report["windows"].append(dict(mode=mode, us=us, energy=energy, ticks=ticks,
+                                      irq=irq, wakes=wakes, timer=timer, saved=saved, rtc=rtc))
+    for mode in ("periodic", "paired"):
+        group = [w for w in report["windows"] if w["mode"] == mode]
+        us = sum(w["us"] for w in group)
+        # phase_power already requires a 2^-14 joule package energy unit.
+        report[mode] = dict(covered_us=us,
+            package_mw=round(sum(w["energy"] for w in group)*10**9/(16384*us)),
+            irq_hz=round(sum(w["irq"] for w in group)*10**6/us, 3),
+            wakes_hz=round(sum(w["wakes"] for w in group)*10**6/us, 3))
+    report["passed"] = bool(valid and cpu.get("pair") and cpu["pair"]["passed"])
+    return report
+
+
 @capture_input
 def air71_plan_result(text, cpu):
     """Keep hardware programming evidence separate from pre-idle projections."""
