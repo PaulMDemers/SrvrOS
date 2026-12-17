@@ -1528,6 +1528,39 @@ validation. No ordinary desktop, Air or display mode changes.
 Run host failure tests and both VM cases before one automatic
 internal-panel capture with `srvros.pro112-immediate=once`.
 
+### Pro11,2 immediate motion result · December 17
+
+Release `8136e7a582ef40e9` from `e14bf7b17` passed both exact-image VM
+checks on rerun. The first workspace-present check timed out on a
+truncated focus marker. One internal-panel trial followed. The operator
+reported smooth motion. The earlier possible startup split did not recur.
+
+| Change | Store line | Last old → first new line | Frame counter | Poll bracket |
+| --- | ---: | ---: | ---: | ---: |
+| Firmware to first image | 860 | 1790 → 1802 | 1562 → 1563 | 105 µs |
+| First movement | 290 | 1791 → 1803 | 1563 → 1564 | 106 µs |
+| Firmware return | 195 | 1790–1791 → 1802 | 1862 → 1863 | 107 µs |
+
+Movement began one refresh after entry (16.573–16.784 ms between
+observed address transitions), compared with 74 refreshes in the
+paused run. All 13 poll brackets included line 1799, the frame edge
+observed in five earlier samples. Polling cannot pinpoint a latch or
+rule out a transient visual artifact. All 301 intervals matched the
+original animation. No stationary holds or missed refreshes across
+300 images. Firmware held three refreshes before cleanup.
+
+All four snapshots agreed on 191 graphics records. Exit verified.
+All 302 span checks and both GGTT comparisons passed. All 10,350
+entries were restored and RAM remained pinned until reset. Forcewake
+released, all 31 mappings retired and all 26 routing controls matched
+the paused run. Recurring xHCI slot 4 and 5 descriptor failures did
+not prevent capture. All 167 prior files remained unchanged. exFAT
+clean, Ubuntu default, order 0000,0080, no pending one-shot.
+
+This validates immediate motion for the bounded diagnostic. The
+desktop compositor was outside this trial. Next compare a bounded
+sequence of compositor frames using the same two surfaces and rollback.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
