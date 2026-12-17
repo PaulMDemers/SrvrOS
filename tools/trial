@@ -734,14 +734,19 @@ def collect(run_dir, archive):
             from hardware_cpu_load import air71_plan_result
             cpu["plan"] = air71_plan_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
             complete = complete and cpu["plan"] is not None and cpu["plan"]["passed"]
-        if "cpu-delivery:" in run.get("expected_receipts", []):
+        paired = "cpu-pair:" in run.get("expected_receipts", [])
+        if paired or "cpu-delivery:" in run.get("expected_receipts", []):
             from hardware_cpu_load import air71_delivery_result
-            cpu["delivery"] = air71_delivery_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+            cpu["delivery"] = air71_delivery_result(data.get("exit.log", b"").decode("utf-8", "replace"), paired=paired)
             complete = complete and cpu["delivery"] is not None and cpu["delivery"]["passed"]
-        if "cpu-halt:" in run.get("expected_receipts", []):
+        if paired or "cpu-halt:" in run.get("expected_receipts", []):
             from hardware_cpu_load import air71_halt_result
-            cpu["halt"] = air71_halt_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+            cpu["halt"] = air71_halt_result(data.get("exit.log", b"").decode("utf-8", "replace"), paired=paired)
             complete = complete and cpu["halt"] is not None and cpu["halt"]["passed"]
+        if paired:
+            from hardware_cpu_load import air71_pair_result
+            cpu["pair"] = air71_pair_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+            complete = complete and cpu["pair"] is not None and cpu["pair"]["passed"]
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

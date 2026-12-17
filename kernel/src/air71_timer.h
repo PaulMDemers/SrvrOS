@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Diagnostic bounds, never used to suppress an interrupt. Calibrated
+/* Diagnostic timer bounds. Calibrated
  * counts per 10 ms, rounded down to leave the full lead before expiry. */
 enum { AIR71_LEAD_US=200, AIR71_MIN_US=500, AIR71_COST_LIMIT_US=50, AIR71_TRIES=8 };
 struct timer_probe {
@@ -11,10 +11,19 @@ struct timer_probe {
     bool periodic;
 };
 extern struct timer_probe air71_program;
+struct air71_pair_state {
+    volatile unsigned request;
+    volatile uint64_t target;
+    uint64_t start,credit,wake,samples,preemptions,expired,aligned,follow;
+};
+extern struct air71_pair_state air71_pair;
+bool air71_pair_begin(uint64_t now);
+bool air71_pair_credit(uint64_t tick);
+void air71_pair_return(uint64_t now);
 bool air71_guarded_test(void);
 void air71_halt_frame(uint64_t vector,uint64_t cs,uint64_t rip);
 bool air71_delivery_test(void);
-void air71_delivery_tick(uint64_t tick,uint64_t stamp);
+bool air71_delivery_tick(uint64_t tick,uint64_t stamp);
 void air71_delivery_report(void);
 static inline uint32_t air71_count(uint64_t period,uint64_t target,uint64_t now) {
     if (!period || period>UINT32_MAX || target<=now) return 0;

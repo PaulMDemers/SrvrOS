@@ -3764,3 +3764,27 @@ a separate fixture. Qualify one bootstrap quantum with an explicit
 two-tick xHCI wait, RTC backup and no intervening deadline. Replace the
 pair with one interrupt. Verify elapsed time, logical ticks, quantum,
 actual USB wake and periodic restoration. Limit this to v35 CPU wake.
+
+The second valid RTC update requests a single two-tick timeout from
+the startup USB polling worker. Do not change a wait already in progress.
+The request expires after qualification. Require a fresh bootstrap
+quantum, no runnable non-idle peer, no earlier deadline, the blocked USB
+owner at start+2 and a 19–20 ms remaining budget. The wider 25 ms RTC
+age limit accommodates one two-tick scheduling turn. Keep the previous
+RTC identity, cadence, HLT resume, programming and cleanup checks.
+
+Vector 32 must arrive 50–250 µs early. Wait for the second boundary
+with interrupts masked for up to 50,000 polls and permit at most 50 µs
+of overshoot. Only a verified wake credits the omitted quantum step and
+one extra logical timer tick. Measure rearm from the aligned boundary.
+The usual EOI, expiry scan, sample and preemption run once. Check the
+USB thread identity and timeout counter on return. Require the third
+subsequent periodic interrupt at start+5. A failed or skipped attempt
+cannot pass collection even if the periodic workload completes.
+
+The cpu-pair v1 fields are start tick, USB target, extra credit, aligned
+elapsed µs, actual USB wake tick, scheduler sample and preemption deltas,
+verified expiry and third follow-up tick. The collector selects paired
+timing only for this receipt in the run record. Replay of the prior
+single-tick capture retains its original limits. No recurring suppression
+is enabled. The unattended AC, USB and 90-second procedure is unchanged.

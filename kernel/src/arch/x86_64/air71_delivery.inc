@@ -1,7 +1,6 @@
 /* CPU0 startup only, between timer proof and service admission. The same
  * vector goes through normal tick accounting, EOI and preemption exactly once.
- * The bootstrap thread spins with interrupts enabled, never HLTs on a test
- * timer, and can restore periodic operation without receiving an IRQ. */
+ * Guarded HLT uses RTC backup. Qualification and recovery poll with IF set. */
 static struct {
     uint64_t count, budget, cost, elapsed, rearm, restored, first_period, last_period;
     uint64_t start, before_tick, last_stamp;
@@ -37,23 +36,36 @@ static void delivery_restore(void) {
 #include "air71_halt.inc"
 
 /* Entered with interrupts masked, before the normal EOI. No logging here. */
-void air71_delivery_tick(uint64_t tick,uint64_t stamp) {
+bool air71_delivery_tick(uint64_t tick,uint64_t stamp) {
+    bool credit=false;
     if (delivery.armed) {
         struct lapic_vector_state state;
         bool exact=lapic_vector_snapshot(32,&state) && state.bits==1 &&
             lapic[LAPIC_LVT_TIMER_OFFSET/4]==32 &&
             lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4]==delivery.count &&
             !lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4] && tick==delivery.before_tick+1;
-        delivery_restore();
-        uint64_t end=timer_monotonic_us();
         delivery.elapsed=stamp-delivery.start;
-        delivery.rearm=end-stamp;
         if (!exact) delivery.fault=5;
         else if (delivery.elapsed>=delivery.budget ||
                  delivery.budget-delivery.elapsed<AIR71_COST_LIMIT_US ||
                  delivery.budget-delivery.elapsed>AIR71_LEAD_US+AIR71_COST_LIMIT_US) delivery.fault=6;
-        else if (!delivery.restored || delivery.rearm>AIR71_COST_LIMIT_US) delivery.fault=7;
-        delivery.last_stamp=stamp;
+        /* Arrive early, but never advance scheduler time before the
+         * original second boundary. Bound the final wait independently. */
+        uint64_t boundary=stamp;
+        if (guard.entered && !delivery.fault && guard.resume && guard.vector==32 &&
+            guard.edges==2 && !guard.invalid) {
+            for (unsigned i=0;i<50000 && boundary-delivery.start<delivery.budget;i++) {
+                delivery_poll();
+                boundary=timer_monotonic_us();
+            }
+            air71_pair.aligned=boundary-delivery.start;
+            if (air71_pair.aligned>=delivery.budget && air71_pair.aligned-delivery.budget<=50)
+                credit=air71_pair_credit(tick);
+        }
+        delivery_restore();
+        delivery.rearm=timer_monotonic_us()-boundary;
+        if (!delivery.fault && (!delivery.restored || delivery.rearm>AIR71_COST_LIMIT_US)) delivery.fault=7;
+        delivery.last_stamp=boundary;
         delivery.delivered=1;
     } else if (delivery.restored && delivery.subsequent<3) {
         if (delivery.last_stamp) {
@@ -65,7 +77,9 @@ void air71_delivery_tick(uint64_t tick,uint64_t stamp) {
         }
         delivery.last_stamp=stamp;
         delivery.subsequent++;
+        if (delivery.subsequent==3) air71_pair.follow=tick;
     }
+    return credit;
 }
 
 static void delivery_wait(bool periodic,uint64_t limit) {
@@ -101,6 +115,14 @@ bool air71_delivery_test(void) {
         delivery.fault=2;
         delivery_unlock();
         return true;
+    }
+    if (guard.enabled) {
+        if (delivery.budget<9000 || !air71_pair_begin(delivery.before_tick)) {
+            delivery.fault=2;
+            delivery_unlock();
+            return true;
+        }
+        delivery.budget+=10000;
     }
     delivery.count=air71_count(idle_timer_count,delivery.start+delivery.budget,delivery.start);
     if (!delivery.count) {

@@ -1864,3 +1864,7 @@ uint64_t scheduler_current_thread_id(void) {
     uint64_t id=initialized?thread_at(current_thread)->identity:0;
     irq_restore(flags);return id;
 }
+
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_pair.inc"
+#endif

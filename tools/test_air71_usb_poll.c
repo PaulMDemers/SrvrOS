@@ -5,6 +5,8 @@
 #undef main
 
 struct wake_counts air71_wakes;
+struct air71_pair_state air71_pair;
+void air71_pair_return(uint64_t now) { (void)now;assert(0); }
 bool air71_counting;
 
 static struct xhci_device *internal_fixture(void) {

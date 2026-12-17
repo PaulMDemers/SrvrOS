@@ -6,9 +6,21 @@
 #include <string.h>
 #include "../kernel/src/arch/x86_64/lapic.c"
 
+static unsigned scenario;
+struct air71_pair_state air71_pair;
+bool air71_pair_begin(uint64_t tick) {
+    if (scenario==23 || air71_pair.target!=tick+2) return false;
+    air71_pair.start=tick;
+    return true;
+}
+bool air71_pair_credit(uint64_t tick) {
+    assert(tick==air71_pair.start+1 && !air71_pair.credit);
+    air71_pair.credit=1;
+    return true;
+}
 static uint32_t registers[1024];
 static uint64_t now,ticks;
-static unsigned writes,scenario;
+static unsigned writes;
 #define REG(offset) registers[(offset)/4]
 #define MODE REG(LAPIC_LVT_TIMER_OFFSET)
 #define CURRENT REG(LAPIC_TIMER_CURRENT_COUNT_OFFSET)
@@ -89,13 +101,24 @@ static void delivery_poll(void) {
     if (guard.enabled && !delivery.count) {
         now+=10000;
         ticks++;
+        if (air71_pair.request && scenario!=24) {
+            air71_pair.request=0;
+            air71_pair.target=ticks+2;
+            CURRENT=62500;
+        }
         if (scenario!=16 && now%1000000==0) rtc_edge();
         return;
     }
     if (delivery.armed) {
         if (scenario==4) { now+=100;return; }
         if (scenario==12) return; /* The independent spin limit must terminate. */
-        assert(MODE==32 && INITIAL==48750 && delivery.budget==8000);
+        if (ISR==1) {
+            if (scenario!=22) now++;
+            return;
+        }
+        assert(MODE==32 && INITIAL==(guard.entered ? 123750 : 48750));
+        assert(delivery.budget==(guard.entered ? 20000 : 8000));
+        if (guard.entered) now+=12000;
         now+=scenario==6 ? 7951 : 7800;
         CURRENT=0;
         ISR=scenario==5 ? 0 : 1;
@@ -105,11 +128,12 @@ static void delivery_poll(void) {
         now+=scenario==8 ? 12000 : 10000;
         ISR=1;
     }
-    air71_delivery_tick(++ticks,now);
+    if (air71_delivery_tick(++ticks,now)) ticks++;
     ISR=0;
 }
 
 static void reset(unsigned s) {
+    air71_pair=(struct air71_pair_state){0};
     memset(&guard,0,sizeof(guard));
     mode=2;route=65536;registered=0;
     scenario=s;
@@ -149,8 +173,15 @@ int main(void) {
     }
     reset(13);
     assert(air71_guarded_test() && guard.clean && !guard.fault && !delivery.fault);
-    assert(guard.entered && guard.resume && guard.vector==32 && guard.returned==7801);
+    assert(guard.entered && guard.resume && guard.vector==32 && guard.returned==20001);
     assert(guard.edges==2 && guard.gap==1000000 && guard.age==10000 && !registered);
+    assert(air71_pair.aligned==20000 && air71_pair.credit && air71_pair.follow==air71_pair.start+5);
+    reset(22);
+    assert(air71_guarded_test() && !air71_pair.credit && air71_pair.aligned<20000);
+    reset(23);
+    assert(air71_guarded_test() && !air71_pair.credit && !guard.entered && !writes);
+    reset(24);
+    assert(air71_guarded_test() && !air71_pair.request && !writes && guard.fault==3);
     reset(14);mode=0x22;
     assert(air71_guarded_test() && guard.fault==2 && !writes && mode==0x22);
     reset(15);route=40;
@@ -160,6 +191,7 @@ int main(void) {
         assert(air71_guarded_test()==(i!=20));
         assert(guard.fault==(i==21 ? 2 : i==20 ? 5 : i>=18 ? 4 : 3));
         assert(route==65536 && mode==2 && timer_idle_wakeup_ready());
+        if (i==18 || i==19) assert(!air71_pair.credit);
         if (i==18) assert(delivery.fault==4 && delivery.subsequent==3 && !delivery.delivered);
         if (i==19) assert(!delivery.fault && !guard.resume);
         if (i!=20) assert(!registered);

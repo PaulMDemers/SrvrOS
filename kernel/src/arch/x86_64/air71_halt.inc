@@ -57,6 +57,7 @@ static bool guard_irq(void *unused) {
     guard.gap=now-guard.last;
     guard.last=now;
     guard.edges++;
+    if (guard.edges==2 && !guard.invalid) air71_pair.request=1;
     return true;
 }
 
@@ -101,7 +102,8 @@ static bool guard_qualify(void) {
         if (guard.invalid || timer_monotonic_us()-start>2200000) break;
         if (guard.edges>=2) {
             if (!tick) tick=timer_ticks();
-            if (timer_ticks()!=tick) return true;
+            if (timer_ticks()!=tick && air71_pair.target) return true;
+            if (timer_monotonic_us()-guard.last>25000) break;
         }
         delivery_poll();
     }
@@ -111,7 +113,7 @@ static bool guard_qualify(void) {
 static bool guard_ready(void) {
     guard.age=timer_monotonic_us()-guard.last;
     return guard.edges==2 && !guard.invalid && guard.gap>=990000 && guard.gap<=1010000 &&
-        guard.age<=15000 && guard_route(40) && guard_vector(0) &&
+        guard.age<=25000 && guard_route(40) && guard_vector(0) &&
         guard_read(0xb)==(guard.saved|0x10);
 }
 
@@ -140,6 +142,7 @@ bool air71_guarded_test(void) {
     delivery_unlock();
     bool qualified=started && guard_qualify();
     delivery_lock();
+    air71_pair.request=0;
     if (!started) guard.fault=2;
     else if (!qualified || !guard_ready()) guard.fault=3;
     delivery_unlock();
@@ -156,6 +159,9 @@ bool air71_guarded_test(void) {
 }
 
 static void guard_report(void) {
+    console_printf("cpu-pair: v=1 counts=%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        air71_pair.start,air71_pair.target,air71_pair.credit,air71_pair.aligned,
+        air71_pair.wake,air71_pair.samples,air71_pair.preemptions,air71_pair.expired,air71_pair.follow);
     console_printf("cpu-halt: v=1 counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         (uint64_t)guard.edges,guard.gap,guard.age,(uint64_t)guard.entered,
         (uint64_t)guard.vector,(uint64_t)guard.resume,guard.returned,

@@ -4197,7 +4197,17 @@ static void xhci_poll_worker(void *arg) {
 #ifdef SRVROS_AIR71_CPU_WAKE
         uint64_t flags=event_irq_save(),tick=timer_ticks();
         bool extended=air71_counting && air71_extend_wait(&pass,tick,timer_monotonic_us());
-        uint64_t due=tick+(extended?2:1);
+        /* One explicit two-tick timeout at startup. Never move a pending
+         * deadline. A refusal leaves the normal one-tick wait intact. */
+        bool paired=air71_pair.request && !air71_counting && !air71_pair.target &&
+            !pass.guarded && !pass.repeat_armed && !network_count && !xhci.sync_users &&
+            !xhci.storage_sync_owner && !xhci.command_pending && !xhci.stopping &&
+            !xhci_input_probe_active && !xhci.diagnostic_users;
+        uint64_t due=tick+((paired || extended)?2:1);
+        if (paired) {
+            air71_pair.request=0;
+            air71_pair.target=due;
+        }
         if (extended) air71_wakes.waits.extended++;
         event_irq_restore(flags);
 #else
@@ -4205,6 +4215,11 @@ static void xhci_poll_worker(void *arg) {
 #endif
         if(!scheduler_wait_timeout(&wake,input_poll_due,&due,due)) scheduler_yield();
 #ifdef SRVROS_AIR71_CPU_WAKE
+        if (paired) {
+            flags=event_irq_save();
+            air71_pair_return(timer_ticks());
+            event_irq_restore(flags);
+        }
         if (extended) {
             flags=event_irq_save();
             uint64_t returned=timer_ticks();

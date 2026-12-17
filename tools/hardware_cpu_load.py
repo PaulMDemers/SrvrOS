@@ -695,7 +695,7 @@ def air71_program_result(text):
     return dict(zip(keys, v), passed=passed)
 
 
-def air71_delivery_result(text):
+def air71_delivery_result(text, *, paired=False):
     """Cross-check the live countdown against the masked calibration."""
     rows = [s for s in text.splitlines() if s.startswith("cpu-delivery:")]
     if len(rows) != 1:
@@ -709,7 +709,8 @@ def air71_delivery_result(text):
     if (max(v) >= 2**64 or count >= 2**32 or delivered > 1 or restored > 1 or
             subsequent > 3 or fault > 9):
         return None
-    passed = (program["passed"] and not fault and 5000 <= budget <= 10000 and
+    budget_ok = 19000 <= budget <= 20000 if paired else 5000 <= budget <= 10000
+    passed = (program["passed"] and not fault and budget_ok and
               0 < count == (budget-200)*program["period"]//10000 and cost <= 50 and
               delivered == restored == 1 and 50 <= budget-elapsed <= 250 and rearm <= 50 and
               subsequent == 3 and 9000 <= first <= 11000 and 9000 <= last <= 11000)
@@ -718,13 +719,13 @@ def air71_delivery_result(text):
     return dict(zip(keys, v), passed=passed)
 
 
-def air71_halt_result(text):
+def air71_halt_result(text, *, paired=False):
     """A timer delivery alone cannot prove a guarded HLT wake."""
     rows = [s for s in text.splitlines() if s.startswith("cpu-halt:")]
     if len(rows) != 1:
         return None
     m = re.fullmatch(r'cpu-halt: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){9})', rows[0])
-    delivery = air71_delivery_result(text)
+    delivery = air71_delivery_result(text, paired=paired)
     if not m or not delivery:
         return None
     values = tuple(map(int, m[1].split(',')))
@@ -733,10 +734,33 @@ def air71_halt_result(text):
             max(entered, resume, invalid, clean) > 1):
         return None
     passed = (delivery["passed"] and not fault and not invalid and edges == 2 and
-              990000 <= gap <= 1010000 and age <= 15000 and vector == 32 and
+              990000 <= gap <= 1010000 and age <= (25000 if paired else 15000) and vector == 32 and
               entered == resume == clean == 1 and 0 <= returned-delivery["elapsed_us"] <= 500)
     keys = ("rtc_edges", "gap_us", "age_us", "entered", "vector", "resume", "returned_us",
             "invalid", "clean", "fault")
+    return dict(zip(keys, values), passed=passed)
+
+
+def air71_pair_result(text):
+    """Prove one physical sample advanced a full two-tick scheduler quantum."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-pair:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-pair: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){8})', rows[0])
+    halt = air71_halt_result(text, paired=True)
+    delivery = air71_delivery_result(text, paired=True)
+    if not m or not halt or not delivery:
+        return None
+    values = tuple(map(int, m[1].split(',')))
+    start, target, credit, aligned, wake, samples, preemptions, expired, follow = values
+    if max(values) >= 2**64 or max(credit, expired) > 1:
+        return None
+    passed = (halt["passed"] and start > 0 and target == wake == start+2 and
+              credit == samples == preemptions == expired == 1 and follow == target+3 and
+              0 <= aligned-delivery["budget_us"] <= 50 and
+              aligned+delivery["rearm_us"] <= halt["returned_us"])
+    keys = ("start", "target", "credit", "aligned_us", "wake", "samples", "preemptions",
+            "expired", "follow")
     return dict(zip(keys, values), passed=passed)
 
 
