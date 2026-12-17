@@ -38,6 +38,12 @@ static bool publish_entry(struct entry *e) {
 static bool store_block(struct volume *v,unsigned b,const uint8_t *p) {
     return b && b<v->blocks && store(v,(uint64_t)b*v->unit,p,v->unit);
 }
+static uint64_t inode_pos(struct volume *v,unsigned number) {
+    unsigned i=number-1;
+    return (uint64_t)v->group[i/v->ipg].table*v->unit+i%v->ipg*v->isize;
+}
+#include "ext4_write.inc"
+
 static bool save_groups(struct volume *v) {
     uint8_t counts[8];
     for(unsigned i=0;i<v->groups;i++) {
@@ -45,17 +51,13 @@ static bool save_groups(struct volume *v) {
         if(!g->changed) continue;
         put16(counts,g->free);put16(counts+2,g->unused);put16(counts+4,g->dirs);
         if(!store_block(v,g->bm,g->allocated) || !store_block(v,g->im,g->inodes) ||
-           !store(v,(uint64_t)(v->first+1)*v->unit+32*i+12,counts,6)) return false;
+           (v->ext4?!ext4_save_group(v,i):!store(v,(uint64_t)(v->first+1)*v->unit+32*i+12,counts,6))) return false;
         g->changed=false;
     }
     put32(counts,v->free);put32(counts+4,v->unused);
     if(!store(v,1024+12,counts,8)) return false;
     put32(counts,now());
     return store(v,1024+48,counts,4);
-}
-static uint64_t inode_pos(struct volume *v,unsigned number) {
-    unsigned i=number-1;
-    return (uint64_t)v->group[i/v->ipg].table*v->unit+i%v->ipg*v->isize;
 }
 static unsigned reserve_inode(struct volume *v,bool directory) {
     for(unsigned i=0;i<v->groups;i++) {
@@ -75,7 +77,7 @@ static bool reserve_blocks(struct volume *v,unsigned *out,unsigned n) {
         struct group *g=v->group+i;
         if(!g->free) continue;
         for(unsigned k=0;k<group_size(v,i) && n;k++) if(!bit(g->allocated,k)) {
-            if(!v->ext3 && probe_block(v,v->first+i*v->bpg+k)) continue;
+            if(!uses_jbd(v) && probe_block(v,v->first+i*v->bpg+k)) continue;
             g->allocated[k/8]|=1u<<(k%8);
             g->changed=true;g->free--;v->free--;
             *out++=v->first+i*v->bpg+k;n--;
@@ -118,11 +120,11 @@ static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned 
     unsigned len=length(name);
     for(unsigned i=0;i<dir->count;i++) {
         if(!read_block(v,dir->map[i],buf)) return false;
-        for(unsigned pos=0;pos<v->unit;) {
+        for(unsigned pos=0;pos<directory_space(v);) {
             if(v->unit-pos<8) return false;
             uint8_t *p=buf+pos;
             unsigned span=le16(p+4),ino=le32(p),used=ino?record_size(p[6]):0;
-            if(span<8 || span%4 || span>v->unit-pos || used>span) return false;
+            if(span<8 || span%4 || span>directory_space(v)-pos || used>span) return false;
             bool match=false;
             if(existing && ino==existing && p[6]==len) {
                 match=true;
@@ -137,6 +139,11 @@ static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned 
     }
     /* A new direct directory block needs no indirect pointer edits. */
     if(existing || dir->count>=12 || v->dir_bytes>DIRECTORY_LIMIT-v->unit) return false;
+    if(v->ext4) {
+        unsigned runs=1;
+        for(unsigned i=1;i<dir->count;i++) if(dir->map[i]!=dir->map[i-1]+1) runs++;
+        if(runs>=4) return false;
+    }
     *slot=(struct slot){0};
     return true;
 }
@@ -146,7 +153,7 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
     bool grow=!slot.block;
     if(grow) {
         if(!reserve_blocks(v,&slot.block,1)) return false;
-        zero(buf,v->unit);put16(buf+4,v->unit);
+        zero(buf,v->unit);put16(buf+4,directory_space(v));
     } else if(!read_block(v,slot.block,buf)) return false;
     uint8_t *p=buf+slot.offset;
     unsigned span=le16(p+4);
@@ -160,15 +167,17 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
         if(slot.split) put16(p+4,slot.split);
         record(v,p+slot.split,span-slot.split,name,child->number,child->directory);
     }
+    seal_directory(v,dir,buf);
     if(grow && !v->journal_data && !dir->journal_data) {
         if(!payload(v,slot.block,buf)) return false;
     } else if(!store_block(v,slot.block,buf)) return false;
     if(grow && !save_groups(v)) return false;
     uint64_t pos=inode_pos(v,dir->number);
-    if(!meta_read(v,pos,buf,128)) return false;
+    if(!meta_read(v,pos,buf,v->isize)) return false;
     if(grow) {
-        put32(buf+40+4*dir->count,slot.block);
+        if(!v->ext4) put32(buf+40+4*dir->count,slot.block);
         dir->map[dir->count++]=slot.block;dir->size+=v->unit;
+        if(v->ext4 && !ext4_encode(dir,buf)) return false;
         put32(buf+4,dir->size);put32(buf+28,dir->size/512);
         v->dir_bytes+=v->unit;v->mapped++;
     }
@@ -179,7 +188,7 @@ static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct 
         put16(buf+26,dir->links);
     }
     put32(buf+12,now());put32(buf+16,now());
-    return store(v,pos,buf,128);
+    return save_inode(v,dir,buf);
 }
 
 static unsigned pointer_blocks(unsigned count,unsigned per) {
@@ -201,14 +210,16 @@ static bool fresh_block(struct volume *v,struct inode *f,unsigned home,const uin
 static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsigned parent,
                       uint8_t *raw,uint8_t *buf) {
     unsigned n=f->count,per=v->unit/4;
-    if(!reserve_blocks(v,f->map,n+f->indirect)) return false;
+    if(v->ext4) ext4_reserve(v,f);
+    else if(!reserve_blocks(v,f->map,n+f->indirect)) return false;
     zero(raw+40,60);put32(raw+4,f->size);put32(raw+28,(n+f->indirect)*(v->unit/512));
     for(unsigned i=0;i<n;i++) {
         unsigned bytes=f->size-i*v->unit;
         if(bytes>v->unit) bytes=v->unit;
         if(f->directory) {
             record(v,buf,12,".",f->number,true);
-            record(v,buf+12,v->unit-12,"..",parent,true);
+            record(v,buf+12,directory_space(v)-12,"..",parent,true);
+            seal_directory(v,f,buf);
         } else {
             for(unsigned j=0;j<bytes;j++) buf[j]=data[i*v->unit+j];
             zero(buf+bytes,v->unit-bytes);
@@ -216,6 +227,7 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
         if(!fresh_block(v,f,f->map[i],buf)) return false;
         if(i<12) put32(raw+40+4*i,f->map[i]);
     }
+    if(v->ext4) return ext4_encode(f,raw) && save_groups(v);
     /* Pointer blocks follow the data map in mount-walk order. */
     if(n>12) {
         put32(raw+88,f->map[n]);
@@ -278,7 +290,7 @@ static bool unlink_inode(struct volume *v,struct inode *f,uint8_t *raw) {
     put16(raw+26,last?0:f->links-1);
     if(last) put32(raw+20,now());
     put32(raw+12,now());
-    return store(v,inode_pos(v,f->number),raw,v->isize) &&
+    return save_inode(v,f,raw) &&
            (!last || retire(v,f,true));
 }
 static void forget(struct volume *v,struct entry *e) {
@@ -350,11 +362,15 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
         ok=read_block(v,up.block,buf) && le32(buf+up.offset)==parent->inode->number;
         if(ok) {
             put32(buf+up.offset,target->inode->number);
+            seal_directory(v,f,buf);
             ok=store_block(v,up.block,buf);
         }
     }
     if(ok) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf);
-    if(ok) {
+    if(ok && v->ext4) {
+        ok=meta_read(v,inode_pos(v,f->number),buf,v->isize);
+        if(ok) { put32(buf+12,now());ok=save_inode(v,f,buf); }
+    } else if(ok) {
         uint8_t stamp[4];
         put32(stamp,now());
         ok=store(v,inode_pos(v,f->number)+12,stamp,4);
@@ -390,7 +406,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     struct slot slot;
     if(!parent || !locate(v,parent->inode,name,e?e->inode->number:0,buf,&slot)) return false;
     bool grow=!slot.block;
-    unsigned count=op==MKDIR?1:(size+v->unit-1)/v->unit,extra=pointer_blocks(count,v->unit/4);
+    unsigned count=op==MKDIR?1:(size+v->unit-1)/v->unit,extra=v->ext4?0:pointer_blocks(count,v->unit/4);
     if(count+extra+grow>v->free || (create && !v->unused)) {
         if(retryable) *retryable=true;
         return false;
@@ -414,6 +430,10 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
         fresh->journal_data=flagged;
         fresh->size=dir?v->unit:size;fresh->directory=dir;
         fresh->count=count;fresh->indirect=extra;
+        if(v->ext4 && !ext4_plan(v,fresh)) {
+            if(retryable) *retryable=true;
+            kfree(fresh);kfree(added);return false;
+        }
         fresh->links=old?old->links:(dir?2:1);
     }
     uint8_t *raw=buf+v->unit;
@@ -435,9 +455,13 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
             fresh->number=old->number;
             put16(raw,le16(raw)&~06000u);
         }
+        if(v->ext4) {
+            if(create && v->isize>=160) put16(raw+128,32);
+            fresh->seed=jbd_crc32c(ext4_number_crc(v->ext4_seed,fresh->number),raw+100,4);
+        }
         put32(raw+12,now());put32(raw+16,now());
         ok=fresh->number && write_map(v,fresh,data,parent->inode->number,raw,buf) &&
-           store(v,inode_pos(v,fresh->number),raw,v->isize);
+           save_inode(v,fresh,raw);
         if(ok && old) ok=retire(v,old,false);
     }
     if(ok && create) ok=edit_dir(v,parent->inode,name,fresh,slot,INSERT,buf);

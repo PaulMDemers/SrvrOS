@@ -1,4 +1,4 @@
-"""Write disposable ext2 volumes, then check them with independent readers."""
+"""Write disposable ext2, ext3 and ext4 volumes, then check them with independent readers."""
 import argparse
 import os
 import re
@@ -33,13 +33,14 @@ def forge_payload(pending, block, marker, index, target):
 
 
 def check(driver, folder, block, legacy, kind):
-    ext3 = kind == "ext3"
+    journaled = kind in ("ext3", "ext4")
+    ext4 = kind == "ext4"
     image = folder/"disk.img"
     create(folder/"tree", image, block, legacy, kind)
     # At larger block sizes the superblock shares a block with boot bytes.
     # Force a JBD escape and verify replay preserves those bytes exactly.
     magic = bytes.fromhex("c03b3998")
-    if ext3 and block > 1024:
+    if journaled and block > 1024:
         with image.open("r+b") as disk:
             disk.write(magic)
     baseline = image.read_bytes()
@@ -54,7 +55,7 @@ def check(driver, folder, block, legacy, kind):
         return subprocess.check_output(["debugfs", "-R", f'cat "{path}"', image], stderr=subprocess.DEVNULL)
 
     def clean():
-        if ext3 and block > 1024:
+        if journaled and block > 1024:
             with image.open("rb") as disk:
                 assert disk.read(4) == magic
         subprocess.run(["e2fsck", "-fn", image], check=True, stdout=subprocess.DEVNULL,
@@ -84,7 +85,7 @@ def check(driver, folder, block, legacy, kind):
     desc = max(2048, block)
     table = struct.unpack_from("<I", baseline, desc+8)[0]*block
     inode = struct.unpack_from("<H", baseline, 1024+88)[0]
-    root = struct.unpack_from("<I", baseline, table+inode+40)[0]*block
+    root = struct.unpack_from("<I", baseline, table+inode+(60 if ext4 else 40))[0]*block
     pos = root
     while pos < root+block:
         ino, span, length = struct.unpack_from("<IHB", baseline, pos)
@@ -99,9 +100,9 @@ def check(driver, folder, block, legacy, kind):
         damaged = bytearray(baseline)
         damaged[offset] ^= mask
         image.write_bytes(damaged)
-        attempt(mode)
+        attempt("reject" if ext4 else mode)
         assert image.read_bytes() == damaged
-    if not ext3 and block == 1024:
+    if not journaled and block == 1024:
         # Leave only two free blocks, accounting for the indirect map.
         free = struct.unpack_from("<I", baseline, 1024+12)[0]
         n = free-2
@@ -118,7 +119,10 @@ def check(driver, folder, block, legacy, kind):
         attempt("full")
         assert image.read_bytes() == full
         print("ext2 insufficient log space refuses rename without writes PASS", flush=True)
-    if ext3:
+    if ext4:
+        from test_ext4_journal import interoperability
+        interoperability(driver, folder, image, block, baseline, root, table, inode)
+    if kind == "ext3":
         # e2fsprogs -> SrvrOS. Change one directory entry without changing
         # record lengths, ownership or any other metadata.
         home = baseline[root:root+block]
@@ -176,7 +180,7 @@ def check(driver, folder, block, legacy, kind):
         trace = subprocess.check_output([driver, image, "normal", "0", op, kind],
                                         env={**os.environ, "SRVROS_TRACE_WRITES": "1"})
         writes, flushes = map(int, trace.splitlines()[-1].split())
-        commit_flush = 4 if ext3 else 2
+        commit_flush = 4 if journaled else 2
         commit = trace.split(f"flush-trace: call={commit_flush-1}".encode())[0].count(b"write-trace:")+1
         touched = {int(pos)//block*block for pos in re.findall(rb"offset=(\d+)", trace)}
         clean()
@@ -200,10 +204,16 @@ def check(driver, folder, block, legacy, kind):
                     else:
                         after = at > commit or (at == commit and mode != "write")
                     visible = after
-                    if ext3:
+                    if journaled:
                         with image.open("rb") as disk:
                             disk.seek(1024+96)
-                            if disk.read(1)[0] & 4:
+                            dirty = disk.read(1)[0] & 4
+                            if ext4 and not dirty:
+                                from test_ext4 import crc32c
+                                disk.seek(1024)
+                                sb = disk.read(1024)
+                                dirty = crc32c(sb[:1020]) != int.from_bytes(sb[1020:], "little")
+                            if dirty:
                                 visible = 2  # refuse read-only when recovery is required
                     assert attempt("read", op=op) == (visible, 0, 0), (mode, at, op)
                     assert attempt("replay-ok", op=op)[0] == after
@@ -215,11 +225,11 @@ def check(driver, folder, block, legacy, kind):
         restore(baseline)
         attempt("flush-cut", commit_flush, 78, op)
         pending = image.read_bytes()
-        assert attempt("read", op=op) == (2 if ext3 else 1, 0, 0) and image.read_bytes() == pending
+        assert attempt("read", op=op) == (2 if journaled else 1, 0, 0) and image.read_bytes() == pending
         after, nw, nf = attempt("replay-ok", op=op)
         assert after and nw and nf
         cases += matrix(pending, nw, nf, True)
-        if ext3 and op == "replace":
+        if journaled and op == "replace":
             # SrvrOS -> e2fsprogs. Only replay the log, no general repair.
             image.write_bytes(pending)
             result = subprocess.run(["e2fsck", "-fy", "-E", "journal_only", image],
@@ -227,8 +237,8 @@ def check(driver, folder, block, legacy, kind):
             assert result.returncode in (0, 1)
             assert read("/data") == b"lower"
             clean()
-            print(f"ext3 {block} independent journal replay PASS", flush=True)
-        if ext3 and op == "tree":
+            print(f"{kind} {block} independent journal replay PASS", flush=True)
+        if kind == "ext3" and op == "tree":
             journal = table+7*inode
             jbd, descriptor = struct.unpack_from("<II", pending, journal+40)
             for offset in (jbd*block+24, descriptor*block, descriptor*block+16,
@@ -238,7 +248,7 @@ def check(driver, folder, block, legacy, kind):
                 image.write_bytes(damaged)
                 attempt("reject")
                 assert image.read_bytes() == damaged
-        if not ext3 and op == "tree":
+        if not journaled and op == "tree":
             marker = pending.index(b"SRVRE201")
             index = struct.unpack_from("<I", pending, marker+20)[0]*block
             prior, redo = struct.unpack_from("<II", pending, index+4)
@@ -260,10 +270,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--driver", required=True)
     parser.add_argument("--ext3", action="store_true")
+    parser.add_argument("--ext4", action="store_true")
     args = parser.parse_args()
-    kind = "ext3" if args.ext3 else "ext2"
+    kind = "ext4" if args.ext4 else "ext3" if args.ext3 else "ext2"
     for size, legacy in ((1024, False), (2048, False), (4096, False), (1024, True)):
-        if legacy and args.ext3:
+        if legacy and kind != "ext2":
             continue
         with tempfile.TemporaryDirectory(prefix=f"srvros-{kind}-write-") as tmp:
             check(args.driver, Path(tmp), size, legacy, kind)

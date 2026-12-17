@@ -332,7 +332,7 @@ checks read-only disk hashes, recovery, writes and remounts in QEMU.
 
 ## Ext4 media
 
-SrvrOS mounts clean ext4 volumes read-only. Select the driver with
+SrvrOS mounts clean ext4 volumes read-only by default. Select the driver with
 `mount ext4 usb0 /vol` or use automatic detection with `mount usb0 /vol`.
 
 ```text
@@ -344,10 +344,38 @@ unmount /vol
 ```
 
 Normal and removable mounts stay read-only on write-enabled devices.
-The driver rejects `mount -w`, boot images and authenticated workspace
-requests. Mount snapshots report `SRV_MOUNT_EXT4` and `SRV_MOUNT_READONLY`.
-Available blocks are zero. The driver never replays a journal or repairs a
-volume. Recover unclean media with an ext4-aware system before mounting.
+These mounts report zero available blocks and refuse media requiring
+recovery. Boot image and authenticated workspace admission remain unsupported.
+
+### Writable ext4 and recovery
+
+Use `mount -w ext4 usb0 /vol` on a backed-up data volume with an internal
+journal and working device write and flush operations. This request can
+change the disk during mount. SrvrOS scans the committed
+[JBD2](https://docs.kernel.org/filesystems/ext4/journal.html) transactions
+and revokes, verifies the resulting metadata and block ownership in memory,
+then checkpoints the validated changes before exposing the volume.
+Unsupported logs or layouts fail admission. Preserve the image and use
+an offline ext4 recovery tool if replay fails.
+
+The writer supports file creation, whole-file replacement, unlink, directory
+creation and removal, moves and rename over existing destinations. It
+writes fresh data before committing metadata, so replacements need room
+for both versions. Each operation checkpoints before returning success.
+On an uncertain write or flush failure, stop using the mount and remount
+for recovery. The fault tests model interrupted calls and half writes.
+They cannot guarantee recovery from arbitrary media corruption or a
+device that acknowledges a flush before persisting the data.
+
+- New allocations must fit four inline extents. Directory growth is
+  limited to 12 blocks and requires a spare extent slot.
+- Indexed directories, inodes with external extent nodes or unwritten
+  extents and files marked for full data journaling are protected from edits.
+- Volumes with symbolic links, no journal or a full data journaling default
+  require read-only access. Link creation is unsupported.
+- Both narrow and wide journal tags are accepted for 32-bit block addresses.
+  The shared journal scan limits apply. Fast commits, external journals,
+  active orphan lists and general Linux filesystem repair are unsupported.
 
 ### Supported layouts
 
@@ -386,8 +414,7 @@ With a matched kernel and libc, `stat()` follows the final link and
 `lstat()` reports the link itself. `readlink()` copies the stored target
 without a terminating NUL and truncates it to the supplied capacity.
 These queries use the `SRV_PATH_LSTAT` and `SRV_PATH_READLINK` operations
-of `SYS_PATH_CONTEXT`. Ext4 mounts remain read-only. Creating or changing
-links is unsupported.
+of `SYS_PATH_CONTEXT`.
 
 The entire mount fails on unsupported layouts, including device nodes,
 large_dir, legacy block maps in visible files, external extended attribute
@@ -395,13 +422,14 @@ blocks, inline data, preallocation beyond the end of a file, bigalloc,
 encryption and case folding. Use a dedicated data volume containing
 supported file types.
 
-Run `tools/host-env.sh make test-ext4 test-ext4-links` with e2fsprogs
+Run `tools/host-env.sh make test-ext4 test-ext4-links test-ext4-write` with e2fsprogs
 installed. With a matched staged ISO tree, the following commands test
 clean, recovery-required and indexed volumes in QEMU. The harness
-compares the complete USB image before and after each boot.
+compares whole-disk hashes for read-only boots and checks recovered
+files and writes with `debugfs` and `e2fsck`.
 
 ```sh
-tools/host-env.sh make build/userspace/test_ext4_links_guest.elf
+tools/host-env.sh make build/tests/ext2-write-host build/userspace/test_ext4_links_guest.elf
 tools/host-env.sh python3 tools/ext4_volume_smoke.py
 ```
 

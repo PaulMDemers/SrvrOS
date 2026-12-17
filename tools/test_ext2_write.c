@@ -209,8 +209,11 @@ int main(int argc,char **argv) {
     bool ok=fs_mount_block(driver,"/vol",&d,ro?FS_NORMAL:FS_REQUIRE_WRITE);
     if(ro && !ok) {
         uint8_t incompat;
-        assert(driver->filesystem==SRV_MOUNT_EXT3 && pread(fd,&incompat,1,1120)==1 &&
-               (incompat&4) && !writes && !flushes);
+        /* The Python harness checks the ext4 flag and the separate
+         * checksum sector after each injected interruption. */
+        assert(!writes && !flushes);
+        assert(driver->filesystem==SRV_MOUNT_EXT4 ||
+               (driver->filesystem==SRV_MOUNT_EXT3 && pread(fd,&incompat,1,1120)==1 && (incompat&4)));
         printf("2 ");
     } else if(replay && at) {
         assert(!ok && failed);

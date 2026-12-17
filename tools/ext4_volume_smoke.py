@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Verify ext4 read-only admission on a write-enabled QEMU USB device."""
+"""Verify ext4 admission, replay and persistence on a write-enabled QEMU USB device."""
 import hashlib
 import os
 from pathlib import Path
 import shutil
-import struct
+import subprocess
 import tarfile
 import tempfile
 
 from displayd_resolution_smoke import build_iso
 from lower_device_smoke import run_guest
 from test_ext2 import create
-from test_ext3_data import crc32c
-from test_ext4 import clean, fragmented
+from test_ext4 import clean, debugfs, fragmented
 from test_ext4_links import indexed
 
 
@@ -39,7 +38,6 @@ def main():
         create(tree, disk, 1024, kind="ext4")
         fragmented(tree, disk, 1024, "metadata_csum,64bit")
         check([
-            ("mount -w ext4 usb0 /vol", "mount: failed"),
             ("mount ext3 usb0 /vol", "mount: failed"),
             ("mount usb0 /vol", "type=ext4 mode=ro"),
             ("df /vol/Hello", "df: /vol type=ext4 device=usb0 mode=ro"),
@@ -56,24 +54,40 @@ def main():
         ], "clean.log")
         clean(disk)
         print("ext4 guest USB reads, write refusal, remount and unchanged disk PASS", flush=True)
-        with disk.open("r+b") as f:
-            f.seek(1024)
-            sb = bytearray(f.read(1024))
-            sb[96] |= 4
-            struct.pack_into("<I", sb, 1020, crc32c(sb[:1020]))
-            f.seek(1024)
-            f.write(sb)
+        disk.unlink()
+        create(Path(tmp)/"writes", disk, 1024, kind="ext4")
+        result = subprocess.run([root/"build/tests/ext2-write-host", disk,
+                                 "flush-cut", "4", "replace", "ext4"])
+        assert result.returncode == 78
         check([
             ("mount usb0 /vol", "mount: failed"),
             ("mount ext4 usb0 /vol", "mount: failed"),
-            ("mount -w ext4 usb0 /vol", "mount: failed"),
             ("df /vol", "df: not mounted"),
         ], "dirty.log")
-        print("ext4 guest recovery refusal and unchanged disk PASS", flush=True)
+        print("ext4 guest read-only recovery refusal and unchanged disk PASS", flush=True)
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("df /vol", "df: /vol type=ext4 device=usb0 mode=rw"),
+            ("cat /vol/data", b"lower\r\n"),
+            ("write /vol/Hello changed", "write: /vol/Hello 7 bytes"),
+            ("write /vol/nested/new durable", "write: /vol/nested/new 7 bytes"),
+            ("sync", "sync: complete"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/nested/link", b"changed\r\n"),
+            ("cat /vol/nested/new", b"durable\r\n"),
+            ("unmount /vol", b""),
+        ], out/"write.log")
+        assert "journal=replayed" in (out/"write.log").read_text(errors="replace")
+        clean(disk)
+        for name, expected in [("/data", b"lower"), ("/Hello", b"changed"), ("/nested/new", b"durable")]:
+            assert debugfs(disk, "cat "+name) == expected
+        print("ext4 guest replay, writes, remount and external checks PASS", flush=True)
 
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)
         check([
+            ("mount -w ext4 usb0 /vol", "mount: failed"),
             ("mount usb0 /vol", "type=ext4 mode=ro"),
             ("run /ext4-links", "ext4 libc links PASS"),
             ("cat /vol/short", b"hello\r\n"),

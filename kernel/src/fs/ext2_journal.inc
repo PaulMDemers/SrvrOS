@@ -27,18 +27,18 @@ struct ext_log {
     struct log_page pages[];
 };
 static bool log_alloc(struct volume *v) {
-    /* Ext2 uses one fixed index block. For ext3 reserve descriptors up
+    /* Ext2 uses one fixed index block. For JBD reserve descriptors up
      * to the scan budget, allocating image pairs only as they are used. */
     unsigned cap=EXT2_LOG_MAX;
-    if(v->ext3) cap=v->journal->count<JBD_TARGETS?v->journal->count:JBD_TARGETS;
-    unsigned units=2+(v->ext3?0:2*cap);
+    if(uses_jbd(v)) cap=v->journal->count<JBD_TARGETS?v->journal->count:JBD_TARGETS;
+    unsigned units=2+(uses_jbd(v)?0:2*cap);
     struct ext_log *j=kcalloc(1,sizeof(*j)+cap*sizeof(struct log_page)+units*v->unit);
     if(!j) return false;
     v->log=j;
     j->capacity=cap;
     j->scratch=(uint8_t *)(j->pages+cap);
     j->entries=j->scratch+v->unit;
-    if(!v->ext3) for(unsigned i=0;i<cap;i++) {
+    if(!uses_jbd(v)) for(unsigned i=0;i<cap;i++) {
         j->pages[i].old=j->scratch+(2+2*i)*v->unit;
         j->pages[i].new=j->pages[i].old+v->unit;
     }
@@ -51,7 +51,7 @@ static struct log_page *log_append(struct volume *v) {
     struct ext_log *j=v->log;
     if(j->count>=j->capacity) return NULL;
     struct log_page *p=j->pages+j->count;
-    if(v->ext3 && j->count==j->allocated) {
+    if(uses_jbd(v) && j->count==j->allocated) {
         p->old=kmalloc(2*v->unit);
         if(!p->old) return NULL;
         p->new=p->old+v->unit;
@@ -181,7 +181,7 @@ static bool journal_apply(struct volume *v) {
 }
 static const uint8_t signature[]="SRVRE201";
 static bool journal_commit(struct volume *v) {
-    if(v->ext3) return jbd_commit(v,false);
+    if(uses_jbd(v)) return jbd_commit(v,false);
     struct ext_log *j=v->log;
     if(!plan(v)) return false;
     zero(j->entries,v->unit);
@@ -281,23 +281,29 @@ static bool checked_log(struct volume *v) {
     /* Staged images were excluded from the mount overlay. No inode
      * references them yet, so retire the log without writing free space. */
     if(j->staging) {
+        if(v->ext4) return false;
         for(unsigned i=0;i<j->count;i++) if(!available(v,j->pages[i].home)) return false;
         j->count=0;j->staging=false;
         return true;
     }
-    if(!v->ext3 && (!available(v,j->locator) || !available(v,j->index))) return false;
+    if(!uses_jbd(v) && (!available(v,j->locator) || !available(v,j->index))) return false;
     for(unsigned i=0;i<j->count;i++) {
         struct log_page *p=j->pages+i;
         unsigned b=p->home;
-        if(!v->ext3 && (!available(v,p->prior) || !available(v,p->redo))) return false;
-        if(b>=v->first && b<=v->first+(v->groups*32+v->unit-1)/v->unit) continue;
+        if(!uses_jbd(v) && (!available(v,p->prior) || !available(v,p->redo))) return false;
+        if(b>=v->first && b<=v->first+(v->groups*(v->wide?64:32)+v->unit-1)/v->unit) continue;
         if(b<v->first) return false;
         struct group *g=v->group+(b-v->first)/v->bpg;
         if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) continue;
         bool found=false;
+        /* flex_bg metadata may be outside its nominal group. */
+        if(v->ext4) for(unsigned k=0;k<v->groups;k++) {
+            g=v->group+k;
+            if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) { found=true;break; }
+        }
         for(struct entry *e=v->head;e && !found;e=e->next) {
             struct inode *f=e->inode;
-            bool full=v->ext3 && (v->journal_data || f->journal_data);
+            bool full=uses_jbd(v) && (v->journal_data || f->journal_data);
             if(!e->owner || (!f->directory && !full)) continue;
             unsigned n=f->count+(full?f->indirect:0);
             for(unsigned k=0;k<n;k++) if(f->map[k]==b) { found=true;break; }
