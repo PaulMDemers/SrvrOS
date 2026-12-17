@@ -1856,6 +1856,15 @@ intervals took two refreshes (about 30 updates/s). The drag trace retained
 Next measure composition, upload, tile packing, cache flush, coverage
 and latch wait separately before changing any rollback checks.
 
+### Pro11,2 drag timing scope
+
+Instrument the private timed Text and Help recipe only. Join deskd
+composition and upload intervals to broker packing, both service
+checkpoints, tiled copy with cache flush, coverage and latch wait by
+presentation number. Buffer the trace and report after handback. Compare
+against retina-9glvi5tb. Preserve the session limit, rollback checks,
+normal boot behavior, Air builds and companion pins. No tuning in this run.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
