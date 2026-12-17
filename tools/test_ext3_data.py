@@ -11,8 +11,7 @@ from test_ext2 import create
 from test_ext3_revokes import layout
 
 
-def crc32c(data):
-    value = 0xffffffff
+def crc32c(data, value=0xffffffff):
     for byte in data:
         value ^= byte
         for _ in range(8):

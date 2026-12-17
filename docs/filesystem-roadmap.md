@@ -8,8 +8,8 @@ driver for an installed system.
 | --- | --- | --- |
 | 1. ext4 extent trees | Replace fragmented files through fresh multilevel trees and retire old allocations | Extend linear directory growth beyond the direct allocation limits |
 | 2. ext4 directories and links | Preserve HTrees through leaf splits, root promotion, interior splits and moves. Create, rename and unlink symbolic links | Index new directories and compact sparse trees |
-| 3. ext4 recovery | Replay JBD2 logs including checksummed async commits, stage full data writes and recover deletions and truncations from orphan chains and files | Expand transaction capacity for large recovery jobs and investigate fast commits |
-| 4. ext2 and ext3 parity | Maintain HTrees and links. Recover ext3 deletions and truncations. Support wide journal records and checksummed async commits | Index new directories and compact sparse trees |
+| 3. ext4 recovery | Replay JBD2 logs with up to 16,384 targets, including checksummed async commits and metadata-only fast commits. Stage full data writes and recover deletions and truncations | Support fast commits that change file mappings and directory entries |
+| 4. ext2 and ext3 parity | Maintain HTrees and links. Recover ext3 deletions and truncations. Support wide journal records, checksummed async commits and up to 16,384 targets | Index new directories and compact sparse trees |
 | 5. Streams and metadata | Stream reads and create new files by appending chunks on FAT and ext volumes. Persist mode, owner, group and second-resolution timestamps on writable ext volumes | Expand large-file limits, reduce pointer rewrites and extend timestamp handling |
 | 6. Interoperability | Host driver tests on removable storage, independent filesystem checks and QEMU USB tests | Native hardware trials with a dedicated test drive and controlled disconnects |
 | 7. More formats | Explicit read-only ISO 9660 primary volume mounts and range reads | Add read-only NTFS and UDF with malformed-image tests |

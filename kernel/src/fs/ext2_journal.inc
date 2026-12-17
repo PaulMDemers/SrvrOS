@@ -9,11 +9,11 @@ static bool transport(struct volume *v) {
 }
 
 #define EXT2_LOG_MAX 80u
-#define JBD_TARGETS 4096u
+#define JBD_TARGETS 16384u
 #define JBD_BATCH 40u
 #define PROBES 32u
 struct log_page {
-    unsigned home,prior,redo;
+    unsigned home,prior,redo,next;
     bool dirty,tree;
     uint8_t *old,*new;
 };
@@ -22,7 +22,7 @@ struct ext_log {
     bool staging;
     /* Only blocks retained from a previous batch can be revoked. */
     unsigned revoked[JBD_BATCH],revoked_count;
-    unsigned capacity,allocated;
+    unsigned capacity,allocated,*buckets;
     uint8_t *scratch,*entries;
     struct log_page pages[];
 };
@@ -30,13 +30,15 @@ static bool log_alloc(struct volume *v) {
     /* Ext2 uses one fixed index block. For JBD reserve descriptors up
      * to the scan budget, allocating image pairs only as they are used. */
     unsigned cap=EXT2_LOG_MAX;
-    if(uses_jbd(v)) cap=v->journal->count<JBD_TARGETS?v->journal->count:JBD_TARGETS;
+    if(uses_jbd(v)) cap=v->ring_end<JBD_TARGETS?v->ring_end:JBD_TARGETS;
     unsigned units=2+(uses_jbd(v)?0:2*cap);
-    struct ext_log *j=kcalloc(1,sizeof(*j)+cap*sizeof(struct log_page)+units*v->unit);
+    unsigned index_size=uses_jbd(v)?cap*sizeof(unsigned):0;
+    struct ext_log *j=kcalloc(1,sizeof(*j)+cap*sizeof(struct log_page)+index_size+units*v->unit);
     if(!j) return false;
     v->log=j;
     j->capacity=cap;
-    j->scratch=(uint8_t *)(j->pages+cap);
+    if(index_size) j->buckets=(unsigned *)(j->pages+cap);
+    j->scratch=(uint8_t *)(j->pages+cap)+index_size;
     j->entries=j->scratch+v->unit;
     if(!uses_jbd(v)) for(unsigned i=0;i<cap;i++) {
         j->pages[i].old=j->scratch+(2+2*i)*v->unit;
@@ -47,7 +49,22 @@ static bool log_alloc(struct volume *v) {
 static void trim_images(struct ext_log *j,unsigned keep) {
     while(j->allocated>keep) kfree(j->pages[--j->allocated].old);
 }
-static struct log_page *log_append(struct volume *v) {
+/* One-based chains keep page storage stable across descriptor batches. */
+static unsigned block_hash(unsigned b) {
+    b^=b>>16;b*=0x7feb352du;
+    return b^(b>>15);
+}
+static void index_page(struct ext_log *j,unsigned i) {
+    struct log_page *p=j->pages+i;
+    unsigned bucket=block_hash(p->home)%j->capacity;
+    p->next=j->buckets[bucket];
+    j->buckets[bucket]=i+1;
+}
+static void reindex(struct ext_log *j) {
+    zero((uint8_t *)j->buckets,j->capacity*sizeof(unsigned));
+    for(unsigned i=0;i<j->count;i++) index_page(j,i);
+}
+static struct log_page *log_append(struct volume *v,unsigned home) {
     struct ext_log *j=v->log;
     if(j->count>=j->capacity) return NULL;
     struct log_page *p=j->pages+j->count;
@@ -57,7 +74,8 @@ static struct log_page *log_append(struct volume *v) {
         p->new=p->old+v->unit;
         j->allocated++;
     }
-    p->tree=false;
+    p->home=home;p->tree=false;
+    if(j->buckets) index_page(j,j->count);
     j->count++;
     return p;
 }
@@ -87,7 +105,11 @@ static unsigned digest(struct volume *v) {
 }
 static struct log_page *log_lookup(struct volume *v,unsigned b) {
     struct ext_log *j=v->log;
-    if(j && !j->staging) for(unsigned i=0;i<j->count;i++) if(j->pages[i].home==b) return j->pages+i;
+    if(!j || j->staging) return NULL;
+    if(j->buckets) {
+        for(unsigned n=j->buckets[block_hash(b)%j->capacity];n;n=j->pages[n-1].next)
+            if(j->pages[n-1].home==b) return j->pages+n-1;
+    } else for(unsigned i=0;i<j->count;i++) if(j->pages[i].home==b) return j->pages+i;
     return NULL;
 }
 static bool meta_read(struct volume *v,uint64_t pos,uint8_t *out,unsigned n) {
@@ -104,9 +126,8 @@ static bool store(struct volume *v,uint64_t pos,const uint8_t *data,unsigned n) 
     if(n>v->unit-off || pos/v->unit>=v->blocks) return false;
     struct log_page *p=log_lookup(v,b);
     if(!p) {
-        p=log_append(v);
+        p=log_append(v,b);
         if(!p) return false;
-        p->home=b;
         if(!block_read(v->device,(uint64_t)b*v->unit,p->old,v->unit)) return false;
         for(unsigned k=0;k<v->unit;k++) p->new[k]=p->old[k];
     }
@@ -283,7 +304,7 @@ static bool checked_log(struct volume *v) {
      * references them yet, so retire the log without writing free space. */
     if(j->staging) {
         for(unsigned i=0;i<j->count;i++) if(!available(v,j->pages[i].home)) return false;
-        j->count=0;j->staging=false;
+        j->count=0;j->staging=false;reindex(j);
         return true;
     }
     if(!uses_jbd(v) && (!available(v,j->locator) || !available(v,j->index))) return false;

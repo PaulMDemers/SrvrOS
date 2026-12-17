@@ -61,7 +61,8 @@ struct volume {
     uint8_t uuid[16];
     bool recover,revokes,journal_data,wide_tags;
     unsigned csum_version,csum_seed;
-    unsigned sequence,outstanding,cursor;
+    unsigned sequence,outstanding,cursor,ring_end;
+    bool fast_commit,fc_active,fc_only;
     struct inode *journal;
     struct ext_log *log;
     bool pending,before;
@@ -375,7 +376,8 @@ static bool open_jbd(struct volume *v,uint8_t *buf) {
     v->revokes=be32(buf+40)&1;
     v->sequence=be32(buf+24);
     unsigned start=be32(buf+28);
-    if(!v->recover && start) return false;
+    if(start>=v->ring_end || (!v->recover && start)) return false;
+    v->fc_active=v->fc_active && start;
     if(!v->writable) { kfree(v->journal);v->journal=NULL;return true; }
     return log_alloc(v) && (!v->recover || jbd_scan(v,start));
 }
@@ -515,6 +517,7 @@ static void release(const struct vfs_node *node,const uint8_t *data) {
 #include "ext2_write.inc"
 
 #include "ext_orphans.inc"
+#include "ext4_fast_commit.inc"
 
 static void free_groups(struct volume *v) {
     if(!v->group) return;
@@ -582,6 +585,7 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
             free_groups(v);v->mapped=0;v->pending=true;
             ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,true))==FS_MATCH && open_jbd(v,buf);
         }
+        if(ok && v->fc_active) ok=ext4_fast_replay(v,buf);
         if(ok && ext4) ok=ext4_hidden(v,buf);
         if(ok) ok=collect_orphans(v,buf) && walk(v,buf);
         if(ok && (ext4 || v->writable || v->pending)) ok=validate_ownership(v);
