@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-16 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-17 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Internal Wi-Fi on the 2017 Air
@@ -555,14 +555,23 @@ frames. The two sessions released 57 and 11 protected sends and retired
 display restored after 62 frames without trackpad input. Ubuntu recovered
 wl and verified input removal.
 
-Next verify [desktop supervision and DMA reuse](../testing.md#air-bcm4360-desktop-supervision-and-dma-reuse).
-Home now launches each client and requests Disconnect after its exit.
-The radio keeps one reserved 4 MiB allocation across both connections. Scope covers the Air PCI owner,
-private provider, Home startup, desktop test controller, simulated peer
-and return checks. Keep the existing companion pins and baseline
-`4c6372139`. Reviewed integration through `bc3ecb7f0`. This branch still
-uses an opt-in image, a fixed peer and a private STA object. Ordinary
-Home needs a long-lived radio owner and ongoing queue management.
+Release `54050619d260c72d` from `108724b9e` passed
+[desktop supervision and DMA reuse](../testing.md#air-bcm4360-desktop-supervision-and-dma-reuse).
+Home launched and reaped both clients. All eight GETs returned HTTP
+200 with file readback. The first client ran for 31.35 seconds. One
+4 MiB allocation served both associations, with one reuse and two
+verified scrubs. The same worker delivered 40 then seven packets.
+The radio released 55 then 11 protected sends and retired 6,672 then
+793 mappings. The display restored after 62 frames without trackpad
+input. Ubuntu recovered wl, verified all eight samples and confirmed
+the temporary input was removed.
+
+Next test transmit ring wrap, packet recycling and CCMP packet numbers
+past 255 on the Air. Scope covers the private STA adapter, userspace
+Air client, Home test timing, host peer and return checks. Keep the
+existing pins and baseline `4c6372139`. Reviewed integration through
+`87056bfbc`. Ordinary Home still needs a long-lived owner. This trial
+uses a fixed peer, an opt-in image and a private STA object.
 
 ## USB hot-plug and removable media
 
