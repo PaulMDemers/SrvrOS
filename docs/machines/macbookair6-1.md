@@ -1,5 +1,32 @@
 # MacBookAir6,1 — local bring-up
 
+## Normal Home startup comparison
+
+Release `08bbd0427c8a959c` on `3be4e1b77`, session
+`session-000662db4c1de7ca-00`, ran for 183.997 s on AC. The operator
+reported generally responsive movement with a few subtle slowdowns
+during large movements. The collector reported no attention records.
+All 128 previous workspace files and both recovery copies verified.
+All 2,981 latches were on time. Input errors, malformed packets and
+overflows were zero. All 39 battery polls succeeded.
+
+Across the first 1,000 scheduler ticks between workspace checkpoints,
+unsuccessful searches fell from 5,683,420 to 467 and idle ticks rose
+from 0 to 436. Services became ready 0.887 s after the first checkpoint,
+down from 6.067 s. The first checkpoint itself moved from 5.994 to
+1.806 s after boot, so the full boot-time difference cannot be
+attributed to skipping the five-second countdown.
+
+During the two drags (75.108–94.175 and 135.092–154.326 s from boot),
+161 of 2,051 adjacent movement intervals exceeded 25 ms (7.85% versus
+8.13% before). The longest grew from 59.899 to 70.407 ms. Neither
+drag overlapped a periodic save. The detailed trace retained only the
+first 64 of 165 stalls, all from the first drag. In 60 of those, submit
+to completion exceeded 25 ms, including 64.283 ms in the longest
+interval. Clusters began about 4.8–4.9 s apart. The cause remains
+open. Next measurement should retain both drags and separate time
+waiting to run from display work within individual submissions.
+
 ## First scheduler return and startup follow-up
 
 Release `227f8d6de89d7ff2` on `6a7b2b797`, session
