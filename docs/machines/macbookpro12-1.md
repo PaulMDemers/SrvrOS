@@ -3092,3 +3092,69 @@ The private pair also needs protection from direct peer DMA into RAM.
 Keep native retirement, VT-d changes and mapping writes blocked. This
 work changes only host analysis, tests and documentation. No boot,
 SSD operation, USB timing change or Wi-Fi enablement is required.
+
+#### Scanline-aware presentation simulation
+
+This host-only follow-up to the [graphics isolation investigation](macbookpro12-1-vtd.md#presentation-with-the-inherited-mapping)
+uses the existing front buffer geometry. It changes no presenter,
+interrupts, poll intervals or hardware state. Replay the complete archived
+session with the following commands.
+
+```sh
+python3 tools/pro121_scanline.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+PYTHONPATH=tools python3 -m unittest test_pro121_scanline test_pro121_graphics_isolation test_pro121_exclusion test_bcm43602_inventory
+```
+
+The two pipe A observations were frame 930 line 1254 and frame 931 line
+1590. At 2720 × 1646 totals and the preferred 268.50 MHz EDID clock,
+1982 lines take approximately 20.078 ms, consistent with the recorded
+20.058–20.082 ms observation interval allowing timestamp rounding.
+This checks plausibility only. It cannot establish the live line origin,
+clock stability, counter coherency near wrap or display fetch lead.
+
+Model one already rendered generation at one scheduling opportunity.
+Both desktop and displayd can restore old and new cursor areas and then
+draw the cursor separately. Charge three 16 × 16 copies for this example,
+including a synthetic rectangular cursor draw. The real cursor stores,
+blit fallback, rendering and system call overhead require separate
+measurement. For a window move charge two overlapping 1024 × 768 copies
+offset by 32 pixels along both axes. Clip each copy and count overlap
+twice. Round the combined vertical extent outward to eight-row X tile
+boundaries for timing only.
+
+The earliest possible sampled position must be past the last affected
+row plus a trailing guard. The latest possible completion must be strictly
+before the next scan of the first affected row minus the prefetch guard.
+Reserve one line for phase uncertainty, then account for sample age,
+dispatch delay, copy and completion. This also handles a copy across line
+zero. Never split a batch around the beam. On a miss, stale observation
+or missing bound, decline the optimization immediately. No busy wait,
+extra wakeup, dropped damage or change to the existing fallback is modeled.
+
+Each column counts eligible starting lines out of 1646, with one
+opportunity per line. These are synthetic phase counts, not measured
+success rates. The last two columns change one baseline input each.
+
+| Batch | 2 GB/s, 50 µs delay | 500 µs delay | 0.5 GB/s |
+| --- | ---: | ---: | ---: |
+| Cursor down 16 rows | 1593 | 1548 | 1592 |
+| Cursor from top to bottom | 25 | 0 | 24 |
+| Window move | 485 | 441 | 0 |
+| Full redraw | 0 | 0 | 0 |
+
+Other illustrative assumptions are 15 µs sample age (50 µs maximum),
+5 µs per copy, 200 ns per copied row, 20 µs for write completion,
+8 lines of prefetch and 2 trailing lines. At baseline the full copy
+costs 8.587 ms before sample age. The entire nominal blank lasts only
+0.466 ms. The two cursor workloads each cost 96.136 µs but the long
+jump needs the same vertical gap as a full redraw.
+
+The independent absolute-frame test checks all lines for six batches
+under three cost profiles. Before considering any native path, establish
+how to stage the entire generation including cursor writes, measure
+worst-case costs through visible completion and bound scanout uncertainty
+and interruptions. Average throughput alone cannot provide those bounds.
+No tear-free result is claimed. Native retirement, mapping changes and
+VT-d activation remain blocked. USB timing, SSD operation and the Wi-Fi
+fence remain unchanged.
