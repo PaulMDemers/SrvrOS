@@ -4107,3 +4107,34 @@ latency tolerance controls with Ubuntu. Configuration reads can wake
 devices. These snapshots do not measure live latency requests, GPU RC6
 or platform permission. A difference is a lead for a separate test.
 Native results pending.
+
+### Native package C2 and PCI observation — 2026-12-17
+
+Release `412c28fc82861da2` from `3ff9993d8` produced one matching
+session `session-000662db19487b2a-00`. All 32 coordinated rounds and
+retirement passed. Summed round time was 311,125 µs with a 9,995 µs
+maximum. Core C3 recorded 494,307,408 / 495,720,836 ticks on APIC 0
+(99.71%) and 495,333,312 / 497,635,464 on APIC 2 (99.54%). Package C2
+recorded 0 / 495,912,888 ticks across the wider brackets, and package C3
+recorded 0 / 495,720,836. These ratios only cover the coordinated test.
+The later idle, load and recovery windows averaged 6.104, 7.222 and
+6.070 W respectively. All seven deeper counters were zero in those windows.
+
+All 26 PCI identities matched Ubuntu. The C3 interrupt response time
+limit matched at 0x8842 (67,584 ns). Decoded ASPM and LTR enable settings
+matched where available. Seven functions showed D0 at both SrvrOS snapshots
+and D3 in Ubuntu, with Linux runtime status suspended before and after reads.
+
+- Broadwell display audio 00:03.0 and PCH audio 00:1b.0
+- PCIe root port 00:1c.0
+- Thunderbolt bridges 06:03.0 through 06:06.0
+
+The snapshots cannot isolate a cause. Ubuntu's earlier idle run also
+spent most core time in C7, unlike these explicit C3 requests. Next
+measure GPU RC6 and live latency constraints with the same waits before
+changing device policy. Preserve the different workload and core depth
+as possible explanations.
+
+Both archived copies replayed identically and all 288 prior files were
+unchanged. Offline inspection passed for 395 files and 755 clusters.
+The service cleared the used request and verified Ubuntu default and recovery.
