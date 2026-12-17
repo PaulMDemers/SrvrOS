@@ -2897,3 +2897,26 @@ GSMI, intervening SMM work and peer isolation remain unresolved.
 Synthetic tests exercise both queue states, mailbox activity, wrong
 subsystem, invalid PMBASE and failed in-wake observation. Physical
 acceptance pending.
+
+#### Native route observation on `974d4c5add37310f`
+
+Session `000662ce0fb61ebd-00` from `c8731bab8` passed the three-snapshot
+check. Relative to wake start, the observer sampled at −312 to −301,
+105799 to 105810 and 107835 to 107846 µs. Wake ended at 107556 µs.
+All three samples agreed.
+
+* HDAU 8086:160c subsystem 106b:013f had command 0x006, an assigned
+  unchanged BAR and AUDE 0x31. Display audio and PCI bus mastering
+  were enabled. Engine activity and exclusive ownership remain unknown.
+* PCH ACPI control was 0x80, PMCON 0x12e4, SMI enable 0x33 and SMI
+  status 0x100. That status was already present before wake. SWSCI
+  was 0x8000 with GSSE clear. All six sampled mailbox status words,
+  PARM and DSLP were zero. No transition was visible at the sample
+  points. Intervening firmware work remains possible.
+
+The software submission block held with BCS disabled and empty at all
+five checkpoints. Enabled BCS under the block remains unverified.
+Native retirement, invalidation and mapping writes stayed blocked.
+All 16 temporary views were released. SSD buffers remained pinned,
+the SSD engines remained running at both observations and Wi-Fi stayed
+fenced. Desktop exit, cleanup, Ubuntu return and recovery hashes passed.
