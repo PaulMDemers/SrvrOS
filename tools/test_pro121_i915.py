@@ -50,3 +50,26 @@ class I915(unittest.TestCase):
                     opened.assert_not_called()
                 else:
                     opened.return_value.__exit__.assert_called_once()
+
+
+class DesktopClients(unittest.TestCase):
+    def test_client(self):
+        import pro121_clients as clients
+        text = ('drm-driver: i915\ndrm-pdev: 0000:00:02.0\ndrm-client-id: 23\n'
+                'drm-engine-copy: 0 ns\ndrm-engine-render: 900 ns\n')
+        self.assertEqual(clients.parse_client(text), (23, (0, 900)))
+        self.assertIsNone(clients.parse_client(text.replace('00:02', '00:03')))
+        self.assertIsNone(clients.parse_client(text.replace('i915', 'other')))
+        for bad in (text + text, text.replace('900 ns', '9 ms'), text.replace('copy', 'video')):
+            with self.assertRaises(ValueError):
+                clients.parse_client(bad)
+
+    def test_compare_clients(self):
+        import pro121_clients as clients
+        a = dict(start_ns=5, clients={1: (10, 100), 2: (2, 3), 3: (1, 1)})
+        b = dict(start_ns=25, clients={1: (12, 107), 2: (1, 4), 4: (9, 8)})
+        self.assertEqual(clients.compare(a, b), dict(
+            elapsed_ns=20, appeared=1, disappeared=1, regressed=1, matched=1,
+            copy_ns=2, render_ns=7))
+        b['clients'].clear()
+        self.assertIsNone(clients.compare(a, b)['copy_ns'])

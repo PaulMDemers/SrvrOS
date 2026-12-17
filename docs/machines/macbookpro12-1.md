@@ -2602,3 +2602,40 @@ and engine queues matched all three warm runs. Earlier release
 Startup type alone cannot explain the variation. The one-shot comparison
 ended without an enabled sample under the current protection policy.
 Native retirement and mapping remain blocked.
+
+#### Ubuntu activity before the automatic launches
+
+Match each launch.json boot ID to its Ubuntu journal and the one new
+boot.log in that launch's collection. Across ten automatic launches
+through the power-on comparison, four subsequent SrvrOS censuses had
+BCS enabled and six had it disabled. The first enabled sample on
+`e8f76a6cf730f6c8` is usable for early queue observation only. Its
+later desktop cleanup failed. Only the last four launches included the
+firmware reservation proof, all with BCS disabled.
+
+All ten Ubuntu kernels were 7.0.0-48-generic. The same eight i915-related
+kernel messages appeared in each journal. No logged GPU hang, reset or
+suspend entry explained the split. Ubuntu uptime overlapped, as did
+the time from GNOME Shell stopping to the reboot or poweroff target
+(2.48–2.73 seconds overall). The journals lack per-engine shutdown counters.
+
+One exploratory difference occurred at Ubuntu startup. Compare kernel
+`_SOURCE_MONOTONIC_TIMESTAMP` for the display audio component binding
+at 00:03.0 with the i915 primary fbcon message. Audio bound first in
+three of four enabled and zero of six disabled observations. On
+`55a8856be40f84fd` audio bound 254.636 ms after fbcon before the disabled
+run and 0.986 ms before fbcon before the enabled run. An enabled run
+on `6cc56615c9cde7c5` had audio bind 14.966 ms after fbcon. The ordering
+is neither a prerequisite nor proof of the inherited queue state.
+The sample spans different images and does not establish causation.
+
+Run `python3 -I tools/pro121_clients.py` as the Ubuntu desktop user for
+a five-second observation of readable i915 client counters. The tool
+reads procfs and sysfs without opening a DRM device or requesting wake.
+Match by client ID, count shared clients once, and exclude disappearing,
+new or regressing counters. Two observations after the power-on trial
+each matched nine clients with render activity and zero copy time delta.
+Some descriptors were inaccessible. This excludes other users and
+kernel work and cannot measure later shutdown or firmware activity.
+Keep any future pre-launch capture paired with its Ubuntu boot ID.
+Neither journal order nor client counters authorize native retirement.
