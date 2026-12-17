@@ -3694,3 +3694,13 @@ on a one-shot timer or suppress any ticks.
 Both archives replayed identically. All 258 prior files were unchanged.
 Offline inspection passed for 365 files and 717 clusters. The service
 cleared the used request and verified Ubuntu default and recovery.
+
+#### Guarded one-shot HLT objective
+
+Continue #640 from 983d9151b with unchanged pins. Inspected main
+3ecd8488b and active device scopes. Limit changes to the Air7,1 CPU
+wake image, its x86 interrupt observations, host fixtures and collector.
+Qualify an independent RTC update interrupt on IRQ8 before replacing
+the startup spin with one HLT. Require the saved kernel return address
+at the instruction after HLT, restore the RTC and masked route, and
+preserve periodic recovery and the 90-second workload. No tick skipping.
