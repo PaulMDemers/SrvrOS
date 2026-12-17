@@ -1649,6 +1649,35 @@ skip that second desktop. Replay native evidence using
 reaped, eight full comparisons, one owner, no faults and verified
 retirement of the staging allocation, both images and the display lease.
 
+### Pro11,2 RAM broker result · December 17
+
+Release `a52c832643e8e6f4` from `037b5815f` passed both VM paths on
+rerun and one native off-screen trial. The first workspace-present
+qualification timed out on an interleaved Settings focus message in
+the later desktop smoke test. The same payload passed on rerun.
+
+The boot and exit logs agree. Before init, deskd (PID 1) acquired
+one presentation lease at 2880×1800, logical 1440×900. The kernel
+rejected a competing lease and premature release. The client (PID 3)
+published a window, exited with status zero and was reaped. Both VMs
+and the laptop recorded 180 frames, 179 moves, 133,220 damage calls,
+94,862 copied tiles and eight full comparisons. No broker fault.
+
+The broker ended the session once, confirmed release of 5,063 staging
+pages and returned to the sole kernel address space. It unregistered
+the backend, released both pins and the lease, rejected the retired
+token, cleared both images and verified all 10,350 pages free. Init
+started after deskd exited. The native interactive desktop was skipped
+as intended. No GPU programming or scanout timing test occurred.
+
+Software draw and blit averaged 5.573 ms with a 17.459 ms maximum.
+The 178 drag intervals peaked at 8.708 ms. The recurring xHCI slot 4
+and 5 descriptor failures did not block capture. Exit verified and all
+175 prior workspace files were unchanged.
+
+Ubuntu booted first (0000,0080) with no pending one-shot. The
+privileged GRUB and offline exFAT checks are pending.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
