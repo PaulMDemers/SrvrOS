@@ -1126,12 +1126,14 @@ bool scheduler_spawn_prepared_process(const char *name,scheduler_thread_fn entry
 }
 
 static uint64_t next_ready_thread(uint64_t old_index) {
+    /* Capacity grows in chunks and need not be a power of two. Walk one
+     * rotation without a variable divisor on every skipped slot. */
+    uint64_t candidate=old_index;
     for (uint64_t i = 1; i <= thread_capacity; i++) {
-        uint64_t candidate = (old_index + i) % thread_capacity;
-        if (candidate != old_index && thread_at(candidate)->state == THREAD_RUNNING) {
-            thread_at(candidate)->state = THREAD_READY;
-        }
-        if (candidate!=idle_thread && thread_at(candidate)->state == THREAD_READY && io_thread_allowed(candidate)) {
+        if(++candidate==thread_capacity)candidate=0;
+        struct thread *t=thread_at(candidate);
+        if(candidate!=old_index && t->state==THREAD_RUNNING)t->state=THREAD_READY;
+        if(candidate!=idle_thread && t->state==THREAD_READY && io_thread_allowed(candidate)) {
             if(io_observed.enabled) {runqueue.searches++;runqueue.slots+=i;}
             return candidate;
         }

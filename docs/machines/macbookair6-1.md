@@ -2,11 +2,40 @@
 
 ## Scheduler latency investigation
 
-Base `3ecd8488b`. Measure scheduler decisions across workloads and
-compare against retained Home drag intervals. Scope includes the
-shared scheduler, kernel reporting and host tests. No dependency
-changes. Next checkpoint is a reproducible host comparison before
-changing scheduling behavior.
+Base `3ecd8488b`, shared CPU0 scheduler and host tests. No pin changes.
+In the extended Home return below, 56 of 62 retained drag stall records
+had more than 25 ms from submit to end (median across all 62 was
+33.777 ms). The stall trace and the adjacent movement summary have
+different sample sets. Neither isolates scheduling from display work.
+
+Workspace checkpoints now include cumulative `scheduler-ready` rows
+for reschedule (including preemption), signal and timeout. Count only
+completed READY intervals since observation reset, excluding idle and
+initial admission. Time begins at the READY transition, so timeout
+latency before wakeup is outside the measure. `excluded` counts waits
+with at least one I/O gate rejection. `max_us`, `thread`, `end_us` and
+`max_excluded` describe the longest wait in each class. `invalid` counts
+clock regressions. `scheduler-scan` counts round-robin searches, slots
+examined and unsuccessful searches before fallback. Direct preferred
+handoffs skip that scan. Difference consecutive counters within one
+session to compare busy and idle periods. Maxima are cumulative.
+
+For a host comparison, build `test-io-scheduler` and run
+`SRVROS_BENCH_SEARCH=1 taskset -c 1 build/tests/io-scheduler-host`.
+Compare the instrumented parent (`66fb513b3`) with the increment and
+wrap loop. Seven alternating pairs after one warmup pair, one million
+searches per case, gave these median CPU times on this Ubuntu host.
+
+| Slots inspected | Prior ns/search | Revised ns/search |
+| ---: | ---: | ---: |
+| 1 | 17.84 | 7.23 |
+| 8 | 104.23 | 21.20 |
+| 32 (fallback) | 427.77 | 68.24 |
+
+The sub-microsecond savings cannot explain the observed stalls by
+themselves. Selection order, eligibility and time slices are unchanged.
+Next checkpoint is guest and native validation with matching drag and
+idle periods before considering any scheduling policy changes.
 
 ## Normal Home adaptive wake (extended native return verified)
 
