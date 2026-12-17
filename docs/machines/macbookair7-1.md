@@ -3704,3 +3704,29 @@ Qualify an independent RTC update interrupt on IRQ8 before replacing
 the startup spin with one HLT. Require the saved kernel return address
 at the instruction after HLT, restore the RTC and masked route, and
 preserve periodic recovery and the 90-second workload. No tick skipping.
+
+The diagnostic checks for a valid RTC, no competing IRQ enable or SET
+bits, a masked PIC line, an unused masked GSI 8 and quiet vector 40.
+With the periodic LAPIC still running, it temporarily enables only RTC
+update-ended interrupts. Require two IRQ8 deliveries with IRQF and UF
+set, 990–1010 ms apart, within 2.2 s or 30 million polls. Enter the
+test within 15 ms of the second edge after observing a fresh timer tick.
+No clock, rate or alarm values are programmed.
+
+The test executes STI, HLT, CLI once. The first saved kernel interrupt
+frame must name vector 32 and the CLI address. Require the prior delivery
+checks and return within 500 µs of the handler timestamp. A missing local
+interrupt should wake on the next RTC update (about one second). Any
+other wake fails the test and an outstanding countdown is replaced with
+periodic mode. If both interrupts fail, HLT has no software timeout.
+Restore register B, acknowledge RTC status, mask and restore the route,
+and remove the handler. Unverified cleanup or loss of periodic progress
+requires a reset. The temporary source is gone before the workload.
+
+The cpu-halt v1 fields are RTC edges, edge interval and age in µs, entry,
+first vector, exact resume flag, elapsed µs through return, invalid IRQ,
+cleanup and fault. Faults 1–6 indicate masked calibration, guard setup,
+qualification, wrong wake or return timing, cleanup and skipped entry.
+The collector also requires cpu-delivery and cpu-program to pass.
+The usual unattended AC and USB procedure applies. If startup stays
+stuck for a minute, photograph the screen and restart into Ubuntu.

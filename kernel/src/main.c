@@ -3424,9 +3424,9 @@ void kmain(void) {
     }
     bool timer_running = timer_wait_ticks_bounded(5, 100000000);
 #ifdef SRVROS_AIR71_CPU_WAKE
-    if (timer_running && cmdline_has_token(cmdline,"srvros.capture=cpu-load") && !air71_delivery_test()) {
+    if (timer_running && cmdline_has_token(cmdline,"srvros.capture=cpu-load") && !air71_guarded_test()) {
         air71_delivery_report();
-        console_write("timer: periodic progress unverified, returning to Ubuntu\n");
+        console_write("timer: wake test cleanup or periodic progress unverified, returning to Ubuntu\n");
         arch_reboot_unattended();
     }
 #endif

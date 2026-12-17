@@ -11,6 +11,8 @@ struct timer_probe {
     bool periodic;
 };
 extern struct timer_probe air71_program;
+bool air71_guarded_test(void);
+void air71_halt_frame(uint64_t vector,uint64_t cs,uint64_t rip);
 bool air71_delivery_test(void);
 void air71_delivery_tick(uint64_t tick,uint64_t stamp);
 void air71_delivery_report(void);

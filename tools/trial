@@ -738,6 +738,10 @@ def collect(run_dir, archive):
             from hardware_cpu_load import air71_delivery_result
             cpu["delivery"] = air71_delivery_result(data.get("exit.log", b"").decode("utf-8", "replace"))
             complete = complete and cpu["delivery"] is not None and cpu["delivery"]["passed"]
+        if "cpu-halt:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_halt_result
+            cpu["halt"] = air71_halt_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+            complete = complete and cpu["halt"] is not None and cpu["halt"]["passed"]
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

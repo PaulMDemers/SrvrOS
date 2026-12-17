@@ -718,6 +718,28 @@ def air71_delivery_result(text):
     return dict(zip(keys, v), passed=passed)
 
 
+def air71_halt_result(text):
+    """A timer delivery alone cannot prove a guarded HLT wake."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-halt:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-halt: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){9})', rows[0])
+    delivery = air71_delivery_result(text)
+    if not m or not delivery:
+        return None
+    values = tuple(map(int, m[1].split(',')))
+    edges, gap, age, entered, vector, resume, returned, invalid, clean, fault = values
+    if (max(values) >= 2**64 or vector > 255 or fault > 6 or
+            max(entered, resume, invalid, clean) > 1):
+        return None
+    passed = (delivery["passed"] and not fault and not invalid and edges == 2 and
+              990000 <= gap <= 1010000 and age <= 15000 and vector == 32 and
+              entered == resume == clean == 1 and 0 <= returned-delivery["elapsed_us"] <= 500)
+    keys = ("rtc_edges", "gap_us", "age_us", "entered", "vector", "resume", "returned_us",
+            "invalid", "clean", "fault")
+    return dict(zip(keys, values), passed=passed)
+
+
 @capture_input
 def air71_plan_result(text, cpu):
     """Keep hardware programming evidence separate from pre-idle projections."""

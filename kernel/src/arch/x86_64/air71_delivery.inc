@@ -34,6 +34,8 @@ static void delivery_restore(void) {
     delivery.restored=timer_idle_wakeup_ready();
 }
 
+#include "air71_halt.inc"
+
 /* Entered with interrupts masked, before the normal EOI. No logging here. */
 void air71_delivery_tick(uint64_t tick,uint64_t stamp) {
     if (delivery.armed) {
@@ -85,6 +87,12 @@ bool air71_delivery_test(void) {
         delivery_unlock();
         return true; /* Refuse before the first write. */
     }
+    if (guard.enabled && !guard_ready()) {
+        guard.fault=3;
+        delivery.fault=1;
+        delivery_unlock();
+        return true;
+    }
     delivery.before_tick=timer_ticks();
     delivery.start=timer_monotonic_us();
     uint32_t current=lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4];
@@ -112,7 +120,10 @@ bool air71_delivery_test(void) {
     if (!ok || delivery.cost>AIR71_COST_LIMIT_US) {
         delivery.fault=3;
         delivery_restore();
-    } else delivery.armed=1;
+    } else {
+        delivery.armed=1;
+        if (guard.enabled) guard_sleep();
+    }
     delivery_unlock();
     delivery_wait(false,12000);
     delivery_lock();
@@ -133,6 +144,7 @@ bool air71_delivery_test(void) {
 }
 
 void air71_delivery_report(void) {
+    guard_report();
     console_printf("cpu-delivery: v=1 counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         delivery.count,delivery.budget,delivery.cost,(uint64_t)delivery.delivered,delivery.elapsed,
         delivery.rearm,delivery.restored,(uint64_t)delivery.subsequent,delivery.first_period,

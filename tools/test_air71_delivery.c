@@ -36,7 +36,62 @@ static void delivery_write(uint32_t offset,uint32_t value) {
         }
     }
 }
+static uint32_t route;
+static uint8_t mode;
+static unsigned registered;
+static uint8_t guard_read(uint8_t reg) {
+    if (reg==0xb) return mode;
+    if (reg==0xc) return scenario==17 ? 0x80 : 0x90;
+    assert(reg==0xd);
+    return 128;
+}
+static void guard_mode(uint8_t value) { mode=value; }
+const struct acpi_interrupt_source_override *acpi_irq_override(uint8_t irq) {
+    assert(irq==8); return NULL;
+}
+uint16_t irq_legacy_pic_mask(void) { return 0xffff; }
+bool ioapic_read_gsi(uint32_t gsi,uint32_t *low,uint32_t *high) {
+    assert(gsi==8); *low=route; *high=0; return true;
+}
+bool ioapic_prepare_gsi(uint32_t gsi,uint8_t vector,bool low,bool level) {
+    assert(gsi==8 && vector==40 && !low && !level && registered);
+    route=65536+40; return scenario!=21;
+}
+bool ioapic_mask_gsi(uint32_t gsi,bool masked) {
+    assert(gsi==8);
+    route=(route&255)+(masked ? 65536 : 0); return true;
+}
+bool ioapic_restore_masked_gsi(uint32_t gsi,uint32_t low,uint32_t high) {
+    assert(gsi==8 && !high && low==65536 && (route&65536));
+    route=low; return scenario!=20;
+}
+uint64_t irq_handler_register(uint8_t line,irq_handler_fn fn,void *ctx) {
+    assert(line==8 && fn==guard_irq && !ctx);
+    return registered=1;
+}
+bool irq_handler_remove(uint64_t token) {
+    assert(token==1 && registered && route==65536 && mode==2);
+    registered=0;return true;
+}
+static void rtc_edge(void) {
+    assert(registered && mode==18 && route==40);
+    ISR=256;
+    assert(guard_irq(NULL));
+    ISR=0;
+}
+static void guard_hlt(void) {
+    assert(guard.edges==2 && delivery.armed && guard.waiting);
+    air71_halt_frame(scenario==18 ? 40 : 32,0,(uintptr_t)air71_halt_resume+(scenario==19));
+    if (scenario==18) { now+=990000;rtc_edge();return; }
+    delivery_poll();
+}
 static void delivery_poll(void) {
+    if (guard.enabled && !delivery.count) {
+        now+=10000;
+        ticks++;
+        if (scenario!=16 && now%1000000==0) rtc_edge();
+        return;
+    }
     if (delivery.armed) {
         if (scenario==4) { now+=100;return; }
         if (scenario==12) return; /* The independent spin limit must terminate. */
@@ -55,6 +110,8 @@ static void delivery_poll(void) {
 }
 
 static void reset(unsigned s) {
+    memset(&guard,0,sizeof(guard));
+    mode=2;route=65536;registered=0;
     scenario=s;
     memset(registers,0,sizeof(registers));
     memset(&delivery,0,sizeof(delivery));
@@ -90,5 +147,23 @@ int main(void) {
         assert(MODE==(LAPIC_TIMER_PERIODIC|32) && INITIAL==62500);
         if (ok) assert(delivery.subsequent==3 && timer_idle_wakeup_ready());
     }
+    reset(13);
+    assert(air71_guarded_test() && guard.clean && !guard.fault && !delivery.fault);
+    assert(guard.entered && guard.resume && guard.vector==32 && guard.returned==7801);
+    assert(guard.edges==2 && guard.gap==1000000 && guard.age==10000 && !registered);
+    reset(14);mode=0x22;
+    assert(air71_guarded_test() && guard.fault==2 && !writes && mode==0x22);
+    reset(15);route=40;
+    assert(air71_guarded_test() && guard.fault==2 && !writes && route==40);
+    for (unsigned i=16;i<=21;i++) {
+        reset(i);
+        assert(air71_guarded_test()==(i!=20));
+        assert(guard.fault==(i==21 ? 2 : i==20 ? 5 : i>=18 ? 4 : 3));
+        assert(route==65536 && mode==2 && timer_idle_wakeup_ready());
+        if (i==18) assert(delivery.fault==4 && delivery.subsequent==3 && !delivery.delivered);
+        if (i==19) assert(!delivery.fault && !guard.resume);
+        if (i!=20) assert(!registered);
+    }
+    puts("PASS RTC qualification, route ownership, HLT resume, backup wake and cleanup");
     puts("PASS one-shot vector identity, pending refusal, timeout, stalled clock, rearm and verification");
 }

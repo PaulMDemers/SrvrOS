@@ -123,6 +123,22 @@ class LoadCaptureTests(unittest.TestCase):
         self.assertFalse(refused["passed"])
         self.assertEqual(refused["fault"],1)
 
+    def test_air71_halt(self):
+        from hardware_cpu_load import air71_halt_result as parse
+        base = ("cpu-program: v=1 lead_us=200 budget_us=50 counts=62500,2,8,8,16,2,195,201,0,1,1\n"
+                "cpu-delivery: v=1 counts=48750,8000,1,1,7800,1,1,3,10001,10000,0\n")
+        row = "cpu-halt: v=1 counts=2,1000000,5100,1,32,1,7802,0,1,0\n"
+        self.assertTrue(parse(base+row)["passed"])
+        for bad in (base, row, base+row+row, base+row.replace("5100", str(2**64))):
+            self.assertIsNone(parse(bad))
+        for old, new in (("7800","7999"), ("1000000","989999"), ("5100","15001"),
+                         ("1,32","0,32"), ("32,1","32,0"), ("32","40"), ("7802","7799"),
+                         ("7802","8301"), ("7802,0,1","7802,0,0"), ("counts=2,","counts=3,")):
+            self.assertFalse(parse((base+row).replace(old,new))["passed"])
+        refused = parse(base+"cpu-halt: v=1 counts=0,0,0,0,0,0,0,0,0,1")
+        self.assertFalse(refused["passed"])
+        self.assertEqual(refused["fault"],1)
+
     def test_air71_wake(self):
         from hardware_cpu_load import air71_wake_result
         text = self.audit_fixture().replace('supported=1023 valid=1023','supported=127 valid=127')
