@@ -788,7 +788,12 @@ int stat(const char *path, struct stat *st) {
 }
 
 int lstat(const char *path, struct stat *st) {
-    return stat(path, st);
+    if(!path || !st) { errno=EFAULT;return -1; }
+    struct srv_stat info={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(info)};
+    long result=srv_path_context(SRV_PATH_LSTAT,path,(char *)&info,sizeof(info));
+    if(result<0) { errno=(int)-result;return -1; }
+    fill_stat(st,&info);
+    return 0;
 }
 
 int stat64(const char *path, struct stat *st) {

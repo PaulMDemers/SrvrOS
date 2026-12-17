@@ -3,7 +3,9 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import struct
+import tarfile
 import tempfile
 
 from displayd_resolution_smoke import build_iso
@@ -11,6 +13,7 @@ from lower_device_smoke import run_guest
 from test_ext2 import create
 from test_ext3_data import crc32c
 from test_ext4 import clean, fragmented
+from test_ext4_links import indexed
 
 
 def main():
@@ -18,7 +21,11 @@ def main():
     out = root/"build/review/ext4-volume"
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="srvros-ext4-boot-") as tmp:
-        iso = build_iso(str(root), tmp, 800, 600, os.environ.copy(),
+        archive = Path(tmp)/"initramfs.tar"
+        shutil.copyfile(root/"build/iso_root/boot/initramfs.tar", archive)
+        with tarfile.open(archive, "a", format=tarfile.USTAR_FORMAT) as bundle:
+            bundle.add(root/"build/userspace/test_ext4_links_guest.elf", arcname="./ext4-links")
+        iso = build_iso(str(root), tmp, 800, 600, os.environ.copy(), initramfs_path=archive,
                         cmdline="srvros.storage=ram srvros.usb-storage=rw")
         disk, tree = Path(tmp)/"ext4.img", Path(tmp)/"tree"
         devices = ["-drive", f"if=none,id=card,file={disk},format=raw,cache=writethrough",
@@ -63,6 +70,27 @@ def main():
             ("df /vol", "df: not mounted"),
         ], "dirty.log")
         print("ext4 guest recovery refusal and unchanged disk PASS", flush=True)
+
+        disk.unlink()
+        indexed(Path(tmp)/"indexed", disk, 1024, names=36)
+        check([
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("run /ext4-links", "ext4 libc links PASS"),
+            ("cat /vol/short", b"hello\r\n"),
+            ("cat /vol/long", b"hello\r\n"),
+            ("cat /vol/absolute", b"indexed\r\n"),
+            ("cat /vol/indir/up", b"hello\r\n"),
+            ("ls /vol/indir", "entry 7 bytes"),
+            ("cat /vol/loop", "cat: not found"),
+            ("cat /vol/escape", "cat: not found"),
+            ("write /vol/short refused", "write: failed"),
+            ("unmount /vol", b""),
+            ("mount ext4 usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/indir/entry", b"indexed\r\n"),
+            ("unmount /vol", b""),
+        ], "links.log")
+        clean(disk)
+        print("ext4 guest HTree, symlinks, write refusal and unchanged disk PASS", flush=True)
 
 
 if __name__ == "__main__":

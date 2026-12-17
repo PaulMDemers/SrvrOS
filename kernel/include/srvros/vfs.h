@@ -7,12 +7,14 @@
 enum vfs_node_type {
     VFS_NODE_FILE,
     VFS_NODE_DIRECTORY,
+    VFS_NODE_SYMLINK,
 };
 
 #define VFS_MODE_IFMT 0170000u
 #define VFS_MODE_IFCHR 0020000u
 #define VFS_MODE_IFIFO 0010000u
 #define VFS_MODE_IFDIR 0040000u
+#define VFS_MODE_IFLNK 0120000u
 #define VFS_MODE_IFREG 0100000u
 #define VFS_MODE_IFSOCK 0140000u
 
@@ -59,6 +61,13 @@ bool vfs_register_directory(const char *path);
 /* Generate a boot-local identity for data coming from an immutable image. */
 bool vfs_register_readonly_file(const char *path,uint64_t size,const void *private_data,
     vfs_read_all_fn read_all,vfs_release_data_fn release_data);
+/* Borrowed names and targets live until the owning mount is retired.
+ * A resolver returns the input outside its mounts, or NULL for a broken link. */
+typedef const char *(*vfs_links_fn)(const char *,bool follow_final);
+void vfs_set_link_resolver(vfs_links_fn resolve);
+const char *vfs_follow_links(const char *path);
+const struct vfs_node *vfs_link_node(const char *path);
+bool vfs_register_readonly_symlink(const char *path,const char *target,uint64_t size);
 bool vfs_register_boot_directory(const char *path);
 bool vfs_register_boot_file(const char *path, uint64_t size, const void *private_data,
     vfs_read_all_fn read_all, vfs_release_data_fn release_data);

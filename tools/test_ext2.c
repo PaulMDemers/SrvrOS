@@ -4,6 +4,7 @@
 #include "exfat_host_driver.c"
 #undef main
 #include <srvros/fs_driver.h>
+#include <srvros/vfs_namespace.h>
 #include <srvros/mount_snapshot.h>
 
 static void retired(struct block_device *d,uint64_t baseline) {
@@ -22,6 +23,11 @@ int main(int argc,char **argv) {
         .read=block_read,.write=block_write,.flush=flush};
     const struct fs_driver *driver=fs_driver_named(type);
     assert(driver && !driver->removable_writes && vfs_register_directory("/"));
+    bool links=!strcmp(argv[2],"links");
+    if(links) {
+        assert(vfs_register_directory("/outside"));
+        assert(vfs_reserve_nodes(1024)); /* VFS retains slot capacity after unmount. */
+    }
     uint64_t base=live_bytes;
     if(!strcmp(argv[2],"ext4-only")) {
         const struct fs_driver *modern=fs_driver_named("ext4");
@@ -94,6 +100,41 @@ int main(int argc,char **argv) {
             equal("/vol/deep",expected,1600*block);
         }
     }
+    if(links) {
+        equal("/vol/short",(const uint8_t *)"hello",5);
+        equal("/vol/long",(const uint8_t *)"hello",5);
+        equal("/vol/chain",(const uint8_t *)"hello",5);
+        equal("/vol/absolute",(const uint8_t *)"indexed",7);
+        equal("/vol/indir/entry",(const uint8_t *)"indexed",7);
+        equal("/vol/indir/up",(const uint8_t *)"hello",5);
+        equal("/vol/via",(const uint8_t *)"hello",5);
+        assert(vfs_lookup("/vol/indir")==vfs_lookup("/vol/index"));
+        assert(vfs_lookup("/vol/root")==vfs_lookup("/vol"));
+        assert(!strcmp(vfs_link_node("/vol/short")->private_data,"Hello"));
+        assert(!strcmp(vfs_link_node("/vol/loose")->private_data,"missing"));
+        assert(!vfs_link_node("/vol/Hello"));
+        assert(!vfs_lookup("/vol/loop") && !vfs_lookup("/vol/loose"));
+        assert(!vfs_lookup("/vol/a") && !vfs_lookup("/vol/notdir"));
+        assert(!vfs_lookup("/vol/escape") && !vfs_lookup("/vol/out"));
+        assert(!vfs_lookup("/vol/short/entry"));
+        char path[SRV_PATH_MAX];
+        assert(vfs_namespace_system_resolve("/vol/indir/entry",path,sizeof path));
+        assert(!strcmp(path,"/vol/index/entry"));
+        assert(!vfs_namespace_nofollow("/vol/indir/up",path,sizeof path));
+        assert(!strcmp(path,"/vol/index/up"));
+        assert(!vfs_namespace_nofollow("/vol/a",path,sizeof path) && !strcmp(path,"/vol/a"));
+        assert(!vfs_namespace_system_resolve("/vol/a",path,sizeof path));
+        assert(!vfs_namespace_system_resolve("/vol/escape",path,sizeof path));
+        assert(!fs_write_file("/vol/short",NULL,0) && !fs_delete_file("/vol/short"));
+        unsigned names=0;
+        for(unsigned i=0;i<vfs_count();i++) {
+            const struct vfs_node *item=vfs_node_at(i);
+            if(!strncmp(item->path,"/vol/index/",11)) names++;
+            if(item->type==VFS_NODE_SYMLINK)
+                assert(item->immutable && (item->metadata.mode&VFS_MODE_IFMT)==VFS_MODE_IFLNK);
+        }
+        assert(names==622);
+    }
     free(expected);
     const struct vfs_node *node=vfs_lookup("/vol/Hello");
     assert(node && node->immutable && !vfs_update_file_size(node->path,0));
@@ -104,6 +145,7 @@ int main(int argc,char **argv) {
     const uint8_t *data;uint64_t size;
     assert(!vfs_read_all(node,&data,&size));
     assert(fs_unmount("/vol"));
+    if(links) assert(!vfs_link_node("/vol/short") && !vfs_lookup("/vol/short"));
     d.offline=false;
     retired(&d,base);
     assert(fs_mount_request(type,"/vol",&d)==driver && fs_unmount("/vol"));
