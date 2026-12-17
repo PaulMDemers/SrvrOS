@@ -2580,14 +2580,13 @@ was held over all 16 GGTT pages [16111, 16127) and the backing checks
 passed. The wake lease closed after 107.280 ms and all 16 temporary
 CPU views were removed. No ring or GPU mapping writes, translation
 invalidation or pipeline retirement occurred. The SSD pins and Wi-Fi
-fence held. The enabled path still needs native evidence with this policy.
+fence held. This boot exercised only the disabled path.
 
 Two more boots of the same release (sessions `000662cb4ff56ed4-00` and
 `000662cb8131693c-00`) also reported state 1. All 15 BCS observations
 across the three boots were disabled. Earlier enabled captures predate
-the reservation check. Native retirement stays blocked pending a physical
-state 2 result with verified protection, independent ownership and
-completion evidence. The hosted tests exercise both states, including
+the reservation check. At this point state 2 remained unverified. Native retirement also
+requires independent ownership and completion evidence. The hosted tests exercise both states, including
 completion on poll 256, without supplying any native authorization.
 
 #### Power-on comparison on `4f863d030184a82a`
@@ -2668,8 +2667,7 @@ matching the prior four boots of this image. The 64 KiB reservation and
 backing checks passed. Wake was released after 106.945 ms. All temporary
 views were removed, the SSD pins held and Wi-Fi stayed fenced. Desktop
 exit and cleanup passed. This observation leaves the cause of the queue
-state unresolved. The enabled path still lacks physical verification
-with the reservation in place.
+state unresolved. This passive run exercised only state 1.
 
 #### Controlled Ubuntu copy before a paired restart
 
@@ -2707,3 +2705,28 @@ Seven rehearsals passed including six after five-second gaps. Treat the
 total only as evidence of activity. The byte comparisons establish copy
 correctness. This Ubuntu boot also includes the earlier failed attempt
 and rehearsals, so it cannot isolate the effect of the final copies.
+
+#### First protected enabled queue on `4f863d030184a82a`
+
+Session `000662cc604b9c03-00` verified state 2 on the same image that
+preserved disabled BCS on five previous boots. The 11 visible Ubuntu
+clients showed zero copy delta before the workload. The helper verified
+15 private 4096-byte copies. Its five measured clients reported 12,320,
+4,320, 16,240, 18,160 and 23,200 ns, totaling 74,240 ns excluding warm-up.
+The Ubuntu reboot target followed helper exit by 3.790 s. Audio bound
+232.457 ms after fbcon. Earlier rehearsals and the unsampled shutdown
+interval prevent attributing the inherited state to the final copies.
+
+All three logs agreed. Only BCS differed among the five queues and the
+recorded pre-wake configuration matched. From 2,070 to 105,530 µs all
+five BCS samples showed START 0x03eef000, CTL 0xf001, zero head and tail,
+execution status 1 and 0, and no pending work. The firmware reservation
+covered GGTT pages [16111, 16127) with verified stolen backing
+[16112, 16128). Preserve all 64 KiB in either state.
+
+Wake was released at 107.100 ms and all 16 temporary CPU views were
+removed. Desktop exit and cleanup passed. The SSD remained running with
+its buffers pinned and Wi-Fi fenced. Both inherited queue dispositions
+are now physically verified. Firmware exclusion, exclusive submission
+control and independent completion remain unproved. Native retirement,
+translation invalidation and mapping writes remain blocked.
