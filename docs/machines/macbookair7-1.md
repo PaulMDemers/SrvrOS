@@ -4345,3 +4345,27 @@ The host adapter exercises refusal, rollback, lost readback, clock and
 counter validation, and handback failures. Require nine wake writes,
 two timer stores, three completed leases, all mappings retired and
 matching reports in both logs for a successful native comparison.
+
+### VCS1 comparison refused before the first timer store
+
+Release `0df82fc847c9b9f6` at `b33cf1e81` returned one session
+`session-000662dce54f35ff-00`. Both traffic packets showed MAX_IDLE
+10,10,10,64,10. Both engine samples showed only BCS enabled (mask 16,
+start 0x03eef000, control 0xf001, head and tail zero). Pending, flip
+and TLB masks were zero and both parsers reported idle. The two
+preceding observations had zeroed BCS state. The timer profile requires
+all engines disabled and refused this entry. No timer stores occurred.
+The zero original/applied fields are unexecuted steps. The two RC6
+points predate audio exclusion and supply no timer comparison.
+
+The sole forcewake lease closed, all 15 mappings retired and audio
+was restored. Both archives replayed the same refusal (collector exit 1)
+and verified the exit snapshot. Hub child enumeration again failed on
+ports 1 and 2. All 300 prior files matched. Offline checks passed for
+405 files and 769 clusters. The service cleared the used request and
+verified Ubuntu default and recovery.
+
+Prefer one repeat of the unchanged image to isolate the timer variable.
+If the enabled entry persists, evaluate the separately qualified
+state-aware blitter path with a fresh post-disable census before
+considering a timer store. Do not treat an idle parser as disabled.
