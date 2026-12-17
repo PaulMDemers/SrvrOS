@@ -1416,6 +1416,10 @@ static bool intel_display_test_bootstrap_expected(void) {
   return strcmp(bootstrap_mode,"range-map-retained") && strcmp(bootstrap_mode,"range-unmap") &&
    strcmp(bootstrap_mode,"range-clock");
 #endif
+#ifdef AIR71_IDLE_CENSUS
+ traffic_fault=!strcmp(bootstrap_mode,"traffic-fault");
+ if(traffic_fault)return true;
+#endif
  wake_cache_fail=!strcmp(bootstrap_mode,"wake-cache");
  wake_map_fail=!strcmp(bootstrap_mode,"wake-map");
  wake_retire_fail=!strcmp(bootstrap_mode,"wake-retire");
@@ -2587,6 +2591,13 @@ int main(int argc,char **argv) {
  wake_census_report();
  assert(!ring_native.result.object && !gt_bootstrap_native.object && !native.stage && !native.stores &&
         !bcommands && !bwrites && !pulses && !model_arms && !air_idle.attempted && gpu_command==7);
+#ifdef AIR71_IDLE_CENSUS
+ if(traffic_fault) {
+  assert(traffic_calls==36 && !traffic_samples[1].valid && traffic_samples[1].count==17);
+  assert(wake_census.restored && wake_writes==3 && display_access_allowed());
+  return code;
+ }
+#endif
  if(!strcmp(bootstrap_mode,"pass")) {
   assert(wake_census.complete && wake_census.restored && wake_census.engines.reads==92);
   assert(wake_writes==3 && !intel_gt_wake_retained() && display_access_allowed());

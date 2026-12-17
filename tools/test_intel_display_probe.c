@@ -156,6 +156,22 @@ static bool intel_display_test_wake_uc(uint64_t p,uint32_t o){assert(p==0xc00000
  if(!strcmp(engine_mode,"interval-cache-slot") && o==0x811000)return false;
 #endif
  return !wake_cache_fail;}
+#if defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_WAKE_ONLY) && !defined(SRVROS_INTEL_GT_ENTRY_CHECK)
+static unsigned traffic_calls;
+static bool traffic_fault;
+static bool intel_display_test_traffic_read(uint32_t reg,uint32_t *v) {
+    static const uint32_t expected[]={0x8504,0xa09c,0xa0a8,0xa0ac,0xa0b0,
+        0x2054,0x12054,0x1a054,0x1c054,0x22054,0x40b0,0x4ac0,0x8028,0x8040,
+        0x12870,0x12878,0x1c870,0x1c878};
+    assert(wake_irq && !display_access_allowed() && (wake_request&0xffff)==1 && wake_ack==1);
+    assert(traffic_calls<36 && reg==expected[traffic_calls%18]);
+    *v=reg==0x8504?0x4000000:reg==0x40b0?0xffffffe6:reg==0x4ac0?0xffffffff:
+        reg==0x8028?127:reg==0x8040?1:reg==0x1c054?64:(reg&4095)==0x54?10:
+        reg==0x12870 && traffic_calls<18?0x30000:0;
+    traffic_calls++;
+    return !traffic_fault || traffic_calls!=36;
+}
+#endif
 static bool intel_display_test_wake_read(uint32_t reg,uint32_t *v) {
     assert(wake_irq && !display_access_allowed());
     if(reg==0xa090 || reg==0xa094 || reg==0xa0b8) {

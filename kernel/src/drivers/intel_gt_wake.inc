@@ -152,6 +152,9 @@ extern volatile struct limine_executable_cmdline_request executable_cmdline_requ
 #include <srvros/intel_engine_census.h>
 #ifdef SRVROS_INTEL_RING_TRANSITION
 #ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
+#if defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_WAKE_ONLY) && !defined(SRVROS_INTEL_GT_ENTRY_CHECK)
+#define AIR71_IDLE_CENSUS
+#endif
 #define WAKE_MAPS 15u
 #define WAKE_VERSION 37u
 #else
@@ -181,7 +184,10 @@ extern volatile struct limine_executable_cmdline_request executable_cmdline_requ
 #endif
 #endif
 static const uint32_t wake_pages[WAKE_MAPS]={0xa000,0x130000,0x138000,0x2000,0x12000,0x1a000,0x1c000,0x22000,0x4000,0x9000,0x70000,0x71000,0x72000,INTEL_WINDOW_PAGE
-#ifdef SRVROS_INTEL_GT_BOOTSTRAP_NATIVE
+#ifdef AIR71_IDLE_CENSUS
+/* No bootstrap here. Use its read-only slot for BOOTMSG and GAM. */
+,0x8000
+#elif defined(SRVROS_INTEL_GT_BOOTSTRAP_NATIVE)
 ,0x100000
 #endif
 };
@@ -655,13 +661,60 @@ static struct {
     struct intel_completion_result engines;
 } wake_census;
 #if defined(SRVROS_AIR71_EFI_WAKE) && !defined(SRVROS_INTEL_GT_ENTRY_CHECK)
-#define AIR71_IDLE_CENSUS
 /* The policy registers share the requester page, but unlike the requester
  * they require a live GT owner. Never sample them on a preflight refusal. */
 static struct {
     bool seen, observed, held, released;
     uint32_t pre[2], ack[2], request, active, thread, ctl, target, threshold, post, final_ack;
 } idle_config;
+/* BDW PRM 2c pp. 202, 528, 532, 587, 994, 1034. BOOTMSG describes
+ * the C6 cache selection, not a DRAM pointer. Never follow its contents.
+ * GAMT_DONE can legitimately read all ones. Keep both snapshots separate. */
+static const struct { unsigned slot; uint32_t reg; } traffic_regs[] = {
+    {14,0x8504}, {0,0xa09c}, {0,0xa0a8}, {0,0xa0ac}, {0,0xa0b0},
+    {3,0x2054}, {4,0x12054}, {5,0x1a054}, {6,0x1c054}, {7,0x22054},
+    {8,0x40b0}, {8,0x4ac0}, {14,0x8028}, {14,0x8040},
+    {4,0x12870}, {4,0x12878}, {6,0x1c870}, {6,0x1c878}
+};
+static struct {
+    unsigned count;
+    bool valid;
+    uint32_t words[sizeof(traffic_regs)/sizeof(traffic_regs[0])];
+} traffic_samples[2];
+
+static void traffic_read(struct wake_adapter *a, unsigned phase)
+{
+    if (!idle_config.seen || !engine_guard(a)) return;
+    __typeof__(traffic_samples[0]) *s=&traffic_samples[phase];
+    for (unsigned i=0; i<sizeof(traffic_regs)/sizeof(traffic_regs[0]); i++) {
+        unsigned slot=traffic_regs[i].slot;
+        uint32_t reg=traffic_regs[i].reg, value;
+        if (wake_pages[slot]!=(reg&~4095u) || !completion_mapping(a,slot)) return;
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+        if (!intel_display_test_traffic_read(reg,&value)) return;
+#else
+        value=*(volatile const uint32_t *)(WAKE_VA+4096*slot+(reg&4095));
+#endif
+        if (value==UINT32_MAX && reg!=0x4ac0) return;
+        s->words[i]=value;
+        s->count++;
+    }
+    s->valid=engine_guard(a);
+}
+
+static void traffic_report(void)
+{
+    for (unsigned n=0;n<2;n++) {
+        const uint32_t *w=traffic_samples[n].words;
+        console_printf("air71-traffic: phase=%u valid=%u count=%u boot=%u timers=%u,%u,%u,%u max_idle=%u,%u,%u,%u,%u done=%u,%u admission=%u eco=%u media=%u,%u,%u,%u\n",
+            (uint64_t)n,(uint64_t)traffic_samples[n].valid,(uint64_t)traffic_samples[n].count,
+            (uint64_t)w[0],(uint64_t)w[1],(uint64_t)w[2],(uint64_t)w[3],(uint64_t)w[4],
+            (uint64_t)w[5],(uint64_t)w[6],(uint64_t)w[7],(uint64_t)w[8],(uint64_t)w[9],
+            (uint64_t)w[10],(uint64_t)w[11],(uint64_t)w[12],(uint64_t)w[13],
+            (uint64_t)w[14],(uint64_t)w[15],(uint64_t)w[16],(uint64_t)w[17]);
+    }
+}
+
 static void idle_config_read(struct wake_adapter *a, const struct intel_gt_access *g)
 {
     if (!engine_guard(a)) return;
@@ -692,6 +745,7 @@ static void wake_census_report(void)
             IDLE_VALUE(thread),IDLE_VALUE(ctl),IDLE_VALUE(target),IDLE_VALUE(threshold),
             IDLE_VALUE(released),IDLE_VALUE(post),IDLE_VALUE(final_ack));
 #undef IDLE_VALUE
+        traffic_report();
     }
 #endif
     console_printf("intel-wake-check: grants=%u maps=%u retired=%u rc6=%u admission=%u hda=%u opened=%u checked=%u closed=%u writes=%u state=%u reason=%u restored=%u complete=%u reset=0 ggtt=0 flip=0\n",
@@ -1065,6 +1119,10 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                 if(opened)checked=intel_gt_access_check(&owner);
                 #ifdef SRVROS_INTEL_ENGINE_TRIAL
                 #ifdef SRVROS_INTEL_COMPLETION_TRIAL
+#ifdef AIR71_IDLE_CENSUS
+                if(checked && !a.uncertain && grants==GT_ACCESS_REQUIRED && f.recipe)
+                    traffic_read(&a,0);
+#endif
                 if(checked)(void)intel_completion_observe(&completion,&owner,(struct intel_completion_io){&a,engine_guard,completion_group,completion_context,now,COMPLETION_SAMPLE});
 #if defined(SRVROS_INTEL_RING_TRANSITION) || defined(SRVROS_INTEL_RING_RESET)
 #ifdef SRVROS_INTEL_GT_ENTRY_CHECK
@@ -1162,7 +1220,10 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #ifdef SRVROS_INTEL_GT_FLUSH
 #ifdef AIR71_IDLE_CENSUS
                 if (idle_config.seen && checked && completion.complete && !a.uncertain &&
-                    grants==GT_ACCESS_REQUIRED && f.recipe) idle_config_read(&a,&owner);
+                    grants==GT_ACCESS_REQUIRED && f.recipe) {
+                    traffic_read(&a,1);
+                    idle_config_read(&a,&owner);
+                }
 #endif
                 if (checked && !a.uncertain)
                     closed = SKIP_IDLE_TRIAL ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);

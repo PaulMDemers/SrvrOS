@@ -4252,3 +4252,25 @@ with local memory arbiter status and media queue counts under the same
 GT ownership. No policy writes, resets, submissions, additional wake
 cycles or Home changes. Baseline origin/main 63604478e, unchanged pins
 ports 538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c.
+
+The wake-only build uses its unused bootstrap slot for a read-only UC
+mapping of 0x8000. The total stays at 15 mappings. Two guarded 18-word
+samples bracket the existing 92 engine reads. Require both phases and
+identical replays in boot and exit logs. Keep policy drift and busy queues
+as observations. A failed read must still allow normal owner cleanup.
+
+* Interpret BOOTMSG (0x8504) using the Broadwell boot vector layout.
+  Retain the raw message, slice mode, selection and restore bit. This
+  describes firmware configuration and cannot validate the saved image.
+  Do not apply the Broxton DRAM pointer test or dereference the vector.
+* Compare four GT timers and MAX_IDLE for RCS, VCS0, VECS, VCS1 and BCS
+  with the Air7,2 pre-reset comparison (release 611f57c3cf89ae16).
+  Use the existing engine census for parser, pending and TLB masks.
+* Report clear GAM and GAMT done bits, arbiter permissions and idle,
+  and outstanding reference and prefetch reads on both video engines.
+  GAMT can legitimately return all ones. Sequential samples under
+  forcewake cannot prove a global drain or directly measure RC6 entry.
+
+See [Broadwell PRM 2c](https://cdrdv2-public.intel.com/690789/intel-gfx-prm-osrc-bdw-vol-02c-commandreference-registers.pdf)
+pp. 202, 403–405, 528, 532, 587–588, 994 and 1034, and the
+[earlier traffic observations](../intel-completion-prerequisites.md#graphics-memory-arbitration-observations).

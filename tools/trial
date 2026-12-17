@@ -298,6 +298,39 @@ def observed_receipts(markers, data):
             for m in markers}
 
 
+def air71_traffic_result(startup, final, copies):
+    """Two powered snapshots. Empty sampled queues cannot prove a global drain."""
+    rows = [s for s in startup if s.startswith("air71-traffic:")]
+    require(copies in (1, 2) and len(rows) == 2 * copies and rows == rows[:2] * copies and
+            rows == [s for s in final if s.startswith("air71-traffic:")], "Conflicting GT traffic observations")
+    word = r"(0|[1-9][0-9]{0,9})"
+    groups = (("boot", 1), ("timers", 4), ("max_idle", 5), ("done", 2),
+              ("admission", 1), ("eco", 1), ("media", 4))
+    pattern = "".join(f" {name}=" + ",".join([word] * count) for name, count in groups)
+    samples = []
+    for phase, line in enumerate(rows[:2]):
+        m = re.fullmatch(f"air71-traffic: phase={phase} valid=1 count=18" + pattern, line)
+        require(m, "Incomplete GT traffic phase")
+        w = list(map(int, m.groups()))
+        # GAMT_DONE can read all ones when the tracked queues are empty.
+        require(all(v <= (0xffffffff if i == 11 else 0xfffffffe) for i, v in enumerate(w)),
+                "Invalid GT traffic DWORD")
+        boot = w[0]
+        dual = bool(boot & (1 << 26))
+        samples.append(dict(
+            phase=phase, boot_vector=boot, dual_slice=dual, slice_a=(boot >> 17) & 15,
+            slice_b=(boot >> 10) & 15 if dual else None, way=None if dual else (boot >> 21) & 31,
+            restore_bit=bool(boot & 64), timers=dict(zip(("wake_rate", "evaluation", "hysteresis", "sleep"), w[1:5])),
+            max_idle=dict(zip(("rcs", "vcs0", "vecs", "vcs1", "bcs"), w[5:10])),
+            gam_done=w[10], gamt_done=w[11], gam_clear=~w[10] & 0xffffffe6,
+            gamt_clear=~w[11] & 0xfffffff0, admission=w[12], allowed=w[12] & 0x5f,
+            eco=w[13], gam_idle=bool(w[13] & 1), media_raw=w[14:],
+            outstanding_reads=dict(zip(("vcs0_reference", "vcs0_prefetch", "vcs1_reference", "vcs1_prefetch"),
+                                       [(v >> 16) & 255 for v in w[14:]]))))
+    return dict(samples=samples, policy_stable=all(samples[0][k] == samples[1][k]
+                for k in ("boot_vector", "timers", "max_idle")), global_drain_proven=False)
+
+
 def air71_idle_result(startup, final, copies):
     """Decode only matching replays from a restored wake census."""
     fields = "observed pre0 ack0 pre1 ack1 held request active thread ctl target threshold released post final_ack".split()
@@ -457,7 +490,7 @@ def air71_motion_result(startup, final, copies, *, banner=False):
     return dict(positions=batches-1, checked=batches, max_line=line, max_us=elapsed, restored=True)
 
 
-def air71_efi_result(data, release, profile, trace, *, idle=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
+def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
     """Join the original EFI trace to the two kernel handoff reports."""
     command = boot.limine_config(release, profile).split("cmdline: ")[1].splitlines()[0]
     startup = data["boot.log"].decode(errors="replace").splitlines()
@@ -525,6 +558,9 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, panel=False, 
             require(writes == "3" and len(later) == len(rows), "Wrong forcewake write or report count")
             source = air71_wake_result(startup, final, len(rows), full=True)
             result["wake_census"] = source["summary"]
+            if traffic:
+                require(idle and not ring, "Wrong GT traffic profile")
+                result["traffic"] = air71_traffic_result(startup, final, len(rows))
             if idle:
                 result["idle_config"] = air71_idle_result(startup, final, len(rows))
             if ring:
@@ -652,6 +688,7 @@ def collect(run_dir, archive):
             require("efi_trace" in report, report.get("efi_trace_error", "Missing EFI trace"))
             report["intel_display"] = air71_efi_result(
                 data, release, run["profile"], report["efi_trace"],
+                traffic="air71-traffic:" in run.get("expected_receipts", []),
                 idle="air71-idle:" in run.get("expected_receipts", []),
                 panel="intel-panel-check:" in run.get("expected_receipts", []),
                 peers="intel-panel-peers:" in run.get("expected_receipts", []),
