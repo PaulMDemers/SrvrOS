@@ -583,10 +583,20 @@ wl recovery and temporary input removal. The display restored after 118
 frames. No live recovery BAR was needed on either connection. That path
 has host coverage only.
 
-Next separate the radio controller from the boot thread while keeping
-desktop launch, exit and storage with the foreground owner. Scope covers
-the Air image entry point, the private controller and host and return
-checks. Repeat both connections with distinct control and network threads.
+Release `b38230ae73ee5f86` from `960f7ece1` ran the
+[radio controller](../testing.md#air-bcm4360-radio-controller) separately
+from the foreground and packet worker. It completed six GETs and files,
+622 of 623 gateway replies and one verified data-phase BAR on queue 3.
+A second 148-byte proposal arrived before the pump recorded that BAR's
+release. The driver refused it and did not reconnect. The worker stopped,
+network configuration cleared, and 16,896 DMA mappings retired, with
+two packet allocations outstanding. Home exited with status 1. Ubuntu
+verified all six files, input removal and wl recovery.
+
+Next handle a new control proposal during completion of its predecessor.
+Keep publication gated on confirmed packet release and unmap. Scope covers
+the private STA adapter, host peer and return checks. Repeat the controller
+and transmit wrap workload on the Air.
 Keep the existing pins and baseline `4c6372139`. Reviewed integration
 through `e4b6889e5`. Ordinary Home still needs a long-lived owner. This
 trial uses a fixed peer, an opt-in image and a private STA object.
