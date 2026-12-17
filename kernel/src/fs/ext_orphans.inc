@@ -66,14 +66,10 @@ static bool finish_truncate(struct volume *v,struct inode *f,uint8_t *raw) {
     return store_block(v,b,raw);
 }
 
-/* Checkpoint any incoming journal first. A single new transaction releases
- * all victims and clears both tracking mechanisms. An interrupted cleanup
- * therefore replays the committed state or discovers the original set. */
-static bool cleanup_orphans(struct volume *v) {
-    if(!v->orphan_head && !v->orphan_present) { release_orphans(v);return true; }
-    uint8_t *buf=kmalloc(v->unit);
-    if(!buf) return false;
-    bool ok=v->writable && uses_jbd(v) && journal_begin(v);
+/* Only edit the caller's overlay. During fast replay the caller already
+ * owns a transaction containing the committed prefix and namespace edits. */
+static bool stage_orphans(struct volume *v,uint8_t *buf) {
+    bool ok=true;
     for(struct trim_page *p=v->trim;ok && p;p=p->next)
         ok=store_block(v,p->home,p->bytes);
     for(unsigned i=0;ok && i<v->orphan_count;i++) {
@@ -104,6 +100,16 @@ static bool cleanup_orphans(struct volume *v) {
             ok=store(v,1024+102,buf,1);
         }
     }
+    return ok;
+}
+
+/* Outside fast replay the incoming journal is already checkpointed.
+ * Start a separate transaction for the entire cleanup. */
+static bool cleanup_orphans(struct volume *v) {
+    if(!v->orphan_head && !v->orphan_present) { release_orphans(v);return true; }
+    uint8_t *buf=kmalloc(v->unit);
+    if(!buf) return false;
+    bool ok=v->writable && uses_jbd(v) && journal_begin(v) && stage_orphans(v,buf);
     kfree(buf);
     if(!ok || !journal_commit(v) || (v->outstanding && !jbd_checkpoint(v))) return false;
     v->orphan_head=0;v->orphan_present=false;

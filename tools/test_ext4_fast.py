@@ -168,7 +168,7 @@ def check(driver, folder, block):
 def mixed(driver, folder, block):
     disk = folder/"disk"
     pack, records, target, blocks, fresh = fixture(folder/"tree", disk, block)
-    header, end, first = fc_area(disk, block)
+    header, _, _ = fc_area(disk, block)
     # First place an ordinary move in the JBD2 ring, then add a fast
     # commit at the following transaction ID using the same inode table.
     image = bytearray(disk.read_bytes())
@@ -186,9 +186,15 @@ def mixed(driver, folder, block):
         assert mount(driver, disk, "ext4", "replay-ok", "move")[0] == 1
         verify(disk, block)
         assert debugfs(disk, "cat /nested/moved") == b"lower"
+    pack(records)
+    full_ring(driver, disk, block)
+    print(f"ext4 {block} mixed commit handoff and insufficient ring space PASS", flush=True)
+
+
+def full_ring(driver, disk, block):
     # Pack the normal ring with committed revoke records. Preserve the
     # original end marker and refuse the promotion if it will not fit.
-    pack(records)
+    header, end, _ = fc_area(disk, block)
     pending = bytearray(disk.read_bytes())
     pending[header+43] |= 1
     struct.pack_into(">I", pending, header+24, 16)
@@ -204,7 +210,6 @@ def mixed(driver, folder, block):
     disk.write_bytes(pending)
     assert mount(driver, disk, "ext4", "reject", "unlink") == (0, 0)
     assert disk.read_bytes() == pending
-    print(f"ext4 {block} mixed commit handoff and insufficient ring space PASS", flush=True)
 
 
 if __name__ == "__main__":

@@ -73,9 +73,9 @@ static bool fc_scan(struct volume *v,uint8_t *buf,struct fc_plan *plan) {
 static bool ext4_fast_replay(struct volume *v,uint8_t *buf) {
     struct fc_plan plan={0};
     bool ok=fc_scan(v,buf,&plan);
-    if(ok && plan.structural) ok=fc_apply(v,&plan,buf);
-    else if(ok) for(struct fc_record *r=plan.head;ok && r;r=r->next)
-        ok=fc_inode(v,r->data,r->len);
+    if(ok && (plan.structural || (plan.head && (v->orphan_head || v->orphan_present))))
+        ok=fc_apply(v,&plan,buf);
+    else if(ok) ok=fc_stage(v,&plan,buf);
     fc_release(&plan);
     return ok;
 }

@@ -215,7 +215,7 @@ static enum fs_probe_result probe_ext3(struct block_device *d) { return geometry
 /* The 64 MiB whole-file limit fits the direct, single and double indirect
  * ranges even at 1 KiB. Missing subtrees represent zero-filled holes. */
 /* Save only the validated boundary nodes that straddle EOF. Keep these
- * separate from the incoming journal overlay until it is checkpointed. */
+ * separate until ownership is verified and cleanup can be staged. */
 struct trim_page {
     struct trim_page *next;
     unsigned home;
