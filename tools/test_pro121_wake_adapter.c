@@ -88,7 +88,36 @@ bool vmm_diagnostic_kernel_alias(uint64_t root,uint64_t va,uint64_t pa,uint32_t 
     if(fault_case==3 && request)pages[P_FW+1][0x200/4]=1;
     return true;
 }
+static void protect_ring(void) {
+    static uint64_t pt[1048576];
+    struct scanout_interval other={0};
+    const uint64_t base=0x80000000,end=0x84000000;
+    assert(!p121_ring_held());
+    assert(p121_reserve_ring() && p121_reserve_ring());
+    scanout_interval_release(&p121_ring);
+    assert(p121_ring_held());
+    for(unsigned i=16111;i<16127;i++) {
+        pt[i]=(base+4096ull*(i+1))|1;
+        assert(!scanout_interval_claim(&other,0xc0000000,0xb0000000,0x10000000,
+            P121_RING_FENCE,(struct scanout_space_range){i,1}));
+    }
+    assert(!scanout_interval_claim_driver(&other,pt,0xc0000000,0xb0000000,0x10000000,
+        P121_RING_FENCE,(struct scanout_space_range){8704,7423}));
+    assert(scanout_interval_claim(&other,0xc0000000,0xb0000000,0x10000000,
+        P121_RING_FENCE,(struct scanout_space_range){8704,7407}));
+    scanout_interval_release(&other);
+    assert(!p121_ring_backing(pt,16127,base,end));
+    for(unsigned i=16111;i<16127;i++) {
+        pt[i]^=4096;
+        assert(!p121_ring_backing(pt,1048576,base,end));
+        pt[i]^=4096;
+    }
+    p121_ring_verified=p121_ring_backing(pt,1048576,base,end);
+    assert(p121_ring_verified);
+}
+
 int main(int argc,char **argv) {
+    protect_ring();
     assert(argc==2);
     fault_case=atoi(argv[1]);
     char line[600];
@@ -137,10 +166,39 @@ int main(int argc,char **argv) {
         pages[P_PIPE+1][0x180/4]=0x80000000;
         pages[P_PIPE+1][0x19c/4]=4096;
     }
+    if(fault_case==16 || fault_case==17) {
+        for(unsigned i=0;i<5;i++)pages[P_ENGINE+1+i][0x234/4]=1;
+        if(fault_case==17) {
+            mock_bcs[0x38/4]=65990656;
+            mock_bcs[0x3c/4]=61441;
+        }
+        pages[P_ENGINE+1][0x9c/4]=pages[P_ENGINE+5][0x9c/4]=512;
+        pages[P_PIPE+1][0x180/4]=0x80000000;
+    }
     struct p121_wake w={.g=&g,.fw=&fw};
     assert(display_access_acquire(123,&g.token));
     p121_run_wake(&w,&gt);
     p121_report_wake(&w);
+    assert(p121_ring_held());
+    if(fault_case==16 || fault_case==17) {
+        assert(p121_initialize(&w)==(fault_case==16?P121_DISABLED:P121_FIRMWARE));
+        for(unsigned i=0;i<5;i++)for(unsigned j=0;j<6;j++) {
+            w.bcs[i].words[j]^=1;
+            assert(p121_initialize(&w)==P121_BLOCKED);
+            w.bcs[i].words[j]^=1;
+        }
+        w.completion.pending=1;
+        assert(p121_initialize(&w)==P121_BLOCKED);
+        w.completion.pending=0;
+        w.engines.words[0][0][0]=8;
+        assert(p121_initialize(&w)==P121_BLOCKED);
+        w.engines.words[0][0][0]=0;
+        p121_ring_verified=false;
+        assert(p121_initialize(&w)==P121_BLOCKED && p121_ring_held());
+        assert(w.lease.writes==3 && !g.uncertain && display_access_release(&g.token,true));
+        return 0;
+    }
+    assert(p121_initialize(&w)==P121_BLOCKED);
     if(fault_case==2 || fault_case==3)assert(g.uncertain && w.lease.pinned && !w.released && w.lease.writes==2);
     else if(fault_case==4)assert(g.uncertain && w.released && !w.retired);
     else {

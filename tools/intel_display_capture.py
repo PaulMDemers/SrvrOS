@@ -833,8 +833,34 @@ def pro121_blitter(text,wake,guards,timeline):
                 retirement_proved=False,mapping_allowed=False)
 
 
+def pro121_initialization(text, wake, completion, bcs):
+    rows=[line for line in text.splitlines() if line.startswith('pro121-init:')]
+    if len(rows)!=1:
+        raise ValueError('missing or duplicate Pro initialization record')
+    row=re.fullmatch(r'pro121-init: state=([012]) first=16111 pages=16 protected=1 '
+                     r'backing=1 writes=0 retire=0 grant=0',rows[0])
+    if not row:
+        raise ValueError('unverified Pro firmware ring reservation')
+    disabled=dict(tail=0,head=0,start=0,ctl=0,lo=1,hi=0)
+    enabled=dict(disabled,start=0x03eef000,ctl=0xf001)
+    initial=bcs['samples'][0]['raw']
+    state=1 if initial==disabled else 2 if initial==enabled else 0
+    if (any(s['raw']!=initial for s in bcs['samples']) or
+            any(q[name]!=(initial if name=='bcs0' else disabled)
+                for q in wake['samples'] for name in q) or
+            wake['pending'] or not wake['stable'] or completion['parser_idle']!=3 or
+            completion['primary']!=1 or any(completion['transactions_pending']) or
+            any(completion[k] for k in ('cursor','sprite','changed','mismatch','flip_wait','tlb_pending'))):
+        state=0
+    if state!=int(row[1]):
+        raise ValueError('Pro initialization disagrees with queue or reader evidence')
+    return dict(state=('blocked','preserve_disabled','preserve_firmware')[state],
+                reserved_gpu_pages=[16111,16127],reserved_stolen_pages=[16112,16128],
+                protected_bytes=65536,retirement_allowed=False,mapping_allowed=False)
+
+
 def pro121_session(text, release, require_ggtt=False, require_fences=False, require_psr=False,
-                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False):
+                   require_cpu=False, require_private=False, require_page=False, require_classification=False, require_shared=False, require_gt=False, require_pair=False, require_wake=False, require_retirement=False, require_traffic=False, require_timeline=False, require_guards=False, require_blitter=False, require_init=False):
     from bcm43602_inventory import inventory
     inventory(text,release,require_pins=True)
     cmd = next(line.split() for line in text.splitlines() if line.startswith('cmdline: '))
@@ -853,7 +879,8 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
     memory=[v for v in cmd if v.startswith('srvros.pro121-private=')]
     wake_options=[v for v in cmd if v.startswith('srvros.pro121-wake=')]
     auto='srvros.pro121-cycle=auto' in cmd
-    blitter=require_blitter or "pro121-bcs:" in text
+    init=require_init or "pro121-init:" in text
+    blitter=init or require_blitter or "pro121-bcs:" in text
     guards=blitter or require_guards or "pro121-guard:" in text
     timeline=guards or require_timeline or "pro121-time:" in text
     traffic=timeline or auto or require_traffic or "pro121-traffic:" in text
@@ -918,6 +945,12 @@ def pro121_session(text, release, require_ggtt=False, require_fences=False, requ
             result['guard_comparison']=series
             if blitter:
                 result['blitter_sequence']=pro121_blitter(text,result['wake'],series,comparison)
+                if init:
+                    policy=pro121_initialization(text,result['wake'],result['retirement_observation'],
+                                                 result['blitter_sequence'])
+                    if require_init and policy['state']=='blocked':
+                        raise ValueError('Pro queue state blocked initialization')
+                    result['initialization']=policy
     return result
 
 
@@ -1370,6 +1403,7 @@ def main():
     parser.add_argument('--require-gt',action='store_true')
     parser.add_argument('--require-shared',action='store_true')
     parser.add_argument('--require-classification',action='store_true')
+    parser.add_argument('--require-init',action='store_true',help='require guarded Pro firmware ring preservation')
     parser.add_argument('--require-blitter',action='store_true',help='require timed Pro blitter queue observations')
     parser.add_argument('--require-guards',action='store_true',help='require matched early and late Pro wake guard observations')
     parser.add_argument('--require-timeline',action='store_true',help='require matched Pro audit and quiet samples')
@@ -1384,11 +1418,11 @@ def main():
     parser.add_argument('--require-fences',action='store_true')
     parser.add_argument('--require-ggtt',action='store_true')
     args=parser.parse_args()
-    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards or args.require_blitter) and not args.pro121):
+    if args.pro121 != bool(args.release) or ((args.require_ggtt or args.require_fences or args.require_psr or args.require_cpu or args.require_private or args.require_page or args.require_classification or args.require_shared or args.require_gt or args.require_pair or args.require_wake or args.require_retirement or args.require_traffic or args.require_timeline or args.require_guards or args.require_blitter or args.require_init) and not args.pro121):
         parser.error('use --pro121 with --release')
     text=args.log.read_text(errors='replace')
     try:
-        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards,args.require_blitter) if args.pro121 else capture_result(text)
+        result=pro121_session(text,args.release,args.require_ggtt,args.require_fences,args.require_psr,args.require_cpu,args.require_private,args.require_page,args.require_classification,args.require_shared,args.require_gt,args.require_pair,args.require_wake,args.require_retirement,args.require_traffic,args.require_timeline,args.require_guards,args.require_blitter,args.require_init) if args.pro121 else capture_result(text)
     except ValueError as error:
         parser.error(str(error))
     if result is None:parser.error('no Intel capture receipt')

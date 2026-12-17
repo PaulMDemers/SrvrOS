@@ -2525,3 +2525,37 @@ firmware, the earlier boot path or the mandatory wake handshake. Protect
 GGTT pages [16111, 16127) in both states. Neither reading proves reader
 retirement. The repeat added one enabled census to the six accepted
 sessions above.
+
+### State-aware Pro queue initialization
+
+The automatic image imports the firmware blitter interval [16111, 16127)
+into the shared scanout registry before the private framebuffer rehearsal.
+This static firmware reservation is never lent and lasts until reboot.
+Both watched checkpoints validate the 16 translated pages against the
+saved GGTT baseline. The existing four scans already require stable,
+unique translations throughout the contiguous stolen run. The expected
+backing is [16112, 16128) relative to the stolen base. The observer
+never accesses the buffer contents. Missing protection prevents wake.
+
+After wake release, compare all five BCS observations, both queue
+censuses and both completion passes. Check the display readers, other
+queues, wait flags, pending transactions, parser status and reservation
+before reporting the initialization result.
+
+| State | Required BCS words | Action |
+|---|---|---|
+| 1 | START and CTL zero | Keep the ring disabled and reserved |
+| 2 | START 0x03eef000, CTL 0xf001 | Preserve the enabled firmware queue and reservation |
+| 0 | Unrecognized, changing or incomplete evidence | Block further initialization and retain protection |
+
+Both accepted states require zero head and tail and execution status
+low 1, high 0. A disabled queue with a stale start address also fails.
+This observer never shuts down the ring, submits work, modifies GPU
+mappings, retires readers or enables flips. The registry excludes
+competing SrvrOS claims. Firmware exclusion remains unproven.
+
+Use `tools/intel_display_capture.py --pro121 --release RELEASE --require-init --log LOG`.
+Check for a protected range and verified backing with zero writes,
+retirement and grant. A missing record is not an accepted initialization.
+Run `make test-pro121-wake test-pro121-private test-scanout-space` for
+the adapter, backing corruption, interval conflict and RAM model cases.

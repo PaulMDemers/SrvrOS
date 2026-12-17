@@ -120,6 +120,10 @@ static bool private_return(struct private_trial *t) {
 static bool private_finish_scan(struct private_trial *t,unsigned n,bool views,uint64_t base,uint64_t end) {
     if(n>=2 || t->scanned!=n || t->phase!=2+n || t->watch.passes!=2*(n+1) ||
        t->watch.drift || t->watch.hits)return false;
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!p121_ring_held() || !p121_ring_backing(t->watch.baseline,t->watch.entries,base,end))return false;
+    if(n)p121_ring_verified=true;
+#endif
     ++t->scanned;
     if(!views || (n && !pair_rehearse(t,base,end)))return false;
     for(unsigned j=0;j<P121_PRIVATE_BANDS;j++)
@@ -318,6 +322,12 @@ static void pro121_private_trial(const struct pro121_cpu *cpu,struct backing_ada
     static uint64_t baseline[P121_MAX_TABLE];
     t.watch.baseline=baseline;
     console_write("pro121-private: begin unbound RAM\n");
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!p121_reserve_ring()) {
+        console_write("pro121-init: ring reservation refused, no wake\n");
+        return;
+    }
+#endif
     if(!private_create(&t))t.reason=1;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=2;
     else if(!private_checkpoint(&t,cpu,a,pro,work,io))t.reason=3;

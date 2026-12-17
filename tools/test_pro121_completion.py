@@ -5,7 +5,7 @@ import subprocess
 import unittest
 
 from hardware_boot import limine_config
-from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline, pro121_guards, pro121_blitter
+from intel_display_capture import pro121_wake, pro121_retirement, pro121_traffic, pro121_timeline, pro121_guards, pro121_blitter, pro121_initialization
 
 
 class ProCompletion(unittest.TestCase):
@@ -14,10 +14,28 @@ class ProCompletion(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / 'build' / 'tests' / exe
         cfg = limine_config('a'*16, 'ram-usb-v1-pro121-wake-desktop-8adf57e0')
         cmd = cfg.split('cmdline: ')[1].splitlines()[0]
-        for case in range(16):
+        for case in range(18):
             with self.subTest(case=case):
                 text = subprocess.check_output([str(path), str(case)], input=cmd+'\n',
                                                text=True, env=dict(os.environ, PRO121_REPORT='1'))
+                if case in (16,17):
+                    wake=pro121_wake(text)
+                    completion=pro121_retirement(text,wake)
+                    trace=pro121_timeline(text,wake,completion)
+                    guards=pro121_guards(text,wake,trace)
+                    bcs=pro121_blitter(text,wake,guards,trace)
+                    policy=pro121_initialization(text,wake,completion,bcs)
+                    self.assertEqual(policy['state'],'preserve_disabled' if case==16 else 'preserve_firmware')
+                    self.assertFalse(policy['retirement_allowed'] or policy['mapping_allowed'])
+                    for old,new in [('protected=1','protected=0'),('backing=1','backing=0'),
+                                    ('first=16111','first=16110'),('pages=16 protected','pages=15 protected'),
+                                    (f'pro121-init: state={case-15}','pro121-init: state=0')]:
+                        with self.assertRaises(ValueError):
+                            pro121_initialization(text.replace(old,new),wake,completion,bcs)
+                    with self.assertRaises(ValueError):
+                        pro121_initialization(text,wake,dict(completion,flip_wait=16),bcs)
+                    self.assertIn(f'pro121-init: state={case-15} first=16111 pages=16 protected=1 backing=1 writes=0 retire=0 grant=0',text)
+                    continue
                 if case not in (0, 13):
                     with self.assertRaises(ValueError):
                         pro121_retirement(text, pro121_wake(text))
@@ -32,6 +50,7 @@ class ProCompletion(unittest.TestCase):
                 trace=pro121_timeline(text,pro121_wake(text),result)
                 series=pro121_guards(text,pro121_wake(text),trace)
                 bcs=pro121_blitter(text,pro121_wake(text),series,trace)
+                self.assertEqual(pro121_initialization(text,pro121_wake(text),result,bcs)['state'],'blocked')
                 self.assertFalse(bcs['mapping_allowed'] or bcs['retirement_proved'])
                 self.assertEqual([p['enabled'] for p in bcs['samples']],[case==13]+[False]*4)
                 self.assertEqual([c['fields'] for c in bcs['changes']],[['start','ctl']] if case else [])

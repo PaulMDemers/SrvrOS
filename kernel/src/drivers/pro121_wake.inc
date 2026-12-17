@@ -178,6 +178,7 @@ static bool p121_queue(void *ctx,unsigned e,uint32_t *words) {
 }
 #ifdef SRVROS_PRO121_TIMELINE
 #include "pro121_timeline.inc"
+#include "pro121_init.inc"
 #endif
 #include "pro121_completion.inc"
 #include "pro121_traffic.inc"
@@ -193,6 +194,9 @@ static void p121_run_wake(struct p121_wake *w,const struct intel_gt_preflight_re
     const struct limine_executable_cmdline_response *cmd=executable_cmdline_request.response;
     const struct limine_firmware_type_response *efi=p121_efi.response;
     static bool attempted;
+#ifdef SRVROS_PRO121_TIMELINE
+    if(!p121_ring_verified || !p121_ring_held())return;
+#endif
     w->phase=1;
     if(attempted || !cmd || cmd->revision || !p121_recipe(cmd->cmdline))return;
     attempted=true;
@@ -282,5 +286,7 @@ static void p121_report_wake(const struct p121_wake *w) {
     p121_timeline_report(w);
     p121_guard_report(w);
     p121_bcs_report(w);
+    console_printf("pro121-init: state=%u first=16111 pages=16 protected=%u backing=%u writes=0 retire=0 grant=0\n",
+        (uint64_t)p121_initialize(w),(uint64_t)p121_ring_held(),(uint64_t)p121_ring_verified);
 #endif
 }
