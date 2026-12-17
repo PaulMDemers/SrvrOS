@@ -252,7 +252,12 @@ static bool prove_mode,proof_erased,client_mode;
 static uint64_t epoch=1;
 static struct {
     bool enabled,first,second;
-    uint64_t pool,worker;
+    uint64_t worker;
+    /* A single reservation for this PCI owner, never lent to another
+     * device or returned to the PMM after the first DMA grant. */
+    uint64_t pool,root;
+    void *alias;
+    unsigned scrubs,reuses;
     uint8_t station[6],pmk[32],nonce[32];
 } rejoin;
 static struct {
@@ -337,16 +342,66 @@ static bool match_peer_rsn(const uint8_t *ie,unsigned bytes) {
     return bytes==live_join.peer.rsne_size && bytes_equal(ie,live_join.peer.rsne,bytes);
 }
 
+/* Validate before touching a previously published pool. A PCI status
+ * read alone says nothing about posted writes. Require the stopped RX
+ * reader, idle TX rings, detached core and balanced mappings as well. */
+static bool pool_owned(uint64_t root) {
+    struct vmm_alias_observation a;
+    return rejoin.pool && rejoin.root==root && rejoin.alias && retired && identity(card) &&
+        pci_read_config16(card,4)==(MEM|INTX_OFF) && cfg_read(cap_pcie)==cap_header &&
+        !(pci_read_config16(card,cap_pm+4)&3) && drained() &&
+        !(pci_read_config16(card,cap_pcie+10)&0x2e) && vmm_kernel_root_current(root) &&
+        pmm_frames_have_tag(rejoin.pool,ARENA,PMM_FRAME_DMA) &&
+        pmm_phys_to_virt(rejoin.pool)==rejoin.alias &&
+        vmm_kernel_dma_alias(root,(uintptr_t)rejoin.alias,rejoin.pool,ARENA,39,&a) &&
+        a.pat_index==0;
+}
+
+static bool pool_blank(void) {
+    const volatile uint64_t *p=rejoin.alias;
+    uint64_t any=0;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    for(unsigned i=0;i<ARENA*4096/sizeof *p;i++)any|=p[i];
+    return !any;
+}
+
+static bool pool_scrub(uint64_t root) {
+    const struct sta_result *r=&radio_result;
+    if(!exposed || !r->stopped || !r->fenced || !r->filter_restored || r->rx_error ||
+       !proposal.idle || !proposal.cleared || r->tx_fault || r->active || r->allocated ||
+       r->pending || r->down_pending || r->packets || r->timers || r->refused ||
+       r->rx_maps+r->tx_maps!=r->unmaps || r->ring_count!=r->ring_frees ||
+       (lease.worker && !lease.stopped) || (lease.admitted && !lease.cleared) ||
+       lease.dispatch || deferred.size ||
+       !pool_owned(root))return false;
+    erase_private(rejoin.alias,ARENA*4096);
+    if(!pool_blank())return false;
+    rejoin.scrubs++;
+    return true;
+}
+
 static void attach(uint64_t root) {
-    uint64_t pool=pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
+    bool reuse=preparing && rejoin.enabled && epoch>1;
     phase="pool";
+    if(reuse) {
+        /* Check again after Home has run. A late store, changed alias or
+         * lost ownership disqualifies this pool before STA sees it. */
+        if(!rejoin.first || rejoin.scrubs!=epoch-1 || rejoin.reuses+1!=rejoin.scrubs ||
+           !pool_owned(root) || !pool_blank())return;
+        rejoin.reuses++;
+    }
+    uint64_t pool=reuse?rejoin.pool:pmm_alloc_frames_tagged(ARENA,PMM_FRAME_DMA);
     if(!pool)return;
-    if(epoch==2 && (pool>=rejoin.pool?pool-rejoin.pool:rejoin.pool-pool)<ARENA*4096)return;
-    if(rejoin.enabled && preparing && epoch==1)rejoin.pool=pool;
+    if(rejoin.enabled && preparing && !reuse) {
+        rejoin.pool=pool;
+        rejoin.root=root;
+        rejoin.alias=pmm_phys_to_virt(pool);
+    }
     if(pool<=(1ull<<32)-ARENA*4096) {
         const struct sta_bus ops={
             .regs=(volatile void *)(aperture+REG-RAM),.ram=(volatile void *)aperture,
-            .base=REG,.ram_base=RAM,.pool=pmm_phys_to_virt(pool),.physical=pool,.capacity=ARENA*4096,
+            .base=REG,.ram_base=RAM,.pool=reuse?rejoin.alias:pmm_phys_to_virt(pool),
+            .physical=pool,.capacity=ARENA*4096,
             .read=cfg_read,.write=cfg_write,.now=timer_monotonic_us,.delay=timer_delay_us,
             .progress=progress,.watch=bcm4360_watch_run,.watch_stop=bcm4360_watch_stop,
             .master=receiving?receive_master:NULL,.scan=passive?&scan:NULL,
@@ -379,10 +434,13 @@ static void attach(uint64_t root) {
     }
     if((pci_read_config16(card,4)&MASTER) || !drained())retired=false;
     else {
-        if(prove_mode && radio_result.fenced && radio_result.stopped)
+        if(preparing && rejoin.enabled && exposed) {
+            bool scrubbed=pool_scrub(root);
+            if(passed && !scrubbed) { passed=false;phase="pool-retirement"; }
+        } else if(prove_mode && radio_result.fenced && radio_result.stopped)
             erase_private(pmm_phys_to_virt(pool),ARENA*4096);
         /* Never return an allocation whose ownership was lost. */
-        if(!exposed && (!dma_owner.root || pmm_frames_have_tag(pool,ARENA,PMM_FRAME_DMA)))
+        if(!reuse && !exposed && (!dma_owner.root || pmm_frames_have_tag(pool,ARENA,PMM_FRAME_DMA)))
             pmm_free_frame_range(pool,ARENA);
     }
     dma_owner.root=dma_owner.physical=0;
@@ -536,7 +594,7 @@ static void arm_proof(const uint8_t *pmk,const uint8_t *nonce,bool dhcp) {
 
 /* Keep the BAR mappings and the parked network worker. Finish the
  * entire first STA lifetime, including key retirement, before making
- * generation two selectable. Never recycle an exposed DMA allocation. */
+ * generation two selectable. Only this radio can reclaim its reservation. */
 static void restart_radio(uint64_t root) {
     clear_proof();
     const struct net_device_ops id={.context=&secret.wire.data,.send=lease_send};
@@ -544,13 +602,16 @@ static void restart_radio(uint64_t root) {
         !radio_result.active && radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps &&
         !rejected && !config_refused && restore_windows() && identity(card) && drained() &&
         pci_read_config16(card,4)==(MEM|INTX_OFF) && cfg_read(cap_pcie)==cap_header &&
-        cfg_read(WINDOW)==original[0] && pmm_frames_have_tag(rejoin.pool,ARENA,PMM_FRAME_DMA) &&
+        cfg_read(WINDOW)==original[0] && rejoin.scrubs==1 && pool_owned(root) &&
         decode_surveys();
     validate_transfer(true);
     if(!passed)return;
     rejoin.first=true;
     rejoin.worker=lease.service;
     for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
+    if(client_mode)console_printf("air-bcm4360: first_ethernet=%u rx=%u syn=%u fin=%u queued=%u bootstrap=%u\n",
+        (uint64_t)lease.frames_tx,(uint64_t)lease.frames_rx,(uint64_t)lease.syn,(uint64_t)lease.fin,
+        (uint64_t)lease.queued,(uint64_t)(lease.discover+lease.request));
     if(client_mode)console_printf("air-bcm4360: first_client=%u packets=%u tx=%u unmaps=%u dma=%u erased=%u\n",
         (uint64_t)lease.client,lease.packets,(uint64_t)link_result.data_released,
         (uint64_t)radio_result.unmaps,(uint64_t)dma_owner.passes,(uint64_t)proof_erased);
@@ -613,7 +674,10 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     if(receiving)discovery_trial();
     validate_transfer(false);
     if(rejoin.enabled) {
-        rejoin.second=epoch==2 && passed && rejoin.first && lease.service==rejoin.worker;
+        rejoin.second=epoch==2 && passed && rejoin.first && lease.service==rejoin.worker &&
+            rejoin.reuses==1 && rejoin.scrubs==2;
+        console_printf("air-bcm4360: pool_pages=%u reuses=%u scrubs=%u reserved=%u\n",
+            (uint64_t)ARENA,(uint64_t)rejoin.reuses,(uint64_t)rejoin.scrubs,(uint64_t)!!rejoin.scrubs);
         if(!rejoin.second) {
             if(passed)phase="reconnect-incomplete";
             passed=false;

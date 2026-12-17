@@ -2504,6 +2504,41 @@ and `make test-air-home-wifi`. The synthetic peer exercises all eight
 ports, while the file harness tests failures and invalid destinations.
 Only a hardware return can confirm radio and storage progress together.
 
+#### Air BCM4360 desktop supervision and DMA reuse
+
+The `pool_pages` build runs the same sustained workload and retains the
+110-second Home timeout. The kernel passes the log directory to deskd.
+After Connected, deskd launches the HTTP client with the public exec
+interface. It polls for child exit, verifies success and checks that the
+TCP slots and pending work have cleared before requesting Disconnect.
+The boot supervisor services control requests with a 60-second fault
+deadline per connection. Packet counts and SYN and FIN totals are
+checked on return. The driver no longer launches the HTTP client or
+selects a workload by socket count.
+
+One private 1,024-page DMA allocation remains tagged for the same PCI
+owner until reboot. The initial probe still runs with mastering off
+and frees its own temporary allocation. On disconnect require the
+stopped reader, idle transmit queues, bus mastering disabled, completed
+STA teardown, balanced mappings and worker retirement. Revalidate the
+PCI identity, status, address space, frame tags and mapping before
+scrubbing and reading back all 4 MiB. After Home requests reconnect,
+check ownership and read back the whole pool again before STA can use
+it. Any mismatch stops reconnect. Failing the next startup never
+returns a previously exposed pool to the page allocator. The normal
+BAR and DMA validation still runs twice on each association.
+
+Require `desktop_clients=2`, eight timed HTTP 200 records with successful
+writes, reopens and idle TCP, independent file checks, and
+`pool_pages=1024 reuses=1 scrubs=2 reserved=1`. Reconcile
+`first_ethernet` with first-worker RX and released TX minus DHCP, seven
+SYN and FIN pairs, and the second cycle with one pair. The host model
+covers interrupted child waits, failure to spawn, client failures,
+a late store into the last byte, a lost DMA tag, alias drift and failed
+second startup. Use the sustained test targets above and
+`make test-pmm test-vmm-kernel-alias test-wifi-service test-wifi-syscall`.
+This trial retains a fixed peer and two associations.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

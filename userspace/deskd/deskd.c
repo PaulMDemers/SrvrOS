@@ -2914,6 +2914,20 @@ static void timing_print(const char *name,const struct perf_sample *p) {
         name,(unsigned long long)p->count,(unsigned long long)(p->count?p->total/p->count:0),
         (unsigned long long)p->max,(unsigned long long)perf_percentile(p,95),(unsigned long long)perf_percentile(p,99));
 }
+/* The unattended desktop owns its test process separately from GUI
+ * windows. Client completion triggers Disconnect. */
+static long home_http_start(char *directory,unsigned cycle) {
+    char *args[]={"/init","--air-home-http",cycle==1?"1":"2",directory,NULL};
+    struct srv_exec_request request={.path=args[0],.argv=args,.flags=SRV_EXEC_BACKGROUND,
+        .stdin_fd=0,.stdout_fd=1,.stderr_fd=2};
+    return srv_exec(&request);
+}
+
+static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
+    desk_log("air-home-wifi: http_client=1 exited=1 status=%llu\n",(unsigned long long)status);
+    desk_log("air-home-wifi: file_cycle=%u verified=%u span_us=%llu\n",cycle,
+        status?0u:cycle==1?7u:1u,(unsigned long long)elapsed);
+}
 #include "wifi_check.h"
 
 int main(int argc,char **argv) {
@@ -3085,7 +3099,7 @@ int main(int argc,char **argv) {
     int audio_io_attended=argc==2 && (!strcmp(argv[1],"--audio-io-attended") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io_smoke=argc==2 && (!strcmp(argv[1],"--audio-io-smoke") || !strcmp(argv[1],"--audio-io-attended-smoke"));
     int audio_io=audio_io_attended || audio_io_smoke || (argc==2 && !strcmp(argv[1],"--audio-io-stress"));
-    bool home_check=argc==2 && !strcmp(argv[1],"--home-wifi-check");
+    bool home_check=argc==3 && !strcmp(argv[1],"--home-wifi-check") && argv[2][0];
     int home_wifi=home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
@@ -3352,7 +3366,7 @@ int main(int argc,char **argv) {
     unsigned lid_cycles=0;
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
-    struct home_wifi_check wifi_check={.sustained=true};
+    struct home_wifi_check wifi_check={.directory=home_check?argv[2]:NULL};
     uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+110000000:0;
     bool settings_ready=false;
     bool wifi_lid_link_ready=false;
@@ -3432,7 +3446,10 @@ int main(int argc,char **argv) {
                 strcpy(s.scene.notice,"Checking Wi-Fi after reconnect");
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,s.damage.width,s.damage.height});
             }
-            if(result)global_menu_action(&s,GLOBAL_EXIT);
+            if(result) {
+                if(result<0)failed=1;
+                global_menu_action(&s,GLOBAL_EXIT);
+            }
         }
         if((ehci_wifi_range || ehci_wifi_startup) && !s.exiting && loop_now>=wifi_range_next) {
             wifi_range_next=loop_now+250000u;
@@ -4901,7 +4918,14 @@ int main(int argc,char **argv) {
     }
     for(int i=0;i<session_capacity(&s);i++)if(session_client(&s,i)->pid)forget(&s,i);
     if(home_check) {
-        if(!settings_ready || wifi_check.phase!=4 || wifi_check.cycles!=2 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
+        if(wifi_check.http_pid) {
+            uint64_t status;
+            srv_kill(wifi_check.http_pid);
+            while(srv_wait(wifi_check.http_pid,&status,0)==SRV_ERR_INTR) {}
+            failed=1;
+        }
+        desk_log("air-home-wifi: desktop_clients=%u\n",wifi_check.completed);
+        if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=4 || wifi_check.cycles!=2 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;
         desk_log("air-home-wifi: cycles=%u\n",wifi_check.cycles);
         desk_log("air-home-wifi: scan_samples=%u\n",wifi_check.scan_samples);
         desk_log("air-home-wifi: settings=%u phase=%u reaped=%u errors=%u\n",

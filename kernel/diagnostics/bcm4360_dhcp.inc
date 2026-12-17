@@ -326,15 +326,23 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
     if(!lease.stopped || !lease_idle(io->context,epoch))link_result.data_fault=true;
 }
 
-/* The desktop becomes connected after DHCP. DNS, socket ownership,
- * body reads and a normal FIN belong to a separate application. */
+/* After DHCP, only the worker and the desktop own traffic. The boot
+ * supervisor waits for a public Disconnect command, independently of
+ * which applications run. The one-shot image retains a fault deadline. */
 static void lease_client(struct net_bounded_probe *p) {
     lease.supervisor=scheduler_current_thread_id();
     lease.worker=lease.supervisor && net_bounded_connection_start_worker(p,lease_serviceable);
     if(!lease.worker)return;
     home_connected();
-    lease.client=home.connected && air_bcm4360_home_http((unsigned)epoch);
-    if(lease.client)home.disconnect=home_request(SRV_WIFI_DISCONNECT,7000000);
+    uint64_t deadline=timer_monotonic_us()+60000000;
+    while(home.connected && lease_serviceable() && timer_monotonic_us()<deadline) {
+        if(wifi_service_take(home.owner,&home,&home.command)) {
+            home.disconnect=home.command.operation==SRV_WIFI_DISCONNECT;
+            break;
+        }
+        if(!air_bcm4360_home_turn())break;
+    }
+    lease.client=home.disconnect;
     lease.stopped=net_bounded_connection_stop_worker(p);
     if(!lease.stopped) {
         (void)net_bounded_connection_lost(p);
@@ -347,11 +355,8 @@ static void lease_client(struct net_bounded_probe *p) {
 static bool lease_transfer_valid(const struct sta_link *l) {
     unsigned base=lease.discover+lease.request+lease.arp+lease.queries+lease.http_arp;
     if(client_mode) {
-        unsigned count=epoch==1?7:1;
-        return lease.client && lease.syn==count && lease.fin==count &&
-            l->data_tx==lease.discover+lease.request+lease.frames_tx &&
-            lease.packets==lease.frames_rx && lease.packets==lease.delivered-2 &&
-            lease.packets>=count*3+2;
+        return lease.client && l->data_tx==lease.discover+lease.request+lease.frames_tx &&
+            lease.packets==lease.frames_rx && lease.packets==lease.delivered-2;
     }
     return lease.arp==1 && lease.resolved && lease.queries && lease.http_resolved &&
         lease.http_arp==!lease.gateway && lease.syn==1 && lease.acks>=2 && lease.get==1 &&

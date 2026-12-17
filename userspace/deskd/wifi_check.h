@@ -4,7 +4,9 @@ struct home_wifi_check {
     uint64_t owner,generation,connected_at,scanning,previous_packets;
     unsigned scan_samples,cycles;
     unsigned phase;
-    bool sustained;
+    char *directory;
+    long http_pid;
+    unsigned completed;
 };
 
 static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
@@ -66,10 +68,27 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
     if(c->phase==1) {
         c->connected_at=now;
         c->phase=2;
+        if(c->directory) {
+            c->http_pid=home_http_start(c->directory,c->cycles+1);
+            if(c->http_pid<=0) { c->http_pid=0;return -1; }
+            return 0;
+        }
     }
-    /* Allow the HTTP client to close and the worker to retire its TCP slot. */
-    if(now-c->connected_at<(c->sustained && !c->cycles?32000000u:5000000u) || net.rx_worker_packets<c->previous_packets ||
-       net.rx_worker_packets-c->previous_packets<5 || net.tcp_connection_count)return 0;
+    if(c->directory) {
+        if(c->http_pid) {
+            uint64_t status=UINT64_MAX;
+            long done=srv_wait(c->http_pid,&status,SRV_WAIT_NOHANG);
+            if(!done || done==SRV_ERR_INTR)return 0;
+            if(done!=c->http_pid)return -1;
+            c->http_pid=0;
+            home_http_record(c->cycles+1,status,now-c->connected_at);
+            if(status)return -1;
+            ++c->completed;
+        }
+        if(c->completed!=c->cycles+1)return -1;
+    } else if(now-c->connected_at<5000000u)return 0;
+    if(net.rx_worker_packets<c->previous_packets || net.rx_worker_packets-c->previous_packets<5 ||
+       net.tcp_connection_count || net.pending_count)return 0;
     request.index=SRV_WIFI_NONE;
     if(srv_wifi_disconnect(&request)!=SRV_WIFI_OK)return -1;
     c->phase=3;

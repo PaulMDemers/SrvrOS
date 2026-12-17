@@ -555,9 +555,9 @@ frames. The two sessions released 57 and 11 protected sends and retired
 display restored after 62 frames without trackpad input. Ubuntu recovered
 wl and verified input removal.
 
-Next verify that deskd can supervise the client and disconnect on its
-completion through public APIs, and that one reserved radio DMA pool
-survives clean disconnect and reuse. Scope covers the Air PCI owner,
+Next verify [desktop supervision and DMA reuse](../testing.md#air-bcm4360-desktop-supervision-and-dma-reuse).
+Home now launches each client and requests Disconnect after its exit.
+The radio keeps one reserved 4 MiB allocation across both connections. Scope covers the Air PCI owner,
 private provider, Home startup, desktop test controller, simulated peer
 and return checks. Keep the existing companion pins and baseline
 `4c6372139`. Reviewed integration through `bc3ecb7f0`. This branch still
