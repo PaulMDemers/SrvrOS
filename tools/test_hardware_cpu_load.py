@@ -107,6 +107,22 @@ class LoadCaptureTests(unittest.TestCase):
             text+=f'cpu-idle-entry: sample_us={n*1000000} epoch=1 enters={n*100+1} returns={n*100} ready={n}\n'
         return text
 
+    def test_air71_delivery(self):
+        from hardware_cpu_load import air71_delivery_result as parse
+        program = "cpu-program: v=1 lead_us=200 budget_us=50 counts=62500,2,8,8,16,2,195,201,0,1,1\n"
+        row = "cpu-delivery: v=1 counts=48750,8000,1,1,7800,1,1,3,10001,10000,0\n"
+        self.assertTrue(parse(program+row)["passed"])
+        for bad in (program, row, program+row+row, program+row.replace("48750", str(2**64)),
+                    program+row.replace("48750", "-1")):
+            self.assertIsNone(parse(bad))
+        for old, new in (("62500","62000"), ("195","40"), ("7800","7951"), ("7800","7749"),
+                         ("8000,1","8000,51"), ("7800,1","7800,51"), (",3,",",2,"),
+                         ("10001","8999"), ("10000","11001"), ("10000,0","10000,8")):
+            self.assertFalse(parse((program+row).replace(old,new))["passed"])
+        refused = parse(program+"cpu-delivery: v=1 counts=0,0,0,0,0,0,0,0,0,0,1")
+        self.assertFalse(refused["passed"])
+        self.assertEqual(refused["fault"],1)
+
     def test_air71_wake(self):
         from hardware_cpu_load import air71_wake_result
         text = self.audit_fixture().replace('supported=1023 valid=1023','supported=127 valid=127')

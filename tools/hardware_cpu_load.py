@@ -695,6 +695,29 @@ def air71_program_result(text):
     return dict(zip(keys, v), passed=passed)
 
 
+def air71_delivery_result(text):
+    """Cross-check the live countdown against the masked calibration."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-delivery:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-delivery: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){10})', rows[0])
+    program = air71_program_result(text)
+    if not m or not program:
+        return None
+    v = tuple(map(int, m[1].split(',')))
+    count, budget, cost, delivered, elapsed, rearm, restored, subsequent, first, last, fault = v
+    if (max(v) >= 2**64 or count >= 2**32 or delivered > 1 or restored > 1 or
+            subsequent > 3 or fault > 9):
+        return None
+    passed = (program["passed"] and not fault and 5000 <= budget <= 10000 and
+              0 < count == (budget-200)*program["period"]//10000 and cost <= 50 and
+              delivered == restored == 1 and 50 <= budget-elapsed <= 250 and rearm <= 50 and
+              subsequent == 3 and 9000 <= first <= 11000 and 9000 <= last <= 11000)
+    keys = ("count", "budget_us", "cost_us", "delivered", "elapsed_us", "rearm_us",
+            "restored", "subsequent", "first_period_us", "last_period_us", "fault")
+    return dict(zip(keys, v), passed=passed)
+
+
 @capture_input
 def air71_plan_result(text, cpu):
     """Keep hardware programming evidence separate from pre-idle projections."""

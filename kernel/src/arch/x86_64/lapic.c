@@ -231,3 +231,7 @@ bool lapic_vector_snapshot(uint8_t vector,struct lapic_vector_state *out) {
     out->lint0=snapshot_read(0x350);
     return true;
 }
+
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_delivery.inc"
+#endif

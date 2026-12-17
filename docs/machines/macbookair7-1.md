@@ -3648,3 +3648,29 @@ calibration, masked programming qualification and a quiet vector 32.
 Validate delivery, restore periodic operation and check subsequent
 interrupts before I/O service admission. Use independent reference and
 iteration limits, retain the workload and avoid tick suppression.
+
+The Air7,1 CPU wake capture alone tries one unmasked countdown with
+5–10 ms left in the current tick. It subtracts 200 µs and verifies the
+count, vector and pending state before enabling interrupts. The handler
+checks vector 32 in service, a zero countdown and the next tick number,
+then restores the calibrated periodic timer before EOI. Both programming
+and restoration have a 50 µs limit. Delivery must precede the original
+expiry by 50–250 µs. All three subsequent intervals must be 9–11 ms.
+
+The bootstrap thread polls with interrupts enabled for at most 12 ms
+for delivery and 45 ms for periodic progress, each capped at one million
+iterations. Missing delivery triggers periodic restoration. Failure to
+verify progress triggers another restore attempt and unattended reset.
+A refused or failed probe cannot pass collection even if capture proceeds.
+
+The required cpu-delivery v1 fields are count, remaining budget, arm cost,
+delivery flag, elapsed time, restoration cost, periodic readback, subsequent
+tick count, first and last periodic intervals, and fault. Times are µs.
+Faults 1–9 denote qualification, remaining budget, programming, timeout,
+interrupt identity, arrival time, restoration, periodic interval and lost
+progress respectively. The fake-register test in tools/test_air71_delivery.c
+covers these paths including loss of the reference clock.
+
+Keep AC and the workspace USB connected and the lid open for the same
+unattended 30 s idle, 30 s load and 30 s recovery capture. No tick is
+skipped. This test cannot establish a tickless power saving.

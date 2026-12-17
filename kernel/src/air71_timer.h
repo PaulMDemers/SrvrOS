@@ -11,6 +11,9 @@ struct timer_probe {
     bool periodic;
 };
 extern struct timer_probe air71_program;
+bool air71_delivery_test(void);
+void air71_delivery_tick(uint64_t tick,uint64_t stamp);
+void air71_delivery_report(void);
 static inline uint32_t air71_count(uint64_t period,uint64_t target,uint64_t now) {
     if (!period || period>UINT32_MAX || target<=now) return 0;
     uint64_t left=target-now;

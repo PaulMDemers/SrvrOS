@@ -210,6 +210,7 @@ static bool capture_start(bool mwait,bool deep) {
 }
 #ifdef SRVROS_AIR71_CPU_WAKE
 static void report_inventory(void) {
+    air71_delivery_report();
     const struct timer_probe *t=&air71_program;
     console_printf("cpu-program: v=1 lead_us=200 budget_us=50 counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         t->period,t->refused,t->writes,t->expired,t->cost_sum,t->cost_max,t->min_lead,t->max_lead,
