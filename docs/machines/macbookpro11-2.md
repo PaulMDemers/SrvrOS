@@ -1147,6 +1147,33 @@ and ten wake mappings retired. The two logged engine snapshots precede
 the disable. The park receipt records its separate readback and checks.
 Controlled refusal can still save logs and return, so verify the receipt.
 
+Native pass on release `c409f4cdc10a3c9e` at `745757bf4`, session
+`session-000662cb6b767e05-00`. Air and Pro host tests, 424 Python tests
+and both exact-image VM cases passed. Host injections covered stale
+backing, mapping failures, FIFO pressure, faults, movement, lost wake,
+failed readback, late drift, release and cleanup failures.
+
+All four archived snapshots agreed. Both pre-disable 28-word samples
+and the two sets of 26 route controls matched both BCS qualification
+boots. BCS head, tail and ACTHD were `0x970`. One engine store changed
+control from `0xf001` to `0xf000`. Readback and both full postchecks
+passed. All three live backing checks passed, FIFO free stayed at 63
+and debug and fault words stayed clear. Zero restore writes. The 549 µs
+transaction took 72 acquire polls and one release poll. Request and
+acknowledgement cleared, ten wake mappings retired and 5,175 RAM pages
+returned. No GGTT or plane programming. No ownership grant.
+
+The two-pass GGTT census **preceded** the disable. Against both prior
+boots, exactly 5,064 entries differed at indices 16,385 through 21,448.
+The 16 BCS pages, proposed slot and its guards matched. Use a fresh
+per-boot journal for any future off-screen bind and restore rehearsal.
+No post-disable full-table census was taken.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+a verified exit snapshot. All 135 existing workspace files were unchanged.
+exFAT clean, Ubuntu default, order `0000,0080`, both one-shot selections
+empty and recovery `b9104e58fb899f42` retained.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
