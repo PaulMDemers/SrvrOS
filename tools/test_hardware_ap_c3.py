@@ -49,6 +49,37 @@ class CoordinatedTests(unittest.TestCase):
         self.assertFalse(air71_c3_result(zero)["package"]["observed"])
         self.assertIsNone(air71_c3_result(zero + "ap-platform: unexpected\n"))
 
+    def test_last_attempt(self):
+        from hardware_ap_c3 import air71_last_attempt, air71_c3_result
+        text = self.fixture().replace("263761", str(0x306d4)) + "laptop-capture: completed=yes\n"
+        text += "air71-c3-last: v=1 seq=32 finish=1 begin=100 release=990 released=995 end=1100 core=500 package=10\n"
+        for cpu in (2,1,3):
+            text += f"air71-c3-wake: seq=32 id={cpu} done=1 begin=200 end=1000 core=200 command=544\n"
+        self.assertEqual(air71_last_attempt(text)["core_by_apic"]["0"]["basis_points"], 5000)
+        failed = text.replace("rounds=32 fault=0 config=", "rounds=31 fault=7 config=").replace(
+            "completed=yes retained=yes", "completed=NO retained=yes").replace("laptop-capture: completed=yes", "laptop-capture: completed=NO")
+        failed = failed.replace("id=2 mode=1 armed=32 done=32 attempts=32 early=0",
+                                "id=2 mode=1 armed=32 done=32 attempts=32 early=32")
+        failed = failed.replace("end=1000 core=200 command=544", "end=960 core=190 command=288", 1)
+        failed = '\n'.join(line for line in failed.splitlines() if not line.startswith("ap-c3-round: seq=32 "))
+        self.assertIsNone(air71_c3_result(failed))
+        result = air71_last_attempt(failed)
+        self.assertEqual(result["accepted_rounds"], 31)
+        self.assertEqual(result["peers"]["2"]["end_minus_release_tsc"], -30)
+        self.assertEqual(result["core_by_apic"]["2"]["basis_points"], 2500)
+        for old,new in (("seq=32 id=2","seq=31 id=2"), ("command=288","command=544"),
+                        ("end=960","end=201"), ("core=500","core=1001"), ("id=2 done=1","id=3 done=1"),
+                        ("done=1 begin=200","done=0 begin=200"), ("mode=native","mode=vm"),
+                        ("fault=7","fault=0"), ("release=990","release=1001"),
+                        ("core=190", f"core={2**64}")):
+            with self.subTest(old=old):
+                self.assertIsNone(air71_last_attempt(failed.replace(old, new, 1)))
+        missing = failed.replace("armed=32 done=32 attempts=32 early=32","armed=31 done=31 attempts=31 early=0")
+        missing = missing.replace("id=2 done=1 begin=200 end=960 core=190 command=288",
+                                  "id=2 done=0 begin=0 end=0 core=0 command=0")
+        self.assertEqual(set(air71_last_attempt(missing)["core_by_apic"]), {"0","3"})
+        self.assertIsNone(air71_last_attempt(missing + "\nair71-c3-wake: stale"))
+
     def test_profile(self):
         s=boot.limine_config('0123456789abcdef','ram-usb-v1-ap-c3-laptop-probe-6ada85bb')
         for v in ('srvros.capture=cpu-load','srvros.ap=c3-test','srvros.idle=mwait-c3-test'):self.assertIn(v,s)

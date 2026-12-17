@@ -4048,3 +4048,15 @@ image, AP assembly and trial collector. Retain same-round core counters,
 command observations and release timing even on rejection. Preserve
 the 20 ms deadline, early-return rejection, retirement, existing installer
 profile and ordinary boot. No automatic retries or policy changes.
+
+The same coordinated profile now saves `air71-c3-last:` and three
+`air71-c3-wake:` records after retirement. The BSP bracket spans dispatch
+through release or cancellation, wider than the scheduler's MWAIT bracket.
+Each retiring peer must publish done for the current attempt. Use APIC 2,
+or 3 if 2 has no completed sample, for the second physical core. Missing
+samples are unavailable, never zero residency. The first command read
+after MWAIT precedes the original early-return check. Compare it with
+the later check and the BSP release window. Cross-CPU TSC offsets and
+counter read overhead limit timing inference. Neither timing nor the
+command identifies the hardware wake source by itself. Keep rejected
+attempts separate from the 32-round totals. No change to the installer.

@@ -25,6 +25,9 @@ struct slot {
     uint64_t stack_top;
     uint64_t c3_mode, armed, done, deep_count, early, tsc_delta, c3_delta;
     uint64_t config_before, config_after, c3_cap;
+#ifdef SRVROS_AIR71_C3
+    uint64_t begin_tsc, end_tsc, wake_command;
+#endif
     _Alignas(16) uint64_t gdt[5];
     struct tss tss;
     _Alignas(16) struct gate idt[256];
@@ -56,6 +59,45 @@ static struct coord_row coord_rows[AP_PROBE_ROUNDS];
 static uint64_t read64(unsigned reg) {
     unsigned a,d;__asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(reg));return a|((uint64_t)d<<32);
 }
+#ifdef SRVROS_AIR71_C3
+_Static_assert(offsetof(struct slot,begin_tsc)==248 && offsetof(struct slot,end_tsc)==256 &&
+               offsetof(struct slot,wake_command)==264,"Air7,1 wake trace layout");
+/* BSP-only scratch, retained on rejection. This wider bracket covers even
+ * a peer returning before the scheduler can start its own MWAIT bracket. */
+static struct {
+    uint64_t seq, begin, core, package, release, released, end;
+    bool finish;
+} attempt;
+static void trace_begin(uint64_t seq) {
+    attempt.seq=seq;
+    attempt.finish=false;
+    attempt.release=attempt.released=attempt.end=0;
+    if(coord_mode==1) {
+        attempt.begin=read64(0x10);
+        attempt.core=read64(0x3fc);
+        attempt.package=read64(0x3f8);
+    }
+}
+static uint64_t trace_clock(void) {
+    unsigned a,d;
+    __asm__ volatile("lfence; rdtsc; lfence":"=a"(a),"=d"(d)::"memory");
+    return a|((uint64_t)d<<32);
+}
+static void trace_release(bool finish) {
+    if(!attempt.seq || attempt.release)return;
+    attempt.finish=finish;
+    if(coord_mode==1)attempt.release=trace_clock();
+}
+static void trace_released(void) {
+    if(coord_mode!=1 || !attempt.release || attempt.end)return;
+    __asm__ volatile("mfence":::"memory");
+    attempt.released=trace_clock();
+    uint64_t core=read64(0x3fc),package=read64(0x3f8);
+    attempt.end=read64(0x10);
+    attempt.core=core>=attempt.core?core-attempt.core:UINT64_MAX;
+    attempt.package=package>=attempt.package?package-attempt.package:UINT64_MAX;
+}
+#endif
 /* Optional package audit: PCI snapshots run outside the measured masked rounds.
  * Counter brackets include only fixed MSR reads; no policy writes or new waits. */
 static bool package_requested,platform_requested;
@@ -273,7 +315,13 @@ static bool coord_fail(unsigned code) {
     if(!coord_fault)coord_fault=code;
     /* Unconditional store breaks any AP monitored wait, even after a deadline.
      * No subsequent wait/free in this IRQ-masked failure cleanup. */
+#ifdef SRVROS_AIR71_C3
+    if(!attempt.finish)trace_release(false);
+#endif
     for(unsigned i=0;i<count;i++)put(&slots[i].command,AP_PROBE_STOP);
+#ifdef SRVROS_AIR71_C3
+    trace_released();
+#endif
     return false;
 }
 void ap_c3_cancel(void) { (void)coord_fail(1); }
@@ -284,6 +332,9 @@ static bool within(uint64_t start) {
 bool ap_c3_prepare(uint64_t epoch,uint64_t seq,uint64_t start) {
     if(!ap_c3_active() || !epoch || seq!=coord_rounds+1 || (coord_epoch && coord_epoch!=epoch))return coord_fail(2);
     coord_epoch=epoch;
+#ifdef SRVROS_AIR71_C3
+    trace_begin(seq);
+#endif
     for(unsigned i=0;i<count;i++)put(&slots[i].command,256+seq);
     for(unsigned spin=0;spin<1000000;spin++) {
         if(!within(start))return coord_fail(3);
@@ -304,7 +355,13 @@ bool ap_c3_prepare(uint64_t epoch,uint64_t seq,uint64_t start) {
 }
 bool ap_c3_finish(uint64_t seq,uint64_t start,uint64_t tsc,uint64_t core,uint64_t package,bool waited) {
     /* Always release peers before checking BSP data/deadline. */
+#ifdef SRVROS_AIR71_C3
+    trace_release(true);
+#endif
     for(unsigned i=0;i<count;i++)put(&slots[i].command,512+seq);
+#ifdef SRVROS_AIR71_C3
+    trace_released();
+#endif
     if(package_requested && coord_mode==1 && seq==coord_rounds+1 && seq<=AP_PROBE_ROUNDS) {
         uint64_t c1=read64(0x60d),t1=read64(0x10);
         if(!package_counter_delta(package_t0,package_c0,c1,t1,&package_dt[seq-1],&package_dc[seq-1])) {
@@ -356,6 +413,24 @@ bool ap_c3_stop(void) {
             coord_mode==1?"native":"vm-simulation",coord_epoch,(uint64_t)coord_rounds,(uint64_t)coord_fault,coord_config,ok?"yes":"NO");
         for(unsigned i=0;i<count;i++) console_printf("ap-c3-peer: id=%u mode=%u armed=%u done=%u attempts=%u early=%u config=%u,%u\n",
             (uint64_t)info[i]->lapic_id,slots[i].c3_mode,get(&slots[i].armed),get(&slots[i].done),get(&slots[i].deep_count),get(&slots[i].early),get(&slots[i].config_before),get(&slots[i].config_after));
+#ifdef SRVROS_AIR71_C3
+        if(attempt.seq) {
+            console_printf("air71-c3-last: v=1 seq=%u finish=%u begin=%u release=%u released=%u end=%u core=%u package=%u\n",
+                attempt.seq,(uint64_t)attempt.finish,attempt.begin,attempt.release,attempt.released,
+                attempt.end,attempt.core,attempt.package);
+            for(unsigned i=0;i<count;i++) {
+                struct slot *s=&slots[i];
+                /* Never reuse deltas from an earlier round. Read only after
+                 * terminal retirement and the matching done publication. */
+                bool valid=get(&s->state)==2 && !get(&s->fault) && get(&s->done)==attempt.seq &&
+                           get(&s->deep_count)==attempt.seq && get(&s->armed)==attempt.seq;
+                console_printf("air71-c3-wake: seq=%u id=%u done=%u begin=%u end=%u core=%u command=%u\n",
+                    attempt.seq,(uint64_t)info[i]->lapic_id,(uint64_t)valid,
+                    valid?get(&s->begin_tsc):0,valid?get(&s->end_tsc):0,
+                    valid?get(&s->c3_delta):0,valid?get(&s->wake_command):0);
+            }
+        }
+#endif
         for(unsigned n=0;n<coord_rounds;n++) {
             const struct coord_row *v=&coord_rows[n];
             console_printf("ap-c3-round: seq=%u us=%u tsc=%u core=%u package=%u p0=%u,%u,%u p1=%u,%u,%u p2=%u,%u,%u\n",

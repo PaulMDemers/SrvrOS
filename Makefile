@@ -5139,7 +5139,10 @@ build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_D
 build/air71-ap/srvros.elf: $(AIR71_AP_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) $(AIR71_AP_OBJ) $(AP_PROBE_BASE) -o $@
 
-AIR71_C3_OBJ := $(filter-out build/ap-probe/probe.o build/ap-probe/power.o,$(AP_PROBE_OBJ)) build/air71-c3/probe.o build/air71-c3/power.o
+AIR71_C3_OBJ := $(filter-out build/ap-probe/entry.o build/ap-probe/probe.o build/ap-probe/power.o,$(AP_PROBE_OBJ)) build/air71-c3/probe.o build/air71-c3/power.o build/air71-c3/entry.o
+build/air71-c3/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_C3 -c $< -o $@
 build/air71-c3/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -mno-sse -mno-sse2 -c $< -o $@

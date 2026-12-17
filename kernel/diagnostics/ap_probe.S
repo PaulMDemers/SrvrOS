@@ -129,12 +129,22 @@ ap_probe_entry:
     mov $16, %eax
     xor %ecx, %ecx
     mwait
+#ifdef SRVROS_AIR71_C3
+    /* Observe the mailbox before counter reads. Keep the original later
+     * check for the protocol decision. Neither read changes the command. */
+    mov 0(%r12), %rsi
+#endif
     read_msr 0x3fc,%r11
     read_msr 0x10,%r8
     cmp %r9, %r8
     jbe .counter_fault
     cmp %r10, %r11
     jb .counter_fault
+#ifdef SRVROS_AIR71_C3
+    mov %r9, 248(%r12)
+    mov %r8, 256(%r12)
+    mov %rsi, 264(%r12)
+#endif
     sub %r9, %r8
     sub %r10, %r11
     cmp %r8, %r11

@@ -767,7 +767,11 @@ def collect(run_dir, archive):
                 cpu["idle_prerequisites"]["scope"] = "CPU0 C1/C3 trial. No AP startup, IPI or power-policy writes."
             complete = complete and cpu["air71_mwait"] is not None and cpu["air71_mwait"]["passed"]
         if run["profile"] == f"ram-usb-v1-ap-c3-laptop-probe-{volume}":
-            from hardware_ap_c3 import air71_c3_result
+            from hardware_ap_c3 import air71_c3_result, air71_last_attempt
+            if "air71-c3-last:" in run.get("expected_receipts", []):
+                trace = air71_last_attempt(data.get("exit.log", b"").decode("utf-8", "replace"))
+                cpu["last_attempt"] = trace
+                complete = complete and trace is not None and not trace["fault"]
             cpu["coordinated_c3"] = air71_c3_result(data.get("exit.log", b"").decode("utf-8", "replace"))
             complete = complete and cpu["coordinated_c3"] is not None
             if cpu.get("idle_prerequisites"):

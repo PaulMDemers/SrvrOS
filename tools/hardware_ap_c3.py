@@ -93,3 +93,76 @@ def air71_c3_result(text):
         return result
     except (ValueError, KeyError, OverflowError):
         return None
+
+
+def air71_last_attempt(text):
+    """Diagnostic evidence only. Never substitute this for a completed round."""
+    def rows(prefix, pattern, count):
+        lines = [line for line in text.splitlines() if line.startswith(prefix)]
+        if len(lines) != count:
+            raise ValueError
+        for line in lines:
+            match = re.fullmatch(prefix + " " + pattern, line)
+            if not match:
+                raise ValueError
+            values = tuple(map(int, match.groups()))
+            if max(values) >= 2**64:
+                raise ValueError
+            yield values
+
+    def measure(begin, end, ticks):
+        if not 0 < begin < end or ticks > end - begin:
+            raise ValueError
+        return dict(tsc=end-begin, c3=ticks, basis_points=ticks*10000//(end-begin))
+
+    try:
+        owner = _parse_owner(text, 0x306d4)
+        if not owner or owner['mode'] != 'native':
+            return None
+        (rounds, fault), = rows('ap-c3:', r'v=1 mode=native epoch=[1-9]\d* rounds=(\d+) fault=(\d+) config=1032 limit_us=20000 completed=(?:yes|NO) retained=yes', 1)
+        (seq, finish, begin, release, released, end, core, package), = rows(
+            'air71-c3-last:', r'v=1 seq=(\d+) finish=([01]) begin=(\d+) release=(\d+) released=(\d+) end=(\d+) core=(\d+) package=(\d+)', 1)
+        if not (1 <= seq <= 32 and begin < release <= released <= end):
+            return None
+        if (fault and seq != rounds+1) or (not fault and (rounds != 32 or seq != 32 or not finish)):
+            return None
+        peers = {}
+        for cpu, armed, done, attempts, early, before, after in rows(
+                'ap-c3-peer:', r'id=([123]) mode=1 armed=(\d+) done=(\d+) attempts=(\d+) early=(\d+) config=(\d+),(\d+)', 3):
+            if cpu in peers or not done <= attempts <= armed <= seq or early not in (0, seq):
+                return None
+            if done == seq and (before != 1032 or after != 1032):
+                return None
+            peers[cpu] = (done, early)
+        wake = {}
+        for n, cpu, valid, start, stop, delta, command in rows(
+                'air71-c3-wake:', r'seq=(\d+) id=([123]) done=([01]) begin=(\d+) end=(\d+) core=(\d+) command=(\d+)', 3):
+            done, early = peers[cpu]
+            if n != seq or cpu in wake or valid != (done == seq):
+                return None
+            if not valid:
+                if start or stop or delta or command or early or not fault:
+                    return None
+                wake[cpu] = None
+                continue
+            commands = {256+seq:'armed', 512+seq:'resume', 2**64-1:'stop'}
+            if command not in commands or (early and (not fault or command != 256+seq)):
+                return None
+            if (command == 512+seq and not finish) or (command == 2**64-1 and not fault):
+                return None
+            wake[cpu] = dict(measure(start, stop, delta), early=bool(early),
+                             command=commands[command], begin=start, end=stop,
+                             end_minus_release_tsc=stop-release)
+        # The second physical core has two possible observers. Use a single
+        # complete bracket, preferring ID 2. Never combine different windows.
+        other = next((i for i in (2, 3) if wake[i]), None)
+        cores = {"0":measure(begin, end, core)}
+        if other:
+            cores[str(other)] = wake[other]
+        return dict(seq=seq, accepted_rounds=rounds, fault=fault, finish=bool(finish),
+                    begin=begin, release=release, released=released, end=end,
+                    core_by_apic=cores, package=measure(begin, end, package),
+                    peers={str(k):v for k,v in wake.items()},
+                    scope="Last attempt only. BSP spans dispatch through release. Peer clocks may differ.")
+    except (KeyError, ValueError, OverflowError):
+        return None
