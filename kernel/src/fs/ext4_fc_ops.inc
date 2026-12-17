@@ -138,7 +138,7 @@ static bool fc_prepare(struct volume *v,struct fc_plan *plan,struct fc_file *p,u
         bool dir=mode==VFS_MODE_IFDIR;
         struct group *g=v->group+index/v->ipg;
         if((!dir && mode!=VFS_MODE_IFREG) || !g->unused || bit(g->inodes,k)) return false;
-        if(dir && (le32(snap+4)!=v->unit || p->ranges)) return false;
+        if(dir && p->ranges) return false;
         g->inodes[k/8]|=1u<<(k%8);g->unused--;v->unused--;g->changed=true;
         if(dir) g->dirs++;
         f=new_map(v,dir?1:0,dir);
@@ -155,11 +155,12 @@ static bool fc_prepare(struct volume *v,struct fc_plan *plan,struct fc_file *p,u
         p->inode=f;
         if(snap) {
             if((le16(raw)&0170000)!=(le16(snap)&0170000) || le32(raw+100)!=le32(snap+100) ||
-               le32(raw+32)!=le32(snap+32) || (!p->ranges && le32(raw+4)!=le32(snap+4))) return false;
+               le32(raw+32)!=le32(snap+32) ||
+               (!f->directory && !p->ranges && le32(raw+4)!=le32(snap+4))) return false;
             for(unsigned i=0;i<len;i++)
                 if(i<4 || (i>=8 && i<20) || (i>=24 && i<26) || (i>=36 && i<40) ||
                    (i>=120 && i<124) || (i>=132 && i<156)) raw[i]=snap[i];
-            put32(raw+4,le32(snap+4));
+            if(!f->directory) put32(raw+4,le32(snap+4));
         }
     }
     if(p->ranges || p->fresh) {
@@ -176,7 +177,9 @@ static bool fc_prepare(struct volume *v,struct fc_plan *plan,struct fc_file *p,u
 
 static bool fc_mkdir(struct volume *v,struct fc_file *p,uint8_t *buf) {
     struct inode *f=p->inode;
-    if(!reserve_blocks(v,f->map,1)) return false;
+    if(v->mapped>=MAP_LIMIT || v->dir_bytes>DIRECTORY_LIMIT-v->unit ||
+       !reserve_blocks(v,f->map,1)) return false;
+    v->mapped++;v->dir_bytes+=v->unit;
     f->count=1;f->size=v->unit;
     zero(buf,v->unit);
     record(v,buf,12,".",f->number,true);
@@ -185,9 +188,57 @@ static bool fc_mkdir(struct volume *v,struct fc_file *p,uint8_t *buf) {
     if(!store_block(v,f->map[0],buf)) return false;
     zero(buf,v->isize);
     for(unsigned i=0;i<p->snapshot->len-4;i++) buf[i]=p->snapshot->data[i+4];
-    put32(buf+28,v->unit/512);put16(buf+26,2);
+    put32(buf+4,v->unit);put32(buf+28,v->unit/512);put16(buf+26,2);
     return ext4_encode(v,f,buf) && save_inode(v,f,buf);
 }
+
+/* The walk and the plan own the original inodes. Keep a separate map
+ * across repeated insertions, including into a just-created directory.
+ * Only the final extent tree may have pages in the promoted journal. */
+struct fc_dir {
+    struct fc_dir *next;
+    struct inode *original,*grown;
+    unsigned capacity;
+};
+static struct fc_dir *fc_directory(struct volume *v,unsigned ino) {
+    for(struct fc_dir *d=v->fc_dirs;d;d=d->next)
+        if(d->original->number==ino) return d;
+    return NULL;
+}
+static struct inode *fc_grow(struct volume *v,struct inode *old,unsigned add) {
+    if(add>MAP_LIMIT-v->mapped || add*v->unit>DIRECTORY_LIMIT-v->dir_bytes) return NULL;
+    struct fc_dir *d=fc_directory(v,old->number);
+    if(!d) {
+        d=kcalloc(1,sizeof(*d));
+        if(!d) return NULL;
+        d->original=old;d->next=v->fc_dirs;v->fc_dirs=d;
+    }
+    unsigned count=old->count+add;
+    if(count>d->capacity) {
+        unsigned capacity=count*2;
+        if(capacity>DIRECTORY_LIMIT/v->unit) capacity=DIRECTORY_LIMIT/v->unit;
+        struct inode *f=new_map(v,capacity,true);
+        if(!f) return NULL;
+        *f=*old;f->indirect=0;f->aux_limit=0;
+        for(unsigned i=0;i<old->count;i++) f->map[i]=old->map[i];
+        kfree(d->grown);d->grown=f;d->capacity=capacity;
+    }
+    struct inode *f=d->grown;
+    if(!reserve_blocks(v,f->map+f->count,add)) return NULL;
+    f->count=count;f->size=count*v->unit;
+    v->mapped+=add;v->dir_bytes+=add*v->unit;
+    return f;
+}
+static bool fc_save_dir(struct volume *v,struct fc_dir *d,uint8_t *buf) {
+    struct inode *f=d->grown,*old=d->original;
+    ext4_layout(v,f,&f->indirect);
+    if(!meta_read(v,inode_pos(v,f->number),buf,v->isize) ||
+       !reserve_blocks(v,f->map+f->count,f->indirect) || !ext4_encode(v,f,buf)) return false;
+    put32(buf+4,f->size);
+    put32(buf+28,(f->count+f->indirect)*(v->unit/512));
+    return save_inode(v,f,buf) && free_blocks(v,old->map+old->count,old->indirect);
+}
+
 static bool fc_name(struct volume *v,struct fc_plan *plan,struct fc_record *r,uint8_t *buf) {
     unsigned parent=le32(r->data),ino=le32(r->data+4);
     struct fc_file *p=fc_find(plan,ino),*d=fc_find(plan,parent);
@@ -207,12 +258,15 @@ static bool fc_name(struct volume *v,struct fc_plan *plan,struct fc_record *r,ui
         if(!p->fresh || p->linked || (f->directory && !fc_mkdir(v,p,buf))) return false;
         p->linked=true;
     } else if((p->fresh && !p->linked) || (f->directory && !remove)) return false;
-    if(remove && (!f->links || (f->directory && (!empty_dir(v,f) || p->fresh)))) return false;
+    if(remove && !f->links) return false;
+    if(remove && f->directory && (p->fresh || fc_directory(v,ino) || !empty_dir(v,f))) return false;
     struct slot slot;
-    /* No direct payload writes, directory growth or HTree splits while
-     * assembling the recovery overlay. */
-    if(!locate(v,dir,name,remove?ino:0,buf,&slot) || !slot.block ||
+    struct fc_dir *map=fc_directory(v,parent);
+    if(map) dir=map->grown;
+    if(!locate(v,dir,name,remove?ino:0,buf,&slot) ||
        !edit_dir(v,dir,name,f,slot,remove?REMOVE:INSERT,buf)) return false;
+    map=fc_directory(v,parent);
+    if(map) map->original->links=map->grown->links;
     if(remove) f->links=f->directory?0:f->links-1;
     else if(!f->directory && ++f->links>65535) return false;
     return true;
@@ -221,6 +275,12 @@ static bool fc_finish(struct volume *v,struct fc_file *p,uint8_t *buf) {
     struct inode *f=p->inode;
     if(!meta_read(v,inode_pos(v,p->ino),buf,v->isize)) return false;
     if(p->snapshot && le16(p->snapshot->data+4+26)!=f->links) return false;
+    /* Directory snapshots may precede or follow the logged insertions.
+     * Never allocate from a size hint or import the snapshot's pointers. */
+    if(f->directory && p->snapshot) {
+        unsigned size=le32(p->snapshot->data+8);
+        if(size!=f->size && size!=le32(buf+4)) return false;
+    }
     if(!f->links) {
         if(p->fresh || p->ranges) return false;
         put32(buf+20,now());
@@ -243,6 +303,12 @@ static bool fc_apply(struct volume *v,struct fc_plan *plan,uint8_t *buf) {
         if(p->tree) ok=fc_encode(&base,p,buf);
     for(struct fc_record *r=plan->head;ok && r;r=r->next)
         if(r->tag>=FC_CREATE && r->tag<=FC_UNLINK) ok=fc_name(&base,plan,r,buf);
+    while(base.fc_dirs) {
+        struct fc_dir *d=base.fc_dirs;
+        base.fc_dirs=d->next;
+        if(ok) ok=fc_save_dir(&base,d,buf);
+        kfree(d->grown);kfree(d);
+    }
     for(struct fc_file *p=plan->files;ok && p;p=p->next) ok=fc_finish(&base,p,buf);
     if(ok) ok=save_groups(&base);
     base.log=NULL;base.journal=NULL;
