@@ -3158,3 +3158,38 @@ and interruptions. Average throughput alone cannot provide those bounds.
 No tear-free result is claimed. Native retirement, mapping changes and
 VT-d activation remain blocked. USB timing, SSD operation and the Wi-Fi
 fence remain unchanged.
+
+#### Automatic front-buffer timing trial
+
+Scope is the dedicated Pro automatic deskd build and host log analysis.
+After Help appears, reuse the allocated physical canvas and normal
+blit syscall to copy unchanged pixels. Trace the existing desktop wait
+and copy separately. Leave the kernel, boot arguments, USB timing, SSD
+pins, Wi-Fi fence and both native activation blocks unchanged.
+
+The automatic build runs six rounds of the four physical rectangle
+sequences from the scanline simulation. Each starts after an ordinary
+desktop wait, at least 350 ms after the preceding sample completes.
+There are no added sleeps or scanline reads. The 2× canvas must be
+1280 × 800 logical with a 2560-pixel physical stride, on the unfenced
+2560 × 1600 presentation path. This benchmarks uploads only. It excludes
+compositing and uses a repeated already-painted rectangle for the cursor.
+
+After verifying the normal cycle return, run the archived log check.
+
+```sh
+python3 tools/pro121_copy.py --release RELEASE COLLECTION/session-ID
+```
+
+All durations are microseconds except late ticks. Wait tracing separates
+blocked time from total and maximum ready-to-run delay. A wait without
+dispatch supplies no dispatch latency. The upload time includes syscall
+entry, staging, service checkpoints and return. Copy ready time overlaps
+that interval and the surrounding instrumentation. A subsequent MFENCE
+interval includes timestamp overhead. The adjacent clock-only interval
+shows the measurement floor. Zero is below resolution. Neither the CPU
+fence nor successful blit return timestamps write arrival at the display
+engine or visible panel completion. Do not subtract medians to infer a
+hardware latency. No sampled maximum authorizes a scheduling guarantee.
+Reject partial sequences, invalid scheduler traces and failed exits.
+Keep the existing presenter policy.

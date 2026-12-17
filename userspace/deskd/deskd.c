@@ -156,6 +156,9 @@ static void ui_log(const char *format,...) {
     ui_puts(text);
 }
 #define desk_log(...) ui_log(__VA_ARGS__)
+#ifdef SRVROS_PRO121_AUTO
+#include "pro121_copy.h"
+#endif
 /* Keep both observed durations together in one bounded console record. A saved
  * bootlog tail can retain close after the original ready row has rolled out. */
 static void life_cycle_log(unsigned cycle,uint64_t pid,uint64_t ready_elapsed,
@@ -3418,6 +3421,9 @@ int main(int argc,char **argv) {
     bool home_ready=false;
     uint64_t cycle_start=gpu_cycle?(uint64_t)srv_monotonic_us():0,cycle_ready=0;
     bool cycle_done=false;
+#ifdef SRVROS_PRO121_AUTO
+    struct copy_trial measurement={0};
+#endif
     while (!quit) {
         if(gpu_cycle) {
             uint64_t t=(uint64_t)srv_monotonic_us();
@@ -4880,6 +4886,10 @@ int main(int argc,char **argv) {
         if (failed || (smoke && (uint64_t)srv_ticks()-start>=200)) break;
         loop_trace_stamp(&loop_trace,LOOP_WAIT);
         struct loop_wait_record *wait=loop_trace.active?&loop_trace.current.wait:NULL;
+#ifdef SRVROS_PRO121_AUTO
+        if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
+           (wait || !copy_trial_begin(&measurement))) {failed=1;break;}
+#endif
         if(wait) {
             wait->begin=(uint64_t)srv_monotonic_us();
             if(srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&wait->scheduler))loop_trace.invalid++;
@@ -4925,6 +4935,12 @@ int main(int argc,char **argv) {
             wait->end=(uint64_t)srv_monotonic_us();
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
+#ifdef SRVROS_PRO121_AUTO
+        if(gpu_cycle && !copy_trial_end(&measurement,&canvas,info.width,info.height,fenced_present)) {
+            desk_log("pro121-copy: failed n=%u\n",measurement.count);
+            failed=1;break;
+        }
+#endif
     }
     if(event_trial) desk_log("pro121-events: ready=%llu timeouts=%llu errors=%llu ticks=%llu max_ticks=%llu\n",
         (unsigned long long)waits.ready,(unsigned long long)waits.timeouts,
