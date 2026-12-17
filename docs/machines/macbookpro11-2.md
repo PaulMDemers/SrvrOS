@@ -1425,6 +1425,37 @@ from operator observations. A shortened animation can restore early
 after seven seconds but fails full replay. The wake bound is eight
 seconds. Both RAM buffers remain pinned until reset.
 
+### Pro11,2 first native alternating motion
+
+Source `87a8bd345`, release `d5148810ee53422b`, run `retina-j4pp32ap`,
+session `000662ccfb0b56f0-00`. Four archived snapshots agree on all
+139 wake, binding and motion records. The panel edges were about
+16.67 ms apart. All 300 animation frames and the return to firmware
+latched in one refresh each, counter 3 → 304. No missed refreshes in
+the 299 intervals between animation frames. The firmware surface held
+for three more frames before reverse unbinding.
+
+All 302 checks of the three 5,303-page spans passed. Both complete
+table comparisons matched this boot's snapshot. An aperture run at
+index 16,385 differed from the previous boot, outside the two private
+slots. All 10,350 entries were restored and all 26 routing controls
+matched the off-screen trial. Forcewake elapsed 5,092,701 µs and
+released cleanly. All 31 mappings retired. All four engine fault
+words and FIFO debug were zero. The CPU checked 5,299,200 words at
+fill, launch, exit and clear. RAM stayed pinned until reset.
+
+The recurring xHCI slot 4 and 5 descriptor failures did not prevent
+capture. All 159 prior workspace files remained unchanged.
+exFAT clean, Ubuntu default, order 0000,0080, no pending one-shot.
+
+The operator reported smooth motion overall with a possible slight
+tear in the first fraction of a second. The first 24 flips showed
+no cadence anomaly. Frame counters cannot exclude a visible split
+within a refresh. Startup visual acceptance remains open. A follow-up
+should separate the switch from firmware, the first switch between
+identical stationary private images and the onset of motion. Record
+the scanline around the initial flips. No desktop workload ran.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
