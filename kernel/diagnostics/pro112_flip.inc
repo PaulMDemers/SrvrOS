@@ -52,13 +52,13 @@ static bool fp112_coverage(struct hsw_wake_result *r,const struct hsw_wake_io *i
 static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
     if (n>=2 || !fp112_coverage(r,io,n)) return false;
     uint32_t from=n ? FP112_PRIVATE : 0, to=n ? 0 : FP112_PRIVATE;
-    uint32_t first=load(FP112_FRAME),previous=first,hold=n ? 3 : 60;
-    if ((n && first<fp112.last[n-1]) || first>=UINT32_MAX-100) return false;
+    uint32_t first=load(FP112_FRAME),previous=first,hold=n ? 3 : 300;
+    if ((n && first<fp112.last[n-1]) || first>=UINT32_MAX-hold-40) return false;
     fp112.first[n]=first;
     fp112.arms++;
     fp112_store(to);
     if (load(FP112_SURF)!=to) return false;
-    for (unsigned poll=0;poll<16000;poll++) {
+    for (unsigned poll=0;poll<HSW_HELD_US/100;poll++) {
         if (!fp112_pause() || !hsw_wake_held(r,io) || !fp112_page()) return false;
         uint32_t live=load(FP112_LIVE),delta=load(FP112_COUNT)-fp112.count[n];
         uint32_t frame=load(FP112_FRAME);
@@ -89,7 +89,7 @@ static bool fp112_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
            fp112_coverage(r,io,2);
 }
 static void fp112_report(void) {
-    console_printf("pro112-flip: v=1 arms=%u latches=%u spans=%u pages=5303 count0=%u count1=%u count2=%u first0=%u latch0=%u last0=%u first1=%u latch1=%u last1=%u\n",
+    console_printf("pro112-flip: v=2 arms=%u latches=%u spans=%u pages=5303 count0=%u count1=%u count2=%u first0=%u latch0=%u last0=%u first1=%u latch1=%u last1=%u\n",
         (uint64_t)fp112.arms,(uint64_t)fp112.latches,(uint64_t)fp112.spans,
         (uint64_t)fp112.count[0],(uint64_t)fp112.count[1],(uint64_t)fp112.count[2],
         (uint64_t)fp112.first[0],(uint64_t)fp112.latch[0],(uint64_t)fp112.last[0],

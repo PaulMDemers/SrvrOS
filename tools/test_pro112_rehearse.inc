@@ -89,7 +89,7 @@ static void wake_test112(void) {
         writes=posts=0;
 #ifdef SRVROS_PRO112_FLIP
         memset(&fp112,0,sizeof(fp112));
-        test_frame=fail==FRAME_WRAP ? UINT32_MAX-1 : 100;
+        test_frame=fail==FRAME_WRAP ? UINT32_MAX-200 : 100;
         test_count=fail==COUNT_WRAP ? UINT32_MAX-1 : 5;
         test_surf=test_live=ticks=0;
         plane_rw=false;
@@ -102,7 +102,7 @@ static void wake_test112(void) {
         if (fail==RH_OK) {
 #ifdef SRVROS_PRO112_FLIP
             assert(fp112.arms==2 && fp112.latches==2 && fp112.spans==3 && test_count==7 && !plane_rw);
-            assert(fp112.last[0]-fp112.latch[0]==60 && fp112.last[1]-fp112.latch[1]==3);
+            assert(fp112.last[0]-fp112.latch[0]==300 && fp112.last[1]-fp112.latch[1]==3);
 #endif
             assert(rh112.done && rh112.tables==2 && rh112.checks==3 && posts==2 && writes==2*LIVE);
             assert(disables==1 && requests==2 && !memcmp(live_table,entries112,sizeof(live_table)));

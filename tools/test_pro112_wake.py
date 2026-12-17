@@ -95,6 +95,14 @@ class Wake(unittest.TestCase):
                     .replace('mapped=19 retired=19', 'mapped=25 retired=25').replace('end=500', 'end=1090000'))
             flags = dict(park=True, rehearse=True, flip=True)
             self.assertEqual(observation(flip, flip, **flags)['flip']['held_frames'], [60, 3])
+            solid = flip.replace(visible, visible.replace('v=1','v=2').replace(
+                'last0=161 first1=162 latch1=163 last1=166', 'last0=401 first1=402 latch1=403 last1=406')
+                ).replace('end=1090000', 'end=5100000')
+            self.assertEqual(observation(solid, solid, **flags)['flip']['held_frames'], [300, 3])
+            for bad in (solid.replace('last0=401','last0=400'), solid.replace('end=5100000','end=6100000'),
+                        flip.replace('pro112-flip: v=1','pro112-flip: v=2'), flip.replace('end=1090000','end=5100000')):
+                with self.assertRaises(ValueError):
+                    observation(bad, bad, **flags)
             for a, b in [('arms=2', 'arms=3'), ('latches=2', 'latches=1'), ('pages=5303', 'pages=5302'),
                          ('count2=7', 'count2=8'), ('latch0=101', 'latch0=105'), ('last0=161', 'last0=160'),
                          ('last1=166', 'last1=165'), ('plane_writes=2', 'plane_writes=0'), (visible, '')]:

@@ -59,14 +59,16 @@ def park_result(row):
 
 def flip_result(row):
     fields = ('count0', 'count1', 'count2', 'first0', 'latch0', 'last0', 'first1', 'latch1', 'last1')
-    m = re.fullmatch('pro112-flip: v=1 arms=2 latches=2 spans=3 pages=5303 ' +
+    m = re.fullmatch('pro112-flip: v=([12]) arms=2 latches=2 spans=3 pages=5303 ' +
                      ' '.join(k+r'=(\d+)' for k in fields), row)
     require(m, 'flip or prefetch coverage')
-    c, d, e, a, b, f, g, h, j = map(int, m.groups())
+    version, c, d, e, a, b, f, g, h, j = map(int, m.groups())
     require(c < 0xffffffff-2 and (d, e) == (c+1, c+2), 'flip counters')
-    require(a <= f <= g < 0xffffffff-100 and 1 <= b-a <= 4 and 60 <= f-b and f-a <= 66 and
+    hold = 300 if version == 2 else 60
+    require(a < 0xffffffff-hold-40 and a <= f <= g < 0xffffffff-(43 if version == 2 else 100)
+            and 1 <= b-a <= 4 and hold <= f-b and f-a <= hold+6 and
             1 <= h-g <= 4 and 3 <= j-h and j-g <= 9, 'latch or hold')
-    return dict(counts=[c, d, e], latch_frames=[b-a, h-g], held_frames=[f-b, j-h],
+    return dict(version=version, counts=[c, d, e], latch_frames=[b-a, h-g], held_frames=[f-b, j-h],
                 coverage_pages=5303, restored=True)
 
 
@@ -114,7 +116,10 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False):
                      rows[1])
     require(m, 'wake state')
     start, end, on, off, req, ack, held, ready, thread, last, clear = (int(x, 0) for x in m.groups())
-    require(0 < start < end <= start+(1505000 if flip else 205000 if rehearse else 15000) and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')
+    budget = 205000 if rehearse else 15000
+    if flip:
+        budget = 6005000 if display['version'] == 2 else 1505000
+    require(0 < start < end <= start+budget and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')
     require(req <= 1 and ack <= 1 and (on > 1 or req == ack == 1) and held == ready == 1 and
             thread < 0xffffffff and not thread & 7 and last == clear == 0, 'request or release')
     phases = []

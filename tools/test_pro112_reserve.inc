@@ -135,6 +135,8 @@ static void test_display_reservation(void) {
         uint32_t pixel=(uint32_t)(data[off/2]>>(32*(off%2)));
         assert(pixel==(x>=2880 ? 0 : card_pixel112(x,y)));
     }
+    for (unsigned y=112;y<548;y++)
+        for (unsigned x=112;x<2768;x++) assert(card_pixel112(x,y)==0x071629);
     assert(card_pixel112(2879,1799)==0xffffff && card_pixel112(180,1180)==0xff414b);
 #endif
     assert(!pro112_pin_flush(base,desktop_ticket.generation+1));

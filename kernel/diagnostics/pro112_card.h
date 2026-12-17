@@ -23,7 +23,8 @@ static inline uint32_t card_pixel112(unsigned x,unsigned y) {
         if (col%6<5 && (glyphs[col/6][row]&(16u>>(col%6)))) return 0xffffff;
     }
     if (x>=180 && x<2700 && y>=1180 && y<1400) return bars[(x-180)/420];
-    return x%120<2 || y%120<2 ? 0x17344a : 0x071629;
+    /* A visible grid in this field is unexpected. */
+    return 0x071629;
 }
 static inline uint64_t card_word112(unsigned i) {
     unsigned tile=i/512, x=(tile%CARD_COLS)*128+(i%64)*2;
