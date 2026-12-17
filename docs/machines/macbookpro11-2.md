@@ -1730,6 +1730,40 @@ Retain and halt on uncertain hardware. Test the client in RAM in both VM
 modes and inject failures in host fixtures. No system services, indefinite
 lease, ordinary boot changes or companion pin changes.
 
+### December 17 · live drag with button held at exit
+
+Release `c9dd7a398fd5c708` from `12404f399`, session
+`session-000662db59c63626-00`. The host fixtures exercised early
+exit, frame refusal, lost token and uncertain latch. Both exact-image
+VM cases passed with 24 moves, a release and 128 unchanged frames.
+Earlier testing caught a rejection of unchanged frames after both slots
+were initialized. A stale client marker was corrected and a split serial
+focus message required an unchanged rerun.
+
+Native deskd submitted 180 frames through 360 service checkpoints.
+The window moved 102 times from frame 19 through 179. The operator
+missed the release cue issued on frame 30. The button remained down
+at exit. This exercised automatic handback during a drag. A normal
+drop and visual assessment remain open.
+
+The first frame held for 53 refresh intervals during the input wait.
+All subsequent intervals, including firmware return, took one refresh.
+All 181 latch waits were one refresh. There were 53 gaps over 25 ms
+between window movements while held, including frames without motion.
+The 48 consecutive movement intervals peaked at 16.719 ms. These
+measure different events from presentation cadence.
+
+Both mirrors matched scanout memory, the client was reaped and
+staging and mirrors were freed. Firmware held for three more refreshes.
+All 10,350 GGTT entries were restored, the two table comparisons
+passed and both scanout buffers were cleared and pinned until reset.
+The blitter stayed disabled until reset. All 26 route controls matched
+the queued trial. Four snapshots agreed, exit verified and all 181 prior
+files were unchanged. Ubuntu was first (0000,0080), neither one-shot
+was set and exFAT was clean (51 directories, 188 files).
+
+Repeat on the same image to check drag release and visual behavior.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
