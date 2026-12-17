@@ -3062,3 +3062,13 @@ Even with all other prerequisites supplied synthetically, the running
 SSD alone blocks the proposed two-context root. Keep the Wi-Fi fence,
 SSD reservations and existing USB timing. No native retirement or
 translation change. The simulation required no new boot.
+
+#### SSD continuity simulation
+
+The [running SSD model](macbookpro12-1-vtd.md#running-ssd-continuity-model)
+kept the inherited root on the archived evidence. A two-page synthetic
+domain covered frozen submissions only under explicit continuity and
+ownership assumptions. A second synthetic image needed seven pages for
+two prepared commands. Both preserved the exact USB and audio mappings,
+excluded Wi-Fi and retained all SSD pages. No hardware trial or native
+retirement was authorized by this result.

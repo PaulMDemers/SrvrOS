@@ -31,14 +31,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def build_fixture():
+def build_images(*profiles):
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / 'fixture'
         subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Ikernel/include',
                         'tools/pro121_vtd_fixture.c', 'kernel/diagnostics/intel_peer_dma_tables.c',
                         '-o', exe], cwd=root, check=True, timeout=60)
-        return subprocess.check_output([exe], timeout=10)
+        return {mode: subprocess.check_output([exe, mode] if mode else [exe], timeout=10)
+                for mode in profiles}
+
+
+def build_fixture():
+    return build_images('')['']
 
 
 def allocations():
@@ -86,7 +91,7 @@ def exercise_pages(image):
     return dict(leases=len(tables), rejected_early_reuse=len(tables)*(len(PageLease.sequence)-1))
 
 
-def decode(image):
+def decode(image, *, ssd_pages=None):
     """Audit every reachable entry, including absent context slots and sparse holes."""
     require(0 < len(image) <= 64 * PAGE and len(image) % PAGE == 0, 'bad arena size')
     visited = set()
@@ -113,19 +118,32 @@ def decode(image):
                 require(entry & ~3 == va and entry & 3, 'remap or invalid leaf flags')
                 leaves[rid, va] = entry & 3
 
-    # Both allowed RIDs are on bus zero. No other bus may have any context.
-    root = page(ARENA)
-    require(root[0] & 4095 == 1 and not any(root[1:]), 'unexpected root entry')
-    context = page(root[0] - 1)
     domains = {rid: domain for rid, domain, _, _ in POOLS.values()}
-    for rid in range(256):
-        lo, hi = context[2*rid:2*rid+2]
-        if rid not in domains:
-            require(not (lo or hi), 'unexpected requester context')
-            continue
-        require(hi == (domains[rid] << 8 | 2), 'wrong domain or walk width')
-        branch(lo, 39, 0, rid)
     expected = dict(allocations())
+    if ssd_pages is not None:
+        require(bool(ssd_pages), 'empty SSD context')
+        domains[0x400] = 3
+        for address, access in ssd_pages.items():
+            require(access in (1, 2, 3) and not address % PAGE and
+                    0x3100000 <= address < 0x310d000, 'outside synthetic SSD pool')
+            expected[0x400, address] = access
+    root = page(ARENA)
+    buses = {rid >> 8 for rid in domains}
+    for bus in range(256):
+        ptr, upper = root[2*bus:2*bus+2]
+        if bus not in buses:
+            require(not (ptr or upper), 'unexpected root entry')
+            continue
+        require(ptr & 4095 == 1 and not upper, 'invalid root entry')
+        context = page(ptr - 1)
+        for devfn in range(256):
+            rid = bus << 8 | devfn
+            lo, hi = context[2*devfn:2*devfn+2]
+            if rid not in domains:
+                require(not (lo or hi), 'unexpected requester context')
+                continue
+            require(hi == (domains[rid] << 8 | 2), 'wrong domain or walk width')
+            branch(lo, 39, 0, rid)
     require(leaves == expected, 'unexpected DMA page or permission')
     require(len(visited)*PAGE == len(image), 'orphan table page')
     return leaves, len(visited)
@@ -253,6 +271,10 @@ def simulate(folder, release):
                 shared_unit=dma['unit'], graphics_preserved_separately=GPU,
                 policies=policies, synthetic_tables=walk(image), synthetic_tests=scenarios(image, policies),
                 ssd_pinned_pages=dma['ssd']['pinned_pages'],
+                ssd_observation=dict(pinned_pages=dma['ssd']['pinned_pages'],
+                                     extent_bytes=[dma['ssd'][k]['bytes'] for k in ('command_list', 'received_fis')],
+                                     issued_or_active=[s['issued_or_active'] for s in ahci],
+                                     engines_running=True, ownership_verified=dma['ssd']['ownership_verified']),
                 running_ssd_has_no_candidate_context=True, wifi_context=False,
                 native_transition_allowed=False, native_retirement_allowed=False)
 

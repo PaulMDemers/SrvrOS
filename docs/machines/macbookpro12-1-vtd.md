@@ -411,3 +411,72 @@ PYTHONPATH=tools python3 -m unittest test_pro121_vtd test_pro121_exclusion test_
 python3 tools/pro121_vtd.py --release 872795e8fe96eea4 \
   COLLECTION/session-000662cf298639b0-00
 ```
+
+## Running SSD continuity model
+
+The [host rehearsal](../../tools/pro121_ssd.py) reuses the complete PCI
+audit and keeps the inherited state on the captured evidence. Session
+`000662cf298639b0-00` has two pinned pages containing a 1024-byte
+command list and a 256-byte received FIS area. Both engines were running
+and neither sample showed an issued or active slot. The remaining 6912
+bytes across the pages have no independent ownership proof. A reservation
+prevents reuse by the allocator. It cannot prove that firmware never uses
+the padding, submits commands or changes the addresses.
+
+### Synthetic alternatives
+
+The host C fixture produces two additional, unpublished images. Each
+adds one context on bus 4 for 04:00.0 in domain 3. The independent
+walker checks all root and context slots, every branch and every leaf.
+It requires the exact USB and speaker audio mappings from the original
+simulation. Graphics, Wi-Fi, peer functions and all other source IDs
+have no context in these images. The simulator never uses observed
+physical addresses as inputs to the encoder.
+
+| Synthetic profile | SSD pages | Total leaves | Assumed device access |
+|---|---:|---:|---|
+| Frozen submissions | 2 | 248 | Command list read/write for headers and byte counts, received FIS write only |
+| Two prepared commands | 7 | 253 | Same two pages plus two read-only command tables, two device-writable disk-read pages and one device-readable disk-write page |
+
+The second profile derives the additional pages from two invented
+command slots and their physical region descriptors. A 1024-byte transfer
+begins 512 bytes before a page boundary. One missing page, an unexpected
+leaf, changed permission, shared page, bad extent or wrong requester
+invalidates the image. The two commands remain unissued. The five extra
+pages illustrate one counterexample to a two-page guarantee. They are
+neither a measured requirement nor an upper bound on inherited SSD DMA.
+
+### Transition and failure handling
+
+All non-SSD holds are hypothetical for these traces. At each of the
+twelve model checkpoints require the same epoch, exact descriptors and
+addresses, continuous whole-page ownership, stable routing, both engines
+running, submission and firmware exclusion, no active commands, prior
+command drain and uninterrupted address translation. No operation stops
+or resets the SSD. A changed descriptor within the same page fails even
+when the page set is identical.
+
+For an asynchronous status write, model the inherited identity path
+before root selection, either path from selection through translation
+acknowledgement, and the candidate path afterward. This window is an
+assumption for fault injection. It does not establish hardware ordering.
+Each possible issue point is paired with every remaining completion
+point, including the same checkpoint. All 117 pairs per profile retained
+the same pinned destination. Later completion remains possible, so even
+a successful synthetic trace grants no reclamation.
+
+Seventeen injected faults at each checkpoint in each profile gave 102
+refusals before selection and 306 cases retaining both roots from the
+first potentially visible change onward. No SSD pages were released.
+A real transition still lacks evidence for continuous firmware exclusion,
+complete buffer ownership, prior command drain and gap-free FIS delivery.
+Keep the inherited root, Wi-Fi fence and native retirement block.
+
+Run from SrvrOS with the archived session folder. Only the host fixture
+and archived logs are used.
+
+```sh
+PYTHONPATH=tools python3 -m unittest test_pro121_ssd test_pro121_vtd test_pro121_exclusion test_bcm43602_inventory
+python3 tools/pro121_ssd.py --release 872795e8fe96eea4 \
+  COLLECTION/session-000662cf298639b0-00
+```
