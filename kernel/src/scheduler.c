@@ -1821,6 +1821,7 @@ static void preidle_predict(void) {
     p->phase=PRE_FIRST;
     /* Only the diagnostic samples entry time, once per candidate. */
     p->entry_us=timer_monotonic_us();
+    air71_plan(&p->plan,&air71_program,p->start_us,p->entry_us);
 }
 #endif
 static void idle_step(void) {

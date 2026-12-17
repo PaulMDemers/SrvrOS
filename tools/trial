@@ -730,6 +730,10 @@ def collect(run_dir, archive):
             from hardware_cpu_load import air71_preidle_result
             cpu["preidle"] = air71_preidle_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
             complete = complete and cpu["preidle"] is not None and cpu["preidle"]["timed_comparison"]
+        if "cpu-program:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_plan_result
+            cpu["plan"] = air71_plan_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["plan"] is not None and cpu["plan"]["passed"]
         report["air71_cpu"] = cpu
         complete = complete and cpu["baseline_complete"]
     return report, data, complete

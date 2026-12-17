@@ -25,6 +25,9 @@ static void wake_report(unsigned index) {
     const struct wait_counts *w=&wake_samples[index].waits;
     const struct forecast_counts *f=&wake_samples[index].forecast;
     const struct preidle_counts *p=&wake_samples[index].preidle;
+    const struct timer_plan *plan=&p->plan;
+    console_printf("cpu-plan: v=1 i=%u counts=%u,%u,%u,%u,%u,%u\n",
+        (uint64_t)index,plan->accepted,plan->fallback,plan->checked,plan->unsafe,plan->min_margin,plan->max_margin);
     console_printf("cpu-preidle: v=1 i=%u counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
         (uint64_t)index,p->issued,p->clear,p->reentered,p->matched,p->interrupted,p->switched,
         p->busy,p->changed,p->wrong_tick,p->timed,p->span_error,p->max_error,p->remaining_sum,
@@ -200,12 +203,17 @@ static bool capture_start(bool mwait,bool deep) {
 #ifdef SRVROS_AIR71_CPU_WAKE
     air71_wakes=(struct wake_counts){0};
     air71_wakes.hub.start_us=capture_last;
+    air71_program.periodic=air71_program.periodic && timer_idle_wakeup_ready();
     air71_counting=idle_auditing && !mwait;
 #endif
     capturing=true;unlock(f);return true;
 }
 #ifdef SRVROS_AIR71_CPU_WAKE
 static void report_inventory(void) {
+    const struct timer_probe *t=&air71_program;
+    console_printf("cpu-program: v=1 lead_us=200 budget_us=50 counts=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        t->period,t->refused,t->writes,t->expired,t->cost_sum,t->cost_max,t->min_lead,t->max_lead,
+        t->fault,(uint64_t)t->periodic,(uint64_t)timer_idle_wakeup_ready());
     console_printf("cpu-inventory: v=1 valid=%u enabled_mask=%u disabled_slots=%u managed=1 mp_request=0 other_states=unknown\n",
         (uint64_t)air71_inventory.valid,(uint64_t)air71_inventory.enabled,(uint64_t)air71_inventory.disabled);
 }

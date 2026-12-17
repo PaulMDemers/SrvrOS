@@ -89,7 +89,70 @@ bool lapic_s3_restore_routing(uint32_t task_priority, uint32_t lint0, uint32_t l
         priority == task_priority && l0 == lint0 && l1 == lint1;
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../../air71_timer.h"
+struct timer_probe air71_program;
+
+/* Calibration already selected masked one-shot mode. Do not touch LVT,
+ * the divider, routing or EOI. No HLT or dependency on IRQ delivery here. */
+static bool masked_config(void) {
+    return lapic[LAPIC_LVT_TIMER_OFFSET/4]==(LAPIC_TIMER_MASKED|32) &&
+           lapic[LAPIC_TIMER_DIVIDE_OFFSET/4]==3;
+}
+
+static void masked_deadlines(uint32_t period) {
+    struct timer_probe *t=&air71_program;
+    t->period=period;
+    if (!masked_config() || !timer_reference_ready()) { t->fault=1; return; }
+    /* Both expired and too-close requests must refuse before any write. */
+    uint64_t now=timer_monotonic_us();
+    t->refused+=!air71_count(period,now,now);
+    t->refused+=!air71_count(period,now+AIR71_MIN_US-1,now);
+    if (t->refused!=2) { t->fault=2; return; }
+    for (unsigned i=0;i<AIR71_TRIES;i++) {
+        uint64_t start=timer_monotonic_us(),target=start+20000;
+        /* Vary the time already spent in this interval. */
+        if (!timer_delay_us(25u<<i) || !masked_config()) { t->fault=3; break; }
+        uint64_t before=timer_monotonic_us();
+        uint32_t count=air71_count(period,target,before);
+        if (before<start || !count) { t->fault=4; break; }
+        lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4]=count;
+        t->writes++;
+        uint32_t initial=lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4];
+        uint32_t current=lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4];
+        uint64_t after=timer_monotonic_us();
+        if (initial!=count || !current || current>count || !masked_config()) { t->fault=5; break; }
+        if (after<before) { t->fault=6; break; }
+        uint64_t cost=after-before;
+        t->cost_sum+=cost;
+        if (cost>t->cost_max) t->cost_max=cost;
+        if (cost>AIR71_COST_LIMIT_US) { t->fault=7; break; }
+        /* Independent iteration limit if the PM reference stops. */
+        uint64_t end=after;
+        for (unsigned spin=0;spin<1000000 && current;spin++) {
+            current=lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4];
+            end=timer_monotonic_us();
+            if (end<after || end>=target || current>count) break;
+            __asm__ volatile("pause");
+        }
+        if (current || end<after || end>=target) { t->fault=8; break; }
+        uint64_t lead=target-end;
+        if (!t->min_lead || lead<t->min_lead) t->min_lead=lead;
+        if (lead>t->max_lead) t->max_lead=lead;
+        t->expired++;
+        if (lead<AIR71_COST_LIMIT_US || lead>AIR71_LEAD_US+AIR71_COST_LIMIT_US) {
+            t->fault=9; break;
+        }
+    }
+    /* Stop any incomplete countdown before the normal periodic startup. */
+    lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4]=0;
+}
+#endif
+
 void lapic_timer_init(uint8_t vector, uint32_t initial_count) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    air71_program=(struct timer_probe){0};
+#endif
     idle_timer_count=0;
     if (lapic == 0) {
         return;
@@ -112,9 +175,22 @@ void lapic_timer_init(uint8_t vector, uint32_t initial_count) {
             }
         }
     }
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (calibrated && vector==32) {
+        masked_deadlines(initial_count);
+        if (air71_program.fault) lapic[LAPIC_TIMER_DIVIDE_OFFSET/4]=3;
+    }
+#endif
     lapic[LAPIC_LVT_TIMER_OFFSET / sizeof(uint32_t)] = LAPIC_TIMER_PERIODIC | vector;
     lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET / sizeof(uint32_t)] = initial_count;
     if(calibrated && vector==32)idle_timer_count=initial_count;
+#ifdef SRVROS_AIR71_CPU_WAKE
+    air71_program.periodic=idle_timer_count &&
+        lapic[LAPIC_LVT_TIMER_OFFSET/4]==(LAPIC_TIMER_PERIODIC|32) &&
+        lapic[LAPIC_TIMER_DIVIDE_OFFSET/4]==3 &&
+        lapic[LAPIC_TIMER_INITIAL_COUNT_OFFSET/4]==idle_timer_count &&
+        lapic[LAPIC_TIMER_CURRENT_COUNT_OFFSET/4]>0;
+#endif
     console_printf("lapic: timer vector=%u initial_count=%u calibrated=%s target=100Hz\n",
         (uint64_t)vector, (uint64_t)initial_count, calibrated ? "yes" : "no");
 }

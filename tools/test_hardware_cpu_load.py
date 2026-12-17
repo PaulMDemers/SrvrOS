@@ -143,6 +143,21 @@ class LoadCaptureTests(unittest.TestCase):
         self.assertTrue(timing["timed_comparison"])
         self.assertEqual(timing["phases"]["recovery"]["remaining_sum_us"], 39600)
         self.assertEqual(timing["totals"]["under_20ms"], 8)
+        from hardware_cpu_load import air71_plan_result
+        cpu["preidle"] = timing
+        plan = prestep + 'cpu-program: v=1 lead_us=200 budget_us=50 counts=62500,2,8,8,16,2,195,201,0,1,1\n'
+        plan += ''.join(f'cpu-plan: v=1 i={i} counts={i},0,{i},0,{148 if i else 0},{151 if i else 0}\n'
+                        for i in range(9))
+        self.assertTrue(air71_plan_result(plan, cpu)["passed"])
+        for bad in (prestep, plan+plan, plan.replace("8,0,8,0,148", "8,0,9,0,148"),
+                    plan.replace("8,0,8,0,148", "8,0,8,0,152"),
+                    plan.replace("16,2,195", "17,2,195")):
+            self.assertIsNone(air71_plan_result(bad, cpu))
+        for failed in (plan.replace("195,201,0,1,1", "195,201,0,1,0"),
+                       plan.replace("8,0,8,0,148", "8,0,8,1,148"),
+                       plan.replace("16,2,195", "62,51,195"),
+                       plan.replace("195,201,0", "15,201,9")):
+            self.assertFalse(air71_plan_result(failed, cpu)["passed"])
         for bad in (forecast, prestep+prestep, prestep.replace("8,8,8,8,0", "8,8,7,8,0"),
                     prestep.replace("8,8,8,8,0", "8,8,8,8,1"),
                     prestep.replace("158400,19800", "158401,19800"),

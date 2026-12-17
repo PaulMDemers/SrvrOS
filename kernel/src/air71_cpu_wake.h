@@ -2,6 +2,7 @@
 #define SRVROS_AIR71_CPU_WAKE_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "air71_timer.h"
 
 /* Diagnostic ELF only. A legacy interrupt line is not a device identity.
  * Slot 16 is the spurious vector. No I/O or tracing inside the handler. */
@@ -112,6 +113,7 @@ struct preidle_counts {
     uint64_t timed, span_error, max_error, remaining_sum, shortest, longest, under_20ms, under_19ms;
     uint64_t tick, tick_us, start_us, entry_us, target, owner;
     enum preidle_phase phase;
+    struct timer_plan plan;
 };
 static inline void preidle_cancel(struct preidle_counts *p,uint64_t *reason) {
     if (p->phase!=PRE_NONE) { (*reason)++; p->phase=PRE_NONE; }
@@ -140,6 +142,7 @@ static inline void preidle_tick(struct preidle_counts *p,const struct tick_obser
     uint64_t span=o->stamp_us-p->start_us, remaining=o->stamp_us-p->entry_us;
     uint64_t error=span>20000 ? span-20000 : 20000-span;
     p->timed++;
+    air71_check_plan(&p->plan,o->stamp_us);
     p->span_error+=error;
     if (error>p->max_error) p->max_error=error;
     p->remaining_sum+=remaining;

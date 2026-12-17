@@ -3576,3 +3576,35 @@ absolute deadlines, programming cost and refusal paths, then verify
 ordinary periodic service. During pre-idle validation project counts
 without touching the running timer. No suppression or production policy
 changes. Retain the previous workload, USB guards and reference clock.
+
+Use the preceding AC-only v35 wake procedure with `cpu-program:` and
+`cpu-plan:` added to expected receipts. The diagnostic includes its
+own lapic.c. During existing vector 32 calibration, after measuring
+counts per 10 ms and before starting periodic IRQs, it checks masked
+one-shot mode and divide-by-16. Two ineligible requests (expired and
+499 us left) must refuse. Eight 20 ms absolute targets have setup delays
+of 25 to 3,200 us. Compute the remaining count with a 200 us lead and
+round down. Cost brackets conversion, initial-count write, initial and
+current readback with the PM reference. Poll for zero without halting.
+The deadline and independent spin cap bound the loop. Abort on mismatch,
+cost above 50 us or observed lead outside 50–250 us. Always proceed to
+standard periodic initialization. Verify mode, count, divisor, progress
+and later live timer readiness. These are trial bounds only.
+
+The programming receipt gives calibrated period counts, refusal, write
+and expiry totals, summed and maximum cost, min/max lead (all times in
+us), fault, periodic setup and final readiness. Faults 1–9 denote
+configuration, refusal test, delay/configuration, invalid budget,
+count readback, reference regression, cost, deadline/timeout and lead.
+Run tools/test_air71_timer.c with the LAPIC snapshot include paths,
+function/data sections and linker garbage collection. Exercise clock,
+register, timing and fallback failures before the exact EFI rehearsal.
+
+At each live two-tick prediction, compute a count against the original
+absolute target. Charge 50 us and round the projected duration up.
+Compare that estimate with observed expiry only for timed matches.
+The plan rows retain admitted, fallback, checked, unsafe and min/max
+positive margins in us. Failed startup checks disable projections.
+The live timer keeps running at 100 Hz. Masked countdown costs exclude
+interrupt delivery, changing timer mode and subsequent periodic rearm.
+No evidence from this test alone qualifies live tick suppression.

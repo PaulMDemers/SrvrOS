@@ -1526,6 +1526,7 @@ static void test_launch_gate_trace(void) {
 
 #ifdef SRVROS_AIR71_CPU_WAKE
 struct wake_counts air71_wakes;
+struct timer_probe air71_program;
 bool air71_usb_wait(bool (*condition)(void *)) { (void)condition; return false; }
 bool air71_counting;
 bool air71_short_sleep(bool (*condition)(void *),void *arg) {

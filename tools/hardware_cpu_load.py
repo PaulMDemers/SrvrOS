@@ -675,6 +675,62 @@ def air71_preidle_result(text, cpu):
                 timed_comparison=totals["timed"] > 0 and totals["timed"] == totals["matched"])
 
 
+def air71_program_result(text):
+    """Masked startup countdowns plus the periodic readback after capture."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-program:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-program: v=1 lead_us=200 budget_us=50 counts=([0-9]{1,20}(?:,[0-9]{1,20}){10})', rows[0])
+    if not m:
+        return None
+    v = tuple(map(int, m[1].split(',')))
+    period, refused, writes, expired, cost, peak, low, high, fault, periodic, running = v
+    if (max(v) >= 2**64 or period >= 2**32 or refused > 2 or not expired <= writes <= 8 or
+            fault > 9 or periodic > 1 or running > 1 or low > high or not peak <= cost <= peak*writes):
+        return None
+    passed = (period > 0 and refused == 2 and writes == expired == 8 and peak <= 50 and
+              50 <= low <= high <= 250 and fault == 0 and periodic == running == 1)
+    keys = ("period", "refused", "writes", "expired", "cost_sum_us", "cost_max_us",
+            "min_lead_us", "max_lead_us", "fault", "periodic", "running")
+    return dict(zip(keys, v), passed=passed)
+
+
+@capture_input
+def air71_plan_result(text, cpu):
+    """Keep hardware programming evidence separate from pre-idle projections."""
+    program = air71_program_result(text)
+    if not program or not cpu.get("preidle"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-plan:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-preidle:")]
+    if not 0 < len(rows) == len(entries) <= 24:
+        return None
+    previous = (0,)*6
+    last_timed = 0
+    for i, (row, entry) in enumerate(zip(rows, entries)):
+        m = re.fullmatch(r'cpu-plan: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){5})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        admitted, fallback, checked, unsafe, low, high = counts
+        if max(counts) >= 2**64 or any(a<b for j,(a,b) in enumerate(zip(counts,previous)) if j!=4):
+            return None
+        p = list(map(int, entry.split("counts=")[1].split(",")))
+        if admitted+fallback != p[0] or not unsafe <= checked <= min(admitted,p[9]) or p[9]-checked > fallback:
+            return None
+        checks = checked-previous[2]
+        if unsafe-previous[3] > checks or checks > p[9]-last_timed:
+            return None
+        if (checked==unsafe and (low or high)) or (checked>unsafe and not 0<low<=high):
+            return None
+        if (previous[4] and low>previous[4]) or (not checks and counts[4:]!=previous[4:]):
+            return None
+        previous, last_timed = counts, p[9]
+    keys = ("admitted", "fallback", "checked", "unsafe", "min_margin_us", "max_margin_us")
+    return dict(program=program, projected=dict(zip(keys, previous)),
+                passed=program["passed"] and checked>0 and not unsafe and not fallback)
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('exit_log', type=Path)
