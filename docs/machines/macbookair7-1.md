@@ -3440,3 +3440,13 @@ changing timer programming.
 Both archives replayed identically and all 242 prior files were
 unchanged. Offline checks passed for 349 files and 697 clusters.
 The service cleared the used request and verified Ubuntu and recovery.
+
+#### Idle deadline forecast objective
+
+Continue #640 on the same Air7,1 CPU wake branch and matched userspace.
+Main b7d1f9cfd adds unrelated ext4 work. Use the existing scheduler scan
+and PIT reference sample to measure the nearest future deadline at
+clear idle returns. Validate predictions against actual timer returns,
+wait expiry and elapsed reference time. Limit changes to the diagnostic
+ELF, receipts, collector and tests. No interrupt suppression, timer
+programming, USB policy or application changes.
