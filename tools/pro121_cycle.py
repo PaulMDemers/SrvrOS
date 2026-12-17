@@ -33,7 +33,18 @@ def pending():
 
 
 def arm_and_reboot(config, menu):
+    _arm(config, menu, "reboot")
+
+
+def arm_and_poweroff(config, menu):
+    """Leave one diagnostic pending for the next manual power-on."""
+    _arm(config, menu, "poweroff")
+
+
+def _arm(config, menu, action):
     """Call only after verifying Ubuntu default, release, recovery and USB."""
+    if action not in ("reboot", "poweroff"):
+        raise ValueError("Unexpected boot action")
     if (config.count(menu) != 1 or config.count("--id srvros-current ") != 1 or
             not re.search(r'set default="\$\{next_entry\}"\s+set next_entry=\s+'
                           r'(?:(?!set default).)*?save_env next_entry\s', config, re.S)):
@@ -45,7 +56,7 @@ def arm_and_reboot(config, menu):
         if pending() != [TARGET]:
             raise RuntimeError("One-shot readback failed")
         os.sync()
-        subprocess.run(["systemctl", "reboot"], check=True)
+        subprocess.run(["systemctl", action], check=True)
     except BaseException:
         if pending() == [TARGET]:
             subprocess.run(ENV + ["unset", "next_entry"], check=True)
