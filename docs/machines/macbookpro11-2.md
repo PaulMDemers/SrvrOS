@@ -1823,6 +1823,39 @@ entry. This covered the childless owner. The next private profile uses
 a foreground process lifetime to contain and drain application descendants
 before checking sole-root return.
 
+### Pro11,2 timed multi-application handback accepted on December 17
+
+Release `de135490915853bd` from `0a272f91d` passed both exact-image VM
+cases (retina-twlpajd4). Each recorded a drop, two focus switches and
+retirement of the full process tree. Native run retina-9glvi5tb used
+the internal 2880 × 1800 panel at 2×, RAM storage and the private
+`srvros.pro112-apps=once` profile. Over 14.564 seconds deskd presented
+582 frames, 103 drag updates, two drops and two focus changes. The operator
+reported generally normal behavior and automatic return to Ubuntu.
+
+The operator had started another action at timeout. The last deskd event
+had the primary button down. The later trackpad capture showed no button
+or contact and no malformed reports or errors. Replay this specific case
+with `python3 tools/pro112_wake.py SESSION --held-exit`. Default replay
+and VM qualification still require release. Text and Help exited with
+status zero, deskd reaped both, and the supervised tree went from a peak
+of six to zero. This is a timed cooperative exit during input. Forced
+exit was tested separately on a childless owner.
+
+All 583 plane writes including handback latched in one refresh. Both
+buffers compared correctly, all 10,350 GGTT entries were restored, both
+table comparisons passed and the cleared backing stayed pinned until
+reset. All 26 routing controls matched the forced trial. Four snapshots
+agreed, 193 prior files were unchanged, exFAT was clean and Ubuntu stayed
+first with neither one-shot selection armed.
+
+Frame delivery still needs work. Across requests 72–118, 46 intervals
+spanned 81 refreshes (about 34 updates/s). Across 203–258, all 55
+intervals took two refreshes (about 30 updates/s). The drag trace retained
+64 of 87 gaps over 25 ms. Use the complete plane intervals for cadence.
+Next measure composition, upload, tile packing, cache flush, coverage
+and latch wait separately before changing any rollback checks.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier

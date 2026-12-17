@@ -34,7 +34,7 @@ def verify_forced(text, vm):
     return dict(vm=vm, pid=1, frames=90, tiles=int(m[3]), status=137, automatic=True, clean=True)
 
 
-def verify_apps(text, vm):
+def verify_apps(text, vm, held_exit=False):
     lines = text.splitlines()
     def one(prefix, pattern):
         found = [s for s in lines if s.startswith(prefix)]
@@ -44,8 +44,12 @@ def verify_apps(text, vm):
         return tuple(map(int, m.groups()))
 
     help_pid, text_pid, _, _ = one('pro112-apps-ready:', r' help=(\d+) text=(\d+) x=(\d+) y=(\d+)')
-    frames, moves, drops, switches, elapsed, reaped = one('pro112-apps:',
-        r' frames=(\d+) moves=(\d+) drops=(\d+) switches=(\d+) buttons=0 elapsed_us=(\d+) reaped=(\d+) errors=0 clean=1')
+    frames, moves, drops, switches, buttons, elapsed, reaped = one('pro112-apps:',
+        r' frames=(\d+) moves=(\d+) drops=(\d+) switches=(\d+) buttons=([01]) elapsed_us=(\d+) reaped=(\d+) errors=0 clean=1')
+    # The timed desktop can stop reading events before the trackpad releases.
+    # Require the exact expected state. VM qualification always requires release.
+    if buttons != int(held_exit) or (vm and buttons):
+        raise ValueError('Unexpected application button state')
     peak, = one('pro112-tree:', r' peak=(\d+) remaining=0 retired=1')
     if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or reaped<2 or not 12<=frames<=900
             or not 14500000<=elapsed<=18000000 or (vm and not (moves and drops and switches))):
@@ -64,15 +68,20 @@ def verify_apps(text, vm):
     positions = [text.index(marker) for marker in markers]
     if positions != sorted(positions):
         raise ValueError('Application teardown order')
-    return dict(vm=vm, frames=frames, pid=1, moves=moves, drops=drops, switches=switches,
-                elapsed_us=elapsed, peak=peak, reaped=reaped, tiles=tiles, clean=True)
+    result = dict(vm=vm, frames=frames, pid=1, moves=moves, drops=drops, switches=switches,
+                  elapsed_us=elapsed, peak=peak, reaped=reaped, tiles=tiles, clean=True)
+    if not vm:  # Preserve the exact saved VM qualification schema.
+        result['buttons'] = buttons
+    return result
 
 
-def verify(text, *, vm=False, queued=False, live=False, forced=False, apps=False):
+def verify(text, *, vm=False, queued=False, live=False, forced=False, apps=False, held_exit=False):
+    if held_exit and not apps:
+        raise ValueError('Held exit requires the applications profile')
     if apps:
         if queued or live or forced:
             raise ValueError("Conflicting presentation profiles")
-        return verify_apps(text, vm)
+        return verify_apps(text, vm, held_exit)
     if forced:
         if queued or live:
             raise ValueError("Conflicting presentation profiles")

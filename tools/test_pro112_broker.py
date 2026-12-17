@@ -55,3 +55,32 @@ pro112-broker-end: exited=0 status=137 clean=1 stale_denied=1 staging_free=1 fre
                 verify(log.replace(key,'invalid'), vm=True,forced=True)
         with self.assertRaises(ValueError):
             verify('deskd: gfx-present end\n'+log,vm=True,forced=True)
+
+    def test_apps_timed_exit(self):
+        log = """pro112-live-input: ready=1
+deskd: gfx-present begin
+pro112-apps-ready: help=4 text=5 x=56 y=88
+pro112-apps: frames=582 moves=103 drops=2 switches=2 buttons=1 elapsed_us=14563673 reaped=2 errors=0 clean=1
+run: pid=1 exited status=0
+pro112-tree: peak=6 remaining=0 retired=1
+pro112-live: submitted=582 checkpoints=1164 returned=1 compared=1 retired=1 uncertain=0
+pro112-broker: v=1 vm=0 prepared=1 excluded=1 pid=1 begins=1 damage=270740 frames=582 tiles=219011 audits=21 ends=1 fault=0
+pro112-repeat: frames=1
+pro112-broker-end: exited=1 status=0 clean=1 stale_denied=1 staging_free=1 freed=1 live=1
+"""
+        def held(data):
+            return verify(data, apps=True, held_exit=True)
+        self.assertEqual(held(log)['buttons'], 1)
+        with self.assertRaises(ValueError):
+            verify(log, apps=True)
+        self.assertEqual(verify(log.replace('buttons=1','buttons=0'), apps=True)['buttons'], 0)
+        for before, after in [('buttons=1','buttons=0'), ('buttons=1','buttons=2'), ('text=5','text=4'),
+                              ('remaining=0','remaining=1'), ('reaped=2','reaped=1'), ('retired=1','retired=0'),
+                              ('checkpoints=1164','checkpoints=1163'), ('audits=21','audits=20'),
+                              ('status=0','status=137'), ('staging_free=1','staging_free=0')]:
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                held(log.replace(before, after))
+        vm = log.replace('vm=0','vm=1').replace('live=1','live=0')
+        with self.assertRaises(ValueError):
+            verify(vm, apps=True, vm=True, held_exit=True)
+        self.assertNotIn('buttons', verify(vm.replace('buttons=1','buttons=0'), apps=True, vm=True))

@@ -222,7 +222,7 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=Fal
     return result
 
 
-def verify(folder):
+def verify(folder, *, held_exit=False):
     profile = pro112_route.verify(folder)
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
@@ -231,6 +231,7 @@ def verify(folder):
     live = cmd.endswith(" srvros.pro112-live=once")
     forced = cmd.endswith(" srvros.pro112-forced=once")
     apps = cmd.endswith(" srvros.pro112-apps=once")
+    require(not held_exit or apps, "held exit requires applications profile")
     immediate = apps or forced or live or queued or composite or cmd.endswith(" srvros.pro112-immediate=once")
     startup = immediate or cmd.endswith(' srvros.pro112-startup=once')
     motion = startup or cmd.endswith(' srvros.pro112-motion=once')
@@ -251,8 +252,8 @@ def verify(folder):
         flags.update(startup=True, immediate=immediate, composite=composite)
     if apps or live or forced:
         from pro112_broker import verify as broker
-        proof = broker(boot, live=live, forced=forced, apps=apps)
-        require(proof == broker(final, live=live, forced=forced, apps=apps), 'live lease mismatch')
+        proof = broker(boot, live=live, forced=forced, apps=apps, held_exit=held_exit)
+        require(proof == broker(final, live=live, forced=forced, apps=apps, held_exit=held_exit), 'live lease mismatch')
         flags.update(live=live, forced=forced, app_frames=proof['frames'] if apps else 0)
     result = dict(session=profile['session'], wake=observation(boot, final, **flags))
     if apps or live or forced:
@@ -283,5 +284,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
     parser.add_argument('--compare', type=Path)
+    parser.add_argument('--held-exit', action='store_true',
+                        help='Require primary button down at timed application exit (native replay only)')
     args = parser.parse_args()
-    print(json.dumps(compare(args.folder, args.compare) if args.compare else verify(args.folder), indent=2))
+    if args.compare and args.held_exit:
+        parser.error('Use --held-exit with a single session')
+    print(json.dumps(compare(args.folder, args.compare) if args.compare else verify(args.folder, held_exit=args.held_exit), indent=2))
