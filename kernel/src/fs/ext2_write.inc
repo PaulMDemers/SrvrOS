@@ -386,6 +386,14 @@ static void rebase(struct volume *v,struct entry *root,const char *to) {
     copy(root->path,to);
 }
 
+static bool change_parent(struct volume *v,struct inode *dir,struct slot up,unsigned parent,uint8_t *buf) {
+    if(!read_block(v,up.block,buf) || le32(buf+up.offset)!=up.expected) return false;
+    put32(buf+up.offset,parent);
+    if(dir->indexed) return dx_store(v,dir,0,buf);
+    seal_directory(v,dir,buf);
+    return store_block(v,up.block,buf);
+}
+
 static bool move_entry(struct volume *v,const char *path,const char *to,bool *published,uint8_t *buf) {
     struct entry *e=lookup(v,path),*victim=lookup(v,to);
     if(!e || e==v->head || victim==v->head || e->inode->protected ||
@@ -422,17 +430,7 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
     if(ok && first) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf) &&
                        locate(v,parent->inode,dest,0,buf,&insert);
     if(ok) ok=edit_dir(v,target->inode,dest,f,insert,old?REPLACE:INSERT,buf);
-    if(ok && reparent) {
-        ok=read_block(v,up.block,buf) && le32(buf+up.offset)==parent->inode->number;
-        if(ok) {
-            put32(buf+up.offset,target->inode->number);
-            if(f->indexed) ok=dx_store(v,f,0,buf);
-            else {
-                seal_directory(v,f,buf);
-                ok=store_block(v,up.block,buf);
-            }
-        }
-    }
+    if(ok && reparent) ok=change_parent(v,f,up,target->inode->number,buf);
     if(ok && !first) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf);
     if(ok) {
         ok=meta_read(v,inode_pos(v,f->number),buf,v->isize);

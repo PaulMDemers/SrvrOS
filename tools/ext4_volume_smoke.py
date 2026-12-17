@@ -14,6 +14,7 @@ from test_ext2 import create
 from test_ext4 import clean, debugfs, fragmented
 from test_ext4_links import indexed
 from test_ext4_fast_dirs import split_image, check_split
+from test_ext4_fast_links import moves_image, check_moves
 from test_ext_orphans import chain, detach
 from test_ext_recovery import fast_image
 from test_ext4_fast import fixture as fast_operations, verify as verify_operations
@@ -158,6 +159,25 @@ def main():
         ], out/"fast-split.log")
         check_split(disk)
         print("ext4 guest fast commit root promotion and interior split PASS", flush=True)
+
+        disk.unlink()
+        moves_image(Path(tmp)/"moves", disk, 1024)
+        run_guest("qemu-system-x86_64", iso, devices, [
+            ("mount usb0 /vol", "mount: failed"),
+            ("mount -w ext4 usb0 /vol", "type=ext4 mode=rw"),
+            ("cat /vol/near", b"indexed\r\n"),
+            ("cat /vol/far", b"hello\r\n"),
+            ("cat /vol/renamed", b"hello\r\n"),
+            ("write /vol/lost+found/moved/sub/new saved", "write: /vol/lost+found/moved/sub/new 5 bytes"),
+            ("unmount /vol", b""),
+            ("mount usb0 /vol", "type=ext4 mode=ro"),
+            ("cat /vol/lost+found/moved/sub/new", b"saved\r\n"),
+            ("cat /vol/near", b"indexed\r\n"),
+            ("cat /vol/far", b"hello\r\n"),
+            ("unmount /vol", b""),
+        ], out/"fast-moves.log")
+        check_moves(disk)
+        print("ext4 guest fast commit directory moves and symbolic links PASS", flush=True)
 
         disk.unlink()
         indexed(Path(tmp)/"indexed", disk, 1024, names=36)
