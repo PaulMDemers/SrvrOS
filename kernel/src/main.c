@@ -4618,8 +4618,15 @@ void kmain(void) {
                             "Watch for tearing or pauses. Ubuntu returns automatically.\n");
                     }
                     console_sync();
-                    uint64_t start=timer_monotonic_us();
-                    while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                    /* Only timed trials need a lead-in for operator input.
+                     * Normal Home already checked the keyboard and trackpad. */
+#ifdef SRVROS_AIR61_HOME_DEFAULT
+                    if(!air61_session)
+#endif
+                    {
+                        uint64_t start=timer_monotonic_us();
+                        while(timer_monotonic_us()-start<5000000)scheduler_yield();
+                    }
                 }
             }
 #endif

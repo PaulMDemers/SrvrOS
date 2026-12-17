@@ -1,5 +1,28 @@
 # MacBookAir6,1 — local bring-up
 
+## First scheduler return and startup follow-up
+
+Release `227f8d6de89d7ff2` on `6a7b2b797`, session
+`session-000662ce11de3891-00`, ran 184.212 s on AC. All 3,027 latches
+were on time. No periodic save overlapped either drag (84.226–104.349 s
+and 144.059–163.777 s from boot). Of 2,116 adjacent movement intervals,
+172 exceeded 25 ms, maximum 59.899 ms. Only 64 of 180 stall records
+fit, all in the first drag. In 61, submit to completion exceeded 25 ms.
+All 60,740 completed READY observations had valid clocks. The two
+checkpoint windows containing the drags saw 380 and 298 waits over
+16 ms across all workers. These totals cannot attribute a frame delay
+to a worker. Input reported four button transitions and zero errors,
+malformed packets or overflows. The collector flagged one suppressed
+tap marked physical. All 124 prior files and both boot payloads verified.
+
+Between 5.994 and 16.120 s, 5,683,420 of 5,685,545 searches found no
+eligible peer. No idle ticks accrued. The normal Home path shares a
+five-second yield loop with timed drag tests even though it has no
+countdown. Next change is limited to normal Air6,1 Home startup in
+`kernel/src/main.c`. Preserve the timed trials and all readiness checks.
+Compare startup misses and service readiness (baseline 12.061 s from
+boot) on hardware because the VM bypasses the physical display path.
+
 ## Scheduler latency investigation
 
 Base `3ecd8488b`, shared CPU0 scheduler and host tests. No pin changes.
