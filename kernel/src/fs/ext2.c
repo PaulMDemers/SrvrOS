@@ -51,6 +51,9 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned ext4_seed,orphan;
+    unsigned orphan_head,orphan_count;
+    bool orphan_present;
+    struct inode *orphan_file,**orphans;
     unsigned hash_seed[4];
     bool unsigned_hash;
     uint8_t uuid[16];
@@ -141,7 +144,8 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
             for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];
         } else if(!v->before && !discover(v,s,buf)) return FS_PROBE_ERROR;
         if(v->pending && !meta_read(v,1024,s,sizeof s)) return FS_PROBE_ERROR;
-        if(le16(s+58)!=1 || le32(s+232) || (!bootstrap && le32(s+12)>blocks)) return FS_NO_MATCH;
+        v->orphan_head=le32(s+232);
+        if(le16(s+58)!=1 || (v->orphan_head && (!ext3 || !v->writable)) || (!bootstrap && le32(s+12)>blocks)) return FS_NO_MATCH;
         v->free=le32(s+12);
         v->types=le32(s+96)&2;v->dir_index=le32(s+92)&32;
         if(v->dir_index) {
@@ -248,8 +252,8 @@ static void inode_metadata(struct inode *f,const uint8_t *raw) {
 }
 #include "ext4_read.inc"
 
-static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
-    if(v->ext4) return ext4_inode(v,number,journal);
+static struct inode *load_inode(struct volume *v,unsigned number,bool journal,unsigned *next) {
+    if(v->ext4) return ext4_inode(v,number,journal,next);
     if(!number || number>v->inodes || (!journal && number!=2 && number<11)) return NULL;
     unsigned i=(number-1)%v->ipg;
     struct group *g=v->group+(number-1)/v->ipg;
@@ -263,7 +267,11 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
        (indexed && (!dir || !v->dir_index))) return NULL;
     if(journal && (dir || links!=1 || le32(raw+32) || size%v->unit ||
                    size/v->unit<1024 || size/v->unit>12+v->unit/4+(v->unit/4)*(v->unit/4))) return NULL;
-    if((!dir && !link && mode!=VFS_MODE_IFREG) || !links || le32(raw+20) ||
+    if(next) {
+        if(links || mode!=VFS_MODE_IFREG || (le32(raw+32)&0x30)) return NULL;
+        *next=le32(raw+20);
+    } else if(!links || le32(raw+20)) return NULL;
+    if((!dir && !link && mode!=VFS_MODE_IFREG) ||
        le32(raw+104) || le32(raw+108) || le32(raw+112) || (!fast && le32(raw+96)) ||
        (le32(raw+32)&~(v->ext3?0x150f8u:0x110f8u)) || (!journal && size>STREAM_LIMIT) ||
        (dir && (!size || size%v->unit || size>DIRECTORY_LIMIT-v->dir_bytes))) return NULL;
@@ -296,7 +304,7 @@ static struct inode *load_inode(struct volume *v,unsigned number,bool journal) {
 /* Reserve the hidden journal before walking visible files. On recovery,
  * verify the overlay preserves the same journal inode and block map. */
 static bool open_jbd(struct volume *v,uint8_t *buf) {
-    struct inode *j=load_inode(v,8,true);
+    struct inode *j=load_inode(v,8,true,NULL);
     if(!j) return false;
     bool ok=!v->ext4 || j->count>=1024;
     for(unsigned i=0;i<j->count;i++) if(!j->map[i]) ok=false;
@@ -344,7 +352,7 @@ static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned t
         }
     }
     e->owner=!e->inode;
-    if(e->owner) e->inode=load_inode(v,number,false);
+    if(e->owner) e->inode=load_inode(v,number,false,NULL);
     else e->inode->refs++;
     if(!e->inode || (type && type!=(e->inode->directory?2u:e->inode->link?7u:1u))) {
         if(e->owner) kfree(e->inode);
@@ -450,6 +458,8 @@ static void release(const struct vfs_node *node,const uint8_t *data) {
 }
 #include "ext2_write.inc"
 
+#include "ext_orphans.inc"
+
 static void free_groups(struct volume *v) {
     if(!v->group) return;
     for(unsigned j=0;j<v->groups;j++) {
@@ -460,6 +470,7 @@ static void free_groups(struct volume *v) {
 static void discard(struct volume *v) {
     if(v->log) trim_images(v->log,0);
     free_groups(v);kfree(v->log);kfree(v->journal);
+    release_orphans(v);
     while(v->head) {
         struct entry *e=v->head;v->head=e->next;
         if(e->owner) kfree(e->inode);
@@ -479,6 +490,7 @@ static bool publish(struct volume *v) {
         if(v->writable && !(uses_jbd(v)?jbd_checkpoint(v):journal_apply(v))) return false;
         console_printf("%s: %s journal=%s\n",v->ext4?"ext4":v->ext3?"ext3":"ext2",v->path,v->writable?"replayed":"pending-read-only");
     }
+    if(!cleanup_orphans(v)) return false;
     for(struct entry *e=v->head;e;e=e->next)
         if(!publish_entry(e)) { vfs_unregister_prefix(v->path);return false; }
     if(v->has_links || v->writable) {
@@ -515,7 +527,7 @@ static bool mount_classic(const char *path,struct block_device *d,enum fs_admiss
             ok=(ext4?ext4_geometry(d,v):geometry(d,v,buf,true))==FS_MATCH && open_jbd(v,buf);
         }
         if(ok && ext4) ok=ext4_hidden(v,buf);
-        if(ok) ok=walk(v,buf);
+        if(ok) ok=walk(v,buf) && collect_orphans(v,buf);
         if(ok && (ext4 || v->writable || v->pending)) ok=validate_ownership(v);
         if(ok && v->pending && uses_jbd(v)) ok=checked_log(v);
         if(ok && v->pending && !uses_jbd(v)) {

@@ -1,4 +1,4 @@
-/* Big-endian JBD v2, optional wide ext4 tags and revoke
+/* Big-endian JBD v2, optional wide tags and revoke
  * records. Never reuse journal space until checkpoint is durable. */
 #define JBD_MAGIC 0xc03b3998u
 #define JBD_ESCAPE 1u
@@ -40,7 +40,7 @@ static bool jbd_crc_field(uint8_t *p,unsigned n,unsigned off,uint32_t seed,bool 
 static bool jbd_features(struct volume *v,uint8_t *p) {
     unsigned compat=be32(p+36),incompat=be32(p+40);
     unsigned modern=incompat&0x18;
-    v->wide_tags=v->ext4 && (incompat&2);
+    v->wide_tags=(incompat&2)!=0;
     if(v->wide_tags) incompat&=~2u;
     if((compat&~1u) || (incompat&~0x19u) || modern==0x18 || (compat && modern)) return false;
     v->csum_version=modern==16?3:modern==8?2:compat;
@@ -391,8 +391,11 @@ static bool jbd_scan(struct volume *v,unsigned start) {
         if(!block_read(v->device,(uint64_t)p->home*v->unit,p->old,v->unit)) return false;
         for(unsigned k=0;k<v->unit;k++) {
             if(p->new[k]==p->old[k]) continue;
+            unsigned off=k-1024%v->unit;
+            /* Revalidate the resulting orphan set in the overlay walk. */
+            if(p->home==v->first && ((off>=232 && off<236) ||
+               (v->ext4 && off==102 && (p->old[k]^p->new[k])==1))) continue;
             if(v->ext4) {
-                unsigned off=k-1024%v->unit;
                 if(p->home==v->first && !mutable_super(off) &&
                    !(v->metadata_csum && off>=1020 && off<1024)) return false;
                 unsigned stride=v->wide?64:32,d=k%stride;

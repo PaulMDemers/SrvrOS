@@ -363,11 +363,13 @@ The supported [journal format](https://docs.kernel.org/filesystems/ext4/journal.
 is an internal JBD v2 superblock on inode 8, with a matching UUID and
 block size, a single user and first log block 1. Revoke records and journal
 checksums are optional. The journal must contain at least 1,024 blocks
-without holes and fit through double indirection. Journal errors, pending orphan
-lists, external journals, extents and unsupported features prevent admission.
+without holes and fit through double indirection. Journal errors, external journals,
+extents and unsupported features prevent admission.
 
-The scanner supports multiple descriptors per transaction, 32-bit tags
-and escaped magic values. It examines at most one ring traversal and
+The scanner supports multiple descriptors per transaction, narrow and
+wide tags and revoke entries, and escaped magic values. Ext3 and ext4
+reject addresses with nonzero high words. The scanner examines at most
+one ring traversal and
 16,384 log blocks, with at most 16,384 combined tags and revoke entries
 and 4,096 distinct targets. The writer and recovery code allocate image
 buffers on demand within that target budget and the journal size.
@@ -432,15 +434,37 @@ device that acknowledges a flush before persisting the data.
   staged write protocol as ext3. A mount without a journal is read-only.
 - Both narrow and wide journal tags are accepted for 32-bit block addresses.
   The shared journal scan limits apply. Fast commits, external journals,
-  active orphan lists and general Linux filesystem repair are unsupported.
+  and general Linux filesystem repair are unsupported.
+
+### Orphan recovery on ext3 and ext4
+
+An interrupted deletion can leave a file allocated after its last name
+disappears. Only an explicit writable mount can recover active
+[orphan lists or files](https://docs.kernel.org/filesystems/ext4/orphan.html).
+Both drivers follow the classic inode chain. Ext4 also checks orphan file
+blocks, including their magic and any enabled metadata checksums. Both
+tracking methods may be active together.
+
+Before writing, the driver checks the journal overlay, directory tree,
+block ownership, allocation counts and up to 4,096 distinct orphan inodes.
+Only unlinked, unprotected regular files within the normal mapping limits
+qualify. Cycles, duplicate entries, linked files undergoing truncation and
+unsupported inode layouts prevent mounting. Use Linux recovery tools for
+these cases.
+
+After checkpointing incoming transactions, the driver reclaims the files
+and clears the recovery markers in a single journal transaction before
+publishing paths. The entire cleanup must fit the journal and target budget.
+Run `tools/host-env.sh make test-ext-orphans` to exercise recovery,
+interrupted writes and flushes, malformed records and wide ext3 journals.
 
 ### Supported layouts
 
 The reader accepts revision 1 extent-based filesystems with directory
 file types, sparse superblocks and 1, 2 or 4 KiB blocks. It supports
 32-byte and 64-byte group descriptors, flexible block groups, lazy bitmap
-initialization, an optional clean internal journal and an empty orphan
-file. Block counts and physical addresses must fit in 32 bits.
+initialization, an optional internal journal and an optional orphan file.
+Block counts and physical addresses must fit in 32 bits.
 
 Regular files, directories, case-sensitive names and hard links
 share the ext2 reader's VFS representation and size limits. Holes and

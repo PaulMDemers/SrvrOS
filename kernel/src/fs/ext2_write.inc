@@ -12,7 +12,7 @@ static unsigned group_size(struct volume *v,unsigned index) {
 }
 static bool validate_ownership(struct volume *v) {
     if(v->writable && !transport(v)) return false;
-    unsigned free=0,used=9+(v->orphan!=0); /* reserved inodes 1..10 excluding root */
+    unsigned free=0,used=9+(v->orphan!=0)+v->orphan_count; /* reserved inodes 1..10 excluding root */
     for(unsigned k=0;k<10;k++) if(!bit(v->group[0].inodes,k)) return false;
     for(struct entry *e=v->head;e;e=e->next) if(e->owner) used++;
     for(unsigned i=0;i<v->groups;i++) {
@@ -322,7 +322,7 @@ static bool empty_dir(struct volume *v,const struct inode *dir) {
     return true;
 }
 static bool last_link(const struct inode *f) {
-    return f->directory || f->links==1;
+    return f->directory || f->links<=1;
 }
 /* Both unlink and replacement retire an inode only after its directory
  * record is durably gone. Other names retain the original allocation. */
