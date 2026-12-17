@@ -4087,3 +4087,12 @@ C2 activity from no observed package entry.
 Both archives replayed identically. All 284 prior files were unchanged.
 Offline checks passed for 391 files and 750 clusters. The used request
 was cleared and Ubuntu default and recovery verified.
+
+### Coordinated package C2 investigation scope
+
+PR #640 continues from f14026f52 with origin/main at 066b7539a and
+unchanged pins. Reuse the read-only per-round C2 bracket, interrupt
+response time limit and conventional PCI snapshots in a separate Air7,1
+image. Compare with Ubuntu configuration and retain the existing C3
+and last-attempt checks. Scope includes staging, installer and collection.
+No Haswell platform backend activation, policy writes or Home changes.
