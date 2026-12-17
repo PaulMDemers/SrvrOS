@@ -3108,6 +3108,8 @@ int main(int argc,char **argv) {
     /* The emulated RAM path runs without the native wake lease. */
     int air_long=argc==2 && (!strcmp(argv[1],"--air61-sustained") || !strcmp(argv[1],"--air61-sustained-ram"));
     unsigned air_limit=air_long?900:180;
+    int pro_apps=argc==2 && !strcmp(argv[1],"--pro112-apps");
+    int bounded_apps=air_home || pro_apps;
     int pro_live=argc==2 && (!strcmp(argv[1],"--pro112-live") || !strcmp(argv[1],"--pro112-live-ram"));
     int air_drag=pro_live || air_long || (argc==2 && (!strcmp(argv[1],"--air61-drag") || !strcmp(argv[1],"--air61-drag-ram")));
     int pro_ram=argc==2 && !strcmp(argv[1],"--pro112-broker-ram");
@@ -3120,8 +3122,8 @@ int main(int argc,char **argv) {
     uint64_t air_visible=0,air_first=0,air_last=0,air_gap=0,air_gap_end=0;
     unsigned air_auto=0,air_slow=0;
     int air_step=6;
-    if((air_sweep || air_home) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) ||
-       ((pro_ram || pro_live || pro_forced) ? (info.width!=2880 || info.height!=1800 || scale!=2) :
+    if((air_sweep || bounded_apps) && (!(info.flags&GFX_FLAG_FENCED_PRESENT) ||
+       ((pro_ram || pro_live || pro_forced || pro_apps) ? (info.width!=2880 || info.height!=1800 || scale!=2) :
                   (info.width!=1366 || info.height!=768 || scale!=1))))
         return 1;
     int presentation_trial=argc==2 && !strcmp(argv[1],"--presentation-trial");
@@ -3175,7 +3177,7 @@ int main(int argc,char **argv) {
     int growth=argc==2 && !strcmp(argv[1],"--window-growth-smoke");
     int multiwindow=growth || (argc==2 && !strcmp(argv[1],"--multiwindow-smoke"));
     int dialog_refusal=argc==2 && !strcmp(argv[1],"--dialog-refusal-test");
-    int apps=session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
+    int apps=pro_apps || session_child || profile_home || choose_profile || apps_trace || dialog_refusal || pool_wait || multiwindow || battery_guided || home_apps || idle_capture || hardware_trial || ehci_trial || argc==1 || (argc==2 && (!strcmp(argv[1],"--apps") || !strcmp(argv[1],"--registry-pressure-test")));
     int scroll_smoke=argc==2 && strcmp(argv[1],"--scroll-smoke")==0,scroll_phase=0;
     int smoke=scroll_smoke || (argc==2 && strcmp(argv[1],"--smoke")==0);
     int lifecycle=argc==2 && strcmp(argv[1],"--lifecycle-smoke")==0,phase=0;
@@ -3315,6 +3317,7 @@ int main(int argc,char **argv) {
     else if(audio_io || capacity_capture) { /* Launch serially after each rendered admission below. */ }
     else if(navigation_trial) spawn_app(&s,DESK_APP_HELP,"window-navigation-trial");
     else if(lifecycle_trial) spawn_app(&s,DESK_APP_HELP,"lifecycle-trial");
+    else if(pro_apps) spawn_app(&s,DESK_APP_HELP,"text");
     else if(air_sweep) {
         s.scene.automatic_test=1;
         if(air_window) {
@@ -3468,7 +3471,7 @@ int main(int argc,char **argv) {
         if(gfx_present_begin()!=0) { ui_puts("deskd: gfx-present begin failed\n");quit=failed=1; }
         else { fenced_present=present_lease=1;desk_log("deskd: gfx-present begin\n"); }
     }
-    int paced=air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
+    int paced=pro_apps || air_sweep || pro81_present || presentation_trial || (fenced_present && (ordinary_desktop || regular_lid_trial || ordinary_home));
     int timed=hardware_trial || paced;
     struct desktop_input_timing timing={0};
     static struct drag_trace drags;
@@ -3478,11 +3481,18 @@ int main(int argc,char **argv) {
     uint8_t buttons=0;
     bool resume_frame=false;
     if(!failed) ui_puts("deskd: ready; independent clients, sealed surfaces\n");
-    uint64_t home_begin=air_home?(uint64_t)srv_monotonic_us():0;
+    uint64_t home_begin=bounded_apps?(uint64_t)srv_monotonic_us():0;
     unsigned home_moves=0,home_drops=0;
-    bool home_ready=false;
+    bool home_ready=false,pair_ready=false;
+    uint64_t heartbeat=home_begin;
+    int pair_focus=-1;
+    unsigned switches=0;
     while (!quit) {
-        if(air_home) {
+        if(bounded_apps) {
+            if(pro_apps && (uint64_t)srv_monotonic_us()-heartbeat>=500000) {
+                cursor_damage(&s);
+                heartbeat=(uint64_t)srv_monotonic_us();
+            }
             uint64_t age=(uint64_t)srv_monotonic_us()-home_begin;
             if(frames>=900 || age>=17500000u){failed=1;break;}
             if(!s.exiting && (frames>=880 || age>=14500000u))
@@ -4414,7 +4424,7 @@ int main(int argc,char **argv) {
             if (!(e.buttons&MOUSE_LEFT)) {
                 if(drag>=0) {
                     capture_releases++;
-                    if(air_home && drag_moved && !(e.flags&MOUSE_CANCEL))home_drops++;
+                    if(bounded_apps && drag_moved && !(e.flags&MOUSE_CANCEL))home_drops++;
                     if(air_drag && drag==0 && drag_moved && !(e.flags&MOUSE_CANCEL))air_releases++;
                     if(pro81_present) desk_log("pro81-release: drag=%u poll_us=%llu moved=%u snap=%u\n",
                         capture_starts,(unsigned long long)poll_time,(unsigned)drag_moved,s.scene.snap_preview);
@@ -4662,12 +4672,26 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
-        if(air_home && painted && !failed) {
+        if(bounded_apps && painted && !failed) {
             if(window_moved)home_moves++;
             struct desktop_window *w=desktop_window_at(&s.scene,0);
-            if(!home_ready && w && w->pixels && w->application==DESK_APP_TEXT) {
+            if(!home_ready && w && w->pixels && w->application==(pro_apps?DESK_APP_HELP:DESK_APP_TEXT)) {
                 home_ready=true;
-                desk_log("air61-home-ready: x=%d y=%d width=%d height=%d\n",w->frame.x,w->frame.y,w->frame.w,w->frame.h);
+                if(pro_apps) spawn_app(&s,DESK_APP_TEXT,"/fat/share/help/retina.txt");
+                else desk_log("air61-home-ready: x=%d y=%d width=%d height=%d\n",w->frame.x,w->frame.y,w->frame.w,w->frame.h);
+            }
+            if(pro_apps && home_ready && w && w->pixels && w->application==DESK_APP_HELP) {
+                struct desktop_window *h=desktop_window_at(&s.scene,1);
+                if(h && h->pixels && h->application==DESK_APP_TEXT) {
+                    if(!pair_ready)desk_log("pro112-apps-ready: help=%llu text=%llu x=%d y=%d\n",
+                        (unsigned long long)session_client(&s,0)->pid,(unsigned long long)session_client(&s,1)->pid,
+                        h->frame.x,h->frame.y);
+                    pair_ready=true;
+                    if(s.scene.focus==0 || s.scene.focus==1) {
+                        if(pair_focus>=0 && pair_focus!=s.scene.focus)switches++;
+                        pair_focus=s.scene.focus;
+                    }
+                }
             }
         }
         if(air_long && air_auto && painted && !failed) {
@@ -5065,6 +5089,12 @@ int main(int argc,char **argv) {
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
 
     if(air_sweep && frames!=air_limit)failed=1;
+    if(pro_apps) {
+        if(!pair_ready || frames<12 || frames>900 || !s.exiting || s.child_errors)failed=1;
+        desk_log("pro112-apps: frames=%llu moves=%u drops=%u switches=%u buttons=%u elapsed_us=%llu\n",
+            (unsigned long long)frames,home_moves,home_drops,switches,(unsigned)buttons,
+            (unsigned long long)((uint64_t)srv_monotonic_us()-home_begin));
+    }
     if(air_home) {
         if(!home_ready || !frames || frames>900 || !s.exiting)failed=1;
         desk_log("air61-home: frames=%llu moves=%u drops=%u buttons=%u elapsed_us=%llu\n",

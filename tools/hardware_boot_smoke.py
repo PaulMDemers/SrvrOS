@@ -801,8 +801,10 @@ def main():
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
                     print(f"Air6,1 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
                     return
-                if manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-"):
-                    wait_for(serial, lambda s: "air61-drag-ready:" in s, process, args.boot_wait)
+                apps_trial = "-pro112-apps-" in manifest["config_version"]
+                if apps_trial or manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-"):
+                    marker = "pro112-apps-ready:" if apps_trial else "air61-drag-ready:"
+                    startup = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
                         qmp.settimeout(5)
                         qmp.connect(str(qmp_path))
@@ -812,6 +814,15 @@ def main():
                             qmp_command(qmp, {"execute":"input-send-event", "arguments":{
                                 "events":[{"type":kind,"data":data}]}})
                             time.sleep(0.05)
+                        if apps_trial:
+                            rect = re.search(r"pro112-apps-ready: help=\d+ text=\d+ x=(\d+) y=(\d+)", startup)
+                            assert rect
+                            x, y = map(int, rect.groups())
+                            for axis, distance in (("x", x+160-24), ("y", y+18-56)):
+                                while distance:
+                                    step = max(-64, min(64, distance))
+                                    drag_event("rel", axis=axis, value=step)
+                                    distance -= step
                         drag_event("btn", button="left", down=True)
                         for delta in [9]*12 + [-9]*12:
                             drag_event("rel", axis="x", value=delta)
@@ -820,13 +831,15 @@ def main():
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "retina-trial: workspace unavailable; desktop skipped" in text
-                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-")):
+                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-")):
                         # One off-screen deskd must finish before workspace discovery.
                         # The normal desktop must still be skipped without the USB.
                         from pro112_broker import verify
-                        verify(text, vm=True, forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
+                        verify(text, vm=True, apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
                         assert text.count("deskd: ready")==1 and text.count("run: entering pid=")>=1
-                        if "-pro112-forced-" in manifest["config_version"]:
+                        if apps_trial:
+                            assert text.index("pro112-apps:") < text.index("pro112-tree:") < text.index("init: started")
+                        elif "-pro112-forced-" in manifest["config_version"]:
                             assert (text.index("deskd: ready") < text.index("run: pid=1 exited status=137") <
                                     text.index("init: started") < text.index("retina-trial: workspace unavailable"))
                         else:

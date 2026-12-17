@@ -329,6 +329,13 @@ def main():
             b"max_log=16384\n"),
     ]
     help_files = [
+        ("retina.txt", b"Retina desktop trial - about 15 seconds\n\n"
+         b"Drag Text aside, then click and drag Help.\n"
+         b"Release each window. Resize Text if time permits.\n"
+         b"Watch for trails, flicker or a split image.\n\n"
+         b"Leave both windows open. Avoid editing or saving.\n"
+         b"Keep USB connected until Ubuntu returns automatically.\n"
+         b"If halted, photograph the screen and power off without retrying.\n"),
         ("shell.txt",
             b"srvsh shell\n"
             b"\n"

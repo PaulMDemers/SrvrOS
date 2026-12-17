@@ -154,6 +154,7 @@ int64_t process_scope_reap(uint64_t token);
  * Revoke, drain until members==0, then release. A timeout is not retirement. */
 struct process_lifetime_status { uint64_t members, peak; bool revoked; };
 uint64_t process_lifetime_create(void);
+bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsigned *status);
 int64_t process_lifetime_spawn(uint64_t token,const char *path,const char *args);
 bool process_lifetime_revoke(uint64_t token);
 bool process_lifetime_drain(uint64_t token);

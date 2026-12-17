@@ -34,7 +34,45 @@ def verify_forced(text, vm):
     return dict(vm=vm, pid=1, frames=90, tiles=int(m[3]), status=137, automatic=True, clean=True)
 
 
-def verify(text, *, vm=False, queued=False, live=False, forced=False):
+def verify_apps(text, vm):
+    lines = text.splitlines()
+    def one(prefix, pattern):
+        found = [s for s in lines if s.startswith(prefix)]
+        m = re.fullmatch(prefix+pattern, found[0]) if len(found)==1 else None
+        if not m:
+            raise ValueError('Missing or invalid '+prefix)
+        return tuple(map(int, m.groups()))
+
+    help_pid, text_pid, _, _ = one('pro112-apps-ready:', r' help=(\d+) text=(\d+) x=(\d+) y=(\d+)')
+    frames, moves, drops, switches, elapsed = one('pro112-apps:',
+        r' frames=(\d+) moves=(\d+) drops=(\d+) switches=(\d+) buttons=0 elapsed_us=(\d+)')
+    peak, = one('pro112-tree:', r' peak=(\d+) remaining=0 retired=1')
+    if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or not 12<=frames<=900
+            or not 14500000<=elapsed<=18000000 or (vm and not (moves and drops))):
+        raise ValueError('Incomplete application session')
+    one('pro112-broker-end:', ' exited=1 status=0 clean=1 stale_denied=1 staging_free=1 freed=1 live='+str(int(not vm)))
+    repeats, = one('pro112-repeat:', r' frames=(\d+)')
+    damage, tiles = one('pro112-broker:', f' v=1 vm={int(vm)} prepared=1 excluded=1 pid=1 begins=1 '
+        rf'damage=(\d+) frames={frames} tiles=(\d+) audits={2+frames//30} ends=1 fault=0')
+    if not damage or repeats>frames-2 or not 10350+frames-2-repeats<=tiles<=(frames-repeats)*5175:
+        raise ValueError('Application damage accounting')
+    if not vm:
+        one('pro112-live-input:', ' ready=1')
+        one('pro112-live:', f' submitted={frames} checkpoints={2*frames} returned=1 compared=1 retired=1 uncertain=0')
+    markers = ['deskd: gfx-present begin','pro112-apps-ready:', 'pro112-apps:', 'deskd: gfx-present end',
+               'run: pid=1 exited status=0','pro112-tree:', 'pro112-broker:', 'pro112-broker-end:']
+    positions = [text.index(marker) for marker in markers]
+    if positions != sorted(positions):
+        raise ValueError('Application teardown order')
+    return dict(vm=vm, frames=frames, pid=1, moves=moves, drops=drops, switches=switches,
+                elapsed_us=elapsed, peak=peak, tiles=tiles, clean=True)
+
+
+def verify(text, *, vm=False, queued=False, live=False, forced=False, apps=False):
+    if apps:
+        if queued or live or forced:
+            raise ValueError("Conflicting presentation profiles")
+        return verify_apps(text, vm)
     if forced:
         if queued or live:
             raise ValueError("Conflicting presentation profiles")

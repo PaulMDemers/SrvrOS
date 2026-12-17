@@ -2736,12 +2736,18 @@ bool process_run_elf_args(const char *path, const char *args) {
 }
 
 bool process_run_elf_args_status(const char *path, const char *args, unsigned *status) {
+    return process_lifetime_run(0,path,args,status);
+}
+
+/* Same foreground execution, with kernel supervision of the entire tree. */
+bool process_lifetime_run(uint64_t token,const char *path,const char *args,unsigned *status) {
+    if(token && process_current()) return false;
     if(status) *status=1;
     if (path == NULL || path[0] == '\0') {
         return false;
     }
 
-    struct process *process = alloc_process(path, false);
+    struct process *process = alloc_process_lifetime(path,false,token);
     if (process == NULL) {
         console_write("run: process table full\n");
         return false;

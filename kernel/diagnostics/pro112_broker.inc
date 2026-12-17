@@ -1,3 +1,4 @@
+#include "pro112_limits.h"
 /* Pre-init only. Linear staging and tiled mirrors stay private to the
  * broker. Only the live build publishes through the pinned flip callback. */
 #include <srvros/display_access.h>
@@ -63,7 +64,7 @@ static void b112_mark(uint32_t x,uint32_t y,uint32_t w,uint32_t h) {
 }
 static bool b112_frame(const void *pixels,uint64_t pitch) {
     uint64_t n=broker112.frames,pa;
-    if (!b112_context() || !broker112.active || broker112.fault || n>=180 ||
+    if (!b112_context() || !broker112.active || broker112.fault || n>=PRO112_CLIENT_LIMIT ||
         process_pid(process_current())!=broker112.pid || !pixels || pitch!=B112_W*4 ||
         !vmm_virt_to_phys((uint64_t)pixels,&pa) || (pa&4095) ||
         pixels!=pmm_phys_to_virt(pa) || (n && broker112.staging!=pa) ||
@@ -173,6 +174,23 @@ static void broker112_run(void) {
     broker112.status=255;
     if (broker112.excluded) {
         __asm__ volatile("sti":::"memory");
+#ifdef SRVROS_PRO112_APPS
+        uint64_t token=process_lifetime_create();
+        bool drained=false;
+        struct process_lifetime_status tree={0};
+        broker112.exited=token && process_lifetime_run(token,"/fat/bin/deskd",
+            "--pro112-apps --scale=2",&broker112.status);
+        if (token && process_lifetime_revoke(token)) {
+            uint64_t start=timer_monotonic_us();
+            do {
+                if (!process_lifetime_drain(token) || !process_lifetime_status(token,&tree)) break;
+                if (!tree.members) { drained=process_lifetime_release(token); break; }
+                scheduler_yield();
+            } while (timer_monotonic_us()-start<2000000);
+        }
+        console_printf("pro112-tree: peak=%u remaining=%u retired=%u\n",tree.peak,tree.members,(uint64_t)drained);
+        if (!drained) { __asm__ volatile("cli":::"memory"); return; }
+#else
 #ifdef SRVROS_PRO112_FORCED
         const char *args="--pro112-forced --scale=2";
 #elif defined(SRVROS_PRO112_LIVE)
@@ -181,6 +199,7 @@ static void broker112_run(void) {
         const char *args="--pro112-broker-ram --scale=2";
 #endif
         broker112.exited=process_run_elf_args_status("/fat/bin/deskd",args,&broker112.status);
+#endif
         __asm__ volatile("cli":::"memory");
     }
     broker112.clean=vmm_diagnostic_sole_kernel_root(root) && !broker112.active &&
@@ -305,7 +324,9 @@ static void live112_run(void) {
     bool input=xhci_pro112_trial_input_ready();
     console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
     if (!input || !qualified112) return;
-#ifdef SRVROS_PRO112_FORCED
+#ifdef SRVROS_PRO112_APPS
+    console_write("Drag Help and Text. Automatic exit in about 15 seconds.\n");
+#elif defined(SRVROS_PRO112_FORCED)
     console_write("Automatic owner exit during cursor sweep. No input needed.\n");
 #else
     console_write("Drag left and right immediately. Lift on Release now.\n");

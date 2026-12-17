@@ -1,3 +1,4 @@
+#include "pro112_limits.h"
 /* Pro11,2 one-shot adaptation of the Air primary flip. No change to stride,
  * fences, timing, offsets or control. Never unbind on an uncertain latch. */
 enum { FP112_PRIVATE=SLOT112*4096, FP112_SURF=0x7019c, FP112_LIVE=0x701ac,
@@ -6,7 +7,7 @@ enum { FP112_PRIVATE=SLOT112*4096, FP112_SURF=0x7019c, FP112_LIVE=0x701ac,
 #include "pro112_motion.h"
 extern bool pro112_motion_draw(uint64_t,uint64_t,unsigned,unsigned);
 #ifdef SRVROS_PRO112_LIVE
-enum { FP112_N=181 };
+enum { FP112_N=PRO112_CLIENT_LIMIT+1 };
 #else
 enum { FP112_N=M112_N+1 };
 #endif

@@ -23,7 +23,7 @@ static bool live112_boundary(unsigned n) {
     return live112_pinned() && fp112_state(live112.r,live112.io,n);
 }
 bool live112_frame(unsigned n,const void *pair,const uint32_t *dirty) {
-    if (n>=180 || n!=live112.submitted || !live112_boundary(n) ||
+    if (n>=FP112_N-1 || n!=live112.submitted || !live112_boundary(n) ||
         live112.r->last-live112.r->start>=HSW_HELD_US-1200000 ||
         !pro112_live_copy(rh112.base,rh112.ticket,n,pair,dirty) ||
         !live112_boundary(n)) return false;

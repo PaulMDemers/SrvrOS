@@ -1,7 +1,8 @@
+#include "pro112_limits.h"
 /* Shadow and scanout have identical X layout. Copy only accumulated
  * damage for this inactive slot. The initial pair is all zero. */
 bool pro112_live_copy(uint64_t base,uint64_t ticket,unsigned n,const void *pair,const uint32_t *dirty) {
-    if (!pair || !dirty || n>=180 || !retain112 || !pro112_pinned(base,ticket) ||
+    if (!pair || !dirty || n>=PRO112_CLIENT_LIMIT || !retain112 || !pro112_pinned(base,ticket) ||
         !pattern_mapping(base)) return false;
     unsigned slot=n&1;
     const uint64_t *src=(const uint64_t *)pair+slot*M112_WORDS;
