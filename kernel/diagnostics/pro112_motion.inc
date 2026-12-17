@@ -4,7 +4,9 @@ bool pro112_motion_draw(uint64_t base,uint64_t ticket,unsigned n,unsigned slot) 
     if (n>=M112_N || n!=motion_draws112 || slot!=(n&1) || !retain112 ||
         !pro112_pinned(base,ticket) || !pattern_mapping(base)) return false;
     uint64_t *data=(uint64_t *)pmm_phys_to_virt(base)+slot*M112_WORDS;
-#ifdef SRVROS_PRO112_COMPOSITE
+#ifdef SRVROS_PRO112_PRESENT
+    if (n>=2 && !q112_draw(queue112,n,data,true)) return false;
+#elif defined(SRVROS_PRO112_COMPOSITE)
     struct c112_damage d;
     if (!c112_render(n,&d)) return false;
     /* The initial pair was flushed before binding. Each subsequent

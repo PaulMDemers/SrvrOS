@@ -785,11 +785,11 @@ def main():
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "retina-trial: workspace unavailable; desktop skipped" in text
-                    if manifest["config_version"].startswith("ram-usb-v1-retina-pro112-broker-"):
+                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-")):
                         # One off-screen deskd must finish before workspace discovery.
                         # The normal desktop must still be skipped without the USB.
                         from pro112_broker import verify
-                        verify(text, vm=True)
+                        verify(text, vm=True, queued="-pro112-present-" in manifest["config_version"])
                         assert text.count("deskd: ready")==1 and text.count("run: entering pid=")>=1
                         assert (text.index("deskd: ready") < text.index("pro112-client:") <
                                 text.index("deskd: exited frames=180 ") < text.index("init: started") <

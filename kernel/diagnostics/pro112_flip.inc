@@ -14,7 +14,7 @@ _Static_assert(FP112_SPAN<=(unsigned)SLOT112_PAGES && FP112_SPAN<=6*1024 &&
                !(FP112_PRIVATE&0x3ffff) && COUNT(wake_pages112)==FP112_ORIGINAL+6,"Retina flip coverage");
 static struct {
     unsigned arms,latches,spans,total;
-#ifdef SRVROS_PRO112_COMPOSITE
+#if defined(SRVROS_PRO112_COMPOSITE) || defined(SRVROS_PRO112_PRESENT)
     unsigned produced;
     bool refused;
 #endif
@@ -83,7 +83,7 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
     if (to) {
         if (to!=FP112_PRIVATE+(n&1)*SLOT112_PAGES*4096) return false;
         bool drawn=pro112_motion_draw(rh112.base,rh112.ticket,n,n&1);
-#ifdef SRVROS_PRO112_COMPOSITE
+#if defined(SRVROS_PRO112_COMPOSITE) || defined(SRVROS_PRO112_PRESENT)
         if (!drawn) {
             /* No plane store for this frame. Revalidate the previous
              * latch and all three spans before a normal handback. Never

@@ -4,6 +4,12 @@
 #include "pro112_broker_tiles.h"
 #include "pro112_wake_recipe.h"
 
+#ifdef SRVROS_PRO112_PRESENT
+#include "pro112_queue.h"
+struct q112 *queue112;
+static unsigned replay112,unique112;
+static bool qualified112;
+#endif
 static struct {
     struct display_access_token token;
     struct limine_framebuffer fb;
@@ -56,8 +62,15 @@ static bool b112_frame(const void *pixels,uint64_t pitch) {
     broker112.staging=pa;
     unsigned back=n&1;
     bool audit=n<2 || (n+1)%30==0;
+#ifdef SRVROS_PRO112_PRESENT
+    uint32_t dirty[B112_ROWS];
+    for (unsigned i=0;i<B112_ROWS;i++) dirty[i]=broker112.tiles.dirty[back][i];
+#endif
     int copied=b112_pack(&broker112.tiles,back,(uint32_t *)broker112.fb.address+back*B112_WORDS,pixels,audit);
     if (copied<=0 || (n<2 && copied!=B112_PAGES) || !b112_context()) goto bad;
+#ifdef SRVROS_PRO112_PRESENT
+    if (!q112_append(queue112,n,(uint64_t *)broker112.fb.address+back*(B112_WORDS/2),dirty)) goto bad;
+#endif
     broker112.audits+=audit;
     broker112.copied+=copied;
     broker112.frames++;
@@ -123,6 +136,17 @@ static void broker112_run(void) {
         (!broker112.prepared || display_present_unprepare_owned(t)) &&
         (!pinned || display_access_unpin(t)) && (!owned || display_access_release(t,true)) &&
         display_present_handoff_idle() && display_access_allowed() && !display_present_available();
+#ifdef SRVROS_PRO112_PRESENT
+    if (broker112.clean && broker112.stage_free && !broker112.fault &&
+        broker112.exited && !broker112.status && broker112.ends==1 && broker112.frames==Q112_COUNT &&
+        broker112.audits==8 && b112_tags(broker112.pa,2*B112_PAGES,PMM_FRAME_GENERAL)) {
+        unique112=queue112->used;
+        for (;replay112<Q112_OUT;replay112++) {
+            uint64_t *out=(uint64_t *)broker112.fb.address+(replay112&1)*(B112_WORDS/2);
+            if (!q112_draw(queue112,replay112,out,false)) break;
+        }
+    }
+#endif
     if (broker112.clean) {
         console_set_graphics_framebuffer(NULL);
         broker112.stale=owned && !display_access_held(t) && !display_access_pin(t);
@@ -141,5 +165,52 @@ static void broker112_run(void) {
     }
 done:
     __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+#ifndef SRVROS_PRO112_PRESENT
     console_write("Pro11,2 RAM trial finished. Saving results and returning automatically.\n");
+#endif
 }
+
+#ifdef SRVROS_PRO112_PRESENT
+enum { Q112_PAGES=(sizeof(struct q112)+4095)/4096 };
+static uint64_t queue_pa112;
+static bool q112_release(void) {
+    if (!queue_pa112) return true;
+    if (!b112_tags(queue_pa112,Q112_PAGES,PMM_FRAME_GENERAL)) return false;
+    volatile uint64_t *p=(volatile uint64_t *)queue112;
+    for (unsigned i=0;i<Q112_PAGES*512;i++) p[i]=0;
+    queue112=NULL;
+    pmm_free_frame_range(queue_pa112,Q112_PAGES);
+    bool freed=b112_tags(queue_pa112,Q112_PAGES,PMM_FRAME_FREE);
+    queue_pa112=0;
+    console_printf("pro112-queue-end: freed=%u\n",(uint64_t)freed);
+    return freed;
+}
+static void present112_run(void) {
+    extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
+    queue_pa112=pmm_alloc_frames_tagged(Q112_PAGES,PMM_FRAME_GENERAL);
+    if (!queue_pa112) return;
+    queue112=pmm_phys_to_virt(queue_pa112);
+    volatile uint64_t *p=(volatile uint64_t *)queue112;
+    for (unsigned i=0;i<Q112_PAGES*512;i++) p[i]=0;
+    broker112_run();
+    uint64_t flags;
+    __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
+    bool ready=replay112==Q112_OUT && broker112.stale && broker112.freed &&
+        display_present_handoff_idle() && display_access_allowed() &&
+        vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) &&
+        b112_tags(queue_pa112,Q112_PAGES,PMM_FRAME_GENERAL);
+    bool native=ready && qualified112 && !broker112.vm && display_profile_is_pro112_board();
+    console_printf("pro112-queue: ready=%u unique=%u replay=%u native=%u\n",
+        (uint64_t)ready,(uint64_t)unique112,(uint64_t)replay112,(uint64_t)native);
+    if (native) {
+        console_write("Watch the desktop window move and retrace. Automatic return.\n");
+        console_sync();
+        if (!pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
+            console_write("Display cleanup uncertain. Power off without retry.\n");
+            console_sync();
+            halt_forever();
+        }
+    } else if (!q112_release()) halt_forever();
+    __asm__ volatile("pushq %0; popfq"::"r"(flags):"memory","cc");
+}
+#endif

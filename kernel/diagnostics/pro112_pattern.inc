@@ -10,6 +10,10 @@ static bool pattern_written, shadow_mode;
 #include "pro112_motion.h"
 _Static_assert(PATTERN_WORDS==2*M112_WORDS,"two packed X-tiled surfaces");
 static unsigned motion_draws112;
+#ifdef SRVROS_PRO112_PRESENT
+#include "pro112_queue.h"
+_Static_assert((unsigned)Q112_OUT==M112_N && B112_WORDS==2*M112_WORDS,"broker layout");
+#endif
 #ifdef SRVROS_PRO112_COMPOSITE
 #include "pro112_composite.h"
 _Static_assert((unsigned)C112_FRAMES==M112_N,"scene length");
@@ -17,12 +21,18 @@ _Static_assert((unsigned)C112_FRAMES==M112_N,"scene length");
 static uint64_t pattern_word(unsigned i) {
     unsigned slot=i/M112_WORDS;
     i%=M112_WORDS;
+#ifdef SRVROS_PRO112_PRESENT
+    unsigned n=motion_draws112<=slot ? slot : motion_draws112-1-((motion_draws112-1-slot)&1);
+    unsigned ref=queue112->id[q112_source(n)][i/512];
+    return ref && ref<=Q112_LIMIT ? queue112->tile[ref-1][i%512] : 0;
+#else
     unsigned tile=i/512,x=(tile%23)*128+(i%64)*2,y=(tile/23)*8+(i/64)%8;
 #ifdef SRVROS_PRO112_COMPOSITE
     return x<2880 ? c112_pixels[slot][y/2][x/2]*0x100000001ull : 0;
 #else
     unsigned n=motion_draws112<=slot ? M112_N : motion_draws112-1-((motion_draws112-1-slot)&1);
     return m112_pixel(x,y,n)*0x100000001ull;
+#endif
 #endif
 }
 #elif defined(SRVROS_PRO112_FLIP)

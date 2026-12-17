@@ -21,3 +21,11 @@ class Broker(unittest.TestCase):
                 verify(LOG.replace(key+'=', key+'=-'))
         with self.assertRaises(ValueError):
             verify(LOG+LOG)
+
+    def test_queue(self):
+        line = 'pro112-queue: ready=1 unique=500 replay=300 native=0'
+        log = LOG.replace('vm=0','vm=1').replace('pro112-broker:', line+'\npro112-queue-end: freed=1\npro112-broker:')
+        self.assertEqual(verify(log, vm=True, queued=True)['unique'],500)
+        for bad in ('ready=1','unique=500','replay=300','native=0','freed=1'):
+            with self.assertRaises(ValueError):
+                verify(log.replace(bad,'invalid'), vm=True, queued=True)

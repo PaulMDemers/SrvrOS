@@ -224,7 +224,8 @@ def verify(folder):
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [x.removeprefix('cmdline: ') for x in boot.splitlines() if x.startswith('cmdline: ')]
     composite = cmd.endswith(" srvros.pro112-composite=once")
-    immediate = composite or cmd.endswith(" srvros.pro112-immediate=once")
+    queued = cmd.endswith(" srvros.pro112-present=once")
+    immediate = queued or composite or cmd.endswith(" srvros.pro112-immediate=once")
     startup = immediate or cmd.endswith(' srvros.pro112-startup=once')
     motion = startup or cmd.endswith(' srvros.pro112-motion=once')
     flip = motion or cmd.endswith(' srvros.pro112-flip=once')
@@ -235,14 +236,21 @@ def verify(folder):
     if rehearse:
         option = 'pro112-motion' if motion else 'pro112-dual' if dual else 'pro112-flip' if flip else 'pro112-rehearse'
         if startup:
-            option = 'pro112-composite' if composite else 'pro112-immediate' if immediate else 'pro112-startup'
+            option = 'pro112-present' if queued else 'pro112-composite' if composite else 'pro112-immediate' if immediate else 'pro112-startup'
         recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', option)
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
     flags = dict(park=park, rehearse=rehearse, flip=flip, dual=dual)
     if startup:
         flags.update(startup=True, immediate=immediate, composite=composite)
-    return dict(session=profile['session'], wake=observation(boot, final, **flags))
+    result = dict(session=profile['session'], wake=observation(boot, final, **flags))
+    if queued:
+        from pro112_broker import verify as broker
+        result['broker'] = broker(boot, queued=True)
+        require(result['broker'] == broker(final, queued=True) and
+                [s for s in final.splitlines() if s.startswith('pro112-queue-end:')] ==
+                ['pro112-queue-end: freed=1'], 'queue retirement')
+    return result
 
 
 def compare(folder, prior):

@@ -1310,6 +1310,9 @@ static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_DISPLAY
         /* Drain the periodic reader before clearing or releasing its RAM. */
         hold_clean=workspace_log_quiesce(10000) && pro112_shadow_stop() && pro112_hold_finish(returned);
+#ifdef SRVROS_PRO112_PRESENT
+        hold_clean=hold_clean && q112_release();
+#endif
 #endif
         if (sound_trial) audio_print_status();
         xhci_print_input_summary();
@@ -1318,6 +1321,9 @@ static void retina_desktop_trial(const char *cmdline) {
     }
 #ifdef SRVROS_PRO112_DISPLAY
     /* Missing workspace or logging failure also ends the reservation. */
+#ifdef SRVROS_PRO112_PRESENT
+    hold_clean=hold_clean && pro112_hold_finish(false) && q112_release();
+#endif
     if (!hold_clean || !pro112_hold_finish(false)) {
         if (workspace_active()) workspace_unmount();
         boot_set_framebuffer_quiet(false);
@@ -3123,7 +3129,7 @@ void kmain(void) {
     unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
-#ifdef SRVROS_PRO112_BROKER
+#if defined(SRVROS_PRO112_BROKER) && !defined(SRVROS_PRO112_PRESENT)
     intel_client=INTEL_BOOT_BLOCKED;
 #endif
 #ifdef SRVROS_PRO81_PRIVATE
@@ -3197,7 +3203,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#ifdef SRVROS_PRO112_COMPOSITE
+#ifdef SRVROS_PRO112_PRESENT
+        console_write("Pro11,2 queued desktop. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_COMPOSITE)
         console_write("Pro11,2: automatic desktop drag, resize and scroll. Watch for trails or breaks. Automatic return. Power off if halted. No retry.\n");
 #elif defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_IMMEDIATE)
         console_write("Pro11,2: bar stays still for 1.2 seconds, then moves. Watch for splits. Automatic return. Power off if halted. No retry.\n");
@@ -3224,6 +3232,9 @@ void kmain(void) {
 #else
         bool display_allowed=true;
 #endif
+#ifdef SRVROS_PRO112_PRESENT
+        qualified112=display_allowed;
+#else
         extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
         if (display_allowed && !pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
             boot_set_framebuffer_quiet(false);
@@ -3231,6 +3242,7 @@ void kmain(void) {
             console_sync();
             halt_forever();
         }
+#endif
     }
 #endif
     if(intel_display_capture_requested) {
@@ -4118,7 +4130,9 @@ void kmain(void) {
 #else
     const bool air61_preinit=false;
 #endif
-#ifdef SRVROS_PRO112_BROKER
+#ifdef SRVROS_PRO112_PRESENT
+    if (timer_running && pro112_wake_recipe(cmdline)) present112_run();
+#elif defined(SRVROS_PRO112_BROKER)
     if (timer_running && pro112_wake_recipe(cmdline))
         broker112_run();
 #endif
