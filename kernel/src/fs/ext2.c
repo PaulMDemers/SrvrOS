@@ -51,6 +51,8 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned ext4_seed,orphan;
+    unsigned hash_seed[4];
+    bool unsigned_hash;
     uint8_t uuid[16];
     bool recover,revokes,journal_data,wide_tags;
     unsigned csum_version,csum_seed;
@@ -142,6 +144,12 @@ static enum fs_probe_result geometry(struct block_device *d,struct volume *v,uin
         if(le16(s+58)!=1 || le32(s+232) || (!bootstrap && le32(s+12)>blocks)) return FS_NO_MATCH;
         v->free=le32(s+12);
         v->types=le32(s+96)&2;v->dir_index=le32(s+92)&32;
+        if(v->dir_index) {
+            uint8_t flags[4];
+            if(!meta_read(v,1024+352,flags,4)) return FS_PROBE_ERROR;
+            v->unsigned_hash=(le32(flags)&2)!=0;
+            for(unsigned k=0;k<4;k++) v->hash_seed[k]=le32(s+236+4*k);
+        }
         v->unused=le32(s+16);
         if((v->writable || v->pending) && (le32(s+72)!=0 || le16(s+90) || bpg%8 || ipg%8 ||
            v->device->block_size<512 || unit%v->device->block_size)) return FS_NO_MATCH;

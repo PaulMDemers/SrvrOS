@@ -6,10 +6,10 @@ driver for an installed system.
 
 | Milestone | Implemented | Remaining work |
 | --- | --- | --- |
-| 1. ext4 extent trees | Replace fragmented files through fresh multilevel trees and retire old allocations | Extend directory growth beyond the direct allocation limits |
-| 2. ext4 directories and links | Edit indexed directories by converting them to linear form in the committing transaction. Create, rename and unlink symbolic links | Preserve and rebalance indexes on edits |
+| 1. ext4 extent trees | Replace fragmented files through fresh multilevel trees and retire old allocations | Extend linear directory growth beyond the direct allocation limits |
+| 2. ext4 directories and links | Preserve HTrees through leaf splits, root promotion, interior splits and moves. Create, rename and unlink symbolic links | Index new directories and compact sparse trees |
 | 3. ext4 recovery | Replay supported JBD2 logs and stage full data writes, including per-inode journaling | Support more journal features and active orphan cleanup |
-| 4. ext2 and ext3 parity | Validate indexed directories and support the same conversion and link operations | Preserve indexes during edits |
+| 4. ext2 and ext3 parity | Validate and update HTrees with the same split and link operations | Index new directories and compact sparse trees |
 | 5. Streams and metadata | Stream reads and create new files by appending chunks on FAT and ext volumes. Persist mode, owner, group and second-resolution timestamps on writable ext volumes | Expand large-file limits, reduce pointer rewrites and extend timestamp handling |
 | 6. Interoperability | Host driver tests on removable storage, independent filesystem checks and QEMU USB tests | Native hardware trials with a dedicated test drive and controlled disconnects |
 | 7. More formats | Explicit read-only ISO 9660 primary volume mounts and range reads | Add read-only NTFS and UDF with malformed-image tests |

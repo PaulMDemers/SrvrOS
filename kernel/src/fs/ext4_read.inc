@@ -139,6 +139,8 @@ static enum fs_probe_result ext4_geometry(struct block_device *dev,struct volume
     v->free=le32(s+12);v->unused=le32(s+16);
     v->wide=wide;v->metadata_csum=csum;v->has_journal=compat&4;v->resize=compat&16;
     v->dir_index=compat&32;
+    v->unsigned_hash=(le32(s+352)&2)!=0;
+    for(unsigned k=0;k<4;k++) v->hash_seed[k]=le32(s+236+4*k);
     v->journal_data=(le32(s+256)&0x60)==0x20;
     v->orphan=(compat&4096)?le32(s+640):0;
     for(unsigned i=0;i<16;i++) v->uuid[i]=s[104+i];

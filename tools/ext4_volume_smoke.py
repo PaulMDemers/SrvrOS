@@ -118,6 +118,8 @@ def main():
             ("unmount /vol", b""),
         ], out/"link-write.log")
         clean(disk)
+        assert b"Root node dump" in debugfs(disk, "htree_dump /index")
+        assert b"../Hello" in debugfs(disk, "stat /index/alias")
         print("ext4 guest indexed edits, symlink creation, rename and unlink PASS", flush=True)
 
         disk.unlink()
