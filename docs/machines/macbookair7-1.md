@@ -3967,3 +3967,26 @@ geometry and three unique native receipts with 32 exchanges each. Each
 startup, exchange and stop has a 20 ms limit. State 2 acknowledges the
 terminal halt path with storage retained until reset. A VM pass exercises
 the protocol only. Native acceptance and package residency remain open.
+
+### Native secondary processor ownership — 2026-12-17
+
+Release `1c979a4256c81138` from `a1306e140` produced one matching session
+`session-000662ce3423815c-00`. BSP 0 and mask 15 matched. Each secondary
+processor reported its expected APIC ID and signature 0x306d4, entered
+33 monitored C1 waits, completed all 32 mailbox rounds and acknowledged
+terminal state 2 without faults. Storage stayed pinned until reset.
+
+| APIC ID | Ready (µs) | Slowest exchange (µs) | Retirement (µs) |
+| --- | ---: | ---: | ---: |
+| 1 | 4 | 2 | 1 |
+| 2 | 5 | 2 | 2 |
+| 3 | 4 | 2 | 1 |
+
+Both archives replayed the same verified exit snapshot. All 278 prior
+files were unchanged. Offline checks passed for 383 files and 740 clusters.
+The used request was cleared and Ubuntu default and recovery verified.
+
+This passes isolated startup, C1 communication and retirement. No C3
+request or power policy write occurred. Next compare CPU0-only waits
+with coordinated waits under matched conditions, counting each physical
+core once and measuring package residency separately.
