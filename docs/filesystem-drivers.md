@@ -162,8 +162,9 @@ deny unprivileged access to these removable volumes.
 Root can create, overwrite, truncate and unlink regular files, create and
 remove empty directories and rename files or entire directory trees within
 one mount. Updating a hard-linked file updates all its names.
-New names reuse directory slack or grow a directory up to 12 direct blocks.
-Existing larger directories may use available slots. A whole-file rewrite
+Linear directories reuse slack or grow up to 12 direct blocks. Existing
+larger linear directories may use available slots. Indexed directories use
+the HTree writer described below for ext4. A whole-file rewrite
 requires free space for the entire replacement and its indirect blocks.
 Writing a sparse file materializes its holes.
 
@@ -425,8 +426,8 @@ device that acknowledges a flush before persisting the data.
 
 - The writer first tries to fit regular files in four inline extents.
   When needed it builds a new checksummed extent tree and reclaims the
-  old data, unwritten allocations and tree blocks at commit. Directory
-  growth still requires a spare inline extent and at most 12 blocks.
+  old data, unwritten allocations and tree blocks at commit. Linear
+  directory growth still requires a spare inline extent and at most 12 blocks.
 - The default and per-inode full data journaling settings use the same
   staged write protocol as ext3. A mount without a journal is read-only.
 - Both narrow and wide journal tags are accepted for 32-bit block addresses.
@@ -455,9 +456,31 @@ are supported. At mount time the reader checks the index root, up to one
 interior level, ordered hash boundaries, checksums when present and unique
 coverage of every directory block. It enumerates all leaves into the VFS.
 Lookups use the complete names, so hash collisions preserve distinct names.
-The first directory edit atomically converts the HTree to linear records
-in the same transaction. This preserves all existing leaves and clears
-the index flag. Index creation and rebalancing are not implemented.
+
+Writable ext2, ext3 and ext4 mounts preserve existing HTrees. The writer
+routes a new name using the directory's legacy, half-MD4 or TEA hash,
+filesystem seed and signed or unsigned byte convention. It first reuses
+space in the selected leaf. If necessary it packs live records together,
+splits the leaf by occupied bytes and inserts a hash boundary. An odd
+boundary marks a collision spanning two leaves. A full root can gain an
+interior level, and a full interior node can split into two. Existing
+leaves keep their physical addresses. Growth needs spare space for new
+blocks and replacement pointers or extent nodes.
+
+The transaction covers the directory map, separators, affected leaves,
+parent updates and checksums. Fresh ext2 blocks are written before commit
+so recovery only replays metadata shared by both directory versions.
+Deletion frees space within a leaf. It does not collapse the tree. New
+directories start linear. Automatic conversion to indexed form and trees
+with more than one interior level remain unsupported.
+
+The writable tests interrupt an insertion at every flush, verify the
+index depth after recovery and use `e2fsck -fn` and `debugfs htree_dump`
+to check the result. The 1 KiB fixtures also exercise root promotion,
+interior splits, renames and moving an indexed directory to another parent.
+Use `SRVROS_HTREE_WRITE_CUTS=1 tools/host-env.sh make test-ext4-write`
+to interrupt every individual write in the 1 KiB split fixtures, including
+half-block writes.
 
 The reader follows [symbolic links](https://docs.kernel.org/filesystems/ext4/ifork.html)
 stored in the inode or in extents. Relative targets start at the containing

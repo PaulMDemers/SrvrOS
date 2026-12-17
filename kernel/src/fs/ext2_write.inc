@@ -112,57 +112,55 @@ static void record(struct volume *v,uint8_t *p,unsigned span,const char *name,un
     if(v->types) p[7]=dir?2:1;
     for(unsigned i=0;i<n;i++) p[8+i]=name[i];
 }
-/* The first edit converts the HTree to a valid linear directory in the
- * same transaction. Keep every leaf and its offsets intact. Reclaim the
- * root padding and interior records as ordinary directory space. */
-static void linear_record(struct volume *v,uint8_t *buf,unsigned b) {
-    unsigned start=b?0:12;
-    if(!b) zero(buf+24,v->unit-24);
-    else zero(buf,v->unit);
-    put16(buf+start+4,directory_space(v)-start);
-}
-static bool linearize(struct volume *v,struct inode *dir,uint8_t *buf) {
-    if(!dir->indexed) return true;
-    uint8_t *roles=ext4_index(v,dir,buf);
-    if(!roles) return false;
-    bool ok=true;
-    for(unsigned i=0;ok && i<dir->count;i++) if(roles[i]==DX_INDEX) {
-        linear_record(v,buf,i);
-        seal_directory(v,dir,buf);
-        ok=store_block(v,dir->map[i],buf);
-    }
-    kfree(roles);
-    if(!ok || !meta_read(v,inode_pos(v,dir->number),buf,v->isize)) return false;
-    put32(buf+32,le32(buf+32)&~0x1000u);
-    dir->indexed=false;
-    return save_inode(v,dir,buf);
-}
+static unsigned pointer_blocks(unsigned,unsigned);
+static bool write_map(struct volume *,struct inode *,const uint8_t *,unsigned,unsigned,uint8_t *,uint8_t *);
+#include "ext_dx.inc"
 struct slot {
-    unsigned block,offset,split,expected;
+    unsigned block,offset,split,expected,growth;
 };
 static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned existing,
                    uint8_t *buf,struct slot *slot) {
     unsigned len=length(name);
-    for(unsigned i=0;i<dir->count;i++) {
+    unsigned first=0,end=dir->count,growth=0,slack=0;
+    if(dir->indexed) {
+        if(existing && same(name,"..")) {
+            *slot=(struct slot){dir->map[0],12,0,existing,0};
+            return true;
+        }
+        first=1;
+        if(!existing) {
+            struct dx_path path;
+            if(!dx_route(v,dir,name,buf,&path)) return false;
+            first=path.leaf;end=first+1;
+            unsigned off=path.node?8:32;
+            growth=1+(le16(buf+off)==le16(buf+off+2));
+        }
+    }
+    for(unsigned i=first;i<end;i++) {
         if(!read_block(v,dir->map[i],buf)) return false;
-        if(dir->indexed && (!i || (!le32(buf) && le32(buf+4)==v->unit)))
-            linear_record(v,buf,i);
+        if(dir->indexed && existing && !le32(buf) && le32(buf+4)==v->unit) continue;
         for(unsigned pos=0;pos<directory_space(v);) {
             if(v->unit-pos<8) return false;
             uint8_t *p=buf+pos;
             unsigned span=le16(p+4),ino=le32(p),used=ino?record_size(p[6]):0;
             if(span<8 || span%4 || span>directory_space(v)-pos || used>span) return false;
+            if(dir->indexed && !existing) slack+=span-used;
             bool match=false;
             if(existing && ino==existing && p[6]==len) {
                 match=true;
                 for(unsigned k=0;k<len;k++) if(p[8+k]!=(uint8_t)name[k]) match=false;
             }
             if(match || (!existing && span-used>=record_size(len))) {
-                *slot=(struct slot){dir->map[i],pos,existing?0:used,ino};
+                *slot=(struct slot){dir->map[i],pos,existing?0:used,ino,0};
                 return true;
             }
             pos+=span;
         }
+    }
+    if(dir->indexed) {
+        if(existing) return false;
+        *slot=(struct slot){.growth=slack>=record_size(len)?0:growth};
+        return true;
     }
     /* A new direct directory block needs no indirect pointer edits. */
     if(existing || dir->count>=12 || v->dir_bytes>DIRECTORY_LIMIT-v->unit) return false;
@@ -171,13 +169,13 @@ static bool locate(struct volume *v,struct inode *dir,const char *name,unsigned 
         for(unsigned i=1;i<dir->count;i++) if(dir->map[i]!=dir->map[i-1]+1) runs++;
         if(runs>=4 || dir->indirect) return false;
     }
-    *slot=(struct slot){0};
+    *slot=(struct slot){.growth=1};
     return true;
 }
 enum edit { INSERT, REMOVE, REPLACE };
 static bool edit_dir(struct volume *v,struct inode *dir,const char *name,struct inode *child,
                      struct slot slot,enum edit action,uint8_t *buf) {
-    if(!linearize(v,dir,buf)) return false;
+    if(dir->indexed && !slot.block) return action==INSERT && dx_split(v,dir,name,child,buf);
     bool grow=!slot.block;
     if(grow) {
         if(!reserve_blocks(v,&slot.block,1)) return false;
@@ -234,7 +232,7 @@ static bool staged_write(struct volume *v,unsigned count,bool flagged) {
 static bool fresh_block(struct volume *v,struct inode *f,unsigned home,const uint8_t *data) {
     if(!v->journal_data && !f->journal_data) return payload(v,home,data);
     if(!store_block(v,home,data)) return false;
-    return !staged_write(v,f->count,f->journal_data) ||
+    return f->directory || !staged_write(v,f->count,f->journal_data) ||
            v->log->count<JBD_STAGE_BLOCKS || jbd_commit(v,true);
 }
 static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsigned parent,unsigned keep,
@@ -254,6 +252,11 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
     for(unsigned i=keep;i<n;i++) {
         unsigned bytes=f->size-i*v->unit;
         if(bytes>v->unit) bytes=v->unit;
+        if(f->indexed) {
+            /* The split stages new leaves and index nodes separately. */
+            if(i<12) put32(raw+40+4*i,f->map[i]);
+            continue;
+        }
         if(f->directory) {
             record(v,buf,12,".",f->number,true);
             record(v,buf+12,directory_space(v)-12,"..",parent,true);
@@ -282,7 +285,7 @@ static bool write_map(struct volume *v,struct inode *f,const uint8_t *data,unsig
         for(unsigned i=0;i<per;i++) put32(buf+4*i,i<f->indirect-2?f->map[n+2+i]:0);
         if(!fresh_block(v,f,f->map[n+1],buf)) return false;
     }
-    if(staged_write(v,n,f->journal_data)) {
+    if(!f->directory && staged_write(v,n,f->journal_data)) {
         if(v->log->count && !jbd_commit(v,true)) return false;
         if(!journal_begin(v)) return false;
     }
@@ -387,24 +390,30 @@ static bool move_entry(struct volume *v,const char *path,const char *to,bool *pu
     bool reparent=f->directory && parent!=target;
     if(!locate(v,parent->inode,name,f->number,buf,&from) ||
        !locate(v,target->inode,dest,old?old->number:0,buf,&insert) ||
-       (!insert.block && (!v->free || v->mapped==MAP_LIMIT)) ||
+       (insert.growth>v->free || insert.growth>MAP_LIMIT-v->mapped) ||
        (reparent && !locate(v,f,"..",parent->inode->number,buf,&up))) return false;
     uint8_t *raw=buf+v->unit;
     if(old && !meta_read(v,inode_pos(v,old->number),raw,v->isize)) return false;
 
-    /* Install the destination before removing the source. A replacement
-     * reuses the occupied record, even when no directory space is free. */
-    bool ok=journal_begin(v) &&
-        edit_dir(v,target->inode,dest,f,insert,old?REPLACE:INSERT,buf);
+    /* Remove in the private overlay first if a split could relocate the
+     * source record. Its slack may even avoid allocating another leaf. */
+    bool first=parent==target && parent->inode->indexed && !insert.block;
+    bool ok=journal_begin(v);
+    if(ok && first) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf) &&
+                       locate(v,parent->inode,dest,0,buf,&insert);
+    if(ok) ok=edit_dir(v,target->inode,dest,f,insert,old?REPLACE:INSERT,buf);
     if(ok && reparent) {
-        ok=linearize(v,f,buf) && read_block(v,up.block,buf) && le32(buf+up.offset)==parent->inode->number;
+        ok=read_block(v,up.block,buf) && le32(buf+up.offset)==parent->inode->number;
         if(ok) {
             put32(buf+up.offset,target->inode->number);
-            seal_directory(v,f,buf);
-            ok=store_block(v,up.block,buf);
+            if(f->indexed) ok=dx_store(v,f,0,buf);
+            else {
+                seal_directory(v,f,buf);
+                ok=store_block(v,up.block,buf);
+            }
         }
     }
-    if(ok) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf);
+    if(ok && !first) ok=edit_dir(v,parent->inode,name,f,from,REMOVE,buf);
     if(ok) {
         ok=meta_read(v,inode_pos(v,f->number),buf,v->isize);
         if(ok) { put32(buf+12,now());ok=save_inode(v,f,buf); }
@@ -441,7 +450,7 @@ static bool mutate(struct volume *v,enum operation op,const char *path,
     struct entry *parent=parent_of(v,path,&name);
     struct slot slot;
     if(!parent || !locate(v,parent->inode,name,e?e->inode->number:0,buf,&slot)) return false;
-    bool grow=!slot.block;
+    unsigned grow=slot.growth;
     unsigned count=op==MKDIR?1:(size+v->unit-1)/v->unit,extra=v->ext4?0:pointer_blocks(count,v->unit/4);
     if(link && size<60) count=0;
     /* Preserve complete prefix blocks. Replace the partial tail and
