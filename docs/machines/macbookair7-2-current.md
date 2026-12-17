@@ -544,12 +544,25 @@ and 1,848 on the second. Settings drew 22 scanning frames and ten
 connected frames without trackpad input. The display restored after
 31 frames. Ubuntu recovered wl and confirmed input removal.
 
-Next verify [sustained application traffic and file operations](../testing.md#air-bcm4360-sustained-application-traffic)
-through the IPv4 and ARP provider. The test still uses two bounded radio
-lifetimes, a fixed peer and a private STA object. Ordinary Home needs a
-persistent owner and reusable DMA storage. Keep the companion pins above
-and the tested OS baseline `4c6372139`. Review shared changes through
-`3ecd8488b` before merging.
+Release `a1e4449ffa4211cd` from `6bf53e5b7` passed
+[sustained application traffic and file operations](../testing.md#air-bcm4360-sustained-application-traffic).
+Seven GETs completed on one lease over 31.28 seconds and an eighth on
+reconnect. Each returned HTTP 200 with data, EOF, a closed TCP slot
+and a verified file. Ubuntu independently verified all eight 4 KiB
+files on remount. The same worker delivered 52 then seven Ethernet
+frames. The two sessions released 57 and 11 protected sends and retired
+6,611 and 1,493 DMA mappings. Settings showed scan progress and the
+display restored after 62 frames without trackpad input. Ubuntu recovered
+wl and verified input removal.
+
+Next verify that deskd can supervise the client and disconnect on its
+completion through public APIs, and that one reserved radio DMA pool
+survives clean disconnect and reuse. Scope covers the Air PCI owner,
+private provider, Home startup, desktop test controller, simulated peer
+and return checks. Keep the existing companion pins and baseline
+`4c6372139`. Reviewed integration through `bc3ecb7f0`. This branch still
+uses an opt-in image, a fixed peer and a private STA object. Ordinary
+Home needs a long-lived radio owner and ongoing queue management.
 
 ## USB hot-plug and removable media
 
