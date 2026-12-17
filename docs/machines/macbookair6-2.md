@@ -836,8 +836,27 @@ primary GPT scan publishes partition views. Neither belongs in raw
 qualification. The new mirror validator works directly on captured bytes
 without publishing anything. The issuer enforces the read allowlist even
 if a caller requests a different operation. Linux DMA configuration does
-not establish firmware handoff behavior. Native transfer and retirement
-remain unverified. Before ordinary internal storage access, separate
+not establish firmware handoff behavior. Before ordinary internal storage access, separate
 controller acquisition from publication and carry explicit per-device
 read-only permissions through partition discovery, mount and recovery.
 Do not grant a journal replay path merely because a filesystem is readable.
+
+### 2026-12-17 — warm and cold SSD reads verified
+
+Both runs used release `949bdb8425386ea8` from `71c9bc8b3` and SanDisk
+`554B-27A0`. The launcher recorded the one-shot entry and the previous
+Ubuntu journal confirms power-off for the cold run. The two distinct
+receipts matched the same clean Ubuntu hashes for all 68 sectors.
+
+| Start | Firmware PxTFD | COMRESET hold | Wait for ready |
+| --- | --- | --- | --- |
+| Warm restart | 0x80 | 1,001 µs | 3,947 µs |
+| Cold start | 0x80 | 1,000 µs | 3,865 µs |
+
+Each run needed one reset, retired both engines with no active commands,
+reported zero ATA writes and left the SSD unmounted. Ubuntu returned with
+the GRUB selection consumed. Both installed releases and Ubuntu EFI
+binaries matched their archives. The cold return added the probe receipt
+and updated workspace metadata. Offline USB fsck after return remains
+unverified. Acceptance covers standalone raw reads only. Next qualify
+read-only GPT partition views before filesystem access.
