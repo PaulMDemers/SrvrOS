@@ -4876,3 +4876,20 @@ EFI profile, its build and service checks, AP and BSP measurements,
 collector and tests. Compare 8 C3, 16 C7s and 8 C3 requests with the
 same GPU transaction and RTC safeguards as v8. Check actual core C7
 and C6 fallback against package residency. No Home or policy changes.
+
+The v9 observer uses `--intel-gt-vcs1-c7s-air71`. Ubuntu lists C7s
+as MWAIT 0x32 (166 µs exit latency) on all four logical processors.
+The exact CPUID.5 gate includes four C7 substates. The BSP checks
+each secondary processor's issued hint against the schedule. Rounds
+1–8 and 25–32 retain 0x10. Rounds 9–24 use 0x32. The same 10 ms
+private timer, RTC guard, 256 trailing RC6 reads and VCS1 64/10/64
+transaction apply. Keep AC and USB connected, lid open. Expect a
+brief dark screen before the result and automatic return to Ubuntu.
+
+Require mode mwait-c7s and the C7 delta from MSR 0x3fe on each
+physical core alongside C3 and C6. The counter measures the C7 family.
+It does not distinguish C7s from other C7 substates. Check per-phase
+package C2, C3, C6 and C7 independently. Preserve zero results, including
+a shallower outcome despite a C7s request. Inspect actual core and GPU
+residency before drawing conclusions about package constraints.
+No CPU power policy writes. VM boot paths exercise refusal only.

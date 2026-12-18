@@ -1554,6 +1554,8 @@ int main(int argc,char **argv) {
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-ring-check-v1",completion_recipe);
 #elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-entry-check-v1",completion_recipe);
+#elif defined(SRVROS_AIR71_C7S)
+    snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1",completion_recipe);
 #elif defined(SRVROS_AIR71_DEPTH)
     snprintf(ring_recipe,sizeof ring_recipe,"%s srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1",completion_recipe);
 #elif defined(SRVROS_AIR71_VCS1_RTC)

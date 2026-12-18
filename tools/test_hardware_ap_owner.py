@@ -156,6 +156,26 @@ class APTests(unittest.TestCase):
                     ("mwait-depth","mwait-c3")):
             self.assertIsNone(parse(s.replace(a,b,1)),a)
 
+    def test_c7s_comparison(self):
+        from hardware_ap_owner import air71_timer_result
+        def parse(s):
+            return air71_timer_result(s, allidle=True, depth=True, c7s=True)
+        s = self.allidle_fixture().replace("mwait-c3", "mwait-c7s")
+        for n in range(1, 33):
+            deep = 9 <= n <= 24
+            s += f"ap-depth: n={n} hint={50 if deep else 16} c6_0=20000 c6_2=10000 p6=0 p7=0"
+            s += f" c7_0={160000 if deep else 0} c7_2={81000 if deep else 0}\n"
+        self.assertIsNone(air71_timer_result(s, allidle=True, depth=True))
+        phases = parse(s)["allidle"]["phases"]
+        self.assertEqual([p["hint"] for p in phases.values()], [16, 50, 16])
+        self.assertEqual(phases["deeper"]["percent"]["c7_0"], 1)
+        self.assertEqual(phases["deeper"]["percent"]["c7_2"], 0.5)
+        self.assertEqual(phases["deeper"]["percent"]["p3"], 50)
+        for a,b in (("n=9 hint=50","n=9 hint=32"), ("n=25 hint=16","n=25 hint=50"),
+                    ("c7_2=81000","c7_2=90001"), ("c7_0=160000","c7_0=180001"),
+                    ("c7_2=0",""), ("mwait-c7s","mwait-depth")):
+            self.assertIsNone(parse(s.replace(a,b,1)),a)
+
     def test_allidle_evidence(self):
         from hardware_ap_owner import air71_timer_result
         s = self.allidle_fixture()

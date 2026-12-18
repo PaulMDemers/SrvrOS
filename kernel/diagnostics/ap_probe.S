@@ -48,7 +48,7 @@ ap_probe_entry:
     cpuid
 #ifdef SRVROS_AIR71_DEPTH
     /* Require the same native MONITOR capabilities as the BSP, including
-     * the C6 substate. Leave c3_cap zero on a mismatch. */
+     * C6 and four C7 substates. Leave c3_cap zero on a mismatch. */
     cmp $0x11142120, %edx
     jne .caps_done
     cmp $3, %ecx
@@ -176,6 +176,9 @@ ap_probe_entry:
     read_msr 0x3fc,%r10
 #ifdef SRVROS_AIR71_DEPTH
     read_msr 0x3fd,%rsi
+#ifdef SRVROS_AIR71_C7S
+    read_msr 0x3fe,%rbx
+#endif
 #endif
     mov %r12, %rax
     xor %ecx, %ecx
@@ -194,7 +197,11 @@ ap_probe_entry:
     jb .hint_ready
     cmp $24, %r15
     ja .hint_ready
+#ifdef SRVROS_AIR71_C7S
+    mov $0x32, %eax
+#else
     mov $32, %eax
+#endif
 .hint_ready:
     mov %rax, 256(%r12)
 #endif
@@ -206,6 +213,12 @@ ap_probe_entry:
     mov 0(%r12), %rsi
 #endif
 #ifdef SRVROS_AIR71_DEPTH
+#ifdef SRVROS_AIR71_C7S
+    read_msr 0x3fe,%rdi
+    sub %rbx, %rdi
+    jc .counter_fault
+    mov %rdi, 264(%r12)
+#endif
     read_msr 0x3fd,%rdi
     sub %rsi, %rdi
     jc .counter_fault

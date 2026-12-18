@@ -91,6 +91,9 @@ struct idle_sample {
 #ifdef SRVROS_AIR71_DEPTH
     uint64_t c6_0,c6_2,p6,p7;
 #endif
+#ifdef SRVROS_AIR71_C7S
+    uint64_t c7_0,c7_2;
+#endif
     bool pending,backup,peers,pass;
 };
 static struct idle_sample samples[AP_PROBE_ROUNDS];
@@ -122,10 +125,16 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
 #else
         unsigned hint=0x10;
 #endif
+#ifdef SRVROS_AIR71_C7S
+        uint64_t c7=read64(0x3fe);
+#endif
         __asm__ volatile("monitor"::"a"(idle_line),"c"(0),"d"(0):"memory");
         entered=!(JR(0x270)&0xffff0000u);
         if(entered)
             __asm__ volatile("mwait"::"a"(hint),"c"(1):"memory");
+#ifdef SRVROS_AIR71_C7S
+        v->c7_0=read64(0x3fe)-c7;
+#endif
 #ifdef SRVROS_AIR71_DEPTH
         v->p7=read64(0x3fa)-p7;
         v->p6=read64(0x3f9)-p6;
@@ -147,6 +156,9 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
         v->core2=get(&slots[peer].c3_delta);
 #ifdef SRVROS_AIR71_DEPTH
         v->c6_2=get(&slots[peer].c6_delta);
+#ifdef SRVROS_AIR71_C7S
+        v->c7_2=get(&slots[peer].c7_delta);
+#endif
 #endif
     }
     if(v->backup)(void)rtc_ack_edge();
@@ -158,6 +170,9 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
 #ifdef SRVROS_AIR71_DEPTH
     counts=counts && v->c6_0<=v->tsc-v->core0 && v->c6_2<=v->tsc2-v->core2 &&
            v->p6<=v->tsc-v->p2-v->p3 && v->p7<=v->tsc-v->p2-v->p3-v->p6;
+#endif
+#ifdef SRVROS_AIR71_C7S
+    counts=counts && v->c7_0<=v->tsc-v->core0-v->c6_0 && v->c7_2<=v->tsc2-v->core2-v->c6_2;
 #endif
     v->pass=entered && counts && v->peers && !v->backup && v->us>=9000 && v->us<=11000 &&
             joint_irqs==33+seq && allidle_rtc_irqs==2;
@@ -224,7 +239,9 @@ static bool allidle_run(unsigned *delivered) {
 }
 static void allidle_report(void) {
     console_printf("ap-rtc: mode=%s edges=%u gap=%u post=%u restored=%u rounds=%u fault=%u\n",
-#ifdef SRVROS_AIR71_DEPTH
+#ifdef SRVROS_AIR71_C7S
+        "mwait-c7s",
+#elif defined(SRVROS_AIR71_DEPTH)
         "mwait-depth",
 #else
         admission.vm?"vm-poll":"mwait-c3",
@@ -233,7 +250,10 @@ static void allidle_report(void) {
         (uint64_t)backstop.clean,(uint64_t)coord_rounds,(uint64_t)coord_fault);
     for(unsigned i=0;i<attempted;i++) {
         const struct idle_sample *v=&samples[i];
-#ifdef SRVROS_AIR71_DEPTH
+#ifdef SRVROS_AIR71_C7S
+        console_printf("ap-depth: n=%u hint=%u c6_0=%u c6_2=%u p6=%u p7=%u c7_0=%u c7_2=%u\n",
+            (uint64_t)i+1,(uint64_t)depth_hint(i+1),v->c6_0,v->c6_2,v->p6,v->p7,v->c7_0,v->c7_2);
+#elif defined(SRVROS_AIR71_DEPTH)
         console_printf("ap-depth: n=%u hint=%u c6_0=%u c6_2=%u p6=%u p7=%u\n",
             (uint64_t)i+1,(uint64_t)depth_hint(i+1),v->c6_0,v->c6_2,v->p6,v->p7);
 #endif

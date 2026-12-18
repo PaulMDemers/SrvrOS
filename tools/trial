@@ -617,7 +617,8 @@ def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            depth = profile.startswith(boot.AIR_VCS1_DEPTH)
+            c7s = profile.startswith(boot.AIR_VCS1_C7S)
+            depth = c7s or profile.startswith(boot.AIR_VCS1_DEPTH)
             rtc = depth or profile.startswith(boot.AIR_VCS1_RTC)
             paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
             if paired:
@@ -640,7 +641,7 @@ def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False
                         "VCS1 baseline mismatch")
                 records = lambda log: [s for s in log if s.startswith("ap-")]
                 require(records(startup) == records(final), "Conflicting CPU/GPU reports")
-                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth)
+                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth, c7s=c7s)
                 require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
                 if rtc:
                     temporary_interval = result["vcs1"]["intervals"][1]
@@ -746,7 +747,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))

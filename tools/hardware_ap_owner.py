@@ -38,7 +38,7 @@ def _parse_owner(text, native_signature):
     return {'status':'PASS','mode':mode,'cpus':n,'method':method,'rows':rows,'memory':'retained-until-reset','c3_requested':False}
 
 
-def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=False, depth=False):
+def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=False, depth=False, c7s=False):
     """Only accept a full ordered trace and matching processor retirement."""
     owner = ap_owner_result(text) if vm else air71_ap_result(text)
     mode = "vm" if vm else "native"
@@ -47,6 +47,8 @@ def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=Fa
     lines = text.splitlines()
     steps = [line.split()[1:2] for line in lines if line.startswith("ap-step:")]
     levels = [line for line in lines if line.startswith("ap-depth:")]
+    if c7s and not depth:
+        return None
     if bool(levels) != depth or (depth and (vm or not allidle)):
         return None
     if sum((cycles, single, allidle)) > 1:
@@ -70,11 +72,11 @@ def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=Fa
     cycle_lines = [s for s in lines if s.startswith(("ap-cycles:", "ap-wait:", "ap-cycle:"))]
     idle_lines = [s for s in lines if s.startswith(("ap-rtc:", "ap-idle:"))]
     if allidle:
-        data = _allidle(idle_lines, vm, depth)
+        data = _allidle(idle_lines, vm, depth, c7s)
         if wakes or cycle_lines or not data:
             return None
         if depth:
-            data["phases"] = _depth_phases(data["rows"], levels)
+            data["phases"] = _depth_phases(data["rows"], levels, c7s)
             if not data["phases"]:
                 return None
         result["allidle"] = data
@@ -145,9 +147,11 @@ def _cycles(lines, vm):
     return dict(mode=mode, proof_us=int(head[1]), phases=phases, rows=rows)
 
 
-def _allidle(lines, vm, depth=False):
+def _allidle(lines, vm, depth=False, c7s=False):
     """One sample per physical core. Package deltas share the BSP bracket."""
-    mode = "vm-poll" if vm else "mwait-depth" if depth else "mwait-c3"
+    mode = "vm-poll" if vm else "mwait-c3"
+    if depth:
+        mode = "mwait-c7s" if c7s else "mwait-depth"
     if len(lines) != 33:
         return None
     head = re.fullmatch(rf"ap-rtc: mode={mode} edges=3 gap=([1-9][0-9]{{5,6}}) post=([1-9][0-9]{{5,6}}) "
@@ -180,21 +184,23 @@ def _allidle(lines, vm, depth=False):
                 totals=totals, percent=percent, rows=rows)
 
 
-def _depth_phases(rows, levels):
+def _depth_phases(rows, levels, c7s=False):
     """Report observed counters independently of which hint was requested."""
     if len(levels) != 32:
         return None
     fields = ("c6_0", "c6_2", "p6", "p7")
+    if c7s:
+        fields += ("c7_0", "c7_2")
     pattern = "".join(rf" {k}=(0|[1-9][0-9]{{0,7}})" for k in fields)
     for row, line in zip(rows, levels):
         n = row["round"]
-        hint = 32 if 9 <= n <= 24 else 16
+        hint = (0x32 if c7s else 0x20) if 9 <= n <= 24 else 0x10
         m = re.fullmatch(rf"ap-depth: n={n} hint={hint}" + pattern, line)
         if not m:
             return None
         values = dict(zip(fields, map(int, m.groups())))
-        if (row["core0"] + values["c6_0"] > row["tsc"] or
-                row["core2"] + values["c6_2"] > row["tsc2"] or
+        if (row["core0"] + values["c6_0"] + values.get("c7_0", 0) > row["tsc"] or
+                row["core2"] + values["c6_2"] + values.get("c7_2", 0) > row["tsc2"] or
                 row["p2"] + row["p3"] + values["p6"] + values["p7"] > row["tsc"]):
             return None
         row.update(values, hint=hint)
@@ -202,17 +208,17 @@ def _depth_phases(rows, levels):
     for name, group in (("before", rows[:8]), ("deeper", rows[8:24]), ("after", rows[24:])):
         keys = ("core0", "core2", "p2", "p3") + fields
         totals = {k: sum(r[k] for r in group) for k in ("tsc", "tsc2") + keys}
-        percent = {k: round(totals[k]*100/totals["tsc2" if k in ("core2", "c6_2") else "tsc"], 4)
+        percent = {k: round(totals[k]*100/totals["tsc2" if k in ("core2", "c6_2", "c7_2") else "tsc"], 4)
                    for k in keys}
         phases[name] = dict(hint=group[0]["hint"], rounds=len(group), totals=totals, percent=percent)
     return phases
 
 
-def air71_rc6_result(text, *, temporary=False, cadence=False, depth=False):
+def air71_rc6_result(text, *, temporary=False, cadence=False, depth=False, c7s=False):
     """Pair cold GT brackets with the CPU timeline relative to RTC edge two."""
     if depth and not (temporary and cadence):
         return None
-    timer = air71_timer_result(text, allidle=True, depth=depth)
+    timer = air71_timer_result(text, allidle=True, depth=depth, c7s=c7s)
     lines = [s for s in text.splitlines() if s.startswith("ap-rc6:")]
     expected = ("ap-rc6: v=2 vcs1=10 borrowed=1 rounds=32" if temporary else
                 "ap-rc6: v=1 vcs1=64 stores=0 bound=1 released=1 rounds=32")

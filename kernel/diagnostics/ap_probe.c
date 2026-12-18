@@ -27,6 +27,9 @@ struct slot {
     uint64_t config_before, config_after, c3_cap;
 #ifdef SRVROS_AIR71_DEPTH
     uint64_t c6_delta, hint;
+#ifdef SRVROS_AIR71_C7S
+    uint64_t c7_delta;
+#endif
 #endif
 #ifdef SRVROS_AIR71_C3
     uint64_t begin_tsc, end_tsc, wake_command;
@@ -44,7 +47,17 @@ _Static_assert(offsetof(struct slot,c3_mode)==168 && offsetof(struct slot,armed)
 _Static_assert(sizeof(struct tss)==104,"x86 TSS layout");
 #ifdef SRVROS_AIR71_DEPTH
 _Static_assert(offsetof(struct slot,c6_delta)==248 && offsetof(struct slot,hint)==256,"depth assembly layout");
-static unsigned depth_hint(unsigned seq) {return seq>=9 && seq<=24?0x20:0x10;}
+#ifdef SRVROS_AIR71_C7S
+_Static_assert(offsetof(struct slot,c7_delta)==264,"C7 assembly layout");
+#endif
+static unsigned depth_hint(unsigned seq) {
+    if(seq<9 || seq>24)return 0x10;
+#ifdef SRVROS_AIR71_C7S
+    return 0x32;
+#else
+    return 0x20;
+#endif
+}
 #endif
 static struct slot slots[AP_MAX];
 static bool used, owner_pending, final_pass;
@@ -342,7 +355,10 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_DEPTH
+#ifdef SRVROS_AIR71_C7S
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_DEPTH)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_VCS1_RTC)
@@ -538,6 +554,9 @@ bool ap_c3_finish(uint64_t seq,uint64_t start,uint64_t tsc,uint64_t core,uint64_
 #ifdef SRVROS_AIR71_DEPTH
                 if(get(&s->hint)!=depth_hint(seq) ||
                    get(&s->c6_delta)>row->peer_tsc[i]-row->peer_core[i])return coord_fail(9);
+#ifdef SRVROS_AIR71_C7S
+                if(get(&s->c7_delta)>row->peer_tsc[i]-row->peer_core[i]-get(&s->c6_delta))return coord_fail(10);
+#endif
 #endif
             }
             uint64_t end=timer_monotonic_us();
