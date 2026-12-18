@@ -4526,3 +4526,14 @@ The exit snapshot verified and both archives replayed identically.
 All 306 prior files were unchanged. Offline inspection passed for
 411 files and 778 clusters. The service cleared the used request and
 verified Ubuntu as default and the installed recovery image.
+
+### Scope for repeated guarded core C3 measurements
+
+On the Air7,1 device branch, measure core 0 C3 and TSC across 32
+bounded BSP waits. Compare 16 with APIC 1 in the existing C1 mailbox
+loop and 16 with that sibling requesting C3. Keep APIC 2 awake as the
+timed store backstop, poll the private timer first and refuse after
+a failed round. This is a core measurement only. Keep GPU experiments,
+package policy and Home unchanged. Use a separate returning image for
+6ADA-85BB with visible progress, recorded per-round counters, strict
+collection and VM rehearsal. Base origin/main 63604478e, pins unchanged.
