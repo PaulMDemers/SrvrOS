@@ -3,6 +3,19 @@
 Updated 2026-12-17 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Ordinary Home Wi-Fi integration
+
+Branch `device/macbookair7-2/home-wifi` starts at `5e6c62d06` after
+SrvrOS #614 and SrvrApps #35. SrvrApps starts from `afaa9e656`, with
+the same files as pin `861e6ebfb`. Retain SrvrUI `4c05fc09c` and
+SrvrPorts `a38f4d527`. Scope includes private Air image selection,
+Home startup, BCM4360 discovery and link ownership, the Wi-Fi service,
+Settings connection input and lifecycle tests. Preserve the USB provider
+contract used by #590 and leave shared display ownership unchanged.
+Keep credentials, raw identifiers and STA bytes out of Git and evidence.
+The previous one-peer proof remains the regression baseline. New
+acceptance requires a matched image and its own Air return.
+
 ## Internal Wi-Fi on the 2017 Air
 
 The opt-in Air kernel has passed a manual Settings connection and
