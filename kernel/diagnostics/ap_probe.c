@@ -35,6 +35,9 @@ struct slot {
 #ifdef SRVROS_AIR71_C3
     uint64_t begin_tsc, end_tsc, wake_command;
 #endif
+#ifdef SRVROS_AIR72_PARK
+    uint64_t edge_tsc, edge_core, edge_attempts;
+#endif
     _Alignas(16) uint64_t gdt[5];
     struct tss tss;
     _Alignas(16) struct gate idt[256];
@@ -139,7 +142,7 @@ static uint32_t config_read(void *arg,unsigned offset) {
 static void package_snapshot(unsigned phase) {
     if(!package_requested || coord_mode!=1)return;
     package_snap_us[phase]=timer_monotonic_us();
-#ifndef SRVROS_AIR71_PLATFORM
+#if !defined(SRVROS_AIR71_PLATFORM) && !defined(SRVROS_AIR72_PARK)
     if(platform_requested)platform_audit_snapshot(phase);
 #endif
     package_irtl[phase]=read64(0x60a);
@@ -286,7 +289,9 @@ static void exercise_timer(void) {
 }
 #endif
 
-#ifdef SRVROS_AIR72_PEER
+#ifdef SRVROS_AIR72_PARK
+#include "air72_park.inc"
+#elif defined(SRVROS_AIR72_PEER)
 /* Only the secondary CPUs execute MWAIT. The BSP remains a bounded
  * independent writer to every monitored line. No timer or RTC changes. */
 static bool air72_peer_idle(void) {
@@ -324,7 +329,11 @@ bool ap_probe_run(const char *cmdline) {
     if(used || !timer_reference_ready()) { console_write("ap-owner: v=1 admitted=0 reason=lifetime-clock\n");return false; }
     used=true;
 #ifdef SRVROS_AIR72_PEER
+#ifdef SRVROS_AIR72_PARK
+    bool requested=token(cmdline,"srvros.bcm4360=park");
+#else
     bool requested=token(cmdline,"srvros.ap-peer=air72-c3-v1");
+#endif
     if(!requested || token(cmdline,"srvros.ap=c3-test") || token(cmdline,"srvros.capture=cpu-load") ||
        token(cmdline,"srvros.ap-package=read-only") || token(cmdline,"srvros.ap-platform=read-only"))return false;
     console_write("Air7,2    Checking four processors before secondary core idle.\n");
@@ -354,9 +363,13 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && (mask&(1ull<<bsp));
 #if defined(SRVROS_AIR71_AP_OWNER) || defined(SRVROS_AIR71_C3) || defined(SRVROS_AIR72_PEER)
 #ifdef SRVROS_AIR72_PEER
-    valid=valid && token(cmdline,"srvros.capture=ap-ownership") &&
-          token(cmdline,"srvros.workspace-volume=0ef50236") && token(cmdline,"srvros.capture-failure=reboot") &&
+    valid=valid && token(cmdline,"srvros.workspace-volume=0ef50236") &&
           !bsp && mask==15 && r->cpu_count==4;
+#ifdef SRVROS_AIR72_PARK
+    valid=valid && token(cmdline,"srvros.desktop=session");
+#else
+    valid=valid && token(cmdline,"srvros.capture=ap-ownership") && token(cmdline,"srvros.capture-failure=reboot");
+#endif
     if(vm)monitor=false;
 #elif defined(SRVROS_AIR71_C3)
 #ifdef SRVROS_AIR71_PLATFORM
@@ -512,7 +525,13 @@ bool ap_probe_run(const char *cmdline) {
     if(ok)exercise_timer();
     checkpoint("80 Retiring secondary processors");
 #endif
-#ifdef SRVROS_AIR72_PEER
+#ifdef SRVROS_AIR72_PARK
+    /* The long comparison has its own counters and stop condition. */
+    coord_mode=0;
+    if(ok && park_ready())return true;
+    ap_c3_cancel();
+    ok=false;
+#elif defined(SRVROS_AIR72_PEER)
     if(ok)ok=air72_peer_idle();
 #else
     if(coord_mode && ok) {
@@ -677,6 +696,9 @@ bool ap_c3_stop(void) {
         }
     }
     bool audited=package_report();
+#ifdef SRVROS_AIR72_PARK
+    audited=audited && !platform_requested;
+#else
     if(platform_requested) {
 #ifdef SRVROS_AIR71_PLATFORM
         if(coord_mode==1)audited=air71_platform_report() && audited;
@@ -685,6 +707,7 @@ bool ap_c3_stop(void) {
 #endif
         else console_write("ap-platform: v=1 unavailable=vm policy_writes=0\n");
     }
+#endif
     owner_pending=false;final_pass=ok && audited;return final_pass;
 }
 

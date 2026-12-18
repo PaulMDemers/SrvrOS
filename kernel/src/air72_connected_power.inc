@@ -17,7 +17,12 @@ static struct {
     struct connected_window window[CONNECTED_PHASES];
 } comparison;
 
-static bool adaptive_phase(unsigned i) { return i==1 || i==2; }
+#ifdef SRVROS_AIR72_PARK
+#define CONNECTED_POLICY "park_c3"
+#else
+#define CONNECTED_POLICY "adaptive"
+#endif
+static bool comparison_phase(unsigned i) { return i==1 || i==2; }
 
 static void connected_reject(void) {
     comparison.invalid=true;
@@ -51,6 +56,9 @@ static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uin
     if(comparison.settle) {
         --comparison.settle;
         w->first=w->last=point;
+#ifdef SRVROS_AIR72_PARK
+        if(!comparison.settle && !air72_park_edge(comparison.phase,false))connected_reject();
+#endif
     } else {
         const struct power_idle_snapshot *i=&power.idle;
         if(power.samples!=comparison.sample+1 || !(power.flags&POWER_ENERGY_VALID) ||
@@ -75,9 +83,17 @@ static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uin
         w->package3+=i->basis_points[4];
         if(++w->samples==CONNECTED_SAMPLES) {
             w->mhz=(point.aperf-w->first.aperf)*power.nominal_mhz/(point.mperf-w->first.mperf);
+#ifdef SRVROS_AIR72_PARK
+            if(!air72_park_edge(comparison.phase,true)) {
+                connected_reject();
+                return;
+            }
+#endif
             ++comparison.phase;
             comparison.settle=3;
-            __atomic_store_n(&comparison.adaptive,adaptive_phase(comparison.phase),__ATOMIC_RELEASE);
+#ifndef SRVROS_AIR72_PARK
+            __atomic_store_n(&comparison.adaptive,comparison_phase(comparison.phase),__ATOMIC_RELEASE);
+#endif
         }
     }
     comparison.sample=power.samples;
@@ -88,8 +104,8 @@ static void connected_report(void) {
     for(unsigned j=0;j<comparison.phase;j++) {
         const struct connected_window *w=&comparison.window[j];
         const struct connected_point *a=&w->first,*b=&w->last;
-        console_printf("air72-power: phase=%u adaptive=%u samples=%u us=%u energy_us=%u uj=%u polls=%u packets=%u beacons=%u ticks=%u idle=%u switches=%u active_mhz=%u core_c3plus_bp=%u pkg_c2_bp=%u pkg_c3_bp=%u\n",
-            (uint64_t)j,(uint64_t)adaptive_phase(j),w->samples,b->us-a->us,w->us,w->uj,
+        console_printf("air72-power: phase=%u " CONNECTED_POLICY "=%u samples=%u us=%u energy_us=%u uj=%u polls=%u packets=%u beacons=%u ticks=%u idle=%u switches=%u active_mhz=%u core_c3plus_bp=%u pkg_c2_bp=%u pkg_c3_bp=%u\n",
+            (uint64_t)j,(uint64_t)comparison_phase(j),w->samples,b->us-a->us,w->us,w->uj,
             b->polls-a->polls,b->packets-a->packets,b->beacons-a->beacons,
             b->cpu.sampled_ticks-a->cpu.sampled_ticks,b->cpu.idle_ticks-a->cpu.idle_ticks,
             b->cpu.switches-a->cpu.switches,w->mhz,w->core/w->samples,w->package2/w->samples,w->package3/w->samples);

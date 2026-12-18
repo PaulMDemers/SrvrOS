@@ -14,6 +14,13 @@ void scheduler_snapshot(struct scheduler_stats *s) {
 }
 void power_status(struct power_snapshot *p) { *p=sample; }
 static void console_printf(const char *fmt,...) { assert(fmt);lines++; }
+#ifdef SRVROS_AIR72_PARK
+static unsigned edges,failed_edge=8;
+static bool air72_park_edge(unsigned phase,bool end) {
+    assert(edges==phase*2+end);
+    return edges++!=failed_edge;
+}
+#endif
 #include "../kernel/src/air72_connected_power.inc"
 
 static void turn(void) {
@@ -56,7 +63,11 @@ int main(void) {
     sample=good;
     comparison.invalid=false;
     for(unsigned i=0;i<4;i++) {
+#ifdef SRVROS_AIR72_PARK
+        bool adaptive=false;
+#else
         bool adaptive=i==1 || i==2;
+#endif
         assert(comparison.adaptive==adaptive);
         for(unsigned j=0;j<25+(i?3u:0u);j++)turn();
         const struct connected_window *w=&comparison.window[i];
@@ -64,9 +75,23 @@ int main(void) {
         assert(w->us==25000000 && w->uj==87500000 && w->core==25*6100 && w->mhz==3300);
         assert(w->last.polls-w->first.polls==25*(adaptive?34:100));
     }
+#ifdef SRVROS_AIR72_PARK
+    assert(edges==8);
+#endif
     connected_report();
     assert(lines==5 && !comparison.adaptive);
     connected_observe(2,polls,3,0);
     assert(comparison.invalid);
+#ifdef SRVROS_AIR72_PARK
+    /* A failed begin or end acknowledgement cannot publish a window. */
+    for(unsigned fail=0;fail<2;fail++) {
+        edges=0;
+        comparison=(__typeof__(comparison)){0};
+        for(unsigned i=0;i<(fail?34u:9u);i++)turn();
+        failed_edge=fail;
+        turn();
+        assert(comparison.invalid && !comparison.phase && !comparison.adaptive);
+    }
+#endif
     puts("air72-connected-power: PASS matched windows, discontinuities, missing telemetry and epoch change");
 }

@@ -59,6 +59,31 @@ an energy improvement. Repeat on hardware before changing ordinary defaults.
 Battery discharge, display power, storage and input under load require
 separate measurements.
 
+### Secondary core comparison
+
+Build the private image with `make -j3 air72-home-park` and stage with
+`--desktop-volume 0EF5-0236 --air-bcm4360-park`. Only this comparison
+adds the Limine MP request to connected Home. Use the same three-minute
+conditions and the usual one-shot checks. The boot processor runs Home
+with one-tick Wi-Fi service throughout. Before attaching the radio, the
+three secondary threads must complete 32 monitored C1 exchanges each.
+Eight subsequent commands bracket the four windows. At the ends of
+windows zero and two the threads switch hints for the next settling
+interval. They use C1 in the outside windows and C3 in the middle two.
+Each thread rechecks the command after MONITOR and re-arms on unrelated
+wakes. The boot processor can release any thread by writing its mailbox.
+Each acknowledgement has a 20 ms deadline. A failed exchange releases
+all peers and invalidates the comparison. Slots and stacks stay reserved
+through reset. The test does not change timer or MSR policy.
+
+Run `python3 -B tools/air72_power.py --park <session-log>`. Require the
+three processors to retire, E2 to remain at `0x408`, and all eight
+acknowledgements per processor. APIC 2 provides the C3 and TSC deltas
+for the second physical core. APIC 3 shares those counters. The first
+core can stay busy on the boot processor even while APIC 1 requests C3.
+Check attempts separately from residency. Q35 exercises all commands
+with PAUSE and produces no hardware residency rows.
+
 ## Meaning and validity
 
 `package_uj` is energy consumed during the interval; `package_mw` is average

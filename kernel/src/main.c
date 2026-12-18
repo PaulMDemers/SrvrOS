@@ -12,6 +12,9 @@
 #include <srvros/sync_timing.h>
 #include <srvros/startup_journal.h>
 #include <srvros/ap_probe.h>
+#ifdef SRVROS_AIR72_PARK
+#include "../diagnostics/air72_park.h"
+#endif
 #include <srvros/intel_boot_claim.h>
 #include <srvros/intel_handoff.h>
 #include <srvros/intel_gt_preflight.h>
@@ -2871,7 +2874,12 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
 #ifdef SRVROS_AIR_BCM4360
+#ifdef SRVROS_AIR72_PARK
+    bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=park");
+    if(!bcm_power)halt_forever();
+#else
     bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=power");
+#endif
     bcm_ordinary=bcm_power || cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
     bool bcm_check=cmdline_has_token(cmdline,"srvros.bcm4360=check");
     bcm_interactive=bcm_ordinary || cmdline_has_token(cmdline,"srvros.bcm4360=home");
@@ -3838,7 +3846,11 @@ void kmain(void) {
         console_sync();
         bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
             workspace_log_quiesce(5000);
+#ifdef SRVROS_AIR72_PARK
+        if(logging && ap_probe_run(cmdline)) {
+#else
         if(logging) {
+#endif
             __asm__ volatile("cli" ::: "memory");
             bool clean=air_bcm4360_probe();
             __asm__ volatile("sti" ::: "memory");
@@ -3878,6 +3890,9 @@ void kmain(void) {
             }
             air_bcm4360_result();
         }
+#ifdef SRVROS_AIR72_PARK
+        if(logging)air72_park_stop();
+#endif
         bool safe=air_bcm4360_retired() && bcm_home_safe;
         bool saved=logging && safe && workspace_log_stop();
         bool unmounted=saved && workspace_unmount();

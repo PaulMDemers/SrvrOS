@@ -15,7 +15,14 @@ def check(program, args, accept):
     assert result.returncode == (0 if accept else 1), (program, args, result)
 
 
-trial, normal = sys.argv[1:]
+trial, normal, park = sys.argv[1:]
+park_recipe = boot.limine_config("a"*16, boot.AIR_BCM4360_PARK+"v22-desktop-0ef50236").split("cmdline: ", 1)[1].splitlines()[0]
+check(park, park_recipe, True)
+check(park, park_recipe+" srvros.bcm4360=park", False)
+check(park, park_recipe+" srvros.bcm4360=desktop", False)
+check(park, park_recipe.replace("=park", "=power"), False)
+check(trial, park_recipe, False)
+check(normal, park_recipe, False)
 attach = recipe(boot.AIR_BCM4360)
 home = recipe(boot.AIR_HOME)
 prepare = recipe(boot.AIR_BCM4360_PREPARE)

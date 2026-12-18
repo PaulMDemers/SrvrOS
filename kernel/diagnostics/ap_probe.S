@@ -102,7 +102,21 @@ ap_probe_entry:
     incq 112(%r12)
     xor %eax, %eax
     xor %ecx, %ecx
-    mwait /* C1 only; monitored BSP store is the wake source. IF remains clear. */
+#ifdef SRVROS_AIR72_PARK
+    /* Edges 33..40 bracket four windows. Change the hint at the end
+     * of a window so the next settle interval uses the new hint too.
+     * Re-arm after unrelated wakes, but bound a runaway retry loop. */
+    cmp $34, %r13
+    jb .park_wait
+    cmp $37, %r13
+    ja .park_wait
+    inc %r15
+    cmp $1000000, %r15
+    ja .bad
+    mov $0x10, %eax
+.park_wait:
+#endif
+    mwait /* Monitored BSP store is the wake source. IF remains clear. */
     jmp .loop
 .pause:
     pause
@@ -119,6 +133,25 @@ ap_probe_entry:
     mov %r14, 64(%r12)
     jmp .loop
 .deep_command:
+#ifdef SRVROS_AIR72_PARK
+    lea 1(%r13), %rax
+    cmp %rax, %r14
+    jne .bad
+    cmp $40, %r14
+    ja .bad
+    mov %r14, %r13
+    cmpq $2, 168(%r12)
+    je .park_ack
+    read_msr 0xe2, %r8
+    cmp $0x408, %r8
+    jne .bad
+    read_msr 0x10, 248(%r12)
+    read_msr 0x3fc, 256(%r12)
+.park_ack:
+    mov %r15, 264(%r12)
+    mov %r13, 64(%r12)
+    jmp .loop
+#endif
 #ifdef SRVROS_AIR71_SINGLE
 #ifdef SRVROS_AIR71_CYCLES
     /* APIC 1 uses the existing coordinated mailbox, never the watchdog. */
