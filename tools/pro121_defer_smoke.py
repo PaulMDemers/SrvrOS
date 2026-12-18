@@ -114,18 +114,18 @@ with tempfile.TemporaryDirectory() as tmp:
    from pro121_timer import measure
    report=measure(saved.read(session+"/exit.log").decode())
    assert report["wait_samples_with_dispatch"]
-   boot=saved.read(session+'/boot.log')
-   middle=saved.read(session+'/session-a.log')
    end=saved.read(session+'/exit.log')
-   assert middle.startswith(boot) and end.startswith(middle) and 0<len(boot)<len(middle)<len(end)<=131072
-   assert end.count(b'tail_limit=131072')==3
+   from pro121_service import check_receipts
+   receipts=check_receipts(end,lambda name:saved.read(session+'/'+name))
+   print('Verified cumulative receipts',receipts,flush=True)
    from pro121_repeat import replay,image_sites
    report["repeated"]=replay(saved.read(session+"/exit.log").decode(),image_sites(elf))
    from pro121_paired import replay as paired_replay
    paired=paired_replay(end.decode(),report["repeated"]["cost"])
    if 'policy=fb250' in end.decode() or b'pro121-service:' in elf.read_bytes():
     assert paired['policy_changed'] and paired['service']['budget_us']==250
-    assert report['repeated']['repeat']['with_yield']==16
+    from pro121_service import check_repeats
+    paired['service']['repeats']=check_repeats(end.decode(),report['repeated']['repeat']['copies'],paired['trials'])
     print('Framebuffer service',paired['service'],flush=True)
    print('Combined',paired['attempts'],paired['usb_overlap'],flush=True)
    (logs/'paired.json').write_text(json.dumps(paired,indent=2))

@@ -76,3 +76,53 @@ def verify(text, cost):
         raise ValueError('missing or unattributed framebuffer service')
     return dict(budget_us=250, active_frames=active, frames=len(frames), checks=checks,
                 yields=count, initial_yields=slices[0][3], max_checkpoint_elapsed_us=peak)
+
+
+def check_receipts(end, read):
+    names = re.findall(rb'^workspace-log: snapshot=(\S+) ', end, re.M)
+    expected = [b'boot.log', b'session-a.log', b'exit.log']
+    if len(names) == 4:
+        expected.insert(2, b'session-b.log')
+    if names != expected or end.count(b'tail_limit=131072') != len(expected):
+        raise ValueError('missing or unexpected snapshot')
+    last = b''
+    for i, name in enumerate(names):
+        data = read(name.decode())
+        if (not len(last) < len(data) <= 131072 or not data.startswith(last)
+                or data.count(b'tail_limit=131072') != i+1):
+            raise ValueError('inconsistent cumulative snapshot')
+        last = data
+    if last != end:
+        raise ValueError('exit receipt changed')
+    return len(names)
+
+
+def check_repeats(text, copies, trials):
+    """Account for every repeat, including synchronous foreign-owner copies."""
+    from pro121_callers import rows
+    frames = list(rows(text, 'pro121-frame:', 13))
+    slices = list(rows(text, 'pro121-slice:', 6))
+    refs = list(rows(text, 'pro121-ref:', 4))
+    _, low, origin, high = refs[0]
+    _, left, end, right = refs[-1]
+    scale = 2*(end-origin)/(left+right-low-high)
+    if len(copies) != 16 or len(trials) != 12:
+        raise ValueError('missing repeats')
+    fallback = []
+    for i, c in enumerate(copies):
+        matches = [f for f in frames if c['begin'] <= origin+(f[1]+f[2]-low-high)*scale/2 <= c['end']]
+        if len(matches) != 1:
+            raise ValueError('ambiguous repeat')
+        idx, _, _, held, depth, owner, call, points = matches[0][:8]
+        if i >= 4 and trials[i-4]['frame'] != idx:
+            raise ValueError('worker frame mismatch')
+        active, checks, yields = slices[idx][1:4]
+        if held:
+            if (active, depth, checks, points) != (1, 1, 267, 267) or not yields or not c['yields']['count']:
+                raise ValueError('missing service in owned repeat')
+        else:
+            if (i < 4 or not trials[i-4]['worker_owner'] or not depth or not owner or call != 33
+                    or active or points or checks or yields or c['yields']['count']):
+                raise ValueError('unverified foreign fallback')
+            fallback.append(i)
+    return dict(serviced=16-len(fallback), worker_fallback=fallback)

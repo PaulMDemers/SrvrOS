@@ -4402,3 +4402,44 @@ or a latency bound. The 250 us budget remains simulated only.
 
 The three receipts, EFI release, recovery and cleared one-shot entry
 verified. No changes to production scheduling, USB timing or device gates.
+
+### Automatic framebuffer service trial (18 December 2026)
+
+Release `5ef884921f07f82d` from `ab536ed2b` enables
+`SRVROS_PRO121_FB250` in the automatic diagnostic. Use the two VM commands
+in the initial blit deferral section. No installation or physical boot
+was performed for this result.
+
+During active capture the original console claimant must own a fresh
+depth-one unscaled rectangle blit with the PM clock available. Start a
+per-frame clock and yield on the first completed chunk at or beyond 250 us.
+Restart after resumption to exclude other threads' work. The existing
+4000 us checkpoint path remains in effect outside this trial. A synchronous
+foreign-owner copy cannot yield. The first busy blit still waits before
+reading the request. No scanline scheduling is enabled.
+
+The post-run encoder groups up to four yield intervals per line using
+time deltas and repeated caller tags. Replay checks the linked call sites,
+individual timestamps, totals and per-copy eligibility. The 128 KiB log
+limit and periodic logging schedule remain unchanged. Verify every
+cumulative receipt, including session-b.log when the VM crosses a second
+periodic save. Reject interleaved or truncated data.
+
+| VM | First checkpoints | First yields | Eligible uploads | Framebuffer yields | Longest elapsed time at a budgeted checkpoint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exact release, free entry | 267 | 88 | 46 of 47 | 2318 | 3492 us |
+| Separate six-level RAM owner | 267 | 84 | 58 of 58 | 2316 | 3553 us |
+
+Both verified runs retained four receipts, twelve worker reads reaching
+emulated USB, zero dropped windows and a clean reset. The exact release
+used the existing fallback on repeat index 9. The worker owned I/O across
+that copy. No individual transfer spanned it. The other 15 repeats and
+all 16 fixture repeats yielded. The threshold is a checkpoint decision,
+not an upper bound on chunk duration, dispatch latency or visible tearing.
+
+Earlier VM observations exposed a worker-owned repeat and a second
+periodic save. The verifier now checks ownership for every repeat and
+validates both receipt sequences. One fixture run had interleaved output.
+Another encountered SYS_EXEC before fixture injection and exhausted the
+64-entry startup trace. Neither was accepted as a six-level test. Native
+timing and contention remain unverified for this budget.
