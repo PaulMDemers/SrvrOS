@@ -1916,6 +1916,40 @@ lines after both initial full copies. Keep full audits, fences, coverage,
 automatic handback and final comparisons. Limit activation to the private
 timed apps trial. Compare with retina-7361z75k. No companion pin changes.
 
+### Pro11,2 native drag reuse result · December 17
+
+Release `a55bada8f3ed873a` from `c44cf381a` passed both exact-image
+VM checks. The first two physical captures (retina-wde8zxzy and
+retina-qxjphtqn) had no trackpad reports or moves. Both restored 10,350
+entries. Exclude both from timing. The operator reran the installed
+image without a new preflight. Live collection correctly found two
+matches since the second preflight. The previously saved idle session
+`000662de2e20937d-00` accounted for one. Verified both against USB
+byte for byte and replayed the sole new session `000662de3b7b3a83-00`
+separately. All four logs and required receipts passed archive replay.
+
+| Native timed apps | Before (retina-7361z75k) | Reuse (rerun) |
+| --- | ---: | ---: |
+| Text / Help wall fps | 32.1 / 29.2 | 57.4 / 56.0 |
+| Consecutive moves in one refresh | 13/168 | 308/320 |
+| Median upload size (KiB) | 7133 | 7126 |
+| Median composition (ms) | 10.74 | 1.85 |
+| Median copy and flush (ms) | 5.16 | 2.83 |
+| Median time to arm (ms) | 22.37 | 10.39 |
+
+These are manual gestures with similar median damage sizes. Both drops
+registered and all 327 moves reused the focused surface. On consecutive
+moves, 16,998,636 of 25,659,136 candidate cache lines needed writing
+and flushing (33.75% avoided). Eleven intervals took two refreshes.
+Sequence 440 took four with 38.78 ms unattributed before arm and a
+one-refresh latch. Split out scheduling and event processing next.
+
+The operator reported good visuals. Both apps and the process tree
+retired after 475 frames. All 26 route controls matched, all 10,350
+entries were restored and both table comparisons passed. Ubuntu remained
+first with no pending selection and exFAT checked clean. This evidence
+covers the private bounded trial only.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
