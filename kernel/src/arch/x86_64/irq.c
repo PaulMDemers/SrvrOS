@@ -11,6 +11,9 @@
 #include "io.h"
 #include "irq.h"
 #include "lapic.h"
+#ifdef SRVROS_PRO121_AUTO
+#include "pro121_tick.inc"
+#endif
 
 #define PIC1_COMMAND 0x20
 #define PIC1_DATA 0x21
@@ -104,12 +107,20 @@ void irq_dispatch(uint64_t vector) {
     uint8_t irq = (uint8_t)(vector - IRQ_VECTOR_BASE);
 
     switch (irq) {
-    case 0:
+    case 0: {
+#ifdef SRVROS_PRO121_AUTO
+        bool capture=__atomic_load_n(&tick_audit.active,__ATOMIC_ACQUIRE);
+        uint64_t entry=capture?tick_stamp():0;
+#endif
         timer_handle_tick();
         net_timer_tick();
         irq_send_eoi(irq);
+#ifdef SRVROS_PRO121_AUTO
+        if(capture)tick_record(entry,tick_stamp());
+#endif
         /* The ISR owns preemption after this handler has unwound. */
         return;
+    }
     case 1:
         keyboard_handle_irq();
         break;

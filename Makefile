@@ -10347,7 +10347,11 @@ build/pro121-auto/syscall.o: kernel/src/arch/x86_64/syscall.c $(ZIG) $(LIMINE_PR
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_UPLOAD -c $< -o $@
 -include build/pro121-auto/syscall.d
-build/pro121-auto/srvros.elf: build/pro121-auto/bcs-port.o build/pro121-auto/main.o build/pro121-auto/probe.o build/pro121-auto/capture.o build/pro121-auto/syscall.o $(filter-out build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+build/pro121-auto/irq.o: kernel/src/arch/x86_64/irq.c kernel/src/arch/x86_64/pro121_tick.inc $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -c $< -o $@
+-include build/pro121-auto/irq.d
+build/pro121-auto/srvros.elf: build/pro121-auto/bcs-port.o build/pro121-auto/main.o build/pro121-auto/probe.o build/pro121-auto/capture.o build/pro121-auto/syscall.o build/pro121-auto/irq.o $(filter-out build/kernel/src/arch/x86_64/irq.c.o build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

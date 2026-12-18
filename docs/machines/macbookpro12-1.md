@@ -3835,3 +3835,21 @@ was exact, copy budgets were in-sample and the 20 µs visibility margin
 was assumed. No bound for timer entry, actual service or visibility is
 established. No hardware programming, USB timing, GPU retirement, VT-d,
 SSD or Wi-Fi change.
+
+### Automatic IRQ0 timing audit
+
+The Pro automatic diagnostic records at most 2,400 IRQ0 entry and completion
+pairs in RAM during the desktop cycle. Service covers tick accounting, network
+service and EOI. It excludes interrupt entry, sample storage and subsequent
+preemption. Inter-entry variation relative to 10 ms includes any delays before
+dispatch and cannot isolate hardware delivery latency or establish a bound.
+The diagnostic brackets ACPI PM time with TSC reads at start, after tick 750
+and at exit. Compare both calibration segments and review bracket widths before
+using the conversion. Only groups contained within a workload window contribute
+to its reported peak. The complete trace summary includes intervening work.
+
+Replay a collected session with
+`python3 tools/pro121_tick.py --release RELEASE SESSION_DIRECTORY`.
+Physical results are pending. The audit preserves periodic timer configuration
+and USB timing. It grants no GPU retirement, mapping, VT-d or wireless access
+and requires no SSD commands.

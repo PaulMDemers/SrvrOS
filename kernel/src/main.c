@@ -1,6 +1,9 @@
 #include <srvros/filesystem.h>
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
+#ifdef SRVROS_PRO121_AUTO
+#include "arch/x86_64/pro121_tick.h"
+#endif
 #ifdef SRVROS_PRO121_UPLOAD
 #include "drivers/pro121_upload.h"
 #endif
@@ -4540,7 +4543,9 @@ void kmain(void) {
 #ifdef SRVROS_PRO121_UPLOAD
                 if(cycle_pro && bcm43602_exit_fenced())pro121_upload_open();
 #endif
+                pro121_tick_open();
                 bool exited=process_run_elf_args_status("/fat/bin/deskd","--pro121-cycle",&cycle_status);
+                pro121_tick_close();
                 bool cycle_safe=(!cycle_pro && !laptop_pro121_identity()) || bcm43602_exit_fenced();
 #ifdef SRVROS_PRO121_UPLOAD
                 if(cycle_pro && !pro121_upload_close())cycle_safe=false;
