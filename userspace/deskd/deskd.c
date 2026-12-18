@@ -157,7 +157,7 @@ static void ui_log(const char *format,...) {
 }
 #define desk_log(...) ui_log(__VA_ARGS__)
 #ifdef SRVROS_PRO121_AUTO
-#include "pro121_copy.h"
+#include "pro121_timer.h"
 #endif
 /* Keep both observed durations together in one bounded console record. A saved
  * bootlog tail can retain close after the original ready row has rolled out. */
@@ -3422,7 +3422,7 @@ int main(int argc,char **argv) {
     uint64_t cycle_start=gpu_cycle?(uint64_t)srv_monotonic_us():0,cycle_ready=0;
     bool cycle_done=false;
 #ifdef SRVROS_PRO121_AUTO
-    struct copy_trial measurement={0};
+    static struct timer_trial measurement;
 #endif
     while (!quit) {
         if(gpu_cycle) {
@@ -4886,10 +4886,6 @@ int main(int argc,char **argv) {
         if (failed || (smoke && (uint64_t)srv_ticks()-start>=200)) break;
         loop_trace_stamp(&loop_trace,LOOP_WAIT);
         struct loop_wait_record *wait=loop_trace.active?&loop_trace.current.wait:NULL;
-#ifdef SRVROS_PRO121_AUTO
-        if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
-           (wait || !copy_trial_begin(&measurement))) {failed=1;break;}
-#endif
         if(wait) {
             wait->begin=(uint64_t)srv_monotonic_us();
             if(srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&wait->scheduler))loop_trace.invalid++;
@@ -4936,12 +4932,21 @@ int main(int argc,char **argv) {
             if(wait->scheduler.invalid)loop_trace.invalid++;
         }
 #ifdef SRVROS_PRO121_AUTO
-        if(gpu_cycle && !copy_trial_end(&measurement,&canvas,info.width,info.height,fenced_present)) {
-            desk_log("pro121-band: failed n=%u\n",measurement.count);
+        if(gpu_cycle && cycle_ready && !s.exiting && !quit &&
+           (wait || !timer_probe_pass(&measurement,&canvas,info.width,info.height,
+                                      fenced_present,cycle_ready))) {
+            desk_log("pro121-timer: failed\n");
             failed=1;break;
         }
 #endif
     }
+#ifdef SRVROS_PRO121_AUTO
+    if(gpu_cycle && !measurement.joined) {
+        life_publish(&measurement.stop,1);
+        if(measurement.started)(void)pthread_join(measurement.thread,NULL);
+        failed=1;
+    }
+#endif
     if(event_trial) desk_log("pro121-events: ready=%llu timeouts=%llu errors=%llu ticks=%llu max_ticks=%llu\n",
         (unsigned long long)waits.ready,(unsigned long long)waits.timeouts,
         (unsigned long long)waits.errors,(unsigned long long)waits.elapsed_ticks,

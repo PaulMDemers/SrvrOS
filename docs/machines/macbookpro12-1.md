@@ -3671,3 +3671,26 @@ is assumed. Before live use, qualify actual callback latency under load,
 buffer lifetime and scanout visibility. GPU retirement, mapping changes
 and VT-d remain blocked. USB timing, SSD operation and Wi-Fi fencing are
 unchanged.
+
+#### 2026-12-17 · Dedicated timer worker prepared for observation
+
+The automatic diagnostic desktop starts one joinable worker after Help
+settles. It issues 48 independent one-shot requests, each due 1000 µs
+from arm. Even samples use absolute CLOCK_MONOTONIC clock_nanosleep.
+Odd samples use the next scheduler tick with a bounded recheck on early
+wake. Neither path changes the Pro's 100 Hz LAPIC or creates a hardware
+timer. No spinning, presentation callback or new desktop wait is used.
+
+The first 24 requests run with Help idle. During the second 24, the UI
+recopies one unchanged 104-row strip after each normal wait, bounded to
+56 uploads. The worker cannot access the display. The UI logs after
+joining it. Verify actual upload overlap by path on the native return.
+This is a synthetic desktop load. No user input is required.
+
+Use `python3 tools/pro121_timer.py --release RELEASE SESSION_DIRECTORY`
+on the archived three logs. Report first userspace timestamp after wake
+minus deadline separately from blocked and ready durations. Attribute
+wake, scheduler selection and return only on unambiguous single-timeout
+samples. The two paths share the existing tick service. No latency bound,
+live scheduling, GPU retirement, VT-d or mapping grant follows. USB timing,
+SSD operation and Wi-Fi fencing remain unchanged. Native results pending.
