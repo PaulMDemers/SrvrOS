@@ -414,6 +414,20 @@ static bool air62_metadata_read(uint64_t lba, uint16_t sectors, enum air62_view 
     return block == 15736873 || block == 15912959 || block == 15921823 || block == 16261605;
 }
 
+/* The 32-sector cache may retain only a suffix of a directory when
+ * the next selected path revisits it. Accept a miss run only inside one
+ * already permitted 4 KiB block. Inode and descriptor reads remain exact. */
+static bool air62_browse_metadata(uint64_t lba, uint16_t sectors) {
+    if (!sectors || sectors > 8 || lba < 618496 || lba >= 236978110) return false;
+    if (sectors == 1 && (air62_metadata_read(lba, 1, AIR62_EXT4_FILES) ||
+                         air62_metadata_read(lba, 1, AIR62_EXT4_RANGES))) return true;
+    unsigned offset = (unsigned)(lba & 7);
+    if (sectors > 8 - offset) return false;
+    uint64_t first = lba - offset;
+    return air62_metadata_read(first, 8, AIR62_EXT4_FILES) ||
+           air62_metadata_read(first, 8, AIR62_EXT4_RANGES);
+}
+
 /* Only the next sectors of the selected file, rounded to its last sector.
  * Each file is consumed once. Refuse padding blocks and any cross-file DMA. */
 static bool air62_file_read(struct ahci_disk *disk, uint64_t lba, uint16_t sectors) {
@@ -479,8 +493,8 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
                 bool browse = disk->air62_view == AIR62_EXT4_BROWSE;
                 if ((!files && !browse && disk->air62_view != AIR62_EXT4_WALK) ||
                     disk->walk_commands + disk->file_commands >= 3000) return false;
-                if (air62_metadata_read(lba, sectors, browse ? AIR62_EXT4_FILES : disk->air62_view) ||
-                    (browse && air62_metadata_read(lba, sectors, AIR62_EXT4_RANGES))) disk->walk_commands++;
+                if (browse ? air62_browse_metadata(lba, sectors) :
+                             air62_metadata_read(lba, sectors, disk->air62_view)) disk->walk_commands++;
                 else if (!files || !air62_file_read(disk, lba, sectors)) return false;
             }
         } else if (disk->air62_fs_active) {

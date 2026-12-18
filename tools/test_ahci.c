@@ -682,6 +682,24 @@ static void air62_raw_contract(void) {
         }
     }
     assert(ranges.file_index==3 && !ranges.file_run && !ranges.file_offset && ranges.file_commands==1257);
+    /* Re-reading / after the first range file misses its first three
+     * sectors. The terminal probes still require a full directory read. */
+    const uint64_t root_lba=618496+9264*8;
+    assert(!air62_metadata_read(root_lba,3,AIR62_EXT4_FILES));
+    assert(!air62_metadata_read(root_lba,3,AIR62_EXT4_RANGES));
+    assert(air62_browse_metadata(root_lba,3));
+    const unsigned dirs[]={9264,15736864,15736873,15912959,15921823,16261605,9445408,16101970,27785695};
+    for(unsigned i=0;i<sizeof dirs/sizeof dirs[0];i++) {
+        uint64_t start=618496ull+8ull*dirs[i];
+        for(unsigned off=0;off<8;off++) for(unsigned len=0;len<=9;len++)
+            assert(air62_browse_metadata(start+off,len)==(len && off+len<=8));
+        assert(!air62_browse_metadata(start-1,2) && !air62_browse_read(start,3));
+    }
+    assert(air62_browse_metadata(618496+8576,1));
+    assert(!air62_browse_metadata(618496+8576,2) && !air62_browse_metadata(618496+8577,1));
+    assert(!air62_browse_metadata(618498,2) && !air62_browse_metadata(UINT64_MAX,1));
+    assert(!air62_browse_metadata(root_lba+8,1) && !air62_browse_metadata(618496+8*16842080,1));
+    puts("air62-browse: PASS partial metadata cache misses and full containment");
     struct ahci_disk live={.air62_read_only=true,.air62_live=true,.air62_view=AIR62_EXT4_BROWSE};
     for (unsigned set=0;set<2;set++) {
         const struct air62_file *targets=set?air62_ranges:air62_files;

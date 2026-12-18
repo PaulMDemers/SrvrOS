@@ -1292,3 +1292,29 @@ a clean writable RAM mount. With `FS_BOOT_IMAGE` the same workspace
 restored its saved identities and passed the writable check without
 changing the USB fixture. The collision guard still rejects an attempted
 restore over a live boot inode.
+
+### 2026-12-18 — SSD workspace recovered, metadata walk stopped
+
+Release `9e18cf2301a0fbf4` from `bf02e3c85` saved the matching failure
+receipt. The screen confirmed USB unmount and write revocation. Both GPT
+views were read-only, all six disk and partition sample hashes matched,
+and the Ubuntu superblock passed its compatibility and checksum checks.
+The controller recorded one superblock and 627 metadata commands, zero
+file commands and zero ATA writes. Both engines retired with clear CI,
+SACT and SERR. Neither interactive interface was reached. Ubuntu returned
+with the one-shot cleared and the installed payloads and EFI files intact.
+The receipt and workspace metadata were the only USB file changes.
+No offline USB check was run after return. See the release archive's
+`browse-return` directory for the photograph, failed receipt and trace.
+
+The receipt does not record the rejected LBA. Replaying the captured path
+order with the production 32-sector cache and the earlier license trial's
+metadata baseline reproduced refusal after command 627. Revisiting the
+root directory requested the first three sectors of block 9264 because
+the remaining five were cached. The filter required all eight sectors.
+The revised v9 browse filter accepts a missing run wholly inside one
+approved metadata block. The exact single-sector inode and descriptor
+rules, terminal probes, data-only live phase and write refusal remain.
+Host replay completed at 684 metadata commands. This count depends on
+cache state and filesystem allocation. Physical file verification and
+console and desktop acceptance remain pending.
