@@ -2845,6 +2845,38 @@ of the 2 ms budget. Guarded calls can take longer on hardware. Delayed
 and missing DHCP responses must allow other tasks to run between polls
 while retaining the original absolute deadline and retry limits.
 
+### Air BCM4360 directed probe recovery
+
+During Home Connect, check the TX reader and inspect newly completed
+receive descriptors every eight polls. Only a matching response with
+valid FCS, station, access point, network name and security information
+can end the wait early. Keep the full 250-poll minimum when there is no
+match. A consumed transmit descriptor alone cannot authorize association.
+
+Allow at most one fresh attempt per Connect when no probe response
+candidate was seen. Require radio cancellation and return to the home
+channel, restored policy, complete detach, DMA retirement, a scrubbed
+pool and independent survey replay. Before granting DMA again, check
+pool ownership and contents. Rebuild both surveys and match the prior
+station, access point, channel and security data before transmitting.
+A changed peer, rejected response or second miss ends the attempt.
+The original command and unused challenge survive only this pre-auth
+retry. There is no additional lease or network worker.
+
+Match each `probe_epoch` to its connection. `retry_us` includes time
+spent on the missed attempt and is included in `total_us`. The phase
+timings describe the successful attempt. For each nonzero retry require
+one preceding `probe_miss` with the same epoch, a full wait, one TX
+unmap plus 256 initial RX mappings and one per consumed buffer. Add
+one pool reuse and scrub for each such record. Check the last poll count
+against the final probe report.
+
+Run `make test-air72-bcm4360`. Cases ending in `clientlate` and
+`clientretry` cover a late reply and recovery on the second connection.
+`clientlost`, `clientreject`, `clientchanged` and `clientpool` check
+repeated silence, a rejected response, a changed peer and a late store
+to the pool. Each must stop before authentication.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

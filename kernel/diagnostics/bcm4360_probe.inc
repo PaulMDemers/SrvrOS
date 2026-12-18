@@ -66,6 +66,16 @@ static _Noreturn void abandon_probe(void) {
     __builtin_longjmp(escape,1);
 }
 
+static bool inspect_span(unsigned first);
+
+static void probe_sample(volatile uint32_t *d) {
+    struct sta_probe *p=bus->probe;
+    result->rx_after=d[0x230/4];
+    if(!reader_count(result->rx_after,&p->after) || p->after<p->before+p->frames ||
+       p->after-result->refilled>POSTED || !live_queue(d))abandon_probe();
+    result->completed=p->after;
+}
+
 static void probe_once(volatile uint32_t *d,void *iface) {
     struct sta_probe *p=bus->probe;
     if(p->gate || p->sent)return;
@@ -101,13 +111,20 @@ static void probe_once(volatile uint32_t *d,void *iface) {
         if(p->reader==(0x20000000u|p->producer))p->consumed=true;
         if(p->consumed && !live_queue(d))abandon_probe();
         if(i>=249 && p->consumed)break;
+        /* Home can finish as soon as the idle TX reader and a verified
+         * reply agree. Inspect only newly completed RX slots while the
+         * DPC is excluded. Silence keeps the full observation window. */
+        if(bus->connect_turn && p->consumed && !(p->polls&7)) {
+            probe_sample(d);
+            if(p->after==p->before+p->frames)continue;
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if(!inspect_span(p->before+p->frames)) { p->gate=5;return; }
+            if(p->matching) { p->gate=7;return; }
+        }
     }
     if(!p->consumed)abandon_probe();
     p->gate=5;
-    result->rx_after=d[0x230/4];
-    if(!reader_count(result->rx_after,&p->after) || p->after<p->before ||
-       p->after-result->refilled>POSTED || !live_queue(d))abandon_probe();
-    result->completed=p->after;
+    probe_sample(d);
     p->gate=6;
 }
 
@@ -151,16 +168,16 @@ static bool peer_response(const uint8_t *f,unsigned n) {
 /* Parse only the descriptors completed between the two reader samples.
  * The span is still mapped. Inspect after fencing or before the first
  * association DPC while these completed slots are owned by the CPU. */
-static void inspect_responses(void) {
+static bool inspect_span(unsigned first) {
     struct sta_probe *p=bus->probe;
     unsigned offset=(result->rx_ctl&0xfe)>>1;
-    if(!valid_span(result->initial_base,result->refill_target,result->refilled))return;
-    for(unsigned i=p->before;i<p->after;i++) {
+    if(!valid_span(result->initial_base,result->refill_target,result->refilled))return false;
+    for(unsigned i=first;i<p->after;i++) {
         unsigned pa=posted_rx[i%POSTED];
-        if(!inside(pa,bus->physical,bus->capacity,2048))return;
+        if(!inside(pa,bus->physical,bus->capacity,2048))return false;
         const uint8_t *data=bus->pool+(pa-bus->physical);
         unsigned n=data[0]|((unsigned)data[1]<<8);
-        if(!n || n>2048-offset)return;
+        if(!n || n>2048-offset)return false;
         p->frames++;
         for(unsigned prefix=6;prefix<=8;prefix+=2) {
             const uint8_t *f=data+offset+prefix;
@@ -172,5 +189,10 @@ static void inspect_responses(void) {
             break;
         }
     }
-    p->gate=7;
+    return true;
+}
+
+static void inspect_responses(void) {
+    struct sta_probe *p=bus->probe;
+    if(inspect_span(p->before+p->frames))p->gate=7;
 }

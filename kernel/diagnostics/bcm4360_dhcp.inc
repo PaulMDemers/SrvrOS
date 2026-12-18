@@ -447,11 +447,13 @@ static void lease_address_report(void) {
     lease.address_reported=true;
     const struct connection_clock *c=&connection_clock;
     if(rejoin.surveyed && c->connected) {
+        console_printf("air-bcm4360: probe_epoch=%u polls=%u retry_us=%u\n",
+            epoch,(uint64_t)probe_result.polls,c->retry_us);
         console_printf("air-bcm4360: work_epoch=%u setup_turns=%u setup_peak_us=%u up_us=%u link_turns=%u link_peak_us=%u probe_us=%u\n",
             epoch,c->setup_turns,c->setup_peak,radio_result.up_us,c->link_turns,c->link_peak,radio_result.probe_us);
         console_printf("air-bcm4360: connect_epoch=%u turns=%u attach_us=%u survey_us=%u peak_us=%u link_us=%u total_us=%u\n",
             epoch,c->turns,c->attach,c->survey_end-c->start-c->attach,c->peak,
-            c->address_start-c->survey_end,c->connected-c->start);
+            c->address_start-c->survey_end,c->connected-c->start+c->retry_us);
     }
     console_printf("air-bcm4360: address_epoch=%u discover=%u offer=%u request=%u ack=%u delivered=%u end=%u elapsed_us=%u\n",
         epoch,(uint64_t)lease.discover,(uint64_t)lease.offer,(uint64_t)lease.request,(uint64_t)lease.ack,

@@ -258,7 +258,7 @@ static struct {
      * device or returned to the PMM after the first DMA grant. */
     uint64_t pool,root;
     void *alias;
-    unsigned scrubs,reuses;
+    unsigned scrubs,reuses,retries;
     uint8_t station[6],pmk[32],nonce[32];
 } rejoin;
 static struct {
@@ -368,7 +368,11 @@ static bool pool_blank(void) {
 
 static bool pool_scrub(uint64_t root) {
     const struct sta_result *r=&radio_result;
-    bool tx_safe=rejoin.surveying?
+    /* A fresh survey can reject a changed peer before a proposal exists.
+     * As for the parked survey, require every TX head to remain empty. */
+    bool no_join=client_mode && rejoin.surveyed && !scan.live_peer && scan.complete &&
+        scan.policy_restored && !proposal.phase && !proposal.held && proposal.idle;
+    bool tx_safe=(rejoin.surveying || no_join)?
         !r->tx_maps && !proposal.maps && !proposal.requests && scan.tx_empty_before==15 &&
         scan.tx_empty_after==15 && !scan.tx_paused:proposal.idle && proposal.cleared;
     if(!exposed || !r->stopped || !r->fenced || !r->filter_restored || r->rx_error ||
@@ -390,7 +394,7 @@ static void attach(uint64_t root) {
     if(reuse) {
         /* Check again after Home has run. A late store, changed alias or
          * lost ownership disqualifies this pool before STA sees it. */
-        if((epoch>1 && !rejoin.first) || rejoin.scrubs!=epoch-1+rejoin.surveyed ||
+        if((epoch>1 && !rejoin.first) || rejoin.scrubs!=epoch-1+rejoin.surveyed+rejoin.retries ||
            rejoin.reuses+1!=rejoin.scrubs ||
            !pool_owned(root) || !pool_blank())return;
         rejoin.reuses++;
@@ -614,7 +618,7 @@ static bool finish_generation(uint64_t root) {
         !radio_result.active && radio_result.rx_maps+radio_result.tx_maps==radio_result.unmaps &&
         !rejected && !config_refused && restore_windows() && identity(card) && drained() &&
         pci_read_config16(card,4)==(MEM|INTX_OFF) && cfg_read(cap_pcie)==cap_header &&
-        cfg_read(WINDOW)==original[0] && rejoin.scrubs==epoch+rejoin.surveyed && pool_owned(root) &&
+        cfg_read(WINDOW)==original[0] && rejoin.scrubs==epoch+rejoin.surveyed+rejoin.retries && pool_owned(root) &&
         home.command.serial==2*epoch && lease.service && (!rejoin.first || lease.service==rejoin.worker) &&
         decode_surveys();
     validate_transfer(true);
@@ -673,6 +677,46 @@ static void reset_generation(void) {
     erase_private(&lease,sizeof lease);
 }
 
+/* A lost directed probe precedes authentication. Only retry a completely
+ * silent peer after successful cancellation, detach and DMA retirement.
+ * Keep the original command and unused challenge. Never republish a TX
+ * descriptor or retry a rejected response, association or key exchange. */
+static void attach_connection(uint64_t root) {
+    attach(root);
+    const struct sta_probe *p=&probe_result;
+    const struct sta_result *r=&radio_result;
+    if(!client_mode || !rejoin.surveyed || !passed || !retired || p->matching)return;
+    passed=false;
+    /* Phase 5 requires cancellation (including already disassociated)
+     * and an idle readback on the original channel. */
+    if(p->gate!=7 || !p->sent || !p->consumed || p->polls<250 || p->fault ||
+       p->frames!=p->after-p->before || p->candidates || p->responses || p->addressed ||
+       proposal.phase!=5 || proposal.error || !proposal.verified || !scan.policy_restored ||
+       !proposal.idle || !proposal.cleared || proposal.requests!=1 || proposal.maps!=1 ||
+       proposal.unmaps!=1 || proposal.queue!=3 || proposal.kind!=0x40 ||
+       link_result.stage || link_result.queued || link_result.associated || secret.hs.generation ||
+       secret.ccmp.phase!=WPA2_CCMP_EMPTY || lease.admitted || lease.worker ||
+       !home.connect || home.connected || home.command.serial!=2*epoch-1 ||
+       !exposed || rejected || config_refused || dma_owner.passes!=2 ||
+       !r->received || !r->stopped || !r->fenced || !r->filter_restored || r->active ||
+       r->tx_maps!=1 || r->rx_maps!=256+r->consumed || r->unmaps!=r->rx_maps+1 || !restore_windows() ||
+       !pool_owned(root) || cfg_read(WINDOW)!=original[0] || !pool_blank() ||
+       rejoin.reuses+1!=rejoin.scrubs || rejoin.scrubs!=epoch+1+rejoin.retries ||
+       rejoin.scrubs==UINT32_MAX || !decode_surveys() || !binding.ready ||
+       !air_bcm4360_home_turn())return;
+    uint64_t now=timer_monotonic_us();
+    if(now<=connection_clock.start)return;
+    ++rejoin.retries;
+    connection_clock=(struct connection_clock){.start=now,.resumed=now,
+        .retry_us=now-connection_clock.start,.previous=live_join};
+    console_printf("air-bcm4360: probe_miss=%u frames=%u polls=%u consumed=%u unmaps=%u scrubbed=1\n",
+        epoch,(uint64_t)p->frames,(uint64_t)p->polls,(uint64_t)r->consumed,(uint64_t)r->unmaps);
+    reset_generation();
+    lease.requested=true;
+    attach(root);
+    if(!probe_result.matching)passed=false;
+}
+
 /* The initial survey has no TX callbacks. Publish its row only after
  * detach, fence, pool scrub and independent replay of both scans. */
 static void park_survey(uint64_t root) {
@@ -695,7 +739,7 @@ static void park_survey(uint64_t root) {
     /* No proof was exposed to STA. Keep the original first nonce. */
     reset_generation();
     lease.requested=true;
-    attach(root);
+    attach_connection(root);
 }
 
 /* Home owns the number of connections. A completed Disconnect first
@@ -726,7 +770,7 @@ static void restart_radio(uint64_t root) {
         reset_generation();
         arm_proof(rejoin.pmk,rejoin.nonce,true);
         erase_private(rejoin.nonce,sizeof rejoin.nonce);
-        attach(root);
+        attach_connection(root);
     }
 }
 
@@ -742,6 +786,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     erase_private(rejoin.pmk,sizeof rejoin.pmk);
     erase_private(rejoin.nonce,sizeof rejoin.nonce);
     erase_private(rejoin.station,sizeof rejoin.station);
+    erase_private(&connection_clock.previous,sizeof connection_clock.previous);
     if(retired)lease_address_report();
     if(provider_live)lease.retired=retire_provider();
     if(prove_mode && !proof_erased)clear_proof();
@@ -749,6 +794,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         if(!rejoin.ended && passed && retired && radio_result.fenced && radio_result.filter_restored)
             passed=decode_surveys();
         if(!passed && lease.admitted && !lease.configured)phase="dhcp-incomplete";
+        else if(!passed && client_mode && probe_result.gate==7 && !probe_result.matching)
+            phase=probe_result.candidates?"probe-rejected":"probe-unanswered";
         else if(!passed && scan.complete)phase="scan";
         erase_private(scan.data,sizeof scan.data);
         erase_private(focused.data,sizeof focused.data);
@@ -764,7 +811,7 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     validate_transfer(false);
     if(rejoin.enabled) {
         rejoin.complete=rejoin.ended && passed && rejoin.first && lease.service==rejoin.worker &&
-            rejoin.reuses+1==rejoin.scrubs && rejoin.scrubs==epoch+rejoin.surveyed;
+            rejoin.reuses+1==rejoin.scrubs && rejoin.scrubs==epoch+rejoin.surveyed+rejoin.retries;
         console_printf("air-bcm4360: pool_pages=%u reuses=%u scrubs=%u reserved=%u\n",
             (uint64_t)ARENA,(uint64_t)rejoin.reuses,(uint64_t)rejoin.scrubs,(uint64_t)(exposed || rejoin.scrubs));
         if(!rejoin.complete) {

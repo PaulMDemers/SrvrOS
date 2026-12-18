@@ -269,15 +269,16 @@ static bool prepare_live_peer(void) {
     return ready;
 }
 
+static bool same_join(const struct air_join *a,const struct air_join *b) {
+    return a->chanspec==b->chanspec && bytes_equal(a->request,b->request,sizeof a->request) &&
+        bytes_equal(a->peer.spa,b->peer.spa,6) && bytes_equal(a->peer.aa,b->peer.aa,6) &&
+        a->peer.rsne_size==b->peer.rsne_size && bytes_equal(a->peer.rsne,b->peer.rsne,a->peer.rsne_size);
+}
+
 static bool decode_surveys(void) {
     struct air_join replay={0};
     bool ok=scan.complete && bind_surveys(&replay,false);
-    binding.ready=binding.ready && scan.live_peer && live_join.chanspec==replay.chanspec &&
-        bytes_equal(live_join.request,replay.request,sizeof replay.request) &&
-        bytes_equal(live_join.peer.spa,replay.peer.spa,6) &&
-        bytes_equal(live_join.peer.aa,replay.peer.aa,6) &&
-        live_join.peer.rsne_size==replay.peer.rsne_size &&
-        bytes_equal(live_join.peer.rsne,replay.peer.rsne,replay.peer.rsne_size);
+    binding.ready=binding.ready && scan.live_peer && same_join(&live_join,&replay);
     erase_private(&replay,sizeof replay);
     return ok;
 }

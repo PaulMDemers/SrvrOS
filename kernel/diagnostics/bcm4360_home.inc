@@ -26,7 +26,8 @@ static bool home_scan_start(void) {
  * Separate initial reattach from gaps between cooperative scan turns. */
 static struct connection_clock {
     uint64_t start,resumed,attach,peak,survey_end,address_start,connected,turns;
-    uint64_t setup_peak,link_peak,setup_turns,link_turns;
+    uint64_t setup_peak,link_peak,setup_turns,link_turns,retry_us;
+    struct air_join previous;
 } connection_clock;
 
 static void home_connect_gap(uint64_t now) {
@@ -120,6 +121,7 @@ static bool home_prepare_peer(void) {
         connection_clock.resumed=connection_clock.survey_end;
     }
     if(!prepare_live_peer())return false;
+    if(connection_clock.retry_us && !same_join(&connection_clock.previous,&live_join))return false;
     if(!home.attempted)return true;
     if(epoch>1 || rejoin.surveyed)return home.owner && home.connect && home.command.serial==2*epoch-1 &&
         bytes_equal(rejoin.station,scan.station,6);

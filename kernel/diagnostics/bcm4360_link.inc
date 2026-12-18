@@ -643,11 +643,12 @@ static bool link_drain_leave(volatile uint32_t *d) {
 static bool link_exchange(volatile uint32_t *d,void *iface) {
     struct sta_link *l=bus->link;
     struct sta_probe *p=bus->probe;
-    if(p->gate!=6 || !p->consumed)return true;
-    /* This span is complete, still mapped and cannot be recycled until
-     * the first DPC. Check it before letting STA reuse those buffers. */
-    __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    inspect_responses();
+    if(!p->consumed)return true;
+    if(p->gate==6) {
+        /* Finish the last interval before STA can recycle any slot. */
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        inspect_responses();
+    }
     if(p->gate!=7 || !p->matching)return true;
     l->stage=1;
     l->queued=l->published=l->finished=l->probes=l->done[3]=1;
