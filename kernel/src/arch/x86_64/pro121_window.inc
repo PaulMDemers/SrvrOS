@@ -11,6 +11,7 @@ static struct {
     bool armed;
 } windows;
 #include "pro121_budget.inc"
+#include "pro121_yield.inc"
 
 static void window_event_at(unsigned event,uint64_t now) {
     windows.totals[event]++;
@@ -34,7 +35,7 @@ void window_begin(unsigned kind) {
     windows.epoch=jitter.epoch;
     windows.start=tick_stamp();
 }
-static unsigned window_finish_at(uint64_t now) {
+static unsigned window_finish_at(uint64_t now,bool yielded) {
     unsigned kind=windows.active;
     windows.active=0;
     if(!kind)return 0;
@@ -43,7 +44,7 @@ static unsigned window_finish_at(uint64_t now) {
         return kind;
     }
     struct window_row *p=&windows.pending;
-    budget_finish(kind,windows.start,now);
+    budget_finish(kind,windows.start,now,yielded);
     windows.pieces++;
     p->pieces++;
     if(now-windows.start>p->width) {
@@ -54,7 +55,7 @@ static unsigned window_finish_at(uint64_t now) {
     return kind;
 }
 void window_end(void) {
-    if(jitter_enabled() && jitter_masked())(void)window_finish_at(tick_stamp());
+    if(jitter_enabled() && jitter_masked())(void)window_finish_at(tick_stamp(),false);
 }
 void window_checkpoint(void) {
     if(windows.active && jitter_enabled() && jitter_masked()) {
@@ -74,7 +75,7 @@ unsigned window_yield(unsigned tag) {
     windows.pending.caller=tag;
     uint64_t now=tick_stamp();
     window_event_at(WIN_YIELD,now);
-    return window_finish_at(now);
+    return window_finish_at(now,true);
 }
 static void window_save(unsigned n) {
     windows.rows[n]=windows.pending;
@@ -82,6 +83,7 @@ static void window_save(unsigned n) {
 }
 static void window_summary(void) {
     budget_report();
+    yield_report();
     const uint64_t *t=windows.totals;
     console_printf("pro121-windows: v=1 %u %u %u %u %u %u %u %u %u %u\n",
         windows.pieces,windows.dropped,windows.checkpoints,t[WIN_YIELD],t[WIN_RESUME],

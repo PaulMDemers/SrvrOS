@@ -4,6 +4,7 @@ enum { BUDGET_POINTS=4096, BUDGET_PIECES=256, CALLER_CAP=24 };
 struct budget_piece {
     uint64_t start,end,previous;
     unsigned first,limit,kind;
+    bool yielded;
 };
 static struct {
     uint64_t points[BUDGET_POINTS];
@@ -30,11 +31,11 @@ static void budget_point(uint64_t now) {
     if(budget.used==BUDGET_POINTS) {budget.invalid=true;return;}
     budget.points[budget.used++]=now;
 }
-static void budget_finish(unsigned kind,uint64_t start,uint64_t end) {
+static void budget_finish(unsigned kind,uint64_t start,uint64_t end,bool yielded) {
     if(budget.count==BUDGET_PIECES) {budget.invalid=true;return;}
     unsigned n=tick_audit.count;
     uint64_t prev=n?tick_audit.samples[n-1].entry:0;
-    budget.pieces[budget.count++]=(struct budget_piece){start,end,prev,budget.first,budget.used,kind};
+    budget.pieces[budget.count++]=(struct budget_piece){start,end,prev,budget.first,budget.used,kind,yielded};
 }
 struct budget_result { uint64_t cuts,peak,copy_peak,overlap,delay; };
 static struct budget_result budget_simulate(uint64_t threshold,uint64_t period) {

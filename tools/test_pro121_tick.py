@@ -6,6 +6,7 @@ import unittest
 from pro121_tick_edges import correlate
 from pro121_windows import observe
 import pro121_callers as callers
+from pro121_yields import analyze
 from pro121_tick import audit, decode
 from test_pro121_timer import example
 
@@ -60,7 +61,7 @@ class TickTest(unittest.TestCase):
         self.assertIn('io_yield', late['last_before_tick_us'])
         early = report['shortest'][0]['window']
         self.assertTrue(early['first_dispatch_after_halt'])
-        self.assertEqual(early['switches'], 1)
+        self.assertEqual(early['switches'], 2)
         row = next(s for s in text.splitlines() if s.startswith('pro121-window: 101 '))
         for bad in ('', row+'\n'+row, row.replace(' 101 ', ' 102 '),
                     row.rsplit(' ', 2)[0]+' 0 0', row.rsplit(' ', 1)[0]+' 1'):
@@ -95,6 +96,25 @@ class TickTest(unittest.TestCase):
                     lines+['170 <other>:', lines[5]]):
             with self.assertRaises(ValueError):
                 callers.map_sites(bad)
+
+    def test_yield_cost(self):
+        text = self.workload()
+        sites = {123: dict(function='test', route='scheduler_io_checkpoint')}
+        result = analyze(text, sites)
+        self.assertAlmostEqual(result['classes']['graphics']['median_us'], 400/2700)
+        self.assertEqual(result['classes']['uninterrupted']['count'], 1)
+        self.assertEqual(result['additional'], 0)
+        self.assertEqual(result['graphics']['surface_copy']['existing'], 1)
+        row = next(s for s in text.splitlines() if s.startswith('pro121-yield: '))
+        for suffix, key in [(' 1 0 1', 'dispatched'), (' 0 2 0', 'switched')]:
+            sample = analyze(text.replace(row, row.rsplit(' ',3)[0]+suffix), sites)
+            self.assertEqual(sample['classes'][key]['count'], 1)
+        for bad in ('', row+'\n'+row, row.replace(' 123 ', ' 124 '),
+                    row.rsplit(' ',3)[0]+' 0 0 1', row.replace(' 400 ', ' 0 ')):
+            with self.assertRaises(ValueError):
+                analyze(text.replace(row,bad), sites)
+        with self.assertRaises(ValueError):
+            analyze(text.replace('pro121-g250: 4 ', 'pro121-g250: 3 '), sites)
 
     def test_report(self):
         text = self.workload()

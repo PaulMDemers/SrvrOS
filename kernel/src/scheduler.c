@@ -842,11 +842,13 @@ bool scheduler_io_yield(void) {
 #ifndef SRVROS_SCHEDULER_HOST_TEST
 #ifdef SRVROS_PRO121_JITTER
     unsigned graphics=window_yield(tag);
+    struct yield_mark mark=pro121_yield_begin();
 #endif
     __asm__ volatile ("sti; nop" : : : "memory");
     scheduler_yield();
     __asm__ volatile ("cli" : : : "memory");
 #ifdef SRVROS_PRO121_JITTER
+    pro121_yield_end(mark,tag,graphics);
     window_resume(tag);
     window_begin(graphics);
 #endif

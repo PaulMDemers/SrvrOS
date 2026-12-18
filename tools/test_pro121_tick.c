@@ -39,8 +39,9 @@ int main(void) {
             windows.checkpoints=windows.pending.checkpoints=1;
             record_caller(123);
             windows.pending.caller=windows.pending.resume=123;
-            assert(window_finish_at(entry-1000)==WIN_COPY);
+            assert(window_finish_at(entry-1000,true)==WIN_COPY);
             window_event_at(WIN_YIELD,entry-1000);
+            yield_record((struct yield_mark){entry-950,0,0,n},123,WIN_COPY,entry-550);
             window_event_at(WIN_RESUME,entry-500);
             jitter.pending.calls=1;
             jitter.pending.last=jitter.pending.completed=257+109;
@@ -51,6 +52,7 @@ int main(void) {
         }
         if(n==101) {
             window_event_at(WIN_SLEEP,entry-150000);
+            window_event_at(WIN_SWITCH,entry-130000);
             window_event_at(WIN_SWITCH,entry-120000);
             window_event_at(WIN_HALT,entry-100000);
             window_dispatch(32);
@@ -65,20 +67,30 @@ int main(void) {
     assert(!tick_audit.active && !tick_audit.invalid);
     windows.active=WIN_BLIT;
     jitter.epoch++;
-    assert(window_finish_at(50000000000ULL)==WIN_BLIT && windows.dropped==1);
+    assert(window_finish_at(50000000000ULL,false)==WIN_BLIT && windows.dropped==1);
     window_event_at(WIN_HALT,50000000000ULL);
     window_dispatch(33);
     window_dispatch(32);
     assert(!windows.pending.from_halt);
     memset(&budget,0,sizeof budget);
     for(unsigned j=1;j<=18;j++)budget_point(10001+j*100);
-    budget_finish(WIN_COPY,10001,11808);
+    budget_finish(WIN_COPY,10001,11808,false);
     budget.pieces[0].previous=52;
     struct budget_result original=budget_simulate(4000,10000);
     assert(!original.cuts && original.peak==1807 && original.delay==1756);
     struct budget_result shorter=budget_simulate(250,10000);
     assert(shorter.cuts==6 && shorter.copy_peak==300 && shorter.delay==249);
+    struct graphics_cost replay={0};
+    graphics_replay(&replay,&budget.pieces[0],250,10000);
+    assert(replay.extra==6 && replay.peak==300 && replay.delay==249);
+    budget.pieces[0].yielded=true;
+    memset(&replay,0,sizeof replay);
+    graphics_replay(&replay,&budget.pieces[0],250,10000);
+    assert(replay.extra==5 && replay.peak==307 && replay.existing==1);
     assert(!budget.invalid);
+    costs.count=YIELD_CAP;
+    yield_record((struct yield_mark){1,0,0,0},123,0,10);
+    assert(costs.invalid && costs.count==YIELD_CAP);
     budget.used=BUDGET_POINTS;
     budget_point(50000);
     assert(budget.invalid);

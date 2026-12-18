@@ -4531,7 +4531,12 @@ void kmain(void) {
             console_printf("desktop-trial: boot options=%s\n",cmdline);
             bool event_trial=pro121_power && pro121_keys &&
                 cmdline_has_token(cmdline,"srvros.pro121-wait=events");
+#ifdef SRVROS_PRO121_AUTO
+            /* Keep the complete diagnostic prefix even after the timing dump. */
+            if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start_capture())) {
+#else
             if(!(event_trial ? workspace_log_start_pro121_events() : workspace_log_start())) {
+#endif
                 console_write("desktop-trial: NOT STARTED; diagnostics unavailable. Archive old logs in Ubuntu and retry.\n");
                 bool unmounted=workspace_unmount();
                 console_printf("desktop-trial: USB unmounted=%s\n",unmounted?"yes":"NO");

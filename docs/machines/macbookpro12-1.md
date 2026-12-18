@@ -3930,3 +3930,31 @@ estimates uninterrupted work and time to the next opportunity. It does not
 predict actual dispatch latency. Real I/O budgets can span multiple commands.
 The 4 ms native checkpoint policy, USB timing and device permissions remain
 unchanged. Physical caller attribution awaits a new run.
+
+The physical caller trial (7e2c3e7857f2f1a5) recorded 98 yields, including
+71 in xHCI storage_bulk_transfer. A 1,808.52 us surface copy covered one
+nominal tick. Across 1,547 graphics checkpoints the previous 250 us replay
+estimated 88 cuts and 200.15 us remaining at that overlap, before yield cost.
+The exit log lost 659 leading bytes at the 64 KiB boundary. The preceding
+session snapshot supplied those bytes with a 45,989 byte verified overlap.
+
+### Existing yield cost and graphics-only replay
+
+The standard Pro automatic trial now uses the existing 128 KiB capture mode.
+Replay with `python3 tools/pro121_yields.py --release RELEASE SESSION_DIRECTORY`
+and the staged ELF. The first 256 paired observations fit in RAM. Overflow
+or inconsistent pair counts invalidate the cost summary. A stack-local mark
+brackets the existing interrupt-enable, yield and remask sequence. It includes
+timestamp overhead and any intervening work, excludes admission checks and
+does not measure end-to-end presentation latency. A dispatch may be a syscall
+or interrupt. Samples with a thread switch are reported separately even if
+they also include a dispatch. An uninterrupted sample has neither event.
+
+Only framebuffer blits and surface create, blit and copy pieces participate
+in the 250 us model. It preserves real boundaries and avoids counting the
+last checkpoint twice when a piece already yielded there. Extra cuts are
+priced using observed elapsed times as sensitivity scenarios. Graphics
+samples can be sparse. Multiplying a median or observed maximum by the cut
+count is not a bound or a prediction of future contention. The replay holds
+tick phase fixed and does not shift later deadlines. Normal scheduler and
+USB policy remain unchanged. Physical timing validation is pending.
