@@ -3558,3 +3558,46 @@ but cannot prevent an overrun inside an upload or establish panel
 visibility. The observed offsets are estimates, and there is no proof
 that a real pass occurs at 1 ms. No authorization for live scheduling,
 GPU retirement, mapping or VT-d follows from these results.
+
+#### 2026-12-17 · Horizontal band replay on RAM surfaces
+
+Run `python3 tools/pro121_bands.py --release ac11de43f32f423e SESSION_DIRECTORY`
+on the archived Pro session. The host model takes a frozen composed
+surface and splits damage into strips of 64, 96, 104, 112, 128, 256,
+512 or 1600 physical rows. Intersections retain the original copy order
+within each strip and include duplicate writes. Empty strips cost nothing.
+No live driver or desktop path uses the experiment.
+
+For each workload, scale the largest measured interval from first
+pre-upload sample through CPU ordering by bytes copied, round up and
+add an assumed 10 µs per rectangle piece. Compare continuous copies
+with virtual starts at least 1 ms apart. Reserve a possible 1 ms retry
+and require total modeled duration with margins below one scanout period.
+The original two trailing and eight prefetch lines apply to every band.
+A single target frame must satisfy all bands. The 50 or 500 µs jitter
+margin limits total lateness relative to planned offsets. The assumed
+completion allowance is 20 µs. No individual band timing was measured.
+
+At 50 µs jitter these paced heights admitted the most immediate starts
+among the tested heights when each strip could complete independently.
+The phase sweep counts immediate starts out of 1646. Recorded starts
+use six original scanlines per workload.
+
+| Workload | Rows | Strips | Modeled span | Immediate phases | Recorded starts scheduled | With shared final completion |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Window move | 96 | 9 | 8.05 ms | 1488 | 6/6 | 4/6 |
+| Full screen | 104 | 16 | 15.12 ms | 1420 | 5/6 | 0/6 |
+
+At 500 µs jitter the corresponding immediate counts fell to 1444 and
+1375. The recorded individual-completion results were unchanged. A full
+redraw starting at line 1632 fell back. Continuous copying at these
+heights scheduled four of six per workload including one retry each.
+Pacing improves phase coverage at the cost of longer transactions.
+
+An independent absolute-clock test checks common scan generations
+across every start line. Fault tests cover stale retries, late strips,
+overruns, partial pixels and retained damage through a newer composition
+and repair. Fallback has no timing guarantee. Before any live scheduling,
+measure strip cost, dispatch spacing and completion visibility, and
+address frame changes during a multi-pass transaction. The RAM results
+confer no GPU, mapping or VT-d authorization.
