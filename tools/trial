@@ -614,6 +614,9 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
+            paired = profile.startswith(boot.AIR_RC6_IDLE)
+            if paired:
+                traffic = idle = True
             vcs1 = profile.startswith(boot.AIR_VCS1)
             require(writes == ("9" if vcs1 else "3") and len(later) == len(rows), "Wrong forcewake write or report count")
             source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
@@ -626,6 +629,14 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
                 result["traffic"] = air71_traffic_result(startup, final, len(rows))
             if idle:
                 result["idle_config"] = air71_idle_result(startup, final, len(rows))
+            if paired:
+                from hardware_ap_owner import air71_rc6_result
+                require(all(row["max_idle"]["vcs1"] == 64 for row in result["traffic"]["samples"]),
+                        "VCS1 baseline mismatch")
+                records = lambda log: [s for s in log if s.startswith("ap-")]
+                require(records(startup) == records(final), "Conflicting CPU/GPU reports")
+                result["paired_idle"] = air71_rc6_result("\n".join(final))
+                require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
             if ring:
                 result["ring"] = air71_ring_result(startup, final, len(rows), source)
                 if panel or peers or frame:
@@ -715,7 +726,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))

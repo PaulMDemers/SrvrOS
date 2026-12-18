@@ -82,7 +82,7 @@ class APTests(unittest.TestCase):
                     ("guard_us=16000","guard_us=19000"),("mode=mwait-c3","mode=vm-poll")):
             self.assertIsNone(air71_timer_result(s.replace(a,b,1), cycles=True),a)
 
-    def test_allidle_evidence(self):
+    def allidle_fixture(self):
         from hardware_ap_owner import air71_timer_result
         s = self.fixture().replace("263761", str(0x306d4))
         s += "".join(f"ap-step: {n} check\n" for n in "01 05 10 20 21 22 23 30 40 50 60 61 62 63 64".split())
@@ -92,6 +92,25 @@ class APTests(unittest.TestCase):
             s += "core0=15800000 tsc2=16200000 core2=16100000 p2=4000000 p3=8000000 pass=1\n"
         s += "ap-step: 70 restore\nap-timer: v=1 mode=native period=62500 delivered=65 irqs=65 restored=1 pass=1\n"
         s += "ap-step: 80 retire\nap-step: 90 PASS. Starting devices for USB save\nlaptop-capture: completed=yes\n"
+        return s
+
+    def test_rc6_brackets(self):
+        from hardware_ap_owner import air71_rc6_result
+        s = self.allidle_fixture() + "ap-rc6: v=1 vcs1=64 stores=0 bound=1 released=1 rounds=32\n"
+        for n in range(1, 33):
+            a = n*11000
+            s += f"ap-rc6: n={n} us={a-2},{a-1},{a+10000},{a+10001} status=0,0 ticks=4,4\n"
+        self.assertEqual(air71_rc6_result(s)["rc6"]["ticks"], 0)
+        wrap = s.replace("ticks=4,4", "ticks=4294967294,4", 1)
+        self.assertEqual(air71_rc6_result(wrap)["rc6"]["ticks"], 6)
+        for a, b in (("stores=0","stores=1"), ("released=1","released=0"), ("vcs1=64","vcs1=10"),
+                     ("10999","11001"), (",21000,",",20999,"), ("status=0","status=4294967295"),
+                     ("ticks=4,4","ticks=4,9000"), ("ticks=4,4","ticks=4,5"), ("n=31 us","n=32 us")):
+            self.assertIsNone(air71_rc6_result(s.replace(a,b,1)), a)
+
+    def test_allidle_evidence(self):
+        from hardware_ap_owner import air71_timer_result
+        s = self.allidle_fixture()
         result = air71_timer_result(s, allidle=True)["allidle"]
         self.assertEqual(result["percent"], dict(core0=98.75, core2=99.3827, p2=25, p3=50))
         flat = s.replace("p2=4000000 p3=8000000","p2=0 p3=0")

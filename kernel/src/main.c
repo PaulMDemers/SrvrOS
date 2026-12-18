@@ -2772,6 +2772,30 @@ void kmain(void) {
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
+#ifdef SRVROS_AIR71_RC6_IDLE
+    /* early_takeover has verified handback and released the display lease. */
+    extern bool intel_rc6_baseline_ready(void);
+    extern bool air_timer_early(const char *,bool *);
+    bool paired_ready=intel_rc6_baseline_ready(), paired_pass=false;
+    boot_status("ap-step: 01 SrvrOS RC6 baseline. Keep USB and AC connected.\n");
+    boot_status(paired_ready?"ap-step: 05 VCS1 verified at 64 twice. Graphics released.\n":
+                             "ap-step: 05 REFUSED graphics baseline. Skipping CPU waits.\n");
+    boot_status("ap-step: 10 Mapping interrupt controllers\n");
+    console_sync();
+    if(!lapic_init() || !ioapic_init())halt_forever();
+    if(paired_ready) {
+        boot_status("ap-step: 20 Verifying processor topology\n");
+        if(!air_timer_early(cmdline,&paired_pass)) {
+            console_write("ap-step: 85 HALTED unsafe handback. Photograph screen and restart into Ubuntu.\n");
+            console_sync();
+            halt_forever();
+        }
+        console_write(paired_pass?"ap-step: 90 PASS. Starting devices for USB save\n":
+                                  "ap-step: 90 REFUSED. Starting devices for USB save\n");
+        console_sync();
+        (void)timer_delay_us(2000000);
+    }
+#endif
     boot_status("srvros: GPU observation ended, starting USB logging\n");
     console_sync();
     boot_set_framebuffer_quiet(!boot_verbose);
@@ -2780,13 +2804,13 @@ void kmain(void) {
 #endif
 #endif
     timer_wall_init();
-#if !defined(SRVROS_AIR71_JOINT_IDLE) && !defined(SRVROS_AIR71_AP_TIMER)
+#if !defined(SRVROS_AIR71_JOINT_IDLE) && !defined(SRVROS_AIR71_AP_TIMER) && !defined(SRVROS_AIR71_RC6_IDLE)
     lapic_init();
 #endif
     lapic_timer_init(32, 10000000);
     bool keyboard_ready = !ehci_keyboard_trial && !ehci_keyboard_monitor && !ehci_trackpad_trial && keyboard_init();
     bool mouse_ready = keyboard_ready ? mouse_init() : false;
-#ifndef SRVROS_AIR71_ALLIDLE
+#if !defined(SRVROS_AIR71_ALLIDLE) && !defined(SRVROS_AIR71_RC6_IDLE)
     ioapic_init();
 #endif
     if (keyboard_ready) {
@@ -3874,6 +3898,9 @@ void kmain(void) {
         /* The observer records a clean release even for a refused seed.
          * Only the scanout receipt can attest to a completed flip. */
         sampled=started && early_returned;
+#ifdef SRVROS_AIR71_RC6_IDLE
+        if(paired_ready)sampled=sampled && paired_pass;
+#endif
 #if defined(SRVROS_INTEL_GT_DESKTOP) && !defined(SRVROS_AIR_DESKTOP)
         /* A normal desktop process, with the capture profile's USB save
          * and automatic return. Never start it on an unqualified fallback. */

@@ -1,7 +1,6 @@
 /* Isolated Air7,1 package capture. CPU0 only. No mapping or PCI capability
  * walks inside a wait. The firmware display remains untouched. */
-#include <srvros/vmm.h>
-#define AIR71_RC_PAGE 0xffffc001f3202000ull
+#include "air71_gpu_ready.inc"
 #define AIR71_POINTS 26u /* 24 existing power checkpoints and two endpoints */
 #define AIR71_LTR_MAX 8u
 static struct package_ltr air_ltr[2][PCI_MAX_DEVICES];
@@ -15,16 +14,6 @@ static struct air_point {
 
 static bool air_ext(void *arg,unsigned off,uint32_t *value) {
     return pci_read_extended_config32(arg,(uint16_t)off,value);
-}
-static bool air_gpu_ready(void) {
-    uint64_t base;
-    struct package_pci_snapshot s;
-    if(!air_gpu)return false;
-    package_pci_read(&s,config_read,(void *)air_gpu);
-    return s.state==1 && s.id==0x16268086 && s.class_code==0x030000 &&
-        (s.flags&1) && !(s.pm&3) &&
-        package_graphics_bar(pci_read_config32(air_gpu,16),pci_read_config32(air_gpu,20),
-                             s.command,&base) && base==0xc0000000ull;
 }
 void air71_platform_sample(uint64_t sample) {
     if(!air_bound || air_finished || air_fault)return;
@@ -66,7 +55,7 @@ static void air71_platform_snapshot(unsigned phase) {
             air_index[air_links++]=i;
         }
     }
-    if(!host || !pch || !air_gpu_ready() || !air_links){air_fault=3;return;}
+    if(!host || !pch || !air_gpu_ready(air_gpu) || !air_links){air_fault=3;return;}
     if(!phase){
         uint64_t phys;
         if(vmm_virt_to_phys(AIR71_RC_PAGE,&phys) ||

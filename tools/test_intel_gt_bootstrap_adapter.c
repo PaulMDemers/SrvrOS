@@ -2636,6 +2636,19 @@ int main(int argc,char **argv) {
  }
  return code;
 #endif
+#ifdef SRVROS_AIR71_RC6_IDLE
+ if(!strcmp(bootstrap_mode,"pass")) {
+  assert(intel_rc6_baseline_ready());
+  for(unsigned i=0;i<2;i++) {
+   traffic_samples[i].words[8]=10;
+   assert(!intel_rc6_baseline_ready());
+   traffic_samples[i].words[8]=64;
+  }
+  idle_config.final_ack=1;
+  assert(!intel_rc6_baseline_ready());
+  idle_config.final_ack=0;
+ } else assert(!intel_rc6_baseline_ready());
+#endif
  if(traffic_fault) {
   assert(traffic_calls==36 && !traffic_samples[1].valid && traffic_samples[1].count==17);
   assert(wake_census.restored && wake_writes==3 && display_access_allowed());

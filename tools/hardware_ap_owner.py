@@ -171,3 +171,41 @@ def _allidle(lines, vm):
         percent[key] = round(100*totals[key]/denominator, 4) if denominator else None
     return dict(mode=mode, rtc_gap_us=int(head[1]), rtc_post_us=int(head[2]),
                 totals=totals, percent=percent, rows=rows)
+
+
+def air71_rc6_result(text):
+    """Pair cold GT brackets with the CPU timeline relative to RTC edge two."""
+    timer = air71_timer_result(text, allidle=True)
+    lines = [s for s in text.splitlines() if s.startswith("ap-rc6:")]
+    if not timer or len(lines) != 33 or lines[0] != (
+            "ap-rc6: v=1 vcs1=64 stores=0 bound=1 released=1 rounds=32"):
+        return None
+    us = r"(0|[1-9][0-9]{0,5})"
+    word = r"(0|[1-9][0-9]{0,9})"
+    total = span = 0
+    previous = None
+    for cpu, line in zip(timer["allidle"]["rows"], lines[1:]):
+        m = re.fullmatch(rf"ap-rc6: n={cpu['round']} us={us},{us},{us},{us} "
+                         rf"status={word},{word} ticks={word},{word}", line)
+        if not m:
+            return None
+        a, b, c, d, s, t, start, end = map(int, m.groups())
+        if not (a <= b <= cpu["age"] < cpu["age"] + cpu["us"] <= c <= d < 900000
+                and max(b-a, d-c) <= 100 and d-a <= 15000 and max(s, t, start, end) < 0xffffffff):
+            return None
+        # The residency counter wraps at 32 bits. Reject implausible resets,
+        # including between adjacent rounds, without adding gaps to the total.
+        if previous:
+            before, after, last = previous
+            if a < after or ((start-last) & 0xffffffff)*1280 > (b-before)*1000+1280:
+                return None
+        previous = c, d, end
+        delta = (end-start) & 0xffffffff
+        if delta*1280 > (d-a)*1000+1280:
+            return None
+        cpu["rc6"] = dict(us=[a,b,c,d], status=[s,t], ticks=[start,end], delta_ticks=delta)
+        total += delta
+        span += d-a
+    timer["rc6"] = dict(vcs1=64, stores=0, ticks=total, nominal_ns=total*1280,
+                        outer_us=span, percent_of_outer=round(total * 128 / span, 4))
+    return timer

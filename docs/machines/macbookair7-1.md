@@ -4613,3 +4613,18 @@ and tests. Require two inherited VCS1 MAX_IDLE readings of 64 and clean
 graphics handback before the RTC-backed four-thread diagnostic. Bracket
 each wait with read-only RC6 samples. No idle timer writes, reset,
 submission, desktop changes or new dependency pins.
+
+The v6 observer uses `--intel-gt-rc6-idle-air71`. After EFI import, it
+requires the existing three forcewake control writes, two valid 18-word
+snapshots with VCS1 at 64, and release of graphics and display audio.
+A failed admission skips the waits. The timer-changing code is excluded.
+The console starts after graphics handback, before AP startup.
+
+Each pair of status and RC6 reads brackets a full round including AP
+coordination. The four timestamps are microseconds relative to RTC edge
+two. Compare the 32-bit tick deltas (nominal 1280 ns each) with summed
+outer intervals, excluding gaps. Core and package TSC brackets are
+narrower. A zero delta is valid. Do not infer exact simultaneity, watts
+or causality. Require both logs, three RTC edges, all 65 local timer
+interrupts, mapping removal, timer restoration and AP retirement.
+Q35 exercises refusal only. Native measurements remain pending.

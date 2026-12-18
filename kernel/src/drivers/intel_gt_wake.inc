@@ -684,6 +684,18 @@ static struct {
     uint32_t words[sizeof(traffic_regs)/sizeof(traffic_regs[0])];
 } traffic_samples[2];
 
+#ifdef SRVROS_AIR71_RC6_IDLE
+bool intel_rc6_baseline_ready(void)
+{
+    if (!wake_census.complete || !wake_census.restored || wake_census.writes!=3 ||
+        !idle_config.observed || !idle_config.held || !idle_config.released ||
+        (idle_config.post&1) || (idle_config.final_ack&1)) return false;
+    for(unsigned n=0;n<2;n++)
+        if(!traffic_samples[n].valid || traffic_samples[n].count!=18 ||
+           traffic_regs[8].reg!=0x1c054 || traffic_samples[n].words[8]!=64) return false;
+    return true;
+}
+#endif
 static void traffic_read(struct wake_adapter *a, unsigned phase)
 {
     if (!idle_config.seen || !engine_guard(a)) return;

@@ -143,6 +143,9 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
     return v->pass;
 }
 
+#ifdef SRVROS_AIR71_RC6_IDLE
+#include "air71_rc6_idle.inc"
+#endif
 static bool allidle_run(unsigned *delivered) {
     checkpoint("61 Checking two independent RTC interrupts");
     unsigned peer=count;
@@ -157,7 +160,11 @@ static bool allidle_run(unsigned *delivered) {
     for(unsigned seq=1;seq<=AP_PROBE_ROUNDS;seq++) {
         if(seq==1)checkpoint("62 All four threads, waits 1-16");
         if(seq==17)checkpoint("63 All four threads, waits 17-32");
+#ifdef SRVROS_AIR71_RC6_IDLE
+        if(!rc6_round(seq,peer,delivered)) {ok=false;break;}
+#else
         if(!allidle_round(seq,peer,delivered)) {ok=false;break;}
+#endif
     }
     coord_mode=0; /* Retire with the ordinary AP ownership receipt. */
     if(!ok)return false;

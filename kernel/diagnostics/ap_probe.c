@@ -228,9 +228,16 @@ static void exercise_timer(void) {
     unsigned expected=33;
 #ifdef SRVROS_AIR71_ALLIDLE
     expected=65;
+#ifdef SRVROS_AIR71_RC6_IDLE
+    if(ok)ok=rc6_bind();
+#endif
     if(ok)ok=allidle_run(&deliveries);
     backstop.clean=rtc_release();
     ok=ok && backstop.clean;
+#ifdef SRVROS_AIR71_RC6_IDLE
+    rc6_release();
+    ok=ok && rc6_clean;
+#endif
     allidle_report();
 #elif defined(SRVROS_AIR71_CYCLES)
     expected=65;
@@ -243,6 +250,9 @@ static void exercise_timer(void) {
     timer_clean=jt_restore();
 #ifdef SRVROS_AIR71_ALLIDLE
     timer_clean=timer_clean && backstop.clean;
+#ifdef SRVROS_AIR71_RC6_IDLE
+    timer_clean=timer_clean && rc6_clean;
+#endif
 #endif
     timer_pass=ok && timer_clean && deliveries==expected && joint_irqs==expected;
     console_printf("ap-timer: v=1 mode=%s period=%u delivered=%u irqs=%u restored=%u pass=%u\n",
@@ -297,7 +307,11 @@ bool ap_probe_run(const char *cmdline) {
 #else
     /* This image only owns APs for the short mailbox test. Reject any
      * coordinated run before publishing even the first goto_address. */
+#ifdef SRVROS_AIR71_RC6_IDLE
+    valid=valid && !requested && !vm && token(cmdline,"srvros.capture=intel-display") &&
+#else
     valid=valid && !requested && token(cmdline,"srvros.capture=ap-ownership") &&
+#endif
           token(cmdline,"srvros.workspace-volume=6ada85bb") &&
           token(cmdline,"srvros.capture-failure=reboot");
 #endif
@@ -319,7 +333,12 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
+#ifdef SRVROS_AIR71_RC6_IDLE
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#else
     valid=valid && token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#endif
           !token(cmdline,"srvros.ap-timer=poll-v1") && !token(cmdline,"srvros.ap-timer=single-v1") &&
           !token(cmdline,"srvros.ap-timer=cycles-v1");
 #elif defined(SRVROS_AIR71_CYCLES)
