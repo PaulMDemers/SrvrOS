@@ -196,7 +196,11 @@ def main():
     bundles = []
     wallpapers = []
     air62_checklist = False
+    ssd_checklist = False
     for arg in ([] if capture_only else sys.argv[3:] if compact else sys.argv[2:]):
+        if arg=="--air62-ssd-checklist" and profile=="--compact-desktop":
+            ssd_checklist=True
+            continue
         if arg=="--air62-checklist" and profile=="--compact-desktop":
             air62_checklist=True
             continue
@@ -638,7 +642,9 @@ def main():
     www_assets_entries_data = []
     for name, data in www_asset_files:
         www_assets_entries_data.append((name, allocate_clusters(len(data)), data))
-    if air62_checklist:
+    if ssd_checklist:
+        help_files.append(("air62.txt",Path(__file__).with_name("air62-ssd.txt").read_bytes()))
+    elif air62_checklist:
         help_files.append(("air62.txt",Path(__file__).with_name("air62-desktop.txt").read_bytes()))
         help_files.append(("audio62.txt",Path(__file__).with_name("air62-audio.txt").read_bytes()))
         help_files.append(("range62.txt",Path(__file__).with_name("air62-range.txt").read_bytes()))

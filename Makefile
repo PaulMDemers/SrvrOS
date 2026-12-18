@@ -1853,6 +1853,14 @@ build/air62-desktop-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $
 	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop --air62-checklist $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
 	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
 
+# Use the ordinary desktop with the SSD checklist in Text.
+build/air62-ssd-image/initramfs.tar: $(USER_INIT) $(DESKTOP_BUNDLE_STAMPS) $(addprefix build/userspace/,$(addsuffix .elf,$(PRO81_RAM_APPS))) tools/mk_exfat_image.py tools/pack_runtime_elf.py tools/air62-ssd.txt
+	@mkdir -p $(@D)/ram
+	cp $(USER_INIT) $(@D)/ram/init
+	$(PYTHON) tools/pack_runtime_elf.py $(@D)/ram
+	$(PYTHON) tools/mk_exfat_image.py $(@D)/ram/srvros.exfat --compact-desktop --air62-ssd-checklist $(addprefix --bundle=,$(DESKTOP_BUNDLES)) $(foreach app,$(PRO81_RAM_APPS),$(app)=build/userspace/$(app).elf)
+	tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@0 -C $(@D)/ram -cf $@ ./init ./srvros.exfat
+
 $(SECOND_EXFAT_IMAGE): $(EXFAT_IMAGE)
 	cp $(EXFAT_IMAGE) $(SECOND_EXFAT_IMAGE)
 

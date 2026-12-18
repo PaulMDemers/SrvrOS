@@ -1225,7 +1225,9 @@ return. Physical acceptance is limited to the pinned read-only probe.
 
 ### Ubuntu ext4 console and desktop trial
 
-Physical acceptance pending. Stage the attended v8 profile with
+Physical acceptance pending. Build the compact desktop with
+`make build/air62-ssd-image/initramfs.tar`. Text opens the SSD checklist
+when entering the desktop. Stage the attended v8 profile with
 `python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-browse`.
 Use `--partition --ext4 --browse` with the Air6,2 reference and check
 commands. Preserve earlier receipts. Verify both sets of captured paths,

@@ -1706,6 +1706,17 @@ def add_bcm4331_assets(image, profile, station, key):
         image.addfile(item, io.BytesIO(data))
 
 
+def verify_air62_browse_archive(path):
+    with tarfile.open(path, "r:") as archive:
+        if archive.getnames() != ["./init", "./srvros.exfat"]:
+            raise ValueError("Missing Air6,2 SSD desktop archive")
+        init, volume = archive.getmembers()
+        if (not init.isfile() or not volume.isfile() or volume.size != 40 * 1024 * 1024 or
+                archive.extractfile(init).read(4) != b"\x7fELF" or
+                archive.extractfile(volume).read(11)[3:] != b"EXFAT   "):
+            raise ValueError("Invalid Air6,2 SSD desktop image")
+
+
 def verify(directory, expected_release=None):
     manifest = verify_files(directory, expected_release)
     hashes = manifest["sha256"]
@@ -1839,7 +1850,9 @@ def verify(directory, expected_release=None):
                 accepted += (EHCI_LID_REGULAR_V1_CHECKLIST, EHCI_LID_REGULAR_V2_CHECKLIST)
             if checklist is not None and image.extractfile(files[-1]).read() not in accepted:
                 raise ValueError("Missing EHCI desktop checklist")
-    if AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
+    if version.startswith("ram-usb-v8-air62-ssd-"):
+        verify_air62_browse_archive(directory / "initramfs.tar")
+    elif AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"
         if archive.stat().st_size != len(EMPTY_INITRAMFS) or archive.read_bytes() != EMPTY_INITRAMFS:
             raise ValueError("Air6 SSD probe requires an empty boot archive")
@@ -2816,6 +2829,8 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["initramfs.tar"] = ROOT / "build/air61-desktop/initramfs.tar"
     elif haswell_slots:
         sources["initramfs.tar"] = ROOT / "build/air61-slots/initramfs.tar"
+    if air62_ssd_browse:
+        sources["initramfs.tar"] = ROOT / "build/air62-ssd-image/initramfs.tar"
     if compact_trackpad:
         if not TRACKPAD_RE.fullmatch(version) or not version.startswith(("ram-usb-v10-", "ram-usb-v11-", "ram-usb-v12-", "ram-usb-v50-", "ram-usb-v150-", "ram-usb-v151-","ram-usb-v152-","ram-usb-v153-","ram-usb-v154-","ram-usb-v155-","ram-usb-v156-")):
             raise ValueError("Compact trackpad image requires v10 capture, v11 pointer, v12 gestures, v50 tap/typing or v150/v151/v152/v153/v154/v155/v156 apps")
@@ -2916,7 +2931,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
                         add_bcm4331_assets(image, ehci_bcm4331_profile, True, ehci_bcm4331_station_key)
                 if ehci_desktop_wifi or ehci_lid_wifi:
                     (target / name).chmod(0o600)
-            elif name == "initramfs.tar" and (air62_ssd_probe_volume is not None or air61_ssd_probe_volume is not None):
+            elif name == "initramfs.tar" and not air62_ssd_browse and (air62_ssd_probe_volume is not None or air61_ssd_probe_volume is not None):
                 (target / name).write_bytes(EMPTY_INITRAMFS)
             elif name == "initramfs.tar":
                 copy_sparse_image(source, target / name)

@@ -278,6 +278,15 @@ class Probe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_browse(bad)
 
+    def test_browse_rejects_terminal_archive(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "initramfs.tar"
+            image.write_bytes(boot.EMPTY_INITRAMFS)
+            with self.assertRaises(ValueError):
+                boot.verify_air62_browse_archive(image)
+
     def test_air62_range_inventory(self):
         sections = []
         layout = [(p, 4096, [[0, b, 1]]) for p, b in zip(air62.RANGE_PATHS, air62.RANGE_BLOCKS)]

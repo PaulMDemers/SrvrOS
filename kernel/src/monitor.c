@@ -1445,7 +1445,7 @@ static void ssd_checklist(void) {
 static void ssd_command(const char *args) {
     if (streq(args, "desktop") && ahci_air62_browsing()) {
         uint64_t before = ext4_selected_bytes("/ssd");
-        ssd_desktop_exit = process_run_elf_args("/fat/bin/deskd", "--apps");
+        ssd_desktop_exit = process_run_elf_args("/fat/bin/deskd", "--apps-trace");
         if (ext4_selected_bytes("/ssd") > before)
             ssd_desktop_bytes += ext4_selected_bytes("/ssd") - before;
         console_printf("SSD bytes read by cat=%u desktop=%u returned=%s\n",
