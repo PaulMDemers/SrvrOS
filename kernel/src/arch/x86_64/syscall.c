@@ -4177,7 +4177,8 @@ static int64_t syscall_path_context(uint64_t operation,const char *input,char *o
         return link_query(operation,path,out,capacity);
     if(operation!=SRV_PATH_CHDIR && (!out || !capacity ||
         !user_buffer_ok(out,capacity>sizeof(result)?sizeof(result):capacity,true))) return SRV_ERR_FAULT;
-    int64_t error=process_path_context(operation,path,result,capacity>sizeof(result)?sizeof(result):capacity);
+    int64_t error=process_path_context(operation,operation==SRV_PATH_GETCWD?NULL:path,
+        result,capacity>sizeof(result)?sizeof(result):capacity);
     if(error || operation==SRV_PATH_CHDIR) return error;
     uint64_t size=0;while(result[size]) size++;size++;
     return copy_to_user(out,result,size)?0:SRV_ERR_FAULT;
