@@ -2619,6 +2619,10 @@ void kmain(void) {
         uint64_t console_scale=readable_capture && console_fb->width>=2880 && console_fb->height>=1440?3:
             readable_capture && console_fb->width>=readable_width && console_fb->height>=readable_height?2:1;
         console_init_scaled(console_fb,console_scale);
+#ifdef SRVROS_AIR71_AP_TIMER
+        console_write("ap-step: 01 SrvrOS processor and interrupt check. Keep USB and AC connected.\n");
+        console_sync();
+#endif
         if(readable_capture)console_printf("diagnostic-console: version=1 scale=%u cell_width=%u cell_height=%u\n",
             console_scale,8*console_scale,16*console_scale);
         boot_set_framebuffer_quiet(!boot_verbose);
@@ -2676,6 +2680,11 @@ void kmain(void) {
         console_printf("hhdm offset: %x\n", hhdm_request.response->offset);
     }
 
+#ifdef SRVROS_AIR71_AP_TIMER
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=poll-v1") ||
+       !cmdline_has_token(cmdline,"srvros.capture=ap-ownership"))halt_forever();
+    boot_status("ap-step: 05 Preparing interrupt table and memory\n");
+#endif
     block_init();
     arch_init();
     /* The firmware parser can use SIMD, which arch_init enables. */
@@ -2702,6 +2711,25 @@ void kmain(void) {
     }
     vmm_init();
     timer_reference_init();
+#ifdef SRVROS_AIR71_AP_TIMER
+    extern bool air_timer_early(const char *,bool *);
+    bool early_timer_ok=false;
+    boot_set_framebuffer_quiet(false);
+    boot_status("ap-step: 10 Mapping local interrupt controller\n");
+    console_sync();
+    if(!lapic_init())halt_forever();
+    boot_status("ap-step: 20 Verifying processor topology\n");
+    if(!air_timer_early(cmdline,&early_timer_ok)) {
+        console_write("ap-step: 85 HALTED unsafe handback. Photograph screen and restart into Ubuntu.\n");
+        console_sync();
+        halt_forever();
+    }
+    console_write(early_timer_ok?"ap-step: 90 PASS. Starting devices for USB save\n":
+        "ap-step: 90 REFUSED. Starting devices for USB save\n");
+    console_sync();
+    (void)timer_delay_us(2000000);
+    boot_set_framebuffer_quiet(!boot_verbose);
+#endif
 #ifdef SRVROS_INTEL_GT_EARLY
 #ifdef SRVROS_AIR71_JOINT_IDLE
     if (!lapic_init()) halt_forever();
@@ -2741,7 +2769,7 @@ void kmain(void) {
 #endif
 #endif
     timer_wall_init();
-#ifndef SRVROS_AIR71_JOINT_IDLE
+#if !defined(SRVROS_AIR71_JOINT_IDLE) && !defined(SRVROS_AIR71_AP_TIMER)
     lapic_init();
 #endif
     lapic_timer_init(32, 10000000);
@@ -4389,7 +4417,9 @@ void kmain(void) {
 #endif
         }
         if(automatic_ap && started && init_ready && timer_running) {
-#ifdef SRVROS_AP_PROBE
+#ifdef SRVROS_AIR71_AP_TIMER
+            sampled=early_timer_ok;
+#elif defined(SRVROS_AP_PROBE)
             sampled=ap_probe_run(cmdline);
 #else
             console_write("ap-owner: v=1 admitted=0 reason=ordinary-kernel\n");

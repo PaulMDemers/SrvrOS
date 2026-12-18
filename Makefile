@@ -5132,6 +5132,16 @@ build/ap-probe/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 build/ap-probe/srvros.elf: $(AP_PROBE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AP_PROBE_OBJ) $(AP_PROBE_BASE) -o $@
 # Dedicated Air6,1 image. No wake writer in the ordinary AP probe.
+AIR71_TIMER_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap-timer/main.o build/air71-ap-timer/probe.o build/intel-gt-wake-check-vcs1-c3/idt.o
+build/air71-ap-timer/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -c $< -o $@
+build/air71-ap-timer/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -mno-sse -mno-sse2 -c $< -o $@
+build/air71-ap-timer/srvros.elf: $(AIR71_TIMER_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
 AIR71_AP_OBJ := $(filter-out build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap/probe.o
 build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
@@ -9902,7 +9912,7 @@ test-intel-gt-entry-check: build/tests/intel-gt-entry-check-adapter$(HOST_EXE)
 test-intel-gt-entry-check-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-entry-check/srvros.elf build/intel-gt-scanout/initramfs.tar $(LIMINE_DIR)/BOOTX64.EFI
 	$(PYTHON) tools/test_intel_gt_early_q35.py --entry-check
 JOINT_DIR := build/intel-gt-wake-check-vcs1-c3
-$(JOINT_DIR)/cpu.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_joint_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+$(JOINT_DIR)/cpu.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_joint_idle.inc kernel/diagnostics/air71_private_timer.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -DSRVROS_AIR71_JOINT_IDLE -mno-sse -mno-sse2 -c $< -o $@
 $(JOINT_DIR)/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

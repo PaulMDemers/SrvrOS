@@ -204,6 +204,31 @@ static bool wait_value(struct slot *s,bool state,uint64_t value,uint64_t *maximu
     if(flags&(1ull<<9))__asm__ volatile("sti":::"memory");
     return ok;
 }
+#ifdef SRVROS_AIR71_AP_TIMER
+static void checkpoint(const char *label) {
+    console_printf("ap-step: %s\n",label);
+    console_sync();
+}
+#include "air71_private_timer.inc"
+static bool timer_pass, timer_clean=true;
+static unsigned deliveries;
+static void exercise_timer(void) {
+    checkpoint("40 Checking and calibrating local timer");
+    bool ok=read64(0x1b)==0xfee00900 && jt_prove();
+    if(ok) {
+        deliveries=1;
+        checkpoint("60 First interrupt received, checking 32 more");
+        while(deliveries<33 && (ok=jt_poll()))deliveries++;
+    }
+    checkpoint("70 Restoring local timer");
+    timer_clean=jt_restore();
+    timer_pass=ok && timer_clean && deliveries==33 && joint_irqs==33;
+    console_printf("ap-timer: v=1 mode=%s period=%u delivered=%u irqs=%u restored=%u pass=%u\n",
+        admission.vm?"vm":"native",(uint64_t)jt.period,(uint64_t)deliveries,joint_irqs,
+        (uint64_t)timer_clean,(uint64_t)timer_pass);
+}
+#endif
+
 bool ap_probe_run(const char *cmdline) {
     if(used || !timer_reference_ready()) { console_write("ap-owner: v=1 admitted=0 reason=lifetime-clock\n");return false; }
     used=true;
@@ -268,6 +293,9 @@ bool ap_probe_run(const char *cmdline) {
 #else
     if(!vm)valid=valid && intel && signature==0x40651 && monitor && bsp==0 && r->cpu_count==4 && mask==15;
 #endif
+#ifdef SRVROS_AIR71_AP_TIMER
+    valid=valid && token(cmdline,"srvros.ap-timer=poll-v1") && r->cpu_count==4 && mask==15 && !bsp;
+#endif
     if(!valid) {console_write("ap-owner: v=1 admitted=0 reason=identity-topology\n");return false;}
     bool simulation=vm && requested && token(cmdline,"srvros.ap-protocol=simulate");
     if(requested) {
@@ -313,9 +341,16 @@ bool ap_probe_run(const char *cmdline) {
         info[i]->extra_argument=(uint64_t)&slots[i];
     }
     for(unsigned i=0;i<count;i++) {
+#ifdef SRVROS_AIR71_AP_TIMER
+        console_printf("ap-step: %u Starting processor APIC %u\n",(uint64_t)(21+i),(uint64_t)info[i]->lapic_id);
+        console_sync();
+#endif
         bool ready=wait_value(&slots[i],true,1,&startup[i],info[i],false);
         ok=ok && ready && get(&slots[i].apic)==info[i]->lapic_id && get(&slots[i].signature)==signature;
     }
+#ifdef SRVROS_AIR71_AP_TIMER
+    if(ok)checkpoint("30 All processors ready, checking mailboxes");
+#endif
     for(uint64_t seq=1;seq<=AP_PROBE_ROUNDS && ok;seq++) {
         /* Give APs time to arm MONITOR. This is not counted as wake latency. */
         if(!timer_delay_us(1000)){ok=false;break;}
@@ -324,6 +359,10 @@ bool ap_probe_run(const char *cmdline) {
             rounds[i]++;
         }
     }
+#ifdef SRVROS_AIR71_AP_TIMER
+    if(ok)exercise_timer();
+    checkpoint("80 Retiring secondary processors");
+#endif
     if(coord_mode && ok) {
         for(unsigned i=0;i<count;i++) if(coord_mode==1 && !get(&slots[i].c3_cap))ok=false;
         if(ok && simulation) {
@@ -488,4 +527,18 @@ bool ap_c3_stop(void) {
 
 #ifdef SRVROS_AIR71_JOINT_IDLE
 #include "air71_joint_idle.inc"
+#endif
+
+#ifdef SRVROS_AIR71_AP_TIMER
+bool air_timer_early(const char *line,bool *passed) {
+    bool owned=ap_probe_run(line);
+    *passed=owned && timer_pass;
+    if(!timer_clean)return false;
+    for(unsigned i=0;i<count;i++) {
+        /* An injected VM fault parks in the static exception handler. */
+        if(admission.vm && slots[i].inject)continue;
+        if(get(&slots[i].state)!=2 || get(&slots[i].ack)!=AP_PROBE_STOP || get(&slots[i].fault))return false;
+    }
+    return true;
+}
 #endif

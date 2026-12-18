@@ -494,7 +494,8 @@ def main():
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
     hsw_capture=bool(air61_session) or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
-    ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
+    ap_timer=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
+    ap_capture=ap_timer or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
     if args.ap_inject and not (ap_capture or (coord_capture and args.ap_c3_sim)): parser.error("AP injection requires AP diagnostic/simulation")
@@ -1240,6 +1241,13 @@ def main():
                         from hardware_ap_owner import ap_owner_result
                         exit_log=shared_receipt(stored.read(folder+"/exit.log").decode())
                         result=ap_owner_result(exit_log)
+                        if ap_timer:
+                            from hardware_ap_owner import air71_timer_result
+                            if args.ap_inject or args.ap_cpus!=4:
+                                assert "ap-timer:" not in exit_log and "laptop-capture: completed=NO" in exit_log
+                            else:
+                                assert air71_timer_result(exit_log,vm=True) and "laptop-capture: completed=yes" in exit_log
+                                assert air71_timer_result(exit_log) is None
                         if args.ap_cpus in (1,6):
                             assert result is None and "ap-owner: v=1 admitted=0 reason=identity-topology" in exit_log
                         elif args.ap_inject:

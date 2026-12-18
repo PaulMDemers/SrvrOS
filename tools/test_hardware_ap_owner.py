@@ -33,6 +33,30 @@ class APTests(unittest.TestCase):
         self.assertIsNone(air71_ap_result(text + "ap-c3: v=1\n"))
         self.assertIsNone(air71_ap_result(text + text))
 
+    def test_timer_evidence(self):
+        from hardware_ap_owner import air71_timer_result
+        s = self.fixture().replace("263761", str(0x306d4))
+        s += "".join(f"ap-step: {n} check\n" for n in "01 05 10 20 21 22 23 30 40 50 60 70 80".split())
+        s += "ap-timer: v=1 mode=native period=62500 delivered=33 irqs=33 restored=1 pass=1\n"
+        s += "ap-step: 90 PASS. Starting devices for USB save\nlaptop-capture: completed=yes\n"
+        self.assertEqual(air71_timer_result(s)["deliveries"], 33)
+        for a,b in (("native","vm"),("period=62500","period=625000"),("33 irqs","32 irqs"),
+                    ("irqs=33","irqs=34"),("restored=1","restored=0"),("state=2","state=1"),
+                    ("step: 50","step: 40"),("PASS.","REFUSED."),("pass=1","pass=0")):
+            self.assertIsNone(air71_timer_result(s.replace(a,b)))
+        self.assertIsNone(air71_timer_result(s+s))
+
+    def test_timer_profile(self):
+        v = 'ram-usb-v1-ap-timer-laptop-probe-6ada85bb-auto-return'
+        line = boot.limine_config('0123456789abcdef', v)
+        self.assertIn('srvros.capture=ap-ownership srvros.ap-timer=poll-v1 srvros.capture-failure=reboot', line)
+        for opts in (dict(ap_ownership_test=True), dict(hold_on_failure=True), dict(ap_coordinated_c3=True),
+                     dict(mwait_deep_test=True), dict(cpu_load_capture=True), dict(intel_gt_flush="wake-check-vcs1-c3-air71")):
+            with self.assertRaises(ValueError):
+                boot.stage(ap_timer_test=True, laptop_probe_volume="6ada85bb", **opts)
+        with self.assertRaises(ValueError):
+            boot.stage(ap_timer_test=True, laptop_probe_volume="12345678")
+
     def test_stage(self):
         v='ram-usb-v1-ap-owner-laptop-probe-6ada85bb-auto-return'
         s=boot.limine_config('0123456789abcdef',v)

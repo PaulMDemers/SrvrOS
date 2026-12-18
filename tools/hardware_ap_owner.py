@@ -36,3 +36,25 @@ def _parse_owner(text, native_signature):
         seen.add(row['id']);rows.append(row)
     if sum(1<<i for i in seen)!=mask:return None
     return {'status':'PASS','mode':mode,'cpus':n,'method':method,'rows':rows,'memory':'retained-until-reset','c3_requested':False}
+
+
+def air71_timer_result(text, *, vm=False):
+    """Only accept a full ordered trace and matching processor retirement."""
+    owner = ap_owner_result(text) if vm else air71_ap_result(text)
+    mode = "vm" if vm else "native"
+    if not owner or owner["mode"] != mode or owner["cpus"] != 4:
+        return None
+    lines = text.splitlines()
+    steps = [line.split()[1:2] for line in lines if line.startswith("ap-step:")]
+    if steps != [[n] for n in "01 05 10 20 21 22 23 30 40 50 60 70 80 90".split()]:
+        return None
+    if [s for s in lines if s.startswith("ap-step: 90 ")] != ["ap-step: 90 PASS. Starting devices for USB save"]:
+        return None
+    records = [line for line in lines if line.startswith("ap-timer:")]
+    if len(records) != 1:
+        return None
+    match = re.fullmatch(rf"ap-timer: v=1 mode={mode} period=([1-9][0-9]{{4,5}}) delivered=33 irqs=33 restored=1 pass=1", records[0])
+    scale = 10 if vm else 1
+    if not match or not 58000 * scale <= int(match[1]) <= 67000 * scale:
+        return None
+    return dict(owner=owner, period=int(match[1]), deliveries=33, restored=True)
