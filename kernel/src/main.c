@@ -1115,7 +1115,7 @@ static bool scratch_take(const char **cursor, const char *literal) {
 }
 
 static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
-                              bool files, char release[16]) {
+                              bool files, bool ranges, char release[16]) {
     if (!scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
         return false;
     for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
@@ -1129,6 +1129,7 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
     if (ext4 && (!partition || fat || !scratch_take(&p, " srvros.ssd-ext4-super=1"))) return false;
     if (walk && (!ext4 || !scratch_take(&p, " srvros.ssd-ext4-walk=1"))) return false;
     if (files && (!walk || !scratch_take(&p, " srvros.ssd-ext4-files=1"))) return false;
+    if (ranges && (!files || !scratch_take(&p, " srvros.ssd-ext4-ranges=1"))) return false;
     return !*p;
 }
 
@@ -1140,12 +1141,13 @@ static void air62_ssd_trial(const char *cmdline) {
     bool ext4 = cmdline_has_token(cmdline, "srvros.ssd-ext4-super=1");
     bool walk = cmdline_has_token(cmdline, "srvros.ssd-ext4-walk=1");
     bool files = cmdline_has_token(cmdline, "srvros.ssd-ext4-files=1");
+    bool ranges = cmdline_has_token(cmdline, "srvros.ssd-ext4-ranges=1");
     /* Keep the previous trial's receipt. Only the validated release digits
      * replace the placeholder, leaving the fixed suffix and NUL intact. */
     char receipt[] = "/work/srvros-work/air62-ssd-files-0000000000000000.log";
     char *release = receipt + sizeof(receipt) - sizeof("0000000000000000.log");
     if (!display_profile_is_air62_board() ||
-        !air62_ssd_profile(cmdline, partition, fat, ext4, walk, files, release)) {
+        !air62_ssd_profile(cmdline, partition, fat, ext4, walk, files, ranges, release)) {
         console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
         console_sync();
         halt_forever();
@@ -1154,8 +1156,8 @@ static void air62_ssd_trial(const char *cmdline) {
     console_printf("air62-ssd: profile %s\n", cmdline);
     pci_init();
     enum ahci_probe_result result = ahci_air62_probe(partition,
-        files ? AIR62_EXT4_FILES : walk ? AIR62_EXT4_WALK : ext4 ? AIR62_EXT4_SUPER : AIR62_EFI,
-        files ? air62_ext4_files : walk ? air62_ext4_walk : ext4 ? air62_ext4_check : fat ? air62_efi_check : NULL);
+        ranges ? AIR62_EXT4_RANGES : files ? AIR62_EXT4_FILES : walk ? AIR62_EXT4_WALK : ext4 ? AIR62_EXT4_SUPER : AIR62_EFI,
+        ranges ? air62_ext4_ranges : files ? air62_ext4_files : walk ? air62_ext4_walk : ext4 ? air62_ext4_check : fat ? air62_efi_check : NULL);
     if (result == AHCI_PROBE_UNSAFE || result == AHCI_PROBE_REFUSED) {
         console_printf("air62-ssd: %s. Photograph this screen and restart manually.\n",
             result == AHCI_PROBE_UNSAFE ? "HALTED AHCI quiescence unproved" : "REFUSED controller or disk");

@@ -1087,7 +1087,8 @@ The inspector holds one read-only claim while walking from inode 2 to
 `/usr/share/common-licenses`. It matches exact basenames, checks both
 directory record type and inode mode, and resolves the extent tree using
 the ext4 driver. A caller must approve the block map before data reads.
-The inspector buffers one file at a time up to 64 MiB, reads holes and
+The original v6 inspector buffered one file at a time up to 64 MiB.
+The current inspector streams data in 64 KiB chunks, reads holes and
 unwritten ranges as zeroes, and refuses symlinks. An error invalidates
 the batch. The physical profile accepts only the captured contiguous
 maps for BSD (1,499 bytes), Apache-2.0 (11,358) and GPL-3 (35,149).
@@ -1168,3 +1169,39 @@ payloads matched the archives. The original failure log remained intact
 and the new receipt passed archived replay. No offline USB filesystem
 check was performed after return. Physical acceptance covers these bounded
 reads. Sparse and fragmented file reads remain host-tested only.
+
+### Ubuntu ext4 large and sparse file trial
+
+The 2026-12-17 v7 profile extends the v6 probe from `357f9bc91`.
+The integration baseline inspected was `5e6c62d06`. The companion pins
+are unchanged. Physical acceptance is pending.
+
+Ubuntu created three dedicated read-only files under the private directory
+`/var/tmp/srvros-air62-ranges` on this unit. Keep these files in place
+through return collection. A copy can have a different inode, map or hole
+layout even when its hash matches. Stop and recapture if the layout changes.
+
+| File | Logical bytes | Mapped 4 KiB blocks | Physical runs | Hole blocks |
+| --- | ---: | ---: | ---: | ---: |
+| large.bin | 4,194,427 | 1,025 | 2 | 0 |
+| fragmented.bin | 917,577 | 225 | 2 | 0 |
+| sparse.bin | 8,388,695 | 7 | 3 | 2,042 |
+
+The fragmented file crosses a 32-block physical gap at logical block 64.
+The sparse file has leading, interior and trailing holes. The inspector
+validates the entire map before reading each file, then streams at most
+64 KiB at a time into SHA-256. The block map still scales with the file's
+logical length and existing map and stream limits apply. Zero ranges
+contribute to the digest without issuing I/O. AHCI independently permits
+only the next sectors of each captured run, rounded to the final sector
+at EOF. The five-second deadline and combined 3,000-command limit after
+the superblock still apply. No SSD mount, replay, flush or write is allowed.
+
+Stage with the v6 arguments followed by `--air62-ssd-ext4-ranges`. Append
+`--ranges` to the v6 reference and check commands. Require the four
+directory identities and exact lookup of the fixture directory. Compare
+full listings for `/`, `/var` and the fixture directory. For `/var/tmp`,
+compare inode, mode, size and block only because systemd changes unrelated
+entries across boots. Require a fresh release-specific receipt, the three
+map summaries and all 13,500,699 logical bytes verified against Ubuntu.
+Check claim release, zero ATA writes, clean retirement and Ubuntu recovery.

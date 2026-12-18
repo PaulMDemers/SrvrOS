@@ -46,14 +46,24 @@ static bool accept(const struct ext4_file_view *file, void *context) {
     return !getenv("SRVROS_REFUSE_MAP");
 }
 
-static bool consume(const struct ext4_file_view *file, const uint8_t *data, void *context) {
+static struct sha256_state stream;
+static bool consume(const struct ext4_file_view *file, const uint8_t *data,
+                    uint32_t offset, uint32_t length, void *context) {
     (void)context;
+    if (!offset) sha256_start(&stream);
+    assert(stream.bytes == offset && length <= 65536 && offset+length <= file->size);
+    if (getenv("SRVROS_REFUSE_CONTENT")) return false;
+    /* Exercise a partial SHA block even with block-aligned inspection I/O. */
+    unsigned split = length < 57 ? length / 2 : 57;
+    sha256_append(&stream, data, split);
+    sha256_append(&stream, data + split, length - split);
+    if (stream.bytes < file->size) return true;
     uint8_t hash[32];
-    sha256_digest(data, file->size, hash);
+    sha256_finish(&stream, hash);
     printf("%s %u ", file->name, file->size);
     for (unsigned i = 0; i < 32; i++) printf("%02x", hash[i]);
     putchar('\n');
-    return !getenv("SRVROS_REFUSE_CONTENT");
+    return true;
 }
 
 int main(int argc, char **argv) {

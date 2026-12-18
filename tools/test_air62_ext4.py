@@ -88,7 +88,7 @@ def exercise_files(driver, image):
     def debug(command):
         return subprocess.check_output(["debugfs", "-w", "-R", command, image],
                                        text=True, stderr=subprocess.DEVNULL)
-    data = (bytes(range(256))*188)[:48006]
+    data = hashlib.shake_256(b"multi-window").digest(4194427)
     sparse = (b"A"*4096 + bytes(4096))*10 + b"end"
     for name, payload in (("sample", data), ("empty", b""), ("sparse", sparse)):
         source.write_bytes(payload)
@@ -108,6 +108,17 @@ def exercise_files(driver, image):
                     dict(SECOND="absent")):
         files(driver, image, path, "sample", False, **options)
     assert files(driver, image, path, "sparse", FAIL_READ_OFFSET=offset) == [expected("sparse", sparse)]
+    # Exceed the whole-file read limit without allocating a large host buffer.
+    with source.open("wb") as f:
+        f.seek(2*65536)
+        f.write(data[:65536])
+        f.truncate(65*1024*1024+7)
+    debug(f"write {source} {path}/holes")
+    with source.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    assert files(driver, image, path, "holes") == [f"holes {source.stat().st_size} {digest}"]
+    later = int(debug(f"blocks {path}/sample").split()[40])*4096
+    assert not files(driver, image, path, "sample", False, FAIL_READ_OFFSET=later)
     print("Air6,2 files: PASS sparse, unwritten, external extents, exact lengths, refusal and I/O faults")
 
 

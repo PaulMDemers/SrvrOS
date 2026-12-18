@@ -29,6 +29,21 @@ FILES = [
     dict(name="GPL-3", inode=4103166, size=35149, first=16842103, blocks=9,
          sha256="3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"),
 ]
+RANGE_PATHS = ("/", "/var", "/var/tmp", "/var/tmp/srvros-air62-ranges")
+RANGE_INODES = (2, 2359297, 2359310, 2522747)
+RANGE_BLOCKS = (9264, 9445408, 16101970, 27785695)
+# Each run gives the logical start, physical start and block count.
+RANGE_FILES = [
+    dict(name="large.bin", inode=2522748, size=4194427, first=27503616, blocks=1025,
+         runs=[[0, 27503616, 1024], [1024, 27514880, 1]],
+         sha256="9c6889d67af7abc4c33a6d756b8873373cc3eef6a5817bb3c536fb73616eebf7"),
+    dict(name="fragmented.bin", inode=2522749, size=917577, first=29457920, blocks=225,
+         runs=[[0, 29457920, 64], [64, 29458016, 161]],
+         sha256="29ac5ca2d3442765c8ce58561a40080b197e42ccd480bac777004de907455ec2"),
+    dict(name="sparse.bin", inode=2522750, size=8388695, first=24809504, blocks=2049,
+         runs=[[32, 24809504, 2], [1024, 24810496, 4], [2016, 24811488, 1]],
+         sha256="8a61d98161b17feb8b9f5d7eadbec6b47e86fbe044b0e988dfeb3d486b6bc963"),
+]
 WALK_RECEIPT = "srvros-work/air62-ssd-walk.log"
 WALK_PATHS = ("/", "/usr", "/usr/local", "/usr/local/bin")
 WALK_INODES = (2, 3932161, 3932168, 4065022)
@@ -153,12 +168,20 @@ def walk_reference():
     return dirs
 
 
-def check_file_layout(groups, extents):
+def check_file_layout(groups, extents, ranges=False):
     check_groups(groups)
-    paths = list(zip(FILE_PATHS, FILE_SIZES, FILE_MAPS))
-    for f in FILES:
-        paths.append((FILE_PATHS[-1]+"/"+f["name"], f["size"],
-                      tuple(range(f["first"], f["first"]+f["blocks"]))))
+    if ranges:
+        paths = [(p, 4096, (b,)) for p, b in zip(RANGE_PATHS, RANGE_BLOCKS)]
+        for f in RANGE_FILES:
+            blocks = [0]*f["blocks"]
+            for logical, physical, count in f["runs"]:
+                blocks[logical:logical+count] = range(physical, physical+count)
+            paths.append((RANGE_PATHS[-1]+"/"+f["name"], f["size"], tuple(blocks)))
+    else:
+        paths = list(zip(FILE_PATHS, FILE_SIZES, FILE_MAPS))
+        for f in FILES:
+            paths.append((FILE_PATHS[-1]+"/"+f["name"], f["size"],
+                          tuple(range(f["first"], f["first"]+f["blocks"]))))
     sections = extents.split("File size of ")[1:]
     require(len(sections) == len(paths), "Missing file or directory extents")
     for (path, size, blocks), section in zip(paths, sections):
@@ -171,43 +194,60 @@ def check_file_layout(groups, extents):
                                  r"\s*(\d+):\s*(?:\d+:\s*)?(.*)", line)
             require(match, "Invalid filefrag output")
             number, start, end, first, last, count = map(int, match.groups()[:6])
-            require(number == index and start == logical and end+1 == start+count and
+            flags = ("last,eof" if end+1 == len(blocks) else "last") if index == len(rows)-1 else ""
+            require(number == index and logical <= start < len(blocks) and not any(blocks[logical:start]) and
+                    first > 0 and end+1 == start+count and
                     0 < count <= len(blocks)-start and last+1 == first+count and
                     blocks[start:end+1] == tuple(range(first, last+1)) and
-                    match[7].strip() == ("last,eof" if index == len(rows)-1 else ""),
+                    match[7].strip() == flags,
                     "Ubuntu file or directory extent changed")
-            logical += count
-        require(logical == len(blocks), "Incomplete extent coverage")
+            logical = end+1
+        require(rows and not any(blocks[logical:]), "Incomplete extent coverage")
 
 
-def regular_reference():
+def regular_reference(ranges=False):
     result = []
-    for expected in FILES:
-        path = Path(FILE_PATHS[-1]) / expected["name"]
+    for expected in (RANGE_FILES if ranges else FILES):
+        path = Path(RANGE_PATHS[-1] if ranges else FILE_PATHS[-1]) / expected["name"]
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as f:
             st = os.fstat(f.fileno())
             require(stat.S_ISREG(st.st_mode) and st.st_dev == os.stat("/").st_dev and
                     st.st_ino == expected["inode"] and st.st_size == expected["size"], "File identity changed")
-            data = f.read(st.st_size+1)
-            digest = hashlib.sha256(data).hexdigest()
-            require(len(data) == st.st_size and digest == expected["sha256"] and
-                    os.fstat(f.fileno()).st_ctime_ns == st.st_ctime_ns, "Ubuntu file changed")
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+            require(digest == expected["sha256"] and os.fstat(f.fileno()).st_ctime_ns == st.st_ctime_ns,
+                    "Ubuntu file changed")
             result.append(dict(expected, sha256=digest))
     return result
 
 
-def files_reference():
+def file_directories(ranges=False):
+    paths, blocks = (RANGE_PATHS, RANGE_BLOCKS) if ranges else (FILE_PATHS, FILE_BLOCKS)
+    dirs = []
+    for path, block in zip(paths, blocks):
+        if ranges and path == "/var/tmp":
+            # systemd-private directories change during shutdown and startup.
+            st = os.lstat(path)
+            require(stat.S_ISDIR(st.st_mode) and st.st_dev == os.stat("/").st_dev, "Unexpected temporary directory")
+            dirs.append(dict(inode=st.st_ino, mode=st.st_mode, size=st.st_size, block=block))
+        else:
+            dirs.append(directory_reference(path, block))
+    require(tuple(d["inode"] for d in dirs) == (RANGE_INODES if ranges else FILE_INODES), "Directory inode changed")
+    return dirs
+
+
+def files_reference(ranges=False):
     def output(*args):
         return subprocess.check_output(args, env=dict(os.environ, LC_ALL="C"), text=True, timeout=30)
     root = output("findmnt", "-nro", "SOURCE", "-t", "ext4", "-M", "/").strip()
-    targets = [FILE_PATHS[-1]+"/"+f["name"] for f in FILES]
-    check_file_layout(output("dumpe2fs", "-g", root), output("filefrag", "-v", *FILE_PATHS, *targets))
-    dirs = [directory_reference(path, block) for path, block in zip(FILE_PATHS, FILE_BLOCKS)]
-    require(tuple(d["inode"] for d in dirs) == FILE_INODES, "Directory inode changed")
-    return dict(directories=dirs, regular_files=regular_reference())
+    paths, files = (RANGE_PATHS, RANGE_FILES) if ranges else (FILE_PATHS, FILES)
+    targets = [paths[-1]+"/"+f["name"] for f in files]
+    check_file_layout(output("dumpe2fs", "-g", root), output("filefrag", "-v", *paths, *targets), ranges)
+    return dict(directories=file_directories(ranges), regular_files=regular_reference(ranges))
 
 
-def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False):
+def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
+                    ranges=False):
+    require(not ranges or regular, "Range trial requires regular files")
     require(not regular or walk, "File inspection requires traversal")
     require(not walk or ext4, "Directory traversal requires ext4")
     require(not ext4 or (partition and not fat), "ext4 requires the partition proof without FAT32")
@@ -226,6 +266,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         profile += " srvros.ssd-ext4-walk=1"
     if regular:
         profile += " srvros.ssd-ext4-files=1"
+    if ranges:
+        profile += " srvros.ssd-ext4-ranges=1"
     require(baseline["gpt"] == "PASS" and baseline["partitions"] == 2 and
             tuple((s["lba"], s["sectors"]) for s in baseline["samples"]) == AIR62_SAMPLES and
             all(re.fullmatch("[0-9a-f]{64}", s["sha256"]) for s in baseline["samples"]),
@@ -273,26 +315,38 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             expected.append("air62-ssd-super: lba=618498 sectors=2 commands=1")
     if walk:
         dirs = baseline.get("directories", [])
-        require(len(dirs) == 4 and tuple(d["inode"] for d in dirs) == (FILE_INODES if regular else WALK_INODES) and
-                tuple(d["block"] for d in dirs) == (FILE_BLOCKS if regular else WALK_BLOCKS) and
-                tuple(d["size"] for d in dirs) == (FILE_SIZES if regular else (4096,)*4) and all(
-                    stat.S_ISDIR(d["mode"]) and d["links"] >= 2 and
-                    0 <= d["entries"] <= 1024 and re.fullmatch("[0-9a-f]{64}", d["sha256"]) for d in dirs),
-                "Invalid directory reference")
+        inodes = RANGE_INODES if ranges else FILE_INODES if regular else WALK_INODES
+        blocks = RANGE_BLOCKS if ranges else FILE_BLOCKS if regular else WALK_BLOCKS
+        sizes = FILE_SIZES if regular and not ranges else (4096,)*4
+        require(len(dirs) == 4 and tuple(d["inode"] for d in dirs) == inodes and
+                tuple(d["block"] for d in dirs) == blocks and tuple(d["size"] for d in dirs) == sizes and
+                all(stat.S_ISDIR(d["mode"]) for d in dirs), "Invalid directory reference")
         expected.append("air62-ssd-descriptors: groups=902 validated=yes")
         for depth, directory in enumerate(dirs):
+            if ranges and depth == 2:
+                expected.append(("air62-ssd-parent: depth=2 inode={inode} mode={mode} size={size} "
+                                 "block={block}").format(**directory))
+                continue
+            require(directory["links"] >= 2 and 0 <= directory["entries"] <= 1024 and
+                    re.fullmatch("[0-9a-f]{64}", directory["sha256"]), "Invalid directory listing")
             expected.append(("air62-ssd-directory: depth={depth} inode={inode} mode={mode} links={links} "
                              "size={size} block={block} entries={entries} sha256={sha256}").format(
                                  depth=depth, **directory))
         file_commands = 0
         if regular:
-            require(baseline.get("regular_files") == FILES, "Invalid Ubuntu regular file reference")
-            for item in FILES:
+            targets = RANGE_FILES if ranges else FILES
+            require(baseline.get("regular_files") == targets, "Invalid Ubuntu regular file reference")
+            for item in targets:
+                if ranges:
+                    runs = item["runs"]
+                    mapped = sum(run[2] for run in runs)
+                    expected.append(f"air62-ssd-map: runs={len(runs)} mapped={mapped} holes={item['blocks']-mapped}")
                 expected.append(("air62-ssd-regular: name={name} inode={inode} bytes={size} first={first} "
                                  "blocks={blocks} sha256={sha256}").format(**item))
             expected.append("air62-ssd-files: verified=3 released=yes mounted=no replay=no")
-            io = re.findall(r"(?m)^air62-ssd-file-io: commands=([0-9]{1,2}) completed=3$", receipt)
-            require(len(io) == 1 and 13 <= int(io[0]) <= 95, "Unexpected file command count")
+            io = re.findall(r"(?m)^air62-ssd-file-io: commands=([0-9]{1,4}) completed=3$", receipt)
+            lower, upper = (1257, 3000) if ranges else (13, 95)
+            require(len(io) == 1 and lower <= int(io[0]) <= upper, "Unexpected file command count")
             file_commands = int(io[0])
             expected.append(f"air62-ssd-file-io: commands={file_commands} completed=3")
         else:
@@ -314,7 +368,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     if walk:
         result.update(directories=dirs, groups=902, metadata_commands=int(counts[0]))
     if regular:
-        result.update(regular_files=FILES, file_commands=file_commands)
+        result.update(regular_files=targets, file_commands=file_commands)
     return result
 
 
@@ -334,7 +388,10 @@ def main():
         command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
         command.add_argument("--walk", action="store_true", help="require the v5 directory walk")
         command.add_argument("--files", action="store_true", help="require the v6 regular file proof")
+        command.add_argument("--ranges", action="store_true", help="require the v7 extent and hole proof")
     args = parser.parse_args()
+    if args.ranges and not args.files:
+        parser.error("--ranges requires --files")
     if args.files and not args.walk:
         parser.error("--files requires --walk")
     if args.walk and not args.ext4:
@@ -350,13 +407,13 @@ def main():
         if args.ext4:
             result["ext4"] = ext4_reference(args.disk)
         if args.files:
-            result.update(files_reference())
+            result.update(files_reference(args.ranges))
         elif args.walk:
             result["directories"] = walk_reference()
     else:
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
-                                 ext4=args.ext4, walk=args.walk, regular=args.files)
+                                 ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges)
     print(json.dumps(result, indent=2))
 
 

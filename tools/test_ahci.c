@@ -622,26 +622,26 @@ static void air62_raw_contract(void) {
     for (unsigned i = 0; i < 902; i++) {
         unsigned start = i < 16 ? 1040 : i / 16 * 524288;
         unsigned bm = start + i % 16, im = bm + (i < 896 ? 16 : 6);
-        assert(air62_metadata_read(618496 + bm * 8, 8, false) && air62_metadata_read(618496 + im * 8, 8, false));
-        assert(!air62_metadata_read(618496 + bm * 8 + 1, 8, false));
+        assert(air62_metadata_read(618496 + bm * 8, 8, AIR62_EXT4_WALK) && air62_metadata_read(618496 + im * 8, 8, AIR62_EXT4_WALK));
+        assert(!air62_metadata_read(618496 + bm * 8 + 1, 8, AIR62_EXT4_WALK));
     }
-    assert(!air62_metadata_read(618496 + (29360128 + 12) * 8, 8, false));
-    assert(!air62_metadata_read(UINT64_MAX, 8, false) && !air62_metadata_read(4096, 8, false));
-    assert(air62_metadata_read(618496 + 8576, 1, false) && !air62_metadata_read(618496 + 8577, 1, false));
-    assert(air62_metadata_read(618496 + 9264 * 8, 8, false) && !air62_metadata_read(618496 + 9265 * 8, 8, false));
+    assert(!air62_metadata_read(618496 + (29360128 + 12) * 8, 8, AIR62_EXT4_WALK));
+    assert(!air62_metadata_read(UINT64_MAX, 8, AIR62_EXT4_WALK) && !air62_metadata_read(4096, 8, AIR62_EXT4_WALK));
+    assert(air62_metadata_read(618496 + 8576, 1, AIR62_EXT4_WALK) && !air62_metadata_read(618496 + 8577, 1, AIR62_EXT4_WALK));
+    assert(air62_metadata_read(618496 + 9264 * 8, 8, AIR62_EXT4_WALK) && !air62_metadata_read(618496 + 9265 * 8, 8, AIR62_EXT4_WALK));
     puts("air62-walk: PASS metadata-only bounds, phase order and write refusal");
     struct ahci_disk files = {.air62_read_only=true,.air62_super_read=true,.air62_fs_active=true,
                               .air62_view=AIR62_EXT4_FILES};
-    assert(!air62_metadata_read(618496 + 130024574, 1, true));
-    assert(!air62_metadata_read(618496 + 15736871 * 8, 8, true));
-    assert(air62_metadata_read(618496 + 15912959 * 8, 8, true));
+    assert(!air62_metadata_read(618496 + 130024574, 1, AIR62_EXT4_FILES));
+    assert(!air62_metadata_read(618496 + 15736871 * 8, 8, AIR62_EXT4_FILES));
+    assert(air62_metadata_read(618496 + 15912959 * 8, 8, AIR62_EXT4_FILES));
     assert(!issue_command(&files, ATA_CMD_FLUSH_CACHE_EXT, 0, 0, false));
     for (unsigned i = 0; i < AIR62_FILE_COUNT; i++) {
         const struct air62_file *f = &air62_files[i];
-        assert(air62_metadata_read(618496 + f->inode_sector, 1, true));
-        uint64_t start = 618496 + 8ull * f->first;
+        assert(air62_metadata_read(618496 + f->inode_sector, 1, AIR62_EXT4_FILES));
+        uint64_t start = 618496 + 8ull * f->runs[0].physical;
         unsigned sectors = (f->bytes + 511) / 512;
-        assert(!air62_metadata_read(start, 8, true) && !air62_metadata_read(start, 8, false));
+        assert(!air62_metadata_read(start, 8, AIR62_EXT4_FILES) && !air62_metadata_read(start, 8, AIR62_EXT4_WALK));
         assert(!issue_command(&files, ATA_CMD_WRITE_DMA_EXT, start, 1, true));
         assert(!air62_file_read(&files, start - 1, 1) && !air62_file_read(&files, start + 1, 1));
         assert(!air62_file_read(&files, start, 0) && !air62_file_read(&files, start, 9));
@@ -655,6 +655,34 @@ static void air62_raw_contract(void) {
         assert(!air62_file_read(&files, start, sectors));
     }
     assert(files.file_index == 3 && !files.file_offset && files.file_commands == 13);
+    struct ahci_disk ranges = {.air62_read_only=true,.air62_super_read=true,.air62_fs_active=true,
+                               .air62_view=AIR62_EXT4_RANGES};
+    assert(!air62_metadata_read(618496 + 125829376, 1, ranges.air62_view));
+    assert(!air62_metadata_read(618496 + 15736864 * 8, 8, ranges.air62_view));
+    assert(air62_metadata_read(618496 + 27785695 * 8, 8, ranges.air62_view));
+    for (unsigned i=0;i<AIR62_FILE_COUNT;i++) {
+        const struct air62_file *f=&air62_ranges[i];
+        assert(air62_metadata_read(618496 + f->inode_sector, 1, ranges.air62_view));
+        for (unsigned j=0;j<f->count;j++) {
+            const struct air62_extent *run=&f->runs[j];
+            uint64_t pos=618496+8ull*run->physical;
+            unsigned left=(f->bytes+511)/512-run->logical*8;
+            if (left>8*run->blocks) left=8*run->blocks;
+            assert(!issue_command(&ranges,ATA_CMD_WRITE_DMA_EXT,pos,1,true));
+            assert(!air62_file_read(&ranges,pos-1,1) && !air62_file_read(&ranges,pos+8,1));
+            while (left) {
+                unsigned n=left>8?8:left;
+                assert(!air62_metadata_read(pos,n,ranges.air62_view));
+                if (left<=8) assert(!air62_file_read(&ranges,pos,n+1));
+                assert(air62_file_read(&ranges,pos,n));
+                assert(!air62_file_read(&ranges,pos,1));
+                left-=n; pos+=n;
+            }
+            assert(!air62_file_read(&ranges,pos,1));
+        }
+    }
+    assert(ranges.file_index==3 && !ranges.file_run && !ranges.file_offset && ranges.file_commands==1257);
+    puts("air62-ranges: PASS ordered extents, gaps, sparse holes, partial EOF and write refusal");
     puts("air62-files: PASS exact ordered sectors, EOF, adjacent data, repeat and write refusals");
     block_init();
     *disk = setup(18);

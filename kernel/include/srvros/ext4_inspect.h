@@ -24,7 +24,8 @@ bool ext4_inspect_path(struct block_device *, const char *, ext4_visit_fn, void 
 /* Select regular files by exact basename in one inspected directory.
  * Map entries are physical filesystem blocks, zero for holes/unwritten
  * ranges. Approve the borrowed map before any content read. The content
- * callback borrows exactly size bytes, with zeroes for sparse ranges.
+ * callback borrows successive chunks (offset, length) of at most 64 KiB,
+ * including zeroes for holes. Empty files get one zero-length callback.
  * A false return invalidates the entire batch. No symlink resolution. */
 struct ext4_file_view {
     const char *name;
@@ -35,7 +36,8 @@ struct ext4_file_set {
     const char *const *names;
     unsigned count;
     bool (*accept)(const struct ext4_file_view *, void *);
-    bool (*consume)(const struct ext4_file_view *, const uint8_t *, void *);
+    bool (*consume)(const struct ext4_file_view *, const uint8_t *, uint32_t offset,
+                    uint32_t length, void *);
 };
 bool ext4_inspect_files(struct block_device *, const char *, ext4_visit_fn, void *,
                         const struct ext4_file_set *);

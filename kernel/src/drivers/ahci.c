@@ -129,7 +129,7 @@ struct ahci_disk {
     bool air62_fs_active;
     enum air62_view air62_view;
     unsigned walk_commands;
-    unsigned file_index, file_offset, file_commands;
+    unsigned file_index, file_run, file_offset, file_commands;
     bool air62_super_read;
     bool air62_unsafe;
     ahci_view_check_fn check_view;
@@ -386,13 +386,15 @@ static bool service_wait(const struct ahci_request *request, uint64_t caller_spa
 
 /* Physical Air6,2 Ubuntu layout. Do not derive DMA permissions from
  * unverified descriptors, inode numbers or extents supplied by the disk. */
-static bool air62_metadata_read(uint64_t lba, uint16_t sectors, bool files) {
+static bool air62_metadata_read(uint64_t lba, uint16_t sectors, enum air62_view view) {
     if (lba < 618496 || lba >= 236978110) return false;
     uint64_t sector = lba - 618496;
     if (sectors == 1) {
-        /* 902 descriptors, root and /usr are shared by both paths. */
-        if ((sector >= 8 && sector < 8 + 113) || sector == 8576 || sector == 125829376) return true;
-        if (!files) return sector == 125829379 || sector == 130024574;
+        if ((sector >= 8 && sector < 8 + 113) || sector == 8576) return true;
+        if (view == AIR62_EXT4_RANGES)
+            return sector == 75497728 || sector == 75497734 || sector == 79708221 || sector == 79708222;
+        if (sector == 125829376) return true;
+        if (view == AIR62_EXT4_WALK) return sector == 125829379 || sector == 130024574;
         for (unsigned i = 0; i < AIR62_FILE_COUNT; i++)
             if (sector == air62_files[i].inode_sector) return true;
         return sector == 125829380 || sector == 130024646;
@@ -404,8 +406,11 @@ static bool air62_metadata_read(uint64_t lba, uint16_t sectors, bool files) {
     uint64_t flex = block / 524288;
     uint64_t start = flex ? flex * 524288 : 1040;
     if (flex <= 56 && block >= start && block - start < (flex == 56 ? 12u : 32u)) return true;
-    if (block == 9264 || block == 15736864) return true;
-    if (!files) return block == 15736871 || block == 16261546;
+    if (block == 9264) return true;
+    if (view == AIR62_EXT4_RANGES)
+        return block == 9445408 || block == 16101970 || block == 27785695;
+    if (block == 15736864) return true;
+    if (view == AIR62_EXT4_WALK) return block == 15736871 || block == 16261546;
     return block == 15736873 || block == 15912959 || block == 15921823 || block == 16261605;
 }
 
@@ -413,14 +418,21 @@ static bool air62_metadata_read(uint64_t lba, uint16_t sectors, bool files) {
  * Each file is consumed once. Refuse padding blocks and any cross-file DMA. */
 static bool air62_file_read(struct ahci_disk *disk, uint64_t lba, uint16_t sectors) {
     if (disk->file_index >= AIR62_FILE_COUNT || !sectors || sectors > 8) return false;
-    const struct air62_file *file = &air62_files[disk->file_index];
-    unsigned total = (file->bytes + 511) / 512;
-    if (lba != 618496ull + file->first * 8ull + disk->file_offset ||
+    const struct air62_file *targets = disk->air62_view == AIR62_EXT4_RANGES ? air62_ranges : air62_files;
+    const struct air62_file *file = &targets[disk->file_index];
+    if (disk->file_run >= file->count) return false;
+    const struct air62_extent *run = &file->runs[disk->file_run];
+    unsigned total = (file->bytes + 511) / 512 - run->logical * 8;
+    if (total > run->blocks * 8) total = run->blocks * 8;
+    if (lba != 618496ull + run->physical * 8ull + disk->file_offset ||
         disk->file_offset + sectors > total) return false;
     disk->file_offset += sectors;
     if (disk->file_offset == total) {
-        disk->file_index++;
         disk->file_offset = 0;
+        if (++disk->file_run == file->count) {
+            disk->file_index++;
+            disk->file_run = 0;
+        }
     }
     disk->file_commands++;
     return true;
@@ -440,10 +452,10 @@ static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64
                 if (lba != 618498 || sectors != 2) return false;
                 disk->air62_super_read = true;
             } else {
-                bool files = disk->air62_view == AIR62_EXT4_FILES;
+                bool files = disk->air62_view == AIR62_EXT4_FILES || disk->air62_view == AIR62_EXT4_RANGES;
                 if ((!files && disk->air62_view != AIR62_EXT4_WALK) ||
                     disk->walk_commands + disk->file_commands >= 3000) return false;
-                if (air62_metadata_read(lba, sectors, files)) disk->walk_commands++;
+                if (air62_metadata_read(lba, sectors, disk->air62_view)) disk->walk_commands++;
                 else if (!files || !air62_file_read(disk, lba, sectors)) return false;
             }
         } else if (disk->air62_fs_active) {
@@ -1182,11 +1194,12 @@ static bool air62_partition_samples(struct ahci_disk *disk, uint64_t start,
         disk->air62_fs_active = false;
         disk->air62_unsafe = result == AHCI_PROBE_UNSAFE;
         ok = result == AHCI_PROBE_PASS && timer_monotonic_us() - start < AIR61_SSD_PROBE_US;
-        if (disk->air62_view == AIR62_EXT4_WALK || disk->air62_view == AIR62_EXT4_FILES) {
+        bool files = disk->air62_view == AIR62_EXT4_FILES || disk->air62_view == AIR62_EXT4_RANGES;
+        if (disk->air62_view == AIR62_EXT4_WALK || files) {
             ok = ok && disk->air62_super_read && disk->walk_commands &&
                 commands_issued - before == 1 + disk->walk_commands + disk->file_commands;
-            if (disk->air62_view == AIR62_EXT4_FILES) {
-                ok = ok && disk->file_index == AIR62_FILE_COUNT && !disk->file_offset;
+            if (files) {
+                ok = ok && disk->file_index == AIR62_FILE_COUNT && !disk->file_offset && !disk->file_run;
                 console_printf("air62-ssd-file-io: commands=%u completed=%u\n",
                     (uint64_t)disk->file_commands, (uint64_t)disk->file_index);
             }
@@ -1332,7 +1345,7 @@ static void air6_print_trace(const struct ahci_port_trace *trace, const char *mo
 }
 
 enum ahci_probe_result ahci_air62_probe(bool partition, enum air62_view view, ahci_view_check_fn check) {
-    if ((check && !partition) || (view != AIR62_EFI && !check) || view > AIR62_EXT4_FILES) return AHCI_PROBE_REFUSED;
+    if ((check && !partition) || (view != AIR62_EFI && !check) || view > AIR62_EXT4_RANGES) return AHCI_PROBE_REFUSED;
     struct ahci_port_trace trace = {0};
     enum ahci_probe_result result = air6_probe(&trace, true, partition, true, view, check);
     air6_print_trace(&trace, "air62");

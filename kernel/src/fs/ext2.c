@@ -592,9 +592,17 @@ static bool inspect_regular(struct volume *v,const struct dir_scan *scan,
         struct ext4_file_view view={.name=name,.inode=f->number,.size=f->size,
             .unit=v->unit,.count=f->count,.map=f->map};
         struct entry e={.volume=v,.inode=f};
-        bool ok=f->size<=READ_LIMIT && files->accept(&view,context);
-        uint8_t *data=ok?kmalloc(f->size?f->size:1):NULL;
-        ok=data && read_range(&e,data,0,f->size,NULL,NULL) && files->consume(&view,data,context);
+        unsigned capacity=f->size<65536?f->size:65536;
+        uint8_t *data=files->accept(&view,context)?kmalloc(capacity?capacity:1):NULL;
+        bool ok=data!=NULL;
+        unsigned pos=0;
+        while(ok) {
+            unsigned n=f->size-pos;
+            if(n>capacity) n=capacity;
+            ok=read_range(&e,data,pos,n,NULL,NULL) && files->consume(&view,data,pos,n,context);
+            pos+=n;
+            if(pos==f->size) break;
+        }
         kfree(data);
         kfree(f);
         if(!ok) return false;

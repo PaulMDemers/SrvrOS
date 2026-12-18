@@ -224,6 +224,56 @@ class Probe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_files(bad)
 
+        cfg7 = boot.limine_config(RELEASE, f"ram-usb-v7-air62-ssd-{VOLUME}")
+        self.assertEqual(cfg7, cfg6.replace("ext4-files=1", "ext4-files=1 srvros.ssd-ext4-ranges=1"))
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_ext4_ranges=True)
+        trial = [proof[0]+" srvros.ssd-ext4-ranges=1", *proof[1:15]]
+        for i, item in enumerate(dirs):
+            item.update(inode=air62.RANGE_INODES[i], block=air62.RANGE_BLOCKS[i], size=4096)
+            if i == 2:
+                trial.append(("air62-ssd-parent: depth=2 inode={inode} mode={mode} size={size} "
+                              "block={block}").format(**item))
+            else:
+                trial.append(("air62-ssd-directory: depth={i} inode={inode} mode={mode} links={links} "
+                              "size={size} block={block} entries={entries} sha256={sha256}").format(i=i, **item))
+        ref["regular_files"] = air62.RANGE_FILES
+        for item, counts in zip(air62.RANGE_FILES, [(2, 1025, 0), (2, 225, 0), (3, 7, 2042)]):
+            trial.append("air62-ssd-map: runs=%d mapped=%d holes=%d" % counts)
+            trial.append(("air62-ssd-regular: name={name} inode={inode} bytes={size} first={first} "
+                          "blocks={blocks} sha256={sha256}").format(**item))
+        trial.extend([proof[22], "air62-ssd-file-io: commands=1257 completed=3", *walk[20:]])
+        def check_ranges(text):
+            return air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True,
+                                         ext4=True, walk=True, regular=True, ranges=True)
+        text = "\n".join(trial)
+        self.assertEqual(check_ranges(text)["file_commands"], 1257)
+        for bad in (text.replace("holes=2042", "holes=0"), text.replace("runs=2", "runs=1"),
+                    text.replace("commands=1257", "commands=1256"), text.replace("metadata=1234", "metadata=1750"),
+                    text.replace("ext4-ranges=1", "ext4-ranges=0"), text.replace(trial[17], ""),
+                    text.replace(air62.RANGE_FILES[-1]["sha256"], "0"*64)):
+            with self.assertRaises(ValueError):
+                check_ranges(bad)
+
+    def test_air62_range_inventory(self):
+        sections = []
+        layout = [(p, 4096, [[0, b, 1]]) for p, b in zip(air62.RANGE_PATHS, air62.RANGE_BLOCKS)]
+        for item in air62.RANGE_FILES:
+            layout.append((air62.RANGE_PATHS[-1]+"/"+item["name"], item["size"], item["runs"]))
+        for path, size, runs in layout:
+            blocks = (size+4095)//4096
+            sections.append(f"File size of {path} is {size} ({blocks} blocks of 4096 bytes)")
+            for i, (start, first, count) in enumerate(runs):
+                flags = ("last,eof" if start+count == blocks else "last") if i == len(runs)-1 else ""
+                sections.append(f" {i}: {start}.. {start+count-1}: {first}.. {first+count-1}: {count}: {flags}")
+        text = "\n".join(sections)
+        with patch.object(air62, "check_groups"):
+            air62.check_file_layout("groups", text, True)
+            for bad in (text.replace("32.. 33", "0.. 1"), text.replace("last", "unwritten,last"),
+                        text.replace("29458016", "29457984"), text.rsplit("\n", 1)[0]):
+                with self.assertRaises(ValueError):
+                    air62.check_file_layout("groups", bad, True)
+
     def test_air62_extent_inventory(self):
         sections = []
         layout = list(zip(air62.FILE_PATHS, air62.FILE_SIZES, air62.FILE_MAPS))

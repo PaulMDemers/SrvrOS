@@ -21,14 +21,38 @@ static void block(uint32_t h[8],const uint8_t p[64]) {
  }
  h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=z;
 }
+void sha256_start(struct sha256_state *s) {
+    *s=(struct sha256_state){.h={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19}};
+}
+
+void sha256_append(struct sha256_state *s,const uint8_t *data,size_t size) {
+    unsigned used=s->bytes%64;
+    s->bytes+=size;
+    if(used) {
+        while(size && used<64) { s->pending[used++]=*data++; size--; }
+        if(used<64) return;
+        block(s->h,s->pending);
+    }
+    while(size>=64) { block(s->h,data); data+=64; size-=64; }
+    for(size_t i=0;i<size;i++) s->pending[i]=data[i];
+}
+
+void sha256_finish(struct sha256_state *s,uint8_t out[32]) {
+    unsigned rem=s->bytes%64;
+    uint8_t tail[128]={0};
+    for(unsigned i=0;i<rem;i++) tail[i]=s->pending[i];
+    tail[rem]=0x80;
+    unsigned total=rem<56?64:128;
+    uint64_t bits=s->bytes*8;
+    for(unsigned i=0;i<8;i++) tail[total-1-i]=(uint8_t)(bits>>(i*8));
+    block(s->h,tail);
+    if(total==128) block(s->h,tail+64);
+    for(unsigned i=0;i<32;i++) out[i]=(uint8_t)(s->h[i/4]>>(24-8*(i%4)));
+}
+
 void sha256_digest(const uint8_t *data,size_t size,uint8_t out[32]) {
- uint32_t h[8]={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
- size_t full=size/64;
- for(size_t i=0;i<full;i++)block(h,data+i*64);
- uint8_t tail[128]={0};size_t rem=size%64;
- for(size_t i=0;i<rem;i++)tail[i]=data[full*64+i];
- tail[rem]=0x80;size_t total=rem<56?64:128;uint64_t bits=(uint64_t)size*8;
- for(unsigned i=0;i<8;i++)tail[total-1-i]=(uint8_t)(bits>>(i*8));
- block(h,tail);if(total==128)block(h,tail+64);
- for(unsigned i=0;i<32;i++)out[i]=(uint8_t)(h[i/4]>>(24-8*(i%4)));
+    struct sha256_state s;
+    sha256_start(&s);
+    sha256_append(&s,data,size);
+    sha256_finish(&s,out);
 }
