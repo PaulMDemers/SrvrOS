@@ -4438,3 +4438,23 @@ Require 32 rounds, 33 timer deliveries including the proof, three
 retirements, six stable cold reads, three matched CPU windows and
 verified rollback. A refusal, early wake or missing log is inconclusive.
 No automatic retry or Home policy change.
+
+### Extended timer trial stopped with a black screen
+
+Release `fd47cbf9b20ace2d` from `98a711585` produced no visible SrvrOS
+text. The operator restarted manually into Ubuntu. The used ticket,
+matching EFI nonce and loaded GRUB trace establish helper execution.
+The helper reported capture and successful installation of its handoff.
+All EFI trace fields except release and nonce matched the successful
+short run. There is no proof of kernel entry, processor startup, timer
+delivery, a VCS1 store or rollback. Neither GPU nor CPU residency can
+be inferred. The early console defers framebuffer output until handback.
+
+The collector found no matching session. All 304 files and 98 sessions
+matched the baseline. Offline inspection passed for 407 files and 772
+clusters. The service cleared the used request and verified Ubuntu as
+default and recovery `b01bbc5db9b59bd4`. Preserve the incomplete return
+under the release record. Do not repeat this image unchanged. First
+isolate early processor startup, private timer delivery and retirement
+with visible checkpoints, without deep waits or VCS1 writes. Prove a
+bounded wake separately before combining the experiments again.
