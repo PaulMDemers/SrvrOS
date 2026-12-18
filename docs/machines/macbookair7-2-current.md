@@ -646,11 +646,20 @@ Each Connect yielded 685 times while scanning with peak scan work of
 The first two leases retried Request once. DHCP took 1160, 1155 and 126 ms.
 Home loop gaps peaked at 234, 196 and 187 ms including idle GUI sleeps.
 
-Next split setup and joining at checked boundaries and measure actual
-presentations with a small moving progress indicator during the unattended
-three-connection test. Scope covers the Air BCM4360 adapter, deskd test
-path, host checks and local return tools. Retain guarded calls, RX and TX
-ownership and the same peer verification. No pin or network stack changes.
+At a0fbcd1a9 the first connection presented 544 frames in 9.261 s
+(58.7 fps, three gaps over 50 ms, maximum 79.6 ms). Guarded startup
+took 56.7 ms and the directed probe took 60.9 ms. Seven HTTP transfers
+and file checks completed. The second attempt presented 410 frames in
+6.973 s (58.8 fps, two gaps over 50 ms, maximum 92.9 ms). It captured
+two frames after probe TX with zero probe responses. No authentication
+or DHCP followed. This run failed. The radio stopped with 491 mappings
+retired, three pool scrubs and the display released. Ubuntu recovered wl.
+
+Next finish the directed probe wait on a verified reply and allow one
+fresh attempt for a silent probe only after verified cancellation,
+detach, DMA retirement and pool scrub. Preserve the command and require
+fresh peer checks. Scope covers the private Air BCM4360 path, host tests
+and local return tools. Retain the active presentation check and pins.
 Keep baseline 4c6372139, reviewed through 63604478e.
 
 ## USB hot-plug and removable media
