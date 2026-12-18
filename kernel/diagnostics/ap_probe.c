@@ -25,6 +25,9 @@ struct slot {
     uint64_t stack_top;
     uint64_t c3_mode, armed, done, deep_count, early, tsc_delta, c3_delta;
     uint64_t config_before, config_after, c3_cap;
+#ifdef SRVROS_AIR71_DEPTH
+    uint64_t c6_delta, hint;
+#endif
 #ifdef SRVROS_AIR71_C3
     uint64_t begin_tsc, end_tsc, wake_command;
 #endif
@@ -39,6 +42,10 @@ _Static_assert(offsetof(struct slot,ack)==64 && offsetof(struct slot,gdtr)==128 
 _Static_assert(offsetof(struct slot,c3_mode)==168 && offsetof(struct slot,armed)==176 &&
                offsetof(struct slot,config_after)==232 && offsetof(struct slot,c3_cap)==240,"C3 assembly layout");
 _Static_assert(sizeof(struct tss)==104,"x86 TSS layout");
+#ifdef SRVROS_AIR71_DEPTH
+_Static_assert(offsetof(struct slot,c6_delta)==248 && offsetof(struct slot,hint)==256,"depth assembly layout");
+static unsigned depth_hint(unsigned seq) {return seq>=9 && seq<=24?0x20:0x10;}
+#endif
 static struct slot slots[AP_MAX];
 static bool used, owner_pending, final_pass;
 static unsigned count, coord_mode, coord_rounds, coord_fault;
@@ -335,7 +342,10 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_VCS1_RTC
+#ifdef SRVROS_AIR71_DEPTH
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_VCS1_RTC)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_RC6_IDLE)
@@ -525,6 +535,10 @@ bool ap_c3_finish(uint64_t seq,uint64_t start,uint64_t tsc,uint64_t core,uint64_
                 if(get(&s->deep_count)!=seq || (coord_mode==1 &&
                    (!row->peer_tsc[i] || row->peer_core[i]>row->peer_tsc[i] ||
                     get(&s->config_before)!=coord_config || get(&s->config_after)!=coord_config)))return coord_fail(8);
+#ifdef SRVROS_AIR71_DEPTH
+                if(get(&s->hint)!=depth_hint(seq) ||
+                   get(&s->c6_delta)>row->peer_tsc[i]-row->peer_core[i])return coord_fail(9);
+#endif
             }
             uint64_t end=timer_monotonic_us();
             if(end<start || end-start>AP_PROBE_LIMIT_US)return coord_fail(3);

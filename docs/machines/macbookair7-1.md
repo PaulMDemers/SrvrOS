@@ -4820,3 +4820,22 @@ C3, then C6, then C3 again, with measured residency on both physical cores
 and package counters. Add an isolated EFI recipe, its build and service
 allowlist, CPU probe, collector and tests. No CPU policy register writes,
 device power changes or Home changes.
+
+The v8 observer uses `--intel-gt-vcs1-depth-air71`. Require the known
+Broadwell identity, MONITOR capabilities on all four processors and
+unchanged E2. Keep the same VCS1 64/10/64 transaction, RTC proof,
+10 ms timer, guarded rollback and retirement. During the temporary
+window all four logical processors request MWAIT 0x10 for rounds 1–8,
+0x20 for 9–24 and 0x10 again for 25–32. Each AP reports its hint and
+the BSP checks all three before accepting a round. No C-state control
+register is programmed. The comparison is isolated from Home.
+
+Collect per-phase core C3/C6 and package C2/C3/C6/C7 ticks against
+the corresponding TSC brackets, plus the continuous GPU RC6 delta
+within each phase. CPU hints do not guarantee residency. Check actual
+core C6 and RC6 before interpreting flat package counters. If deeper
+package residency appears only in the middle phase, core depth is
+implicated under this device configuration. If both cores reach C6
+without it, C6 alone was insufficient. This test cannot identify a
+specific device veto. Guest paths check refusal only. Native results
+remain pending.

@@ -88,6 +88,9 @@ static bool rtc_release(void) {
 
 struct idle_sample {
     uint64_t age,us,tsc,core0,tsc2,core2,p2,p3;
+#ifdef SRVROS_AIR71_DEPTH
+    uint64_t c6_0,c6_2,p6,p7;
+#endif
     bool pending,backup,peers,pass;
 };
 static struct idle_sample samples[AP_PROBE_ROUNDS];
@@ -113,10 +116,21 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
         }
     } else {
         uint64_t t=air_mwait_tsc(),core=read64(0x3fc),p2=read64(0x60d),p3=read64(0x3f8);
+#ifdef SRVROS_AIR71_DEPTH
+        unsigned hint=depth_hint(seq);
+        uint64_t c6=read64(0x3fd),p6=read64(0x3f9),p7=read64(0x3fa);
+#else
+        unsigned hint=0x10;
+#endif
         __asm__ volatile("monitor"::"a"(idle_line),"c"(0),"d"(0):"memory");
         entered=!(JR(0x270)&0xffff0000u);
         if(entered)
-            __asm__ volatile("mwait"::"a"(0x10),"c"(1):"memory");
+            __asm__ volatile("mwait"::"a"(hint),"c"(1):"memory");
+#ifdef SRVROS_AIR71_DEPTH
+        v->p7=read64(0x3fa)-p7;
+        v->p6=read64(0x3f9)-p6;
+        v->c6_0=read64(0x3fd)-c6;
+#endif
         v->p3=read64(0x3f8)-p3;
         v->p2=read64(0x60d)-p2;
         v->core0=read64(0x3fc)-core;
@@ -131,6 +145,9 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
     if(get(&slots[peer].done)==seq) {
         v->tsc2=get(&slots[peer].tsc_delta);
         v->core2=get(&slots[peer].c3_delta);
+#ifdef SRVROS_AIR71_DEPTH
+        v->c6_2=get(&slots[peer].c6_delta);
+#endif
     }
     if(v->backup)(void)rtc_ack_edge();
     if(!v->pending || !jt_drain())return false;
@@ -138,6 +155,10 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
     bool counts=admission.vm || (v->tsc>=1450*v->us && v->tsc<=1750*v->us &&
         v->core0<=v->tsc && v->tsc2<=35000000 && v->tsc2*10>=v->tsc*9 && v->tsc2*10<=v->tsc*11 &&
         v->core2<=v->tsc2 && v->p2<=v->tsc && v->p3<=v->tsc-v->p2);
+#ifdef SRVROS_AIR71_DEPTH
+    counts=counts && v->c6_0<=v->tsc-v->core0 && v->c6_2<=v->tsc2-v->core2 &&
+           v->p6<=v->tsc-v->p2-v->p3 && v->p7<=v->tsc-v->p2-v->p3-v->p6;
+#endif
     v->pass=entered && counts && v->peers && !v->backup && v->us>=9000 && v->us<=11000 &&
             joint_irqs==33+seq && allidle_rtc_irqs==2;
     return v->pass;
@@ -203,10 +224,19 @@ static bool allidle_run(unsigned *delivered) {
 }
 static void allidle_report(void) {
     console_printf("ap-rtc: mode=%s edges=%u gap=%u post=%u restored=%u rounds=%u fault=%u\n",
-        admission.vm?"vm-poll":"mwait-c3",allidle_rtc_irqs,backstop.gap,backstop.post,
+#ifdef SRVROS_AIR71_DEPTH
+        "mwait-depth",
+#else
+        admission.vm?"vm-poll":"mwait-c3",
+#endif
+        allidle_rtc_irqs,backstop.gap,backstop.post,
         (uint64_t)backstop.clean,(uint64_t)coord_rounds,(uint64_t)coord_fault);
     for(unsigned i=0;i<attempted;i++) {
         const struct idle_sample *v=&samples[i];
+#ifdef SRVROS_AIR71_DEPTH
+        console_printf("ap-depth: n=%u hint=%u c6_0=%u c6_2=%u p6=%u p7=%u\n",
+            (uint64_t)i+1,(uint64_t)depth_hint(i+1),v->c6_0,v->c6_2,v->p6,v->p7);
+#endif
         console_printf("ap-idle: n=%u age=%u us=%u timer=%u backup=%u peers=%u tsc=%u core0=%u tsc2=%u core2=%u p2=%u p3=%u pass=%u\n",
             (uint64_t)i+1,v->age,v->us,(uint64_t)v->pending,(uint64_t)v->backup,(uint64_t)v->peers,
             v->tsc,v->core0,v->tsc2,v->core2,v->p2,v->p3,(uint64_t)v->pass);

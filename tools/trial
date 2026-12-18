@@ -617,7 +617,8 @@ def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            rtc = profile.startswith(boot.AIR_VCS1_RTC)
+            depth = profile.startswith(boot.AIR_VCS1_DEPTH)
+            rtc = depth or profile.startswith(boot.AIR_VCS1_RTC)
             paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
             if paired:
                 traffic = idle = True
@@ -639,7 +640,7 @@ def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False
                         "VCS1 baseline mismatch")
                 records = lambda log: [s for s in log if s.startswith("ap-")]
                 require(records(startup) == records(final), "Conflicting CPU/GPU reports")
-                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence)
+                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth)
                 require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
                 if rtc:
                     temporary_interval = result["vcs1"]["intervals"][1]
@@ -650,7 +651,7 @@ def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False
                         ticks.extend(row["rc6"]["ticks"])
                         ticks.extend(tick for _, tick in row["rc6"].get("burst", []))
                     end_us = cpu[-1]["rc6"]["us"][3]
-                    if cadence:
+                    if cadence or depth:
                         end_us += cpu[-1]["rc6"]["burst"][-1][0]
                     ticks.append(points[3]["ticks"])
                     require(end_us - cpu[0]["rc6"]["us"][0] <= temporary_interval["min_us"] and
@@ -745,7 +746,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))

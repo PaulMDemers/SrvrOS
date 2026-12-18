@@ -30,10 +30,11 @@ EFI_PROFILE = boot.AIR_OBSERVER + 'laptop-probe-6ada85bb-auto-return'
 EFI_WAKE_PROFILE = boot.AIR_WAKE_CHECK + 'laptop-probe-6ada85bb-auto-return'
 EFI_RING_PROFILE = boot.AIR_RING_CHECK + 'laptop-probe-6ada85bb-auto-return'
 EFI_VCS1_PROFILE = boot.AIR_VCS1 + 'laptop-probe-6ada85bb-auto-return'
+EFI_VCS1_DEPTH_PROFILE = boot.AIR_VCS1_DEPTH + 'laptop-probe-6ada85bb-auto-return'
 EFI_VCS1_RTC_PROFILE = boot.AIR_VCS1_RTC + 'laptop-probe-6ada85bb-auto-return'
 EFI_RC6_IDLE_PROFILE = boot.AIR_RC6_IDLE + 'laptop-probe-6ada85bb-auto-return'
 EFI_VCS1_C3_PROFILE = boot.AIR_VCS1_C3 + 'laptop-probe-6ada85bb-auto-return'
-EFI_CENSUS = {EFI_VCS1_RTC_PROFILE: 7, EFI_RC6_IDLE_PROFILE: 6, EFI_VCS1_C3_PROFILE: 5, EFI_VCS1_PROFILE: 4, EFI_WAKE_PROFILE: 1, EFI_RING_PROFILE: 3}
+EFI_CENSUS = {EFI_VCS1_DEPTH_PROFILE: 8, EFI_VCS1_RTC_PROFILE: 7, EFI_RC6_IDLE_PROFILE: 6, EFI_VCS1_C3_PROFILE: 5, EFI_VCS1_PROFILE: 4, EFI_WAKE_PROFILE: 1, EFI_RING_PROFILE: 3}
 EFI_SCANOUT_PROFILE = boot.AIR_PROGRESS + 'laptop-probe-6ada85bb-auto-return'
 EFI_DESKTOP_PROFILE = boot.AIR_DESKTOP_PACED + 'laptop-probe-6ada85bb-auto-return'
 # v35 returns after a saved, unmounted capture, including sensor refusals.

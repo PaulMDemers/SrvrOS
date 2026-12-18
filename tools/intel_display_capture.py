@@ -116,17 +116,19 @@ def capture_result(text, *, pro121=False):
                 raise ValueError('Air7,1 requires one diagnostic command')
             option = options.pop()
             if option.endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1',
+                                ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1',
                                 ' srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1',
                                 ' srvros.intel-ring=gt-bootstrap-ring-check-v1')):
-                from hardware_boot import AIR_OBSERVER, AIR_VCS1_RTC, AIR_RC6_IDLE, AIR_VCS1_C3, AIR_VCS1, AIR_WAKE_CHECK, AIR_RING_CHECK, limine_config
+                from hardware_boot import AIR_OBSERVER, AIR_VCS1_DEPTH, AIR_VCS1_RTC, AIR_RC6_IDLE, AIR_VCS1_C3, AIR_VCS1, AIR_WAKE_CHECK, AIR_RING_CHECK, limine_config
                 ids_match = re.match(r'srvros\.storage=ram srvros\.workspace-volume=([0-9a-f]{8}) '
                                      r'srvros\.desktop-release=([0-9a-f]{16}) ', option)
                 if not ids_match:
                     raise ValueError('missing EFI observer identity')
                 volume, release = ids_match.groups()
                 prefix = (AIR_RING_CHECK if option.endswith('gt-bootstrap-ring-check-v1') else
+                          AIR_VCS1_DEPTH if option.endswith('gt-bootstrap-wake-check-vcs1-depth-v1') else
                           AIR_VCS1_RTC if option.endswith('gt-bootstrap-wake-check-vcs1-rtc-v1') else
                           AIR_RC6_IDLE if option.endswith('gt-bootstrap-wake-check-rc6-idle-v1') else
                           AIR_VCS1_C3 if option.endswith('gt-bootstrap-wake-check-vcs1-c3-v1') else

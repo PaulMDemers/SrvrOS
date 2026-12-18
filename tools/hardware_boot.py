@@ -30,6 +30,7 @@ AIR_RING_CHECK = "ram-usb-v1-intel-gt-bootstrap-ring-check-"
 AIR_ENTRY_CHECK = "ram-usb-v1-intel-gt-bootstrap-entry-check-"
 AIR_WAKE_CHECK = "ram-usb-v1-intel-gt-bootstrap-wake-check-"
 AIR_VCS1 = AIR_WAKE_CHECK + "vcs1-"
+AIR_VCS1_DEPTH = AIR_VCS1 + "depth-"
 AIR_VCS1_RTC = AIR_VCS1 + "rtc-"
 AIR_RC6_IDLE = AIR_WAKE_CHECK + "rc6-idle-"
 AIR_VCS1_C3 = AIR_VCS1 + "c3-"
@@ -547,7 +548,7 @@ AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
 WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
-LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|ring-check|entry-check|wake-check(?:-rc6-idle|-vcs1(?:-c3|-rtc)?)?|handoff|progress(?:-desktop(?:-input(?:-paced)?)?)?|present|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|1-air71-battery|1-air71-smbus|1-air71-ac|1-air71-monitor|1-air71-home-ac|1-air71-power|1-ap-timer|1-ap-single|1-ap-cycles|1-ap-allidle|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
+LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|ring-check|entry-check|wake-check(?:-rc6-idle|-vcs1(?:-c3|-rtc|-depth)?)?|handoff|progress(?:-desktop(?:-input(?:-paced)?)?)?|present|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|1-air71-battery|1-air71-smbus|1-air71-ac|1-air71-monitor|1-air71-home-ac|1-air71-power|1-ap-timer|1-ap-single|1-ap-cycles|1-ap-allidle|1-ap-owner|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
 DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-telemetry|1-pro121-power|1-pro121-brightness|1-pro121-audio|1-pro121-wifi-inventory|1-pro121-wifi-layout|1-pro121-wifi-halted|1-pro121-wifi-start|1-pro121-wifi-copy|1-pro121-wifi-rings|1-pro121-wifi-control|1-pro121-wifi-isolation|1-pro121-wifi-requesters|1-pro121-wifi-engines|1-pro121-display|1-pro121-ggtt|1-pro121-fences|1-pro121-events|1-pro121-keys|1-pro121-illumination|1-pro121-private|1-retina|1-retina-shot|1-sound|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50|150|151|152|153|154|155|156)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
@@ -911,6 +912,9 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
             raise ValueError("Unexpected single wake recipe")
         return limine_config(release, version.replace("ap-single-", "ap-timer-")).replace(
             "srvros.ap-timer=poll-v1", "srvros.ap-timer=single-v1")
+    if version.startswith(AIR_VCS1_DEPTH):
+        parent = version.replace(AIR_VCS1_DEPTH, AIR_WAKE_CHECK, 1)
+        return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-vcs1-depth-v1")
     if version.startswith(AIR_VCS1_RTC):
         parent = version.replace(AIR_VCS1_RTC, AIR_WAKE_CHECK, 1)
         return limine_config(release, parent).replace("gt-bootstrap-wake-check-v1", "gt-bootstrap-wake-check-vcs1-rtc-v1")
@@ -1590,7 +1594,9 @@ def verify_files(directory, expected_release=None):
         version = manifest["config_version"]
         census = next((n for n, prefix in enumerate((AIR_WAKE_CHECK, AIR_ENTRY_CHECK, AIR_RING_CHECK), 1)
                        if version.startswith(prefix)), None)
-        if version.startswith(AIR_VCS1_RTC):
+        if version.startswith(AIR_VCS1_DEPTH):
+            census = 8
+        elif version.startswith(AIR_VCS1_RTC):
             census = 7
         elif version.startswith(AIR_RC6_IDLE):
             census = 6
@@ -2598,13 +2604,13 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         if mwait_wakeup_test: version=f"ram-usb-v1-mwait-laptop-probe-{laptop_probe_volume}"
         if mwait_deep_test: version=f"ram-usb-v1-mwait-c3-laptop-probe-{laptop_probe_volume}"
         if intel_ring_entry:version=f"ram-usb-v1-intel-ring-entry-laptop-probe-{laptop_probe_volume}"
-        air71_helper = intel_gt_flush in ("desktop-air71", "scanout-air71", "handoff-air71", "wake-check-air71", "wake-check-vcs1-air71", "wake-check-vcs1-rtc-air71", "wake-check-rc6-idle-air71", "wake-check-vcs1-c3-air71", "ring-check-air71")
+        air71_helper = intel_gt_flush in ("desktop-air71", "scanout-air71", "handoff-air71", "wake-check-air71", "wake-check-vcs1-air71", "wake-check-vcs1-depth-air71", "wake-check-vcs1-rtc-air71", "wake-check-rc6-idle-air71", "wake-check-vcs1-c3-air71", "ring-check-air71")
         if air71_helper:
             intel_gt_flush = intel_gt_flush.removesuffix("-air71")
-        if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+        if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
             if hold_on_failure:
                 raise ValueError("The early GPU kernel requires the auto-return recipe")
-            prefix = {"desktop": AIR_DESKTOP_PACED, "scanout": AIR_PROGRESS, "handoff": AIR_OBSERVER, "wake-check": AIR_WAKE_CHECK, "wake-check-vcs1": AIR_VCS1, "wake-check-vcs1-rtc": AIR_VCS1_RTC, "wake-check-rc6-idle": AIR_RC6_IDLE, "wake-check-vcs1-c3": AIR_VCS1_C3,
+            prefix = {"desktop": AIR_DESKTOP_PACED, "scanout": AIR_PROGRESS, "handoff": AIR_OBSERVER, "wake-check": AIR_WAKE_CHECK, "wake-check-vcs1": AIR_VCS1, "wake-check-vcs1-depth": AIR_VCS1_DEPTH, "wake-check-vcs1-rtc": AIR_VCS1_RTC, "wake-check-rc6-idle": AIR_RC6_IDLE, "wake-check-vcs1-c3": AIR_VCS1_C3,
                       "entry-check": AIR_ENTRY_CHECK, "ring-check": AIR_RING_CHECK}[intel_gt_flush]
             version = f"{prefix}laptop-probe-{laptop_probe_volume}"
         elif intel_gt_bootstrap:version=f"ram-usb-v1-intel-gt-bootstrap-{'context-' if intel_bcs_context else 'arena-' if intel_gt_arena else f'flush-{intel_gt_flush}-' if isinstance(intel_gt_flush,str) else 'flush-' if intel_gt_flush else 'aux-' if intel_gt_aux else 'primary-' if intel_gt_primary else 'range-' if intel_gt_range else 'memory-' if intel_gt_memory else 'practical-' if intel_gt_practical else 'seconds-' if intel_gt_seconds else ''}laptop-probe-{laptop_probe_volume}"
@@ -2860,7 +2866,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = version.replace("ram-usb-", AIR_EDIMAX_SURPRISE if air_edimax_surprise else AIR_EDIMAX_REPLUG if air_edimax_replug else AIR_EDIMAX_AUTO if air_edimax_auto else AIR_EDIMAX if air_edimax_package else AIR_HOME, 1)
         sources["srvros.elf"] = ROOT / "build/air72-desktop/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-early/AIRBOOT.EFI"
-    elif intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+    elif intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
         if intel_gt_flush != "desktop":
             sources["initramfs.tar"] = ROOT / "build/intel-gt-scanout/initramfs.tar"
         sources["srvros.elf"] = ROOT / f"build/intel-gt-{intel_gt_flush}/srvros.elf"
@@ -2998,9 +3004,9 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             manifest["air_peer_lifetime_version"] = 1
             manifest["air_peer_clone_version"] = 1
             manifest["air_peer_graphics_transition_version"] = 1
-        if intel_gt_flush in ("handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
-            if intel_gt_flush in ("wake-check", "wake-check-vcs1", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
-                manifest["wake_census_version"] = {"wake-check": 1, "wake-check-vcs1": 4, "wake-check-vcs1-rtc": 7, "wake-check-rc6-idle": 6, "wake-check-vcs1-c3": 5, "entry-check": 2, "ring-check": 3}[intel_gt_flush]
+        if intel_gt_flush in ("handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+            if intel_gt_flush in ("wake-check", "wake-check-vcs1", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+                manifest["wake_census_version"] = {"wake-check": 1, "wake-check-vcs1": 4, "wake-check-vcs1-depth": 8, "wake-check-vcs1-rtc": 7, "wake-check-rc6-idle": 6, "wake-check-vcs1-c3": 5, "entry-check": 2, "ring-check": 3}[intel_gt_flush]
             manifest["efi_trace_version"] = 1
             manifest["efi_config_handoff"] = 1
         elif intel_gt_flush in ("desktop", "scanout"):
@@ -3044,10 +3050,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
             verify(destination)
         else:
             target.rename(destination)
-    if intel_gt_flush not in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+    if intel_gt_flush not in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
         atomic_write(STAGE / "latest", (release + "\n").encode(), 0o644)
     print(f"Staged {release}: {destination}")
-    if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
+    if intel_gt_flush in ("desktop", "scanout", "handoff", "wake-check", "wake-check-vcs1", "wake-check-vcs1-depth", "wake-check-vcs1-rtc", "wake-check-rc6-idle", "wake-check-vcs1-c3", "entry-check", "ring-check"):
         print(f"Verify the exact stage with python3 tools/test_intel_gt_early_q35.py --release {release}")
     elif "srvros.wifi-band2g=1" in (destination/"limine.conf").read_text().split():
         print("Offline regression only: captured EW-7711MAC is 5GHz-only; this 2.4GHz profile cannot be installed")
@@ -3715,6 +3721,8 @@ def main():
                          help="Air7,1 only, early GT reset and one scanout round trip")
     capture.add_argument("--intel-gt-ring-check-air71", dest="intel_gt_flush", action="store_const", const="ring-check-air71",
                          help="Air7,1 EFI helper and state-aware ring check before reset")
+    capture.add_argument("--intel-gt-vcs1-depth-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-depth-air71",
+                         help="Air7,1 RTC-protected C3/C6/C3 comparison with temporary VCS1 10")
     capture.add_argument("--intel-gt-vcs1-rtc-air71", dest="intel_gt_flush", action="store_const", const="wake-check-vcs1-rtc-air71",
                          help="Air7,1 temporary VCS1 10 with RTC-protected idle and rollback")
     capture.add_argument("--intel-gt-rc6-idle-air71", dest="intel_gt_flush", action="store_const", const="wake-check-rc6-idle-air71",

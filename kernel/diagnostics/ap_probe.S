@@ -46,6 +46,18 @@ ap_probe_entry:
     mov $5, %eax
     xor %ecx, %ecx
     cpuid
+#ifdef SRVROS_AIR71_DEPTH
+    /* Require the same native MONITOR capabilities as the BSP, including
+     * the C6 substate. Leave c3_cap zero on a mismatch. */
+    cmp $0x11142120, %edx
+    jne .caps_done
+    cmp $3, %ecx
+    jne .caps_done
+    cmp $64, %eax
+    jne .caps_done
+    cmp $64, %ebx
+    jne .caps_done
+#endif
     shr $8, %edx
     and $15, %edx
     mov %rdx, 240(%r12)
@@ -162,6 +174,9 @@ ap_probe_entry:
     mov %r8, 224(%r12)
     read_msr 0x10,%r9
     read_msr 0x3fc,%r10
+#ifdef SRVROS_AIR71_DEPTH
+    read_msr 0x3fd,%rsi
+#endif
     mov %r12, %rax
     xor %ecx, %ecx
     xor %edx, %edx
@@ -173,12 +188,28 @@ ap_probe_entry:
     jne .deep_canceled
     incq 192(%r12)
     mov $16, %eax
+#ifdef SRVROS_AIR71_DEPTH
+    /* r15 is the checked, one-based round number. */
+    cmp $9, %r15
+    jb .hint_ready
+    cmp $24, %r15
+    ja .hint_ready
+    mov $32, %eax
+.hint_ready:
+    mov %rax, 256(%r12)
+#endif
     xor %ecx, %ecx
     mwait
 #ifdef SRVROS_AIR71_C3
     /* Observe the mailbox before counter reads. Keep the original later
      * check for the protocol decision. Neither read changes the command. */
     mov 0(%r12), %rsi
+#endif
+#ifdef SRVROS_AIR71_DEPTH
+    read_msr 0x3fd,%rdi
+    sub %rsi, %rdi
+    jc .counter_fault
+    mov %rdi, 248(%r12)
 #endif
     read_msr 0x3fc,%r11
     read_msr 0x10,%r8
