@@ -5419,3 +5419,29 @@ The two hub enumeration failures persisted. Exit verified. Both
 archives replayed successfully. All 340 prior files were unchanged.
 Offline checks passed for 445 files and 829 clusters. The service
 cleared the used ticket and verified Ubuntu default and recovery.
+
+#### Same binaries, enabled at first guarded access
+
+Release `9468498e9bef8595` at 15d0df1c6 matched only
+`session-000662f049e79498-00`. The kernel, ramdisk and EFI binaries
+matched the disabled entry above. At 2,293,194 and 2,325,727 µs and
+both intermediate census passes, BCS showed start 0x03eef000 and
+control 0xf001. The other six words matched the disabled run.
+Both SMI deltas were zero, both parsers idle and pending mask zero.
+All non-BCS engine rows, context rows, 20 EFI lines, normalized EFI
+trace and retained codec response matched the disabled run.
+
+The difference was present by first checked access before traffic
+sampling. The 32,533 µs observation window showed no transition.
+These samples cannot identify the writer or distinguish pre-existing
+state from effects of first GT wake. Keep the enabled-engine veto.
+Investigate earlier handoff evidence or a separately guarded idle
+blitter handback before attempting this comparison on enabled entry.
+
+The guard refused before any coordinated rounds, VCS1 stores or PCH
+command stores. No residency comparison is available. Timers were
+restored, APs retired and all 15 mappings released. The two hub
+enumeration failures persisted. Exit verified, both archives replayed
+the refusal and all 342 prior files matched. Offline checks passed for
+447 files and 832 clusters. Cleared the used ticket and verified
+Ubuntu default and recovery.
