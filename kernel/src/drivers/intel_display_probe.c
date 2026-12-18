@@ -36,6 +36,9 @@ struct adapter {
     const struct pci_device *gpu,*pch;
     uint64_t cr3,physical[INTEL_CAPTURE_PAGES];
     bool owned[INTEL_CAPTURE_PAGES];
+#ifdef SRVROS_PRO121_UPLOAD
+    bool desktop_upload;
+#endif
 };
 static bool no_ram_alias(uint64_t base) {
     const struct limine_memmap_response *m=memmap_request.response;
@@ -73,21 +76,7 @@ static bool identity(void *opaque,struct intel_capture_identity *id) {
     id->mmio_safe=no_ram_alias(base);
     return true;
 }
-static bool map_page(void *opaque,unsigned i,uint64_t physical) {
-    struct adapter *a=opaque;uint64_t old;
-    if(!intel_boot_check(INTEL_BOOT_OBSERVER,a->gpu) || i>=INTEL_CAPTURE_PAGES || a->owned[i] || vmm_current_address_space()!=a->cr3 ||
-       vmm_virt_to_phys_in_space(a->cr3,CAPTURE_VA+4096*i,&old)) return false;
-    if(!vmm_map_page_in_space(a->cr3,CAPTURE_VA+4096*i,physical,
-                             VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE)) return false;
-    a->physical[i]=physical;a->owned[i]=true;return true;
-}
-static bool unmap_page(void *opaque,unsigned i) {
-    struct adapter *a=opaque;uint64_t physical;
-    if(i>=INTEL_CAPTURE_PAGES || !a->owned[i] ||
-       !vmm_virt_to_phys_in_space(a->cr3,CAPTURE_VA+4096*i,&physical) || physical!=a->physical[i]) return false;
-    if(!vmm_unmap_page_in_space(a->cr3,CAPTURE_VA+4096*i,&physical) || physical!=a->physical[i]) return false;
-    a->owned[i]=false;return true;
-}
+#include "intel_capture_pages.inc"
 static bool read_word(void *opaque,uint32_t off,uint32_t *value) {
     struct adapter *a=opaque;
     if(!intel_boot_check(INTEL_BOOT_OBSERVER,a->gpu) || !value || !intel_capture_offset_allowed(off) || vmm_current_address_space()!=a->cr3) return false;
@@ -96,7 +85,7 @@ static bool read_word(void *opaque,uint32_t off,uint32_t *value) {
 #ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
             return intel_display_test_read(off,value);
 #else
-            *value=*(volatile const uint32_t *)(CAPTURE_VA+4096*i+(off&4095));return true;
+            *value=*(volatile const uint32_t *)(capture_page_va(a,i)+(off&4095));return true;
 #endif
         }
     return false;

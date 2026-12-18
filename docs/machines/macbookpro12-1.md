@@ -3437,3 +3437,34 @@ firmware match and MMIO safety. Indices 9–12 are BAR0–3. Mode fields
 are register offsets. Map and leaf fields are capture page indices.
 The host fixture checks skipped entry, refusal details and cleanup.
 This reporting change has not been booted.
+
+#### Desktop observer refusal identified · 2026-12-17
+
+Release `ce29ba93af68f552` from `848515ea6`, session
+`000662dd28d6bb72-00`, recorded `stage=before-map reason=map field=0
+value=0 clean=1`. Field zero is the power-well page. The zero value is
+a placeholder for mapping failure. No power register was read. The
+desktop completed all 24 timing batches but captured zero of 54 pairs.
+The verifier correctly rejected the upload trial. All 1999 boot samples
+were accepted separately.
+
+The early capture releases its temporary views before HDA starts.
+The Pro audio driver then mapped four pages at `0xffffc001f5000000`
+for BAR `0xc1814000` and reported a working codec before desktop entry.
+The observer reused that base and the existing-mapping check refused
+page zero. The production mapping helper reproduced this collision
+in the host fixture with the audio range present.
+
+Only the Pro desktop observer now selects a separate kernel virtual
+window 64 KiB above the early base. The power and pipe pages are at
+offsets 0x10000 and 0x15000 from that base. All map, read, leaf and
+cleanup paths use the same selector. Existing destinations still cause
+refusal. The host tests cover conflicts at either new slot, including
+cleanup of the first when the second is occupied. The shared probe test
+and 17 focused tests passed. The fix awaits native verification.
+
+The return showed the inherited blitter disabled and sealed, wake
+released, no retirement or mapping writes, shared translation off,
+stable peers, SSD pins held and both AHCI engines running. USB timing
+and Wi-Fi fencing remained unchanged. Recovery verified, one-shot
+entry empty. No rearm.

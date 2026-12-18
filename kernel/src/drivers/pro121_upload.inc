@@ -45,7 +45,7 @@ static bool upload_leaf(unsigned i) {
     uint64_t flags;
     __asm__ volatile("pushfq; popq %0; cli":"=r"(flags)::"memory");
 #endif
-    bool ok=vmm_kernel_mmio_page_matches(upload.a.cr3,CAPTURE_VA+4096*i,
+    bool ok=vmm_kernel_mmio_page_matches(upload.a.cr3,capture_page_va(&upload.a,i),
         upload.a.physical[i],39,false);
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
     if(flags&512)__asm__ volatile("sti":::"memory");
@@ -71,7 +71,7 @@ static bool upload_unmap(void) {
     for(int i=UP_PIPE;i>=0;i-=UP_PIPE) {
         uint64_t old;
         if(upload.a.owned[i] && (!upload_leaf(i) || !unmap_page(&upload.a,i) ||
-           vmm_virt_to_phys_in_space(upload.a.cr3,CAPTURE_VA+4096*i,&old)))clean=false;
+           vmm_virt_to_phys_in_space(upload.a.cr3,capture_page_va(&upload.a,i),&old)))clean=false;
     }
     return clean;
 }
@@ -82,6 +82,7 @@ void pro121_upload_open(void) {
         upload_refuse("boot",0,upload_boot_ok);
         return;
     }
+    a->desktop_upload=true;
     a->cr3=vmm_kernel_address_space();
     a->verify_pro121=laptop_pro121_identity;
     for(uint64_t i=0;i<pci_device_count();i++) {
