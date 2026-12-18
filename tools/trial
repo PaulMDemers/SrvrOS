@@ -616,7 +616,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                       observation_complete=False, scanout_ownership=False, physical_tearfree=False)
         if wake_trace or any(line.startswith("ap-wake:") for line in final):
             from hardware_ap_owner import air71_wake_trace
-            require(profile.startswith(boot.AIR_VCS1_C7S), "Wrong wake trace profile")
+            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
             def evidence(log):
                 return [line for line in log if line.startswith(("ap-", "air71-vcs1:"))]
             require(evidence(startup) == evidence(final), "Conflicting wake traces")
@@ -626,7 +626,7 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            c7s = profile.startswith(boot.AIR_VCS1_C7S)
+            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH))
             depth = c7s or profile.startswith(boot.AIR_VCS1_DEPTH)
             rtc = depth or profile.startswith(boot.AIR_VCS1_RTC)
             paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
@@ -659,6 +659,10 @@ def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency
                         from hardware_ap_owner import air71_latency_result
                         result["latency"] = c7s and air71_latency_result(final, cpu)
                         require(result["latency"], "Missing or inconsistent device latency snapshots")
+                    if profile.startswith(boot.AIR_VCS1_PCH):
+                        from air71_audio import pch_comparison
+                        require(result.get("latency") and result.get("wake_trace"), "Missing PCH prerequisites")
+                        result["pch_comparison"] = pch_comparison(final, cpu, result["latency"])
                     points = result["vcs1"]["samples"]
                     ticks = [points[2]["ticks"]]
                     for row in cpu:
@@ -760,7 +764,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))
@@ -849,10 +853,10 @@ def collect(run_dir, archive):
     complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
     if "intel_display" in report:
         complete = complete and report["intel_display"]["observation_complete"]
-    if "air71-audio:" in run.get("expected_receipts", []):
+    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith(boot.AIR_VCS1_PCH)):
         from air71_audio import audio_result
         try:
-            require(efi and run["profile"].startswith(boot.AIR_VCS1_C7S), "Wrong audio profile")
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong audio profile")
             report["air71_audio"] = audio_result(data)
         except ValueError as exc:
             report["air71_audio"] = dict(complete=False, error=str(exc))

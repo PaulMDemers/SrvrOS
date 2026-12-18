@@ -15,7 +15,7 @@ struct air_audio_point {
     uint32_t cap,ctrl,wake,irq,corb,rirb,position,streams,run,reset,interrupts;
 };
 
-static bool air_audio_guard(const struct pci_device *d,uint64_t root,bool mapped) {
+static bool air_audio_command_guard(const struct pci_device *d,uint64_t root,bool mapped,unsigned command) {
     struct x86_cache_snapshot cache;
     unsigned m,p,e;
     struct srv_audio_status audio={0};
@@ -28,11 +28,15 @@ static bool air_audio_guard(const struct pci_device *d,uint64_t root,bool mapped
         d && !d->bus && d->device==27 && !d->function &&
         pci_read_config32(d,0)==0x9ca08086 && pci_read_config32(d,8)==0x04030003 &&
         pci_read_config32(d,0x2c)==0x72708086 && pci_read_config32(d,16)==(AIR_PCH_PA|4) &&
-        !pci_read_config32(d,20) && pci_read_config16(d,4)==6 &&
+        !pci_read_config32(d,20) && pci_read_config16(d,4)==command &&
         pci_read_config8(d,0x50)==1 && pci_read_config16(d,0x54)==8 &&
         backing_range_reserved(AIR_PCH_PA,0x4000) && intel_cache_probe_context(&cache) &&
         x86_cache_page(&cache,AIR_PCH_PA,2,&m,&p,&e) && !m && !e &&
         (!mapped || vmm_kernel_mmio_page_matches(root,AIR_PCH_VA,AIR_PCH_PA,cache.cpu.physical_bits,false));
+}
+
+static bool air_audio_guard(const struct pci_device *d,uint64_t root,bool mapped) {
+    return air_audio_command_guard(d,root,mapped,6);
 }
 
 static uint32_t air_audio_read(unsigned off,unsigned width) {

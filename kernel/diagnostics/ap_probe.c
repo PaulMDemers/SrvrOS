@@ -358,7 +358,10 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_C7S
+#ifdef SRVROS_AIR71_PCH
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_C7S)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #elif defined(SRVROS_AIR71_DEPTH)
@@ -670,6 +673,13 @@ bool air_timer_early(const char *line,bool *passed) {
         if(get(&slots[i].state)!=2 || get(&slots[i].ack)!=AP_PROBE_STOP || get(&slots[i].fault))return false;
     }
 #ifdef SRVROS_AIR71_C7S
+#ifdef SRVROS_AIR71_PCH
+    extern bool air_pch_report(void);
+    if(!air_pch_report()) {
+        console_write("ap-step: 85 HALTED uncertain PCH command. Restart into Ubuntu.\n");
+        return false;
+    }
+#endif
     wake_report();
     extern bool air71_audio_audit(void);
     if(!admission.vm && !air71_audio_audit()) {

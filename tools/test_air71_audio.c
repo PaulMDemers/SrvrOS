@@ -14,20 +14,20 @@
 #define IHG_CLOSED 4
 static struct {struct {unsigned subsystem;} after;} result={{0x011a106b}};
 static struct {bool restored;unsigned audio;} wake_census={true,4};
-static struct {struct {struct {bool complete;} hda;} scope;} joint={{{true}}};
-static struct pci_device pch={.device=27},other={0};
+static struct {struct {struct {bool complete;} hda;unsigned state;} scope;struct mock_wake *wake;bool inspection;} joint={.scope.hda.complete=true};
+static struct pci_device mock_pch={.device=27},other={0};
 static _Alignas(4096) uint8_t mock_mmio[4096];
 static bool mapped;
-static unsigned mode,maps;
+static unsigned mode,maps,command=6;
 static uint64_t clock_us=9000000;
 bool intel_early_clients_ready(void){return mode!=1;}
 static bool hda_irq_off(void){return true;}
 static bool air71_wake_recipe(void){return true;}
 static bool backing_range_reserved(uint64_t pa,uint64_t size){return pa==0xc1614000 && size==16384;}
 uint64_t pci_device_count(void){return 26;}
-const struct pci_device *pci_device_at(uint64_t i){return i==7?&pch:&other;}
+const struct pci_device *pci_device_at(uint64_t i){return i==7?&mock_pch:&other;}
 uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){
-    assert(d==&pch);
+    assert(d==&mock_pch);
     switch(off){
     case 0:return 0x9ca08086;
     case 8:return 0x04030003;
@@ -38,10 +38,10 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){
     }
 }
 uint16_t pci_read_config16(const struct pci_device *d,uint8_t off){
-    assert(d==&pch && (off==4 || off==0x54));
-    return off==4?6:mode==3?11:8;
+    assert(d==&mock_pch && (off==4 || off==0x54));
+    return off==4?command:mode==3?11:8;
 }
-uint8_t pci_read_config8(const struct pci_device *d,uint8_t off){assert(d==&pch && off==0x50);return 1;}
+uint8_t pci_read_config8(const struct pci_device *d,uint8_t off){assert(d==&mock_pch && off==0x50);return 1;}
 void audio_status(struct srv_audio_status *s){s->state=mode==4?SRV_AUDIO_READY:0;}
 void audio_stream_snapshot(struct srv_pcm_status *s,uint64_t *owner){assert(!s);*owner=mode==5;}
 bool intel_cache_probe_context(struct x86_cache_snapshot *s){s->cpu.physical_bits=39;return mode!=6;}
@@ -73,6 +73,9 @@ void console_printf(const char *fmt,...){
     va_end(ap);
 }
 #include "../kernel/src/drivers/air71_audio.inc"
+#ifdef TEST_PCH
+#include "test_air71_pch.inc"
+#else
 int main(void){
     mock_mmio[1]=0x44;
     mock_mmio[8]=1;
@@ -87,3 +90,4 @@ int main(void){
         assert(maps==(mode==0 || mode>=7));
     }
 }
+#endif

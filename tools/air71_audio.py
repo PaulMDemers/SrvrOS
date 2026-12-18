@@ -70,3 +70,48 @@ def audio_result(data):
         last = summary["end"]
     return dict(complete=True, pch=audio, display=dict(quiet=True, power_state="D0",
                 commands=[6, 2, 2, 6], lease_released=True, d3_authorized=False))
+
+
+def pch_comparison(lines, cpu, latency):
+    """Join verified command intervals with C7s waits, excluding guard time."""
+    records = [line for line in lines if line.startswith("ap-pch:")]
+    if len(records) != 17 or len(cpu) != 32:
+        raise ValueError("Missing PCH brackets")
+    match = re.fullmatch(r"ap-pch: v=1 stage=24 rounds=16 stores=2 safe=1 complete=1 "
+                         r"us=(\d{1,6}),(\d{1,6}),(\d{1,6}),(\d{1,6})", records[0])
+    if not match:
+        raise ValueError("Incomplete PCH inhibit or restoration")
+    begin, disable, restore, end = map(int, match.groups())
+    points = latency["points"]
+    if not (points[1]["us"][1] <= begin < disable < restore < end <= points[2]["us"][0]
+            and restore-disable <= 150000 and end-begin <= 240000):
+        raise ValueError("PCH controls outside phase")
+    for point in points:
+        devices = [d for d in point["devices"] if d["bdf"] == 216]
+        if len(devices) != 1 or devices[0]["power_state"] or not devices[0]["bus_master"]:
+            raise ValueError("PCH baseline or restored command changed")
+    last = begin
+    brackets = []
+    for n, line in enumerate(records[1:], 9):
+        row = cpu[n-1]
+        command = 2 if 13 <= n <= 20 else 6
+        m = re.fullmatch(rf"ap-pch: n={n} command={command} us=(\d{{1,6}}),(\d{{1,6}})", line)
+        if not m or row["round"] != n or row["hint"] != 0x32:
+            raise ValueError("Wrong PCH command or C7s round")
+        a, b = map(int, m.groups())
+        r = row["rc6"]
+        if not (last <= a <= r["us"][0] < r["us"][3]+r["burst"][-1][0] <= b <= end and b-a <= 16000):
+            raise ValueError("PCH command does not bracket idle")
+        low, high = ((begin, disable) if n <= 12 else
+                     (disable, restore) if n <= 20 else (restore, end))
+        if not low <= a < b <= high:
+            raise ValueError("PCH command overlaps transition")
+        brackets.append(dict(round=n, command=command, us=[a, b]))
+        last = b
+    phases = {}
+    for label, group in (("enabled", cpu[8:12]), ("inhibited", cpu[12:20]), ("restored", cpu[20:24])):
+        sums = {k: sum(row[k] for row in group) for k in ("tsc", "tsc2", "c7_0", "c7_2", "p2", "p3", "p6", "p7")}
+        percent = {k: round(100*sums[k]/sums["tsc2" if k == "c7_2" else "tsc"], 4)
+                   for k in ("c7_0", "c7_2", "p2", "p3", "p6", "p7")}
+        phases[label] = dict(rounds=len(group), totals=sums, percent=percent)
+    return dict(brackets=brackets, inhibited_us=restore-disable, phases=phases, restored=True)

@@ -187,6 +187,11 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
 static unsigned failed_round;
 static uint64_t release_tsc[AP_PROBE_ROUNDS];
 #endif
+#ifdef SRVROS_AIR71_PCH
+extern bool air_pch_before(unsigned,uint64_t);
+extern bool air_pch_after(unsigned);
+extern bool air_pch_close(void);
+#endif
 static bool allidle_waits(unsigned peer,unsigned *delivered) {
     coord_config=admission.vm?0:read64(0xe2);
     coord_mode=admission.vm?2:1;
@@ -198,6 +203,10 @@ static bool allidle_waits(unsigned peer,unsigned *delivered) {
 #ifdef SRVROS_AIR71_C7S
         if(seq==1 && !latency_snapshot()){ok=false;break;}
 #endif
+#ifdef SRVROS_AIR71_PCH
+        if(seq>=9 && seq<=24 && (admission.vm || !rtc_enabled() || !jt_quiet() ||
+           allidle_rtc_irqs!=2 || !air_pch_before(seq,backstop.last))){ok=false;break;}
+#endif
         if(!rc6_round(seq,peer,delivered)) {
 #ifdef SRVROS_AIR71_C7S
             failed_round=seq;
@@ -205,12 +214,19 @@ static bool allidle_waits(unsigned peer,unsigned *delivered) {
             ok=false;break;
         }
 #ifdef SRVROS_AIR71_C7S
+#ifdef SRVROS_AIR71_PCH
+        if(seq>=9 && seq<=24 && !air_pch_after(seq)){ok=false;break;}
+        if(seq==24 && !air_pch_close()){ok=false;break;}
+#endif
         if((seq==8 || seq==24 || seq==32) && !latency_snapshot()){ok=false;break;}
 #endif
 #else
         if(!allidle_round(seq,peer,delivered)) {ok=false;break;}
 #endif
     }
+#ifdef SRVROS_AIR71_PCH
+    if(!ok)(void)air_pch_close(); /* before VCS1 and timer handback */
+#endif
     coord_mode=0; /* Retire with the ordinary AP ownership receipt. */
     return ok;
 }

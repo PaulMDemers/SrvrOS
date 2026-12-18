@@ -5158,3 +5158,31 @@ and four restored C7s requests inside the same coordinated 32 rounds.
 Require early CPU exclusion, no audio client, exact quiet HDA controls
 and verified rollback. No D-state or codec changes. Keep the existing
 display lease, VCS1 transaction, SMI checks and RTC backstop.
+
+The v10 `--intel-gt-vcs1-pch-air71` diagnostic is limited to the
+onboard HDA function 00:1b.0. Before driver startup the BSP owns the
+sole kernel root with IRQs masked. The other processors only exchange
+static mailbox commands. Require the active display exclusion, no PCM
+owner, disabled SrvrOS audio, the exact PCI identity, subsystem,
+BAR and PMCSR, a read-only uncached mapping and unchanged SMI count.
+This assumes cooperative EFI. It cannot exclude arbitrary firmware.
+
+Require GCAP 0x4401, GCTL 1, all eight streams stopped and no reset,
+interrupt, wake or DMA enables. Check twice at entry and around each
+wait. Use only 16-bit PCI Command stores, 6 to 2 before wait 13 and
+2 to 6 after wait 20, with immediate readback. Keep the controller in
+D0. Reconcile the command on an interrupted wait before GPU handback.
+If ownership or quiescence is lost, never blindly re-enable DMA.
+An uncertain command or mapping halts before ordinary device startup.
+
+Require matching ap-pch records in both logs, bracket each RC6 and CPU
+interval and check the four phase snapshots. Sum package C2/C3/C6/C7
+deltas against TSC separately for rounds 9–12, 13–20 and 21–24. Do
+not attribute a difference to D3. No D-state transition is tested.
+
+493 focused tests passed. Host cases cover interruption in each of the
+16 waits, busy streams, active DMA, lost writes, SMI changes and failed
+teardown. The synthetic collector rejected the Ubuntu D3 snapshot and
+accepted the previous native D0 fields. The VM checks exercise refusal
+and return paths only. Keep AC and workspace USB connected, lid open.
+Allow automatic return. Photograph a halt and restart into Ubuntu.
