@@ -1463,6 +1463,113 @@ static void test_initial_blit_wait(void) {
     puts("initial-blit: PASS nested release, reacquisition and delayed dispatch after timeout");
 }
 
+/* Release 503544a281b369ad. Preserve the observed acquisition order, not
+ * the old wall clock: parking the desktop removes the 4.48 ms copy.
+ * Threads 0/1 are the desktop and opener. The remaining slots are competing
+ * continuations, each with one fully unwound handoff after its batch. */
+enum { STARTUP_SCOPES=18 };
+static unsigned startup_batches, startup_taken, startup_turns;
+static bool startup_single_syscall;
+static void startup_competition(struct scheduler_context *old,struct scheduler_context *next) {
+    unsigned slot=current_thread;
+    assert(next==&threads[slot].context && old!=next && !fixture_irq_flags);
+    switching=false;
+    if(!slot) {
+        assert(!io_depth && !io_waiters.waiters && !threads[0].io_gate_waiting);
+        assert(io_gate_cursor==0 && !threads[0].io_user_safe);
+        return;
+    }
+    if(slot==1) {
+        assert(threads[0].blocked_queue==&io_waiters && io_waiters.waiters==1);
+        assert(threads[0].io_gate_waiting && io_gate_pending==1);
+        for(unsigned i=2;i<2+startup_batches;i++) {
+            threads[i]=(struct thread){.identity=100+i,.state=THREAD_READY,
+                .user_context=(void *)(uintptr_t)(100+i)};
+            assert(!io_thread_allowed(i) && threads[i].io_gate_waiting);
+        }
+        for(unsigned level=6;level;level--) {
+            assert(io_owner==1 && io_depth==level && threads[0].state==THREAD_BLOCKED);
+            scheduler_io_end();
+        }
+        assert(!io_waiters.waiters && threads[0].state==THREAD_READY);
+    } else {
+        assert(slot<2+startup_batches && !io_depth && io_gate_cursor==slot);
+        assert(!threads[slot].io_gate_waiting && threads[0].io_gate_waiting);
+        startup_turns++;
+        /* First three scopes were PATH_CONTEXT, nested OPEN_MODE and
+         * DIRECTORY. Only outer counts are available for the last 15. */
+        unsigned count=1;
+        if(startup_batches==4 && startup_turns==4)count=15;
+        /* Stress case only: an uninterrupted batch without any user return. */
+        if(startup_batches==1 && !startup_single_syscall)count=STARTUP_SCOPES;
+        while(count--) {
+            assert(startup_taken<STARTUP_SCOPES);
+            assert(scheduler_io_begin() && !io_thread_allowed(0));
+            if(startup_taken==1) {
+                assert(scheduler_io_begin() && io_depth==2);
+                scheduler_io_end();
+                assert(io_depth==1 && !io_thread_allowed(0));
+            }
+            scheduler_io_end();
+            startup_taken++;
+            scheduler_io_handoff();
+            assert(current_thread==slot && threads[0].io_gate_waiting);
+            assert(!io_depth && threads[0].state==THREAD_READY);
+        }
+    }
+    /* No handoff inside the unfinished syscall, even with a free gate. */
+    scheduler_io_handoff();
+    assert(current_thread==slot && threads[0].io_gate_waiting);
+    scheduler_io_set_user_safe(true);
+    scheduler_io_handoff();
+    /* Nested fixture switches unwind only after the desktop wins. */
+    assert(current_thread==0);
+}
+
+static void test_startup_competition(void) {
+    /* Vary the number of ready peers and how much work they can do
+     * before a handoff. The trace did not record the pending queue. */
+    const struct { unsigned peers; bool single_syscall; } cases[]={
+        {0,false},{1,true},{1,false},{4,false},{STARTUP_SCOPES,false}
+    };
+    initialized=io_services_enabled=reference=true;
+    for(unsigned b=0;b<sizeof(cases)/sizeof(cases[0]);b++) {
+        startup_batches=cases[b].peers;
+        startup_single_syscall=cases[b].single_syscall;
+        for(unsigned ahead=0;ahead<=startup_batches;ahead++) {
+            memset(threads,0,sizeof(threads));
+            assert(!io_depth && !io_gate_pending && !io_waiters.waiters);
+            startup_taken=startup_turns=0;
+            current_thread=1;io_gate_cursor=1+startup_batches-ahead;
+            threads[1]=(struct thread){.identity=101,.state=THREAD_RUNNING,
+                .user_context=(void *)101,.io_syscall=SYS_OPEN_MODE};
+            for(unsigned i=0;i<6;i++)assert(scheduler_io_begin());
+            threads[1].state=THREAD_READY;
+            current_thread=0;
+            threads[0]=(struct thread){.identity=100,.state=THREAD_RUNNING,
+                .user_context=(void *)100,.io_user_safe=true,.io_syscall=SYS_GFX_BLIT_RECT};
+            assert(io_thread_allowed(0) && scheduler_io_busy());
+            scheduler_io_set_user_safe(false);
+            extra_context_switch=startup_competition;
+            scheduler_io_wait();
+            extra_context_switch=NULL;
+            assert(startup_turns==ahead && io_gate_pending==startup_batches-ahead);
+            unsigned expected=ahead;
+            if(ahead && ahead==startup_batches && !startup_single_syscall)expected=STARTUP_SCOPES;
+            assert(startup_taken==expected);
+            assert(!fixture_irq_flags && !threads[0].blocked_queue);
+            scheduler_io_set_user_safe(true);
+            assert(scheduler_io_begin() && io_depth==1 && io_owner==0);
+            scheduler_io_end();
+            assert(io_gate_pending==startup_batches-ahead && !threads[0].io_gate_waiting);
+            for(unsigned i=2;i<2+startup_batches;i++)io_gate_leave(&threads[i]);
+            assert(!io_gate_pending);
+        }
+    }
+    memset(threads,0,sizeof(threads));initialized=io_services_enabled=false;
+    puts("startup-competition: PASS 29 cursor/batch cases, six levels, 0 to 18 intervening acquisitions");
+}
+
 static void test_capture_gate_observation(void) {
     memset(threads,0,sizeof(threads));initialized=io_services_enabled=true;switching=false;
     current_thread=0;io_depth=io_gate_pending=0;clock_us=100;reference=true;
@@ -1591,6 +1698,7 @@ static void test_launch_gate_trace(void) {
 
 int main(void) {
     test_initial_blit_wait();
+    test_startup_competition();
     test_capture_gate_observation();
     test_binding_contract();
     test_user_entry_observation();

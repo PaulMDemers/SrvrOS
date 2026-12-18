@@ -4095,3 +4095,37 @@ yielded. This confirms the ownership conflict on this boot. Neither the
 53 us tail nor the 1.01 ms selection interval predicts a parked wait.
 Test the sequence with a registered waiter and competing acquisitions
 before trying a one-shot startup wait. No native policy changed.
+
+### Registered startup waiter simulation (18 December 2026)
+
+The host scheduler fixture parks the desktop through `scheduler_io_wait`
+at depth six, before reading a blit request. The final release wakes it.
+Other READY continuations acquire their gate requests through the scheduler's
+ordinary exclusion check. The fixture drives the actual acquisition, release,
+round-robin handoff and selection code, with simulated context switches.
+It checks that the desktop takes a fresh scope with interrupts masked and
+that outstanding peer requests survive. Run `make test-io-scheduler`.
+
+The native trace identifies the first three scopes and counts fifteen more.
+It does not identify competing threads, their pending requests or the cursor.
+The 29 cases vary the desktop's place in the rotation and work per peer.
+The second acquisition includes the observed nested open. Each case ends at
+desktop admission, so work after that point is outside the replay.
+
+| Competing work before an eligible handoff | Cases | Outer acquisitions before desktop admission |
+| --- | ---: | --- |
+| No pending peer | 1 | 0 |
+| One peer returning after PATH_CONTEXT | 2 | 0 or 1 |
+| One uninterrupted batch (stress case) | 2 | 0 or 18 |
+| Four peers handling 1, 1, 1 and 15 scopes | 5 | 0, 1, 2, 3 or 18 |
+| Eighteen peers handling one scope each | 19 | 0 through 18 |
+
+Registration preserves a turn across competing scopes. A release alone
+does not dispatch the waiter. In particular SYS_OPEN_MODE and SYS_PATH_CONTEXT
+normally reach the handoff on user return, while a validated directory
+metadata attempt can take a different route. The uninterrupted batch tests
+missing handoff opportunities and does not reconstruct those syscall returns.
+These are possible orderings, not frequencies or a bound on wait time.
+The original 1,010 us gap includes scheduling decisions with no registered
+desktop waiter. Measure actual handoff opportunities and pending contenders
+on the Pro before deciding whether to enable a startup wait.
