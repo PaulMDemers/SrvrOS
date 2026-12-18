@@ -2044,6 +2044,42 @@ display checks, tree drain, display handback and GGTT cleanup. Exercise
 the desktop in both VM cases and inject client and latch failures in
 the host harness. No companion changes or ordinary startup changes.
 
+### Interactive Retina desktop · December 18
+
+The private `SRVROS_PRO112_INTERACTIVE=1` build requires the dedicated
+Retina recipe, exact `srvros.pro112-interactive=once` token and native
+hardware gates. Ordinary boot and the timed apps image are unchanged.
+Use `make test-pro112-interactive`, build `build/pro112-interactive/srvros.elf`
+and `build/initramfs.tar`, then run `tools/trial qualify retina` with
+the flag and the unit's workspace UUID. Keep the established preflight,
+one-shot GRUB and return checks. Use `tools/pro112_wake.py` on the saved
+session. No native acceptance from VM evidence.
+
+The desktop opens Text, uses a volatile RAM home and accepts ordinary
+launcher and menu requests. Command-Space opens the launcher. Exercise
+Help, app switching, dragging, resizing and scrolling. Avoid valuable
+documents. Use Return to console to end the session (Ctrl-Alt-Escape
+requests the same close). Keep AC, the workspace USB and the internal
+panel connected. No suspend, external output or persistent login is
+qualified here. Photograph a halt and power off without retrying.
+
+The GT stays awake during the session. A 68-second progress budget
+renews only after a confirmed live flip with cleanup margin remaining.
+This guards display operations, not a hung CPU. A 500 ms idle heartbeat
+keeps the lease checked. Each publication retains route, coverage and
+latch checks. Fixed storage records initial and recent plane state and
+a histogram of latch waits. There is no timed user exit. Client teardown
+attempts handback before restoring mappings. Uncertain hardware state
+halts with buffers retained. The pre-init session returns to Ubuntu
+after log collection. Files in the RAM home disappear on restart.
+
+Release `2004fa9dd75901d3` at `8fa026137` passed VM qualification
+retina-i_dm1_u1 with and without the workspace. Each case recorded
+24 reused moves, a drop, Help launched through the app launcher,
+four focus switches and a menu exit with both children reaped. The
+host simulation covered 4,500 submissions, client exit, frame refusal,
+deadline pressure and uncertain hardware failures.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
