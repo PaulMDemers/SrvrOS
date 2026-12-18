@@ -4537,3 +4537,29 @@ a failed round. This is a core measurement only. Keep GPU experiments,
 package policy and Home unchanged. Use a separate returning image for
 6ADA-85BB with visible progress, recorded per-round counters, strict
 collection and VM rehearsal. Base origin/main 63604478e, pins unchanged.
+
+### Repeated guarded core C3 trial passed
+
+Release `f82b48fcea3ad191` from `f2b5169ce`, session
+`session-000662de91ee8155-00`, reached checkpoint 90 PASS. All 32
+bounded waits had the private interrupt pending before the backup
+store. The guard completed at 15,998–15,999 µs. All 65 interrupts
+including the 33 preliminary checks were serviced, the timer was
+restored and all three peers retired without faults.
+
+| Core 0 sibling behavior | Rounds | Elapsed per wait | Core C3 ticks / TSC ticks | Residency |
+| --- | ---: | ---: | ---: | ---: |
+| APIC 1 in C1 mailbox loop | 1–16 | 10,001–10,002 µs | 0 / 255,987,016 | 0% |
+| Both threads requesting C3 | 17–32 | 10,009–10,011 µs | 255,709,328 / 256,216,424 | 99.8021% |
+
+Every paired round measured 99.79–99.81% core C3. The percentages
+cover the sampled waits only. APIC 2 stayed active as a backstop,
+so this run cannot establish package sleep or power savings. Before
+combining with GPU changes, validate coordinated waits on both cores
+on the same console path with a wake backstop independent of active
+processor polling.
+
+The exit snapshot verified and both evidence copies replayed identically.
+All 308 prior workspace files were unchanged. Offline inspection passed
+for 413 files and 781 clusters. The service cleared the used request
+and verified Ubuntu as default and the recovery release.
