@@ -18,6 +18,7 @@ static inline uint64_t tick_stamp(void) {
     __asm__ volatile("lfence; rdtsc; lfence":"=a"(lo),"=d"(hi)::"memory");
     return ((uint64_t)hi<<32)|lo;
 }
+#include "pro121_jitter.inc"
 static struct tick_anchor tick_anchor_read(void) {
     struct tick_anchor a;
     a.before=tick_stamp();
@@ -42,6 +43,7 @@ static void tick_record(uint64_t entry,uint64_t done) {
     tick_audit.samples[n]=(struct tick_pair){entry,done};
     tick_audit.last=tick;
     tick_audit.count=n+1;
+    jitter_save(n);
     /* One additional reference sample, outside the measured service. */
     if(n+1==TICK_MIDDLE)tick_audit.middle=tick_anchor_read();
 }
@@ -82,4 +84,5 @@ void pro121_tick_close(void) {
             tick_audit.samples[end-1].entry,low,high,sum,(uint64_t)peak,shortest,longest);
         i=end;
     }
+    jitter_report(count);
 }

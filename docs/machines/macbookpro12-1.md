@@ -3853,3 +3853,27 @@ Replay a collected session with
 Physical results are pending. The audit preserves periodic timer configuration
 and USB timing. It grants no GPU retirement, mapping, VT-d or wireless access
 and requires no SSD commands.
+
+The first physical timing run (049bae4b748869a9) recorded 1,541 ticks.
+Service peaked at 20.33 us. Entry intervals ranged from 8.151 to 12.256 ms.
+Both extremes were outside the worker windows. The two TSC estimates differed
+by 0.014 ppm around 2,700 MHz.
+
+### Tick interval context
+
+Replay the follow-up using
+`python3 tools/pro121_tick_edges.py --release RELEASE SESSION_DIRECTORY`.
+The diagnostic keeps per-tick context in fixed RAM and prints the eight
+shortest and eight longest intervals after capture. Each row includes the
+following interval, interrupted privilege, counts of syscall and other
+non-timer entries, last entry and last completed dispatch without intervening
+entries. Dispatch envelopes can include time with interrupts enabled. A
+suspended handler that resumes after another entry loses its completion tag.
+
+The longest sampled masked section per interval comes from console, heap,
+serial, physical allocator or a framebuffer blit chunk. Nested site counts
+can overlap. IF must be clear at both hooks and no new dispatch may intervene.
+This is partial coverage. The hooks cannot exclude internal changes to IF,
+firmware pauses or measurement overhead. Nominal overlap uses the previous
+entry plus 10 ms, not the hardware expiration time. It cannot prove causation.
+The native follow-up is pending. Normal images omit the instrumentation.

@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_JITTER
+#include "pro121_jitter.h"
+#endif
 #include <srvros/filesystem.h>
 #include <srvros/ram_copy.h>
 #include <srvros/sync_timing.h>
@@ -2892,7 +2895,13 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 #ifdef SRVROS_PRO121_UPLOAD
         if(!row)upload_token=pro121_upload_begin(x,y,width,height,scale);
 #endif
+#ifdef SRVROS_PRO121_JITTER
+        jitter_mask_begin(JITTER_BLIT);
+#endif
         ok = console_blit_rgb_scaled_for(pid, x, y + row * scale, width, rows, copy, width, scale);
+#ifdef SRVROS_PRO121_JITTER
+        jitter_mask_end(JITTER_BLIT);
+#endif
 #ifdef SRVROS_PRO121_UPLOAD
         if(ok && row+rows==height)pro121_upload_end(upload_token);
 #endif

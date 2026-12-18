@@ -32,6 +32,14 @@ int main(void) {
     for(unsigned n=0;n<1600;n++) {
         ticks++;
         uint64_t entry=(1+ticks*10000)*2700+(n==100?2700:0);
+        if(n==100) {
+            jitter.pending.calls=1;
+            jitter.pending.last=jitter.pending.completed=257+109;
+            jitter.pending.call_start=entry-30000;
+            jitter.pending.call_duration=29000;
+            jitter_span(0,entry-4000,entry-2000);
+            jitter_span(JITTER_BLIT,entry-6000,entry-1500);
+        }
         tick_record(entry,entry+(n==100?54000:27000));
     }
     pro121_tick_close();

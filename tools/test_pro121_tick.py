@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 
+from pro121_tick_edges import correlate
 from pro121_tick import audit, decode
 from test_pro121_timer import example
 
@@ -20,12 +21,35 @@ class TickTest(unittest.TestCase):
             lines[i+1] = f'pro121-ref: {i} {pm*2700-27} {pm} {pm*2700+27}'
         cls.trace = '\n'.join(lines)
 
-    def test_report(self):
+    def workload(self):
         worker, _ = example()
         marker = 'pro121-cycle: desktop_returned='
         text = ('clock: reference=acpi-pm port=608\n'
                 'lapic: timer vector=32 initial_count=500 calibrated=yes target=100Hz\n'
                 + worker.replace(marker, self.trace+'\n'+marker))
+        return text
+
+    def test_jitter(self):
+        text = self.workload()
+        result = correlate(text)
+        self.assertEqual(result['shortest'][0]['index'], 101)
+        peak = result['longest'][0]
+        self.assertEqual(peak['index'], 100)
+        self.assertEqual(peak['last_complete'], 'SYS_GFX_BLIT_RECT')
+        self.assertEqual(peak['longest_site'], 'blit')
+        self.assertEqual(peak['spans'], 2)
+        self.assertTrue(peak['covers_nominal'])
+        self.assertEqual(peak['offset_us'], 1)
+        self.assertEqual(peak['next_gap_us'], 9999)
+        self.assertFalse(result['causal_attribution'])
+        edge = next(s for s in text.splitlines() if s.startswith('pro121-edge: 1 100 '))
+        for bad in ('', edge+'\n'+edge, edge.replace(' 100 ', ' 99 '),
+                    edge.rsplit(' ', 1)[0]+' 90000', edge.replace(' 2 6 ', ' 2 3 ')):
+            with self.assertRaises(ValueError):
+                correlate(text.replace(edge, bad))
+
+    def test_report(self):
+        text = self.workload()
         result = audit(text)
         self.assertEqual(result['tsc']['mhz'], 2700)
         self.assertEqual(result['segment_difference_ppm'], 0)
@@ -38,7 +62,7 @@ class TickTest(unittest.TestCase):
             audit(text.replace('acpi-pm', 'pit'))
 
     def test_reject(self):
-        lines = self.trace.splitlines()
+        lines = [s for s in self.trace.splitlines() if not s.startswith(('pro121-jitter:', 'pro121-edge:'))]
         for bad in (lines[:-1], lines+[lines[-1]], lines[:4]+lines[5:],
                     [lines[0].replace('overflow=0', 'overflow=1')]+lines[1:],
                     lines[:2]+['pro121-ref: 1 100 1 200']+lines[3:],
