@@ -59,6 +59,17 @@ static bool vcs1_pair(struct wake_adapter *a,unsigned first)
     return air_rc6_sample(a,first,0,wake_guard) && air_joint_window(first/2-1,windows[first/2-1]) &&
            air_rc6_sample(a,first+1,0,wake_guard);
 }
+#elif defined(SRVROS_AIR71_VCS1_RTC)
+extern bool air_vcs1_ready(void);
+extern bool air_vcs1_waits(uint64_t);
+static bool vcs1_pair(struct wake_adapter *a,unsigned first)
+{
+    if(first!=4)return air_rc6_pair(a,first);
+    /* The graphics owner retains the read-only RC6 page across the waits.
+     * No second mapping or forcewake inside the CPU interval. */
+    return wake_pages[2]==0x138000 && air_rc6_sample(a,4,0,wake_guard) &&
+           air_vcs1_waits(WAKE_VA+8192) && air_rc6_sample(a,5,0,wake_guard);
+}
 #else
 #define vcs1_pair air_rc6_pair
 #endif
@@ -81,6 +92,9 @@ static bool vcs1_run(struct wake_adapter *a,struct intel_gt_access *g,
     }
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
     if (bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi) match=false;
+#endif
+#ifdef SRVROS_AIR71_VCS1_RTC
+    if(!air_vcs1_ready())match=false;
 #endif
     if (!match) return vcs1_close(g);
     if (!vcs1_owner(a,g)) goto retained;

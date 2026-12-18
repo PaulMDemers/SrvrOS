@@ -143,8 +143,39 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
     return v->pass;
 }
 
-#ifdef SRVROS_AIR71_RC6_IDLE
+#if defined(SRVROS_AIR71_RC6_IDLE) || defined(SRVROS_AIR71_VCS1_RTC)
 #include "air71_rc6_idle.inc"
+#endif
+static bool allidle_waits(unsigned peer,unsigned *delivered) {
+    coord_config=admission.vm?0:read64(0xe2);
+    coord_mode=admission.vm?2:1;
+    bool ok=true;
+    for(unsigned seq=1;seq<=AP_PROBE_ROUNDS;seq++) {
+        if(seq==1)checkpoint("62 All four threads, waits 1-16");
+        if(seq==17)checkpoint("63 All four threads, waits 17-32");
+#if defined(SRVROS_AIR71_RC6_IDLE) || defined(SRVROS_AIR71_VCS1_RTC)
+        if(!rc6_round(seq,peer,delivered)) {ok=false;break;}
+#else
+        if(!allidle_round(seq,peer,delivered)) {ok=false;break;}
+#endif
+    }
+    coord_mode=0; /* Retire with the ordinary AP ownership receipt. */
+    return ok;
+}
+#ifdef SRVROS_AIR71_VCS1_RTC
+static unsigned rtc_peer,*rtc_delivered;
+bool air_vcs1_ready(void) {
+    return rtc_delivered && *rtc_delivered==33 && !attempted && !rc6_page &&
+           backstop.owned && allidle_rtc_irqs==2 && joint_irqs==33 &&
+           timer_monotonic_us()-backstop.last<400000 && rtc_enabled() && jt_quiet();
+}
+bool air_vcs1_waits(uint64_t page) {
+    if(!page || !air_vcs1_ready())return false;
+    rc6_page=page;
+    bool ok=allidle_waits(rtc_peer,rtc_delivered);
+    rc6_page=0;
+    return ok;
+}
 #endif
 static bool allidle_run(unsigned *delivered) {
     checkpoint("61 Checking two independent RTC interrupts");
@@ -154,19 +185,17 @@ static bool allidle_run(unsigned *delivered) {
         if(!admission.vm && !get(&slots[i].c3_cap))return false;
     }
     if(peer==count || !air_mwait_caps() || !rtc_begin())return false;
-    coord_config=admission.vm?0:read64(0xe2);
-    coord_mode=admission.vm?2:1;
-    bool ok=true;
-    for(unsigned seq=1;seq<=AP_PROBE_ROUNDS;seq++) {
-        if(seq==1)checkpoint("62 All four threads, waits 1-16");
-        if(seq==17)checkpoint("63 All four threads, waits 17-32");
-#ifdef SRVROS_AIR71_RC6_IDLE
-        if(!rc6_round(seq,peer,delivered)) {ok=false;break;}
+#ifdef SRVROS_AIR71_VCS1_RTC
+    /* Establish the independent wake path before asking for any GT write.
+     * Only the temporary, forcewake-released interval may enter MWAIT. */
+    extern bool air_vcs1_capture(void);
+    rtc_peer=peer;
+    rtc_delivered=delivered;
+    bool ok=air_vcs1_capture();
+    rtc_delivered=NULL;
 #else
-        if(!allidle_round(seq,peer,delivered)) {ok=false;break;}
+    bool ok=allidle_waits(peer,delivered);
 #endif
-    }
-    coord_mode=0; /* Retire with the ordinary AP ownership receipt. */
     if(!ok)return false;
     checkpoint("64 Verifying final RTC interrupt");
     return coord_rounds==32 && !coord_fault && rtc_edge(&backstop.post) &&

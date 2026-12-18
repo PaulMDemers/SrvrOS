@@ -751,6 +751,12 @@ static void idle_config_read(struct wake_adapter *a, const struct intel_gt_acces
 #ifdef SRVROS_AIR71_VCS1
 #include "intel_air71_vcs1.inc"
 #endif
+#ifdef SRVROS_AIR71_VCS1_RTC
+bool intel_vcs1_rtc_complete(void) {
+    return wake_census.complete && wake_census.restored && vcs1.complete &&
+           vcs1.original==64 && vcs1.restored==64;
+}
+#endif
 static void wake_census_report(void)
 {
 #ifdef AIR71_IDLE_CENSUS

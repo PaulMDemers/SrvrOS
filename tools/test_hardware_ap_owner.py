@@ -101,6 +101,10 @@ class APTests(unittest.TestCase):
             a = n*11000
             s += f"ap-rc6: n={n} us={a-2},{a-1},{a+10000},{a+10001} status=0,0 ticks=4,4\n"
         self.assertEqual(air71_rc6_result(s)["rc6"]["ticks"], 0)
+        changed = s.replace("v=1 vcs1=64 stores=0 bound=1 released=1", "v=2 vcs1=10 borrowed=1")
+        self.assertIsNone(air71_rc6_result(changed))
+        self.assertIsNone(air71_rc6_result(s, temporary=True))
+        self.assertEqual(air71_rc6_result(changed, temporary=True)["rc6"]["vcs1"], 10)
         wrap = s.replace("ticks=4,4", "ticks=4294967294,4", 1)
         self.assertEqual(air71_rc6_result(wrap)["rc6"]["ticks"], 6)
         for a, b in (("stores=0","stores=1"), ("released=1","released=0"), ("vcs1=64","vcs1=10"),

@@ -173,12 +173,13 @@ def _allidle(lines, vm):
                 totals=totals, percent=percent, rows=rows)
 
 
-def air71_rc6_result(text):
+def air71_rc6_result(text, *, temporary=False):
     """Pair cold GT brackets with the CPU timeline relative to RTC edge two."""
     timer = air71_timer_result(text, allidle=True)
     lines = [s for s in text.splitlines() if s.startswith("ap-rc6:")]
-    if not timer or len(lines) != 33 or lines[0] != (
-            "ap-rc6: v=1 vcs1=64 stores=0 bound=1 released=1 rounds=32"):
+    expected = ("ap-rc6: v=2 vcs1=10 borrowed=1 rounds=32" if temporary else
+                "ap-rc6: v=1 vcs1=64 stores=0 bound=1 released=1 rounds=32")
+    if not timer or len(lines) != 33 or lines[0] != expected:
         return None
     us = r"(0|[1-9][0-9]{0,5})"
     word = r"(0|[1-9][0-9]{0,9})"
@@ -206,6 +207,6 @@ def air71_rc6_result(text):
         cpu["rc6"] = dict(us=[a,b,c,d], status=[s,t], ticks=[start,end], delta_ticks=delta)
         total += delta
         span += d-a
-    timer["rc6"] = dict(vcs1=64, stores=0, ticks=total, nominal_ns=total*1280,
+    timer["rc6"] = dict(vcs1=10 if temporary else 64, stores=2 if temporary else 0, ticks=total, nominal_ns=total*1280,
                         outer_us=span, percent_of_outer=round(total * 128 / span, 4))
     return timer

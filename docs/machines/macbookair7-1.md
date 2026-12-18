@@ -4663,3 +4663,24 @@ EFI diagnostic, its installer profile, collector and tests. Keep the
 same four-thread, 32-round RTC-backed brackets at temporary MAX_IDLE
 10. Require inherited 64 and verify rollback before releasing graphics.
 No change to ordinary Home or CPU policy.
+
+The v7 observer (`--intel-gt-vcs1-rtc-air71`) runs mailbox checks, 33
+private timer deliveries and two RTC edges before GPU observation. The
+existing disabled-engine, display, audio, SMI and policy checks still
+apply. An enabled blitter refuses the comparison. Only a verified RTC
+context less than 400 ms past edge two admits the store and waits.
+
+The original VCS1 transaction retains its display/audio exclusion and
+loans its read-only RC6 page during the middle, forcewake-released pair.
+No graphics mapping is added during the waits. Each of 32 rounds keeps
+its own RC6 and CPU brackets. The outer pair also measures gaps. Compare
+the per-round totals with the v6 baseline, remembering that v6 measured
+after graphics handback. The short before and restored pairs do not
+measure CPU residency. An interrupted wait still goes through guarded
+rollback. Unsafe handback blocks device startup. Require original 64,
+applied and persisted 10, restored 64, two stores, three closed leases,
+the third RTC edge and full CPU retirement.
+
+Early steps stay in RAM until graphics handback. Expect a brief dark
+screen before the result and USB progress. A refusal or missing receipt
+is not a successful comparison. Q35 checks the refusal and return paths.

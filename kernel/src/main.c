@@ -986,6 +986,14 @@ static void boot_virtio_gpu_probe(void) {
 
 #ifdef SRVROS_INTEL_GT_EARLY
 #include "drivers/intel_gt_early.inc"
+#ifdef SRVROS_AIR71_VCS1_RTC
+/* Enter only from the verified RTC interval. Normal device startup stays
+ * blocked until graphics, RTC, local timer and AP ownership all return. */
+bool air_vcs1_capture(void) {
+    extern bool intel_vcs1_rtc_complete(void);
+    return early_takeover() && intel_vcs1_rtc_complete();
+}
+#endif
 #ifdef SRVROS_INTEL_GT_DESKTOP
 extern bool intel_air_desktop_reserve(void);
 extern bool intel_air_desktop_open(struct limine_framebuffer *);
@@ -2745,7 +2753,21 @@ void kmain(void) {
 #ifdef SRVROS_AIR71_JOINT_IDLE
     if (!lapic_init()) halt_forever();
 #endif
+#ifdef SRVROS_AIR71_VCS1_RTC
+    extern bool air_timer_early(const char *,bool *);
+    bool rtc_pass=false;
+    console_write("ap-step: 01 SrvrOS RTC and temporary VCS1 trial\n");
+    console_write("ap-step: 05 Preparing private timers before graphics\n");
+    console_write("ap-step: 10 Mapping interrupt controllers\n");
+    if(!lapic_init() || !ioapic_init())halt_forever();
+    console_write("ap-step: 20 Verifying processor topology\n");
+    if(!air_timer_early(cmdline,&rtc_pass))halt_forever();
+    /* A topology refusal still needs a clean graphics release. With no
+     * active RTC context the write gate is closed. Never retry a takeover. */
+    if (!(early_attempted ? early_returned : early_takeover())) {
+#else
     if (!early_takeover()) {
+#endif
         console_write("intel-early: halted before console or device drivers, no retry\n");
         halt_forever();
     }
@@ -2772,6 +2794,14 @@ void kmain(void) {
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
+#ifdef SRVROS_AIR71_VCS1_RTC
+    boot_status(rtc_pass?"SrvrOS: 32 idle waits at VCS1 10, verified return to 64.\n":
+                         "SrvrOS: idle comparison refused or incomplete. Graphics released.\n");
+    boot_status(rtc_pass?"ap-step: 90 PASS. Starting devices for USB save\n":
+                         "ap-step: 90 REFUSED. Starting devices for USB save\n");
+    console_sync();
+    (void)timer_delay_us(2000000);
+#endif
 #ifdef SRVROS_AIR71_RC6_IDLE
     /* early_takeover has verified handback and released the display lease. */
     extern bool intel_rc6_baseline_ready(void);
@@ -2804,13 +2834,13 @@ void kmain(void) {
 #endif
 #endif
     timer_wall_init();
-#if !defined(SRVROS_AIR71_JOINT_IDLE) && !defined(SRVROS_AIR71_AP_TIMER) && !defined(SRVROS_AIR71_RC6_IDLE)
+#if !defined(SRVROS_AIR71_JOINT_IDLE) && !defined(SRVROS_AIR71_AP_TIMER) && !defined(SRVROS_AIR71_RC6_IDLE) && !defined(SRVROS_AIR71_VCS1_RTC)
     lapic_init();
 #endif
     lapic_timer_init(32, 10000000);
     bool keyboard_ready = !ehci_keyboard_trial && !ehci_keyboard_monitor && !ehci_trackpad_trial && keyboard_init();
     bool mouse_ready = keyboard_ready ? mouse_init() : false;
-#if !defined(SRVROS_AIR71_ALLIDLE) && !defined(SRVROS_AIR71_RC6_IDLE)
+#if !defined(SRVROS_AIR71_ALLIDLE) && !defined(SRVROS_AIR71_RC6_IDLE) && !defined(SRVROS_AIR71_VCS1_RTC)
     ioapic_init();
 #endif
     if (keyboard_ready) {

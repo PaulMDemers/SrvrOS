@@ -237,6 +237,8 @@ static void exercise_timer(void) {
 #ifdef SRVROS_AIR71_RC6_IDLE
     rc6_release();
     ok=ok && rc6_clean;
+#elif defined(SRVROS_AIR71_VCS1_RTC)
+    rc6_report();
 #endif
     allidle_report();
 #elif defined(SRVROS_AIR71_CYCLES)
@@ -307,7 +309,7 @@ bool ap_probe_run(const char *cmdline) {
 #else
     /* This image only owns APs for the short mailbox test. Reject any
      * coordinated run before publishing even the first goto_address. */
-#ifdef SRVROS_AIR71_RC6_IDLE
+#if defined(SRVROS_AIR71_RC6_IDLE) || defined(SRVROS_AIR71_VCS1_RTC)
     valid=valid && !requested && !vm && token(cmdline,"srvros.capture=intel-display") &&
 #else
     valid=valid && !requested && token(cmdline,"srvros.capture=ap-ownership") &&
@@ -333,7 +335,10 @@ bool ap_probe_run(const char *cmdline) {
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
 #ifdef SRVROS_AIR71_ALLIDLE
     simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
-#ifdef SRVROS_AIR71_RC6_IDLE
+#ifdef SRVROS_AIR71_VCS1_RTC
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_RC6_IDLE)
     valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1") &&
           !token(cmdline,"srvros.ap-timer=allidle-v1") &&
 #else

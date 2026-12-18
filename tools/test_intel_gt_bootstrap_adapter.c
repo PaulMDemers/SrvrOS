@@ -3156,3 +3156,16 @@ bool air_joint_stop(uint64_t *out) {
     return strcmp(bootstrap_mode,"joint-stop")!=0;
 }
 #endif
+
+#ifdef SRVROS_AIR71_VCS1_RTC
+bool air_vcs1_ready(void) {
+    assert(!model_idle_stores && wake_ack && wake_irq);
+    return strcmp(bootstrap_mode,"rtc-missing")!=0;
+}
+bool air_vcs1_waits(uint64_t page) {
+    assert(page==WAKE_VA+8192 && !wake_ack && !(wake_request&0xffff) && wake_irq);
+    assert(model_idle_stores==1 && model_max_idle[3]==10 && !display_access_allowed());
+    ticks+=322000;
+    return strcmp(bootstrap_mode,"rtc-wait")!=0;
+}
+#endif

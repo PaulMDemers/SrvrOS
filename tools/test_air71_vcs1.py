@@ -6,10 +6,11 @@ import sys
 
 trial = runpy.run_path(str(Path(__file__).with_name("trial")))
 combined = "--combined" in sys.argv
+rtc = "--rtc" in sys.argv
 
 
 def parse(start, final, copies):
-    return trial["air71_vcs1_result"](start, final, copies, combined=combined)
+    return trial["air71_vcs1_result"](start, final, copies, combined=combined, rtc=rtc)
 
 
 def run(mode):
@@ -65,3 +66,10 @@ if combined:
         assert "complete=0 reset=0 ggtt=0 flip=0" in report
         assert ("stores=0 " if mode == "joint-start" else "restored=64 stores=2") in report
     print("PASS matched CPU and GPU windows, counter bounds, early refusal, mid-test rollback and cleanup failure")
+
+if rtc:
+    for mode in ("rtc-missing", "rtc-wait"):
+        report = run(mode)
+        assert "complete=0 reset=0 ggtt=0 flip=0" in report
+        assert ("stores=0 " if mode=="rtc-missing" else "restored=64 stores=2") in report
+    print("PASS RTC prerequisite refusal and rollback after interrupted waits")

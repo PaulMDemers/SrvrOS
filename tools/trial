@@ -298,7 +298,7 @@ def observed_receipts(markers, data):
             for m in markers}
 
 
-def air71_vcs1_result(startup, final, copies, *, combined=False):
+def air71_vcs1_result(startup, final, copies, *, combined=False, rtc=False):
     """Compare only the three pairs under the same audio and display exclusion."""
     def records(lines):
         return [s for s in lines if s.startswith(("air71-vcs1:", "air71-cold:", "air71-combined:", "air71-package:"))]
@@ -327,7 +327,10 @@ def air71_vcs1_result(startup, final, copies, *, combined=False):
         lower = b["begin"] - a["end"]
         upper = b["end"] - a["begin"]
         ticks = (b["ticks"] - a["ticks"]) & 0xffffffff
-        require((90000 <= lower <= 140000 if combined else 2000 <= lower <= 12000) and ticks * 1280 <= upper * 1000 + 1280, "Implausible RC6 interval")
+        lo, hi = (90000, 140000) if combined else (2000, 12000)
+        if rtc and phase == "temporary":
+            lo, hi = 288000, 500000
+        require(lo <= lower <= hi and ticks * 1280 <= upper * 1000 + 1280, "Implausible RC6 interval")
         intervals.append(dict(phase=phase, max_idle=limit, min_us=lower, max_us=upper,
                               delta_ticks=ticks, nominal_ns=ticks * 1280))
     result = dict(intervals=intervals, samples=samples, restored=True)
@@ -614,7 +617,8 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            paired = profile.startswith(boot.AIR_RC6_IDLE)
+            rtc = profile.startswith(boot.AIR_VCS1_RTC)
+            paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
             if paired:
                 traffic = idle = True
             vcs1 = profile.startswith(boot.AIR_VCS1)
@@ -622,7 +626,7 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
             source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
             if vcs1:
                 traffic = idle = True
-                result["vcs1"] = air71_vcs1_result(startup, final, len(rows), combined=profile.startswith(boot.AIR_VCS1_C3))
+                result["vcs1"] = air71_vcs1_result(startup, final, len(rows), combined=profile.startswith(boot.AIR_VCS1_C3), rtc=rtc)
             result["wake_census"] = source["summary"]
             if traffic:
                 require(idle and not ring, "Wrong GT traffic profile")
@@ -635,8 +639,19 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
                         "VCS1 baseline mismatch")
                 records = lambda log: [s for s in log if s.startswith("ap-")]
                 require(records(startup) == records(final), "Conflicting CPU/GPU reports")
-                result["paired_idle"] = air71_rc6_result("\n".join(final))
+                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc)
                 require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
+                if rtc:
+                    temporary_interval = result["vcs1"]["intervals"][1]
+                    cpu = result["paired_idle"]["allidle"]["rows"]
+                    points = result["vcs1"]["samples"]
+                    ticks = [points[2]["ticks"]]
+                    for row in cpu:
+                        ticks.extend(row["rc6"]["ticks"])
+                    ticks.append(points[3]["ticks"])
+                    require(cpu[-1]["rc6"]["us"][3] - cpu[0]["rc6"]["us"][0] <= temporary_interval["min_us"] and
+                            sum((b-a) & 0xffffffff for a,b in zip(ticks, ticks[1:])) == temporary_interval["delta_ticks"],
+                            "Waits outside temporary VCS1 bracket")
             if ring:
                 result["ring"] = air71_ring_result(startup, final, len(rows), source)
                 if panel or peers or frame:
@@ -726,7 +741,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))

@@ -1,13 +1,20 @@
 /* Only the always-on status and residency page, after GT handback.
  * No forcewake, PCI walks, output or MMIO in the coordinated wait. */
+#ifdef SRVROS_AIR71_VCS1_RTC
+/* Borrow the existing cold page only while the graphics callback is live. */
+static uint64_t rc6_page;
+#else
 #include "air71_gpu_ready.inc"
+#define rc6_page AIR71_RC_PAGE
 static const struct pci_device *rc6_gpu;
 static bool rc6_bound,rc6_clean;
+#endif
 static struct rc6_point {
     uint64_t begin,end;
     uint32_t status,ticks;
 } rc6_data[AP_PROBE_ROUNDS][2];
 
+#ifndef SRVROS_AIR71_VCS1_RTC
 static bool rc6_bind(void) {
     bool host=false,pch=false;
     uint64_t phys,n=pci_device_count();
@@ -26,10 +33,11 @@ static bool rc6_bind(void) {
     rc6_bound=vmm_map_page(AIR71_RC_PAGE,0xc0138000ull,VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE);
     return rc6_bound && vmm_virt_to_phys(AIR71_RC_PAGE,&phys) && phys==0xc0138000ull;
 }
+#endif
 static bool rc6_point_read(struct rc6_point *r,uint64_t anchor) {
     r->begin=timer_monotonic_us()-anchor;
-    r->status=*(volatile const uint32_t *)(AIR71_RC_PAGE+0x60);
-    r->ticks=*(volatile const uint32_t *)(AIR71_RC_PAGE+0x108);
+    r->status=*(volatile const uint32_t *)(rc6_page+0x60);
+    r->ticks=*(volatile const uint32_t *)(rc6_page+0x108);
     r->end=timer_monotonic_us()-anchor;
     return r->end>=r->begin && r->end-r->begin<=100 && r->end<900000 &&
            r->status!=UINT32_MAX && r->ticks!=UINT32_MAX;
@@ -45,12 +53,18 @@ static bool rc6_round(unsigned seq,unsigned peer,unsigned *delivered) {
     return ok && a->end<=v->age && b->begin>=v->age+v->us && b->end-a->begin<=15000 &&
            (uint64_t)ticks*1280<=(b->end-a->begin)*1000+1280;
 }
+#ifdef SRVROS_AIR71_VCS1_RTC
+static void rc6_report(void) {
+    if(!attempted)return;
+    console_printf("ap-rc6: v=2 vcs1=10 borrowed=1 rounds=%u\n",(uint64_t)attempted);
+#else
 static void rc6_release(void) {
     uint64_t phys;
     rc6_clean=!rc6_bound || (vmm_unmap_page(AIR71_RC_PAGE,&phys) && phys==0xc0138000ull &&
               !vmm_virt_to_phys(AIR71_RC_PAGE,&phys) && air_gpu_ready(rc6_gpu));
     console_printf("ap-rc6: v=1 vcs1=64 stores=0 bound=%u released=%u rounds=%u\n",
         (uint64_t)rc6_bound,(uint64_t)rc6_clean,(uint64_t)attempted);
+#endif
     for(unsigned i=0;i<attempted;i++) {
         const struct rc6_point *a=rc6_data[i],*b=a+1;
         console_printf("ap-rc6: n=%u us=%u,%u,%u,%u status=%u,%u ticks=%u,%u\n",
