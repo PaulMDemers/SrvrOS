@@ -67,6 +67,19 @@ def join(text, proof, motion=None):
                   k['tiles']<=lines<=64*k['tiles'] and (i>=2 or lines==5175*64),
                   'Invalid tile delta')
             k.update(candidates=c['candidates'], lines=lines)
+    if 'gap112-' in text:
+        # Scheduler state and loop phases overlap. Do not add them.
+        names = 'seq between blocked ready gui_wait clients loops dispatches'.split()
+        gaps = decode(text, 'gap112-u:', names, len(client), 7)
+        for u, g in zip(client, gaps):
+            check(g.pop('seq') == u['seq'] and g['loops'], 'Wrong gap sequence')
+            for key in names[1:6]:
+                g[key] *= 8
+            check(1 <= u['seq'] <= frames, 'Invalid gap frame')
+            check(max(g['blocked'] + g['ready'], g['gui_wait'] + g['clients']) <= g['between']
+                  <= kernel[u['seq']-1]['gap'],
+                  'Invalid interframe timing')
+            u.update(g)
     last = 0
     moves = []
     for u in client:
@@ -93,6 +106,8 @@ def summary(rows):
             'other_before_arm','to_arm','wait','finish','syscall_other','present','tiles','kib')
     if rows and 'lines' in rows[0]:
         keys += ('candidates','lines')
+    if rows and 'between' in rows[0]:
+        keys += ('between','blocked','ready','gui_wait','clients','loops','dispatches')
     return dict(count=len(rows), refreshes=dict(Counter(r['refreshes'] for r in rows)),
                 median={k:median(r[k] for r in rows) for k in keys} if rows else {})
 
@@ -104,7 +119,7 @@ def native(folder, held_exit):
     moves = trace = None
     for name in ('boot','window','ecam','exit'):
         text = (folder/(name+'.log')).read_text()
-        lines = [s for s in text.splitlines() if s.startswith(('pipe112-k:', 'pipe112-u:', 'reuse112-'))]
+        lines = [s for s in text.splitlines() if s.startswith(('pipe112-k:', 'pipe112-u:', 'reuse112-', 'gap112-'))]
         if trace is None:
             trace = lines
             moves = join(text, proof, motion)

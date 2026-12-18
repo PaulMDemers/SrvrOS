@@ -71,6 +71,12 @@ pro112-broker-end: exited=1 status=0 clean=1 stale_denied=1 staging_free=1 freed
         def held(data):
             return verify(data, apps=True, held_exit=True)
         self.assertEqual(held(log)['buttons'], 1)
+        extended = 'gap112-profile: seconds=20 limit=1250 unit_us=8\n'+log.replace('14563673','20012345')
+        self.assertEqual(held(extended)['elapsed_us'], 20012345)
+        for bad in [extended.replace('20012345','19999999'), extended.replace('20012345','23000001'),
+                    extended.replace('1250','1251'), log.replace('14563673','20012345')]:
+            with self.assertRaises(ValueError):
+                held(bad)
         with self.assertRaises(ValueError):
             verify(log, apps=True)
         self.assertEqual(verify(log.replace('buttons=1','buttons=0'), apps=True)['buttons'], 0)

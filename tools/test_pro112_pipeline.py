@@ -25,6 +25,17 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(rows[1]['refreshes'], 1)
         self.assertEqual(summary(rows)['median']['compose'], 10500)
 
+    def test_gaps(self):
+        log = self.client+'\n'+self.kernel+'\ngap112-u: 1 '
+        good = encode(3,25,5,3,10,6,1,1)
+        def sample(seq=2,ready=4,clients=8):
+            return encode(seq,10,5,ready,2,clients,2,1)
+        rows = join(log+sample()+good, self.proof, self.motion)
+        self.assertEqual((rows[0]['between'],rows[0]['ready']), (80,32))
+        for bad in [sample(3),sample(ready=6),sample(clients=9),sample()[:-1]]:
+            with self.assertRaises(ValueError):
+                join(log+bad+good, self.proof, self.motion)
+
     def test_reject(self):
         log = self.client+'\n'+self.kernel
         for bad in [self.client, self.kernel, log[:-1], log+'\n'+self.client,

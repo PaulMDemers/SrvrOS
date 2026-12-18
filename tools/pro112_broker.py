@@ -51,8 +51,12 @@ def verify_apps(text, vm, held_exit=False):
     if buttons != int(held_exit) or (vm and buttons):
         raise ValueError('Unexpected application button state')
     peak, = one('pro112-tree:', r' peak=(\d+) remaining=0 retired=1')
-    if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or reaped<2 or not 12<=frames<=900
-            or not 14500000<=elapsed<=18000000 or (vm and not (moves and drops and switches))):
+    extended = 'gap112-' in text
+    if extended:
+        one('gap112-profile:', ' seconds=20 limit=1250 unit_us=8')
+    limit, minimum, maximum = (1250, 20000000, 23000000) if extended else (900, 14500000, 18000000)
+    if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or reaped<2 or not 12<=frames<=limit
+            or not minimum<=elapsed<=maximum or (vm and not (moves and drops and switches))):
         raise ValueError('Incomplete application session')
     one('pro112-broker-end:', ' exited=1 status=0 clean=1 stale_denied=1 staging_free=1 freed=1 live='+str(int(not vm)))
     repeats, = one('pro112-repeat:', r' frames=(\d+)')

@@ -44,7 +44,13 @@
 #include <srvros/account_lock.h>
 #include <srvros/retina_trace.h>
 
+/* Wall times overlap scheduler times. Accumulate through unpainted loops. */
+enum { RETINA_LIMIT=1250 };
+struct retina_gap {
+    uint64_t span,blocked,ready,gui,service,loops,dispatches;
+};
 struct retina_drag_sample {
+    struct retina_gap gap;
     uint64_t seq,input,compose,upload,present,kib;
 };
 
@@ -3493,7 +3499,10 @@ int main(int argc,char **argv) {
     unsigned home_moves=0,home_drops=0;
     bool home_ready=false,pair_ready=false;
     uint64_t heartbeat=home_begin,pair_since=0;
-    static struct retina_drag_sample retina_drag[900];
+    static struct retina_drag_sample retina_drag[RETINA_LIMIT];
+    struct retina_gap gap={0};
+    struct srv_sched_trace between={0};
+    bool measuring=false;
     unsigned retina_moves=0,retina_reused=0;
     int pair_focus=-1;
     unsigned switches=0;
@@ -3504,8 +3513,8 @@ int main(int argc,char **argv) {
                 heartbeat=(uint64_t)srv_monotonic_us();
             }
             uint64_t age=(uint64_t)srv_monotonic_us()-home_begin;
-            if(frames>=900 || age>=17500000u){failed=1;break;}
-            if(!s.exiting && (frames>=880 || age>=14500000u))
+            if(frames>=(pro_apps?RETINA_LIMIT:900) || age>=(pro_apps?23000000u:17500000u)){failed=1;break;}
+            if(!s.exiting && (frames>=(pro_apps?RETINA_LIMIT-20:880) || age>=(pro_apps?20000000u:14500000u)))
                 global_menu_action(&s,GLOBAL_EXIT);
         }
         if(s.parked) {
@@ -3769,6 +3778,10 @@ int main(int argc,char **argv) {
         }
         loop_trace_stamp(&loop_trace,LOOP_SERVICE);
         service(&s);
+        if(measuring) {
+            gap.service+=(uint64_t)srv_monotonic_us()-message_begin;
+            gap.loops++;
+        }
         loop_trace_stamp(&loop_trace,LOOP_TRIAL);
         if(audio_io && !audio_io_attended) {
             if(s.capture_finished>stress_shot_seen) {
@@ -4631,6 +4644,17 @@ int main(int argc,char **argv) {
             render_scheduler=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&render->scheduler)==0;
             if(!render_scheduler)render->valid=0;
         }
+        if(measuring && s.damage.count) {
+            if(srv_sched_trace(SRV_SCHED_TRACE_END,&between) || between.invalid) {
+                failed=1;
+                break;
+            }
+            measuring=false;
+            gap.span=between.end_us-between.start_us;
+            gap.blocked=between.blocked_us;
+            gap.ready=between.ready_us;
+            gap.dispatches=between.dispatches;
+        }
         long render_start=(io_mode || timed) && s.damage.count?srv_monotonic_us():0;
         /* No scene mutation/dispatch during this frame. Sort once, then borrow
          * the registry scratch order for all damage rectangles. */
@@ -4672,10 +4696,10 @@ int main(int argc,char **argv) {
             }
             if(paced) {
                 uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
-                if(pro_apps && moved && s.damage.count && retina_moves<900) {
+                if(pro_apps && moved && s.damage.count && retina_moves<RETINA_LIMIT) {
                     retina_reused+=frame.reused;
                     retina_drag[retina_moves++]=(struct retina_drag_sample){
-                        frames+1,(uint64_t)render_start-poll_time,upload-(uint64_t)render_start,
+                        gap,frames+1,(uint64_t)render_start-poll_time,upload-(uint64_t)render_start,
                         submit-upload,moved-submit,(bytes-before_bytes+1023)/1024};
                 }
                 desktop_timing_drag(&timing,moved);
@@ -4689,6 +4713,11 @@ int main(int argc,char **argv) {
         io_trial_loop_end(&s.io,render_start>0?(uint64_t)render_start:0);
         int painted=s.damage.count!=0;
         if (painted) frames++;
+        if(pro_apps && painted && !failed && !quit) {
+            gap=(struct retina_gap){0};
+            measuring=srv_sched_trace(SRV_SCHED_TRACE_BEGIN,&between)==0;
+            if(!measuring){failed=1;break;}
+        }
         if(bounded_apps && painted && !failed) {
             if(window_moved)home_moves++;
             struct desktop_window *w=desktop_window_at(&s.scene,0);
@@ -5072,7 +5101,9 @@ int main(int argc,char **argv) {
              * instead of losing the next vblank to a full scheduler tick. */
             if(wait)wait->gui_begin=(uint64_t)srv_monotonic_us();
             /* Drain the worker's bounded pixel chunks promptly during a swap. */
+            uint64_t gui_start=measuring?(uint64_t)srv_monotonic_us():0;
             int result=gui_server_wait((sleep || s.wallpaper_job.busy)?1:10);
+            if(measuring)gap.gui+=(uint64_t)srv_monotonic_us()-gui_start;
             if(wait) {wait->gui_end=(uint64_t)srv_monotonic_us();wait->gui_result=result;}
             sleep=result<0;
         }
@@ -5110,9 +5141,10 @@ int main(int argc,char **argv) {
     if(pro121_keys || event_trial) desk_log("pro121-wait: sleeps=%llu quiet=%llu\n",
         (unsigned long long)trial_sleeps,(unsigned long long)quiet_sleeps);
 
+    if(measuring && srv_sched_trace(SRV_SCHED_TRACE_END,&between))failed=1;
     if(air_sweep && frames!=air_limit)failed=1;
     uint64_t apps_elapsed=pro_apps?(uint64_t)srv_monotonic_us()-home_begin:0;
-    if(pro_apps && (!pair_ready || frames<12 || frames>900 || !s.exiting))failed=1;
+    if(pro_apps && (!pair_ready || frames<12 || frames>RETINA_LIMIT || !s.exiting))failed=1;
     if(air_home) {
         if(!home_ready || !frames || frames>900 || !s.exiting)failed=1;
         desk_log("air61-home: frames=%llu moves=%u drops=%u buttons=%u elapsed_us=%llu\n",
@@ -5286,6 +5318,23 @@ int main(int argc,char **argv) {
             }
             *p=0;
             desk_log("pipe112-u: %u %s\n",i+1,data);
+        }
+        desk_log("gap112-profile: seconds=20 limit=1250 unit_us=8\n");
+        for(unsigned i=0;i<retina_moves;i+=7) {
+            char data[7*8*3+1],*p=data;
+            for(unsigned j=i;j<i+7 && j<retina_moves;j++) {
+                const struct retina_gap *g=&retina_drag[j].gap;
+                p=retina_field(p,retina_drag[j].seq);
+                p=retina_field(p,g->span/8);
+                p=retina_field(p,g->blocked/8);
+                p=retina_field(p,g->ready/8);
+                p=retina_field(p,g->gui/8);
+                p=retina_field(p,g->service/8);
+                p=retina_field(p,g->loops);
+                p=retina_field(p,g->dispatches);
+            }
+            *p=0;
+            desk_log("gap112-u: %u %s\n",i+1,data);
         }
         desk_log("reuse112-user: moves=%u reused=%u\n",retina_moves,retina_reused);
         desk_log("pro112-apps: frames=%llu moves=%u drops=%u switches=%u buttons=%u elapsed_us=%llu reaped=%u errors=%u clean=%u\n",
