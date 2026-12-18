@@ -9972,7 +9972,7 @@ $(JOINT_DIR)/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.
 build/intel-gt-wake-check-vcs1-c7s/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -c $< -o $@
-build/intel-gt-wake-check-vcs1-c7s/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/intel-gt-wake-check-vcs1-c7s/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -mno-sse -mno-sse2 -c $< -o $@
 build/intel-gt-wake-check-vcs1-depth/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)

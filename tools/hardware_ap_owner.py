@@ -321,3 +321,60 @@ def _rc6_cadence(rows, bursts):
     return dict(continuous_ticks=continuous, continuous_us=span,
                 percent=round(continuous*128/span, 4), excess_rounds=outliers,
                 unchanged_reads=steps.count(0), largest_step_ticks=max(steps))
+
+
+def air71_latency_result(lines, rows):
+    """Four boundary samples, outside both MWAIT and trailing GPU reads."""
+    from hardware_platform import latency_decode
+    from hardware_package import irtl_decode
+    devices = (24, 216, 224, 225, 226, 228, 229, 512, 768, 1024, 1280,
+               1536, 1560, 1568, 1576, 1584, 1792)
+    limits = {512, 768, 1024, 1280, 1792}
+    records = [line for line in lines if line.startswith("ap-latency:")]
+    if (len(rows) != 32 or len(records) != 21 or
+            records[0] != "ap-latency: v=1 points=4 fault=0"):
+        return None
+    points = []
+    for index, n in enumerate((0, 8, 24, 32)):
+        pos = 1 + index * 5
+        match = re.fullmatch(rf"ap-latency: after={n} us=([0-9]{{1,6}}),([0-9]{{1,6}}) irtl=([0-9]{{1,5}})", records[pos])
+        if not match:
+            return None
+        start, end, irtl = map(int, match.groups())
+        if not (0 <= end-start <= 5000 and end < 800000 and irtl_decode(irtl)):
+            return None
+        if n:
+            prior = rows[n-1]["rc6"]
+            if start < prior["us"][3] + prior["burst"][-1][0]:
+                return None
+        if n < 32 and end > rows[n]["rc6"]["us"][0]:
+            return None
+        samples = []
+        for j, line in enumerate(records[pos+1:pos+5]):
+            chunk = devices[j*5:j*5+5]
+            fields = line.split()
+            if len(fields) != len(chunk)+1 or fields[0] != "ap-latency:":
+                return None
+            for bdf, field in zip(chunk, fields[1:]):
+                match = re.fullmatch(rf"{bdf},([0-9]{{1,3}}),([0-9]{{1,10}})", field)
+                if not match:
+                    return None
+                flags, raw = map(int, match.groups())
+                link = bdf >= 224
+                if flags > (511 if link else 63 if bdf == 24 else 31) or raw >= 2**32:
+                    return None
+                sample = dict(bdf=bdf, power_state=flags & 3, bus_master=bool(flags & 4),
+                              pme_enabled=bool(flags & 8), pme_status=bool(flags & 16),
+                              pending=bool(flags & 32) if bdf != 216 else None,
+                              aspm=(flags >> 6) & 3 if link else None,
+                              ltr_enabled=bool(flags & 256) if link else None)
+                if bdf in limits:
+                    snoop, other = latency_decode(raw & 65535), latency_decode(raw >> 16)
+                    if None in (snoop, other):
+                        return None
+                    sample.update(max_snoop_ns=snoop, max_nosnoop_ns=other, raw=raw)
+                elif raw:
+                    return None
+                samples.append(sample)
+        points.append(dict(after=n, us=[start, end], irtl=irtl_decode(irtl), devices=samples))
+    return dict(points=points, outstanding_ltr="unknown")

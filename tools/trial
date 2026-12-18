@@ -552,7 +552,7 @@ def air71_motion_result(startup, final, copies, *, banner=False):
     return dict(positions=batches-1, checked=batches, max_line=line, max_us=elapsed, restored=True)
 
 
-def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
+def air71_efi_result(data, release, profile, trace, *, latency=False, cadence=False, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
     """Join the original EFI trace to the two kernel handoff reports."""
     command = boot.limine_config(release, profile).split("cmdline: ")[1].splitlines()[0]
     startup = data["boot.log"].decode(errors="replace").splitlines()
@@ -646,6 +646,10 @@ def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False
                 if rtc:
                     temporary_interval = result["vcs1"]["intervals"][1]
                     cpu = result["paired_idle"]["allidle"]["rows"]
+                    if latency or any(line.startswith("ap-latency:") for line in final):
+                        from hardware_ap_owner import air71_latency_result
+                        result["latency"] = c7s and air71_latency_result(final, cpu)
+                        require(result["latency"], "Missing or inconsistent device latency snapshots")
                     points = result["vcs1"]["samples"]
                     ticks = [points[2]["ticks"]]
                     for row in cpu:
@@ -783,6 +787,7 @@ def collect(run_dir, archive):
             require("efi_trace" in report, report.get("efi_trace_error", "Missing EFI trace"))
             report["intel_display"] = air71_efi_result(
                 data, release, run["profile"], report["efi_trace"],
+                latency="ap-latency:" in run.get("expected_receipts", []),
                 cadence="ap-cadence:" in run.get("expected_receipts", []),
                 traffic="air71-traffic:" in run.get("expected_receipts", []),
                 idle="air71-idle:" in run.get("expected_receipts", []),

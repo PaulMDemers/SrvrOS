@@ -182,6 +182,9 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
 #if defined(SRVROS_AIR71_RC6_IDLE) || defined(SRVROS_AIR71_VCS1_RTC)
 #include "air71_rc6_idle.inc"
 #endif
+#ifdef SRVROS_AIR71_C7S
+#include "air71_latency.inc"
+#endif
 static bool allidle_waits(unsigned peer,unsigned *delivered) {
     coord_config=admission.vm?0:read64(0xe2);
     coord_mode=admission.vm?2:1;
@@ -190,7 +193,13 @@ static bool allidle_waits(unsigned peer,unsigned *delivered) {
         if(seq==1)checkpoint("62 All four threads, waits 1-16");
         if(seq==17)checkpoint("63 All four threads, waits 17-32");
 #if defined(SRVROS_AIR71_RC6_IDLE) || defined(SRVROS_AIR71_VCS1_RTC)
+#ifdef SRVROS_AIR71_C7S
+        if(seq==1 && !latency_snapshot()){ok=false;break;}
+#endif
         if(!rc6_round(seq,peer,delivered)) {ok=false;break;}
+#ifdef SRVROS_AIR71_C7S
+        if((seq==8 || seq==24 || seq==32) && !latency_snapshot()){ok=false;break;}
+#endif
 #else
         if(!allidle_round(seq,peer,delivered)) {ok=false;break;}
 #endif
@@ -238,6 +247,9 @@ static bool allidle_run(unsigned *delivered) {
            allidle_rtc_irqs==3 && (admission.vm || read64(0xe2)==coord_config);
 }
 static void allidle_report(void) {
+#ifdef SRVROS_AIR71_C7S
+    latency_report();
+#endif
     console_printf("ap-rtc: mode=%s edges=%u gap=%u post=%u restored=%u rounds=%u fault=%u\n",
 #ifdef SRVROS_AIR71_C7S
         "mwait-c7s",

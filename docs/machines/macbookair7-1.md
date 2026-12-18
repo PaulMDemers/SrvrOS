@@ -4929,3 +4929,24 @@ apps 9515e4cdb and widgets 4c05fc09c. Extend the isolated C7s observer
 and collector with read-only audio and PCIe snapshots at the boundaries
 of the three phases. Preserve the existing timers, graphics transaction,
 boot profile and recovery. No Home, service or device policy changes.
+
+Use the same guarded C7s recipe and require `ap-latency:` in the new
+run record. Match the 17 functions and capability offsets from this
+Air's Ubuntu capture. Sample before round 1 and after the last RC6
+read of rounds 8, 24 and 32. Bound each scan to 5 ms and check the
+timestamps against the adjacent RC6 brackets. Configuration reads can
+wake links. Compare with the prior run without these reads.
+
+Observe both audio functions, five root ports and ten downstream PCIe
+functions. Collect PMCSR state, PME status/enable, bus mastering,
+Transactions Pending where supported, ASPM controls, LTR enable,
+five snoop/no-snoop maximum pairs and the package C3 interrupt response
+limit. These are boundary snapshots. Pending transactions do not
+identify outstanding latency requests. The [Intel PCH datasheet,
+section 5.2.3.5](https://www.intel.cn/content/dam/www/public/us/en/documents/datasheets/core-m-processor-platform-i-o-datasheet.pdf)
+describes separate dynamic messages. No validated aggregate request
+register was identified for this chipset. Report live LTR as unknown.
+
+The saved Ubuntu configuration replay passed all four scans and rejected
+altered identities and capability headers. The joined synthetic collector
+rehearsal and 480 focused tests passed. Native result pending.
