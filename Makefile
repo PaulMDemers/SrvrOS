@@ -9857,6 +9857,11 @@ INTEL_GT_SCANOUT_DEPS := build/intel-edp-baseline/core.o build/intel-edp-alias-f
 # building normally. The generic ISO and other hosts keep their kernel.
 ifeq ($(strip $(shell cat /sys/class/dmi/id/product_name 2>/dev/null)),MacBookAir7,2)
 all hardware-stage: air72-desktop
+# Keep the selected private kernel in sync with the ordinary Home payload.
+# An explicit offline build must also work after removal of the STA package.
+ifneq ($(wildcard build/air72-bcm4360/home.enabled),)
+all hardware-stage: air72-bcm4360
+endif
 else ifeq ($(strip $(shell cat /sys/class/dmi/id/product_name 2>/dev/null)),MacBookAir7,1)
 all hardware-stage: air71-desktop
 endif
@@ -9865,8 +9870,8 @@ air72-desktop: build/air72-desktop/srvros.elf build/intel-gt-early/AIRBOOT.EFI $
 AIR72_DESKTOP_OBJECTS := $(filter-out $(UACPI_KERNEL_OBJ),$(subst intel-gt-scanout/,air72-desktop/,$(INTEL_GT_SCANOUT_DEPS))) $(UACPI_WORK_NATIVE_OBJ) $(UACPI_BATTERY_OBJ) build/acpi-battery/ports/srvros/uacpi/runtime/battery_native_platform.c.o
 build/air72-desktop/srvros.elf: $(AIR72_DESKTOP_OBJECTS)
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
-# Explicit local-only Broadcom trial. Keep the distribution and ordinary
-# Home link independent of any installed vendor object.
+# The private image is local to this Air. Keep the generic desktop link
+# independent of the locally installed Broadcom object.
 BCM4360_STA ?= /usr/src/broadcom-sta-6.30.223.271/lib/wlc_hybrid.o_amd64
 BCM4360_DIR := build/air72-bcm4360
 .PHONY: air72-home-wifi air72-home-offline
