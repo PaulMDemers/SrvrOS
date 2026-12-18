@@ -1,7 +1,64 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-17 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
+
+## Saved networks and live discovery
+
+Branch `device/macbookair7-2/wifi-profiles` starts at SrvrOS `725cb8c14`
+and SrvrApps `a8bfed7` after PRs #663 and SrvrApps #36. The app merge
+has the same tree as pin `24bec41`. Retain the SrvrUI and Ports pins.
+Scope includes the private BCM4360 image, a local encrypted profile
+store, Home radio ownership, the additive Wi-Fi API and Settings.
+Preserve the USB provider contract in #590 and keep this independent of
+the desktop login work in #550. Test new joins, rescans, loss, explicit
+disconnect and profile removal separately from the earlier baseline.
+
+Settings now offers Save & join, Forget and Rescan on the private Air
+image. Enter confirms the chosen action. Home ranks saved networks by
+save order, checks the visible peer again and starts a new lease for
+each connection. Manual Disconnect pauses automatic joining. A lost
+peer triggers a fresh survey after the old lease and DMA mappings retire.
+
+Host coverage includes simulated signal loss, rejoin, explicit disconnect,
+a full list with an absent favorite, stale requests, storage errors and
+Forget. The exFAT fixture checks a real remount.
+
+On December 18, the Air ran SrvrOS 9d07c15b8 with SrvrApps 9413af8.
+The operator confirmed a mistyped password on the first attempt. Two
+subsequent one-time joins completed DHCP and two explicit Disconnect
+commands retired both leases. Rescan changed the list from nine rows
+to ten. The exit snapshot, display shutdown, radio teardown and Ubuntu
+driver recovery passed. The saved-profile check failed because both joins
+used Connect or Enter. No save was requested and no profile was stored.
+
+Two subsequent ordinary Home boots on the same 2017 Air passed with
+SrvrOS 0ca86814e, SrvrApps 681506a, SrvrUI 4c05fc09c and Ports a38f4d527.
+The revised Settings lets the operator choose Save & join before typing.
+
+- On the first boot Home saved one profile. Settings issued Disconnect
+  and Rescan. The list changed from 14 rows to 11. The saved row then
+  connected without another password. Settings issued another Disconnect
+  before exit. Both leases retired and the workspace held one committed
+  544-byte store with no temporary file.
+- On the next boot the same image selected the saved network automatically
+  from 13 compatible rows. No Wi-Fi input was provisioned and Settings
+  issued no network commands. From join acceptance to DHCP completion took
+  6.03 seconds, including 4.57 seconds of surveys and 1.23 seconds for DHCP.
+  Home exited while connected. The worker stopped, the lease and keys
+  were cleared, the display was restored and Ubuntu recovered the adapter.
+
+Neither boot recorded a link loss or a storage error. The automatic
+startup run verified a lease and connected UI. It did not measure Internet
+throughput. The workspace store is shared across users. Protect both the
+image and workspace as described in the [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home).
+
+The automated radio model covers beacon loss, missing and returning
+networks, explicit Disconnect and Forget. It exercises the receive parser,
+the eight-second silence threshold and two failed discovery passes before
+a fresh lease. Recovery from a physical access point outage and Forget
+on the Air remain unverified. The access point and saved profile were
+left in place.
 
 ## Ordinary Home Wi-Fi integration
 

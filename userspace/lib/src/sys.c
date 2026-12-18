@@ -712,6 +712,15 @@ long srv_wifi_select(const struct srv_wifi_select *request) {
 long srv_wifi_join(const struct srv_wifi_join *request) {
     return srv_syscall3(SYS_WIFI,SRV_WIFI_JOIN_PSK,0,(long)request);
 }
+long srv_wifi_join_save(const struct srv_wifi_join *request) {
+    return srv_syscall3(SYS_WIFI,SRV_WIFI_JOIN_SAVE,0,(long)request);
+}
+long srv_wifi_rescan(const struct srv_wifi_select *request) {
+    return srv_syscall3(SYS_WIFI,SRV_WIFI_RESCAN,0,(long)request);
+}
+long srv_wifi_forget(const struct srv_wifi_select *request) {
+    return srv_syscall3(SYS_WIFI,SRV_WIFI_FORGET,0,(long)request);
+}
 long srv_wifi_connect(const struct srv_wifi_select *request) {
     return srv_syscall3(SYS_WIFI,SRV_WIFI_CONNECT,0,(long)request);
 }

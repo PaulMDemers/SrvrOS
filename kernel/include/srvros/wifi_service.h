@@ -57,6 +57,12 @@ uint64_t wifi_service_publish_personal(const struct wifi_service_provider *,
 /* One provisioned network, identified by its one immutable row. */
 bool wifi_service_provision(uint64_t,void *,unsigned index);
 int wifi_service_join(const struct srv_wifi_join *);
+int wifi_service_join_save(const struct srv_wifi_join *);
+bool wifi_service_profiles(uint64_t,void *,uint64_t generation,uint64_t serial,
+                           unsigned saved,unsigned offline,bool error);
+bool wifi_service_profile_result(uint64_t,void *,unsigned saved,bool error);
+bool wifi_service_take_management(uint64_t,void *,unsigned *operation,unsigned *index);
+bool wifi_service_remember(uint64_t,void *);
 bool wifi_service_take_join(uint64_t,void *,struct wifi_service_command *,struct srv_wifi_join *);
 int wifi_service_request(unsigned operation,const struct srv_wifi_select *);
 bool wifi_service_take(uint64_t,void *,struct wifi_service_command *);

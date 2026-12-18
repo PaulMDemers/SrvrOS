@@ -20,6 +20,7 @@ int wifi_service_request(unsigned op,const struct srv_wifi_select *r){
 int wifi_service_join(const struct srv_wifi_join *j){
     return j->select.owner==123 && j->length==8 && j->pass[7]=='8'?SRV_WIFI_OK:SRV_WIFI_INVALID;
 }
+int wifi_service_join_save(const struct srv_wifi_join *j){return wifi_service_join(j);}
 int main(void){
     _Static_assert(SYS_WIFI!=SYS_SOCKET_TRY_IO,"Wi-Fi and socket try-I/O syscalls must be distinct");
     _Static_assert(SYS_WIFI!=SYS_GFX_PRESENT_BEGIN && SYS_WIFI!=SYS_GFX_PRESENT && SYS_WIFI!=SYS_GFX_PRESENT_END,"Wi-Fi must not alias presentation operations");
@@ -42,6 +43,7 @@ int main(void){
     struct srv_wifi_join j={.select=r,.length=8,.pass="12345678"};
     allowed=&j;capacity=sizeof j;
     assert(syscall_wifi(SRV_WIFI_JOIN_PSK,0,&j)==SRV_WIFI_OK);
+    assert(syscall_wifi(SRV_WIFI_JOIN_SAVE,0,&j)==SRV_WIFI_OK);
     assert(syscall_wifi(SRV_WIFI_JOIN_PSK,123,&j)==SRV_WIFI_INVALID);
     capacity--;
     assert(syscall_wifi(SRV_WIFI_JOIN_PSK,0,&j)==SRV_WIFI_INVALID);
