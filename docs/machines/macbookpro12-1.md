@@ -4337,3 +4337,47 @@ Keep admission ahead of any user request read and preserve the existing
 cancellation checks. Check that only the intended desktop startup call
 can wait, that the owner can make progress, and that a successful wake
 leads to a held service window. No native deferral or budget is enabled.
+
+### Initial blit deferral in the automatic diagnostic (18 December 2026)
+
+Only the automatic Pro diagnostic builds with `SRVROS_PRO121_DEFER`.
+At the first userspace rectangle blit, require the successful console
+claimant's slot and thread identity, active capture and scheduler services.
+A foreign I/O owner routes that call through the existing gated syscall
+path. This preserves the cancellation checks, reads the user request after
+admission and performs a normal handoff after cleanup. A free gate and all
+later blits keep their previous classification. No service budget changes.
+
+Build and exercise both paths on disposable Q35 disks from the repository root.
+
+```sh
+make -j2 build/pro121-auto/srvros.elf build/pro121-auto/initramfs.tar build/pro121-vm/srvros.elf
+python3 tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-auto
+# Set release to the identifier printed by stage.
+python3 -I tools/pro121_defer_smoke.py "$release" --ram-owner
+python3 -I tools/pro121_defer_smoke.py "$release"
+```
+
+The VM fixture substitutes a separate kernel in a temporary copy of the
+staged payload. Its scheduler starts a RAM-only thread before the entry
+snapshot, holds six nested scopes and yields to the desktop. The fixture
+has its own kernel digest and FIXTURE_PASS status. Only the second command
+using the original kernel can produce release evidence. Keep the fixture
+out of every install. Each run prints the directory containing its JSON
+results, first admission, paired uploads, startup edges and serial log.
+
+Staged release `913724592602ab1e` (source `9a8fd3061`) passed with the
+gate free and no deferral. The fixture exercised the contended path.
+The final release woke the registered desktop, which resumed with no
+owner and acquired a fresh depth-one graphics window. Both first copies
+completed 267 checkpoints. The fixture's release-to-selection interval
+was 3.23 ms with zero explicit handoff opportunities. This was ordinary
+scheduler selection, so the earlier replay's 6.05 us handoff remains
+unverified on hardware. No VM duration estimates native latency.
+
+Both runs completed all 12 worker reads through emulated USB. No transfer
+spanned a follow-up copy. Both saved cumulative receipts, unmounted the
+workspace cleanly and reset. Physical probes refused Q35. Native acceptance
+still requires a real contended entry, evidence of the original owner and
+its release, the registered wake, clean admission, actual upload checkpoint
+coverage and normal return. A free first entry cannot establish contention.
