@@ -7,6 +7,24 @@ Updated 2026-12-18. **Active reference machine with partial device acceptance.**
 
 ## Ordinary Home network reliability
 
+2026-12-18. Release `4918a46af27b9b93` at SrvrOS `a3c57b991` and
+SrvrApps `fd2ec07` failed on the physical Air. Startup discovery listed
+10 networks and manual refresh listed 11. The final passive confirmation
+reported two channel visits and an empty 12-byte result. No probe was
+sent on that attempt. The session produced no DHCP lease. Earlier
+confirmation details were overwritten by subsequent attempts, so the
+last result cannot establish the cause of every failure. The operator
+chose Forget. The profile list was empty on exit. All 259 mappings from
+the final attempt retired, the native desktop restored the panel and
+Ubuntu recovered the built-in adapter. Six archived files verified.
+
+The next image returns to the full-channel request and logs one summary
+per retired attempt. Synthetic cases `homeempty` and `homeabsent` check
+recovery on one wildcard pass and refusal when both passes are empty.
+For the next physical check, use Save & join once from the menu bar
+and exit Home while connected. Verify the new confirmation record,
+fresh lease, profile commit and teardown before trying automatic startup.
+
 2026-12-18. The [current checkpoint](macbookair7-2-current.md#everyday-network-reliability)
 covers the coordinated network worker, Broadcom station, desktop and
 SrvrApps changes. The host simulation uses independent encrypted AP

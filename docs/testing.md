@@ -2788,6 +2788,9 @@ Run `make test-net-dhcp-retry test-wpa2-ccmp test-air72-bcm4360` for
 repeatable local coverage. The Air host cases use synthetic encrypted
 packets and a virtual clock. Run individual cases using
 `build/tests/air72-bcm4360 homeendurance`, `homeexpiry` or `homebeaconloss`.
+Use `homeempty` to check one wildcard retry after an empty SSID survey.
+Use `homeabsent` to check that two empty surveys cannot authorize a
+probe and that a fresh user request can still succeed.
 Advance idle time only between completed socket exchanges. Keep the
 physical AP online during normal trials. A clock jump does not measure
 two hours of device stability or radio throughput.

@@ -18,7 +18,8 @@ static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
 static unsigned allocations;
 static bool manual_case,profile_case,beacon_loss,lease_loss,endurance;
-static unsigned extensions,group_acks;
+static unsigned extensions,group_acks,wildcards;
+static bool empty_confirm,absent_confirm;
 static uint8_t profile_media[PROFILE_BYTES];
 static bool profile_written,profile_write_failure;
 static int profile_disk_read(uint8_t *out) {
@@ -1713,13 +1714,11 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         if(cmd==49) { assert(n==4 && *v==1);return IS("rxscandenied")?-1:0; }
         if(cmd==48) { assert(n==4);*v=!IS("rxscanactive");return 0; }
         if(cmd==50) {
-            bool quick=personal.enabled && !personal.automatic && rejoin.surveyed && !rejoin.surveying;
-            assert(scan.passive==1 && n==(quick?68:36) && scans<1u+focus_case());
-            if(quick) {
-                const uint8_t *req=data;
-                for(unsigned j=36;j<42;j++)assert(req[j]==255);
-                assert(req[42]==1 && req[43]==1 && !v[11] && v[13]==180 && v[15]==2);
-                assert(v[16]==(0x1006u|(0xd0a1u<<16)));
+            assert(scan.passive==1 && n==36 && scans<1u+focus_case());
+            if(personal.enabled && scans) {
+                assert((empty_confirm || absent_confirm) && !rejoin.surveying && focused.complete &&
+                       !focused.count && focused.bytes==12 && !radio_result.tx_maps);
+                ++wildcards;
             }
             scans++;
             if(focus_case() && scans==1 && !(personal.enabled && rejoin.surveying)) {
@@ -1776,7 +1775,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             return 0;
         }
         if(cmd==19 || cmd==21 || (cmd==262 && !strcmp(data,"cur_etheraddr"))) {
-            assert(focus_case() && scans==(personal.enabled?1u:2u) && scan.probes==3 && scan.phase==5 && scan.query);
+            assert(focus_case() && scans==(personal.enabled && !focused.complete?1u:2u) && scan.probes==3 && scan.phase==5 && scan.query);
             if(IS("rxscanfocusunsupported"))return -23;
             if(cmd==19) { *v=1;return 0; }
             if(cmd==21) { *v=IS("rxscanfocusauth");return 0; }
@@ -1845,7 +1844,11 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             wl_event(core,NULL,event);
         }
         if(IS("rxscanfocusdirty"))((uint32_t *)tx_mem[3])[7]=1;
-        test_scan_results(v);
+        if((empty_confirm || absent_confirm) && !rejoin.surveying && epoch==1 && !home.rejections) {
+            if(scans==1 || absent_confirm) {
+                v[0]=12;v[1]=109;v[2]=0;
+            } else test_home_results(v);
+        } else test_scan_results(v);
         if(IS("rxscanpartbad"))v[0]=n+1;
         return 0;
     }
@@ -2584,8 +2587,10 @@ int main(int argc,char **argv) {
     beacon_loss=IS("homebeaconloss");
     lease_loss=IS("homeexpiry");
     endurance=IS("homeendurance");
-    profile_case=IS("homeprofiles") || beacon_loss || lease_loss || endurance;
-    manual_case=IS("homepassword") || profile_case;
+    empty_confirm=IS("homeempty");
+    absent_confirm=IS("homeabsent");
+    profile_case=empty_confirm || IS("homeprofiles") || beacon_loss || lease_loss || endurance;
+    manual_case=absent_confirm || IS("homepassword") || profile_case;
     if(manual_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual";
     bool personal_case=IS("homecatalog");
     if(personal_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide";
@@ -2684,7 +2689,8 @@ int main(int argc,char **argv) {
                 profile_load();
                 assert(profiles.loaded && profiles.present && !profiles.list.count);
                 assert(!profiles.error);
-                puts(lease_loss?"PASS BCM4360 homeexpiry":beacon_loss?"PASS BCM4360 homebeaconloss":"PASS BCM4360 homeprofiles");
+                assert(wildcards==(unsigned)empty_confirm);
+                puts(empty_confirm?"PASS BCM4360 homeempty":lease_loss?"PASS BCM4360 homeexpiry":beacon_loss?"PASS BCM4360 homebeaconloss":"PASS BCM4360 homeprofiles");
                 return 0;
             }
             if(manual_case) {
@@ -2692,7 +2698,8 @@ int main(int argc,char **argv) {
                 assert(rejoin.complete && passed && retired && epoch==1 && proof_erased && !provider_live);
                 assert(rejoin.scrubs==3 && pool_blank() && !maps && !(cfg[1]&MASTER));
                 for(unsigned i=0;i<sizeof personal;i++)assert(!((uint8_t *)&personal)[i]);
-                puts("PASS BCM4360 homepassword");
+                assert(wildcards==(unsigned)absent_confirm);
+                puts(absent_confirm?"PASS BCM4360 homeabsent":"PASS BCM4360 homepassword");
                 return 0;
             }
             if(personal_case) {

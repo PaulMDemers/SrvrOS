@@ -11,10 +11,14 @@ Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
 
 The desktop Wi-Fi status opens Settings. The table includes the latest
 passive scan strength in dBm. Recent peer traffic and a quiet link are
-reported separately. The initial survey and manual refresh still scan
-the full catalog. Ordinary joins request two passive channel dwells for
-confirmation and verify the pinned BSSID, channel and RSN information.
-A driver refusal for unsupported format or length permits a legacy scan.
+reported separately. Release `4918a46af27b9b93` found networks during
+discovery but the last two-channel confirmation returned no records.
+The Air did not join. The driver now uses the full-channel passive request
+with the selected SSID. A valid empty result permits one unfiltered
+pass under the same deadline. Both paths still verify the original
+BSSID, channel and RSN information before transmitting. A second empty
+result leaves the network disconnected. Each retired attempt records
+aggregate scan and probe counts without identifying the peer.
 
 The connection worker owns the DHCP clock. It requests an extension at
 T1 and broadcasts at T2. Expiry or a valid negative reply blocks use of

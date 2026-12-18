@@ -96,39 +96,6 @@ static bool filtering(void) {
         bus->target_channel<197 && bus->scan->allowed[bus->target_channel];
 }
 
-/* WLC_SCAN v1, AMD64 little-endian. Two dwells preserve the channel
- * excursion check. Full surveys, rescans and diagnostic profiles retain
- * the short wildcard/SSID form. Only use channels on the device list. */
-struct confirm_params {
-    unsigned ssid[9];
-    uint8_t bssid[6],infra,passive;
-    int probes,active_ms,passive_ms,home_ms;
-    unsigned count;
-    uint16_t spec[2];
-};
-_Static_assert(offsetof(struct confirm_params,spec)==64 && sizeof(struct confirm_params)==68,"scan v1");
-static bool confirm_scan(volatile uint32_t *d,void *iface,unsigned ssid[9]) {
-    unsigned primary=bus->target_channel;
-    unsigned other=primary>14?6:36;
-    if(bus->quick_confirm && filtering() && sta_primary_spec(primary) && bus->scan->allowed[other]) {
-        struct confirm_params p={
-            .bssid={255,255,255,255,255,255},.infra=1,.passive=1,
-            .probes=0,.active_ms=-1,.passive_ms=180,.home_ms=-1,.count=2,
-            .spec={sta_primary_spec(other),sta_primary_spec(primary)}
-        };
-        osl_memcpy(p.ssid,ssid,sizeof p.ssid);
-        unsigned error=0;
-        if(!guarded_query(d,iface,SCAN_START,&p,sizeof p,&error))return false;
-        if(!error)return true;
-        /* Retry the legacy command only for an unsupported request. */
-        if(error!=(unsigned)SCAN_UNSUPPORTED && error!=(unsigned)SCAN_SHORT) {
-            bus->scan->error=error;
-            return false;
-        }
-    }
-    return scan_command(d,iface,SCAN_START,ssid,36);
-}
-
 static bool start_scan(volatile uint32_t *d,void *iface) {
     struct sta_scan *s=bus->scan;
     unsigned on=1,ssid[9]={0};
@@ -142,7 +109,7 @@ static bool start_scan(volatile uint32_t *d,void *iface) {
     s->phase=2;
     if(!scan_command(d,iface,SCAN_GET_PASSIVE,&s->passive,sizeof s->passive) || s->passive!=1)return false;
     s->phase=3;
-    if(!confirm_scan(d,iface,ssid))return false;
+    if(!scan_command(d,iface,SCAN_START,ssid,sizeof ssid))return false;
     s->phase=4;
     return true;
 }
@@ -386,7 +353,12 @@ static bool fetch_scan(volatile uint32_t *d,void *iface) {
     s->count=s->data[2];
     if(s->bytes<12 || s->bytes>s->capacity || s->version!=109 || (!s->count && !filtering() && !bus->personal) ||
        s->count>(s->bytes-12)/128 || (s->partials && s->home_reads<2))return false;
-    if(filtering() && !bus->personal) {
+    /* A completed SSID-filtered survey may contain no records. Give a
+     * pending Home selection one wildcard pass under the same deadline.
+     * The first buffer is then complete, so filtering() cannot loop. The
+     * wildcard result must still match the original BSSID, channel and RSN. */
+    bool empty_confirmation=bus->personal && bus->connect_turn && !s->count && s->bytes==12;
+    if(filtering() && (!bus->personal || empty_confirmation)) {
         /* Keep the two result buffers independent. Carry the DMA queue
          * ownership and MAC accounting across both scans. Re-prove all
          * scan progress under the original absolute receive deadline. */

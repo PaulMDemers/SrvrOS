@@ -425,7 +425,6 @@ static void attach(uint64_t root) {
             .connect_turn=client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=(const char *)target_name(),.personal=personal.enabled,
-            .quick_confirm=personal.enabled && !personal.automatic && rejoin.surveyed && !rejoin.surveying,
             .target_size=target_size(),.target_channel=target_channel(),
             .beacon=receiving && !passive?observe_beacon:NULL
         };
@@ -773,6 +772,12 @@ static void connect_generation(uint64_t root) {
     for(;;) {
         profiles.parked=false;
         attach_connection(root);
+        /* Keep one aggregate per attempt before a retry clears the scan.
+         * Never publish the target, address or any credential material. */
+        if(personal.enabled && !personal.automatic && retired)
+            console_printf("air-bcm4360: confirmation=%u complete=%u visits=%u records=%u wildcard=%u peer=%u probe=%u stage=%u\n",
+                epoch+home.rejections,(uint64_t)scan.complete,(uint64_t)scan.visits,(uint64_t)scan.count,
+                (uint64_t)focused.complete,(uint64_t)scan.live_peer,(uint64_t)probe_result.matching,(uint64_t)link_result.stage);
         if(!personal.enabled || personal.automatic || !retired || home.connected ||
            home.disconnect || !home.connect || !home.owner || lease.registered || lease.admitted ||
            lease.worker || home.command.operation!=SRV_WIFI_CONNECT ||
