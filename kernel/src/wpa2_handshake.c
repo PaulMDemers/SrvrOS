@@ -20,15 +20,25 @@ static void secrets(struct wpa2_handshake *s){
 }
 static bool same(const struct wpa2_handshake *s,uint64_t g){return s && g && s->generation==g && s->phase!=WPA2_HS_EMPTY && s->phase!=WPA2_HS_CLOSED;}
 static bool fail(struct wpa2_handshake *s){secrets(s);s->phase=WPA2_HS_FAILED;return false;}
+bool wpa2_hs_peer_valid(const struct wpa2_hs_peer *p){
+ struct mt76_rsn_profile profile={0};
+ return p && unicast(p->aa) && unicast(p->spa) && !equal(p->aa,p->spa,6) &&
+ p->rsne_size<=sizeof p->rsne && mt76_rsn_psk_ccmp(p->rsne,p->rsne_size,&profile)==MT76_RSN_OK;
+}
 bool wpa2_hs_start(struct wpa2_handshake *s,const struct wpa2_hs_peer *p,const uint8_t pmk[32],const uint8_t sn[32],uint64_t g){
  if(!s || !p || !pmk || !sn || !g || overlaps(s,sizeof *s,p,sizeof *p) || overlaps(s,sizeof *s,pmk,32) || overlaps(s,sizeof *s,sn,32) || !zero(s,sizeof *s))return false;
- struct mt76_rsn_profile profile={0};uint8_t nonff=0;for(unsigned i=0;i<32;i++)nonff|=sn[i]^255;
- if(!unicast(p->aa) || !unicast(p->spa) || equal(p->aa,p->spa,6) || zero(sn,32) || !nonff ||
- p->rsne_size>sizeof p->rsne || mt76_rsn_psk_ccmp(p->rsne,p->rsne_size,&profile)!=MT76_RSN_OK)return false;
+ uint8_t nonff=0;for(unsigned i=0;i<32;i++)nonff|=sn[i]^255;
+ if(!wpa2_hs_peer_valid(p) || zero(sn,32) || !nonff)return false;
  s->peer=*p;s->generation=g;s->phase=WPA2_HS_M1;
  for(unsigned i=0;i<32;i++){s->pmk[i]=pmk[i];s->snonce[i]=sn[i];}return true;
 }
 static bool envelope(const uint8_t *p,size_t n){return p && n>=99 && n<=1123 && (p[0]==1 || p[0]==2) && p[1]==3 && be16(p+2)==n-4 && p[4]==2 && be16(p+7)==16 && be16(p+97)==n-99;}
+static bool m1_fields(const uint8_t *p,size_t n){
+ static const uint8_t pmkid_type[]={221,20,0,15,172,4};
+ return be16(p+5)==0x008a && be64(p+9)!=UINT64_MAX && zero(p+49,48) &&
+  (n==99 || (n==121 && equal(p+99,pmkid_type,sizeof pmkid_type)));
+}
+bool wpa2_hs_m1_valid(const uint8_t *p,size_t n){return envelope(p,n) && m1_fields(p,n);}
 static bool keydata(struct wpa2_handshake *s,size_t n){
  bool rsn=false,gtk=false;
  for(size_t pos=0;pos<n;){
@@ -54,9 +64,7 @@ bool wpa2_hs_receive(struct wpa2_handshake *s,uint64_t g,const uint8_t src[6],co
  if(!same(s,g) || (src && overlaps(s,sizeof *s,src,6)) || (dst && overlaps(s,sizeof *s,dst,6)) || (p && overlaps(s,sizeof *s,p,n)))return false;
  if(!src || !dst || !equal(src,s->peer.aa,6) || !equal(dst,s->peer.spa,6) || !envelope(p,n)){s->last_rx=WPA2_HS_RX_ENVELOPE;return fail(s);}
  if(s->phase==WPA2_HS_M1){
-  static const uint8_t pmkid_type[]={221,20,0,15,172,4};
-  if(be16(p+5)!=0x008a || be64(p+9)==UINT64_MAX || !zero(p+49,48) ||
-   (n!=99 && (n!=121 || !equal(p+99,pmkid_type,sizeof pmkid_type)))){s->last_rx=WPA2_HS_RX_M1_FIELDS;return fail(s);}
+  if(!m1_fields(p,n)){s->last_rx=WPA2_HS_RX_M1_FIELDS;return fail(s);}
   if(!wpa2_ccmp_ptk(s->pmk,s->peer.aa,s->peer.spa,p+17,s->snonce,s->ptk)){s->last_rx=WPA2_HS_RX_PTK;return fail(s);}
   for(unsigned i=0;i<32;i++)s->anonce[i]=p[17+i];
   scrub(s->pmk,sizeof s->pmk);s->version=p[0];s->replay=be64(p+9);s->phase=WPA2_HS_M2_READY;s->last_rx=WPA2_HS_RX_ACCEPTED;return true;
@@ -73,20 +81,35 @@ bool wpa2_hs_receive(struct wpa2_handshake *s,uint64_t g,const uint8_t src[6],co
  for(unsigned i=0;i<6;i++)s->group_rsc[i]=p[65+i];
  s->replay=be64(p+9);s->phase=WPA2_HS_KEYS_READY;s->last_rx=WPA2_HS_RX_ACCEPTED;return true;
 }
-size_t wpa2_hs_emit(struct wpa2_handshake *s,uint64_t g,uint8_t *out,size_t cap){
- if(!same(s,g) || !out || !cap || cap>121 || overlaps(s,sizeof *s,out,cap))return 0;
- scrub(out,cap);bool m2=s->phase==WPA2_HS_M2_READY;size_t n=m2?121:99;
+static size_t emit(struct wpa2_handshake *s,uint64_t g,const uint8_t *ie,size_t bytes,uint8_t *out,size_t cap){
+ if(!same(s,g) || !out || !cap || cap>(ie?127u:121u) || overlaps(s,sizeof *s,out,cap))return 0;
+ if(ie && (overlaps(s,sizeof *s,ie,bytes) || overlaps(ie,bytes,out,cap)))return 0;
+ scrub(out,cap);bool m2=s->phase==WPA2_HS_M2_READY;
+ if(ie){
+  struct mt76_rsn_profile profile;
+  if(!m2 || bytes<20 || bytes>28 || mt76_rsn_psk_ccmp(ie,bytes,&profile)!=MT76_RSN_OK ||
+     ie[8]!=1 || ie[9] || ie[14]!=1 || ie[15]){fail(s);return 0;}
+ }
+ size_t n=m2?99+bytes:99;
  if((!m2 && s->phase!=WPA2_HS_M4_READY) || cap<n || s->emissions!=(m2?0u:1u)){fail(s);return 0;}
  out[0]=s->version;out[1]=3;put16(out+2,(unsigned)n-4);out[4]=2;put16(out+5,m2?0x010a:0x030a);put64(out+9,s->replay);
  /* RSN replies use zero Key Length. Only M2 carries SNonce and station RSNE. */
  if(m2){
   for(unsigned i=0;i<32;i++)out[17+i]=s->snonce[i];
-  put16(out+97,22);if(mt76_rsn_station_ie(out+99,22)!=22){scrub(out,cap);fail(s);return 0;}
+  put16(out+97,(unsigned)bytes);
+  if(ie){for(size_t i=0;i<bytes;i++)out[99+i]=ie[i];}
+  else if(mt76_rsn_station_ie(out+99,22)!=22){scrub(out,cap);fail(s);return 0;}
  }
  uint8_t mic[16]={0};bool ok=wpa2_eapol_mic(s->ptk,out,n,mic);
  if(ok)for(unsigned i=0;i<16;i++)out[81+i]=mic[i];
  scrub(mic,sizeof mic);if(!ok){scrub(out,cap);fail(s);return 0;}
  s->emissions++;s->phase=m2?WPA2_HS_M2_PENDING:WPA2_HS_M4_PENDING;return n;
+}
+size_t wpa2_hs_emit(struct wpa2_handshake *s,uint64_t g,uint8_t *out,size_t cap){
+ return emit(s,g,NULL,22,out,cap);
+}
+size_t wpa2_hs_emit_assoc_m2(struct wpa2_handshake *s,uint64_t g,const uint8_t *ie,size_t bytes,uint8_t *out,size_t cap){
+ return ie?emit(s,g,ie,bytes,out,cap):0;
 }
 bool wpa2_hs_tx_result(struct wpa2_handshake *s,uint64_t g,enum wpa2_hs_result r){
  if(!same(s,g))return false;

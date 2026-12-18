@@ -186,6 +186,8 @@ static bool system_resolve(const char *path, char *out, size_t capacity) {
     return vfs_namespace_resolve(&system_view, path, out, capacity);
 }
 
+static vfs_links_fn links;
+void vfs_namespace_set_links(vfs_links_fn resolver) { links=resolver; }
 static vfs_spelling_fn spelling;
 void vfs_namespace_set_spelling(vfs_spelling_fn resolver) { spelling=resolver; }
 
@@ -193,7 +195,7 @@ int64_t vfs_namespace_system_path(const char *path, char *out, size_t capacity) 
     return vfs_namespace_rename_destination(path,out,capacity,NULL);
 }
 
-int64_t vfs_namespace_rename_destination(const char *path,char *out,size_t capacity,const char *from) {
+static int64_t storage_name(const char *path,char *out,size_t capacity,const char *from,bool follow_final) {
     if (out && capacity) out[0] = '\0';
     if (!path || !out || !capacity) return SRV_ERR_FAULT;
     size_t length = 0;
@@ -212,11 +214,29 @@ int64_t vfs_namespace_rename_destination(const char *path,char *out,size_t capac
     if (result_length >= VFS_NAMESPACE_PATH_MAX || result_length >= capacity)
         return SRV_ERR_NAMETOOLONG;
     if(!system_resolve(path,out,capacity)) return SRV_ERR_NOENT;
+    if(links) {
+        const char *target=links(out,follow_final);
+        if(!target) { out[0]=0;return SRV_ERR_NOENT; }
+        if(target!=out) {
+            size_t n=0;
+            while(n<capacity && target[n]) n++;
+            if(n==capacity) { out[0]=0;return SRV_ERR_NAMETOOLONG; }
+            copy_path(out,target,n);
+        }
+    }
     if(spelling && !spelling(out,capacity,from)) {
         out[0]=0;
         return SRV_ERR_NAMETOOLONG;
     }
     return 0;
+}
+
+int64_t vfs_namespace_rename_destination(const char *path,char *out,size_t capacity,const char *from) {
+    return storage_name(path,out,capacity,from,from==NULL);
+}
+
+int64_t vfs_namespace_nofollow(const char *path,char *out,size_t capacity) {
+    return storage_name(path,out,capacity,NULL,false);
 }
 
 bool vfs_namespace_system_resolve(const char *path, char *out, size_t capacity) {

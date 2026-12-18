@@ -1,3 +1,6 @@
+#ifdef SRVROS_AIR_BCM4360
+#include "../diagnostics/bcm4360_sta.h"
+#endif
 #include <srvros/filesystem.h>
 #ifdef SRVROS_AIR71_CPU_WAKE
 #include "air71_timer.h"
@@ -1376,17 +1379,73 @@ struct limine_framebuffer *air61_desktop_fb(void) {
 }
 bool air61_drag_trial,air61_sustained;
 bool air61_home,air61_session,air61_laptop_services;
+#ifdef SRVROS_AIR61_HOME_IDLE
+extern bool air61_adaptive_trial,air61_adaptive_home;
+extern uint64_t air61_released_at(uint64_t us);
+#endif
 static uint64_t air61_last_present;
 void air61_presented(void) {
     __atomic_store_n(&air61_last_present,timer_monotonic_us(),__ATOMIC_RELEASE);
 }
+#ifdef SRVROS_AIR61_SERVICES
+/* One logger writer. Preserve the first 96 quiet checkpoints independently
+ * of the rotating USB log. All values are cached, no extra device queries. */
+static struct air61_point {
+    uint64_t us,ticks,idle,switches,energy_us,energy,source_us;
+    uint64_t uv,mperf;
+    struct power_idle_raw residency;
+    uint32_t shift,flags,charge,fan,valid,mhz;
+    int32_t temp;
+    int64_t current;
+} air61_points[96];
+static unsigned air61_count;
+static void air61_checkpoint(void) {
+    unsigned i=__atomic_load_n(&air61_count,__ATOMIC_RELAXED);
+    if(i>=sizeof(air61_points)/sizeof(air61_points[0]))return;
+    struct scheduler_stats cpu;scheduler_snapshot(&cpu);
+    struct battery_service_status b;battery_service_status(&b);
+    struct power_snapshot p;power_status(&p);
+    struct srv_smc_status fan;smc_status(&fan);
+    struct srv_thermal_status t;thermal_status(&t);
+    air61_points[i]=(struct air61_point){
+        .us=timer_monotonic_us(),.ticks=cpu.sampled_ticks,.idle=cpu.idle_ticks,.switches=cpu.switches,
+        .energy_us=p.raw.us,.energy=p.raw.energy,.shift=(p.flags&POWER_ENERGY_VALID)?p.energy_shift:0,
+        .uv=b.sample.voltage_uv,.mperf=p.raw.mperf,
+        .mhz=(p.flags&POWER_FREQUENCY_VALID)?p.nominal_mhz:0,
+        .valid=p.idle.valid,.residency=p.idle.raw,
+        .flags=b.flags,.charge=b.sample.relative_soc,.current=b.sample.current_ua,.source_us=b.sample.completed_us,
+        .fan=fan.fan_millirpm,.temp=t.package_mc};
+    __atomic_store_n(&air61_count,i+1,__ATOMIC_RELEASE);
+}
+static void air61_report_points(void) {
+    unsigned count=__atomic_load_n(&air61_count,__ATOMIC_ACQUIRE);
+    for(unsigned i=0;i<count;i++) {
+        const struct air61_point *r=air61_points+i;
+        const uint64_t *t=r->residency.ticks;
+#ifdef SRVROS_AIR61_HOME_IDLE
+        if(air61_adaptive_trial)
+            console_printf("air61-gap: us=%u released_us=%u\n",r->us,air61_released_at(r->us));
+#endif
+        console_printf("air61-idle: us=%u ticks=%u idle=%u switches=%u energy_us=%u energy=%u shift=%u battery_us=%u flags=%u soc=%u ua=%d fan_millirpm=%u package_mc=%d "
+            "uv=%u mperf=%u mhz=%u valid=%u t0=%u t1=%u c3=%u c6=%u c7=%u pc2=%u pc3=%u pc6=%u pc7=%u pc8=%u pc9=%u pc10=%u\n",
+            r->us,r->ticks,r->idle,r->switches,r->energy_us,r->energy,(uint64_t)r->shift,r->source_us,
+            (uint64_t)r->flags,(uint64_t)r->charge,r->current,(uint64_t)r->fan,(int64_t)r->temp,
+            r->uv,r->mperf,(uint64_t)r->mhz,(uint64_t)r->valid,r->residency.tsc_begin,r->residency.tsc_end,
+            t[0],t[1],t[2],t[3],t[4],t[5],t[6],t[7],t[8],t[9]);
+    }
+}
+#endif
 static bool air61_recent(void) {
     /* A long frame or stationary hold is still part of a drag. */
     if(air61_session && mouse_primary_held())return true;
     uint64_t last=__atomic_load_n(&air61_last_present,__ATOMIC_ACQUIRE);
     uint64_t now=timer_monotonic_us();
     /* Leave room for a short pause or re-grip before starting synchronous I/O. */
-    return last && now>=last && now-last<(air61_session?300000u:150000u);
+    bool recent=last && now>=last && now-last<(air61_session?300000u:150000u);
+#ifdef SRVROS_AIR61_SERVICES
+    if(!recent && air61_laptop_services && display_profile_is_air61_board())air61_checkpoint();
+#endif
+    return recent;
 }
 
 /* Only the terminal Air trial owns this init tree. Start it after mapping
@@ -1438,10 +1497,24 @@ static bool air61_run_desktop(const char *args) {
     bool ok;
 #ifdef SRVROS_AIR61_SERVICES
     if(air61_laptop_services) {
+        bool native=display_profile_is_air61_board();
+        if(ready && native)gui_light_air61();
         ok=ready && battery_home_desktop_logged_session_run(
             rsdp_request.response?rsdp_request.response->address:NULL,memmap_request.response);
         struct battery_service_status battery;
         battery_service_status(&battery);
+        if(native) {
+            struct gui_light_stats keys=gui_light_stop();
+            bool stopped=smc_quiesce();
+            struct smc_power_trace k;smc_power_trace_read(&k);
+            console_printf("air61-keys: down=%u up=%u lower=%u raise=%u f5=%u f6=%u checked=%u match=%u attr=%u baseline=%u peak=%u final=%u errors=%u stopped=%u\n",
+                (uint64_t)keys.dim,(uint64_t)keys.raise,(uint64_t)keys.lowered,(uint64_t)keys.raised,
+                (uint64_t)keys.kbd_dim,(uint64_t)keys.kbd_raise,(uint64_t)k.keyboard_checked,
+                (uint64_t)k.keyboard_match,(uint64_t)k.keyboard_attributes,(uint64_t)k.light_baseline,
+                (uint64_t)k.light_peak,(uint64_t)k.light_level,(uint64_t)k.light_errors,(uint64_t)stopped);
+            air61_report_points();
+            if(!stopped)ok=false;
+        }
         console_printf("air61-services: completed=%u battery_state=%u error=%u attempts=%u rejected=%u\n",
             (uint64_t)ok,(uint64_t)battery.state,(uint64_t)battery.error,battery.attempts,battery.rejected);
     } else
@@ -2425,6 +2498,12 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     ehci_desktop_return(saved && retired && network_retired && sdxc_retired && flash_retired, checkpoint_saved);
 }
 
+#ifdef SRVROS_AIR_BCM4360
+#include "air_bcm4360_prompt.inc"
+#include "air_bcm4360_input.inc"
+#include "air_bcm4360_home.inc"
+#endif
+
 void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
@@ -2791,6 +2870,25 @@ void kmain(void) {
     boot_set_framebuffer_quiet(!boot_verbose);
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
+#ifdef SRVROS_AIR_BCM4360
+    bcm_ordinary=cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
+    bool bcm_check=cmdline_has_token(cmdline,"srvros.bcm4360=check");
+    bcm_interactive=bcm_ordinary || cmdline_has_token(cmdline,"srvros.bcm4360=home");
+    bool bcm_proof=bcm_check || bcm_interactive || cmdline_has_token(cmdline,"srvros.bcm4360=wpa-proof");
+    bool bcm_assoc=bcm_proof || cmdline_has_token(cmdline,"srvros.bcm4360=associate");
+    bool bcm_probe=bcm_assoc || cmdline_has_token(cmdline,"srvros.bcm4360=probe-once");
+    bool bcm_hold=bcm_probe || cmdline_has_token(cmdline,"srvros.bcm4360=tx-hold");
+    bool bcm_receive=bcm_hold || cmdline_has_token(cmdline,"srvros.bcm4360=receive");
+    bool bcm_prepare=bcm_receive || cmdline_has_token(cmdline,"srvros.bcm4360=prepare");
+    bool bcm_trial=bcm_prepare || cmdline_has_token(cmdline,"srvros.bcm4360=attach");
+    if(!bcm_trial)halt_forever();
+    bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
+    console_set_framebuffer_muted(false);
+    console_clear();
+    console_write(bcm_ordinary?"SrvrOS   |   Starting Home\n":"SrvrOS   |   Internal Wi-Fi test\n\nStarting the workspace for diagnostic logs.\n");
+    console_flush();
+    console_set_framebuffer_muted(true);
+#endif
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
@@ -3491,6 +3589,9 @@ void kmain(void) {
         bool started = bcm57765_wired_start(BCM57765_WIRED_LID);
         console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
     }
+#ifdef SRVROS_AIR_BCM4360
+    else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
+#endif
     else if(air_wifi)console_write("air-edimax: network selection deferred to Home\n");
     else if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
     else if(ehci_display)console_write("pro81-desktop: networking inactive\n");
@@ -3716,6 +3817,79 @@ void kmain(void) {
         }
     }
 #endif
+#ifdef SRVROS_AIR_BCM4360
+    /* Dedicated image. Save boot.log before any STA calls, then persist
+     * the complete attach before starting the radio. Start Home only inside the
+     * proof path. Keep periodic logging paused during both PCI owners. */
+    if(bcm_trial) {
+        workspace_boot(cmdline);
+        console_set_framebuffer_muted(false);
+        console_clear();
+        console_write(bcm_ordinary?"SrvrOS   |   Home\n":"SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
+        if(bcm_ordinary)console_write("Starting built-in Wi-Fi.\n");
+        else if(bcm_interactive)console_write("BCM4360  Interactive Home. Checking the adapter before opening Settings.\n");
+        else if(bcm_proof)console_write("BCM4360  WPA2 trial. Checking the adapter before Wi-Fi setup.\n");
+        else if(bcm_assoc)console_write("BCM4360  Association trial. Checking the Home link and disconnecting without keys.\n");
+        else if(bcm_probe)console_write("BCM4360  Single probe trial. Checking for a reply from the Home access point.\n");
+        else if(bcm_hold)console_write("BCM4360  Held TX trial. Checking the first Home packet without releasing the transmit queue.\n");
+        else if(bcm_receive)console_write("BCM4360  Receive-only trial. Listening for networks on enabled channels for up to 15 seconds.\n");
+        console_write("BCM4360  0  Saving the startup log before checking the card.\n");
+        console_sync();
+        bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
+            workspace_log_quiesce(5000);
+        if(logging) {
+            __asm__ volatile("cli" ::: "memory");
+            bool clean=air_bcm4360_probe();
+            __asm__ volatile("sti" ::: "memory");
+            if(clean && bcm_prepare) {
+                console_write("BCM4360  20  Saving clean attach before radio startup.\n");
+                console_sync();
+                logging=workspace_log_pause();
+                if(logging && bcm_ordinary) {
+                    bcm_controller_run(NULL,NULL,NULL,true);
+                } else if(logging && bcm_proof) {
+                    uint8_t pmk[32],nonce[32];
+                    enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
+                    if(input==BCM_AUTOMATIC)
+                        console_write(bcm_interactive?"BCM4360  Automatic Wi-Fi input consumed. Opening interactive Home.\n":
+                            "BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
+                    if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
+                        uint8_t next_nonce[32];
+                        if(wpa2_nonce_generate(next_nonce)) {
+                            console_printf("air-bcm4360: interactive=%u\n",(uint64_t)bcm_interactive);
+                            if(bcm_check)air_bcm4360_personal(true);
+                            bcm_controller_run(pmk,nonce,next_nonce,true);
+                        } else {
+                            bcm_forget(pmk,sizeof pmk);
+                            bcm_forget(nonce,sizeof nonce);
+                            bcm_forget(next_nonce,sizeof next_nonce);
+                            console_write("BCM4360  Reconnect challenge unavailable. Returning to Ubuntu.\n");
+                        }
+                    } else if(input==BCM_BAD_INPUT)console_write("BCM4360  Automatic Wi-Fi input refused. Returning to Ubuntu.\n");
+                    else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
+                } else if(logging) {
+                    __asm__ volatile("cli" ::: "memory");
+                    air_bcm4360_prepare(bcm_assoc?STA_ASSOCIATE:bcm_probe?STA_PROBE_ONCE:bcm_hold?STA_TX_HOLD:bcm_receive?STA_PASSIVE:STA_PREPARE);
+                    __asm__ volatile("sti" ::: "memory");
+                }
+            }
+            air_bcm4360_result();
+        }
+        bool safe=air_bcm4360_retired() && bcm_home_safe;
+        bool saved=logging && safe && workspace_log_stop();
+        bool unmounted=saved && workspace_unmount();
+        console_printf("air-bcm4360: saved=%u unmounted=%u\n",(uint64_t)saved,(uint64_t)unmounted);
+        if(unmounted) {
+            console_write("Returning to Ubuntu.\n");
+            console_sync();
+            arch_reboot_unattended();
+        }
+        console_write("Wi-Fi test stopped. Photograph this screen and restart manually.\n");
+        console_sync();
+        __asm__ volatile("cli"::: "memory");
+        halt_forever();
+    }
+#endif
     /* The normal reaper keeps its own CR3 until reboot. This terminal
      * capture must have no other roots before and after the sole client. */
 #ifdef SRVROS_AIR61_DESKTOP
@@ -3819,7 +3993,8 @@ void kmain(void) {
         thermal_init();
         laptop_brightness_init();
         audio_init();
-        smc_init();
+        power_init();
+        smc_air61_keys_init();
     }
 #endif
     if(cmdline_has_token(cmdline,"srvros.laptop-services=brightness")) laptop_brightness_init();
@@ -4449,6 +4624,17 @@ void kmain(void) {
             }
 #endif
             extern bool air61_wake_once(void);
+#ifdef SRVROS_AIR61_HOME_IDLE
+#ifdef SRVROS_AIR61_HOME_DEFAULT
+            air61_adaptive_home=cmdline_has_token(cmdline,"srvros.hsw-wake=home-adaptive");
+#else
+            air61_adaptive_trial=cmdline_has_token(cmdline,"srvros.hsw-wake=home-adaptive-trial");
+#endif
+#endif
+#ifdef SRVROS_AIR61_STATIONARY
+            extern bool air61_stationary_three;
+            air61_stationary_three=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-three");
+#endif
             sampled=sampled && cmdline_has_token(cmdline,"srvros.hsw-opregion=observe") &&
 #ifdef SRVROS_AIR61_PARK_ONCE
 #ifdef SRVROS_AIR61_REHEARSE
@@ -4469,7 +4655,18 @@ void kmain(void) {
 #endif
                 cmdline_has_token(cmdline,"srvros.hsw-bcs=disable-idle-once") &&
 #endif
+#ifdef SRVROS_AIR61_STATIONARY
+                (air61_stationary_three!=cmdline_has_token(cmdline,"srvros.hsw-wake=stationary-cycle")) &&
+#elif defined(SRVROS_AIR61_HOME_IDLE)
+                air61_laptop_services && air61_sustained && air61_home &&
+#ifdef SRVROS_AIR61_HOME_DEFAULT
+                air61_adaptive_home &&
+#else
+                (air61_adaptive_trial!=cmdline_has_token(cmdline,"srvros.hsw-wake=home-idle-trial")) &&
+#endif
+#else
                 cmdline_has_token(cmdline,"srvros.hsw-wake=kernel-bit-once") &&
+#endif
                 cmdline_has_token(cmdline,"srvros.capture-failure=reboot") && air61_wake_once();
 #ifdef SRVROS_AIR61_DESKTOP
             if(air61_drag_trial && display_profile_is_air61_board()) {

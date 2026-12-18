@@ -19,6 +19,16 @@ static uint64_t desk_checkpoints;
 extern bool air61_laptop_services;
 extern bool air61_drag_trial;
 extern void air61_presented(void);
+/* Read the same RC6 counter as the platform audit, only at the two
+ * kernel-root handoff boundaries. Never issue a wake or map from a logger. */
+static uint32_t desk_rc6[2];
+static unsigned desk_rc6_count;
+static void desk_sample_rc6(void) {
+ if(!air61_laptop_services || desk_rc6_count>=2 ||
+    !display_access_pinned(&desk_token) || vmm_current_address_space()!=hsw_wake_root ||
+    !vmm_kernel_mmio_page_matches(hsw_wake_root,GFX_VA,gpu_base+0x138000,39,false))return;
+ desk_rc6[desk_rc6_count++]=graphics_read(0x108);
+}
 #endif
 extern bool air61_home;
 
@@ -42,6 +52,9 @@ static bool desk_checkpoint(void) {
         display_access_pinned(&desk_token) && motion_pinned();
 }
 
+#ifdef SRVROS_AIR61_HOME_IDLE
+#include "haswell_home_idle.inc"
+#endif
 static bool desk_prepare(uint64_t pa,uint32_t w,uint32_t h) {
  return pa==0xa0000000 && w==AIR_WIDTH && h==AIR_HEIGHT;
 }
@@ -85,13 +98,26 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
  if(air61_home && to!=AIR61_INHERITED)air61_presented();
 #endif
  if(to==AIR61_INHERITED || !desk_service)return true;
- return desk_checkpoint() && flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[(n+1)%(FLIP_N+1)]);
+ if(!desk_checkpoint() || !flip_state(desk_wake,desk_io,flip_from(n+1),flip_counts[(n+1)%(FLIP_N+1)]))return false;
+#ifdef SRVROS_AIR61_HOME_IDLE
+ return home_drop();
+#else
+ return true;
+#endif
 }
 static const struct air61_provider desk_provider={desk_inactive,desk_publish};
 static bool desk_frame(const void *src,uint64_t pitch) {
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(!home_resume())return false;
+#endif
  return air61_pair_frame(&desk_pair,&desk_provider,src,pitch);
 }
-static bool desk_end(void) {return air61_pair_end(&desk_pair,&desk_provider);}
+static bool desk_end(void) {
+#ifdef SRVROS_AIR61_HOME_IDLE
+ if(!home_resume())return false;
+#endif
+ return air61_pair_end(&desk_pair,&desk_provider);
+}
 static const struct display_present_backend desk_backend={
  .prepare=desk_prepare,.available=desk_ready,.active=desk_active,.begin=desk_begin,
  .damage=desk_damage,.frame=desk_frame,.end=desk_end,.set_checkpoint=desk_set_checkpoint
@@ -106,11 +132,19 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
   uint64_t begin=io->now();
   if(begin<r->last || !hsw_wake_in_budget(r,begin,0))return false;
   r->interactive=air61_session;
+#ifdef SRVROS_AIR61_HOME_IDLE
+  if(!air61_session || !air61_home || !air61_sustained)return false;
+  home_idle.begin=begin;
+#endif
 #ifndef SRVROS_PLATFORM_HOST_TEST
+  desk_sample_rc6();
   if(air61_laptop_services)
    console_printf("air61-services: pwm_lease=%u\n",(uint64_t)backlight_air61_open(&desk_token));
 #endif
   desk_exited=air61_desktop_client();
+#ifdef SRVROS_AIR61_HOME_IDLE
+  if(home_idle.failed || home_idle.pending || r->writes!=1+2*home_idle.completed)return home_uncertain();
+#endif
 #ifndef SRVROS_PLATFORM_HOST_TEST
   if(air61_laptop_services)backlight_air61_close();
 #endif
@@ -120,6 +154,7 @@ static bool desk_run(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
   if(air61_session)r->client_us=end-begin;
 #ifndef SRVROS_PLATFORM_HOST_TEST
   if(!vmm_diagnostic_sole_kernel_root(hsw_wake_root))return false;
+  desk_sample_rc6();
 #endif
   if(desk_service || desk_service_arg || !display_present_unprepare_owned(&desk_token))return false;
  }

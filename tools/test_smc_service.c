@@ -164,6 +164,29 @@ int main(void) {
     struct srv_smc_status cached;unsigned commands=m.commands;smc_status(&cached);
     assert(cached.samples==1 && m.commands==commands);
     clock_us+=1000000;reply(fan,2);assert(snapshot.samples==2 && !memcmp(m.key,"F0Ac",4));
+    /* Normal fan-only startup never claims LKSB. The Air6,1 desktop first
+     * requests metadata, checks the exact attributes and requires F5. */
+    assert(!light_enabled && !air61_keys);
+    for(unsigned pass=0;pass<2;pass++) {
+        initialized=stopping=false;stage=0;snapshot=(struct srv_smc_status){.version=SRV_SMC_VERSION};
+        smc_air61_keys_init();
+        assert(air61_target && light_enabled && require_off && !full_range);
+        reply(count_info,6);reply(count,1);reply(fan_info,6);reply(fan,2);
+        assert(probe.kind==SMC_PROBE_KEYBOARD && probe.state==SMC_PROBE_PENDING);
+        uint8_t info[]={2,'{','l','k','b',pass?0x50:0x40};reply(info,6);
+        assert(m.command==0x13 && !memcmp(m.key,"LKSB",4) && power_trace.keyboard_checked);
+        assert(light_ready()==(pass!=0));
+        if(pass) {
+            light_index=7;
+            transport.io=(struct smc_io){NULL,light_status,model_read,light_command,light_byte};
+            assert(smc_air62_light_key(true)==-3 && !light_commands);
+            assert(!smc_air62_light_key(false));check_light(0);
+            assert(smc_air62_light_key(true)==32);check_light(32);
+            assert(smc_quiesce() && power_trace.light_auto_off==1 && !light_wire[5]);
+        } else assert(smc_air62_light_key(false)<0 && !light_commands);
+    }
+    air61_keys=light_enabled=require_off=false;light_commands=0;
+    power_trace=(struct smc_power_trace){0};probe=(struct smc_probe_result){0};
     init();count[0]=2;reply(count_info,6);reply(count,1);assert(snapshot.state==SRV_SMC_FAULT && snapshot.error==0x102);
     devices[0].device_id=0x162b;devices[1].device_id=0x9cc3;
     firmware=false;init();assert(snapshot.state==SRV_SMC_UNAVAILABLE && !expected_fans);

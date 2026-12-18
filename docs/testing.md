@@ -1539,6 +1539,1457 @@ backing, refusal to enumerate an occupied root, and unchanged control rings on
 retry after timeout/error. Failed enumeration records must remain distinct even
 when no device has yet been successfully addressed.
 
+### Air BCM4360 attach
+
+Run `make test-air72-bcm4360 test-display-profile` for the synthetic
+controller, platform callbacks, board identity and boot option checks.
+These run without Broadcom software. The separate local target uses the
+exact unmodified AMD64 object installed by Broadcom STA 6.30.223.271.
+Review its package terms locally. The repository contains neither the
+object nor the linked image. Keep both private. Ordinary Home and other
+machines do not link this driver.
+
+On the reference Air with the Ubuntu workspace environment loaded, run
+the following in order.
+
+```sh
+make -j3 test-air72-bcm4360-local air72-bcm4360
+python3 -B tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID" --air-bcm4360
+python3 -B tools/test_intel_gt_early_q35.py --release "$RELEASE"
+```
+
+Set `RELEASE` to the ID printed by the stage command. The local check
+calls the actual chip matcher and attaches to a synthetic absent card.
+Both Q35 boots must refuse at `phase=profile`, save one session, unmount
+and return without opening Home. Use the Air observer return workflow
+only after those checks. The physical trial is unattended and uses no
+network credentials. The attach-only profile does not call `wlc_up`, publish packet DMA or
+enable radio interrupts. The adapter retains ownership of both BAR
+mappings and a bounded pool through the synchronous attach and detach.
+PCI bus mastering remains disabled after the card is claimed.
+
+Check the exact release, recovery, saved exit log and Ubuntu driver on
+return. Require `air-bcm4360-result: match=1 phase=detached retired=1 ready=1`
+and the revision receipt with zero error, denied operations, live allocations
+and pending callbacks. This only accepts attach and release. If the screen
+stops, photograph the last message before restarting into Ubuntu.
+A chip match alone cannot establish D11 revision, DMA, association or IP.
+
+For the radio preparation trial, replace `--air-bcm4360` with
+`--air-bcm4360-prepare` when staging and repeat both VM boots. On the
+Air, require the first attach and detach to pass before the driver
+rechecks PCI ownership and attaches again. This profile calls `wlc_up`
+with bus mastering still disabled. It holds the D11 receive producer
+write while the queue has live buffers. Register reads always return
+physical values. Each staged receive descriptor must match a distinct
+live packet in the private pool at the attempted write and again after
+startup. Require `rx_publish=deferred`, `clean_attach=1`, `powered=1`,
+a nonzero held count, `unchanged=1` and `valid=1`. The nonzero verified,
+staged, mapped RX and unmap counts must agree. No mappings, packets,
+timers or callbacks may survive shutdown. Require the final result
+`air-bcm4360-result: match=1 phase=prepared retired=1 ready=1`.
+This does not test packet transfers, scanning or association.
+
+Both profiles start the workspace before calling STA, with user services
+deferred for the entire trial. The logger writes and verifies `boot.log`
+before the first probe. For preparation, `session-a.log` must record
+`air-bcm4360-checkpoint: phase=detached clean=1 retired=1` before the
+second PCI claim. Collect it alongside `exit.log`. A checkpoint alone
+is incomplete. Stages 1 through 13 cover the first claim, stage 20
+saves the checkpoint, and stages 21 through 33 cover the second claim.
+If startup stops, capture the last numbered line.
+
+Each synchronous attempt checks a three-second budget at delay requests
+and every 256 register, configuration, delay or clock callbacks. Four
+million such callbacks also stop the attempt if the clock stalls. On
+timeout the driver records the last step and register, skips further
+STA calls and returns to the PCI owner for teardown. The private
+image also tests a timer interrupt before probing the card. Require
+`air-bcm4360: timer_escape=1` in both VM exit logs. The test confirms
+that an ordinary kernel call survives the deadline, a CPU loop in a
+separate test section is interrupted, and another call completes.
+
+On the Air only, the same guard around `wlc_up` uses 300 timer ticks.
+It permits a timeout return only from the linked STA code range. Normal
+timekeeping and interrupt acknowledgement continue. The periodic timer
+does not switch tasks during this call. The card still cannot bus master
+or signal INTx. Steps 291 through 298 report the first observed core
+operations, including packet setup and return from `wlc_init`. Those
+markers can appear out of order. Within step 297, steps 2971 to 2974
+mark 2, 16, 32 and 64 mapped packets. Step 2975 holds a queue update,
+2976 reports a rejection and 2977 reports a verified fill. A verified
+fill does not establish device consumption. A blocked bus access or a stall with
+interrupts disabled may still require a manual restart.
+
+#### Air BCM4360 bounded receive service
+
+The receive, held TX, single-probe and association profiles request PCI bus
+mastering. Select `--air-bcm4360-receive` for passive discovery.
+Stage each separately and verify both paths on the exact release. Q35
+must refuse before opening the receive window. The Air repeats the
+attach and radio checks above, initially holding the receive producer.
+The current receive build requests a passive network scan, with no
+transmit mappings, credentials or association. Earlier fixed-channel
+builds tried channel 161 when listed by the board. Their wrap and
+beacon checks remain in the host model.
+
+Require idle, empty transmit queues with registered ring addresses,
+no other active RX channel, a matching 16-bit idle position and a full
+producer address exactly 4096 bytes above the validated RX ring base.
+For builds reporting `ring_live`, verify five to 32 live coherent
+allocations, including one covering all 256 RX descriptors and one per
+active TX queue. Require `tx_heads=0xf` before enabling DMA. Each TX
+head needs two empty descriptors in its own registered allocation.
+The `rings` counter counts successful allocations over the session,
+including retries. It must equal `ring_live + prior_frees` at startup
+and `total_frees` after detach. The absolute count can vary.
+
+Read all six words of each secondary RX bank at the held producer and
+again after startup. Require stable readings and disabled queues.
+The matched rev 42 Air also allows a candidate unmapped suffix only
+when all 24 words in positions 2 through 5 read as all ones both times,
+STA never wrote there, RX1 is disabled and the primary RX and TX checks
+pass. Verify `aux_changed=0`, matching `aux_ones` and `aux_holes` masks
+of zero or 0x3c, and no pending, unsupported, fatal or nonfatal PCIe
+status before mastering. Review the five `secondary=` records on failure.
+
+Require a running station MAC without general promiscuous capture. Set
+only the beacon filter bit (bit 20 in D11 MAC control), verify readback
+and enable PCI bus mastering with 256 verified packets. Poll at most
+360000 times with 100 microsecond delays. Passive scans have a 15-second
+limit including quiet channels. Fixed-channel wrap tests have a 45-second
+limit and an 8000-poll idle limit between rounds. After one new completion
+during scanning or eight during the fixed-channel test,
+poll the interrupt routine and run at most four deferred calls under
+the startup watchdog. PCI INTx stays masked. Require in-order unmaps
+of completed packets. Hold refill requests until the entire live span
+matches distinct mappings in posting order and the card still shows
+the prior producer. A wrap requires a consistent full producer address,
+power-of-two ring size, sufficient allocation and the end marker on
+the last descriptor. A backwards reader must not exceed the number
+of outstanding packets when interpreted as a wrap.
+
+Only completed, unmapped and released receive packets from earlier
+rounds qualify for reuse. Clear each packet before reuse. Service due
+timers from the beginning of a scan or after two fixed-channel rounds.
+Run these on the same guarded owner, with at most
+eight callbacks per pass. Never advance queues from timer callbacks.
+Suppress a 32-bit RX producer repeat only when the count of posted
+packets, last published address and hardware readback agree. Require
+the full address or the exact register value. Reject aliases with
+different high bits. Recheck the queue, reader, MAC and live span when
+the callback returns. Check that `timer_requests` equals `repeats`.
+For a nonzero count verify the last `expected` address using
+`at_refill` in place of `refilled` in the producer calculation below.
+The `readback` must match that address or its low 16 bits and `value`
+must match the address or the readback.
+
+Require exact agreement with the previous listening MAC readback
+before each callback. The passive scan request and guarded timer or
+deferred processing during the scan may change D11 WAKE (bit 26)
+and GMODE (bit 31). Read-only queries and fixed-channel callbacks
+have no such allowance. After validating the live queue, reader and
+descriptors, reapply the temporary beacon filter only if it was lost.
+Set bit 20 on the current control word, preserving both STA bits, then
+verify readback. Reject changes to any other bits. Never refresh after
+a failed call or on a changed descriptor.
+
+Check that `timer_mac` is `timer_return` with bit 20 set. Require
+`filter_refreshes` at most `timer_calls` and a nonzero count when
+the last timer cleared the filter. For passive discovery, verify that
+`changed` contains only observed scan bits (mask 0x84000000), with
+`delta=0`, `scan_channel=0` and `hw_channel` equal to the starting
+channel before accepting results. On a failed scan with a known
+outstanding WAKE or GMODE change, stop RX, fence PCI and remove only
+the temporary filter before vendor teardown. This does not count as
+full MAC restoration. When control cannot be verified skip vendor
+teardown and reserve the pool until reboot.
+
+Do not permit TX mappings, TX producer writes or STA changes to PCI
+configuration during live service. For a passive scan, record the four
+enabled TX rings and their original control words before granting DMA.
+Only a full-width request at scan start or in guarded service may toggle
+the suspend bit (D64_XC_SE, bit 1) of one of these empty queues.
+The owner verifies all four original ring bases, idle readers at the
+empty producers, error status and control words before and after a
+change. Reject flushes, resets, changes to any other bit and writes
+during read-only queries. Suppress exact repeats. Require balanced
+`tx_suspend` and `tx_resume`, `paused=0` and `mapped_tx=0` before
+accepting discovery. Inspect the last offset, request, control readback
+and queue state on refusal. The public brcmsmac
+[scan mute sequence](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/main.c#L2234-L2308)
+and [DMA controls](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/broadcom/brcm80211/brcmsmac/dma.c#L1092-L1114)
+describe the reference behavior. The Air must confirm the actual request.
+
+In fixed-channel mode stop after at least 16 replacements
+beyond a complete reader circuit. Always stop on timeout or refusal.
+
+For each passive scan, set passive mode and require readback of one
+before submitting the SSID filter or empty wildcard. Run each STA ioctl under the timer
+guard. Poll the scan channel, require a visit to an allowed channel
+followed by return to idle and check any completion event for errors.
+Require `passive=1 scan_phase=6`, zero scan error, at least two distinct
+channel visits and `scan_complete=1`. The last marker describes retrieval
+of a bounded list. It does not establish coverage of every channel.
+STA 6.30 defines scan event status 8 as PARTIAL in `bcmevent.h`.
+Preserve that observation even if a later event reports success.
+When `partial_events` is nonzero, label results partial and require at
+least two consecutive idle polls on the home channel with the original
+control state. Every event status other than 0 or 8 ends the attempt.
+Neither a partial event nor a successful event alone permits publication.
+
+Begin result retrieval with 16 KiB. Double the buffer on an explicit
+short-buffer response up to 64 KiB. Permit up to eight busy or not-ready
+retries. Recheck the home channel before each attempt within the original
+deadline and clear all previous bytes. Validate the version 109 list length, count and each
+variable-length record before using its information elements. Reject
+cached rows, invalid identifiers, unsupported channels and inconsistent
+SSID or channel information. Clear the scan buffer after use. Require
+the stale, unlisted, invalid and excess counts to sum to the rejected
+count. Sum the two band visit counts separately from access point counts.
+
+The three read-only station queries check `WLC_GET_WSEC`, `wpa_auth` and
+`sup_wpa`, in that order. Match bits 0 through 2 of `readable` to zero
+return codes. A missing setting is recorded separately from scan failure.
+These checks never install a key or request a connection. A readable
+setting alone cannot establish WPA support.
+
+For builds with `policy_step`, require WSEC and wpa_auth read access and
+an explicit NOTASSOCIATED result from GET_BSSID. Under the same guard,
+apply WPA2 PSK (0x80) and AES (4), then read both back. Restore both
+original values in reverse order even on an ordinary ioctl error. Verify
+both originals and require NOTASSOCIATED again. A guard refusal stops
+STA calls immediately and requires hardware teardown. Require step 4,
+zero policy and restore errors and both verification bits set. A failed
+policy with verified rollback can still produce a valid discovery list.
+The probe uses no SSID, key or transmit mapping.
+
+For builds with `focus_complete`, run the configured Home filter first
+when channel 161 is allowed. Save that list separately and clear scan
+progress before the wildcard pass. Both passes share one RX window,
+one 15-second deadline and cumulative queue and MAC counters. Require
+independent channel excursions, return to idle, event checks, bounded
+retrieval and clean teardown. Neither pass may map a TX packet.
+
+Check the first 32 bytes of each of the four TX descriptor queues before
+enabling DMA and after fencing. Require four distinct coherent allocations
+separate from the main RX ring, enough room for two descriptors and all
+eight words zero in each. The minimum available bytes describe allocation
+space only. Older focused builds required `station_identity=3` and
+combined three query outcomes into one error field.
+
+For builds with `station_samples`, configure infrastructure mode and
+open system 802.11 authentication with bus mastering off. Both setters
+must succeed. Use the pinned AMD64 `wlc_pub.h` prefix and verify pool
+bounds, owner, unit and D11 revision. Require three stable unicast
+address samples before, during and after the WPA2 PSK/AES trial.
+`station_identity=7` requires all three samples. In `sources`, bits 0
+through 3 describe successful GET_INFRA, GET_AUTH, named auth and
+cur_etheraddr reads. Check each return code separately. Only -23
+(unsupported) permits a missing optional read. Require at least one
+authentication getter, agreement among supported reads, and the same
+source mask on each pass. The public address is mandatory. A successful
+infrastructure setter establishes the configured mode when its legacy
+getter is missing. The mode alone cannot establish an association.
+
+Use only CPU-owned copies of both lists for the live preparation.
+Require an exact SSID match on the configured channel, no conflicting
+advertisements, and a supported RSN element that fits the WPA2 handshake
+peer. Pick the strongest eligible filtered result. The wildcard list
+may omit that AP but any matching BSSID must agree. Require
+`live_peer=1` with the policy installed. After retirement, independently
+rebuild and compare both addresses, RSN element and 50-byte request.
+Require `join_prepared=1`. Check the local STA 6.30 `wl_join_params_t`
+layout without tail padding. Erase both lists, the station address and
+the request. The receive profile never calls SET_SSID. Only the retired owner may publish
+the read-only list.
+
+Keep a private copy of the first eight completions before processing.
+Stop RX, fence PCI, check pending transactions and restore MAC control
+before parsing the sample. A timeout during service must stop and fence
+the device without reentering the interrupted driver. Exposed memory
+remains reserved until reboot. A silent channel is inconclusive.
+
+Require `phase=received retired=1 ready=1` for the receive path. For live
+service require at least one new completion per scan round or eight per
+fixed-channel round, one to four
+deferred calls per round, `service_gate=6 more=0`, equal consumed and
+refilled counts and 256 plus the refills in both mappings and unmaps.
+Require sufficient `available_bytes`. Before a scan producer wraps,
+`ring_slots=0` and both positions use absolute counts without modulo.
+For a wrap require `ring_slots` of 512, 1024 or 2048. A fixed-channel
+wrap test also requires nonzero `recycled` and `timer_calls` and at
+least `ring_slots + 16` consumed. Check the final producer at the base plus 16 times
+`(256 + refilled) % ring_slots` and the reader at the low 16 bits of
+the base plus 16 times `completed % ring_slots`.
+Require zero RX errors and `stopped=1 fenced=1 reserved=1`.
+The earlier `unchanged=1` describes the check before publication.
+Require `restored=1`, matching MAC control before and after, and
+`checked_frames` equal to the smaller of eight and the completed count.
+Check lengths against buffer space after the receive offset. A nonzero
+`beacon_fcs` independently confirms a broadcast infrastructure beacon
+with a matching checksum. DMA completion alone does not establish
+beacon reception or association.
+
+For passive discovery, use the STA scan records only after clean
+retirement. Check that the two band counts sum to the published row
+count. For `catalog_pages`, check every 24-row page against one immutable
+owner and require no overflow. The 64 KiB result buffer holds at most
+511 minimum-size records. The first page prioritizes distinct visible
+names, WPA2 PSK/CCMP compatibility and stronger RSSI, with space for
+each observed band. Additional pages are kernel-only. Check the first
+page band and candidate counts against the entire list and require a
+stale read after removal. The raw FCS sample is independent. For fixed-channel discovery,
+verify that only FCS-valid beacons reach the common decoder. Count distinct access points by BSSID. Preserve hidden
+names and flag conflicting observations, including changed RSN elements.
+The `psk_ccmp` count covers visible, nonconflicting advertisements that
+meet the existing WPA2 PSK/CCMP policy. It does not confirm a connection.
+No SSIDs, BSSIDs, raw information elements or credentials enter the logs.
+
+Require `irq_polled=1 claimed=1 deferred=1` for live service.
+After detach and PCI restoration require a nonempty cache,
+`decoded + rejected == records` (or `beacon_fcs` for fixed-channel
+discovery), `networks <= decoded` and
+`service=1 snapshot=1 removed=1`. Verify the read-only snapshot through
+the same service as Settings, then require a stale owner after removal.
+This profile returns automatically without launching Home.
+
+#### Air BCM4360 held transmit request
+
+Use `--air-bcm4360-tx-hold` alone with the private desktop volume.
+Both Q35 paths must identify the held trial, refuse the missing board,
+save the result and return. On the Air require the same attach, scan,
+station, live peer, replay and restoration checks as the receive trial.
+After both passive scans, the driver submits the 50-byte SET_SSID request
+under the verified WPA2 policy. It services timers and RX for up to two
+seconds waiting for the first transmit proposal. No password is needed.
+
+Require one TX mapping from the owning packet and one attempted 16-byte
+producer advance on a registered queue. The MMIO wrapper suppresses
+the write. Check the descriptor address, flags, length, empty next slot
+and a single recognizable open system authentication request to the selected
+AP or directed probe for the configured SSID. Verify the station source.
+Only the held queue may have a nonzero descriptor after fencing. The
+hardware producer and reader must stay parked on all four queues.
+
+Require cancellation (success or -17 with independent idle checks), return
+to the original channel, an unassociated station and exact policy rollback.
+Require `join_phase=5`, `tx_held=1 checked=1 parked=1 maps=1 unmaps=1 released=1`,
+one more unmap than RX mappings and `phase=tx-held retired=1 ready=1`.
+A watchdog escape fences DMA without calling the interrupted driver again.
+A held request proves neither transmission nor association.
+
+#### Air BCM4360 single directed probe
+
+Stage `--air-bcm4360-probe-once` with the private desktop volume.
+Verify the single-probe banner, missing-board refusal and saved return
+on both Q35 paths. On the Air, keep the workspace drive attached and
+stay near the configured Home network. This trial transmits its SSID
+over the air. It uses no credential and never starts Home.
+
+Repeat the held trial through the first intercepted producer request.
+Admit only the observed queue 3 probe with a 128-byte header and
+269-byte total length. Revalidate the descriptor, packet, bounded
+information elements, allowed channel 161 and all four idle queues
+immediately before publication. Only the polling owner advances the
+producer by 16 bytes. No STA callback runs during the 25 to 50 ms
+observation window. An unconfirmed transfer requires a PCI fence,
+reserved buffers and no further STA callbacks.
+
+Check `probe_sent=1 consumed=1 gate=7`, an aligned initial producer,
+the expected 16-bit advance and an idle reader at the new producer.
+Require cancellation, original channel, security restoration and all
+mappings retired as in the held trial. Inspect only frames completed
+during the sampled interval, after RX shutdown and PCI fencing.
+Require at least one FCS-valid probe response to the station from
+the selected AP with matching SSID and RSN element. A silent AP
+cannot establish a successful exchange. Accept only
+`phase=probe-reply retired=1 ready=1`.
+
+For incomplete runs, probe gates 1 through 3 cover request validation,
+channel readback and final checks. Gate 4 covers the TX advance,
+5 the ending RX reader sample and 6 the shutdown before inspection.
+The request check tracks profile and mapping, allocation, descriptor,
+header, frame flags and element bounds in steps 1 through 6. Step 7
+means the format passed. Candidates count possible frame offsets,
+responses count valid checksums and addressed responses also require
+the expected peer and station. Only aggregate evidence is logged.
+
+#### Air BCM4360 association and disconnect
+
+Stage the private desktop volume with `--air-bcm4360-associate`.
+Require the association banner and missing-board refusal on both VM
+paths. Ordinary Home must reject the token. Keep the Air near the
+configured Home AP on channel 161. This unattended trial can transmit
+the network name and management frames, then disconnects without
+installing keys or bringing up IP.
+
+Use the same initial directed probe and verify the reply in the
+completed, still-mapped span before the first deferred service can
+recycle it. The single-probe trial inspects that span after shutdown.
+Do not advance the association if the peer, station, SSID, RSN element
+or checksum differs. Recheck the descriptor, packet and channel before
+each publication. Only queue 3 can advance, one descriptor at a time.
+Permit up to five probes including the first, three open system
+authentication requests, three association requests with PSK/CCMP
+and one optional departure frame. Stop after two seconds of service
+or 20,000 polls. Interrupts with only TX status must leave RX unchanged.
+
+For builds reporting `link_auth_format`, require either format 1 (30-byte
+open system request) or 2 (the same request followed by the pinned STA
+v2 Broadcom element). Both require algorithm 0, transaction 1 and status
+0. After the 128-byte hardware header, allow exactly one optional 11-byte
+element with tag 221, length 9, OUI 00:10:18 and version 2. Reject legacy
+versions, other elements, truncated data and trailing bytes. Require
+`auth_check=5 blocked_stage=0`. Checks 1 to 4 identify a mismatch in
+fixed fields, element framing, vendor or version respectively. A blocked
+frame on a verified idle queue stays unpublished during cancellation.
+The attempt still fails even if policy and channel restoration succeed.
+Descriptor or DMA ownership failures retain the immediate stop and fence.
+
+For builds reporting `link_primary`, require 161 and one check per
+published authentication, association and departure frame. The initial
+and repeated probes stay on channel 161. After probing, require an idle
+scan. Accept 161 directly at 20 MHz. Wider channels require `0xd99f`
+for center 159 at 40 MHz or `0xe39b` for center 155 at 80 MHz. Hardware
+and target channel samples must remain stable across the STA chanspec
+query. Check `spec_error=0`, `conflict=0` and corroborate the width with
+the selected survey record at that width or wider, or a matching probe
+reply advertising HT primary 161 and VHT center 155. Earlier builds
+require the STA query itself to return the matching word.
+
+For builds reporting `link_txspec`, require the wide channel word in
+the queued packet before and after the queries. The
+[D11 AC long header](https://github.com/RMerl/asuswrt-merlin/blob/master/release/src-rt-7.x.main/src/include/d11.h#L1302-L1347)
+occupies the last 124 bytes of the 128-byte prefix in the trial model.
+Verify that assumption against the initial probe on hardware. Require
+long, nonaggregated headers, probe spec `0xd0a1` and matching frame
+length conventions (both include four FCS bytes or both omit them).
+Reject a changed header, unreadable STA word or a different sideband.
+
+The STA setting may remain at `0x1001` only if the radio started on 1,
+the pre-join read returned that exact value without error, both the
+survey and the packet specify `0xe39b`, and the matched probe reply
+confirms 161 and 155. Count these transmissions in `home_checks`, even
+if the setting changes to the packet channel by the next frame. A
+blocked proposal at check 6 never counts as a successful transmission.
+
+For builds with `link_leave_reason`, allow up to 100 ms of receive
+service after the matching BSSID readback, within the existing two
+second exchange limit. Stop early on a peer EAPOL frame matching the
+shared WPA2 message 1 format. Check `m1 <= eapol <= delivered`. A count
+of zero is allowed for the association trial. No credentials, nonces or
+key material are stored in the log and no key response is sent.
+
+When associated, request disassociation with reason 8. If STA proposes
+a departure frame, require subtype 0xa0 with reason 8 or 0xc0 with
+reason 3 per the pinned STA proto/802.11.h. Require 26 bytes after the
+hardware header and `peer_mask=3` (destination and BSSID both match).
+Recheck channel and descriptor before publication. Keep a rejected
+frame parked through rollback and fail the trial. After a transmitted
+departure, allow at most 200 service polls over 20 ms for STA to unmap
+and free it before retuning. Require `released=1`. A free during teardown
+alone cannot satisfy this check. With no proposed departure, expect
+zero reason, peer mask, drain polls and release flag.
+
+Require valid, successful peer authentication and association responses,
+a matching STA GET_BSSID and a disconnected readback after cancellation.
+Require `link_stage=7`, `check=8`, equal queued, published, finished,
+freed and TX mapping counts, complete RX retirement and
+`phase=associated retired=1 ready=1`. Compare the initial probe interval
+against the later refills. Check channel return, policy restoration and
+the public station address again. Received EAPOL frames are counted and
+released without retaining contents or replying. Association alone
+does not establish WPA2 authentication or network access.
+
+On failure, link stages 1 through 5 cover the initial response, deferred
+service, timers, TX publication and BSSID verification. Stage 6 starts
+cancellation. The frame checks cover the active policy, mapping,
+descriptor, header, permitted frame type, channel and hardware readback.
+Record the last check and verify that PCI mastering was disabled before
+any new trial.
+
+#### Air BCM4360 WPA2 peer verification
+
+Use the association procedure with `--air-bcm4360-wpa-proof` as the sole
+trial profile. Both Q35 paths must show `WPA2 trial` and retire the
+unsupported board before reading any Wi-Fi input. On the Air, keep AC
+and the workspace connected. Expect an automatic return to Ubuntu.
+Never put credentials in chat, a launch command, a serial monitor or logs.
+
+For unattended trials the local Ubuntu launcher uses
+`tools/air_bcm4360_key.py` with the verified private proof image.
+Run `make test-air72-bcm4360-input` with Python cryptography installed
+to exercise the writer and kernel reader together using synthetic data.
+The launcher reads a user-owned mode 0600 file with one 8 to 63 character
+printable ASCII line, preserving spaces. It derives the PMK for the
+configured Home SSID locally. After launch confirmation it writes
+`srvros-work/air-wifi-<release>.bin` exclusively on the validated workspace.
+The 72-byte AES-wrapped record contains a random block, the 16-character
+release ID and the PMK. Each private kernel link generates a wrapping key.
+Keep this kernel and its backups private. Anyone with the image and a
+recovered matching record can obtain the network key. Deletion does
+not securely erase flash or prevent replay of a saved record.
+
+After clean attach, require exactly one `Automatic Wi-Fi input consumed.`
+message. The driver checks the wrap and release, deletes the record,
+flushes the workspace and generates a fresh handshake nonce before
+starting the radio. Verify the record is absent on the read-only return
+mount. Invalid records and removal or flush failures stop the attempt.
+If no record exists, the hidden local prompt still accepts the same
+password format on a US keyboard. Empty Return or a two-minute timeout
+skips the check. A skip provides no WPA2 or DHCP evidence.
+
+For the earlier build reporting `agg_mode`, the private STA instance must disable
+TX aggregation (`ampdu_tx=0`, mode 1) or require manual block-ack setup
+(`ampdu_manual_mode=1`, mode 2). Both controls require the interface
+down. The setting belongs to this instance until detach. Check for
+`checks=2` from pre-up readback and the live pre-send readback,
+zero manual and live errors, and a TX error only in mode 2. Require
+`addba=0`. A directed 33-byte action frame with category 3 and action 0
+sets this diagnostic. All action frames remain blocked. If the live
+read fails, expect cancellation without message 2. If neither control
+can be verified before startup, the radio should stay down.
+
+Builds reporting `ba_sequence` instead allow one immediate Block Ack
+setup request (ADDBA) from the same send call as message 2. Require
+queue 3, a directed 33-byte action frame for the selected peer, category
+3, action 0, a nonzero dialog token, no fragmentation and a window of
+1 to 64. The traffic identifier must match the QoS response. Both
+descriptors must pass frame and channel checks before either is sent.
+When sharing a ring, the data descriptor immediately follows the
+request. The producer advances one slot at a time. On rejection the
+Block Ack check distinguishes frame shape (1), addresses (2), action
+type (3), dialog token (5), policy (6), traffic identifier (7), window
+(8), fragment (9) and a changed proposal or unexpected stage (10).
+
+Require all association and teardown checks, plus one extra TX mapping,
+channel check and release per additional frame. Without ADDBA, require
+zero sequence, check, tid, window and sent fields and at most 13 TX
+packets. With ADDBA, require sequence equal to probes plus authentication
+and association requests plus one, `check=4`, `sent=1`, and `tid` equal
+to `m2_tid` in 0 through 7. Count up to 14 TX packets before any
+Block Ack Request (BAR).
+
+Builds reporting `bar_sequence` can send one additional 20-byte BAR
+on queue 3, taking the maximum to 15 TX packets. Require the peer's
+ADDBA response with valid FCS, matching addresses and dialog token,
+success status, immediate policy, same traffic identifier and a window
+of 1 through the requested size. A published BAR requires `reply=5`,
+`check=6`, a sequence two after the outgoing ADDBA request, an advance
+smaller than the negotiated window and `sent=1 released=1`. The advance
+uses 12-bit sequence arithmetic. Require zero BAR sequence, check,
+advance, sent and released fields when no BAR was proposed. The driver
+must wait for all releases before verifying message 3, even if it
+arrived in the same interrupt as the setup response.
+
+On failure, reply steps 1 through 4 identify token, status, policy or
+traffic identifier, and window checks. BAR checks 1 through 5 identify
+frame type or queue, addresses, control bits, missing setup response
+and sequence checks. Never use packet length alone to identify a BAR.
+
+Only queue 3 and the recorded response queue may have used heads.
+Check the per-queue completions when they differ. Require
+`rx_result=1 m2=1`, queue 0 through 3, `check=4` and
+1 to 10000 polls. With the original 22-byte station IE the expected
+length is 153 bytes for kind 8 or 155 for QoS kind 0x88. The lengths
+exclude the 128-byte TX header and FCS.
+
+Builds reporting `station_ie` bind the actual association RSNE to the
+message 2 MIC. Require a stable, single-suite PSK/CCMP station IE of
+20, 22, 24 or 28 bytes. Add 131 or 133 bytes respectively for plain
+or QoS framing. The default IE indicator can only be set for 22 bytes.
+Keep the AP advertisement separate for message 3 verification. Check
+`make test-wpa2-handshake-differential` for independent synthetic MICs.
+
+Require at least one valid first message via STA and one third message
+via STA or the native RX path. Earlier trials require both via STA.
+The native path checks FCS, FromDS addresses, frame type, fragmentation
+and LLC/SNAP before accepting a candidate. If both paths deliver message
+3, require identical bytes. Reject conflicts or peer departure before
+verification. A peer departure reason is diagnostic only. The supplicant
+checks the third message against the selected peer, nonce, replay
+counter, MIC, wrapped key data and negotiated RSN parameters.
+
+Stage 8 covers the WPA2 exchange. Require
+`proof_released=1 m3=1 verified=1 erased=1` and a clean disconnect.
+Earlier releases stopping at message 3 require `proof_step=7`,
+`installed=0` and `phase=peer-verified retired=1 ready=1`.
+
+Builds reporting `m4` install the session keys in the private SrvrOS
+CCMP object after message 3 verification and before generating the
+99-byte final EAPOL response. The keys stay outside STA and its DMA
+arena. Require `installed=1`, `proof_step=11`, `m4=1`, the same queue
+and frame type as message 2, 131 bytes for plain or 133 for QoS,
+`check=4`, 1 to 4000 polls and `released=1`. Count one more mapping,
+channel check and release, at most 16 transmissions in all. Check for
+`ccmp_active=1 removed=1 repeat_m3=0` and
+`phase=handshake-complete retired=1 ready=1`. Step 7 precedes software
+key installation, 8 covers message 4 submission, 9 waits for release
+and 10 covers activation. A release after the PCI fence cannot pass.
+
+For message 4 builds without DHCP, a local handshake can finish on a
+quiet network. Count authenticated
+reception only with `valid=1` and at least one checked protected frame.
+At most eight candidates are checked within the original association
+deadline. No plaintext is published and this check sends no IP traffic.
+Do not collect packet dumps. Network access requires separate testing.
+
+#### Air BCM4360 encrypted DHCP
+
+Builds reporting `dhcp_registered` extend the same opt-in WPA2 recipe.
+The DHCP-only build requests a lease, clears its IP configuration and
+returns to Ubuntu. The stack must defer its first device selection until the radio
+has completed message 4. The two-second DHCP window allows one Discover
+retry. Use `make test-air72-bcm4360 test-wpa2-ccmp test-net-dhcp-retry`
+and `make test-wpa2-ccmp-differential`. The fixture generator
+`tools/air_bcm4360_dhcp_fixture.py` uses synthetic keys and an independent
+AESCCM implementation for both directions.
+
+Check all handshake and retirement requirements above. For each data
+TX require a new packet number, the same queue, type and TID as message
+4, a full D11 header, a fresh channel check and release before reuse.
+The held packet contains only a zero-filled body after SNAP. The owner
+replaces the entire MPDU with the same-length protected frame before
+moving the producer. A stalled reader must stop the transfer and retire
+the network callback before abandoning the radio core. The frame length
+excluding D11 header and FCS is 376 bytes for plain data headers or 378
+for QoS. Both use CCMP. Require `data_tx` and `released` equal to the sum
+of Discover and Request counts, `check=5`, `fault=0` and at most 19 total
+transmissions including disconnect.
+
+Only accept `phase=dhcp-complete retired=1 ready=1` with registration
+and admission, one or two Discovers, one accepted Offer, one Request,
+one accepted ACK and `configured=1 cleared=1 retired=1`. Require
+`dhcp_end=1`, at least two authenticated deliveries and no more
+deliveries than decryptions, checks or protected RX candidates.
+Only the network stack can accept a lease. A valid CCMP frame alone
+does not prove DHCP success. Keep network identities and packets out
+of saved logs.
+
+#### Air BCM4360 encrypted ARP and DNS
+
+Builds reporting `route_arp` extend the isolated DHCP trial before
+disconnect. Require the same WPA2 and DHCP receipts, including cleanup.
+The seven-second network budget covers DHCP, one ARP request for the
+next hop and up to three DNS queries for the A record of `example.com`.
+Only the DHCP-supplied resolver may answer. The ARP reply must come
+from the claimed sender MAC and match the solicited IP and local target.
+A local resolver can be distinct from the gateway. Only claim gateway
+resolution when `gateway=1`. The test sends no HTTP traffic.
+
+Require `route_arp=1 resolved=1`, one to three queries, `answer=1 dns_end=8`
+and `phase=dns-complete retired=1 ready=1`. Count at least four authenticated
+deliveries. All protected transmissions must be released. Their count
+must equal Discovers plus Request, ARP and DNS query counts, at most
+seven. The original DNS trial allows at most 23 total transmissions
+including disconnect. Excluding
+the D11 header and FCS, the protected ARP request is 76 or 78 bytes and
+the final DNS query is 105 or 107 bytes for plain or QoS data headers.
+Check the same queue, TID, packet number progression and descriptor
+readback as for DHCP. Keep network addresses and answers out of logs.
+
+Run `make test-air72-bcm4360 test-air72-bcm4360-input test-air72-bcm4360-local`.
+The synthetic peer covers direct and routed DNS, mismatched ARP, wrong
+DNS source, invalid MIC, stale transaction ID and all seven sends with
+the first Discover and two DNS replies lost. Regenerate the independent
+vectors with `python3 -B tools/air_bcm4360_dhcp_fixture.py` and compare
+against `tools/fixtures/air-bcm4360-dhcp.h`.
+
+#### Air BCM4360 peer-initiated Block Ack
+
+The `rxba_seen` build allows at most four additional responses during
+the protected data phase, for at most 27 total transmissions. The prior
+ADDBA/M2 and BAR checks still apply separately. Only a directed request
+from the associated peer with valid FCS and immediate policy can authorize
+one held response during that receive callback. Check the peer, token,
+TID, status, window, exact body and live channel before advancing the
+selected queue. Count each response in the queue and channel totals separately from
+protected data. Wait for its release before handing a frame to the stack.
+
+Require `mapped=sent=released` no greater than the valid request count.
+A sent response requires `candidate=161`, `proposal=2`, `check=6`,
+`status=0`, TID 0 through 7 and a positive window no larger than the
+request limit or 64. Proposal codes 0, 1, 2 and 3 indicate no proposal,
+ADDBA request, ADDBA response and other respectively. A run without a
+proposal may pass DNS but does not verify this exchange on the Air.
+
+The `rxba_fifo` build uses the priority mapping in the pinned STA object.
+TIDs 0 through 7 map to FIFOs 1, 0, 0, 1, 2, 2, 3 and 3 respectively.
+`make test-air72-bcm4360-local` checks all eight against a test-only copy
+of the object. Only a matching inbound ADDBA exchange gets this exception
+to the management queue rule. The `queues` and `tids` masks count published
+responses only. Verify the corresponding queues were drained before
+accepting any residual descriptor bytes during retirement.
+
+During protected data service, keep up to 16 ciphertexts in receive
+order outside the STA arena. Defer authentication and stack delivery
+until control and data TX releases are complete. At capacity discard
+the incoming candidate and count it. Require `data_rx` to equal CCMP
+checks plus pending ciphertexts and drops. Pending frames cannot exceed
+the peak, which is at most 16. A drop requires a full queue. Report any
+drops separately. Pending ciphertexts are erased on proof teardown.
+The host model includes a peer request during Discover, a damaged burst
+followed by a valid Offer, wrap and overflow, all four hardware queues,
+and refusal of a priority mismatch.
+
+Run `make test-net-bounded-probe test-net-bootstrap-abort test-net-dhcp-retry`
+alongside the Air tests. Terminal software cleanup after transport failure
+requires the original failed, idle, worker-free scope and an empty stack.
+It removes the address and preserves the failure. It cannot reopen the
+connection, grant DMA retirement or prove radio disconnect. A successful
+trial still requires the full DNS, disconnect and retirement evidence.
+
+#### Air BCM4360 HTTP
+
+The isolated WPA2 image with `http_status` extends the DNS trial. After
+the first accepted answer for `example.com`, use the existing bounded HTTP
+client before any worker starts. Reuse the verified gateway mapping or
+resolve the router once if the DNS server was on the LAN. Only the
+matching TCP flow on port 80 can reach the stack. The request is a
+single GET for / with no credentials or redirect handling. The status
+checks connectivity only. Plain HTTP cannot authenticate the server.
+
+The connection deadline is 14 seconds including DHCP and DNS. Allow
+two seconds for the SYN and three for response headers. Count up to
+13 extra protected sends including optional gateway ARP, SYN, up to
+nine ACKs, one GET and the final RST with ACK. This raises the total
+limits to 20 protected data frames and 40 transmissions overall. Wait
+for TX release after stack delivery and again after terminating the
+private TCP slot. Require the original release, channel, receive queue,
+disconnect, key removal, IPv4 cleanup and DMA checks.
+
+Accept `phase=http-complete retired=1 ready=1` only with status 200
+through 399, `end=6`, a resolved router, one SYN, at least two ACKs,
+one GET, one reset and at least two incoming TCP segments. Count each
+outbound packet once. No TCP slot may remain at provider retirement.
+A reply from another endpoint, bad CCMP tag, partial response timeout,
+503 status or missing final TX release must fail. The host model covers
+these cases and checks the encrypted handshake, GET, split response
+acknowledgments and reset against independent AESCCM fixtures.
+
+#### Air BCM4360 scheduled TCP
+
+The `net_worker` image keeps DHCP, DNS and any final gateway ARP in the
+boot supervisor. It hands the same configured provider to the ordinary
+`net-wifi` worker before the SYN. The client sleeps between checks.
+Only the worker can enter the radio poll function after handoff. Timer
+interrupts during a guarded radio call cannot reenter the provider
+through TCP maintenance. The worker may queue an ACK while delivering
+a segment. Wait up to 250 ms for the transmit slot to become idle before
+continuing, including after queuing the reset.
+
+Require `phase=worker-complete retired=1 ready=1` with all the HTTP
+checks above and `net_worker=1 distinct=1`. The poller must keep one
+thread identity different from the supervisor. Worker packet count
+must equal `tcp_rx`, and the worker poll count must be at least that
+large. Require `stopped=1`, an empty TCP table and cleared configuration
+before retiring the provider. The worker parks for later reuse. No Home
+session, long-running traffic or second association is tested here.
+
+Run `make test-air72-bcm4360 test-net-worker test-net-prepared-worker`
+with the other network checks. The host model runs the real worker loop
+with simulated scheduling and verifies refusal of an early stop, worker
+allocation failure, same-thread service, starvation and a dropped reset
+completion. It checks that a stopped worker parks without polling again.
+Physical evidence is required for real scheduler and interrupt behavior.
+
+An `idle_refills` build also checks the RX producer when STA requests
+a refill during link service with no new completion or buffer consumed.
+Allow one request per such service only if the full address equals the
+previous target. Check the live register against the full address or
+its low 16 bits, the reader against the posted window, and all 256 live
+descriptors against the current mappings. Never publish the repeat.
+Count these requests separately from watchdog repeats and require
+`suppressed` to equal `idle_refills`. The count cannot exceed the
+number of link services without RX consumption. Total requests must
+cover both real refill rounds and suppressed requests. A zero count
+does not exercise the fix on hardware.
+
+The host model separates the DNS response from its TX completion and
+checks full and 16-bit readback, then tests a repeat during scheduled
+TCP service. It refuses stale, advanced, wrong-high-word or multiple
+requests, a changed descriptor and a reader rewind.
+
+#### Air BCM4360 Home cycle
+
+The `home_started` image uses the same private WPA2 proof recipe and
+automatic input. Leave the workspace and AC attached. No clicks are
+needed. On the Air, the supervisor admits the PCI mapping before starting
+the isolated init reaper and opening the native display. Home starts
+Settings on Wi-Fi. Only a visible, configured Settings window can signal
+readiness. The driver publishes one verified peer after the survey and
+waits for the matching Connect command before joining. The desktop uses
+the same Wi-Fi syscalls as Settings. This tests the control API with
+Settings open, without simulating pointer clicks.
+
+Require the scheduled TCP and refill checks above with final phase
+`home-complete` in place of `worker-complete`. Require
+`desktop_ready=1 exited=1 status=0 display_closed=1` and
+`home_started=1 published=1 connect=1 connected=1 disconnect=1 closed=1 exited=1 removed=1`.
+After the first successful HTTP response the desktop observes the
+configured link and worker for at least five seconds before requesting
+Disconnect. Earlier single-request images used two seconds. It checks
+the closed row, stopped worker, cleared address
+and empty TCP table before exiting. The supervisor reaps the desktop,
+restores the display and removes the control row before the read-only
+survey replay. The model runs the same desktop state machine and checks
+that losing the client after HTTP still retires the network and fails
+the trial. Q35 checks the missing-board refusal only. The reconnect image below
+adds a second connection. Interactive use remains a separate check.
+
+For images with `home_display`, require native acquisition and one
+completed display session. The console drain follows the init readiness
+message. A held shared reference may defer the exclusive claim for up
+to 64 yields with a 100 ms retry budget. Drop the service window before
+yielding and recheck readiness and presentation state on return. A busy
+owner, masked interrupts or an unavailable service window precludes
+waiting. Run `make test-intel-gt-desktop test-console test-display-present`
+to exercise delayed release, a stuck reader, a competing owner and
+readiness loss. In the Air log check `home_display=1`, the yield count,
+at least one frame, one extra retirement for the return flip, 5,936
+GGTT writes, two invalidations and step 9 with the original surface
+restored, no active mappings and no fault.
+
+The `home_dma` image still requires a sole kernel root to create the
+device mappings. After Settings opens, and again immediately before
+enabling PCI bus mastering, require CPU0 with interrupts masked on
+that same kernel root. Check all 1,024 tagged DMA pages against the
+original supervisor-writable direct mapping with PAT index 0. Check
+each of the 520 device pages against its original physical address,
+supervisor RW/NX permissions and PAT index 3. Keep the PCI identity,
+power, command, transaction, ring and queue checks. Require
+`home_dma=2 current=1 tagged=1 alias=1 bar_pages=520`. That record
+alone cannot establish DMA, association or cleanup.
+
+Run `make test-air72-bcm4360 test-pmm test-vmm-prepare test-vmm-kernel-alias`.
+The radio fixture now rejects a sole-root check once Home starts.
+It injects a wrong current root at both boundaries, a lost DMA tag,
+a changed pool translation or PAT, and drift on the final page of
+each BAR. Every refusal must prevent the PCI grant and queue publication.
+
+#### Air BCM4360 scan progress
+
+Leave the keyboard and trackpad untouched until the automated return.
+The temporary `SRV_WIFI_SCANNING` owner exposes an adapter label with
+zero generation, no rows and no commands. The driver removes this owner
+before publishing the verified peer. Stale requests cannot target that
+peer. Home gets a scheduler turn between passive scan polls, outside
+guarded driver calls. The absolute scan deadline still applies. Settings
+uses monotonic time to refresh every 250 ms while scanning, connecting
+or disconnecting, and once a second otherwise.
+
+Run `make test-system test-settings test-wifi-service test-wifi-syscall
+test-air72-bcm4360`. Check both Settings sizes, redraws without input,
+malformed snapshots, stale requests and loss of Home during a scan.
+For the physical `scan_turns` build, check repeated scheduler turns,
+Home scan samples, at least two Settings scan draws and a connected draw.
+The adapter must transition from scanning to one verified row. Check
+the last trackpad contact and button totals separately. A connected
+session with input cannot verify that the list updates hands-free.
+
+#### Air BCM4360 repeated HTTP
+
+Images with `http_series` run three fixed GETs to example.com on port
+80. Keep the Air untouched. Require the scan, display, DMA and Home
+checks above. The first response publishes Connected. Two further
+requests use the same association, keys, DNS answer, route and worker.
+Each uses a new TCP source port. The 14-second network deadline starts
+before DHCP and never resets. Wait at least 1.25 seconds between
+requests and service Home and RX during both waits. On any failure,
+stop the series and retire the link without retrying.
+
+Require `http_series=3`, at least two scheduler turns between flows
+in total and a span of at least 2.5 seconds. The last `http_status`
+line describes only the final flow. Each exchange requires a 2xx or
+3xx header, one SYN, two to nine pure ACKs, one GET and one released
+reset. Across all flows, compare the TCP receive total with the worker
+packet count and add nine plus the aggregate ACK count to the bootstrap
+and ARP transmission counts. The protected TX ceiling is 44. Require
+the desktop to see at least six worker packets and an empty TCP table
+before Disconnect. A single-request pass is insufficient.
+
+Run `make test-air72-bcm4360 test-net-bounded-probe test-net-prepared-worker`.
+The host access point checks all 18 outbound TCP frames in the normal
+split-response case against independent AES-CCM vectors. Negative cases
+cover a second HTTP 503, a stalled third response, port reuse, expiration
+during the first gap and loss of Home. Q35 covers board refusal only.
+
+#### Air BCM4360 reconnect
+
+The `reconnect_first` image allows 70 seconds for two automated cycles
+with the same Home, Settings window and adapter owner. Leave the Air
+untouched. Each cycle includes a survey, WPA2 handshake, DHCP, DNS,
+three HTTP GETs and a disconnect. The desktop checks that the first
+worker has stopped, the address and TCP slots are clear, and an old
+Connect request receives `SRV_WIFI_STALE` before it requests generation
+two. The second survey runs while the adapter shows Connecting.
+
+The single-use input supplies one PMK. Generate two distinct station
+challenges before opening the radio. Retain the second challenge and
+a copy of the PMK outside the DMA pool only until rearming or failure.
+Retire the first association keys, detach STA, drain writes and fence
+bus mastering before rearming. Keep the pre-Home BAR mappings, the
+registered network adapter and its parked worker. Leave the first DMA
+pool reserved until reboot. Check the second pool for overlap, then
+repeat the two DMA checks and verify the station address before joining.
+Count worker packets and polls separately for each generation.
+
+Require `first_series=3`, the first final HTTP status in the 200–399
+range, two first-session DMA checks and erased first-session keys.
+Require `air-home-wifi: cycles=2`, `reconnect_first=1 epoch=2 second=1
+same_worker=1` and the full Home and HTTP series records for generation
+two. Check final provider retirement, display restoration and Ubuntu
+recovery. Run `make test-wpa2-nonce test-air72-bcm4360 test-net-worker
+test-net-prepared-worker test-wifi-service`. The simulated AP repeats
+its own challenge to test fresh station keys. Also check rejection of
+the prior handshake, duplicate station challenge, overlapping pool,
+failed second startup and loss of Home between cycles.
+
+#### Air BCM4360 userspace client
+
+The `client_http` image keeps the two automated Home cycles. It replaces
+each kernel header series with one userspace HTTP transaction. After
+DHCP the driver hands polling to the worker and publishes Connected.
+The boot supervisor starts `/init --air-home-http` alongside Settings.
+The client uses the public resolver and a nonblocking TCP socket. It
+requires a successful example.com lookup, HTTP 200, a complete header,
+body data, remote EOF and successful close. The driver still restricts
+the test to that query and the fixed GET on port 80.
+
+Require one successful `air-home-wifi: http_client` exit on either side
+of `first_client=1`, then two completed Home cycles and the same worker.
+Check the first TX, DMA and key retirement totals. For generation two
+require `client_route=1`, `client_http=1`, a released FIN and a cleared
+TCP table. Worker packet counts now include ARP and DNS. Compare them
+with the delivered total after subtracting the two bootstrap DHCP replies.
+TCP ACKs also include window updates on application reads. The single
+deferred TX slot holds a sealed frame behind the active packet, with
+no second hardware publication until STA releases its predecessor.
+
+Run `make test-air72-bcm4360 test-air-http test-net-tcp-try
+test-dns-response test-net-worker`. The host client uses the production
+resolver, socket stack and HTTP reader with simulated descriptor calls.
+It tests a remote resolver through the router and a local resolver
+followed by separate gateway ARP. It forces a FIN behind a pending ACK
+and checks refusal of missing body data, invalid DNS ciphertext and a
+failed client start. Q35 verifies board refusal and boot recovery. Only
+a physical return verifies the client process and radio together.
+
+#### Air BCM4360 sustained application traffic
+
+The `ethernet_tx` build retains the two Home cycles and the DHCP
+bootstrap. Once configured, the worker accepts station IPv4 and ARP
+frames through the normal stack with a 1,500-byte MTU. The local station
+address, link generation, CCMP checks and DMA release rules still apply.
+The application selects the remote server and checks the response. The
+radio counts outgoing SYN and FIN flags for the trial report. Each radio
+lifetime allows up to 128 protected sends and 16,384 consumed RX buffers.
+
+Allow 110 seconds with AC and the workspace drive connected. Leave Home
+untouched. The first client schedules seven GETs five seconds apart.
+After each request and before the first read it exclusively creates,
+writes, closes, reopens and verifies a 4 KiB file under the current
+workspace log directory. After disconnect and reconnect the second
+client verifies one more transfer and file. The client waits for each
+TCP slot to retire. Require two successful client exits, ordered
+`file_cycle` counts of seven and one, a first span of at least 30 seconds
+and independent verification of `bcm4360-1.bin` through `bcm4360-8.bin`
+after remount. Byte offset i in sample k is
+`(i * 31 + (i >> 8) + k * 17) & 255`. No file contains network data.
+
+Check `first_client` for release and key cleanup. On reconnect reconcile
+`ethernet_tx` with protected sends minus DHCP, RX with worker packets and
+the delivered count minus two DHCP responses. Require both disconnects,
+a stopped worker and display restoration. Run the preceding client tests
+and `make test-air-home-wifi`. The synthetic peer exercises all eight
+ports, while the file harness tests failures and invalid destinations.
+Only a hardware return can confirm radio and storage progress together.
+
+#### Air BCM4360 desktop supervision and DMA reuse
+
+The `pool_pages` build runs the same sustained workload and retains the
+110-second Home timeout. The kernel passes the log directory to deskd.
+After Connected, deskd launches the HTTP client with the public exec
+interface. It polls for child exit, verifies success and checks that the
+TCP slots and pending work have cleared before requesting Disconnect.
+The boot supervisor services control requests with a 60-second fault
+deadline per connection. Packet counts and SYN and FIN totals are
+checked on return. The driver no longer launches the HTTP client or
+selects a workload by socket count.
+
+One private 1,024-page DMA allocation remains tagged for the same PCI
+owner until reboot. The initial probe still runs with mastering off
+and frees its own temporary allocation. On disconnect require the
+stopped reader, idle transmit queues, bus mastering disabled, completed
+STA teardown, balanced mappings and worker retirement. Revalidate the
+PCI identity, status, address space, frame tags and mapping before
+scrubbing and reading back all 4 MiB. After Home requests reconnect,
+check ownership and read back the whole pool again before STA can use
+it. Any mismatch stops reconnect. Failing the next startup never
+returns a previously exposed pool to the page allocator. The normal
+BAR and DMA validation still runs twice on each association.
+
+Require `desktop_clients=2`, eight timed HTTP 200 records with successful
+writes, reopens and idle TCP, independent file checks, and
+`pool_pages=1024 reuses=1 scrubs=2 reserved=1`. Reconcile
+`first_ethernet` with first-worker RX and released TX minus DHCP, seven
+SYN and FIN pairs, and the second cycle with one pair. The host model
+covers interrupted child waits, failure to spawn, client failures,
+a late store into the last byte, a lost DMA tag, alias drift and failed
+second startup. Use the sustained test targets above and
+`make test-pmm test-vmm-kernel-alias test-wifi-service test-wifi-syscall`.
+This trial retains a fixed peer and two associations.
+
+#### Air BCM4360 transmit ring wrap
+
+The `tx_ring` image retains Home supervision, both connections, eight
+HTTP and USB file checks, and the reserved DMA pool. Allow three minutes
+with AC and the workspace connected. Leave Home untouched. After six
+GETs the client requests 1,040 ICMP echo replies from the current DHCP
+gateway. It accepts only a private gateway, keeps one request in flight
+and spaces attempts by at least 50 ms. It stops on changed addressing,
+four consecutive misses, 1,060 attempts or 80 seconds. A silent gateway
+leaves the test incomplete. Require another HTTP 200 after the echo
+series and one after reconnect. The first connection has a 125-second
+control deadline. The worker still owns radio polling.
+
+Keep per-queue completion totals independent of descriptor offsets.
+A first return to the exact ring base must coincide with the end marker,
+a power-of-two count of at least 256 and a verified allocation large
+enough for that count. Freeze that length for this queue. Compare the
+producer and idle reader at every step. Only clear the following stale
+slot with a held proposal and all prior mappings and packets retired.
+Recheck the descriptor and blank following slot before publication.
+The data template uses one MTU-sized allocation. Only a completed and
+unmapped packet returned by STA can be cleared for reuse. Verify all
+48 bits of the CCMP packet number, including across slot reuse. The
+trial allows 4,096 protected sends and 65,536 RX completions per lease.
+
+Run the preceding Home targets and `make test-air-http test-air72-bcm4360`.
+The host exercises 256- and 1,024-entry TX rings with alternating small
+and full-MTU sends followed by HTTP and reconnect. Check that protected
+data sends reuse their storage. Account separately for the bounded
+control packets described below. Negative cases
+cover an invalid end marker, changed tail, short allocation, outstanding
+mapping, unreleased packet and a changed high packet-number byte.
+On the Air require the `air-gateway` summary between GETs six and seven.
+Check `tx_ring` for at least one complete lap, the observed slot count,
+the actual number of completions on that queue and a buffer reuse for
+every protected send after the first. Reconcile DMA unmaps with consumed
+RX, 256 posted buffers and all TX queues. Verify both pool scrubs and
+independent file readback after Ubuntu returns.
+
+#### Air BCM4360 data-phase Block Ack Requests
+
+Repeat the [transmit ring test](#air-bcm4360-transmit-ring-wrap) without
+deliberately inducing losses. Release `f60154db40e9d27c` received 353
+gateway replies before refusing a 148-byte proposal. Length alone cannot
+identify a frame. The `data_sync` image holds a proposal of that size
+during live QoS traffic with an established outgoing agreement. Require
+a 128-byte D11 header and a 20-byte compressed single-TID Block Ack
+Request on the negotiated traffic queue. Check both addresses, control
+and fragment bits, the primary channel and the 12-bit starting sequence.
+Allow the next sequence or a position within the previous negotiated
+window, relative to the most recent sealed data descriptor. Recheck the
+offset and descriptor before moving the producer. Allow at most 16 per
+connection, one published at a time. These requests have separate
+counts from the handshake BAR and peer-initiated receive setup.
+
+Run `make test-air72-bcm4360`. The host injects requests after protected
+sends 402 and 1,030, including sequence rollover and reused ring slots.
+Exercise all 4,096 offsets, changes across checks, incorrect addresses,
+priority and control fields. A malformed request during DNS must stay
+unpublished. Require worker stop, network deconfiguration, DMA fencing,
+zero live allocations and a failed trial.
+
+On the Air check `first_sync` and `data_sync` for the two connections.
+Zero requests is valid and leaves live recovery untested. Otherwise
+require `kind=0x84`, `check=6`, matching mapped, sent and released
+counts and a lag within the accepted window. Count each in the channel
+and DMA totals. Require the same eight file checks, wrap and reconnect.
+Do not record packet contents, addresses or sequence numbers.
+
+#### Air BCM4360 radio controller
+
+The `controller` trial uses a dedicated kernel thread for PCI ownership,
+STA calls, scan, association, DHCP and both Wi-Fi command pairs. The
+foreground thread owns init, Home startup, desktop exit and workspace
+shutdown. The controller requests startup after mapping the radio with
+the sole kernel root. It waits for Home before granting DMA and requests
+desktop closure only after PCI retirement. The packet worker must be
+distinct from both threads and keep its identity across reconnect.
+The foreground thread must wait for controller completion before taking
+the final snapshot or releasing input storage. A failed launch erases
+the input and leaves the radio fenced.
+
+Use `make test-air72-bcm4360 test-net-worker test-net-bounded-probe
+test-wifi-service test-air-http`. The host runs foreground and controller
+on separate pthread stacks and drives the production packet worker in
+the simulated scheduler. Cover spawn failure, duplicate owner identity,
+Home startup failure, invalid packet ownership, stale requests, early
+exit, two connections, wrap and fault teardown.
+
+Repeat the [transmit ring workload](#air-bcm4360-transmit-ring-wrap).
+Require one `controller=1 distinct=1 started=1 closed=1 returned=1`
+record after `reconnect_first` and before the final DMA and network
+reports. Check both scrubs, one packet worker, both disconnects, desktop
+closure, all eight files and Ubuntu radio recovery. Q35 exercises the
+board refusal and recovery routes. The physical Air is required for
+the actual scheduled radio transfer. The dedicated image still limits
+the controller to two connections and the selected WPA2 peer.
+
+#### Air BCM4360 overlapping Block Ack requests
+
+Release `b38230ae73ee5f86` completed a valid data-phase Block Ack
+Request and then refused a second 148-byte proposal before recording
+the first release. The `data_chain` image repeats the
+[controller test](#air-bcm4360-radio-controller). A TX status callback
+may propose one successor after hardware completion. Hold the producer.
+If the prior packet still belongs to STA, validate the successor's frame
+and remember its proposed tail without clearing a reused ring slot.
+After service returns, require all published descriptors completed,
+unmapped and freed. Count releases before allowing the next publication.
+Recheck the producer, descriptor, peer, sequence window and channel.
+The existing per-connection cap of 16 requests still applies.
+
+Run `make test-air72-bcm4360`. Both host ring sizes now exercise a
+three-request sequence at data send 402 and a two-request sequence at
+1,030. Check both nested callbacks and requests made after packet free
+in the same service turn. Cover a changed tail, missing unmap or free,
+timer entry, second resume, and a malformed successor during DNS. The
+last case must fail without publishing the bad frame or leaking packets.
+
+On the Air require `first_chain` and `data_chain` before their respective
+sync records. Each must have `parked=0`. The chain count is the number
+of BAR successors seen before accounting for the previous BAR release.
+The deferred count includes BARs offered during a data packet release.
+Neither counter is required to rise on a clean link. Zero leaves the
+corresponding overlap unverified on hardware. Require the same eight
+files, 1,040 gateway replies, queue wrap, reconnect and clean teardown.
+
+#### Air BCM4360 desktop-controlled reconnects
+
+The `lease_epoch` image lets Home choose when to reconnect and when to
+exit. A complete Disconnect retires the association keys, stops the worker,
+clears the IP configuration and scrubs the reserved DMA pool before a
+new generation becomes selectable. The parked worker and adapter must
+keep their identities. The controller keeps a private in-memory PMK for
+reconnects until the desktop exits or a check fails. Each connection
+uses a fresh station nonce. A failed nonce request must end the run
+before another DMA grant. No credential or key bytes belong in logs.
+
+Run `make test-air72-bcm4360 test-air-http test-net-worker
+test-net-bounded-probe test-wifi-service test-wpa2-nonce`. Regenerate the
+independent synthetic peer with `python3 -B tools/air_bcm4360_dhcp_fixture.py`
+and compare its output with `tools/fixtures/air-bcm4360-dhcp.h`.
+Check the older single-lease and two-lease paths, both three-lease ring
+sizes, failed fresh nonce acquisition, generation rejection and early exit.
+
+On the Air leave the desktop untouched for up to 180 seconds with AC and
+the workspace attached. Require the following in order.
+
+1. The first lease completes the [transmit wrap workload](#air-bcm4360-transmit-ring-wrap)
+   through GET seven. Check 1,040 replies, the queue wrap and buffer reuse.
+2. A new connection stays idle for at least two seconds with no HTTP
+   client and no TCP open or close. Background ARP is allowed.
+3. A third connection performs a new DNS lookup and GET eight. Home
+   rejects a stale Connect after each disconnect, including the last,
+   then exits from the disconnected state.
+
+Require three consecutive `lease_epoch` reports with one worker, balanced
+retirement and two pool reuses across three scrubs. Match first and final
+packet and unmap totals to their detailed records. Require
+`idle_lease_us` of at least 2,000,000, two reaped clients, three completed
+cycles and `epoch=3 complete=1 same_worker=1`. Verify controller return,
+display restoration, eight independent file checks, Ubuntu network
+recovery and temporary input removal. This unattended workload still
+has a deadline and a fixed peer.
+
+#### Air BCM4360 idle wait before the first connection
+
+The `parked_scan` image starts with an independent passive survey. Home
+shows scanning until the controller detaches the radio, disables bus
+mastering, checks the DMA fence, scrubs the reserved pool and verifies
+the peer again from the saved observations. The survey has no transmit
+callbacks. The first Connect starts a new survey and association using
+the original station identity. Only the automated client imposes a
+three-second delay. The entire unattended test still has a 180-second
+deadline.
+
+Run the [desktop reconnect tests](#air-bcm4360-desktop-controlled-reconnects).
+The `clientparkexit` and `clientparkpool` cases simulate desktop exit and
+a late write to the last byte of the pool. Require exactly one DMA grant,
+no packet worker, key erasure and removal of the Settings row in both
+cases. Keep the contaminated pool reserved.
+
+On the Air leave Home untouched. Check the transition from scanning to
+one selectable row before the `parked_scan=1` record and the first HTTP
+transfer. Require zero TX and active mappings, one scrub, 256 initial
+RX unmaps plus one for each consumed buffer and at least 3,000,000
+microseconds of waiting. Repeat the three connections and all eight file
+checks above. Count **three reuses and four scrubs** with the extra survey.
+The passive survey does not consume a connection generation.
+
+#### Air BCM4360 DHCP backoff
+
+The `address_epoch` image opts into `net_dhcp_request_wireless` for
+each desktop connection. A two-second silence after association previously
+ended the test. Keep one transaction ID and the existing provider, clock
+and packet budgets. Send Discover immediately, then retry after intervals
+of one, two and four seconds while waiting for an Offer. The first Request
+starts a separate retry clock with one and two second intervals. All
+sends and receive admission share the ten-second limit and any earlier
+owner deadline. Each retry requires the previous TX to have completed.
+Stop on a validated NAK, loss of ownership or uncertain transmission.
+
+Run `make test-air72-bcm4360 test-net-bounded-probe test-net-dhcp-retry
+test-net-bootstrap-abort test-xhci-stack5 test-xhci-wifi-desktop
+test-stack5-dhcp-receipts`. The wide-ring Air case drops two Offers and two
+ACKs on the middle lease. Check six completed protected sends with fresh
+packet numbers and an address after six seconds. The final HTTP client
+must still finish. The `clientnooffer` and `clientnoack` cases exhaust
+the deadline with four Discovers or one Discover and three Requests.
+Require no worker start, no remaining address, no pending mappings and a
+scrubbed pool. The network tests also cover a copied scope, a shorter
+owner deadline, uncertain TX and owner loss at retry.
+
+On the Air repeat the [delayed Connect test](#air-bcm4360-idle-wait-before-the-first-connection).
+Check one `address_epoch` record before each corresponding `lease_epoch`.
+Require one accepted Offer and ACK, `end=1`, and one to four Discovers
+and one to three Requests consistent with the elapsed time. A first-try
+success verifies the ordinary path only. Report any physical retries
+separately. Verify the first bootstrap TX count and final connection's
+DHCP, Ethernet and worker totals. Keep all eight file, teardown and
+Ubuntu recovery checks. The records contain counts and durations only.
+
+#### Air BCM4360 in ordinary Home
+
+On the 2017 Air, prepare the private STA build as above. Run
+`make air72-home-wifi` to opt this checkout into built-in Wi-Fi for
+plain single-session Home staging. Then use the usual
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
+The local selection survives subsequent builds until `make air72-home-offline`
+or a clean build directory. Rebuild and stage again to change an installed
+image. Explicit USB and diagnostic profiles remain separate.
+
+Ordinary Home starts the desktop without requesting a network password.
+On the Air, click the top-bar Wi-Fi status to open Settings directly.
+**Wi-Fi linked** means that Home has a lease. It does not establish
+Internet access. The table shows channel and the last survey reading
+in dBm when available. A less negative reading is stronger. The link
+status reflects recent peer traffic. A quiet connection is flagged only
+after the driver has observed periodic beacons on that association.
+For a saved-profile check, leave the network controls alone, confirm a
+connected row, then exit Home while connected. Compare the survey and
+total times with the previous image under similar RF conditions.
+
+Run `make test-net-dhcp-retry test-wpa2-ccmp test-air72-bcm4360` for
+repeatable local coverage. The Air host cases use synthetic encrypted
+packets and a virtual clock. Run individual cases using
+`build/tests/air72-bcm4360 homeendurance`, `homeexpiry` or `homebeaconloss`.
+Use `homeempty` to check one wildcard retry after an empty SSID survey.
+Use `homeabsent` to check that two empty surveys cannot authorize a
+probe and that a fresh user request can still succeed.
+Advance idle time only between completed socket exchanges. Keep the
+physical AP online during normal trials. A clock jump does not measure
+two hours of device stability or radio throughput.
+
+In Settings, open Wi-Fi and select a compatible network. For automatic
+reconnection, click **Save & join** before typing. For a one-time join,
+click **Connect**. Enter the 8 to 63 printable ASCII characters of the
+WPA2-Personal password and press Enter to confirm the chosen action.
+You can also opt in by clicking Save & join after typing. Escape and
+focus loss clear the password and cancel the choice. If an attempt
+fails, select the network and choose the action again. Home saves only
+after authentication, DHCP and worker startup.
+Leave the workspace attached through exit and the return to Ubuntu.
+
+Home wraps up to eight network names and derived WPA2 keys in
+`/work/srvros-work/air-networks-v1.bin`. The private image includes the
+wrapping key for unattended startup. Anyone with both the image and
+workspace can recover the network keys. Profiles are shared across Home
+users. Treat the image, workspace and local build key as private.
+Rebuilds use `~/.local/share/srvros/private/air72-wifi-v1.key` on the
+build host. Losing that key makes an existing store unreadable to a
+fresh build. Home refuses to overwrite a foreign or damaged store.
+Never collect the store, build key, image, passwords or network names.
+
+1. On a workspace with no profiles, save one network. Check for both
+   **Saved** and **Connected** on its row. Disconnect and wait for the
+   disconnected state. Click Rescan once.
+   Select the Saved row and click Connect without typing a password.
+   Record a connected exit or a second intentional Disconnect as distinct
+   outcomes. Check one save, one scan, two retired leases, zero losses
+   and zero automatic joins. Check the file size (544 bytes)
+   and absence of a temporary file without copying either file.
+2. Boot the same image again with the same workspace and no provisioned
+   Wi-Fi input. Open Settings and wait for Connected without issuing any
+   network command. Require one automatic join and a fresh DHCP lease.
+   Exit while connected. Verify the worker, address, keys and DMA mappings
+   retired and Ubuntu recovered the adapter. Record application traffic
+   separately. For physical loss testing use a dedicated test access point.
+   Require retirement, a fresh survey, a new lease and working traffic.
+3. Disconnect explicitly and check that Home stays disconnected even
+   after Rescan. Select the saved row and choose Forget. A missing peer
+   can also be forgotten. Verify on a subsequent boot that Home no longer
+   selects it. A full store requires forgetting an entry before adding one.
+
+Run `make test-air72-bcm4360 test-air72-wifi-profiles` for automated
+coverage without changing a real access point or workspace. The
+`homebeaconloss` model feeds the receive parser valid and damaged beacons,
+advances the simulated clock through silence, and supplies an unrelated
+network and then an empty scan. Check that the saved row remains unavailable
+during both retries and that the returned network gets a new working lease.
+The exFAT test uses disposable media for remount and Forget.
+
+For the earlier two manual joins, record whether Home exited while
+connected or after a second Disconnect.
+For the first path, require one Settings disconnect, `exit_connected=1`
+and `phase=home-complete`. For the second, require a successful Settings
+disconnect in each generation before its lease retires, `exit_connected=0`
+and `phase=rearm`. The latter means the driver was waiting for another
+request. Require both cleared leases, retired mappings, erased keys,
+successful display shutdown and adapter recovery for either outcome.
+Keep the two outcomes separate in the machine record.
+
+Home lists up to 24 distinct WPA2-Personal CCMP networks, reserving room
+for saved entries outside radio range. It checks the radio channel list and
+supports primaries 1–11, 36–48 and 149–165 on the US board. Connect scans
+again and requires the same BSSID, network name, channel and security
+advertisement. Rescan runs while disconnected. Home automatically retries
+discovery with backoff if no saved peer is in range. It prefers the most
+recently saved visible peer. Disconnect pauses automatic joining until a
+manual connection or a new boot. A rejected password requires intervention.
+Roaming during an active connection, enterprise authentication and WPA3
+remain outside this version. Record missing networks and failed reconnects.
+
+For the automated check, stage with `--air-bcm4360-check` instead. Only
+this check can use the provisioned row in the live catalog. Require three
+leases, an idle interval, traffic, file verification, display restoration
+and adapter recovery in Ubuntu. Check both Q35 boot paths on each exact
+release. The VM validates refusal on other hardware. Physical acceptance
+requires the matching Air results and a separate manual Settings run.
+
+#### Air BCM4360 interactive Home and connected exit
+
+The previous one-peer workflow supports two separate Home recipes.
+Stage with the Air workspace and exactly one radio option. Run both Q35
+boot paths for the exact release before a physical trial. Q35 should
+refuse the hardware profile before credential input, radio or Home startup.
+
+* `--air-bcm4360-wpa-proof` runs the [DHCP backoff workload](#air-bcm4360-dhcp-backoff).
+  With the `exit_connected` marker, leave Home untouched. The first two
+  disconnects still come from the desktop. After the eighth GET, wait for
+  idle TCP, verified file readback and the final HTTP process exit. Home
+  exits while connected. Require `settings=1 phase=5 reaped=1 errors=0`
+  before the third lease retirement, then `exit_connected=1 epoch=3`
+  with the worker stopped, address cleared and provider retired. Check
+  all earlier return conditions including four scrubs and display release.
+* `--air-bcm4360-home` runs interactive Home. Settings opens the Wi-Fi
+  page. Select the configured row and click Connect. Move the pointer
+  in steady circles while Connecting. When Connected, click Disconnect
+  and wait for Disconnected. Reselect the row, reconnect and drag Settings
+  by its title bar while Connecting. Note any pauses during either action.
+  Once Connected, use **SrvrOS > Return to console** to check automatic
+  shutdown. Keep AC and the workspace attached. Closing Settings
+  alone should leave the connection up. The desktop does not start HTTP
+  clients or write test samples. Match the actual connection count to
+  the address, worker and pool records. An exit without a connection
+  does not verify Wi-Fi.
+
+The controller accepts a clean desktop exit in place of a final manual
+Disconnect only after confirming that the same process exited successfully.
+It consumes any already queued Disconnect first. Otherwise it requests
+Disconnect against the current owner and generation. A crash or scheduling
+failure must not count as a successful exit. The interactive path removes
+the unattended selection and connection deadlines. The device still has
+bounded packet and DMA budgets, a single configured WPA2 peer and a private
+STA dependency. This remains an opt-in Air build.
+
+Use `make test-air72-bcm4360 test-wifi-service test-net-worker`. Check
+the host cases ending in `clientmanual` and `clientcrash` for a user delay
+longer than 180 seconds and an idle connection beyond 125 seconds. Both
+must retire the mappings, stop the worker, erase keys and remove the row.
+Only a clean exit should produce a successful result.
+
+### Air BCM4360 responsiveness during Connect
+
+Use the unattended Home proof first. Leave input alone for all three
+connections. Match each `connect_epoch` to the following `address_epoch`
+and lease retirement. The controller starts timing at command acceptance
+and stops at Connected. The initial parked survey and user wait are
+excluded. Compare these values in microseconds.
+
+* `attach_us` includes setup through the first handoff to Home.
+* `survey_us` covers the rest of the two scans, including desktop time.
+  `turns` counts handoffs. `peak_us` records the longest scan work between
+  handoffs, including the last interval before peer preparation.
+* `link_us` runs from peer preparation to DHCP. Add DHCP `elapsed_us` to
+  the three phases. The sum cannot exceed `total_us`, which also covers
+  starting the worker and publishing the result.
+
+For each `air-home-wifi: connecting` record, check the event loop sample
+count, maximum gap and number of gaps over 50 ms. This measures how often
+Home ran from the Connect request until it observed Connected, including
+any time spent sleeping. Verify pointer response separately in interactive
+Home. Keep the existing traffic, file, disconnect and recovery checks.
+
+With `work_epoch`, compare each peak to its full phase. Setup yields twice
+with PCI bus mastering off, before and after guarded startup. Joining yields
+before submitting the request and can yield while awaiting management
+replies once all queued transmissions are complete, freed and unmapped.
+Recheck ownership after every wake. The guarded startup (`up_us`) and
+directed probe (`probe_us`) each run without a desktop handoff.
+
+The unattended check moves a small bar during each Connect. Verify a
+matching `air-home-wifi: motion` record for each connection. Count only
+successful synchronous presentations. The first interval starts with
+the request. `span_us` ends at the last presentation before Home observes
+Connected. `at_us` gives the start of the longest interval relative to the
+request. Compare `flips` with the native display frame count and keep the
+number over 50 ms separate from idle loop samples. Interactive Home keeps
+the normal Settings UI. Check the indicator's clipped redraw and removal
+with `build/tests/desktop-scene-host` after building that Make target.
+
+Run `make test-air72-bcm4360 test-net-bounded-probe`. The client model
+charges 350 us per receive poll and checks for handoffs within one poll
+of the 2 ms budget. Guarded calls can take longer on hardware. Delayed
+and missing DHCP responses must allow other tasks to run between polls
+while retaining the original absolute deadline and retry limits.
+
+### Air BCM4360 directed probe recovery
+
+During Home Connect, check the TX reader and inspect newly completed
+receive descriptors every eight polls. Only a matching response with
+valid FCS, station, access point, network name and security information
+can end the wait early. Keep the full 250-poll minimum when there is no
+match. A consumed transmit descriptor alone cannot authorize association.
+
+Allow at most one fresh attempt per Connect when no probe response
+candidate was seen. Require radio cancellation and return to the home
+channel, restored policy, complete detach, DMA retirement, a scrubbed
+pool and independent survey replay. Before granting DMA again, check
+pool ownership and contents. Rebuild both surveys and match the prior
+station, access point, channel and security data before transmitting.
+A changed peer, rejected response or second miss ends the attempt.
+The original command and unused challenge survive only this pre-auth
+retry. There is no additional lease or network worker.
+
+Match each `probe_epoch` to its connection. `retry_us` includes time
+spent on the missed attempt and is included in `total_us`. The phase
+timings describe the successful attempt. For each nonzero retry require
+one preceding `probe_miss` with the same epoch, a full wait, one TX
+unmap plus 256 initial RX mappings and one per consumed buffer. Add
+one pool reuse and scrub for each such record. Check the last poll count
+against the final probe report.
+
+Run `make test-air72-bcm4360`. Cases ending in `clientlate` and
+`clientretry` cover a late reply and recovery on the second connection.
+`clientlost`, `clientreject`, `clientchanged` and `clientpool` check
+repeated silence, a rejected response, a changed peer and a late store
+to the pool. Each must stop before authentication.
+
 ### USB hot-plug and Files
 
 Run `make usb-hotplug-smoke` with QEMU, mkfs.exfat and fsck.exfat installed.

@@ -29,6 +29,10 @@ struct wpa2_handshake {
  bool keys_may_live,unsafe;uint8_t version,group_id,group_rsc[6];
  uint8_t pmk[32],snonce[32],anonce[32],ptk[48],gtk[16],scratch[1016];
 };
+/* Validate a candidate before requesting a password or generating a nonce. */
+/* Wire format only. No credentials, state transition or peer authentication. */
+bool wpa2_hs_m1_valid(const uint8_t *,size_t);
+bool wpa2_hs_peer_valid(const struct wpa2_hs_peer *);
 bool wpa2_hs_start(struct wpa2_handshake *,const struct wpa2_hs_peer *,
  const uint8_t pmk[32],const uint8_t snonce[32],uint64_t generation);
 /* Whole EAPOL only;the independently validated outer transport supplies exact
@@ -41,6 +45,11 @@ bool wpa2_hs_receive(struct wpa2_handshake *,uint64_t generation,
  * Capacity1..121;unsupported/aliased spans refuse unchanged. Other invalid
  * current-lifetime calls clear capacity bytes and terminate. */
 size_t wpa2_hs_emit(struct wpa2_handshake *,uint64_t generation,uint8_t *,size_t);
+/* M2 for a transport which supplied its own association request. Bind
+ * the exact single-suite PSK/CCMP station RSNE (20..28 bytes) into
+ * the MIC. Output capacity is at most 127. The AP RSNE stays separate. */
+size_t wpa2_hs_emit_assoc_m2(struct wpa2_handshake *,uint64_t generation,
+ const uint8_t *station_ie,size_t ie_size,uint8_t *out,size_t capacity);
 bool wpa2_hs_tx_result(struct wpa2_handshake *,uint64_t generation,enum wpa2_hs_result);
 /* One export,then one installation receipt. Exported keys remain owned by the
  * external installer and must be scrubbed there. Export conservatively marks

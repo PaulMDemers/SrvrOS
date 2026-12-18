@@ -18,6 +18,7 @@ static struct smc_transport transport;
 static struct scheduler_wait_queue wake;
 static uint64_t due;
 static unsigned stage,expected_fans;
+static bool air61_target,air61_keys;
 static uint32_t pending_fan0;
 static bool initialized,working,stopping,battery_mode,pro81,pro121,combined;
 enum battery_key { AC_BEGIN, PRESENT, CURRENT, VOLTAGE, REMAINING, FULL, SOC, AC_END };
@@ -136,14 +137,14 @@ static bool target(void) {
         if(d->vendor_id==0x8086 && d->class_code==6 &&
            (d->device_id==0x9cc3 || d->device_id==0x8c4b || d->device_id==0x9c43 || d->device_id==0x1c49))pch=d->device_id;
     }
-    expected_fans=0;pro81=false;pro121=false;
+    expected_fans=0;pro81=false;pro121=false;air61_target=false;
     for(uint64_t i=0;i<acpi_table_count();i++) {
         const struct acpi_table_info *t=acpi_table_at(i);
         if(t->signature[0]!='D' || t->signature[1]!='S' || t->signature[2]!='D' || t->signature[3]!='T')continue;
         const uint8_t *data=pmm_phys_to_virt(t->physical_address);
         if(gpu==0x1626 && pch==0x9cc3 && laptop_firmware_match(data,t->length))expected_fans=1;
         else if(laptop_pro121_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro121=true; }
-        else if(laptop_air61_display_match(gpu,pch,data,t->length))expected_fans=1;
+        else if(laptop_air61_display_match(gpu,pch,data,t->length)) {expected_fans=1;air61_target=true;}
         else if(laptop_pro_display_match(gpu,pch,data,t->length))expected_fans=2;
         else if(laptop_pro81_firmware_match(gpu,pch,data,t->length)) { expected_fans=1;pro81=true; }
     }
@@ -689,7 +690,14 @@ static void service_transaction(void) {
         probe_step();
         if(probe.state!=SMC_PROBE_PENDING) {
             probe_inflight=false;
-            if(illumination) {
+            if(air61_keys && air61_target && light_enabled && probe.kind==SMC_PROBE_KEYBOARD) {
+                uint64_t f=lock();
+                power_trace.keyboard_checked=1;
+                power_trace.keyboard_attributes=probe.metadata[5];
+                power_trace.keyboard_match=probe.state==SMC_PROBE_DONE && probe.metadata[5]==0x50;
+                due=timer_ticks()+100;
+                unlock(f);
+            } else if(illumination) {
                 const uint8_t *m=probe.metadata;
                 console_printf("pro121-light: generation=%u key=%s state=%u size=%u type=%x flags=%x valid=%u raw=%u word2=%u word4=%u word6=%u word8=%u us=%u error=%u\n",
                     battery_generation,probe.kind==SMC_PROBE_KEYBOARD?"LKSB":"ALV0",
@@ -759,6 +767,10 @@ static void service_transaction(void) {
         snapshot.sampled_us=timer_monotonic_us();snapshot.samples++;
         snapshot.flags=SRV_SMC_FAN_VALID;snapshot.state=SRV_SMC_ACTIVE;unlock(f);
         stage=4;
+        /* One metadata-only request after the first valid fan transaction.
+         * LKSB is write-only. Require an explicit off command before raising. */
+        if(air61_keys && air61_target && light_enabled && snapshot.samples==1 &&
+           smc_probe_request(SMC_PROBE_KEYBOARD,0))return;
         if(combined || desktop_shared)battery_mode=true;
         else due=timer_ticks()+100;
     }
@@ -852,6 +864,8 @@ static void smc_start(bool read_battery,bool with_power) {
         if(!admitted) { smc_print_status();return; }
         snapshot.state=SRV_SMC_STARTING;
     }
+    if(air61_keys && air61_target && !battery_mode && !combined && expected_fans==1)
+        light_enabled=require_off=true;
     smc_transport_init(&transport,io);
     working=true;due=timer_ticks();
     if(!scheduler_spawn_io_service("smc",worker,0,ready)) {
@@ -862,6 +876,11 @@ static void smc_start(bool read_battery,bool with_power) {
     if(!battery_mode)smc_print_status();
 }
 void smc_init(void) { smc_start(false,false); }
+void smc_air61_keys_init(void) {
+    if(initialized)return;
+    air61_keys=true;
+    smc_init();
+}
 bool smc_pro121_power_init(bool read_light,bool keyboard) {
     if(initialized)return false;
     illumination=read_light;

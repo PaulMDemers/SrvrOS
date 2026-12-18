@@ -10,7 +10,7 @@ static bool transport(const struct volume *v) {
 }
 #include "fat_journal.inc"
 
-static bool can_write(const struct volume *v) {
+static bool can_write(struct volume *v) {
     return v->ready && v->writable && !v->failed && transport(v);
 }
 static bool barrier(struct volume *v) {
@@ -366,6 +366,7 @@ static bool change_entry(enum change op,const char *path,const char *to,const ui
             copy(destination,to);
             if(!canonical_spelling(destination,sizeof destination,source)) break;
         }
+        if(reader_busy(source,true) || (to && reader_busy(destination,true))) break;
         v->active++;
         ok=mutate(v,op,source,to?destination:NULL,data,size,retryable,published);
         v->active--;
@@ -391,4 +392,57 @@ static bool replace_fat(const char *path,const char *to,bool *published) {
     if(!published) return false;
     *published=false;
     return change_entry(MOVE_ENTRY,path,to,NULL,0,NULL,published);
+}
+
+static int64_t stream_new(struct volume *v,char *path,unsigned mode,uint64_t uid,uint64_t gid) {
+    (void)mode;
+    if(uid || gid) return SRV_ERR_NOTSUP;
+    if(!canonical_spelling(path,SRV_PATH_MAX,NULL)) return SRV_ERR_INVAL;
+    if(find_entry(v,path) || vfs_lookup(path)) return SRV_ERR_EXIST;
+    bool full=false;
+    return mutate(v,WRITE_FILE,path,NULL,NULL,0,&full,NULL)?0:full?SRV_ERR_NOSPC:SRV_ERR_IO;
+}
+
+/* The cursor holds the last two clusters of this exclusively created
+ * chain. Never overwrite a live partial cluster. Publish its replacement,
+ * predecessor link, directory size and free count in one transaction. */
+static int64_t stream_extend(struct range_reader *h,struct entry *e,const uint8_t *data,unsigned n) {
+    struct volume *v=e->volume;
+    unsigned unit=v->g.unit,tail=e->size%unit;
+    if(n>UINT32_MAX-e->size) return SRV_ERR_FBIG;
+    unsigned need=(tail+n+unit-1)/unit;
+    if(need>v->free) return SRV_ERR_NOSPC;
+    if(e->size!=h->node->size || !valid_source(v,e)) return SRV_ERR_IO;
+    unsigned old=tail?h->cluster:0,prev=tail?h->index:h->cluster;
+    if((old && link_at(v,old)!=end_marker(v)) ||
+       (prev && link_at(v,prev)!=(old?old:end_marker(v)))) return SRV_ERR_IO;
+    uint8_t *buf=kmalloc(unit);
+    if(!buf) return SRV_ERR_NOMEM;
+    bool ok=!tail || block_read(v->device,offset(v,old),buf,tail);
+    unsigned before=prev,done=0;
+    for(unsigned c=2;ok && done<n && c<=v->g.clusters+1;c++) {
+        if(link_at(v,c)) continue;
+        unsigned take=n-done;
+        if(take>unit-tail) take=unit-tail;
+        for(unsigned i=0;i<take;i++) buf[tail+i]=data[done+i];
+        ok=store_data(v,offset(v,c),buf,tail+take);
+        if(!ok) break;
+        if(prev) set_link(v,prev,c);
+        else e->first=c;
+        set_link(v,c,end_marker(v));
+        v->free--;before=prev;prev=c;done+=take;tail=0;
+    }
+    kfree(buf);
+    if(old) { set_link(v,old,0);v->free++; }
+    e->size+=n;
+    put_first(v,e->raw,e->first);
+    put32(e->raw+28,e->size);
+    if(!ok || done!=n || !flush_links(v) || !store(v,e->slot,e->raw,32) ||
+       !update_info(v) || !journal_commit(v) ||
+       !vfs_register_file_with_release(e->path,e->size,e,read_all,release)) {
+        v->failed=true;
+        return SRV_ERR_IO;
+    }
+    h->index=before;h->cluster=prev;
+    return n;
 }

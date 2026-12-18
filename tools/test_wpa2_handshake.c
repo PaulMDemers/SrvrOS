@@ -19,6 +19,12 @@ static void m3phase(struct wpa2_handshake *s){
 static void ready(struct wpa2_handshake *s){m3phase(s);assert(receive(s,hs_m3,sizeof hs_m3) && s->phase==WPA2_HS_KEYS_READY);assert(s->replay==8);zero(s->scratch,1016);}
 static void take(struct wpa2_handshake *s){struct wpa2_hs_keys k;assert(wpa2_hs_take_keys(s,9,&k));assert(k.generation==9 && k.group_id==1 && !memcmp(k.pairwise,hs_ptk+32,16) && !memcmp(k.group,hs_gtk,16));assert(!memcmp(k.group_rsc,"\1\2\3\4\5\6",6));memset(&k,0,sizeof k);assert(s->keys_may_live && s->install_handoffs==1);assert(wpa2_hs_claim_keys(s,9,0x1234));assert(!wpa2_hs_claim_keys(s,9,0x5678));}
 int main(void){
+ assert(wpa2_hs_m1_valid(hs_m1,sizeof hs_m1));
+ assert(!wpa2_hs_m1_valid(NULL,sizeof hs_m1));
+ assert(!wpa2_hs_m1_valid(hs_m3,sizeof hs_m3));
+ for(size_t i=0;i<sizeof hs_m1;i++)assert(!wpa2_hs_m1_valid(hs_m1,i));
+ uint8_t sample[sizeof hs_m1];memcpy(sample,hs_m1,sizeof sample);
+ sample[6]^=1;assert(!wpa2_hs_m1_valid(sample,sizeof sample));
  struct wpa2_handshake s,stages[10];unsigned count=0;begin(&s);stages[count++]=s;assert(receive(&s,hs_m1,sizeof hs_m1));stages[count++]=s;
  uint8_t out[121];assert(wpa2_hs_emit(&s,9,out,sizeof out)==121 && !memcmp(out,hs_m2,121));stages[count++]=s;assert(wpa2_hs_tx_result(&s,9,WPA2_HS_CONFIRMED));stages[count++]=s;
  assert(receive(&s,hs_m3,sizeof hs_m3));stages[count++]=s;take(&s);stages[count++]=s;assert(wpa2_hs_install_result(&s,9,WPA2_HS_CONFIRMED));stages[count++]=s;

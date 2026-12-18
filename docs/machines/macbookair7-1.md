@@ -5266,3 +5266,25 @@ before unmasking interrupts, and verify the original command and wake
 policy. Never replay status bits or stale DMA pointers. A timeout or
 uncertain handback must prevent further use. No D3 authorization follows
 from this preflight.
+
+#### Passive link result and integration
+
+Release `4f13eed430a5304a` at 52b4f9ea1 returned in
+`session-000662ed7a5b4c9f-00`. Both logs match. All 32 rounds finished,
+bus mastering returned, and package C3 stayed zero. The two D0 samples
+1,221 µs apart match. PME from D3hot is advertised, PME disabled and
+clear. WAKEEN and INTSTS were zero. STATESTS was 1, ICIS was 2 (valid
+response), RIRBSTS was 1. Both ring bases were programmed with CORB
+write/read and RIRB write pointers at 186. Neither ring was running.
+Eight streams were stopped with zero masks. Do not issue a verb or
+clear these retained events. Their owner and age remain unknown.
+
+The two hub enumeration failures persisted. Exit verified. Both archive
+replays matched. All 334 prior files survived. Offline checks passed
+for 439 files and 820 clusters. The used ticket was cleared and Ubuntu
+default and recovery verified.
+
+Integrated origin/main 8e38c641f with ports a38f4d527, apps fd2ec0782
+and widgets 4c05fc09c. Kept the other machines' stationary, idle and
+wireless profiles alongside the Air7,1 diagnostics. All 497 focused
+tests passed. Native observations above apply to the pre-merge build.

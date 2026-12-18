@@ -96,7 +96,7 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     assert(fs_statfs("/vol",&info) && info.blocks_available && info.blocks_free==info.blocks_available);
     struct srv_mount_snapshot snap={.version=SRV_MOUNT_SNAPSHOT_VERSION};
     assert(!fs_mount_snapshot(&snap,0,0) && snap.count==2 &&
-           snap.entries[1].filesystem==SRV_MOUNT_EXT2 && !snap.entries[1].flags);
+           snap.entries[1].filesystem==driver->filesystem && !snap.entries[1].flags);
     assert(!fs_write_file("/vol/nested/../bad",NULL,0));
     assert(!fs_write_file_owned("/vol/bad",NULL,0,0644,1000,1000));
     assert(!fs_write_file("/vol/nested",NULL,0));
@@ -156,18 +156,54 @@ static void exercise(struct block_device *d,const struct fs_driver *driver) {
     free(big);
 }
 
+/* Six commits. The directory becomes journaled, is revoked, and its block
+ * is reused as regular file data before the first checkpoint. */
+static bool batch(void) {
+    return fs_create_directory("/vol/tmp") &&
+        fs_write_file("/vol/tmp/item",NULL,0) &&
+        fs_delete_file("/vol/tmp/item") &&
+        fs_delete_directory("/vol/tmp") &&
+        fs_write_file("/vol/reused",payload,sizeof payload-1) &&
+        fs_rename("/vol/hello","/vol/data");
+}
+
 int main(int argc,char **argv) {
-    assert(argc==5);
+    assert(argc>=5 && argc<=7);
     const char *mode=argv[2],*op=argv[4];
+    char indexed[300];
+    snprintf(indexed,sizeof indexed,"/vol/index/split-%0240u",1u);
     bool ro=!strcmp(mode,"read");
+    bool hard=!strcmp(op,"large-hard");
+    const char *target=hard?"/vol/Hello":"/vol/large";
+    unsigned length=argc==7?strtoul(argv[6],NULL,10):0;
+    uint8_t *pattern=NULL;
+    if(length) {
+        pattern=malloc(length);
+        assert(pattern && length>=4);
+        for(unsigned i=0;i<length;i++) pattern[i]=(uint8_t)(i*17+3);
+        for(unsigned i=0;i<=length-4;i+=1024) {
+            memcpy(pattern+i,"\xc0\x3b\x39\x98",4);
+            if(length-i>=8) {
+                pattern[i+4]=(uint8_t)(i>>10);
+                pattern[i+5]=(uint8_t)(i>>18);
+            }
+        }
+    }
     fd=open(argv[1],ro?O_RDONLY:O_RDWR);
     struct stat st;
     assert(fd>=0 && !fstat(fd,&st) && S_ISREG(st.st_mode));
     struct block_device d={.used=true,.name="ext2-test",.block_size=512,.block_count=st.st_size/512,
         .read=block_read,.write=block_write,.flush=flush};
-    const struct fs_driver *driver=fs_driver_named("ext2");
+    const struct fs_driver *driver=fs_driver_named(argc>=6?argv[5]:"ext2");
     assert(driver && vfs_register_directory("/"));
+    if(!strcmp(op,"links") || !strcmp(op,"indexed-link"))
+        assert(vfs_reserve_nodes(1024)); /* Capacity survives unmount. */
+    if(!strcmp(op,"many")) assert(vfs_reserve_nodes(4096));
     uint64_t base=live_bytes;
+    if(!strcmp(mode,"orphan-ro")) {
+        assert(!fs_mount_block(driver,"/vol",&d,FS_NORMAL) && !writes && !flushes && live_bytes==base);
+        close(fd);return 0;
+    }
     d.flush=NULL;
     assert(!fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
     d.flush=flush;
@@ -180,13 +216,44 @@ int main(int argc,char **argv) {
     if(!strcmp(mode,"flush-cut")) crash_flush_at=at;
     if(!strcmp(mode,"tear")) tear_at=at;
     bool ok=fs_mount_block(driver,"/vol",&d,ro?FS_NORMAL:FS_REQUIRE_WRITE);
-    if(replay && at) {
+    if(ro && !ok) {
+        uint8_t incompat;
+        /* The Python harness checks the ext4 flag and the separate
+         * checksum sector after each injected interruption. */
+        assert(!writes && !flushes);
+        assert(driver->filesystem==SRV_MOUNT_EXT4 ||
+               (driver->filesystem==SRV_MOUNT_EXT3 && pread(fd,&incompat,1,1120)==1 && (incompat&4)));
+        printf("2 ");
+    } else if(replay && at) {
         assert(!ok && failed);
     } else if(ro || replay) {
         assert(ok && fs_is_writable("/vol")==!ro);
         if(ro) assert(!writes && !flushes);
-        bool after;
-        if(!strcmp(op,"tree") || !strcmp(op,"dir-replace")) {
+        unsigned after;
+        if(length) {
+            const struct vfs_node *node=vfs_lookup(target);
+            after=node && node->size==length;
+            if(after) equal(target,pattern,length);
+            else assert(hard || !node);
+            if(hard) equal("/vol/nested/link",after?pattern:(const uint8_t *)"hello",after?length:5);
+        } else if(!strcmp(op,"indexed-link")) {
+            after=vfs_link_node(indexed)!=NULL;
+            equal("/vol/index/entry",(const uint8_t *)"indexed",7);
+            if(after) equal(indexed,(const uint8_t *)"hello",5);
+        } else if(!strcmp(op,"external")) {
+            equal("/vol/hello",(const uint8_t *)"other",5);
+            after=1;
+        } else if(!strcmp(op,"batch")) {
+            bool reused=vfs_lookup("/vol/reused")!=NULL;
+            bool moved=!vfs_lookup("/vol/hello");
+            assert(!moved || reused);
+            if(reused) {
+                assert(!vfs_lookup("/vol/tmp"));
+                equal("/vol/reused",payload,sizeof payload-1);
+            }
+            equal(moved?"/vol/data":"/vol/hello",(const uint8_t *)"lower",5);
+            after=moved?6:reused?5:vfs_lookup("/vol/tmp/item")?2:vfs_lookup("/vol/tmp")?1:0;
+        } else if(!strcmp(op,"tree") || !strcmp(op,"dir-replace")) {
             after=!vfs_lookup("/vol/nested");
             const char *dest=!strcmp(op,"tree")?"/vol/lost+found/moved/link":"/vol/lost+found/link";
             assert(!!vfs_lookup(dest)==after);
@@ -205,14 +272,89 @@ int main(int argc,char **argv) {
                 equal(!after?"/vol/hello":!strcmp(op,"move")?"/vol/nested/moved":"/vol/data",
                       (const uint8_t *)"lower",5);
         }
-        equal("/vol/Hello",(const uint8_t *)"hello",5);
+        if(!hard || !after) equal("/vol/Hello",(const uint8_t *)"hello",5);
         assert(fs_unmount("/vol"));
         printf("%u ",after);
     } else if(!strcmp(mode,"reject")) {
         assert(!ok && !writes && !flushes);
     } else {
         assert(ok && fs_is_writable("/vol") && !writes && !flushes);
-        if(!strcmp(mode,"exercise")) exercise(&d,driver);
+        if(!strcmp(op,"batch")) {
+            bool done=batch();
+            if(!done) assert(failed && !fs_is_writable("/vol"));
+            if(!fs_unmount("/vol")) {
+                assert(failed && !fs_is_writable("/vol"));
+                assert(fs_unmount("/vol"));
+            }
+            assert(failed==!!at);
+        } else if(!strcmp(mode,"permissions")) {
+            const struct fs_stream_ops *ops=fs_stream_for("/vol/Hello");
+            int64_t h=ops->open_read("/vol/Hello");
+            assert(h>0 && ops->busy("/vol/nested/link",false));
+            assert(!fs_write_file("/vol/nested/link",NULL,0));
+            assert(!fs_delete_file("/vol/Hello") && !fs_unmount("/vol"));
+            assert(!vfs_chmod("/vol/Hello",0777) && !writes && !ops->close(h));
+            assert(vfs_chmod("/vol/nested/link",0640));
+            assert(vfs_chown("/vol/Hello",70000,80000));
+            assert(vfs_utime("/vol/nested/link",1700000001,1700000002));
+            assert(vfs_chmod("/vol/nested",0750));
+            for(unsigned pass=0;pass<2;pass++) {
+                const struct vfs_node *a=vfs_lookup("/vol/Hello"),*b=vfs_lookup("/vol/nested/link");
+                assert(a && b && a->metadata.uid==70000 && b->metadata.gid==80000);
+                assert((a->metadata.mode&0777)==0640 && (b->metadata.mode&0777)==0640);
+                assert(a->metadata.atime==1700000001 && b->metadata.mtime==1700000002);
+                assert((vfs_lookup("/vol/nested")->metadata.mode&0777)==0750);
+                if(!pass) assert(fs_unmount("/vol") && fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+            }
+        } else if(!strcmp(mode,"range")) {
+            const struct fs_stream_ops *ops=fs_stream_for("/vol/huge");
+            int64_t h=ops->open_read("/vol/huge");
+            unsigned end=65*1024*1024;
+            uint8_t buf[12];
+            assert(h>0 && ops->pread(h,buf,12,end-4)==8);
+            assert(!memcmp(buf,"\0\0\0\0tail",8));
+            assert(!ops->close(h) && !writes && !flushes);
+        } else if(!strcmp(mode,"grow-index")) {
+            char path[300],to[300];
+            for(unsigned i=0;i<520;i++) {
+                snprintf(path,sizeof path,"/vol/index/%03u-%0240u",i,i);
+                assert(fs_symlink("../Hello",path));
+                if(i%5==0) {
+                    snprintf(to,sizeof to,"/vol/index/renamed-%0235u",i);
+                    assert(fs_rename(path,to));
+                }
+            }
+            assert(fs_create_directory("/vol/index/sub"));
+            assert(fs_rename("/vol/index","/vol/nested/moved"));
+            assert(fs_unmount("/vol"));
+            assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+            equal("/vol/nested/moved/entry",(const uint8_t *)"indexed",7);
+            for(unsigned i=0;i<520;i++) {
+                if(i%5) snprintf(path,sizeof path,"/vol/nested/moved/%03u-%0240u",i,i);
+                else snprintf(path,sizeof path,"/vol/nested/moved/renamed-%0235u",i);
+                assert(vfs_link_node(path));
+            }
+        } else if(!strcmp(mode,"links")) {
+            equal("/vol/short",(const uint8_t *)"hello",5);
+            equal("/vol/long",(const uint8_t *)"hello",5);
+            equal("/vol/indir/up",(const uint8_t *)"hello",5);
+            assert(!fs_write_file("/vol/short",NULL,0));
+            assert(!fs_symlink("missing","/vol/short"));
+            assert(fs_symlink("../Hello","/vol/index/alias"));
+            assert(fs_symlink("./././././././././././././././././././././././././././././././Hello","/vol/created"));
+            assert(fs_rename("/vol/index/alias","/vol/index/moved"));
+            assert(fs_delete_file("/vol/short"));
+            assert(fs_delete_file("/vol/long"));
+            assert(fs_rename("/vol/created","/vol/loose"));
+            assert(fs_write_file("/vol/index/new",payload,sizeof payload-1));
+            assert(fs_unmount("/vol"));
+            assert(fs_mount_block(driver,"/vol",&d,FS_REQUIRE_WRITE));
+            assert(!vfs_link_node("/vol/short") && !vfs_link_node("/vol/long"));
+            equal("/vol/loose",(const uint8_t *)"hello",5);
+            equal("/vol/indir/moved",(const uint8_t *)"hello",5);
+            equal("/vol/index/new",payload,sizeof payload-1);
+            equal("/vol/index/entry",(const uint8_t *)"indexed",7);
+        } else if(!strcmp(mode,"exercise")) exercise(&d,driver);
         else if(!strcmp(mode,"moves")) moves(&d,driver);
         else if(!strcmp(mode,"full")) {
             assert(!fs_rename("/vol/hello","/vol/new") && !writes && !flushes);
@@ -223,11 +365,36 @@ int main(int argc,char **argv) {
             assert(!fs_delete_file("/vol/data") && !writes && !flushes);
         } else {
             bool changed;
-            if(!strcmp(op,"mkdir")) changed=fs_create_directory("/vol/new");
+            if(!strcmp(mode,"capacity") && at) fail_alloc_at=alloc_calls+at;
+            if(!strcmp(op,"metadata-chain"))
+                assert(fs_write_file("/vol/other",payload,sizeof payload-1));
+            if(length) {
+                if(!strcmp(op,"large-chain")) {
+                    assert(fs_write_file(target,pattern,length/2));
+                    assert(fs_write_file("/vol/hello",payload,sizeof payload-1));
+                }
+                changed=fs_write_file(target,pattern,length);
+                if(changed) {
+                    equal(target,pattern,length);
+                    if(hard) equal("/vol/nested/link",pattern,length);
+                }
+            } else if(!strcmp(op,"full-data")) {
+                struct fs_info info;
+                assert(fs_statfs("/vol",&info));
+                unsigned n=info.block_size*64;
+                uint8_t *data=malloc(n);
+                assert(data);
+                for(unsigned i=0;i<n;i++) data[i]=(uint8_t)(i*17+3);
+                memcpy(data,"\xc0\x3b\x39\x98",4);
+                changed=fs_write_file("/vol/large",data,n);
+                if(changed) equal("/vol/large",data,n);
+                free(data);
+            } else if(!strcmp(op,"mkdir")) changed=fs_create_directory("/vol/new");
             else if(!strcmp(op,"move")) changed=fs_rename("/vol/hello","/vol/nested/moved");
+            else if(!strcmp(op,"indexed-link")) changed=fs_symlink("../Hello",indexed);
             else if(!strcmp(op,"tree")) changed=fs_rename("/vol/nested","/vol/lost+found/moved");
             else if(!strcmp(op,"dir-replace")) changed=fs_rename("/vol/nested","/vol/lost+found");
-            else if(!strcmp(op,"replace")) {
+            else if(!strcmp(op,"replace") || !strcmp(op,"metadata-chain")) {
                 bool published=false;
                 changed=fs_replace_file("/vol/hello","/vol/data",&published);
                 assert(changed==published);
@@ -235,7 +402,10 @@ int main(int argc,char **argv) {
             else if(!strcmp(op,"unlink")) changed=fs_delete_file("/vol/hello");
             else if(!strcmp(op,"create")) changed=fs_write_file("/vol/new",payload,sizeof payload-1);
             else changed=fs_write_file("/vol/hello",payload,sizeof payload-1);
-            if(!at) assert(changed);
+            if(!strcmp(mode,"capacity")) {
+                assert(!at || alloc_calls==fail_alloc_at);
+                assert(!changed && !writes && !flushes && !fs_is_writable("/vol"));
+            } else if(!at) assert(changed);
             else {
                 assert(!changed && !fs_is_writable("/vol"));
                 assert(!fs_write_file("/vol/new",NULL,0));
@@ -243,9 +413,10 @@ int main(int argc,char **argv) {
                 assert(!vfs_read_all(vfs_lookup("/vol/data"),&data,&size));
             }
         }
-        assert(fs_unmount("/vol"));
+        if(strcmp(op,"batch")) assert(fs_unmount("/vol"));
     }
     assert(!io_depth && block_claim_available(&d,NULL) && !vfs_lookup("/vol") && live_bytes==base);
     printf("%u %u\n",writes,flushes);
+    free(pattern);
     close(fd);
 }

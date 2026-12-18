@@ -233,15 +233,26 @@ bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
             if (equal(start,n,names[i])) bit=1u<<i;
         if (suffix_hex(start,n,"srvros.workspace-volume=",8)) bit=1u<<9;
         if (suffix_hex(start,n,"srvros.desktop-release=",16)) bit=1u<<10;
+#ifdef SRVROS_AIR_BCM4360
+        if (equal(start,n,"srvros.bcm4360=attach") || equal(start,n,"srvros.bcm4360=prepare") ||
+            equal(start,n,"srvros.bcm4360=receive") || equal(start,n,"srvros.bcm4360=tx-hold") ||
+            equal(start,n,"srvros.bcm4360=probe-once") || equal(start,n,"srvros.bcm4360=associate") ||
+            equal(start,n,"srvros.bcm4360=desktop") || equal(start,n,"srvros.bcm4360=check") ||
+            equal(start,n,"srvros.bcm4360=wpa-proof") || equal(start,n,"srvros.bcm4360=home")) bit=1u<<12;
+#endif
         if (equal(start,n,"srvros.usb-network=edimax5") || equal(start,n,"srvros.usb-network=edimax5-auto") ||
             equal(start,n,"srvros.usb-network=edimax5-replug") || equal(start,n,"srvros.usb-network=edimax5-surprise")) bit=1u<<11;
         if (!bit || (seen&bit)) return false;
         seen|=bit;
     }
     unsigned base=7u|(1u<<9)|(1u<<10),services=31u<<3;
+#ifdef SRVROS_AIR_BCM4360
+    return seen==(base|(services&~(1u<<7))|(1u<<12));
+#else
     if (seen&(1u<<11)) return seen==(base|(services&~(1u<<7))|(1u<<11));
     seen&=~(1u<<8);
     return seen==base || seen==(base|services);
+#endif
 }
 #else
 bool intel_gt_boot_gt_bootstrap_recipe(const char *p){return recipe(p,36);}

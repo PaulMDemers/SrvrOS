@@ -8,29 +8,76 @@ static bool transport(struct volume *v) {
     return v->device->write && parent && parent->flush && block_device_online(v->device);
 }
 
-#define LOG_MAX 80u
+#define EXT2_LOG_MAX 80u
+#define JBD_TARGETS 16384u
+#define JBD_BATCH 40u
 #define PROBES 32u
 struct log_page {
-    unsigned home,prior,redo;
+    unsigned home,prior,redo,next;
+    bool dirty,tree;
     uint8_t *old,*new;
 };
 struct ext_log {
     unsigned count,locator,index,identity;
-    struct log_page pages[LOG_MAX];
+    bool staging;
+    /* Only blocks retained from a previous batch can be revoked. */
+    unsigned revoked[JBD_BATCH],revoked_count;
+    unsigned capacity,allocated,*buckets;
     uint8_t *scratch,*entries;
-    uint8_t memory[];
+    struct log_page pages[];
 };
 static bool log_alloc(struct volume *v) {
-    struct ext_log *j=kcalloc(1,sizeof(*j)+(2+2*LOG_MAX)*v->unit);
+    /* Ext2 uses one fixed index block. For JBD reserve descriptors up
+     * to the scan budget, allocating image pairs only as they are used. */
+    unsigned cap=EXT2_LOG_MAX;
+    if(uses_jbd(v)) cap=v->ring_end<JBD_TARGETS?v->ring_end:JBD_TARGETS;
+    unsigned units=2+(uses_jbd(v)?0:2*cap);
+    unsigned index_size=uses_jbd(v)?cap*sizeof(unsigned):0;
+    struct ext_log *j=kcalloc(1,sizeof(*j)+cap*sizeof(struct log_page)+index_size+units*v->unit);
     if(!j) return false;
     v->log=j;
-    j->scratch=j->memory;
-    j->entries=j->memory+v->unit;
-    for(unsigned i=0;i<LOG_MAX;i++) {
-        j->pages[i].old=j->memory+(2+2*i)*v->unit;
+    j->capacity=cap;
+    if(index_size) j->buckets=(unsigned *)(j->pages+cap);
+    j->scratch=(uint8_t *)(j->pages+cap)+index_size;
+    j->entries=j->scratch+v->unit;
+    if(!uses_jbd(v)) for(unsigned i=0;i<cap;i++) {
+        j->pages[i].old=j->scratch+(2+2*i)*v->unit;
         j->pages[i].new=j->pages[i].old+v->unit;
     }
     return true;
+}
+static void trim_images(struct ext_log *j,unsigned keep) {
+    while(j->allocated>keep) kfree(j->pages[--j->allocated].old);
+}
+/* One-based chains keep page storage stable across descriptor batches. */
+static unsigned block_hash(unsigned b) {
+    b^=b>>16;b*=0x7feb352du;
+    return b^(b>>15);
+}
+static void index_page(struct ext_log *j,unsigned i) {
+    struct log_page *p=j->pages+i;
+    unsigned bucket=block_hash(p->home)%j->capacity;
+    p->next=j->buckets[bucket];
+    j->buckets[bucket]=i+1;
+}
+static void reindex(struct ext_log *j) {
+    zero((uint8_t *)j->buckets,j->capacity*sizeof(unsigned));
+    for(unsigned i=0;i<j->count;i++) index_page(j,i);
+}
+static struct log_page *log_append(struct volume *v,unsigned home) {
+    struct ext_log *j=v->log;
+    if(j->count>=j->capacity) return NULL;
+    struct log_page *p=j->pages+j->count;
+    if(uses_jbd(v) && j->count==j->allocated) {
+        p->old=kmalloc(2*v->unit);
+        if(!p->old) return NULL;
+        p->new=p->old+v->unit;
+        j->allocated++;
+    }
+    p->home=home;p->tree=false;
+    if(j->buckets) index_page(j,j->count);
+    j->count++;
+    return p;
 }
 static unsigned checksum(unsigned crc,const uint8_t *bytes,unsigned n) {
     for(unsigned i=0;i<n;i++) {
@@ -58,7 +105,11 @@ static unsigned digest(struct volume *v) {
 }
 static struct log_page *log_lookup(struct volume *v,unsigned b) {
     struct ext_log *j=v->log;
-    if(j) for(unsigned i=0;i<j->count;i++) if(j->pages[i].home==b) return j->pages+i;
+    if(!j || j->staging) return NULL;
+    if(j->buckets) {
+        for(unsigned n=j->buckets[block_hash(b)%j->capacity];n;n=j->pages[n-1].next)
+            if(j->pages[n-1].home==b) return j->pages+n-1;
+    } else for(unsigned i=0;i<j->count;i++) if(j->pages[i].home==b) return j->pages+i;
     return NULL;
 }
 static bool meta_read(struct volume *v,uint64_t pos,uint8_t *out,unsigned n) {
@@ -71,23 +122,22 @@ static bool meta_read(struct volume *v,uint64_t pos,uint8_t *out,unsigned n) {
     return true;
 }
 static bool store(struct volume *v,uint64_t pos,const uint8_t *data,unsigned n) {
-    struct ext_log *j=v->log;
     unsigned off=pos%v->unit,b=pos/v->unit;
     if(n>v->unit-off || pos/v->unit>=v->blocks) return false;
     struct log_page *p=log_lookup(v,b);
     if(!p) {
-        if(j->count>=LOG_MAX) return false;
-        p=j->pages+j->count++;
-        p->home=b;
+        p=log_append(v,b);
+        if(!p) return false;
         if(!block_read(v->device,(uint64_t)b*v->unit,p->old,v->unit)) return false;
         for(unsigned k=0;k<v->unit;k++) p->new[k]=p->old[k];
     }
+    p->dirty=true;
     for(unsigned k=0;k<n;k++) p->new[off+k]=data[k];
     return true;
 }
 static bool journal_begin(struct volume *v) {
     const uint8_t state[2]={1,0};
-    return !v->log->count && store(v,1082,state,2);
+    return (!v->log->count || v->outstanding) && store(v,1082,state,2);
 }
 static bool payload(struct volume *v,unsigned b,const uint8_t *data) {
     return v->writable && transport(v) && b<v->blocks &&
@@ -97,6 +147,7 @@ static bool barrier(struct volume *v) {
     struct block_device *d=block_parent(v->device);
     return transport(v) && d->flush(d) && transport(v);
 }
+#include "ext3_jbd.inc"
 static unsigned candidate(struct volume *v,unsigned i) {
     unsigned range=v->blocks-v->first;
     return v->blocks-1-(i<8?i:(unsigned)((uint64_t)range*(i-7)/25));
@@ -152,6 +203,7 @@ static bool journal_apply(struct volume *v) {
 }
 static const uint8_t signature[]="SRVRE201";
 static bool journal_commit(struct volume *v) {
+    if(uses_jbd(v)) return jbd_commit(v,false);
     struct ext_log *j=v->log;
     if(!plan(v)) return false;
     zero(j->entries,v->unit);
@@ -216,7 +268,7 @@ static bool discover(struct volume *v,const uint8_t *s,uint8_t *buf) {
     struct ext_log *j=v->log;
     if(j) j->identity=id;
     if(!v->pending) return true;
-    if(!j->count || j->count>LOG_MAX || j->index<=v->first || j->index>=v->blocks ||
+    if(!j->count || j->count>EXT2_LOG_MAX || j->index<=v->first || j->index>=v->blocks ||
        probe_block(v,j->index) ||
        !block_read(v->device,(uint64_t)j->index*v->unit,j->entries,v->unit)) return false;
     unsigned limit=j->index;
@@ -244,23 +296,54 @@ static bool discover(struct volume *v,const uint8_t *s,uint8_t *buf) {
     }
     return digest(v)==expected;
 }
-/* Both validated trees must classify every target as metadata and every
- * scratch block as free. Never replay into file payload or indirect maps. */
+/* Ext2 requires metadata in both trees. Ext3 also permits the mapped
+ * contents and pointers of inodes that opt into full data journaling. */
 static bool checked_log(struct volume *v) {
     struct ext_log *j=v->log;
-    if(!available(v,j->locator) || !available(v,j->index)) return false;
+    /* Staged images were excluded from the mount overlay. No inode
+     * references them yet, so retire the log without writing free space. */
+    if(j->staging) {
+        for(unsigned i=0;i<j->count;i++) if(!available(v,j->pages[i].home)) return false;
+        j->count=0;j->staging=false;reindex(j);
+        return true;
+    }
+    if(!uses_jbd(v) && (!available(v,j->locator) || !available(v,j->index))) return false;
     for(unsigned i=0;i<j->count;i++) {
         struct log_page *p=j->pages+i;
         unsigned b=p->home;
-        if(!available(v,p->prior) || !available(v,p->redo)) return false;
-        if(b>=v->first && b<=v->first+(v->groups*32+v->unit-1)/v->unit) continue;
+        if(!uses_jbd(v) && (!available(v,p->prior) || !available(v,p->redo))) return false;
+        if(b>=v->first && b<=v->first+(v->groups*(v->wide?64:32)+v->unit-1)/v->unit) continue;
         if(b<v->first) return false;
         struct group *g=v->group+(b-v->first)/v->bpg;
         if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) continue;
-        bool directory=false;
-        for(struct entry *e=v->head;e;e=e->next) if(e->inode->directory)
-            for(unsigned k=0;k<e->inode->count;k++) if(e->inode->map[k]==b) directory=true;
-        if(!directory) return false;
+        bool found=uses_jbd(v) && p->tree;
+        /* flex_bg metadata may be outside its nominal group. */
+        if(v->ext4) for(unsigned k=0;k<v->groups;k++) {
+            g=v->group+k;
+            if(b==g->bm || b==g->im || b-g->table<v->ipg*v->isize/v->unit) { found=true;break; }
+        }
+        /* The orphan file has its own validated layout and CRCs. */
+        if(v->orphan_file) for(unsigned k=0;k<v->orphan_file->count;k++)
+            if(v->orphan_file->map[k]==b) { found=true;break; }
+        for(struct entry *e=v->head;e && !found;e=e->next) {
+            struct inode *f=e->inode;
+            bool full=uses_jbd(v) && (v->journal_data || f->journal_data);
+            if(!e->owner) continue;
+            if(!f->directory && !full) {
+                /* Ordered data may only zero slack past a verified EOF.
+                 * No byte exposed by the recovered inode may change. */
+                unsigned end=f->size%v->unit;
+                if(uses_jbd(v) && end && f->count && !f->link && f->map[f->count-1]==b) {
+                    for(unsigned k=0;k<v->unit;k++)
+                        if(p->new[k]!=(k<end?p->old[k]:0)) return false;
+                    found=true;
+                }
+                continue;
+            }
+            unsigned n=f->count+(full?f->indirect:0);
+            for(unsigned k=0;k<n;k++) if(f->map[k]==b) { found=true;break; }
+        }
+        if(!found) return false;
     }
     return true;
 }

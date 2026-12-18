@@ -28,6 +28,7 @@ void smc_fan_trial_status(struct smc_fan_trial_status *out);
 bool smc_probe_request(enum smc_probe_kind kind, unsigned fan);
 void smc_probe_status(struct smc_probe_result *out);
 void smc_init(void);
+void smc_air61_keys_init(void);
 void smc_battery_init(void);
 /* The lid probe establishes exclusive ownership before the desktop
  * enables the cooperative fan/battery worker on the same transport. */

@@ -39,6 +39,7 @@ for name, result, args in (
     ('wpa2_hs_start', C.c_bool, [C.c_void_p] * 4 + [C.c_uint64]),
     ('wpa2_hs_receive', C.c_bool, [C.c_void_p, C.c_uint64] + [C.c_void_p] * 3 + [C.c_size_t]),
     ('wpa2_hs_emit', C.c_size_t, [C.c_void_p, C.c_uint64, C.c_void_p, C.c_size_t]),
+    ('wpa2_hs_emit_assoc_m2', C.c_size_t, [C.c_void_p, C.c_uint64, C.c_void_p, C.c_size_t, C.c_void_p, C.c_size_t]),
     ('wpa2_hs_tx_result', C.c_bool, [C.c_void_p, C.c_uint64, C.c_int]),
     ('wpa2_hs_take_keys', C.c_bool, [C.c_void_p, C.c_uint64, C.c_void_p]),
     ('wpa2_hs_claim_keys', C.c_bool, [C.c_void_p, C.c_uint64, C.c_size_t]),
@@ -94,6 +95,39 @@ def refused(s, frame):
     assert s.phase == 10 and s.install_handoffs == 0 and not s.keys_may_live
     erased(s)
 
+
+# An independent MIC over the exact station IE, keeping the AP's M3
+# advertisement fixed. Exercise every supported station field layout.
+for trailer in (b'', b'\0\0', b'\x0c\0', bytes(4), bytes.fromhex('80000000000fac06')):
+    station = bytes([48, 18 + len(trailer)]) + RSNE[2:20] + trailer
+    want = packet(0x010A, 7, SN, station, key_length=0)
+    s = start()
+    assert receive(s, M1)
+    out = buf(b'\xa5' * 127)
+    assert lib.wpa2_hs_emit_assoc_m2(C.byref(s), 9, buf(station), len(station), out, 127) == len(want)
+    assert bytes(out) == want.ljust(127, b'\0')
+    assert lib.wpa2_hs_tx_result(C.byref(s), 9, 0) and receive(s, M3)
+
+for bad in (RSNE[:-1], RSNE + bytes(7), RSNE[:-2] + b'\x40\0',
+            RSNE[:19] + b'\x01\0\0', bytes([48, 24]) + RSNE[2:8] + b'\x02\0' + RSNE[10:14] + RSNE[10:]):
+    s = start()
+    assert receive(s, M1)
+    out = buf(b'\xa5' * 127)
+    assert not lib.wpa2_hs_emit_assoc_m2(C.byref(s), 9, buf(bad), len(bad), out, 127)
+    assert s.phase == 10 and not any(out)
+    erased(s)
+
+s = start()
+assert receive(s, M1)
+out = buf(RSNE.ljust(127, b'\xa5'))
+old = bytes(s), bytes(out)
+for g, src, dst in ((8, buf(RSNE), out), (9, out, out), (9, s.peer.rsne, out), (9, buf(RSNE), s.scratch)):
+    assert not lib.wpa2_hs_emit_assoc_m2(C.byref(s), g, src, len(RSNE), dst, 127)
+    assert (bytes(s), bytes(out)) == old
+assert not lib.wpa2_hs_emit_assoc_m2(C.byref(s), 9, buf(RSNE), len(RSNE), out, 120)
+assert s.phase == 10 and not any(bytes(out)[:120])
+erased(s)
+print('PASS association-bound WPA2 M2 MIC, separate peer IE, alias and rejection checks')
 
 m1base, m3base = start(), before_m3()
 # Exhaust every flag word;all non-profile bits and every wrong descriptor refuse.

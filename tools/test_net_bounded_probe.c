@@ -1,6 +1,6 @@
 /* Reuse the independent DHCP wire peer and actual stack/registry host stubs.
  * The historical main remains separate. Unpaced probe paths still refuse
- * waits. The desktop reconnect case explicitly uses the modeled tick wait. */
+ * waits. Desktop and wireless DHCP exercise the modeled tick wait. */
 #define main dhcp_legacy_test_main
 #define SRVROS_DHCP_RETRY_EMBEDDED
 #include "test_net_dhcp_retry.c"
@@ -159,6 +159,34 @@ static void connection_tests(const struct net_device_ops *ops){
   struct net_device_ops wrong=*ops;wrong.context=&stale;assert(!net_bounded_probe_init_connection(&stale,&connection_ios[generation],&wrong,owner_epoch+1,test_us+15000000));
   assert(!net_bounded_probe_init(&stale,&connection_ios[generation],owner_epoch+1,test_us+15000000) && !bounded_connection.active && !bounded_connection.failed);
  }
+ /* Fork each wireless bootstrap from the same disconnected adapter. */
+ const enum scenario radio[]={DROP_FIRST_ACK,TX_UNCERTAIN,READY_LOST,ABSENT};
+ for(unsigned i=0;i<sizeof radio/sizeof *radio;i++){
+  pid_t child=fork();assert(child>=0);
+  if(!child){
+   connection_peer_next();
+   bounded=&connection_objects[2];owner_epoch=102;
+   connection_ios[2]=(struct net_bounded_probe_io){&caller_token,bounded_owned,bounded_ready};
+   assert(net_bounded_probe_init_connection(bounded,&connection_ios[2],ops,owner_epoch,
+          test_us+(radio[i]==ABSENT?500000:14000000)));
+   struct net_bounded_probe copy=*bounded;
+   copy.identity=(uintptr_t)&copy;
+   assert(net_dhcp_request_wireless(&copy)<0 && !discovers && !bounded->failed);
+   freeze_ticks=freeze_mono=false;
+   scenario=radio[i];
+   int64_t ip=net_dhcp_request_wireless(bounded);
+   assert(discovers==1 && waits && !bounded_poll_owner && !bounded->busy);
+   if(scenario==DROP_FIRST_ACK){
+    assert(ip==0x0a00020f && requests==2 && ready_calls==1 && bounded->dhcp_retries==1);
+    assert(bounded->dhcp_observation.request_retries==1 && net_bounded_probe_disconnect(bounded));
+   } else {
+    assert(ip<0 && !requests && !dhcp_configured && !local_ip && bounded->failed);
+    assert(ready_calls==(scenario==ABSENT?0u:1u) && !bounded->dhcp_retries);
+   }
+   _exit(0);
+  }
+  int status;assert(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0);
+ }
  /* Fast polling alone cannot wait for a switch to forward after link-up.
   * Model a first Discover lost and clocks that advance only at sleeps. */
  pid_t paced=fork();assert(paced>=0);
@@ -175,6 +203,30 @@ static void connection_tests(const struct net_device_ops *ops){
   _exit(0);
  }
  int paced_status;assert(waitpid(paced,&paced_status,0)==paced && WIFEXITED(paced_status) && WEXITSTATUS(paced_status)==0);
+ pid_t fault=fork();assert(fault>=0);
+ if(!fault){
+  connection_peer_next();
+  bounded=&connection_objects[2];owner_epoch=102;
+  connection_ios[2]=(struct net_bounded_probe_io){&caller_token,bounded_owned,bounded_ready};
+  assert(net_bounded_probe_init_connection(bounded,&connection_ios[2],ops,owner_epoch,test_us+5000000));
+  assert(net_dhcp_request_bounded(bounded)>0 && dhcp_configured && local_ip);
+  assert(!net_bounded_connection_discard_failed(bounded));
+  owner_epoch++;
+  assert(!net_bounded_probe_poll(bounded) && bounded->failed && !bounded->protocol_failed);
+  unsigned guards=guard_calls,sends=total_sends;
+  struct net_bounded_probe clone=*bounded;clone.identity=(uintptr_t)&clone;
+  assert(!net_bounded_connection_discard_failed(&clone));
+  bounded->busy=true;assert(!net_bounded_connection_discard_failed(bounded));bounded->busy=false;
+  assert(dhcp_configured && local_ip && net_bounded_connection_discard_failed(bounded));
+  assert(!dhcp_configured && !local_ip && !read_be32(dhcp_router_ip_bytes) && !read_be32(dhcp_dns_ip_bytes));
+  assert(bounded->closed && bounded->failed && !bounded->disconnected && !bounded->io.context);
+  assert(bounded_connection.failed && !bounded_connection.active && !net_bounded_connection_discard_failed(bounded));
+  struct net_bounded_probe next={0};
+  assert(!net_bounded_probe_init_connection(&next,&connection_ios[2],ops,owner_epoch,test_us+5000000));
+  assert(guards==guard_calls && sends==total_sends);
+  _exit(0);
+ }
+ int fault_status;assert(waitpid(fault,&fault_status,0)==fault && WIFEXITED(fault_status) && !WEXITSTATUS(fault_status));
  pid_t lost_ack=fork();assert(lost_ack>=0);
  if(!lost_ack){
   connection_peer_next();
