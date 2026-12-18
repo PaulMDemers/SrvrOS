@@ -2681,7 +2681,9 @@ void kmain(void) {
     }
 
 #ifdef SRVROS_AIR71_AP_TIMER
-#ifdef SRVROS_AIR71_SINGLE
+#ifdef SRVROS_AIR71_CYCLES
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=cycles-v1") ||
+#elif defined(SRVROS_AIR71_SINGLE)
     if(!cmdline_has_token(cmdline,"srvros.ap-timer=single-v1") ||
 #else
     if(!cmdline_has_token(cmdline,"srvros.ap-timer=poll-v1") ||

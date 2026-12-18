@@ -61,6 +61,39 @@ class APTests(unittest.TestCase):
             self.assertIsNone(air71_timer_result(s.replace(a,b),single=True))
         self.assertIsNone(air71_timer_result(s+s,single=True))
 
+    def test_cycles_evidence(self):
+        from hardware_ap_owner import air71_timer_result
+        s = self.fixture().replace("263761", str(0x306d4))
+        s += "".join(f"ap-step: {n} check\n" for n in "01 05 10 20 21 22 23 30 40 50 60 61".split())
+        s += "ap-cycles: mode=mwait-c3 proof_us=16000 rounds=32 core=0 guard=2\n"
+        for n in range(1, 33):
+            if n in (1, 17):
+                s += f"ap-step: {62 if n==1 else 63} check\n"
+            s += f"ap-wait: round={n} of 32\nap-cycle: n={n} sibling={int(n>16)} elapsed_us=10000 guard_us=16000 "
+            s += f"pending=1 backup=0 drained=1 done=1 peer_ok=1 tsc=16000000 c3={12000000 if n>16 else 0} pass=1\n"
+        s += "ap-step: 64 done\nap-step: 70 restore\nap-timer: v=1 mode=native period=62500 delivered=65 irqs=65 restored=1 pass=1\n"
+        s += "ap-step: 80 retire\nap-step: 90 PASS. Starting devices for USB save\nlaptop-capture: completed=yes\n"
+        phases = air71_timer_result(s, cycles=True)["cycles"]["phases"]
+        self.assertEqual([phases[k]["percent"] for k in ("sibling_c1","sibling_c3")], [0,75])
+        self.assertIsNone(air71_timer_result(s,single=True))
+        for a,b in (("sibling=1","sibling=0"),("n=17 ","n=16 "),("round=31 ","round=32 "),
+                    ("peer_ok=1","peer_ok=0"),("tsc=16000000","tsc=0"),("12000000","16000001"),
+                    ("backup=0","backup=1"),("irqs=65","irqs=64"),("elapsed_us=10000","elapsed_us=8999"),
+                    ("guard_us=16000","guard_us=19000"),("mode=mwait-c3","mode=vm-poll")):
+            self.assertIsNone(air71_timer_result(s.replace(a,b,1), cycles=True),a)
+
+    def test_cycles_profile(self):
+        v = 'ram-usb-v1-ap-cycles-laptop-probe-6ada85bb-auto-return'
+        line = boot.limine_config('0123456789abcdef', v)
+        self.assertIn('srvros.capture=ap-ownership srvros.ap-timer=cycles-v1 srvros.capture-failure=reboot', line)
+        self.assertNotIn('poll-v1', line)
+        for opts in (dict(ap_ownership_test=True), dict(hold_on_failure=True), dict(ap_coordinated_c3=True),
+                     dict(mwait_deep_test=True), dict(cpu_load_capture=True), dict(intel_gt_flush="wake-check-vcs1-c3-air71")):
+            with self.assertRaises(ValueError):
+                boot.stage(ap_timer_test="cycles", laptop_probe_volume="6ada85bb", **opts)
+        with self.assertRaises(ValueError):
+            boot.stage(ap_timer_test="cycles", laptop_probe_volume="12345678")
+
     def test_single_profile(self):
         v = 'ram-usb-v1-ap-single-laptop-probe-6ada85bb-auto-return'
         line = boot.limine_config('0123456789abcdef', v)

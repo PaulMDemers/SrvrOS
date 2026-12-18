@@ -224,7 +224,10 @@ static void exercise_timer(void) {
         while(deliveries<33 && (ok=jt_poll()))deliveries++;
     }
     unsigned expected=33;
-#ifdef SRVROS_AIR71_SINGLE
+#ifdef SRVROS_AIR71_CYCLES
+    expected=65;
+    if(ok)ok=core_cycles(&deliveries);
+#elif defined(SRVROS_AIR71_SINGLE)
     expected=34;
     if(ok && (ok=single_wake()))deliveries++;
 #endif
@@ -303,7 +306,10 @@ bool ap_probe_run(const char *cmdline) {
 #endif
 #ifdef SRVROS_AIR71_AP_TIMER
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
-#ifdef SRVROS_AIR71_SINGLE
+#ifdef SRVROS_AIR71_CYCLES
+    valid=valid && token(cmdline,"srvros.ap-timer=cycles-v1") &&
+          !token(cmdline,"srvros.ap-timer=poll-v1") && !token(cmdline,"srvros.ap-timer=single-v1");
+#elif defined(SRVROS_AIR71_SINGLE)
     valid=valid && token(cmdline,"srvros.ap-timer=single-v1") && !token(cmdline,"srvros.ap-timer=poll-v1");
 #else
     valid=valid && token(cmdline,"srvros.ap-timer=poll-v1");
@@ -347,7 +353,11 @@ bool ap_probe_run(const char *cmdline) {
         if(token(cmdline,"srvros.ap-inject=c3-fault"))inject=5;
     }
     for(uint64_t i=0;i<r->cpu_count;i++) if(r->cpus[i]->lapic_id!=bsp) {
-        info[count]=r->cpus[i];prepare(&slots[count],monitor,count==0?inject:0);slots[count].c3_mode=coord_mode;count++;
+        info[count]=r->cpus[i];prepare(&slots[count],monitor,count==0?inject:0);slots[count].c3_mode=coord_mode;
+#ifdef SRVROS_AIR71_CYCLES
+        if(info[count]->lapic_id==1)slots[count].c3_mode=vm?2:1;
+#endif
+        count++;
     }
     bool ok=true;owner_pending=true;
     for(unsigned i=0;i<count;i++) {

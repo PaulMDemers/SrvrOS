@@ -5156,6 +5156,20 @@ build/air71-single/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -c $< -o $@
 
+AIR71_CYCLES_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o build/ap-probe/entry.o,$(AP_PROBE_OBJ)) build/air71-cycles/entry.o build/air71-cycles/main.o build/air71-cycles/probe.o build/intel-gt-wake-check-vcs1-c3/idt.o
+build/air71-cycles/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -c $< -o $@
+build/air71-cycles/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_single.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -mno-sse -mno-sse2 -c $< -o $@
+build/air71-cycles/srvros.elf: $(AIR71_CYCLES_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
+build/air71-cycles/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -c $< -o $@
+
 AIR71_AP_OBJ := $(filter-out build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap/probe.o
 build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)

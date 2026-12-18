@@ -94,14 +94,23 @@ ap_probe_entry:
     jmp .loop
 .deep_command:
 #ifdef SRVROS_AIR71_SINGLE
-    /* Commands 33 (proof) and 34 (backstop) only on APIC 2. Static slot
+#ifdef SRVROS_AIR71_CYCLES
+    /* APIC 1 uses the existing coordinated mailbox, never the watchdog. */
+    cmpq $1, 88(%r12)
+    je .sibling
+#endif
+    /* Commands 33 (proof) and 34 onward (backstop) only on APIC 2. Static slot
      * stores remain valid even if the BSP has already requested retirement. */
     cmpq $2, 88(%r12)
     jne .bad
     lea 1(%r13), %rax
     cmp %rax, %r14
     jne .bad
+#ifdef SRVROS_AIR71_CYCLES
+    cmp $65, %r14
+#else
     cmp $34, %r14
+#endif
     ja .bad
     mov %r14, %r13
     mov 208(%r12), %r8
@@ -127,7 +136,9 @@ ap_probe_entry:
 .guard_store:
     mov %r13, 184(%r12)
     jmp .loop
-#else
+#endif
+#if !defined(SRVROS_AIR71_SINGLE) || defined(SRVROS_AIR71_CYCLES)
+.sibling:
     cmpq $0, 168(%r12)
     je .bad
     cmp $32, %r15

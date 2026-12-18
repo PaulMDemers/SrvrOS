@@ -38,7 +38,7 @@ def _parse_owner(text, native_signature):
     return {'status':'PASS','mode':mode,'cpus':n,'method':method,'rows':rows,'memory':'retained-until-reset','c3_requested':False}
 
 
-def air71_timer_result(text, *, vm=False, single=False):
+def air71_timer_result(text, *, vm=False, single=False, cycles=False):
     """Only accept a full ordered trace and matching processor retirement."""
     owner = ap_owner_result(text) if vm else air71_ap_result(text)
     mode = "vm" if vm else "native"
@@ -46,7 +46,10 @@ def air71_timer_result(text, *, vm=False, single=False):
         return None
     lines = text.splitlines()
     steps = [line.split()[1:2] for line in lines if line.startswith("ap-step:")]
-    expected = "01 05 10 20 21 22 23 30 40 50 60 " + ("61 62 63 " if single else "") + "70 80 90"
+    if cycles and single:
+        return None
+    extra = "61 62 63 64 " if cycles else "61 62 63 " if single else ""
+    expected = "01 05 10 20 21 22 23 30 40 50 60 " + extra + "70 80 90"
     if steps != [[n] for n in expected.split()]:
         return None
     if [s for s in lines if s.startswith("ap-step: 90 ")] != ["ap-step: 90 PASS. Starting devices for USB save"]:
@@ -54,13 +57,23 @@ def air71_timer_result(text, *, vm=False, single=False):
     records = [line for line in lines if line.startswith("ap-timer:")]
     if len(records) != 1:
         return None
-    count = 34 if single else 33
+    count = 65 if cycles else 34 if single else 33
     match = re.fullmatch(rf"ap-timer: v=1 mode={mode} period=([1-9][0-9]{{4,5}}) delivered={count} irqs={count} restored=1 pass=1", records[0])
     scale = 10 if vm else 1
     if not match or not 58000 * scale <= int(match[1]) <= 67000 * scale:
         return None
     result = dict(owner=owner, period=int(match[1]), deliveries=count, restored=True)
     wakes = [line for line in lines if line.startswith("ap-single:")]
+    cycle_lines = [s for s in lines if s.startswith(("ap-cycles:", "ap-wait:", "ap-cycle:"))]
+    if cycles:
+        data = _cycles(cycle_lines, vm)
+        if wakes or not data:
+            return None
+        result["cycles"] = data
+        result["owner"]["c3_requested"] = not vm
+        return result
+    if cycle_lines:
+        return None
     if not single:
         return None if wakes else result
     if len(wakes) != 1:
@@ -75,3 +88,41 @@ def air71_timer_result(text, *, vm=False, single=False):
         return None
     result["wake"] = dict(mode=kind, proof_us=proof, elapsed_us=elapsed, guard_us=guard, backup=False)
     return result
+
+
+def _cycles(lines, vm):
+    """Accept zero residency, reject missing, reordered or impossible samples."""
+    if len(lines) != 65:
+        return None
+    mode = "vm-poll" if vm else "mwait-c3"
+    head = re.fullmatch(rf"ap-cycles: mode={mode} proof_us=([1-9][0-9]{{4}}) rounds=32 core=0 guard=2", lines[0])
+    if not head or not 14500 <= int(head[1]) <= 18000:
+        return None
+    rows = []
+    for n in range(1, 33):
+        if lines[2*n-1] != f"ap-wait: round={n} of 32":
+            return None
+        paired = int(n > 16)
+        m = re.fullmatch(rf"ap-cycle: n={n} sibling={paired} elapsed_us=([1-9][0-9]{{3,4}}) "
+                         r"guard_us=([1-9][0-9]{4}) pending=1 backup=0 drained=1 done=1 peer_ok=1 "
+                         r"tsc=(0|[1-9][0-9]{0,8}) c3=(0|[1-9][0-9]{0,8}) pass=1", lines[2*n])
+        if not m:
+            return None
+        elapsed, guard, ticks, c3 = map(int, m.groups())
+        if not (9000 <= elapsed <= 11000 and 14500 <= guard <= 18000):
+            return None
+        if vm:
+            if ticks or c3:
+                return None
+        elif not (1450*elapsed <= ticks <= 1750*elapsed and c3 <= ticks):
+            return None
+        rows.append(dict(round=n, sibling_c3=bool(paired), elapsed_us=elapsed,
+                         guard_us=guard, tsc=ticks, core_c3=c3))
+    phases = {}
+    for name, group in (("sibling_c1", rows[:16]), ("sibling_c3", rows[16:])):
+        ticks = sum(r["tsc"] for r in group)
+        c3 = sum(r["core_c3"] for r in group)
+        times = [r["elapsed_us"] for r in group]
+        phases[name] = dict(min_us=min(times), max_us=max(times), tsc=ticks, core_c3=c3,
+                            percent=round(100*c3/ticks, 4) if ticks else None)
+    return dict(mode=mode, proof_us=int(head[1]), phases=phases, rows=rows)
