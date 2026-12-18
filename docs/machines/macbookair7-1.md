@@ -4654,3 +4654,12 @@ verified Ubuntu default and recovery.
 These measurements alone cannot establish whether RC6 blocks package
 sleep. Next compare the same RTC-protected sequence with a temporary
 VCS1 value of 10, verifying restoration to 64 before USB startup.
+
+### Planned RTC-protected VCS1 comparison
+
+From 17d4dd040 on PR #640 with main 5e6c62d06 and unchanged ports
+538c1b9f3, apps 9515e4cdb, widgets 4c05fc09c, limit scope to a new
+EFI diagnostic, its installer profile, collector and tests. Keep the
+same four-thread, 32-round RTC-backed brackets at temporary MAX_IDLE
+10. Require inherited 64 and verify rollback before releasing graphics.
+No change to ordinary Home or CPU policy.
