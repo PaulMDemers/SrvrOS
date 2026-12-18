@@ -77,7 +77,7 @@ static bool timer_probe_pass(struct timer_trial *t,const struct desk_canvas *c,
             for(unsigned j=0;j<REPEAT_COPIES;j++)
                 desk_log("pro121-repeat: %u %llu %llu\n",j,
                          (unsigned long long)t->begin[j],(unsigned long long)t->end[j]);
-            desk_log("pro121-repeat-end: frames=%u policy=unchanged\n",t->repeats);
+            desk_log("pro121-repeat-end: frames=%u policy=fb250\n",t->repeats);
         }
         return true;
     }

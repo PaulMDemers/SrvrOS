@@ -1,6 +1,6 @@
 /* Sample only the original I/O yield, from just before STI to just after
  * CLI. The mark lives on the yielding thread's stack across switches. */
-enum { YIELD_CAP=512 };
+enum { YIELD_CAP=4096 };
 static struct {
     struct {
         uint64_t start,cycles,dispatches,switches,ticks;
@@ -61,16 +61,56 @@ static void graphics_replay(struct graphics_cost *g,const struct budget_piece *p
         last=at;
     }
 }
+#ifdef SRVROS_PRO121_FB250
+/* Preserve individual intervals within the existing 128 KiB exit log.
+ * Encode only after collection ends. Each character holds five data bits
+ * and a continuation bit. Index each group for loss detection. */
+static unsigned pack_number(char *out,uint64_t value) {
+    static const char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    unsigned n=0;
+    do {
+        out[n++]=alphabet[(value&31u)|(value>=32?32u:0u)];
+        value>>=5;
+    } while(value);
+    return n;
+}
+static void packed_yields(void) {
+    uint64_t previous=0;
+    unsigned last_tag=0;
+    for(unsigned i=0;i<costs.count;) {
+        char line[4*7*13+1];
+        unsigned first=i,n=0;
+        for(;i<costs.count && i<first+4;i++) {
+            const __typeof__(costs.rows[0]) *r=&costs.rows[i];
+            n+=pack_number(line+n,r->tag==last_tag?0:r->tag);
+            n+=pack_number(line+n,r->kind);
+            n+=pack_number(line+n,r->start-previous);
+            n+=pack_number(line+n,r->cycles);
+            n+=pack_number(line+n,r->dispatches);
+            n+=pack_number(line+n,r->switches);
+            n+=pack_number(line+n,r->ticks);
+            last_tag=r->tag;
+            previous=r->start+r->cycles;
+        }
+        line[n]=0;
+        console_printf("pro121-y: %u %s\n",(uint64_t)first,line);
+    }
+}
+#endif
 static void yield_report(void) {
     bool ok=!budget.invalid && !costs.invalid && costs.count==windows.totals[WIN_YIELD] &&
         costs.count==windows.totals[WIN_RESUME];
     console_printf("pro121-cost: v=1 valid=%u count=%u budget_us=250\n",(uint64_t)ok,(uint64_t)costs.count);
     if(!ok)return;
+#ifdef SRVROS_PRO121_FB250
+    packed_yields();
+#else
     for(unsigned i=0;i<costs.count;i++) {
         console_printf("pro121-yield: %u %u %u %u %u %u %u %u\n",(uint64_t)i,
             (uint64_t)costs.rows[i].tag,(uint64_t)costs.rows[i].kind,costs.rows[i].start,
             costs.rows[i].cycles,costs.rows[i].dispatches,costs.rows[i].switches,costs.rows[i].ticks);
     }
+#endif
     const struct tick_anchor *a=&tick_audit.begin,*b=&tick_audit.end;
     uint64_t elapsed=b->pm_us-a->pm_us;
     uint64_t cycles=(b->before-a->before)/2+(b->after-a->after)/2;

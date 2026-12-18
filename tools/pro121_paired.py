@@ -41,6 +41,10 @@ def read_overlap(worker, frame, transfers):
 
 
 def replay(text, cost, uploads=None):
+    service = None
+    if cost.get('native_budget_changed'):
+        from pro121_service import verify
+        service = verify(text, cost)
     order = order_replay(text)
     report = cost['report']
     hz = report['tick']['tsc']['mhz']
@@ -129,4 +133,4 @@ def replay(text, cost, uploads=None):
                 reads_with_usb=sum(bool(r['transfers']) for r in trials),
                 coverage=coverage,pipe_checked=uploads is not None,
                 budgets=[s for s in report['simulation'] if s['budget_us'] in (125,250,500,1000)],
-                counters=report['totals'],policy_changed=False)
+                counters=report['totals'],policy_changed=service is not None,service=service)

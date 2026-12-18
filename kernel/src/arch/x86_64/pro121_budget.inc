@@ -1,6 +1,6 @@
 /* Automatic trial, one CPU. Record only. Evaluate alternate budgets after
  * the desktop has exited. Never yield or adjust a real deadline here. */
-enum { BUDGET_POINTS=8192, BUDGET_PIECES=512, CALLER_CAP=24 };
+enum { BUDGET_POINTS=8192, BUDGET_PIECES=4352, CALLER_CAP=24 };
 struct budget_piece {
     uint64_t start,end,previous;
     unsigned first,limit,kind;

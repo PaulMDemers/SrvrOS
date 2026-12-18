@@ -123,6 +123,10 @@ with tempfile.TemporaryDirectory() as tmp:
    report["repeated"]=replay(saved.read(session+"/exit.log").decode(),image_sites(elf))
    from pro121_paired import replay as paired_replay
    paired=paired_replay(end.decode(),report["repeated"]["cost"])
+   if 'policy=fb250' in end.decode() or b'pro121-service:' in elf.read_bytes():
+    assert paired['policy_changed'] and paired['service']['budget_us']==250
+    assert report['repeated']['repeat']['with_yield']==16
+    print('Framebuffer service',paired['service'],flush=True)
    print('Combined',paired['attempts'],paired['usb_overlap'],flush=True)
    (logs/'paired.json').write_text(json.dumps(paired,indent=2))
    from pro121_order import replay as order_replay
@@ -146,6 +150,6 @@ with tempfile.TemporaryDirectory() as tmp:
    (logs/"startup.json").write_text(json.dumps(startup,indent=2))
    (logs/"copy121.json").write_text(json.dumps(report,indent=2))
  assert len(set(sessions))==1 and b.verify(stage,r)==manifest
- proof=dict(status='FIXTURE_PASS' if fixture else 'PASS',fixture=fixture,kernel_sha256=b.digest(elf),admission=admission,startup=True,handoff=True,order=True,paired=True,release=r,desktop=True,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),sessions=sessions,scope='Input-free Help, timed exit, saved logs, clean unmount and guest reset. Q35 refused hardware probes.')
+ proof=dict(status='FIXTURE_PASS' if fixture else 'PASS',fixture=fixture,service=paired['service'],kernel_sha256=b.digest(elf),admission=admission,startup=True,handoff=True,order=True,paired=True,release=r,desktop=True,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),sessions=sessions,scope='Input-free Help, timed exit, saved logs, clean unmount and guest reset. Q35 refused hardware probes.')
  (logs/'result.json').write_text(json.dumps(proof,indent=2))
  print(proof)

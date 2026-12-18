@@ -68,6 +68,10 @@ def image_sites(elf):
 
 
 def rows(text, prefix, count):
+    if prefix == 'pro121-yield:' and 'pro121-y:' in text:
+        from pro121_service import unpack
+        yield from unpack(text)
+        return
     for line in text.splitlines():
         if line.startswith(prefix):
             if not re.fullmatch(prefix+rf'(?: [0-9]{{1,20}}){{{count}}}', line):
@@ -84,7 +88,7 @@ def decode(text, sites):
         raise ValueError('invalid or incomplete simulation')
     points, pieces, count = map(int, h.groups())
     if (not 0 < points <= 8192 or points != totals['checkpoints'] or totals['dropped']
-            or pieces != totals['pieces'] or pieces > 512 or not 0 < count <= 24):
+            or pieces != totals['pieces'] or pieces > (4352 if 'pro121-service:' in text else 512) or not 0 < count <= 24):
         raise ValueError('inconsistent coverage')
     calls = {}
     for tag, n in rows(text, 'pro121-site:', 2):

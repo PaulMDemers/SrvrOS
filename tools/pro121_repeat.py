@@ -15,10 +15,12 @@ FOOTER = 'pro121-repeat-end: frames=16 policy=unchanged'
 
 
 def match_frames(text, cost, pairs=None):
+    changed = cost.get('native_budget_changed', False)
+    footer = FOOTER.replace('unchanged', 'fb250') if changed else FOOTER
     frames = list(rows(text, 'pro121-repeat:', 3))
-    if (len(frames) != FRAMES or [s for s in text.splitlines() if s.startswith('pro121-repeat-end:')] != [FOOTER]
+    if (len(frames) != FRAMES or [s for s in text.splitlines() if s.startswith('pro121-repeat-end:')] != [footer]
             or not text.index('pro121-timer-end:') < text.index('pro121-repeat:') <
-            text.rindex('pro121-repeat:') < text.index(FOOTER) < text.index('pro121-cycle: requesting normal exit')):
+            text.rindex('pro121-repeat:') < text.index(footer) < text.index('pro121-cycle: requesting normal exit')):
         raise ValueError('incomplete repeated workload')
     anchors = list(rows(text, 'pro121-ref:', 4))
     _, left, origin, right = anchors[0]
@@ -53,7 +55,7 @@ def match_frames(text, cost, pairs=None):
     return dict(copies=copies, matched=summary(matched), classes=classes,
                 with_yield=sum(bool(c['yields']['count']) for c in copies),
                 outside_or_ambiguous=len(samples)-len(matched), pipe_checked=pairs is not None,
-                native_budget_changed=False, live_scheduling_allowed=False)
+                native_budget_changed=changed, live_scheduling_allowed=False)
 
 
 def replay(text, sites, pairs=None):

@@ -939,6 +939,26 @@ void scheduler_io_checkpoint(void) {
     unsigned frame=thread_at(current_thread)->combined_frame;
     if(frame)combined.frames[frame-1].points++;
     window_checkpoint();
+#ifdef SRVROS_PRO121_FB250
+    if(frame && combined.frames[frame-1].active && io_depth==1 && io_owner==current_thread) {
+        struct combined_frame *f=&combined.frames[frame-1];
+        uint64_t elapsed=timer_monotonic_us()-f->since;
+        f->checks++;
+        if(elapsed>=250) {
+            if(!observed_io_yield(io_site(__builtin_return_address(0)))) {
+                combined.invalid++;
+                return;
+            }
+            /* Exclude other threads' runtime from the next copy interval.
+             * The ordinary per-owner clock remains managed by I/O yield. */
+            f->since=timer_monotonic_us();
+            if(!f->yields || elapsed<f->minimum)f->minimum=elapsed;
+            f->yields++;
+        }
+        if(elapsed>f->maximum)f->maximum=elapsed;
+        return;
+    }
+#endif
 #endif
     if(io_depth && io_owner==current_thread && timer_monotonic_us()-io_service_at>=4000)
 #ifdef SRVROS_PRO121_JITTER

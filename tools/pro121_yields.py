@@ -28,7 +28,8 @@ def analyze(text, sites):
     mhz = tick['tsc']['mhz']
     headers = [s for s in text.splitlines() if s.startswith('pro121-cost:')]
     match = re.fullmatch(r'pro121-cost: v=1 valid=1 count=(\d+) budget_us=250', headers[0]) if len(headers)==1 else None
-    if not match or not 0 < int(match[1]) <= 512 or int(match[1]) != totals['io_yield'] or totals['io_yield'] != totals['io_resume']:
+    changed = 'pro121-service:' in text
+    if not match or not 0 < int(match[1]) <= (4096 if changed else 512) or int(match[1]) != totals['io_yield'] or totals['io_yield'] != totals['io_resume']:
         raise ValueError('incomplete yield capture')
     anchors = list(rows(text, 'pro121-ref:', 4))
     previous = anchors[0][3]
@@ -73,7 +74,7 @@ def analyze(text, sites):
     sensitivity = {k: dict(count=v['count'], median_total_us=cuts*v['median_us'],
                            max_total_us=cuts*v['max_us']) for k, v in classes.items() if v['count']}
     return dict(yields=samples, classes=classes, graphics=groups, additional=cuts,
-                sensitivity=sensitivity, native_budget_changed=False, live_scheduling_allowed=False,
+                sensitivity=sensitivity, native_budget_changed=changed, live_scheduling_allowed=False,
                 report=report)
 
 
