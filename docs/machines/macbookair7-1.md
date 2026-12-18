@@ -4491,3 +4491,15 @@ verified as default and the recovery release was verified.
 The next isolation step is one independently bounded wake from MWAIT
 on this console path. Keep graphics changes disabled and distinguish
 a timer wake from an early return before retrying coordinated idle.
+
+### Scope for a single bounded BSP MWAIT
+
+Isolate one C3 hint on the bootstrap processor after the proven
+Air7,1 polled LAPIC checks. Keep APIC 2 active as a timed store
+backstop on the other physical core, with a separate dry run before
+arming MWAIT. Record pending vector, elapsed time, guard evidence,
+restoration and retirement. Keep IF clear during the wait. No GPU
+experiment, coordinated deep idle, power policy or Home change.
+Use a distinct returning image for workspace 6ADA-85BB, host checks
+and VM polling rehearsal. Device branch, origin/main 63604478e and
+matched pins unchanged.
