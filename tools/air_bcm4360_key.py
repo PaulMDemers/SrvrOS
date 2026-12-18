@@ -14,6 +14,33 @@ import sys
 MARKER = b'SRVBCM4360-WRAP1'
 
 
+def profile_key(directory):
+    """Keep a stable wrapping key outside the checkout for private Air builds."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Expected private SrvrOS key directory")
+    path = directory / "air72-wifi-v1.key"
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, 'wb') as dest:
+            dest.write(secrets.token_bytes(16))
+            dest.flush()
+            os.fsync(dest.fileno())
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as src:
+        st = os.fstat(src.fileno())
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or
+                st.st_mode & 0o077 or st.st_nlink != 1 or st.st_size != 16):
+            raise ValueError("Invalid private Air Wi-Fi key file")
+        key = src.read(17)
+        if len(key) != 16 or not any(key):
+            raise ValueError("Invalid Air Wi-Fi key")
+        return key
+
+
 def image_key(image):
     if image.count(MARKER) != 1:
         raise ValueError('Missing or ambiguous Air wrapping key')
@@ -88,5 +115,7 @@ if __name__ == '__main__':
     # not access the Desktop or any network configuration.
     if sys.argv[1:] != ['--compiler-input'] or sys.stdout.isatty():
         raise SystemExit('Build through the air72-bcm4360 target')
+    persistent = profile_key(Path.home() / '.local' / 'share' / 'srvros' / 'private')
+    print('const unsigned char bcm_home_wrap[16]={' + ','.join(map(str, persistent)) + '};')
     data = MARKER + secrets.token_bytes(16)
     print('const unsigned char bcm_trial_wrap[32]={' + ','.join(map(str, data)) + '};')

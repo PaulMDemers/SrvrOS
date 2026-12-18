@@ -319,6 +319,7 @@ static bool verify_protected(const uint8_t *frame,size_t size) {
     return link_result.active && wpa2_ccmp_verify(&secret.ccmp,epoch,frame,size);
 }
 
+#include "bcm4360_profiles.inc"
 #include "bcm4360_home.inc"
 #include "bcm4360_dhcp.inc"
 
@@ -420,7 +421,7 @@ static void attach(uint64_t root) {
             .probe=probe_once_mode && !rejoin.surveying?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold && !rejoin.surveying?&proposal:NULL,.join=tx_hold && !rejoin.surveying?live_join.request:NULL,
             .scan_turn=lease.requested?home_scan_turn:NULL,
-            .connect_turn=client_mode && rejoin.surveyed?home_connect_turn:NULL,
+            .connect_turn=client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=(const char *)target_name(),.personal=personal.enabled,
             .target_size=target_size(),.target_channel=target_channel(),
@@ -678,6 +679,51 @@ static void reset_generation(void) {
     erase_private(&lease,sizeof lease);
 }
 
+/* Resume from a fully parked lease or survey. Temporarily count the
+ * upcoming lease while reusing the same DMA reservation for RX only. */
+static bool profile_rescan(uint64_t serial) {
+    uint64_t root=rejoin.root;
+    bool after=serial==2*epoch+home.rejections+1;
+    if(!rejoin.surveyed || !home.owner || !pool_owned(root) || !pool_blank() ||
+       !drained() || cfg_read(WINDOW)!=original[0] || rejoin.scrubs>=UINT32_MAX-1 ||
+       (!after && serial!=2*epoch+home.rejections-1))return false;
+    wifi_service_remove(home.owner);
+    home.owner=0;
+    home.scanning=wifi_service_publish_scanning(&home_provider);
+    if(!home.scanning)return false;
+    home.scan_start=timer_monotonic_us();
+    profiles.refreshing=rejoin.surveying=true;
+    if(after)++epoch;
+    reset_generation();
+    erase_private(personal.ap,sizeof personal.ap);
+    erase_private(personal.row,sizeof personal.row);
+    personal.index=personal.count=0;
+    lease.requested=true;
+    passed=false;
+    attach(root);
+    uint64_t generation=epoch+home.rejections;
+    if(after)--epoch;
+    profiles.refreshing=rejoin.surveying=false;
+    bool clean=passed && retired;
+    passed=false;
+    if(!clean || !radio_result.received || rejected || config_refused || dma_owner.passes!=2 ||
+       !exposed || !restore_windows() || !pool_owned(root) || !pool_blank() ||
+       cfg_read(WINDOW)!=original[0] || rejoin.reuses+1!=rejoin.scrubs ||
+       !scan.complete || !scan.policy_verified || !scan.policy_restored || scan.station_ready!=7 ||
+       scan.station_error || !bytes_equal(rejoin.station,scan.station,6) ||
+       !(decode_scan(&scan) || (scan.count==0 && scan.bytes==12)))return false;
+    ++rejoin.retries;
+    ++profiles.rescans;
+    profiles.parked=true;
+    home_scan_end();
+    /* A rescan uses a fresh authenticated workspace read. In particular
+     * a forgotten or unavailable profile cannot survive as a cached PMK. */
+    profile_load();
+    rank_catalog();
+    personal_catalog();
+    return profile_publish(generation,serial);
+}
+
 /* A lost directed probe precedes authentication. Only retry a completely
  * silent peer after successful cancellation, detach and DMA retirement.
  * Keep the original command and unused challenge. Never republish a TX
@@ -723,6 +769,7 @@ static void attach_connection(uint64_t root) {
  * user request after the old station, DMA and key material are gone. */
 static void connect_generation(uint64_t root) {
     for(;;) {
+        profiles.parked=false;
         attach_connection(root);
         if(!personal.enabled || personal.automatic || !retired || home.connected ||
            home.disconnect || !home.connect || !home.owner || lease.registered || lease.admitted ||
@@ -739,6 +786,17 @@ static void connect_generation(uint64_t root) {
         clear_proof();
         if(!proof_erased || !wifi_service_finish(home.owner,&home,&home.command,false) ||
            !wifi_service_retry_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
+        erase_private(&profiles.candidate,sizeof profiles.candidate);
+        profiles.remember=false;
+        /* A vanished BSS may return. Never loop on a rejected key. */
+        bool missing=profiles.automatic && !link_result.stage && !probe_result.matching &&
+            !probe_result.candidates && !probe_result.responses && !probe_result.addressed;
+        profiles.paused=!missing;
+        if(missing) {
+            profiles.delay=profiles.delay>=30?60:profiles.delay?2*profiles.delay:10;
+            profiles.retry_at=timer_monotonic_us()+profiles.delay*1000000ull;
+        }
+        profiles.automatic=false;
         ++home.rejections;
         ++rejoin.retries;
         home.connect=false;
@@ -762,7 +820,7 @@ static void park_survey(uint64_t root) {
        cfg_read(WINDOW)!=original[0] || !pool_blank())return;
     if(personal.enabled) {
         if(!scan.complete || !scan.policy_verified || !scan.policy_restored || scan.station_ready!=7 ||
-           scan.station_error || !decode_scan(&scan))return;
+           scan.station_error || !(decode_scan(&scan) || (!personal.automatic && !scan.count && scan.bytes==12)))return;
     } else if(!decode_surveys() || !binding.ready)return;
     for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
     rejoin.surveying=false;
@@ -803,6 +861,13 @@ static void restart_radio(uint64_t root) {
         }
         phase="rearm";
         if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
+        if(personal.enabled && !personal.automatic) {
+            profiles.paused=!profiles.lost;
+            if(profiles.lost) {
+                profiles.lost=false;
+                profiles.retry_at=timer_monotonic_us()+2000000;
+            }
+        }
         if(!home_wait_connect(2*epoch+home.rejections+1)) {
             passed=rejoin.ended;
             return;
@@ -849,19 +914,24 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     }
     if(client_mode)console_printf("air-bcm4360: exit_connected=%u epoch=%u stopped=%u cleared=%u retired=%u\n",
         (uint64_t)home.exit_connected,epoch,(uint64_t)lease.stopped,(uint64_t)lease.cleared,(uint64_t)lease.retired);
+    bool parked=profiles.parked && rejoin.ended && rejoin.first && passed && retired && lease.retired;
     if(home.attempted && retired)
-        home_finish(passed && radio_result.fenced && link_result.disconnected && link_result.leave_released &&
-            lease.stopped && lease.cleared && lease.retired && proof_erased);
+        home_finish(parked || (passed && radio_result.fenced && link_result.disconnected && link_result.leave_released &&
+            lease.stopped && lease.cleared && lease.retired && proof_erased));
     if(receiving && !personal.enabled)discovery_trial();
     if(!personal.enabled)validate_transfer(false);
     else {
         console_printf("air-bcm4360: personal_rows=%u automatic=%u selected=%u verified=%u\n",
             (uint64_t)personal.count,(uint64_t)personal.automatic,(uint64_t)personal.index,
             (uint64_t)(binding.ready && rejoin.ended && passed && home.closed && home.removed));
+        if(!personal.automatic)console_printf("air-bcm4360: profiles=%u saves=%u forgets=%u scans=%u auto=%u losses=%u error=%u\n",
+            (uint64_t)profiles.list.count,(uint64_t)profiles.commits,(uint64_t)profiles.forgets,
+            (uint64_t)profiles.rescans,(uint64_t)profiles.autojoin,(uint64_t)profiles.losses,(uint64_t)profiles.error);
+        erase_private(&profiles,sizeof profiles);
         erase_private(&personal,sizeof personal);
     }
     if(rejoin.enabled) {
-        rejoin.complete=rejoin.ended && passed && rejoin.first && lease.service==rejoin.worker &&
+        rejoin.complete=rejoin.ended && passed && rejoin.first && (parked || lease.service==rejoin.worker) &&
             rejoin.reuses+1==rejoin.scrubs && rejoin.scrubs==epoch+rejoin.surveyed+rejoin.retries;
         console_printf("air-bcm4360: pool_pages=%u reuses=%u scrubs=%u reserved=%u\n",
             (uint64_t)ARENA,(uint64_t)rejoin.reuses,(uint64_t)rejoin.scrubs,(uint64_t)(exposed || rejoin.scrubs));

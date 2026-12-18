@@ -14,7 +14,8 @@ static struct provider {
     unsigned connection_state;
     bool controlled, processing, scanning,personal;
     struct srv_wifi_join join;
-    unsigned provisioned;
+    unsigned provisioned,saved,offline,manage,manage_index;
+    bool profiles,storage_error,remember;
     bool *connect_requested;
     bool selected;
 } providers[SRV_WIFI_ADAPTERS];
@@ -73,7 +74,7 @@ uint64_t wifi_service_publish_personal(const struct wifi_service_provider *ops,
         const struct wifi_observation *rows,unsigned count){
     _Static_assert(SRV_WIFI_ROWS<=MT76_SCAN_BATCH_ROWS,"selection capacity");
     if(!ops || !ops->context || !ops->label || !*ops->label || !ops->present ||
-       !rows || !count || count>SRV_WIFI_ROWS || !ops->present(ops->context))return 0;
+       !rows || count>SRV_WIFI_ROWS || !ops->present(ops->context))return 0;
     for(unsigned i=0;i<count;i++){
         const struct wifi_observation *r=&rows[i];
         if(!r->channel || r->channel>196 || !r->size || r->size>32 || !r->observations ||
@@ -96,9 +97,39 @@ uint64_t wifi_service_publish_personal(const struct wifi_service_provider *ops,
     return p->id;
 }
 
+/* Management requests are consumed only with the radio parked. They
+ * never advance the connection serial or share the passphrase queue. */
+bool wifi_service_profiles(uint64_t id,void *ctx,uint64_t generation,uint64_t serial,
+                           unsigned saved,unsigned offline,bool error){
+    struct provider *p=find(id);
+    if(!p || !p->personal || p->ops.context!=ctx || p->profiles || p->provisioned ||
+       p->commands || !generation || (saved>>p->snapshot.count) || (offline&~saved))return false;
+    p->profiles=true;p->saved=saved;p->offline=offline;p->storage_error=error;
+    p->snapshot.generation=generation;p->commands=serial;
+    return true;
+}
+bool wifi_service_profile_result(uint64_t id,void *ctx,unsigned saved,bool error){
+    struct provider *p=find(id);
+    if(!p || !p->profiles || p->ops.context!=ctx || (saved>>p->snapshot.count) ||
+       (p->offline&~saved))return false;
+    p->saved=saved;p->storage_error=error;
+    return true;
+}
+bool wifi_service_take_management(uint64_t id,void *ctx,unsigned *op,unsigned *index){
+    struct provider *p=find(id);
+    if(!p || !op || !index || p->ops.context!=ctx || !p->manage || p->processing)return false;
+    *op=p->manage;*index=p->manage_index;
+    p->processing=true;
+    return true;
+}
+bool wifi_service_remember(uint64_t id,void *ctx){
+    struct provider *p=find(id);
+    return p && p->profiles && p->ops.context==ctx && p->processing && p->remember &&
+        p->command.operation==SRV_WIFI_CONNECT;
+}
 bool wifi_service_provision(uint64_t id,void *context,unsigned index){
     struct provider *p=find(id);
-    if(!p || p->ops.context!=context || !p->personal || p->commands ||
+    if(!p || p->ops.context!=context || !p->personal || p->profiles || p->commands ||
        p->provisioned || index>=p->snapshot.count)return false;
     p->provisioned=index+1;
     return true;
@@ -195,6 +226,9 @@ static int read_snapshot(uint64_t id,unsigned offset,bool catalog,struct srv_wif
     out->flags=SRV_WIFI_READY;
     if(p->controlled)out->flags|=SRV_WIFI_CONTROL|p->connection_state;
     if(p->personal)out->flags|=SRV_WIFI_PERSONAL;
+    if(p->profiles)out->flags|=SRV_WIFI_PROFILES;
+    if(p->storage_error)out->flags|=SRV_WIFI_STORAGE_ERROR;
+    if(p->manage)out->flags|=SRV_WIFI_REFRESH_PENDING;
     if(p->selected || (p->personal && p->command.operation==SRV_WIFI_CONNECT))out->selected=p->choice.index;
     for(unsigned i=0;i<out->count;i++){
         struct srv_wifi_row *r=&out->row[i];
@@ -218,6 +252,11 @@ static int read_snapshot(uint64_t id,unsigned offset,bool catalog,struct srv_wif
         r->flags=(hidden?SRV_WIFI_ROW_HIDDEN:0)|(conflict?SRV_WIFI_ROW_CONFLICT:0)|
             (privacy?SRV_WIFI_ROW_PRIVACY:0)|(rsn?SRV_WIFI_ROW_RSN:0)|(wpa?SRV_WIFI_ROW_WPA:0)|
             (!p->catalog_count && !hidden && !conflict?SRV_WIFI_ROW_SELECTABLE:0);
+        if(p->profiles && (p->saved&(1u<<i)))r->flags|=SRV_WIFI_ROW_SAVED;
+        if(p->profiles && (p->offline&(1u<<i))){
+            r->flags=(r->flags&~SRV_WIFI_ROW_SELECTABLE)|SRV_WIFI_ROW_OFFLINE;
+            r->channel=0;r->observations=0;
+        }
         if(p->personal && p->provisioned==i+1)r->flags|=SRV_WIFI_ROW_PROVISIONED;
         if(!mt76_selection_name(ssid,size,r->name,sizeof r->name)){
             *out=(struct srv_wifi_snapshot){.version=SRV_WIFI_VERSION,.size=sizeof *out,.selected=SRV_WIFI_NONE};return SRV_WIFI_INVALID;
@@ -252,20 +291,33 @@ int wifi_service_select(const struct srv_wifi_select *request){
     scrub(&choice,sizeof choice);return result;
 }
 
-static int request_connection(unsigned operation,const struct srv_wifi_select *r,const struct srv_wifi_join *join){
+static int request_connection(unsigned operation,const struct srv_wifi_select *r,const struct srv_wifi_join *join,bool remember){
     if(!r || r->version!=SRV_WIFI_VERSION || r->size!=sizeof *r || r->reserved || !r->owner ||
-       (operation!=SRV_WIFI_CONNECT && operation!=SRV_WIFI_DISCONNECT))return SRV_WIFI_INVALID;
+       (operation!=SRV_WIFI_CONNECT && operation!=SRV_WIFI_DISCONNECT &&
+        operation!=SRV_WIFI_RESCAN && operation!=SRV_WIFI_FORGET))return SRV_WIFI_INVALID;
     prune();
     struct provider *p=find(r->owner);
     if(!p || !r->generation || generation(p)!=r->generation)return SRV_WIFI_STALE;
     if(!p->controlled || p->connection_state==SRV_WIFI_FAILED || p->connection_state==SRV_WIFI_CLOSED ||
        p->commands==UINT64_MAX)return SRV_WIFI_UNAVAILABLE;
-    if(p->command.serial)return SRV_WIFI_BUSY;
+    if(p->command.serial || p->manage)return SRV_WIFI_BUSY;
+    if(operation==SRV_WIFI_RESCAN || operation==SRV_WIFI_FORGET){
+        if(!p->profiles || (p->connection_state && p->connection_state!=SRV_WIFI_DISCONNECTED))
+            return SRV_WIFI_UNAVAILABLE;
+        if(operation==SRV_WIFI_RESCAN?r->index!=SRV_WIFI_NONE:
+           (r->index>=p->snapshot.count || !(p->saved&(1u<<r->index))))return SRV_WIFI_INVALID;
+        p->manage=operation;p->manage_index=r->index;
+        return SRV_WIFI_OK;
+    }
     if(operation==SRV_WIFI_CONNECT){
-        if(r->index>=p->snapshot.count ||
-           (p->provisioned?(join || p->provisioned!=r->index+1):p->personal!=(join!=NULL)) ||
+        if(r->index>=p->snapshot.count || (p->offline&(1u<<r->index)) ||
+           (remember && !p->profiles))return SRV_WIFI_INVALID;
+        bool saved=p->profiles && (p->saved&(1u<<r->index));
+        if((p->provisioned?(join || p->provisioned!=r->index+1):p->personal!=((join!=NULL)||saved)) ||
            (p->connection_state && p->connection_state!=SRV_WIFI_DISCONNECTED))return SRV_WIFI_INVALID;
+        p->remember=remember;
         if(join)p->join=*join;
+        else if(saved)p->join=(struct srv_wifi_join){.select=*r};
         p->choice.index=r->index;
         p->connection_state=SRV_WIFI_CONNECTING;
     }else {
@@ -278,16 +330,22 @@ static int request_connection(unsigned operation,const struct srv_wifi_select *r
 }
 
 int wifi_service_request(unsigned operation,const struct srv_wifi_select *r){
-    return request_connection(operation,r,NULL);
+    return request_connection(operation,r,NULL,false);
 }
 
-int wifi_service_join(const struct srv_wifi_join *join){
+static int join_psk(const struct srv_wifi_join *join,bool remember){
     if(!join || join->length<8 || join->length>sizeof join->pass)return SRV_WIFI_INVALID;
     for(unsigned i=0;i<sizeof join->pass;i++){
         unsigned c=join->pass[i];
         if(i<join->length?(c<32 || c>126):c!=0)return SRV_WIFI_INVALID;
     }
-    return request_connection(SRV_WIFI_CONNECT,&join->select,join);
+    return request_connection(SRV_WIFI_CONNECT,&join->select,join,remember);
+}
+int wifi_service_join(const struct srv_wifi_join *join){
+    return join_psk(join,false);
+}
+int wifi_service_join_save(const struct srv_wifi_join *join){
+    return join_psk(join,true);
 }
 
 bool wifi_service_take_join(uint64_t id,void *context,struct wifi_service_command *out,struct srv_wifi_join *join){
@@ -295,7 +353,7 @@ bool wifi_service_take_join(uint64_t id,void *context,struct wifi_service_comman
     scrub(join,sizeof *join);
     prune();
     struct provider *p=find(id);
-    if(!p || !out || !p->personal || p->ops.context!=context || !p->join.length ||
+    if(!p || !out || !p->personal || p->ops.context!=context || !p->join.select.owner ||
        !p->command.serial || p->command.operation!=SRV_WIFI_CONNECT || p->processing)return false;
     *join=p->join;
     scrub(&p->join,sizeof p->join);
@@ -307,7 +365,7 @@ bool wifi_service_take_join(uint64_t id,void *context,struct wifi_service_comman
 bool wifi_service_take(uint64_t id,void *context,struct wifi_service_command *out){
     prune();
     struct provider *p=find(id);
-    if(!p || !out || p->ops.context!=context || !p->command.serial || p->processing || p->join.length)return false;
+    if(!p || !out || p->ops.context!=context || !p->command.serial || p->processing || p->join.select.owner)return false;
     *out=p->command;
     p->processing=true;
     return true;

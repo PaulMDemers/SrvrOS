@@ -8,6 +8,9 @@
 long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *);
 long srv_wifi_select(const struct srv_wifi_select *);
 long srv_wifi_join(const struct srv_wifi_join *);
+long srv_wifi_join_save(const struct srv_wifi_join *);
+long srv_wifi_rescan(const struct srv_wifi_select *);
+long srv_wifi_forget(const struct srv_wifi_select *);
 long srv_wifi_connect(const struct srv_wifi_select *);
 long srv_wifi_disconnect(const struct srv_wifi_select *);
 #include <srvros/thermal_abi.h>

@@ -10,6 +10,9 @@
 #define SRV_WIFI_CONNECT 2
 #define SRV_WIFI_DISCONNECT 3
 #define SRV_WIFI_JOIN_PSK 4
+#define SRV_WIFI_JOIN_SAVE 5
+#define SRV_WIFI_RESCAN 6
+#define SRV_WIFI_FORGET 7
 #define SRV_WIFI_OK 0
 #define SRV_WIFI_INVALID 1
 #define SRV_WIFI_UNAVAILABLE 2
@@ -28,6 +31,9 @@
 /* Provider present, no generation or rows until discovery completes. */
 #define SRV_WIFI_SCANNING 256u
 #define SRV_WIFI_PERSONAL 512u
+#define SRV_WIFI_PROFILES 1024u
+#define SRV_WIFI_STORAGE_ERROR 2048u
+#define SRV_WIFI_REFRESH_PENDING 4096u
 #define SRV_WIFI_ROW_HIDDEN 1u
 #define SRV_WIFI_ROW_CONFLICT 2u
 #define SRV_WIFI_ROW_PRIVACY 4u
@@ -35,6 +41,8 @@
 #define SRV_WIFI_ROW_WPA 16u
 #define SRV_WIFI_ROW_SELECTABLE 32u
 #define SRV_WIFI_ROW_PROVISIONED 64u
+#define SRV_WIFI_ROW_SAVED 128u
+#define SRV_WIFI_ROW_OFFLINE 256u
 /* Escaped display text only. No BSSID, credentials, raw IEs or DMA pointers.
  * Flags describe advertisements, not negotiated/authenticated security. */
 struct srv_wifi_row {

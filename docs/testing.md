@@ -2776,12 +2776,38 @@ image. Explicit USB and diagnostic profiles remain separate.
 Ordinary Home starts the desktop without requesting a network password.
 In Settings, open Wi-Fi, select a compatible network and click Connect.
 Type the 8 to 63 printable ASCII characters of the WPA2-Personal password.
-Press Enter or click Connect again. Escape and focus loss cancel input.
-Check an application while connected, Disconnect, then connect again.
-The password is needed on each attempt. It does not go into a saved profile.
+Press Enter or click Connect again for a single connection. Escape and
+focus loss cancel input. To remember the network, click **Save & join**
+instead. Home saves only after authentication, DHCP and worker startup.
 Leave the workspace attached through exit and the return to Ubuntu.
 
-Record whether Home exited while connected or after a second Disconnect.
+Home wraps up to eight network names and derived WPA2 keys in
+`/work/srvros-work/air-networks-v1.bin`. The private image includes the
+wrapping key for unattended startup. Anyone with both the image and
+workspace can recover the network keys. Profiles are shared across Home
+users. Treat the image, workspace and local build key as private.
+Rebuilds use `~/.local/share/srvros/private/air72-wifi-v1.key` on the
+build host. Losing that key makes an existing store unreadable to a
+fresh build. Home refuses to overwrite a foreign or damaged store.
+Never collect the store, build key, image, passwords or network names.
+
+1. On a workspace with no profiles, save one network. When Connected,
+   Disconnect and wait for the disconnected state. Click Rescan once.
+   Select the Saved row and click Connect without typing a password.
+   Exit while connected. Check one save, one scan, two retired leases,
+   zero losses and zero automatic joins. Check the file size (544 bytes)
+   and absence of a temporary file without copying either file.
+2. Boot the same image again with the same workspace. Wait for automatic
+   connection without any Settings command. Verify a network operation.
+   Test a temporary signal loss only with a dedicated test access point.
+   Require retirement, a fresh survey, a new lease and working traffic.
+3. Disconnect explicitly and check that Home stays disconnected even
+   after Rescan. Select the saved row and choose Forget. A missing peer
+   can also be forgotten. Verify on a subsequent boot that Home no longer
+   selects it. A full store requires forgetting an entry before adding one.
+
+For the earlier two manual joins, record whether Home exited while
+connected or after a second Disconnect.
 For the first path, require one Settings disconnect, `exit_connected=1`
 and `phase=home-complete`. For the second, require a successful Settings
 disconnect in each generation before its lease retires, `exit_connected=0`
@@ -2790,13 +2816,16 @@ request. Require both cleared leases, retired mappings, erased keys,
 successful display shutdown and adapter recovery for either outcome.
 Keep the two outcomes separate in the machine record.
 
-This first version lists up to 24 distinct visible WPA2-Personal CCMP
-networks from the initial scan. It checks the radio channel list and
+Home lists up to 24 distinct WPA2-Personal CCMP networks, reserving room
+for saved entries outside radio range. It checks the radio channel list and
 supports primaries 1–11, 36–48 and 149–165 on the US board. Connect scans
 again and requires the same BSSID, network name, channel and security
-advertisement. Roaming, continuous discovery, saved credentials, enterprise
-authentication and WPA3 are outside this version. Record a missing network
-or failed reconnect as a separate outcome.
+advertisement. Rescan runs while disconnected. Home automatically retries
+discovery with backoff if no saved peer is in range. It prefers the most
+recently saved visible peer. Disconnect pauses automatic joining until a
+manual connection or a new boot. A rejected password requires intervention.
+Roaming during an active connection, enterprise authentication and WPA3
+remain outside this version. Record missing networks and failed reconnects.
 
 For the automated check, stage with `--air-bcm4360-check` instead. Only
 this check can use the provisioned row in the live catalog. Require three

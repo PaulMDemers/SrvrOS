@@ -206,6 +206,7 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
     unsigned n=wpa2_ccmp_open(&secret.ccmp,epoch,f,c->size,lease_plain,sizeof lease_plain);
     if(!n)return 0;
     l->protected_valid=true;
+    if(personal.enabled)l->last_peer_us=timer_monotonic_us();
     lease.received++;
     bool deliver=false;
     if(n>=(client_mode && lease.configured?28u:36u) && n<=NET_DEVICE_FRAME_MAX-6 && bytes_equal(lease_plain,lease_snap,6)) {
@@ -332,6 +333,16 @@ static void lease_http(const struct net_bounded_probe_io *io,struct net_bounded_
 /* After DHCP, only the worker and the desktop own traffic. The radio
  * controller waits for a public Disconnect command, independently of
  * which applications run. The one-shot image retains a fault deadline. */
+static bool profile_link_missing(uint64_t now) {
+    const struct sta_link *l=&link_result;
+    /* Some STA configurations filter all beacons. Arm the silence
+     * detector only after seeing periodic traffic from the pinned BSS.
+     * An idle TCP connection alone is never evidence of radio loss. */
+    return personal.enabled && !personal.automatic &&
+        (l->link_departed || (l->peer_beacons>=3 && now>l->last_peer_us &&
+                             now-l->last_peer_us>=8000000));
+}
+
 static void lease_client(struct net_bounded_probe *p) {
     lease.supervisor=scheduler_current_thread_id();
     lease.worker=lease.supervisor && net_bounded_connection_start_worker(p,lease_serviceable);
@@ -343,6 +354,17 @@ static void lease_client(struct net_bounded_probe *p) {
         if(wifi_service_take(home.owner,&home,&home.command)) {
             home.disconnect=home.command.operation==SRV_WIFI_DISCONNECT;
             break;
+        }
+        if(profile_link_missing(timer_monotonic_us()) && lease_idle(&secret.wire.data,epoch)) {
+            const struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
+                .owner=home.owner,.generation=epoch+home.rejections,.index=SRV_WIFI_NONE};
+            if(!wifi_service_request(SRV_WIFI_DISCONNECT,&r) &&
+               wifi_service_take(home.owner,&home,&home.command)) {
+                home.disconnect=home.command.operation==SRV_WIFI_DISCONNECT;
+                profiles.lost=home.disconnect;
+                ++profiles.losses;
+                break;
+            }
         }
         if(!air_bcm4360_home_turn()) {
             home.disconnect=lease_serviceable() && home_exit_disconnect();

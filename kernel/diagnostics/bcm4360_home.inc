@@ -58,6 +58,10 @@ static void home_scan_gap(uint64_t now) {
 }
 
 static bool home_scan_turn(void) {
+    if(profiles.refreshing) {
+        ++home.turns;
+        return home.started && home.scanning && !home.owner && air_bcm4360_home_turn();
+    }
     if(rejoin.surveyed)home_scan_gap(timer_monotonic_us());
     if(!home.started || !air_bcm4360_home_turn())return false;
     if(rejoin.surveyed) {
@@ -87,11 +91,41 @@ static bool home_request(unsigned operation,unsigned timeout_us) {
     return false;
 }
 
+static bool profile_publish(uint64_t generation,uint64_t serial) {
+    profile_rows();
+    home.owner=wifi_service_publish_personal(&home_provider,personal.row,personal.count);
+    if(!home.owner || !wifi_service_profiles(home.owner,&home,generation,serial-1,
+        profiles.saved,profiles.offline,profiles.error))return false;
+    if(!profiles.paused && profiles.list.count) {
+        for(unsigned n=0;n<profiles.list.count;n++)for(unsigned i=0;i<personal.count;i++) {
+            if((profiles.offline&(1u<<i)) || profile_find(i)!=&profiles.list.peer[n])continue;
+            const struct srv_wifi_select select={.version=SRV_WIFI_VERSION,.size=sizeof select,
+                .owner=home.owner,.generation=generation,.index=i};
+            if(wifi_service_request(SRV_WIFI_CONNECT,&select)!=SRV_WIFI_OK)return false;
+            profiles.automatic=true;
+            profiles.autojoin++;
+            profiles.retry_at=0;
+            return true;
+        }
+    }
+    if(!profiles.paused && (profiles.list.count || !personal.count)) {
+        profiles.delay=profiles.delay>=30?60:profiles.delay?2*profiles.delay:10;
+        if(personal.count && profiles.offline!=((1u<<personal.count)-1) && profiles.delay<30)
+            profiles.delay=30;
+        profiles.retry_at=timer_monotonic_us()+profiles.delay*1000000ull;
+    }
+    return true;
+}
+
 static bool home_publish_peer(void) {
     home_scan_end();
     if(personal.enabled) {
         rank_catalog();
         personal_catalog();
+        if(!personal.automatic) {
+            profile_load();
+            return profile_publish(1,1);
+        }
         if(!personal.count)return false;
         home.owner=wifi_service_publish_personal(&home_provider,personal.row,personal.count);
         if(home.owner && personal.automatic) {
@@ -118,13 +152,28 @@ static bool personal_take(void) {
     struct srv_wifi_join j;
     if(!wifi_service_take_join(home.owner,&home,&home.command,&j))return false;
     personal.index=j.select.index;
-    bool ready=personal.index<personal.count && wpa2_nonce_generate(rejoin.nonce) &&
-        wpa2_psk_pmk(j.pass,j.length,target_name(),target_size(),rejoin.pmk);
+    const struct saved_peer *saved=profile_find(personal.index);
+    bool ready=personal.index<personal.count && !(profiles.offline&(1u<<personal.index)) &&
+        wpa2_nonce_generate(rejoin.nonce);
+    if(ready && j.length)ready=wpa2_psk_pmk(j.pass,j.length,target_name(),target_size(),rejoin.pmk);
+    else if(ready && saved) {
+        for(unsigned i=0;i<32;i++)rejoin.pmk[i]=saved->pmk[i];
+    } else ready=false;
+    profiles.retry_at=0;
+    profiles.remember=ready && j.length && wifi_service_remember(home.owner,&home);
+    erase_private(&profiles.candidate,sizeof profiles.candidate);
+    if(profiles.remember) {
+        struct saved_peer *p=&profiles.candidate;
+        p->size=target_size();p->channel=target_channel();
+        for(unsigned i=0;i<p->size;i++)p->ssid[i]=target_name()[i];
+        for(unsigned i=0;i<32;i++)p->pmk[i]=rejoin.pmk[i];
+    }
     erase_private(&j,sizeof j);
     if(!ready)home.command.operation=0;
     return true;
 }
 
+static bool profile_rescan(uint64_t serial);
 static bool home_wait_connect(uint64_t serial) {
     uint64_t deadline=timer_monotonic_us()+180000000;
     while((air_bcm4360_interactive() || timer_monotonic_us()<deadline) &&
@@ -136,6 +185,20 @@ static bool home_wait_connect(uint64_t serial) {
             connection_clock=(struct connection_clock){.start=now,.resumed=now};
             return true;
         }
+        if(personal.enabled && !personal.automatic) {
+            unsigned op,index;
+            bool management=wifi_service_take_management(home.owner,&home,&op,&index);
+            if(management || (profiles.retry_at && timer_monotonic_us()>=profiles.retry_at)) {
+                profiles.retry_at=0;
+                if(management && op==SRV_WIFI_RESCAN)profiles.error=false;
+                if(management && op==SRV_WIFI_FORGET) {
+                    profiles.paused=true;
+                    if(!profile_commit(profile_find(index),true))profiles.error=true;
+                }
+                if(!profile_rescan(serial))return false;
+                continue;
+            }
+        }
         if(!air_bcm4360_home_turn()) {
             rejoin.ended=rejoin.first;
             break;
@@ -145,6 +208,7 @@ static bool home_wait_connect(uint64_t serial) {
 }
 
 static bool home_prepare_peer(void) {
+    if(profiles.refreshing)return false;
     if(rejoin.surveyed) {
         connection_clock.survey_end=timer_monotonic_us();
         home_scan_gap(connection_clock.survey_end);
@@ -164,6 +228,15 @@ static bool home_prepare_peer(void) {
 }
 
 static void home_connected(void) {
+    if(profiles.remember) {
+        if(profile_commit(&profiles.candidate,false))profiles.saved|=1u<<personal.index;
+        else profiles.error=true;
+        erase_private(&profiles.candidate,sizeof profiles.candidate);
+        profiles.remember=false;
+        wifi_service_profile_result(home.owner,&home,profiles.saved,profiles.error);
+    }
+    profiles.delay=0;
+    profiles.automatic=false;
     home.connected=home.connect && wifi_service_finish(home.owner,&home,&home.command,true);
     if(home.connected && rejoin.surveyed)connection_clock.connected=timer_monotonic_us();
 }

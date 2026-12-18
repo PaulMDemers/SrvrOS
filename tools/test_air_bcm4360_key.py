@@ -27,6 +27,16 @@ def main(binary):
     password = b'  synthetic test  '
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        private = root / "private"
+        first = key.profile_key(private)
+        assert len(first) == 16 and first == key.profile_key(private)
+        assert first != key.profile_key(root / "other")
+        f = next(private.iterdir())
+        f.chmod(0o644)
+        reject(key.profile_key, private)
+        f.chmod(0o600)
+        f.write_bytes(b'bad')
+        reject(key.profile_key, private)
         path = root / 'input'
         path.touch(mode=0o600)
         for data in (b'short', b'bad\ninput', b'x'*64, b'x'*66, b'bad\x00input', b'bad\xffinput'):

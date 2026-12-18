@@ -27,6 +27,12 @@ static void proof_rx(const uint8_t *f,unsigned n) {
     struct sta_proof *p=bus->proof;
     if(!p || !l->assoc_reply || l->assoc_status || bus->hold->phase!=2 ||
        n<30 || (f[22]&15) || osl_memcmp(f+10,bus->join+36,6))return;
+    if(bus->personal && l->data_mode && f[0]==0x80 && !f[1] && n>=40 &&
+       !osl_memcmp(f+16,bus->join+36,6) && valid_fcs(f,n)) {
+        if(l->peer_beacons<3)++l->peer_beacons;
+        l->last_peer_us=bus->now();
+        return;
+    }
     bool local=!osl_memcmp(f+4,bus->scan->station,6);
     /* Keep a pre-activation sample separate from the live FIFO. STA can
      * consume several RX descriptors in one callback, including during
@@ -53,7 +59,8 @@ static void proof_rx(const uint8_t *f,unsigned n) {
     if(!local || osl_memcmp(f+16,bus->join+36,6))return;
     if(f[0]==0xa0 || f[0]==0xc0) {
         if(n==30 && !(f[1]&~8u) && valid_fcs(f,n)) {
-            l->peer_exit=f[0];
+            if(bus->personal && l->data_mode && l->active)l->link_departed=true;
+            else l->peer_exit=f[0];
             l->peer_reason=link16(f+24);
         }
         return;

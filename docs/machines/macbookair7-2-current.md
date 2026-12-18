@@ -14,6 +14,19 @@ Preserve the USB provider contract in #590 and keep this independent of
 the desktop login work in #550. Test new joins, rescans, loss, explicit
 disconnect and profile removal separately from the earlier baseline.
 
+Settings now offers Save & join, Forget and Rescan on the private Air
+image. Enter joins once. The radio controller ranks saved networks by
+save order, checks the visible peer again and starts a new lease for
+each connection. Manual Disconnect pauses automatic joining. A lost
+peer triggers a fresh survey after the old lease and DMA mappings retire.
+
+Host coverage includes simulated signal loss, rejoin, explicit disconnect,
+a full list with an absent favorite, stale requests, storage errors and
+Forget. The exFAT fixture checks a real remount. Physical acceptance is
+pending for this change. Follow the [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home)
+for key custody, the initial save and the separate automatic boot check.
+Keep the older hardware results below scoped to their tested builds.
+
 ## Ordinary Home Wi-Fi integration
 
 Branch `device/macbookair7-2/home-wifi` starts at `5e6c62d06` after

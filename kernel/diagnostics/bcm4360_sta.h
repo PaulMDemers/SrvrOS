@@ -78,6 +78,11 @@ struct sta_link {
     uint8_t rxba_token,rxba_reply[9];
     unsigned station_bytes,raw_m1,raw_m3,sta_m3,peer_exit,peer_reason;
     bool default_ie,rx_conflict;
+    /* A live management indication requests orderly lease retirement.
+     * Association-time peer exits remain hard handshake failures. */
+    bool link_departed;
+    unsigned peer_beacons;
+    uint64_t last_peer_us;
     unsigned probes,auth,assoc,leave,auth_reply,assoc_reply,auth_status,assoc_status;
     unsigned polls,services,tx_only,processed,channel,scan_channel,read_error;
     unsigned callbacks,delivered,eapol,mac,irq,rx_irq;
