@@ -1,0 +1,178 @@
+/* Early Air7,1 diagnostic. RTC update-ended IRQ8 is independent of the
+ * LAPIC countdown. Do not change clock, alarm, divider or CPU policy. */
+#include "air71_mwait_caps.inc"
+#include <srvros/acpi.h>
+#include "../src/arch/x86_64/io.h"
+#include "../src/arch/x86_64/ioapic.h"
+#include "../src/arch/x86_64/irq.h"
+
+#define RTC_IRR (1u<<17) /* vector 241, same class as private vector 240 */
+volatile uint64_t allidle_rtc_irqs;
+__asm__(".text\n.global allidle_rtc_irq\nallidle_rtc_irq:\n incq allidle_rtc_irqs(%rip)\n iretq\n");
+static struct {
+    bool owned,clean;
+    uint8_t saved;
+    uint64_t last,gap,post;
+} backstop;
+static bool simulate_lost_rtc;
+static _Alignas(64) uint64_t idle_line[8];
+
+static uint8_t rtc_read_reg(uint8_t reg) {
+    outb(0x70,reg);
+    return inb(0x71);
+}
+static void rtc_write_b(uint8_t b) {
+    outb(0x70,0xb);
+    outb(0x71,b);
+}
+static bool rtc_route(uint32_t expected) {
+    uint32_t low,high;
+    return ioapic_read_gsi(8,&low,&high) && low==expected && !high;
+}
+static bool rtc_ack_edge(void) {
+    if(!(JR(0x270)&RTC_IRR) || (JR(0x270)&0xfffc0000u) ||
+       (JR(0x170)&0xffff0000u) || JR(0x80)!=0xe0 || !(JR(0x350)&JT_MASK))return false;
+    uint64_t before=allidle_rtc_irqs;
+    __asm__ volatile("sti; nop; cli":::"memory","cc");
+    if(allidle_rtc_irqs!=before+1 || (JR(0x170)&0xffff0000u)!=RTC_IRR)return false;
+    uint8_t c=rtc_read_reg(0xc);
+    JR(0xb0)=0;
+    return (c&0x90)==0x90 && !(JR(0x170)&RTC_IRR) && !(JR(0x270)&RTC_IRR);
+}
+static bool rtc_enabled(void) {
+    return rtc_route(241) && rtc_read_reg(0xb)==(backstop.saved|0x10) &&
+           (irq_legacy_pic_mask()&256);
+}
+static bool rtc_edge(uint64_t *gap) {
+    uint64_t start=timer_monotonic_us();
+    for(unsigned i=0;i<30000000;i++) {
+        uint64_t now=timer_monotonic_us();
+        if(now-start>1150000)return false;
+        if(JR(0x270)&RTC_IRR) {
+            if(!rtc_ack_edge() || !rtc_enabled() || !jt_quiet())return false;
+            if(gap) {
+                *gap=now-backstop.last;
+                if(*gap<990000 || *gap>1010000)return false;
+            }
+            backstop.last=now;
+            return true;
+        }
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+static bool rtc_begin(void) {
+    if(!jt_quiet() || JR(0x390) || acpi_irq_override(8) || !rtc_route(1u<<16) ||
+       !(irq_legacy_pic_mask()&256) || !(rtc_read_reg(0xd)&128))return false;
+    backstop.saved=rtc_read_reg(0xb);
+    if(backstop.saved&0xf0)return false;
+    backstop.owned=true;
+    (void)rtc_read_reg(0xc);
+    if(!ioapic_route_isa_irq(8,241) || !rtc_route(241))return false;
+    rtc_write_b(backstop.saved|0x10);
+    if(!rtc_enabled())return false;
+    /* Q35 fault rehearsal masks only the temporary route. */
+    if(simulate_lost_rtc && !ioapic_mask_gsi(8,true))return false;
+    return rtc_edge(NULL) && rtc_edge(&backstop.gap) && allidle_rtc_irqs==2;
+}
+static bool rtc_release(void) {
+    if(!backstop.owned)return true;
+    rtc_write_b(backstop.saved);
+    bool masked=ioapic_mask_gsi(8,true);
+    if(JR(0x270)&RTC_IRR)(void)rtc_ack_edge();
+    (void)rtc_read_reg(0xc);
+    return masked && rtc_read_reg(0xb)==backstop.saved &&
+           !((JR(0x170)|JR(0x270))&RTC_IRR) &&
+           ioapic_restore_masked_gsi(8,1u<<16,0) && rtc_route(1u<<16);
+}
+
+struct idle_sample {
+    uint64_t age,us,tsc,core0,tsc2,core2,p2,p3;
+    bool pending,backup,peers,pass;
+};
+static struct idle_sample samples[AP_PROBE_ROUNDS];
+static unsigned attempted;
+
+static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
+    struct idle_sample *v=&samples[seq-1];
+    attempted=seq;
+    uint64_t start=timer_monotonic_us();
+    v->age=start-backstop.last;
+    if(v->age>800000 || !rtc_enabled() || !jt_quiet() || allidle_rtc_irqs!=2 ||
+       joint_irqs!=32+seq || !ap_c3_prepare(1,seq,start))return false;
+    uint64_t begin=timer_monotonic_us();
+    if(begin-start>1500 || !jt_arm()) {
+        ap_c3_cancel();
+        return false;
+    }
+    bool entered=admission.vm;
+    if(admission.vm) {
+        for(unsigned i=0;i<1000000 && !(JR(0x270)&(JT_MASK|RTC_IRR));i++) {
+            if(timer_monotonic_us()-begin>15000)break;
+            __asm__ volatile("pause");
+        }
+    } else {
+        uint64_t t=air_mwait_tsc(),core=read64(0x3fc),p2=read64(0x60d),p3=read64(0x3f8);
+        __asm__ volatile("monitor"::"a"(idle_line),"c"(0),"d"(0):"memory");
+        entered=!(JR(0x270)&0xffff0000u);
+        if(entered)
+            __asm__ volatile("mwait"::"a"(0x10),"c"(1):"memory");
+        v->p3=read64(0x3f8)-p3;
+        v->p2=read64(0x60d)-p2;
+        v->core0=read64(0x3fc)-core;
+        v->tsc=air_mwait_tsc()-t;
+    }
+    uint32_t irr=JR(0x270);
+    v->pending=(irr&JT_MASK)!=0;
+    v->backup=(irr&RTC_IRR)!=0;
+    v->us=timer_monotonic_us()-begin;
+    /* Release all three peers even on a premature or backup wake. */
+    v->peers=ap_c3_finish(seq,start,v->tsc,v->core0,v->p3,true);
+    if(get(&slots[peer].done)==seq) {
+        v->tsc2=get(&slots[peer].tsc_delta);
+        v->core2=get(&slots[peer].c3_delta);
+    }
+    if(v->backup)(void)rtc_ack_edge();
+    if(!v->pending || !jt_drain())return false;
+    (*delivered)++;
+    bool counts=admission.vm || (v->tsc>=1450*v->us && v->tsc<=1750*v->us &&
+        v->core0<=v->tsc && v->tsc2<=35000000 && v->tsc2*10>=v->tsc*9 && v->tsc2*10<=v->tsc*11 &&
+        v->core2<=v->tsc2 && v->p2<=v->tsc && v->p3<=v->tsc-v->p2);
+    v->pass=entered && counts && v->peers && !v->backup && v->us>=9000 && v->us<=11000 &&
+            joint_irqs==33+seq && allidle_rtc_irqs==2;
+    return v->pass;
+}
+
+static bool allidle_run(unsigned *delivered) {
+    checkpoint("61 Checking two independent RTC interrupts");
+    unsigned peer=count;
+    for(unsigned i=0;i<count;i++) {
+        if(info[i]->lapic_id==2)peer=i;
+        if(!admission.vm && !get(&slots[i].c3_cap))return false;
+    }
+    if(peer==count || !air_mwait_caps() || !rtc_begin())return false;
+    coord_config=admission.vm?0:read64(0xe2);
+    coord_mode=admission.vm?2:1;
+    bool ok=true;
+    for(unsigned seq=1;seq<=AP_PROBE_ROUNDS;seq++) {
+        if(seq==1)checkpoint("62 All four threads, waits 1-16");
+        if(seq==17)checkpoint("63 All four threads, waits 17-32");
+        if(!allidle_round(seq,peer,delivered)) {ok=false;break;}
+    }
+    coord_mode=0; /* Retire with the ordinary AP ownership receipt. */
+    if(!ok)return false;
+    checkpoint("64 Verifying final RTC interrupt");
+    return coord_rounds==32 && !coord_fault && rtc_edge(&backstop.post) &&
+           allidle_rtc_irqs==3 && (admission.vm || read64(0xe2)==coord_config);
+}
+static void allidle_report(void) {
+    console_printf("ap-rtc: mode=%s edges=%u gap=%u post=%u restored=%u rounds=%u fault=%u\n",
+        admission.vm?"vm-poll":"mwait-c3",allidle_rtc_irqs,backstop.gap,backstop.post,
+        (uint64_t)backstop.clean,(uint64_t)coord_rounds,(uint64_t)coord_fault);
+    for(unsigned i=0;i<attempted;i++) {
+        const struct idle_sample *v=&samples[i];
+        console_printf("ap-idle: n=%u age=%u us=%u timer=%u backup=%u peers=%u tsc=%u core0=%u tsc2=%u core2=%u p2=%u p3=%u pass=%u\n",
+            (uint64_t)i+1,v->age,v->us,(uint64_t)v->pending,(uint64_t)v->backup,(uint64_t)v->peers,
+            v->tsc,v->core0,v->tsc2,v->core2,v->p2,v->p3,(uint64_t)v->pass);
+    }
+}

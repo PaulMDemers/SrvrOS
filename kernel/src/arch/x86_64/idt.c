@@ -184,7 +184,11 @@ void idt_init(void) {
     }
     idt_set_gate(8, irq0_legacy_stub, IDT_GATE_INTERRUPT);
     idt_set_gate(9, irq1_legacy_stub, IDT_GATE_INTERRUPT);
-#ifdef SRVROS_AIR71_JOINT_IDLE
+#ifdef SRVROS_AIR71_ALLIDLE
+    extern void allidle_rtc_irq(void);
+    idt_set_gate(241, allidle_rtc_irq, IDT_GATE_INTERRUPT);
+#endif
+#if defined(SRVROS_AIR71_JOINT_IDLE) || defined(SRVROS_AIR71_ALLIDLE)
     extern void joint_timer_irq(void);
     idt_set_gate(240, joint_timer_irq, IDT_GATE_INTERRUPT);
 #endif

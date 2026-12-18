@@ -38,7 +38,7 @@ def _parse_owner(text, native_signature):
     return {'status':'PASS','mode':mode,'cpus':n,'method':method,'rows':rows,'memory':'retained-until-reset','c3_requested':False}
 
 
-def air71_timer_result(text, *, vm=False, single=False, cycles=False):
+def air71_timer_result(text, *, vm=False, single=False, cycles=False, allidle=False):
     """Only accept a full ordered trace and matching processor retirement."""
     owner = ap_owner_result(text) if vm else air71_ap_result(text)
     mode = "vm" if vm else "native"
@@ -46,9 +46,9 @@ def air71_timer_result(text, *, vm=False, single=False, cycles=False):
         return None
     lines = text.splitlines()
     steps = [line.split()[1:2] for line in lines if line.startswith("ap-step:")]
-    if cycles and single:
+    if sum((cycles, single, allidle)) > 1:
         return None
-    extra = "61 62 63 64 " if cycles else "61 62 63 " if single else ""
+    extra = "61 62 63 64 " if cycles or allidle else "61 62 63 " if single else ""
     expected = "01 05 10 20 21 22 23 30 40 50 60 " + extra + "70 80 90"
     if steps != [[n] for n in expected.split()]:
         return None
@@ -57,7 +57,7 @@ def air71_timer_result(text, *, vm=False, single=False, cycles=False):
     records = [line for line in lines if line.startswith("ap-timer:")]
     if len(records) != 1:
         return None
-    count = 65 if cycles else 34 if single else 33
+    count = 65 if cycles or allidle else 34 if single else 33
     match = re.fullmatch(rf"ap-timer: v=1 mode={mode} period=([1-9][0-9]{{4,5}}) delivered={count} irqs={count} restored=1 pass=1", records[0])
     scale = 10 if vm else 1
     if not match or not 58000 * scale <= int(match[1]) <= 67000 * scale:
@@ -65,6 +65,16 @@ def air71_timer_result(text, *, vm=False, single=False, cycles=False):
     result = dict(owner=owner, period=int(match[1]), deliveries=count, restored=True)
     wakes = [line for line in lines if line.startswith("ap-single:")]
     cycle_lines = [s for s in lines if s.startswith(("ap-cycles:", "ap-wait:", "ap-cycle:"))]
+    idle_lines = [s for s in lines if s.startswith(("ap-rtc:", "ap-idle:"))]
+    if allidle:
+        data = _allidle(idle_lines, vm)
+        if wakes or cycle_lines or not data:
+            return None
+        result["allidle"] = data
+        result["owner"]["c3_requested"] = not vm
+        return result
+    if idle_lines:
+        return None
     if cycles:
         data = _cycles(cycle_lines, vm)
         if wakes or not data:
@@ -126,3 +136,38 @@ def _cycles(lines, vm):
         phases[name] = dict(min_us=min(times), max_us=max(times), tsc=ticks, core_c3=c3,
                             percent=round(100*c3/ticks, 4) if ticks else None)
     return dict(mode=mode, proof_us=int(head[1]), phases=phases, rows=rows)
+
+
+def _allidle(lines, vm):
+    """One sample per physical core. Package deltas share the BSP bracket."""
+    mode = "vm-poll" if vm else "mwait-c3"
+    if len(lines) != 33:
+        return None
+    head = re.fullmatch(rf"ap-rtc: mode={mode} edges=3 gap=([1-9][0-9]{{5,6}}) post=([1-9][0-9]{{5,6}}) "
+                        r"restored=1 rounds=32 fault=0", lines[0])
+    if not head or any(not 990000 <= int(v) <= 1010000 for v in head.groups()):
+        return None
+    keys = ("tsc", "core0", "tsc2", "core2", "p2", "p3")
+    counters = "".join(rf" {k}=(0|[1-9][0-9]{{0,7}})" for k in keys)
+    rows = []
+    for n, line in enumerate(lines[1:], 1):
+        match = re.fullmatch(rf"ap-idle: n={n} age=(0|[1-9][0-9]{{0,5}}) us=([1-9][0-9]{{3,4}}) "
+                             r"timer=1 backup=0 peers=1" + counters + r" pass=1", line)
+        if not match:
+            return None
+        age, us, t, a, u, b, p2, p3 = map(int, match.groups())
+        if age > 800000 or not 9000 <= us <= 11000 or (rows and age < rows[-1]["age"] + rows[-1]["us"]):
+            return None
+        if vm:
+            if any((t, a, u, b, p2, p3)):
+                return None
+        elif not (1450*us <= t <= 1750*us and a <= t and t*9 <= u*10 <= t*11 and b <= u and p2+p3 <= t):
+            return None
+        rows.append(dict(round=n, age=age, us=us, tsc=t, core0=a, tsc2=u, core2=b, p2=p2, p3=p3))
+    totals = {k: sum(r[k] for r in rows) for k in keys}
+    percent = {}
+    for key in ("core0", "core2", "p2", "p3"):
+        denominator = totals["tsc2" if key == "core2" else "tsc"]
+        percent[key] = round(100*totals[key]/denominator, 4) if denominator else None
+    return dict(mode=mode, rtc_gap_us=int(head[1]), rtc_post_us=int(head[2]),
+                totals=totals, percent=percent, rows=rows)

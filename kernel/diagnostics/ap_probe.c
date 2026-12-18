@@ -210,7 +210,9 @@ static void checkpoint(const char *label) {
     console_sync();
 }
 #include "air71_private_timer.inc"
-#ifdef SRVROS_AIR71_SINGLE
+#ifdef SRVROS_AIR71_ALLIDLE
+#include "air71_allidle.inc"
+#elif defined(SRVROS_AIR71_SINGLE)
 #include "air71_single.inc"
 #endif
 static bool timer_pass, timer_clean=true;
@@ -224,7 +226,13 @@ static void exercise_timer(void) {
         while(deliveries<33 && (ok=jt_poll()))deliveries++;
     }
     unsigned expected=33;
-#ifdef SRVROS_AIR71_CYCLES
+#ifdef SRVROS_AIR71_ALLIDLE
+    expected=65;
+    if(ok)ok=allidle_run(&deliveries);
+    backstop.clean=rtc_release();
+    ok=ok && backstop.clean;
+    allidle_report();
+#elif defined(SRVROS_AIR71_CYCLES)
     expected=65;
     if(ok)ok=core_cycles(&deliveries);
 #elif defined(SRVROS_AIR71_SINGLE)
@@ -233,6 +241,9 @@ static void exercise_timer(void) {
 #endif
     checkpoint("70 Restoring local timer");
     timer_clean=jt_restore();
+#ifdef SRVROS_AIR71_ALLIDLE
+    timer_clean=timer_clean && backstop.clean;
+#endif
     timer_pass=ok && timer_clean && deliveries==expected && joint_irqs==expected;
     console_printf("ap-timer: v=1 mode=%s period=%u delivered=%u irqs=%u restored=%u pass=%u\n",
         admission.vm?"vm":"native",(uint64_t)jt.period,(uint64_t)deliveries,joint_irqs,
@@ -306,7 +317,12 @@ bool ap_probe_run(const char *cmdline) {
 #endif
 #ifdef SRVROS_AIR71_AP_TIMER
     valid=valid && r->cpu_count==4 && mask==15 && !bsp;
-#ifdef SRVROS_AIR71_CYCLES
+#ifdef SRVROS_AIR71_ALLIDLE
+    simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
+    valid=valid && token(cmdline,"srvros.ap-timer=allidle-v1") &&
+          !token(cmdline,"srvros.ap-timer=poll-v1") && !token(cmdline,"srvros.ap-timer=single-v1") &&
+          !token(cmdline,"srvros.ap-timer=cycles-v1");
+#elif defined(SRVROS_AIR71_CYCLES)
     valid=valid && token(cmdline,"srvros.ap-timer=cycles-v1") &&
           !token(cmdline,"srvros.ap-timer=poll-v1") && !token(cmdline,"srvros.ap-timer=single-v1");
 #elif defined(SRVROS_AIR71_SINGLE)
@@ -354,7 +370,9 @@ bool ap_probe_run(const char *cmdline) {
     }
     for(uint64_t i=0;i<r->cpu_count;i++) if(r->cpus[i]->lapic_id!=bsp) {
         info[count]=r->cpus[i];prepare(&slots[count],monitor,count==0?inject:0);slots[count].c3_mode=coord_mode;
-#ifdef SRVROS_AIR71_CYCLES
+#ifdef SRVROS_AIR71_ALLIDLE
+        slots[count].c3_mode=vm?2:1;
+#elif defined(SRVROS_AIR71_CYCLES)
         if(info[count]->lapic_id==1)slots[count].c3_mode=vm?2:1;
 #endif
         count++;

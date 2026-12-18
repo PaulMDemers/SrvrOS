@@ -82,6 +82,40 @@ class APTests(unittest.TestCase):
                     ("guard_us=16000","guard_us=19000"),("mode=mwait-c3","mode=vm-poll")):
             self.assertIsNone(air71_timer_result(s.replace(a,b,1), cycles=True),a)
 
+    def test_allidle_evidence(self):
+        from hardware_ap_owner import air71_timer_result
+        s = self.fixture().replace("263761", str(0x306d4))
+        s += "".join(f"ap-step: {n} check\n" for n in "01 05 10 20 21 22 23 30 40 50 60 61 62 63 64".split())
+        s += "ap-rtc: mode=mwait-c3 edges=3 gap=1000000 post=999999 restored=1 rounds=32 fault=0\n"
+        for n in range(1, 33):
+            s += f"ap-idle: n={n} age={n*11000} us=10000 timer=1 backup=0 peers=1 tsc=16000000 "
+            s += "core0=15800000 tsc2=16200000 core2=16100000 p2=4000000 p3=8000000 pass=1\n"
+        s += "ap-step: 70 restore\nap-timer: v=1 mode=native period=62500 delivered=65 irqs=65 restored=1 pass=1\n"
+        s += "ap-step: 80 retire\nap-step: 90 PASS. Starting devices for USB save\nlaptop-capture: completed=yes\n"
+        result = air71_timer_result(s, allidle=True)["allidle"]
+        self.assertEqual(result["percent"], dict(core0=98.75, core2=99.3827, p2=25, p3=50))
+        flat = s.replace("p2=4000000 p3=8000000","p2=0 p3=0")
+        self.assertEqual(air71_timer_result(flat,allidle=True)["allidle"]["percent"]["p3"],0)
+        self.assertIsNone(air71_timer_result(s,cycles=True))
+        for a,b in (("edges=3","edges=2"),("gap=1000000","gap=989999"),("post=999999","post=1010001"),
+                    ("restored=1","restored=0"),("age=11000 ","age=800001 "),("age=22000 ","age=11111 "),
+                    ("backup=0","backup=1"),("peers=1","peers=0"),("timer=1","timer=0"),
+                    ("tsc2=16200000","tsc2=15000000"),("core0=15800000","core0=16000001"),
+                    ("p2=4000000","p2=8000001"),("n=17 ","n=16 "),("pass=1","pass=0")):
+            self.assertIsNone(air71_timer_result(s.replace(a,b,1),allidle=True),a)
+
+    def test_allidle_profile(self):
+        v = 'ram-usb-v1-ap-allidle-laptop-probe-6ada85bb-auto-return'
+        line = boot.limine_config('0123456789abcdef', v)
+        self.assertIn('srvros.capture=ap-ownership srvros.ap-timer=allidle-v1 srvros.capture-failure=reboot', line)
+        self.assertNotIn('poll-v1', line)
+        for opts in (dict(ap_ownership_test=True), dict(hold_on_failure=True), dict(ap_coordinated_c3=True),
+                     dict(mwait_deep_test=True), dict(cpu_load_capture=True), dict(intel_gt_flush="wake-check-vcs1-c3-air71")):
+            with self.assertRaises(ValueError):
+                boot.stage(ap_timer_test="allidle", laptop_probe_volume="6ada85bb", **opts)
+        with self.assertRaises(ValueError):
+            boot.stage(ap_timer_test="allidle", laptop_probe_volume="12345678")
+
     def test_cycles_profile(self):
         v = 'ram-usb-v1-ap-cycles-laptop-probe-6ada85bb-auto-return'
         line = boot.limine_config('0123456789abcdef', v)

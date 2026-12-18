@@ -349,7 +349,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ap-c3-sim",action="store_true",help="VM-only coordination rehearsal; no C3 or residency MSRs")
     parser.add_argument("--ap-cpus",type=int,choices=(1,2,4,6),default=4)
-    parser.add_argument("--ap-inject",choices=("missing","fault","c3-missing","c3-early","c3-fault"))
+    parser.add_argument("--ap-inject",choices=("rtc-missing","missing","fault","c3-missing","c3-early","c3-fault"))
     parser.add_argument("--efi-probe-fault", choices=("missing-helper", "missing-acpi", "missing-acpi-vector"), help="exercise boot handoff variants only in the disposable VM image")
     parser.add_argument("--ubuntu-efi", type=Path, help="boot this Ubuntu shimx64.efi and grubx64.efi pair in OVMF")
     parser.add_argument("--boot-wait", type=float, default=180)
@@ -496,10 +496,13 @@ def main():
     hsw_capture=bool(air61_session) or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
     ap_single=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-single-"))
     ap_cycles=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-cycles-"))
-    ap_timer=ap_cycles or ap_single or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
+    ap_allidle=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-allidle-"))
+    ap_timer=ap_allidle or ap_cycles or ap_single or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
     ap_capture=ap_timer or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
+    if args.ap_inject=="rtc-missing" and not (ap_allidle and args.ap_cpus==4):
+        parser.error("RTC injection requires the four-processor RTC diagnostic")
     if args.ap_inject and not (ap_capture or (coord_capture and args.ap_c3_sim)): parser.error("AP injection requires AP diagnostic/simulation")
     if args.ap_inject and args.ap_inject.startswith("c3-") and not args.ap_c3_sim: parser.error("C3 injections require simulation")
     cpu_load_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v35-","ram-usb-v1-mwait-","ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
@@ -1245,14 +1248,19 @@ def main():
                         result=ap_owner_result(exit_log)
                         if ap_timer:
                             from hardware_ap_owner import air71_timer_result
-                            if args.ap_inject or args.ap_cpus!=4:
+                            if args.ap_inject=="rtc-missing":
+                                assert "ap-step: 61 " in exit_log and "ap-step: 62 " not in exit_log
+                                assert "ap-rtc: mode=vm-poll edges=0 gap=0 post=0 restored=1 rounds=0 fault=0" in exit_log
+                                assert "ap-idle:" not in exit_log and "laptop-capture: completed=NO" in exit_log
+                                assert "delivered=33 irqs=33 restored=1 pass=0" in exit_log
+                            elif args.ap_inject or args.ap_cpus!=4:
                                 assert "ap-timer:" not in exit_log and "laptop-capture: completed=NO" in exit_log
                             else:
-                                assert air71_timer_result(exit_log,vm=True,single=ap_single,cycles=ap_cycles) and "laptop-capture: completed=yes" in exit_log
-                                assert air71_timer_result(exit_log,single=ap_single,cycles=ap_cycles) is None
+                                assert air71_timer_result(exit_log,vm=True,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) and "laptop-capture: completed=yes" in exit_log
+                                assert air71_timer_result(exit_log,single=ap_single,cycles=ap_cycles,allidle=ap_allidle) is None
                         if args.ap_cpus in (1,6):
                             assert result is None and "ap-owner: v=1 admitted=0 reason=identity-topology" in exit_log
-                        elif args.ap_inject:
+                        elif args.ap_inject and args.ap_inject!="rtc-missing":
                             assert result is None and "ap-owner: completed=NO" in exit_log
                             assert ("state=3 fault=1" if args.ap_inject=="fault" else "rounds=0") in exit_log
                         else: assert result and result['mode']=='vm' and result['cpus']==args.ap_cpus

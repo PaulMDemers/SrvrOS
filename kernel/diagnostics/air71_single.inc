@@ -4,24 +4,7 @@
 _Static_assert(offsetof(struct slot,done)==184 && offsetof(struct slot,early)==200 &&
                offsetof(struct slot,tsc_delta)==208,"watchdog mailbox layout");
 
-static bool single_caps(void) {
-    if(admission.vm)return true; /* Polling substitute, never executes MWAIT. */
-    unsigned a,b,c,d;
-    cpuid(5,&a,&b,&c,&d);
-    if(a!=64 || b!=64 || (c&3)!=3 || !((d>>8)&15))return false;
-    cpuid(6,&a,&b,&c,&d);
-    if(!(a&4))return false; /* Always-running APIC timer */
-    cpuid(0x80000000,&a,&b,&c,&d);
-    if(a<0x80000007)return false;
-    cpuid(0x80000007,&a,&b,&c,&d);
-    return (d&256) && (read64(0x1a0)&(1ull<<18)) && read64(0xe2)==0x408;
-}
-
-static uint64_t single_tsc(void) {
-    unsigned lo,hi;
-    __asm__ volatile("lfence; rdtsc":"=a"(lo),"=d"(hi)::"memory");
-    return ((uint64_t)hi<<32)|lo;
-}
+#include "air71_mwait_caps.inc"
 
 static bool guard_signal(struct slot *s,uint64_t cmd,uint64_t start,bool done) {
     for(unsigned i=0;i<1000000;i++) {
@@ -37,11 +20,11 @@ static bool prove_guard(struct slot **out,uint64_t *proof_us) {
     struct slot *s=NULL;
     for(unsigned i=0;i<count;i++)if(info[i]->lapic_id==2)s=&slots[i];
     checkpoint("61 Checking backup wake on APIC 2");
-    if(!s || !single_caps() || !jt_quiet() || joint_irqs!=33 ||
+    if(!s || !air_mwait_caps() || !jt_quiet() || joint_irqs!=33 ||
        get(&s->ack)!=32 || get(&s->armed) || get(&s->done))return false;
-    uint64_t t=timer_monotonic_us(),cycles=single_tsc();
+    uint64_t t=timer_monotonic_us(),cycles=air_mwait_tsc();
     if(!timer_delay_us(5000))return false;
-    cycles=single_tsc()-cycles;
+    cycles=air_mwait_tsc()-cycles;
     uint64_t us=timer_monotonic_us()-t;
     if(us<5000 || us>7000 || cycles<us*100 || cycles>us*5000 ||
        (!admission.vm && (cycles<us*1500 || cycles>us*1700)))return false;
@@ -84,7 +67,7 @@ static bool guarded_round(struct slot *s,struct slot *peer,uint64_t cmd,uint64_t
          * ECX bit 0 breaks MWAIT on pending interrupts even with IF clear. */
         if(timer_monotonic_us()-t>1500)return false;
         if(measure) {
-            ticks=single_tsc();
+            ticks=air_mwait_tsc();
             c3=read64(0x3fc);
         }
         __asm__ volatile("monitor"::"a"(&s->done),"c"(0),"d"(0):"memory");
@@ -92,7 +75,7 @@ static bool guarded_round(struct slot *s,struct slot *peer,uint64_t cmd,uint64_t
         __asm__ volatile("mwait"::"a"(0x10),"c"(1):"memory");
         if(measure) {
             c3=read64(0x3fc)-c3;
-            ticks=single_tsc()-ticks;
+            ticks=air_mwait_tsc()-ticks;
         }
     }
     bool backup=get(&s->done)!=cmd-1;

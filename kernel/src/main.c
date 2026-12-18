@@ -2681,7 +2681,9 @@ void kmain(void) {
     }
 
 #ifdef SRVROS_AIR71_AP_TIMER
-#ifdef SRVROS_AIR71_CYCLES
+#ifdef SRVROS_AIR71_ALLIDLE
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=allidle-v1") ||
+#elif defined(SRVROS_AIR71_CYCLES)
     if(!cmdline_has_token(cmdline,"srvros.ap-timer=cycles-v1") ||
 #elif defined(SRVROS_AIR71_SINGLE)
     if(!cmdline_has_token(cmdline,"srvros.ap-timer=single-v1") ||
@@ -2724,6 +2726,9 @@ void kmain(void) {
     boot_status("ap-step: 10 Mapping local interrupt controller\n");
     console_sync();
     if(!lapic_init())halt_forever();
+#ifdef SRVROS_AIR71_ALLIDLE
+    if(!ioapic_init())halt_forever();
+#endif
     boot_status("ap-step: 20 Verifying processor topology\n");
     if(!air_timer_early(cmdline,&early_timer_ok)) {
         console_write("ap-step: 85 HALTED unsafe handback. Photograph screen and restart into Ubuntu.\n");
@@ -2781,7 +2786,9 @@ void kmain(void) {
     lapic_timer_init(32, 10000000);
     bool keyboard_ready = !ehci_keyboard_trial && !ehci_keyboard_monitor && !ehci_trackpad_trial && keyboard_init();
     bool mouse_ready = keyboard_ready ? mouse_init() : false;
+#ifndef SRVROS_AIR71_ALLIDLE
     ioapic_init();
+#endif
     if (keyboard_ready) {
         ioapic_route_isa_irq(1, 33);
     }

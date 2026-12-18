@@ -823,11 +823,13 @@ def collect(run_dir, archive):
         complete = complete and report["air71_home_ac"] is not None
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") in (f"ram-usb-v1-ap-timer-laptop-probe-{volume}-auto-return",
+                                   f"ram-usb-v1-ap-allidle-laptop-probe-{volume}-auto-return",
                                    f"ram-usb-v1-ap-cycles-laptop-probe-{volume}-auto-return",
                                    f"ram-usb-v1-ap-single-laptop-probe-{volume}-auto-return")):
         from hardware_ap_owner import air71_timer_result
         report["air71_timer"] = air71_timer_result(data.get("exit.log", b"").decode("utf-8", "replace"),
                                                   single=run["profile"].startswith("ram-usb-v1-ap-single-"),
+                                                  allidle=run["profile"].startswith("ram-usb-v1-ap-allidle-"),
                                                   cycles=run["profile"].startswith("ram-usb-v1-ap-cycles-"))
         complete = complete and report["air71_timer"] is not None
     if (run["model"] == "MacBookAir7,1" and

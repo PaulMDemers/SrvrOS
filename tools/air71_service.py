@@ -39,6 +39,7 @@ CPU_PROFILE = 'ram-usb-v35-laptop-probe-6ada85bb'
 AP_PLATFORM_PROFILE = 'ram-usb-v1-ap-platform-laptop-probe-6ada85bb'
 AP_PACKAGE_PROFILE = 'ram-usb-v1-ap-package-laptop-probe-6ada85bb'
 AP_C3_PROFILE = 'ram-usb-v1-ap-c3-laptop-probe-6ada85bb'
+AP_ALLIDLE_PROFILE = 'ram-usb-v1-ap-allidle-laptop-probe-6ada85bb-auto-return'
 AP_CYCLES_PROFILE = 'ram-usb-v1-ap-cycles-laptop-probe-6ada85bb-auto-return'
 AP_SINGLE_PROFILE = 'ram-usb-v1-ap-single-laptop-probe-6ada85bb-auto-return'
 AP_TIMER_PROFILE = 'ram-usb-v1-ap-timer-laptop-probe-6ada85bb-auto-return'
@@ -137,7 +138,7 @@ def verify_trial(folder, release):
                 re.fullmatch('[0-9a-f]{40}', manifest.get('git_head', '')), 'missing diagnostic source binding')
     require(set(manifest) == fields
             and manifest['release'] == release
-            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, CPU_PROFILE, MWAIT_PROFILE, AP_CYCLES_PROFILE, AP_SINGLE_PROFILE, AP_TIMER_PROFILE, AP_OWNER_PROFILE, AP_C3_PROFILE, AP_PACKAGE_PROFILE, AP_PLATFORM_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
+            and (manifest['config_version'] in (EFI_HOME_PROFILE, EFI_BATTERY_HOME_PROFILE, CPU_PROFILE, MWAIT_PROFILE, AP_ALLIDLE_PROFILE, AP_CYCLES_PROFILE, AP_SINGLE_PROFILE, AP_TIMER_PROFILE, AP_OWNER_PROFILE, AP_C3_PROFILE, AP_PACKAGE_PROFILE, AP_PLATFORM_PROFILE, POWER_PROFILE, SAMPLE_PROFILE, SMBUS_PROFILE, AC_PROFILE, MONITOR_PROFILE, HOME_AC_PROFILE) or PROFILE.fullmatch(manifest['config_version']))
             and set(manifest['sha256']) == set(payload_limits(manifest)) - {'manifest.json'}
             and manifest['sha256']['loader/BOOTX64.EFI'] == LOADER_HASH,
             'only pinned-loader diagnostics and standard Home for this workspace are allowed')
