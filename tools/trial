@@ -902,6 +902,11 @@ def collect(run_dir, archive):
                                                   allidle=run["profile"].startswith("ram-usb-v1-ap-allidle-"),
                                                   cycles=run["profile"].startswith("ram-usb-v1-ap-cycles-"))
         complete = complete and report["air71_timer"] is not None
+    if run.get("profile") == "ram-usb-v1-ap-owner-air72-laptop-probe-0ef50236-auto-return":
+        from hardware_ap_c3 import air72_peer_result
+        report["air72_peer"] = air72_peer_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = (complete and run["model"] == "MacBookAir7,2" and volume=="0ef50236"
+                    and report["air72_peer"] is not None)
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") == f"ram-usb-v1-ap-owner-laptop-probe-{volume}-auto-return"):
         from hardware_ap_owner import air71_ap_result

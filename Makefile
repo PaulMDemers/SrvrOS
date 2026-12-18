@@ -5193,6 +5193,18 @@ build/air71-cycles/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -c $< -o $@
 
+# Air7,2 can request C3 only on the secondary processors. The BSP stays
+# active and releases the monitored mailboxes without a timer interrupt.
+AIR72_PEER_OBJ := $(filter-out build/ap-probe/probe.o build/ap-probe/entry.o,$(AP_PROBE_OBJ)) build/air72-peer/probe.o build/air72-peer/entry.o
+build/air72-peer/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR72_PEER -mno-sse -mno-sse2 -c $< -o $@
+build/air72-peer/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR72_PEER -c $< -o $@
+build/air72-peer/srvros.elf: $(AIR72_PEER_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR72_PEER_OBJ) $(AP_PROBE_BASE) -o $@
+
 AIR71_AP_OBJ := $(filter-out build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap/probe.o
 build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)

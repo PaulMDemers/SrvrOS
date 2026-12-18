@@ -29,6 +29,23 @@ class CoordinatedTests(unittest.TestCase):
         for value in ('21000000','22000000','23000000'):vm=vm.replace(value,'0')
         proof=ap_c3_result(vm);self.assertEqual(proof['mode'],'vm-simulation');self.assertFalse(proof['bsp_core_c3_observed'])
         self.assertIsNone(ap_c3_result(vm.replace('p0=1,0,0','p0=1,1,0',1)))
+    def test_air72_peers(self):
+        from hardware_ap_c3 import air72_peer_result
+        text = "air72-peer: mailboxes=ready bsp=active hint=16 rounds=32 hold_us=3000\n"
+        text += "".join(s for s in self.fixture().splitlines(keepends=True) if s.startswith("ap-"))
+        text = text.replace("263761", str(0x306d4)) + "laptop-capture: completed=yes\n"
+        result = air72_peer_result(text)
+        self.assertEqual(result["secondary_core_c3_bp"], 4545)
+        self.assertIsNone(air72_peer_result(text,vm=True))
+        for old,new in (("hold_us=3000","hold_us=1"), ("us=10020","us=2999"),
+                        ("config=1032","config=1031"), ("rounds=32 max","rounds=31 max"),
+                        ("early=0","early=1"), ("seq=1 ","seq=2 "), ("state=2","state=1"),
+                        ("laptop-capture: completed=yes","laptop-capture: completed=NO"),
+                        (str(0x306d4),"263761"), ("p1=2,22000000","p1=2,1")):
+            self.assertIsNone(air72_peer_result(text.replace(old,new,1)),old)
+        self.assertIsNone(air72_peer_result(text+"cpu-mwait: hint=16\n"))
+        self.assertIsNone(air72_peer_result(text+text))
+
     def test_air71_physical_cores(self):
         from hardware_ap_c3 import air71_c3_result
         text = self.fixture().replace("263761", str(0x306d4)) + "laptop-capture: completed=yes\n"

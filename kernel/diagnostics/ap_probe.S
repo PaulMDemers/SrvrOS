@@ -46,6 +46,20 @@ ap_probe_entry:
     mov $5, %eax
     xor %ecx, %ecx
     cpuid
+#ifdef SRVROS_AIR72_PEER
+    cmpq $2, 168(%r12)
+    je .caps_done /* VM uses PAUSE and simulated acknowledgements only. */
+    cmpq $0x306d4, 96(%r12)
+    jne .bad
+    cmp $0x11142120, %edx
+    jne .bad
+    cmp $3, %ecx
+    jne .bad
+    cmp $64, %eax
+    jne .bad
+    cmp $64, %ebx
+    jne .bad
+#endif
 #ifdef SRVROS_AIR71_DEPTH
     /* Require the same native MONITOR capabilities as the BSP, including
      * C6 and four C7 substates. Leave c3_cap zero on a mismatch. */
@@ -172,6 +186,10 @@ ap_probe_entry:
     je .bad
     read_msr 0xe2,%r8
     mov %r8, 224(%r12)
+#ifdef SRVROS_AIR72_PEER
+    cmp $0x408, %r8
+    jne .bad
+#endif
     read_msr 0x10,%r9
     read_msr 0x3fc,%r10
 #ifdef SRVROS_AIR71_DEPTH
