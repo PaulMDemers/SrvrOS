@@ -4969,3 +4969,30 @@ replayed the refusal. All 322 prior files were unchanged and offline
 checks passed with 427 files and 802 clusters. Cleared the used ticket
 and verified Ubuntu default and recovery. Repeat unchanged with fresh
 admission. Do not clear an enabled ring to force the measurement.
+
+### Unchanged device repeat stopped in the second C3 round
+
+Release `592e66d62dcafddf`, session `session-000662eb95d473c2-00`.
+Kernel, ramdisk and EFI binaries matched 464fdf948b19d53a. Both engine
+samples showed enabled mask zero. The initial 256 µs scan found all
+17 devices in D0. Both audio functions, 00:1c.0 and 06:03.0–06:06.0
+were D3 in the earlier Ubuntu capture. No sampled Transactions Pending
+bit was set. Five enabled LTR pairs were 0x10031003 (3,145,728 ns each
+way), with C3 interrupt response limit 67,584 ns. Live requests remain
+unknown. Only the opening snapshot was captured.
+
+Round 1 completed in 10,018 µs with core C3 99.68% and 99.67%, package
+C2 99.53% and package C3 zero. In round 2 the BSP timer arrived at
+10,013 µs but APIC 2 measured only 9,112 TSC ticks and zero C3.
+Coordination fault 7 is consistent with an early return. Its trigger
+is unknown. No C7s comparison qualified. Next retain per-peer early,
+command and acknowledgement data on failure and bracket the failed
+round with a device snapshot after releasing peers and restoring VCS1.
+Keep the existing rejection criteria.
+
+VCS1 read back 64 after temporary 10. Both timers were restored, all
+three APs retired and all 15 mappings were released. The exit snapshot
+verified and both archives reproduced the incomplete result. The two
+hub enumeration errors persisted. All 324 prior files were unchanged.
+Offline checks passed for 429 files and 805 clusters. Cleared the used
+request and verified Ubuntu default and recovery.
