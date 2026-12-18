@@ -22,4 +22,9 @@ void pro121_open_request(const char *path);
 void pro121_open_return(unsigned success);
 void pro121_startup_blit(unsigned entering);
 void pro121_startup_report(void);
+struct combined_counts { uint64_t halts,wakes,switches,irqs; };
+struct combined_counts pro121_counts(void);
+void pro121_frame_ticks(unsigned index,uint64_t start,uint64_t end);
+unsigned pro121_frame_begin(unsigned held);
+void pro121_frame_end(unsigned token,int64_t result);
 #endif

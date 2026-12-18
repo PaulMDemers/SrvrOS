@@ -2,6 +2,7 @@
  * It never touches the display, the GUI connection or the UI logger. */
 #include <time.h>
 enum { TIMER_SAMPLES=48, TIMER_LOAD_LIMIT=56, REPEAT_COPIES=16 };
+#include "pro121_pair.h"
 struct timer_row {
     uint64_t arm,fire;
     struct srv_sched_trace trace;
@@ -55,13 +56,18 @@ static bool timer_probe_pass(struct timer_trial *t,const struct desk_canvas *c,
      * eligible desktop wake. Never change the wait or catch up missed passes. */
     if(t->joined) {
         unsigned i=t->repeats;
-        if(i==REPEAT_COPIES)return true;
+        int progress=pair_poll(i);
+        if(progress<0)return false;
+        if(!progress || i==REPEAT_COPIES)return true;
         long now=srv_monotonic_us();
         uint64_t previous=i?t->end[i-1]:ready;
         if(now<=0 || (uint64_t)now<previous)return false;
         if((uint64_t)now-previous<(i?300000u:2500000u))return true;
         if(fenced || width!=2560 || height!=1600 || !c->pixels || c->scale!=2 ||
            c->width!=1280 || c->height!=800 || c->stride!=2560)return false;
+        if(!pair_submit(i))return false;
+        now=srv_monotonic_us();
+        if(now<=0)return false;
         t->begin[i]=(uint64_t)now;
         if(blitrect(0,0,2560,1600,c->pixels,c->stride))return false;
         long end=srv_monotonic_us();

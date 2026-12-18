@@ -2933,11 +2933,13 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 static int64_t syscall_gfx_blit_copy(struct srv_gfx_blit_rect request,uint64_t scale) {
     struct service_window window=service_window_begin();
 #ifdef SRVROS_PRO121_JITTER
+    unsigned frame=pro121_frame_begin(window.held);
     window_begin(WIN_FRAMEBUFFER);
 #endif
     int64_t result=syscall_gfx_blit_copy_impl(request,scale,&window);
 #ifdef SRVROS_PRO121_JITTER
     window_end();
+    pro121_frame_end(frame,result);
 #endif
     service_window_end(window);return result;
 }

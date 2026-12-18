@@ -58,7 +58,8 @@ struct thread {
     void *user_context;
     uint64_t io_syscall;
 #ifdef SRVROS_PRO121_JITTER
-    uint64_t order_open_at;
+    uint64_t order_open_at,combined_ready,combined_selected,combined_acquired;
+    unsigned combined_request,combined_frame;
 #endif
     struct launch_gate_context launch_context;
     bool io_user_safe;
@@ -376,6 +377,12 @@ void scheduler_print_io_owners(void) {
 
 /* Opt-in observations only: never influence eligibility, wakeups or selection. */
 static void trace_ready(struct thread *t,uint64_t reason) {
+#ifdef SRVROS_PRO121_JITTER
+    if(order.active && reason) {
+        t->combined_ready=pro121_startup_stamp();
+        t->combined_selected=0;
+    }
+#endif
     capture_gate_state(t,2);
     if(!t->trace.active)return;
     uint64_t now=timer_monotonic_us();
@@ -612,6 +619,11 @@ bool scheduler_io_begin(void) {
         io_observe_begin();
     }
 #ifdef SRVROS_PRO121_JITTER
+    if(order.active && io_depth==1) {
+        combined.scopes++;
+        if(thread_at(current_thread)->io_syscall==SYS_OPEN_MODE)
+            thread_at(current_thread)->combined_acquired=pro121_startup_stamp();
+    }
     startup_edge(START_ACQUIRE,current_thread);
 #endif
     return true;
@@ -634,6 +646,7 @@ void scheduler_io_end(void) {
     if (!io_depth || io_owner != current_thread) return;
     --io_depth;
 #ifdef SRVROS_PRO121_JITTER
+    if(order.active && !io_depth)combined_release();
     startup_edge(START_RELEASE,current_thread);
 #endif
     if (!io_depth) {
@@ -918,6 +931,8 @@ __attribute__((noinline))
 #endif
 void scheduler_io_checkpoint(void) {
 #ifdef SRVROS_PRO121_JITTER
+    unsigned frame=thread_at(current_thread)->combined_frame;
+    if(frame)combined.frames[frame-1].points++;
     window_checkpoint();
 #endif
     if(io_depth && io_owner==current_thread && timer_monotonic_us()-io_service_at>=4000)
@@ -1216,6 +1231,8 @@ static void yield_to(uint64_t preferred) {
     }
 
 #ifdef SRVROS_PRO121_JITTER
+    if(order.active && thread_at(next_index)->combined_ready && !thread_at(next_index)->combined_selected)
+        thread_at(next_index)->combined_selected=pro121_startup_stamp();
     startup_edge(START_SELECT,next_index);
     window_event(WIN_SWITCH);
 #endif

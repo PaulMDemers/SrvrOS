@@ -4507,6 +4507,13 @@ int main(int argc,char **argv) {
         struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
+#ifdef SRVROS_PRO121_AUTO
+        if(gpu_cycle && !pairs.initial && !fenced_present && s.damage.count) {
+            pairs.initial=srv_monotonic_us();
+            srv_yield();
+            pairs.returned=srv_monotonic_us();
+        }
+#endif
         if(desktop_present(&s.damage,output_scale,info.width,info.height,&present_ops,&frame,&bytes)) failed=1;
         if(render)render_record_mark(render,2,(uint64_t)srv_monotonic_us());
         uint64_t submit=upload ? (uint64_t)srv_monotonic_us() : 0;
@@ -4944,6 +4951,10 @@ int main(int argc,char **argv) {
 #endif
     }
 #ifdef SRVROS_PRO121_AUTO
+    if(gpu_cycle && !pairs.retired) {
+        if(pairs.opened)desk_file_job_close(&pairs.job);
+        failed=1;
+    }
     if(gpu_cycle && !measurement.joined) {
         life_publish(&measurement.stop,1);
         if(measurement.started)(void)pthread_join(measurement.thread,NULL);

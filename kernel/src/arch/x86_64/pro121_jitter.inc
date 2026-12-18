@@ -8,7 +8,7 @@ struct jitter_context {
 static struct {
     struct jitter_context pending, samples[TICK_CAP];
     struct { unsigned depth; uint64_t start, epoch; } mask[JITTER_SITES];
-    uint64_t epoch, entered, rejected, total;
+    uint64_t epoch, entered, rejected, total, other_irqs;
     unsigned code;
 } jitter;
 
@@ -24,6 +24,27 @@ uint64_t pro121_startup_stamp(void) {
     return jitter_enabled() && jitter_masked()?tick_stamp():0;
 }
 #include "pro121_window.inc"
+
+struct combined_counts pro121_counts(void) {
+    return (struct combined_counts){windows.totals[WIN_HALT],windows.totals[WIN_RETURN],
+                                   windows.totals[WIN_SWITCH],jitter.other_irqs};
+}
+/* Offline, after IRQ capture closes. Include the gap following a copy even
+ * if no timer handler could enter while the framebuffer was being written. */
+void pro121_frame_ticks(unsigned index,uint64_t start,uint64_t end) {
+    uint64_t prior=0,inside=0,next=0,peak=0,last=0;
+    for(unsigned i=0;i<tick_audit.count;i++) {
+        uint64_t at=tick_audit.samples[i].entry;
+        if(at<start)prior=at;
+        else {
+            if(last && at-last>peak)peak=at-last;
+            if(at>end) { next=at;break; }
+            inside++;
+        }
+        last=at;
+    }
+    console_printf("pro121-frame-ticks: %u %u %u %u %u\n",(uint64_t)index,prior,inside,next,peak);
+}
 
 void jitter_mask_begin(unsigned site) {
     if(!jitter_enabled() || !jitter_masked())return;
@@ -62,7 +83,7 @@ uint64_t jitter_enter(uint64_t vector,uint64_t number,unsigned user) {
         jitter.pending.calls++;
         jitter.code=257+(number<256?(unsigned)number:256);
     } else {
-        jitter.pending.irqs++;
+        jitter.pending.irqs++;jitter.other_irqs++;
         jitter.code=(unsigned)vector+1;
     }
     jitter.pending.last=jitter.code;

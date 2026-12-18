@@ -16,6 +16,9 @@ static struct {
     struct order_bulk transfers[ORDER_BULKS];
 } order;
 
+#ifdef SRVROS_PRO121_JITTER
+#include "pro121_combined.inc"
+#endif
 void pro121_order_start(void) { order.active=true; }
 void pro121_order_finish(void) { order.active=false; }
 
@@ -35,6 +38,9 @@ static bool workspace_path(const char *p) {
 /* The kernel copy can name /work even when a parent lookup fails.
  * It is a literal prefix, never proof of the resolved namespace. */
 void pro121_open_request(const char *path) {
+#ifdef SRVROS_PRO121_JITTER
+    if(order.active)combined_request(path);
+#endif
     if(!order.active || order.requested || !workspace_path(path))return;
     const struct thread *t=thread_at(current_thread);
     order.requested=t->order_open_at;
@@ -43,6 +49,9 @@ void pro121_open_request(const char *path) {
     if(!order.requested || order.requested>=order.copied)order.invalid++;
 }
 void pro121_open_return(unsigned success) {
+#ifdef SRVROS_PRO121_JITTER
+    if(order.active)combined_return(success);
+#endif
     if(!order.active || !order.requested || order.returned ||
        thread_at(current_thread)->identity!=order.caller)return;
     order.returned=pro121_startup_stamp();
@@ -90,6 +99,9 @@ static void order_path_report(uint64_t i,const struct order_open *p) {
         startup_role(p->identity),p->syscall,p->workspace,p->depth);
 }
 static void order_report(void) {
+#ifdef SRVROS_PRO121_JITTER
+    combined_report();
+#endif
     if(order.identity!=startup.desktop || !order.claim)order.invalid++;
     console_printf("pro121-order: 1 %u %u %u %u %u\n",order.claim,order.opens,order.bulks,
         (uint64_t)(order.workspace.entry!=0),order.invalid);
