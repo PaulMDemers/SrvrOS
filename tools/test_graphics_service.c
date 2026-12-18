@@ -7,7 +7,7 @@
 #include "../kernel/src/arch/x86_64/syscall.c"
 static unsigned depth,checkpoints,allocations,calls;
 static bool foreign,fail_alloc,deny_after_first,fail_surface;
-static bool revoke_display;
+static bool revoke_display,display_denied;
 static uint64_t address_space=0x2000;
 uint64_t service_window_test_irq_save(void) {return 0;}
 void service_window_test_irq_restore(uint64_t flags) {(void)flags;}
@@ -26,7 +26,7 @@ struct process_credentials process_get_credentials(const struct process *p) {
 }
 bool process_scope_display_allowed(const struct process *p) {
     assert(p==process_current());
-    return !revoke_display || !checkpoints;
+    return !display_denied && (!revoke_display || !checkpoints);
 }
 bool gui_server_is_owner(uint64_t pid) {return pid==7;}
 bool console_framebuffer_muted_by(uint64_t pid) {return pid==7;}
@@ -52,7 +52,7 @@ int64_t gui_surface_copy(uint64_t pid,uint64_t id,uint64_t x,uint64_t y,uint64_t
 static void reset(void) {
     assert(!depth && !allocations && address_space==0x2000);
     checkpoints=calls=0;
-    foreign=fail_alloc=deny_after_first=fail_surface=revoke_display=false;
+    foreign=fail_alloc=deny_after_first=fail_surface=revoke_display=display_denied=false;
 }
 /* The 2560x1600 startup upload has six rows per 64 KiB staging buffer.
  * A foreign owner suppresses scheduler admission, not the actual copies. */
@@ -61,14 +61,30 @@ static void full_frame_service(void) {
     uint32_t *pixels=malloc(width*height*sizeof(*pixels));
     assert(pixels);
     for(unsigned i=0;i<width*height;i++)pixels[i]=0x12345678;
-    struct srv_gfx_blit_rect frame={.pixels=pixels,.width=width,.height=height,.stride=width};
+    struct srv_gfx_blit_rect frame={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(frame),
+        .pixels=pixels,.width=width,.height=height,.stride=width};
     for(unsigned i=0;i<2;i++) {
         reset();
         foreign=i==0;
-        assert(!syscall_gfx_blit_copy(frame,1));
+        assert(!syscall_gfx_blit_rect(&frame));
         assert(calls==267 && checkpoints==(foreign?0u:267u));
         assert(!depth && !allocations && address_space==0x2000);
     }
+    /* Dispatch from the raw argument after admission. Changes while parked
+     * must be checked before writing even the first chunk. */
+    reset();
+    frame.struct_size--;
+    assert(syscall_gfx_blit_rect(&frame)==-1 && !calls && !checkpoints);
+    frame.struct_size++;
+    frame.pixels=NULL;
+    assert(syscall_gfx_blit_rect(&frame)==-1 && !calls && !checkpoints);
+    frame.pixels=pixels;
+    display_denied=true;
+    assert(syscall_gfx_blit_rect(&frame)==-1 && !calls && !checkpoints);
+    reset();
+    fail_alloc=true;
+    assert(syscall_gfx_blit_rect(&frame)==-1 && !calls && !checkpoints);
+    reset();
     free(pixels);
 }
 int main(void) {

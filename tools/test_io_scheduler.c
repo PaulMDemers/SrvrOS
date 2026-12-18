@@ -1401,6 +1401,68 @@ static void test_binding_contract(void)
     puts("scheduler-binding: PASS (atomic validation, stale-pointer-safe invalidation)");
 }
 
+/* Host-only candidate at raw blit entry. No request or staging memory
+ * crosses the wait. The timed case probes eligibility, not a new policy. */
+static bool blit_timed_probe;
+static void blit_owner_turn(struct scheduler_context *old,struct scheduler_context *next) {
+    if(current_thread==0) {
+        assert(old==&threads[1].context && next==&threads[0].context);
+        return;
+    }
+    assert(current_thread==1 && old==&threads[0].context && next==&threads[1].context);
+    assert(io_owner==1 && io_depth==2 && threads[0].blocked_queue==&io_waiters);
+    switching=false;
+    scheduler_io_end();
+    assert(io_depth==1 && threads[0].state==THREAD_BLOCKED);
+    clock_us+=30000;
+    wake_expired_waits();
+    if(blit_timed_probe) {
+        assert(threads[0].timeout_wakes==1 && threads[0].state==THREAD_READY);
+        assert(!io_thread_allowed(0));
+    } else {
+        assert(threads[0].state==THREAD_BLOCKED && io_gate_pending==1);
+    }
+    scheduler_io_end();
+    assert(!io_depth && !io_waiters.waiters && threads[0].state==THREAD_READY);
+    assert(scheduler_io_begin() && !io_thread_allowed(0));
+    clock_us+=100;
+    scheduler_io_end();
+    scheduler_yield();
+    assert(current_thread==0 && threads[0].state==THREAD_RUNNING);
+}
+
+static void test_initial_blit_wait(void) {
+    initialized=io_services_enabled=reference=true;
+    for(unsigned trial=0;trial<2;trial++) {
+        memset(threads,0,sizeof(threads));
+        current_thread=1;clock_us=100;switching=false;fixture_irq_flags=0;
+        threads[1]=(struct thread){.identity=101,.state=THREAD_RUNNING};
+        assert(scheduler_io_begin() && scheduler_io_begin());
+        threads[1].state=THREAD_READY;
+        current_thread=0;
+        threads[0]=(struct thread){.identity=100,.state=THREAD_RUNNING,
+            .user_context=(void *)77,.io_user_safe=true,.io_syscall=SYS_GFX_BLIT_RECT};
+        assert(io_thread_allowed(0) && scheduler_io_busy() && !scheduler_io_begin());
+        scheduler_io_set_user_safe(false);
+        extra_context_switch=blit_owner_turn;
+        blit_timed_probe=trial==1;
+        if(blit_timed_probe)
+            assert(scheduler_wait_timeout(&io_waiters,io_available,NULL,timer_ticks()+1));
+        scheduler_io_wait();
+        extra_context_switch=NULL;
+        assert(clock_us==30200 && !io_depth && io_gate_pending==1 && !fixture_irq_flags);
+        /* The previous owner now has its own READY continuation. */
+        assert(!threads[0].io_gate_waiting && threads[1].io_gate_waiting);
+        assert(!threads[0].io_user_safe && !threads[0].blocked_queue);
+        scheduler_io_set_user_safe(true);
+        assert(scheduler_io_begin() && io_owner==0 && io_depth==1);
+        scheduler_io_end();
+        io_gate_leave(&threads[1]);
+    }
+    memset(threads,0,sizeof(threads));initialized=io_services_enabled=false;
+    puts("initial-blit: PASS nested release, reacquisition and delayed dispatch after timeout");
+}
+
 static void test_capture_gate_observation(void) {
     memset(threads,0,sizeof(threads));initialized=io_services_enabled=true;switching=false;
     current_thread=0;io_depth=io_gate_pending=0;clock_us=100;reference=true;
@@ -1528,6 +1590,7 @@ static void test_launch_gate_trace(void) {
 }
 
 int main(void) {
+    test_initial_blit_wait();
     test_capture_gate_observation();
     test_binding_contract();
     test_user_entry_observation();

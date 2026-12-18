@@ -4011,3 +4011,42 @@ Reducing the checkpoint threshold alone cannot bound the initial copy.
 Investigate deferring the first upload to a free ownership boundary before
 allocating staging memory. Do not yield a live private buffer under another
 thread's I/O scope. No native scheduler, display or device policy changed.
+
+### Deferring the startup blit (host investigation, 18 December 2026)
+
+The candidate wait belongs at raw user syscall entry in
+`dispatch_syscall_with_cancellation`, before reading the request, allocating
+a staging buffer or switching address spaces. Limit it to a pending first
+unscaled blit from the authorized compositor under foreign ownership.
+Identify the compositor and startup generation from trusted state. Do not
+inspect user geometry to decide whether to wait. Keep the continuation
+ineligible for foreign I/O service while parked. On return, check cancellation
+again, revalidate compositor identity and generation, then dispatch with
+interrupts still masked through acquisition on CPU0. Leave the blit service
+classification intact. Consume the pending marker only on successful copy.
+Keep ordinary blits, nested self-ownership and early boot outside this trial.
+
+The scheduler host fixture runs the actual wait queue with simulated switches.
+An inner release leaves the desktop blocked. The final release wakes it, but
+immediate reacquisition excludes it again. After the next release the desktop
+can take its own scope. The previous owner's READY request remains pending
+for its own turn. In a separate probe a one-tick timeout expired during a
+synthetic 30 ms hold. The desktop became READY but could not run until release.
+The ordinary wait has no deadline. A stalled owner can delay startup indefinitely.
+Never force release or retry under a live staging allocation.
+
+Separate host tests exercise the raw blit handler with both admission outcomes.
+A free gate restores all 267 checkpoint calls. Invalid request size, null
+pixels, lost display permission and allocation failure each stop the first
+write. The dispatcher cancellation test covers a kill during an ordinary gate
+wait. These tests do not wire a startup selector into the native dispatcher.
+Run `make test-io-scheduler test-syscall-cancel test-graphics-service test-gfx-blit`.
+
+The observed xHCI bulk loop polls controller completion without a desktop
+acknowledgment. Its transfer deadline does not bound the enclosing I/O scope.
+The recorded yield return is not a release timestamp, and the copy itself
+occupied part of that yield. Before enabling deferral, passively record the
+owner identity and depth at raw entry, outermost release, reacquisitions and
+desktop dispatch timestamps across startups. Check the enclosing owner for
+desktop dependencies. Measure actual startup delay separately in a later
+opt-in trial. Keep the 250 us policy disabled during both steps.
