@@ -3468,3 +3468,54 @@ released, no retirement or mapping writes, shared translation off,
 stable peers, SSD pins held and both AHCI engines running. USB timing
 and Wi-Fi fencing remained unchanged. Recovery verified, one-shot
 entry empty. No rearm.
+
+#### 2026-12-17 · Separate-region scheduling replay
+
+Release `ac11de43f32f423e` at `6d5f7aba3`, session
+`session-000662ddb136f190-00`, verified the corrected desktop mappings.
+All 2000 baseline observations and 61 upload pairs qualified. The 24
+timed batches matched 54 pairs, with seven incidental uploads and no
+drops. Cleanup and recovery verified. The observer did no scheduling.
+
+From the repository root, replay the archived session directory containing
+the three original logs with
+`python3 tools/pro121_regions.py --release ac11de43f32f423e SESSION_DIRECTORY`.
+Run `python3 -m unittest discover -s tools -p 'test_pro121*.py'` for host checks.
+
+The offline planner keeps copy order, duplicate rectangles and one target
+scanout for the entire batch. For each eight-row-rounded region it intersects
+the permissible delays between the previous scan and the next read.
+It searches less than one turn ahead, using nominal line timing and
+allowing for the full unknown phase within the first sampled line.
+A delay shifts the entire trace. No timers or device code run.
+
+The separate model uses each region's earliest observed start relative to
+the first pre-upload stamp and the latest common CPU ordering point across
+six repetitions, widened for timestamp rounding. The whole-band comparison
+uses the same end point. The hypothetical post-stamp comparison would
+require a separate completion guarantee for each copy. Neither a post stamp
+nor a CPU fence proves visibility to scanout.
+
+With two trailing lines, eight prefetch lines, 50 µs jitter and 20 µs
+completion allowance, immediate opportunities out of 1646 starting lines
+and outcomes for the six recorded starts per case were as follows.
+
+| Workload | Whole | Separate | Separate immediate / delayed / deferred |
+| --- | ---: | ---: | ---: |
+| Cursor | 1593 | 1593 | 6 / 0 / 0 |
+| Long jump | 26 | 26 | 0 / 6 / 0 |
+| Window move | 639 | 671 | 2 / 4 / 0 |
+| Full screen | 0 | 0 | 0 / 0 / 6 |
+
+The four delayed window moves saved about 324 µs each in simulation.
+For long jumps the scan missed every individual upload region, yet the
+two cursor positions would land in different frames at the observed
+starts. Raising jitter to 500 µs left no feasible long jump. Full-screen
+copies exceed blanking in both scenarios.
+
+These are in-sample estimates. A faster second-copy start can invalidate
+the assumed minimum offset. Before live use, establish enforceable start
+and completion bounds, scanout visibility and a fallback for missed
+deadlines. Native scheduling, GPU retirement, mapping changes and VT-d
+activation remain blocked. USB timing, SSD operation and Wi-Fi fencing
+are unchanged.
