@@ -4867,3 +4867,12 @@ archives replayed identically. Hub ports 1 and 2 again failed child
 enumeration. All 318 prior files matched. Offline checks passed for
 423 files and 796 clusters. The used request was cleared and the
 service verified Ubuntu default and recovery.
+
+### Scope for coordinated C7s and package C3
+
+From 9196401ff on PR #640, reviewed main 725cb8c14. Keep ports
+538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c pinned. Add an isolated
+EFI profile, its build and service checks, AP and BSP measurements,
+collector and tests. Compare 8 C3, 16 C7s and 8 C3 requests with the
+same GPU transaction and RTC safeguards as v8. Check actual core C7
+and C6 fallback against package residency. No Home or policy changes.
