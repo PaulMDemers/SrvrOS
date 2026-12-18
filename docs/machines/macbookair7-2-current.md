@@ -637,12 +637,21 @@ and display returned after 134 frames. Interactive Settings then connected
 and disconnected once. DHCP took 136726 us without retry. The display
 returned after 725 frames. The operator reported severe lag while connecting.
 
-Next bound radio work between desktop turns during the two fresh surveys
-and give Home time during address acquisition. Measure the gaps in the
-controller and the automated desktop across three connections. Keep the
-peer checks, guarded STA calls and teardown. Scope covers BCM4360, its
-opt-in wireless DHCP mode, deskd, tests and local return tools. No Edimax
-or pin changes. Keep baseline 4c6372139, reviewed through 63604478e.
+At 41f037066 all three connections worked in one Home session. Verified
+1040 gateway replies in 1041 attempts, eight HTTP 200 responses and eight
+matching file samples. The last connected exit stopped the worker, scrubbed
+the pool and restored the display after 130 frames. Ubuntu recovered wl.
+Each Connect yielded 685 times while scanning with peak scan work of
+5.9 to 6.4 ms. Setup took 87 ms, scans 6.85 s and joining 151 to 157 ms.
+The first two leases retried Request once. DHCP took 1160, 1155 and 126 ms.
+Home loop gaps peaked at 234, 196 and 187 ms including idle GUI sleeps.
+
+Next split setup and joining at checked boundaries and measure actual
+presentations with a small moving progress indicator during the unattended
+three-connection test. Scope covers the Air BCM4360 adapter, deskd test
+path, host checks and local return tools. Retain guarded calls, RX and TX
+ownership and the same peer verification. No pin or network stack changes.
+Keep baseline 4c6372139, reviewed through 63604478e.
 
 ## USB hot-plug and removable media
 
