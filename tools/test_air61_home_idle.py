@@ -12,11 +12,12 @@ class HomeIdleTests(unittest.TestCase):
 
     def test_normal_home(self):
         text = self.run_case("normal")
-        self.assertIn("hsw-phases: v=1 over_20ms=1 dropped=0 invalid=0", text)
+        self.assertIn("hsw-phases: v=2 over_20ms=1 dropped=0 invalid=0", text)
         phases = [line.split() for line in text.splitlines() if line.startswith("hsw-phase: ")]
         self.assertEqual(len(phases), 1)
-        seq, start, prepare, pre, flip, post, tail = map(int, phases[0][2:])
+        seq, start, prepare, pre, flip, post, tail, peer, offset, turn = map(int, phases[0][2:])
         self.assertEqual(seq, 6)
+        self.assertEqual((peer, offset, turn), (17, prepare+1, 25000))
         self.assertGreater(start, 0)
         self.assertGreaterEqual(pre, 25000)
         self.assertLess(max(prepare, flip, post, tail), 20000)

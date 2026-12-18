@@ -21,10 +21,14 @@ Nine movement gaps lack backend coverage. The median READY wait was
 service checkpoints. No gate rejection occurred on these submissions.
 This measures software timing after polling, not physical input latency.
 
-Next measure the longest uninterrupted peer turn inside each slow
-Home backend call. Scope is CPU0 scheduler accounting, Air6,1
-diagnostics, report and tests. No eligibility or quantum changes.
-Use worker identities from the same session only.
+The v2 follow-up records the longest peer turn between real context
+switches inside each slow Home backend call. It includes interrupts and
+switch overhead, and excludes any later wait after the backend returns.
+Use the boot-local worker identity and offset from backend start to
+locate the turn. The longest turn is a subset of waiting, not a sum of
+all turns. A missing name means no matching worker snapshot was retained.
+The v2 limit is 384 backend calls. Scheduler eligibility and quantum
+are unchanged. Next compare both drags on AC under the same workload.
 
 ## Submission timing investigation
 
@@ -34,7 +38,7 @@ phases. Scope includes deskd input timing, Haswell diagnostics, tests
 and an offline report. Keep the matched pins and scheduling policy.
 On normal Air6,1 Home, two extra scheduler trace syscalls bracket each
 moving-window submission. Other render traces retain their own scope.
-Up to 256 gaps over 25 ms and 256 backend calls over 20 ms are retained
+The original 256 gaps over 25 ms and 256 backend calls over 20 ms were retained
 independently, with output only on exit. Match one-based request numbers
 with `python3 tools/air61_submit.py EXIT_LOG`. A missing backend row
 means the call did not exceed 20 ms only when the trace is complete.

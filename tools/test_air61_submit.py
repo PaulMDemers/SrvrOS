@@ -27,6 +27,18 @@ class SubmitTests(unittest.TestCase):
         self.assertIsNone(b["backend"])
         self.assertEqual(b["before_submit_us"], 29000)
 
+    def test_peer_identity_and_bounds(self):
+        log = LOG.replace("hsw-phases: v=1", "hsw-phases: v=2")
+        log = log.replace("hsw-phase: v1", "hsw-phase: v2")
+        log = log.replace("22000 20 30", "22000 20 30 0 0 0")
+        log = log.replace("12500 1000 100", "12500 1000 100 17 2500 19000")
+        log += "worker: us=99000 slot=4 id=17 name=acpi-work state=3\n"
+        peer = analyze(log)["stalls"][0]["backend"]["peer"]
+        self.assertEqual(peer, dict(identity=17, name="acpi-work", offset_us=2500, turn_us=19000))
+        for bad in ("0 2500 19000", "17 2500 40000", "17 2500 0"):
+            with self.assertRaises(ValueError):
+                analyze(log.replace("17 2500 19000", bad))
+
     def test_phase_prefix_only(self):
         partial = LOG.replace("over_20ms=2 dropped=0", "over_20ms=3 dropped=1")
         with self.assertRaises(ValueError):

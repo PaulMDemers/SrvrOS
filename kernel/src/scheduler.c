@@ -369,7 +369,39 @@ static void io_observe_begin(void) {
     v->name[i]=0;
     sync_commit_owner_begin(v->seq,v->identity,v->pid,t->io_syscall,v->start,v->name);
 }
+/* No retained caller pointers or extra clock reads. A peer turn runs from
+ * dispatch until the next real context switch, even across no-op yields. */
+static struct {
+    bool active,invalid;
+    uint64_t since;
+    struct scheduler_peer_turn longest;
+} peer_watch;
+
+bool scheduler_peer_begin(void) {
+    if(!io_depth || io_owner!=current_thread || peer_watch.active || switching)return false;
+    peer_watch=(__typeof__(peer_watch)){.active=true};
+    return true;
+}
+
+static void peer_switch(uint64_t old,uint64_t now) {
+    if(old!=io_owner) {
+        if(!peer_watch.since || now<peer_watch.since)peer_watch.invalid=true;
+        else if(now-peer_watch.since>peer_watch.longest.elapsed_us)
+            peer_watch.longest=(struct scheduler_peer_turn){
+                thread_at(old)->identity,peer_watch.since,now-peer_watch.since};
+    }
+    peer_watch.since=now;
+}
+
+bool scheduler_peer_end(struct scheduler_peer_turn *out) {
+    if(!out || !io_depth || io_owner!=current_thread || !peer_watch.active || switching)return false;
+    peer_watch.active=false;
+    *out=peer_watch.longest;
+    return !peer_watch.invalid;
+}
+
 static void io_observe_end(void) {
+    peer_watch.active=false;
     if(!io_observed.enabled || !io_observed.active.seq)return;
     struct io_owner_sample *v=&io_observed.active;
     v->end=timer_monotonic_us();
@@ -1224,6 +1256,7 @@ static void yield_to(uint64_t preferred) {
     }
 
     uint64_t account_now=timer_monotonic_us();
+    if(peer_watch.active)peer_switch(old_index,account_now);
     account_current_at(account_now);
     switching = true;
     struct thread *old = thread_at(old_index);

@@ -1046,6 +1046,19 @@ static void test_io_observation(void) {
     threads[0]=(struct thread){.identity=99,.name="owner name\n",.state=THREAD_RUNNING,.user_context=(void *)42};
     assert(scheduler_io_begin());clock_us+=200000;scheduler_io_end();
     assert(!io_observed.scopes); /* Ordinary scheduling has no diagnostic history. */
+    struct scheduler_peer_turn peer;
+    assert(!scheduler_peer_begin() && scheduler_io_begin());
+    assert(scheduler_peer_begin() && !scheduler_peer_begin());
+    threads[1].identity=101;threads[2].identity=102;
+    peer_switch(0,100);current_thread=1;
+    assert(!scheduler_peer_end(&peer));
+    peer_switch(1,130);peer_switch(2,200);peer_switch(1,210);
+    current_thread=0;
+    assert(scheduler_peer_end(&peer) && peer.identity==102 && peer.start_us==130 && peer.elapsed_us==70);
+    assert(scheduler_peer_begin() && scheduler_peer_end(&peer) && !peer.identity);
+    assert(scheduler_peer_begin());peer_switch(0,200);peer_switch(1,190);
+    assert(!scheduler_peer_end(&peer));
+    assert(scheduler_peer_begin());scheduler_io_end();assert(!peer_watch.active);
     initialized=false;assert(!scheduler_io_observe_reset());initialized=true;
     reference=false;assert(!scheduler_io_observe_reset());reference=true;
     assert(scheduler_io_observe_reset());

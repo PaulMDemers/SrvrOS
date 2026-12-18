@@ -21,11 +21,11 @@ def analyze(text, *, allow_phase_prefix=False):
         require(len(found) == 1, "expected one " + tag)
         return fields(found[0])
 
-    def records(tag, size, limit):
+    def records(tag, size, limit, version=1):
         previous = 0
         for line in lines(tag):
             parts = line.split()
-            require(len(parts) == size + 2 and parts[1] == "v1" and
+            require(len(parts) == size + 2 and parts[1] == f"v{version}" and
                     all(x.isdecimal() for x in parts[2:]), "malformed " + tag)
             seq, *values = map(int, parts[2:])
             require(previous < seq <= limit, "unordered " + tag)
@@ -38,7 +38,7 @@ def analyze(text, *, allow_phase_prefix=False):
         require(one("hsw-desktop")["frames"] == count and
                 one("hsw-session")["latches"] == count + 1, "unmatched frame totals")
         dropped = driver["dropped"]
-        require(driver["v"] == 1 and not app["dropped"] and not driver["invalid"]
+        require(driver["v"] in (1, 2) and not app["dropped"] and not driver["invalid"]
                 and (not dropped or allow_phase_prefix), "incomplete or invalid trace")
         ranges = [fields(line) for line in lines("desktop-drag-range")]
         require(len(ranges) == app["ranges"], "missing drag ranges")
@@ -48,15 +48,32 @@ def analyze(text, *, allow_phase_prefix=False):
                     0 < r["first_us"] <= r["last_us"], "invalid drag range")
             last = r["last"]
 
-        phases = dict(records("hsw-phase", 7, count))
+        version = driver["v"]
+        phases = dict(records("hsw-phase", 7 if version == 1 else 10, count, version))
+        names = {}
+        for line in lines("worker"):
+            name = re.search(r"\bid=(\d+) name=(\S+)", line)
+            if name:
+                names[int(name[1])] = name[2]
         require(len(phases) + dropped == driver["over_20ms"] <= count,
                 "missing phase records")
         # The driver retains the first N slow calls. Only that prefix can
         # distinguish a short backend call from an unrecorded slow one.
         through = max(phases, default=0) if dropped else count
         require(dropped <= count - through, "impossible phase suffix")
-        for start, *spans in phases.values():
+        peers = {}
+        for seq, values in phases.items():
+            start, *spans = values[:6]
             require(start and sum(spans) > 20000, "invalid backend timing")
+            if version == 2:
+                identity, offset, duration = values[6:]
+                require((not identity and not offset and not duration) or
+                        (identity and duration and offset + duration <= sum(spans)),
+                        "invalid peer timing")
+                if identity:
+                    peers[seq] = dict(identity=identity, name=names.get(identity),
+                                      offset_us=offset, turn_us=duration)
+
         stalls = []
         for seq, row in records("air61-submit", 15, count):
             (prev, poll, draw, upload, submit, end, snap_from, snap_to,
@@ -77,17 +94,18 @@ def analyze(text, *, allow_phase_prefix=False):
                           trace_less_wait_us=elapsed-wait, backend=None,
                           phase_covered=seq <= through)
             if seq in phases:
-                start, prepare, pre, flip, post, tail = phases[seq]
+                start, prepare, pre, flip, post, tail = phases[seq][:6]
                 total = prepare + pre + flip + post + tail
                 require(begin <= start and start + total <= finish, "backend outside trace")
                 # Checkpoints are wall intervals inside the scheduler trace.
                 # Charge only the overlap forced by their shared time bounds.
-                result["backend"] = dict(prepare_us=prepare, pre_us=pre, flip_us=flip,
+                result["backend"] = dict(peer=peers.get(seq), prepare_us=prepare, pre_us=pre, flip_us=flip,
                                          post_us=post, tail_us=tail, outside_us=elapsed-total,
                                          min_checkpoint_wait_us=max(0, wait-(elapsed-pre-post)))
             stalls.append(result)
         require(len(stalls) == app["stalls"], "missing submission records")
-        return dict(requests=count, ranges=len(ranges), slow_backend=len(phases),
+        return dict(requests=count, ranges=len(ranges), phase_version=version,
+                    slow_backend=driver["over_20ms"], retained_backend=len(phases),
                     phase_dropped=dropped, phase_through=through, stalls=stalls)
     except KeyError as exc:
         raise ValueError("missing field " + str(exc)) from exc

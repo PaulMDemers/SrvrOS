@@ -54,11 +54,15 @@ static bool desk_checkpoint(void) {
 
 #ifdef SRVROS_AIR61_HOME_IDLE
 #include "haswell_home_idle.inc"
+#include <srvros/scheduler.h>
 /* Serialized by the display broker. Record only successful slow backend
  * calls, never the handback. Emit after retirement, outside the flip path.
  * Each span includes any scheduling or interrupts inside it. */
-enum { DESK_PHASE_LIMIT=256 };
-struct desk_phase {uint64_t seq,start,prepared,serviced,flipped,checked,end;};
+enum { DESK_PHASE_LIMIT=384 };
+struct desk_phase {
+ uint64_t seq,start,prepared,serviced,flipped,checked,end;
+ struct scheduler_peer_turn peer;
+};
 static struct desk_phase phase_now,phase_rows[DESK_PHASE_LIMIT];
 static uint64_t phase_count,phase_invalid;
 static void phase_finish(void) {
@@ -74,13 +78,14 @@ static void phase_finish(void) {
 }
 static void phase_report(void) {
  uint64_t kept=phase_count<DESK_PHASE_LIMIT?phase_count:DESK_PHASE_LIMIT;
- console_printf("hsw-phases: v=1 over_20ms=%u dropped=%u invalid=%u\n",
+ console_printf("hsw-phases: v=2 over_20ms=%u dropped=%u invalid=%u\n",
                 phase_count,phase_count-kept,phase_invalid);
  for(uint64_t i=0;i<kept;i++) {
   const struct desk_phase *p=&phase_rows[i];
-  console_printf("hsw-phase: v1 %u %u %u %u %u %u %u\n",p->seq,p->start,
+  console_printf("hsw-phase: v2 %u %u %u %u %u %u %u %u %u %u\n",p->seq,p->start,
     p->prepared-p->start,p->serviced-p->prepared,p->flipped-p->serviced,
-    p->checked-p->flipped,p->end-p->checked);
+    p->checked-p->flipped,p->end-p->checked,
+    p->peer.identity,p->peer.identity?p->peer.start_us-p->start:0,p->peer.elapsed_us);
  }
 }
 #endif
@@ -150,15 +155,20 @@ static bool desk_publish(enum air61_image from,enum air61_image to) {
 static const struct air61_provider desk_provider={desk_inactive,desk_publish};
 static bool desk_frame(const void *src,uint64_t pitch) {
 #ifdef SRVROS_AIR61_HOME_IDLE
- if(air61_adaptive_home)
+ bool watching=false;
+ if(air61_adaptive_home) {
   phase_now=(struct desk_phase){.seq=flip_arms+1,.start=timer_monotonic_us()};
- if(!home_resume())return false;
-#endif
- bool ok=air61_pair_frame(&desk_pair,&desk_provider,src,pitch);
-#ifdef SRVROS_AIR61_HOME_IDLE
- if(ok && air61_adaptive_home)phase_finish();
-#endif
+  watching=scheduler_peer_begin();
+ }
+ bool ok=home_resume() && air61_pair_frame(&desk_pair,&desk_provider,src,pitch);
+ if(air61_adaptive_home) {
+  if(!watching || !scheduler_peer_end(&phase_now.peer))phase_invalid++;
+  else if(ok)phase_finish();
+ }
  return ok;
+#else
+ return air61_pair_frame(&desk_pair,&desk_provider,src,pitch);
+#endif
 }
 static bool desk_end(void) {
 #ifdef SRVROS_AIR61_HOME_IDLE

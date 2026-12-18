@@ -18,6 +18,13 @@ uint64_t service_window_test_irq_save(void) {return 0;}
 void service_window_test_irq_restore(uint64_t flags) {assert(!flags);}
 static bool desk_servicing;
 #ifdef SRVROS_AIR61_HOME_IDLE
+static bool watching_peer;
+bool scheduler_peer_begin(void) {assert(!watching_peer);watching_peer=true;return true;}
+bool scheduler_peer_end(struct scheduler_peer_turn *out) {
+ assert(watching_peer);watching_peer=false;
+ if(desk_checkpoints==12)*out=(struct scheduler_peer_turn){17,phase_now.prepared+1,25000};
+ return true;
+}
 bool mouse_primary_held(void) {return flip_latches>=4 && flip_latches<=7;}
 #endif
 bool air61_sustained,air61_home,air61_session;
