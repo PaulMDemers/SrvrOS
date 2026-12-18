@@ -353,7 +353,12 @@ static bool fetch_scan(volatile uint32_t *d,void *iface) {
     s->count=s->data[2];
     if(s->bytes<12 || s->bytes>s->capacity || s->version!=109 || (!s->count && !filtering() && !bus->personal) ||
        s->count>(s->bytes-12)/128 || (s->partials && s->home_reads<2))return false;
-    if(filtering() && !bus->personal) {
+    /* A completed SSID-filtered survey may contain no records. Give a
+     * pending Home selection one wildcard pass under the same deadline.
+     * The first buffer is then complete, so filtering() cannot loop. The
+     * wildcard result must still match the original BSSID, channel and RSN. */
+    bool empty_confirmation=bus->personal && bus->connect_turn && !s->count && s->bytes==12;
+    if(filtering() && (!bus->personal || empty_confirmation)) {
         /* Keep the two result buffers independent. Carry the DMA queue
          * ownership and MAC accounting across both scans. Re-prove all
          * scan progress under the original absolute receive deadline. */

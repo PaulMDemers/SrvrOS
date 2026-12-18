@@ -69,7 +69,9 @@ static unsigned message_type(const uint8_t *p,size_t n){
   assert(i<n);size_t len=p[i++];assert(len<=n-i);if(code==53){assert(len==1 && !type);type=p[i];}i+=len;}
  return type;
 }
+static bool extending_lease;
 static bool provider_send(void *context,const uint8_t *p,uint16_t n){
+ if(extending_lease && n==42){assert(p16(p+12)==0x806);return true;}
  assert(context==&caller_token && n==342 && sent_count<3);
  assert(!memcmp(p+6,station,6) && p16(p+12)==0x800 && p[14]==0x45 && p[23]==17);
  assert(p16(p+16)==328 && p16(p+34)==68 && p16(p+36)==67 && p16(p+38)==308);
@@ -77,6 +79,11 @@ static bool provider_send(void *context,const uint8_t *p,uint16_t n){
  assert(!p16(p+40) || sum(p+34,308,sum(p+26,8,17+308))==65535);
  const uint8_t *dhcp=p+42;assert(!memcmp(dhcp+28,station,6));unsigned type=message_type(dhcp,300);
  memcpy(sent[sent_count],p,n);sent_size[sent_count++]=n;
+ if(extending_lease){
+  assert(type==3 && p32(dhcp+12)==0x0a00020f && p32(p+26)==0x0a00020f && !p16(dhcp+10));
+  assert(dhcp[252]==55 && dhcp[260]==255);
+  return true;
+ }
  if(type==1){
   discovers++;if(discovers==1){peer_xid=p32(dhcp+4);first_tick=test_ticks;first_us=test_us;}
   else {assert(discovers==2 && p32(dhcp+4)==peer_xid && !memcmp(dhcp,sent[0]+42,300));
@@ -317,9 +324,102 @@ static void admission(void){
  admission_begin(false);peer_frame(frame,5);rejected(frame,300); /* No Offer/Request. */
  dhcp_retry_active=dhcp_in_progress=false;
 }
+static void renewal_reply(unsigned type,uint32_t xid,uint32_t server){
+ uint8_t frame[342];
+ peer_frame(frame,type);
+ uint8_t *d=frame+42;
+ put32(d+4,xid);put32(d+245,server);put32(frame+26,server);
+ if(type==6)put32(d+16,0);
+ put16(frame+24,0);put16(frame+24,(~sum(frame+14,20,0))&65535);
+ put16(frame+40,0);put16(frame+40,(~sum(frame+34,308,sum(frame+26,8,325)))&65535);
+ net_handle_ethernet_frame(frame,sizeof frame);
+}
+static void initial_timers(void){
+ admission_begin(true);
+ struct net_bounded_probe owner={.epoch=17,.connection_scope=true};
+ struct dhcp_bounded_wait wait={.owner=&owner};
+ dhcp_bounded=&wait;dhcp_request_us=200000;
+ uint8_t frame[342];peer_frame(frame,5);
+ uint8_t *data=frame+42;
+ size_t at=option_at(data,51)+6;
+ assert(at+13<=300 && data[at]==255);
+ data[at]=58;data[at+1]=4;put32(data+at+2,20);
+ data[at+6]=59;data[at+7]=4;put32(data+at+8,90);
+ data[at+12]=255;
+ unsigned type=0;
+ assert(dhcp_retry_packet(data,300,0x0a000202,&type,false) && type==5);
+ assert(ipv4_lease.epoch==17 && ipv4_lease.renew==20200000 && ipv4_lease.rebind==90200000);
+ data[at+6]=58;assert(!dhcp_retry_packet(data,300,0x0a000202,&type,false));
+ data[at+6]=59;data[at+7]=3;assert(!dhcp_retry_packet(data,300,0x0a000202,&type,false));
+ dhcp_bounded=NULL;
+ ipv4_lease=(struct ipv4_lease){0};
+}
+static void lease_lifetime(void){
+ const uint32_t server=0x0a000202;
+ assert(run(NORMAL)==0x0a00020f);
+ struct net_bounded_probe p={.epoch=7,.closed=true,.connection_scope=true};
+ p.identity=(uintptr_t)&p;
+ bounded_connection.active=bounded_connection.resident=worker_started=extending_lease=true;
+ bounded_connection.scope_identity=(uintptr_t)&p;bounded_connection.epoch=7;
+ ipv4_lease=dhcp_clock(7,test_us,3600,0,0,0xffffff00,server,0);
+ assert(ipv4_lease.renew-test_us==1800000000ull && ipv4_lease.rebind-test_us==3150000000ull);
+ struct net_bounded_probe stale=p;
+ assert(!net_dhcp_lease_service(&stale,true));
+ sent_count=0;
+ test_us=ipv4_lease.renew-1;
+ assert(net_dhcp_lease_service(&p,true) && !sent_count);
+ ++test_us;
+ assert(net_dhcp_lease_service(&p,false) && !sent_count);
+ assert(net_dhcp_lease_service(&p,true) && !sent_count);
+ arp_cache_update(server,server_mac);
+ test_us+=1000000;
+ /* Four lease extensions at hourly lease defaults span two hours. */
+ uint64_t start=test_us;
+ for(unsigned i=0;i<5;i++){
+  if(i)test_us=ipv4_lease.renew;
+  sent_count=0;
+  assert(net_dhcp_lease_service(&p,true) && sent_count==1 && ipv4_lease.sent);
+  assert(!memcmp(sent[0],server_mac,6) && p32(sent[0]+30)==server);
+  uint32_t xid=p32(sent[0]+46);
+  assert(xid && xid!=peer_xid);
+  renewal_reply(5,peer_xid,server);
+  renewal_reply(5,xid,server+8);
+  assert(ipv4_lease.sent);
+  renewal_reply(5,xid,server);
+  assert(!ipv4_lease.sent && ipv4_lease.renew==test_us+1800000000ull && dhcp_configured);
+  peer_xid=xid;
+ }
+ assert(test_us-start==7200000000ull);
+ ipv4_lease=dhcp_clock(7,test_us,120,20,90,0xffffff00,server,0);
+ test_us+=20000000;
+ sent_count=0;
+ assert(net_dhcp_lease_service(&p,true) && sent_count==1 && !ipv4_lease.rebinding);
+ test_us=ipv4_lease.rebind;
+ assert(net_dhcp_lease_service(&p,true) && sent_count==2 && ipv4_lease.rebinding);
+ assert(p32(sent[1]+30)==UINT32_MAX && !memcmp(sent[1],broadcast_mac,6));
+ renewal_reply(5,ipv4_lease.xid,server+8);
+ assert(!ipv4_lease.sent && read_be32(dhcp_server_ip_bytes)==server+8);
+ test_us=ipv4_lease.rebind;
+ assert(net_dhcp_lease_service(&p,true) && ipv4_lease.sent);
+ renewal_reply(6,ipv4_lease.xid,server+8);
+ assert(!net_dhcp_lease_service(&p,true) && ipv4_lease.expired);
+ ipv4_lease=dhcp_clock(7,test_us,120,0,0,0xffffff00,server,0);
+ test_us=ipv4_lease.expire;
+ assert(!net_dhcp_lease_service(&p,false));
+ ipv4_lease=dhcp_clock(7,test_us,UINT32_MAX,1,2,0xffffff00,server,0);
+ assert(ipv4_lease.renew==UINT64_MAX && net_dhcp_lease_service(&p,true));
+ --test_us;assert(!net_dhcp_lease_service(&p,true));
+ extending_lease=worker_started=bounded_connection.active=bounded_connection.resident=false;
+ bounded_connection.scope_identity=bounded_connection.epoch=0;
+ deconfigure_ipv4();
+ assert(!ipv4_lease.epoch && !local_ip);
+ puts("PASS DHCP simulated two hours, stale replies, renewal, rebinding, NAK, expiry and rollback");
+}
 int main(void){
  struct net_device_ops ops={.name="dhcp-peer",.context=&caller_token,.priority=40,.send=provider_send,.poll=provider_poll,.link=provider_link};
  memcpy(ops.mac,station,6);assert(net_device_register(&ops));net_init();assert(initialized);
+ initial_timers();
+ lease_lifetime();
  assert(run(NORMAL)==0x0a00020f && discovers==1 && requests==1 && !ready_calls);
  uint8_t ordinary_frames[2][1514];uint16_t ordinary_sizes[2];memcpy(ordinary_frames,sent,sizeof ordinary_frames);memcpy(ordinary_sizes,sent_size,sizeof ordinary_sizes);
  assert(run(DROP_FIRST)==0x0a00020f && discovers==2 && requests==1 && ready_calls==1);

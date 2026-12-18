@@ -6,6 +6,8 @@ import random
 import sys
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from wpa2_handshake_fixture import AA, SPA, PMK, SN, M1, M2, M3, M4, RSNE, GTK, PTK
+from cryptography.hazmat.primitives.keywrap import aes_key_wrap
+from wpa2_handshake_fixture import packet as eapol
 from wpa2_ccmp_fixture import DATA, RSC, header, encrypt, fixture_header
 
 U8 = C.c_ubyte
@@ -15,8 +17,12 @@ class HS(C.Structure):
     _fields_ = [('phase', C.c_int), ('last_rx', C.c_int), ('generation', C.c_uint64), ('replay', C.c_uint64), ('key_owner', C.c_size_t), ('peer', Peer), ('emissions', C.c_uint), ('install_handoffs', C.c_uint), ('keys_may_live', C.c_bool), ('unsafe', C.c_bool), ('version', U8), ('group_id', U8), ('group_rsc', U8*6), ('pmk', U8*32), ('snonce', U8*32), ('anonce', U8*32), ('ptk', U8*48), ('gtk', U8*16), ('scratch', U8*1016)]
 class Keys(C.Structure):
     _fields_ = [('pairwise', U8*16), ('group', U8*16), ('group_rsc', U8*6), ('group_id', U8), ('generation', C.c_uint64)]
+class Rotation(C.Structure):
+    _fields_ = [('replay', C.c_uint64), ('previous_rx', C.c_uint64*17),
+                ('kck', U8*16), ('kek', U8*16), ('mic', U8*16), ('previous', U8*16),
+                ('version', U8), ('previous_id', U8), ('changed', C.c_bool), ('overlap', C.c_bool)]
 class CCMP(C.Structure):
-    _fields_ = [('phase', C.c_int), ('generation', C.c_uint64), ('tx_pn', C.c_uint64), ('rx_pairwise', C.c_uint64*17), ('rx_group', C.c_uint64*17), ('peer', Peer), ('tk', U8*16), ('gtk', U8*16), ('group_id', U8), ('scratch', U8*2304)]
+    _fields_ = [('rotation', Rotation), ('phase', C.c_int), ('generation', C.c_uint64), ('tx_pn', C.c_uint64), ('rx_pairwise', C.c_uint64*17), ('rx_group', C.c_uint64*17), ('peer', Peer), ('tk', U8*16), ('gtk', U8*16), ('group_id', U8), ('scratch', U8*2304)]
 def buf(v):return (U8*len(v)).from_buffer_copy(v)
 lib = C.CDLL(str(Path(sys.argv[1]).resolve()))
 V, G, N = C.c_void_p, C.c_uint64, C.c_size_t
@@ -24,6 +30,7 @@ for name, result, args in (
  ('wpa2_hs_start', C.c_bool, [V,V,V,V,G]), ('wpa2_hs_receive', C.c_bool, [V,G,V,V,V,N]),
  ('wpa2_hs_emit', N, [V,G,V,N]), ('wpa2_hs_tx_result', C.c_bool, [V,G,C.c_int]),
  ('wpa2_hs_take_keys', C.c_bool, [V,G,V]), ('wpa2_hs_install_result', C.c_bool, [V,G,C.c_int]),
+ ('wpa2_ccmp_enable_rotation', C.c_bool, [V,V]), ('wpa2_ccmp_rotate', C.c_bool, [V,G,V,N,V]),
  ('wpa2_ccmp_install', C.c_bool, [V,V,V]), ('wpa2_ccmp_activate', C.c_bool, [V,V]),
  ('wpa2_ccmp_seal', N, [V,G,V,V,N,V,N]), ('wpa2_ccmp_open', N, [V,G,V,N,V,N]),
  ('wpa2_ccmp_verify', C.c_bool, [V,G,V,N]),
@@ -56,6 +63,37 @@ def open_packet(ctx,frame,expected=None,cap=2304):
  else:
   assert n==len(expected) and bytes(out)[:n]==expected and not any(out[n:])
  assert not any(ctx.scratch)
+
+def rotate_group():
+ # Complete an opt-in association independently of the legacy provider base.
+ hs,ctx,keys=HS(),CCMP(),Keys()
+ assert lib.wpa2_hs_start(C.byref(hs),C.byref(p),buf(PMK),buf(SN),9)
+ for message in (M1,M3):
+  assert lib.wpa2_hs_receive(C.byref(hs),9,buf(AA),buf(SPA),buf(message),len(message))
+  if message==M3:
+   assert lib.wpa2_hs_take_keys(C.byref(hs),9,C.byref(keys))
+   assert lib.wpa2_ccmp_install(C.byref(ctx),C.byref(hs),C.byref(keys))
+   assert lib.wpa2_ccmp_enable_rotation(C.byref(ctx),C.byref(hs))
+   assert lib.wpa2_hs_install_result(C.byref(hs),9,0)
+  assert lib.wpa2_hs_emit(C.byref(hs),9,(U8*121)(),121)==(121 if message==M1 else 99)
+  assert lib.wpa2_hs_tx_result(C.byref(hs),9,0)
+ assert lib.wpa2_ccmp_activate(C.byref(ctx),C.byref(hs))
+ new=bytes(range(16))
+ kde=bytes.fromhex('dd16000fac010200')+new
+ g1=eapol(0x1382,9,nonce=bytes(32),data=aes_key_wrap(PTK[16:32],kde),rsc=(7).to_bytes(8,'little'))
+ reply=(U8*99)()
+ assert lib.wpa2_ccmp_rotate(C.byref(ctx),9,buf(g1),len(g1),reply)
+ assert bytes(reply)==eapol(0x0302,9,nonce=bytes(32),key_length=0)
+ group=header(group=True,tid=3)
+ open_packet(ctx,encrypt(group,DATA,GTK,RSC+1,1),DATA)
+ open_packet(ctx,encrypt(group,DATA,new,7,2))
+ open_packet(ctx,encrypt(group,DATA,new,8,2),DATA)
+ assert lib.wpa2_ccmp_rotate(C.byref(ctx),9,buf(g1),len(g1),reply)
+ open_packet(ctx,encrypt(group,DATA,new,8,2))
+ open_packet(ctx,encrypt(group,DATA,GTK,RSC+2,1))
+ open_packet(ctx,encrypt(group,DATA,new,9,2),DATA)
+ assert lib.wpa2_ccmp_retire(C.byref(ctx),9) and lib.wpa2_ccmp_erased(C.byref(ctx),9)
+rotate_group()
 
 r=random.Random(0xcc128)
 for name,args in (('wpa2_aes128_expand',[V,V]),('wpa2_aes128_encrypt',[V,V]),('wpa2_aes128_decrypt',[V,V])):

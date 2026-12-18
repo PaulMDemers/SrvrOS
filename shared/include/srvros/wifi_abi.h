@@ -48,7 +48,12 @@
 struct srv_wifi_row {
     uint32_t index,channel,flags,observations;
     char name[129];
-    uint8_t reserved[3];
+    /* Former padding. Zero means unavailable. RSSI is from the survey,
+     * link state from recent frames of the connected peer only. */
+    int8_t scan_dbm;
+#define SRV_WIFI_LINK_RECENT 1u
+#define SRV_WIFI_LINK_QUIET 2u
+    uint8_t link,reserved[1];
 };
 struct srv_wifi_snapshot {
     uint64_t version,size,owner,generation,next_owner;

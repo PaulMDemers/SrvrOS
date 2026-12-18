@@ -17,7 +17,9 @@
 static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
 static unsigned allocations;
-static bool manual_case,profile_case,beacon_loss;
+static bool manual_case,profile_case,beacon_loss,lease_loss,endurance;
+static unsigned extensions,group_acks,wildcards;
+static bool empty_confirm,absent_confirm;
 static uint8_t profile_media[PROFILE_BYTES];
 static bool profile_written,profile_write_failure;
 static int profile_disk_read(uint8_t *out) {
@@ -418,6 +420,22 @@ static void link_device(uint32_t *regs) {
             PROOF("pairbarleasemic") || PROOF("pairbarleasecrc");
         const uint8_t *tx=memory+(tx_mapping-PA_BASE)+128;
         assert(tx[0]==0x88 && tx[1]==0x41 && tx[26]+256u*tx[27]==attempt+1);
+        if(endurance && attempt>=10) {
+            if(!group_acks) {
+                assert(l->data_length==sizeof lease_group_response && !memcmp(tx,lease_group_response,sizeof lease_group_response));
+                ++group_acks;
+                regs[MAC_IRQ]=regs[0x12c/4]=0x80;
+                return;
+            }
+            if(l->data_length==sizeof lease_discover) {
+                static const uint8_t *const ack[]={lease_extend_1,lease_extend_2,lease_extend_3,lease_extend_4};
+                assert(extensions<4);
+                length=sizeof lease_extend_1;
+                memcpy(f,ack[extensions++],length);
+                goto finish_frame;
+            }
+            attempt-=extensions+group_acks;
+        }
         if(delayed_address() || missing_address()) {
             /* Drop replies, still report TX completion. The PN check above
              * covers each retry. The AP's Offer and ACK bind the same XID. */
@@ -631,6 +649,7 @@ static void link_device(uint32_t *regs) {
             *(uint16_t *)buf=sizeof lease_offer+10;
         }
     }
+finish_frame:
     model_fcs(f,length);
     if(IS("rxscanfocustxprobelinkcrc") || (length==33 && PROOF("pairbarcrc")))f[length]^=1;
     if(PROOF("pairbarwirecrc") && l->kind==0x84)f[length]^=1;
@@ -1115,7 +1134,21 @@ bool air_bcm4360_home_turn(void) {
                 assert(profile_written && profiles.commits==1 && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
                 if(epoch==1) {
                     assert(!profiles.losses);
-                    if(beacon_loss)simulate_beacon_loss();
+                    if(endurance) {
+                        client.http_pid=101;
+                        assert(simulated_http(1));
+                        client.http_pid=0;
+                        assert(extensions==4 && group_acks==1 && profiles.group_replies==1);
+                        assert(!profiles.lease_losses && !lease.expired && !link_result.data_fault);
+                        model_exit=true;
+                        return false;
+                    }
+                    if(lease_loss) {
+                        simulated_us+=3601000000ull;
+                        net_timer_tick();
+                        run_service(1);
+                        assert(profiles.lease_losses==1 && lease.expired);
+                    } else if(beacon_loss)simulate_beacon_loss();
                     else link_result.link_departed=true;
                 } else {
                     assert(epoch==2 && profiles.autojoin==1 && profiles.losses==1);
@@ -1233,6 +1266,22 @@ static bool simulated_http(unsigned cycle) {
     }
     uint64_t start=simulated_us;
     for(unsigned i=0;!status && i<(cycle==1?7u:1u);i++) {
+        if(endurance && i==1) {
+            _Alignas(4) uint8_t packet[2048]={0};
+            memcpy(packet+46,lease_group_request,sizeof lease_group_request);
+            model_fcs(packet+46,sizeof lease_group_request);
+            *(uint16_t *)packet=sizeof lease_group_request+10;
+            link_rx(packet);
+            for(unsigned j=0;j<12;j++)srv_sleep_ticks(1);
+            assert(group_acks==1 && secret.ccmp.group_id==2);
+        }
+        if(endurance && i>=1 && i<=4) {
+            /* Advance the idle interval only. Service all DMA completions
+             * on ordinary worker turns before the next socket is opened. */
+            simulated_us+=1801000000ull;
+            for(unsigned j=0;j<12;j++)srv_sleep_ticks(1);
+            assert(extensions==i && !lease.expired && !link_result.data_fault);
+        }
         while(simulated_us<start+i*5000000u)srv_sleep_ticks(1);
         if(i==6 && long_client()) {
             /* Independent of the HTTP peer, send alternating small and
@@ -1666,6 +1715,11 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         if(cmd==48) { assert(n==4);*v=!IS("rxscanactive");return 0; }
         if(cmd==50) {
             assert(scan.passive==1 && n==36 && scans<1u+focus_case());
+            if(personal.enabled && scans) {
+                assert((empty_confirm || absent_confirm) && !rejoin.surveying && focused.complete &&
+                       !focused.count && focused.bytes==12 && !radio_result.tx_maps);
+                ++wildcards;
+            }
             scans++;
             if(focus_case() && scans==1 && !(personal.enabled && rejoin.surveying)) {
                 assert(v[0]==AIR_HOME_SSID_SIZE && !memcmp(v+1,AIR_HOME_SSID,AIR_HOME_SSID_SIZE));
@@ -1721,7 +1775,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             return 0;
         }
         if(cmd==19 || cmd==21 || (cmd==262 && !strcmp(data,"cur_etheraddr"))) {
-            assert(focus_case() && scans==(personal.enabled?1u:2u) && scan.probes==3 && scan.phase==5 && scan.query);
+            assert(focus_case() && scans==(personal.enabled && !focused.complete?1u:2u) && scan.probes==3 && scan.phase==5 && scan.query);
             if(IS("rxscanfocusunsupported"))return -23;
             if(cmd==19) { *v=1;return 0; }
             if(cmd==21) { *v=IS("rxscanfocusauth");return 0; }
@@ -1790,7 +1844,11 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             wl_event(core,NULL,event);
         }
         if(IS("rxscanfocusdirty"))((uint32_t *)tx_mem[3])[7]=1;
-        test_scan_results(v);
+        if((empty_confirm || absent_confirm) && !rejoin.surveying && epoch==1 && !home.rejections) {
+            if(scans==1 || absent_confirm) {
+                v[0]=12;v[1]=109;v[2]=0;
+            } else test_home_results(v);
+        } else test_scan_results(v);
         if(IS("rxscanpartbad"))v[0]=n+1;
         return 0;
     }
@@ -2527,8 +2585,12 @@ int main(int argc,char **argv) {
         return 0;
     }
     beacon_loss=IS("homebeaconloss");
-    profile_case=IS("homeprofiles") || beacon_loss;
-    manual_case=IS("homepassword") || profile_case;
+    lease_loss=IS("homeexpiry");
+    endurance=IS("homeendurance");
+    empty_confirm=IS("homeempty");
+    absent_confirm=IS("homeabsent");
+    profile_case=empty_confirm || IS("homeprofiles") || beacon_loss || lease_loss || endurance;
+    manual_case=absent_confirm || IS("homepassword") || profile_case;
     if(manual_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual";
     bool personal_case=IS("homecatalog");
     if(personal_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide";
@@ -2612,6 +2674,13 @@ int main(int argc,char **argv) {
             if(manual_case)bcm_controller_run(NULL,NULL,NULL,true);
             else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
+            if(endurance) {
+                assert(home.closed && home.exited && home.removed && home.exit_connected);
+                assert(rejoin.complete && passed && retired && epoch==1 && !provider_live);
+                assert(pool_blank() && !maps && !(cfg[1]&MASTER) && proof_erased);
+                puts("PASS BCM4360 homeendurance 2h simulated, seven HTTP flows, four renewals, one GTK rotation");
+                return 0;
+            }
             if(profile_case) {
                 assert(home.closed && home.exited && home.removed && !home.exit_connected);
                 assert(rejoin.complete && passed && retired && epoch==2 && !provider_live);
@@ -2620,7 +2689,8 @@ int main(int argc,char **argv) {
                 profile_load();
                 assert(profiles.loaded && profiles.present && !profiles.list.count);
                 assert(!profiles.error);
-                puts(beacon_loss?"PASS BCM4360 homebeaconloss":"PASS BCM4360 homeprofiles");
+                assert(wildcards==(unsigned)empty_confirm);
+                puts(empty_confirm?"PASS BCM4360 homeempty":lease_loss?"PASS BCM4360 homeexpiry":beacon_loss?"PASS BCM4360 homebeaconloss":"PASS BCM4360 homeprofiles");
                 return 0;
             }
             if(manual_case) {
@@ -2628,7 +2698,8 @@ int main(int argc,char **argv) {
                 assert(rejoin.complete && passed && retired && epoch==1 && proof_erased && !provider_live);
                 assert(rejoin.scrubs==3 && pool_blank() && !maps && !(cfg[1]&MASTER));
                 for(unsigned i=0;i<sizeof personal;i++)assert(!((uint8_t *)&personal)[i]);
-                puts("PASS BCM4360 homepassword");
+                assert(wildcards==(unsigned)absent_confirm);
+                puts(absent_confirm?"PASS BCM4360 homeabsent":"PASS BCM4360 homepassword");
                 return 0;
             }
             if(personal_case) {

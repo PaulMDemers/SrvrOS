@@ -271,6 +271,9 @@ bool net_bounded_connection_start_worker(struct net_bounded_probe *probe,bool (*
 bool net_bounded_connection_stop_worker(struct net_bounded_probe *probe);
 /* Only after the physical owner confirms loss of the pinned device. */
 bool net_bounded_connection_lost(struct net_bounded_probe *probe);
+/* Called by the resident provider's serialized poll, never from an IRQ.
+ * False requests retirement before any further use of the old address. */
+bool net_dhcp_lease_service(const struct net_bounded_probe *probe,bool tx_idle);
 bool net_bounded_probe_current(struct net_bounded_probe *probe);
 bool net_bounded_probe_poll(struct net_bounded_probe *probe);
 /* Prewarm exact target's next-hop MAC inside the same bounded owner/window.

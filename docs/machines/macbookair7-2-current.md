@@ -3,6 +3,50 @@
 Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Everyday network reliability
+
+Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
+`b761de932` with SrvrApps `fd2ec07`, SrvrUI `4c05fc09c` and SrvrPorts
+`a38f4d527`. USB adapter selection in #590 and accounts in #550 are separate.
+
+The desktop Wi-Fi status opens Settings. The table includes the latest
+passive scan strength in dBm. Recent peer traffic and a quiet link are
+reported separately. Release `4918a46af27b9b93` found networks during
+discovery but the last two-channel confirmation returned no records.
+The Air did not join. The driver now uses the full-channel passive request
+with the selected SSID. A valid empty result permits one unfiltered
+pass under the same deadline. Both paths still verify the original
+BSSID, channel and RSN information before transmitting. A second empty
+result leaves the network disconnected. Each retired attempt records
+aggregate scan and probe counts without identifying the peer.
+
+The connection worker owns the DHCP clock. It requests an extension at
+T1 and broadcasts at T2. Expiry or a valid negative reply blocks use of
+the address. The supervisor retires the connection before surveying again.
+Only saved profiles may reconnect automatically. The station handles
+protected WPA2 group-key changes with a single CCMP GTK element.
+It can acknowledge a repeated update without resetting packet counters.
+A fresh protected pairwise handshake request causes reassociation.
+In-place pairwise replacement and roaming remain out of scope.
+
+Host tests exercised seven HTTP connections, four renewals and a group
+key update in one simulated session spanning over two hours. Other runs
+covered rebinding, old replies, address expiry and beacon loss followed by
+recovery. These tests use synthetic traffic with accelerated idle time.
+
+Release `0fac5e8b6e53cb4f` passed [two ordinary Home boots](macbookair7-2.md#ordinary-home-network-reliability)
+on this Air. Save & join took 5.19 seconds. The same image then joined
+automatically in 5.98 seconds with no network commands or provisioned
+input. Each confirmation visited 38 channels and took 4.57 seconds.
+Neither needed a wildcard retry. Both sessions remained connected until
+exit and returned the display and adapter to Ubuntu.
+
+The physical checks cover association, DHCP, Settings status and teardown.
+Long-running traffic, renewal, forced loss and key changes have synthetic
+coverage for this revision. Keep the working full survey as the baseline
+for any further timing work. Use the [ordinary procedure](../testing.md#air-bcm4360-in-ordinary-home)
+and preserve the existing workspace and Ubuntu recovery.
+
 ## Saved networks and live discovery
 
 Branch `device/macbookair7-2/wifi-profiles` starts at SrvrOS `725cb8c14`

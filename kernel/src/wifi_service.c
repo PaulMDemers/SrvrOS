@@ -12,6 +12,8 @@ static struct provider {
     struct wifi_service_command command;
     uint64_t commands,failed_connect;
     unsigned connection_state;
+    int8_t scan_dbm[SRV_WIFI_ROWS];
+    uint8_t link;
     bool controlled, processing, scanning,personal;
     struct srv_wifi_join join;
     unsigned provisioned,saved,offline,manage,manage_index;
@@ -87,6 +89,7 @@ uint64_t wifi_service_publish_personal(const struct wifi_service_provider *ops,
         struct mt76_discovery_row *a=&p->snapshot.row[i].advertisement;
         a->channel=r->channel;a->observations=r->observations;
         a->privacy=a->rsn=true;a->ssid_size=r->size;
+        if(r->scan_dbm<0 && r->scan_dbm>=-127)p->scan_dbm[i]=r->scan_dbm;
         for(unsigned j=0;j<r->size;j++)a->ssid[j]=r->ssid[j];
     }
     p->snapshot.count=count;
@@ -99,6 +102,13 @@ uint64_t wifi_service_publish_personal(const struct wifi_service_provider *ops,
 
 /* Management requests are consumed only with the radio parked. They
  * never advance the connection serial or share the passphrase queue. */
+void wifi_service_link(uint64_t id,void *ctx,uint64_t generation,unsigned state){
+    struct provider *p=find(id);
+    if(!p || !p->profiles || p->ops.context!=ctx || p->snapshot.generation!=generation ||
+       p->connection_state!=SRV_WIFI_CONNECTED || state>SRV_WIFI_LINK_QUIET)return;
+    p->link=state;
+}
+
 bool wifi_service_profiles(uint64_t id,void *ctx,uint64_t generation,uint64_t serial,
                            unsigned saved,unsigned offline,bool error){
     struct provider *p=find(id);
@@ -245,6 +255,8 @@ static int read_snapshot(uint64_t id,unsigned offset,bool catalog,struct srv_wif
             const struct mt76_scan_row *v=&p->snapshot.row[i];
             const struct mt76_discovery_row *a=&v->advertisement;
             r->channel=a->channel;r->observations=a->observations;
+            r->scan_dbm=p->scan_dbm[i];
+            if(p->connection_state==SRV_WIFI_CONNECTED && out->selected==i)r->link=p->link;
             ssid=a->ssid;size=a->ssid_size;hidden=a->hidden;
             conflict=v->channel_conflict || a->ssid_conflict || a->security_conflict;
             privacy=a->privacy;rsn=a->rsn;wpa=a->wpa;
@@ -255,7 +267,7 @@ static int read_snapshot(uint64_t id,unsigned offset,bool catalog,struct srv_wif
         if(p->profiles && (p->saved&(1u<<i)))r->flags|=SRV_WIFI_ROW_SAVED;
         if(p->profiles && (p->offline&(1u<<i))){
             r->flags=(r->flags&~SRV_WIFI_ROW_SELECTABLE)|SRV_WIFI_ROW_OFFLINE;
-            r->channel=0;r->observations=0;
+            r->channel=0;r->observations=0;r->scan_dbm=0;r->link=0;
         }
         if(p->personal && p->provisioned==i+1)r->flags|=SRV_WIFI_ROW_PROVISIONED;
         if(!mt76_selection_name(ssid,size,r->name,sizeof r->name)){

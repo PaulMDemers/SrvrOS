@@ -1,4 +1,6 @@
 #include <srvros/wpa2_ccmp.h>
+#include <srvros/wpa2_crypto.h>
+#include <srvros/wpa2_keywrap.h>
 #include <srvros/wpa2_aes128.h>
 static void scrub(void *p,size_t n){volatile uint8_t *v=p;while(n--)*v++=0;}
 static bool overlap(const void *a,size_t an,const void *b,size_t bn){if(!an || !bn)return false;uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;return x<=y?y-x<an:x-y<bn;}
@@ -25,6 +27,53 @@ bool wpa2_ccmp_install(struct wpa2_ccmp *s,struct wpa2_handshake *h,const struct
 bool wpa2_ccmp_activate(struct wpa2_ccmp *s,const struct wpa2_handshake *h){
  if(!s || !h || overlap(s,sizeof *s,h,sizeof *h) || s->phase!=WPA2_CCMP_INSTALLED || h->key_owner!=(uintptr_t)s || !binding(s,h) || h->phase!=WPA2_HS_COMPLETE || h->install_handoffs!=1 || h->emissions!=2 || !h->keys_may_live || h->unsafe)return false;
  s->phase=WPA2_CCMP_ACTIVE;return true;
+}
+bool wpa2_ccmp_enable_rotation(struct wpa2_ccmp *s,const struct wpa2_handshake *h){
+ if(!s || !h || overlap(s,sizeof *s,h,sizeof *h) || s->phase!=WPA2_CCMP_INSTALLED ||
+    h->phase!=WPA2_HS_INSTALL_PENDING || !binding(s,h) || h->key_owner!=(uintptr_t)s ||
+    h->unsafe || !h->keys_may_live || s->rotation.version || !h->version)return false;
+ struct wpa2_rotation *r=&s->rotation;
+ r->replay=h->replay;r->version=h->version;
+ for(unsigned i=0;i<16;i++){r->kck[i]=h->ptk[i];r->kek[i]=h->ptk[16+i];}
+ return true;
+}
+
+/* WPA2-Personal CCMP, one encrypted GTK KDE. Never reset a counter
+ * on a retransmission, even when the AP advances its EAPOL replay value. */
+bool wpa2_ccmp_rotate(struct wpa2_ccmp *s,uint64_t g,const uint8_t *p,size_t n,uint8_t out[99]){
+ if(!s || !p || !out || s->phase!=WPA2_CCMP_ACTIVE || !g || s->generation!=g ||
+    overlap(s,sizeof *s,p,n) || overlap(s,sizeof *s,out,99) || overlap(p,n,out,99))return false;
+ scrub(out,99);
+ struct wpa2_rotation *r=&s->rotation;
+ if(n!=131 || !r->version || p[0]!=r->version || p[4]!=2 || p[5]!=0x13 || p[6]!=0x82 ||
+    p[7] || (p[8] && p[8]!=16) || !zero(p+71,10) || !wpa2_eapol_mic_verify(r->kck,p,n))return false;
+ uint64_t replay=0,rsc=0;
+ for(unsigned i=0;i<8;i++)replay=(replay<<8)|p[9+i];
+ for(unsigned i=0;i<6;i++)rsc|=(uint64_t)p[65+i]<<(8*i);
+ if(replay<r->replay || (replay==r->replay && (!r->changed || !equal(p+81,r->mic,16))))return false;
+ static const uint8_t kde[]={221,22,0,15,172,1};
+ uint8_t plain[24]={0},mic[16]={0};
+ bool ok=false;
+ if(wpa2_key_unwrap(r->kek,p+99,32,plain,sizeof plain)!=24 || !equal(plain,kde,6) ||
+    (plain[6]&~7) || plain[7] || zero(plain+8,16) || equal(plain+8,r->previous,16))goto done;
+ unsigned id=plain[6]&3;
+ bool same=equal(plain+8,s->gtk,16);
+ if(same && id!=s->group_id)goto done;
+ out[0]=r->version;out[1]=3;out[3]=95;out[4]=2;out[5]=3;out[6]=2;
+ for(unsigned i=0;i<8;i++)out[9+i]=p[9+i];
+ if(!wpa2_eapol_mic(r->kck,out,99,mic))goto done;
+ if(!same){
+  /* The AP may still use the old ID until all stations have replied. */
+  r->previous_id=s->group_id;r->overlap=id!=s->group_id;
+  for(unsigned i=0;i<17;i++){r->previous_rx[i]=s->rx_group[i];s->rx_group[i]=rsc;}
+  for(unsigned i=0;i<16;i++){r->previous[i]=s->gtk[i];s->gtk[i]=plain[8+i];}
+  s->group_id=id;
+ }
+ for(unsigned i=0;i<16;i++){out[81+i]=mic[i];r->mic[i]=p[81+i];}
+ r->changed=true;r->replay=replay;ok=true;
+done:
+ if(!ok)scrub(out,99);
+ scrub(plain,sizeof plain);scrub(mic,sizeof mic);return ok;
 }
 static void nonce(uint8_t out[13],const uint8_t *h,unsigned tid,uint64_t pn){
  out[0]=(uint8_t)tid;for(unsigned i=0;i<6;i++){out[1+i]=h[10+i];out[7+i]=(uint8_t)(pn>>(40-8*i));}
@@ -88,12 +137,13 @@ static size_t open_packet(struct wpa2_ccmp *s,uint64_t g,const uint8_t *p,size_t
  bool group=!!(p[4]&1);if(!group && !equal(p+4,s->peer.spa,6))return 0;
  unsigned qc=qos?le16(p+24):0;if(qc&~0x17u)return 0;
  unsigned tid=qos?(qc&7):0,index=qos?tid:16;const uint8_t *c=p+header;
- if(c[2] || (c[3]&0x3f)!=0x20 || (c[3]>>6)!=(group?s->group_id:0))return 0;
+ bool previous=group && s->rotation.overlap && (c[3]>>6)==s->rotation.previous_id;
+ if(c[2] || (c[3]&0x3f)!=0x20 || (!previous && (c[3]>>6)!=(group?s->group_id:0)))return 0;
  uint64_t pn=c[0]|(uint64_t)c[1]<<8;for(unsigned i=2;i<6;i++)pn|=(uint64_t)c[2+i]<<(8*i);
- uint64_t *last=group?&s->rx_group[index]:&s->rx_pairwise[index];size_t n=size-header-16;
+ uint64_t *last=previous?&s->rotation.previous_rx[index]:group?&s->rx_group[index]:&s->rx_pairwise[index];size_t n=size-header-16;
  if(!pn || pn<=*last || n>WPA2_CCMP_DATA_MAX || n>cap)return 0;
- uint8_t rk[176],nn[13],mic[8];wpa2_aes128_expand(group?s->gtk:s->tk,rk);nonce(nn,p,tid,pn);ctr(rk,nn,c+8,n,s->scratch);tag(rk,nn,p,qos,s->scratch,n,mic);
- bool ok=equal(mic,c+8+n,8);if(ok && publish){*last=pn;for(size_t i=0;i<n;i++)out[i]=s->scratch[i];}
+ uint8_t rk[176],nn[13],mic[8];wpa2_aes128_expand(previous?s->rotation.previous:group?s->gtk:s->tk,rk);nonce(nn,p,tid,pn);ctr(rk,nn,c+8,n,s->scratch);tag(rk,nn,p,qos,s->scratch,n,mic);
+ bool ok=equal(mic,c+8+n,8);if(ok && publish){if(group && !previous)s->rotation.overlap=false;*last=pn;for(size_t i=0;i<n;i++)out[i]=s->scratch[i];}
  scrub(s->scratch,sizeof s->scratch);scrub(rk,sizeof rk);scrub(nn,sizeof nn);scrub(mic,sizeof mic);return ok?n:0;
 }
 size_t wpa2_ccmp_open(struct wpa2_ccmp *s,uint64_t g,const uint8_t *p,size_t n,uint8_t *out,size_t cap){return open_packet(s,g,p,n,out,cap,true);}
@@ -103,6 +153,6 @@ bool wpa2_ccmp_verify(struct wpa2_ccmp *s,uint64_t g,const uint8_t *p,size_t n){
 }
 bool wpa2_ccmp_retire(struct wpa2_ccmp *s,uint64_t g){
  if(!s || !g || s->generation!=g || (s->phase!=WPA2_CCMP_INSTALLED && s->phase!=WPA2_CCMP_ACTIVE))return false;
- scrub(s->tk,sizeof s->tk);scrub(s->gtk,sizeof s->gtk);scrub(s->scratch,sizeof s->scratch);s->phase=WPA2_CCMP_CLOSED;return true;
+ scrub(&s->rotation,sizeof s->rotation);scrub(s->tk,sizeof s->tk);scrub(s->gtk,sizeof s->gtk);scrub(s->scratch,sizeof s->scratch);s->phase=WPA2_CCMP_CLOSED;return true;
 }
-bool wpa2_ccmp_erased(const struct wpa2_ccmp *s,uint64_t g){return s && g && s->generation==g && s->phase==WPA2_CCMP_CLOSED && zero(s->tk,16) && zero(s->gtk,16) && zero(s->scratch,sizeof s->scratch);}
+bool wpa2_ccmp_erased(const struct wpa2_ccmp *s,uint64_t g){return s && g && s->generation==g && s->phase==WPA2_CCMP_CLOSED && zero(&s->rotation,sizeof s->rotation) && zero(s->tk,16) && zero(s->gtk,16) && zero(s->scratch,sizeof s->scratch);}

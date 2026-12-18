@@ -3,7 +3,54 @@
 For the concise active checkpoint, use [current status](macbookair7-2-current.md).
 This journal preserves dated exact-source acceptance and historical anchors.
 
-Updated 2026-12-17. **Active reference machine with partial device acceptance.**
+Updated 2026-12-18. **Active reference machine with partial device acceptance.**
+
+## Ordinary Home network reliability
+
+2026-12-18. Release `4918a46af27b9b93` at SrvrOS `a3c57b991` and
+SrvrApps `fd2ec07` failed on the physical Air. Startup discovery listed
+10 networks and manual refresh listed 11. The final passive confirmation
+reported two channel visits and an empty 12-byte result. No probe was
+sent on that attempt. The session produced no DHCP lease. Earlier
+confirmation details were overwritten by subsequent attempts, so the
+last result cannot establish the cause of every failure. The operator
+chose Forget. The profile list was empty on exit. All 259 mappings from
+the final attempt retired, the native desktop restored the panel and
+Ubuntu recovered the built-in adapter. Six archived files verified.
+
+2026-12-18. Release `0fac5e8b6e53cb4f` restored full-channel passive
+confirmation and added a summary for each retired attempt. Both physical
+boots used SrvrOS `b761de9326ff2dac213d429374b203674f80e9e8`, SrvrApps
+`fd2ec078259e8cf218185b3d0363685e0b2629bd`, SrvrUI `4c05fc09c` and
+SrvrPorts `a38f4d527`. The exact image passed Q35 AIRBOOT and direct
+Limine checks before installation. The second boot reused the installed
+image with a fresh boot trace.
+
+| Ordinary Home action | Compatible rows | Confirmation | DHCP | Join through DHCP | DMA mappings released |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Save & join | 15 | 4.567 s | 0.231 s | 5.185 s | 481 |
+| Automatic startup | 12 | 4.569 s | 1.168 s | 5.979 s | 5,376 |
+
+The separate initial surveys took 2.960 and 2.361 seconds respectively.
+Both confirmations visited 38 channels, matched one record and verified
+the selected peer on the first probe. Neither required a wildcard pass.
+The first session saved one profile. The second issued no network commands
+and used no provisioned input. DHCP sent a second Discover before receiving
+an offer. The join timing is close to the previous 6.03-second automatic
+baseline, with the same 4.57 seconds spent on confirmation.
+
+Settings drew a connected row on both boots. Neither session recorded a
+link loss or storage error. Both exited connected, stopped the worker,
+retired the address and keys, released all mappings and restored the
+panel. Ubuntu recovered the adapter. Six saved file hashes verified per
+return. Neither physical session opened a TCP connection or observed a
+group key update.
+
+All 496 Air host cases passed with ASan and UBSan and again with Zig.
+Synthetic cases `homeempty` and `homeabsent` exercise one wildcard retry
+and refusal after two empty surveys. The two-hour virtual clock exercise
+covered seven HTTP connections, four DHCP renewals and one group key
+change. This revision has no two-hour physical endurance result.
 
 ## Ordinary Home Wi-Fi on the BCM4360
 

@@ -23,6 +23,7 @@ enum { WIFI_OBSERVATION_MAX = 512 };
 struct wifi_observation {
     uint8_t ssid[32],size,channel;
     unsigned observations;
+    int8_t scan_dbm;
     bool hidden,conflict,privacy,rsn,wpa;
 };
 uint64_t wifi_service_publish_observations(const struct wifi_service_provider *,
@@ -58,6 +59,7 @@ uint64_t wifi_service_publish_personal(const struct wifi_service_provider *,
 bool wifi_service_provision(uint64_t,void *,unsigned index);
 int wifi_service_join(const struct srv_wifi_join *);
 int wifi_service_join_save(const struct srv_wifi_join *);
+void wifi_service_link(uint64_t id,void *context,uint64_t generation,unsigned state);
 bool wifi_service_profiles(uint64_t,void *,uint64_t generation,uint64_t serial,
                            unsigned saved,unsigned offline,bool error);
 bool wifi_service_profile_result(uint64_t,void *,unsigned saved,bool error);
