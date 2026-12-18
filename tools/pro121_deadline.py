@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 
 from pro121_band_trace import native
-from pro121_presenter import Presenter, profiles
+from pro121_presenter import Presenter, profiles, schedule
 from pro121_ram import Surface
 from pro121_regions import Guards
-from pro121_scanline import workloads
+from pro121_scanline import VTOTAL, workloads
 
 NS = 1_000_000_000
 HZ = 2_700_000_000
@@ -21,6 +21,33 @@ def number(value, minimum=0):
     if type(value) is not int or not minimum <= value <= MAX:
         raise ValueError('invalid virtual time')
     return value
+
+
+@dataclass(frozen=True)
+class TickGuard:
+    """First clear interval relative to the initial scanline timestamp.
+
+    The tick phase and service allowance are fixed before admission.
+    No access to actual dispatch times, copy durations or tick cost.
+    """
+    phase_ns: int
+    service_ns: int = 50000
+
+    def __post_init__(self):
+        if number(self.phase_ns) >= TICK_NS or number(self.service_ns) >= TICK_NS:
+            raise ValueError('invalid tick phase or service allowance')
+
+    def __call__(self, release, duration):
+        # A tie goes to the tick, so a copy must finish strictly before it.
+        # All gaps have the same size. Only this gap and the next can matter.
+        if number(duration, 1) >= TICK_NS-self.service_ns:
+            return None
+        absolute = self.phase_ns+number(release)
+        tick = absolute-absolute % TICK_NS
+        candidate = max(absolute, tick+self.service_ns)
+        if candidate+duration >= tick+TICK_NS:
+            candidate = tick+TICK_NS+self.service_ns
+        return candidate-self.phase_ns
 
 
 @dataclass(frozen=True)
@@ -139,15 +166,19 @@ class VirtualCPU:
         self.advance(self.q.now+self.q.at(ns), work=True)
 
 
-def trial(name, strips, costs, line, phase_ns, dispatch_ns, tick_cost_ns, shared):
+def trial(name, strips, costs, line, phase_ns, dispatch_ns, tick_cost_ns, shared, *, predict=False):
     cpu = VirtualCPU(tick_cost_ns)
     q = cpu.q
     ram = Surface()
     ram.compose(workloads()[name], 1)
-    job = Presenter(ram, strips, line, Guards(jitter_ns=74000), shared)
+    guards = Guards(jitter_ns=74000)
+    reserve = TickGuard(phase_ns) if predict else None
+    job = Presenter(ram, strips, line, guards, shared, reserve=reserve)
     start = q.at(phase_ns)
     cpu.advance(start)
     result = job.state
+    if predict and not job.plan and schedule(strips, line, guards, shared):
+        result = 'tick_conflict'
     if job.plan:
         for slot, cost in zip(job.plan.slots, costs, strict=True):
             due = phase_ns+slot.release_ns
@@ -184,7 +215,32 @@ def trial(name, strips, costs, line, phase_ns, dispatch_ns, tick_cost_ns, shared
     return result, job.index
 
 
-def simulate(folder, release):
+def coverage(strips, phases, shared):
+    """Admission tradeoffs over all initial scanlines, independent of actual costs."""
+    guards = Guards(jitter_ns=74000)
+    counts = Counter()
+    max_added = 0
+    for line in range(VTOTAL):
+        base = schedule(strips, line, guards, shared)
+        if not base:
+            counts['no_window'] += len(phases)
+            continue
+        for phase in phases:
+            plan = schedule(strips, line, guards, shared, reserve=TickGuard(phase))
+            if not plan:
+                counts['tick_conflict'] += 1
+                continue
+            added = plan.slots[-1].finish_ns-base.slots[-1].finish_ns
+            if added < 0 or plan.target < base.target:
+                raise ValueError('reservation unexpectedly advanced a job')
+            counts['admitted'] += 1
+            counts['later_target'] += plan.target != base.target
+            counts['later_finish'] += added > 0
+            max_added = max(max_added, added)
+    return dict(combinations=VTOTAL*len(phases), max_added_ns=max_added, **counts)
+
+
+def simulate(folder, release, *, predict=False):
     report = native(folder, release)
     if report['unqualified'] or report['matched'] != 66:
         raise ValueError('unqualified timing evidence')
@@ -205,22 +261,33 @@ def simulate(folder, release):
                     costs = [row['ordered']*1000 for row in rows]
                     for phase in phases:
                         result, copied = trial(name, strips, costs, line, phase,
-                                               latency, overhead, shared)
+                                               latency, overhead, shared, predict=predict)
                         counts[result] += 1
                         partial += 0 < copied < len(strips)
                 summaries[key] = dict(dispatch_ns=latency, tick_service_ns=overhead,
                                       outcomes=dict(counts), partial_repairs=partial)
             cases[name]['shared' if shared else 'individual'] = summaries
-    return dict(session=folder.name, release=release, virtual_tsc_hz=HZ, tick_hz=100,
+    report_out = dict(session=folder.name, release=release, virtual_tsc_hz=HZ, tick_hz=100,
                 phases_ns=phases, reserved_dispatch_ns=74000, cases=cases,
                 checked_ticks_per_trial=4, native_timer_changed=False,
                 live_scheduling_allowed=False, native_retirement_allowed=False,
                 native_vtd_allowed=False, mapping_allowed=False, visibility_measured=False)
+    if predict:
+        report_out['reserved_tick_ns'] = TickGuard(0).service_ns
+        report_out['coverage'] = {}
+        for name in cases:
+            strips, _ = profiles(report, name)
+            report_out['coverage'][name] = {
+                mode: coverage(strips, phases, shared)
+                for mode, shared in [('individual', False), ('shared', True)]}
+    return report_out
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', required=True)
     parser.add_argument('session', type=Path)
+    parser.add_argument('--predict', action='store_true',
+                        help='reserve system tick service before scheduling any copies')
     args = parser.parse_args()
-    print(json.dumps(simulate(args.session, args.release), indent=2))
+    print(json.dumps(simulate(args.session, args.release, predict=args.predict), indent=2))

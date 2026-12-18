@@ -30,12 +30,13 @@ class Schedule:
     slots: tuple
 
 
-def schedule(strips, line, guards, shared=False):
+def schedule(strips, line, guards, shared=False, *, reserve=None):
     """Reserve every callback before admitting a frozen generation.
 
     Each absolute release includes one independent dispatch allowance in
     its reservation. A fast copy never advances the next release. The
     target is relative to the scan containing the initial line sample.
+    An optional reservation policy may postpone a whole slot or veto it.
     """
     if not strips or type(line) is not int or not 0 <= line < VTOTAL:
         raise ValueError('missing damage or invalid phase')
@@ -52,6 +53,13 @@ def schedule(strips, line, guards, shared=False):
             opening = (target-1)*VTOTAL+extent.bottom+guards.trailing_lines-line
             closing = target*VTOTAL+extent.top-guards.prefetch_lines-line-1
             release = max(finish, (opening*LINE+CLOCK-1)//CLOCK)
+            if reserve is not None:
+                moved = reserve(release, guards.jitter_ns+strip.cost_ns)
+                if moved is None:
+                    break
+                if type(moved) is not int or moved < release:
+                    raise ValueError('reservation advanced a release')
+                release = moved
             latest = release+guards.jitter_ns
             finish = latest+strip.cost_ns
             deadline = min(limit, (closing*LINE-1)//CLOCK-guards.completion_ns)
@@ -67,7 +75,7 @@ def schedule(strips, line, guards, shared=False):
 
 class Presenter:
     """One immutable job. A missed callback never releases a later strip."""
-    def __init__(self, surface, strips, line, guards, shared=False):
+    def __init__(self, surface, strips, line, guards, shared=False, *, reserve=None):
         self.surface = surface
         self.generation = surface.generation
         self.strips = tuple(strips)
@@ -81,7 +89,7 @@ class Presenter:
         if (surface.repair or surface.retry_at is not None or
                 [s.pieces for s in self.strips] != expected):
             raise ValueError('unavailable surface or mismatched timing profile')
-        self.plan = schedule(self.strips, line, guards, shared)
+        self.plan = schedule(self.strips, line, guards, shared, reserve=reserve)
         self.index = 0
         self.state = 'queued' if self.plan else 'no_window'
 

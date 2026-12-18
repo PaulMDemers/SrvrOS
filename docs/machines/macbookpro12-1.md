@@ -3740,3 +3740,47 @@ has no tear-free guarantee. The simulated tick can preempt a copy. The
 model does not bound interrupt masking, measure panel visibility or prove
 native USB latency. Test predictable collision avoidance before a live
 transition. No native timer, GPU retirement, VT-d, SSD, USB or Wi-Fi change.
+
+#### 2026-12-17 · Predicting 100 Hz tick collisions in RAM
+
+Use the preceding band archive with
+`python3 tools/pro121_deadline.py --predict --release 6bfd42390cbe7382 SESSION_DIRECTORY`.
+Omit `--predict` for the original simulation. The virtual phase is known
+exactly. Reserve 50 µs after every 10 ms boundary, including the initial
+epoch. A band must fit its full 74 µs dispatch allowance and measured
+copy budget strictly before the next boundary. Otherwise move its release
+past tick service, propagate the delay through later bands and check the
+entire frame again. A later target is valid only within the same one-turn
+budget. Report newly infeasible jobs as tick_conflict before any scheduled
+copy. No actual dispatch delay or tick cost feeds the planner.
+
+In the 50 µs dispatch plus 50 µs tick scenario, each cell compares
+24 jobs before and after prediction.
+
+| Workload | Independent band completion | Shared final completion |
+| --- | ---: | ---: |
+| Window | 17 → 24 | 13 → 24 |
+| Full | 8 → 24 | 3 → 12 |
+
+Partial repairs in this scenario fell from 31 to zero. Twelve shared full
+redraws still lacked a frame window. Ideal and moderate results were
+unchanged. At 260 µs dispatch no job met the 74 µs budget. All 384 jobs
+checked the original system tick phase, service counts, USB eligibility
+and tick-only restoration. Fallback remains an unsynchronized RAM redraw.
+
+The separate admission sweep crossed 1646 starting scanlines with 12
+tick offsets per workload and completion model. Each row totals 19752.
+
+| Workload and completion | Admitted | Already infeasible | New tick conflicts | Admitted on later frame |
+| --- | ---: | ---: | ---: | ---: |
+| Window, individual | 19752 | 0 | 0 | 20 |
+| Window, shared | 19752 | 0 | 0 | 50 |
+| Full, individual | 19420 | 312 | 20 | 0 |
+| Full, shared | 12217 | 6900 | 635 | 0 |
+
+Window reservations finished up to 8.54 ms later. The sweep counts
+modeled opportunities, not a real-world success rate. Tests compare
+forward admission with a backward calculation, exercise exact boundaries
+and verify refusal when actual service exceeds the assumed allowance.
+Tick phase uncertainty, service duration and panel visibility still need
+qualification. No production or device settings changed.
