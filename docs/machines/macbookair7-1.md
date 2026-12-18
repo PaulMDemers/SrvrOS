@@ -4950,3 +4950,22 @@ register was identified for this chipset. Report live LTR as unknown.
 The saved Ubuntu configuration replay passed all four scans and rejected
 altered identities and capability headers. The joined synthetic collector
 rehearsal and 480 focused tests passed. Native result pending.
+
+### Coordinated device check refused before first scan
+
+Release `464fdf948b19d53a` from 18ab7d36e, matched session
+`session-000662ea133bf783-00`, verified exit. Both snapshots of BCS
+showed start 0x03eef000 and control 0xf001, the previously observed
+enabled branch. Enabled mask 16 fails vcs1_profile even with no pending
+work. The preceding C7s trial had mask zero. VCS1 read 64 in both
+traffic samples and received no stores. No GPU reset or flip occurred.
+Zero coordinated waits and zero latency snapshots ran. This gives no
+evidence about the cause of package C3 exclusion.
+
+The 33 preliminary timer interrupts and two RTC edges arrived. Both
+timers were restored, all three APs retired and all 15 graphics mappings
+were released. Hub ports 1 and 2 again failed enumeration. Both archives
+replayed the refusal. All 322 prior files were unchanged and offline
+checks passed with 427 files and 802 clusters. Cleared the used ticket
+and verified Ubuntu default and recovery. Repeat unchanged with fresh
+admission. Do not clear an enabled ring to force the measurement.
