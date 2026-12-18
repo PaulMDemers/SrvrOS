@@ -17,7 +17,7 @@
 static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
 static unsigned allocations;
-static bool manual_case,profile_case;
+static bool manual_case,profile_case,beacon_loss;
 static uint8_t profile_media[PROFILE_BYTES];
 static bool profile_written,profile_write_failure;
 static int profile_disk_read(uint8_t *out) {
@@ -899,6 +899,12 @@ static void test_home_results(uint32_t *data) {
         data[0]+=stride;data[2]=2;
         p[13]^=1;p[19]^=1;p[130]^=1;
         p[78]=0xe0;p[79]=0xff;
+        /* During loss the first survey sees only the other network.
+         * The second sees nothing. The third can find the saved peer. */
+        if(beacon_loss && profiles.losses && !profiles.autojoin) {
+            if(profiles.rescans==1) { data[0]=12+stride;data[2]=1; }
+            if(profiles.rescans==2) { data[0]=12;data[2]=0; }
+        }
     }
 }
 static void test_scan_results(uint32_t *data) {
@@ -1008,6 +1014,39 @@ static bool bcm_desktop_start(void) {
     assert(!home_wifi_check_step(&client,simulated_us) && !client.phase);
     return true;
 }
+/* Feed the same RX parser used at descriptor retirement. The timer must
+ * arm on this association's beacons only, then expire on actual silence. */
+static void simulate_beacon_loss(void) {
+    _Alignas(4) uint8_t packet[2048]={0};
+    struct sta_link *l=&link_result;
+    assert(bus && bus->link==l && l->active && l->data_mode && !l->peer_beacons);
+    assert(((result->rx_ctl&0xfe)>>1)==40);
+    test_advertisement(packet,6,0);
+    uint8_t *f=packet+46;
+    memcpy(f+10,bus->join+36,6);
+    memcpy(f+16,bus->join+36,6);
+    f[16]^=1;
+    model_fcs(f,90);
+    link_rx(packet);
+    f[16]^=1;
+    link_rx(packet); /* The FCS no longer matches. */
+    assert(!l->peer_beacons && !profile_link_missing(simulated_us+9000000));
+    for(unsigned i=1;i<=4;i++) {
+        simulated_us+=102400;
+        f[22]=i<<4;
+        model_fcs(f,90);
+        link_rx(packet);
+        assert(l->peer_beacons==(i<3?i:3) && l->last_peer_us==simulated_us);
+        assert(profile_link_missing(simulated_us+8000000)==(i>=3));
+    }
+    simulated_us+=7999999;
+    f[10]^=1;
+    model_fcs(f,90);
+    link_rx(packet);
+    assert(!profile_link_missing(simulated_us));
+    ++simulated_us;
+    assert(!l->link_departed && profile_link_missing(simulated_us));
+}
 bool air_bcm4360_home_turn(void) {
     assert(bcm_is_owner() && bcm_state()==BCM_RUNNING);
     assert(!air_bcm4360_packet_owner(1,4) && !air_bcm4360_packet_owner(4,2));
@@ -1067,11 +1106,17 @@ bool air_bcm4360_home_turn(void) {
                 assert(profiles.rescans==1 && !wifi_service_join_save(&j));
                 return true;
             }
+            struct srv_net_status_info net;
+            assert(!srv_net_status_info(&net));
             if(v.flags&SRV_WIFI_CONNECTED) {
+                assert(v.generation==epoch && v.selected==1 && net.worker_started &&
+                       net.dhcp_configured && net.local_ip && (net.link_flags&SRV_NET_LINK_UP));
+                assert(lease.configured && lease.offer==1 && lease.ack==1);
                 assert(profile_written && profiles.commits==1 && (v.row[1].flags&SRV_WIFI_ROW_SAVED));
                 if(epoch==1) {
                     assert(!profiles.losses);
-                    link_result.link_departed=true;
+                    if(beacon_loss)simulate_beacon_loss();
+                    else link_result.link_departed=true;
                 } else {
                     assert(epoch==2 && profiles.autojoin==1 && profiles.losses==1);
                     assert(!wifi_service_request(SRV_WIFI_DISCONNECT,&r));
@@ -1079,9 +1124,19 @@ bool air_bcm4360_home_turn(void) {
                 return true;
             }
             assert(!(cfg[1]&MASTER) && !bus && pool_blank());
+            assert(!net.worker_started && !net.dhcp_configured && !net.local_ip && !net.tcp_connection_count);
             if(epoch==1) {
                 assert(profiles.retry_at && !profiles.paused);
-                simulated_us+=3000000;
+                if(beacon_loss && profiles.rescans>1) {
+                    assert(profiles.rescans<=3 && profiles.losses==1 && !profiles.autojoin);
+                    assert(v.count==4-profiles.rescans && profiles.delay==(profiles.rescans==2?30u:60u));
+                    r.index=v.count-1;
+                    assert((v.row[r.index].flags&(SRV_WIFI_ROW_OFFLINE|SRV_WIFI_ROW_SAVED))==
+                           (SRV_WIFI_ROW_OFFLINE|SRV_WIFI_ROW_SAVED));
+                    assert(wifi_service_request(SRV_WIFI_CONNECT,&r)==SRV_WIFI_INVALID);
+                    assert(profiles.retry_at>simulated_us);
+                    simulated_us=profiles.retry_at;
+                } else simulated_us+=3000000;
                 return true;
             }
             assert(epoch==2 && profiles.paused && !profiles.retry_at && profiles.autojoin==1);
@@ -1090,7 +1145,7 @@ bool air_bcm4360_home_turn(void) {
                 assert(!wifi_service_request(SRV_WIFI_FORGET,&r));
                 return true;
             }
-            assert(!profiles.list.count && !profiles.saved && profiles.rescans==3);
+            assert(!profiles.list.count && !profiles.saved && profiles.rescans==(beacon_loss?5u:3u));
             model_exit=true;
             return false;
         }
@@ -2471,7 +2526,8 @@ int main(int argc,char **argv) {
         puts("PASS BCM4360 profilestore");
         return 0;
     }
-    profile_case=IS("homeprofiles");
+    beacon_loss=IS("homebeaconloss");
+    profile_case=IS("homeprofiles") || beacon_loss;
     manual_case=IS("homepassword") || profile_case;
     if(manual_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual";
     bool personal_case=IS("homecatalog");
@@ -2559,11 +2615,12 @@ int main(int argc,char **argv) {
             if(profile_case) {
                 assert(home.closed && home.exited && home.removed && !home.exit_connected);
                 assert(rejoin.complete && passed && retired && epoch==2 && !provider_live);
-                assert(rejoin.scrubs==6 && pool_blank() && !maps && !(cfg[1]&MASTER));
+                assert(rejoin.scrubs==(beacon_loss?8u:6u) && pool_blank() && !maps && !(cfg[1]&MASTER));
                 for(unsigned i=0;i<sizeof profiles;i++)assert(!((uint8_t *)&profiles)[i]);
                 profile_load();
                 assert(profiles.loaded && profiles.present && !profiles.list.count);
-                puts("PASS BCM4360 homeprofiles");
+                assert(!profiles.error);
+                puts(beacon_loss?"PASS BCM4360 homebeaconloss":"PASS BCM4360 homeprofiles");
                 return 0;
             }
             if(manual_case) {

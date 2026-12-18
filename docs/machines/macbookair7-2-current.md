@@ -32,11 +32,33 @@ to ten. The exit snapshot, display shutdown, radio teardown and Ubuntu
 driver recovery passed. The saved-profile check failed because both joins
 used Connect or Enter. No save was requested and no profile was stored.
 
-Settings now offers Save & join before password entry so Enter can confirm
-that choice. The revised flow, saved reconnect and automatic startup still
-need hardware verification. Follow the [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home)
-for key custody, the initial save and the separate automatic boot check.
-Keep the older hardware results below scoped to their tested builds.
+Two subsequent ordinary Home boots on the same 2017 Air passed with
+SrvrOS 0ca86814e, SrvrApps 681506a, SrvrUI 4c05fc09c and Ports a38f4d527.
+The revised Settings lets the operator choose Save & join before typing.
+
+- On the first boot Home saved one profile. Settings issued Disconnect
+  and Rescan. The list changed from 14 rows to 11. The saved row then
+  connected without another password. Settings issued another Disconnect
+  before exit. Both leases retired and the workspace held one committed
+  544-byte store with no temporary file.
+- On the next boot the same image selected the saved network automatically
+  from 13 compatible rows. No Wi-Fi input was provisioned and Settings
+  issued no network commands. From join acceptance to DHCP completion took
+  6.03 seconds, including 4.57 seconds of surveys and 1.23 seconds for DHCP.
+  Home exited while connected. The worker stopped, the lease and keys
+  were cleared, the display was restored and Ubuntu recovered the adapter.
+
+Neither boot recorded a link loss or a storage error. The automatic
+startup run verified a lease and connected UI. It did not measure Internet
+throughput. The workspace store is shared across users. Protect both the
+image and workspace as described in the [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home).
+
+The automated radio model covers beacon loss, missing and returning
+networks, explicit Disconnect and Forget. It exercises the receive parser,
+the eight-second silence threshold and two failed discovery passes before
+a fresh lease. Recovery from a physical access point outage and Forget
+on the Air remain unverified. The access point and saved profile were
+left in place.
 
 ## Ordinary Home Wi-Fi integration
 

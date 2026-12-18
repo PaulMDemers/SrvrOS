@@ -2798,17 +2798,29 @@ Never collect the store, build key, image, passwords or network names.
    **Saved** and **Connected** on its row. Disconnect and wait for the
    disconnected state. Click Rescan once.
    Select the Saved row and click Connect without typing a password.
-   Exit while connected. Check one save, one scan, two retired leases,
-   zero losses and zero automatic joins. Check the file size (544 bytes)
+   Record a connected exit or a second intentional Disconnect as distinct
+   outcomes. Check one save, one scan, two retired leases, zero losses
+   and zero automatic joins. Check the file size (544 bytes)
    and absence of a temporary file without copying either file.
-2. Boot the same image again with the same workspace. Wait for automatic
-   connection without any Settings command. Verify a network operation.
-   Test a temporary signal loss only with a dedicated test access point.
+2. Boot the same image again with the same workspace and no provisioned
+   Wi-Fi input. Open Settings and wait for Connected without issuing any
+   network command. Require one automatic join and a fresh DHCP lease.
+   Exit while connected. Verify the worker, address, keys and DMA mappings
+   retired and Ubuntu recovered the adapter. Record application traffic
+   separately. For physical loss testing use a dedicated test access point.
    Require retirement, a fresh survey, a new lease and working traffic.
 3. Disconnect explicitly and check that Home stays disconnected even
    after Rescan. Select the saved row and choose Forget. A missing peer
    can also be forgotten. Verify on a subsequent boot that Home no longer
    selects it. A full store requires forgetting an entry before adding one.
+
+Run `make test-air72-bcm4360 test-air72-wifi-profiles` for automated
+coverage without changing a real access point or workspace. The
+`homebeaconloss` model feeds the receive parser valid and damaged beacons,
+advances the simulated clock through silence, and supplies an unrelated
+network and then an empty scan. Check that the saved row remains unavailable
+during both retries and that the returned network gets a new working lease.
+The exFAT test uses disposable media for remount and Forget.
 
 For the earlier two manual joins, record whether Home exited while
 connected or after a second Disconnect.
