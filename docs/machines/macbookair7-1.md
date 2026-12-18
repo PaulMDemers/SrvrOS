@@ -4893,3 +4893,31 @@ package C2, C3, C6 and C7 independently. Preserve zero results, including
 a shallower outcome despite a C7s request. Inspect actual core and GPU
 residency before drawing conclusions about package constraints.
 No CPU power policy writes. VM boot paths exercise refusal only.
+
+### Native coordinated C7s comparison passed
+
+Release `e8ec51483a721fcc` from 58e438231 produced one new session
+`session-000662e9da220664-00`. All 32 rounds completed. Percentages
+below use the measured intervals. Core columns report the requested
+family on the physical cores represented by APIC IDs 0 and 2.
+
+| Request | Rounds | Wait (µs) | Core 0 | Core 2 | Package C2 | Package C3 | GPU RC6 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C3 | 1–8 | 10019–10020 | 99.68% | 99.69% | 99.54% | 0% | 98.96% |
+| C7s | 9–24 | 10038–10039 | 99.49% | 99.65% | 99.31% | 0% | 99.18% |
+| C3 | 25–32 | 10018–10020 | 99.69% | 99.67% | 99.54% | 0% | 98.98% |
+
+Both cores recorded C7 in all 16 middle rounds after all four threads
+issued 0x32. Package C2 advanced every round. Package C3, C6 and C7
+never advanced. As in the C6 comparison, deeper core idle alone did
+not unlock package C3. Next compare audio and PCIe device power states
+and latency requests read-only during the same waits. No device has
+been established as the cause.
+
+Continuous RC6 was 99.09%. VCS1 returned from 10 to 64. All 65 timer
+interrupts and three RTC edges arrived, both timers were restored and
+the secondary processors retired. Hub ports 1 and 2 again failed child
+enumeration. Both archived evidence replays matched and the workspace
+USB passed offline checks with 425 files and 799 clusters. The service
+verified current and recovery images, Ubuntu default and no pending
+request after clearing the used ticket.
