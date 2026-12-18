@@ -5025,3 +5025,22 @@ synthetic peer data and saved Ubuntu PCI configuration exercised
 post-scan decoding, withheld graphics return and missing rollback.
 The existing VCS1 adapter passed interrupted waits and cleanup tests.
 Native checks use the same AC, USB, open lid and automatic Ubuntu return.
+
+### Wake trace trial refused before coordinated idle
+
+Release `260f9f8a9912fdb8` from 4512e3bfd matched one session,
+`session-000662ebea68b704-00`. Both engine samples showed BCS enabled
+(mask 16, start 0x03eef000, control 0xf001), as on 464fdf948b19d53a.
+Both traffic samples showed VCS1 at 64. Admission refused before any
+VCS1 store, coordinated wait or device scan. The new wake header
+reported failed=0 because no round started. The per-peer and post-scan
+paths remain untested on hardware. Retry with fresh admission, keeping
+the enabled-ring guard intact.
+
+All 33 preliminary timer interrupts and two RTC edges arrived. Both
+timers were restored, all three APs retired and all 15 mappings were
+released. The same two hub enumeration failures persisted. The exit
+snapshot verified and both archives reproduced the refusal. All 326
+prior files were unchanged. Offline checks passed for 431 files and
+808 clusters. Cleared the used request and verified Ubuntu default
+and recovery.
