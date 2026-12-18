@@ -4401,3 +4401,16 @@ failures recurred. All 302 prior workspace files matched, the exit
 snapshot verified and offline inspection passed for 407 files and
 772 clusters. The service cleared the used request and verified
 Ubuntu as default and the recovery image.
+
+### Scope for joint RC6 and package C2/C3 comparison
+
+On the Air7,1 device branch, add an isolated EFI profile for the same
+64/10/64 VCS1 rollback with longer, matched wake-released windows.
+Reuse the four-processor C3 protocol and measure package and core
+residency alongside RC6. Keep the other processors confined to the
+static AP mailboxes. Only a private local timer wake may be serviced
+in a released interval. No scheduler, device drivers or shared IRQ
+workers may run. Include dedicated boot, installer, host fixture and
+collector checks. Keep the earlier timer experiment and Home unchanged.
+Baseline origin/main 63604478e. Matched revisions remain ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c.
