@@ -2,6 +2,9 @@
 #include "../diagnostics/bcm4360_sta.h"
 #endif
 #include <srvros/filesystem.h>
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "air71_timer.h"
+#endif
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
 #include <srvros/intel_display_hda.h>
@@ -986,6 +989,14 @@ static void boot_virtio_gpu_probe(void) {
 
 #ifdef SRVROS_INTEL_GT_EARLY
 #include "drivers/intel_gt_early.inc"
+#ifdef SRVROS_AIR71_VCS1_RTC
+/* Enter only from the verified RTC interval. Normal device startup stays
+ * blocked until graphics, RTC, local timer and AP ownership all return. */
+bool air_vcs1_capture(void) {
+    extern bool intel_vcs1_rtc_complete(void);
+    return early_takeover() && intel_vcs1_rtc_complete();
+}
+#endif
 #ifdef SRVROS_INTEL_GT_DESKTOP
 extern bool intel_air_desktop_reserve(void);
 extern bool intel_air_desktop_open(struct limine_framebuffer *);
@@ -2695,6 +2706,10 @@ void kmain(void) {
         uint64_t console_scale=readable_capture && console_fb->width>=2880 && console_fb->height>=1440?3:
             readable_capture && console_fb->width>=readable_width && console_fb->height>=readable_height?2:1;
         console_init_scaled(console_fb,console_scale);
+#ifdef SRVROS_AIR71_AP_TIMER
+        console_write("ap-step: 01 SrvrOS processor and interrupt check. Keep USB and AC connected.\n");
+        console_sync();
+#endif
         if(readable_capture)console_printf("diagnostic-console: version=1 scale=%u cell_width=%u cell_height=%u\n",
             console_scale,8*console_scale,16*console_scale);
         boot_set_framebuffer_quiet(!boot_verbose);
@@ -2752,6 +2767,19 @@ void kmain(void) {
         console_printf("hhdm offset: %x\n", hhdm_request.response->offset);
     }
 
+#ifdef SRVROS_AIR71_AP_TIMER
+#ifdef SRVROS_AIR71_ALLIDLE
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=allidle-v1") ||
+#elif defined(SRVROS_AIR71_CYCLES)
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=cycles-v1") ||
+#elif defined(SRVROS_AIR71_SINGLE)
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=single-v1") ||
+#else
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=poll-v1") ||
+#endif
+       !cmdline_has_token(cmdline,"srvros.capture=ap-ownership"))halt_forever();
+    boot_status("ap-step: 05 Preparing interrupt table and memory\n");
+#endif
     block_init();
     arch_init();
     /* The firmware parser can use SIMD, which arch_init enables. */
@@ -2778,8 +2806,47 @@ void kmain(void) {
     }
     vmm_init();
     timer_reference_init();
+#ifdef SRVROS_AIR71_AP_TIMER
+    extern bool air_timer_early(const char *,bool *);
+    bool early_timer_ok=false;
+    boot_set_framebuffer_quiet(false);
+    boot_status("ap-step: 10 Mapping local interrupt controller\n");
+    console_sync();
+    if(!lapic_init())halt_forever();
+#ifdef SRVROS_AIR71_ALLIDLE
+    if(!ioapic_init())halt_forever();
+#endif
+    boot_status("ap-step: 20 Verifying processor topology\n");
+    if(!air_timer_early(cmdline,&early_timer_ok)) {
+        console_write("ap-step: 85 HALTED unsafe handback. Photograph screen and restart into Ubuntu.\n");
+        console_sync();
+        halt_forever();
+    }
+    console_write(early_timer_ok?"ap-step: 90 PASS. Starting devices for USB save\n":
+        "ap-step: 90 REFUSED. Starting devices for USB save\n");
+    console_sync();
+    (void)timer_delay_us(2000000);
+    boot_set_framebuffer_quiet(!boot_verbose);
+#endif
 #ifdef SRVROS_INTEL_GT_EARLY
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    if (!lapic_init()) halt_forever();
+#endif
+#ifdef SRVROS_AIR71_VCS1_RTC
+    extern bool air_timer_early(const char *,bool *);
+    bool rtc_pass=false;
+    console_write("ap-step: 01 SrvrOS RTC and temporary VCS1 trial\n");
+    console_write("ap-step: 05 Preparing private timers before graphics\n");
+    console_write("ap-step: 10 Mapping interrupt controllers\n");
+    if(!lapic_init() || !ioapic_init())halt_forever();
+    console_write("ap-step: 20 Verifying processor topology\n");
+    if(!air_timer_early(cmdline,&rtc_pass))halt_forever();
+    /* A topology refusal still needs a clean graphics release. With no
+     * active RTC context the write gate is closed. Never retry a takeover. */
+    if (!(early_attempted ? early_returned : early_takeover())) {
+#else
     if (!early_takeover()) {
+#endif
         console_write("intel-early: halted before console or device drivers, no retry\n");
         halt_forever();
     }
@@ -2825,6 +2892,38 @@ void kmain(void) {
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
+#ifdef SRVROS_AIR71_VCS1_RTC
+    boot_status(rtc_pass?"SrvrOS: 32 idle waits at VCS1 10, verified return to 64.\n":
+                         "SrvrOS: idle comparison refused or incomplete. Graphics released.\n");
+    boot_status(rtc_pass?"ap-step: 90 PASS. Starting devices for USB save\n":
+                         "ap-step: 90 REFUSED. Starting devices for USB save\n");
+    console_sync();
+    (void)timer_delay_us(2000000);
+#endif
+#ifdef SRVROS_AIR71_RC6_IDLE
+    /* early_takeover has verified handback and released the display lease. */
+    extern bool intel_rc6_baseline_ready(void);
+    extern bool air_timer_early(const char *,bool *);
+    bool paired_ready=intel_rc6_baseline_ready(), paired_pass=false;
+    boot_status("ap-step: 01 SrvrOS RC6 baseline. Keep USB and AC connected.\n");
+    boot_status(paired_ready?"ap-step: 05 VCS1 verified at 64 twice. Graphics released.\n":
+                             "ap-step: 05 REFUSED graphics baseline. Skipping CPU waits.\n");
+    boot_status("ap-step: 10 Mapping interrupt controllers\n");
+    console_sync();
+    if(!lapic_init() || !ioapic_init())halt_forever();
+    if(paired_ready) {
+        boot_status("ap-step: 20 Verifying processor topology\n");
+        if(!air_timer_early(cmdline,&paired_pass)) {
+            console_write("ap-step: 85 HALTED unsafe handback. Photograph screen and restart into Ubuntu.\n");
+            console_sync();
+            halt_forever();
+        }
+        console_write(paired_pass?"ap-step: 90 PASS. Starting devices for USB save\n":
+                                  "ap-step: 90 REFUSED. Starting devices for USB save\n");
+        console_sync();
+        (void)timer_delay_us(2000000);
+    }
+#endif
     boot_status("srvros: GPU observation ended, starting USB logging\n");
     console_sync();
     boot_set_framebuffer_quiet(!boot_verbose);
@@ -2833,11 +2932,15 @@ void kmain(void) {
 #endif
 #endif
     timer_wall_init();
+#if !defined(SRVROS_AIR71_JOINT_IDLE) && !defined(SRVROS_AIR71_AP_TIMER) && !defined(SRVROS_AIR71_RC6_IDLE) && !defined(SRVROS_AIR71_VCS1_RTC)
     lapic_init();
+#endif
     lapic_timer_init(32, 10000000);
     bool keyboard_ready = !ehci_keyboard_trial && !ehci_keyboard_monitor && !ehci_trackpad_trial && keyboard_init();
     bool mouse_ready = keyboard_ready ? mouse_init() : false;
+#if !defined(SRVROS_AIR71_ALLIDLE) && !defined(SRVROS_AIR71_RC6_IDLE) && !defined(SRVROS_AIR71_VCS1_RTC)
     ioapic_init();
+#endif
     if (keyboard_ready) {
         ioapic_route_isa_irq(1, 33);
     }
@@ -3521,6 +3624,13 @@ void kmain(void) {
         console_write("lpss-spi: polling worker not started\n");
     }
     bool timer_running = timer_wait_ticks_bounded(5, 100000000);
+#ifdef SRVROS_AIR71_CPU_WAKE
+    if (timer_running && cmdline_has_token(cmdline,"srvros.capture=cpu-load") && !air71_guarded_test()) {
+        air71_delivery_report();
+        console_write("timer: wake test cleanup or periodic progress unverified, returning to Ubuntu\n");
+        arch_reboot_unattended();
+    }
+#endif
     bool sdxc_trial = sdxc_auto_trial || sdxc_desktop_trial;
     if (timer_running && (unified || sdxc_trial || (regular_lid_profile && ehci_regular_input))) {
         /* MMIO admission requires the sole kernel root with interrupts masked. */
@@ -3993,6 +4103,9 @@ void kmain(void) {
         /* The observer records a clean release even for a refused seed.
          * Only the scanout receipt can attest to a completed flip. */
         sampled=started && early_returned;
+#ifdef SRVROS_AIR71_RC6_IDLE
+        if(paired_ready)sampled=sampled && paired_pass;
+#endif
 #if defined(SRVROS_INTEL_GT_DESKTOP) && !defined(SRVROS_AIR_DESKTOP)
         /* A normal desktop process, with the capture profile's USB save
          * and automatic return. Never start it on an unqualified fallback. */
@@ -4571,7 +4684,9 @@ void kmain(void) {
 #endif
         }
         if(automatic_ap && started && init_ready && timer_running) {
-#ifdef SRVROS_AP_PROBE
+#ifdef SRVROS_AIR71_AP_TIMER
+            sampled=early_timer_ok;
+#elif defined(SRVROS_AP_PROBE)
             sampled=ap_probe_run(cmdline);
 #else
             console_write("ap-owner: v=1 admitted=0 reason=ordinary-kernel\n");
@@ -4588,7 +4703,11 @@ void kmain(void) {
 #endif
             bool captured=owned && (deep?power_capture_deep_start():mwait?power_capture_mwait_start():power_capture_start());
             if(mwait && !captured) console_printf("cpu-mwait: v=%u admitted=0 fallback=hlt\n",(uint64_t)(deep?2:1));
+#ifdef SRVROS_AIR71_CPU_WAKE
+            sampled=process_run_elf_args("/fat/bin/threadstress","--air71-idle-waits");
+#else
             sampled=process_run_elf_args("/fat/bin/threadstress","--cpu-load-capture");
+#endif
             power_capture_stop();
 #ifdef SRVROS_AP_PROBE
             if(coord){bool retired=ap_c3_stop();sampled=sampled && retired;}

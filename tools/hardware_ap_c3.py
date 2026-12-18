@@ -1,9 +1,9 @@
 """Coordinated C3 receipts: protocol success is distinct from observed residency."""
 import re
-from hardware_ap_owner import ap_owner_result
-from hardware_cpu_load import mwait_result
+from hardware_ap_owner import ap_owner_result, _parse_owner
+from hardware_cpu_load import idle_prerequisites, mwait_result
 
-def _result(text):
+def _result(text, *, air71=False):
     heads=[s for s in text.splitlines() if s.startswith('ap-c3:')]
     if len(heads)!=1:return None
     m=re.fullmatch(r'ap-c3: v=1 mode=(native|vm-simulation) epoch=([0-9]+) rounds=32 fault=0 config=([0-9]+) limit_us=20000 completed=yes retained=yes',heads[0])
@@ -17,7 +17,12 @@ def _result(text):
     if len(tails)!=1:return None
     original_heads=[s for s in text.splitlines() if s.startswith('ap-owner: v=')]
     if len(original_heads)>1:return None
-    owner=ap_owner_result('\n'.join([*(original_heads or [owner_header]),*owner_lines,*tails]))
+    if air71:
+        if not native or config != 0x408 or original_heads != [owner_header]:
+            return None
+        owner = _parse_owner(text, 0x306d4)
+    else:
+        owner=ap_owner_result('\n'.join([*(original_heads or [owner_header]),*owner_lines,*tails]))
     if not owner or owner['mode']!=('native' if native else 'vm') or owner['cpus']!=4:return None
     peer_lines=[s for s in text.splitlines() if s.startswith('ap-c3-peer:')];peers={}
     for line in peer_lines:
@@ -52,8 +57,114 @@ def _result(text):
                 bsp_totals=sums,bsp_core_c3_observed=bool(native and sums['core']),
                 package_c3_observed=bool(native and sums['package']),
                 peer_core_c3_observed={str(i):bool(native and any(c for row in rows for cpu,t,c in row['peers'] if cpu==i)) for i in (1,2,3)},
-                ownership=owner,rows=rows,scope='bounded coordination; residency zero is valid but unobserved; no energy or SMP scheduling acceptance')
+                ownership=dict(owner, c3_requested=True),rows=rows,scope='bounded coordination; residency zero is valid but unobserved; no energy or SMP scheduling acceptance')
 
 def ap_c3_result(text):
     try:return _result(text)
     except (ValueError,KeyError,OverflowError):return None
+
+def air71_c3_result(text, *, package=False):
+    """One representative per physical core. Each uses its own TSC bracket."""
+    try:
+        lines = text.splitlines()
+        if any(line.startswith("ap-platform") for line in lines):
+            return None
+        if any(line.startswith("ap-package") for line in lines) != package:
+            return None
+        if [line for line in lines if line.startswith("laptop-capture: completed=")] != ["laptop-capture: completed=yes"]:
+            return None
+        result = _result(text, air71=True)
+        if not result:
+            return None
+        prereq = idle_prerequisites(text)
+        if prereq["raw_leaf_b"] != [[1, 2, 256, 0], [4, 4, 513, 0], [0, 0, 2, 0]]:
+            return None
+        # IDs 0/1 and 2/3 share counters. Never add sibling deltas.
+        bsp = result["bsp_totals"]
+        second = [(t, c) for row in result["rows"] for cpu, t, c in row["peers"] if cpu == 2]
+        ticks = sum(t for t, _ in second)
+        if not 0 < ticks < 2**64:
+            return None
+
+        def measurement(tsc, c3):
+            return dict(tsc=tsc, c3=c3, observed=bool(c3), basis_points=c3 * 10000 // tsc)
+
+        result["core_by_apic"] = {"0": measurement(bsp["tsc"], bsp["core"]),
+                                  "2": measurement(ticks, sum(c for _, c in second))}
+        result["package"] = measurement(bsp["tsc"], bsp["package"])
+        return result
+    except (ValueError, KeyError, OverflowError):
+        return None
+
+
+def air71_last_attempt(text):
+    """Diagnostic evidence only. Never substitute this for a completed round."""
+    def rows(prefix, pattern, count):
+        lines = [line for line in text.splitlines() if line.startswith(prefix)]
+        if len(lines) != count:
+            raise ValueError
+        for line in lines:
+            match = re.fullmatch(prefix + " " + pattern, line)
+            if not match:
+                raise ValueError
+            values = tuple(map(int, match.groups()))
+            if max(values) >= 2**64:
+                raise ValueError
+            yield values
+
+    def measure(begin, end, ticks):
+        if not 0 < begin < end or ticks > end - begin:
+            raise ValueError
+        return dict(tsc=end-begin, c3=ticks, basis_points=ticks*10000//(end-begin))
+
+    try:
+        owner = _parse_owner(text, 0x306d4)
+        if not owner or owner['mode'] != 'native':
+            return None
+        (rounds, fault), = rows('ap-c3:', r'v=1 mode=native epoch=[1-9]\d* rounds=(\d+) fault=(\d+) config=1032 limit_us=20000 completed=(?:yes|NO) retained=yes', 1)
+        (seq, finish, begin, release, released, end, core, package), = rows(
+            'air71-c3-last:', r'v=1 seq=(\d+) finish=([01]) begin=(\d+) release=(\d+) released=(\d+) end=(\d+) core=(\d+) package=(\d+)', 1)
+        if not (1 <= seq <= 32 and begin < release <= released <= end):
+            return None
+        if (fault and seq != rounds+1) or (not fault and (rounds != 32 or seq != 32 or not finish)):
+            return None
+        peers = {}
+        for cpu, armed, done, attempts, early, before, after in rows(
+                'ap-c3-peer:', r'id=([123]) mode=1 armed=(\d+) done=(\d+) attempts=(\d+) early=(\d+) config=(\d+),(\d+)', 3):
+            if cpu in peers or not done <= attempts <= armed <= seq or early not in (0, seq):
+                return None
+            if done == seq and (before != 1032 or after != 1032):
+                return None
+            peers[cpu] = (done, early)
+        wake = {}
+        for n, cpu, valid, start, stop, delta, command in rows(
+                'air71-c3-wake:', r'seq=(\d+) id=([123]) done=([01]) begin=(\d+) end=(\d+) core=(\d+) command=(\d+)', 3):
+            done, early = peers[cpu]
+            if n != seq or cpu in wake or valid != (done == seq):
+                return None
+            if not valid:
+                if start or stop or delta or command or early or not fault:
+                    return None
+                wake[cpu] = None
+                continue
+            commands = {256+seq:'armed', 512+seq:'resume', 2**64-1:'stop'}
+            if command not in commands or (early and (not fault or command != 256+seq)):
+                return None
+            if (command == 512+seq and not finish) or (command == 2**64-1 and not fault):
+                return None
+            wake[cpu] = dict(measure(start, stop, delta), early=bool(early),
+                             command=commands[command], begin=start, end=stop,
+                             end_minus_release_tsc=stop-release)
+        # The second physical core has two possible observers. Use a single
+        # complete bracket, preferring ID 2. Never combine different windows.
+        other = next((i for i in (2, 3) if wake[i]), None)
+        cores = {"0":measure(begin, end, core)}
+        if other:
+            cores[str(other)] = wake[other]
+        return dict(seq=seq, accepted_rounds=rounds, fault=fault, finish=bool(finish),
+                    begin=begin, release=release, released=released, end=end,
+                    core_by_apic=cores, package=measure(begin, end, package),
+                    peers={str(k):v for k,v in wake.items()},
+                    scope="Last attempt only. BSP spans dispatch through release. Peer clocks may differ.")
+    except (KeyError, ValueError, OverflowError):
+        return None

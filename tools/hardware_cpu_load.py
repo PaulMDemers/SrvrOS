@@ -287,6 +287,34 @@ def mwait_result(text):
     return result
 
 
+def air71_mwait_result(text, cpu):
+    """Validate C1 before C3. CPU0 counters cannot identify a remote blocker."""
+    lines = [s for s in text.splitlines() if s.startswith("cpu-air71-mwait:")]
+    if len(lines) != 1:
+        return None
+    m = re.fullmatch(r'cpu-air71-mwait: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){10})', lines[0])
+    if not m:
+        return None
+    v = tuple(map(int, m[1].split(',')))
+    stage, fault, edges, epoch, tries, returns, hlt, peak, first, last, shallow_fault = v
+    if max(v) >= 2**64 or stage > 4 or fault > 5 or max(tries, returns, hlt) > 32:
+        return None
+    keys = ("stage", "fault", "rtc_edges", "epoch", "c1_tries", "c1_returns", "hlt",
+            "c1_max_us", "tick_begin", "tick_end", "c1_fault")
+    report = dict(zip(keys,v), passed=False, remote_state="unknown")
+    test = cpu.get("mwait") or {}
+    if (test.get("status") != "PASS" or test.get("v") != 2 or not cpu.get("pair") or
+            not cpu["pair"]["passed"] or not cpu.get("wake") or
+            not (stage == 4 and not fault and not shallow_fault and 2 <= edges <= 11 and
+                 epoch == test["epoch"] and tries == returns == hlt == 32 and
+                 0 < peak <= 20000 and 0 < first < last < test["tick_begin"])):
+        return report
+    deep = test["residency"]
+    report.update(passed=True, core_c3_bp=deep["core_c3"]*10000//deep["tsc"],
+                  package_c3_bp=deep["package_c3"]*10000//deep["tsc"])
+    return report
+
+
 def load_result(text):
     try:text=expand_capture(text)
     except ValueError:text+="\ncpu-load: completed=NO reason=malformed-capture-format\n"
@@ -310,6 +338,553 @@ def load_result(text):
     return dict(completed=bool(valid),failure_reasons=failure,phases=phases if valid else [],
                 idle_prerequisites=idle_prerequisites(text) if valid else None,mwait=mwait_result(text),
                 scope='single-worker console workload; package power over covered subintervals, not whole-machine power')
+
+def air71_baseline_complete(result):
+    """Require covered package power and the seven Broadwell counters in every phase."""
+    return (result["completed"] and len(result["phases"]) == 3 and
+            all(p["power"] and p["idle_residency"] and p["idle_residency"]["supported"] == 127
+                for p in result["phases"]))
+
+
+@capture_input
+def air71_wake_result(text, cpu):
+    """Match cumulative IRQ counters to the same retained HLT checkpoints."""
+    if not cpu["baseline_complete"] or not all(p["idle_entry"] for p in cpu["phases"]):
+        return None
+    inventory = [s for s in text.splitlines() if s.startswith("cpu-inventory:")]
+    if inventory != ["cpu-inventory: v=1 valid=1 enabled_mask=15 disabled_slots=4 managed=1 mp_request=0 other_states=unknown"]:
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-wake:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(entries) <= 24:
+        return None
+    samples = []
+    previous = [0]*17
+    for i, (row, entry) in enumerate(zip(rows, entries)):
+        match = re.fullmatch(r'cpu-wake: i=([0-9]{1,2}) lines=([0-9]{1,20}(?:,[0-9]{1,20}){16})', row)
+        if not match or int(match[1]) != i:
+            return None
+        values = list(map(int, match[2].split(',')))
+        if any(v < old or v >= 2**64 for v, old in zip(values, previous)):
+            return None
+        # An IRQ may preempt idle before its return counter increments.
+        d = dict(item.split('=') for item in entry.split()[1:])
+        if not int(d["returns"]) <= sum(values) <= int(d["enters"]):
+            return None
+        samples.append((int(d["sample_us"]), values))
+        previous = values
+    phases = {}
+    for phase in cpu["phases"]:
+        audit = phase["idle_entry"]
+        if not audit or audit["firmware_changed"] or audit["initial_apic_id"] != 0:
+            return None
+        selected = [(t,v) for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) != audit["checkpoints"] or len(selected) < 2:
+            return None
+        start, first = selected[0]
+        end, last = selected[-1]
+        delta = [b-a for a,b in zip(first,last)]
+        phases[phase["name"]] = dict(covered_us=end-start, irq0_timer=delta[0],
+                                     other_irq_lines=delta[1:16], spurious=delta[16],
+                                     total=sum(delta))
+    return dict(enabled_apic_ids=[0,1,2,3], managed_cpu=0, other_states="unknown", phases=phases)
+
+
+@capture_input
+def air71_tick_result(text, cpu):
+    """Validate classifications against each independent IRQ0 checkpoint."""
+    if not cpu.get("wake"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-tick:")]
+    wakes = [s for s in text.splitlines() if s.startswith("cpu-wake:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(wakes) == len(entries) <= 24:
+        return None
+    keys = ("clear", "sleep_only", "other_due", "veto", "ready", "net", "io", "clear_long", "sleep_long")
+    previous = (0,)*len(keys)
+    last_timer = 0
+    samples = []
+    for i, (row, wake, entry) in enumerate(zip(rows, wakes, entries)):
+        m = re.fullmatch(r'cpu-tick: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){8})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        # Wake and entry formats were already verified by air71_wake_result.
+        timer = int(wake.split("lines=")[1].split(",")[0])
+        stamp = int(entry.split("sample_us=")[1].split()[0])
+        delta = [v-old for v,old in zip(counts, previous)]
+        if min(delta) < 0 or sum(delta[:4]) != timer-last_timer:
+            return None
+        if not max(delta[4:7]) <= delta[3] <= sum(delta[4:7]):
+            return None
+        if delta[7] > delta[0] or delta[8] > delta[1]:
+            return None
+        samples.append((stamp, counts))
+        previous, last_timer = counts, timer
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        phases[phase["name"]] = {key: b-a for key,a,b in zip(keys, selected[0], selected[-1])}
+    return dict(phases=phases, scope="Observed waits at HLT timer returns only. No ticks skipped.")
+
+
+@capture_input
+def air71_usb_result(text, cpu):
+    """Worker turns are independent of timer returns, including under load."""
+    if not cpu.get("ticks"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-usb:")]
+    ticks = [s for s in text.splitlines() if s.startswith("cpu-tick:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(ticks) == len(entries) <= 24:
+        return None
+    keys = ("due", "alone", "with_sleep", "passes", "quiet", "events", "transfers",
+            "hid", "pad", "storage", "hub", "submits", "hub_requests", "repeat_armed",
+            "repeat_due", "guarded")
+    previous = (0,)*len(keys)
+    last_other = last_veto = 0
+    samples = []
+    for i, (row, tick, entry) in enumerate(zip(rows, ticks, entries)):
+        m = re.fullmatch(r'cpu-usb: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){15})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        delta = [v-old for v,old in zip(counts, previous)]
+        if min(delta) < 0 or max(counts) >= 2**64:
+            return None
+        due, alone, shared, passes, quiet, events, transfers = delta[:7]
+        # Validated by air71_tick_result. USB can coincide with a veto.
+        other, veto = map(int, tick.split("counts=")[1].split(",")[2:4])
+        if not alone+shared <= due <= other-last_other + veto-last_veto or alone+shared > other-last_other:
+            return None
+        if not sum(delta[7:11]) <= transfers <= events or delta[14] > delta[13]:
+            return None
+        active = passes-quiet
+        if not max(delta[12], delta[15]) <= active <= events+sum(delta[11:]):
+            return None
+        if not active and (events or any(delta[11:])):
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), counts))
+        previous, last_other, last_veto = counts, other, veto
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        values = {key: b-a for key,a,b in zip(keys, selected[0], selected[-1])}
+        if not values["passes"]:
+            return None
+        phases[phase["name"]] = values
+    return dict(phases=phases, scope="CPU0 timer deadlines and completed worker passes, no causal pairing.")
+
+
+@capture_input
+def air71_hub_result(text, cpu):
+    """All internal hub status completions, including other event consumers."""
+    if not cpu.get("usb"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-hub:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(entries) <= 24:
+        return None
+    keys = ("requests", "slowed", "deferred", "replies", "changed", "connection",
+            "flagged", "errors", "timeouts")
+    previous = (0,)*len(keys)
+    seen = 0
+    ports = (0,0,0)
+    samples = []
+    for i, (row, entry) in enumerate(zip(rows, entries)):
+        m = re.fullmatch(r'cpu-hub: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){8}) '
+                         r'ports=([0-7]),([0-9]{1,10}(?:,[0-9]{1,10}){2})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        mask = int(m[3])
+        current = tuple(map(int, m[4].split(',')))
+        delta = [v-old for v,old in zip(counts, previous)]
+        if min(delta) < 0 or max(counts) >= 2**64 or max(current) >= 2**32 or seen & ~mask:
+            return None
+        requests, slowed, deferred, replies, changed, connection, flagged, errors, timeouts = delta
+        # At most one outstanding asynchronous status transaction per hub.
+        if slowed > requests or abs(requests-replies-errors) > 1 or abs(counts[0]-counts[3]-counts[7]) > 1:
+            return None
+        if connection > changed or changed+(mask^seen).bit_count() > replies or flagged > replies:
+            return None
+        if sum(a!=b for j,(a,b) in enumerate(zip(ports,current)) if seen & (1<<j)) > changed:
+            return None
+        if any(v and not mask & (1<<j) for j,v in enumerate(current)):
+            return None
+        if (slowed or deferred) and (mask!=7 or previous[4] or previous[7] or previous[8]):
+            return None
+        stamp = int(entry.split("sample_us=")[1].split()[0])
+        samples.append((stamp, counts))
+        previous, seen, ports = counts, mask, current
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [(t,v) for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        start, first = selected[0]
+        end, last = selected[-1]
+        if end <= start:
+            return None
+        values = {key: b-a for key,a,b in zip(keys, first, last)}
+        values["covered_us"] = end-start
+        phases[phase["name"]] = values
+    idle, recovery = phases["idle"], phases["recovery"]
+    # Five 100 Hz ticks per request. Allow endpoint rounding and clock skew.
+    lower_rate = (recovery["requests"] * idle["covered_us"] < idle["requests"] * recovery["covered_us"]
+                  and recovery["requests"] <= 1 + recovery["covered_us"] // 49000)
+    compared = (seen == 7 and lower_rate and
+                all(not phases[p][k] for p in ("idle","load") for k in ("slowed","deferred")) and
+                recovery["slowed"] == recovery["requests"] > 0 and recovery["deferred"] > 0 and
+                not previous[4] and not previous[7] and not previous[8])
+    return dict(phases=phases, totals=dict(zip(keys, previous)), seen=seen, last_status=ports,
+                comparison_complete=compared)
+
+
+@capture_input
+def air71_wait_result(text, cpu):
+    """Separate whole-workload sleep calls from sampled system-wide deadlines."""
+    if not cpu.get("hub") or not cpu.get("usb"):
+        return None
+    workload = [s for s in text.splitlines() if s.startswith("cpu-sleeps:")]
+    if len(workload) != 1:
+        return None
+    m = re.fullmatch(r'cpu-sleeps: v=1 idle_ticks=1 recovery_ticks=5 calls=([1-9][0-9]{0,4}),0,([1-9][0-9]{0,4})', workload[0])
+    if not m:
+        return None
+    idle_calls, recovery_calls = map(int, m.groups())
+    rows = [s for s in text.splitlines() if s.startswith("cpu-waits:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    usb = [s for s in text.splitlines() if s.startswith("cpu-usb:")]
+    if not 0 < len(rows) == len(entries) == len(usb) <= 24:
+        return None
+    keys = ("short_blocks", "short_due", "extended", "on_time", "late", "early")
+    previous = (0,)*len(keys)
+    samples = []
+    for i, (row, entry, worker) in enumerate(zip(rows, entries, usb)):
+        m = re.fullmatch(r'cpu-waits: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){5})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        if max(counts) >= 2**64 or any(a>b for a,b in zip(previous, counts)):
+            return None
+        quiet = int(worker.split("counts=")[1].split(",")[4])
+        if counts[1] > counts[0] or not 0 <= counts[2]-sum(counts[3:]) <= 1 or counts[2] > quiet:
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), counts))
+        previous = counts
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        phases[phase["name"]] = {k: b-a for k,a,b in zip(keys, selected[0], selected[-1])}
+    idle, recovery = phases["idle"], phases["recovery"]
+    compared = (cpu["hub"]["comparison_complete"] and idle_calls > recovery_calls and
+                idle["short_due"] > 0 and not idle["extended"] and not phases["load"]["extended"] and
+                recovery["extended"] > 0 and recovery["on_time"] > 0 and not previous[5])
+    return dict(phases=phases, idle_calls=idle_calls, recovery_calls=recovery_calls,
+                comparison_complete=compared)
+
+
+@capture_input
+def air71_forecast_result(text, cpu):
+    """Cross-check clear IRQ0 observations and non-overlapping forecasts."""
+    if not cpu.get("ticks"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-forecast:")]
+    ticks = [s for s in text.splitlines() if s.startswith("cpu-tick:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(ticks) == len(entries) <= 24:
+        return None
+    keys = ("gap1", "gap2", "gap3", "gap4", "gap5", "farther", "absent", "max_gap",
+            "issued", "matched", "interrupted", "busy", "changed", "late", "timed",
+            "error_sum_us", "max_early_us", "max_late_us", "over_1ms")
+    previous = (0,)*len(keys)
+    samples = []
+    for i, (row, tick, entry) in enumerate(zip(rows, ticks, entries)):
+        m = re.fullmatch(r'cpu-forecast: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){18})', row)
+        if not m or int(m[1]) != i:
+            return None
+        c = tuple(map(int, m[2].split(',')))
+        delta = [v-old for v,old in zip(c, previous)]
+        if min(delta) < 0 or max(c) >= 2**64:
+            return None
+        # Tick and entry records have passed the earlier wake and tick checks.
+        t = list(map(int, tick.split("counts=")[1].split(",")))
+        if sum(c[:7]) != t[0] or sum(c[3:7]) != t[7]:
+            return None
+        peak = max((j+1 for j,n in enumerate(c[:6]) if n), default=0)
+        if (c[7] < peak if c[5] else c[7] != peak):
+            return None
+        if delta[8] > sum(delta[:6]) or c[8]-sum(c[9:14]) not in (0,1):
+            return None
+        if delta[18] > delta[14] or delta[14] > delta[9] or delta[15] < 1001*delta[18]:
+            return None
+        if max(c[16:18]) > c[15] or delta[15] > delta[14]*max(c[16:18]):
+            return None
+        if bool(c[18]) != (max(c[16:18]) > 1000):
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), c))
+        previous = c
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        # Peaks are capture-wide high-water marks, never subtract them.
+        phases[phase["name"]] = {k:b-a for k,a,b in zip(keys, selected[0], selected[-1])
+                                 if not k.startswith("max_")}
+    totals = dict(zip(keys, previous))
+    totals["pending"] = previous[8]-sum(previous[9:14])
+    return dict(phases=phases, totals=totals,
+                timed_comparison=totals["timed"] > 0 and totals["timed"] == totals["matched"])
+
+
+@capture_input
+def air71_preidle_result(text, cpu):
+    """Check two-HLT predictions against the independent post-IRQ forecast."""
+    if not cpu.get("forecast"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-preidle:")]
+    forecasts = [s for s in text.splitlines() if s.startswith("cpu-forecast:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-idle-entry:")]
+    if not 0 < len(rows) == len(forecasts) == len(entries) <= 24:
+        return None
+    keys = ("issued", "clear", "reentered", "matched", "interrupted", "switched",
+            "busy", "changed", "wrong_tick", "timed", "span_error_us", "max_error_us",
+            "remaining_sum_us", "shortest_us", "longest_us", "under_20ms", "under_19ms")
+    previous = (0,)*len(keys)
+    samples = []
+    for i, (row, forecast, entry) in enumerate(zip(rows, forecasts, entries)):
+        m = re.fullmatch(r'cpu-preidle: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){16})', row)
+        if not m or int(m[1]) != i:
+            return None
+        c = tuple(map(int, m[2].split(',')))
+        delta = [v-old for v,old in zip(c, previous)]
+        if max(c) >= 2**64 or any(v<0 for k,v in enumerate(delta) if k!=13):
+            return None
+        # The forecast and entry rows have already passed their own checks.
+        f = list(map(int, forecast.split("counts=")[1].split(",")))
+        if not c[0] >= c[1] >= c[2] >= c[3] >= c[9] or c[1]>f[0] or c[3]>f[9]:
+            return None
+        if c[0]-sum(c[3:9]) not in (0,1) or delta[9]>delta[3]:
+            return None
+        if not delta[16] <= delta[15] <= delta[9]:
+            return None
+        if not c[11] <= c[10] or delta[10] > delta[9]*c[11]:
+            return None
+        if not c[9] and any(c[10:]):
+            return None
+        if c[9] and (not 0 < c[13] <= c[14] or (previous[9] and delta[13]>0)):
+            return None
+        if not c[13]*delta[9] <= delta[12] <= c[14]*delta[9]:
+            return None
+        if c[9] and (bool(c[15]) != (c[13]<20000) or bool(c[16]) != (c[13]<19000)):
+            return None
+        if not delta[9] and (delta[11] or delta[13] or delta[14]):
+            return None
+        samples.append((int(entry.split("sample_us=")[1].split()[0]), c))
+        previous = c
+    phases = {}
+    for phase in cpu["phases"]:
+        selected = [v for t,v in samples if phase["start_us"] <= t <= phase["end_us"]]
+        if len(selected) < 2:
+            return None
+        phases[phase["name"]] = {k:b-a for k,a,b in zip(keys, selected[0], selected[-1])
+                                 if k not in ("max_error_us", "shortest_us", "longest_us")}
+    totals = dict(zip(keys, previous))
+    totals["pending"] = previous[0]-sum(previous[3:9])
+    return dict(phases=phases, totals=totals,
+                timed_comparison=totals["timed"] > 0 and totals["timed"] == totals["matched"])
+
+
+def air71_program_result(text):
+    """Masked startup countdowns plus the periodic readback after capture."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-program:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-program: v=1 lead_us=200 budget_us=50 counts=([0-9]{1,20}(?:,[0-9]{1,20}){10})', rows[0])
+    if not m:
+        return None
+    v = tuple(map(int, m[1].split(',')))
+    period, refused, writes, expired, cost, peak, low, high, fault, periodic, running = v
+    if (max(v) >= 2**64 or period >= 2**32 or refused > 2 or not expired <= writes <= 8 or
+            fault > 9 or periodic > 1 or running > 1 or low > high or not peak <= cost <= peak*writes):
+        return None
+    passed = (period > 0 and refused == 2 and writes == expired == 8 and peak <= 50 and
+              50 <= low <= high <= 250 and fault == 0 and periodic == running == 1)
+    keys = ("period", "refused", "writes", "expired", "cost_sum_us", "cost_max_us",
+            "min_lead_us", "max_lead_us", "fault", "periodic", "running")
+    return dict(zip(keys, v), passed=passed)
+
+
+def air71_delivery_result(text, *, paired=False):
+    """Cross-check the live countdown against the masked calibration."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-delivery:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-delivery: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){10})', rows[0])
+    program = air71_program_result(text)
+    if not m or not program:
+        return None
+    v = tuple(map(int, m[1].split(',')))
+    count, budget, cost, delivered, elapsed, rearm, restored, subsequent, first, last, fault = v
+    if (max(v) >= 2**64 or count >= 2**32 or delivered > 1 or restored > 1 or
+            subsequent > 3 or fault > 9):
+        return None
+    budget_ok = 19000 <= budget <= 20000 if paired else 5000 <= budget <= 10000
+    passed = (program["passed"] and not fault and budget_ok and
+              0 < count == (budget-200)*program["period"]//10000 and cost <= 50 and
+              delivered == restored == 1 and 50 <= budget-elapsed <= 250 and rearm <= 50 and
+              subsequent == 3 and 9000 <= first <= 11000 and 9000 <= last <= 11000)
+    keys = ("count", "budget_us", "cost_us", "delivered", "elapsed_us", "rearm_us",
+            "restored", "subsequent", "first_period_us", "last_period_us", "fault")
+    return dict(zip(keys, v), passed=passed)
+
+
+def air71_halt_result(text, *, paired=False):
+    """A timer delivery alone cannot prove a guarded HLT wake."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-halt:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-halt: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){9})', rows[0])
+    delivery = air71_delivery_result(text, paired=paired)
+    if not m or not delivery:
+        return None
+    values = tuple(map(int, m[1].split(',')))
+    edges, gap, age, entered, vector, resume, returned, invalid, clean, fault = values
+    if (max(values) >= 2**64 or vector > 255 or fault > 6 or
+            max(entered, resume, invalid, clean) > 1):
+        return None
+    passed = (delivery["passed"] and not fault and not invalid and edges == 2 and
+              990000 <= gap <= 1010000 and age <= (25000 if paired else 15000) and vector == 32 and
+              entered == resume == clean == 1 and 0 <= returned-delivery["elapsed_us"] <= 500)
+    keys = ("rtc_edges", "gap_us", "age_us", "entered", "vector", "resume", "returned_us",
+            "invalid", "clean", "fault")
+    return dict(zip(keys, values), passed=passed)
+
+
+def air71_pair_result(text):
+    """Prove one physical sample advanced a full two-tick scheduler quantum."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-pair:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-pair: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){8})', rows[0])
+    halt = air71_halt_result(text, paired=True)
+    delivery = air71_delivery_result(text, paired=True)
+    if not m or not halt or not delivery:
+        return None
+    values = tuple(map(int, m[1].split(',')))
+    start, target, credit, aligned, wake, samples, preemptions, expired, follow = values
+    if max(values) >= 2**64 or max(credit, expired) > 1:
+        return None
+    passed = (halt["passed"] and start > 0 and target == wake == start+2 and
+              credit == samples == preemptions == expired == 1 and follow == target+3 and
+              0 <= aligned-delivery["budget_us"] <= 50 and
+              aligned+delivery["rearm_us"] <= halt["returned_us"])
+    keys = ("start", "target", "credit", "aligned_us", "wake", "samples", "preemptions",
+            "expired", "follow")
+    return dict(zip(keys, values), passed=passed)
+
+
+def air71_repeat_result(text, cpu):
+    """Compare bracketed recovery windows using physical IRQ and RAPL deltas."""
+    rows = [s for s in text.splitlines() if s.startswith("cpu-repeat:")]
+    windows = [s for s in text.splitlines() if s.startswith("cpu-window:")]
+    if len(rows) != 1:
+        return None
+    m = re.fullmatch(r'cpu-repeat: v=1 counts=([0-9]{1,20}(?:,[0-9]{1,20}){9})', rows[0])
+    if not m:
+        return None
+    values = tuple(map(int, m[1].split(',')))
+    n, tries, skips, expired, edges, arm, rearm, lag, clean, fault = values
+    if (max(values) >= 2**64 or n != len(windows) or n > 5 or clean > 1 or fault > 9 or
+            not expired <= skips <= tries <= 512):
+        return None
+    keys = ("points", "attempts", "skips", "expired", "rtc_edges", "max_arm_us",
+            "max_rearm_us", "max_lag_us", "clean", "fault")
+    report = dict(zip(keys, values), passed=False, windows=[])
+    points = []
+    for i, line in enumerate(windows):
+        match = re.fullmatch(r'cpu-window: i=([0-4]) counts=([0-9]{1,20}(?:,[0-9]{1,20}){8})', line)
+        if not match or int(match[1]) != i:
+            return None
+        point = tuple(map(int, match[2].split(',')))
+        if max(point) >= 2**64 or point[1] >= 2**32:
+            return None
+        points.append(point)
+    if n != 5:
+        return report
+    recovery = [p for p in cpu.get("phases", []) if p["name"] == "recovery"]
+    if (len(recovery) != 1 or not recovery[0]["power"] or
+            not recovery[0]["start_us"] <= points[0][0] < points[-1][0] <= recovery[0]["end_us"]):
+        return report
+    valid = (not fault and clean and 0 < tries == skips == expired and
+             max(arm, rearm, lag) <= 50 and points[-1][8] <= edges and
+             points[0][6:8] == (0, 0) and points[-1][6:8] == (skips, expired))
+    for mode, a, b in zip(("periodic", "paired", "paired", "periodic"), points, points[1:]):
+        us, energy, ticks, irq, wakes, timer, saved, due, rtc = (y-x for x,y in zip(a,b))
+        energy %= 2**32
+        if (not 4500000 <= us <= 7500000 or not 0 < timer <= min(irq, wakes) or
+                not 4 <= rtc <= 8 or not 0 < energy < 2**24 or
+                abs(ticks*10000-us) > 30000 or not 0 <= saved <= irq):
+            return report
+        valid &= (irq+saved == ticks and saved == due and
+                  (saved > 0 if mode == "paired" else saved == 0))
+        report["windows"].append(dict(mode=mode, us=us, energy=energy, ticks=ticks,
+                                      irq=irq, wakes=wakes, timer=timer, saved=saved, rtc=rtc))
+    for mode in ("periodic", "paired"):
+        group = [w for w in report["windows"] if w["mode"] == mode]
+        us = sum(w["us"] for w in group)
+        # phase_power already requires a 2^-14 joule package energy unit.
+        report[mode] = dict(covered_us=us,
+            package_mw=round(sum(w["energy"] for w in group)*10**9/(16384*us)),
+            irq_hz=round(sum(w["irq"] for w in group)*10**6/us, 3),
+            wakes_hz=round(sum(w["wakes"] for w in group)*10**6/us, 3))
+    report["passed"] = bool(valid and cpu.get("pair") and cpu["pair"]["passed"])
+    return report
+
+
+@capture_input
+def air71_plan_result(text, cpu):
+    """Keep hardware programming evidence separate from pre-idle projections."""
+    program = air71_program_result(text)
+    if not program or not cpu.get("preidle"):
+        return None
+    rows = [s for s in text.splitlines() if s.startswith("cpu-plan:")]
+    entries = [s for s in text.splitlines() if s.startswith("cpu-preidle:")]
+    if not 0 < len(rows) == len(entries) <= 24:
+        return None
+    previous = (0,)*6
+    last_timed = 0
+    for i, (row, entry) in enumerate(zip(rows, entries)):
+        m = re.fullmatch(r'cpu-plan: v=1 i=([0-9]{1,2}) counts=([0-9]{1,20}(?:,[0-9]{1,20}){5})', row)
+        if not m or int(m[1]) != i:
+            return None
+        counts = tuple(map(int, m[2].split(',')))
+        admitted, fallback, checked, unsafe, low, high = counts
+        if max(counts) >= 2**64 or any(a<b for j,(a,b) in enumerate(zip(counts,previous)) if j!=4):
+            return None
+        p = list(map(int, entry.split("counts=")[1].split(",")))
+        if admitted+fallback != p[0] or not unsafe <= checked <= min(admitted,p[9]) or p[9]-checked > fallback:
+            return None
+        checks = checked-previous[2]
+        if unsafe-previous[3] > checks or checks > p[9]-last_timed:
+            return None
+        if (checked==unsafe and (low or high)) or (checked>unsafe and not 0<low<=high):
+            return None
+        if (previous[4] and low>previous[4]) or (not checks and counts[4:]!=previous[4:]):
+            return None
+        previous, last_timed = counts, p[9]
+    keys = ("admitted", "fallback", "checked", "unsafe", "min_margin_us", "max_margin_us")
+    return dict(program=program, projected=dict(zip(keys, previous)),
+                passed=program["passed"] and checked>0 and not unsafe and not fallback)
+
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)

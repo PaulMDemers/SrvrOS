@@ -136,11 +136,11 @@ class ServiceTests(unittest.TestCase):
                                 dict(config_version=service.EFI_DESKTOP_PROFILE.replace("paced-", ""))):
                         with patch.dict(data, bad), self.assertRaises(ValueError):
                             receive()
-            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3)):
+            for profile, version in ((service.EFI_WAKE_PROFILE, 1), (service.EFI_RING_PROFILE, 3), (service.EFI_VCS1_PROFILE, 4), (service.EFI_VCS1_C3_PROFILE, 5), (service.EFI_RC6_IDLE_PROFILE, 6), (service.EFI_VCS1_RTC_PROFILE, 7), (service.EFI_VCS1_DEPTH_PROFILE, 8), (service.EFI_VCS1_C7S_PROFILE, 9), (service.EFI_VCS1_PCH_PROFILE, 10)):
                 with self.subTest(profile=profile), patch.dict(data, config_version=profile):
                     with self.assertRaises(ValueError):
                         receive()
-                    for wrong in {1, 2, 3} - {version}:
+                    for wrong in {1, 2, 3, 4, 5} - {version}:
                         with patch.dict(data, wake_census_version=wrong), self.assertRaises(ValueError):
                             receive()
                     with patch.dict(data, wake_census_version=version):
@@ -148,6 +148,15 @@ class ServiceTests(unittest.TestCase):
             with patch.dict(data, config_version=service.EFI_PROFILE, wake_census_version=1):
                 with self.assertRaises(ValueError):
                     receive()
+
+    def test_cpu_profile_is_read_only(self):
+        config = service.boot.limine_config(self.new, service.CPU_PROFILE)
+        tokens = config.split("cmdline: ")[1].splitlines()[0].split()
+        self.assertIn("srvros.capture=cpu-load", tokens)
+        self.assertIn("srvros.power=read-only", tokens)
+        self.assertIn("srvros.sensors=cpu", tokens)
+        self.assertIn("srvros.smc=read-only", tokens)
+        self.assertFalse(any(t.startswith(("srvros.idle=", "srvros.ap=")) for t in tokens))
 
     def test_power_preflight_is_exact(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(service.boot, 'verify') as verify:
@@ -165,7 +174,42 @@ class ServiceTests(unittest.TestCase):
             check(service.AC_PROFILE)
             check(service.MONITOR_PROFILE)
             check(service.HOME_AC_PROFILE)
-            self.assertEqual(verify.call_count,6)
+            check(service.CPU_PROFILE)
+            check(service.MWAIT_PROFILE)
+            check(service.AP_OWNER_PROFILE)
+            check(service.AP_TIMER_PROFILE)
+            check(service.AP_ALLIDLE_PROFILE)
+            check(service.AP_CYCLES_PROFILE)
+            check(service.AP_SINGLE_PROFILE)
+            check(service.AP_C3_PROFILE)
+            check(service.AP_PACKAGE_PROFILE)
+            check(service.AP_PLATFORM_PROFILE)
+            self.assertEqual(verify.call_count,16)
+            for wrong in (service.CPU_PROFILE.replace("6ada85bb", "12345678"),
+                          service.CPU_PROFILE + "-auto-return",
+                          service.CPU_PROFILE.replace("v35", "v1-mwait"),
+                          service.AP_ALLIDLE_PROFILE.removesuffix("-auto-return"),
+                          service.AP_CYCLES_PROFILE.removesuffix("-auto-return"),
+                          service.AP_SINGLE_PROFILE.removesuffix("-auto-return"),
+                          service.AP_ALLIDLE_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_CYCLES_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_SINGLE_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_TIMER_PROFILE.removesuffix("-auto-return"),
+                          service.AP_TIMER_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_OWNER_PROFILE.removesuffix("-auto-return"),
+                          service.AP_OWNER_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_OWNER_PROFILE.replace("ap-owner","ap-c3"),
+                          service.AP_OWNER_PROFILE.replace("ap-owner","ap-package"),
+                          service.MWAIT_PROFILE+"-auto-return",
+                          service.MWAIT_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_C3_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_PACKAGE_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_PACKAGE_PROFILE+"-auto-return",
+                          service.AP_PLATFORM_PROFILE.replace("6ada85bb","12345678"),
+                          service.AP_PLATFORM_PROFILE+"-auto-return",
+                          service.AP_PLATFORM_PROFILE.replace("ap-platform","ap-platform-write")):
+                with self.assertRaises(ValueError):
+                    check(wrong)
             for wrong in (service.HOME_AC_PROFILE.replace('6ada85bb','12345678'),
                           service.HOME_AC_PROFILE.removesuffix('-auto-return'),
                           service.HOME_AC_PROFILE.replace('home-ac','home-work')):

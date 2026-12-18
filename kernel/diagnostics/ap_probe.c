@@ -25,6 +25,16 @@ struct slot {
     uint64_t stack_top;
     uint64_t c3_mode, armed, done, deep_count, early, tsc_delta, c3_delta;
     uint64_t config_before, config_after, c3_cap;
+#ifdef SRVROS_AIR71_DEPTH
+    uint64_t c6_delta, hint;
+#ifdef SRVROS_AIR71_C7S
+    uint64_t c7_delta;
+    uint64_t wake_command,wait_start,wait_end,last_ack;
+#endif
+#endif
+#ifdef SRVROS_AIR71_C3
+    uint64_t begin_tsc, end_tsc, wake_command;
+#endif
     _Alignas(16) uint64_t gdt[5];
     struct tss tss;
     _Alignas(16) struct gate idt[256];
@@ -36,6 +46,22 @@ _Static_assert(offsetof(struct slot,ack)==64 && offsetof(struct slot,gdtr)==128 
 _Static_assert(offsetof(struct slot,c3_mode)==168 && offsetof(struct slot,armed)==176 &&
                offsetof(struct slot,config_after)==232 && offsetof(struct slot,c3_cap)==240,"C3 assembly layout");
 _Static_assert(sizeof(struct tss)==104,"x86 TSS layout");
+#ifdef SRVROS_AIR71_DEPTH
+_Static_assert(offsetof(struct slot,c6_delta)==248 && offsetof(struct slot,hint)==256,"depth assembly layout");
+#ifdef SRVROS_AIR71_C7S
+_Static_assert(offsetof(struct slot,c7_delta)==264 && offsetof(struct slot,wake_command)==272 &&
+               offsetof(struct slot,wait_start)==280 && offsetof(struct slot,wait_end)==288 &&
+               offsetof(struct slot,last_ack)==296,"C7 assembly layout");
+#endif
+static unsigned depth_hint(unsigned seq) {
+    if(seq<9 || seq>24)return 0x10;
+#ifdef SRVROS_AIR71_C7S
+    return 0x32;
+#else
+    return 0x20;
+#endif
+}
+#endif
 static struct slot slots[AP_MAX];
 static bool used, owner_pending, final_pass;
 static unsigned count, coord_mode, coord_rounds, coord_fault;
@@ -56,6 +82,45 @@ static struct coord_row coord_rows[AP_PROBE_ROUNDS];
 static uint64_t read64(unsigned reg) {
     unsigned a,d;__asm__ volatile("rdmsr":"=a"(a),"=d"(d):"c"(reg));return a|((uint64_t)d<<32);
 }
+#ifdef SRVROS_AIR71_C3
+_Static_assert(offsetof(struct slot,begin_tsc)==248 && offsetof(struct slot,end_tsc)==256 &&
+               offsetof(struct slot,wake_command)==264,"Air7,1 wake trace layout");
+/* BSP-only scratch, retained on rejection. This wider bracket covers even
+ * a peer returning before the scheduler can start its own MWAIT bracket. */
+static struct {
+    uint64_t seq, begin, core, package, release, released, end;
+    bool finish;
+} attempt;
+static void trace_begin(uint64_t seq) {
+    attempt.seq=seq;
+    attempt.finish=false;
+    attempt.release=attempt.released=attempt.end=0;
+    if(coord_mode==1) {
+        attempt.begin=read64(0x10);
+        attempt.core=read64(0x3fc);
+        attempt.package=read64(0x3f8);
+    }
+}
+static uint64_t trace_clock(void) {
+    unsigned a,d;
+    __asm__ volatile("lfence; rdtsc; lfence":"=a"(a),"=d"(d)::"memory");
+    return a|((uint64_t)d<<32);
+}
+static void trace_release(bool finish) {
+    if(!attempt.seq || attempt.release)return;
+    attempt.finish=finish;
+    if(coord_mode==1)attempt.release=trace_clock();
+}
+static void trace_released(void) {
+    if(coord_mode!=1 || !attempt.release || attempt.end)return;
+    __asm__ volatile("mfence":::"memory");
+    attempt.released=trace_clock();
+    uint64_t core=read64(0x3fc),package=read64(0x3f8);
+    attempt.end=read64(0x10);
+    attempt.core=core>=attempt.core?core-attempt.core:UINT64_MAX;
+    attempt.package=package>=attempt.package?package-attempt.package:UINT64_MAX;
+}
+#endif
 /* Optional package audit: PCI snapshots run outside the measured masked rounds.
  * Counter brackets include only fixed MSR reads; no policy writes or new waits. */
 static bool package_requested,platform_requested;
@@ -68,10 +133,15 @@ static uint32_t package_bdf[PCI_MAX_DEVICES];
 static uint32_t config_read(void *arg,unsigned offset) {
     return pci_read_config32(arg,(uint8_t)offset);
 }
+#ifdef SRVROS_AIR71_PLATFORM
+#include "air71_platform.inc"
+#endif
 static void package_snapshot(unsigned phase) {
     if(!package_requested || coord_mode!=1)return;
     package_snap_us[phase]=timer_monotonic_us();
+#ifndef SRVROS_AIR71_PLATFORM
     if(platform_requested)platform_audit_snapshot(phase);
+#endif
     package_irtl[phase]=read64(0x60a);
     uint64_t n=pci_device_count();
     if(!phase) {if(!n || n>PCI_MAX_DEVICES){package_fault=1;return;}pci_count=n;}
@@ -87,6 +157,9 @@ static void package_snapshot(unsigned phase) {
            v->class_code!=((uint32_t)dev->class_code<<16|(uint32_t)dev->subclass<<8|dev->prog_if) ||
            (phase && (v->id!=package_pci[0][i].id || v->class_code!=package_pci[0][i].class_code)))package_fault=1;
     }
+#ifdef SRVROS_AIR71_PLATFORM
+    if(platform_requested && !package_fault)air71_platform_snapshot(phase);
+#endif
 }
 static bool package_report(void) {
     if(!package_requested)return true;
@@ -154,10 +227,73 @@ static bool wait_value(struct slot *s,bool state,uint64_t value,uint64_t *maximu
     if(flags&(1ull<<9))__asm__ volatile("sti":::"memory");
     return ok;
 }
+#ifdef SRVROS_AIR71_AP_TIMER
+static void checkpoint(const char *label) {
+    console_printf("ap-step: %s\n",label);
+    console_sync();
+}
+#include "air71_private_timer.inc"
+#ifdef SRVROS_AIR71_ALLIDLE
+#include "air71_allidle.inc"
+#elif defined(SRVROS_AIR71_SINGLE)
+#include "air71_single.inc"
+#endif
+static bool timer_pass, timer_clean=true;
+static unsigned deliveries;
+static void exercise_timer(void) {
+    checkpoint("40 Checking and calibrating local timer");
+    bool ok=read64(0x1b)==0xfee00900 && jt_prove();
+    if(ok) {
+        deliveries=1;
+        checkpoint("60 First interrupt received, checking 32 more");
+        while(deliveries<33 && (ok=jt_poll()))deliveries++;
+    }
+    unsigned expected=33;
+#ifdef SRVROS_AIR71_ALLIDLE
+    expected=65;
+#ifdef SRVROS_AIR71_RC6_IDLE
+    if(ok)ok=rc6_bind();
+#endif
+    if(ok)ok=allidle_run(&deliveries);
+    backstop.clean=rtc_release();
+    ok=ok && backstop.clean;
+#ifdef SRVROS_AIR71_RC6_IDLE
+    rc6_release();
+    ok=ok && rc6_clean;
+#elif defined(SRVROS_AIR71_VCS1_RTC)
+    rc6_report();
+#endif
+    allidle_report();
+#elif defined(SRVROS_AIR71_CYCLES)
+    expected=65;
+    if(ok)ok=core_cycles(&deliveries);
+#elif defined(SRVROS_AIR71_SINGLE)
+    expected=34;
+    if(ok && (ok=single_wake()))deliveries++;
+#endif
+    checkpoint("70 Restoring local timer");
+    timer_clean=jt_restore();
+#ifdef SRVROS_AIR71_ALLIDLE
+    timer_clean=timer_clean && backstop.clean;
+#ifdef SRVROS_AIR71_RC6_IDLE
+    timer_clean=timer_clean && rc6_clean;
+#endif
+#endif
+    timer_pass=ok && timer_clean && deliveries==expected && joint_irqs==expected;
+    console_printf("ap-timer: v=1 mode=%s period=%u delivered=%u irqs=%u restored=%u pass=%u\n",
+        admission.vm?"vm":"native",(uint64_t)jt.period,(uint64_t)deliveries,joint_irqs,
+        (uint64_t)timer_clean,(uint64_t)timer_pass);
+}
+#endif
+
 bool ap_probe_run(const char *cmdline) {
     if(used || !timer_reference_ready()) { console_write("ap-owner: v=1 admitted=0 reason=lifetime-clock\n");return false; }
     used=true;
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    bool requested=token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1");
+#else
     bool requested=token(cmdline,"srvros.ap=c3-test");
+#endif
     package_requested=requested && token(cmdline,"srvros.ap-package=read-only");
     platform_requested=package_requested && token(cmdline,"srvros.ap-platform=read-only");
     unsigned a,b,c,d;cpuid(0,&a,&b,&c,&d);
@@ -176,7 +312,81 @@ bool ap_probe_run(const char *cmdline) {
         mask|=1ull<<p->lapic_id;
     }
     valid=valid && (mask&(1ull<<bsp));
+#if defined(SRVROS_AIR71_AP_OWNER) || defined(SRVROS_AIR71_C3)
+#ifdef SRVROS_AIR71_C3
+#ifdef SRVROS_AIR71_PLATFORM
+    valid=valid && platform_requested;
+#elif defined(SRVROS_AIR71_PACKAGE)
+    valid=valid && package_requested && !platform_requested;
+#else
+    valid=valid && !package_requested;
+#endif
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    valid=valid && requested && !vm && token(cmdline,"srvros.capture=intel-display") &&
+          token(cmdline,"srvros.workspace-volume=6ada85bb");
+#else
+    valid=valid && requested &&
+          token(cmdline,"srvros.capture=cpu-load") && token(cmdline,"srvros.idle=mwait-c3-test") &&
+          token(cmdline,"srvros.workspace-volume=6ada85bb") && token(cmdline,"srvros.power=read-only");
+#endif
+#else
+    /* This image only owns APs for the short mailbox test. Reject any
+     * coordinated run before publishing even the first goto_address. */
+#if defined(SRVROS_AIR71_RC6_IDLE) || defined(SRVROS_AIR71_VCS1_RTC)
+    valid=valid && !requested && !vm && token(cmdline,"srvros.capture=intel-display") &&
+#else
+    valid=valid && !requested && token(cmdline,"srvros.capture=ap-ownership") &&
+#endif
+          token(cmdline,"srvros.workspace-volume=6ada85bb") &&
+          token(cmdline,"srvros.capture-failure=reboot");
+#endif
+    if(!vm) {
+        valid=valid && intel && signature==0x306d4 && monitor && bsp==0 &&
+              r->cpu_count==4 && mask==15 && maxleaf>=0xb &&
+              c==3 && d==0x11142120; /* CPUID.5 above */
+        if(valid) {
+            cpuid(0xb,&a,&b,&c,&d);
+            valid=a==1 && b==2 && c==0x100 && d==0;
+            __asm__ volatile("cpuid":"=a"(a),"=b"(b),"=c"(c),"=d"(d):"a"(0xb),"c"(1));
+            valid=valid && a==4 && b==4 && c==0x201 && d==0;
+        }
+    }
+#else
     if(!vm)valid=valid && intel && signature==0x40651 && monitor && bsp==0 && r->cpu_count==4 && mask==15;
+#endif
+#ifdef SRVROS_AIR71_AP_TIMER
+    valid=valid && r->cpu_count==4 && mask==15 && !bsp;
+#ifdef SRVROS_AIR71_ALLIDLE
+    simulate_lost_rtc=vm && token(cmdline,"srvros.ap-inject=rtc-missing");
+#ifdef SRVROS_AIR71_PCH
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_C7S)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_DEPTH)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_VCS1_RTC)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#elif defined(SRVROS_AIR71_RC6_IDLE)
+    valid=valid && token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1") &&
+          !token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#else
+    valid=valid && token(cmdline,"srvros.ap-timer=allidle-v1") &&
+#endif
+          !token(cmdline,"srvros.ap-timer=poll-v1") && !token(cmdline,"srvros.ap-timer=single-v1") &&
+          !token(cmdline,"srvros.ap-timer=cycles-v1");
+#elif defined(SRVROS_AIR71_CYCLES)
+    valid=valid && token(cmdline,"srvros.ap-timer=cycles-v1") &&
+          !token(cmdline,"srvros.ap-timer=poll-v1") && !token(cmdline,"srvros.ap-timer=single-v1");
+#elif defined(SRVROS_AIR71_SINGLE)
+    valid=valid && token(cmdline,"srvros.ap-timer=single-v1") && !token(cmdline,"srvros.ap-timer=poll-v1");
+#else
+    valid=valid && token(cmdline,"srvros.ap-timer=poll-v1");
+#endif
+#endif
     if(!valid) {console_write("ap-owner: v=1 admitted=0 reason=identity-topology\n");return false;}
     bool simulation=vm && requested && token(cmdline,"srvros.ap-protocol=simulate");
     if(requested) {
@@ -186,14 +396,24 @@ bool ap_probe_run(const char *cmdline) {
             cpuid(6,&a,&b,&c,&d);gated=gated && (a&(1u<<2));
             cpuid(0x80000000,&a,&b,&c,&d);gated=gated && a>=0x80000007;
             cpuid(0x80000007,&a,&b,&c,&d);gated=gated && (d&(1u<<8));
+#ifdef SRVROS_AIR71_JOINT_IDLE
+            gated=gated && read64(0x1b)==0xfee00900; /* Private timer proven before first wait. */
+#else
             gated=gated && timer_idle_wakeup_ready();
+#endif
             if(gated) {coord_config=read64(0xe2);gated=(coord_config&15)>=2 && (coord_config&15)<=8;}
         }
+#ifdef SRVROS_AIR71_C3
+        if(!vm)gated=gated && coord_config==0x408 && (read64(0x1b)&0xd00)==0x900 &&
+                      (read64(0x1a0)&(1ull<<18));
+#endif
         if(!gated || count || r->cpu_count!=4 || mask!=15) {
             console_write("ap-c3: v=1 admitted=0 reason=native-gates\n");return false;
         }
         coord_mode=simulation?2:1;
+#ifndef SRVROS_AIR71_JOINT_IDLE
         package_snapshot(0);
+#endif
     }
     unsigned inject=vm && token(cmdline,"srvros.ap-inject=missing")?1:vm && token(cmdline,"srvros.ap-inject=fault")?2:0;
     admission.vm=vm;admission.monitor=monitor;
@@ -205,16 +425,29 @@ bool ap_probe_run(const char *cmdline) {
         if(token(cmdline,"srvros.ap-inject=c3-fault"))inject=5;
     }
     for(uint64_t i=0;i<r->cpu_count;i++) if(r->cpus[i]->lapic_id!=bsp) {
-        info[count]=r->cpus[i];prepare(&slots[count],monitor,count==0?inject:0);slots[count].c3_mode=coord_mode;count++;
+        info[count]=r->cpus[i];prepare(&slots[count],monitor,count==0?inject:0);slots[count].c3_mode=coord_mode;
+#ifdef SRVROS_AIR71_ALLIDLE
+        slots[count].c3_mode=vm?2:1;
+#elif defined(SRVROS_AIR71_CYCLES)
+        if(info[count]->lapic_id==1)slots[count].c3_mode=vm?2:1;
+#endif
+        count++;
     }
     bool ok=true;owner_pending=true;
     for(unsigned i=0;i<count;i++) {
         info[i]->extra_argument=(uint64_t)&slots[i];
     }
     for(unsigned i=0;i<count;i++) {
+#ifdef SRVROS_AIR71_AP_TIMER
+        console_printf("ap-step: %u Starting processor APIC %u\n",(uint64_t)(21+i),(uint64_t)info[i]->lapic_id);
+        console_sync();
+#endif
         bool ready=wait_value(&slots[i],true,1,&startup[i],info[i],false);
         ok=ok && ready && get(&slots[i].apic)==info[i]->lapic_id && get(&slots[i].signature)==signature;
     }
+#ifdef SRVROS_AIR71_AP_TIMER
+    if(ok)checkpoint("30 All processors ready, checking mailboxes");
+#endif
     for(uint64_t seq=1;seq<=AP_PROBE_ROUNDS && ok;seq++) {
         /* Give APs time to arm MONITOR. This is not counted as wake latency. */
         if(!timer_delay_us(1000)){ok=false;break;}
@@ -223,6 +456,10 @@ bool ap_probe_run(const char *cmdline) {
             rounds[i]++;
         }
     }
+#ifdef SRVROS_AIR71_AP_TIMER
+    if(ok)exercise_timer();
+    checkpoint("80 Retiring secondary processors");
+#endif
     if(coord_mode && ok) {
         for(unsigned i=0;i<count;i++) if(coord_mode==1 && !get(&slots[i].c3_cap))ok=false;
         if(ok && simulation) {
@@ -237,14 +474,24 @@ bool ap_probe_run(const char *cmdline) {
         if(ok)return true;
     }
     if(coord_mode)ap_c3_cancel();
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    return false; /* Caller always drains published slots. */
+#else
     bool retired=ap_c3_stop();return ok && retired;
+#endif
 }
 
 static bool coord_fail(unsigned code) {
     if(!coord_fault)coord_fault=code;
     /* Unconditional store breaks any AP monitored wait, even after a deadline.
      * No subsequent wait/free in this IRQ-masked failure cleanup. */
+#ifdef SRVROS_AIR71_C3
+    if(!attempt.finish)trace_release(false);
+#endif
     for(unsigned i=0;i<count;i++)put(&slots[i].command,AP_PROBE_STOP);
+#ifdef SRVROS_AIR71_C3
+    trace_released();
+#endif
     return false;
 }
 void ap_c3_cancel(void) { (void)coord_fail(1); }
@@ -255,6 +502,9 @@ static bool within(uint64_t start) {
 bool ap_c3_prepare(uint64_t epoch,uint64_t seq,uint64_t start) {
     if(!ap_c3_active() || !epoch || seq!=coord_rounds+1 || (coord_epoch && coord_epoch!=epoch))return coord_fail(2);
     coord_epoch=epoch;
+#ifdef SRVROS_AIR71_C3
+    trace_begin(seq);
+#endif
     for(unsigned i=0;i<count;i++)put(&slots[i].command,256+seq);
     for(unsigned spin=0;spin<1000000;spin++) {
         if(!within(start))return coord_fail(3);
@@ -275,7 +525,16 @@ bool ap_c3_prepare(uint64_t epoch,uint64_t seq,uint64_t start) {
 }
 bool ap_c3_finish(uint64_t seq,uint64_t start,uint64_t tsc,uint64_t core,uint64_t package,bool waited) {
     /* Always release peers before checking BSP data/deadline. */
+#ifdef SRVROS_AIR71_C3
+    trace_release(true);
+#endif
+#ifdef SRVROS_AIR71_C7S
+    if(seq && seq<=AP_PROBE_ROUNDS)release_tsc[seq-1]=air_mwait_tsc();
+#endif
     for(unsigned i=0;i<count;i++)put(&slots[i].command,512+seq);
+#ifdef SRVROS_AIR71_C3
+    trace_released();
+#endif
     if(package_requested && coord_mode==1 && seq==coord_rounds+1 && seq<=AP_PROBE_ROUNDS) {
         uint64_t c1=read64(0x60d),t1=read64(0x10);
         if(!package_counter_delta(package_t0,package_c0,c1,t1,&package_dt[seq-1],&package_dc[seq-1])) {
@@ -301,6 +560,13 @@ bool ap_c3_finish(uint64_t seq,uint64_t start,uint64_t tsc,uint64_t core,uint64_
                 if(get(&s->deep_count)!=seq || (coord_mode==1 &&
                    (!row->peer_tsc[i] || row->peer_core[i]>row->peer_tsc[i] ||
                     get(&s->config_before)!=coord_config || get(&s->config_after)!=coord_config)))return coord_fail(8);
+#ifdef SRVROS_AIR71_DEPTH
+                if(get(&s->hint)!=depth_hint(seq) ||
+                   get(&s->c6_delta)>row->peer_tsc[i]-row->peer_core[i])return coord_fail(9);
+#ifdef SRVROS_AIR71_C7S
+                if(get(&s->c7_delta)>row->peer_tsc[i]-row->peer_core[i]-get(&s->c6_delta))return coord_fail(10);
+#endif
+#endif
             }
             uint64_t end=timer_monotonic_us();
             if(end<start || end-start>AP_PROBE_LIMIT_US)return coord_fail(3);
@@ -327,6 +593,24 @@ bool ap_c3_stop(void) {
             coord_mode==1?"native":"vm-simulation",coord_epoch,(uint64_t)coord_rounds,(uint64_t)coord_fault,coord_config,ok?"yes":"NO");
         for(unsigned i=0;i<count;i++) console_printf("ap-c3-peer: id=%u mode=%u armed=%u done=%u attempts=%u early=%u config=%u,%u\n",
             (uint64_t)info[i]->lapic_id,slots[i].c3_mode,get(&slots[i].armed),get(&slots[i].done),get(&slots[i].deep_count),get(&slots[i].early),get(&slots[i].config_before),get(&slots[i].config_after));
+#ifdef SRVROS_AIR71_C3
+        if(attempt.seq) {
+            console_printf("air71-c3-last: v=1 seq=%u finish=%u begin=%u release=%u released=%u end=%u core=%u package=%u\n",
+                attempt.seq,(uint64_t)attempt.finish,attempt.begin,attempt.release,attempt.released,
+                attempt.end,attempt.core,attempt.package);
+            for(unsigned i=0;i<count;i++) {
+                struct slot *s=&slots[i];
+                /* Never reuse deltas from an earlier round. Read only after
+                 * terminal retirement and the matching done publication. */
+                bool valid=get(&s->state)==2 && !get(&s->fault) && get(&s->done)==attempt.seq &&
+                           get(&s->deep_count)==attempt.seq && get(&s->armed)==attempt.seq;
+                console_printf("air71-c3-wake: seq=%u id=%u done=%u begin=%u end=%u core=%u command=%u\n",
+                    attempt.seq,(uint64_t)info[i]->lapic_id,(uint64_t)valid,
+                    valid?get(&s->begin_tsc):0,valid?get(&s->end_tsc):0,
+                    valid?get(&s->c3_delta):0,valid?get(&s->wake_command):0);
+            }
+        }
+#endif
         for(unsigned n=0;n<coord_rounds;n++) {
             const struct coord_row *v=&coord_rows[n];
             console_printf("ap-c3-round: seq=%u us=%u tsc=%u core=%u package=%u p0=%u,%u,%u p1=%u,%u,%u p2=%u,%u,%u\n",
@@ -338,8 +622,71 @@ bool ap_c3_stop(void) {
     }
     bool audited=package_report();
     if(platform_requested) {
+#ifdef SRVROS_AIR71_PLATFORM
+        if(coord_mode==1)audited=air71_platform_report() && audited;
+#else
         if(coord_mode==1)audited=platform_audit_report() && audited;
+#endif
         else console_write("ap-platform: v=1 unavailable=vm policy_writes=0\n");
     }
     owner_pending=false;final_pass=ok && audited;return final_pass;
 }
+
+#ifdef SRVROS_AIR71_JOINT_IDLE
+#include "air71_joint_idle.inc"
+#endif
+
+#ifdef SRVROS_AIR71_AP_TIMER
+#ifdef SRVROS_AIR71_C7S
+/* Called only after timer restoration and confirmed retirement. The post
+ * scan observes handback state, never the instant of the wake itself. */
+static void wake_report(void) {
+    extern bool intel_early_clients_ready(void);
+    extern bool intel_vcs1_rolled_back(void);
+    struct latency_point post={0};
+    bool safe=failed_round && !admission.vm && count==3 && latency_count &&
+              intel_early_clients_ready() && intel_vcs1_rolled_back();
+    bool scanned=safe && latency_scan(&post,true);
+    console_printf("ap-wake: v=1 failed=%u fault=%u release=%u safe=%u scanned=%u device=%u\n",
+        (uint64_t)failed_round,(uint64_t)coord_fault,failed_round?release_tsc[failed_round-1]:0,
+        (uint64_t)safe,(uint64_t)scanned,(uint64_t)latency_fault);
+    if(!failed_round)return;
+    for(unsigned i=0;i<count;i++) {
+        struct slot *s=&slots[i];
+        /* A canceled peer can still contain the previous round's data. */
+        bool valid=s->done==failed_round;
+        console_printf("ap-peer: id=%u armed=%u done=%u early=%u ack=%u cmd=%u start=%u end=%u c3=%u c6=%u c7=%u\n",
+            (uint64_t)info[i]->lapic_id,s->armed,s->done,s->early,s->last_ack,
+            valid?s->wake_command:0,valid?s->wait_start:0,valid?s->wait_end:0,
+            valid?s->c3_delta:0,valid?s->c6_delta:0,valid?s->c7_delta:0);
+    }
+    if(scanned)latency_print("ap-post:",&post,failed_round);
+}
+#endif
+bool air_timer_early(const char *line,bool *passed) {
+    bool owned=ap_probe_run(line);
+    *passed=owned && timer_pass;
+    if(!timer_clean)return false;
+    for(unsigned i=0;i<count;i++) {
+        /* An injected VM fault parks in the static exception handler. */
+        if(admission.vm && slots[i].inject)continue;
+        if(get(&slots[i].state)!=2 || get(&slots[i].ack)!=AP_PROBE_STOP || get(&slots[i].fault))return false;
+    }
+#ifdef SRVROS_AIR71_C7S
+#ifdef SRVROS_AIR71_PCH
+    extern bool air_pch_report(void);
+    if(!air_pch_report()) {
+        console_write("ap-step: 85 HALTED uncertain PCH command. Restart into Ubuntu.\n");
+        return false;
+    }
+#endif
+    wake_report();
+    extern bool air71_audio_audit(void);
+    if(!admission.vm && !air71_audio_audit()) {
+        console_write("ap-step: 85 HALTED uncertain PCH mapping. Restart into Ubuntu.\n");
+        return false;
+    }
+#endif
+    return true;
+}
+#endif

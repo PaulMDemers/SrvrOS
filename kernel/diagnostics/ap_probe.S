@@ -46,6 +46,18 @@ ap_probe_entry:
     mov $5, %eax
     xor %ecx, %ecx
     cpuid
+#ifdef SRVROS_AIR71_DEPTH
+    /* Require the same native MONITOR capabilities as the BSP, including
+     * C6 and four C7 substates. Leave c3_cap zero on a mismatch. */
+    cmp $0x11142120, %edx
+    jne .caps_done
+    cmp $3, %ecx
+    jne .caps_done
+    cmp $64, %eax
+    jne .caps_done
+    cmp $64, %ebx
+    jne .caps_done
+#endif
     shr $8, %edx
     and $15, %edx
     mov %rdx, 240(%r12)
@@ -93,6 +105,52 @@ ap_probe_entry:
     mov %r14, 64(%r12)
     jmp .loop
 .deep_command:
+#ifdef SRVROS_AIR71_SINGLE
+#ifdef SRVROS_AIR71_CYCLES
+    /* APIC 1 uses the existing coordinated mailbox, never the watchdog. */
+    cmpq $1, 88(%r12)
+    je .sibling
+#endif
+    /* Commands 33 (proof) and 34 onward (backstop) only on APIC 2. Static slot
+     * stores remain valid even if the BSP has already requested retirement. */
+    cmpq $2, 88(%r12)
+    jne .bad
+    lea 1(%r13), %rax
+    cmp %rax, %r14
+    jne .bad
+#ifdef SRVROS_AIR71_CYCLES
+    cmp $65, %r14
+#else
+    cmp $34, %r14
+#endif
+    ja .bad
+    mov %r14, %r13
+    mov 208(%r12), %r8
+    mov $10000000, %r9d
+    lfence
+    rdtsc
+    shl $32, %rdx
+    or %rdx, %rax
+    mov %rax, %r10
+    mov %r13, 176(%r12)
+.guard_loop:
+    pause
+    lfence
+    rdtsc
+    shl $32, %rdx
+    or %rdx, %rax
+    sub %r10, %rax
+    cmp %r8, %rax
+    jae .guard_store
+    dec %r9d
+    jnz .guard_loop
+    mov %r13, 200(%r12)
+.guard_store:
+    mov %r13, 184(%r12)
+    jmp .loop
+#endif
+#if !defined(SRVROS_AIR71_SINGLE) || defined(SRVROS_AIR71_CYCLES)
+.sibling:
     cmpq $0, 168(%r12)
     je .bad
     cmp $32, %r15
@@ -116,6 +174,12 @@ ap_probe_entry:
     mov %r8, 224(%r12)
     read_msr 0x10,%r9
     read_msr 0x3fc,%r10
+#ifdef SRVROS_AIR71_DEPTH
+    read_msr 0x3fd,%rsi
+#ifdef SRVROS_AIR71_C7S
+    read_msr 0x3fe,%rbx
+#endif
+#endif
     mov %r12, %rax
     xor %ecx, %ecx
     xor %edx, %edx
@@ -127,14 +191,59 @@ ap_probe_entry:
     jne .deep_canceled
     incq 192(%r12)
     mov $16, %eax
+#ifdef SRVROS_AIR71_DEPTH
+    /* r15 is the checked, one-based round number. */
+    cmp $9, %r15
+    jb .hint_ready
+    cmp $24, %r15
+    ja .hint_ready
+#ifdef SRVROS_AIR71_C7S
+    mov $0x32, %eax
+#else
+    mov $32, %eax
+#endif
+.hint_ready:
+    mov %rax, 256(%r12)
+#endif
     xor %ecx, %ecx
     mwait
+#ifdef SRVROS_AIR71_C7S
+    /* r14 is free until the next command. Preserve both depth counters. */
+    mov 0(%r12), %r14
+#endif
+#ifdef SRVROS_AIR71_C3
+    /* Observe the mailbox before counter reads. Keep the original later
+     * check for the protocol decision. Neither read changes the command. */
+    mov 0(%r12), %rsi
+#endif
+#ifdef SRVROS_AIR71_DEPTH
+#ifdef SRVROS_AIR71_C7S
+    read_msr 0x3fe,%rdi
+    sub %rbx, %rdi
+    jc .counter_fault
+    mov %rdi, 264(%r12)
+#endif
+    read_msr 0x3fd,%rdi
+    sub %rsi, %rdi
+    jc .counter_fault
+    mov %rdi, 248(%r12)
+#endif
     read_msr 0x3fc,%r11
     read_msr 0x10,%r8
     cmp %r9, %r8
     jbe .counter_fault
     cmp %r10, %r11
     jb .counter_fault
+#ifdef SRVROS_AIR71_C3
+    mov %r9, 248(%r12)
+    mov %r8, 256(%r12)
+    mov %rsi, 264(%r12)
+#endif
+#ifdef SRVROS_AIR71_C7S
+    mov %r14, 272(%r12)
+    mov %r9, 280(%r12)
+    mov %r8, 288(%r12)
+#endif
     sub %r9, %r8
     sub %r10, %r11
     cmp %r8, %r11
@@ -184,6 +293,7 @@ ap_probe_entry:
 .counter_fault:
     movq $3, 80(%r12)
     jmp .fault_park
+#endif
 .missing:
     /* Remain cancellable even when simulating missing startup acknowledgement. */
     cmpq $-1, 0(%r12)
@@ -194,6 +304,10 @@ ap_probe_entry:
     movq $2, 80(%r12)
     jmp .fault_park
 .retire:
+#ifdef SRVROS_AIR71_C7S
+    mov 64(%r12), %rax
+    mov %rax, 296(%r12)
+#endif
     movq $-1, 64(%r12)
     movq $2, 72(%r12)
 .halt:

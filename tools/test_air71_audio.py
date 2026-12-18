@@ -1,0 +1,82 @@
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from air71_audio import audio_result, pch_samples
+
+
+class AudioTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "audio"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "tools/test_air71_audio.c",
+                            "-o", exe], cwd=root, check=True)
+            log = subprocess.check_output([exe], text=True)
+        cls.cases = re.split(r"mode=[0-9]+\n", log)[1:]
+
+    def test_clean(self):
+        result = pch_samples(self.cases[0].splitlines())
+        self.assertTrue(result["stable"])
+        self.assertTrue(result["bus_master"])
+        self.assertFalse(result["samples"][0]["dma_enabled"])
+        self.assertFalse(result["d3_authorized"])
+
+    def test_refusals(self):
+        for n in (1, 2, 3, 4, 5, 6, 7, 11):
+            data = dict.fromkeys(("boot.log", "exit.log"), self.cases[n].encode())
+            self.assertFalse(audio_result(data)["complete"])
+        self.assertEqual(self.cases[8], "")  # failed unmap must halt
+
+    def test_controls(self):
+        reset = pch_samples(self.cases[9].splitlines())
+        self.assertIsNone(reset["samples"][1]["dma_enabled"])
+        running = pch_samples(self.cases[10].splitlines())
+        self.assertTrue(running["samples"][1]["dma_enabled"])
+        self.assertFalse(running["d3_authorized"])
+
+    def test_corruption(self):
+        for a, b in (("run=0", "run=256"), ("streams=8", "streams=7"),
+                     ("9001000", "9000010"), ("ctrl=1", "ctrl=0"),
+                     ("retired=1", "retired=0"), ("n=1", "n=0")):
+            with self.subTest(a=a), self.assertRaises(ValueError):
+                pch_samples(self.cases[0].replace(a, b).splitlines())
+        with self.assertRaises(ValueError):
+            audio_result({"boot.log": self.cases[0].encode(), "exit.log": b""})
+        with self.assertRaises(ValueError):
+            audio_result(dict.fromkeys(("boot.log", "exit.log"), self.cases[0].encode()))
+
+
+class LinkTests(unittest.TestCase):
+    def test_link(self):
+        from air71_audio import link_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "link"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DSRVROS_AIR71_PCH", "-DTEST_LINK",
+                            "tools/test_air71_audio.c", "-o", exe], cwd=root, check=True)
+            rows = subprocess.check_output([exe], text=True).splitlines()
+        self.assertEqual(rows[5:], ["air71-audio: v=1 refused=4 writes=0"] * 2)
+        audio = pch_samples([rows[0], rows[1], rows[3]])
+        raw = "\n".join(rows[:5]).encode()
+        data = dict.fromkeys(("boot.log", "exit.log"), raw)
+        result = link_result(data, audio)
+        self.assertTrue(result["stable"])
+        self.assertFalse(result["d3_authorized"])
+        for s in result["samples"]:
+            self.assertTrue(s["pme_d3hot"] and s["response_valid"])
+            for k in ("enabled_events", "bases", "status", "buffers", "tags", "formats"):
+                self.assertEqual(s[k], 1)
+        changed = raw.replace(b"state=3", b"state=2", 1)
+        self.assertFalse(link_result(dict.fromkeys(data, changed), audio)["stable"])
+        with self.assertRaises(ValueError):
+            link_result({**data, "exit.log": changed}, audio)
+        for old, new in [(b"pmcsr=8", b"pmcsr=11"), (b"tags=1", b"tags=256"),
+                         (b"link: n=0", b"link: n=1"), (b"state=3", b"state=65535")]:
+            with self.assertRaises(ValueError):
+                link_result(dict.fromkeys(data, raw.replace(old, new)), audio)

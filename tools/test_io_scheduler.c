@@ -1524,7 +1524,92 @@ static void test_launch_gate_trace(void) {
     puts("launch-trace-host: PASS disabled hooks, fixed retention, request/atomic reasons, scalar redaction, stable identity, reset epoch and overflow; no owner/eligibility changes");
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+struct wake_counts air71_wakes;
+struct timer_probe air71_program;
+bool air71_usb_wait(bool (*condition)(void *)) { (void)condition; return false; }
+bool air71_counting;
+bool air71_short_sleep(bool (*condition)(void *),void *arg) {
+    (void)condition;(void)arg;return false;
+}
+static void test_tick_attribution(void) {
+    initialized=true;idle_thread=current_thread=1;
+    threads[1].state=THREAD_RUNNING;
+    clock_us=100000;
+    threads[2].state=THREAD_BLOCKED;
+    threads[2].blocked_deadline_ticks=10;
+    threads[2].one_tick_sleep=true;
+    threads[3].state=THREAD_BLOCKED;
+    threads[3].blocked_deadline_ticks=13;
+    air71_tick=(struct tick_observation){.timer=true};
+    preempt_tick(false);
+    assert(!air71_tick.timer && threads[2].state==THREAD_READY);
+    assert(threads[3].state==THREAD_BLOCKED && air71_wakes.ticks.sleep_only==1);
+    assert(!air71_wakes.ticks.sleep_long && !air71_wakes.ticks.clear);
+    assert(air71_wakes.waits.short_due==1);
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.net=true};
+    preempt_tick(false);
+    assert(air71_wakes.ticks.veto==1 && air71_wakes.ticks.ready==1 && air71_wakes.ticks.net==1);
+    assert(threads[3].blocked_deadline_ticks==13);
+    preempt_tick_accumulator=0;
+    threads[2].state=THREAD_BLOCKED;threads[2].usb_wait=true;
+    threads[2].one_tick_sleep=false;threads[2].blocked_deadline_ticks=10;
+    air71_tick=(struct tick_observation){.timer=true};
+    preempt_tick(false);
+    assert(air71_wakes.usb.due==1 && air71_wakes.usb.alone==1);
+    threads[2].state=THREAD_BLOCKED;
+    threads[2].identity=22;
+    threads[2].blocked_deadline_ticks=15;
+    threads[3].identity=33;
+    for (unsigned tick=11;tick<=13;tick++) {
+        preempt_tick_accumulator=0;
+        clock_us=tick*10000;
+        air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+        preempt_tick(false);
+        if (tick<13) assert(air71_wakes.forecast.owner==33 && air71_wakes.forecast.target==13);
+    }
+    assert(threads[3].state==THREAD_READY && threads[2].state==THREAD_BLOCKED);
+    assert(air71_wakes.forecast.issued==1 && air71_wakes.forecast.matched==1);
+    assert(air71_wakes.forecast.timed==1 && !air71_wakes.forecast.error_sum);
+    struct preidle_counts *p=&air71_wakes.preidle;
+    air71_counting=true;
+    p->tick=13;
+    p->tick_us=130000;
+    clock_us=130210;
+    assert(!p->issued);
+    preidle_predict(); /* Thread 3 is runnable. */
+    assert(!p->issued);
+    threads[3].state=THREAD_BLOCKED;
+    threads[3].blocked_deadline_ticks=14;
+    idle_step(); /* Earlier deadline prevents a two-tick prediction. */
+    assert(!p->issued);
+    threads[3].blocked_deadline_ticks=17;
+    idle_step();
+    assert(p->issued==1 && p->phase==PRE_FIRST && p->owner==22 && p->target==15);
+    clock_us=140000;
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+    preempt_tick(false);
+    assert(p->clear==1 && p->phase==PRE_RECHECK && threads[2].state==THREAD_BLOCKED);
+    idle_step();
+    assert(p->reentered==1 && p->phase==PRE_SECOND);
+    clock_us=150001;
+    preempt_tick_accumulator=0;
+    air71_tick=(struct tick_observation){.timer=true,.stamp_us=clock_us};
+    preempt_tick(false);
+    assert(p->matched==1 && p->timed==1 && p->phase==PRE_NONE && p->span_error==1);
+    assert(p->shortest==19791 && p->longest==19791 && p->under_20ms==1 && !p->under_19ms);
+    assert(threads[2].state==THREAD_READY);
+    puts("PASS pre-HLT readiness, intermediate recheck, timed expiry and remaining budget");
+    puts("PASS timer observation preserves due and pending waits and predicts the nearest expiry");
+}
+#endif
 int main(void) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    test_tick_attribution();
+    return 0;
+#endif
     test_capture_gate_observation();
     test_binding_contract();
     test_user_entry_observation();

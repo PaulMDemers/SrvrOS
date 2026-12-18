@@ -66,6 +66,41 @@ static enum intel_air71_recipe observation_recipe(const char *line) {
                     "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
                     "srvros.intel-firmware=read-only srvros.intel-wake=trial "
                     "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
+                    "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1"))return AIR71_EFI_WAKE;
+    if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
+                    "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "
+                    "srvros.intel-firmware=read-only srvros.intel-wake=trial "
+                    "srvros.intel-engines=read-only srvros.intel-completion=read-only "
                     "srvros.capture-failure=reboot srvros.intel-ring=gt-bootstrap-ring-check-v1"))return AIR71_EFI_RING;
     if(match_recipe(line,BACKING_PREFIX "srvros.intel-cache=read-only srvros.intel-window=read-only "
                     "srvros.intel-handoff=qualify srvros.intel-gt-preflight=read-only "

@@ -65,6 +65,20 @@ static bool recipe(const char *p,unsigned mode) {
  "srvros.intel-ring=gt-bootstrap-ring-check-v1":
 #elif defined(SRVROS_INTEL_GT_ENTRY_CHECK)
  "srvros.intel-ring=gt-bootstrap-entry-check-v1":
+#elif defined(SRVROS_AIR71_PCH)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-pch-v1":
+#elif defined(SRVROS_AIR71_C7S)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c7s-v1":
+#elif defined(SRVROS_AIR71_DEPTH)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-depth-v1":
+#elif defined(SRVROS_AIR71_VCS1_RTC)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-rtc-v1":
+#elif defined(SRVROS_AIR71_RC6_IDLE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-rc6-idle-v1":
+#elif defined(SRVROS_AIR71_JOINT_IDLE)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1":
+#elif defined(SRVROS_AIR71_VCS1)
+ "srvros.intel-ring=gt-bootstrap-wake-check-vcs1-v1":
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
  "srvros.intel-ring=gt-bootstrap-wake-check-v1":
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY)

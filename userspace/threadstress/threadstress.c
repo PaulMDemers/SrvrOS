@@ -582,6 +582,7 @@ static int stdio_test(void) {
 }
 
 int cpu_load_capture(void);
+int air71_idle_waits(void);
 int posix_errno_test(void);
 int posix_positional_test(void);
 int posix_sleep_test(void);
@@ -670,6 +671,7 @@ int main(int argc, char **argv) {
     if(argc==2 && !strcmp(argv[1],"resource-child")) return posix_resource_child(0);
     if(argc==2 && !strcmp(argv[1],"resource-exec-child")) return posix_resource_child(1);
     if(argc==2 && !strcmp(argv[1],"cpu-child")) return posix_cpu_child();
+    if(argc==2 && !strcmp(argv[1],"--air71-idle-waits")) return air71_idle_waits();
     if(argc==2 && !strcmp(argv[1],"--cpu-load-capture")) return cpu_load_capture();
     const char *only = argc > 1 ? argv[1] : "all";
     say("threadstress: start\n");

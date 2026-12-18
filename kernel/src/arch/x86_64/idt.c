@@ -184,6 +184,14 @@ void idt_init(void) {
     }
     idt_set_gate(8, irq0_legacy_stub, IDT_GATE_INTERRUPT);
     idt_set_gate(9, irq1_legacy_stub, IDT_GATE_INTERRUPT);
+#ifdef SRVROS_AIR71_ALLIDLE
+    extern void allidle_rtc_irq(void);
+    idt_set_gate(241, allidle_rtc_irq, IDT_GATE_INTERRUPT);
+#endif
+#if defined(SRVROS_AIR71_JOINT_IDLE) || defined(SRVROS_AIR71_ALLIDLE)
+    extern void joint_timer_irq(void);
+    idt_set_gate(240, joint_timer_irq, IDT_GATE_INTERRUPT);
+#endif
     idt_set_gate(0x80, isr128, IDT_GATE_USER_INTERRUPT);
 #if defined(SRVROS_USER_FRAME_COPY_GUEST_TEST) || defined(SRVROS_SIGNAL_CONTEXT_GUEST_TEST)
     /* Disposable test kernel only: admit the private CPL3 INT3 probe. */
@@ -281,7 +289,25 @@ static bool dispatch_user_fault(struct isr_frame *frame) {
     return true;
 }
 
+#ifdef SRVROS_AIR71_CPU_WAKE
+#include "../../air71_cpu_wake.h"
+_Static_assert(IRQ_VECTOR_BASE == 32 && IRQ_COUNT == 16, "unexpected IRQ layout");
+#endif
 static void isr_dispatch_inner(struct isr_frame *frame) {
+#ifdef SRVROS_AIR71_CPU_WAKE
+    air71_halt_frame(frame->vector,frame->cs,frame->rip);
+    if (frame->vector == IRQ_VECTOR_BASE) {
+        air71_tick=(struct tick_observation){
+            .timer=air71_counting && !(frame->cs & 3) && frame->rip==(uintptr_t)air71_after_hlt
+        };
+    }
+    if (air71_counting && (frame->vector!=IRQ_VECTOR_BASE || !air71_tick.timer)) {
+        forecast_interrupt(&air71_wakes.forecast);
+        preidle_cancel(&air71_wakes.preidle,&air71_wakes.preidle.interrupted);
+    }
+    if (air71_counting)
+        wake_record(&air71_wakes, frame->vector, frame->cs, frame->rip, (uintptr_t)air71_after_hlt);
+#endif
     if (frame->vector == 255) {
         return;
     }

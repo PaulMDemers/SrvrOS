@@ -1093,6 +1093,16 @@ $(KERNEL): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_OBJ) kernel/linker.ld
 	mkdir -p $(dir $@)
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(KERNEL_OBJ) -o $@
 
+# v35 wake attribution uses a separate kernel without the Limine MP request.
+AIR71_WAKE_SRC := arch/x86_64/lapic.c arch/x86_64/pit.c main.c acpi.c scheduler.c arch/x86_64/idt.c arch/x86_64/syscall.c net.c drivers/power.c drivers/xhci.c
+AIR71_WAKE_OBJ := $(addprefix build/air71-cpu-wake/,$(addsuffix .o,$(AIR71_WAKE_SRC)))
+build/air71-cpu-wake/%.c.o: kernel/src/%.c kernel/src/air71_cpu_wake.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_CPU_WAKE -c $< -o $@
+-include $(AIR71_WAKE_OBJ:.o=.d)
+build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(addsuffix .o,$(AIR71_WAKE_SRC))),$(KERNEL_OBJ)) $(AIR71_WAKE_OBJ) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
 PRO81_BASE := $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/pro81_display_probe.c.o,$(KERNEL_OBJ))
 PRO81_DIRS := build/pro81-own build/pro81-flip build/pro81-wake build/pro81-ring build/pro81-present build/pro81-motion build/pro81-desktop
@@ -5122,6 +5132,95 @@ build/ap-probe/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
 build/ap-probe/srvros.elf: $(AP_PROBE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
 	$(LD) $(LDFLAGS) --undefined=haswell_ecam_boot_prepare --undefined=haswell_ecam_boot_handoff --undefined=haswell_ecam_boot_retire --undefined=haswell_ecam_boot_gate_result --undefined=vmm_ecam_boot_result --undefined=vmm_air61_window_prepare --undefined=vmm_air61_window_retire $(AP_PROBE_OBJ) $(AP_PROBE_BASE) -o $@
 # Dedicated Air6,1 image. No wake writer in the ordinary AP probe.
+AIR71_TIMER_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap-timer/main.o build/air71-ap-timer/probe.o build/intel-gt-wake-check-vcs1-c3/idt.o
+build/air71-ap-timer/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -c $< -o $@
+build/air71-ap-timer/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -mno-sse -mno-sse2 -c $< -o $@
+build/air71-ap-timer/srvros.elf: $(AIR71_TIMER_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
+AIR71_SINGLE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o build/ap-probe/entry.o,$(AP_PROBE_OBJ)) build/air71-single/entry.o build/air71-single/main.o build/air71-single/probe.o build/intel-gt-wake-check-vcs1-c3/idt.o
+build/air71-single/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_SINGLE -c $< -o $@
+build/air71-single/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_single.inc kernel/diagnostics/air71_mwait_caps.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_SINGLE -mno-sse -mno-sse2 -c $< -o $@
+build/air71-single/srvros.elf: $(AIR71_SINGLE_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
+build/air71-single/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -c $< -o $@
+
+AIR71_ALLIDLE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-allidle/main.o build/air71-allidle/probe.o build/air71-allidle/idt.o
+build/air71-allidle/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -c $< -o $@
+build/air71-allidle/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -mno-sse -mno-sse2 -c $< -o $@
+build/air71-allidle/srvros.elf: $(AIR71_ALLIDLE_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
+build/air71-allidle/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_ALLIDLE -c $< -o $@
+
+AIR71_CYCLES_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/probe.o build/ap-probe/entry.o,$(AP_PROBE_OBJ)) build/air71-cycles/entry.o build/air71-cycles/main.o build/air71-cycles/probe.o build/intel-gt-wake-check-vcs1-c3/idt.o
+build/air71-cycles/main.o: kernel/src/main.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -c $< -o $@
+build/air71-cycles/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_single.inc kernel/diagnostics/air71_mwait_caps.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -mno-sse -mno-sse2 -c $< -o $@
+build/air71-cycles/srvros.elf: $(AIR71_CYCLES_OBJ) $(filter-out build/kernel/src/arch/x86_64/idt.c.o,$(AP_PROBE_BASE)) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+
+build/air71-cycles/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -c $< -o $@
+
+AIR71_AP_OBJ := $(filter-out build/ap-probe/probe.o,$(AP_PROBE_OBJ)) build/air71-ap/probe.o
+build/air71-ap/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -mno-sse -mno-sse2 -c $< -o $@
+build/air71-ap/srvros.elf: $(AIR71_AP_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR71_AP_OBJ) $(AP_PROBE_BASE) -o $@
+
+AIR71_C3_OBJ := $(filter-out build/ap-probe/entry.o build/ap-probe/probe.o build/ap-probe/power.o,$(AP_PROBE_OBJ)) build/air71-c3/probe.o build/air71-c3/power.o build/air71-c3/entry.o
+build/air71-c3/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_C3 -c $< -o $@
+build/air71-c3/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -mno-sse -mno-sse2 -c $< -o $@
+build/air71-c3/power.o: kernel/src/drivers/power.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -c $< -o $@
+build/air71-c3/srvros.elf: $(AIR71_C3_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR71_C3_OBJ) $(AP_PROBE_BASE) -o $@
+
+AIR71_PACKAGE_OBJ := $(filter-out build/air71-c3/probe.o,$(AIR71_C3_OBJ)) build/air71-package/probe.o
+build/air71-package/probe.o: kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -DSRVROS_AIR71_PACKAGE -mno-sse -mno-sse2 -c $< -o $@
+build/air71-package/srvros.elf: $(AIR71_PACKAGE_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR71_PACKAGE_OBJ) $(AP_PROBE_BASE) -o $@
+
+AIR71_PLATFORM_OBJ := $(filter-out build/air71-package/probe.o build/air71-c3/power.o,$(AIR71_PACKAGE_OBJ)) build/air71-platform/probe.o build/air71-platform/power.o
+build/air71-platform/probe.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_platform.inc kernel/diagnostics/air71_gpu_ready.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -DSRVROS_AIR71_PACKAGE -DSRVROS_AIR71_PLATFORM -mno-sse -mno-sse2 -c $< -o $@
+build/air71-platform/power.o: kernel/src/drivers/power.c $(ZIG) $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -DSRVROS_AIR71_PLATFORM -c $< -o $@
+build/air71-platform/srvros.elf: $(AIR71_PLATFORM_OBJ) $(AP_PROBE_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) $(AIR71_PLATFORM_OBJ) $(AP_PROBE_BASE) -o $@
+
 AIR61_WAKE_OBJ := $(filter-out build/ap-probe/main.o build/ap-probe/platform.o,$(AP_PROBE_OBJ)) build/air61-wake/main.o build/air61-wake/platform.o
 .PHONY: air61-wake-probe test-air61-wake
 air61-wake-probe: build/air61-wake/srvros.elf build/air61-slots/initramfs.tar
@@ -9837,17 +9936,24 @@ build/intel-gt-air71-scanout/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_AIR71_
 build/intel-gt-ring-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS) -DSRVROS_AIR71_EFI_WAKE
 build/intel-gt-entry-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS)
 build/air71-desktop/main.o build/air72-desktop/main.o: kernel/src/air_home_wifi.inc
+build/intel-gt-wake-check-vcs1-pch/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH
+build/intel-gt-wake-check-vcs1-c7s/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S
+build/intel-gt-wake-check-vcs1-depth/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH
+build/intel-gt-wake-check-vcs1-rtc/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC
+build/intel-gt-wake-check-rc6-idle/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_RC6_IDLE
+build/intel-gt-wake-check-vcs1-c3/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_JOINT_IDLE
+build/intel-gt-wake-check-vcs1/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_VCS1
 build/intel-gt-wake-check/%.o: private OBSERVATION_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE
-build/air71-desktop/main.o build/air72-desktop/main.o build/intel-gt-air71-desktop/main.o build/intel-gt-air71-scanout/main.o build/intel-gt-desktop/main.o build/intel-gt-ring-check/main.o build/intel-gt-entry-check/main.o build/intel-gt-wake-check/main.o build/intel-gt-handoff/main.o: kernel/src/main.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/air71-desktop/main.o build/air72-desktop/main.o build/intel-gt-air71-desktop/main.o build/intel-gt-air71-scanout/main.o build/intel-gt-desktop/main.o build/intel-gt-ring-check/main.o build/intel-gt-entry-check/main.o build/intel-gt-wake-check-vcs1-pch/main.o build/intel-gt-wake-check-vcs1-c7s/main.o build/intel-gt-wake-check-vcs1-depth/main.o build/intel-gt-wake-check-vcs1-rtc/main.o build/intel-gt-wake-check-rc6-idle/main.o build/intel-gt-wake-check-vcs1-c3/main.o build/intel-gt-wake-check-vcs1/main.o build/intel-gt-wake-check/main.o build/intel-gt-handoff/main.o: kernel/src/main.c kernel/src/boot_system_init.inc kernel/src/drivers/intel_gt_early.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/air71-desktop/access.o build/air72-desktop/access.o build/intel-gt-air71-desktop/access.o build/intel-gt-air71-scanout/access.o build/intel-gt-desktop/access.o build/intel-gt-ring-check/access.o build/intel-gt-entry-check/access.o build/intel-gt-wake-check/access.o build/intel-gt-handoff/access.o: kernel/src/display_access.c $(ZIG) $(KERNEL_HEADERS)
+build/air71-desktop/access.o build/air72-desktop/access.o build/intel-gt-air71-desktop/access.o build/intel-gt-air71-scanout/access.o build/intel-gt-desktop/access.o build/intel-gt-ring-check/access.o build/intel-gt-entry-check/access.o build/intel-gt-wake-check-vcs1-pch/access.o build/intel-gt-wake-check-vcs1-c7s/access.o build/intel-gt-wake-check-vcs1-depth/access.o build/intel-gt-wake-check-vcs1-rtc/access.o build/intel-gt-wake-check-rc6-idle/access.o build/intel-gt-wake-check-vcs1-c3/access.o build/intel-gt-wake-check-vcs1/access.o build/intel-gt-wake-check/access.o build/intel-gt-handoff/access.o: kernel/src/display_access.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -c $< -o $@
-build/air71-desktop/probe.o build/air72-desktop/probe.o build/intel-gt-air71-desktop/probe.o build/intel-gt-air71-scanout/probe.o build/intel-gt-desktop/probe.o build/intel-gt-ring-check/probe.o build/intel-gt-entry-check/probe.o build/intel-gt-wake-check/probe.o build/intel-gt-handoff/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/air71-desktop/probe.o build/air72-desktop/probe.o build/intel-gt-air71-desktop/probe.o build/intel-gt-air71-scanout/probe.o build/intel-gt-desktop/probe.o build/intel-gt-ring-check/probe.o build/intel-gt-entry-check/probe.o build/intel-gt-wake-check-vcs1-pch/probe.o build/intel-gt-wake-check-vcs1-c7s/probe.o build/intel-gt-wake-check-vcs1-depth/probe.o build/intel-gt-wake-check-vcs1-rtc/probe.o build/intel-gt-wake-check-rc6-idle/probe.o build/intel-gt-wake-check-vcs1-c3/probe.o build/intel-gt-wake-check-vcs1/probe.o build/intel-gt-wake-check/probe.o build/intel-gt-handoff/probe.o: kernel/src/drivers/intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
-build/air71-desktop/boot.o build/air72-desktop/boot.o build/intel-gt-air71-desktop/boot.o build/intel-gt-air71-scanout/boot.o build/intel-gt-desktop/boot.o build/intel-gt-ring-check/boot.o build/intel-gt-entry-check/boot.o build/intel-gt-wake-check/boot.o build/intel-gt-handoff/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
+build/air71-desktop/boot.o build/air72-desktop/boot.o build/intel-gt-air71-desktop/boot.o build/intel-gt-air71-scanout/boot.o build/intel-gt-desktop/boot.o build/intel-gt-ring-check/boot.o build/intel-gt-entry-check/boot.o build/intel-gt-wake-check-vcs1-pch/boot.o build/intel-gt-wake-check-vcs1-c7s/boot.o build/intel-gt-wake-check-vcs1-depth/boot.o build/intel-gt-wake-check-vcs1-rtc/boot.o build/intel-gt-wake-check-rc6-idle/boot.o build/intel-gt-wake-check-vcs1-c3/boot.o build/intel-gt-wake-check-vcs1/boot.o build/intel-gt-wake-check/boot.o build/intel-gt-handoff/boot.o: kernel/src/drivers/intel_gt_boot.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -Wframe-larger-than=2048 -c $< -o $@
 INTEL_GT_SCANOUT_DEPS := build/intel-edp-baseline/core.o build/intel-edp-alias-flip/intel_bdw_primary_flip.o build/intel-edp-peer-dma/intel_bdw_private_frame.o build/intel-edp-peer-dma/intel_bdw_scanout_mapping.o build/intel-edp-peer-dma/intel_bdw_rcs_seed.o build/intel-edp-peer-dma/intel_bdw_render.o build/intel-gt-page/window.o build/intel-edp-peer-dma/intel_peer_dma_tables.o build/intel-edp-peer-dma/intel_peer_dma_control.o build/intel-edp-peer-dma/intel_peer_pci_hold.o build/intel-stolen/private_vm.o build/intel-stolen/bcs_flush.o build/intel-bcs-context/context.o build/intel-gt-flush/bcs-port.o build/intel-joint/page.o $(filter-out build/intel-gt-memory/main.o,$(INTEL_GT_MEMORY_HEAD)) build/intel-gt-scanout/main.o build/intel-gt-scanout/access.o build/intel-gt-scanout/probe.o $(subst intel-gt-memory,intel-gt-seconds,$(INTEL_GT_MEMORY_OWNER)) build/intel-gt-scanout/boot.o build/intel-gt-primary/range.o $(filter-out build/kernel/src/display_access.c.o,$(INTEL_GT_MEMORY_BASE)) kernel/linker.ld
@@ -9912,7 +10018,9 @@ build/intel-gt-air71-scanout/ggtt.o: kernel/diagnostics/intel_ggtt_invalidate.c 
 INTEL_GT_AIR71_SCANOUT_DEPS := $(subst intel-gt-scanout/,intel-gt-air71-scanout/,$(INTEL_GT_SCANOUT_DEPS))
 # The live HDA guard runs on every bootstrap check, including VT-d polls.
 # Keep the standalone Air7,1 endpoint policy and the scanout clock origins.
-build/intel-gt-air71-scanout/hda-owner.o: kernel/src/drivers/intel_hda_owner.c $(ZIG) $(KERNEL_HEADERS)
+# Bind each Air owner to its image's timing policy. The standalone owner
+# has a 400 ms aggregate deadline, shorter than this RTC measurement plus rollback.
+build/intel-gt-wake-check-vcs1-pch/hda-owner.o build/intel-gt-wake-check-vcs1-c7s/hda-owner.o build/intel-gt-wake-check-vcs1-depth/hda-owner.o build/intel-gt-wake-check-vcs1-rtc/hda-owner.o build/intel-gt-air71-scanout/hda-owner.o: kernel/src/drivers/intel_hda_owner.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -DSRVROS_AIR71_HDA_OWNER -Wframe-larger-than=2048 -c $< -o $@
 # Specialize the single-register leaf walk only for this diagnostic.
@@ -9949,10 +10057,86 @@ test-intel-gt-entry-check: build/tests/intel-gt-entry-check-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_intel_gt_entry_check.py $<
 test-intel-gt-entry-check-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-entry-check/srvros.elf build/intel-gt-scanout/initramfs.tar $(LIMINE_DIR)/BOOTX64.EFI
 	$(PYTHON) tools/test_intel_gt_early_q35.py --entry-check
+JOINT_DIR := build/intel-gt-wake-check-vcs1-c3
+$(JOINT_DIR)/cpu.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_joint_idle.inc kernel/diagnostics/air71_private_timer.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_C3 -DSRVROS_AIR71_JOINT_IDLE -mno-sse -mno-sse2 -c $< -o $@
+$(JOINT_DIR)/requests.o: kernel/src/limine_requests.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INTEL_GT_SECONDS_FLAGS) -DSRVROS_AP_PROBE -c $< -o $@
+$(JOINT_DIR)/idt.o: kernel/src/arch/x86_64/idt.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_JOINT_IDLE -c $< -o $@
+build/intel-gt-wake-check-vcs1-pch/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -c $< -o $@
+build/intel-gt-wake-check-vcs1-pch/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH -mno-sse -mno-sse2 -c $< -o $@
+build/intel-gt-wake-check-vcs1-c7s/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -c $< -o $@
+build/intel-gt-wake-check-vcs1-c7s/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_latency.inc kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -mno-sse -mno-sse2 -c $< -o $@
+build/intel-gt-wake-check-vcs1-depth/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_DEPTH -c $< -o $@
+build/intel-gt-wake-check-vcs1-depth/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -mno-sse -mno-sse2 -c $< -o $@
+build/intel-gt-wake-check-vcs1-rtc/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_VCS1_RTC -mno-sse -mno-sse2 -c $< -o $@
+build/intel-gt-wake-check-rc6-idle/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc kernel/diagnostics/air71_gpu_ready.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_RC6_IDLE -mno-sse -mno-sse2 -c $< -o $@
+build/intel-gt-wake-check-vcs1-pch/srvros.elf: build/intel-gt-wake-check-vcs1-pch/hda-owner.o build/intel-gt-wake-check-vcs1-pch/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/intel-gt-wake-check-vcs1-pch/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-pch/,$(INTEL_GT_SCANOUT_DEPS)))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-wake-check-vcs1-c7s/srvros.elf: build/intel-gt-wake-check-vcs1-c7s/hda-owner.o build/intel-gt-wake-check-vcs1-c7s/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/intel-gt-wake-check-vcs1-c7s/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-c7s/,$(INTEL_GT_SCANOUT_DEPS)))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-wake-check-vcs1-depth/srvros.elf: build/intel-gt-wake-check-vcs1-depth/hda-owner.o build/intel-gt-wake-check-vcs1-depth/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/intel-gt-wake-check-vcs1-depth/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-depth/,$(INTEL_GT_SCANOUT_DEPS)))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-wake-check-vcs1-rtc/srvros.elf: build/intel-gt-wake-check-vcs1-rtc/hda-owner.o build/intel-gt-wake-check-vcs1-rtc/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/ap-probe/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-rtc/,$(INTEL_GT_SCANOUT_DEPS)))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-wake-check-rc6-idle/srvros.elf: build/intel-hda-owner/owner.o build/intel-gt-wake-check-rc6-idle/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/ap-probe/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-rc6-idle/,$(INTEL_GT_SCANOUT_DEPS)))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-wake-check-vcs1-c3/srvros.elf: build/intel-hda-owner/owner.o $(JOINT_DIR)/cpu.o $(JOINT_DIR)/requests.o $(JOINT_DIR)/idt.o build/air71-c3/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-c3/,$(INTEL_GT_SCANOUT_DEPS)))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+build/intel-gt-wake-check-vcs1/srvros.elf: build/intel-hda-owner/owner.o $(filter-out build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1/,$(INTEL_GT_SCANOUT_DEPS)))
+	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-wake-check/srvros.elf: build/intel-hda-owner/owner.o $(filter-out build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check/,$(INTEL_GT_SCANOUT_DEPS)))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-handoff/srvros.elf: $(subst intel-gt-scanout/,intel-gt-handoff/,$(INTEL_GT_SCANOUT_DEPS))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
+.PHONY: test-air71-vcs1
+build/tests/air71-cadence$(HOST_EXE): tools/test_air71_cadence.c kernel/diagnostics/air71_rc6_idle.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $< -o $@
+.PHONY: test-air71-cadence
+test-air71-cadence: build/tests/air71-cadence$(HOST_EXE)
+	@for mode in pass early invalid reset aggregate; do $< $$mode >/dev/null || exit 1; done
+.PHONY: test-air71-vcs1-pch
+test-air71-vcs1-pch: build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_air71_vcs1.py $< --rtc
+.PHONY: test-air71-vcs1-c7s
+test-air71-vcs1-c7s: build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_air71_vcs1.py $< --rtc
+.PHONY: test-air71-vcs1-depth
+test-air71-vcs1-depth: build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_air71_vcs1.py $< --rtc
+.PHONY: test-air71-vcs1-rtc
+test-air71-vcs1-rtc: build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_air71_vcs1.py $< --rtc
+.PHONY: test-air71-rc6-idle
+test-air71-rc6-idle: build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_intel_gt_wake_check.py $<
+.PHONY: test-air71-vcs1-c3
+test-air71-vcs1-c3: build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_air71_vcs1.py $< --combined
+test-air71-vcs1: build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE)
+	$(PYTHON) tools/test_air71_vcs1.py $<
+
 .PHONY: test-intel-gt-wake-check test-intel-gt-wake-check-q35
 test-intel-gt-wake-check: build/tests/intel-gt-wake-check-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_intel_gt_wake_check.py $<
@@ -9967,9 +10151,23 @@ build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE): private GT_DISPLAY_TEST_F
 build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_SCANOUT_FLAGS)
 build/tests/intel-gt-ring-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_RING_CHECK_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER
 build/tests/intel-gt-entry-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_ENTRY_CHECK_FLAGS)
+build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH
+build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S
+build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH
+build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC
+build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER -DSRVROS_AIR71_RC6_IDLE
+build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_JOINT_IDLE
+build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER -DSRVROS_AIR71_VCS1
 build/tests/intel-gt-wake-check-adapter$(HOST_EXE): private GT_DISPLAY_TEST_FLAGS := $(INTEL_GT_CENSUS_FLAGS) -DSRVROS_AIR71_EFI_WAKE -DSRVROS_AIR71_HDA_OWNER
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S -DSRVROS_AIR71_PCH
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH -DSRVROS_AIR71_C7S
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC -DSRVROS_AIR71_DEPTH
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_VCS1_RTC
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_RC6_IDLE
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1 -DSRVROS_AIR71_JOINT_IDLE
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections -DSRVROS_AIR71_VCS1
 build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): private GT_SLOT_TEST_SOURCES := $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c $(BDW_COMMAND_IMAGE_SOURCES) kernel/diagnostics/intel_bdw_bcs_port.c kernel/diagnostics/intel_bdw_ggtt.c kernel/src/scanout_space.c kernel/src/scanout_transfer.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c -ffunction-sections -Wl,--gc-sections
-build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): tools/intel_air_scanout_fixture.inc tools/intel_gt_scanout_model.inc $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
+build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE): tools/intel_air_scanout_fixture.inc tools/intel_gt_scanout_model.inc $(INTEL_SCANOUT_SOURCES) kernel/diagnostics/intel_peer_dma_tables.c kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc
 .PHONY: test-intel-gt-scanout test-intel-gt-scanout-q35
 .PHONY: test-intel-gt-air71-scanout
 test-intel-gt-air71-scanout: build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE)
@@ -10021,7 +10219,7 @@ test-intel-gt-early-q35: build/intel-gt-early/AIRBOOT.EFI build/intel-gt-early/s
 test-intel-gt-seed: build/tests/intel-gt-seed-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_intel_gt_seed_dma.py $<
 test-core: test-intel-gt-seed
-build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-seed-adapter$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE) build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/intel_air_scanout_fixture.inc tools/test_intel_gt_memory_model.inc kernel/src/drivers/intel_display_probe.c kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
+build/tests/intel-gt-page-adapter$(HOST_EXE) build/tests/intel-gt-primary-adapter$(HOST_EXE) build/tests/intel-gt-aux-adapter$(HOST_EXE) build/tests/intel-gt-flush-adapter$(HOST_EXE) build/tests/intel-gt-seed-adapter$(HOST_EXE) build/tests/intel-gt-early-adapter$(HOST_EXE) build/tests/intel-gt-air71-scanout-adapter$(HOST_EXE) build/tests/intel-gt-scanout-adapter$(HOST_EXE) build/tests/intel-gt-ring-check-adapter$(HOST_EXE) build/tests/intel-gt-entry-check-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-pch-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c7s-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-depth-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-rc6-idle-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-c3-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-vcs1-adapter$(HOST_EXE) build/tests/intel-gt-wake-check-adapter$(HOST_EXE): tools/test_intel_gt_bootstrap_adapter.c tools/intel_air_scanout_fixture.inc tools/test_intel_gt_memory_model.inc kernel/src/drivers/intel_display_probe.c kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(wildcard tools/test_intel*adapter.c) tools/test_intel_display_probe.c $(wildcard kernel/src/drivers/*.inc) $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) $(GT_DISPLAY_TEST_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(GT_SLOT_TEST_SOURCES) kernel/diagnostics/intel_vtd_drain.c kernel/diagnostics/intel_ggtt_invalidate.c $(INTEL_RING_TRANSITION_HOST_SOURCES) kernel/diagnostics/intel_bdw_gt_bootstrap.c kernel/src/drivers/intel_pci_requester.c kernel/src/x86_cache.c $(PRIMARY_RANGE_HOST_SOURCES) -o $@
 build/tests/intel-gt-page-adapter$(HOST_EXE): kernel/diagnostics/intel_bdw_rcs_seed.c kernel/diagnostics/intel_bdw_render.c kernel/diagnostics/intel_bdw_boot_window.c kernel/diagnostics/intel_peer_pci_hold.c kernel/diagnostics/intel_peer_dma_control.c tools/intel_air_pci_fixture.inc

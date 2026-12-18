@@ -55,6 +55,14 @@ class LoadCaptureTests(unittest.TestCase):
             text+=fields+'\n'
         return text
 
+    def test_air71_baseline(self):
+        from hardware_cpu_load import air71_baseline_complete
+        text = self.residency_fixture().replace("supported=1023 valid=1023", "supported=127 valid=127")
+        self.assertTrue(air71_baseline_complete(load_result(text)))
+        for broken in (self.residency_fixture(), self.fixture(), text.replace("flags=3", "flags=0"),
+                       text.replace("phase=recovery", "phase=idle"), "cpu-load: completed=NO reason=temperature-stop"):
+            self.assertFalse(air71_baseline_complete(load_result(broken)))
+
     def test_broadwell_partial_residency(self):
         from hardware_cpu_load import phase_idle
         text=self.residency_fixture().replace('supported=1023 valid=1023','supported=127 valid=127')
@@ -98,6 +106,188 @@ class LoadCaptureTests(unittest.TestCase):
         for n in (5,15,25,35,45,55,65,75,85):
             text+=f'cpu-idle-entry: sample_us={n*1000000} epoch=1 enters={n*100+1} returns={n*100} ready={n}\n'
         return text
+
+    def test_air71_delivery(self):
+        from hardware_cpu_load import air71_delivery_result as parse
+        program = "cpu-program: v=1 lead_us=200 budget_us=50 counts=62500,2,8,8,16,2,195,201,0,1,1\n"
+        row = "cpu-delivery: v=1 counts=48750,8000,1,1,7800,1,1,3,10001,10000,0\n"
+        self.assertTrue(parse(program+row)["passed"])
+        for bad in (program, row, program+row+row, program+row.replace("48750", str(2**64)),
+                    program+row.replace("48750", "-1")):
+            self.assertIsNone(parse(bad))
+        for old, new in (("62500","62000"), ("195","40"), ("7800","7951"), ("7800","7749"),
+                         ("8000,1","8000,51"), ("7800,1","7800,51"), (",3,",",2,"),
+                         ("10001","8999"), ("10000","11001"), ("10000,0","10000,8")):
+            self.assertFalse(parse((program+row).replace(old,new))["passed"])
+        refused = parse(program+"cpu-delivery: v=1 counts=0,0,0,0,0,0,0,0,0,0,1")
+        self.assertFalse(refused["passed"])
+        self.assertEqual(refused["fault"],1)
+
+    def test_air71_halt(self):
+        from hardware_cpu_load import air71_halt_result as parse
+        base = ("cpu-program: v=1 lead_us=200 budget_us=50 counts=62500,2,8,8,16,2,195,201,0,1,1\n"
+                "cpu-delivery: v=1 counts=48750,8000,1,1,7800,1,1,3,10001,10000,0\n")
+        row = "cpu-halt: v=1 counts=2,1000000,5100,1,32,1,7802,0,1,0\n"
+        self.assertTrue(parse(base+row)["passed"])
+        for bad in (base, row, base+row+row, base+row.replace("5100", str(2**64))):
+            self.assertIsNone(parse(bad))
+        for old, new in (("7800","7999"), ("1000000","989999"), ("5100","15001"),
+                         ("1,32","0,32"), ("32,1","32,0"), ("32","40"), ("7802","7799"),
+                         ("7802","8301"), ("7802,0,1","7802,0,0"), ("counts=2,","counts=3,")):
+            self.assertFalse(parse((base+row).replace(old,new))["passed"])
+        refused = parse(base+"cpu-halt: v=1 counts=0,0,0,0,0,0,0,0,0,1")
+        self.assertFalse(refused["passed"])
+        self.assertEqual(refused["fault"],1)
+
+    def test_air71_pair(self):
+        from hardware_cpu_load import air71_pair_result as parse, air71_halt_result
+        base = ("cpu-program: v=1 lead_us=200 budget_us=50 counts=62500,2,8,8,16,2,195,201,0,1,1\n"
+                "cpu-delivery: v=1 counts=123750,20000,1,1,19801,2,1,3,10001,10000,0\n"
+                "cpu-halt: v=1 counts=2,1000000,18900,1,32,1,20090,0,1,0\n")
+        row = "cpu-pair: v=1 counts=110,112,1,20001,112,1,1,1,115\n"
+        self.assertTrue(parse(base+row)["passed"])
+        self.assertFalse(air71_halt_result(base)["passed"])
+        for bad in (base, row, base+row+row, base+row.replace("110", str(2**64))):
+            self.assertIsNone(parse(bad))
+        for old, new in (("110","109"), ("112,1,20001","112,0,20001"), ("20001","19999"),
+                         ("20001","20051"), ("112,1,1,1","113,1,1,1"), ("112,1,1,1","112,2,1,1"),
+                         ("1,1,1,115","1,0,1,115"), ("1,115","0,115"), ("115","116"),
+                         ("20090","20002"), ("123750","123749"), ("32,1","40,1")):
+            self.assertFalse(parse((base+row).replace(old,new))["passed"])
+
+    def test_air71_repeat(self):
+        from hardware_cpu_load import air71_repeat_result as parse
+        cpu = dict(pair=dict(passed=True), phases=[dict(name="recovery", start_us=63000000,
+                   end_us=94000000, power=dict(average_package_mw=6000))])
+        rows = ["cpu-repeat: v=1 counts=5,200,200,200,30,2,3,1,1,0"]
+        for i, saved in enumerate((0,0,100,200,200)):
+            irq = i*600-saved
+            energy = (2**32-1000+i*6*6*16384) % 2**32
+            rows.append(f"cpu-window: i={i} counts={67000000+i*6000000},{energy},{6700+i*600},"
+                        f"{irq},{irq-4*i},{irq-8*i},{saved},{saved},{3+6*i}")
+        text = "\n".join(rows)
+        result = parse(text, cpu)
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["paired"]["package_mw"], 6000)
+        self.assertEqual(result["periodic"]["irq_hz"], 100)
+        self.assertLess(result["paired"]["wakes_hz"], result["periodic"]["wakes_hz"])
+        for old,new in (("1,1,0\n","1,1,8\n"), ("30,2,3","30,51,3"), ("7900,1100","7900,1099"),
+                        ("100,100,15","100,99,15"), ("67000000","62000000")):
+            self.assertFalse(parse(text.replace(old,new), cpu)["passed"])
+        self.assertIsNone(parse(text+"\n"+rows[-1], cpu))
+        self.assertIsNone(parse(text.replace("i=2","i=1"), cpu))
+        self.assertFalse(parse("cpu-repeat: v=1 counts=0,0,0,0,0,0,0,0,0,1",cpu)["passed"])
+
+    def test_air71_wake(self):
+        from hardware_cpu_load import air71_wake_result
+        text = self.audit_fixture().replace('supported=1023 valid=1023','supported=127 valid=127')
+        text += 'cpu-inventory: v=1 valid=1 enabled_mask=15 disabled_slots=4 managed=1 mp_request=0 other_states=unknown\n'
+        for i in range(9):
+            text += f'cpu-wake: i={i} lines={500+i*999},{i}' + ',0'*15 + '\n'
+        cpu = load_result(text)
+        from hardware_cpu_load import air71_baseline_complete
+        cpu["baseline_complete"] = air71_baseline_complete(cpu)
+        result = air71_wake_result(text, cpu)
+        self.assertEqual(result['phases']['idle']['irq0_timer'], 1998)
+        from hardware_cpu_load import air71_tick_result
+        cpu["wake"] = result
+        ticks = text + ''.join(f'cpu-tick: v=1 i={i} counts={500+999*i},0,0,0,0,0,0,{i},0\n'
+                               for i in range(9))
+        idle = air71_tick_result(ticks, cpu)["phases"]["idle"]
+        self.assertEqual((idle["clear"], idle["clear_long"]), (1998,2))
+        from hardware_cpu_load import air71_forecast_result
+        mixed = text + ''.join(f'cpu-tick: v=1 i={i} counts={i},0,{500+998*i},0,0,0,0,0,0\n'
+                               for i in range(9))
+        cpu["ticks"] = air71_tick_result(mixed, cpu)
+        forecast = mixed + ''.join(f'cpu-forecast: v=1 i={i} counts={i},0,0,0,0,0,0,{int(i>0)},'
+                                   f'{i},{i},0,0,0,0,{i},{3*i},{3 if i else 0},0,0\n' for i in range(9))
+        prediction = air71_forecast_result(forecast, cpu)
+        self.assertTrue(prediction["timed_comparison"])
+        self.assertEqual(prediction["phases"]["recovery"]["gap1"], 2)
+        self.assertEqual(prediction["totals"]["max_early_us"], 3)
+        from hardware_cpu_load import air71_preidle_result
+        cpu["forecast"] = prediction
+        prestep = forecast + ''.join(
+            f'cpu-preidle: v=1 i={i} counts={i},{i},{i},{i},0,0,0,0,0,{i},{2*i},{2 if i else 0},'
+            f'{19800*i},{19800 if i else 0},{19800 if i else 0},{i},0\n' for i in range(9))
+        timing = air71_preidle_result(prestep, cpu)
+        self.assertTrue(timing["timed_comparison"])
+        self.assertEqual(timing["phases"]["recovery"]["remaining_sum_us"], 39600)
+        self.assertEqual(timing["totals"]["under_20ms"], 8)
+        from hardware_cpu_load import air71_plan_result
+        cpu["preidle"] = timing
+        plan = prestep + 'cpu-program: v=1 lead_us=200 budget_us=50 counts=62500,2,8,8,16,2,195,201,0,1,1\n'
+        plan += ''.join(f'cpu-plan: v=1 i={i} counts={i},0,{i},0,{148 if i else 0},{151 if i else 0}\n'
+                        for i in range(9))
+        self.assertTrue(air71_plan_result(plan, cpu)["passed"])
+        for bad in (prestep, plan+plan, plan.replace("8,0,8,0,148", "8,0,9,0,148"),
+                    plan.replace("8,0,8,0,148", "8,0,8,0,152"),
+                    plan.replace("16,2,195", "17,2,195")):
+            self.assertIsNone(air71_plan_result(bad, cpu))
+        for failed in (plan.replace("195,201,0,1,1", "195,201,0,1,0"),
+                       plan.replace("8,0,8,0,148", "8,0,8,1,148"),
+                       plan.replace("16,2,195", "62,51,195"),
+                       plan.replace("195,201,0", "15,201,9")):
+            self.assertFalse(air71_plan_result(failed, cpu)["passed"])
+        for bad in (forecast, prestep+prestep, prestep.replace("8,8,8,8,0", "8,8,7,8,0"),
+                    prestep.replace("8,8,8,8,0", "8,8,8,8,1"),
+                    prestep.replace("158400,19800", "158401,19800"),
+                    prestep.replace("19800,19800,8,0", "19800,19800,8,2")):
+            self.assertIsNone(air71_preidle_result(bad, cpu))
+        for bad in (mixed, forecast+forecast, forecast.replace("8,24,3,0,0", "8,25,3,0,0"),
+                    forecast.replace("8,24,3,0,0", "8,24,3,0,1"),
+                    forecast.replace("8,8,0,0,0,0,8,24", "8,9,0,0,0,0,8,24"),
+                    forecast.replace("i=8 counts=8,0,0,0", "i=8 counts=7,0,0,0")):
+            self.assertIsNone(air71_forecast_result(bad, cpu))
+        from hardware_cpu_load import air71_usb_result
+        busy = text + ''.join(f'cpu-tick: v=1 i={i} counts=0,0,{500+999*i},0,0,0,0,0,0\n'
+                              for i in range(9))
+        cpu["ticks"] = air71_tick_result(busy, cpu)
+        usb = busy + ''.join(f'cpu-usb: v=1 i={i} counts={i},{i},0,{4*i},{2*i},{i},{i},0,0,{i},0,0,0,{i},{i},0\n'
+                             for i in range(9))
+        sample = air71_usb_result(usb, cpu)["phases"]["idle"]
+        self.assertEqual((sample["alone"], sample["quiet"], sample["storage"]), (2,4,2))
+        for bad in (busy, usb + usb, usb.replace('counts=1,1,0,4', 'counts=1,2,0,4'),
+                    usb.replace('counts=1,1,0,4', 'counts=1,1,0,1'),
+                    usb.replace('counts=1,1,0,4,2,1,1', 'counts=1,1,0,4,2,1,0')):
+            self.assertIsNone(air71_usb_result(bad, cpu))
+        from hardware_cpu_load import air71_hub_result
+        cpu["usb"] = air71_usb_result(usb, cpu)
+        hub = usb + ''.join(f'cpu-hub: v=1 i={i} counts={i+3},{max(0,i-5)},{max(0,i-5)*4},'
+                            f'{i+3},0,0,0,0,0 ports=7,3,0,3\n' for i in range(9))
+        self.assertFalse(air71_hub_result(hub, cpu)["comparison_complete"])
+        hub = hub.replace("counts=5,0,0,5,", "counts=6,0,0,6,")
+        self.assertTrue(air71_hub_result(hub, cpu)["comparison_complete"])
+        from hardware_cpu_load import air71_wait_result
+        cpu["hub"] = air71_hub_result(hub, cpu)
+        waits = hub + "cpu-sleeps: v=1 idle_ticks=1 recovery_ticks=5 calls=2990,0,599\n"
+        waits += "".join(f"cpu-waits: v=1 i={i} counts={i},{i},{max(0,i-5)},{max(0,i-5)},0,0\n"
+                         for i in range(9))
+        self.assertTrue(air71_wait_result(waits, cpu)["comparison_complete"])
+        for bad in (hub, waits+waits, waits.replace("recovery_ticks=5", "recovery_ticks=1"),
+                    waits.replace("counts=8,8,3,3", "counts=8,8,3,4"),
+                    waits.replace("counts=8,8,3,3", "counts=8,9,3,3")):
+            self.assertIsNone(air71_wait_result(bad, cpu))
+        fallback = hub.replace('11,0,0,0,0,0 ports=7,3,0,3', '11,1,1,1,0,0 ports=7,65538,0,3')
+        self.assertFalse(air71_hub_result(fallback, cpu)["comparison_complete"])
+        for bad in (usb, hub+hub, hub.replace("ports=7,", "ports=1,"),
+                    hub.replace("11,3,12,", "11,5,12,"), hub.replace("11,0,0,0,0,0 ports", "11,0,1,0,0,0 ports"),
+                    hub.replace("11,0,0,0,0,0 ports=7,3", "11,0,0,0,0,0 ports=7,2")):
+            self.assertIsNone(air71_hub_result(bad, cpu))
+        for invalid in (text, ticks.replace('i=1 counts=', 'i=2 counts='),
+                        ticks.replace('counts=500,','counts=501,'),
+                        ticks.replace('counts=500,0,0,0,','counts=499,0,0,1,'),
+                        ticks.replace('counts=500,0,0,0,0,0,0,0,0','counts=500,0,0,0,0,0,0,501,0')):
+            self.assertIsNone(air71_tick_result(invalid,cpu))
+        self.assertEqual(result['phases']['idle']['other_irq_lines'][0], 2)
+        for old,new in [('i=1 ', 'i=2 '), ('enabled_mask=15', 'enabled_mask=7'),
+                        ('500,0,', '499,0,'), ('500,0,', '502,0,'),
+                        ('i=2 lines=2498,2','i=2 lines=2500,0'), ('cpu-wake: i=0','missing: i=0')]:
+            self.assertIsNone(air71_wake_result(text.replace(old,new), cpu), old)
+        with self.assertRaises(ValueError):
+            boot.stage(air71_cpu_wake=True)
+        with self.assertRaises(ValueError):
+            boot.stage(air71_cpu_wake=True, laptop_probe_volume='6ADA-85BB', cpu_load_capture=True, mwait_wakeup_test=True)
 
     def test_idle_entry_and_firmware(self):
         from hardware_cpu_load import phase_idle_entry
@@ -191,6 +381,23 @@ class LoadCaptureTests(unittest.TestCase):
             self.assertIsNone(mwait_result(text.replace(old,new)),(old,new))
         self.assertIsNone(mwait_result(text+deep));self.assertIsNone(mwait_result(text.replace(deep,'')))
         self.assertEqual(mwait_result('cpu-mwait: v=2 admitted=0 fallback=hlt\n'),{'status':'refused','fallback':'hlt'})
+
+    def test_air71_mwait(self):
+        from hardware_cpu_load import air71_mwait_result as parse, mwait_result
+        text = self.prereq_fixture()+(
+            "cpu-mwait: v=2 admitted=1 epoch=1 hint=16 ext=1 cap=32 limit_us=20000 tries=32 returns=32 max_us=10000 fault=0 hlt=32 rechecks=0 tick_begin=520 tick_end=551\n"
+            "cpu-mwait-deep: v=1 epoch=1 arat=1 timer=1 tsc=640000000 core_c3=320000000 package_c3=0\n")
+        row = "cpu-air71-mwait: v=1 counts=4,0,7,1,32,32,32,9999,320,351,0\n"
+        cpu = dict(mwait=mwait_result(text),pair=dict(passed=True),wake=dict(managed_cpu=0))
+        r = parse(row,cpu)
+        self.assertTrue(r["passed"])
+        self.assertEqual((r["core_c3_bp"],r["package_c3_bp"],r["remote_state"]),(5000,0,"unknown"))
+        for old,new in (("4,0","4,3"), ("0,7","0,1"), ("32,32","31,31"),
+                        ("9999","20001"), ("351","521")):
+            self.assertFalse(parse(row.replace(old,new),cpu)["passed"])
+        self.assertIsNone(parse(row+row,cpu))
+        self.assertFalse(parse(row,dict(cpu,pair=None))["passed"])
+        self.assertFalse(parse(row,dict(cpu,mwait=None))["passed"])
 
     def test_profile_is_distinct(self):
         dp='ram-usb-v1-mwait-c3-laptop-probe-12345678'

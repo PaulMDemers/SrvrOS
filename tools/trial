@@ -298,7 +298,121 @@ def observed_receipts(markers, data):
             for m in markers}
 
 
-def air71_wake_result(startup, final, copies, *, full=False):
+def air71_vcs1_result(startup, final, copies, *, combined=False, rtc=False):
+    """Compare only the three pairs under the same audio and display exclusion."""
+    def records(lines):
+        return [s for s in lines if s.startswith(("air71-vcs1:", "air71-cold:", "air71-combined:", "air71-package:"))]
+
+    rows = records(startup)
+    width = 11 if combined else 7
+    require(copies in (1, 2) and len(rows) == copies * width and rows == rows[:width] * copies
+            and records(final) == rows, "Incomplete or conflicting VCS1 reports")
+    require(rows[0] == ("air71-vcs1: original=64 applied=10 persisted=10 restored=64 "
+                        "stores=2 leases=3 wake_writes=9 complete=1"), "VCS1 timer or lease mismatch")
+    fields = ("begin", "end", "status", "ticks", "plane", "programmed", "live")
+    pattern = "".join(f" {key}=(0|[1-9][0-9]{{0,19}})" for key in fields)
+    samples = []
+    for i, row in enumerate(rows[1:7]):
+        match = re.fullmatch(f"air71-cold: n={i}" + pattern, row)
+        require(match, "Invalid VCS1 RC6 sample")
+        s = dict(zip(fields, map(int, match.groups())))
+        require(0 < s["begin"] < s["end"] < 2**64 and s["end"] - s["begin"] <= 10000 and
+                all(s[k] < 0xffffffff for k in fields[2:]), "Invalid VCS1 timing or data")
+        require(s["plane"] & (1 << 31) and (s["programmed"] & ~8) == s["live"] and
+                (not samples or (samples[-1]["end"] <= s["begin"] and
+                 all(s[k] == samples[0][k] for k in ("plane", "live")))), "VCS1 display or clock drift")
+        samples.append(s)
+    intervals = []
+    for phase, limit, a, b in zip(("before", "temporary", "restored"), (64, 10, 64), samples[::2], samples[1::2]):
+        lower = b["begin"] - a["end"]
+        upper = b["end"] - a["begin"]
+        ticks = (b["ticks"] - a["ticks"]) & 0xffffffff
+        lo, hi = (90000, 140000) if combined else (2000, 12000)
+        if rtc and phase == "temporary":
+            lo, hi = 288000, 500000
+        require(lo <= lower <= hi and ticks * 1280 <= upper * 1000 + 1280, "Implausible RC6 interval")
+        intervals.append(dict(phase=phase, max_idle=limit, min_us=lower, max_us=upper,
+                              delta_ticks=ticks, nominal_ns=ticks * 1280))
+    result = dict(intervals=intervals, samples=samples, restored=True)
+    if combined:
+        match = re.fullmatch(r"air71-combined: rounds=32 retired=3 irqs=33 period=([1-9][0-9]{4}) fault=0 clean=1", rows[7])
+        require(match and 58000 <= int(match[1]) <= 67000, "CPU wake or retirement mismatch")
+        result["period"] = int(match[1])
+        keys = ("begin", "end", "tsc", "c2", "c3", "core0", "peer_tsc", "core2")
+        pattern = "".join(f" {key}=(0|[1-9][0-9]{{0,19}})" for key in keys)
+        for i, interval in enumerate(intervals):
+            match = re.fullmatch(f"air71-package: n={i}" + pattern, rows[8+i])
+            require(match, "Missing package interval")
+            cpu = dict(zip(keys, map(int, match.groups())))
+            dt = cpu["end"] - cpu["begin"]
+            tsc, peer = cpu["tsc"], cpu["peer_tsc"]
+            require(samples[2*i]["end"] <= cpu["begin"] and cpu["end"] <= samples[2*i+1]["begin"]
+                    and 90000 <= dt <= 130000 and interval["min_us"] - dt <= 10000,
+                    "Unmatched CPU and GPU windows")
+            require(1400*dt <= tsc <= 1800*dt and tsc*9 <= peer*10 <= tsc*11
+                    and cpu["c2"] + cpu["c3"] <= tsc and cpu["core0"] <= tsc and cpu["core2"] <= peer,
+                    "Invalid C-state counters")
+            interval["cpu"] = cpu
+            interval["percent"] = {k: round(100*cpu[k]/(peer if k == "core2" else tsc), 4)
+                                   for k in ("c2", "c3", "core0", "core2")}
+    return result
+
+
+def air71_traffic_result(startup, final, copies):
+    """Two powered snapshots. Empty sampled queues cannot prove a global drain."""
+    rows = [s for s in startup if s.startswith("air71-traffic:")]
+    require(copies in (1, 2) and len(rows) == 2 * copies and rows == rows[:2] * copies and
+            rows == [s for s in final if s.startswith("air71-traffic:")], "Conflicting GT traffic observations")
+    word = r"(0|[1-9][0-9]{0,9})"
+    groups = (("boot", 1), ("timers", 4), ("max_idle", 5), ("done", 2),
+              ("admission", 1), ("eco", 1), ("media", 4))
+    pattern = "".join(f" {name}=" + ",".join([word] * count) for name, count in groups)
+    samples = []
+    for phase, line in enumerate(rows[:2]):
+        m = re.fullmatch(f"air71-traffic: phase={phase} valid=1 count=18" + pattern, line)
+        require(m, "Incomplete GT traffic phase")
+        w = list(map(int, m.groups()))
+        # GAMT_DONE can read all ones when the tracked queues are empty.
+        require(all(v <= (0xffffffff if i == 11 else 0xfffffffe) for i, v in enumerate(w)),
+                "Invalid GT traffic DWORD")
+        boot = w[0]
+        dual = bool(boot & (1 << 26))
+        samples.append(dict(
+            phase=phase, boot_vector=boot, dual_slice=dual, slice_a=(boot >> 17) & 15,
+            slice_b=(boot >> 10) & 15 if dual else None, way=None if dual else (boot >> 21) & 31,
+            restore_bit=bool(boot & 64), timers=dict(zip(("wake_rate", "evaluation", "hysteresis", "sleep"), w[1:5])),
+            max_idle=dict(zip(("rcs", "vcs0", "vecs", "vcs1", "bcs"), w[5:10])),
+            gam_done=w[10], gamt_done=w[11], gam_clear=~w[10] & 0xffffffe6,
+            gamt_clear=~w[11] & 0xfffffff0, admission=w[12], allowed=w[12] & 0x5f,
+            eco=w[13], gam_idle=bool(w[13] & 1), media_raw=w[14:],
+            outstanding_reads=dict(zip(("vcs0_reference", "vcs0_prefetch", "vcs1_reference", "vcs1_prefetch"),
+                                       [(v >> 16) & 255 for v in w[14:]]))))
+    return dict(samples=samples, policy_stable=all(samples[0][k] == samples[1][k]
+                for k in ("boot_vector", "timers", "max_idle")), global_drain_proven=False)
+
+
+def air71_idle_result(startup, final, copies):
+    """Decode only matching replays from a restored wake census."""
+    fields = "observed pre0 ack0 pre1 ack1 held request active thread ctl target threshold released post final_ack".split()
+    pattern = "air71-idle:" + "".join(f" {key}=(0|[1-9][0-9]{{0,9}})" for key in fields)
+    rows = [line for line in startup if line.startswith("air71-idle:")]
+    require(copies in (1, 2) and len(rows) == copies and len(set(rows)) == 1 and
+            rows == [line for line in final if line.startswith("air71-idle:")], "Missing or conflicting idle reports")
+    match = re.fullmatch(pattern, rows[0])
+    require(match, "Malformed idle registers")
+    raw = dict(zip(fields, map(int, match.groups())))
+    require(max(raw.values()) < 0xffffffff and raw["observed"] == raw["held"] == raw["released"] == 1,
+            "Invalid idle sample")
+    requests = [raw[k] & 0xffff for k in ("pre0", "pre1", "request", "post")]
+    require(raw["pre0"] == raw["pre1"] == 0x10000 and requests == [0, 0, 1, 0] and
+            raw["ack0"] == raw["ack1"] == raw["final_ack"] == 0 and raw["active"] == 1 and
+            not raw["thread"] & 7, "Unexpected forcewake state")
+    return dict(raw=raw, requester_bits=requests, hardware_control=bool(raw["ctl"] & (1 << 31)),
+                timeout_mode=bool(raw["ctl"] & (1 << 28)), rc6_enabled=bool(raw["ctl"] & (1 << 18)),
+                target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
+
+
+def air71_wake_result(startup, final, copies, *, full=False, vcs1=False):
     from intel_completion_audit import completion_result
     expected = ("intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
                 "opened=1 checked=1 closed=1 writes=3 state=3 reason=0 restored=1 "
@@ -307,6 +421,8 @@ def air71_wake_result(startup, final, copies, *, full=False):
     def records(lines):
         return [line for line in lines if line.startswith(("intel-wake-check: grants=", "intel-wake-census-"))]
 
+    if vcs1:
+        expected = expected.replace("rc6=2", "rc6=8").replace("writes=3 ", "writes=9 ")
     # One receipt, ten engine rows, two context rows and one summary per report.
     rows = records(startup)
     block = rows[:14]
@@ -436,7 +552,7 @@ def air71_motion_result(startup, final, copies, *, banner=False):
     return dict(positions=batches-1, checked=batches, max_line=line, max_us=elapsed, restored=True)
 
 
-def air71_efi_result(data, release, profile, trace, *, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
+def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency=False, cadence=False, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
     """Join the original EFI trace to the two kernel handoff reports."""
     command = boot.limine_config(release, profile).split("cmdline: ")[1].splitlines()[0]
     startup = data["boot.log"].decode(errors="replace").splitlines()
@@ -498,12 +614,67 @@ def air71_efi_result(data, release, profile, trace, *, panel=False, peers=False,
         require(wake or writes == "0", "Unexpected observer wake")
         result = dict(stop=stop, imported=status, transport=via, display=display,
                       observation_complete=False, scanout_ownership=False, physical_tearfree=False)
+        if wake_trace or any(line.startswith("ap-wake:") for line in final):
+            from hardware_ap_owner import air71_wake_trace
+            require(profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong wake trace profile")
+            def evidence(log):
+                return [line for line in log if line.startswith(("ap-", "air71-vcs1:"))]
+            require(evidence(startup) == evidence(final), "Conflicting wake traces")
+            result["wake_trace"] = air71_wake_trace(final)
+            require(result["wake_trace"] and not (result["wake_trace"]["failed"] and stop == "after-wake"),
+                    "Invalid wake trace or unexpected successful handoff")
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
-            require(writes == "3" and len(later) == len(rows), "Wrong forcewake write or report count")
-            source = air71_wake_result(startup, final, len(rows), full=True)
+            c7s = profile.startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH))
+            depth = c7s or profile.startswith(boot.AIR_VCS1_DEPTH)
+            rtc = depth or profile.startswith(boot.AIR_VCS1_RTC)
+            paired = rtc or profile.startswith(boot.AIR_RC6_IDLE)
+            if paired:
+                traffic = idle = True
+            vcs1 = profile.startswith(boot.AIR_VCS1)
+            require(writes == ("9" if vcs1 else "3") and len(later) == len(rows), "Wrong forcewake write or report count")
+            source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
+            if vcs1:
+                traffic = idle = True
+                result["vcs1"] = air71_vcs1_result(startup, final, len(rows), combined=profile.startswith(boot.AIR_VCS1_C3), rtc=rtc)
             result["wake_census"] = source["summary"]
+            if traffic:
+                require(idle and not ring, "Wrong GT traffic profile")
+                result["traffic"] = air71_traffic_result(startup, final, len(rows))
+            if idle:
+                result["idle_config"] = air71_idle_result(startup, final, len(rows))
+            if paired:
+                from hardware_ap_owner import air71_rc6_result
+                require(all(row["max_idle"]["vcs1"] == 64 for row in result["traffic"]["samples"]),
+                        "VCS1 baseline mismatch")
+                records = lambda log: [s for s in log if s.startswith("ap-")]
+                require(records(startup) == records(final), "Conflicting CPU/GPU reports")
+                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence or depth, depth=depth, c7s=c7s)
+                require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
+                if rtc:
+                    temporary_interval = result["vcs1"]["intervals"][1]
+                    cpu = result["paired_idle"]["allidle"]["rows"]
+                    if latency or any(line.startswith("ap-latency:") for line in final):
+                        from hardware_ap_owner import air71_latency_result
+                        result["latency"] = c7s and air71_latency_result(final, cpu)
+                        require(result["latency"], "Missing or inconsistent device latency snapshots")
+                    if profile.startswith(boot.AIR_VCS1_PCH):
+                        from air71_audio import pch_comparison
+                        require(result.get("latency") and result.get("wake_trace"), "Missing PCH prerequisites")
+                        result["pch_comparison"] = pch_comparison(final, cpu, result["latency"])
+                    points = result["vcs1"]["samples"]
+                    ticks = [points[2]["ticks"]]
+                    for row in cpu:
+                        ticks.extend(row["rc6"]["ticks"])
+                        ticks.extend(tick for _, tick in row["rc6"].get("burst", []))
+                    end_us = cpu[-1]["rc6"]["us"][3]
+                    if cadence or depth:
+                        end_us += cpu[-1]["rc6"]["burst"][-1][0]
+                    ticks.append(points[3]["ticks"])
+                    require(end_us - cpu[0]["rc6"]["us"][0] <= temporary_interval["min_us"] and
+                            sum((b-a) & 0xffffffff for a,b in zip(ticks, ticks[1:])) == temporary_interval["delta_ticks"],
+                            "Waits outside temporary VCS1 bracket")
             if ring:
                 result["ring"] = air71_ring_result(startup, final, len(rows), source)
                 if panel or peers or frame:
@@ -593,7 +764,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_VCS1_RTC, boot.AIR_VCS1_DEPTH, boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH, boot.AIR_RC6_IDLE, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))
@@ -629,6 +800,11 @@ def collect(run_dir, archive):
             require("efi_trace" in report, report.get("efi_trace_error", "Missing EFI trace"))
             report["intel_display"] = air71_efi_result(
                 data, release, run["profile"], report["efi_trace"],
+                wake_trace="ap-wake:" in run.get("expected_receipts", []),
+                latency="ap-latency:" in run.get("expected_receipts", []),
+                cadence="ap-cadence:" in run.get("expected_receipts", []),
+                traffic="air71-traffic:" in run.get("expected_receipts", []),
+                idle="air71-idle:" in run.get("expected_receipts", []),
                 panel="intel-panel-check:" in run.get("expected_receipts", []),
                 peers="intel-panel-peers:" in run.get("expected_receipts", []),
                 frame="intel-panel-frame:" in run.get("expected_receipts", []),
@@ -677,6 +853,18 @@ def collect(run_dir, archive):
     complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
     if "intel_display" in report:
         complete = complete and report["intel_display"]["observation_complete"]
+    if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith(boot.AIR_VCS1_PCH)):
+        from air71_audio import audio_result
+        try:
+            require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong audio profile")
+            report["air71_audio"] = audio_result(data)
+            if "air71-link:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
+                from air71_audio import link_result
+                require(run["profile"].startswith(boot.AIR_VCS1_PCH), "Wrong link profile")
+                report["air71_audio"]["link"] = link_result(data, report["air71_audio"]["pch"])
+        except ValueError as exc:
+            report["air71_audio"] = dict(complete=False, error=str(exc))
+        complete = complete and report["air71_audio"]["complete"]
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") == f"ram-usb-v1-air71-battery-laptop-probe-{volume}-auto-return"):
         report["air71_battery"] = desktop.air71_battery_diagnostic(data.get("exit.log", b"").decode("utf-8", "replace"))
@@ -697,6 +885,111 @@ def collect(run_dir, archive):
             run.get("profile") == f"ram-usb-v1-air71-home-ac-laptop-probe-{volume}-auto-return"):
         report["air71_home_ac"] = monitor_evidence(logs / session if archive else workspace, data, transitions=True)
         complete = complete and report["air71_home_ac"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") in (f"ram-usb-v1-ap-timer-laptop-probe-{volume}-auto-return",
+                                   f"ram-usb-v1-ap-allidle-laptop-probe-{volume}-auto-return",
+                                   f"ram-usb-v1-ap-cycles-laptop-probe-{volume}-auto-return",
+                                   f"ram-usb-v1-ap-single-laptop-probe-{volume}-auto-return")):
+        from hardware_ap_owner import air71_timer_result
+        report["air71_timer"] = air71_timer_result(data.get("exit.log", b"").decode("utf-8", "replace"),
+                                                  single=run["profile"].startswith("ram-usb-v1-ap-single-"),
+                                                  allidle=run["profile"].startswith("ram-usb-v1-ap-allidle-"),
+                                                  cycles=run["profile"].startswith("ram-usb-v1-ap-cycles-"))
+        complete = complete and report["air71_timer"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-ap-owner-laptop-probe-{volume}-auto-return"):
+        from hardware_ap_owner import air71_ap_result
+        report["air71_ap"] = air71_ap_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = complete and report["air71_ap"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") in (f"ram-usb-v35-laptop-probe-{volume}",
+                                   f"ram-usb-v1-ap-platform-laptop-probe-{volume}",
+                                   f"ram-usb-v1-ap-package-laptop-probe-{volume}",
+                                   f"ram-usb-v1-ap-c3-laptop-probe-{volume}",
+                                   f"ram-usb-v1-mwait-c3-laptop-probe-{volume}")):
+        from hardware_cpu_load import load_result, air71_baseline_complete
+        cpu = load_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        cpu["baseline_complete"] = air71_baseline_complete(cpu)
+        if "cpu-wake:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_wake_result
+            cpu["wake"] = air71_wake_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["wake"] is not None
+        if "cpu-tick:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_tick_result
+            cpu["ticks"] = air71_tick_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["ticks"] is not None
+        if "cpu-usb:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_usb_result
+            cpu["usb"] = air71_usb_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["usb"] is not None
+        if "cpu-hub:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_hub_result
+            cpu["hub"] = air71_hub_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["hub"] is not None and cpu["hub"]["comparison_complete"]
+        if "cpu-waits:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_wait_result
+            cpu["waits"] = air71_wait_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["waits"] is not None and cpu["waits"]["comparison_complete"]
+        if "cpu-forecast:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_forecast_result
+            cpu["forecast"] = air71_forecast_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["forecast"] is not None and cpu["forecast"]["timed_comparison"]
+        if "cpu-preidle:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_preidle_result
+            cpu["preidle"] = air71_preidle_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["preidle"] is not None and cpu["preidle"]["timed_comparison"]
+        if "cpu-program:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_plan_result
+            cpu["plan"] = air71_plan_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            complete = complete and cpu["plan"] is not None and cpu["plan"]["passed"]
+        paired = "cpu-pair:" in run.get("expected_receipts", [])
+        if paired or "cpu-delivery:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_delivery_result
+            cpu["delivery"] = air71_delivery_result(data.get("exit.log", b"").decode("utf-8", "replace"), paired=paired)
+            complete = complete and cpu["delivery"] is not None and cpu["delivery"]["passed"]
+        if paired or "cpu-halt:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_halt_result
+            cpu["halt"] = air71_halt_result(data.get("exit.log", b"").decode("utf-8", "replace"), paired=paired)
+            complete = complete and cpu["halt"] is not None and cpu["halt"]["passed"]
+        if paired:
+            from hardware_cpu_load import air71_pair_result
+            cpu["pair"] = air71_pair_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+            complete = complete and cpu["pair"] is not None and cpu["pair"]["passed"]
+        if "cpu-repeat:" in run.get("expected_receipts", []):
+            from hardware_cpu_load import air71_repeat_result
+            cpu["repeat"] = air71_repeat_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            if cpu.get("ticks"):
+                cpu["ticks"]["scope"] = "Actual HLT timer returns. Skipped ticks are counted separately."
+            complete = complete and cpu["repeat"] is not None and cpu["repeat"]["passed"]
+        if run["profile"] == f"ram-usb-v1-mwait-c3-laptop-probe-{volume}":
+            from hardware_cpu_load import air71_mwait_result
+            cpu["air71_mwait"] = air71_mwait_result(data.get("exit.log", b"").decode("utf-8", "replace"), cpu)
+            if cpu.get("idle_prerequisites"):
+                cpu["idle_prerequisites"]["scope"] = "CPU0 C1/C3 trial. No AP startup, IPI or power-policy writes."
+            complete = complete and cpu["air71_mwait"] is not None and cpu["air71_mwait"]["passed"]
+        air_platform = run["profile"] == f"ram-usb-v1-ap-platform-laptop-probe-{volume}"
+        package = air_platform or run["profile"] == f"ram-usb-v1-ap-package-laptop-probe-{volume}"
+        if package or run["profile"] == f"ram-usb-v1-ap-c3-laptop-probe-{volume}":
+            from hardware_ap_c3 import air71_c3_result, air71_last_attempt
+            evidence = data.get("exit.log", b"").decode("utf-8", "replace")
+            if package or "air71-c3-last:" in run.get("expected_receipts", []):
+                trace = air71_last_attempt(evidence)
+                cpu["last_attempt"] = trace
+                complete = complete and trace is not None and not trace["fault"]
+            if package:
+                from hardware_package import air71_package_result
+                cpu["package_audit"] = air71_package_result(evidence)
+                complete = complete and cpu["package_audit"] is not None
+                if air_platform:
+                    from hardware_air71_platform import platform_result
+                    cpu["platform"] = platform_result(evidence, cpu["package_audit"])
+                    complete = complete and cpu["platform"] is not None
+            cpu["coordinated_c3"] = air71_c3_result(evidence, package=package)
+            complete = complete and cpu["coordinated_c3"] is not None
+            if cpu.get("idle_prerequisites"):
+                cpu["idle_prerequisites"]["scope"] = "CPU0 configuration only. See coordinated_c3 for peer measurements."
+        report["air71_cpu"] = cpu
+        complete = complete and cpu["baseline_complete"]
     return report, data, complete
 
 
