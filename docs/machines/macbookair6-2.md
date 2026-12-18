@@ -1110,3 +1110,21 @@ I/O counts, claim release, clean port retirement and zero writes.
 The USB stores the receipt without file contents. Both VM rehearsals
 must refuse the foreign board before AHCI access. Only the physical
 return can establish native acceptance.
+
+### 2026-12-17 — first physical ext4 regular file trial failed
+
+Release `5fbe68d1836bc484` from `708db95f7` booted and saved a fresh
+failure receipt. All six GPT and partition samples, the ext4 identity,
+902 group descriptors and the listings of `/` and `/usr` matched the
+launch reference. The first missing listing was the indexed directory
+`/usr/share`. The probe reported one superblock read, 601 metadata
+commands and zero regular file commands. No file digest was produced.
+The receipt does not distinguish an inode, index, directory entry or
+read refusal. Check this path before retrying. Keep v6 unaccepted.
+
+The probe reported no mount, replay or ATA writes. Both port engines
+stopped with no outstanding commands or SATA errors. Ubuntu returned
+with the one-shot cleared. Ubuntu EFI, the installed and recovery
+payloads, the four Ubuntu directory listings and the three Ubuntu file
+hashes still matched. The archived receipt reproduced the failure.
+No offline USB filesystem check was performed after return.
