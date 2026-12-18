@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_ORDER
+#include "../arch/x86_64/pro121_order.h"
+#endif
 #include <srvros/usb_control.h>
 #include <srvros/device_abi.h>
 #include <srvros/wifi_service.h>
@@ -4271,6 +4274,9 @@ static bool storage_bulk_ready(void *context) {
 static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t length,uint32_t *actual) {
     struct xhci_device *d=context;
     if(device_removed(d) || d->bulk_failed || d->bulk_pending || !length || length>PMM_FRAME_SIZE || xhci.sync_users==UINT64_MAX) return false;
+#ifdef SRVROS_PRO121_ORDER
+    unsigned order_token=pro121_order_bulk(in,length);
+#endif
     bool tracked=!xhci.sync_users && !xhci.storage_sync_owner;
     xhci.sync_users++;
     if(tracked)xhci.storage_sync_owner=d;
@@ -4309,6 +4315,9 @@ static bool storage_bulk_transfer(void *context,bool in,void *buffer,uint32_t le
             *actual=length-d->bulk_remaining;
             if(in) copy_bytes(buffer,d->bulk_buffer,*actual);
             if(tracked)xhci.storage_sync_owner=NULL;
+#ifdef SRVROS_PRO121_ORDER
+            pro121_order_done(order_token);
+#endif
             xhci.sync_users--;return true;
         }
         if((spins&255)==0) {

@@ -1,5 +1,6 @@
 #ifdef SRVROS_PRO121_JITTER
 #include "pro121_jitter.h"
+#include "pro121_order.h"
 #endif
 #include <srvros/filesystem.h>
 #include <srvros/ram_copy.h>
@@ -1320,6 +1321,9 @@ static int64_t syscall_open(const char *user_path) {
     char path[MAX_PATH_LENGTH];
     int64_t error=copy_storage_path(user_path,path,sizeof(path),false);
     if(error) return error;
+#ifdef SRVROS_PRO121_JITTER
+    pro121_order_open(path);
+#endif
     struct process_credentials credentials=process_get_credentials(process_current());
     if(credentials.uid) {
         error=vfs_check_access(path,credentials.uid,credentials.gid,4);
@@ -4875,6 +4879,9 @@ static void syscall_dispatch_impl(struct isr_frame *frame) {
         return;
     case SYS_GFX_CONSOLE_MUTE:
         frame->rax = (uint64_t)syscall_gfx_console_mute(frame->rdi);
+#ifdef SRVROS_PRO121_JITTER
+        if(!frame->rax && frame->rdi==1)pro121_order_claim();
+#endif
         return;
     case SYS_GFX_CONSOLE_MUTED:
         frame->rax = (uint64_t)syscall_gfx_console_muted();

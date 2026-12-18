@@ -31,6 +31,9 @@ void pro121_tick_open(void) {
     tick_audit.ready=true;
     tick_audit.begin=tick_anchor_read();
     __atomic_store_n(&tick_audit.active,true,__ATOMIC_RELEASE);
+#ifdef SRVROS_PRO121_AUTO
+    pro121_order_start();
+#endif
 }
 
 static void tick_record(uint64_t entry,uint64_t done) {
@@ -49,6 +52,9 @@ static void tick_record(uint64_t entry,uint64_t done) {
 }
 
 void pro121_tick_close(void) {
+#ifdef SRVROS_PRO121_AUTO
+    pro121_order_finish();
+#endif
     __atomic_store_n(&tick_audit.active,false,__ATOMIC_SEQ_CST);
     if(tick_audit.ready)tick_audit.end=tick_anchor_read();
     unsigned count=tick_audit.count;

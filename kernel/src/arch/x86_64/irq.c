@@ -12,6 +12,7 @@
 #include "irq.h"
 #include "lapic.h"
 #ifdef SRVROS_PRO121_AUTO
+#include "pro121_order.h"
 #include "pro121_tick.inc"
 #endif
 

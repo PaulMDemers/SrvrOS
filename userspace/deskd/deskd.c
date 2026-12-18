@@ -3434,6 +3434,9 @@ int main(int argc,char **argv) {
             if(!s.exiting && ((cycle_ready && t-cycle_ready>=15000000u) ||
                              (!cycle_ready && t-cycle_start>=30000000u))) {
                 cycle_done=cycle_ready!=0;
+#ifdef SRVROS_PRO121_AUTO
+                desk_log("pro121-ready: %llu\n",(unsigned long long)cycle_start);
+#endif
                 desk_log("pro121-cycle: requesting normal exit ready=%u dwell_us=%llu\n",
                     (unsigned)cycle_done,(unsigned long long)(cycle_ready?t-cycle_ready:0));
                 global_menu_action(&s,GLOBAL_EXIT);

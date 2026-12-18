@@ -10358,7 +10358,13 @@ build/pro121-auto/irq.o: kernel/src/arch/x86_64/irq.c kernel/src/arch/x86_64/pro
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_PRO121_AUTO -c $< -o $@
 -include build/pro121-auto/irq.d
-build/pro121-auto/srvros.elf: build/pro121-auto/bcs-port.o build/pro121-auto/main.o build/pro121-auto/probe.o build/pro121-auto/capture.o build/pro121-auto/syscall.o build/pro121-auto/irq.o build/pro121-auto/idt.o build/pro121-auto/latency.o build/pro121-auto/scheduler.o $(filter-out build/kernel/src/scheduler.c.o build/kernel/src/arch/x86_64/idt.c.o build/kernel/src/latency.c.o build/kernel/src/arch/x86_64/irq.c.o build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+build/pro121-auto/order-process.o: kernel/src/process.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro121-auto/order-xhci.o: kernel/src/drivers/xhci.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+build/pro121-auto/order-process.o build/pro121-auto/order-xhci.o:
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO121_ORDER -c $< -o $@
+-include build/pro121-auto/order-process.d build/pro121-auto/order-xhci.d
+build/pro121-auto/srvros.elf: build/pro121-auto/bcs-port.o build/pro121-auto/order-process.o build/pro121-auto/order-xhci.o build/pro121-auto/main.o build/pro121-auto/probe.o build/pro121-auto/capture.o build/pro121-auto/syscall.o build/pro121-auto/irq.o build/pro121-auto/idt.o build/pro121-auto/latency.o build/pro121-auto/scheduler.o $(filter-out build/kernel/src/scheduler.c.o build/kernel/src/process.c.o build/kernel/src/drivers/xhci.c.o build/kernel/src/arch/x86_64/idt.c.o build/kernel/src/latency.c.o build/kernel/src/arch/x86_64/irq.c.o build/kernel/src/arch/x86_64/syscall.c.o build/kernel/src/main.c.o build/kernel/src/drivers/intel_display_probe.c.o build/kernel/src/drivers/intel_display_capture.c.o,$(KERNEL_OBJ)) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
 build/pro121-wake/probe.o: kernel/src/drivers/intel_display_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

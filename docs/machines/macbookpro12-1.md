@@ -4191,3 +4191,26 @@ before entry. Yield timestamps do not establish when the read began.
 To distinguish ordering from transfer duration, observe the first
 workspace open, bulk transfer entry and desktop readiness before the
 first blit. Keep native deferral disabled pending a contended trace.
+
+### Startup open and transfer ordering (18 December 2026)
+
+The automatic Pro image uses separate process and xHCI objects. From the
+tick audit start, timestamp OPEN and OPEN_MODE at interrupt-masked syscall
+entry and again after namespace resolution. Keep the first twelve resolved
+attempts and the first resolved /work attempt separately. An attempt does
+not imply successful descriptor publication. Store no filename or payload.
+For the first 48 accepted synchronous xHCI storage transfers record entry
+before submission and successful completion after the inbound copy, along
+with direction, size, I/O depth and desktop thread state. Match to a user
+open by its raw entry stamp, including transfers during path resolution.
+The transfer window includes CPU work and suspension, not just bus time.
+
+Check the console claim against the first blit thread. Report the desktop's
+existing main-loop timestamp at exit. Convert it using the PM calibration
+brackets. Compare transfer spans, open entry, readiness and first blit
+against the existing yield trace. A saturated prefix cannot rule out later
+events. An absent workspace attempt remains unconfirmed. No forced overlap,
+polling or timeout change, ownership wait or scheduling policy change.
+
+Run `PYTHONPATH=tools python3 -m unittest test_pro121_order` and replay
+`pro121_order.replay(text)` on the verified exit receipt. Physical test pending.

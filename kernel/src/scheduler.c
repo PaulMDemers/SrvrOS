@@ -57,6 +57,9 @@ struct thread {
     void *arg;
     void *user_context;
     uint64_t io_syscall;
+#ifdef SRVROS_PRO121_JITTER
+    uint64_t order_open_at;
+#endif
     struct launch_gate_context launch_context;
     bool io_user_safe;
     bool io_gate_waiting;
@@ -647,6 +650,10 @@ void scheduler_io_syscall(uint64_t number) {
     uint64_t flags=irq_save();
     if(initialized) {
         thread_at(current_thread)->io_syscall=number;
+#ifdef SRVROS_PRO121_JITTER
+        if(order.active && (number==SYS_OPEN_MODE || number==SYS_OPEN))
+            thread_at(current_thread)->order_open_at=pro121_startup_stamp();
+#endif
         if(launch_trace_configured)thread_at(current_thread)->launch_context=(struct launch_gate_context){0};
     }
     irq_restore(flags);

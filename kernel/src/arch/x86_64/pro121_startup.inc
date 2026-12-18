@@ -65,12 +65,14 @@ void pro121_startup_blit(unsigned entering) {
 
 #ifdef SRVROS_PRO121_JITTER
 #include "pro121_handoff.inc"
+#include "pro121_order.inc"
 #endif
 
 void pro121_startup_report(void) {
     startup.closed=true;
 #ifdef SRVROS_PRO121_JITTER
     startup_handoff_report();
+    order_report();
 #endif
     console_printf("pro121-startup: 2 %u %u %u %u %u\n",startup.count,
         (uint64_t)startup.invalid,startup.releases,startup.later_acquires,startup.later_releases);
