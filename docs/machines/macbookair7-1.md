@@ -5147,3 +5147,14 @@ failed enumeration. Exit verified, both archives replayed and all 330
 prior files were unchanged. Offline checks passed for 435 files and
 814 clusters. Cleared the used request and verified Ubuntu default
 and recovery.
+
+### Scope for PCH audio bus mastering
+
+From 25e78ebb9 on PR #640 against main 1975dca58. Keep ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c. Isolate the early Air7,1 PCH
+command experiment in a new EFI image and service profile. Preserve
+the existing C7s and Home paths. Compare four enabled, eight inhibited
+and four restored C7s requests inside the same coordinated 32 rounds.
+Require early CPU exclusion, no audio client, exact quiet HDA controls
+and verified rollback. No D-state or codec changes. Keep the existing
+display lease, VCS1 transaction, SMI checks and RTC backstop.
