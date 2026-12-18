@@ -1,5 +1,26 @@
 # MacBookAir6,1 — local bring-up
 
+## Cooperative battery waits
+
+On scheduler draft base `eb3acb43b`, advance SrvrPorts from
+`a38f4d527` to `00c1af4610d0fdecdc5f2f1ab73a3b22af23cf83`.
+The display-owned Air6,1 Home battery worker can now sleep until
+the next tick between EC transfers while retaining the lease.
+Event handling, query and transport deadlines, cache policy,
+scheduler eligibility and graphics are unchanged.
+
+The shared 15-word host fixture recorded 15 cooperative waits and
+zero tick halts versus 44 tick halts before. Refused waits, stalled
+transfers and overdue samples are covered. The automatic Air6,1
+Home VM with audio, services and GPT workspace passed both lifetimes.
+Each reported 150 waits, no fallback and 9 service attempts with no
+rejections. Wait durations include time until the worker runs again.
+
+For the native comparison, repeat the same three-minute AC workload.
+Compare movement intervals and competing ACPI turns to the return
+below. Check `battery-home-waits`, sample freshness, service retirement
+and flip timing before attributing any change in motion to the waits.
+
 ## Home peer timing return
 
 Release `8fcf70559f508b7a` on `27f30506b`, session

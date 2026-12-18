@@ -3723,7 +3723,7 @@ build/tests/usb-ecm-host$(HOST_EXE): tools/test_usb_ecm.c kernel/src/drivers/usb
 test-core: test-sbs
 test-sbs: build/tests/sbs-host$(HOST_EXE)
 	$<
-build/tests/sbs-host$(HOST_EXE): tools/test_sbs.c kernel/src/drivers/sbs_sample.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/ec_transport.c kernel/include/srvros/sbs_sample.h kernel/include/srvros/ec_smbus.h kernel/include/srvros/ec_transport.h
+build/tests/sbs-host$(HOST_EXE): tools/test_sbs.c tools/sbs_fixture.h kernel/src/drivers/sbs_sample.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/ec_transport.c kernel/include/srvros/sbs_sample.h kernel/include/srvros/ec_smbus.h kernel/include/srvros/ec_transport.h
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include tools/test_sbs.c kernel/src/drivers/sbs_sample.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/ec_transport.c -o $@
 
@@ -4764,7 +4764,7 @@ test-core: test-battery-transfer
 test-battery-transfer: build/tests/battery-transfer$(HOST_EXE)
 	$<
 	$(PYTHON) tools/test_battery_protocol_records.py
-build/tests/battery-transfer$(HOST_EXE): tools/test_battery_transfer.c ports/srvros/uacpi/runtime/battery_runtime.c ports/srvros/uacpi/runtime/battery_transfer_diagnostic.h ports/srvros/uacpi/runtime/battery_protocol_diagnostic.h kernel/src/drivers/ec_transport.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/sbs_sample.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/battery-transfer$(HOST_EXE): tools/test_battery_transfer.c tools/sbs_fixture.h ports/srvros/uacpi/runtime/battery_runtime.c ports/srvros/uacpi/runtime/battery_transfer_diagnostic.h ports/srvros/uacpi/runtime/battery_protocol_diagnostic.h kernel/src/drivers/ec_transport.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/sbs_sample.c $(UACPI_HEADERS) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-misleading-indentation -ffunction-sections -fdata-sections -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include -I ports/upstream/uacpi/include $< kernel/src/drivers/ec_transport.c kernel/src/drivers/ec_smbus.c kernel/src/drivers/sbs_sample.c -Wl,--gc-sections -o $@
 

@@ -237,6 +237,11 @@ def main():
                         wait(b'desktop-reopen-test: result='+expected+b' unmounted=yes; returning to Ubuntu',120)
                         assert process.wait(timeout=30)==0
                         assert output.count(b'battery-desktop-lifetime: released')==2
+                        if args.air61 and args.case=='normal':
+                            pacing=re.findall(rb'battery-home-waits: waits=(\d+) fallback=(\d+) total_us=(\d+) max_us=(\d+)',output)
+                            assert len(pacing)==2,pacing
+                            for waits,fallback,total,peak in pacing:
+                                assert int(waits)>0 and 0<int(peak)<=int(total),pacing
                         if args.case!='profile-refusal':
                             if args.case!='cancel':assert output.count(b'battery-startup: kind=alloc-bytes')==2
                             if args.case!='cancel':assert output.count(b'battery: setup=complete')==2
