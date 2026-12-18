@@ -1174,7 +1174,7 @@ reads. Sparse and fragmented file reads remain host-tested only.
 
 The 2026-12-17 v7 profile extends the v6 probe from `357f9bc91`.
 The integration baseline inspected was `5e6c62d06`. The companion pins
-are unchanged. Physical acceptance is pending.
+are unchanged. The physical trial passed on this unit.
 
 Ubuntu created three dedicated read-only files under the private directory
 `/var/tmp/srvros-air62-ranges` on this unit. Keep these files in place
@@ -1205,3 +1205,20 @@ compare inode, mode, size and block only because systemd changes unrelated
 entries across boots. Require a fresh release-specific receipt, the three
 map summaries and all 13,500,699 logical bytes verified against Ubuntu.
 Check claim release, zero ATA writes, clean retirement and Ubuntu recovery.
+
+### 2026-12-17 — physical ext4 large, fragmented and sparse reads passed
+
+Release `de880582ea91965b` from `e28c839a4` validated all 902 groups,
+the three stable directory listings and the identity of `/var/tmp`.
+All three files matched their pre-launch and post-return Ubuntu inode
+numbers, lengths, extent maps and SHA-256 digests. The reader verified
+13,500,699 logical bytes across seven physical runs. It issued 1,257
+file commands for 1,257 mapped blocks and skipped all 2,042 holes.
+The ext4 phase also used one superblock command and 605 metadata commands.
+
+SrvrOS released the claim without mounting the SSD, replaying the journal
+or issuing ATA writes. Both AHCI engines stopped with no active commands
+or SATA errors. Ubuntu returned with the one-shot cleared. Ubuntu EFI and
+both SrvrOS payloads matched their archives. The new USB receipt passed
+archived replay. No offline USB filesystem check was performed after
+return. Physical acceptance is limited to the pinned read-only probe.
