@@ -1,4 +1,4 @@
-/* Air7,2 downstream functions only. Never touch the root ports, LPC or
+/* Fixed Air downstream inventory only. Never touch the root ports, LPC or
  * integrated masters. Keep the translated peer root active for every store.
  * PCIe Transactions Pending does not include old posted writes. */
 #define AIR_DOWNSTREAM 0x03ff0000u
@@ -56,6 +56,11 @@ static bool downstream_check(unsigned i,bool held,bool discover)
             (ext&0x100)) return false;
         uint32_t id=(cap&0xffff00ffu)|(pos<<8);
         uint32_t control=(cs&65535)|(ext<<16);
+#ifdef SRVROS_AIR71_SCANOUT
+        /* Require the Apple endpoint and the exact PCIe capability and
+         * controls observed on both sides of the Air7,1 panel trial. */
+        if (i==18 && (p->identity!=0x2001106b || id!=0x27010 || control!=0x04002810)) return false;
+#endif
         if (discover) {
             downstream.capability[i-16]=id;
             downstream.control[i-16]=control;

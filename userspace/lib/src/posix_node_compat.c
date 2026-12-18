@@ -980,11 +980,11 @@ int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param
 
 
 ssize_t readlink(const char *path, char *buffer, size_t size) {
-    (void)path;
-    (void)buffer;
-    (void)size;
-    errno = ENOSYS;
-    return -1;
+    if(!path || !buffer) { errno=EFAULT;return -1; }
+    if(!size) { errno=EINVAL;return -1; }
+    long result=srv_path_context(SRV_PATH_READLINK,path,buffer,size);
+    if(result<0) { errno=(int)-result;return -1; }
+    return result;
 }
 
 int ttyname_r(int fd, char *buffer, size_t size) {

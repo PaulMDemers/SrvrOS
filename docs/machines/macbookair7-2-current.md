@@ -5,6 +5,16 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Internal Wi-Fi on the 2017 Air
 
+The opt-in Air kernel has passed a manual Settings connection and
+disconnect, plus a separate unattended run covering reconnect, idle,
+network traffic, USB file checks and exit while connected. The operator
+reported smooth interaction during Connect. The radio uses one configured
+WPA2 peer and a locally supplied Broadcom STA object. The generic image
+does not include the object. See the [Home test instructions](../testing.md#air-bcm4360-interactive-home-and-connected-exit)
+and [integration scope](#integration-scope) for the revision boundaries.
+
+### Bring-up history
+
 Branch `device/macbookair7-2/bcm4360` starts at `a00f1e526` with the
 Batch 2 app pin. Ubuntu reports Broadcom BCM4360 at 03:00.0, PCI
 `14e4:43a0` revision 03, subsystem `106b:0117`. BAR0 spans 32 KiB at

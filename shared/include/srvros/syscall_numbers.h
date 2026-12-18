@@ -200,6 +200,9 @@ struct srv_dirent_info { struct srv_dirent entry; uint64_t size,modified; };
 #define SRV_PATH_CHDIR 1
 #define SRV_PATH_RESOLVE 2
 #define SRV_PATH_RESOLVE_DIRECTORY 3
+#define SRV_PATH_LSTAT 4     /* Versioned stat output, final link preserved. */
+#define SRV_PATH_SYMLINK 6   /* Input link pathname, third argument target string. */
+#define SRV_PATH_READLINK 5  /* Raw target bytes, truncated to capacity. */
 #define SYS_AUDIO 126
 #define SYS_DEVICE_LIST 127
 #define SYS_THERMAL_STATUS 128

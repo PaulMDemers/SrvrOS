@@ -235,6 +235,19 @@ static void worker(void *arg) {
         else scheduler_yield();
     }
 }
+static const struct pci_device *pro81_device;
+static uint16_t pro81_command;
+static bool pro81_parked, pro81_isolated;
+
+static bool coherent_dma(const struct pci_device *device) {
+    uint8_t traffic=pci_read_config8(device,0x44);
+    uint16_t control=pci_read_config16(device,0x78);
+    if (traffic == UINT8_MAX || control == UINT16_MAX) return false;
+    if(traffic&7) pci_write_config8(device,0x44,traffic&~7u);
+    if(control&0x800) pci_write_config16(device,0x78,control&~0x800u);
+    return !(pci_read_config8(device,0x44)&7) && !(pci_read_config16(device,0x78)&0x800);
+}
+
 static void audio_init_profile(enum hda_profile requested) {
     bool pro81=requested==HDA_PRO8_1,pro121=requested==HDA_PRO12_1;
     if(initialized) return;
@@ -276,22 +289,18 @@ static void audio_init_profile(enum hda_profile requested) {
         VMM_PAGE_WRITABLE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE)) {
             status.error=HDA_MAPPING;audio_print_status();return;
         }
+    if (pro81) pro81_device = device;
     uint16_t command=pci_read_config16(device,4);
+    if (command == UINT16_MAX) { status.error=HDA_POWER;audio_print_status();return; }
     pci_write_config16(device,4,command|6|0x400); /* DMA, MMIO; polling, no INTx. */
     if(pro81 || device->device_id==0x9c20 || device->device_id==0x9ca0 || device->device_id==0x8c20) {
         /* Intel PCH: class zero DMA and coherent (snooped) sample accesses.
          * Touch only the documented fields, with native-width PCI writes. */
-        uint8_t traffic=pci_read_config8(device,0x44);
-        uint16_t control=pci_read_config16(device,0x78);
-        if(traffic&7) pci_write_config8(device,0x44,traffic&~7u);
-        if(control&0x800) pci_write_config16(device,0x78,control&~0x800u);
-        if((pci_read_config8(device,0x44)&7)||(pci_read_config16(device,0x78)&0x800)) {
-            status.error=HDA_BAD_ARGUMENT;audio_print_status();return;
-        }
+        if (!coherent_dma(device)) { status.error=HDA_BAD_ARGUMENT;audio_print_status();return; }
     }
     console_printf("audio: controller=%x bar=%x\n",(uint64_t)device->device_id,physical);
     enum hda_profile profile=(pro81||pro121)?requested:device->device_id==0x9c20?((air62_trial || air62_speakers)?HDA_AIR6_2:HDA_AIR6_1):
-        device->device_id==0x8c20?HDA_PRO11_2:device->device_id==0x9ca0?HDA_AIR7_2:HDA_GENERIC;
+        device->device_id==0x8c20?HDA_PRO11_2:device->device_id==0x9ca0?HDA_AIR7:HDA_GENERIC;
     bool ok=hda_core_reset(&controller,(struct hda_io){NULL,read_reg,write_reg,now,relax}) &&
         hda_codec_discover(&codec,&controller,profile);
     if(!ok) { if(controller.error==HDA_OK) controller.error=HDA_UNSUPPORTED_CODEC;publish();audio_print_status();return; }
@@ -328,6 +337,176 @@ void audio_init(void) { audio_init_profile(HDA_GENERIC); }
 void audio_init_pro81(void) { audio_init_profile(HDA_PRO8_1); }
 void audio_init_pro121(void) { audio_init_profile(HDA_PRO12_1); }
 bool audio_pro81_quiet(void) { return hda_codec_pro81_quiet(&codec); }
+static bool pro81_identity(const struct pci_device *d) {
+    return pci_read_config32(d, 0) == 0x1c208086 && pci_read_config32(d, 8) == 0x04030005 &&
+        pci_read_config32(d, 0x2c) == 0x72708086;
+}
+
+static bool pro81_bar_matches(const struct pci_device *d) {
+    return pci_read_config32(d, 0x10) == d->bar[0] &&
+        ((d->bar[0] & 6) != 4 || pci_read_config32(d, 0x14) == d->bar[1]);
+}
+
+static bool pro81_command_checked(uint16_t command) {
+    pci_write_config16(pro81_device, 4, command);
+    return pci_read_config16(pro81_device, 4) == command;
+}
+
+/* Do not use the retained mapping until decode is back at the boot address.
+ * Clear I/O, memory and bus mastering together, leaving INTx masked. */
+static bool pro81_fence(void) {
+    return pro81_identity(pro81_device) && pci_read_config16(pro81_device, 4) != UINT16_MAX &&
+        pro81_command_checked(pro81_command & ~7u);
+}
+
+bool audio_pro81_park(void) {
+    if (!pro81_device) return true;
+    if (pro81_parked || !worker_started || stream_owner || pending_op || active_op || controller.playing)
+        return false;
+    /* A failed wake has no usable codec. Recheck containment without
+     * issuing another codec verb or claiming that audio recovered. */
+    if (pro81_isolated) {
+        pro81_parked = pro81_fence();
+        return pro81_parked;
+    }
+    if (!controller.ready || !codec.available || !pro81_identity(pro81_device) ||
+        !pro81_bar_matches(pro81_device)) return false;
+    pro81_command = pci_read_config16(pro81_device, 4);
+    if (pro81_command == UINT16_MAX || (pro81_command & 7) != 6 ||
+        !audio_pro81_quiet() || !hda_core_stop(&controller)) return false;
+    /* Prevent new requests even while the network and USB workers drain. */
+    codec.available = false;
+    pro81_parked = pro81_command_checked(pro81_command & ~4u);
+    if (!pro81_parked) { controller.error = HDA_POWER; publish(); }
+    return pro81_parked;
+}
+
+/* STATESTS reports presence, not that the analog identity is ready.
+ * Only repeat read-only queries, using the codec verified before sleep.
+ * Never retry a failed transport or a partially programmed route. */
+static bool pro81_analog_ready(uint32_t *observed) {
+    if (!codec.pro81 || codec.address || codec.vendor != 0x10134206 || !codec.muted || codec.available)
+        return false;
+    for (unsigned attempt = 1; attempt <= 5; attempt++) {
+        uint32_t vendor, groups, type = 0, subsystem = 0, revision = 0;
+        if (!hda_core_verb(&controller, 0, 0, 0xf00, 0, &vendor) ||
+            !hda_core_verb(&controller, 0, 0, 0xf00, 4, &groups)) return false;
+        if (vendor == codec.vendor && groups == 0x10001) {
+            if (!hda_core_verb(&controller, 0, 0, 0xf00, 2, &revision) ||
+                !hda_core_verb(&controller, 0, 1, 0xf00, 5, &type)) return false;
+            if ((type & 255) == 1 && !hda_core_verb(&controller, 0, 1, 0xf20, 0, &subsystem)) return false;
+        }
+        bool match = revision == 0x100302 && (subsystem == HDA_PRO81_APPLE_SSID ||
+            (type == 1 && subsystem == HDA_PRO81_RESET_SSID));
+        if (attempt == 1 || match || attempt == 5)
+            console_printf("pro81-audio: analog_attempt=%u vendor=%x groups=%x revision=%x type=%x subsystem=%x match=%u\n",
+                (uint64_t)attempt, (uint64_t)vendor, (uint64_t)groups, (uint64_t)revision,
+                (uint64_t)type, (uint64_t)subsystem, (uint64_t)match);
+        if (match) { *observed = subsystem; return true; }
+        if (attempt == 5) {
+            /* Capture the reset pin defaults for this CS4206 without
+             * changing an unrecognized subsystem or enabling its amp. */
+            if (revision == 0x100302 && (type & 255) == 1) {
+                for (unsigned i = 0; i < codec.routes; i++) {
+                    uint32_t config;
+                    if (!hda_core_verb(&controller, 0, codec.pin[i], 0xf1c, 0, &config)) return false;
+                    console_printf("pro81-audio: analog_pin=%x default=%x\n",
+                        (uint64_t)codec.pin[i], (uint64_t)config);
+                }
+            }
+            break;
+        }
+        if (!hda_core_delay(&controller, 5000)) return false;
+    }
+    controller.error = HDA_UNSUPPORTED_CODEC;
+    return false;
+}
+
+static bool pro81_recover(const char **stage) {
+    const struct pci_device *d = pro81_device;
+    console_printf("pro81-audio: wake_id=%x revision=%x subsystem=%x command=%x bar=%x high=%x saved=%x\n",
+        (uint64_t)pci_read_config32(d, 0), (uint64_t)pci_read_config32(d, 8),
+        (uint64_t)pci_read_config32(d, 0x2c), (uint64_t)pci_read_config16(d, 4),
+        (uint64_t)pci_read_config32(d, 0x10), (uint64_t)pci_read_config32(d, 0x14), (uint64_t)d->bar[0]);
+    *stage = "fence";
+    if (!pro81_fence()) return false;
+    *stage = "power";
+    if (!pci_power_d0(d) || !pro81_fence()) return false;
+
+    *stage = "bar";
+    if (!pro81_bar_matches(d)) {
+        /* A reset 64-bit memory BAR retains only the type bits. Only
+         * restore the exact 16 KiB window captured on this board. Never
+         * replace another assigned address or probe size on resume. */
+        if (d->bar[0] != 0xa0900004 || d->bar[1] || pci_read_config32(d, 0x10) != 4 ||
+            pci_read_config32(d, 0x14)) return false;
+        pci_write_config32(d, 0x10, d->bar[0]);
+        if (!pro81_bar_matches(d)) return false;
+        console_printf("pro81-audio: restored_bar=%x\n", (uint64_t)d->bar[0]);
+    }
+    *stage = "coherency";
+    if (!coherent_dma(d)) return false;
+    *stage = "decode";
+    if (!pro81_identity(d) || !pro81_bar_matches(d) ||
+        !pro81_command_checked(pro81_command & ~4u)) return false;
+
+    /* Rediscover the muted speaker route using immediate verbs only.
+     * The retained BDL is usable only with the same DMA capabilities. */
+    bool dma64 = controller.dma64;
+    uint16_t stream = controller.stream;
+    *stage = "reset";
+    if (!hda_core_reset(&controller, controller.io) || controller.dma64 != dma64 ||
+        controller.stream != stream) return false;
+    *stage = "codec-presence";
+    /* A cold link may report the HDMI codec before the analog codec. */
+    for (unsigned i = 0; !(controller.codecs & 1) && i < 20; ++i) {
+        if (!hda_core_delay(&controller, 1000)) return false;
+        uint32_t state = controller.io.read(controller.io.context, 0x0e, 2);
+        if (state == UINT16_MAX) return false;
+        controller.codecs = state & 0x7fff;
+    }
+    if (!(controller.codecs & 1)) return false;
+    *stage = "analog-identity";
+    uint32_t observed;
+    if (!pro81_analog_ready(&observed)) return false;
+    *stage = "codec";
+    if (!hda_codec_resume_pro81(&codec, observed)) {
+        if (controller.error == HDA_OK) controller.error = HDA_UNSUPPORTED_CODEC;
+        return false;
+    }
+    *stage = "mute";
+    return audio_pro81_quiet();
+}
+
+bool audio_pro81_restore(bool woke) {
+    if (!pro81_parked) return true;
+    pro81_parked = false;
+    const char *stage = "isolated";
+    bool ok = !pro81_isolated && (!woke || pro81_recover(&stage));
+    if (ok) {
+        stage = "enable";
+        ok = pro81_identity(pro81_device) && pro81_bar_matches(pro81_device) &&
+            pci_read_config16(pro81_device, 4) == (pro81_command & ~4u) &&
+            pro81_command_checked(pro81_command);
+    }
+    codec.available = ok;
+    if (!ok) {
+        pro81_isolated = true;
+        bool fenced = pro81_fence();
+        if (controller.error == HDA_OK) controller.error = HDA_POWER;
+        console_printf("pro81-audio: failure=%s fenced=%u error=%u codecs=%x vendor=%x subsystem=%x verb=%x response=%x\n",
+            stage, (uint64_t)fenced, (uint64_t)controller.error, (uint64_t)controller.codecs,
+            (uint64_t)codec.vendor, (uint64_t)codec.subsystem,
+            (uint64_t)controller.last_command, (uint64_t)controller.last_response);
+    } else if (woke) {
+        console_printf("pro81-audio: ready=1 muted=1 dma=1 codec=%x subsystem=%x\n",
+            (uint64_t)codec.vendor, (uint64_t)codec.subsystem);
+    }
+    publish();
+    console_printf("pro81-audio: resumed=%u woke=%u\n", (uint64_t)ok, (uint64_t)woke);
+    return ok;
+}
+
 void audio_status(struct srv_audio_status *out) { if(out) { uint64_t f=lock();*out=status;if(stream_owner)out->capabilities|=SRV_AUDIO_CAP_PCM_BUSY;out->pending=pending_op?pending_op:active_op;unlock(f); } }
 int audio_request(unsigned op,unsigned value) {
     if(op<SRV_AUDIO_TEST||op>SRV_AUDIO_OUTPUT||

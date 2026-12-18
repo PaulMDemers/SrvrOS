@@ -84,13 +84,120 @@ static bool acquire(struct hardware *hw, unsigned count, uint64_t end)
     return intel_peer_pci_acquire(hw->hold, io, count, end);
 }
 
+#include <srvros/pci.h>
+#include <srvros/timer.h>
+#include "../kernel/src/drivers/intel_air71_peers.inc"
+
+static struct pci_device inventory71[COUNT];
+static uint64_t elapsed71;
+static bool drift71, frozen71;
+static unsigned fault71;
+uint64_t timer_monotonic_us(void) { return elapsed71; }
+bool timer_delay_us(uint64_t delay) {
+    if (frozen71) return false;
+    elapsed71+=delay;
+    return true;
+}
+uint64_t pci_device_count(void) { return COUNT; }
+const struct pci_device *pci_device_at(uint64_t i) { assert(i<COUNT); return &inventory71[i]; }
+uint32_t pci_read_config32(const struct pci_device *d,uint8_t offset) {
+    if (!offset) return ((uint32_t)d->device_id<<16)|d->vendor_id;
+    assert(d-inventory71>=16);
+    unsigned fault=(d-inventory71==18 && elapsed71)?fault71:0;
+    switch (offset) {
+    case 4: return (1u<<20)|pci_read_config16(d,4);
+    case 0x34: return fault==1?0x41:0x40;
+    case 0x40: return fault==2?0x4001:0x6001;
+    case 0x60: return fault==3?0x30010:0x20010;
+    case 0x68: return fault==4?0x200810:fault==5?0x800:0x810;
+    case 0x88: return fault==6?0x100:0;
+    default: assert(false); return UINT32_MAX;
+    }
+}
+uint16_t pci_read_config16(const struct pci_device *d,uint8_t offset) {
+    assert(offset==4);
+    unsigned i=d-inventory71;
+    if (i==2) return 6;
+    return captured[i].command ^ ((drift71 && elapsed71 && i==18)?4:0);
+}
+uint8_t pci_read_config8(const struct pci_device *d,uint8_t offset) {
+    assert(offset==14);
+    return captured[d-inventory71].header;
+}
+static void panel_inventory(void) {
+    for (unsigned i=0;i<COUNT;i++) {
+        const struct intel_peer_pci_function f=captured[i];
+        inventory71[i]=(struct pci_device){.bus=f.requester>>8,.device=(f.requester>>3)&31,
+            .function=f.requester&7,.vendor_id=f.identity&65535,.device_id=f.identity>>16};
+    }
+    air71_peer_check();
+    assert(!air71_peers.passes && air71_peers.index==18 && elapsed71==3000000);
+    inventory71[18].vendor_id=0x106b;
+    inventory71[18].device_id=0x2001;
+    for (unsigned mode=0;mode<3;mode++) {
+        air71_peers=(__typeof__(air71_peers)){0};
+        elapsed71=0; frozen71=mode==1; drift71=mode==2;
+        air71_peer_check();
+        assert(air71_peers.elapsed==(frozen71?0:3000000));
+        assert(air71_peers.passes==(mode?1:2));
+        assert(air71_peers.reads==(mode==1?26:mode==2?45:52));
+        if (!mode) assert(air71_peers.masters==0x03fffffcu && air71_peers.links==2);
+    }
+    drift71=false;
+    for (fault71=1;fault71<=6;fault71++) {
+        air71_peers=(__typeof__(air71_peers)){0};elapsed71=0;
+        air71_peer_check();
+        assert(air71_peers.passes==2 && air71_peers.links==1 && air71_peers.link_index==18);
+    }
+}
+
 int main(void)
 {
+    panel_inventory();
     struct intel_peer_pci_hold hold;
     struct hardware hw;
     setup(&hw, &hold);
     const struct intel_peer_pci_io read_only = {.context = &hw, .guard = guard, .read = read, .now = now};
     uint32_t bus_masters = 0;
+    assert(!intel_peer_pci_air71_matches(COUNT, captured));
+    assert(!intel_peer_pci_air71_matches(0, NULL));
+    for (unsigned i = 0; i < COUNT; ++i) {
+        struct intel_peer_pci_function f = captured[i];
+        assert(intel_peer_pci_air71_matches(i, &f) == (i != 18));
+        if (i == 18) f.identity = 0x2001106b;
+        assert(intel_peer_pci_air71_matches(i, &f));
+        f.requester ^= 1;
+        assert(!intel_peer_pci_air71_matches(i, &f));
+        f.requester ^= 1;
+        f.header ^= 1;
+        assert(!intel_peer_pci_air71_matches(i, &f));
+        f.header ^= 1;
+        f.command = UINT16_MAX;
+        assert(!intel_peer_pci_air71_matches(i, &f));
+    }
+    hw.live[18].identity = 0x2001106b;
+    assert(!intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters, NULL));
+    assert(!hw.writes);
+    setup(&hw, &hold);
+    assert(!intel_peer_pci_observe_air71(&hold, read_only, COUNT, 10000, &bus_masters, NULL));
+    for (unsigned failure = 0; failure <= COUNT * 2; ++failure) {
+        setup(&hw, &hold);
+        hw.live[18].identity = 0x2001106b;
+        hw.live[14].command &= ~4u;
+        hw.fail_read = failure;
+        assert(intel_peer_pci_observe_air71(&hold, read_only, COUNT, 10000, &bus_masters, NULL) == !failure);
+        if (!failure) assert(bus_masters == 0x03ffbffc && hw.reads == 52);
+        assert(!hw.writes && !hold.self);
+    }
+    setup(&hw, &hold);
+    hw.live[18].identity = 0x2001106b;
+    hw.drift_read = COUNT + 4;
+    assert(!intel_peer_pci_observe_air71(&hold, read_only, COUNT, 10000, &bus_masters, NULL));
+    assert(!hw.writes && !hold.self);
+    setup(&hw, &hold);
+    hw.live[18].identity = 0x2001106b;
+    assert(!acquire(&hw, COUNT, 10000) && !hw.writes);
+    setup(&hw, &hold);
     hw.live[3].command &= ~4u;
     struct intel_peer_pci_function inventory[COUNT] = {0};
     assert(intel_peer_pci_observe(&hold, read_only, COUNT, 10000, &bus_masters, inventory));

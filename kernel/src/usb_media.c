@@ -1,6 +1,6 @@
+#include <srvros/fs_driver.h>
 #include <srvros/usb_media.h>
 #include <srvros/console.h>
-#include <srvros/exfat.h>
 #include <srvros/process.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/usb_storage.h>
@@ -23,16 +23,15 @@ static bool equal(const char *a,const char *b) {
 }
 
 static bool candidate(struct removable *m,struct block_device *d) {
-    uint8_t signature[8];
-    if(!block_read(d,3,signature,sizeof signature))return false;
-    for(unsigned i=0;i<sizeof signature;i++)if(signature[i]!="EXFAT   "[i])return false;
-    bool writable=usb_storage_enable_volume_writes(d);
-    if(!exfat_mount_removable(m->path,d)) {
+    const struct fs_driver *driver=fs_probe(d);
+    if(!driver)return false;
+    bool writable=driver->removable_writes && usb_storage_enable_volume_writes(d);
+    if(!fs_mount_block(driver,m->path,d,FS_REMOVABLE)) {
         if(writable)usb_storage_disable_volume_writes(d);
         return false;
     }
     m->view=d;
-    m->state=exfat_is_writable(m->path)?SRV_USB_RW:SRV_USB_RO;
+    m->state=fs_is_writable(m->path)?SRV_USB_RW:SRV_USB_RO;
     if(m->state==SRV_USB_RO && writable)usb_storage_disable_volume_writes(d);
     return true;
 }
@@ -68,7 +67,7 @@ bool usb_media_remove(struct block_device *root) {
         if(m->root!=root)continue;
         if(m->state==SRV_USB_SAFE)safe_removals++;
         m->state=0;
-        if(m->view && !exfat_unmount(m->path))return false;
+        if(m->view && !fs_unmount(m->path))return false;
         console_printf("usb-media: removed %s\n",m->path);
         *m=(struct removable){0};
     }
@@ -83,7 +82,7 @@ void usb_media_service(void) {
             m->state=SRV_USB_BUSY;
         } else if(m->view->write && (!m->root->flush || !m->root->flush(m->root))) {
             m->state=SRV_USB_ERROR;
-        } else if(!exfat_unmount(m->path)) {
+        } else if(!fs_unmount(m->path)) {
             m->state=SRV_USB_BUSY;
         } else {
             m->state=usb_storage_disable_volume_writes(m->view)?SRV_USB_SAFE:SRV_USB_ERROR;

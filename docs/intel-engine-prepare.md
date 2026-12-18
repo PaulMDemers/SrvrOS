@@ -304,3 +304,19 @@ counts for normal and polling paths. Existing preparation/requester suites,
 updated sync-content/timing tests, host checks, ordinary kernel/image and the
 isolated no-action preparation image build pass. No VM/native action acceptance
 is claimed; no action was staged or installed.
+
+## Air7,1 isolated preparation
+
+Only the dedicated v14 preparation image admits the Air7,1 preparation
+recipe. The live backing checks use the same bounded batches as the
+Air7,1 disabled-entry BCS image, with the 1366×768 layout and the
+Air7,1 firmware and handoff checks. An enabled BCS can be observed
+during the preflight but cannot enter preparation. This diagnostic
+does not authorize resetting an engine. The [Air7,1 machine record](machines/macbookair7-1.md)
+tracks physical results separately.
+
+For this laptop the service requires a source-bound release for this
+specific profile. The collector verifies both snapshots, aggregates the
+initial census, takeover, preparation and final census read counts, and
+requires eight valid GAM samples for completion. An incomplete or
+uncertain return cannot establish permission for subsequent GPU work.

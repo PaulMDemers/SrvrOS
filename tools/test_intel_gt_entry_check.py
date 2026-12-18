@@ -1,4 +1,6 @@
 """Run the Air pre-reset diagnostic, including both ends of each GGTT span."""
+from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -20,6 +22,7 @@ assert "stage=4 ring=2 reason=0 readers=2 post_reads=92 pci=1 display=2" in log
 assert "maps=18 retired=18 reads=9936 passes=2 verified=3312 returned=1 complete=1" in log
 assert "restored=1 complete=1" in log
 if ring_check:
+    subprocess.run([sys.argv[1], "panel71"], check=True, timeout=20)
     assert "attempts=0 writes=0 epochs=0,0 start=0 ctl=0 after_start=0 after_ctl=0 returned=1 complete=1" in log
     enabled = run(disabled=False, writes=1)
     assert "stage=4 ring=1 reason=0 readers=2 post_reads=92 pci=1 display=2" in enabled
@@ -32,6 +35,22 @@ if ring_check:
                 for e in range(5):
                     pair = f"{start},{ctl}" if e == 4 else "0,0"
                     assert f"{prefix}-row: v=2 s={sample} e={e} d=0,0,{pair},1,0,0,0" in text
+    trial = runpy.run_path(str(Path(__file__).with_name("trial")))
+    for text, writes in ((log, 0), (enabled, 1)):
+        reports = text.splitlines() * 2
+        source = trial["air71_wake_result"](reports, reports, 2, full=True)
+        validate = trial["air71_ring_result"]
+        assert validate(reports, reports, 2, source)["writes"] == writes
+        for old, new in (("verified=3312", "verified=3311"), ("reset=0", "reset=1"),
+                         ("epochs=0,", "epochs=1,"), ("s=1 e=4", "s=1 e=3"),
+                         ("after_ctl=", "after_ctl=0x1234")):
+            altered = text.replace(old, new).splitlines() * 2
+            for first in (reports, altered):
+                try:
+                    validate(first, altered, 2, source)
+                except ValueError:
+                    continue
+                raise AssertionError("accepted altered ring report: " + old)
     for mode in ("ring-zero", "ring-busy:1", "ring-store-none", "ring-smi"):
         refused = run(mode, disabled=False)
         assert "stage=1" in refused and "restored=1 complete=1" in refused

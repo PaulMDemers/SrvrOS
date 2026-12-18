@@ -16,7 +16,88 @@ from unittest.mock import patch
 import hardware_boot as boot
 
 
+class SmokeReleaseTests(unittest.TestCase):
+    def test_release_selection_before_vm_start(self):
+        import hardware_boot_smoke as smoke
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(boot, "STAGE", Path(directory)):
+            latest = boot.STAGE / "latest"
+            explicit = "0123456789abcdef"
+            for mode in ([], ["--ehci-probe"]):
+                for options, expected in [(["--release", explicit], explicit), ([], "fedcba9876543210")]:
+                    with self.subTest(mode=mode, options=options):
+                        latest.unlink(missing_ok=True)
+                        if not options:
+                            latest.write_text(expected + "\n")
+                        args = ["smoke", "--output-dir", directory + "/logs", *mode, *options]
+                        with patch("sys.argv", args), patch.object(boot, "verify", side_effect=StopIteration) as verify:
+                            with self.assertRaises(StopIteration):
+                                smoke.main()
+                            verify.assert_called_once_with(boot.STAGE / expected, expected)
+
+            args = ["smoke", "--output-dir", directory + "/logs", "--release", "../invalid"]
+            with patch("sys.argv", args), patch.object(boot, "verify") as verify, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as error:
+                    smoke.main()
+                self.assertEqual(error.exception.code, 2)
+                verify.assert_not_called()
+
+
 class InstallTests(unittest.TestCase):
+    def test_workspace_preference_bytes(self):
+        from hardware_boot_smoke import workspace_preferences_bytes
+
+        base = (b"\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\nwallpaper=0\n"
+                b"pointer_speed=5\npointer_acceleration=0\n")
+        for version, fields in (
+                (2, b""), (3, b"disable_while_typing=0\n"),
+                (4, b"tap_to_click=1\ntwo_finger_tap=1\n"),
+                (8, b"theme_accent=0\nglass_level=1\ntheme_style=0\ndisplay_scale=1\n"
+                    b"display_width=0\ndisplay_height=0\ncursor_icon=0\ncursor_scale=100\n")):
+            base += fields
+            header = f"srvros-desktop-v{version}".encode()
+            self.assertEqual(workspace_preferences_bytes(header, 0), header + base)
+            self.assertEqual(workspace_preferences_bytes(header, 1),
+                             header + base.replace(b"acceleration=0", b"acceleration=1"))
+        with self.assertRaises(ValueError):
+            workspace_preferences_bytes(b"srvros-desktop-v99", 0)
+
+    def test_settings_close_with_interleaved_retirement(self):
+        from hardware_boot_smoke import settings_closed
+
+        message = "desktools: exited role=settings failure=0\n"
+        self.assertTrue(settings_closed(message))
+        retired = "deskd: retired pid=8\n"
+        exit_line = "deskd: child-exit pid=8 status=0 tick=1006\n"
+        for part in ("role=settings", "failure=0"):
+            offset = message.index(part) + 1
+            split = message[:offset] + retired + message[offset:]
+            self.assertFalse(settings_closed(split))
+            self.assertTrue(settings_closed(split + exit_line))
+            self.assertFalse(settings_closed(split + exit_line.replace("pid=8", "pid=9")))
+            self.assertFalse(settings_closed(split + exit_line.replace("status=0", "status=1")))
+            self.assertFalse(settings_closed(split.replace("=0", "=1") + exit_line))
+
+    def test_smoke_release_selection(self):
+        import hardware_boot_smoke as smoke
+
+        latest, explicit = "a" * 16, "b" * 16
+        (self.stage / "latest").write_text(latest + "\n")
+        for flags, expected in [([], latest), (["--release", explicit], explicit),
+                                (["--ehci-probe"], latest), (["--release", "../bad"], None)]:
+            with self.subTest(flags=flags), patch("sys.argv", [
+                    "smoke", "--output-dir", str(self.root / "logs"), *flags
+            ]), patch.object(boot, "verify", side_effect=RuntimeError("stop before VM")) as verify:
+                if expected is None:
+                    with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                        smoke.main()
+                    self.assertEqual(error.exception.code, 2)
+                    verify.assert_not_called()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "stop before VM"):
+                        smoke.main()
+                    verify.assert_called_once_with(self.stage / expected, expected)
+
     def test_wake_check_stage(self):
         self.check_census_stage("wake-check", 1)
 
@@ -48,6 +129,69 @@ class InstallTests(unittest.TestCase):
         manifest["wake_census_version"] = 2 if version == 3 else 3 - version
         (stage / "manifest.json").write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError, "Mismatched wake census"):
+            boot.verify(stage)
+
+    def test_air71_wake_observer_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-wake-check/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="wake-check-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-wake-check/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-wake-check-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 1)
+
+    def test_air71_ring_observer_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-ring-check/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="ring-check-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-ring-check/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-ring-check-v1", recipe)
+        self.assertIn("srvros.intel-wake=trial", recipe)
+        self.assertEqual(manifest["wake_census_version"], 3)
+
+    def test_air71_observer_stage(self):
+        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-air71/AIRBOOT.EFI",
+                     "intel-gt-handoff/srvros.elf", "intel-gt-scanout/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            release = boot.stage(intel_gt_flush="handoff-air71", laptop_probe_volume="37d8c5d0")
+        stage = self.stage / release
+        manifest = boot.verify(stage)
+        self.assertTrue(manifest["source_bound"])
+        self.assertNotIn("native_scanout_version", manifest)
+        self.assertFalse((self.stage / "latest").exists())
+        self.assertEqual((stage / "srvros.elf").read_text(), "intel-gt-handoff/srvros.elf")
+        recipe = (stage / "limine.conf").read_text()
+        self.assertIn("srvros.intel-ring=gt-bootstrap-handoff-v1", recipe)
+        self.assertIn("srvros.intel-wake=disabled", recipe)
+        del manifest["efi_trace_version"]
+        (stage / "manifest.json").write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "Incomplete handoff"):
             boot.verify(stage)
 
     def test_observer_stage(self):
@@ -96,6 +240,21 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "refusal"):
             decode()
 
+    def test_air_bcm4360_cli(self):
+        stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home"):
+            option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
+            with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
+                boot.main()
+                run.assert_called_once()
+                self.assertEqual(run.call_args.kwargs["air_bcm4360"], mode)
+        for args in (stage[:2], stage + ["--air-bcm4360-wpa-proof"], stage + ["--diagnostic"]):
+            with patch("sys.argv", args + ["--air-bcm4360-home"]), patch.object(boot, "stage") as run, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                boot.main()
+            self.assertEqual(error.exception.code, 2)
+            run.assert_not_called()
+
     def test_air_bcm4360(self):
         opts = dict(desktop_volume="37d8c5d0", air_bcm4360=True)
         for other in (dict(air_edimax_package=self.root), dict(air_edimax_auto=True),
@@ -112,11 +271,15 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*9):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*11):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
-            self.air_host.return_value = True
+            self.air_host.return_value = boot.AIR71_HOME
+            with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
+                boot.stage(**opts)
+            self.air_host.return_value = boot.AIR_HOME
             trial = self.stage / boot.stage(**opts)
+            interactive = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="home")
             proof = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="wpa-proof")
             assoc = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="associate")
             probe = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="probe-once")
@@ -124,6 +287,9 @@ class InstallTests(unittest.TestCase):
             receive = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="receive")
             prepare = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="prepare")
             home = self.stage / boot.stage(desktop_volume="37d8c5d0")
+        self.assertEqual(boot.verify(interactive)["config_version"], boot.AIR_BCM4360_HOME+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=home", (interactive / "limine.conf").read_text())
+        self.assertEqual((interactive / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
         self.assertEqual(boot.verify(proof)["config_version"], boot.AIR_BCM4360_PROOF+"v22-desktop-37d8c5d0")
         self.assertIn("srvros.bcm4360=wpa-proof", (proof / "limine.conf").read_text())
         self.assertEqual(boot.verify(assoc)["config_version"], boot.AIR_BCM4360_ASSOC+"v22-desktop-37d8c5d0")
@@ -174,7 +340,7 @@ class InstallTests(unittest.TestCase):
             self.air_host.return_value = False
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
-            self.air_host.return_value = True
+            self.air_host.return_value = boot.AIR_HOME
             staged = self.stage / boot.stage(**opts)
             manifest = boot.verify(staged)
             self.assertEqual(manifest["config_version"], boot.AIR_EDIMAX+"v22-desktop-37d8c5d0")
@@ -205,10 +371,79 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "private PMK forbidden"):
                 boot.stage(**opts)
 
+    def test_ordinary_air61_home(self):
+        for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
+                     "air61-home/initramfs.tar", "kernel/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        for host, basic in ((True, False), (True, True), (False, False)):
+            self.air61_host.return_value = host
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                release = boot.stage(desktop_volume="37d8c5d0", desktop_basic=basic)
+            stage = self.stage / release
+            m = boot.verify(stage)
+            selected = host and not basic
+            self.assertEqual(bool(boot.AIR61_HOME_RE.fullmatch(m["config_version"])), selected)
+            cfg = (stage / "limine.conf").read_text()
+            self.assertEqual("srvros.desktop=session" in cfg, selected)
+            self.assertEqual("srvros.hsw-bind=two-private" in cfg, selected)
+            self.assertEqual("srvros.air61-services=home" in cfg, selected)
+            self.assertNotRegex(cfg, r"hsw-client=drag|hsw-session=home")
+            if selected:
+                self.assertEqual((stage / "srvros.elf").read_text(), "air61-services/srvros.elf")
+                self.assertEqual(m["config_version"], "ram-usb-v5-air61-home-37d8c5d0")
+                old = boot.limine_config(release,"ram-usb-v1-air61-home-37d8c5d0")
+                self.assertIn("srvros.desktop=session srvros.air61-services=home",cfg)
+                prior = boot.limine_config(release,"ram-usb-v2-air61-home-37d8c5d0")
+                self.assertIn("srvros.hsw-wake=home-adaptive ", cfg)
+                self.assertEqual(cfg.replace("home-adaptive","kernel-bit-once"),prior)
+                self.assertEqual(prior.replace(" srvros.air61-services=home",""),old)
+                self.assertEqual((stage / "initramfs.tar").read_text(), "air61-home/initramfs.tar")
+
+    def test_air61_idle_trial(self):
+        for name in ("limine-binary/BOOTX64.EFI", "air61-idle/srvros.elf", "air61-home/initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        for host,basic in ((False,False),(True,True),(True,False)):
+            self.air61_host.return_value = host
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                opts = dict(desktop_volume="37d8c5d0", desktop_basic=basic, air61_idle_trial=True)
+                if not host or basic:
+                    with self.assertRaises(ValueError):
+                        boot.stage(**opts)
+                    continue
+                release = boot.stage(**opts)
+            stage = self.stage / release
+            self.assertEqual(boot.verify(stage)["config_version"], "ram-usb-v3-air61-home-37d8c5d0")
+            self.assertEqual((stage/"srvros.elf").read_text(), "air61-idle/srvros.elf")
+            cfg = (stage/"limine.conf").read_text()
+            self.assertIn("srvros.hsw-wake=home-idle-trial",cfg)
+            self.assertEqual(cfg.replace("home-idle-trial","kernel-bit-once"),
+                             boot.limine_config(release,"ram-usb-v2-air61-home-37d8c5d0"))
+
+            with patch.object(boot, "ROOT", self.root), patch.object(
+                    boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                adaptive = boot.stage(desktop_volume="37d8c5d0", air61_idle_trial="adaptive")
+            self.assertNotEqual(adaptive, release)
+            trial = self.stage / adaptive
+            self.assertEqual(boot.verify(trial)["config_version"], "ram-usb-v4-air61-home-37d8c5d0")
+            self.assertEqual((trial / "limine.conf").read_text(),
+                             cfg.replace(release, adaptive).replace("home-idle-trial", "home-adaptive-trial"))
+
     def test_ordinary_air_desktop(self):
-        self.air_host.return_value = True
-        for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
-                     "air72-desktop/srvros.elf", "initramfs.tar"):
+        for prefix, kernel, helper in ((boot.AIR_HOME, "air72-desktop", "intel-gt-early"),
+                                       (boot.AIR71_HOME, "air71-desktop", "intel-gt-air71")):
+            with self.subTest(profile=prefix):
+                self.check_ordinary_air_desktop(prefix, kernel, helper)
+
+    def check_ordinary_air_desktop(self, prefix, kernel, helper):
+        self.air_host.return_value = prefix
+        for name in ("limine-binary/BOOTX64.EFI", f"{helper}/AIRBOOT.EFI",
+                     f"{kernel}/srvros.elf", "initramfs.tar"):
             path = self.root / "build" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
@@ -225,9 +460,10 @@ class InstallTests(unittest.TestCase):
             self.assertTrue(strip.call_args.kwargs["check"])
             stage = self.stage / release
             m = boot.verify(stage)
-            self.assertTrue(m["config_version"].startswith(boot.AIR_HOME))
+            self.assertTrue(m["config_version"].startswith(prefix))
             self.assertTrue(m["source_bound"])
-            self.assertEqual((stage / "srvros.elf").read_text(), "air72-desktop/srvros.elf")
+            self.assertEqual((stage / "srvros.elf").read_text(), f"{kernel}/srvros.elf")
+            self.assertEqual((stage / boot.AIR_HANDOFF).read_text(), f"{helper}/AIRBOOT.EFI")
             cfg = (stage / "limine.conf").read_text()
             self.assertIn("srvros.desktop=session", cfg)
             self.assertEqual("srvros.battery=on" in cfg, bool(opts.get("desktop_battery")))
@@ -237,7 +473,7 @@ class InstallTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Air Home"):
                 boot.verify(stage)
         with self.assertRaises(ValueError):
-            boot.limine_config(release, boot.AIR_HOME+"v72-desktop-37d8c5d0")
+            boot.limine_config(release, prefix+"v72-desktop-37d8c5d0")
 
     def test_native_desktop_stage(self):
         for name in ("limine-binary/BOOTX64.EFI", "intel-gt-early/AIRBOOT.EFI",
@@ -1804,6 +2040,7 @@ class InstallTests(unittest.TestCase):
         self.fail_update = False
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
+        self.air61_host = self.stack.enter_context(patch.object(boot, "air61_desktop_host", return_value=False))
         self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,
                             "SNIPPET": self.snippet, "GRUB_CFG": self.cfg}.items():
@@ -2721,6 +2958,82 @@ class InstallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot.stage(desktop_volume='6ada85bb',desktop_sensors=True)
 
+    def test_basic_pro121_display(self):
+        for conflict in ('pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_display=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_display=True)
+            version='ram-usb-v1-pro121-display-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
+    def test_basic_pro121_private(self):
+        for conflict in ('pro121_fences','pro121_ggtt','pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_private=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_private=True)
+            version='ram-usb-v1-pro121-private-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only srvros.pro121-fences=read-only srvros.pro121-private=ram',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
+    def test_basic_pro121_fences(self):
+        for conflict in ('pro121_ggtt','pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_fences=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_fences=True)
+            version='ram-usb-v1-pro121-fences-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only srvros.pro121-fences=read-only',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
+    def test_basic_pro121_ggtt(self):
+        for conflict in ('pro121_display','pro121_wifi_engines','pro121_wifi_start','desktop_audio','pro121_audio'):
+            with self.assertRaises(ValueError):
+                boot.stage(desktop_volume='6ada85bb',pro121_ggtt=True,**{conflict:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with tarfile.open(self.root/'build/initramfs.tar', 'w'):
+            pass
+        with patch.object(boot,'ROOT',self.root), patch.object(
+                boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(desktop_volume='6ada85bb',pro121_ggtt=True)
+            version='ram-usb-v1-pro121-ggtt-desktop-6ada85bb'
+            self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+            cmd=boot.limine_config(release,version)
+            self.assertIn('srvros.storage=ram',cmd)
+            self.assertIn('srvros.bcm43602=inventory srvros.bcm43602-dma=engines srvros.pro121-display=observe srvros.pro121-ggtt=read-only',cmd)
+            self.assertNotIn('srvros.bcm43602-fw=',cmd)
+            self.assertNotIn('srvros.capture=',cmd)
+
     def test_basic_pro121_power_profile(self):
         for kwargs in ({}, {'desktop_volume':'6ada85bb','desktop_audio':True},
                        {'desktop_volume':'6ada85bb','desktop_battery':True},
@@ -3252,6 +3565,52 @@ class InstallTests(unittest.TestCase):
             release=boot.stage(laptop_probe_volume='6ada85bb',battery_air61=True,battery_home_work=True)
         self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
         self.assertEqual((self.stage/release/'srvros.elf').read_text(),'acpi-air61-battery/srvros.elf')
+
+    def test_air71_automatic_samples(self):
+        self.check_air71_automatic_capture('air71','battery','v31')
+
+    def test_air71_automatic_smbus(self):
+        self.check_air71_automatic_capture('air71-smbus','smbus','v46')
+
+    def test_air71_ac_transitions(self):
+        self.check_air71_automatic_capture('air71-ac','ac','v63')
+
+    def test_air71_monitor(self):
+        self.check_air71_automatic_capture('air71-monitor','monitor','v67')
+
+    def test_air71_home_ac(self):
+        self.check_air71_automatic_capture('air71-home-ac','home-ac','v68')
+
+    def check_air71_automatic_capture(self, option, profile, version_number):
+        version=f'ram-usb-v1-air71-{profile}-laptop-probe-6ada85bb-auto-return'
+        for other in ('battery_smbus_files','battery_smbus','battery_air61','battery_service','battery_preflight','battery_transitions',
+                      'desktop_battery','aml_capture','hold_on_failure','power_telemetry','keyboard_capture'):
+            with self.assertRaises(ValueError):
+                boot.stage(laptop_probe_volume='6ada85bb',battery_capture=option,**{other:True})
+        with self.assertRaises(ValueError):
+            boot.stage(battery_capture=option)
+        with self.assertRaises(ValueError):
+            boot.limine_config('0'*16,version.removesuffix('-auto-return'))
+        for name in ('limine-binary/BOOTX64.EFI','acpi-air71-battery/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(laptop_probe_volume='6ada85bb',battery_capture=option)
+        self.assertEqual(boot.verify(self.stage/release)['config_version'],version)
+        self.assertEqual((self.stage/release/'srvros.elf').read_text(),'acpi-air71-battery/srvros.elf')
+        self.assertEqual(boot.limine_config(release,version),boot.limine_config(release,version.replace(f'v1-air71-{profile}',version_number)))
+
+    def test_air71_battery_preflight(self):
+        for option in ('battery_capture','hold_on_failure','aml_capture','power_telemetry','keyboard_capture'):
+            with self.assertRaises(ValueError):
+                boot.stage(laptop_probe_volume='6ada85bb',battery_preflight='air71',**{option:True})
+        for name in ('limine-binary/BOOTX64.EFI','kernel/srvros.elf','initramfs.tar'):
+            path=self.root/'build'/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(name)
+        with patch.object(boot,'ROOT',self.root), patch.object(boot.subprocess,'check_output',side_effect=['test-revision\n','']):
+            release=boot.stage(laptop_probe_volume='6ada85bb',battery_preflight='air71')
+        version=boot.verify(self.stage/release)['config_version']
+        self.assertEqual(version,'ram-usb-v1-air71-power-laptop-probe-6ada85bb-auto-return')
+        reference=boot.limine_config(release,version.replace('v1-air71-power-', 'v60-'))
+        self.assertEqual(boot.limine_config(release,version),reference.replace('battery-preflight=air61','battery-preflight=air71'))
 
     def test_air61_battery_preflight(self):
         version="ram-usb-v60-laptop-probe-6ada85bb-auto-return"
@@ -4458,6 +4817,26 @@ class InstallTests(unittest.TestCase):
         self.assertTrue((self.base / first).exists())
         self.assertTrue((self.base / second).exists())
 
+    def test_failed_menu_policy_preserves_recovery_and_current(self):
+        recovery = self.payload("desktop")
+        boot.install()
+        current = self.payload("probe")
+        boot.install()
+        paths = (self.snippet, self.cfg, self.base / "state.json")
+        before = {path: path.read_bytes() for path in paths}
+        staged = self.payload("next")
+
+        def reject(release, previous):
+            self.assertEqual((release, previous), (staged, recovery))
+            self.assertIn(staged, self.snippet.read_text())
+            raise ValueError("menu policy")
+
+        with self.assertRaisesRegex(ValueError, "menu policy"):
+            boot.install(staged, keep_previous=True, validate_menu=reject)
+        self.assertEqual(before, {path: path.read_bytes() for path in paths})
+        for release in (current, recovery):
+            boot.verify(self.base / release, release)
+
     def test_failed_update_restores_grub_and_old_selection(self):
         first = self.payload("one")
         boot.install()
@@ -4524,6 +4903,50 @@ class InstallTests(unittest.TestCase):
             boot.install()
         self.assertEqual(self.snippet.read_text(), "custom config\n")
         self.assertFalse(self.base.exists())
+
+    def test_pinned_recovery_retires_only_replaced_current(self):
+        recovery = self.payload("desktop")
+        boot.install(recovery)
+        current = self.payload("first-trial")
+        boot.install(current)
+        unrelated = self.base / ("a" * 16)
+        unrelated.mkdir()
+        (unrelated / "keep").write_text("untracked")
+        for version in ("second-trial", "third-trial"):
+            new = self.payload(version)
+            boot.install(new, keep_previous=True)
+            self.assertFalse((self.base / current).exists())
+            boot.install(new, keep_previous=True)
+            self.assertEqual({p.name for p in self.base.iterdir() if p.is_dir()},
+                             {recovery, new, unrelated.name})
+            self.assertEqual((unrelated / "keep").read_text(), "untracked")
+            current = new
+
+    def test_pinned_recovery_retains_both_on_space_or_grub_failure(self):
+        recovery = self.payload("desktop")
+        boot.install(recovery)
+        current = self.payload("first-trial")
+        boot.install(current)
+        new = self.payload("second-trial")
+        paths = (self.snippet, self.cfg, self.base / "state.json")
+        before = {p: p.read_bytes() for p in paths}
+        with patch.object(boot.shutil, "disk_usage") as usage:
+            usage.return_value.free = 32 * 1024 * 1024
+            with self.assertRaisesRegex(RuntimeError, "32 MiB margin"):
+                boot.install(new, keep_previous=True)
+        self.assertFalse((self.base / new).exists())
+        self.assertEqual(before, {p: p.read_bytes() for p in paths})
+        self.fail_update = True
+        with self.assertRaises(subprocess.CalledProcessError):
+            boot.install(new, keep_previous=True)
+        self.assertEqual(before, {p: p.read_bytes() for p in paths})
+        for release in (current, recovery):
+            boot.verify(self.base / release, release)
+        self.fail_update = False
+        boot.install(new, keep_previous=True)
+        self.assertFalse((self.base / current).exists())
+        boot.verify(self.base / recovery, recovery)
+        boot.verify(self.base / new, new)
 
     def test_keep_verified_previous_recovery(self):
         first=self.payload('accepted');boot.install(first)

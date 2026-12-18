@@ -49,7 +49,7 @@ int64_t process_path_context(uint64_t operation,const char *input,char *out,uint
 int64_t vfs_namespace_system_path(const char *input,char *out,size_t capacity) {
     (void)input;(void)out;(void)capacity;assert(0);return SRV_ERR_INVAL;
 }
-bool exfat_stream_busy(const char *input,bool subtree) {
+bool fs_stream_busy(const char *input,bool subtree) {
     assert(!strcmp(input,storage_path) && !subtree);return stream_busy;
 }
 const struct vfs_node *vfs_lookup(const char *input) {

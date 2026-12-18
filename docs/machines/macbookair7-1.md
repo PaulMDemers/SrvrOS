@@ -1,36 +1,3071 @@
 # MacBookAir7,1 / A1465
 
-Updated: 2026-10-18. State: **planned; no on-device capture or physical result yet**.
+Updated 2026-12-16. Linux inventory complete. Console and diagnostic VM
+rehearsals passed. **Native tear-free Home startup and reopening passed. Keyboard, trackpad activity and USB persistence observed. USB-guarded automatic return verified. The external USB Wi-Fi adapter is disconnected for now.**
 
-## Ownership and setup
+## Identity and scope
 
-One local agent on this machine's Ubuntu installation; suggested branch
-`device/macbookair7-1/bringup`. Follow the
-[Ubuntu setup and reboot guide](../ubuntu-device-agent-setup.md) and fill the
-[record template](TEMPLATE.md) as evidence becomes available. Agent assignment,
-shared base commit, firmware revision and actual unit configuration are pending.
+The Ubuntu 26.04.1 UEFI inventory used kernel 7.0.0-30-generic on a Core i5-5250U
+with 3.2 GiB usable RAM and Apple AP0128H NVMe storage. Local inventory
+`build/hardware/20261214-194956` contains 17 ACPI tables and reports no
+missing reads. The external GPT USB workspace is separate from Ubuntu.
 
-## Identity to confirm
+The local device branch is `device/macbookair7-1/bringup` from `4af521f9f`.
+The first trial covers RAM boot, input enumeration, a bounded laptop probe,
+USB log persistence and recovery. The only shared code change at staging
+restored release selection and validation in `tools/hardware_boot_smoke.py`.
+That first stage left kernel, drivers and companion pins unchanged.
 
-Early 2015 11-inch Air. Expect 1366x768 and Intel HD Graphics 6000; verify the actual configuration.
+## Comparison with the reference Air
 
-USB workspace UUID, installed/recovery release and reboot state are local and
-not yet established. Do not reuse Air7,2's values. All boot, input, filesystem,
-audio, telemetry and networking capabilities remain **not tested on this model**.
-No sibling-model or VM pass should be copied into this record as physical success.
+| Component | This Air7,1 | Reference Air7,2 |
+| --- | --- | --- |
+| Board | Mac-9F18E312C5C2BF0B | Mac-937CB26E2E02BB01 |
+| Boot ROM | 489.0.0.0.0 | 489.0.0.0.0 |
+| Intel HD 6000 | 8086:1626, eDP 1366×768 | 8086:1626, eDP 1440×900 |
+| USB host | 8086:9cb1, topcase on port 5 | 8086:9cb1, topcase on port 5 |
+| Apple topcase | 05ac:0290 revision 0171 | 05ac:0291 |
+| HDA and CS4208 | 8086:9ca0, 1013:4208, subsystem 106b:7d00 | Same controller and codec, subsystem 106b:7e00 |
 
-## Initial work
+The 84-byte USB configuration matches both 0290 and 0291 configuration
+fixtures in `tools/fixtures` byte for byte. The [reference layout](../hardware-development.md) applies.
+Interrupt IN endpoints 81/82/83 use 64-byte packets at intervals 8/8/1.
+Linux uses usbhid on interfaces 0 and 1 and bcm5974 on interface 2. The
+revision and configuration length match the existing 0290 checks in xHCI.
+The guided keyboard test passed. The desktop trial below covers physical button and scroll activity.
+The audio subsystem differs from the [reference codec profile](../hardware-driver-inventory.md).
+The separate route below is for attended tests only. Native audio remains unverified.
 
-Compare topcase USB/HID descriptors and firmware with Air7,2; test all layouts at 1366x768; verify audio/backlight/SMC resources independently.
+The captured 35,034-byte DSDT passes all three Air digest boundaries
+(final FNV-1a `e0f810cb41f75c0b`). The kernel's laptop_resources_parse
+also accepted the ECDT and FACP offline. The 8086:9cc3 PCH and GPU match.
+The read-only probe can therefore print `firmware=MacBookAir7,2` on this
+unit. That string names the matching firmware profile. Use DMI to identify
+the actual model. Power management, brightness and SMC remain untested.
 
-Capture the actual Linux inventory, record missing reads and driver bindings,
-then validate console/RAM-root/USB workspace before the desktop. Keep unsupported
-providers unavailable rather than widening hardware matches without evidence.
-The optional AML probe stays out of routine startup.
+## First trial and recovery
 
-## Next handoff
+Console release `74fb9f1f1dab7f3d` passed GRUB, RAM root and USB keyboard
+checks in QEMU. The selected v19 diagnostic `e2b931b88a44c5ac` passed two
+exact-stage VM runs. With disposable GPT storage it saved logs, unmounted
+cleanly and reset. With storage absent it returned without starting the probe.
+The installed EFI copy matches the tested manifest. Ubuntu remains the
+default and no one-shot was armed at installation. The profile skips the
+desktop, optional AML, battery service and audio tests.
 
-Fill in the source commit, branch, inventory reference, capability ledger,
-local run-record path, accepted recovery and exact next test before reboot.
-Publish changes on this device branch for shared review; coordinate generic
-input/filesystem/scheduler/UI work with the integration owner.
+### Native return on 2026-12-14
+
+One GRUB one-shot request produced four boots of the same v19 release.
+The operator selected Ubuntu manually to stop the cycle. The standard
+collector correctly reported an ambiguous session match. No session was
+discarded or treated as a unique return. The local archive outside the
+checkout is `../air71-evidence/e2b931b88a44c5ac/`. It includes the original
+handoff, collector result, verified payload, all eight log files and
+`after.json` with individual timestamps and hashes.
+
+All four boots reached init readiness on a RAM root with AHCI disabled,
+reported a 1366×768 32-bit framebuffer and configured the 05ac:0290 keyboard
+on port 5. No key reports were captured. Two child descriptors on ports
+1 and 2 of the 0a5c:4500 hub failed on every boot. The keyboard and USB
+storage were on separate root ports. The read-only probe reported the
+Air7,2 firmware profile and consistent PWM mode 2, duty 436, period 2777.
+No brightness change was attempted.
+
+Each session mounted usb0p2 at /work, recorded `completed=yes` and passed
+independent boot and exit snapshot length and release checks. All four
+pre-existing workspace files retained their hashes. The last snapshot
+precedes unmount, so the native unmount result remains unknown.
+
+Ubuntu returned on Boot0000 with a changed boot ID and empty GRUB
+`next_entry`. The generated GRUB file was verified at install and was
+root-only at collection. No previous SrvrOS recovery release exists.
+The cause of the repeated selection remains open. Do not rely on
+`grub-reboot` for unattended trials here. Use manual GRUB selection
+for the next attended keyboard check and confirm default Ubuntu return
+before resuming automated trials.
+
+### Boot selection investigation and attended input plan
+
+The generated Ubuntu GRUB header loads the environment, selects a pending
+entry and calls `save_env next_entry` after clearing it. The ordinary default
+is entry 0 (Ubuntu). The SrvrOS fragment adds a five-second menu. In a
+disposable VM, this unit's shim, GRUB EFI binary and generated selection
+logic ran twice on each of two ext4 images on emulated NVMe (4096-byte and
+512-byte logical sectors). In both cases GRUB selected `srvros-current`,
+the on-disk variable became empty, and the second launch selected 0. The
+fixture stopped after selection. It did not reproduce native reset behavior
+or identify the cause of the four physical boots.
+
+For this unit use a normal Ubuntu restart with no pending entry, manually
+choose the current SrvrOS item once, then let Ubuntu start by default.
+If SrvrOS remains highlighted on return, choose Ubuntu and record a failed
+return. Do not repeat the one-shot command.
+
+Guided v28 release `7d20b9d274edcdc3` passed the exact-stage GPT VM test.
+All ten prompts passed with no dropped input. Saved log bytes, clean
+exFAT unmount and guest reset passed. In the native trial use only the
+built-in keyboard, follow the on-screen prompts and keep USB connected.
+Each step has a 90-second deadline. Inspect the saved keyboard result,
+drop count and exit snapshot after returning. Separately confirm whether
+Ubuntu returned without intervention. The basic desktop and trackpad
+trial follows this check.
+
+The v53 basic desktop release `b01bbc5db9b59bd4` enables trackpad gestures
+and the guest checklist without optional audio, brightness, battery or
+AML profiles. The final exact-stage GPT VM run passed two sessions at
+1280×800, including Text save/reopen, screenshot persistence, 60 USB
+copy/sync/readback rounds, settings after restart and two clean unmounts.
+The physical 1366×768 layout and actual trackpad remain untested.
+
+Earlier VM failures exposed a Settings exit message split by compositor
+output, a stale preferences expectation and false alerts on successful
+scheduler records. The host checks now recognize the matching process
+exit, verify every version 8 preference field and distinguish successful
+phase accounting from failures. The archived log replay and fresh run
+both passed. Local receipts are under `build/review/air71-input/`
+(`keyboard`, `desktop-4`). No guest code changed.
+
+The first keyboard attempt on 2026-12-14 produced no new USB session.
+The Ubuntu boot ID changed, but only 18 seconds elapsed between the last
+shutdown journal entry and the first new one. All 12 baseline files were
+unchanged. Both installed payloads verified and the GRUB one-shot field was
+empty. There is no evidence of keyboard-test startup, typing success or
+automatic recovery. Keep the incomplete result in
+`build/trials/air71-keyboard/after.json`. A separate unarmed retry record
+is in `build/trials/air71-keyboard-02`.
+
+### Guided keyboard passed on the second attempt
+
+On 2026-12-14, release `7d20b9d274edcdc3` produced one new session,
+`session-000662a23ea5c707-00`. The only enumerated keyboard was the
+internal 05ac:0290 on port 5. Lowercase, Shift, Caps Lock on and off,
+Delete, Return and all four arrows passed (10/10, zero retries and
+zero dropped inputs). The operator confirmed normal typing. Capture
+completed and the exit snapshot verified. All 12 prior files retained
+their hashes. Ubuntu returned with an empty next entry. Whether the
+return was automatic remains unconfirmed.
+
+The local archive is `../air71-evidence/7d20b9d274edcdc3/retry-02/`.
+Keep this keyboard release as the previous entry for the v53 desktop
+trial. Continue manual GRUB selection and verify pointer alignment,
+clicks, scrolling, dragging and Text save/reopen at 1366×768.
+
+### First native desktop session, 2026-12-14
+
+The operator reported that the desktop worked normally. Release
+`b01bbc5db9b59bd4` matched one new session, `session-000662a2593b39fc-00`.
+The framebuffer was 1366×768. The desktop reported 5,654 frames before
+exit. The trackpad delivered 9,514 reports, including 9,272 with contacts
+and 753 with a button, with zero malformed reports or errors. Scrolling
+registered 1,099 events. Four tap candidates were rejected for physical
+input. No accepted taps were logged, so tap-to-click remains unverified.
+
+The three distinct 11-byte runtime24 documents from the guest checklist
+and three decodable 1366×768 screenshots survived the reboot. Text reported
+successful writes and 11-byte reads. All 15 prior workspace files retained
+their hashes. The compositor logged a surface-copy closure for PID 14
+after a close request. That child exited with status 0. The cause remains
+open. The final snapshot precedes USB unmount.
+
+The first collection flagged the 65,406-byte exit log as incomplete.
+The kernel drops the partial first line of a wrapped 65,536-byte snapshot.
+The preceding session-a snapshot proves the exact 130-byte trim and all
+35,738 overlapping bytes match. The updated collector verified the same
+unchanged files. Both collections and the artifacts are archived locally
+under `../air71-evidence/b01bbc5db9b59bd4/`. Ubuntu is running with no
+pending boot. Keep manual GRUB selection until automatic return is proven.
+
+### Laptop controls and display investigation
+
+On branch `device/macbookair7-1/bringup` at base `4af521f9f`, the current
+scope is the Air7,1 CS4208 route in the kernel HDA driver and host model,
+the existing v59 brightness/audio/telemetry trial, and read-only assessment
+of the Broadwell display path. Keep v53 as the tested desktop fallback.
+The Air6,1 Haswell work in PR 567 targets a different GPU. No changes to
+companion pins, EC ownership, Air7,2 display admission or firmware are planned.
+
+Release `543886b1afe6fcae` passed the exact-stage v59 GPT rehearsal. Both VM
+boots unmounted cleanly. The captured WAV matched both channels, stereo and
+quiet tail with zero sample error. The first two rehearsal attempts exposed
+interleaved Settings output and a scheduler signal wakeup classified as an
+error. After the harness fixes the full run passed with the original payload.
+The installer verified current and previous, preserved Ubuntu as default and
+left no next entry. There were 25 existing USB files across six sessions and
+the workspace. The accepted v53 desktop `b01bbc5db9b59bd4` is previous.
+Brightness, audio, fan speed and temperature still require physical evidence.
+
+#### Air7,1 services checklist
+
+For release `543886b1afe6fcae` keep the USB workspace connected. Use the
+manual current entry only if that release is shown. Use Command-Space to
+open apps. The initial Help page also contains tests for other trials.
+
+1. Try a light one-finger tap without pressing the trackpad button. In
+   Settings → Devices, note the starting brightness, move one step up and
+   down away from the minimum and restore the original setting.
+2. Check for silence at startup. In Sound select Speakers, set 10% and try
+   Test sound. If clear, repeat at 25%. Stop on distortion or unexpected
+   noise. If silent, record the status without increasing volume.
+3. Open System → Sensors. Note CPU core and package temperatures, fan RPM
+   and sample ages. Take a screenshot with Command-Shift-3. Watch for fresh
+   samples for about two minutes while typing and moving windows.
+4. If sound works, run `playwav /fat/share/examples/stereo.wav` in Terminal.
+   Listen for left, right and stereo. Replay, try Stop, then Test again.
+   Optionally test wired headphones at low volume, select the output manually,
+   check that speakers mute, stop playback and restore Speakers.
+5. Try Pause and Refresh in Sensors, reopen System and take another screenshot.
+   Note any stale values, input stalls or audio drops.
+6. Choose SrvrOS → Return to console (F10, End, Return). Wait for
+   `USB unmounted=yes`, then type `reboot` at `srv>`. Let Ubuntu start.
+   Photograph any errors. Report what worked and what was skipped.
+
+#### Device and display boundaries
+
+Linux shows CS4208 address 0, revision `100300`, speaker pin 12 on DAC 03
+and headphones pin 10 on DAC 02 (hex). The new 106b:7d00 check verifies
+the captured configuration pair, widget capabilities and GPIO layout
+before codec writes. The v59 trial leaves the battery service off. The v19
+records show SCI and the EC GPE disabled at entry. They establish no EC
+ownership. The Air6,1 battery preflight is specific to Haswell.
+
+The internal panel's checksummed EDID gives 72 MHz and totals 1500×800
+(60 Hz). The native framebuffer spans 4,325,376 bytes at pitch 5632,
+including 168 bytes of padding per row. The GPU subsystem is 106b:011a.
+The plain v1 observation requires this layout, the captured Broadwell BARs,
+firmware and chipset. It samples the inherited display twice and retires
+temporary mappings. Compare the active pipe, source, stride, plane layout,
+live surface and scanline progress before designing a backing check.
+A framebuffer address in the aperture alone proves neither page ownership
+nor safe reuse. Keep the 1440×900 Air7,2 presenter disabled on this machine.
+
+Read-only display release `d51398acf3150f9a` is staged separately and
+uninstalled. Use the exact v1 automatic-return profile. The host model
+exercised its actual Limine command and the decoder cross-checks plane
+relations against both samples. Q35 correctly refused the hardware with
+zero mappings, saved the refusal and reset. Without the workspace it
+halted without resetting. Logs are in `build/review/air71-display/final`.
+Discard the earlier rehearsal `9d1d7353afbf4d57` whose Air7,1 gate omitted
+the automatic-return suffix. Collect the services trial before another
+install and preserve the known working desktop.
+
+### Services return and GPU handoff
+
+The v59 return on 2026-12-14 matched one new session for `543886b1afe6fcae`.
+Live collection and archive replay verified the exit snapshot. All 25 prior
+files retained their hashes. The operator reported good trackpad behavior.
+The driver counted 4,381 reports with no errors or malformed reports, 824
+scroll events, ten accepted secondary taps and no accepted primary taps.
+Two tap-rejection summaries and a surface-copy closure were flagged. PID 8
+exited with status 0. The surface-copy cause remains open.
+
+Core/package sensors finished at 65/67 °C and the fan at 2,219 RPM after
+155 samples with zero SMC failures. Backlight initialized at 16% and the
+CS4208 reported ready with both output capabilities. The logs recorded no
+audio tests or PCM submissions. Visible brightness changes, audible output
+and primary taps remain unconfirmed. Battery ownership remains off.
+
+The next trial is the standalone `d51398acf3150f9a` observer. Keep the
+USB connected and select current manually. Expect no desktop. A saved
+refusal can also reset, so check `tools/trial collect build/trials/air71-display --save`
+for the matched boot and exit commands, completion marker, register samples
+and decoded layout before proceeding. The collector preserves failed
+receipts and reports incomplete observation on a refusal. Keep the basic
+desktop as previous and the services payload in the external evidence archive.
+
+### Native display observation and backing scope
+
+Release `d51398acf3150f9a` returned one matched session on 2026-12-14.
+Both 58-read samples agreed on Pipe A, source 055502ff, plane 98000400,
+stride 1600 hex, zero surface/offset/live and framebuffer b0000000. Frames
+advanced from 573 to 575, scanline 699 to 61. The eDP transcoder matched
+the Linux EDID totals and DDI 82200000. Nine mappings retired, zero writes.
+All 30 prior files were unchanged. The initial marker checker missed a
+versioned prefix. The corrected live and archived checks verified the same
+snapshot hashes. Evidence lives under `../air71-evidence/d51398acf3150f9a`.
+
+Next scope is the v1 read-only backing observer, host model and decoder.
+Check the exact Air7,1 tiled layout before reading the fences and 1,056
+GGTT entries twice. No surface writes, forcewake, page flips or changes to
+the Air7,2 presentation path. This panel's plane control differs from the
+Air7,2 value d8000400 as well as its stride and geometry.
+
+The next staged release is `c1aae395389b0cad`, v1 Intel backing with
+automatic return, workspace 6ADA-85BB. The host model ran the staged
+command with synthetic fence and PTE values and rejected eight mutations
+before backing reads. The Q35 run refused the unsupported device with zero
+mappings, persisted the refusal and reset. The missing-workspace rehearsal
+halted without resetting. The preflight counted 32 files and eight prior
+sessions. These are preparation results only.
+
+After manual selection and return, run
+`tools/trial collect build/trials/air71-backing --save`. Check the display
+and backing reports separately, including mapping retirement, page count,
+present and contiguous pages, reserved-memory bounds and matching fences.
+A completed observation alone does not establish ownership or permit writes.
+
+### Backing return and shadow trial scope
+
+Native release `c1aae395389b0cad` returned one verified session. The live
+and archived receipts match. All 32 prior files were unchanged. Pipe A
+retained its observed layout. Both 3,380-read samples gave the same 1,056
+present PTEs (hash `381c34449581eb07`), mapping pages 8c001000 through
+8c420000 within the reserved 64 MiB graphics region. Fence 0 alone matched
+(`021ff02b00000001`). The 34 MiB fence spans more than the 4,325,376-byte
+surface. The remaining space cannot be assumed free. All 22 mappings
+retired. No GPU writes or ownership changes occurred.
+
+Next scope is the existing shadow buffer lifetime trial, gated on this
+machine's read-only display, fence and PTE evidence. Copy only to private
+RAM and use frame progress for pacing. Preserve the separate Air7,2
+general profile. No hardware submission or physical flip acceptance.
+
+Staged shadow release `a0b7a2c0af9f713a` uses the v1 lifetime auto-return
+recipe. Host tests matched the captured fence and page vectors, exercised
+the eight cases and rejected modified page, fence and reservation state.
+The unsupported Q35 run saved a clean refusal with zero allocations.
+Missing storage halted without resetting. The USB preflight recorded
+34 files and nine sessions. These results do not measure physical flips.
+
+Collect with `tools/trial collect build/trials/air71-shadow --save` after
+the manual current-entry boot. Require a verified exit snapshot, matched
+native lifetime receipt, ten frame-paced logical completions, three restores
+and unchanged backing. Three injected faults intentionally leave six
+private buffers held until restart. A normal reset alone is inconclusive.
+
+### Native shadow lifetime and DMA observation scope
+
+Release `a0b7a2c0af9f713a` returned one verified session. All eight shadow
+cases passed in 191,377 µs. Twelve private copies led to ten frame-paced
+logical completions and three restores. The maximum wait was 16,614 µs.
+The three injected faults retained 6,336 frames until restart as designed.
+No hardware writes or hardware completions occurred. The 1,056 PTEs and
+all 32 fences matched the prior capture. Live and archive replay agreed,
+the recovery payload verified and all 34 previous files were unchanged.
+
+Next scope is the isolated read-only GPU DMA-remapping observation, gated
+on that backing. Linux captured the same 136-byte DMAR with checksum zero
+and FNV `722775ad66626863`. Ubuntu reports the GPU unit at fed90000 and
+reserved ranges fed1c000–fed1ffff and ffd70000–ffd9ffff. Recheck all
+resources at runtime. No DMA mapping, control writes or display ownership.
+
+Staged release `4afdeb57a9f5b44f` uses the isolated v1 Intel DMA probe.
+The host adapter with the local DMAR and simulated registers rejected
+altered checksum and gap edges, then passed two samples and full backing
+revalidation. Q35 correctly saved its refusal with zero mappings and reset.
+The missing-workspace run halted without reboot. USB preflight found 36
+files and ten sessions. All three earlier GPU receipts replayed unchanged.
+
+After manual current-entry selection and return, collect with
+`tools/trial collect build/trials/air71-dma --save`. Inspect the native
+DMA status, table, resource evidence, both samples and final backing check.
+Simulated register values establish no physical translation state. Neither
+translation state grants ownership of DMA or presentation buffers.
+
+### Native DMA observation and aperture scope
+
+The live and archived receipts for `4afdeb57a9f5b44f` matched. Both
+12-read samples of the GPU remapping unit, taken 20,072 µs apart from the
+end of the first to the start of the second, showed translation disabled
+and a zero root. Four guards passed. Source 2 matched the declared DMAR
+unit and both reserved gap edges. The two mappings retired without writes.
+All 1,056 inherited PTEs and 32 fences matched the backing trial. No prior
+USB file changed. This observation does not establish DMA exclusion.
+
+Next scope is the exact read-only window recipe. Bind the cache queries
+and readout to the captured fence 021ff02b00000001, full backing vector,
+Broadwell CPU signature 306d4 and 39 physical address bits. Read 16 GGTT
+entries starting at index 8704 after the entire 34 MiB fence. No graphics
+memory allocation, PTE writes, target reads or flips are authorized by it.
+
+Staged release `b41fa19aea704b2e` uses the combined v1 cache and window
+command. The host adapter rejected a changed pitch field, nonzero secondary
+fence and changed final inherited PTE. The model completed five cache
+rechecks, two matching synthetic vectors and full backing preservation.
+The unsupported VM saved a refusal with no candidate mappings or PTE writes
+and reset. The missing-workspace VM halted without reboot. The USB preflight
+found 38 files and 11 sessions. The four previous GPU sessions replayed
+successfully with the updated collector.
+
+On return use `tools/trial collect build/trials/air71-window --save`. Check
+the CPU cache result, native profile binding, aperture geometry, both raw
+vectors, final mapping retirement and inherited backing preservation.
+No value in a candidate entry establishes permission to replace it.
+
+### EFI capacity during the window trial
+
+The first installation attempt for `b41fa19aea704b2e` stopped at the space
+check before changing the selected pair. The ESP held six releases, with
+152.0 MiB free and 184.4 MiB required including the 32 MiB margin. Pinned
+recovery installs had been retaining superseded current payloads. The
+installer now verifies and retires the superseded current after successful
+GRUB and state publication when recovery is pinned. A failed install keeps
+both original entries. No unrelated directories are scanned for deletion.
+
+The local retry helper checks the exact unused display probe
+`d51398acf3150f9a` against its independent archive and boot references.
+If space is still needed it moves that copy to
+`/var/backups/srvros-d51398acf3150f9a` before retrying. Preserve the tested
+desktop `b01bbc5db9b59bd4` and keep Ubuntu as default.
+
+### Window return — b41fa19aea704b2e
+
+After the space recovery and verified install, the operator selected this
+release twice manually. The combined collection is ambiguous by design.
+Both isolated archive replays verified their exit snapshots with zero
+attention counts. The 38 earlier files were unchanged.
+
+Both runs preserved all 1,056 inherited PTEs and all 32 fences. Five cache
+rechecks per run found effective UC for the probe pages. MSAC 1 exposes a
+256 MiB aperture at 0xb0000000, with 8 MiB of GGTT and a 34 MiB fence.
+All four vectors at index 8704 matched the Air7,2 observations, 16 present
+entries from 0x8e201001 to 0x8e210001 in steps of 4096. No entries were
+written and no mappings remained. The entries are occupied. Keep the
+hardware grant closed and check CPU exclusion and refusal next.
+
+### CPU exclusion trial — 37ab9ee9566054bc
+
+Staged from the local changes on 4af521f9f with the v1 handoff profile
+and workspace 6ADA-85BB. The Air7,1 path rechecks the panel, backing,
+fences, cache and both 16-entry vectors before accepting a snapshot.
+The host model detected a changed candidate during revalidation.
+Both exact-stage Q35 rehearsals passed. Unsupported graphics acquired
+no lease, saved a refusal, unmounted cleanly and reset. With the USB
+absent the guest halted without resetting.
+
+Retain b01bbc5db9b59bd4 as recovery. Select current manually once.
+After return run `tools/trial collect build/trials/air71-handoff --save`.
+Require all seven operations blocked (127), preserved entries, missing
+assurances 31, lease released, complete 1, and zero managed pages,
+PTE writes, aperture mappings and hardware ownership. This unattended
+check cannot establish physical tear-free presentation.
+
+### CPU exclusion return — 37ab9ee9566054bc
+
+Session `000662a3eb820a42-00` passed on this machine. Both archived
+replays matched the live collection. The exit snapshot verified with zero
+attention counts, all 42 earlier files unchanged and recovery intact.
+The observer held the CPU lease and blocked all seven operations (127).
+All 1,056 inherited entries and 32 fences matched the backing capture.
+The 16 occupied entries matched both window boots. The lease released
+cleanly after range refusal (31), with zero managed pages, PTE writes,
+aperture mappings and hardware ownership. Ubuntu booted with no pending
+GRUB selection. The installer verified the Ubuntu default before boot.
+The unprivileged return collector could not reread grub.cfg.
+
+Next scope is the exact read-only GT preflight only. Retain CPU exclusion,
+the occupied window and all backing checks. No wake writes, engine reads,
+firmware calls, resets or scanout changes are authorized by this result.
+
+### Read-only GT preflight — 63645e49dabe6066
+
+The version 1 preflight on the local changes to 4af521f9f requires the
+exact combined command for this Air7,1. The host adapter passed two
+request/acknowledgement samples with four temporary mappings retired.
+The previous handoff command alone failed GT admission before any GT
+register read. The Q35 rehearsal with GPT workspace verified unsupported
+device refusal, persisted diagnostics, clean exFAT and automatic reset.
+
+Keep the tested desktop b01bbc5db9b59bd4 as previous and Ubuntu as default.
+Select current manually once with 6ADA-85BB attached. After return run
+`tools/trial collect build/trials/air71-gt --save`. Require complete
+handoff, stable request/acknowledgement and ASLS/SWSCI observations,
+five backing guards, four cache checks, before/after preservation and
+clean release. No register values confer ownership or permission to wake
+the graphics processor.
+
+The absent-workspace rehearsal halted without reboot as expected.
+All 485 regression tests and seven archived native replays passed.
+The pre-install baseline contains 44 files in 14 sessions.
+
+### GT preflight return — 63645e49dabe6066
+
+Session `000662a40fddf60c-00` passed with verified exit, zero attention
+counts, all 44 prior files unchanged and recovery verified. Both independent
+replays matched. The complete backing, fences and populated window matched
+the handoff trial. Ubuntu returned with no pending GRUB selection. As before,
+the unprivileged collector could not reread the generated GRUB menu.
+
+Both passes (3,726 and 3,728 µs) matched Air7,2. Raw request 0x00010000
+has zero active low bits. ACK was zero, ASLS 0x8ad03190 and SWSCI 0x8000.
+All five guards and four cache checks passed. All four mappings retired,
+exclusion released and no wake writes, engine reads, OpRegion mappings or
+PTE writes occurred. Proceed only to the fixed-field firmware observation
+with the same endpoint and fresh NVS, cache and preservation checks.
+
+### Fixed-field firmware observation — 99596860d8abf418
+
+Staged from local changes on 4af521f9f for 6ADA-85BB. The two handoff
+and two GT cache samples all derive WB for 0x8ad03000. The actual guest
+must repeat the checks before each mapping and verify a single ACPI NVS
+entry covers the header page and the complete 8 KiB extent. The Air7,1
+adapter also requires a fresh matching GT result before following ASLS.
+The model tested a changed pointer, active request and acknowledgement,
+and refused admission from the previous GT-only command. The staged
+command requests no wake. The native kernel omits intel_gt_access_open
+and intel_gt_access_close.
+
+Keep Ubuntu as default and b01bbc5db9b59bd4 as recovery. Select current
+manually once. On return run `tools/trial collect build/trials/air71-fw --save`.
+Check the two fixed-field passes, five guards, two WB checks, mapping
+retirement, preservation and lease release. Require grants, writes and
+wake all zero. A complete observation cannot establish firmware retirement.
+
+All 492 regression tests and eight earlier native replays passed. Q35
+refused firmware access on unsupported hardware and verified saved bytes,
+clean exFAT and automatic reset. The missing-workspace VM halted without
+reset. Pre-install verification found 46 files across 15 sessions.
+
+### Firmware return — 99596860d8abf418
+
+The operator selected SrvrOS twice manually. Separate archived replays
+of `000662a42eebd0c9-00` and `000662a436ab808f-00` both verified their exit
+snapshots with zero attention counts. All 46 earlier files were unchanged.
+Ubuntu returned with no pending GRUB entry and the recovery copy verified.
+The unprivileged collector could not reread grub.cfg.
+
+All four 13-word passes matched the Air7,2. The 8 KiB version 2.0 Intel
+OpRegion at 0x8ad03190 lies in an ACPI NVS region starting at 0x8ad01000
+of length 0x48000. The mailbox mask was 0x1f and all six status words were
+zero. Both temporary mappings retired each boot, both leases released and
+the inherited entries and fences remained intact. No firmware writes,
+wake or hardware grants occurred. These values cannot establish SMM exclusion.
+
+The next target is the dedicated cooperative EFI wake diagnostic only.
+Assume participating firmware yields the requester during the bounded
+lease. Require the exact resource and boot chain, full native read-only
+prerequisites, durable checkpoint and fresh quiet fields before writes.
+Keep engine control, GPU memory transfer and presentation disabled.
+
+### Dedicated wake candidate — 5d99e11c21a9fddb
+
+The exact staged ELF matches build/intel-wake/srvros.elf on the local
+changes to 4af521f9f. The ordinary kernel lacks intel_gt_access_open,
+intel_gt_access_close and the dedicated firmware request. The Air7,1
+simulation completed three request-register writes, 46 guards, three
+cache checks and full retirement. Missing CPU handoff or changed NVS
+bounds prevented all attempts. Q35 saved the preflight checkpoint and
+refused the lease with zero attempts. Saved bytes and clean exFAT verified.
+
+This is the first write-capable GPU wake diagnostic for this unit. It
+assumes firmware does not compete for the requester while the lease
+is live. If the guest stalls, photograph the last screen and restart
+manually into Ubuntu. Keep USB 6ADA-85BB attached. Select current once
+manually and retain b01bbc5db9b59bd4 as recovery. On return run
+`tools/trial collect build/trials/air71-wake --save`. Require a matching
+session-a.log checkpoint, version 1 native wake completion, closed lease,
+no retained mappings, preserved backing, released CPU exclusion, zero
+engine reads and zero GGTT writes. A successful wake is only a prerequisite
+for display ownership and does not establish a tear-free desktop.
+
+The missing-USB VM refused wake and halted without reboot. All 503
+regression tests and ten archived native replays passed. The verified
+pre-install baseline contains 50 files in 17 sessions.
+
+### Wake return without a matching session
+
+Ubuntu boot `8753dfd1-9409-4ffe-8023-dc54c4c9bed2` returned with the
+same 17 sessions and all 50 files unchanged on 6ADA-85BB. No new boot
+record, session-a checkpoint or exit log was present. This provides no
+evidence of wake execution or hardware acceptance. The installed current
+and recovery payloads matched their archives. Ubuntu was current and
+first in EFI with no GRUB next entry. The unprivileged collector could
+not reread grub.cfg. The original run record and no-match report are
+preserved outside the checkout under the release and Ubuntu boot ID.
+
+The operator confirmed Ubuntu started before SrvrOS was selected. No
+native trial occurred. The retry uses the same verified image and USB
+baseline, with the new Ubuntu boot ID recorded and no one-shot armed.
+
+### Wake return — 5d99e11c21a9fddb
+
+The operator confirmed two manual selections. Independent archived replays
+of `000662a478c58c14-00` and `000662a492d1ae77-00` verified both checkpoints
+and exit snapshots with zero attention counts. The 50 previous files were
+unchanged and installed recovery verified. Ubuntu returned first in EFI
+with no pending GRUB selection. The collector could not reread grub.cfg.
+
+Both cooperative leases completed (127,553 and 127,560 µs). Each performed
+three confirmed writes, 46 guards and three fresh cache checks, retired all
+three mappings and released CPU exclusion. The final request mask was
+0xffff0000 with no active low bits and ACK zero. All backing entries and
+fences matched the earlier GT trial. Neither run accessed engine registers
+or wrote page tables. Firmware cooperation remains an assumption.
+
+Next scope is two read-only samples of five graphics engines under a fresh
+bounded wake lease. Retain the separate wake-only and ordinary kernels.
+No engine control, reader retirement, GPU memory transfer or flip follows.
+
+### Engine observation candidate — 5e22ea82e1f23a33
+
+The staged ELF matches build/intel-engines/srvros.elf on the local changes
+to 4af521f9f. Only the census image contains intel_engine_observe among the
+ordinary, wake and census kernels checked. Four cache snapshots from the
+wake sessions independently derived UC for all five engine pages. Fresh
+checks are required during the trial. The Air7,1 simulation completed 60
+reads, 89 guards, three wake writes and retirement of all eight aliases.
+The GPT workspace VM refused the hardware path, saved the checkpoint and
+diagnostics, verified the saved bytes and clean exFAT, and reset.
+
+Keep Ubuntu as default and b01bbc5db9b59bd4 as recovery. Select current
+manually once with USB 6ADA-85BB attached. Photograph any stall and
+restart manually into Ubuntu. On return collect with
+`tools/trial collect build/trials/air71-engines --save`. Require the
+matched checkpoint, v2 wake and v1 engine receipts, clean release,
+all 60 reads and no engine or page-table writes. Compare both raw
+passes, enabled and pending masks to the Air7,2 case (stable, enabled
+0x10, pending 0). These observations cannot prove engine retirement.
+
+The absent-workspace VM halted without resetting. All 513 regression
+tests and 12 archived native replays passed. The pre-install baseline
+contains 56 files in 19 sessions.
+
+### Engine return — 5e22ea82e1f23a33
+
+Session `000662a4bb3b377d-00` passed. Both archived replays verified the
+checkpoint and exit log with zero attention counts. All 56 prior files
+were unchanged. Recovery verified and Ubuntu returned first in EFI with
+no pending GRUB entry. The unprivileged collector could not reread grub.cfg.
+
+Both 30-word passes matched. Only BCS was enabled (mask 0x10) with no
+pending bits, start 0x03eef000, control 0xf001, head and tail zero, and
+execlist low/high 1/0, matching Air7,2. The census took 35,113 µs and
+the full wake interval took 202,734 µs. All 89 guards and eight cache
+checks passed. All eight aliases retired and CPU exclusion released.
+Backings, fences and window matched both previous wake boots. The three
+wake writes did not modify any engine controls or GGTT entries.
+
+Next scope is the dedicated idle BCS diagnostic. This adds the assumption
+that firmware yields BCS submission throughout the trial. A fresh complete
+idle check is mandatory before the single enable-bit clear. Preserve the
+already-disabled observation branch. Keep the display and graphics memory
+unchanged. This trial cannot establish reader retirement or display ownership.
+
+### Idle blitter candidate — 69af65ad4bdbe1cf
+
+The exact staged ELF matches build/intel-blitter/srvros.elf from the
+local changes to 4af521f9f. The ordinary, wake and engine images omit
+the BCS writer. Both native engine cache samples derived UC for all
+three display reader pages. The host Air7,1 fixture verified one
+enable-bit clear when eligible, zero attempts with changed ring
+geometry or busy parser, and observation only for a disabled ring.
+The unsupported GPT VM refused before any store, saved its checkpoint
+and diagnostics, verified the media and reset.
+
+This first engine-control trial assumes cooperative firmware. It can
+leave the blitter disabled until reset. Keep 6ADA-85BB attached and
+select current manually once, preserving Ubuntu and b01bbc5db9b59bd4.
+Photograph any stall and restart manually into Ubuntu. On return run
+`tools/trial collect build/trials/air71-blitter --save`. Require a matched
+preflight checkpoint, v3 wake, v1 engine, v2 blitter and v1 reader
+receipts. Check all four BCS snapshots, 54 display reads, audio config,
+11 retired mappings, original backing and clean wake and CPU release.
+An already-disabled ring must have no control attempts or writes.
+
+The missing-USB VM refused wake and halted without resetting. All 525
+regression tests and 13 archived native replays passed. The verified
+pre-install baseline contains 59 files in 20 sessions.
+
+### Blitter return — 69af65ad4bdbe1cf
+
+The operator selected SrvrOS twice manually. Separate archived replays
+verified both preflight checkpoints and exit
+snapshots, with zero attention counts and all 59 prior files unchanged.
+Recovery verified. Ubuntu returned first in EFI with no GRUB override.
+The unprivileged collector could not reread the generated grub.cfg.
+
+| Session | Entry state | Verified control samples | BCS writes | Lease |
+| --- | --- | --- | --- | --- |
+| 000662a4df1d1183-00 | Disabled | 0, 0, 0, 0 | 0 | 332,077 µs |
+| 000662a4e02fccbf-00 | Idle, enabled | f001, f001, f000, f000 | 1 | 333,842 µs |
+
+Both paths retired 11 mappings, released CPU exclusion, preserved all
+inherited backing entries and fences, and completed 54 stable display
+reads with only Pipe A primary enabled. No display or page-table writes
+occurred. PCI 00:03.0 reported 8086:160c, command 6 and D0. PCI bus
+mastering is enabled. This cannot establish whether DMA is active.
+
+Next is the isolated display-HDA observer. Ubuntu confirms revision 09,
+class 040300, Apple subsystem 011a:106b and the 16 KiB BAR at c1610000.
+The reference subsystem is 011b:106b. Keep the HDA owner and all writers
+closed on this profile.
+
+### Display-HDA observation candidate — 840d22075d8b5518
+
+The staged image matches build/intel-hda/srvros.elf from local changes
+to 4af521f9f. It omits the GPU wake, BCS and HDA owner routines. Four
+cache snapshots from the two blitter sessions independently derived UC
+at 0xc1610000. The Air7,1 fixture sampled both quiet and active streams,
+and refused reads for an Air7,2 subsystem, missing CPU handoff, invalid
+BAR, D3 or missing cache proof. Q35 refused before HDA access, verified
+the saved diagnostics and clean exFAT, and reset.
+
+Retain Ubuntu as default and b01bbc5db9b59bd4 as recovery. Select current
+once manually with 6ADA-85BB attached. Photograph any stall and restart
+manually into Ubuntu. Collect after return with
+`tools/trial collect build/trials/air71-hda --save`. Check the saved
+session-a.log against the exit log, the endpoint, both stream and controller
+samples, DMA and RUN masks, five cache checks, single alias retirement,
+inherited backing preservation and CPU release. Require zero writes,
+resets and wake. Even quiet samples cannot grant DMA retirement.
+
+The missing-USB VM halted without resetting. All 544 regression tests
+and 15 archived native replays passed. Preflight found 65 files in
+22 sessions. Complete the physical USB offline integrity checks before
+the next native boot.
+
+Offline exFAT and both allocation checks passed on 6ADA-85BB with 168
+files, 296 clusters, zero leaks, mismatches or errors and no inspection
+writes. The installed HDA image and recovery matched the archives. The
+65 baseline files in 22 sessions were unchanged after remount. Ubuntu
+was verified as default with no pending one-shot.
+
+### Display-HDA retry — 2026-12-15
+
+Ubuntu boot `b9c496e7-c0e3-4499-8fce-9b53356518c2` started before the
+operator could select SrvrOS. No trial ran. All 65 files and 22 sessions
+were unchanged. Both installed images verified against the archives.
+The no-match report and original record were archived under the Ubuntu
+boot ID. The retry retains the same release and USB baseline, with no
+pending GRUB or EFI selection.
+
+### Display-HDA return — 840d22075d8b5518
+
+Retry session `000662a66c056a85-00` passed. Both archived replays matched
+the live collection and verified the prerequisite checkpoint and exit.
+All 65 previous files were unchanged. Recovery verified and Ubuntu returned
+first in EFI without a pending selection. The unprivileged collector could
+not reread the generated GRUB menu.
+
+The two samples matched across 58 reads. GCAP 0x3001 reported three output
+streams. RUN, command/response and position-buffer DMA enables were clear.
+Command 6 in D0 still enabled bus mastering. The 483 µs core observation
+and 19,931 µs bracket passed with five cache checks, 64 guards, one retired
+alias and CPU exclusion released. No controller writes, wake or resets.
+All inherited backing entries, fences and window values matched both blitter
+sessions. This establishes quiet observations only.
+
+Next scope is the separate cooperative EFI display-HDA command16 trial.
+Assume firmware yields this requester for the bounded test. Require live
+idle samples before inhibiting bus mastering, while inhibited and after
+restoration. No GPU wake, audio playback, DMA completion or memory grant.
+
+### Display-HDA owner candidate — c5955ef8f6f30f65
+
+The stage matches `build/intel-hda-owner/srvros.elf` from local changes
+to 4af521f9f. The [cooperative EFI policy](../intel-display-hda-ownership.md)
+assumes firmware yields the display-audio controller throughout the trial.
+The isolated build includes the 16-bit PCI command operation and excludes
+GPU wake and blitter access. The host model verified 174 reads, three
+retired mappings and command 6 → 2 → 6. Active streams, the sibling
+subsystem, missing handoff, D3, wrong BAR or missing cache proof each
+prevented both stores. Q35 made zero attempts, saved diagnostics, unmounted
+cleanly and reset. Without the workspace the image halted without reset.
+
+Keep Ubuntu as default and b01bbc5db9b59bd4 as recovery. Select current
+once manually with 6ADA-85BB attached. Photograph any stall and restart
+manually into Ubuntu. Collect with
+`tools/trial collect build/trials/air71-owner --save`. Verify the checkpoint,
+all three idle phases on 011a:106b, inhibit and restore readbacks, cache
+checks, mapping retirement, CPU release and unchanged backing. No firmware
+exclusion proof, DMA retirement, scanout grant or tear-free display claim.
+
+### Display-HDA owner return — c5955ef8f6f30f65
+
+One new session, `000662a695448c37-00`, passed the saved prerequisite
+checkpoint and exit verification. Both archived replays matched. All 68
+prior files were unchanged. Ubuntu returned first in EFI with no pending
+selection. Installed recovery verified. The collector lacked permission
+to reread grub.cfg.
+
+The three 58-read phases showed command 6 → 2 → 6 and zero RUN and DMA
+masks. All three aliases retired. The controller completed the two
+command writes with 202 guards and 20 cache checks in a 50,421 µs core
+interval and 69,899 µs overall. CPU exclusion released with nothing
+retained. No wake, reset, MMIO or status writes. The cooperative firmware
+assumption remains. This proves a bounded inhibit and restore only.
+All backing PTEs, 32 fence records and window values matched the census.
+
+### Display-HDA lease candidate — 6e81ef6f37e8a013
+
+The staged ELF matches `build/intel-hda-lease/srvros.elf`. This
+[lease diagnostic](../intel-display-hda-lease.md) tests a dependent
+operation while display-HDA bus mastering is inhibited. It assumes the
+same cooperative EFI handoff. The host model observed 6 → 2 → 2 → 6
+across 232 reads and two stores, with one blocked early close, one
+dependent check and no remaining pins. No GPU wake or blitter routines.
+Q35 refused the unsupported controller without attempting a store and
+saved, unmounted and reset. With the workspace absent it halted.
+
+Keep Ubuntu first and retain b01bbc5db9b59bd4 as recovery. Select current
+once manually with 6ADA-85BB attached. Photograph a stall and restart
+manually into Ubuntu. Collect with
+`tools/trial collect build/trials/air71-lease --save`. Verify the saved
+checkpoint, all four idle phases and alias retirements, blocked close,
+dependent lifetime, restored command, unchanged backing and CPU release.
+This trial cannot establish outstanding DMA completion or grant scanout.
+
+### Display-HDA lease return — 6e81ef6f37e8a013
+
+One session, `000662a6ce4f4055-00`, passed the prerequisite and exit
+checks. Both archived replays matched the live collection. All 71 prior
+files were unchanged. Recovery verified, EFI booted Ubuntu and no pending
+selection remained. The collector could not reread grub.cfg.
+
+The four phases observed 6 → 2 → 2 → 6 over 232 reads. All RUN and DMA
+masks were clear and all four aliases retired. One early close was blocked,
+one dependent check completed, and no pins remained. The 80,645 µs core
+and 100,212 µs total included 270 guards, 28 cache checks, two command
+stores and clean CPU release. No wake, reset, status or MMIO writes.
+Backing PTEs, 32 fences and window values matched the owner trial. Both
+cache snapshots independently decoded the three display pages at
+0xc0070000 through 0xc0072fff as UC. No DMA retirement or scanout grant.
+
+### Pinned display-reader candidate — 75157d795aa42727
+
+The staged ELF matches `build/intel-readers/srvros.elf`. The separate
+[reader audit](../intel-pinned-reader-audit.md) checks PCIe non-posted
+status and programmed/live addresses on all three pipes while display-HDA
+bus mastering is inhibited under the cooperative EFI policy. The host
+model passed 90 reads, six alias retirements and 12 cache checks. Pending
+requests and unstable plane values each retained inhibition after one
+store. Q35 refused before a store, saved, unmounted and reset. Without
+the workspace it halted.
+
+Retain Ubuntu as default and b01bbc5db9b59bd4 as recovery. Choose current
+once manually with 6ADA-85BB attached. Photograph a stall and restart
+manually into Ubuntu. Collect with
+`tools/trial collect build/trials/air71-readers --save`. Check both TXP
+samples, all six plane records, inherited controls, enabled and mismatch
+masks, the saved checkpoint, four HDA phases, blocked close, clean restore,
+CPU release and preserved backing. Even clear TXP cannot establish posted
+write completion, reader retirement or tear-free scanout.
+
+### Pinned display-reader return — 75157d795aa42727
+
+Session `000662a70665d1f2-00` passed checkpoint and exit verification.
+Both archived replays matched and all 74 previous files were unchanged.
+Ubuntu returned first in EFI without a pending selection. Recovery
+verified. The unprivileged collector could not reread grub.cfg.
+
+Both samples reported DEVC/DEVS 0x0800 with TXP clear. The two 39-word
+plane passes matched, primary mask 1, cursor, sprite and mismatch masks
+zero, as on Air7,2. All 90 reads took 11,773 µs, with 12 cache checks
+and six retired aliases. The lease observed 6 → 2 → 2 → 6 across 232
+reads, blocked one close and finished with no pins, 311 guards and 28
+cache checks. Core 81,926 µs, overall 101,419 µs. All backing PTEs, 32
+fences and window values matched the lease trial. No posted-write drain,
+prefetch retirement, display writes or memory grant.
+
+### Engine and translation observation candidate — 4f7a8d6ffe89b786
+
+The stage matches `build/intel-completion/srvros.elf`. This
+[completion prerequisite audit](../intel-completion-prerequisites.md)
+uses the existing cooperative GT wake protocol with three masked stores.
+The image excludes the blitter, reset and HDA command paths. Four cache
+snapshots from the lease and reader sessions independently decoded UC on
+the five engine pages and MMIO+0x4000. The Air7,1 model verified 92 reads
+and nine retired aliases. Missing CPU handoff or wrong NVS prevented wake
+stores. Q35 refused before wake, saved diagnostics, unmounted and reset.
+Missing workspace halted without reset.
+
+Keep Ubuntu first and b01bbc5db9b59bd4 as recovery. Select current once
+manually with 6ADA-85BB attached. Photograph a stall and restart manually
+into Ubuntu. Collect with
+`tools/trial collect build/trials/air71-completion --save`. Check the
+saved prerequisite checkpoint, wake v4, both five-engine passes and context
+rows, queue, flip-wait, TLB and parser masks, deadlines, unchanged backing
+and clean release. Compare with Air7,2 release 6c2fffbf241a110a. Require
+all eight obligations open and zero reset, engine or translation writes.
+
+### Engine and translation return — 4f7a8d6ffe89b786
+
+One session, `000662ade7988fa9-00`, verified the preflight and exit.
+Both archived replays matched. All 77 prior files were unchanged. The
+collector verified recovery but lacked access to reread grub.cfg.
+Ubuntu booted first in EFI and no pending selection remained.
+
+Both passes matched. All five ring head/tail pairs were zero, execlists
+1/0 and saved flip waits and translation requests clear. Parser-idle
+mask 3 and context words 512/24704/10240/512/0/0 matched Air7,2 release
+6c2fffbf241a110a. In contrast, BCS was enabled here (mask 16), start
+0x03eef000 and control 0xf001, matching our earlier engine session.
+The 92 reads took 57,869 µs inside a 210,610 µs wake lifetime. All
+nine aliases retired, CPU exclusion released and the 93 guards and
+nine cache checks passed. Backing entries, 32 fences and window values
+matched the reader session. Three wake writes, zero engine, reset or
+translation writes. All eight completion obligations remain open.
+
+An enabled BCS is ineligible for the isolated reset-readiness handshake.
+Earlier native sessions showed both enabled and zeroed branches. A new
+boot must requalify its own state without clearing an enabled ring.
+
+### Blitter reset readiness candidate — c0b8f868073714a4
+
+The staged ELF matches `build/intel-reset-ready/srvros.elf`. This
+[request and cancellation trial](../intel-reset-readiness.md) uses the
+same cooperative GT wake policy and repeats the 92 reads. It only
+requests readiness after a fresh eligible disabled-ring observation.
+No engine reset, ring disable, memory transfer or flush. Host checks
+with the staged command verified both entry states. Enabled BCS at
+0x03eef000 with control 0xf001 produced reason 1 with no readiness
+borrow, reads or writes, nine retired mappings and released exclusion.
+Zeroed entry completed the two masked stores and verified cancellation.
+Q35 refused before wake and saved, unmounted and reset. Missing workspace
+halted without reboot.
+
+Keep Ubuntu first and b01bbc5db9b59bd4 as recovery. Select current once
+manually with 6ADA-85BB attached. Photograph a stall and restart manually
+into Ubuntu. Collect with `tools/trial collect build/trials/air71-ready --save`.
+Verify preflight against the exit snapshot, version 5 wake, both engine
+passes, BCS entry values, timing, controls and CPU release. For enabled
+entry expect an incomplete trial even on clean close. Confirm zero
+readiness access and distinguish it from a retained state. Never classify
+that refusal as a completed handshake. Successful control low halves
+must be 0, 3, 0, 0 with two stores and the borrow returned.
+
+### Reset readiness return — c0b8f868073714a4
+
+Session `000662ae16073592-00` returned a handled refusal, collector
+status 1. Both archived replays matched, the saved native prerequisite
+checkpoint and exit verified, and all 80 prior files were unchanged.
+The three attention lines are the rejected readiness, incomplete wake
+summary and completed=NO. Recovery verified. Ubuntu was first in EFI,
+with no pending selection. The collector could not reread grub.cfg.
+
+Both 46-read passes matched the previous audit exactly, including enabled
+BCS at 0x03eef000 with control 0xf001. No queue, flip-wait or TLB pending
+bits. Reason 1 prevented the readiness borrow and all readiness reads and
+stores. The three GT wake writes closed cleanly, all nine mappings retired
+and CPU exclusion released. Nothing retained. Wake interval 223,577 µs,
+census 57,641 µs. All backing PTEs, fences and window vectors matched.
+No hardware readiness acknowledgment or cancellation was demonstrated.
+
+### Cold-start comparison — same image
+
+Test once from full power-off to check whether firmware supplies the
+previously observed zeroed ring. This is a hypothesis. Keep the identical
+admission checks, release and recovery. Run the offline checks and record
+the 83-file, 28-session baseline using build/review/air71-ready/cold.py.
+Select current once manually. Collect with
+`tools/trial collect build/trials/air71-ready-cold --save` after return.
+Preserve the original refusal separately. If enabled again, investigate
+state-aware entry before any further native trial.
+
+### Cold-start readiness return — c0b8f868073714a4
+
+Session `000662ae2ad49296-00` passed. The saved checkpoint and exit
+verified, both archived replays matched and all 83 prior files were
+unchanged. Zero attention lines. Recovery verified. Ubuntu was first
+in EFI with no pending selection. The collector could not reread grub.cfg.
+The original refusal and its prior offline media check remain separate.
+
+In both engine passes only BCS start and control changed from the earlier
+boot, from 0x03eef000 and 0xf001 to zero. All contexts, backing entries,
+32 fences and window vectors matched. This single comparison does not
+guarantee the next startup state. The 92 reads took 57,658 µs. The
+readiness handshake matched Air7,2 with 0 → 3 → 0 → 0, 20 reads, two
+polls and two masked writes in 73,224 µs. Early close was blocked and
+the borrow returned. The outer wake interval took 310,776 µs with 151
+guards, nine retired aliases and clean CPU release. No engine reset,
+flush, translation change or transfer of graphics memory.
+
+### Guarded idle blitter shutdown candidate — 1793446a092cda3d
+
+The staged image matches `build/intel-shutdown/srvros.elf`. The
+[guarded shutdown protocol](../intel-shutdown.md) assumes cooperative
+EFI yields the wake requester and blitter submissions. It repeats both
+five-engine passes after the blitter check, with one GPU borrow spanning
+the display and audio configuration observations. The exact staged
+command passed host tests with a single 0xf001 → 0xf000 control write
+on idle enabled entry and no blitter write on zeroed entry. Both branches
+retired 11 aliases. Wrong start, busy and non-idle fixtures refused the
+write. No reset or page-table writer. Q35 refused before wake, verified
+the saved logs and reset. Missing workspace halted without reboot.
+
+Retain Ubuntu default and b01bbc5db9b59bd4 recovery. Use a normal Ubuntu
+restart to sample warm entry. Keep 6ADA-85BB attached and select current
+once manually. Photograph any stall and restart manually into Ubuntu.
+Collect with `tools/trial collect build/trials/air71-shutdown --save`.
+Check the checkpoint, v8 wake, both 60-read engine censuses, four BCS
+rows, 54 display reads, audio identity and fields, blocked close,
+borrow return, clocks, alias retirement, backing and CPU release.
+A disabled observation cannot validate the enabled writer. Neither
+branch proves outstanding memory completion or permits page flips.
+
+### Guarded shutdown return — 1793446a092cda3d
+
+The operator manually selected both sessions. The live collector flagged
+two matches. Each independent archived replay verified the preflight and
+exit with zero attention lines. All 86 prior files were unchanged.
+Recovery verified and Ubuntu was first in EFI without a pending selection.
+The collector could not reread grub.cfg. Ubuntu remains the default.
+
+| Session | Control samples | Shutdown duration | Outer duration |
+| --- | --- | ---: | ---: |
+| 000662ae868fe6c9-00 | f001, f001, f000, f000 | 122,018 µs | 305,663 µs |
+| 000662ae87935cb7-00 | f001, f001, f000, f000 | 122,216 µs | 306,158 µs |
+
+Both verified the idle enabled path, one disable write and no reset.
+All five engines matched across the two 60-read censuses except the BCS
+enable bit. The 32 blitter reads, 54 plane reads and audio configuration
+checks passed. Both blocked early close, returned the borrow, retired 11
+aliases, released CPU exclusion and preserved backing PTEs, 32 fences and
+window vectors. All four cache samples decoded MMIO+0x9000 UC. Ring start
+and length stayed programmed. This state is ineligible for zero-geometry
+reset. Neither session grants memory reuse or scanout ownership.
+
+### Disabled-entry blitter reset candidate — fae2aba0800de432
+
+The staged ELF matches `build/intel-bcs-shutdown/srvros.elf`. This
+[blitter-only reset protocol](../intel-bcs-reset.md) requires cooperative
+EFI handoff and a fresh verified disabled zero-geometry ring before
+requesting readiness. It can issue two domain-8 reset pulses, wait for
+self-clear, settle and cancel readiness. It contains no enabled-ring
+disable writer. A failed live check can retain the GPU until platform
+reset. It does not grant DMA retirement or scanout ownership.
+
+Initial host qualification stopped before wake because Air7,1 disallowed
+batched GGTT reads. The exact reset recipe now allows the existing
+IRQ-excluded, alias-checked raw reads in groups of up to 64 entries.
+Changing the last of 1,056 PTEs stopped the fixture before wake. Enabled
+entry refused reset. Zeroed entry verified both acknowledgments, 216
+engine observations, plane/audio preservation and release. Thirteen
+altered in-memory copies failed checks of compiled addresses, masks,
+permissions or page table constants. The reset provider was absent from
+the ordinary ELF and ten earlier diagnostics. Q35 refused before stores,
+saved, unmounted and reset. Missing workspace halted without reset.
+
+Keep Ubuntu default and b01bbc5db9b59bd4 recovery. From full power-off,
+leave 6ADA-85BB attached and select current once. Photograph any stall
+before restarting into Ubuntu. Collect with
+`tools/trial collect build/trials/air71-bcs --save`. Check the preflight,
+v12 wake, 13 retired aliases, disabled-only observation, two reset
+acknowledgments, epoch advance, timing, cancellation, both borrow
+returns, pre/post engine, plane and audio words and unchanged backing.
+Only a fresh clean result qualifies this branch.
+
+### Disabled-entry reset refusal — fae2aba0800de432
+
+The preparing Ubuntu boot reached poweroff.target at 11:46:54 EST on
+December 15. A separate Ubuntu boot (bdb3fb41) started at 11:47:29
+before the SrvrOS RTC sample at 11:48:05 and session
+`000662aeec303917-00`. Ubuntu returned at 11:48:21. This sequence
+does not test direct entry from power-on or establish why BCS was enabled.
+
+Both engine samples and contexts matched the warm readiness refusal.
+BCS alone was enabled (start 0x03eef000, control 0xf001). Backing,
+fences and window vectors matched. After 92 engine reads and one plane
+sample, reason 1 stopped entry before any readiness or reset attempts.
+No acknowledgment or post-reset preservation evidence exists. The three
+wake stores completed, all 13 aliases retired and the outer lifetime
+was 151230 us. No PTE writes, retained lease or managed pages.
+
+The saved checkpoint and exit verified. Both archived replays matched
+and the 92 prior files were unchanged. Preserve this refusal separately.
+Record the 95-file, 32-session baseline with build/review/air71-bcs/cold.py
+after offline media verification. Keep the same installed image and
+recovery. Select current once directly from power-on. After return use
+`tools/trial collect build/trials/air71-bcs-cold --save` and check the
+boot chronology with build/review/air71-bcs/check-start.py against the
+archived trial directory. If direct entry also refuses, investigate
+state-aware entry before further reset trials.
+
+### Direct cold-start refusal — fae2aba0800de432
+
+Ubuntu reached poweroff at 11:58:27 EST on December 15. SrvrOS recorded
+11:59:10 and Ubuntu returned at 11:59:29 without an intervening journaled
+Ubuntu boot. Session `000662af13d35d6e-00` reproduced the enabled BCS
+state from the prior refusal. Both full engine and context samples,
+GGTT entries, fences and window vectors matched. Powering off does not
+reliably produce the disabled state seen in the readiness test.
+
+The v12 checkpoint and exit verified, both replays matched and the 95
+prior files were unchanged. The lease closed and released in 151279 us
+including the outer checks. All 13 aliases retired. One plane sample,
+92 engine reads, three wake stores, reason 1 and zero readiness attempts,
+reset attempts, acknowledgments or PTE writes. The five exit warnings
+describe the incomplete trial. Reset and preservation remain unproven.
+
+Do not retry for a favorable entry state. Collect read-only reset-control
+evidence under the existing wake owner in either state. Preserve the
+disabled-entry gate for the reset image. A future enabled path needs its
+own validated transition, fresh census and ownership checks.
+
+### All-engine reset-control observation — 7b5f56d258888e8a
+
+The isolated [v13 preflight](../intel-takeover-preflight.md) requests
+wake, samples the five engines and contexts, then reads five RESET_CTRL
+registers and GDRST twice. Only the wake requester is writable. The
+staged ELF matched the isolated build and contained no BCS reset,
+readiness or engine preparation provider. The ordinary ELF had no
+takeover observer. The host adapter accepted both zero geometry and
+the observed enabled BCS, with quiescence false for enabled entry.
+Q35 refused before any wake stores or control reads, saved, unmounted
+and reset. Missing workspace halted without reset.
+
+Keep Ubuntu default, b01bbc5db9b59bd4 recovery and 6ADA-85BB attached.
+Select current manually once. No power-cycle condition. Photograph
+a stall before returning to Ubuntu. After the automatic return use
+`tools/trial collect build/trials/air71-takeover --save`. Check the
+saved checkpoint, 92+12 reads, two stable control samples, entry
+geometry, quiescence, borrow return, three wake stores, ten retired
+aliases, timing, unchanged backing, zero reset/PTE writes and no
+retained owner. This observation cannot qualify the reset or a
+tear-free desktop.
+
+### Optional Ubuntu trial service for this laptop
+
+The local Air7,1 socket replaces the privileged USB checks and EFI install
+for Intel laptop probes. The reviewed setup command is
+`sudo /bin/bash tools/air71-service/setup.sh install` from the checkout.
+It installs a root-owned snapshot under /usr/local/lib/srvros-air71 and
+enables srvros-air71.socket. Only run it from trusted sources with a
+trusted build/tests/exfat-driver. Future edits do not change the service.
+Remove and reinstall to refresh the trusted code.
+
+The socket checks peer UID 1000 (paul). Any process running as that user
+can submit a bootable kernel and initramfs. The manifest detects changed
+bytes but does not authenticate the author. Treat this as permission to
+supply code with full machine access on the next manual SrvrOS boot.
+The original service could only install and verify. The optional upgrade
+below adds one-time selection. Neither version accepts a reboot command,
+arbitrary program, repair operation or device argument. There is no sudoers or polkit change. The service starts on
+request only. It does not watch the build directory.
+
+Run `python3 tools/air71_client.py status` to verify installed releases,
+GRUB, Ubuntu default and firmware selection. Use `check` with the USB
+attached and file windows closed for offline media verification. The
+desktop client unmounts and remounts through UDisks. The system service
+checks the exact USB serial, partition and volume and runs fsck.exfat -n
+and both allocation inspections in a transient unprivileged unit.
+If UDisks refuses an operation, resolve the mount issue before proceeding.
+
+Keep the exact-stage VM checks, local source and manifest seals, workspace
+baseline and external backups in the unprivileged review script. For
+7b5f56d258888e8a use build/review/air71-takeover/service-install.py
+after the socket is ready. Future review scripts import air71_client
+from tools and call `run('install', old=old, release=release, seal=seal)`.
+The same call with `'verify'` checks the upload and USB without installing.
+The service only handles existing managed pairs with b01bbc5db9b59bd4
+as previous. It accepts six bounded files, verifies the release and
+fixed loader, checks the old pair and validates the new GRUB menu
+inside the installer rollback block. The client must still confirm the
+installed bytes and remounted workspace, archive the pair and save the
+trial record before manual selection. If a request loses its response,
+check status and state.json before retrying.
+
+To revoke access and remove the units and trusted snapshot, run
+`sudo /bin/bash /usr/local/lib/srvros-air71/setup.sh remove`.
+This leaves EFI releases and evidence in place. For failures inspect
+`journalctl -b -u 'srvros-air71@*.service'`.
+
+### Service installation verified — 7b5f56d258888e8a
+
+The first live socket install on December 15 verified the prior pair,
+unmounted 6ADA-85BB, passed fsck and both allocation checks with zero
+inspection writes, then installed the staged image and remounted the
+workspace. All 98 workspace files matched, with 33 prior sessions.
+A separate service status request verified the new current entry,
+b01bbc5db9b59bd4 recovery and Ubuntu default with no pending selection.
+Trial record and baseline matched the external archive. Native GPU
+observation remains pending.
+
+### Native control observation accepted — 7b5f56d258888e8a
+
+Session `000662af7851bbc0-00` verified on December 15. All 98 prior
+workspace files were unchanged. Zero attention lines. Checkpoint, exit
+and both archived replays verified. Both samples found all rings with
+zero geometry and all six reset-control words clear. The 12 additional
+reads took 20924 us. All 104 engine observations, borrow return, three
+wake stores, ten alias retirements and release completed in 171240 us
+including outer checks. Backing, fences and window vectors matched the
+enabled cold refusal. Zero reset or PTE writes. Observed quiescence does
+not qualify any reset, memory transfer or tear-free scanout.
+
+### Guarded automatic selection — local service upgrade
+
+The service installed before this return did not arm a boot. The original
+four-session incident remains unexplained. Keep Ubuntu as entry 0 and
+do not use grub-reboot here. To extend the trusted service with the
+one-time API run `sudo /bin/bash tools/air71-service/setup.sh upgrade`.
+This gives UID 1000 the ability to request boot of its installed trial
+on the next restart, effectively trusting that account with boot code.
+The upgrade itself makes no GRUB selection and never reboots.
+
+Use the existing Ubuntu 41_custom hook only if /boot/grub/custom.cfg
+and srvros-air71.env are free. The service verifies the current release,
+manifest seal, menu, recovery and normal boot environment. Its custom.cfg
+reads a separate 1024-byte environment block. Only after saving used
+and loading the matching value back may GRUB select the exact current
+release title. Do not change next_entry, GRUB_DEFAULT or firmware order.
+A failed write leaves the request pending. After any unexpected Ubuntu
+return check status, preserve evidence and cancel before restarting.
+
+The scratch rehearsal in tools/air71-service/rehearse.py uses local
+Ubuntu shim, GRUB and a captured header with stand-in menu actions.
+Both 4096 and 512 byte NVMe logical sectors executed current then Ubuntu.
+A forced write failure and a cancellation both executed Ubuntu. Native
+consumption and return still need an attended check.
+
+After upgrading, verify status and run build/review/air71-once/prepare.py
+with --arm for a single repeat of the installed read-only control probe.
+The script repeats offline inspection and records the new 101-file,
+34-session baseline and release outside build before reboot. Let the
+first menu expire. Confirm Ubuntu is selected on the return menu. If the
+trial is still selected, choose Ubuntu manually. After return inspect
+`python3 tools/air71_client.py status` and collect with
+`tools/trial collect build/trials/air71-once --save`. Confirm exactly
+one new session and used state. Clear the hook and ticket with
+`python3 tools/air71_client.py cancel` before another install. The
+service refuses replacement while the request is armed or used.
+
+### Automatic return failed — 7b5f56d258888e8a
+
+On December 15 Paul observed two consecutive automatic SrvrOS starts,
+then selected Ubuntu manually. The aggregate collector found an ambiguous
+pair with all 101 prior files unchanged. Both sessions replayed separately
+with verified exits and complete control observations. Session
+`000662afb9c3f035-00` saw zero enabled engines. Twenty seconds later
+`000662afbaf4dc30-00` saw BCS enabled. Both sets of six reset-control
+words were clear in both sessions and both wake owners released.
+
+The service reported used in Ubuntu. That does not establish which boot
+consumed the request or why the machine selected SrvrOS twice. The hook
+and environment block were removed. Status confirmed none, Ubuntu first
+and next_entry empty. Do not arm the original private ticket again.
+
+### USB check on automatic return — pending physical validation
+
+Upgrade the root-owned service with the same setup.sh upgrade command
+above. The new arm-usb request carries the sorted session directories
+from the verified workspace. GRUB still consumes the private request
+before selecting a trial. It also requires the exFAT workspace 6ADA-85BB,
+its marker, the same session count and every recorded session directory.
+The boot log directory that SrvrOS creates during capture changes this
+set. Even a stale armed request must now select Ubuntu after a new
+session appears. No guest access to Ubuntu's GRUB files is needed.
+This cannot detect a crash before session creation if the GRUB write
+also fails to persist. The cause of the initial loop remains open.
+
+The VM executed the current entry once and Ubuntu next on both NVMe
+sector sizes. With a fresh armed ticket it executed Ubuntu for a new
+session, a replacement session with unchanged count, and missing media.
+The first read-only NVMe run stalled in firmware before GRUB. Repeating
+the write failure in isolation executed Ubuntu. Cancellation also
+executed Ubuntu. No native selection is authorized by these observations.
+
+After upgrade confirm status reports USB return guard supported, then
+use build/review/air71-return/prepare.py --arm for one attended repeat
+of the same image. Baseline is 107 files and 36 sessions. Leave the USB
+attached. Watch both menus and choose Ubuntu immediately if SrvrOS is
+highlighted on return. If no session appears, inspect the menu message
+and USB visibility. Check status, collect build/trials/air71-usb-return
+with --save and clear the request before another install.
+
+### USB-guarded automatic return confirmed — 7b5f56d258888e8a
+
+On December 15 Paul confirmed both menus selected automatically, first
+SrvrOS and then Ubuntu. Exactly one new session `000662affada9cd2-00`
+matched. The service reported used, then none after cleanup. Both
+selection files were removed, next_entry was empty and Ubuntu remained
+first. The service verified the live menu and recovery. This confirms
+one round trip without identifying the cause of the older loops.
+
+All 107 prior files were unchanged. Checkpoint and exit verified with no
+attention lines. Both archive replays matched. Both samples were quiet
+with no enabled engines. The 104 reads, three wake stores and ten alias
+retirements completed in 171226 us. PTEs, fences and window vectors
+matched the prior quiet capture. No GPU ownership was granted.
+
+Next isolate the existing five-engine readiness and cancellation trial
+on Air7,1. Retain the fresh disabled-only gate. Check both startup states,
+post-census, GAM observations, plane and audio preservation before any
+physical run. No reset pulse, translation changes or desktop changes.
+
+### Five-engine request and cancel candidate — 0179361dbacea98c
+
+The dedicated [v14 diagnostic](../intel-engine-prepare.md) retains the
+full wake and takeover prerequisites. It requests readiness on all five
+engines, observes the held state twice and cancels in reverse order. Its
+control writes do not pulse GDRST. The normal kernel has no preparation
+provider. This release binds the commit ID as well as the payload
+hashes. The checkout has local changes, so keep the local patch and
+sealed payload alongside the run record.
+
+The Air7,1 host adapter verified ten writes and ten acknowledgments with
+ready and cancelled masks 31, eight GAM samples, preservation and release.
+Simulated enabled BCS refused before any preparation writes. A changed
+last PTE, invalid firmware region and absent handoff prevented wake.
+Q35 refused before preparation, saved, unmounted and reset. Missing
+workspace halted without a reboot. The service accepted the sealed
+manifest locally and refused altered source, binding and profile.
+
+Use the source-aware service update for this profile. Keep Ubuntu first,
+b01bbc5db9b59bd4 recovery and workspace 6ADA-85BB. The local review
+directory build/review/air71-prepare has install.py and arm.py. Keep
+USB attached, watch both GRUB menus and manually choose Ubuntu if the
+trial is highlighted again. Photograph any halt. Check the service state
+on return, collect with `tools/trial collect build/trials/air71-prepare --save`,
+then clear the request. Check both engine censuses, ready/cancel masks,
+GAM brackets, timing, plane and audio equality, 13 alias retirements and
+clean lease return. A refusal, incomplete cancellation or retention is
+not a pass. No hardware reset, GPU memory transfer or tear-free scanout
+is qualified by this trial.
+
+### Five-engine readiness and cancellation accepted — 0179361dbacea98c
+
+Session `000662b03295a7d1-00` matched once on December 15. All 110
+prior files were unchanged. The checkpoint, exit and both replays
+verified, with zero attention lines. GRUB request used, cleared to none.
+The service verified Ubuntu default and recovery. Ubuntu sees the
+13fe:6700 workspace on 6ADA-85BB, keyboard, Bluetooth and internal hub.
+The returned SrvrOS log still lists the Netgear A6150 (0846:9055).
+Paul has since reported it removed for now, confirmed by Ubuntu lsusb.
+GPU trials do not require it. Keep the USB workspace attached.
+
+The disabled-entry census passed. Both masks were 31, all ten stores
+were acknowledged, and all eight GAM samples were 0xff. The held scope
+took 83417 us of 100000. Plane, audio and engine state were preserved.
+All 230 engine reads and 13 alias retirements completed in 256886 us
+outer time. No uncertainty, reset pulses, PTE changes or ownership grant.
+The prior backing, fences and window vectors matched.
+
+Next observe PCI requester status without altering the PCI command or
+issuing reset. Keep the Air7,2 prefix check separate. On Air7,1 check
+106b:011a and the observed 0x90 capability pointer before examining the
+capability chain. Stop at any unexpected word. No reset is qualified.
+
+### PCI requester observation candidate — 715d5929e3df60a8
+
+The [read-only PCI check](../intel-pci-requester.md) samples the capability
+chain twice during the same wake lease after the completion and takeover
+observations. It can observe either BCS entry state. It performs no PCI,
+engine control, reset or page-table writes. Each next capability read
+requires an exact prefix match. The Air7,1 adapter stopped at word four
+when supplied with the sibling subsystem. Both enabled and disabled
+fixtures observed all 122 words. A log reader variable collision initially
+rejected older wake image versions. Separate variables fixed the issue.
+The dedicated image matched the staged ELF. Q35 refused before target
+writes, saved, unmounted and reset. Missing workspace halted without reboot.
+
+Keep 6ADA-85BB attached. The external Wi-Fi adapter is not needed.
+Watch both GRUB menus. Select Ubuntu if the trial is highlighted a second
+time. Photograph a halt. Read the service selection status, then collect
+with `tools/trial collect build/trials/air71-requester --save` and clear
+the request. Check the exact PCI prefix, both nine-word samples and
+derived bus-master and pending masks, the ten retired aliases, the wake
+checkpoint, release and unchanged backing. Preserve a partial capture
+if any capability differs. No DMA drain or display ownership follows.
+
+### PCI requester observation accepted — 715d5929e3df60a8
+
+Exactly one session `000662b06cfe1e57-00` matched. All 113 prior files
+were unchanged. Both archive replays, checkpoint and exit verified with
+no attention lines. The service verified recovery and Ubuntu default,
+reported the request used and cleared it to none. Ubuntu still sees the
+USB workspace without the external Wi-Fi adapter.
+
+The two nine-word samples matched, with subsystem 106b:011a, command
+and status 0x00900007, capability chain 0x90 → 0xd0 → 0xa4 and AF status
+zero. Bus mastering was enabled in both samples. Neither sampled a
+pending transaction. The PCI observation took 24428 us, with 122 total
+reads and ten aliases retired in a 201018 us outer lifetime. Backing,
+fences and window vectors matched. No DMA drain or ownership follows.
+
+Next combine the existing preparation and read-only requester sampling.
+Keep the shared 100 ms budget, exact Air7,1 subsystem, disabled-only
+entry, full preservation and the existing uncertainty halt. No new
+writer is needed.
+
+### Combined requester trial — 7a4ec588c98d8678
+
+The isolated v16 image takes two nine-word PCI samples while all five
+disabled engines have acknowledged preparation. It shares the 100 ms
+limit across preparation, observation, cancellation and preservation.
+Require the 106b:011a layout, both provider boundaries, ten acknowledged
+writes, ready and cancelled masks of 31, intact display and audio,
+a full post-census, all 13 aliases retired and a clean wake release.
+Expect zero PCI configuration, reset and page-table writes. Record
+bus mastering and pending status separately. This trial grants no
+DMA drain, ownership or physical tear-free result.
+
+Leave the workspace attached and let both GRUB menus expire. Select
+Ubuntu manually if the second menu selects SrvrOS. Photograph a halt,
+especially a timing or uncertain-state report. Preserve partial logs.
+
+### Combined requester refused at engine entry — 7a4ec588c98d8678
+
+The only new session was `000662b0bc721e37-00`. The checkpoint and
+exit verified. Both archived replays reproduced the incomplete result
+and all six attention lines. All 116 prior files were unchanged. The
+service reported the one-time request used, then cleared to none.
+Offline filesystem and allocation checks passed with zero writes.
+The service verified Ubuntu default, current image and recovery.
+
+Both 46-read snapshots reproduced the earlier enabled blitter and
+contexts from the cold reset refusal. Start was 0x03eef000 and control
+0xf001. Both sets of six reset-control words were zero. Enabled mask
+16 and zero-geometry mask 15 prevented admission. No preparation
+writes, held PCI samples, reset or PTE writes occurred. The shared
+100 ms interval never started. The outer wake scope closed in 155409 us
+with 104 engine reads, all 13 mappings retired and nothing retained.
+Backing PTEs, fences and window vectors matched the cold refusal.
+
+Keep this refusal separate from the successful standalone PCI capture.
+An idle but enabled ring needs its own transition and a fresh census.
+Use the [state-aware ring entry trial](../intel-ring-entry.md) with
+both entry paths and no reset. The prior standalone shutdown exercised
+one disable in each of two sessions. Those sessions grant no authority
+to this boot.
+
+### State-aware ring entry candidate — dad6aea282c04c6b
+
+The v25 image runs before user services. It pauses display-audio bus
+mastering under the existing cooperative EFI contract. If only the
+blitter is enabled and idle with the recorded geometry, it may issue
+one fenced 0xf000 control write. A fully zeroed ring takes the
+observation path with no blitter writer. Any other entry is ineligible.
+The test never clears the start address, resets an engine or writes a
+page table. It does not provide a tear-free desktop.
+
+Both host routes and the fault suite passed. The compiled writer targets
+the blitter control DWORD at the expected alias offset 0x3c. The HDA
+command uses a 16-bit access. The projected logs including a 1536-byte
+reserve fit the 65536-byte limit. The staged kernel matched the build.
+Q35 refused before GPU access, saved the diagnostics, unmounted and
+restarted. Missing workspace halted without reboot.
+
+After boot, collect with `tools/trial collect build/trials/air71-entry --save`.
+Verify the early checkpoint, route, write count, epoch, both 92-word
+engine and context censuses, 32 blitter reads, 54 plane reads, all
+four audio phases, 14 retired GPU aliases, HDA restoration and clean
+release. An already-disabled result leaves the writer unexercised in
+this image. Retain any uncertainty report. Let both menus expire with
+the USB workspace connected. Choose Ubuntu if SrvrOS repeats.
+
+### Already-disabled ring entry accepted — dad6aea282c04c6b
+
+Session `000662b112377f1f-00` was the only new session. The early
+checkpoint, exit and both archived replays verified. All 119 prior
+files were unchanged and there were no attention lines. The service
+verified Ubuntu default and recovery, reported the request used, and
+cleared it. The offline filesystem and allocation checks passed.
+
+The live census selected kind 2. The blitter start and control were
+both zero, unlike the v16 refusal. All 92 engine and context words
+matched the fresh post-census. Four blitter samples, both plane
+snapshots and all four HDA phases (Command 6, 2, 2, 6) verified.
+There were 216 engine reads, no blitter or reset writes and no epoch
+change. The entry took 87142 us including the 32100 us blitter check.
+The outer interval took 222150 us. All 14 GPU mappings and the HDA
+mapping retired. The backing PTEs, fences and window vectors matched
+the prior session. This accepts the disabled observation only. The
+enabled path, held requester and tear-free display remain unproven.
+
+### Independent held PCI comparison after kind 2
+
+Use the original archived v16 release `7a4ec588c98d8678` once after
+the intervening state-aware observation. Keep its first refusal under
+`air71-held` intact. Collect this separate run with
+`tools/trial collect build/trials/air71-held-after-entry --save`.
+Use a fresh census and the unchanged shared 100 ms limit. The previous
+session cannot authorize any operation. If enabled entry recurs, keep
+the refusal and investigate the state-aware path without looping.
+Archive this run under the release's `after-entry` directory.
+
+### Held PCI observation accepted — 7a4ec588c98d8678
+
+The independent return in `air71-held-after-entry` matched only
+`000662b12deef2c4-00`. All 122 prior files were unchanged, with no
+attention lines. The checkpoint, exit and both archived replays
+verified. Offline filesystem and allocation checks passed. The
+service verified the current and recovery images, Ubuntu default and
+the used one-time request, then confirmed no remaining selection.
+
+Unlike the first refusal, all ring geometry was zero. Both engine and
+context samples matched the preceding kind 2 observation. PTEs, fences
+and window vectors were unchanged. All five engines acknowledged both
+request and cancellation. Ten stores and acknowledgments, 248 reads,
+54 plane words, both audio samples and all 13 alias retirements passed.
+The preparation took 86571 of 100000 us, including a 3222 us action
+with 194 us of PCI sampling. Outer wake took 260070 us.
+
+The two nine-word PCI samples were identical, bus mastering enabled,
+transaction pending clear and no function reset. There were no PCI
+configuration, GPU reset or PTE writes. This observation alone cannot
+prove DMA drain, GPU memory ownership or tear-free presentation.
+The first refusal remains independently archived.
+
+### Held blitter reset candidate — 0c615ae78d2a8d41
+
+The isolated [v17 trial](../intel-engine-held-reset.md) runs before user
+services. It requires fresh zero ring geometry, five ready engines and
+both PCI samples within the original preparation. It permits two
+blitter-only reset pulses, with a single epoch advance. The shared
+100 ms deadline and uncertainty halt remain unchanged. No PCI command,
+PTE, managed-memory or desktop change is part of this test.
+
+The host fixture verified both acknowledgments, 274 reads without extra
+polls and 13 mapping retirements. An active engine prevented preparation.
+A changed final PTE, invalid NVS and missing handoff blocked wake writes.
+Writer isolation across 18 local images, the fenced DWORD access and
+readback, and the projected 57987-byte saved log including 1536 bytes
+reserve passed. The staged ELF matched the build. The exact Q35 VM
+deferred user init and refused before target access, saved, unmounted
+and restarted. Missing workspace halted without reboot.
+
+Collect with `tools/trial collect build/trials/air71-held-reset --save`.
+Check both preinit markers, the admission report, two PCI samples, both
+pulse times and acknowledgments, settling, all five control snapshots,
+reverse cancellation, original borrow return, engine, plane and audio
+preservation, alias retirement and wake release. Retain any refusal or
+uncertainty separately. A successful trial cannot establish DMA drain
+or tear-free presentation.
+
+### Held reset returned twice — 0c615ae78d2a8d41
+
+The initial live report was ambiguous. All 125 prior USB files were
+unchanged. The Ubuntu journal shows a separate intervening Ubuntu boot
+(`40ee1cc331734511a39ac79c54fb9887`). Paul confirmed manually selecting
+SrvrOS for the second trial. This was not an automatic repeat. Preserve
+each session under `air71-held-reset/sessions` and independently under
+the release archive. Both pairs of replays matched byte for byte, with
+verified checkpoints and exits. The service verified Ubuntu default and
+recovery, the used request was cleared to none, and the offline check
+found a clean workspace with zero writes.
+
+* `000662b15e64508c-00` observed enabled BCS, mask 16. It refused
+  before preparation, PCI capture or reset. The seven attention lines
+  describe the incomplete trial. All 13 aliases retired in 143293 us.
+* `000662b1693d7402-00` observed zero geometry and completed with no
+  attention lines. The original engine and context vectors matched the
+  accepted v16 observation. Both PCI samples agreed. Each blitter pulse
+  took 16 us and was acknowledged, with one epoch advance and 52 us
+  settling. The reset scope took 2984 us. Preparation including ten
+  request/cancel acknowledgments, all five control snapshots, full
+  post-census, plane and audio preservation took 86445 of 100000 us.
+  All 276 reads, 13 alias retirements and clean release completed in
+  246568 us outer time. No retained state or PTE writes.
+
+Both sessions preserved the previous backing PTEs, fences and candidate
+window vectors. Only the second accepts one bounded reset on this unit.
+It grants no ownership of a GPU address range or display memory.
+
+### Post-reset mapping observation candidate — c0bb82afb4add16e
+
+The isolated [v18 trial](../intel-held-interval.md) repeats the
+guarded blitter reset before user services start. After both reset
+acknowledgments and settling, it takes two high/low/high samples of
+GGTT entry 8704 from a read-only mapping. All six reads must match the
+original entry in this boot. The original preparation deadline remains
+100 ms. The test has no mapping writer and grants no memory ownership.
+
+The staged kernel matched the build. The host model counted 280 reads
+without extra polls and retired 14 GPU aliases. The exact VM refused
+before target access, saved and unmounted, then restarted. Missing
+workspace halted without reboot. The new baseline covers 131 files
+and 44 sessions, including both prior reset returns.
+
+After return, collect with `tools/trial collect build/trials/air71-interval --save`.
+Check the preinit checkpoint, both reset pulses and epoch, the raw
+mapping samples, five control snapshots, cancellation, plane/audio
+preservation, full post-census, alias retirement and release. Preserve
+partial results and investigate any uncertainty before further trials.
+One automatic launch only. Leave the workspace attached. Choose Ubuntu
+manually if the second menu selects SrvrOS.
+
+### Post-reset mapping observation accepted — c0bb82afb4add16e
+
+Exactly one new session, `000662b19863366e-00`, matched the trial.
+Both archived replays matched the live result. The checkpoint and exit
+verified with no attention lines. All 131 prior files were unchanged.
+The service reported the request used, then confirmed no selection,
+Ubuntu default and recovery. Offline filesystem and allocation checks
+passed without writes.
+
+Both reset pulses acknowledged in 17 and 16 us. Both high/low/high
+samples of entry 8704 matched the original 0x8e201001. The six loads
+took 67 us in total. Preparation, including ten acknowledgments and
+full engine, plane and audio preservation, took 86357 of 100000 us.
+All 282 engine reads, 14 alias retirements and clean wake release
+completed in 247666 us outer time. Prior engine and context vectors,
+backing PTEs, fences and window entries matched the successful v17 run.
+
+Reset cleared only the blitter readiness request. The observed five
+controls were 3/3/3/3/0 after reset and all zero after cancellation.
+The entry is populated. No GPU address range, PTE writes, DMA drain
+or physical tear-free scanout follow from this result.
+
+### Post-reset blitter readiness candidate — 588679ba68d9580a
+
+The isolated [v19 image](../intel-engine-rehold.md) repeats the guarded
+reset and reasserts readiness for the blitter alone before sampling
+entry 8704. Only after the mapping check returns may it cancel the
+additional request. The original 100 ms preparation limit includes
+this work. No PTE or PCI command writes are added.
+
+The Air7,1 model counted 401 reads without extra polls. All 1056 PTEs
+decoded identically from the compact and earlier logs. Changed mapping
+and control samples were rejected. The staged kernel matched the build.
+The exact VM deferred user services and refused before hardware access,
+saved, unmounted and restarted. Missing workspace halted without reboot.
+The baseline covers 134 files and 45 sessions.
+
+Collect with `tools/trial collect build/trials/air71-rehold --save`.
+Verify the preinit checkpoint, admission, reset acknowledgments, epoch
+and settling. Require the extra request and cancellation, one returned
+child, five ready controls through both mapping samples and exact
+restoration of 3/3/3/3/0. Check outer cancellation, full preservation,
+14 alias retirements, wake release and unchanged USB files. A partial
+or uncertain result remains unaccepted. One automatic selection only.
+
+### Post-reset blitter readiness accepted — 588679ba68d9580a
+
+One new session `000662b1e07327ce-00` returned with a verified checkpoint
+and exit. The original 134 files were unchanged. Both archive replays
+matched, the offline allocation check was clean and the one-time request
+was consumed. Ubuntu remained the default.
+
+The blitter readiness request and cancellation were acknowledged without
+polling. Controls moved from 3/3/3/3/0 to all ready and back. The extra
+scope lasted 438 µs with 19 live checks (95 reads) and one child returned.
+Both high-low-high samples of GGTT entry 8704 yielded `0x8e201001`.
+The outer preparation took 86.806 ms of 100 ms with all ten writes
+acknowledged and all requests cancelled. Wake took 248.109 ms, counted
+403 engine reads and retired 14 aliases. The backing, fences, window,
+engine and context samples agreed with the prior interval trial.
+This establishes temporary readiness for observation only. Page-table
+writes, managed GPU memory and physical tear-free presentation remain
+unqualified.
+
+### Joint display audio and GPU candidate — bf393da670978f26
+
+The [joint image](../intel-hda-gpu.md) adds the display audio inhibit
+and restore sequence to the guarded GPU test. It uses the Air7,1
+subsystem ID for both devices. With the original CPU exclusion held,
+require display HDA command samples 6/2/2/6 and a single mapped and
+retired HDA root. Require all engine readiness checks during both
+six-read observations of the same GGTT entry. Neither observation
+writes a mapping. The original preparation (100 ms), GT (300 ms),
+HDA (400 ms) and outer (500 ms) deadlines still apply.
+
+The Air7,1 host fixture counted 587 engine reads including 275 live
+control reads, 232 HDA reads and two HDA command writes. Changed
+control or mapping samples, missing closing rows, a missing joint
+summary and a wrong boot command failed collection. The enabled
+blitter fixture refused before reset. The staged kernel matched the
+build. On Q35 it deferred user services and refused without hardware
+access, saved, unmounted and restarted.
+
+Collect with `tools/trial collect build/trials/air71-joint --save`.
+Check the preinit snapshot, v20 wake receipt, joint and closing records,
+blitter reset, re-arm, exact restoration and full cancellation.
+Verify the 14 GPU alias retirements, HDA restoration, release of the
+exclusion and unchanged prior files. Reject any partial or uncertain
+run. One automatic selection only.
+
+The missing-workspace VM refused wake and halted without restarting.
+All 680 regression tests passed. The baseline covers 137 files and 46
+sessions. Recovery remains `b01bbc5db9b59bd4`.
+
+### Joint display audio and GPU observation accepted — bf393da670978f26
+
+Session `000662b23a556ee1-00` was the only new session. The checkpoint
+and exit verified, both archive replays matched, and the original 137
+files remained intact. The USB allocation check passed for 243 files
+without writes. The one-time request was consumed and cleared. Ubuntu
+remained the default with the desktop recovery verified.
+
+Display audio command samples were 6/2/2/6. Its root mapped and retired
+once in an HDA lifetime of 188.270 ms. Both opening and both closing
+high-low-high reads gave `0x8e201001`. The 275 live control reads passed.
+Blitter reset and re-arm each had two acknowledgments. All five engine
+requests were cancelled and the preparation lifetime was 81.829 ms.
+Wake took 232.194 ms with 589 engine reads, 14 aliases retired and no
+retained owner. This accepts one bounded observation on this machine.
+
+### GPU requester hold scope
+
+The next isolated [requester hold](../intel-gpu-requester-hold.md)
+requires the Air7,1 subsystem 106b:011a at every sample in the v21
+diagnostic. The PCI command halfword at offset 4 may transition from
+7 to 3 and back to 7 within the original claim. Check the pending
+transaction bit under the existing deadline and require an unchanged
+profile after restoration. No page-table changes or scanout transfer.
+An enabled inherited blitter must still refuse before preparation.
+
+### GPU requester hold candidate — 0bee0d0aa74cc925
+
+The Air7,1 host model observed 651 engine reads with 310 live control
+reads. The 27 GPU profile reads and two immediate command checks
+bracketed two halfword stores. Final command 7 and the original mapping
+returned. The adapter suite passed 278 fault cases. The staged image
+matched the compiled kernel. Q35 deferred startup and refused before
+stores, then saved, unmounted and reset. Removing the VM workspace
+halted the guest without reboot.
+
+Collect with `tools/trial collect build/trials/air71-gpu-hold --save`.
+Require v21 and the original checkpoint, all three nine-word PCI
+samples, two admissions, command 7/3/7 and pending clear after restore.
+Verify return inside the mapping claim, matching closing observations,
+blitter and HDA restoration, all original deadlines, alias retirement
+and USB integrity. Preserve a refusal separately from a complete run.
+
+The regression run passed 682 tests. The preflight baseline covers
+140 files across 47 sessions. Retain recovery `b01bbc5db9b59bd4`
+and use a single USB-guarded selection with Ubuntu as default.
+
+### GPU requester hold accepted — 0bee0d0aa74cc925
+
+Exactly one session `000662b2881e2847-00` verified. GPU command went
+7/3/7 with both admissions, 27 profile reads and no pending transactions
+or polls. The 380 µs hold returned inside the original claim. All four
+GGTT samples gave `0x8e201001`. Display audio went 6/2/2/6, the blitter
+returned, all five holds cancelled and 14 GPU aliases retired. Preparation
+took 82.251 ms and wake 232.549 ms. The original collector flagged the v1
+hold summary because only v2 had a dedicated warning filter. The full
+decoder verified completion. Preserve that original collection.
+
+Both archive copies replayed identically, all 140 prior files were intact
+and the offline check covered 246 files without writes. The USB one-shot
+was consumed and cleared. Ubuntu default and recovery verified.
+
+### Next scope — early EFI handoff observation
+
+Follow the [display-only path](../intel-tearfree-roadmap.md#diagnosing-a-silent-early-stop-on-air72).
+Qualify the same-boot EFI survey and early kernel import on the 1366 × 768
+panel. The diagnostic stops before wake, reset or presentation. Preserve
+the Air7,2 profile, ordinary startup, recovery and USB return guard.
+
+### Early display handoff candidate — 6db096a7aa0479da
+
+The observer uses the same revision 10 handoff structure as the reference
+machine. Its separate `build/intel-gt-air71/AIRBOOT.EFI` accepts only
+106b:011a with source `0x055502ff`, stride 5632 and control `0x98000400`.
+Check 1056 tiled image pages and 128 additional contiguous entries.
+The tail, seven imported slots and 26 seed entries are hypotheses to
+check on this unit. A mismatch is a refusal. No memory is granted.
+Only the early handoff observer admits this profile. The Air7,2 helper
+still checks 106b:011b, stride 6144 and its original mode.
+
+Build `build/intel-gt-air71/AIRBOOT.EFI`, `build/intel-gt-handoff/srvros.elf`
+and `build/intel-gt-scanout/initramfs.tar`. Use `--intel-gt-handoff-air71`
+with the local laptop probe volume. The exact staged release passed Q35
+with the helper and with direct Limine fallback. The VM verified EFI exit
+transfer, unsupported-device refusal, saved USB return and a separate
+missing-workspace halt. Six EFI seed tests and 469 regression tests
+passed. The prior GPU hold replay changed only the attention count to
+zero. The staged helper digest is pinned by the service upgrade. The
+preflight covered 143 files and 48 sessions. No native acceptance yet.
+
+After the root-owned service upgrade, use the local reviewed scripts
+in `build/review/air71-efi`. Retain the desktop recovery. Archive the
+prepared nonce before arming. After return, copy `AIRBOOT.ENV` and
+`AIRBOOT.LOG` from the ESP's `EFI/srvros` directory into the trial's
+`return-evidence` before another installation, even without a USB session.
+Collect with `tools/trial collect build/trials/air71-efi --save`.
+Require GRUB loaded, the recorded nonce, successful revision 10 capture
+and installation, the panel layout, seven slots, 51 verified pages and
+a matching before-wake stop with zero wake, reset and flip. Check the
+offline filesystem and the USB return guard independently.
+
+### Early EFI import verified, cache revalidation refused — 6db096a7aa0479da
+
+One session `000662b2c7a73bc8-00` matched the installed release and
+the EFI receipt matched its preboot nonce. GRUB loaded AIRBOOT. The
+ACPI protocol lookup returned EFI_NOT_FOUND, so the helper used the UEFI
+configuration table. Both allocation and installation succeeded. The
+kernel verified 51 pages, the active branch, plane layout, 1184 contiguous
+scanout entries starting at `0x8c001001` and the seven imported slots
+11744–11750. The inherited 1056 image pages and fence matched.
+
+The CPU cache samples agreed and the three page queries completed.
+The preservation check failed. The scalar read allowed AIR71_EFI but the
+batched reread rejected that recipe before mapping. The observer stopped
+at `cache` with window, wake, reset and flip all zero. No complete early
+handoff is claimed. Both archive replays matched, the original 143 files
+were intact and the offline check covered 248 files without writes.
+The one-shot was consumed and cleared. Recovery and Ubuntu default verified.
+
+### Early EFI cache revalidation retry — 5ca11ca8d43cc2ba
+
+Allow the same observer through the batched backing check with the full
+Air7,1 layout and endpoint checks intact. The host fixture reproduced the
+refusal before this change. Both reads now agree over 1056 entries and
+34 batches. Changed mappings, wrong pitch and an unrelated recipe refuse.
+The collector binds EFI_NOT_FOUND to UEFI transport and ACPI success to
+ACPI transport. It requires a preserved cache result for a before-wake pass.
+The pinned EFI helper is unchanged. Both exact VM paths passed.
+The baseline covers 145 files and 49 sessions.
+
+Before another installation copy AIRBOOT.ENV and AIRBOOT.LOG from
+`/boot/efi/EFI/srvros` into the trial and external record's
+`return-evidence` directories. Run
+`tools/trial collect build/trials/air71-efi-cache --save`. Verify
+the EFI nonce, matching imported layout, cache preservation, window,
+handoff and firmware reports, and the before-wake stop on both logs.
+This trial adds no wake, reset or flip operation.
+
+### Early EFI cache revalidation passed — 5ca11ca8d43cc2ba
+
+Session `000662b309937b26-00` was the only new session. All 145 prior
+files were unchanged. Both archives replayed identically. The service
+reported the guarded request used, then cleared it. The GRUB trace
+with nonce `c48dcd97b4995d05` and revision 10 helper reached step 6.
+The UEFI path transferred 51 pages. The imported panel was 1366×768
+with stride 5632, first PTE `0x8c001001`, 1184 entries including the
+128-entry tail, and seven slots starting at 11744.
+
+The three native cache pages matched and were preserved. Window,
+handoff, GT and firmware checks completed and released their mappings.
+Both reports stopped before wake. No wake, reset or flip occurred.
+
+### Early EFI wake candidate — b0ad6db0c579b22a
+
+Use `--intel-gt-wake-check-air71` with workspace 6ADA-85BB and the
+same pinned EFI helper. Require a fresh import, matching display and
+backing, cache preservation, quiet firmware and requester checks.
+Temporarily exclude display audio DMA, request and release forcewake,
+and collect two sets of 46 reads. Require three request writes, all
+15 mappings retired, audio restored and identical stable samples in
+both logs. No ring control, reset, GGTT writes or display flips.
+
+The host wake model covers the shared adapter and refusal paths. The
+Air7,1 capture, backing and joint tests exercise the machine-specific
+checks separately. Q35 verified the staged helper and direct fallback
+on a machine without the target GPU. Native wake is still unverified.
+Archive both EFI files before reseeding and collect with
+`tools/trial collect build/trials/air71-efi-wake --save`.
+
+### Early EFI wake accepted — b0ad6db0c579b22a
+
+Session `000662b3418b8eec-00` was the only new session. The loaded EFI
+trace matched nonce `c183f1490bfb888e` and the exit snapshot verified.
+All 147 prior files were unchanged. The guarded request was consumed
+and cleared. The service verified Ubuntu as default and recovery
+`b01bbc5db9b59bd4`.
+
+Both logs stopped after wake. All 15 maps retired, three request writes
+completed and audio was restored. The four attention lines per log
+were two copies of the successful wake and census summaries. Across
+92 reads only the empty blitter was enabled, with START `0x03eef000`
+and CTL `0xf001`. No pending work, flip wait or pending TLB operation
+was reported. No engine control, reset, translation write or display
+flip occurred.
+
+### Early EFI ring check candidate — 58172347c675a0c9
+
+Use `--intel-gt-ring-check-air71` with workspace 6ADA-85BB and the
+pinned EFI helper. The disabled-only entry test would have refused the
+last observed state. Sample again under fresh audio and forcewake
+ownership. Require zero geometry on disabled rings or the exact empty
+blitter geometry above. The latter permits one disable store, changing
+CTL to `0xf000` until reboot. Require a fresh 92-read census with only
+the enable bit changed, or no change and no store on the disabled path.
+
+Check subsystem `0x011a106b`, both display samples and both GGTT passes.
+The inherited tail starts at slot 1056 and ends at 1183. Keep the full
+1484-slot prospective private range as a read-only check. Require 18
+retired maps, 9936 reads, 3312 checked entries, stage 4, returned
+ownership, audio restored and a before-reset stop. No GPU command
+submission, reset, GGTT store or flip. The shared host model covers
+both ring states. Q35 only exercises transport and refusal without
+the physical GPU. Archive both EFI traces and run
+`tools/trial collect build/trials/air71-efi-ring --save`.
+
+### Early ring and mapping checks passed — 58172347c675a0c9
+
+One new session `000662b3bfd8f82c-00` matched the loaded EFI trace
+with nonce `6ef15de076dbcd3f`. The verified exit and both archives
+agree. All 149 prior files were unchanged. The one-shot request was
+used, then cleared. Ubuntu remained the default.
+
+The blitter started disabled, unlike the previous boot. Both 92-read
+censuses were stable with zero active engines or pending work. Kind 2
+left the epoch at zero and performed zero ring writes. This leaves
+the early enabled-ring path untested on this machine. Stage 4 checked
+both reader samples, PCI and both display samples, retired 18 mappings
+and verified 3312 entries in 9936 reads over two passes. All owners
+returned and audio was restored. Both logs stopped before reset. The
+eight flagged lines per log were duplicate positive wake, entry and
+engine summaries.
+
+### Early panel indicator candidate — 169288e8bc009093
+
+Repeat the same Air7,1 EFI ring check and exercise the shared progress
+renderer on the existing 1366×768 CPU framebuffer. The top-left
+960×32 area uses a 5632-byte stride. Validate 44 pages of the existing
+writable kernel mapping, the active fence and the display exclusion.
+Step 01 follows the initial handoff revalidation. Step 10 follows a
+fresh ring transition, PCI and display checks, and a live plane and
+alias check. Neither marker signals completion. Failure may halt or
+return before both appear. No new mapping of the framebuffer, GPU
+reset, GGTT write or surface flip is part of the test.
+
+Watch the upper left for 01 and 10. Record any distortion or stall.
+Require matching panel reports in the boot and exit logs, both ring
+censuses and the same before-reset stop. Archive the EFI trace and
+collect with `tools/trial collect build/trials/air71-efi-panel --save`.
+
+### Panel updates recorded, visibility unconfirmed — 169288e8bc009093
+
+One new session `000662b41d5e1083-00` matched the loaded EFI trace
+with nonce `ef664579f8d43985`. Both archives replayed identically and
+all 151 earlier files were unchanged. The exit verified, the one-shot
+request was used and cleared, and the service verified Ubuntu as default.
+The eight attention lines per log were duplicate success summaries.
+
+Both logs recorded two panel updates through step 10 at stride 5632
+over 44 pages. The operator missed the markers or they passed too
+quickly to read. Physical visibility remains unconfirmed. The disabled
+blitter required no control store. Both 92-read censuses and both GGTT
+passes completed, with 18 mappings retired and 3312 entries verified.
+Audio was restored and both reports stopped before reset.
+
+### Panel pause and PCI inventory candidate — e1ebcb0f8adcc28a
+
+Repeat the Air7,1 EFI ring recipe. After the ring, forcewake and audio
+owners return, keep the existing step 10 image visible for three seconds
+before console startup. No extra framebuffer writes or extended GPU
+lease. Look for “SrvrOS 10 Checking GPU mappings” at the top left.
+Step 01 can still be brief. Report any broken lines, distortion or
+flicker. Missing visual confirmation is separate from the timer receipt.
+
+The Ubuntu inventory has 26 functions. The storage controller at
+04:00.0 is Apple 106b:2001, while the Air7,2 table expects Samsung
+144d:a801. Compare both read-only snapshots across the pause. Require
+all 52 observations, the exact Air7,1 identities and requester addresses,
+stable headers and PCI command words, restored GPU and display audio,
+and zero PCI stores by the inventory code. The Air7,2 write-capable
+hold remains unchanged. Neither inventory grants peer DMA control.
+
+Archive the EFI files, then run
+`tools/trial collect build/trials/air71-efi-peers --save`. Require the
+two panel updates, matching peer reports, at least 3000000 microseconds,
+the complete ring and mapping checks and a before-reset stop.
+
+### Visible progress and PCI inventory accepted — e1ebcb0f8adcc28a
+
+The initial session `000662b44fcb1134-00` matched EFI nonce
+`a696ca5cafdaa27b`. Only the idle blitter was enabled. Its START
+remained `0x03eef000` while one write changed CTL from `0xf001` to
+`0xf000` and advanced the epoch once. The pause took 3000156 µs.
+This is the first physical success of the enabled path in the early
+ring test on this machine.
+
+The operator requested a repeat to watch the panel. Reinstalling
+the same tested payload gave a fresh nonce `c60704fb5ee5455c`.
+Session `000662b464a7b39b-00` took the already-disabled path with
+zero ring writes. The operator confirmed the marker looked fine
+during the 3000164 µs pause. This confirms the CPU-rendered diagnostic
+on the inherited surface. A private surface flip remains untested.
+The repeat record is in `build/trials/air71-efi-watch` and the
+external archive's `watch` directory.
+
+Each trial produced one session, a verified exit, both 92-read
+censuses, 3312 verified entries and a before-reset stop. Both PCI
+snapshots matched on each boot with 26 functions, Apple storage
+`0x2001106b` and peer bus master mask `0x03ffbffc`. No peer
+configuration writes were issued. Both one-shot requests were used
+and cleared. All 153 and then 155 baseline files were unchanged.
+
+### Private frame scope
+
+Exercise the shared Broadwell private-frame renderer in kernel-owned
+CPU memory with the Air7,1 dimensions. Keep the Air7,2 entry points
+and digest fixed. Cross-check the saved primary plane and reader
+samples against the original backing and the 128-entry translation
+tail. A check using cached samples grants no authority over a later
+display update. No new reset, DMA, translation write or surface flip.
+
+### CPU private frame candidate — faa2bdc83be66527
+
+Repeat the early ring check, render a diagnostic pattern in kernel
+memory, and leave “Checking GPU mappings” on the original framebuffer
+during the PCI pause. The pattern is intentionally off screen. The
+Air7,1 X-tiled image has 11 tiles per row and 96 tile rows, followed by
+128 zero pages. Require 1184 copied, flushed and verified pages, then
+1184 verified again after the pause. Both digests must equal
+`0x838140d40161c1a5`. Check `intel-panel-frame` in both logs. The
+digest tests the CPU layout and padding only. The image has no GPU
+mapping and no display flip is attempted.
+
+Save both EFI receipts and run
+`tools/trial collect build/trials/air71-efi-frame --save`.
+
+### CPU private frame accepted — faa2bdc83be66527
+
+Session `000662b48bc17c3b-00` was the only new session for nonce
+`c84295fbb22f9b98`. The exit and both archives verified. All 157
+baseline files were unchanged. The service verified Ubuntu as default,
+the previous recovery image and a consumed request, then cleared it.
+
+The captured primary and reader samples classified as 1366×768 with
+a 5632-byte stride. The CPU copied, flushed and verified all 1184
+pages. Verification after the 3000162 µs pause produced the same
+`0x838140d40161c1a5` digest. Both PCI inventories matched. This time
+the initially enabled idle blitter took one disable write. Both ring
+censuses passed, all 3312 mapping comparisons matched, and the wake
+and audio owners returned. The attention lines were repeated positive
+reports. The test stopped before reset. The CPU image was never mapped
+to the GPU or displayed.
+
+### Panel timing and downstream PCIe scope
+
+Measure five consecutive pipe A frame counter transitions during the
+original read-only display capture, before the wake lease. Record the
+time and scanline for each edge. Use four full intervals to estimate
+refresh frequency. This does not measure presentation latency or prove
+tear-free output. Reject a stalled counter, skipped frames, a scanline
+outside the observed 800-line timing, or unstable capture identity.
+After handback, check the ten downstream PCIe functions on both sides
+of the existing pause. Require stable capabilities and controls and
+no Transactions Pending indication. These observations do not establish
+that earlier posted writes have drained. Issue no downstream writes.
+
+### Panel timing candidate — d5ac8ef0ee080809
+
+The same early ring profile now measures pipe A with the existing
+read-only mapping. Require five matching `intel-panel-edge` records
+per report with unit increments modulo 2³² and 12000–22000 µs between
+observations. Require two completed downstream sweeps through index 25,
+no peer writes, the original CPU image digest and the before-reset stop.
+The original panel remains active. Watch for the same short progress
+message. Archive both EFI files and run
+`tools/trial collect build/trials/air71-efi-timing --save`.
+
+### Panel timing accepted — d5ac8ef0ee080809
+
+Session `000662b4b4a51204-00` matched nonce `37f8b57f37f23b8a`.
+The single new session and exit verified with 159 baseline files
+unchanged. Both archived replays agree. The service consumed the
+request and confirmed Ubuntu default and recovery.
+
+Pipe A advanced from 781 through 785 at line 767. Four intervals of
+16667, 16667, 16666 and 16667 µs give 60.000 Hz. Both downstream
+sweeps reached index 25. The Apple storage endpoint reported capability
+0x27010 and control 0x04002810. The blitter was already disabled.
+There were zero ring writes. Both 1184-page CPU image checks gave
+0x838140d40161c1a5 across a 3000156 µs pause. All 3312 mapping
+comparisons passed and both owners returned before reset.
+
+### Timed progress sweep — c28023431dcdbdff
+
+After the three-second marker and owner return, take a new display
+token and revalidate the inherited mapping. Only run on the measured
+Air7,1 timing. Save the original 960×32 pixels. Move an eight-pixel
+gold cursor across the line for 120 consecutive frame edges, then
+restore the final strip on edge 121. Check line and frame around each
+write batch, including the fence and readback. Stop on a missed window
+without attempting late restoration. Verify the entire saved area and
+revalidate before handback. A failure may leave a stripe until redraw.
+
+Require matching intel-panel-motion receipts in both logs with 121
+checked batches, maximum line below 800, maximum duration at most
+500 µs and full restoration. This measures CPU updates near the
+refresh boundary on the inherited primary. It does not establish
+scanout ownership, page flipping or a tear-free desktop. Archive both
+EFI files and run `tools/trial collect build/trials/air71-efi-motion --save`.
+
+### Timed sweep measurements — c28023431dcdbdff
+
+Nonce `291f80d55f07fa2b` matched the single new session
+`000662b4f6dda280-00`. Both archived replays agreed, exit verified,
+and all 161 prior files were unchanged. The service reported a used
+ticket, then no pending request, with Ubuntu default and recovery
+verified. Attention lines were repeated successful summaries.
+
+All 120 positions and the final restoration finished on line 767.
+Maximum observed batch time was 5 µs. Readback of the original
+960×32 region passed. Both PCIe sweeps and CPU frame checks passed.
+The blitter was already disabled and the trial stopped before reset.
+The operator missed the stripe or did not see it. Visibility and
+smoothness remain unconfirmed. CPU readback cannot prove presentation.
+
+### Full banner trial — 77bb272439fd96ce
+
+Keep the same exclusion, alias, live plane and timing checks. For
+401 consecutive frames repaint all 960×32 pixels (122880 bytes) with
+a 160-pixel yellow block on blue, making two round trips in about
+6.7 seconds. Use frame 402 to restore and verify the original line.
+The deadline is seven seconds with at most 500 µs per batch. Never
+retry a late write. Check the upper left after the three-second
+message for visibility, uninterrupted travel and intact vertical edges.
+Require matching intel-panel-banner receipts. No reset, GPU mapping
+of the private image or flip. Save both EFI receipts and run
+`tools/trial collect build/trials/air71-efi-banner --save`.
+
+### Banner measurements — 77bb272439fd96ce
+
+Session `000662b50e877e9b-00` matched nonce `ee78bc75b8edec19`.
+All 163 previous files were unchanged. Exit and both archived replays
+verified. The service reported a used ticket and then confirmed no
+pending request, Ubuntu default and verified recovery.
+
+Both logs recorded 401 banner positions and one restoration, all
+402 checked, maximum ending line 768 and maximum batch time 26 µs.
+Readback passed. The operator confirmed smooth bar motion.
+This was a CPU update
+to a 960×32 area of the inherited framebuffer. The trial stopped
+before reset with no flip. The next milestone is to qualify private
+scanout ownership and rollback on Air7,1 for a single hardware flip
+and return before repeated presentation and ordinary Home integration.
+
+### Reset and scanout ownership port
+
+Exercise the Broadwell reset, peer inventory and flip/return model
+with the Air7,1 display layout and Apple storage. Keep the Air7,2
+write-capable PCI hold restricted to its original inventory. A model
+run grants no physical ownership. The ring-check profile must continue
+to stop before reset. No ordinary desktop or EFI service change here.
+
+### Air7,1 single-flip profile
+
+Use the explicit `--intel-gt-scanout-air71` staging option and
+`build/intel-gt-air71-scanout/srvros.elf` with the pinned Air7,1
+EFI helper. This is an attended diagnostic. It uses the common v3
+presentation command. Only this kernel requires the Air7,1 subsystem,
+firmware record, 1366×768 image, 5632-byte pitch, plane 0x98000400
+and fence 0x021ff02b00000001 together. Do not substitute the Air7,2
+kernel or the earlier ring-check recipe. Keep the older recovery image.
+
+Each preflight compares 1356 entries, including the 1184-page
+destination. The two passes are independent of the live checks at
+publication. The peer remapping tables exclude 1184 pages after the
+table arena. The Air7,1 inventory reader requires Apple storage at
+04:00.0. The downstream controller checks capability 0x27010 and
+control 0x04002810, pauses ten bus masters while translation is active
+and verifies command restoration. The separate general PCI hold retains
+its original Air7,2 restriction. As on Air7,2, observing Transactions
+Pending clear cannot establish that prior posted writes have drained.
+
+The same boot must establish GPU ownership, complete both reset pulses,
+verify the inherited display, publish the private frame, latch the
+alternate and original surfaces and verify the original display CRC.
+The image digest is 0x838140d40161c1a5. Expect 2368 PTE stores, two
+invalidations, return of the peer DMA root and 64 progress updates.
+The collector rejects an incomplete, mismatched or unchanged CRC.
+A single flip cannot establish continuous tear-free Home presentation.
+
+The service upgrade adds only the v3 single-flip manifest with 64
+updates for this workspace, with the existing loader and EFI helper
+hashes. It does not add a generic installer, reboot permission or
+desktop profile. Run `sudo bash tools/air71-service/setup.sh upgrade`
+once from this checkout. The installer and one-shot request remain
+separate steps after verification.
+
+Record the upper-left phase, including any letter after 93 or 94 and
+the displayed time. A phone video can capture a brief image or the
+last phase before a black screen. If stalled for 60 seconds, photograph
+the panel, restart into Ubuntu and select Ubuntu manually if necessary.
+Keep the workspace attached. A halt can precede USB startup. Preserve
+the EFI trace before attempting another test, even if there is no log.
+
+### Staged ownership and flip trial — 5001a34d9a098a77
+
+The host model completed both ring entry states with 2712 preflight
+comparisons, two reset pulses, both plane latches, 2368 translation
+stores and a restored original CRC. The model also stopped on
+mapping drift, PCIe pending, DMA faults, lost display writes and
+incorrect CRCs. Both exact-image Q35 paths stopped safely at the
+unsupported EFI seed with no reset or flip. The helper path saved a
+USB snapshot. The missing-helper test halted without the USB. Neither
+VM establishes native display support.
+
+A second session of 77bb272439fd96ce, `000662b5c340253a-00`, was
+present before installation. The original records are unchanged.
+This session completed 402 batches with maximum line 768 and 24 µs
+maximum duration. Its boot and exit snapshots are archived separately
+in the old release's extra directory. There was no new EFI nonce.
+The new preflight accounts for both sessions and compares all 167
+files across the 60-session workspace. Confirm selection history and
+the recovery checklist before arming. On return, save both EFI files
+and use `tools/trial collect build/trials/air71-reset --save`.
+
+The operator confirmed manual selection of the second banner run.
+The installed trial service and USB guard match the reviewed copies.
+Ubuntu was the default with no pending request before installation.
+
+### Installed, awaiting attended boot — 5001a34d9a098a77
+
+The service installed the single-flip image and verified recovery
+b01bbc5db9b59bd4. The offline workspace check reported no leaks,
+bitmap mismatches or writes. Both copies of the 60-session baseline
+and run record matched. Ubuntu remained first with no pending ticket.
+
+The operator authorized proceeding. The one-time USB-guarded request
+for 5001a34d9a098a77 was armed and read back. Both run records matched.
+Physical reset, display restoration and return remain to be verified.
+
+### Step 35 halt — 5001a34d9a098a77
+
+The operator saw “35 Checking firmware routes” and returned to Ubuntu.
+The helper recorded a successful UEFI handoff with nonce
+`eba2d3f3a6a22f45`. There was no new USB session. All 167 prior
+files were unchanged and both archived replays reported no match.
+The service verified the used request, Ubuntu default and recovery,
+then cleared the ticket. No reset or flip was demonstrated.
+
+Step 35 precedes the GT reset. The Air7,1 path still compared the
+host bridge with the Air7,2 memory segment and remap. A read-only
+Ubuntu PCI capture showed the four 64-bit values at 70, 78, 90 and
+98 hex are 0xff000000, 0x7fff000c00, 0x100000001 and 0x16ef00001.
+The high RAM region in the firmware memory map is 0x100000000 through
+0x16effffff. The observed PCI fields disagree with three of the four
+Air7,2 constants. This suffices to reject the old profile, although
+the panel alone cannot identify the exact first failing instruction.
+Scope the replacement to the dedicated Air7,1 image, keep all repeated
+reads and preserve the original Air7,2 checks.
+
+### Air7,1 firmware route retry — e50de44176588473
+
+Replaying the captured PCI values through seed_me_decode passed the
+device ID and all twelve ordered reads on the Air7,1 path. The Air7,2
+path rejected the first register pair. The Air7,1 model rejected
+the Air7,2 map and each of twelve individual read faults. Both Air
+scanout models and the ring checks passed, as did 481 regression tests.
+Both exact-image Q35 boot paths refused at the EFI seed check before
+any reset or flip. Only an attended hardware run can verify that the
+firmware routes pass at boot and the original frame returns.
+
+### Step 72 halt — e50de44176588473
+
+The operator saw “72 Checking GPU memory”. The EFI helper recorded
+nonce 9a7f12a7edb80987. The service verified the consumed request,
+Ubuntu default and recovery. Both archives replayed with no new session
+and all 167 prior files unchanged. The displayed step follows the
+reset, post-reset observation and initial device drain. There is no
+saved reset receipt or evidence of a flip. Step 72 alone cannot
+distinguish a memory failure from a later guard refusing step 74.
+
+The Air7,1 diagnostic annotates step 72 in order, retaining the
+numbered progress count. A maps registers, B pins them, C drains VT-d,
+D invalidates the GGTT, E checks completion, F releases pins, G unmaps,
+H verifies records, I checks queues, J checks PCI inventory, K checks
+peer DMA and L precedes the transition to 74. Each suffix marks entry.
+A stop can also reflect refusal to draw the following suffix. There
+are no failure-path paints or changes to clock limits.
+
+### Memory checkpoint trial — 78074eabd2effa00
+
+The host model completed all twelve annotations and cleared the suffix
+on exit. Injected failures verified the A, B, C, D and G glyphs with
+two reset pulses and no plane arm. Both Air scanout models, the ring
+checks and 481 regression tests passed. Both exact-image Q35 paths
+stopped at the EFI seed guard. Hardware diagnosis remains open.
+
+### Step 72C halt — 78074eabd2effa00
+
+The operator saw “72C Draining VT-d”. Mapping and pinning preceded this
+marker. Neither the drain request nor its completion is proven. The
+service verified the used request, recovery and Ubuntu default. EFI nonce
+e10255a167442d02 matched, both archives replayed without a new session
+and all 167 previous files matched. Earlier read-only samples agree with
+the required version, CAP, ECAP and zero root. They do not establish the
+post-reset register contents.
+
+The archived ELF's VT-d and GGTT tick functions compared elapsed time
+against 250/500/750/1000 ms. The parent and the host adapter used
+3000/4000/5000/6000 ms. The Makefile inherited two standalone memory
+objects through INTEL_GT_MEMORY_HEAD. A deadline mismatch can stop the
+drain at entry. No elapsed-time receipt survived this halt.
+
+### Clock alignment — 1ba4985012710f7f
+
+Build the two translation objects with the dedicated Air7,1 scanout
+flags. Keep the original clock origins, polling caps, register checks
+and individual hardware deadlines. No change to sibling images. At
+72C, P, G and O show elapsed preparation, GT and outer milliseconds
+from the last sample before drawing the label. A later guard may still
+refuse. Do not infer the register value or exact failure from the label.
+
+After building the kernel, test the actual translation objects on the
+x86-64 Ubuntu host. Both guards refuse before any register I/O.
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror -no-pie -I kernel/include \
+  -DSRVROS_INTEL_GT_BOOTSTRAP_NATIVE -DSRVROS_INTEL_GT_SECONDS \
+  tools/test_air71_translation_clocks.c \
+  build/intel-gt-air71-scanout/{vtd,ggtt}.o -o build/tests/air71-clocks
+build/tests/air71-clocks
+```
+
+The old objects failed this test. The new objects passed at each of
+four limits and refused one microsecond beyond each. Disassembly of
+both staged functions confirmed the intended limits. The Air7,1 host
+model and both exact-image Q35 refusal paths passed. Hardware outcome
+remains open.
+
+The VT-d and GGTT suites passed, including the native link plan,
+sanitizers and fault controls. The isolation tests now name the exact
+shared host adapter group and dedicated translation objects, and allow
+the existing GGTT header include in the page window without allowing
+a core call. Both ring states, sibling scanout and 481 regression
+checks passed. The USB baseline still has 167 files in 60 sessions.
+
+### Step 72C with aligned clocks — 1ba4985012710f7f
+
+The panel showed P0242 G0372 O0426 ms. The sample precedes the VT-d
+drain and is within the 3000/4000/6000 ms preparation, GT and outer
+limits. This rules out expiry of those clocks at the sample. It does
+not establish the cause of the later stop. The helper nonce was
+a3053ab43e723dbc. Both archives replayed without a matching session,
+and all 167 prior files remained unchanged. The service verified the
+consumed request, Ubuntu default and recovery. No drain result or
+display flip was recorded.
+
+### Air7,1 VT-d register progress — e5be0535485969c8
+
+The entry label still shows three elapsed times. Within 72C, R followed
+by four decimal digits counts sampled 32-bit words, starting at one.
+The next two fields are the hexadecimal register offset and value.
+The last field shows preparation milliseconds sampled before painting.
+The display marks a sample before the core evaluates it. W0025 marks
+the proposed command after 25 reads. It does not prove a store.
+Only the first polling pass updates the line. Verification resumes
+updates. A stall can also occur before the next guarded paint.
+
+For the modeled one-poll path, R0014 closes the CCMD pair, R0019
+closes the initial IOTLB pair, R0030 samples the first poll result
+and R0050 samples the final readback. Seven injected failures checked
+the labels and refusal to arm a plane. No VT-d read, write or poll
+was added. The guarded paints consume time inside the existing limits.
+Both exact-image virtual boots refused at the seed guard and the two
+native translation objects passed their clock tests. This diagnostic
+does not establish that VT-d or the physical flip completed.
+
+### VT-d first poll — e5be0535485969c8
+
+The operator saw 72C R0027 02C 08000000 0268ms. This is the high
+CCMD word in the first poll after the drain request was issued. It
+matches the expected high word. R0028 would read the low half. The
+last paint cannot establish whether the next read occurred or the
+request completed. EFI nonce 152e72b0f5c5ab3d matched. Both archives
+replayed without a new session and the 167 previous files matched.
+The service verified the consumed ticket, Ubuntu default and recovery.
+
+The old ELF used the standalone HDA owner with a 400 ms deadline
+inside a 5000 ms joint policy. Each bootstrap guard calls joint_fast,
+which validates the HDA owner before continuing. The observed 268 ms
+is preparation time. A previous run had GT age 130 ms greater than
+preparation age at 72C. Adding that difference suggests about 398 ms
+of GT age here, but it is a cross-run estimate. The HDA origin precedes
+GT and no exact HDA time was captured. The mismatch is a plausible
+stop condition. It does not prove a hardware timeout.
+
+### Aligned Air7,1 HDA owner — 0554f0f69717a98c
+
+Use a dedicated HDA object with the scanout clock policy and Air7,1
+endpoint checks. Keep the standalone and sibling targets unchanged.
+The register line now ends in H followed by elapsed HDA milliseconds.
+The guard, joint GPU deadline and bootstrap timer in the staged ELF
+all enforce the same 5000 ms audio limit. The native object test
+linked tools/test_intel_hda_owner.c against each owner, tested its
+inclusive deadline and verified retained refusal at 400001 us and
+5000001 us respectively. The native translation clock tests, modeled
+scanout and both exact Q35 refusal paths passed. The physical drain
+and panel round trip remain open.
+
+### Bank release at 8.3 ms — 0554f0f69717a98c
+
+The operator saw 94C GPU check - release 8.3ms. This reaches the
+second coherent eight-bank sweep after both translation checks. The
+timer is sampled before drawing 94C and truncated to tenths of a
+millisecond. At most 1700 us remained for the paint, selector check,
+unpin, mapping retirement, closing power sample with its two-pass
+framebuffer audit, policy comparisons and remaining interval guards.
+The marker does not establish expiry or identify a failed guard.
+
+EFI nonce 195eaae3c606c9db matched. The service verified recovery,
+the consumed request and Ubuntu default. The 167 previous files were
+unchanged. Both archived replays found no new session. The display
+writer and physical flip remain unverified.
+
+### Timed progress painting — b8f1b14da1c8048e
+
+Step 92 paints a full line. While the CPU retains the same display,
+steps 93 and 94 compare old and new glyph masks against fixed cell
+backgrounds. Only ink transitions need stores. The existing fence
+and background readback remain, followed by a check of the last
+changed pixel. The next numbered step repaints the entire line.
+
+Both modeled ring states matched a complete redraw at every pixel of
+all seven timed labels. The same sequence used 9152 pixel stores
+compared with 36864 for changed cells. This count depends on the
+displayed timestamps. It predicts no specific hardware duration.
+All 12672 backing words, 768 fence words, eight power samples and
+16 selector writes remain. Injected release refusal, late release,
+closing PTE drift and fence drift all stopped at 94C before a flip.
+The 10 ms interval and its original clock origin remain unchanged.
+Both exact-image Q35 refusal paths passed.
+
+### Repeat bank release stop — b8f1b14da1c8048e
+
+The operator again saw 94C GPU check - release 8.3ms. The pixel
+optimization did not move the visible entry time at 0.1 ms resolution.
+The EFI nonce was f0b8c27d89a679dd. The service verified the consumed
+request, Ubuntu default and recovery. Both archived returns found
+no new session and all 167 workspace files matched.
+
+The host adapter counted 707 aperture checks inside the window. A
+host-only call trace identified 153 through the fake bank reader, 104
+through the fake PCI reader and 96 through the fake render reader.
+These fixture checks do not measure time spent in the native path.
+No reservation guard was removed.
+
+### Closing framebuffer audit — cea0feb927ed3a3f
+
+Air7,1 compares the full reset binding in eight-byte units on each
+guard. The compiler emits 64-bit compares in the staged ELF. All
+bytes, including padding, are still compared. Other profiles retain
+the original loop.
+
+94C retains its existing meaning. The 94D annotation requires the
+selector returned, both mappings retired and the seventh power sample
+complete. It precedes the eighth power sample and closing checks.
+The first number is microseconds spent in the opening powered check,
+including its full framebuffer audit. The second is total bank time
+in milliseconds, truncated to tenths just before drawing 94D. Adding
+them estimates whether another similar audit will fit. The second
+audit may differ in duration and the annotation consumes some of
+the same 10 ms interval. There are no failure-path draws.
+
+The model preserved 12672 framebuffer and 768 fence words, eight power
+samples and 16 selector writes. Release refusal and late release left C,
+while injected closing mapping and fence drift left D. Both exact-image
+Q35 paths passed their refusal tests. No hardware flip is established.
+
+### Closing check reached — cea0feb927ed3a3f
+
+The operator reported 94D, first audit 1413 us, elapsed 9.5 ms.
+The selector returned and the two temporary mappings retired. The
+timestamp leaves at most 500 us inside the original 10000 us deadline.
+A closing check as long as the first would overrun by at least 913 us,
+before counting the paint and subsequent checks. This is a timing
+estimate. No closing receipt proves which check first refused.
+
+Nonce d4173ace12929235 matched. Both archives replayed without a
+matching session. All 167 prior files matched. The service verified the
+consumed selection, Ubuntu default and the previous recovery image.
+
+### Single-register page table scan — 81ad9a97ba89a9e1
+
+The Air7,1 scanout image uses a dedicated VMM object for a faster
+single-register writer audit. At level four, present mappings and the
+requested single page are both aligned and exactly 4096 bytes long.
+After checking reserved bits and NX support, unequal physical page
+numbers exclude overlap. Consume those leaves directly, in order.
+Every possible match still goes through the original flag, address,
+coverage and duplicate checks. The complete tree walk, terminal root
+and mode checks, both pin boundaries and the shared 10 ms interval
+remain in force. Multi-page queries and large leaves use the general
+path. Other kernel profiles retain the original VMM build.
+
+On this Ubuntu host 500 walks of a synthetic dense 256-table tree
+averaged 1485.5 us per reference walk and 386.2 us per specialized
+walk. The test checks 131072 entries, 129536 leaves and one matching
+selector each time. The actual early boot page table population is
+unknown. Both virtual boot paths stopped at the expected EFI guard.
+Keep the full 94C or 94D line on refusal and verify both CRCs, mappings
+and DMA restoration before accepting a physical flip.
+
+### Display flip entry — 96c610b14aa55151
+
+Release `81ad9a97ba89a9e1` entered the probe with EFI nonce
+`5ee3726e703e97a6`. The operator saw 99 Testing display flip until
+a manual restart. The 60 prior sessions were unchanged. This places
+execution past the bank checks, writer acquisition, the 1184-entry
+preflight and PCI reopen. No persisted result verifies either plane
+switch, CRC comparison or DMA return.
+
+On Air7,1 only, annotate update 64 before the first CRC capture.
+99A enters private image verification. 99B enters the second mapping
+check. 99C shows the pipe source size and plane offset before the
+live plane checks. 99D shows whether CRC control is nonzero (C),
+the mask and enable bits 29–28 (M and E), the full pending interrupt
+word (I) and elapsed milliseconds since native presentation began.
+For example, C0 M3 E0 I00000000 is the idle model. The capture
+rechecks its own inputs and keeps the original deadlines. No further
+progress writes occur during measurement, binding or either flip.
+A stop on 99D alone cannot distinguish these later operations.
+
+The host fixture rejects a changed stride at C and a pending FIFO
+underrun at D with zero mapping stores and zero plane arms. Both
+virtual entry paths refused at the EFI seed check. A physical round
+trip still requires the saved scanout and return records.
+
+### Verified rollback checkpoints — d795cab0ecfe945a
+
+The operator saw a brief pattern and then the persistent line
+`99D C0 M3 E0 I00000000 0006ms` on `96c610b14aa55151` before a
+manual restart. The EFI probe entered with nonce `13819af8ec49cd1b`.
+All 167 earlier workspace files were unchanged and no new session
+was saved. A visible switch back is consistent with rollback. It
+does not establish matching CRCs or release of the device leases.
+
+In this Air7,1 trial update 64 stays frozen from the first measurement
+through both flips, the final CRC and restoration of all 1184 entries.
+Resume annotations only after the private image digest is rechecked,
+the original CRC matches the return and differs from the alternate,
+all taps have retired and both latches and invalidations are complete.
+Recheck the inherited framebuffer, live pipe and ownership on each
+paint. A CRC mismatch skips the annotations and continues the normal
+cleanup path. There are no additional plane writes.
+
+| Last visible step | Operation entered |
+| --- | --- |
+| 99D | Measurement, flip and rollback, or cleanup without a verified comparison |
+| 99E | Close the panel writer |
+| 99F | Check the queues after reopening PCI |
+| 99G | Recheck boot mappings and readers |
+| 99H | Verify device inventory and seed |
+| 99I | Restore DMA and release the seed |
+| 99J | Check command slots and finish releasing ownership |
+
+The host model reached J, stayed at D for both CRC mismatch cases
+and retained ownership on writer drift at E and queue drift at F.
+Both Q35 entry paths stopped at the expected EFI seed check. Require
+the complete saved return and a clean workspace before advancing
+to repeated flips.
+
+### DMA return timing — 1eecdb37021ff9ff
+
+Release `d795cab0ecfe945a` entered with EFI nonce `78c16aa07cb68048`.
+The operator saw 99I Restoring DMA. In this build that marker requires
+both plane latches, distinct alternate and matching returned primary
+CRCs, retired taps, restoration of the original 1184 GGTT entries,
+the verified private image and closure of the display writer. The
+device inventory and seed check passed before I. The 167 existing
+workspace files were unchanged and no session was saved. Treat this
+as evidence of one physical round trip. The DMA return, complete
+receipt and sustained tear-free presentation remain unverified.
+
+The 10 ms VT-d return budget includes three whole-root alias walks
+for the 32-page reserved render image and the downstream PCI command
+sequence. In the Air7,1 scanout build, use the existing aligned 4 KiB
+leaf scan for this one contiguous span. Validate every potential
+overlap with the ordinary walker. Preserve the original clock origin,
+all frame and permission checks, large leaf handling and root checks.
+On this host, 500 synthetic walks of a dense 256-table tree averaged
+1437.6 us for the reference and 386.8 us for the Air7,1 build. The
+actual boot population and the cause of the stop remain unknown.
+
+99I now shows DMA and the last boundary reached. The time is sampled
+before painting, in microseconds since the active translation check
+began. The initial 0 precedes that clock. A precedes the render image
+check and scrub. B precedes PCI command restoration. C precedes the
+firmware translation restore. D requires the restored state and 16
+writes and precedes final readback, unpin and release. No additional
+annotations occur during PCI writes or a translation transition.
+A simulated page mutation stopped at A, lost PCI command at B and
+failed VT-d writes 10 and 16 at C. Each retained the writer and
+allocation. Require the matching saved receipt before moving on.
+
+### First complete physical round trip — 1eecdb37021ff9ff
+
+On December 15, 2026 EFI nonce `07498b80734cb5b0` matched session
+`session-000662b80f40667f-00`. Both snapshots record the disabled ring,
+two reset pulses, 2712 verified entries and 64 progress updates.
+The panel CRC went from `ffe9486b` to `7b60118b` and back to
+`ffe9486b`. Both plane latches completed. The trial recorded 24 frames
+in 405811 us, 2368 translation stores, two invalidations and a return
+to surface zero. All 20 PCI command changes were verified, DMA was
+restored and the SMI count stayed constant. The bank interval was 8674 us.
+
+The operator confirmed automatic return to Ubuntu. The pattern was too
+brief for a visual judgment. The two archive replays agree, all earlier
+workspace files were unchanged and offline inspection reported a clean
+filesystem, no leaks and no bitmap differences. This qualifies a single
+round trip. The cause of the earlier DMA stop remains unconfirmed.
+
+### Attended double-buffered desktop — 77997b7cae1f1414
+
+Build `build/intel-gt-air71-desktop/srvros.elf` and `build/initramfs.tar`,
+then stage with `--intel-gt-desktop-air71` and the local laptop probe
+volume. Use the Air7,1 EFI helper and the v3 paced input desktop profile.
+The dedicated build repeats the complete flip qualification before
+reserving either desktop surface. Ordinary Home is unchanged.
+
+The fixed panel has 11 by 96 tiles. Copy 86 visible pixels on each
+last tile row and leave padding untouched. Each slot has 1056 image
+pages and a 128-page fetch tail. Both slots together require 4736
+translation stores across bind and release. The staging pitch is 5464
+bytes and the tiled plane stride is 5632 bytes. The model checked both
+panel layouts across 22 rotation and failure cases each. Both exact
+Q35 entry paths refused the absent EFI seed before desktop launch.
+
+Run `sudo bash tools/air71-service/setup.sh upgrade` once to accept this
+additional attended profile. Keep AC and USB attached. Help opens the
+Double-buffered display trial automatically. Drag the Help window for
+about ten seconds and watch its vertical edges for splits or trails.
+Scroll, resize and check the lower and right edges. Choose SrvrOS >
+Return to console or use Control + Option + Escape. Wait for log save
+and automatic return. Photograph any minute-long stall before recovery.
+
+Require matching early and final evidence, at least three frames,
+one extra retirement, both mask changes, hardware acknowledgements,
+trackpad movement, window drags, clean process exit, release and USB
+inspection. Confirm visual quality separately before claiming
+tear-free operation. The exit log can lose its early EFI lines during
+a long session. Check the original EFI details against the boot
+snapshot and the repeated qualification against the exit snapshot.
+
+### Desktop command admission — 67dc85ae5e6c35ea
+
+Release `77997b7cae1f1414` returned session `session-000662b853addc01-00`
+with EFI nonce `6cbd2d6964fcf034`. Import was ready with the correct
+1366×768 source, 5632-byte stride and 1184 entries. Both snapshots
+recorded identity refusal before the first progress update. Reset,
+flip, desktop sessions and frames were all zero. The trackpad reported
+ready. The workspace retained all 169 prior files and passed offline
+inspection. This was a refused trial.
+
+The desktop boot parser requested `gt-desktop-v3` with gestures, but
+the linked display capture object only recognized the single-flip
+command for this qualification. Use a dedicated capture object in
+the Air7,1 desktop target. The exact desktop command selects the same
+Air7,1 scanout prerequisites. All PCI, framebuffer and ownership checks
+remain in place. The shared capture object retains the original command.
+
+Run `make test-air71-desktop-admission` to exercise the boot parser
+and modeled Air7,1 display identity with the generated command, including
+profile isolation, older versions and malformed input options. The
+staged test additionally checks both Limine configurations and the
+linked command strings. Both virtual entry paths refused at the EFI
+seed guard. Only the physical test can exercise the qualified desktop.
+
+### Hardware-paced desktop presentation — 67dc85ae5e6c35ea
+
+The attended Air7,1 trial passed. EFI nonce `8c981074dd8a6142`
+matched session `session-000662c3d5297b1b-00`. The operator reported
+no visible issues during window movement, scrolling and resizing,
+and confirmed automatic return to Ubuntu. This is a visual observation
+for this run. The collector records hardware evidence separately and
+does not infer visual quality from the counters.
+
+| Measurement | Result |
+| --- | ---: |
+| Desktop frames / unchanged requests | 1182 / 2 |
+| Cursor frames / window drag frames | 1141 / 376 |
+| Fast rotations / conservative first and return switches | 1181 / 2 |
+| Completion acknowledgements / retirements | 1183 / 1183 |
+| Mask changes / fallback sessions | 2 / 0 |
+| Tiles copied / translation stores / invalidations | 224934 / 4736 / 2 |
+| Trackpad motion count / errors / malformed reports | 1840 / 0 / 0 |
+
+All 1064 rotations submitted within 8333 us of the preceding latch
+landed on the next refresh. Their mean latch interval was 16.666 ms.
+The longest consecutive run was 235 intervals in 3.917 s. Across
+1151 measured gaps up to 100 ms, 1092 took one refresh and 39 took
+two. The trial does not demonstrate uninterrupted 60 fps across all
+workloads.
+
+The original and returned CRCs were `ffe9486b` and the alternate
+was `7b60118b`. The desktop process exited, the original surface was
+restored, both private ranges were unbound and the display was
+released with no fault. The early trial restored DMA. Two USB hub
+children failed descriptor enumeration, also seen on the preceding
+refusal. Keyboard, trackpad and logging remained available. All 171
+prior files were unchanged. Offline inspection found 278 files,
+447 clusters, no leaks or bitmap differences and a clean filesystem.
+
+The collector initially rejected the line-trimmed 96 KiB exit tail.
+The original bytes were preserved. Both periodic snapshots prove the
+62-byte cut to the next complete line, with 75299 and 65291 identical
+overlapping bytes respectively and matching durable-save records.
+The collector now verifies this ring size against boot provenance,
+requires the same overlap checks as for 64 KiB, and passes both archive
+replays. The attended build remains separate from ordinary Home.
+
+### Standard Home presentation
+
+Release `5095f2de6a995d4f` uses the Air7,1 desktop target and the ordinary
+v22 Home command for workspace `6ada85bb`. It carries the qualified panel
+and DMA checks into startup and keeps the framebuffer fallback. There
+is no guided capture or timed reboot. The prior motion result applies
+to the attended build only.
+
+Both direct and EFI handoff Q35 rehearsals opened and exited Home twice
+on the fallback framebuffer and unmounted the workspace.
+
+The December 16 physical trial passed. The operator reported no visible
+issues. Both entries recorded `display=air71 early=restored`. Initial Home
+presented 995 frames, including 632 consecutive refresh intervals over
+10.53 seconds. Reopening with `desktop home` added 602 frames. Across
+both sessions there were 1,599 acknowledgements including both returns
+to the original front, 9,472 stores and four invalidations. Both exits
+reported step 9, front 2, no bindings, no fault and a released display.
+Neither session used polling or fallback. This qualifies the tested
+internal panel and workload.
+
+The generic single-session collector left the second boot snapshot
+unidentified after the command line rolled off. The release-specific
+`pair.py` in the external evidence archive verified the EFI nonce and
+reconstructed one continuous log from eight snapshots using footer offsets,
+exact overlapping bytes and durable-save receipts. Each exit contained the
+staged Home options. Archive replay matched. All 175 earlier files were
+unchanged. Offline inspection found 286 files, 457 clusters and no errors.
+The one-time request was consumed and Ubuntu remained the default.
+The two previously observed hub child enumeration failures persist.
+
+### Passive battery and power investigation
+
+Base `cd4a62e46` on `device/macbookair7-1/power`. The first checkpoint
+is an automatic status capture on AC through the laptop probe, staging
+tools, restricted installer and collector. The captured GPU subsystem
+`011a:106b` distinguishes this unit from Air7,2 with the same 35,034-byte
+DSDT digest. Require GPU 1626, LPC 9cc3 and the captured ECDT/FADT read
+domains before reading PM1, EC status and GPE status/enable. No EC data
+access, battery transaction, AML execution, event acknowledgement or
+ACPI mode change is authorized by this check. Ordinary Home stays unchanged.
+
+Host replay of the December 14 DSDT, ECDT and FACP passed. Substituting
+a different PCI subsystem, CPU graphics device or LPC, or changing
+checksummed firmware and power register fields refused admission. Stage
+with `python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-preflight`.
+Expect 36 passive status reads, 16 ordered GPE rows, zero writes and
+automatic return. A missing completion marker or a refusal on this unit
+leaves physical qualification pending. The Linux baseline on AC reported
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design capacity.
+The reported 72% is distinct from remaining divided by learned full capacity.
+
+### First live battery capture
+
+Passive release `208845b26f7dce78` passed on AC. The saved 16 rows showed
+only enable byte 12 mask 40 and byte 14 mask 04 (hex). PM1 control and
+enable and EC status were zero. The 36 reads made no writes. Both copies
+replayed identically and offline inspection passed for all 288 files.
+
+The next checkpoint on `device/macbookair7-1/power` at `ae4747c39` is
+an isolated five-sample diagnostic. Scope includes the uACPI native
+adapter in SrvrPorts, kernel build selection, capture staging, VM refusal,
+the installer allowlist and evidence checks. Keep Home, sustained service,
+charger transitions and CPU policy changes outside this trial.
+
+The runtime uses SrvrPorts `33e9789a7a926f8a6c27d20ef908f2db7f156651`.
+The Air7,1 DSDT matches the Air7,2 digest. Seven SSDT fingerprints
+match. Cpu0Ist (SSDT7) has FNV-1a
+`0fd16d4f28752315` on this unit. Its CPU performance packages introduce
+no EC operation region. GNVS is `8ad28a90/282`, PNVS is `8ad2af90/53`
+and the captured ASLS is `8ad03190` (hex). PCI identities 1626, 160c,
+9cc3 and 9ca2 match. Linux exported an 8 KiB IntelGraphicsMem OpRegion
+with version 2 and mailbox 1. Native admission must independently verify
+the live NVS ranges and ASLB, FACS lock, interrupt route and event state.
+
+The offline uACPI replay used this unit's AML, PCI configuration and
+OpRegion snapshots with modeled NVS, GPIO, HPTC and EC data. Zeroed PNVS
+left IO_D and IO_P empty, so the model supplied nonempty synthetic
+descriptors without backing I/O permissions. EC byte 60 values 0–3 each
+passed connection, initialization, and disconnect with and without the
+seven allowed queries. All eight runs reported zero errors, denials or
+outstanding allocations. The 14 initialization writes and six additional
+query writes stayed within the modeled GNVS and CLID fields. GPIO writes
+set the captured-profile bits only. These are model results.
+
+Build `acpi-air71-battery-kernel` and stage with
+`python3 tools/hardware_boot.py stage --laptop-probe-volume 6ADA-85BB --air71-battery-capture`.
+This opt-in command parks the workspace before hardware ownership. The
+trial requires AC throughout, five fresh samples, restoration of both
+foreign event enables, balanced detach and saved exit evidence. A refused
+or incomplete capture is not a pass. Compare charge, voltage, current and
+temperature to the independent Ubuntu baseline. Relative state of charge
+and the Linux capacity field can have different denominators.
+
+### Live sampling attempt, December 16
+
+Release `fcc81c50d7e6feea` from `9393344c9` returned automatically
+to Ubuntu. The USB contains one new session, `session-000662c50c1f2ad4-00`.
+The boot and session-a snapshots are intact. The final checkpoint at
+1.948 seconds records preparation for pausing workspace logging. No
+controller admission, sample, teardown or exit receipt survived. Treat
+the trial as incomplete. Automatic return alone cannot identify a failure
+stage or prove a clean controller shutdown. All 185 prior files remained
+unchanged. Offline exFAT inspection passed for 290 files and 463 clusters.
+
+Ubuntu measured 8.338 V before and 8.339 V after, with AC connected,
+zero current and unchanged 3,661 mAh remaining. There is no SrvrOS
+measurement to compare yet. The operator photo shows setup completed,
+then one active SCI and a refused query (policy 2, decimal 16, class 5)
+during sampling. The contained reset kept USB parked.
+
+### Next objective, parked SMBus event capture
+
+Exercise a short automatic host-event capture using the existing native
+handler. Changes cover the uACPI adapter and VM, stage, installer allowlist
+and trial proof. The local DSDT defines ACPI0001 with _EC 0x2010,
+ACPI0002 with _SBS 1, protocol/status at 0x20/21 and alarm address/data
+at 0x45–47. _Q10 checks alarm bit 0x40 and clears status with zero.
+Keep AML _Q10 refused. Require exact platform checks, idle parked storage,
+automatic return and the strict SMBus exit record. No Home, transition,
+file or charge-control work is in scope.
+
+Use `--air71-battery-smbus` with the unit's laptop-probe volume.
+SrvrPorts `34d99a04173cf06ca98a7e6531f3af0be3a320cc` requires
+the parked owner and limits the event window to 30 seconds and 128
+events. Collect the copied fresh AC reading after service retirement.
+Compare the voltage, temperature, current and capacities against Ubuntu.
+An absent event, failed retirement or missing sample is incomplete.
+
+Host checks and the captured ACPI resource replay passed. Disposable
+Air7,1 tests covered completion, two alarm paths, unknown sender,
+unmatched hardware, refusal outside the short capture and acknowledgement
+timeout. The final alarm model recorded generation 3 with simulated AC
+absent. Only the physical AC-connected run can establish native values.
+Keep AC, lid and USB unchanged. No interactive steps. Photograph a fault
+before its 30-second reset. If stalled for 90 seconds, restart into Ubuntu.
+
+### Parked SMBus result, December 16
+
+Release `ce0e0d99617b2646` from `f2c8f3148` passed the short AC-connected
+trial in session `session-000662c547b9feca-00`. All three attempts succeeded.
+The worker handled 45 serialized host events without AML _Q10, alarms or
+acknowledgements. Generation 3 was fresh. Event enables were restored,
+the worker retired with zero errors and the exit snapshot verified.
+The archived replay matched. The previous 187 files were unchanged.
+Offline exFAT checks passed for 293 files and 467 clusters. The used
+request was cleared and the service confirmed Ubuntu as default.
+
+SrvrOS and both Ubuntu readings agree on AC present, 8.338 V, 0 mA,
+3,661 mAh remaining, 3,807 mAh full and 5,100 mAh design. SrvrOS
+reported 31.35 °C between Ubuntu readings of 31.1 and 31.4 °C.
+The gauge reported 97% relative charge. Remaining divided by learned
+full is 96.16%, while remaining divided by design is 71.78%, consistent
+with Ubuntu's 72%. Preserve both denominators for display decisions.
+
+This establishes a short AC-connected sample only. Natural alarm handling,
+discharge and AC reconnection still need hardware evidence before continuous
+Home monitoring. The next bounded test should cover AC, battery, then AC.
+
+### Attended AC transition objective
+
+Extend only the parked battery service to the three-phase charger test.
+Reuse the bounded transition consumer, with its own Air7,1 staging profile,
+installer allowlist, disposable VM and saved evidence checks. Keep files,
+mounted Home, charger control and additional AML permissions excluded.
+
+The `--air71-battery-transitions` laptop probe uses SrvrPorts
+`eab9bab3cf38e7aa7ca3bec617ccd27fb824b99f`. In the captured DSDT,
+_Q21 reads EACP, updates PWRS, notifies ADP1 and calls PNOT. Offline
+replay of initialization and the allowed queries with both lid and AC
+bits varied returned _PSR 0, 0, 1, 1 without denials, leaks or errors.
+The disposable Air7,1 VM showed all prompts in order, required replacement
+of an incoherent reading and handled a simulated alarm.
+
+Start on AC, keep USB attached and leave the lid open. At phase 2 unplug
+the charger only. At phase 3 reconnect it and leave it connected. Allow
+both boot menus to expire. Each phase needs three consecutive coherent
+samples within 120 seconds. Require negative current during discharge
+and nonnegative current on AC. Save the aggregate event and retirement
+receipts. A timeout is incomplete. Photograph any fault immediately.
+If stuck for three minutes in one phase, restore AC and restart into Ubuntu.
+
+### Transition receipt review
+
+The first Air7,1 transition receipt reached generation 12 with 11 cache
+publication attempts. Review the collector against the runtime's
+pre-publication alarm invalidation path. Keep the phase and retirement
+requirements unchanged and preserve the original collection locally.
+
+Release `d40a49c09d23c9db`, session `session-000662c57e3493f9-00`,
+passed on replay of the same three snapshot hashes. The collector now
+accepts one missing generation only with a recognized alarm, a matching
+invalidation boundary, no rejected publications and complete fresh progress
+for every other generation. Generation 8 was absent and invalid_through
+was 8. The aggregate counters cannot identify individual alarm senders.
+
+The accepted triplets were 1–3 (AC, 8.338 V, 0 A), 5–7 (battery,
+7.977 V, −1.401 A) and 10–12 (AC, 8.316 V, 0 A). The service handled
+181 events and acknowledged two alarms, with no unknown senders, denials
+or errors. Both foreign enables were restored. All 190 prior files were
+unchanged. Offline checks passed for 296 files and 471 clusters. The
+used ticket was cleared and the service verified Ubuntu as default.
+
+The gauge reported 97% throughout. Its remaining/full estimates changed
+from 3661/3807 to 3767/3921 mAh, matching Ubuntu before and after.
+This confirms discharge and AC detection. Positive charging current,
+capacity accuracy and continuous monitoring in Home remain unverified.
+
+### Continuous Home monitoring objective
+
+Bind the existing Home battery monitor and indicator to this unit's
+firmware gate for a timed three-minute Home/Text session with a held
+workspace. Review the uACPI owner, disposable Home model, staging,
+installer and return checks. Keep normal startup unchanged until the
+mounted runtime and desktop have demonstrated clean retirement.
+
+Use `--air71-battery-home-desktop` with the unit's laptop-probe volume.
+Home opens Text and starts the monitor without input. Keep the lid open
+and AC and the workspace USB attached throughout. Allow both menus to
+expire. The desktop stays open for 180 seconds. It captures the panel,
+retires clients, stops monitoring and releases the filesystem before
+returning. A mounted fault must halt without attempting a reset or
+unmount. Photograph a halt or a stall past five minutes, then restart
+into Ubuntu without removing the USB.
+
+The first VM run logged 104,744 bytes before the final snapshot footer.
+The ordinary 64 KiB tail lost the startup and hold receipts. Timed idle
+Home battery captures now request the existing non-rolling 256 KiB
+snapshot capacity. Historical complete 64 KiB receipts remain readable.
+Ordinary desktop logging, attended AC and work captures are unchanged.
+
+For collection, use `tools/trial collect build/trials/air71-home-power --save`.
+Require an exact matching session, boot, session-a, session-b and exit
+snapshots, a complete monitor receipt, and the 1366×768 screenshot.
+Inspect the battery label against the AC baseline. Preserve the saved
+Screenshots directory alongside the session logs for archive replay.
+Verify prior-file hashes, offline allocation, Ubuntu default and recovery.
+
+SrvrPorts `dd7d3d1d583c20abb33500399b9876f2fda1e06c` passed the disposable
+Air7,1 model. The repeated idle run reached generation 77 and 2,472 events.
+The screenshot displayed AC · 86% for the model. The final log retained
+the hold, monitor, client and logger lifecycle. Profile and query refusals
+retired cleanly. An uncertain acknowledgement halted without releasing the
+mounted volume. Native results remain pending.
+
+### Continuous Home capture passed on AC, December 16
+
+Release `35ca009417090890` from `8d0fb7376` recorded one session,
+`session-000662c5b462ee4d-00`. Text stayed open through 180.057 seconds
+of idle desktop monitoring. The battery service reached generation 68
+with 68 attempts, zero rejected readings, 1,019 host events and no alarms.
+All 69 active SCI deliveries were handled. The 1366×768 screenshot shows
+`AC · 97%` in the menu bar. Ubuntu reported AC, zero current and
+3,767 of 3,921 mAh learned full capacity before and after the trial.
+
+The client lifetime drained, the worker retired with zero errors and
+denials, and the logger stopped before the workspace hold was released.
+All four snapshots and the screenshot replayed against the archived
+hashes. The exit log retained 151,381 bytes. All 193 prior files were
+unchanged. Offline checks passed for 301 files and 510 clusters. The
+service verified Ubuntu as default, recovery intact and no request armed.
+
+This accepts the timed idle session on AC. Next verify the Home indicator
+during unplug, discharge and reconnect before enabling ordinary startup.
+
+### Home charger transition objective
+
+Extend the held desktop monitor to the guided AC, battery and AC
+capture. Verify three fresh readings and a separate screenshot per
+phase, enforce the existing current and label checks and preserve
+the mount through retirement. Scope includes the uACPI owner, log
+capacity, VM, staging, installer and trial collector. Ordinary startup,
+interactive workloads and charge control remain outside this trial.
+
+Use `--air71-battery-home-transitions` with the exact workspace UUID.
+Start on AC with the lid open and USB attached. Watch the notice above
+the Dock. At 2/3 disconnect only the charger. Wait for 3/3 to reconnect
+it, then leave it attached. No keyboard or pointer input is needed.
+Let GRUB select both boots. Photograph a halt or a stall lasting over
+three minutes within one phase, restore AC and restart into Ubuntu.
+
+Three fresh readings per phase must show AC with nonnegative current,
+battery with negative current and AC with nonnegative current again.
+Home saves one screenshot per phase. Review the labels against the
+logged charge and power state. Preserve the four snapshots and the
+Screenshots directory in the session archive. Require successful client,
+monitor, logger and mount retirement, unchanged prior files and clean
+offline allocation. A partial set of screenshots is incomplete.
+
+The guided test uses the existing 512 KiB non-rolling log to cover
+three possible two-minute phases. The complete VM run needed 67,310
+bytes before the last footer, already beyond the previous 64 KiB budget.
+Older complete guided logs remain readable. The monitor is limited to
+4,096 events and retains the eight-minute watchdog. Uncertain mounted
+failures must halt without releasing the workspace or resetting.
+
+SrvrPorts `af0051b9c532ff75d6ae2c0bdd733537d4e90d54` passed the guided
+Air7,1 disposable model. The screenshots showed AC · 86%, 86%, AC · 86%
+with current 0, −250 and +250 mA. Profile and query refusals retired
+cleanly. Uncertain acknowledgement halted with the mount held. The
+no-disconnect VM case was interrupted on its first run. A complete rerun
+timed out in phase two, saved one image and returned as incomplete.
+These are synthetic results. Native Home indicator changes remain pending.
+
+### Native Home charger transitions passed, December 16
+
+Release `9c81bae0ab01ff2f` from `dc36ea573` produced a single session,
+`session-000662c628244677-00`. Each 1366×768 screenshot matched its
+accepted phase and the indicator changed with the power source.
+
+| Phase | Generations | Menu bar | Voltage | Current |
+| --- | --- | --- | --- | --- |
+| Connected | 1–3 | AC · 97% | 8.336 V | 0 mA |
+| Discharging | 6–8 | 97% | 8.072 V | −1,004 mA |
+| Reconnected | 13–15 | AC · 97% | 8.313 V | 0 mA |
+
+All 15 readings passed. The service handled 227 events including two
+acknowledged alarms and two cache invalidations. All 20 active SCI
+deliveries were handled. Clients, monitor and logger retired cleanly
+before the workspace hold was released. Four snapshots and three images
+matched on archive replay. All 198 prior files were unchanged. Offline
+checks passed for 308 files and 614 clusters. The used request was
+cleared and the service verified Ubuntu as default and recovery intact.
+
+This accepts the guided indicator transitions. Reconnection at zero
+current leaves active charging untested. The displayed percentage stayed
+at 97% throughout. Ordinary Home startup remains unchanged.
+
+### Normal Home with battery and tear-free presentation
+
+Combine the qualified Air7,1 display provider with the unit's native
+battery adapter in ordinary v54 Home. Cover startup and monitor reopen
+on the same mount, retaining the fallback framebuffer and disabled
+charger control. Scope includes Home session and log ownership, uACPI,
+the Air7,1 build, EFI service allowlist and VM tests.
+
+Stage with `tools/hardware_boot.py stage --desktop-volume 6ADA-85BB --desktop-battery`.
+The unit service admits this v54 profile and v22 basic Home. The battery
+option persists across `desktop home` entries. Each entry brackets the
+battery lifetime with the normal display provider and saves the exit
+snapshot after display handback. No timed capture, charger control or
+extra network profile is selected.
+
+SrvrPorts 7f70a16 supplies the owned entry and a VM-only fixture for EFI.
+After building `air71-desktop build/air71-desktop/vm.elf`, run
+`tools/test_intel_gt_early_q35.py --air71-battery-model` under OVMF.
+Both VM epochs sampled six times with clean retirement and saved exits.
+Use `--release RELEASE` separately for the native adapter's refusal on
+Q35, including the missing-helper path. Hardware acceptance needs two
+logged display sessions with independent battery epochs on the same boot.
+
+#### Native combined startup, 2026-12-16
+
+Release `ac1e8b1330f36b8d` (33ca27380) produced one recorded Home
+session, `session-000662c6f4e0fa49-00`. The internal panel restored and
+the Air7,1 battery profile matched. The screenshot showed **AC · 97%**.
+Epoch 1 completed 25 samples with no rejections, drained 375 events and
+handled all 25 active SCI deliveries. Retirement reported no heap use,
+errors or denied accesses. The display presented 2,519 frames and logged
+2,520 acknowledgements including handback, no polling, fallback or fault,
+and a released display. The exit snapshot recorded a complete return.
+
+The generic collector matched the session but did not recognize the
+free-text receipt markers. The archived `single.py` checked those lines
+against the reconstructed stream, including the two rotating snapshots
+in timestamp order, and verified the EFI nonce. Archive replay matched.
+The 205 earlier workspace files were unchanged. Offline USB inspection
+found 313 files, 652 allocated clusters and no errors. The one-time
+request was consumed and cleared. Ubuntu remains the default.
+The operator confirmed the AC indicator looked correct and went straight
+to `reboot` after exiting Home, explaining the single recorded session.
+This first run did not exercise same-boot reopen.
+The two existing USB hub enumeration failures on ports 1 and 2 persist.
+
+#### Native same-boot reopen, 2026-12-16
+
+The operator reran installed release `ac1e8b1330f36b8d` and confirmed
+the desktop and AC indicator returned correctly after switching to the
+console. Sessions `session-000662c7102d9077-00` and
+`session-000662c7122edf17-00` form one continuous log with an explicit
+`desktop home` command between them. The archived `reopen/reopen.py`
+verified all eight overlapping snapshots, the staged options and EFI
+handoff. The installed release reused its nonce. Archive replay matched.
+
+The two battery epochs completed 10 and 7 samples with no rejections.
+Each acknowledged two alarms, drained its event queue and retired with
+no errors, denied operations or heap use. The panel presented 537 and
+392 frames. Both exits released the display without faults, polling or
+fallback. This verifies monitored Home startup and same-boot reopen on
+this Air7,1. All 210 previous workspace files were unchanged. Offline
+inspection found 321 files, 662 allocated clusters and no errors.
+Ubuntu is the default and no one-shot request remains.

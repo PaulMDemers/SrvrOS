@@ -10,11 +10,24 @@ def run(mode):
  p=subprocess.run([str(EXE),'--wake-engine-'+mode],capture_output=True,text=True,timeout=15)
  if p.returncode:raise AssertionError((mode,p.stdout[-2500:],p.stderr))
  return p.stdout
+class Air71GPUHoldTests(unittest.TestCase):
+ def test_air71_gpu_hold(self):
+  from test_intel_held_reset_receipts import check_air71_held
+  check_air71_held(self,EXE,interval=True,rehold=True,joint=True,gpu_hold=True)
+
 class AdapterTests(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   cls.text=run('report')
   cls.metrics={k:int(v) for k,v in re.findall(r'(reads|attempts|stores|admissions|polls|live_checks)=(\d+)',cls.text.split('gpu-fixture:')[1])}
+ def test_summary_attention(self):
+  from hardware_desktop import needs_attention
+  line=next(l for l in self.text.splitlines() if l.startswith('intel-gpu-hold-summary:'))
+  self.assertFalse(needs_attention(line))
+  for field in ('restored=1','returned=1','complete=1','uncertain=0','borrow_fault=0','writes=2','v=1'):
+   with self.subTest(field=field):
+    self.assertTrue(needs_attention(line.replace(field,field[:-1]+('1' if field.endswith('0') else '0'))))
+  self.assertTrue(needs_attention(line+' duplicate=1'))
  def test_actual_operation_and_source(self):
   with self.assertRaises(ValueError):native_gpu_hold_result(self.text)
   for mode,text in [('report',self.text),('gpu-pending',run('gpu-pending'))]:

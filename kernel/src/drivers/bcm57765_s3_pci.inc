@@ -21,7 +21,7 @@ static struct {
     } ports[2];
     const struct pci_device *ethernet, *sdxc, *wifi, *active;
     uint32_t bars[4];
-    uint16_t command;
+    uint16_t command, sdxc_command;
     unsigned bar_count;
 } wired_s3_pci;
 
@@ -36,6 +36,7 @@ static bool wired_s3_port_link(const struct pci_device *p) {
 }
 
 static bool network_s3_pci_save(const struct pci_device *active) {
+    wired_s3_pci.sdxc_command = 0;
     wired_s3_pci.ports[0].pci = wired_s3_pci.ports[1].pci = NULL;
     wired_s3_pci.ethernet = wired_s3_pci.sdxc = wired_s3_pci.wifi = wired_s3_pci.active = NULL;
     for (uint64_t i = 0; i < pci_device_count(); i++) {
@@ -106,6 +107,18 @@ static bool wired_s3_fence_endpoint(const struct pci_device *p, uint32_t id, uin
     return status != UINT16_MAX && !(status & PCI_EXP_PENDING);
 }
 
+/* Only the desktop with an admitted, idle PIO reader requests this.
+ * Its BAR shares the Ethernet bridge. Keep DMA disabled throughout. */
+bool pro81_network_s3_include_sdxc(void) {
+    const struct pci_device *slot = wired_s3_pci.sdxc;
+    if (!wired_s3_pci.active || !slot || slot->bar[0] != 0xa042000c || slot->bar[1] ||
+        pci_read_config32(slot, 0x10) != slot->bar[0] || pci_read_config32(slot, 0x14)) return false;
+    uint16_t command = pci_read_config16(slot, PCI_COMMAND);
+    if ((command & S3_PCI_FORWARDING) != PCI_MEMORY) return false;
+    wired_s3_pci.sdxc_command = command;
+    return true;
+}
+
 static bool network_s3_pci_restore(const struct pci_device *active) {
     if (!active || active != wired_s3_pci.active) return false;
     struct wired_s3_port *ports = wired_s3_pci.ports;
@@ -130,6 +143,14 @@ static bool network_s3_pci_restore(const struct pci_device *active) {
                 pci_write_config32(active, reg, wired_s3_pci.bars[i]);
             bars = (pci_read_config32(active, reg) == wired_s3_pci.bars[i]) && bars;
         }
+    }
+    if (bars && wired_s3_pci.sdxc_command) {
+        const struct pci_device *slot = wired_s3_pci.sdxc;
+        uint32_t low = pci_read_config32(slot, 0x10);
+        bars = (low == 0xc || low == slot->bar[0]) && !pci_read_config32(slot, 0x14);
+        if (bars && low != slot->bar[0]) pci_write_config32(slot, 0x10, slot->bar[0]);
+        bars = bars && pci_read_config32(slot, 0x10) == slot->bar[0] &&
+            wired_s3_set_command(slot, wired_s3_pci.sdxc_command);
     }
     bool restored = bars && wired_s3_set_command(active, wired_s3_pci.command) &&
         wired_s3_set_command(ports[0].pci, ports[0].command) && wired_s3_set_command(ports[1].pci, ports[1].command);

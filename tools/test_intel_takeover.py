@@ -15,6 +15,51 @@ from test_intel_completion_audit import ADAPTER as COMPLETION_MODES
 ADAPTER_MODES+= [m for m in COMPLETION_MODES if m not in ADAPTER_MODES]
 def output(exe,*args):return subprocess.check_output([str(exe),*map(str,args)],text=True,timeout=10)
 class TakeoverTests(unittest.TestCase):
+    def test_air71_takeover(self):
+        from intel_gt_wake import wake_result
+        import os
+        cache=subprocess.check_output([str(ROOT/'build/tests/intel-cache-probe'),'fresh-uc'],text=True)
+        handoff=subprocess.check_output([str(ROOT/'build/tests/intel-handoff-probe'),'0'],text=True)
+        claim='intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'
+        checkpoint='intel-wake: preflight checkpoint saved\n'
+        loader='bootloader: Limine 11.4.1\n'
+        from hardware_boot import limine_config
+        from intel_display_capture import air71_trial_result
+        profile='ram-usb-v1-intel-takeover-laptop-probe-6ada85bb-auto-return'
+        command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+        args=[str(ROOT/'build/tests/intel-takeover-adapter'),'--air71-backing',command]
+        for flag in ('TEST_NO_HANDOFF','TEST_BAD_NVS'):
+            refused=subprocess.check_output(args,env={**os.environ,flag:'1'},text=True)
+            self.assertEqual(wake_result(refused)['summary']['attempts'],0)
+        prefix=loader+cache+claim+handoff
+        text=prefix+subprocess.check_output(args,text=True)
+        pre=text.partition(checkpoint)[0]+'workspace-log: snapshot=session-a.log\n'
+        def collect(log,checkpoint=pre):
+            data={'boot.log':('cmdline: '+command).encode(),'session-a.log':checkpoint.encode(),
+                  'exit.log':(log+'laptop-capture: completed=yes\n').encode()}
+            return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True,gt=True,firmware=True,wake=True,engines=True,completion_audit=True,takeover=True)
+        proof=collect(text)
+        self.assertEqual(proof['wake']['summary']['retired'],10)
+        self.assertEqual(proof['completion']['summary']['reads'],92)
+        self.assertFalse(proof['completion']['reader_retirement'])
+        self.assertTrue(proof['observation_complete'] and proof['wake']['native_wake_complete'])
+        self.assertFalse(proof['wake']['hardware_ownership'] or proof['wake']['physical_tearfree'])
+        self.assertTrue(proof['takeover']['quiescent_observed'])
+        enabled=prefix+subprocess.check_output(args,env={**os.environ,'TEST_AIR71_ENABLED':'1'},text=True)
+        busy=collect(enabled)
+        self.assertTrue(busy['observation_complete'])
+        self.assertEqual(busy['completion']['summary']['enabled'],16)
+        self.assertFalse(busy['takeover']['quiescent_observed'] or busy['takeover']['reset_admitted'])
+        self.assertEqual(busy['wake']['summary']['engine_reads'],104)
+        self.assertEqual(busy['takeover']['summary']['reset_writes'],0)
+        with self.assertRaises(ValueError):collect(text.replace('intel-takeover-summary:', 'missing:'))
+        with self.assertRaises(ValueError):collect(text,'')
+        with self.assertRaises(ValueError):
+            air71_trial_result({},'0123456789abcdef','6ada85bb',completion_audit=True,
+                               takeover=True,bcs_reset=True,engines=True)
+        for bad in (text.replace('intel-completion-summary:', 'missing:'),text.replace('engine_writes=0','engine_writes=1'),text.replace('intel-wake-summary: v=13','intel-wake-summary: v=1'),text.replace('srvros.intel-firmware=read-only ',''),text.replace(checkpoint,'')):
+            with self.assertRaises(ValueError):collect(bad)
+
     def test_core_faults(self):
         for mode in MODES:
             with self.subTest(mode=mode):self.assertIn('PASS',output(CORE,mode))

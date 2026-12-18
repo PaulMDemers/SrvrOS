@@ -30,6 +30,16 @@ static const struct pci_identity air[] = {
 
 _Static_assert(sizeof air / sizeof air[0] == INTEL_AIR7_2_PCI_FUNCTIONS, "complete Air inventory");
 
+bool intel_peer_pci_air71_matches(unsigned index, const struct intel_peer_pci_function *f)
+{
+    if (!f || index >= INTEL_AIR7_2_PCI_FUNCTIONS) return false;
+    /* The Air7,1 has Apple storage at 04:00.0. The write-capable hold
+     * continues to require the original Air7,2 table without exceptions. */
+    uint32_t id = index == 18 ? 0x2001106b : air[index].id;
+    return f->identity == id && f->requester == air[index].requester &&
+        (f->header & 0x7f) == air[index].header && f->command != UINT16_MAX;
+}
+
 static bool guard(struct intel_peer_pci_hold *hold)
 {
     if (!hold->io.guard(hold->io.context, hold)) return false;
@@ -44,13 +54,19 @@ static bool guard(struct intel_peer_pci_hold *hold)
     return true;
 }
 
-static bool sample(struct intel_peer_pci_hold *hold, unsigned index, struct intel_peer_pci_function *current)
+static bool sample_profile(struct intel_peer_pci_hold *hold, unsigned index, struct intel_peer_pci_function *current, bool air71)
 {
     hold->index = index;
     *current = (struct intel_peer_pci_function){.command = UINT16_MAX};
-    return guard(hold) && hold->io.read(hold->io.context, index, current) &&
-        current->identity == air[index].id && current->requester == air[index].requester &&
+    if (!guard(hold) || !hold->io.read(hold->io.context, index, current)) return false;
+    if (air71) return intel_peer_pci_air71_matches(index, current);
+    return current->identity == air[index].id && current->requester == air[index].requester &&
         (current->header & 0x7fu) == air[index].header && current->command != UINT16_MAX;
+}
+
+static bool sample(struct intel_peer_pci_hold *hold, unsigned index, struct intel_peer_pci_function *current)
+{
+    return sample_profile(hold, index, current, false);
 }
 
 static bool command_is(struct intel_peer_pci_hold *hold, unsigned index, uint16_t command)
@@ -83,7 +99,7 @@ static bool snapshot(struct intel_peer_pci_hold *hold)
     return true;
 }
 
-bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_pci_io io,
+static bool observe(bool air71, struct intel_peer_pci_hold *hold, struct intel_peer_pci_io io,
                            unsigned count, uint64_t deadline, uint32_t *bus_masters,
                            struct intel_peer_pci_function *inventory)
 {
@@ -93,7 +109,20 @@ bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_
         return false;
     *hold = (struct intel_peer_pci_hold){.self = hold, .io = io, .deadline = deadline,
         .state = INTEL_PEER_PCI_TRANSITION};
-    const bool stable = snapshot(hold) && verify_all(hold, false);
+    bool stable = true;
+    for (unsigned pass = 0; pass < 2 && stable; ++pass) {
+        for (unsigned i = 0; i < count; ++i) {
+            struct intel_peer_pci_function current;
+            struct intel_peer_pci_function *first = &hold->original[i];
+            if (!sample_profile(hold, i, &current, air71) ||
+                (pass && (current.command != first->command || current.header != first->header))) {
+                stable = false;
+                break;
+            }
+            if (!pass) *first = current;
+        }
+    }
+    stable = stable && guard(hold) && hold->last > hold->begin;
     if (stable) {
         *bus_masters = 0;
         for (unsigned index = 0; index < count; ++index) {
@@ -104,6 +133,20 @@ bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_
     }
     *hold = (struct intel_peer_pci_hold){0};
     return stable;
+}
+
+bool intel_peer_pci_observe(struct intel_peer_pci_hold *hold, struct intel_peer_pci_io io,
+                           unsigned count, uint64_t deadline, uint32_t *bus_masters,
+                           struct intel_peer_pci_function *inventory)
+{
+    return observe(false, hold, io, count, deadline, bus_masters, inventory);
+}
+
+bool intel_peer_pci_observe_air71(struct intel_peer_pci_hold *hold, struct intel_peer_pci_io io,
+                           unsigned count, uint64_t deadline, uint32_t *bus_masters,
+                           struct intel_peer_pci_function *inventory)
+{
+    return observe(true, hold, io, count, deadline, bus_masters, inventory);
 }
 
 static bool write_command(struct intel_peer_pci_hold *hold, unsigned index, uint16_t before,

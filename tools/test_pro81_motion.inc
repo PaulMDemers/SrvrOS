@@ -149,6 +149,10 @@ static void power_client(void) {
         linear[1280+cycle] = cycle+1;
         display_present_damage(cycle, 1, 1, 1);
         assert(display_present_frame(81));
+        if (scenario == S3_WAKE) {
+            assert(backlight_percent(0) == 50 + (int)cycle);
+            assert(backlight_percent(51 + cycle) == 51 + (int)cycle);
+        }
         if (cycle == 2) break;
 
         parked = true;
@@ -167,6 +171,7 @@ static void power_client(void) {
             return;
         }
         assert(pro81_display_suspend(81));
+        assert(backlight_percent(25) == -1);
         assert(maps == unmaps && !regs[LIVE/4] && !regs[0xa18c/4] && bound == cleared);
         assert(!display_access_allowed() && !releases && !freed && !display_present_active());
         assert(!pro81_display_suspend(81) && !pro81_display_resume(82, true));
@@ -201,7 +206,7 @@ static void power_client(void) {
     }
     assert(display_present_end(81) && pro81_display_session_restored(1));
     assert(display_access_allowed() && !regs[0xa18c/4] && !regs[LIVE/4]);
-    assert(!staged && sessions == 1 && releases == 1 && !freed && maps-unmaps == 538);
+    assert(!staged && sessions == 1 && releases == 1 && !freed && maps-unmaps == (scenario == S3_WAKE ? 540u : 538u));
     assert(arms == 9 && invalidations == 8 && bound == 9216 && bound == cleared);
 }
 #endif

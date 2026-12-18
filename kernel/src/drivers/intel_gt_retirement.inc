@@ -1,4 +1,4 @@
-/* Air7,2. Observe the firmware paths and requester inventory under the
+/* Broadwell Air. Observe the firmware paths and requester inventory under the
  * original device owner. No writes to SMI control/status or OpRegion. */
 #include <srvros/intel_peer_pci_hold.h>
 #include <srvros/intel_peer_dma_tables.h>
@@ -20,7 +20,13 @@ static struct {
 static bool seed_me_decode(void)
 {
     static const unsigned offsets[]={0x70,0x78,0x90,0x98};
+#ifdef SRVROS_AIR71_SCANOUT
+    /* 4 GiB Air7,1. Locked remap covers 0x100000000 through 0x16effffff.
+     * The ME segment below 4 GiB is outside the low memory reservations. */
+    static const uint64_t expected[]={0xff000000ull,0x7fff000c00ull,0x100000001ull,0x16ef00001ull};
+#else
     static const uint64_t expected[]={0x1ff000000ull,0x7fff000c00ull,0x1ff000001ull,0x26ef00001ull};
+#endif
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
     const struct pci_device *host=pci_device_at(0);
     if (!host || host->bus || host->device || host->function ||
@@ -160,7 +166,7 @@ static bool gt_inventory_sample(unsigned phase)
     expected&=0xffffu;
 #endif
     gt_retirement.sampling=true;
-    if (!intel_peer_pci_observe(&gt_retirement.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
+    if (!gt_observe_peers(&gt_retirement.pci,io,INTEL_AIR7_2_PCI_FUNCTIONS,
             gt_bootstrap_native.last+BDW_BOOT_PHASE_US,&masters,phase ? NULL : gt_retirement.baseline) ||
         (phase && masters!=expected) || !bootstrap_smi_check(BOOT_SMI_ENGINE) ||
         !bootstrap_guard() || !gt_peer_owner()) return false;

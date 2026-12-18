@@ -7,6 +7,13 @@ This supplies original values for a future one-page mapping/restore experiment;
 it grants no owned slot, private GPU mapping, engine exclusion or writer.
 An absent, scratch or stable PTE is not evidence that a slot is available.
 
+The [Air7,1 trial](machines/macbookair7-1.md#native-dma-observation-and-aperture-scope)
+uses the same read-only recipe with an independent backing check. Its X
+fence ends at the same address but has pitch 5632. Each guard rechecks
+1,056 inherited PTEs and 32 fences. Only the combined cache and window
+command enables these checks on Air7,1. The reference results below apply
+to Air7,2.
+
 ## Geometry and access
 
 The pure geometry decoder follows the mobile Broadwell

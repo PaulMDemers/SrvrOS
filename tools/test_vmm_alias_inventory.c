@@ -50,11 +50,58 @@ static void readonly_register_cases(void){
  t[2][1]=0xc0000000|flags|128;assert(!check_readonly_registers());t[2][1]=0;
  assert(check_readonly_registers());test_cr3^=4096;assert(!check_readonly_registers());
 }
+/* Exercise the same selector layout in the general and Air7,1 walks. */
+static bool selector_check(unsigned index){
+ const struct vmm_alias_span q={va+index*4096ull,0xc0000000,1};
+ return alias_inventory_walk(root,&q,1,52,ram,2,&result,&detail,ALIAS_REGISTER,NULL);
+}
+static void selector_cases(void){
+ const uint64_t leaf=0xc0000000ull|VMM_PAGE_PRESENT|VMM_PAGE_WRITABLE|
+                     VMM_PAGE_CACHE_DISABLE|VMM_PAGE_NO_EXECUTE;
+ layout();
+ for(unsigned i=0;i<512;i++){
+  uint64_t saved=t[3][i];t[3][i]=leaf;
+  assert(selector_check(i) && result.tables==9 && result.entries==9*512 &&
+         result.leaves==3072 && result.pages[0]==1 && result.matches[0]==1);
+  t[3][i]^=VMM_PAGE_USER;
+  assert(!selector_check(i) && detail.reason==VMM_ALIAS_FOREIGN);
+  t[3][i]=saved;
+ }
+ t[3][0]=leaf;t[8][511]=leaf;
+ assert(!selector_check(0) && detail.reason==VMM_ALIAS_FOREIGN);
+ t[8][511]=(1ull<<52)|3;
+ assert(!selector_check(0) && detail.reason==VMM_ALIAS_RESERVED);
+ t[8][511]=1ull<<52;
+ assert(selector_check(0) && result.leaves==3071 && result.entries==9*512);
+ t[2][5]=0xc0000083;
+ assert(!selector_check(0) && detail.reason==VMM_ALIAS_FOREIGN);
+ layout();assert(!selector_check(0) && detail.reason==VMM_ALIAS_COVERAGE);
+}
 #ifndef SRVROS_VMM_ALIAS_FIXTURE_MAIN
 #define SRVROS_VMM_ALIAS_FIXTURE_MAIN main
 #endif
 int SRVROS_VMM_ALIAS_FIXTURE_MAIN(void){
  for(unsigned i=0;i<260;i++){t[i]=aligned_alloc(4096,4096);assert(t[i]);}
+ selector_cases();
+ /* A reserved 32-page image straddling two leaf tables. Exercise every
+  * missing page and every duplicate, including a late malformed leaf. */
+ layout();
+ const struct vmm_alias_span image={va+500*4096,pa+500*4096,32};
+ assert(alias_inventory_walk(root,&image,1,52,ram+1,1,&result,&detail,ALIAS_RESERVED,NULL));
+ assert(result.entries==9*512 && result.leaves==3072 && result.pages[0]==32 && result.matches[0]==32);
+ for(unsigned i=500;i<532;i++){
+  uint64_t *pte=&t[3+i/512][i%512],saved=*pte;
+  *pte=0;
+  assert(!vmm_diagnostic_unique_reserved_alias(root,&image,52,ram+1,1));
+  *pte=saved;t[8][511]=saved;
+  assert(!vmm_diagnostic_unique_reserved_alias(root,&image,52,ram+1,1));
+  t[8][511]=0;
+ }
+ t[8][511]=(1ull<<52)|3;
+ assert(!alias_inventory_walk(root,&image,1,52,ram+1,1,&result,&detail,ALIAS_RESERVED,NULL));
+ assert(detail.reason==VMM_ALIAS_RESERVED);
+ t[2][5]=pa|0x83;
+ assert(!vmm_diagnostic_unique_reserved_alias(root,&image,52,ram+1,1));
  readonly_register_cases();
  layout();
  const struct vmm_alias_span nvs={va,pa,32};

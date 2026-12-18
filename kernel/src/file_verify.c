@@ -1,7 +1,7 @@
+#include <srvros/filesystem.h>
 #include <srvros/file_verify_kernel.h>
 #include <srvros/syscall_numbers.h>
 #include <srvros/vfs.h>
-#include <srvros/exfat_stream.h>
 
 static bool matches(const struct vfs_node *node,const struct srv_file_verify_request *q) {
     return node && node->type==VFS_NODE_FILE && node->metadata.inode==q->expected_inode &&
@@ -11,7 +11,7 @@ int64_t file_verify(const char *path,const struct srv_file_verify_request *q,
     file_verify_copy_fn copy,void *context) {
     if(!path || !q || !copy || q->abi_version!=SRV_ABI_VERSION || q->struct_size!=sizeof(*q) ||
        q->reserved || !q->expected_inode || q->length>SRV_FILE_VERIFY_MAX || (q->length && !q->data))return SRV_ERR_INVAL;
-    if(exfat_stream_busy(path,false))return SRV_ERR_BUSY;
+    if(fs_stream_busy(path,false))return SRV_ERR_BUSY;
     const struct vfs_node *node=vfs_lookup(path);
     if(!node)return SRV_ERR_NOENT;
     if(!matches(node,q))return SRV_ERR_AGAIN;

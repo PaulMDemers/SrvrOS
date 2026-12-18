@@ -115,7 +115,7 @@ def compile_driver(out, name, exfat, limine, flags=()):
               '-idirafter',str(ROOT/'userspace/lib/include'),'-I',str(ROOT/'shared/include'),
               '-I',str(ROOT/'kernel/include'),'-I',str(ROOT/'kernel/src/fs'),'-I',str(limine.resolve())]
     sources=[ROOT/'tools/test_contiguous_append_driver.c',ROOT/'tools/test_contiguous_append_process.c',
-             exfat,ROOT/'kernel/src/vfs.c',ROOT/'kernel/src/vfs_namespace.c',ROOT/'kernel/src/autotest_storage.c']
+             exfat,ROOT/'kernel/src/fs/filesystem.c', ROOT/'kernel/src/fs/registry.c', ROOT/'kernel/src/fs/fat.c', ROOT/'kernel/src/fs/ext2.c', ROOT/'kernel/src/vfs.c',ROOT/'kernel/src/vfs_namespace.c',ROOT/'kernel/src/autotest_storage.c']
     command+=list(flags)+list(map(str,sources))+['-Wl,-dead_strip' if platform.system()=='Darwin' else '-Wl,--gc-sections','-o',str(executable)]
     subprocess.run(command,check=True,cwd=ROOT)
     return executable,command

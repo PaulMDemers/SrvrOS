@@ -109,7 +109,12 @@ def native_cache_result(text):
         raise ValueError('cache native prerequisites missing')
     id=display['rows']['identity'][-1]
     fences=backing['rows']['fence']
-    if len(fences)!=32 or fences[0]['raw']!=0x021ff02f00000001 or any(f['raw'] for f in fences[1:]):raise ValueError('cache full fence mismatch')
+    expected_fence=0x021ff02f00000001
+    if 'air71_layout' in display:
+        from intel_display_backing import verify_air71_backing
+        verify_air71_backing(text,backing,'srvros.intel-window=read-only')
+        expected_fence=0x021ff02b00000001
+    if len(fences)!=32 or fences[0]['raw']!=expected_fence or any(f['raw'] for f in fences[1:]):raise ValueError('cache full fence mismatch')
     expected=[(id['bar0']&~15)+0x101000,(id['bar0']&~15)+0x811000,(id['bar2']&~15)+0x2200000]
     if any(p['physical']!=expected[p['page']] for p in result['rows']['page']):raise ValueError('cache proposed page identity')
     if any(s['signature']!=0x306d4 or s['bits']!=39 for s in result['rows']['sample']):raise ValueError('cache native CPU identity')

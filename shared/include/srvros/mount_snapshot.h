@@ -6,9 +6,17 @@
 
 #define SRV_MOUNT_SNAPSHOT_VERSION 1u
 /* Base VFS, four mounted volumes, and four installed-root projections. */
-#define SRV_MOUNT_SNAPSHOT_MAX 9u
+#define SRV_MOUNT_VOLUME_MAX 4u
+#define SRV_MOUNT_SNAPSHOT_MAX (1u + SRV_MOUNT_VOLUME_MAX + 4u)
 #define SRV_MOUNT_VFS 1u
 #define SRV_MOUNT_EXFAT 2u
+#define SRV_MOUNT_FAT12 3u
+#define SRV_MOUNT_FAT16 4u
+#define SRV_MOUNT_FAT32 5u
+#define SRV_MOUNT_EXT2 6u
+#define SRV_MOUNT_EXT3 7u
+#define SRV_MOUNT_EXT4 8u
+#define SRV_MOUNT_ISO9660 9u
 #define SRV_MOUNT_READONLY 1u
 #define SRV_MOUNT_PROJECTION 2u
 

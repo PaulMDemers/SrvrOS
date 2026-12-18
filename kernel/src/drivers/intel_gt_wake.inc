@@ -857,6 +857,16 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
     f.recipe=cmd && !cmd->revision && intel_gt_boot_recipe(cmd->cmdline);
 #endif
     f.prerequisites=gt_saved_complete && fw_saved_complete;
+    if(result.after.subsystem==0x011a106b) {
+#if defined(SRVROS_AIR71_WAKE) || defined(SRVROS_AIR71_ENGINES) || defined(SRVROS_AIR71_BLITTER) || defined(SRVROS_AIR71_SHUTDOWN) || defined(SRVROS_AIR71_COMPLETION) || defined(SRVROS_AIR71_RESET_READY) || defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_TAKEOVER) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_REQUESTER) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT) || defined(SRVROS_AIR71_EFI_WAKE) || defined(SRVROS_AIR71_RING_ENTRY)
+        /* Each diagnostic image requires its own exact Air7,1 command.
+         * The live checks below must still pass under CPU exclusion. */
+        f.prerequisites=f.prerequisites && air71_wake_recipe() &&
+            intel_handoff_probe_complete() && air71_fw_ready() && wake_fw_quiet(&fw_saved);
+#else
+        f.prerequisites=false;
+#endif
+    }
 #ifdef SRVROS_INTEL_GT_FLUSH
     f.prerequisites=f.prerequisites && air_boot.oem_revision>=6 &&
         air_boot_display(result.mmio_base,window_result.aperture_base);
@@ -963,6 +973,8 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
         if(f.excluded)before=intel_window_handoff_revalidate(&snapshot);
 #ifdef SRVROS_INTEL_GT_PRESENT
         if(before)before=progress_start(&a);
+#elif defined(AIR71_PANEL_CHECK)
+        if(before && result.after.subsystem==0x011a106b)before=progress_start(&a);
 #endif
         f.profile=before;
         if(before && fw_endpoint(&a.fw,&a.fw.endpoint)) {
@@ -970,6 +982,10 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
             if(!a.fw.uncertain)(void)intel_gt_preflight(&fresh_gt,&(struct intel_gt_preflight_io){&a.fw.gt,gt_guard,gt_endpoint,gt_map,gt_read,gt_unmap,now});
             f.firmware_quiet=wake_fw_quiet(&fresh_fw);
             f.requesters_quiet=fresh_gt.status==GTP_OBSERVED && !(fresh_gt.sample[0].requests&0xffffu) && !fresh_gt.sample[0].ack && !(fresh_gt.sample[1].requests&0xffffu) && !fresh_gt.sample[1].ack;
+            if(result.after.subsystem==0x011a106b)
+                f.requesters_quiet=f.requesters_quiet && fresh_gt.endpoint.asls==gt_saved.endpoint.asls &&
+                    fresh_gt.endpoint.swsci==gt_saved.endpoint.swsci &&
+                    fresh_gt.sample[0].requests==0x10000 && fresh_gt.sample[1].requests==0x10000;
             grants=intel_gt_boot_grants(&f);
             bool mapped=grants!=0;
             for(unsigned i=0;mapped && i<WAKE_MAPS;i++)mapped=wake_map(&a,i);
@@ -1028,7 +1044,15 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
                 if(takeover.borrow.active)a.uncertain=true;
 #ifdef SRVROS_INTEL_REQUESTER_AUDIT
-                if(takeover.complete)(void)intel_pci_requester_observe(&requester,&owner,&takeover,(struct intel_pci_requester_io){&a,engine_guard,requester_sample,now});
+                if(takeover.complete) {
+                    struct intel_pci_requester_io io={&a,engine_guard,requester_sample,now};
+#ifdef SRVROS_AIR71_REQUESTER
+                    if(result.air71_recipe==AIR71_REQUESTER)
+                        (void)intel_pci_requester_air71_observe(&requester,&owner,&takeover,io);
+                    else
+#endif
+                        (void)intel_pci_requester_observe(&requester,&owner,&takeover,io);
+                }
                 if(requester.borrow.active || (requester.reason&IPR_PARENT))a.uncertain=true;
 #endif
 #ifdef SRVROS_INTEL_ENGINE_PREPARE
@@ -1059,6 +1083,15 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #else
                 bool entry_disabled=engines.enabled==0;
                 bool initial=engines.complete && engines.stable && (engines.enabled==16 || entry_disabled) && !engines.pending;
+#ifdef SRVROS_AIR71_BLITTER
+                /* Bind the live census to the idle endpoint before allowing
+                 * the BCS core to perform its own fresh mode and idle checks. */
+                if(initial && result.air71_recipe==AIR71_BLITTER) {
+                    const uint32_t *ring=engines.words[1][4];
+                    initial=!ring[0] && !ring[1] && ring[2]==(entry_disabled?0:0x03eef000) &&
+                        ring[3]==(entry_disabled?0:0xf001) && ring[4]==1 && !ring[5];
+                }
+#endif
                 if(checked && initial && reader_pass(&a,&owner,&readers,0)) {
                     /* Separate explicitly compiled/recipe-gated BCS submission
                      * handoff policy; quiet fields alone are not authority. */

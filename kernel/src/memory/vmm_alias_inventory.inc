@@ -79,7 +79,34 @@ static bool alias_inventory_walk(uint64_t root,const struct vmm_alias_span *span
  for(;;) {
   struct alias_frame *f=&stack[depth];unsigned level=depth+1;
   if(f->index==512){if(!depth)break;--depth;continue;}
-  unsigned index=f->index++;uint64_t entry=f->table[index];++result.entries;
+  unsigned index;
+  uint64_t entry;
+#ifdef SRVROS_AIR71_SCANOUT
+  /* The selector and the reserved render image each occupy one span.
+   * At level 4 the leaf and span boundaries are 4K aligned. Unsigned
+   * subtraction rejects pages below the validated span as well as those
+   * beyond it. Preserve read order, reserved-bit checks and all counts.
+   * Every possible hit still enters the general validation path. */
+  if(level==4 && count==1 && ((target==ALIAS_REGISTER && expected[0].pages==1) ||
+                             (target==ALIAS_RESERVED && expected[0].pages==32))) {
+   const uint64_t bytes=(uint64_t)expected[0].pages*4096;
+   const uint64_t invalid=~(allowed|4095ull|(nx ? VMM_PAGE_NO_EXECUTE : 0));
+   do {
+    index=f->index++;
+    entry=f->table[index];
+    ++result.entries;
+    if(!(entry&VMM_PAGE_PRESENT))continue;
+    if(entry&invalid)return alias_inventory_fail(d,VMM_ALIAS_RESERVED,level);
+    if((entry&PAGE_MASK)-expected[0].physical<bytes)goto validate_entry;
+    ++result.leaves;
+   } while(f->index<512);
+   continue;
+  }
+#endif
+  index=f->index++;entry=f->table[index];++result.entries;
+#ifdef SRVROS_AIR71_SCANOUT
+validate_entry:
+#endif
   if(!(entry&VMM_PAGE_PRESENT))continue;
   if((!nx && (entry&VMM_PAGE_NO_EXECUTE)) || (entry&~(allowed|4095ull|VMM_PAGE_NO_EXECUTE)))return alias_inventory_fail(d,VMM_ALIAS_RESERVED,level);
   uint64_t prefix=f->prefix|((uint64_t)index<<(39-9*depth));

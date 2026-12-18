@@ -1,3 +1,4 @@
+#include <srvros/filesystem.h>
 #include <srvros/sync_timing.h>
 #include <srvros/commit_wait_timing.h>
 /* Ordinary scheduled worker: filesystem work uses the storage service gate. */
@@ -26,12 +27,15 @@ static uint64_t snapshot_limit=BOOTLOG_DEFAULT_CAPACITY;
 static uint64_t wifi_replug_saved_prefix;
 static bool enabled,started,busy,healthy;
 static unsigned checkpoint;
+static bool log_pro121_idle,pro121_capture_owned;
 static bool retain_checkpoints,wifi_capture_parked,allow_extended_wrap;
 static bool ecam_saved,window_saved;
 static unsigned stolen_progress_saves;
 static uint64_t due;
 static bool (*defer_snapshot)(void);
 static uint64_t deferred_checks;
+static unsigned defer_retries;
+static bool timed_capture;
 static struct scheduler_wait_queue wake;
 static uint64_t lock(void) {
 #ifdef SRVROS_WORKSPACE_LOG_HOST_TEST
@@ -166,6 +170,16 @@ static void device_checkpoint(void) {
         console_printf("workspace-devices: power_state=%u flags=%u energy_shift=%u package_mw=%u active_mhz=%u nominal_mhz=%u package_uj=%u sample_us=%u interval_us=%u samples=%u rejected=%u energy=%u aperf=%u mperf=%u monotonic_us=%u\n",
             (uint64_t)power.state,(uint64_t)power.flags,(uint64_t)power.energy_shift,power.package_mw,power.active_mhz,(uint64_t)power.nominal_mhz,
             power.package_uj,power.sampled_us,power.interval_us,power.samples,power.rejected,power.raw.energy,power.raw.aperf,power.raw.mperf,sampled);
+        /* Carry cumulative counters across checkpoint intervals, using the
+         * same cached sample as RAPL. The first baseline has valid=0. */
+        const struct power_idle_snapshot *idle=&power.idle;
+        if(log_pro121_idle && power.state==POWER_ACTIVE && idle->supported==POWER_IDLE_BROADWELL_MASK) {
+            const uint64_t *t=idle->raw.ticks;
+            console_printf("workspace-idle: sample_us=%u valid=%u rejected=%u tsc_begin=%u tsc_end=%u "
+                "core_c3=%u core_c6=%u core_c7=%u pkg_c2=%u pkg_c3=%u pkg_c6=%u pkg_c7=%u\n",
+                idle->raw.us,(uint64_t)idle->valid,idle->rejected,idle->raw.tsc_begin,idle->raw.tsc_end,
+                t[0],t[1],t[2],t[3],t[4],t[5],t[6]);
+        }
     }
 }
 /* Report a completed operation before taking the NEXT snapshot. Its own save
@@ -370,7 +384,7 @@ static bool save_snapshot(const char *name,uint64_t saved_prefix,uint64_t *saved
     uint64_t written=prepared,verified=prepared;
     if(entered) {
         ok=workspace_active() && !process_has_open_vfs_prefix(path) &&
-            exfat_write_file(path,bytes,count);
+            fs_write_file(path,bytes,count);
         written=measured?timer_monotonic_us():0;
         const struct vfs_node *node=ok?vfs_lookup(path):NULL;
         const uint8_t *data=NULL;uint64_t length=0;
@@ -425,10 +439,20 @@ static void periodic_attempt(void) {
     /* On the Air the verified USB write can occupy the storage gate for
      * several refreshes. Coalesce while presenting, then save once after
      * motion subsides. No busy wait and no filesystem work on a retry. */
-    if (defer_snapshot && defer_snapshot() && start<=UINT64_MAX-10) {
+    /* Only a timed diagnostic needs a sample before its deadline. A normal
+     * desktop can keep one pending save across a drag of any duration. */
+    bool bounded=timed_capture;
+    if (defer_snapshot && (!bounded || defer_retries<40) &&
+        defer_snapshot() && start<=UINT64_MAX-10) {
+        if(bounded)defer_retries++;
         ++deferred_checks;
         due=start+10;
         return;
+    }
+    if(bounded) {
+        console_printf("workspace-present: retries=%u forced=%u\n",
+            (uint64_t)defer_retries,(uint64_t)(defer_retries==40));
+        defer_retries=0;
     }
     busy=true;
     healthy=periodic_save();
@@ -443,12 +467,14 @@ static void worker(void *arg) {
         periodic_attempt();
     }
 }
-static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void)) {
+static bool start_policy(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void),
+                         bool force_during_motion,bool pro121_idle) {
     if(enabled || busy || wifi_capture_parked || !workspace_active()) return false;
     if(limit>SRVROS_BOOTLOG_CAPACITY && !bootlog_extend_capture_to(limit)) {
         console_write("workspace-log: REFUSED extended capture prefix lost\n");
         return false;
     }
+    log_pro121_idle=pro121_idle;
     snapshot_limit=limit;
     allow_extended_wrap=rolling;
     wifi_replug_saved_prefix=0;
@@ -457,20 +483,20 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
     static const char parent[]="/work/srvros-work/Logs";
     /* Four log files plus room for reports/screenshots. Check before creating
      * a directory so a full node table cannot masquerade as a started session. */
-    if(!exfat_creation_capacity(parent,retain?64:32,8)) {
+    if(!fs_creation_capacity(parent,retain?64:32,8)) {
         directory[0]=0;healthy=false;
         end(flags);
         console_write("workspace-log: REFUSED insufficient file/directory slots; archive old logs in Ubuntu before testing\n");
         return false;
     }
-    bool ok=directory_exists(parent) || exfat_create_directory(parent);
+    bool ok=directory_exists(parent) || fs_create_directory(parent);
     uint64_t stamp=(uint64_t)timer_realtime_us();
     if((int64_t)stamp<0) stamp=timer_monotonic_us();
     unsigned at=copy(directory,parent);at+=copy(directory+at,"/session-");hex(directory+at,stamp,16);at+=16;directory[at++]='-';
     bool created=false;
     for(unsigned i=0;ok && i<256;i++) {
         hex(directory+at,i,2);
-        if(!vfs_lookup(directory)) { created=exfat_create_directory(directory);break; }
+        if(!vfs_lookup(directory)) { created=fs_create_directory(directory);break; }
     }
     end(flags);
     if(!ok || !created) { console_write("workspace-log: cannot create session directory\n");return false; }
@@ -482,14 +508,35 @@ static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(v
     if(!healthy) return false;
     if(!started) started=scheduler_spawn("workspace-log",worker,NULL);
     defer_snapshot=recent_frame;
-    deferred_checks=0;
+    timed_capture=force_during_motion;
+    deferred_checks=0;defer_retries=0;
     enabled=started;due=periodic_deadline(capture_start,timer_ticks());scheduler_wake_all(&wake);
     if(!started) console_write("workspace-log: worker unavailable; boot/exit snapshots only\n");
     return started;
 }
+static bool start(uint64_t limit,bool retain,bool rolling,bool (*recent_frame)(void)) {
+    return start_policy(limit,retain,rolling,recent_frame,false,false);
+}
+bool workspace_log_start_pro121_events(void) {
+    if(!start_policy(SRVROS_BOOTLOG_CAPACITY,false,false,NULL,false,true)) return false;
+    /* Only the admitted Broadwell power provider can own this audit.
+     * Refusal leaves desktop diagnostics running without a capture. */
+    struct power_snapshot power;
+    power_status(&power);
+    pro121_capture_owned=power.state==POWER_ACTIVE &&
+        power.idle.supported==POWER_IDLE_BROADWELL_MASK && power_capture_start();
+    console_printf("pro121-hlt: started=%u\n",(uint64_t)pro121_capture_owned);
+    return true;
+}
 bool workspace_log_start(void) { return start(SRVROS_BOOTLOG_CAPACITY,false,false,NULL); }
 bool workspace_log_start_capture(void) { return start(BOOTLOG_CAPTURE_CAPACITY,false,false,NULL); }
 bool workspace_log_start_large_capture(void) { return start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,NULL); }
+bool workspace_log_start_present_capture(bool (*recent_frame)(void)) {
+    return recent_frame && start_policy(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,false,recent_frame,true,false);
+}
+bool workspace_log_start_present_home(bool (*recent_frame)(void)) {
+    return recent_frame && start(BOOTLOG_LARGE_CAPTURE_CAPACITY,false,true,recent_frame);
+}
 bool workspace_log_start_full_capture(void) { return start(BOOTLOG_FULL_CAPTURE_CAPACITY,false,false,NULL); }
 /* Sound is untimed. Once the initial snapshot is durable, retain a tail
  * even past the larger buffer's capacity. */
@@ -511,6 +558,10 @@ bool workspace_log_quiesce(uint64_t timeout_ms) {
 bool workspace_log_stop(void) {
     enabled=false;scheduler_wake_all(&wake);
     while(busy) scheduler_wait(&wake,idle,NULL);
+    if(pro121_capture_owned) {
+        pro121_capture_owned=false;
+        power_capture_stop();
+    }
     if(!directory[0] || !workspace_active()) return false;
     if (defer_snapshot)
         console_printf("workspace-home: deferred_checks=%u periodic_attempts=%u\n",
@@ -548,7 +599,7 @@ bool workspace_log_window_snapshot(void){
 static bool save_small_diagnostic(const char *name,const char *data,uint64_t length,uint64_t flags) {
  unsigned at=copy(path,directory);path[at++]='/';copy(path+at,name);
  bool ok=!process_has_open_vfs_prefix(path) &&
-   exfat_write_file(path,(const uint8_t *)data,length);
+   fs_write_file(path,(const uint8_t *)data,length);
  const struct vfs_node *node=ok?vfs_lookup(path):NULL;
  const uint8_t *actual=NULL;uint64_t bytes=0;
  ok=ok && node && vfs_read_all(node,&actual,&bytes) && bytes==length;
@@ -609,7 +660,7 @@ static uint8_t wait_payload[32768];
 static bool wait_write(const char *file) {
     uint64_t flags;if(!begin(&flags))return false;
     bool ok=!process_has_open_vfs_prefix(file) &&
-        exfat_write_file(file,wait_payload,sizeof(wait_payload));
+        fs_write_file(file,wait_payload,sizeof(wait_payload));
     const struct vfs_node *node=ok?vfs_lookup(file):NULL;
     const uint8_t *data=NULL;uint64_t length=0;
     ok=ok && node && vfs_read_all(node,&data,&length) && length==sizeof(wait_payload);

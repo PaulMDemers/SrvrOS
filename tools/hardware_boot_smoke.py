@@ -212,6 +212,19 @@ def wait_for(log, predicate, process, seconds):
     raise RuntimeError(f"Timed out; see {log}")
 
 
+def settings_closed(text):
+    if "exited role=settings failure=0" in text:
+        return True
+    # The compositor can print its retirement message mid-write. Require
+    # the same process to exit successfully before accepting that case.
+    for match in re.finditer(r"deskd: retired pid=(\d+)\n", text):
+        pid = match[1]
+        if (f"deskd: child-exit pid={pid} status=0 " in text[match.end():] and
+                "exited role=settings failure=0" in text[:match.start()] + text[match.end():]):
+            return True
+    return False
+
+
 def workspace_preferences(ui, serial, process, logs, restored=False, expanded=False):
     """Use Settings beside the initial Help window; exercise the real USB writer."""
     def shortcut(keys):
@@ -227,7 +240,7 @@ def workspace_preferences(ui, serial, process, logs, restored=False, expanded=Fa
     def click(x,y):
         ui.mouse(x-pointer[0],y-pointer[1]);pointer[:]=[x,y]
         ui.mouse(0,0,1);ui.mouse(0,0,0)
-    if "desktools: settings pages=4" in serial.read_text(errors="replace"):
+    if "settings pages=4" in serial.read_text(errors="replace"):
         click(535,164)  # Devices tab.
         if not restored:
             click(545,252)
@@ -246,7 +259,27 @@ def workspace_preferences(ui, serial, process, logs, restored=False, expanded=Fa
     shortcut("ctrl-w")
     # Independent process logs can split the prefix ("desktools:"), while the
     # exit payload still identifies the exact role and successful result.
-    wait_for(serial, lambda s: "exited role=settings failure=0" in s[before:], process, 30)
+    wait_for(serial, lambda s: settings_closed(s[before:]), process, 30)
+
+
+def workspace_preferences_bytes(header, acceleration):
+    versions = {f"srvros-desktop-v{v}".encode(): v for v in (2, 3, 4, 8)}
+    if header not in versions:
+        raise ValueError("Unsupported desktop preferences version")
+    version = versions[header]
+    expected = header + (
+        "\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\n"
+        f"wallpaper=0\npointer_speed=5\npointer_acceleration={acceleration}\n"
+    ).encode()
+    if version >= 3:
+        expected += b"disable_while_typing=0\n"
+    if version >= 4:
+        expected += b"tap_to_click=1\ntwo_finger_tap=1\n"
+    if version == 8:
+        expected += (b"theme_accent=0\nglass_level=1\ntheme_style=0\n"
+                     b"display_scale=1\ndisplay_width=0\ndisplay_height=0\n"
+                     b"cursor_icon=0\ncursor_scale=100\n")
+    return expected
 
 
 def verify_workspace(stick, volume, acceleration):
@@ -255,13 +288,8 @@ def verify_workspace(stick, volume, acceleration):
         stream.seek(2048*512);saved=stream.read(128*1024*1024)
     volume.write_bytes(saved);check_clean_image(volume)
     fixture=ExfatFixture(saved)
-    expected=("srvros-desktop-v2\ntext_size=16\nutc_offset_minutes=0\nclock_flags=3\n"
-              f"wallpaper=0\npointer_speed=5\npointer_acceleration={acceleration}\n").encode()
     actual=fixture.read("srvros-work/desktop.conf")
-    if actual.startswith((b"srvros-desktop-v3\n",b"srvros-desktop-v4\n")):
-        expected=expected.replace(b"srvros-desktop-v2",b"srvros-desktop-v3")+b"disable_while_typing=0\n"
-    if actual.startswith(b"srvros-desktop-v4\n"):
-        expected=expected.replace(b"srvros-desktop-v3",b"srvros-desktop-v4")+b"tap_to_click=1\ntwo_finger_tap=1\n"
+    expected=workspace_preferences_bytes(actual.split(b"\n", 1)[0], acceleration)
     assert actual==expected, (actual,expected)
     return fixture
 
@@ -339,6 +367,8 @@ def main():
     parser.add_argument("--keyboard-timeout", action="store_true", help="send no keys and verify the guided trial deadline")
     parser.add_argument("--keyboard-fail", action="store_true", help="inject wrong keys before correct keys in the guided typing rehearsal")
     parser.add_argument("--probe-check", action="store_true")
+    parser.add_argument("--air61-sustained-drag", action="store_true",
+                        help="Exercise Home logging across a long drag and idle period")
     parser.add_argument("--probe-missing-workspace", action="store_true")
     parser.add_argument("--probe-no-framebuffer", action="store_true",
                         help="Remove QEMU's display adapter and verify the Intel capture's serial and USB recovery path")
@@ -399,7 +429,10 @@ def main():
     if args.desktop_no_headroom and (not desktop or basic_desktop or desktop_auto_return or args.audio_check):
         parser.error("--desktop-no-headroom requires an ordinary desktop stage without audio checking")
     session_run="0123456789abcdef"
-    probe=boot.LAPTOP_PROBE_RE.fullmatch(manifest.get("config_version", ""))
+    air61_session = boot.AIR61_HOME_RE.fullmatch(manifest.get("config_version", ""))
+    if args.air61_sustained_drag and (not air61_session or args.probe_missing_workspace):
+        parser.error("--air61-sustained-drag requires Air6,1 Home with its workspace")
+    probe=air61_session or boot.LAPTOP_PROBE_RE.fullmatch(manifest.get("config_version", ""))
     if bool(probe) != args.probe_check or (args.probe_missing_workspace and not probe):
         parser.error("Automatic laptop probe stages require --probe-check")
     if args.audio_check and (not desktop or not (sound_trial or manifest["config_version"].startswith(("ram-usb-v21-", "ram-usb-v22-", "ram-usb-v58-", "ram-usb-v59-", "ram-usb-v31-", "ram-usb-v36-", "ram-usb-v37-", "ram-usb-v57-")))):
@@ -460,7 +493,7 @@ def main():
         assert not any(t in config for t in ("srvros.wifi-join5=1","srvros.wifi-eapol5=1","srvros.wifi-wpa5=1","srvros.wifi-data5=1","srvros.wifi-provider5=1","srvros.wifi-reuse5=1"))
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
-    hsw_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-")))
+    hsw_capture=bool(air61_session) or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
     ap_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
@@ -510,19 +543,19 @@ def main():
     storage_only_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-storage-only-","ram-usb-v2-storage-only-","ram-usb-v3-storage-only-")))
     storage_wait_capture=bool(probe and manifest["config_version"].startswith("ram-usb-v1-storage-wait-"))
     desktop_idle_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v25-","ram-usb-v26-")))
-    battery_preflight=bool(probe and manifest["config_version"].startswith("ram-usb-v60-"))
+    battery_preflight=bool(probe and manifest["config_version"].startswith(("ram-usb-v60-", "ram-usb-v1-air71-power-")))
     power_telemetry=bool(probe and manifest["config_version"].startswith(("ram-usb-v26-","ram-usb-v35-","ram-usb-v1-mwait-")))
     if args.probe_network and not (desktop_idle_capture and power_telemetry):
         parser.error("--probe-network requires the v26 desktop idle/power stage")
-    auto_return=manifest["config_version"].endswith("-auto-return")
+    auto_return=bool(air61_session) or manifest["config_version"].endswith("-auto-return")
     battery_home_work=bool(probe and manifest["config_version"].startswith("ram-usb-v69-"))
-    battery_home_transitions=bool(probe and manifest["config_version"].startswith(("ram-usb-v52-","ram-usb-v68-")))
-    battery_home_desktop=bool(probe and manifest["config_version"].startswith(("ram-usb-v51-","ram-usb-v67-")))
+    battery_home_transitions=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-home-ac-","ram-usb-v52-","ram-usb-v68-")))
+    battery_home_desktop=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-monitor-","ram-usb-v51-","ram-usb-v67-")))
     battery_home_session=bool(probe and manifest["config_version"].startswith(("ram-usb-v49-","ram-usb-v66-")))
     battery_home=bool(probe and manifest["config_version"].startswith(("ram-usb-v48-","ram-usb-v65-")))
-    battery_smbus_transitions=bool(probe and manifest["config_version"].startswith("ram-usb-v63-"))
+    battery_smbus_transitions=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-ac-","ram-usb-v63-")))
     battery_smbus_files=bool(probe and manifest["config_version"].startswith(("ram-usb-v47-","ram-usb-v64-")))
-    battery_smbus=bool(probe and manifest["config_version"].startswith(("ram-usb-v46-","ram-usb-v62-")))
+    battery_smbus=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-air71-smbus-","ram-usb-v46-","ram-usb-v62-")))
     battery_query=bool(probe and manifest["config_version"].startswith("ram-usb-v45-"))
     battery_controls=bool(probe and not wifi_calibration and manifest["config_version"].startswith("ram-usb-v44-"))
     battery_app_files=bool(probe and "srvros.capture=battery-app-files" in (source/"limine.conf").read_text())
@@ -531,7 +564,7 @@ def main():
     battery_desktop=bool(probe and manifest["config_version"].startswith("ram-usb-v40-"))
     battery_service=bool(probe and manifest["config_version"].startswith(("ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-")))
     battery_transitions=bool(probe and manifest["config_version"].startswith("ram-usb-v32-"))
-    battery_capture=bool(probe and not wifi_calibration and manifest["config_version"].startswith(("ram-usb-v31-","ram-usb-v32-","ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-","ram-usb-v40-","ram-usb-v41-","ram-usb-v42-","ram-usb-v43-","ram-usb-v44-","ram-usb-v45-","ram-usb-v46-","ram-usb-v47-","ram-usb-v48-","ram-usb-v49-","ram-usb-v51-","ram-usb-v52-","ram-usb-v61-","ram-usb-v62-","ram-usb-v63-","ram-usb-v64-","ram-usb-v65-","ram-usb-v66-","ram-usb-v67-","ram-usb-v68-","ram-usb-v69-")))
+    battery_capture=bool(probe and not wifi_calibration and manifest["config_version"].startswith(("ram-usb-v1-air71-home-ac-","ram-usb-v1-air71-monitor-","ram-usb-v1-air71-ac-","ram-usb-v1-air71-smbus-","ram-usb-v1-air71-battery-","ram-usb-v31-","ram-usb-v32-","ram-usb-v33-","ram-usb-v34-","ram-usb-v36-","ram-usb-v38-","ram-usb-v40-","ram-usb-v41-","ram-usb-v42-","ram-usb-v43-","ram-usb-v44-","ram-usb-v45-","ram-usb-v46-","ram-usb-v47-","ram-usb-v48-","ram-usb-v49-","ram-usb-v51-","ram-usb-v52-","ram-usb-v61-","ram-usb-v62-","ram-usb-v63-","ram-usb-v64-","ram-usb-v65-","ram-usb-v66-","ram-usb-v67-","ram-usb-v68-","ram-usb-v69-")))
     battery_filesystem=battery_smbus_files or battery_app_files or battery_load or bool(probe and manifest["config_version"].startswith("ram-usb-v38-"))
     battery_usb_write=bool(probe and manifest["config_version"].startswith("ram-usb-v36-"))
     battery_marker="battery-smbus-transitions-capture" if battery_smbus_transitions else "battery-home-work-capture" if battery_home_work else "battery-home-transitions-capture" if battery_home_transitions else "battery-home-desktop-capture" if battery_home_desktop else "battery-home-session-capture" if battery_home_session else "battery-home-capture" if battery_home else "battery-smbus-files-capture" if battery_smbus_files else "battery-smbus-capture" if battery_smbus else "battery-query-capture" if battery_query else "battery-controls-capture" if battery_controls else "battery-app-files-capture" if battery_app_files else "battery-load-capture" if battery_load else "battery-text-capture" if battery_text else "battery-desktop-capture" if battery_desktop else "battery-service-capture" if battery_service else "battery-transition-capture" if battery_transitions else "battery-capture"
@@ -846,8 +879,63 @@ def main():
                         if wifi_firmware and not auto_return:
                             assert "wifi-held: logging=0" in text
                             assert "Hold the power button until off" in text
-                        print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if auto_return else "halts without reboot"))
+                        print(f"laptop-probe-smoke: PASS ({release}); missing workspace " + ("returns without starting probe" if expect_return else "halts without reboot"))
                         return
+                    if air61_session and not args.air61_sustained_drag:
+                        wait_for(serial, lambda s: "deskd: gfx-present begin" in s, process, args.boot_wait)
+                        # Exercise an idle interval past both old desktop and wake deadlines.
+                        time.sleep(30)
+                        assert "deskd: gfx-present end" not in serial.read_text(errors="replace")
+                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+                            qmp.settimeout(5)
+                            qmp.connect(str(qmp_path))
+                            qmp.recv(4096)
+                            qmp_command(qmp, {"execute":"qmp_capabilities"})
+                            qmp_command(qmp, {"execute":"human-monitor-command",
+                                             "arguments":{"command-line":"sendkey ctrl-alt-esc"}})
+                    if args.air61_sustained_drag or manifest["config_version"].startswith(("ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")):
+                        home_trial=manifest["config_version"].startswith("ram-usb-v21-hsw-")
+                        marker="air61-home-ready:" if home_trial else "air61-drag-ready:"
+                        if args.air61_sustained_drag:
+                            marker="stage=first-publish edge=event"
+                        startup=wait_for(serial, lambda s: marker in s, process, args.boot_wait)
+                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+                            qmp.settimeout(5)
+                            qmp.connect(str(qmp_path))
+                            qmp.recv(4096)
+                            qmp_command(qmp, {"execute":"qmp_capabilities"})
+                            def pointer_event(kind, **data):
+                                qmp_command(qmp, {"execute":"input-send-event", "arguments":{
+                                    "events":[{"type":kind,"data":data}]}})
+                                time.sleep(0.05)
+                            if args.air61_sustained_drag:
+                                # Fresh workspace, default Text title bar. Verify actual motion from deskd below.
+                                time.sleep(.5)
+                                for axis, distance in (("x", 80), ("x", 76), ("y", 26)):
+                                    pointer_event("rel",axis=axis,value=distance)
+                            if home_trial:
+                                rect=re.search(r"air61-home-ready: x=(\d+) y=(\d+) width=(\d+)",startup)
+                                assert rect
+                                x,y,width=map(int,rect.groups())
+                                for axis,distance in (("x",x+width//2-24),("y",y+18-56)):
+                                    while distance:
+                                        step=max(-80,min(80,distance))
+                                        pointer_event("rel",axis=axis,value=step)
+                                        distance-=step
+                            pointer_event("btn", button="left", down=True)
+                            cycles = 16 if args.air61_sustained_drag else 8 if home_trial else 1
+                            for step, delta in enumerate(([9]*12 + [-9]*12)*cycles):
+                                # Hold still beyond Home's quiet interval while a save
+                                # is due. Resuming must remain in the same drag range.
+                                if (args.air61_sustained_drag and step == 288 and
+                                        manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-"))):
+                                    time.sleep(1.5)
+                                pointer_event("rel", axis="x", value=delta)
+                            pointer_event("btn", button="left", down=False)
+                            if args.air61_sustained_drag:
+                                time.sleep(12)
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                 "arguments":{"command-line":"sendkey ctrl-alt-esc"}})
                     if keyboard_capture:
                         wait_for(serial, lambda s: "keyboard-test: step=1 " in s, process, args.boot_wait)
                         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
@@ -1063,8 +1151,105 @@ def main():
                         from hardware_haswell_backing import backing_result
                         result=backing_result(shared_receipt(exit_log))
                         assert result and result['status']=='REFUSED' and result['source_status']==2
+                        if air61_session:
+                            assert "srvros.desktop=session" in exit_log
+                            assert "deskd: gfx-present end" in exit_log
+                            assert "air61-home:" not in exit_log
+                            if manifest["config_version"].startswith(("ram-usb-v2-air61-home-", "ram-usb-v3-air61-home-", "ram-usb-v4-air61-home-", "ram-usb-v5-air61-home-")):
+                                trial = manifest["config_version"].startswith("ram-usb-v3-air61-home-")
+                                assert ("srvros.hsw-wake=home-idle-trial" in exit_log) == trial
+                                adaptive = manifest["config_version"].startswith("ram-usb-v4-air61-home-")
+                                assert ("srvros.hsw-wake=home-adaptive-trial" in exit_log) == adaptive
+                                ordinary = manifest["config_version"].startswith("ram-usb-v5-air61-home-")
+                                assert ("srvros.hsw-wake=home-adaptive " in exit_log) == ordinary
+                                assert ("srvros.hsw-wake=kernel-bit-once" in exit_log) == (not trial and not adaptive and not ordinary)
+                                assert "hsw-home-adaptive:" not in exit_log
+                                assert "hsw-adaptive:" not in exit_log
+                                assert "hsw-home-idle:" not in exit_log
+                                assert "srvros.air61-services=home" in exit_log
+                                assert "battery-monitor: auto_start=1 native=explicit-session" in exit_log
+                                assert "battery-workspace-controls: complete=yes" in exit_log
+                                assert "revoked=yes retired=yes mounted=yes native=explicit" in exit_log
+                                assert "air61-services: completed=1" in exit_log
+                                assert "air61-services: pwm_lease=" not in exit_log
+                            if args.air61_sustained_drag:
+                                intervals = [(int(a), int(b)) for a,b in re.findall(
+                                    r"^desktop-drag-range: .* first_us=(\d+) last_us=(\d+)$", exit_log, re.M)]
+                                saves = [(int(a), int(b)) for a,b in re.findall(
+                                    r"^workspace-cost: version=3 name=session-[ab].log start_us=(\d+) end_us=(\d+)", exit_log, re.M)]
+                                assert len(intervals)==1 and intervals[0][1]-intervals[0][0]>15000000, intervals
+                                assert len(saves)>=2 and saves[0][0]>=intervals[0][1]+300000, saves
+                                assert saves[1][0]-saves[0][0]>9500000, saves
+                                stats=re.search(r"workspace-home: deferred_checks=(\d+) periodic_attempts=(\d+)",exit_log)
+                                assert stats and int(stats[1])>40 and int(stats[2])==len(saves)
+                                assert "forced=1" not in exit_log
+                            assert re.search(r"air61-fixture: prepared=1 frames=[1-9]\d* exited=1 clean=1", exit_log)
+                            assert re.search(r"air61-system-end: services=\d+ retired=1", exit_log)
                         if manifest['config_version'].startswith('ram-usb-v2-hsw-'):assert result['source_version']==2
-                        if manifest['config_version'].startswith('ram-usb-v3-hsw-'):assert result['source_version']==3
+                        if manifest['config_version'].startswith(('ram-usb-v3-hsw-','ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):assert result['source_version']==3
+                        if manifest['config_version'].startswith(('ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'init: deferred=air61-desktop' in exit_log and 'init: started pid=' not in exit_log
+                            assert 'air61-client: preinit=1 sole_root=1' in exit_log.splitlines()
+                            if manifest["config_version"].startswith("ram-usb-v21-hsw-"):
+                                from hardware_haswell_backing import desktop_home_observation
+                                observed=desktop_home_observation(exit_log)
+                                frames=observed["frames"]
+                                assert any(observed["retries"]) and not observed["save_overlaps_drag"]
+                                assert f'air61-fixture: prepared=1 frames={frames} exited=1 clean=1' in exit_log.splitlines()
+                            else:
+                                frames = 900 if manifest['config_version'].startswith('ram-usb-v20-hsw-') else 180
+                                assert f'air61-fixture: prepared=1 frames={frames} exited=1 clean=1' in exit_log.splitlines()
+                                from hardware_haswell_backing import desktop_window_observation
+                                drag = manifest['config_version'].startswith(('ram-usb-v19-hsw-','ram-usb-v20-hsw-'))
+                                desktop_window_observation(exit_log, drag=drag)
+                                if frames == 900:
+                                    from hardware_haswell_backing import desktop_service_observation
+                                    desktop_service_observation(exit_log)
+                                assert f'deskd: exited frames={frames} ' in exit_log
+                            assert exit_log.index('deskd: gfx-present begin') < exit_log.index('deskd: gfx-present end')
+                            assert 'srvros.hsw-bind=two-private srvros.hsw-flip=desktop-and-return' in exit_log
+                            assert 'hsw-desktop:' not in exit_log and 'hsw-flip:' not in exit_log and 'hsw-bind:' not in exit_log
+                        if manifest['config_version'].startswith('ram-usb-v17-hsw-'):
+                            assert 'srvros.hsw-bind=two-private srvros.hsw-flip=motion-and-return' in exit_log
+                            assert 'hsw-motion:' not in exit_log and 'hsw-flip:' not in exit_log and 'hsw-bind:' not in exit_log
+                        if manifest['config_version'].startswith('ram-usb-v16-hsw-'):
+                            assert 'srvros.hsw-flip=pattern-and-return' in exit_log and 'hsw-flip:' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v15-hsw-','ram-usb-v16-hsw-')):
+                            assert 'srvros.hsw-bind=rehearse-one' in exit_log and 'hsw-bind:' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-bcs=disable-idle-once' in exit_log and 'hsw-park' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            if manifest['config_version'].startswith('ram-usb-v16-hsw-stationary-'):
+                                three = manifest['config_version'].startswith('ram-usb-v16-hsw-stationary-three-')
+                                assert ('srvros.hsw-wake=stationary-three' in exit_log) == three
+                                assert ('srvros.hsw-wake=stationary-cycle' in exit_log) != three
+                                assert 'hsw-stationary:' not in exit_log and 'srvros.hsw-wake=kernel-bit-once' not in exit_log
+                            else:
+                                assert 'srvros.hsw-wake=kernel-bit-once' in exit_log
+                            assert not any(line.startswith(('hsw-power','hsw-engine','hsw-arb')) for line in exit_log.splitlines())
+                        if manifest['config_version'].startswith(('ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-opregion=observe' in exit_log and 'hsw-opregion:' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-gt=observe' in exit_log and 'hsw-gt:' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-flush=cpu-only' in exit_log
+                            assert 'hsw-flush:' not in exit_log and 'hsw-timing:' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-copy=cpu-only' in exit_log and 'hsw-copy:' not in exit_log
+                        if manifest['config_version'].startswith(('ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-ram=observe' in exit_log
+                            assert not any(line.startswith(('hsw-ram:', 'hsw-free:')) for line in exit_log.splitlines())
+                        if manifest['config_version'].startswith(('ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-physical=observe' in exit_log
+                            assert not any(line.startswith(('hsw-physical:', 'hsw-span:')) for line in exit_log.splitlines())
+                        if manifest['config_version'].startswith(('ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-route=observe' in exit_log and 'hsw-route' not in exit_log.replace('srvros.hsw-route=observe','')
+                        if manifest['config_version'].startswith(('ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-table=observe' in exit_log and 'hsw-table' not in exit_log.replace('srvros.hsw-table=observe','')
+                        if manifest['config_version'].startswith(('ram-usb-v4-hsw-','ram-usb-v5-hsw-','ram-usb-v6-hsw-','ram-usb-v7-hsw-','ram-usb-v8-hsw-','ram-usb-v9-hsw-','ram-usb-v10-hsw-','ram-usb-v11-hsw-','ram-usb-v12-hsw-','ram-usb-v13-hsw-','ram-usb-v14-hsw-','ram-usb-v15-hsw-','ram-usb-v16-hsw-','ram-usb-v17-hsw-','ram-usb-v18-hsw-','ram-usb-v19-hsw-','ram-usb-v20-hsw-','ram-usb-v21-hsw-')):
+                            assert 'srvros.hsw-slots=observe' in exit_log
+                            assert 'hsw-backing-progress: system/board mismatch' in exit_log
+                            assert result['maps']==0 and not result['retained'] and 'hsw-slots:' not in exit_log
                         assert 'hsw-backing-progress: exact Air6,1' in exit_log
                         assert 'laptop-capture: completed=NO' in exit_log
                     if ap_capture:

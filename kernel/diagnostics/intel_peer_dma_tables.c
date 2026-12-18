@@ -386,7 +386,7 @@ static size_t seed_identity(const struct intel_peer_dma_layout *layout, uint64_t
 {
     if (!layout || layout->arena_pages != table_pages(tail) || !seed_bounds(layout->arena_physical, ram, firmware, interrupt, pages, tail) ||
         layout->scanout_begin != 0x8c001000ull ||
-        layout->scanout_end != layout->scanout_begin + AIR_BOOT_SCANOUT_PAGES * PAGE_SIZE)
+        layout->scanout_end != layout->scanout_begin + (tail ? tail : AIR_BOOT_SCANOUT_PAGES) * PAGE_SIZE)
         return 0;
     return build_identity(layout, ram, ram + pages * PAGE_SIZE, IDENTITY_AIR_MAILBOX, firmware, interrupt, tail);
 }
@@ -435,4 +435,16 @@ bool intel_peer_dma_check_air_scanout(const uint64_t *arena, uint64_t physical, 
                                              uint64_t firmware, uint64_t interrupt)
 {
     return check_seed(arena,physical,used,ram,firmware,interrupt,AIR_BOOT_FRAMES+AIR_RENDER_FRAMES,AIR_BOOT_SCANOUT_PAGES);
+}
+
+size_t intel_peer_dma_build_air71_scanout_identity(const struct intel_peer_dma_layout *layout, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt)
+{
+    return seed_identity(layout,ram,firmware,interrupt,AIR_BOOT_FRAMES+AIR_RENDER_FRAMES,AIR71_OBSERVER_PAGES);
+}
+
+bool intel_peer_dma_check_air71_scanout(const uint64_t *arena, uint64_t physical, size_t used, uint64_t ram,
+                                             uint64_t firmware, uint64_t interrupt)
+{
+    return check_seed(arena,physical,used,ram,firmware,interrupt,AIR_BOOT_FRAMES+AIR_RENDER_FRAMES,AIR71_OBSERVER_PAGES);
 }

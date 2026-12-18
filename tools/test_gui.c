@@ -5,7 +5,8 @@
 #define SRVROS_GUI_HOST_TEST
 #include "../kernel/src/gui.c"
 
-static bool air62_board;
+static bool air62_board,air61_board;
+bool display_profile_is_air61_board(void) {return air61_board;}
 int smc_air62_slider(int level) {return level<0?85:level;}
 int smc_air62_light_key(bool raise) { return raise?32:0; }
 bool display_profile_is_air62_board(void) {return air62_board;}
@@ -217,6 +218,18 @@ static void protocol_tests(void) {
     assert(gui_pointer_config(0,0)==0);
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
     assert(gui_brightness(SRV_LIGHT_DIM)==-1);
+    gui_light_air61();assert(gui_brightness(SRV_LIGHT_ACTIVE)==0);
+    air61_board=true;gui_light_air61();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_AIR61_KEYS);
+    assert(gui_brightness(SRV_LIGHT_DIM)==9 && gui_brightness(SRV_LIGHT_RAISE)==19);
+    assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && !gui_brightness(SRV_LIGHT_KBD_DIM));
+    assert(gui_brightness(SRV_LIGHT_KBD_SET+32)==-1 && gui_brightness(SRV_LIGHT_KBD_QUERY)==-1);
+    air61_board=false;gui_light_stop();brightness_calls=2;
+    gui_light_pro121();
+    assert(gui_brightness(SRV_LIGHT_ACTIVE)==SRV_LIGHT_PRO121_KEYS);
+    assert(gui_brightness(SRV_LIGHT_KBD_RAISE)==32 && !gui_brightness(SRV_LIGHT_KBD_DIM));
+    assert(gui_brightness(SRV_LIGHT_DIM)==-1 && gui_brightness(SRV_LIGHT_KBD_SET+32)==-1);
+    gui_light_stop();
     air62_board=true;
     gui_light_start();assert(gui_brightness(SRV_LIGHT_ACTIVE)==1);
     assert(gui_brightness(SRV_LIGHT_DIM)==9 && gui_brightness(SRV_LIGHT_RAISE)==19);

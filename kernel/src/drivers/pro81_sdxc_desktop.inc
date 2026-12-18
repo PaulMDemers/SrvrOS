@@ -80,7 +80,7 @@ static void sdxc_desktop_mount(void) {
             .used = true, .name = "sdxc0p1", .block_size = SDXC_BLOCK_BYTES,
             .block_count = length, .read = sdxc_desktop_read,
         };
-        sdxc_desktop.mounted = exfat_mount_boot_image(SRV_SDXC_PATH, &sdxc_desktop.partition);
+        sdxc_desktop.mounted = fs_mount_block(fs_driver_named("exfat"), SRV_SDXC_PATH, &sdxc_desktop.partition, FS_BOOT_IMAGE);
     }
     if (!sdxc_desktop.mounted) {
         block_forget(&sdxc_desktop.partition);
@@ -97,7 +97,7 @@ static void sdxc_desktop_mount(void) {
 }
 
 static bool sdxc_desktop_unmount(void) {
-    if (sdxc_desktop.mounted && !exfat_unmount(SRV_SDXC_PATH)) return false;
+    if (sdxc_desktop.mounted && !fs_unmount(SRV_SDXC_PATH)) return false;
     sdxc_desktop.mounted = false;
     block_forget(&sdxc_desktop.partition);
     sdxc_desktop.partition = (struct block_device){0};
@@ -221,6 +221,22 @@ bool pro81_sdxc_desktop_can_sleep(void) {
         sdxc_desktop.state != SRV_SDXC_MOUNTING && sdxc_desktop.state != SRV_SDXC_EJECTING);
 }
 
+/* The scheduler is still parked. Never let the polling worker use the
+ * retained window until both bridge routing and the PIO-only BAR match. */
+bool pro81_sdxc_desktop_resume(bool routed) {
+    const struct pci_device *slot = sdxc_desktop.slot;
+    bool ready = routed && sdxc_desktop.running && pro81_sdxc_desktop_can_sleep() &&
+        slot && sdxc_slot() == slot &&
+        (pci_read_config16(slot, PCI_COMMAND) & (PCI_MEMORY | PCI_BUS_MASTER)) == PCI_MEMORY &&
+        pci_read_config32(slot, PCI_BAR0) == (sdxc_desktop.base | 0xc) &&
+        !pci_read_config32(slot, PCI_BAR0 + 4) &&
+        SDHCI32(sdxc_desktop_regs, SDHCI_CAPABILITIES) == 0x176ec8b0 &&
+        SDHCI32(sdxc_desktop_regs, SDHCI_PRESENT) != UINT32_MAX;
+    if (!ready) sdxc_desktop.running = false;
+    console_printf("pro81-sdxc-files: resumed=%u\n", (uint64_t)ready);
+    return ready;
+}
+
 static bool sdxc_action_done(void *arg) {
     return sdxc_desktop.state != *(const enum srv_sdxc_state *)arg;
 }
@@ -264,6 +280,10 @@ bool pro81_sdxc_desktop_finish(bool automatic, bool *retired) {
     uint64_t removed;
     *retired = storage && vmm_unmap_page_in_space(vmm_kernel_address_space(), window, &removed) &&
         removed == sdxc_desktop.base;
+    if (!sdxc_desktop.trial) {
+        console_printf("pro81-sdxc-files: retired=%u\n", (uint64_t)*retired);
+        return *retired;
+    }
     console_printf("pro81-sdxc-files: boot_present=%u inserts=%u removals=%u mounts=%u ejects=%u checked=%u retired=%u result=%s\n",
         (uint64_t)sdxc_desktop.boot_present, sdxc_desktop.insertions, sdxc_desktop.removals,
         sdxc_desktop.mounts, sdxc_desktop.ejects, sdxc_desktop.checked, (uint64_t)*retired,

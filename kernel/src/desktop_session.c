@@ -1,9 +1,9 @@
+#include <srvros/filesystem.h>
 #include <limine.h>
 #include <srvros/desktop_session.h>
 #include <srvros/console.h>
 #include <srvros/timer.h>
 #include <srvros/scheduler.h>
-#include <srvros/exfat.h>
 #include <srvros/workspace.h>
 #include <srvros/workspace_log.h>
 #include <srvros/process.h>
@@ -33,12 +33,14 @@ __attribute__((weak)) bool battery_home_desktop_power_session_run(void *r,struct
 /* Boot installs the platform backend once. The session owns preparation
  * and teardown, deskd owns the shorter presentation lease. */
 static const struct desktop_display *provider;
-void desktop_session_set_display(const struct desktop_display *display) {
+static bool home_battery;
+void desktop_session_set_display(const struct desktop_display *display,bool battery_home) {
+    home_battery=display && battery_home;
     provider=display;
 }
 
 static bool ready(void) {
-    if(!workspace_active() || !exfat_is_writable("/work")) {
+    if(!workspace_active() || !fs_is_writable("/work")) {
         console_write("desktop-session: REFUSED mount a writable Home workspace first\n");
         return false;
     }
@@ -52,7 +54,16 @@ static bool ready(void) {
 }
 
 bool desktop_home_session_run(void) {
+    if(home_battery)return desktop_battery_session_run();
     return desktop_home_session_managed(NULL,NULL);
+}
+
+/* The Air capture already owns the display and the log. Share the Home
+ * launch path without starting another logger or acquiring a second lease. */
+bool desktop_home_run_logged(bool bounded) {
+    if(bounded && (!ready() || !workspace_log_active()))return false;
+    unsigned status=1;
+    return process_run_elf_args_status("/fat/bin/deskd",bounded?"--home-apps --air61-limit":"--home-apps",&status) && !status;
 }
 
 bool desktop_home_session_managed(bool (*run)(void *),void *context) {
@@ -67,15 +78,35 @@ bool desktop_home_session_managed(bool (*run)(void *),void *context) {
     }
     console_write("desktop-home: starting deskd; Ctrl+Alt+Esc returns to monitor\n");
     bool opened=!provider || provider->open();
-    bool ok=opened && (run ? run(context) : process_run_elf_args("/fat/bin/deskd","--home-apps"));
+    bool ok=opened && (run ? run(context) : desktop_home_run_logged(false));
     if (opened && provider) ok=provider->close() && ok;
     console_printf("desktop-home: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
     if (logging && !workspace_log_stop()) console_write("desktop-home: log save failed\n");
     return ok;
 }
 
+__attribute__((weak)) bool battery_home_display_session_run(void *rsdp,struct limine_memmap_response *map) {
+    (void)rsdp;(void)map;return false;
+}
+
+/* The display brackets the entire battery lifetime. Save the final snapshot
+ * only after both the controller and the panel have been handed back. */
+static bool run_battery_home(void) {
+    if(!workspace_log_start_home(provider->recent_frame))return false;
+    bool opened=provider->open(),ok=false;
+    if(opened) {
+        console_write("desktop-session: requested battery=on; Ctrl+Alt+Esc returns to monitor\n");
+        ok=battery_home_display_session_run(rsdp_request.response?rsdp_request.response->address:NULL,
+            memmap_request.response);
+        ok=provider->close() && ok;
+    }
+    console_printf("desktop-session: returned complete=%s; Home remains mounted\n",ok?"yes":"NO");
+    return workspace_log_stop() && ok;
+}
+
 static bool run(unsigned diagnostic) {
     if (!ready()) return false;
+    if(!diagnostic && home_battery)return run_battery_home();
     const struct desktop_display *display=diagnostic ? NULL : provider;
     if (display && !display->open()) return false;
     console_write("desktop-session: requested battery=on; Ctrl+Alt+Esc returns to monitor\n");

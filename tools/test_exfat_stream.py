@@ -20,7 +20,7 @@ print(f'exfat stream evidence: {OUT}',flush=True)
 driver=OUT/'driver'
 command=shlex.split(os.environ.get('CC','cc'))+['-DSRVROS_EXFAT_HOST_TEST','-std=c11','-O2','-Wall','-Wextra','-Werror',
          '-ffunction-sections','-fdata-sections','-I',str(ROOT/'shared/include'),'-I',str(ROOT/'kernel/include'),
-         str(ROOT/'tools/exfat_stream_driver.c'),str(ROOT/'kernel/src/fs/exfat.c'),str(ROOT/'kernel/src/vfs.c'),
+         str(ROOT/'tools/exfat_stream_driver.c'),str(ROOT/'kernel/src/fs/exfat.c'),str(ROOT/'kernel/src/fs/filesystem.c'), str(ROOT/'kernel/src/fs/registry.c'), str(ROOT/'kernel/src/fs/fat.c'), str(ROOT/'kernel/src/fs/ext2.c'), str(ROOT/'kernel/src/vfs.c'),
          str(ROOT/'kernel/src/autotest_storage.c'),'-Wl,-dead_strip' if platform.system()=='Darwin' else '-Wl,--gc-sections',
          '-o',str(driver)]
 subprocess.run(command,check=True)

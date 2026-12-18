@@ -217,3 +217,9 @@ static void wifi_isolation(bool requesters,bool engines) {
     else firmware_marker(true,observed && fenced?"WIFI DMA 03  Observation complete, DMA blocked\n":
                                           "WIFI DMA 03  Observation incomplete, no request\n");
 }
+
+bool bcm43602_engine_fenced(void) {
+    const struct pci_device *d=endpoint();
+    return audit_armed && wifi_untranslated && ssd_pin(false) && d && matches(d) &&
+           pci_read_config16(d,COMMAND)==MEMORY && drained(d);
+}

@@ -12,12 +12,16 @@ int64_t process_resolve_storage_path(const char *path,char *out,uint64_t capacit
     strcpy(out,path);return 0;
 }
 int64_t process_path_context(uint64_t operation,const char *path,char *out,uint64_t capacity) {
-    assert(operation==SRV_PATH_RESOLVE_DIRECTORY);
+    assert(operation==SRV_PATH_RESOLVE_DIRECTORY || operation==SRV_PATH_RESOLVE);
     return process_resolve_storage_path(path,out,capacity);
 }
 int64_t vfs_namespace_system_path(const char *path,char *out,size_t capacity) {
     return process_resolve_storage_path(path,out,capacity);
 }
+int64_t vfs_namespace_nofollow(const char *path,char *out,size_t capacity) {
+    return process_resolve_storage_path(path,out,capacity);
+}
+const struct vfs_node *vfs_link_node(const char *path) { (void)path;return NULL; }
 bool vfs_namespace_system_protects(const char *path) { (void)path;return false; }
 struct process_file *process_file_at(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return NULL; }
 uint64_t process_fd_generation(struct process *p,uint64_t fd) { (void)p;(void)fd;assert(0);return UINT64_MAX; }
@@ -52,26 +56,26 @@ uint64_t process_creation_mode(const char *path,uint64_t mode) {
     assert(!strcmp(path,"/fat/target/new") && mode==0666);
     return 0644;
 }
-bool exfat_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
+bool fs_write_file_owned(const char *path,const uint8_t *data,uint64_t length,
                            uint64_t mode,uint64_t uid,uint64_t gid) {
     assert(parent_checks==2 && mode==0644 && uid==1001 && gid==1002);
-    return exfat_write_file(path,data,length);
+    return fs_write_file(path,data,length);
 }
 bool vmm_user_range_mapped(uint64_t address,uint64_t length,bool writable) { (void)length;(void)writable;return address && (const void *)address!=invalid; }
 void *kmalloc(size_t n) { return malloc(n); }
 void kfree(void *p) { free(p); }
 const struct vfs_node *vfs_lookup(const char *path) { if(!strcmp(path,"/fat/source/old")) return &node;if(!strcmp(path,"/fat/target/new") && exists) return &node;return NULL; }
 bool process_has_open_vfs_prefix(const char *path) { (void)path;return busy; }
-bool exfat_rename(const char *old,const char *next) {
+bool fs_rename(const char *old,const char *next) {
     assert(!strcmp(old,"/fat/source/old") && !strcmp(next,"/fat/target/new"));
     assert(!credentials.uid || parent_checks==2);
     calls++;
     operation=1;
     return !fail;
 }
-bool exfat_delete_file(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=2;return !fail; }
-bool exfat_delete_directory(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=4;return !fail; }
-bool exfat_write_file(const char *path,const uint8_t *data,uint64_t length) {
+bool fs_delete_file(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=2;return !fail; }
+bool fs_delete_directory(const char *path) { assert(!strcmp(path,"/fat/source/old"));calls++;operation=4;return !fail; }
+bool fs_write_file(const char *path,const uint8_t *data,uint64_t length) {
     assert(!strcmp(path,"/fat/target/new") && length==node.size);
     if(length==3) assert(!memcmp(data,"abc",3));else for(uint64_t i=0;i<length;i++) assert(data[i]==(uint8_t)(i*29));
     calls++;operation=3;return !fail;

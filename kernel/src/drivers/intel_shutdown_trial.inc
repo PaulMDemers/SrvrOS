@@ -73,6 +73,18 @@ static void shutdown_run(struct wake_adapter *a,struct intel_gt_access *g,
  const struct intel_engine_census *pre,struct intel_blitter_result *b,struct reader_audit *r,
  struct shutdown_trial *t,bool policy) {
  bool off=pre->enabled==0;
+#ifdef SRVROS_AIR71_SHUTDOWN
+ /* Bind both census samples to the two observed Air7,1 ring layouts
+  * before borrowing the requester. The blitter core rechecks live idle. */
+ if(result.after.subsystem==0x011a106b) {
+  if(result.air71_recipe!=AIR71_SHUTDOWN || !pre->complete || !pre->stable)return;
+  for(unsigned n=0;n<2;n++) {
+   const uint32_t *ring=pre->words[n][4];
+   if(ring[0] || ring[1] || ring[2]!=(off?0:0x03eef000) ||
+      ring[3]!=(off?0:0xf001) || ring[4]!=1 || ring[5])return;
+  }
+ }
+#endif
  if(!policy || !pre->complete || !pre->stable || pre->pending || (pre->enabled!=16 && !off) ||
     g->engine_epoch==UINT32_MAX || g->borrows || g->dependents || !intel_gt_access_borrow(g,&t->borrow))return;
  t->epoch_before=t->epoch_after=g->engine_epoch;t->begin=timer_monotonic_us();

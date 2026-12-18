@@ -20,6 +20,9 @@ static bool early_serial(void)
 #endif
 }
 
+#if defined(SRVROS_AIR71_EFI_WAKE) || (defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY))
+static const char *early_observer_command;
+#endif
 static bool early_select(const char *cmdline)
 {
     const struct limine_firmware_type_response *fw=intel_gt_bootstrap_firmware_request.response;
@@ -30,6 +33,9 @@ static bool early_select(const char *cmdline)
         !intel_gt_boot_gt_bootstrap_recipe(cmdline) ||
         !intel_boot_select(INTEL_BOOT_OBSERVER) ||
         !display_access_acquire(0x4541524c59ull,&early_cpu)) return false;
+#if defined(SRVROS_AIR71_EFI_WAKE) || (defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY))
+    early_observer_command=cmdline;
+#endif
     early_started=true;
     return true;
 }
@@ -61,7 +67,11 @@ static bool early_takeover(void)
         intel_boot_policy()!=INTEL_BOOT_OBSERVER || intel_boot_claimed_client()) return false;
     struct limine_framebuffer *fb=framebuffer_request.response->framebuffers[0];
     pci_init();
+#if defined(SRVROS_AIR71_EFI_WAKE) || (defined(SRVROS_INTEL_GT_HANDOFF_ONLY) && !defined(SRVROS_INTEL_GT_WAKE_ONLY))
+    intel_display_probe_cmdline(fb,early_observer_command);
+#else
     intel_display_probe_boot(fb);
+#endif
 #if defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     /* Save a refusal only after all transient mappings and display tokens
      * are gone. The presentation profile additionally verifies handback. */
@@ -83,6 +93,11 @@ static bool early_takeover(void)
     if (!early_serial() || !intel_observation_clean() || !display_access_allowed() ||
         !display_present_handoff_idle() || intel_gt_wake_retained() ||
         intel_display_hda_owner_retained()) return false;
+#if defined(SRVROS_AIR71_EFI_WAKE) && defined(SRVROS_INTEL_GT_RING_CHECK) && !defined(SRVROS_INTEL_DISPLAY_HOST_TEST)
+    extern void intel_air71_panel_finish(void);
+    intel_air71_panel_finish();
+    if (!early_serial() || !intel_observation_clean() || !display_access_allowed() || !display_present_handoff_idle()) return false;
+#endif
 #else
     if (!intel_early_seed_imported() || intel_boot_claimed_client()!=INTEL_BOOT_OBSERVER ||
         !intel_display_probe_report()) return false;

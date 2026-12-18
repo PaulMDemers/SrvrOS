@@ -115,6 +115,92 @@ def battery_diagnostic(exit_text):
             'queries':int(complete[0][1]),'notifications':int(complete[0][0]),'foreign_event':handoffs[0] if len(handoffs)==1 else None,'foreign_events':handoffs}
 
 
+def air71_battery_identity(lines):
+    identity = [line for line in lines if line.startswith("battery-native: matched ")]
+    if len(identity) != 1 or not re.fullmatch(
+            r"battery-native: matched Air7,1 EC=0x0*62/0x0*66 SCI=9 GPE=0x0*4e "
+            r"IGDM=0x0*8ad03190 mode=0; foreign GPE66/GPE72 retained", identity[0]):
+        return None
+    return identity[0]
+
+
+def air71_monitor_result(text, *, transitions=False):
+    result = battery_home_transitions_result(text) if transitions else battery_home_desktop_result(text)
+    identity = air71_battery_identity(text.splitlines())
+    if not result or not identity or "battery-native: REFUSED" in text:
+        return None
+    if not (text.index("battery-workspace-hold: acquired ") < text.index(identity)
+            < text.index("battery-home-return:")):
+        return None
+    return result
+
+
+def air71_ac_result(text):
+    result = battery_smbus_transitions_result(text)
+    identity = air71_battery_identity(text.splitlines())
+    if not result or not identity or "battery-native: REFUSED" in text:
+        return None
+    if not (text.index("battery-smbus-transitions: begin ") < text.index(identity)
+            < text.index("battery-smbus-return:")):
+        return None
+    return result
+
+
+def air71_smbus_result(text):
+    result = battery_smbus_result(text)
+    if not result:
+        return None
+    lines = text.splitlines()
+    identity = air71_battery_identity(lines)
+    if not identity or any(line.startswith("battery-native: REFUSED") for line in lines):
+        return None
+    rows = [line for line in lines if line.startswith("battery-air71:")]
+    if len(rows) != 1:
+        return None
+    match = re.fullmatch(
+        r"battery-air71: generation=(\d+) ac=1 soc=(\d+) voltage_uv=(\d+) current_ua=(-?\d+) "
+        r"capacity=(\d+) full=(\d+) design=(\d+) unit=(\d+) temp_mc=(-?\d+) valid=(\d+)", rows[0])
+    if not match:
+        return None
+    sample = dict(zip("generation soc voltage_uv current_ua capacity full design unit temp_mc valid".split(),
+                      map(int, match.groups())))
+    if (sample["generation"] != result["fresh_generation"] or sample["soc"] > 100 or
+            not sample["voltage_uv"] or not sample["full"] or not sample["valid"]):
+        return None
+    if not (text.index("laptop-capture: battery media ") < text.index(identity) < text.index("battery-smbus: event=")
+            < text.index("battery-native-smbus: outcome=") < text.index(rows[0]) < text.index("battery-smbus-capture:")):
+        return None
+    return dict(result, sample=dict(sample, ac=1))
+
+
+def air71_battery_diagnostic(text):
+    """First AC-connected run. Never infer gauge accuracy from completion."""
+    result = battery_diagnostic(text)
+    if not result or not all(sample['ac'] == 1 for sample in result['samples']):
+        return None
+    enables = {event['enable_port']: event['original_enable'] for event in result['foreign_events']}
+    if enables != {0x189c: 0x40, 0x189e: 4}:
+        return None
+    lines = text.splitlines()
+    identity = air71_battery_identity(lines)
+    if not identity:
+        return None
+    parked = "laptop-capture: battery media parked=yes fault-reset=armed"
+    done = "laptop-capture: completed=yes"
+    if lines.count(parked) != 1 or lines.count(done) != 1:
+        return None
+    if any(line.startswith(("battery-native: REFUSED", "laptop-capture: completed=NO")) for line in lines):
+        return None
+    events = [lines.index(parked), lines.index(identity)]
+    for prefix in ("battery: foreign-event held ", "battery: sample=", "battery: foreign-event restored ",
+                   "battery: PASS ", "battery-capture: returned="):
+        events.extend(i for i, line in enumerate(lines) if line.startswith(prefix))
+    events.append(lines.index(done))
+    if len(events) != 14 or events != sorted(events):
+        return None
+    return result
+
+
 def battery_transitions(exit_text):
     """Compact end-of-run proof survives a long human wait and bounded log tail."""
     lines=exit_text.splitlines()
@@ -503,8 +589,8 @@ def battery_home_desktop_result(exit_text):
     except (AssertionError,ValueError):return None
 
 
-def verify_home_desktop_screenshot(workspace, text, saved, count=1):
-    """Copy only the exact, bounded screenshot named by this completed session."""
+def read_home_desktop_screenshots(workspace, text, count=1):
+    """Read only the exact, bounded screenshot named by this completed session."""
     rows=re.findall(r'^deskd: screenshot saved status=0 path=/work/srvros-work/Screenshots/(Screen-[A-Za-z0-9-]+\.bmp)$',text,re.M)
     captures=re.findall(r'^deskd: screenshot captured path=/work/srvros-work/Screenshots/(Screen-[A-Za-z0-9-]+\.bmp) width=(\d+) height=(\d+)$',text,re.M)
     if len(rows)!=count or len(captures)!=count or len(set(rows))!=count or [r[0] for r in captures]!=rows:raise ValueError('Home desktop screenshot receipt missing or ambiguous')
@@ -514,9 +600,16 @@ def verify_home_desktop_screenshot(workspace, text, saved, count=1):
         if folder.is_symlink() or image.is_symlink() or not image.is_file() or not 54<image.stat().st_size<=8*1024*1024+54:raise ValueError('Home desktop screenshot missing or unsafe')
         data=image.read_bytes();width,height=int(w),int(h)
         if len(data)!=54+width*height*4 or data[:2]!=b'BM' or struct.unpack_from('<I',data,2)[0]!=len(data) or struct.unpack_from('<IIiiHHI',data,10)!=(54,40,width,height,1,32,0):raise ValueError('Home desktop screenshot invalid')
-        copy=saved/name;copy.write_bytes(data)
+        result.append((dict(name=name,width=width,height=height,sha256=hashlib.sha256(data).hexdigest()),data))
+    return result
+
+
+def verify_home_desktop_screenshot(workspace, text, saved, count=1):
+    result=[]
+    for info,data in read_home_desktop_screenshots(workspace,text,count):
+        copy=saved/info['name'];copy.write_bytes(data)
         if copy.read_bytes()!=data:raise OSError('Home desktop screenshot copy verification failed')
-        result.append(dict(name=name,width=width,height=height,sha256=hashlib.sha256(data).hexdigest()))
+        result.append(info)
     return result[0] if count==1 else result
 
 
@@ -605,11 +698,15 @@ def needs_attention(line):
         try:return not summary(line.replace('intel-bootstrap-post-','intel-completion-',1))['complete']
         except ValueError:return True
 
-    if line.startswith('intel-gpu-hold-summary: v=2 '):
+    if line.startswith('intel-gpu-hold-summary:'):
         from intel_gpu_hold import gpu_hold_summary
         try:
             s=gpu_hold_summary(line)
-            return not s['complete'] or bool(s['reason'] or s['uncertain'])
+            return not (s['complete']==s['restored']==s['returned']==1 and
+                        s['state']==5 and s['phase']==2 and s['samples']==3 and
+                        s['attempts']==s['writes']==s['issued']==s['admit_reads']==2 and
+                        s['claim_borrows']==s['claim_returns']==1 and
+                        not (s['reason'] or s['uncertain'] or s['borrow_active'] or s['borrow_fault']))
         except ValueError:return True
     if line.startswith('intel-reset-entry-summary:'):
         from intel_ring_transition import ring_summary
@@ -799,7 +896,16 @@ def needs_attention(line):
         except ValueError:
             return True
     # App tracing emits accounting on normal admission/retirement. Match the
-    # entire schema so refusal reasons or appended error details stay visible.
+    # entire schema. scheduler.c trace_ready records the longest ready wait:
+    # 0 preemption, 1 signal, 2 deadline. Wakeups require a preceding block.
+    if line.startswith("app-phase-sched: ") and "reason=" in line:
+        phase = re.fullmatch(
+            r"app-phase-sched: pid=\d+ role=\d+ window=\d+ stage=[a-z0-9-]+ "
+            r"start_us=([0-9]{1,20}) end_us=([0-9]{1,20}) blocked_us=\d+ ready_us=\d+ "
+            r"blocks=([0-9]{1,20}) dispatches=([0-9]{1,20}) exclusions=0 invalid=0 max_ready_us=\d+ reason=([012])",
+            line)
+        return (phase is None or int(phase[2]) < int(phase[1]) or
+                (phase[5] != "0" and (not int(phase[3]) or not int(phase[4]))))
     if re.fullmatch(r"deskd: resources reason=(?:opened|retired) clients=\d+ children=\d+ clipboard_peers=\d+ window_capacity=\d+ cache_bytes=\d+ cache_budget=\d+ gui_queue_budget=\d+ gui_queue_depth=\d+ gui_surface_record_budget=\d+ gui_surface_pixel_budget=\d+", line):
         return False
     if line.startswith(("desktop-capacity: result=FAIL", "document-capacity: result=FAIL", "chooser-capture: FAIL")):
@@ -827,8 +933,11 @@ def needs_attention(line):
     return (kind in ("audio","smc") and fields[kind+"_state"]==4) or (kind=="thermal" and fields.get("flags",0)&8)!=0
 
 
-def battery_preflight_result(text):
-    header=re.findall(r"^battery-preflight: model=MacBookAir6,1 pm1_control=(0x[0-9a-f]+) pm1_status=(0x[0-9a-f]+) pm1_enable=(0x[0-9a-f]+) ec_status=(0x[0-9a-f]+) SCI=9 EC_GPE=0x4e$",text,re.M)
+def battery_preflight_result(text, *, air71=False):
+    model = "MacBookAir7,1" if air71 else "MacBookAir6,1"
+    if text.count("battery-preflight: model=")!=1:
+        return None
+    header=re.findall(rf"^battery-preflight: model={model} pm1_control=(0x[0-9a-f]+) pm1_status=(0x[0-9a-f]+) pm1_enable=(0x[0-9a-f]+) ec_status=(0x[0-9a-f]+) SCI=9 EC_GPE=0x4e$",text,re.M)
     rows=re.findall(r"^battery-preflight: gpe_byte=(\d+) status=(0x[0-9a-f]+) enable=(0x[0-9a-f]+)$",text,re.M)
     if len(header)!=1 or len(rows)!=16 or [int(r[0]) for r in rows]!=list(range(16)):
         return None
@@ -1141,8 +1250,9 @@ def collect(mount, volume, output, *, radio_capture=None, cal5_cleanup_capture=F
             attention.append('collection: battery Text overlap completion missing or invalid')
         if 'srvros.capture=battery-desktop' in text and desktop_proof is None:
             attention.append('collection: battery desktop overlap completion missing or invalid')
-        preflight=battery_preflight_result(payload.get("exit.log",b"").decode("utf-8",errors="replace"))
-        if 'srvros.battery-preflight=air61' in text and preflight is None:
+        air71_preflight = 'srvros.battery-preflight=air71' in text
+        preflight=battery_preflight_result(payload.get("exit.log",b"").decode("utf-8",errors="replace"), air71=air71_preflight)
+        if (air71_preflight or 'srvros.battery-preflight=air61' in text) and preflight is None:
             attention.append('collection: passive battery preflight missing, refused or incomplete')
         from posix_capture_result import capture_result as posix_result
         posix_proof=posix_result(payload.get("exit.log",b"").decode("utf-8",errors="replace"))

@@ -127,7 +127,7 @@ bool intel_scanout_lifetime_trial(struct limine_framebuffer *fb,bool fixture) {
        fb->pitch>=fb->width*4 && fb->pitch<=65536 && !(fb->pitch&63) && fb->pitch*fb->height<=16*1024*1024 &&
        vmm_virt_to_phys((uint64_t)fb->address,&p.physical[0])) {
         p.width=(uint32_t)fb->width;p.height=(uint32_t)fb->height;p.pitch=(uint32_t)fb->pitch;p.bytes=fb->pitch*fb->height;p.mode=SCANOUT_SHADOW;p.assured=0;admitted=true;
-    } else if(!fixture)admitted=intel_scanout_trial_profile(&p);
+    } else if(!fixture)admitted=intel_scanout_lifetime_profile(&p);
     uint64_t frames=(p.bytes+4095)/4096,began=clock_us(),dma_before=pmm_tagged_frames(PMM_FRAME_DMA);
     unsigned cases=0;bool ok=false,preserved=false;
     if(admitted && frames && frames<=4096 && timer_reference_ready() && vmm_current_address_space()==vmm_kernel_address_space()) {

@@ -126,7 +126,8 @@ class Bootstrap(unittest.TestCase):
         self.assertTrue(lines)
         variants=('gt-bootstrap','gt-seconds','gt-practical','gt-memory','gt-arena','bcs-context')
         targets={f'build/intel-{v}/bootstrap.o' for v in variants}
-        fixtures=(*variants,'gt-range','gt-primary','gt-aux','gt-flush')
+        fixtures=(*variants,'gt-range','gt-primary','gt-aux','gt-flush','gt-page','gt-seed',
+                  'gt-early','gt-scanout','gt-air71-scanout','gt-ring-check','gt-entry-check','gt-wake-check')
         targets.update(f'build/tests/intel-{v}-adapter$(HOST_EXE)' for v in fixtures)
         targets.update(('build/tests/intel-bdw-gt-bootstrap$(HOST_EXE)',
                         'build/tests/intel-bdw-gt-bootstrap-policy$(HOST_EXE)'))

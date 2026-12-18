@@ -323,9 +323,10 @@ static bool gt_device_memory_done(void)
 {
     if (gt_device.stage!=DEVICE_PEER_DRAINED || gt_device.mapped || gt_device.pinned ||
         !gt_device.memory_returned || gt_device.memory_pinned || gt_device.peer.last>gt_memory.vtd.p.begin || !bootstrap_memory_returned() ||
-        !gt_device_queues() || !gt_inventory_sample(1+GT_EXTRA_INVENTORY)) return false;
+        !memory_progress(9,"Checking engine queues") || !gt_device_queues() ||
+        !memory_progress(10,"Checking PCI peers") || !gt_inventory_sample(1+GT_EXTRA_INVENTORY)) return false;
 #ifdef SRVROS_INTEL_GT_SEED_DMA
-    if (!seed_dma_checkpoint(DEVICE_PEER_DRAINED)) return false;
+    if (!memory_progress(11,"Checking peer DMA") || !seed_dma_checkpoint(DEVICE_PEER_DRAINED)) return false;
 #endif
     gt_device.stage=DEVICE_MEMORY_DONE;
     return true;
@@ -342,10 +343,16 @@ static bool gt_device_reopen(void)
 
 static bool gt_device_return(void)
 {
+#ifdef SRVROS_AIR71_SCANOUT
+    if (!native_return_note(8,"Checking device inventory")) return false;
+#endif
     if (gt_device.stage!=DEVICE_REOPENING || !boot_gpu_commands.matched ||
         slot_queue_matches!=2 || gt_device.queues!=5 || !gt_device_queues() ||
         !gt_inventory_sample(2+GT_EXTRA_INVENTORY) || gt_retirement.firmware!=9+2*GT_EXTRA_INVENTORY || !gt_seed_check(2) ||
 #ifdef SRVROS_INTEL_GT_SEED_DMA
+#ifdef SRVROS_AIR71_SCANOUT
+        !native_return_note(9,"DMA 0 00000us") ||
+#endif
         !seed_dma_checkpoint(DEVICE_REOPENING) ||
 #endif
         !gt_seed_release()) return false;

@@ -12,7 +12,7 @@
 void net_process_wake(struct process *p) { (void)p;assert(0); }
 #include "test_process_isolation_stubs.inc"
 void scheduler_wake_all(struct scheduler_wait_queue *queue) { (void)queue; }
-bool exfat_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) {(void)p;(void)d;(void)n;(void)r;assert(0);return false;}
+bool fs_write_file_retryable(const char *p,const uint8_t *d,uint64_t n,bool *r) {(void)p;(void)d;(void)n;(void)r;assert(0);return false;}
 int64_t net_close(uint64_t h) {(void)h;assert(0);return -1;}
 int64_t net_hold(uint64_t h) {(void)h;assert(0);return -1;}
 void pty_close(uint64_t h,bool m) {(void)h;(void)m;assert(0);}

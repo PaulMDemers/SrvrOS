@@ -9,6 +9,47 @@ class WindowTests(unittest.TestCase):
         cls.text=subprocess.check_output([str(ROOT/'build/tests/intel-display-probe'),'--window-report'],text=True)
         cls.window='\n'.join(line for line in cls.text.splitlines() if line.startswith('intel-window-'))+'\n'
         cls.cache=subprocess.check_output([str(ROOT/'build/tests/intel-cache-probe')],text=True)
+    def test_air71_handoff(self):
+        from hardware_boot import limine_config
+        from intel_display_capture import air71_trial_result
+        profile='ram-usb-v1-intel-handoff-laptop-probe-6ada85bb-auto-return'
+        command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+        probe=subprocess.check_output([str(ROOT/'build/tests/intel-display-probe'),'--air71-backing',command],text=True)
+        from test_intel_handoff import GOOD, REFUSED
+        claim='intel-boot-claim: v=1 policy=2 client=2 immutable=1 hardware_ownership=0 managed_pages=0\n'
+        def collect(receipt, completion='yes'):
+            text=claim+self.cache+probe+receipt+'\nlaptop-capture: completed='+completion+'\n'
+            data={'boot.log':('cmdline: '+command).encode(),'exit.log':text.encode()}
+            return air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True,handoff=True)
+        report=collect(GOOD)
+        self.assertTrue(report['observation_complete'] and report['handoff']['native_qualification_complete'])
+        self.assertFalse(report['handoff']['hardware_ownership'] or report['handoff']['physical_tearfree'])
+        self.assertFalse(collect(REFUSED,'NO')['observation_complete'])
+        for bad in ('',REFUSED,GOOD.replace('pte_writes=0','pte_writes=1'),GOOD+'\n'+GOOD):
+            with self.assertRaises(ValueError):
+                collect(bad)
+
+    def test_air71_window(self):
+        from hardware_boot import limine_config
+        from intel_display_capture import air71_trial_result
+        profile='ram-usb-v1-intel-window-laptop-probe-6ada85bb-auto-return'
+        command=limine_config('0123456789abcdef',profile).split('cmdline: ')[1].splitlines()[0]
+        probe=subprocess.check_output([str(ROOT/'build/tests/intel-display-probe'),'--air71-backing',command],text=True)
+        text=self.cache+probe
+        data={'boot.log':('cmdline: '+command).encode(),'exit.log':(text+'laptop-capture: completed=yes\n').encode()}
+        report=air71_trial_result(data,'0123456789abcdef','6ada85bb',backing=True,window=True)
+        self.assertTrue(report['observation_complete'] and report['cache']['native_observation_complete'])
+        window=report['window']
+        self.assertTrue(window['native_observation_complete'])
+        self.assertFalse(window['hardware_ownership'] or window['managed_range'] or window['physical_tearfree'])
+        self.assertEqual((window['summary']['first'],window['summary']['count']),(8704,16))
+        self.assertEqual(window['vectors'][0],window['vectors'][1])
+        self.assertLess(len(text.encode())+24*1024,65536)
+        for bad in (text.replace('srvros.intel-window=read-only ',''),text.replace('0x21ff02b00000001','0x21ff02f00000001'),
+                    text.replace('srvros.intel-cache=read-only ',''),text.replace('pte_writes=0','pte_writes=1')):
+            with self.assertRaises(ValueError):
+                native_window_result(bad)
+
     def test_raw_vectors(self):
         r=window_result(self.text);self.assertTrue(r['readout_complete']);self.assertFalse(r['native_observation_complete'] or r['hardware_ownership'] or r['managed_range'])
         self.assertEqual(r['vectors'][0],r['vectors'][1]);self.assertEqual(r['vectors'][0][0],0)

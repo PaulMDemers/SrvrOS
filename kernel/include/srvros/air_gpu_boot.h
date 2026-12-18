@@ -18,6 +18,7 @@
 #else
 #define AIR_HANDOFF_FRAMES AIR_BOOT_FRAMES
 #endif
+#define AIR71_OBSERVER_PAGES 1184u /* 1056 X-tiled image pages plus the same read-only tail. */
 #define AIR_BOOT_SCANOUT_PAGES 1484u /* 1356 X-tiled image pages and 128 fetch-tail pages. */
 #define AIR_BOOT_PROTOCOL_LIMIT 16u
 #define AIR_BOOT_BCS_MARKER_VA 0x03eee000u

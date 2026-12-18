@@ -3,9 +3,9 @@ import base64,re,struct
 from intel_joint import fields,authority,joint_recipe
 FIELDS='v state reason phase samples reads attempts writes polls n0 n1 n2 origin owner_origin begin last end clock_at clock_prev drain_begin restored returned complete borrow_active borrow_fault borrow_epoch borrow_sequence issued pci_reads admit_reads admit0 admit1 uncertain claim_borrows claim_returns borrow_object borrow_claim obligations assurances pte_writes managed_pages hardware_ownership'.split()
 BOOL='restored returned complete borrow_active borrow_fault uncertain borrow_object borrow_claim'.split()
-def _prefix(w):
+def _prefix(w,subsystem):
  n=len(w)
- return not any(x==0xffffffff for x in w) and (not n or w[0]==0x16268086) and (n<2 or w[1]&(1<<20) and w[1]&2) and (n<3 or w[2]==0x03000009) and (n<4 or w[3]==0x011b106b) and (n<5 or w[4]&255==0x90) and (n<6 or w[5]&65535==0xd005) and (n<7 or w[6]&65535==0xa401 and w[6]>>16&7==2) and (n<8 or w[7]==0x03060013) and (n<9 or not w[8]&~256)
+ return not any(x==0xffffffff for x in w) and (not n or w[0]==0x16268086) and (n<2 or w[1]&(1<<20) and w[1]&2) and (n<3 or w[2]==0x03000009) and (n<4 or w[3]==subsystem) and (n<5 or w[4]&255==0x90) and (n<6 or w[5]&65535==0xd005) and (n<7 or w[6]&65535==0xa401 and w[6]>>16&7==2) and (n<8 or w[7]==0x03060013) and (n<9 or not w[8]&~256)
 def gpu_hold_summary(line):
  if line.startswith('intel-gpu-hold-summary: v=2 '):
   m=re.fullmatch(r'intel-gpu-hold-summary: v=2 b=([A-Za-z0-9+/=]+)',line)
@@ -24,6 +24,11 @@ def gpu_hold_capture(text):
  s=gpu_hold_summary(lines[1])
  from intel_gt_wake import wake_result
  wake=wake_result(text)
+ subsystem=0x011b106b
+ if wake and wake['summary']['v']==21:
+  from intel_display_capture import capture_result
+  display=capture_result(text)
+  if display and 'air71_layout' in display:subsystem=0x011a106b
  if lines[1].startswith('intel-gpu-hold-summary: v=2 ')!=bool(wake and wake['summary']['v']==27):raise ValueError('GPU hold summary image binding')
  if any(s[k]>1 for k in BOOL) or s['state']>6 or s['reason']&~255 or s['phase']>2 or s['polls']>32 or s['attempts']>2 or s['writes']>s['attempts'] or s['issued']!=s['writes'] or s['admit_reads']>s['attempts']:raise ValueError('GPU hold schema/counts')
  encoded=lines[0].split('b=',1)[1]
@@ -39,7 +44,7 @@ def gpu_hold_capture(text):
   n=p['count'];w=p['words']
   if any(w[n:]):raise ValueError('GPU hold data past prefix')
   for i in range(1,n+1):
-   if not _prefix(w[:i]) and (i!=n or not s['reason']&24):raise ValueError('GPU hold invalid capability/read prefix')
+   if not _prefix(w[:i],subsystem) and (i!=n or not s['reason']&24):raise ValueError('GPU hold invalid capability/read prefix')
   if p['end'] and (not p['begin'] or not p['begin']<=p['end']<=s['last']):raise ValueError('GPU hold sample clocks')
  for n,p in enumerate(polls):
   if n>=s['polls'] and any(p.values()) or any(p[k] for k in ('command','pending')[p['count']:]):raise ValueError('GPU hold poll data past prefix')
@@ -56,7 +61,7 @@ def gpu_hold_capture(text):
   if s['attempts']!=2 or s['writes']!=2 or s['samples']!=3 or any(p['count']!=9 for p in phases):raise ValueError('GPU hold incomplete phases')
   for n,p in enumerate(phases):
    w=p['words']
-   if not _prefix(w) or w[1]&65535!=(3 if n==1 else 7):raise ValueError('GPU hold phase command')
+   if not _prefix(w,subsystem) or w[1]&65535!=(3 if n==1 else 7):raise ValueError('GPU hold phase command')
    if n and any((w[i]&(~4 if i==1 else 0xffffffff))!=(phases[0]['words'][i]&(~4 if i==1 else 0xffffffff)) for i in range(8)):raise ValueError('GPU hold changed configuration')
    if not s['begin']<=p['begin']<=p['end']<=s['end']<=s['origin']+100000 or n and phases[n-1]['end']>p['begin']:raise ValueError('GPU hold phase ordering/deadline')
   if s['end']>s['owner_origin']+300000 or phases[2]['words'][8]:raise ValueError('GPU hold return without completion')

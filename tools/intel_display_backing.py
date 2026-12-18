@@ -1,4 +1,4 @@
-"""Validate bounded raw Air7,2 fence/GGTT observations; never grant ownership."""
+"""Validate bounded raw Broadwell fence/GGTT observations; never grant ownership."""
 import base64
 import re
 from intel_display_capture import capture_result
@@ -60,6 +60,15 @@ def backing_result(text):
     if plane['pipe']!=0 or (plane['control']>>26)&15!=6 or plane['control']&((1<<15)|(1<<9)) or plane['offset'] or plane['surface']!=plane['live'] or plane['surface']&4095 or plane['stride']!=fb['pitch'] or plane['source']!=((fb['width']-1)<<16 | (fb['height']-1)):raise ValueError('unsupported inherited layout')
     tiled=int(bool(plane['control']&(1<<10)));height=(fb['height']+7)&~7 if tiled else fb['height'];span=height*fb['pitch']
     if fb['pitch']%(512 if tiled else 64) or summary['tiled']!=tiled or summary['offset']!=plane['surface'] or summary['bytes']!=span or summary['count']!=(span+4095)//4096 or summary['offset']+span>1<<28:raise ValueError('incorrect backing extent')
+    if 'air71_layout' in capture:
+        trans = capture['rows']['transcoder'][7]
+        timing = tuple(trans[k] for k in ('htotal','vtotal','vblank','ddi','config'))
+        if (not any(line.startswith('laptop-capture: boot options=') and
+                    'srvros.intel-backing=read-only' in line.split() for line in text.splitlines())
+                or fb['physical'] != 0xb0000000 or plane['control'] != 0x98000400
+                or plane['surface'] or not capture['air71_layout']['planes'][0]['frame_counter_changed']
+                or timing != (0x05db0555,0x031f02ff,0x031f02ff,0x82200000,0xc0000000)):
+            raise ValueError('unmatched Air7,1 backing profile')
     ident=capture['rows']['identity'][0]
     if ident['bar3'] or ident['bar2']&0xfffffff!=12 or fb['physical']!=(ident['bar2']&~15)+summary['offset']:raise ValueError('unsupported aperture relationship')
     endpoints=rows['endpoint']
@@ -82,7 +91,12 @@ def backing_result(text):
         # The requester-hold image inherits the joint packed original-entry
         # format. Keep an explicit image allowlist, including on refusal paths
         # where the interval/consumer never opened; this is no memory grant.
-        paired_preflight=False
+        # capture_result has already matched the entire Air7,1 observer recipe.
+        paired_preflight = ('air71_layout' in capture and len(boot)==1
+                            and boot[0].endswith((' srvros.intel-ring=gt-bootstrap-handoff-v1', ' srvros.intel-ring=gt-bootstrap-wake-check-v1',
+                                ' srvros.intel-ring=gt-bootstrap-ring-check-v1')))
+        if paired_preflight and wake:
+            raise ValueError('unexpected wake on EFI observer')
         if wake==['30']:
             from intel_startup_source import startup_recipe
             if len(boot)!=1:raise ValueError('startup PTE image binding')
@@ -143,3 +157,17 @@ def backing_result(text):
     result.update(ptes=ptes,pte_address_bits_supported=supported,matching_fences=matches,overlapping_fences=overlaps,
                   layout='x-tiled' if tiled else 'linear',stolen_firmware_reserved=stolen_reserved,backing_relationship_observed=bool(stolen_reserved and supported and relationship and present==len(ptes) and stolen==len(ptes)))
     return result
+
+
+def verify_air71_backing(text,backing,token):
+    """Require the native c1aae395389b0cad layout for follow-up observations."""
+    endpoint=backing['rows']['endpoint'][0]
+    enabled=[(row['index'],row['raw']) for row in backing['rows']['fence'] if row['raw']&1]
+    if (not any(line.startswith('laptop-capture: boot options=') and
+                token in line.split() for line in text.splitlines())
+            or enabled!=[(0,0x021ff02b00000001)]
+            or backing['ptes']!=[0x8c001001+4096*i for i in range(1056)]
+            or (endpoint['ggc'],endpoint['gpu_ggc'])!=(0x2c1,0x2c1)
+            or (endpoint['entry_type'],endpoint['entry_base'],endpoint['entry_length'])!=(7,0xb0000000,5632*768)
+            or (endpoint['stolen_entry_base'],endpoint['stolen_entry_length'])!=(0x8b000000,0x5000000)):
+        raise ValueError('Air7,1 observation prerequisites differ from captured backing')

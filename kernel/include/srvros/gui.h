@@ -59,6 +59,8 @@ struct gui_message {
 int64_t gui_register_server(bool scoped);
 int64_t gui_audio_request(uint64_t operation,uint64_t value);
 struct gui_light_stats { unsigned dim,raise,lowered,raised,kbd_dim,kbd_raise; };
+void gui_light_pro121(void);
+void gui_light_air61(void);
 void gui_light_start(void);
 void gui_light_desktop(bool power_trial);
 void gui_light_sensors(void);

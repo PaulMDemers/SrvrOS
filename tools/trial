@@ -143,17 +143,50 @@ def snapshots(folder, release):
     return data
 
 
+def verified_line_tail(data, stamp, end, limit):
+    """Prove the partial first line discarded by bootlog_snapshot_lines."""
+    raw = data["exit.log"]
+    # A full-GT session can wrap past its own bootstrap summary. Require
+    # independent evidence of the larger kernel ring in the boot snapshot.
+    if limit != 65536 and not (limit == 98304 and
+                               desktop.session_log_limit(data.get("boot.log", b"")) == limit):
+        return False
+    if end <= limit or len(raw) >= limit:
+        return False
+    start = end - len(raw)
+    for name in ("session-a.log", "session-b.log"):
+        earlier = data.get(name, b"")
+        footer = snapshot_footer(earlier, name)
+        if not footer:
+            continue
+        when, stop, size = footer
+        base = stop - len(earlier)
+        if not (size == limit and when < stamp and len(earlier) <= limit
+                and 0 <= base < end - limit < start < stop < end):
+            continue
+        cut = end - limit - base
+        # Require a mid-line cut, the very next newline, and every byte
+        # through the preceding snapshot footer at its original offset.
+        if earlier[cut - 1] == 10 or earlier.find(b"\n", cut) + 1 != start - base:
+            continue
+        receipt = f"workspace-log: durable snapshot={name} monotonic_us={when}\n".encode()
+        if (raw[:stop - start] == earlier[start - base:] and
+                receipt in raw[stop - start:].splitlines(keepends=True)):
+            return True
+    return False
+
+
 def exit_snapshot(data):
     raw = data.get("exit.log", b"")
     if not raw:
         return "missing"
     footer = snapshot_footer(raw, "exit.log")
     if footer:
-        _, end, limit = footer
+        stamp, end, limit = footer
         prefix = replug_prefix(data)
         if prefix and end == len(prefix) + len(raw) and len(raw) <= limit:
             return "verified_continuation"
-        if not prefix and len(raw) == min(end, limit):
+        if not prefix and (len(raw) == min(end, limit) or verified_line_tail(data, stamp, end, limit)):
             return "verified"
     return "incomplete"
 
@@ -255,8 +288,285 @@ def observed_receipts(markers, data):
                 key, separator, _ = line.partition(b":")
                 if separator and key + separator in prefixes:
                     found.add(key + separator)
+    # Versioned markers must begin a line and match a complete version token.
+    for marker in markers:
+        if re.fullmatch(r"[a-z0-9-]+: v=[0-9]+", marker):
+            key = marker.encode()
+            if any(line == key or line.startswith(key + b" ") for raw in data.values() for line in raw.splitlines()):
+                found.add(key)
     return {m: bool(data.get(m)) if m in desktop.FILES else m.encode() in found
             for m in markers}
+
+
+def air71_wake_result(startup, final, copies, *, full=False):
+    from intel_completion_audit import completion_result
+    expected = ("intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
+                "opened=1 checked=1 closed=1 writes=3 state=3 reason=0 restored=1 "
+                "complete=1 reset=0 ggtt=0 flip=0")
+
+    def records(lines):
+        return [line for line in lines if line.startswith(("intel-wake-check: grants=", "intel-wake-census-"))]
+
+    # One receipt, ten engine rows, two context rows and one summary per report.
+    rows = records(startup)
+    block = rows[:14]
+    require(copies in (1, 2) and len(block) == 14 and block[0] == expected
+            and rows == block * copies and records(final) == rows, "Incomplete or conflicting wake reports")
+    census = completion_result("\n".join(block[1:]).replace("intel-wake-census-", "intel-completion-"))
+    require(census and census["summary"]["complete"] == 1 and
+            all(row["v"] == 2 for row in census["rows"] + census["contexts"]), "Incomplete engine census")
+    return census if full else census["summary"]
+
+
+def air71_ring_result(startup, final, copies, source):
+    from intel_completion_audit import completion_result, W
+
+    def records(lines):
+        return [line for line in lines if line.startswith(("intel-entry-check: stage=", "intel-ring-check: attempts=",
+                                                           "intel-ring-census-", "intel-entry-mismatch:"))]
+
+    rows = records(startup)
+    block = rows[:15]
+    require(copies in (1, 2) and len(block) == 15 and rows == block * copies and records(final) == rows,
+            "Incomplete or conflicting ring reports")
+    enabled = source["summary"]["enabled"]
+    require(enabled in (0, 16), "Unexpected active engine")
+    writes = int(enabled == 16)
+    kind = 1 if writes else 2
+    require(re.fullmatch(
+        rf"intel-entry-check: stage=4 ring={kind} reason=0 readers=2 post_reads=92 pci=1 display=2 "
+        r"guards=[1-9][0-9]* elapsed_us=[1-9][0-9]* maps=18 retired=18 reads=9936 passes=2 verified=3312 "
+        rf"returned=1 complete=1 ring_writes={writes} reset=0 ggtt=0 flip=0", block[0]), "Incomplete entry check")
+    match = re.fullmatch(
+        rf"intel-ring-check: attempts={writes} writes={writes} epochs=0,{writes} "
+        r"start=(0x[0-9a-f]+|0) ctl=(0x[0-9a-f]+|0) after_start=(0x[0-9a-f]+|0) after_ctl=(0x[0-9a-f]+|0) "
+        r"returned=1 complete=1", block[1])
+    start, ctl = (0x3eef000, 0xf001) if writes else (0, 0)
+    require(match and tuple(int(x, 0) for x in match.groups()) == (start, ctl, start, ctl & ~1),
+            "Unexpected blitter transition")
+    post = completion_result("\n".join(block[2:]).replace("intel-ring-census-", "intel-completion-"))
+    require(post and post["summary"]["complete"] and post["summary"]["begin_us"] > source["summary"]["end_us"]
+            and post["contexts"] == source["contexts"] and all(c["c3"] == 512 and c["c5"] == 0
+            for c in post["contexts"]), "Ring census timing or context changed")
+    for sample, control in ((source, ctl), (post, ctl & ~1)):
+        for row in sample["rows"]:
+            pair = (start, control) if row["engine"] == 4 else (0, 0)
+            require(row["v"] == 2 and tuple(row[k] for k in W) == (0, 0, *pair, 1, 0, 0, 0),
+                    "Unexpected ring census words")
+    return dict(writes=writes, post=post["summary"], entry=block[0])
+
+
+def air71_peer_result(startup, final, copies):
+    def records(log):
+        return [line for line in log if line.startswith("intel-panel-peers:")]
+
+    rows = records(startup)
+    require(copies in (1, 2) and len(rows) == copies and len(set(rows)) == 1 and records(final) == rows,
+            "Missing or conflicting PCI inventories")
+    match = re.fullmatch(
+        r"intel-panel-peers: passes=2 reads=52 index=25 id=(0x[0-9a-f]+) storage=(0x[0-9a-f]+) "
+        r"masters=(0x[0-9a-f]+|0) hold_us=([0-9]+) writes=0", rows[0])
+    require(match and int(match[1], 16) == 0x156a8086 and int(match[2], 16) == 0x2001106b
+            and not int(match[3], 16) & ~0x3fffffc and int(match[3], 16) & 4
+            and int(match[4]) >= 3000000, "Incomplete Air7,1 PCI or panel check")
+    return dict(functions=26, passes=2, storage=int(match[2], 16), masters=int(match[3], 16),
+                hold_us=int(match[4]), writes=0)
+
+
+def air71_frame_result(startup, final, copies):
+    digest = "0x838140d40161c1a5"
+    receipt = ("intel-panel-frame: geometry=1 reason=0 width=1366 height=768 stride=5632 "
+               f"copied=1184 flushed=1184 verified=1184 digest={digest} rechecked=1184 "
+               f"repeat={digest} complete=1 gpu_maps=0 flip=0")
+    for lines in (startup, final):
+        require(copies in (1, 2) and [line for line in lines if line.startswith("intel-panel-frame:")]
+                == [receipt] * copies, "Missing or inconsistent Air7,1 private frame")
+    return dict(digest=digest, pages=1184, verified_twice=True, gpu_maps=0, flip=False)
+
+
+def air71_timing_result(startup, final, copies):
+    def records(log):
+        return [line for line in log if line.startswith(("intel-panel-edge:", "intel-panel-pcie:"))]
+
+    rows = records(startup)
+    block = rows[:6]
+    require(copies in (1, 2) and len(block) == 6 and rows == block * copies and records(final) == rows,
+            "Missing or conflicting display timing or PCIe reports")
+    samples = []
+    for i, line in enumerate(block[:5]):
+        match = re.fullmatch(rf"intel-panel-edge: index={i} frame=([0-9]+) line=([0-9]+) us=([0-9]+)", line)
+        require(match, "Bad panel frame sample")
+        frame, scanline, stamp = map(int, match.groups())
+        require(frame < 2**32 and scanline < 800 and 0 < stamp < 2**64, "Out-of-range frame sample")
+        if i:
+            previous = samples[-1]
+            require(frame == (previous[0] + 1) % 2**32 and 12000 <= stamp - previous[2] <= 22000,
+                    "Skipped frame or unexpected refresh interval")
+        samples.append((frame, scanline, stamp))
+    match = re.fullmatch(r"intel-panel-pcie: passes=2 index=25 storage_cap=(0x[0-9a-f]+) "
+                         r"storage_ctl=(0x[0-9a-f]+|0) writes=0", block[5])
+    require(match, "Incomplete downstream PCIe checks")
+    cap, ctl = (int(word, 16) for word in match.groups())
+    version, pos = (cap >> 16) & 15, (cap >> 8) & 255
+    require(cap < 2**32 and cap & 255 == 16 and version in (1, 2) and not pos % 4
+            and 0x40 <= pos <= (0xd4 if version == 2 else 0xf4) and ctl < 2**32
+            and ctl & 65535 != 65535 and not ctl & (1 << 24) and (version == 2 or ctl < 65536),
+            "Invalid storage PCIe controls")
+    periods = [b[2] - a[2] for a, b in zip(samples, samples[1:])]
+    return dict(periods_us=periods, refresh_hz=round(4000000 / sum(periods), 3),
+                lines=[s[1] for s in samples], downstream_passes=2, storage_cap=cap, storage_ctl=ctl)
+
+
+def air71_motion_result(startup, final, copies, *, banner=False):
+    prefix = "intel-panel-banner:" if banner else "intel-panel-motion:"
+    geometry = " width=960 rows=32" if banner else ""
+    batches = 402 if banner else 121
+
+    def records(log):
+        return [line for line in log if line.startswith(prefix)]
+
+    rows = records(startup)
+    require(copies in (1, 2) and len(rows) == copies and len(set(rows)) == 1 and records(final) == rows,
+            "Missing or conflicting motion receipts")
+    match = re.fullmatch(rf"{prefix}{geometry} writes={batches} checked={batches} max_line=([0-9]+) "
+                         r"max_us=([0-9]+) restored=1 complete=1", rows[0])
+    require(match, "Incomplete panel sweep or restoration")
+    line, elapsed = map(int, match.groups())
+    require(767 <= line < 800 and 0 < elapsed <= 500, "Late panel write")
+    return dict(positions=batches-1, checked=batches, max_line=line, max_us=elapsed, restored=True)
+
+
+def air71_efi_result(data, release, profile, trace, *, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
+    """Join the original EFI trace to the two kernel handoff reports."""
+    command = boot.limine_config(release, profile).split("cmdline: ")[1].splitlines()[0]
+    startup = data["boot.log"].decode(errors="replace").splitlines()
+    final = data["exit.log"].decode(errors="replace").splitlines()
+
+    def only(lines, key):
+        rows = [line for line in lines if line.startswith(key)]
+        require(len(rows) == 1, f"Expected one {key} record")
+        return rows[0]
+
+    require(only(startup, "cmdline: ") == "cmdline: " + command and
+            only(final, "laptop-capture: boot options=") == "laptop-capture: boot options=" + command,
+            "Wrong EFI observer command")
+    if profile.startswith(boot.AIR_PROGRESS):
+        from intel_gt_scanout import receipt
+        tags = ("intel-progress:", "intel-present:", "intel-present-", "intel-native-crc:",
+                "intel-native-scanout:", "intel-native-return:", "intel-efi-scanout:",
+                "intel-efi-layout:", "intel-efi-transport:", "intel-efi-imported-slot:")
+        def evidence(lines):
+            return [line for line in lines if line.startswith(tags)]
+        desktop = profile == boot.AIR_DESKTOP_PACED + "laptop-probe-6ada85bb-auto-return"
+        if desktop:
+            # The exit log is a bounded tail. The desktop repeats the qualification
+            # after process exit, while EFI import records can roll out of it.
+            require(only(startup, "laptop-capture: desktop startup=") ==
+                    "laptop-capture: desktop startup=" + command, "Wrong desktop startup")
+            before, after = set(evidence(startup)), set(evidence(final))
+            require(after <= before and all(row in after for row in before
+                    if not row.startswith("intel-efi-")), "Conflicting desktop qualification")
+        else:
+            require(evidence(startup) == evidence(final), "Conflicting scanout logs")
+        try:
+            crc = receipt(data["exit.log"].decode(errors="replace"), release, "6ada85bb",
+                          3, progress_updates=64, air71=True,
+                          desktop=desktop, trackpad=desktop, paced=desktop)
+        except (KeyError, IndexError) as exc:
+            raise ValueError("Missing scanout evidence") from exc
+        row = next(line for line in final if line.startswith("intel-present: "))
+        via = dict(item.split("=", 1) for item in row.split()[1:])["transport"]
+        result = dict(stop="restored", imported="ready", transport=via,
+                      scanout_round_trip=True, crc=crc, physical_tearfree=False)
+        if desktop:
+            result.update(paced_desktop=True, trackpad_motion=True, desktop_released=True)
+    else:
+        rows = [line for line in startup if line.startswith("intel-handoff-check:")]
+        require(rows and len(rows) <= 2 and len(set(rows)) == 1, "Missing or conflicting early observation")
+        later = [line for line in final if line.startswith("intel-handoff-check:")]
+        require(later and len(later) <= 2 and set(later) == set(rows), "Mismatched final observation")
+        require(only(final, "laptop-capture: completed=") == "laptop-capture: completed=yes",
+                "Early client handback incomplete")
+        match = re.fullmatch(r"intel-handoff-check: stop=([a-z-]+) import=([a-z-]+) transport=([a-z]+) "
+                             r"display=([a-z-]+) backing=([0-9]+) window=([0-9]+) wake=([0-9]+) reset=0 flip=0", rows[0])
+        require(match, "Unexpected early operation")
+        stop, status, via, display, backing, window, writes = match.groups()
+        timing = timing or motion or banner
+        frame = frame or timing
+        ring = profile.startswith(boot.AIR_RING_CHECK)
+        wake = ring or profile.startswith(boot.AIR_WAKE_CHECK)
+        require(wake or writes == "0", "Unexpected observer wake")
+        result = dict(stop=stop, imported=status, transport=via, display=display,
+                      observation_complete=False, scanout_ownership=False, physical_tearfree=False)
+        if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
+            return result
+        if wake:
+            require(writes == "3" and len(later) == len(rows), "Wrong forcewake write or report count")
+            source = air71_wake_result(startup, final, len(rows), full=True)
+            result["wake_census"] = source["summary"]
+            if ring:
+                result["ring"] = air71_ring_result(startup, final, len(rows), source)
+                if panel or peers or frame:
+                    receipt = "intel-panel-check: step=10 updates=2 pitch=5632 pages=44 width=960 rows=32"
+                    for log in (startup, final):
+                        require([line for line in log if line.startswith("intel-panel-check:")] == [receipt] * len(rows),
+                                "Missing or conflicting progress display receipts")
+                    result["panel_updates"] = 2
+                    if peers or frame:
+                        result["peer_inventory"] = air71_peer_result(startup, final, len(rows))
+                    if frame:
+                        result["private_frame"] = air71_frame_result(startup, final, len(rows))
+                    if timing:
+                        result["panel_timing"] = air71_timing_result(startup, final, len(rows))
+                    if motion or banner:
+                        result["panel_banner" if banner else "panel_motion"] = air71_motion_result(
+                            startup, final, len(rows), banner=banner)
+    # EFI_NOT_FOUND selects InstallConfigurationTable when the ACPI
+    # table protocol is unavailable. Match the kernel's actual transport.
+    locate = 0x800000000000000e if via == "uefi" else 0
+    require(trace["release"] == release and trace["grub"] == "loaded" and
+            trace["probe"] == dict(entered=10, locate=locate, allocate=0, capture=(2 << 32) | 6, install=0),
+            "Incomplete EFI capture")
+    if not profile.startswith(boot.AIR_PROGRESS):
+        require((status, display, backing, window) == ("ready", "observed", "1", "1") and via in ("acpi", "uefi"),
+                "Incomplete early display checks")
+    for line in ("intel-efi-exit: transferred=1 gpu_grant=0",
+                 f"intel-efi-transport: via={via} verified_pages=51",
+                 "intel-efi-boot: imported=1 backing=1",
+                 "intel-cache-summary: v=1 cpu_complete=1 native_pages=3 preserved=1 equal=1 queries=1 writes=0 candidate_mappings=0 authority=none",
+                 "intel-efi-layout: v=1 source=0x00000000055502ff stride=0x0000000000001600 offset=0x0000000000000000 matched=1",
+                 "intel-efi-scanout: v=1 first=0x000000008c001001 pages=1184"):
+        require(only(startup, line.split()[0]) == line, "Invalid " + line.split()[0])
+    slots = [line for line in startup if line.startswith("intel-efi-imported-slot:")]
+    require(len(slots) == 7, "Incomplete EFI slot set")
+    for index, line in enumerate(slots, 11744):
+        row = re.fullmatch(rf"intel-efi-imported-slot: slot={index} word=0x([0-9a-f]{{16}})", line)
+        require(row and int(row[1], 16) & 1, "Invalid imported slot")
+    result.update(observation_complete=True, slots=slots)
+    return result
+
+
+def monitor_evidence(workspace, data, *, transitions=False):
+    text = data.get("exit.log", b"").decode("utf-8", "replace")
+    result = desktop.air71_monitor_result(text, transitions=transitions)
+    if not result or not all(name in data for name in ("boot.log", "session-a.log", "session-b.log")):
+        return None
+    try:
+        shots = desktop.read_home_desktop_screenshots(workspace, text, 3 if transitions else 1)
+    except (ValueError, OSError):
+        return None
+    if any((info["width"], info["height"]) != (1366, 768) for info, _ in shots):
+        return None
+    if transitions:
+        if [p["screenshot"] for p in result["phases"]] != [info["name"] for info, _ in shots]:
+            return None
+        if len({info["sha256"] for info, _ in shots}) != 3:
+            return None
+    for info, image in shots:
+        data[info["name"]] = image
+    if transitions:
+        return dict(result, screenshots=[info for info, _ in shots])
+    return dict(result, screenshot=shots[0][0])
 
 
 def collect(run_dir, archive):
@@ -282,6 +592,21 @@ def collect(run_dir, archive):
         report["workspace_changes"] = workspace_changes(workspace, baseline)
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
+    efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_RING_CHECK))
+    efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
+                  run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
+                                         for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))
+    if efi:
+        import air_efi_trace as trace
+        base = run_dir / "return-evidence" if archive else boot.BASE
+        try:
+            nonce = run.get("efi_trace_nonce")
+            require(isinstance(nonce, str) and re.fullmatch("[a-f0-9]{16}", nonce), "Missing preboot nonce")
+            report["efi_trace"] = trace.decode(read_file(base / trace.GRUB, 1024),
+                                               read_file(base / trace.PROBE, 1 << 20), release, nonce)
+        except (OSError, ValueError) as exc:
+            report["efi_trace_error"] = str(exc)
     match = match_session(logs, prior, release)
     report["session_match"] = match
     if match["status"] != "matched":
@@ -294,6 +619,45 @@ def collect(run_dir, archive):
     report["snapshots"] = snapshot_fingerprints(data)
     report["observed_receipts"] = observed_receipts(run.get("expected_receipts", []), data)
     report["exit_snapshot"] = exit_snapshot(data)
+    # Each successive graphics diagnostic requires all earlier observations.
+    stages = ("window", "handoff", "gt-preflight", "gt-firmware", "wake", "engines", "blitter")
+    intel_profiles = {f"ram-usb-v1-intel-{kind}-laptop-probe-{volume}-auto-return": kind
+                      for kind in ("display", "backing", "lifetime", "dma", "hda", "hda-owner", "hda-lease", "readers", "completion", "reset-ready", "shutdown", "bcs-shutdown", "takeover", "engine-prepare", "requester", "held-requester", "held-reset", "held-interval", "rehold", "joint", "gpu-hold", "ring-entry", *stages)}
+    kind = intel_profiles.get(run.get("profile")) if isinstance(run.get("profile"), str) else None
+    if efi:
+        try:
+            require("efi_trace" in report, report.get("efi_trace_error", "Missing EFI trace"))
+            report["intel_display"] = air71_efi_result(
+                data, release, run["profile"], report["efi_trace"],
+                panel="intel-panel-check:" in run.get("expected_receipts", []),
+                peers="intel-panel-peers:" in run.get("expected_receipts", []),
+                frame="intel-panel-frame:" in run.get("expected_receipts", []),
+                timing="intel-panel-edge:" in run.get("expected_receipts", []),
+                motion="intel-panel-motion:" in run.get("expected_receipts", []),
+                banner="intel-panel-banner:" in run.get("expected_receipts", []))
+        except ValueError as exc:
+            report["intel_display"] = {"observation_complete": False, "error": str(exc)}
+    if run["model"] == "MacBookAir7,1" and kind:
+        from intel_display_capture import air71_trial_result
+        last_stage = "gt-firmware" if kind in ("hda", "hda-owner", "hda-lease", "readers") else kind
+        if kind in ("completion", "reset-ready", "bcs-shutdown", "takeover", "engine-prepare", "requester", "held-requester", "held-reset", "held-interval", "rehold", "joint", "gpu-hold", "ring-entry"):
+            last_stage = "engines"
+        elif kind == "shutdown":
+            last_stage = "blitter"
+        required = stages[:stages.index(last_stage) + 1] if last_stage in stages else ()
+        try:
+            require(report["exit_snapshot"].startswith("verified"), "unverified exit snapshot")
+            report["intel_display"] = air71_trial_result(
+                data, release, volume, backing=kind != "display", shadow=kind == "lifetime",
+                dma=kind == "dma", window="window" in required, handoff="handoff" in required,
+                gt="gt-preflight" in required, firmware="gt-firmware" in required,
+                wake="wake" in required, engines="engines" in required, blitter="blitter" in required, hda=kind == "hda",
+                hda_owner=kind == "hda-owner", hda_lease=kind == "hda-lease", readers=kind == "readers",
+                completion_audit=kind in ("completion", "reset-ready", "bcs-shutdown", "takeover", "engine-prepare", "requester", "held-requester", "held-reset", "held-interval", "rehold", "joint", "gpu-hold", "ring-entry"), reset_ready=kind == "reset-ready",
+                shutdown=kind == "shutdown", bcs_reset=kind == "bcs-shutdown", takeover=kind in ("takeover", "engine-prepare", "requester", "held-requester", "held-reset", "held-interval", "rehold", "joint", "gpu-hold"),
+                prepare=kind in ("engine-prepare", "held-requester", "held-reset", "held-interval", "rehold", "joint", "gpu-hold"), requester=kind == "requester", held_requester=kind in ("held-requester", "held-reset", "held-interval", "rehold", "joint", "gpu-hold"), ring_entry=kind == "ring-entry", held_reset=kind in ("held-reset", "held-interval", "rehold", "joint", "gpu-hold"), held_interval=kind in ("held-interval", "rehold", "joint", "gpu-hold"), rehold=kind in ("rehold", "joint", "gpu-hold"), joint=kind in ("joint", "gpu-hold"), gpu_hold=kind == "gpu-hold")
+        except (ValueError, RuntimeError) as exc:
+            report["intel_display"] = {"observation_complete": False, "error": str(exc)}
     if b"srvros.capture=wifi-rtl8822bu-desktop" in data["boot.log"].split():
         from rtl8822bu_station_cut import desktop_receive_retirement
         report["netgear_receive_retirement"] = (desktop_receive_retirement(data)
@@ -310,7 +674,30 @@ def collect(run_dir, archive):
     }
     if archive:
         report["previously_reported"] = reported_checks(run_dir, run, volume, session)
-    return report, data, report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
+    complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
+    if "intel_display" in report:
+        complete = complete and report["intel_display"]["observation_complete"]
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-air71-battery-laptop-probe-{volume}-auto-return"):
+        report["air71_battery"] = desktop.air71_battery_diagnostic(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = complete and report["air71_battery"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-air71-smbus-laptop-probe-{volume}-auto-return"):
+        report["air71_smbus"] = desktop.air71_smbus_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = complete and report["air71_smbus"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-air71-ac-laptop-probe-{volume}-auto-return"):
+        report["air71_ac"] = desktop.air71_ac_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+        complete = complete and report["air71_ac"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-air71-monitor-laptop-probe-{volume}-auto-return"):
+        report["air71_monitor"] = monitor_evidence(logs / session if archive else workspace, data)
+        complete = complete and report["air71_monitor"] is not None
+    if (run["model"] == "MacBookAir7,1" and
+            run.get("profile") == f"ram-usb-v1-air71-home-ac-laptop-probe-{volume}-auto-return"):
+        report["air71_home_ac"] = monitor_evidence(logs / session if archive else workspace, data, transitions=True)
+        complete = complete and report["air71_home_ac"] is not None
+    return report, data, complete
 
 
 def save(report, data):
@@ -319,7 +706,12 @@ def save(report, data):
     destination = Path(tempfile.mkdtemp(prefix=report["release"] + "-", dir=parent))
     try:
         for name, raw in data.items():
-            (destination / name).write_bytes(raw)
+            if re.fullmatch(r"Screen-[A-Za-z0-9-]+\.bmp", name):
+                shots = destination / "Screenshots"
+                shots.mkdir(exist_ok=True)
+                (shots / name).write_bytes(raw)
+            else:
+                (destination / name).write_bytes(raw)
         (destination / "return.json").write_text(json.dumps(report, indent=2) + "\n")
     except BaseException:
         shutil.rmtree(destination)
@@ -356,6 +748,26 @@ def comparison_input(path):
             observed = observed_receipts(list(report["observed_receipts"]), data)
             require(observed == report["observed_receipts"], "Saved receipt presence differs from replay")
             complete = exit_status.startswith("verified") and all(observed.values())
+            if "air71_smbus" in report:
+                result = desktop.air71_smbus_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+                require(report["air71_smbus"] == result, "Saved Air7,1 SMBus evidence differs from replay")
+                complete = complete and result is not None
+            if "air71_ac" in report:
+                result = desktop.air71_ac_result(data.get("exit.log", b"").decode("utf-8", "replace"))
+                require(report["air71_ac"] == result, "Saved Air7,1 AC transition evidence differs from replay")
+                complete = complete and result is not None
+            if "air71_home_ac" in report:
+                result = monitor_evidence(path, data, transitions=True)
+                require(report["air71_home_ac"] == result, "Saved Air7,1 Home AC evidence differs from replay")
+                complete = complete and result is not None
+            if "air71_monitor" in report:
+                result = monitor_evidence(path, data)
+                require(report["air71_monitor"] == result, "Saved Air7,1 Home monitor evidence differs from replay")
+                complete = complete and result is not None
+            if "air71_battery" in report:
+                result = desktop.air71_battery_diagnostic(data.get("exit.log", b"").decode("utf-8", "replace"))
+                require(report["air71_battery"] == result, "Saved Air7,1 battery evidence differs from replay")
+                complete = complete and result is not None
         else:
             require(not any(key in report for key in ("session", "snapshots", "previously_reported", "observed_receipts")),
                     "Unmatched saved return contains session observations")

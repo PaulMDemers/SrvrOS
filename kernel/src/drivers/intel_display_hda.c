@@ -1,10 +1,16 @@
 #include <srvros/intel_display_hda.h>
 const unsigned intel_hda_offsets[INTEL_HDA_GLOBALS]={0,8,0x20,0x40,0x44,0x4c,0x50,0x54,0x5c,0x70,0x74};
 const unsigned intel_hda_widths[INTEL_HDA_GLOBALS]={2,4,4,4,4,1,4,4,1,4,4};
-bool intel_hda_endpoint_valid(const struct intel_hda_endpoint *e) {
- return e && e->id==0x160c8086 && e->class_rev==0x04030009 && e->subsystem==0x011b106b &&
+static bool endpoint_valid(const struct intel_hda_endpoint *e,uint32_t subsystem) {
+ return e && e->id==0x160c8086 && e->class_rev==0x04030009 && e->subsystem==subsystem &&
   (e->command&3)==2 && e->state==1 && (e->flags&1) && !(e->pm&3) &&
   e->bar==(INTEL_HDA_BASE|4) && !e->bar_high && e->reserved;
+}
+bool intel_hda_endpoint_valid(const struct intel_hda_endpoint *e) {
+ return endpoint_valid(e,0x011b106b);
+}
+bool intel_hda_air71_endpoint_valid(const struct intel_hda_endpoint *e) {
+ return endpoint_valid(e,0x011a106b);
 }
 static bool same(const struct intel_hda_endpoint *a,const struct intel_hda_endpoint *b) {
  return a->id==b->id && a->class_rev==b->class_rev && a->subsystem==b->subsystem &&
@@ -30,13 +36,13 @@ static bool read_word(struct intel_hda_result *r,struct intel_hda_io io,unsigned
  if(*out >= (width==4?0xffffffffull:(1ull<<(8*width))-1)){r->reason=4;return false;}
  return clock_ok(r,io);
 }
-bool intel_hda_observe(struct intel_hda_result *r,bool admitted,struct intel_hda_io io) {
+static bool observe(struct intel_hda_result *r,bool admitted,struct intel_hda_io io,bool air71) {
  if(!r || r->object)return false;
  *r=(struct intel_hda_result){.object=r};
  if(!admitted || !io.endpoint || !io.guard || !io.map || !io.read || !io.unmap || !io.now){r->reason=1;return false;}
  r->begin_us=r->last_us=io.now(io.ctx);
  if(!r->begin_us){r->reason=2;return false;}
- if(!io.endpoint(io.ctx,&r->endpoint) || !intel_hda_endpoint_valid(&r->endpoint) || !io.guard(io.ctx)){r->reason=1;return false;}
+ if(!io.endpoint(io.ctx,&r->endpoint) || !endpoint_valid(&r->endpoint,air71?0x011a106b:0x011b106b) || !io.guard(io.ctx)){r->reason=1;return false;}
  if(!clock_ok(r,io))return false;
  if(!io.map(io.ctx)){r->reason=3;return false;}r->maps=1;
  for(unsigned n=0;n<2;n++) {
@@ -75,4 +81,10 @@ bool intel_hda_observe(struct intel_hda_result *r,bool admitted,struct intel_hda
   if(s->global[9]&1)r->dma_mask|=4;
  }
  r->complete=true;return true;
+}
+bool intel_hda_observe(struct intel_hda_result *r,bool admitted,struct intel_hda_io io) {
+ return observe(r,admitted,io,false);
+}
+bool intel_hda_air71_observe(struct intel_hda_result *r,bool admitted,struct intel_hda_io io) {
+ return observe(r,admitted,io,true);
 }

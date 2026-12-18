@@ -10,7 +10,7 @@ def summary(line):
  if any(s[k] for k in ZERO) or any(s[k]>1 for k in ('stable','nonposted','complete','retained')) or s['samples']>2 or s['configs']>2 or s['planes']>6 or s['reads']>90 or s['reason']>8 or s['maps']>6 or s['retired']>s['maps'] or s['cache_checks']>12 or any(s[k]>7 for k in ('primary','cursor','sprite','mismatch')):raise ValueError('pinned counts/unsupported authority')
  if s['complete'] and not (s['samples']==s['configs']==2 and s['planes']==s['maps']==s['retired']==6 and s['reads']==90 and s['cache_checks']==12 and s['stable']==s['nonposted']==1 and s['retained']==s['reason']==0 and 0<s['begin_us']<s['end_us']<=s['begin_us']+150000):raise ValueError('pinned completion')
  return s
-def reader_result(text):
+def reader_result(text, *, air71=False):
  configs=[];planes=[];sums=[];order=[]
  for l in text.splitlines():
   if l.startswith('intel-pinned-config:'):
@@ -29,7 +29,7 @@ def reader_result(text):
  for n in range(s['configs']):expected += [('c',n)]+[('p',n,p) for p in range(3) if n*3+p<s['planes']]
  if order!=expected+[('s',)]:raise ValueError('pinned order')
  if any(c[k]>0xffffffff for c in configs for k in C) or any(w[k]>0xffffffff for w in planes for k in W):raise ValueError('pinned width')
- lease=lease_result(text)
+ lease=lease_result(text,air71=air71)
  complete=bool(s['complete'] and lease and lease['complete'])
  if s['complete']:
   for c in configs:
@@ -42,10 +42,11 @@ def reader_result(text):
    ph=lease['phases']
    if not(ph[1]['end_us']<s['begin_us']<ph[2]['begin_us']<ph[2]['end_us']<s['end_us']<ph[3]['begin_us']):raise ValueError('pinned HDA lifetime ordering')
  return dict(complete=complete,native_trial_complete=False,nonposted_clear=bool(s['nonposted']),posted_drain=False,prefetch_retired=False,reader_retirement=False,managed_range=False,physical_tearfree=False,summary=s,configs=configs,planes=planes,lease=lease)
-def native_reader_result(text):
- r=reader_result(text)
+def native_reader_result(text, *, air71=False):
+ r=reader_result(text,air71=air71)
  if not r or not r['complete']:return r
- lease=native_lease_result(text)
+ if air71 and 'srvros.intel-readers=read-only' not in text.split():raise ValueError('Air7,1 reader recipe')
+ lease=native_lease_result(text,air71=air71)
  if not lease or not lease['native_trial_complete']:raise ValueError('pinned native lease')
  from intel_display_capture import capture_result
  capture=capture_result(text)

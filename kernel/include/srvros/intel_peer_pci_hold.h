@@ -49,9 +49,17 @@ struct intel_peer_pci_hold {
     bool acquisition_failed, lpc_checked, lpc_exclusion_missing;
 };
 
+/* Read-only Air7,1 identity check. Does not grant a peer hold. */
+bool intel_peer_pci_air71_matches(unsigned index, const struct intel_peer_pci_function *function);
+
 /* Sample and recheck the exact inventory without a command or restore callback. */
 bool intel_peer_pci_observe(struct intel_peer_pci_hold *, struct intel_peer_pci_io,
                            unsigned function_count, uint64_t deadline, uint32_t *bus_masters,
+                           struct intel_peer_pci_function *inventory);
+
+/* Exact Air7,1 inventory, read-only even during reset admission. */
+bool intel_peer_pci_observe_air71(struct intel_peer_pci_hold *hold, struct intel_peer_pci_io io,
+                           unsigned count, uint64_t deadline, uint32_t *bus_masters,
                            struct intel_peer_pci_function *inventory);
 
 /* Clear bus mastering on the controllable Air peers. Host bridge, IGD and

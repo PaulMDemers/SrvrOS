@@ -8,9 +8,18 @@
 #include <srvros/intel_bdw_primary_flip.h>
 #include <srvros/intel_bdw_private_frame.h>
 
-enum { DESK_COLS=12, DESK_ROWS=113, DESK_TILES=DESK_COLS*DESK_ROWS,
-       DESK_ORIGINAL=2, DESK_BYTES=BDW_PRIVATE_PAGES*4096 };
-_Static_assert(DESK_TILES+128==BDW_PRIVATE_PAGES,"Broadwell fetch tail");
+#ifdef SRVROS_AIR71_SCANOUT
+enum { DESK_WIDTH=1366, DESK_HEIGHT=768, DESK_PAGES=BDW_AIR71_PRIVATE_PAGES };
+#define DESK_CONTROL 0x98000400u
+#else
+enum { DESK_WIDTH=1440, DESK_HEIGHT=900, DESK_PAGES=BDW_PRIVATE_PAGES };
+#define DESK_CONTROL 0xd8000400u
+#endif
+#define DESK_SOURCE (((DESK_WIDTH-1u)<<16)|(DESK_HEIGHT-1u))
+enum { DESK_COLS=(DESK_WIDTH+127)/128, DESK_ROWS=(DESK_HEIGHT+7)/8,
+       DESK_STRIDE=DESK_COLS*512, DESK_TILES=DESK_COLS*DESK_ROWS,
+       DESK_ORIGINAL=2, DESK_BYTES=DESK_PAGES*4096 };
+_Static_assert(DESK_TILES+128==DESK_PAGES,"Broadwell fetch tail");
 static const uint32_t desk_gpu[]={0x10200000,0x10800000,0};
 /* Session-local request numbers include unchanged submissions. This lets
  * deskd correlate a late loop with a specific hardware latch, even after a
@@ -111,8 +120,8 @@ static bool desk_fail(void)
 static bool desk_live(unsigned slot)
 {
     return slot<=DESK_ORIGINAL && !desk.fault && desk_guard() && desk_readers() &&
-        desk_load(0x70180)==0xd8000400 && desk_load(0x70188)==6144 &&
-        desk_load(0x6001c)==0x059f0383 && !desk_load(0x701a4) &&
+        desk_load(0x70180)==DESK_CONTROL && desk_load(0x70188)==DESK_STRIDE &&
+        desk_load(0x6001c)==DESK_SOURCE && !desk_load(0x701a4) &&
         (desk_load(0x7019c)&~8u)==desk_gpu[slot] &&
         desk_load(0x701ac)==desk_gpu[slot];
 }
@@ -318,7 +327,7 @@ static bool desk_switch(unsigned target)
         .root=desk.root,.epoch=desk.token.epoch,.sequence=++desk.sequence,
         .admitted_at=desk_clock(),.ggtt_address_bytes=0x100000000ull,
         .from_gpu=desk_gpu[desk.front],.to_gpu=desk_gpu[target],.mapped_bytes=DESK_BYTES,
-        .vendor=0x8086,.device=0x1626,.source_size=0x059f0383,.control=0xd8000400,.stride=6144}};
+        .vendor=0x8086,.device=0x1626,.source_size=DESK_SOURCE,.control=DESK_CONTROL,.stride=DESK_STRIDE}};
     struct bdw_flip_io io={&desk,desk_proof,desk_read,desk_write,desk_now};
     if (!intel_bdw_primary_flip_begin(&desk.flip,&desk.source,io)) return false;
     for (unsigned i=0;i<BDW_FLIP_POLLS;i++) {
@@ -333,7 +342,7 @@ static bool desk_switch(unsigned target)
 
 static bool desk_prepare(uint64_t physical,uint32_t width,uint32_t height)
 {
-    if (desk.prepared || desk.fault || physical!=0xb0000000 || width!=1440 || height!=900 ||
+    if (desk.prepared || desk.fault || physical!=0xb0000000 || width!=DESK_WIDTH || height!=DESK_HEIGHT ||
         !desk.image[0] || !desk.image[1] || desk.image[0]==desk.image[1] ||
         !desk_live(DESK_ORIGINAL) || !desk_vector(false)) return false;
     desk.front=DESK_ORIGINAL;
@@ -346,9 +355,9 @@ static void desk_checkpoint(void (*fn)(void *),void *arg) { desk.checkpoint=fn;d
 
 static void desk_damage(uint32_t x,uint32_t y,uint32_t w,uint32_t h)
 {
-    if (!desk_active() || !w || !h || x>=1440 || y>=900) return;
-    if (w>1440-x) w=1440-x;
-    if (h>900-y) h=900-y;
+    if (!desk_active() || !w || !h || x>=DESK_WIDTH || y>=DESK_HEIGHT) return;
+    if (w>DESK_WIDTH-x) w=DESK_WIDTH-x;
+    if (h>DESK_HEIGHT-y) h=DESK_HEIGHT-y;
     unsigned first=x/128,last=(x+w-1)/128;
     uint16_t bits=((2u<<last)-1)&~((1u<<first)-1);
     /* Damage stays pending on each surface until that surface is updated. */
@@ -369,7 +378,7 @@ static uint64_t desk_entry(unsigned slot,unsigned i,bool bound)
 static bool desk_bind(bool publish)
 {
     if (publish==desk.bound || !desk_vector(!publish) || !desk_live(DESK_ORIGINAL)) return false;
-    for (unsigned b=0;b<2;b++) for (unsigned i=0;i<BDW_PRIVATE_PAGES;i++) {
+    for (unsigned b=0;b<2;b++) for (unsigned i=0;i<DESK_PAGES;i++) {
         if (!(i%32) && !desk_live(DESK_ORIGINAL)) return false;
         if (desk_exchange(b,i,desk_entry(b,i,!publish),
                 desk_entry(b,i,publish))!=GT_WRITE_DONE) return false;
@@ -385,13 +394,13 @@ static bool desk_begin(void)
     desk.bound=desk.active=true;
     if (!desk_event_start()) return desk_fail();
     ++desk.sessions;
-    desk_damage(0,0,1440,900);
+    desk_damage(0,0,DESK_WIDTH,DESK_HEIGHT);
     return true;
 }
 
 static bool desk_frame(const void *src,uint64_t pitch)
 {
-    if (!desk_active() || !src || pitch!=1440*4 || !desk.bound || !desk_live(desk.front))
+    if (!desk_active() || !src || pitch!=DESK_WIDTH*4 || !desk.bound || !desk_live(desk.front))
         return desk_fail();
     ++desk.requests;
     desk.frame_start=desk_clock();
@@ -412,9 +421,9 @@ static bool desk_frame(const void *src,uint64_t pitch)
         if (!desk_live(desk.front)) return desk_fail();
         for (unsigned col=0;col<DESK_COLS;col++) if (bits&(1u<<col)) {
             uint32_t *tile=desk.image[back]+1024*(row*DESK_COLS+col);
-            unsigned width=col==11 ? 32 : 128;
-            for (unsigned y=0;y<8 && row*8+y<900;y++)
-                ram_copy(tile+y*128,pixels+(row*8+y)*1440+col*128,width*4);
+            unsigned width=col+1==DESK_COLS ? DESK_WIDTH-col*128 : 128;
+            for (unsigned y=0;y<8 && row*8+y<DESK_HEIGHT;y++)
+                ram_copy(tile+y*128,pixels+(row*8+y)*DESK_WIDTH+col*128,width*4);
             desk_flush(tile);
             ++desk.tiles;
         }

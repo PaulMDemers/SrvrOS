@@ -788,7 +788,12 @@ int stat(const char *path, struct stat *st) {
 }
 
 int lstat(const char *path, struct stat *st) {
-    return stat(path, st);
+    if(!path || !st) { errno=EFAULT;return -1; }
+    struct srv_stat info={.abi_version=SRV_ABI_VERSION,.struct_size=sizeof(info)};
+    long result=srv_path_context(SRV_PATH_LSTAT,path,(char *)&info,sizeof(info));
+    if(result<0) { errno=(int)-result;return -1; }
+    fill_stat(st,&info);
+    return 0;
 }
 
 int stat64(const char *path, struct stat *st) {
@@ -1007,10 +1012,11 @@ int link(const char *old_path, const char *new_path) {
 }
 
 int symlink(const char *target, const char *link_path) {
-    (void)target;
-    (void)link_path;
-    errno = ENOSYS;
-    return -1;
+    if(!target || !link_path) { errno=EFAULT;return -1; }
+    long result=srv_path_context(SRV_PATH_SYMLINK,link_path,(char *)target,0);
+    if(result==SRV_ERR_NOTSUP) { errno=ENOSYS;return -1; }
+    if(result<0) { errno=(int)-result;return -1; }
+    return 0;
 }
 
 int chown(const char *path, uid_t owner, gid_t group) {
