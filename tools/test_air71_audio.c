@@ -79,11 +79,16 @@ void console_printf(const char *fmt,...){
 #elif defined(TEST_LINK)
 int main(void){
     mock_mmio[0]=1;mock_mmio[1]=0x44;mock_mmio[8]=1;
+    mock_mmio[0x4e]=mock_mmio[0x5e]=0x42;mock_mmio[0x5a]=1;
+    mock_mmio[0x62]=0x1f;mock_mmio[0x61]=5;mock_mmio[0x64]=0x33;
     mock_mmio[0xc]=1;mock_mmio[0xe]=3;mock_mmio[0x68]=2;
     mock_mmio[0x40]=16;mock_mmio[0x82]=32;mock_mmio[0x83]=4;
     mock_mmio[0x92]=1;mock_mmio[0x98]=64;
     assert(air71_audio_audit() && !mapped);
     assert(mock_mmio[0xe]==3 && mock_mmio[0x68]==2);
+    mock_mmio[0x68]=3;assert(air71_audio_audit() && !mapped);
+    mock_mmio[0x68]=0;assert(air71_audio_audit() && !mapped);
+    mock_mmio[0x68]=2;mock_mmio[0x4c]=2;assert(air71_audio_audit() && !mapped);
     mode=12;assert(air71_audio_audit() && !mapped);
     mode=0;mock_mmio[8]=0;assert(air71_audio_audit() && !mapped);
 }

@@ -61,6 +61,32 @@ class LinkTests(unittest.TestCase):
                             "-Ikernel/include", "-Ishared/include", "-DSRVROS_AIR71_PCH", "-DTEST_LINK",
                             "tools/test_air71_audio.c", "-o", exe], cwd=root, check=True)
             rows = subprocess.check_output([exe], text=True).splitlines()
+        from air71_audio import response_result
+        for start in (0, 7, 14, 21):
+            group = rows[start:start+7]
+            pch = pch_samples([group[0], group[1], group[4]])
+            logs = dict.fromkeys(("boot.log", "exit.log"), "\n".join(group).encode())
+            link = link_result(logs, pch)
+            response = response_result(logs, pch, link)
+            self.assertEqual(response["captured"], start == 0)
+            self.assertEqual(response["codec_power"], "unknown")
+            for r in response["samples"]:
+                if start:
+                    self.assertEqual((r["command"], r["response"]), (0, 0))
+                else:
+                    self.assertEqual((r["node"], r["verb12"], r["response"]), (1, 0xf05, 51))
+            for old, new in [(b"observed=1", b"observed=0"), (b"response=51", b"response=4294967296"),
+                             (b"corbsize=66", b"corbsize=255"), (b"response: n=1", b"response: n=0"),
+                             (b"observed=0", b"observed=1")]:
+                if old in logs["boot.log"]:
+                    with self.assertRaises(ValueError):
+                        response_result(dict.fromkeys(logs, logs["boot.log"].replace(old, new)), pch, link)
+            if not start:
+                changed = logs["boot.log"].replace(b"response=51", b"response=50", 1)
+                self.assertFalse(response_result(dict.fromkeys(logs, changed), pch, link)["captured"])
+            with self.assertRaises(ValueError):
+                response_result({**logs, "exit.log": b""}, pch, link)
+        rows = [r for r in rows[:7] if not r.startswith("air71-response:")] + rows[28:]
         self.assertEqual(rows[5:], ["air71-audio: v=1 refused=4 writes=0"] * 2)
         audio = pch_samples([rows[0], rows[1], rows[3]])
         raw = "\n".join(rows[:5]).encode()

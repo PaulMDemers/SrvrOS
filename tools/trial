@@ -862,6 +862,12 @@ def collect(run_dir, archive):
                 from air71_audio import link_result
                 require(run["profile"].startswith(boot.AIR_VCS1_PCH), "Wrong link profile")
                 report["air71_audio"]["link"] = link_result(data, report["air71_audio"]["pch"])
+            if "air71-response:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
+                from air71_audio import response_result
+                audio = report["air71_audio"]
+                require("link" in audio, "Missing link prerequisite")
+                audio["response"] = response_result(data, audio["pch"], audio["link"])
+                audio["complete"] = audio["response"]["captured"]
         except ValueError as exc:
             report["air71_audio"] = dict(complete=False, error=str(exc))
         complete = complete and report["air71_audio"]["complete"]
