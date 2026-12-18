@@ -494,7 +494,8 @@ def main():
 
     hfw_capture=bool(probe and manifest["config_version"].startswith(HFW_PROFILES))
     hsw_capture=bool(air61_session) or bool(probe and manifest["config_version"].startswith(("ram-usb-v1-hsw-","ram-usb-v2-hsw-","ram-usb-v3-hsw-","ram-usb-v4-hsw-","ram-usb-v5-hsw-","ram-usb-v6-hsw-","ram-usb-v7-hsw-","ram-usb-v8-hsw-","ram-usb-v9-hsw-","ram-usb-v10-hsw-","ram-usb-v11-hsw-","ram-usb-v12-hsw-","ram-usb-v13-hsw-","ram-usb-v14-hsw-","ram-usb-v15-hsw-","ram-usb-v16-hsw-","ram-usb-v17-hsw-","ram-usb-v18-hsw-","ram-usb-v19-hsw-","ram-usb-v20-hsw-","ram-usb-v21-hsw-")))
-    ap_timer=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
+    ap_single=bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-single-"))
+    ap_timer=ap_single or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-timer-"))
     ap_capture=ap_timer or bool(probe and manifest["config_version"].startswith("ram-usb-v1-ap-owner-"))
     coord_capture=bool(probe and manifest["config_version"].startswith(("ram-usb-v1-ap-c3-","ram-usb-v1-ap-package-","ram-usb-v1-ap-platform-")))
     if args.ap_c3_sim and not coord_capture: parser.error("C3 simulation requires coordinated diagnostic stage")
@@ -1246,8 +1247,8 @@ def main():
                             if args.ap_inject or args.ap_cpus!=4:
                                 assert "ap-timer:" not in exit_log and "laptop-capture: completed=NO" in exit_log
                             else:
-                                assert air71_timer_result(exit_log,vm=True) and "laptop-capture: completed=yes" in exit_log
-                                assert air71_timer_result(exit_log) is None
+                                assert air71_timer_result(exit_log,vm=True,single=ap_single) and "laptop-capture: completed=yes" in exit_log
+                                assert air71_timer_result(exit_log,single=ap_single) is None
                         if args.ap_cpus in (1,6):
                             assert result is None and "ap-owner: v=1 admitted=0 reason=identity-topology" in exit_log
                         elif args.ap_inject:

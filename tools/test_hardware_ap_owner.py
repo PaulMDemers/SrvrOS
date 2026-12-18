@@ -46,6 +46,33 @@ class APTests(unittest.TestCase):
             self.assertIsNone(air71_timer_result(s.replace(a,b)))
         self.assertIsNone(air71_timer_result(s+s))
 
+    def test_single_evidence(self):
+        from hardware_ap_owner import air71_timer_result
+        s = self.fixture().replace("263761", str(0x306d4))
+        s += "".join(f"ap-step: {n} check\n" for n in "01 05 10 20 21 22 23 30 40 50 60 61 62 63".split())
+        s += "ap-single: mode=mwait-c3 proof_us=15995 elapsed_us=9999 guard_us=16000 pending=1 backup=0 drained=1 done=1\n"
+        s += "ap-step: 70 restore\nap-timer: v=1 mode=native period=62500 delivered=34 irqs=34 restored=1 pass=1\n"
+        s += "ap-step: 80 retire\nap-step: 90 PASS. Starting devices for USB save\nlaptop-capture: completed=yes\n"
+        self.assertEqual(air71_timer_result(s,single=True)["wake"]["elapsed_us"],9999)
+        self.assertIsNone(air71_timer_result(s))
+        for a,b in (("mwait-c3","vm-poll"),("proof_us=15995","proof_us=14000"),("9999","11001"),
+                    ("9999","8999"),("16000","18001"),("pending=1","pending=0"),("backup=0","backup=1"),
+                    ("drained=1","drained=0"),("done=1","done=0"),("irqs=34","irqs=33"),("62 check","61 check")):
+            self.assertIsNone(air71_timer_result(s.replace(a,b),single=True))
+        self.assertIsNone(air71_timer_result(s+s,single=True))
+
+    def test_single_profile(self):
+        v = 'ram-usb-v1-ap-single-laptop-probe-6ada85bb-auto-return'
+        line = boot.limine_config('0123456789abcdef', v)
+        self.assertIn('srvros.capture=ap-ownership srvros.ap-timer=single-v1 srvros.capture-failure=reboot', line)
+        self.assertNotIn('poll-v1', line)
+        for opts in (dict(ap_ownership_test=True), dict(hold_on_failure=True), dict(ap_coordinated_c3=True),
+                     dict(mwait_deep_test=True), dict(cpu_load_capture=True), dict(intel_gt_flush="wake-check-vcs1-c3-air71")):
+            with self.assertRaises(ValueError):
+                boot.stage(ap_timer_test="single", laptop_probe_volume="6ada85bb", **opts)
+        with self.assertRaises(ValueError):
+            boot.stage(ap_timer_test="single", laptop_probe_volume="12345678")
+
     def test_timer_profile(self):
         v = 'ram-usb-v1-ap-timer-laptop-probe-6ada85bb-auto-return'
         line = boot.limine_config('0123456789abcdef', v)

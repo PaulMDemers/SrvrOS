@@ -93,6 +93,41 @@ ap_probe_entry:
     mov %r14, 64(%r12)
     jmp .loop
 .deep_command:
+#ifdef SRVROS_AIR71_SINGLE
+    /* Commands 33 (proof) and 34 (backstop) only on APIC 2. Static slot
+     * stores remain valid even if the BSP has already requested retirement. */
+    cmpq $2, 88(%r12)
+    jne .bad
+    lea 1(%r13), %rax
+    cmp %rax, %r14
+    jne .bad
+    cmp $34, %r14
+    ja .bad
+    mov %r14, %r13
+    mov 208(%r12), %r8
+    mov $10000000, %r9d
+    lfence
+    rdtsc
+    shl $32, %rdx
+    or %rdx, %rax
+    mov %rax, %r10
+    mov %r13, 176(%r12)
+.guard_loop:
+    pause
+    lfence
+    rdtsc
+    shl $32, %rdx
+    or %rdx, %rax
+    sub %r10, %rax
+    cmp %r8, %rax
+    jae .guard_store
+    dec %r9d
+    jnz .guard_loop
+    mov %r13, 200(%r12)
+.guard_store:
+    mov %r13, 184(%r12)
+    jmp .loop
+#else
     cmpq $0, 168(%r12)
     je .bad
     cmp $32, %r15
@@ -194,6 +229,7 @@ ap_probe_entry:
 .counter_fault:
     movq $3, 80(%r12)
     jmp .fault_park
+#endif
 .missing:
     /* Remain cancellable even when simulating missing startup acknowledgement. */
     cmpq $-1, 0(%r12)

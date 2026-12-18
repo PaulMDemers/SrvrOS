@@ -210,6 +210,9 @@ static void checkpoint(const char *label) {
     console_sync();
 }
 #include "air71_private_timer.inc"
+#ifdef SRVROS_AIR71_SINGLE
+#include "air71_single.inc"
+#endif
 static bool timer_pass, timer_clean=true;
 static unsigned deliveries;
 static void exercise_timer(void) {
@@ -220,9 +223,14 @@ static void exercise_timer(void) {
         checkpoint("60 First interrupt received, checking 32 more");
         while(deliveries<33 && (ok=jt_poll()))deliveries++;
     }
+    unsigned expected=33;
+#ifdef SRVROS_AIR71_SINGLE
+    expected=34;
+    if(ok && (ok=single_wake()))deliveries++;
+#endif
     checkpoint("70 Restoring local timer");
     timer_clean=jt_restore();
-    timer_pass=ok && timer_clean && deliveries==33 && joint_irqs==33;
+    timer_pass=ok && timer_clean && deliveries==expected && joint_irqs==expected;
     console_printf("ap-timer: v=1 mode=%s period=%u delivered=%u irqs=%u restored=%u pass=%u\n",
         admission.vm?"vm":"native",(uint64_t)jt.period,(uint64_t)deliveries,joint_irqs,
         (uint64_t)timer_clean,(uint64_t)timer_pass);
@@ -294,7 +302,12 @@ bool ap_probe_run(const char *cmdline) {
     if(!vm)valid=valid && intel && signature==0x40651 && monitor && bsp==0 && r->cpu_count==4 && mask==15;
 #endif
 #ifdef SRVROS_AIR71_AP_TIMER
-    valid=valid && token(cmdline,"srvros.ap-timer=poll-v1") && r->cpu_count==4 && mask==15 && !bsp;
+    valid=valid && r->cpu_count==4 && mask==15 && !bsp;
+#ifdef SRVROS_AIR71_SINGLE
+    valid=valid && token(cmdline,"srvros.ap-timer=single-v1") && !token(cmdline,"srvros.ap-timer=poll-v1");
+#else
+    valid=valid && token(cmdline,"srvros.ap-timer=poll-v1");
+#endif
 #endif
     if(!valid) {console_write("ap-owner: v=1 admitted=0 reason=identity-topology\n");return false;}
     bool simulation=vm && requested && token(cmdline,"srvros.ap-protocol=simulate");

@@ -178,13 +178,16 @@ class ServiceTests(unittest.TestCase):
             check(service.MWAIT_PROFILE)
             check(service.AP_OWNER_PROFILE)
             check(service.AP_TIMER_PROFILE)
+            check(service.AP_SINGLE_PROFILE)
             check(service.AP_C3_PROFILE)
             check(service.AP_PACKAGE_PROFILE)
             check(service.AP_PLATFORM_PROFILE)
-            self.assertEqual(verify.call_count,13)
+            self.assertEqual(verify.call_count,14)
             for wrong in (service.CPU_PROFILE.replace("6ada85bb", "12345678"),
                           service.CPU_PROFILE + "-auto-return",
                           service.CPU_PROFILE.replace("v35", "v1-mwait"),
+                          service.AP_SINGLE_PROFILE.removesuffix("-auto-return"),
+                          service.AP_SINGLE_PROFILE.replace("6ada85bb","12345678"),
                           service.AP_TIMER_PROFILE.removesuffix("-auto-return"),
                           service.AP_TIMER_PROFILE.replace("6ada85bb","12345678"),
                           service.AP_OWNER_PROFILE.removesuffix("-auto-return"),

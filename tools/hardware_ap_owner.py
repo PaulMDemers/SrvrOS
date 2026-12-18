@@ -38,7 +38,7 @@ def _parse_owner(text, native_signature):
     return {'status':'PASS','mode':mode,'cpus':n,'method':method,'rows':rows,'memory':'retained-until-reset','c3_requested':False}
 
 
-def air71_timer_result(text, *, vm=False):
+def air71_timer_result(text, *, vm=False, single=False):
     """Only accept a full ordered trace and matching processor retirement."""
     owner = ap_owner_result(text) if vm else air71_ap_result(text)
     mode = "vm" if vm else "native"
@@ -46,15 +46,32 @@ def air71_timer_result(text, *, vm=False):
         return None
     lines = text.splitlines()
     steps = [line.split()[1:2] for line in lines if line.startswith("ap-step:")]
-    if steps != [[n] for n in "01 05 10 20 21 22 23 30 40 50 60 70 80 90".split()]:
+    expected = "01 05 10 20 21 22 23 30 40 50 60 " + ("61 62 63 " if single else "") + "70 80 90"
+    if steps != [[n] for n in expected.split()]:
         return None
     if [s for s in lines if s.startswith("ap-step: 90 ")] != ["ap-step: 90 PASS. Starting devices for USB save"]:
         return None
     records = [line for line in lines if line.startswith("ap-timer:")]
     if len(records) != 1:
         return None
-    match = re.fullmatch(rf"ap-timer: v=1 mode={mode} period=([1-9][0-9]{{4,5}}) delivered=33 irqs=33 restored=1 pass=1", records[0])
+    count = 34 if single else 33
+    match = re.fullmatch(rf"ap-timer: v=1 mode={mode} period=([1-9][0-9]{{4,5}}) delivered={count} irqs={count} restored=1 pass=1", records[0])
     scale = 10 if vm else 1
     if not match or not 58000 * scale <= int(match[1]) <= 67000 * scale:
         return None
-    return dict(owner=owner, period=int(match[1]), deliveries=33, restored=True)
+    result = dict(owner=owner, period=int(match[1]), deliveries=count, restored=True)
+    wakes = [line for line in lines if line.startswith("ap-single:")]
+    if not single:
+        return None if wakes else result
+    if len(wakes) != 1:
+        return None
+    kind = "vm-poll" if vm else "mwait-c3"
+    wake = re.fullmatch(rf"ap-single: mode={kind} proof_us=([1-9][0-9]{{4}}) elapsed_us=([1-9][0-9]{{3,4}}) "
+                        r"guard_us=([1-9][0-9]{4}) pending=1 backup=0 drained=1 done=1", wakes[0])
+    if not wake:
+        return None
+    proof, elapsed, guard = map(int, wake.groups())
+    if not (14500 <= proof <= 18000 and 9000 <= elapsed <= 11000 and 14500 <= guard <= 18000):
+        return None
+    result["wake"] = dict(mode=kind, proof_us=proof, elapsed_us=elapsed, guard_us=guard, backup=False)
+    return result

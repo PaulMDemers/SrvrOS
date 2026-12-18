@@ -2681,7 +2681,11 @@ void kmain(void) {
     }
 
 #ifdef SRVROS_AIR71_AP_TIMER
+#ifdef SRVROS_AIR71_SINGLE
+    if(!cmdline_has_token(cmdline,"srvros.ap-timer=single-v1") ||
+#else
     if(!cmdline_has_token(cmdline,"srvros.ap-timer=poll-v1") ||
+#endif
        !cmdline_has_token(cmdline,"srvros.capture=ap-ownership"))halt_forever();
     boot_status("ap-step: 05 Preparing interrupt table and memory\n");
 #endif
