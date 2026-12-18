@@ -3,6 +3,17 @@
 Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Everyday network reliability
+
+Batch 6 starts on device/macbookair7-2/network-reliability at SrvrOS
+1975dca58 and SrvrApps badd9de (same tree as pin 681506a). Keep the
+SrvrUI and Ports pins. The work covers DHCP lease maintenance, BCM4360
+key rotation and recovery, survey latency, signal and desktop controls.
+Keep USB adapter selection in #590 and account migration in #550 independent.
+Use synthetic peers for renewal, outages and rotation, then compare the
+ordinary Air path with the two saved-network runs below. Preserve the
+workspace profile and Ubuntu recovery. Keep all private data off Git.
+
 ## Saved networks and live discovery
 
 Branch `device/macbookair7-2/wifi-profiles` starts at SrvrOS `725cb8c14`
