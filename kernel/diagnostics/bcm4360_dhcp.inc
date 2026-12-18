@@ -14,7 +14,7 @@ static struct {
     bool address_reported;
     unsigned arp,queries,dns_end;
     bool resolved,gateway,answer,http_resolved;
-    bool worker,stopped,client;
+    bool worker,stopped,client,expired,reset_sockets;
     unsigned fin,queued,frames_tx,frames_rx;
     volatile bool dispatch;
     uint64_t supervisor,service,turns,packets;
@@ -119,6 +119,34 @@ static bool lease_tcp(const uint8_t *f,unsigned n) {
     return true;
 }
 
+/* Internal group acknowledgements never enter the IP transmit API. */
+static bool lease_seal(struct sta_data *a,const uint8_t *f,uint16_t n,bool normal) {
+    const struct sta_link *l=&link_result;
+    bool qos=l->m4_kind==0x88;
+    uint8_t h[26]={l->m4_kind,1};
+    for(unsigned i=0;i<6;i++) {
+        h[i+4]=live_join.peer.aa[i];h[i+10]=scan.station[i];h[i+16]=f[i];
+        lease_plain[i]=lease_snap[i];
+    }
+    h[24]=l->m2_tid;
+    for(unsigned i=12;i<n;i++)lease_plain[i-6]=f[i];
+    bool queue=a->tx_size!=0;
+    uint8_t *out=queue?deferred.frame:a->tx;
+    unsigned size=qos?wpa2_ccmp_seal_qos(&secret.ccmp,epoch,h,lease_plain,n-6,out,sizeof a->tx):
+        wpa2_ccmp_seal(&secret.ccmp,epoch,h,lease_plain,n-6,out,sizeof a->tx);
+    erase_private(lease_plain,sizeof lease_plain);
+    if(size!=(qos?26u:24u)+n-6+16)return false;
+    if(queue) {
+        deferred.size=size;
+        ++lease.queued;
+    } else {
+        for(unsigned i=0;i<6;i++)a->destination[i]=f[i];
+        a->tx_size=size;
+    }
+    if(normal)lease_sent(f);
+    return true;
+}
+
 static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     static const uint8_t broadcast[]={255,255,255,255,255,255};
     static const uint8_t ports[]={0,68,0,67};
@@ -159,29 +187,7 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
            !bytes_equal(f+54,question,sizeof question))return false;
         lease.queries++;
     }
-    bool qos=l->m4_kind==0x88;
-    uint8_t h[26]={l->m4_kind,1};
-    for(unsigned i=0;i<6;i++) {
-        h[i+4]=live_join.peer.aa[i];h[i+10]=scan.station[i];h[i+16]=f[i];
-        lease_plain[i]=lease_snap[i];
-    }
-    h[24]=l->m2_tid;
-    for(unsigned i=12;i<n;i++)lease_plain[i-6]=f[i];
-    bool queue=a->tx_size!=0;
-    uint8_t *out=queue?deferred.frame:a->tx;
-    unsigned size=qos?wpa2_ccmp_seal_qos(&secret.ccmp,epoch,h,lease_plain,n-6,out,sizeof a->tx):
-        wpa2_ccmp_seal(&secret.ccmp,epoch,h,lease_plain,n-6,out,sizeof a->tx);
-    erase_private(lease_plain,sizeof lease_plain);
-    if(size!=(qos?26u:24u)+n-6+16)return false;
-    if(queue) {
-        deferred.size=size;
-        ++lease.queued;
-    } else {
-        for(unsigned i=0;i<6;i++)a->destination[i]=f[i];
-        a->tx_size=size;
-    }
-    if(normal)lease_sent(f);
-    return true;
+    return lease_seal(a,f,n,normal);
 }
 
 static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
@@ -208,6 +214,31 @@ static uint64_t lease_receive(void *ctx,uint64_t budget,bool verbose) {
     l->protected_valid=true;
     if(personal.enabled)l->last_peer_us=timer_monotonic_us();
     lease.received++;
+    static const uint8_t eapol[]={0xaa,0xaa,3,0,0,0,0x88,0x8e};
+    if(personal.enabled && !personal.automatic && lease.configured && lease.worker &&
+       !lease.expired && n>=8+99 && bytes_equal(lease_plain,eapol,8) &&
+       bytes_equal(f+4,scan.station,6) && bytes_equal(f+16,live_join.peer.aa,6)) {
+        const uint8_t *key=lease_plain+8;
+        if(wpa2_ccmp_rotate(&secret.ccmp,epoch,key,n-8,lease_frame+14)) {
+            for(unsigned i=0;i<6;i++) {
+                lease_frame[i]=live_join.peer.aa[i];lease_frame[i+6]=scan.station[i];
+            }
+            lease_frame[12]=0x88;lease_frame[13]=0x8e;
+            if(!lease_seal(a,lease_frame,14+99,true))lease.expired=true;
+            else ++profiles.group_replies;
+        } else if(key[0]==secret.ccmp.rotation.version && wpa2_hs_m1_valid(key,n-8)) {
+            /* A protected fresh pairwise request requires a new association. */
+            uint64_t replay=0;
+            for(unsigned i=0;i<8;i++)replay=(replay<<8)|key[9+i];
+            if(replay>secret.ccmp.rotation.replay) {
+                ++profiles.pairwise_requests;
+                lease.expired=true;
+            }
+        }
+        erase_private(lease_frame,sizeof lease_frame);
+        erase_private(lease_plain,sizeof lease_plain);
+        return 0;
+    }
     bool deliver=false;
     if(n>=(client_mode && lease.configured?28u:36u) && n<=NET_DEVICE_FRAME_MAX-6 && bytes_equal(lease_plain,lease_snap,6)) {
         for(unsigned i=0;i<6;i++) {
@@ -269,6 +300,13 @@ static uint64_t lease_poll(void *ctx,uint64_t budget,bool verbose) {
     }
     lease.service=id;
     lease.dispatch=true;
+    if(personal.enabled && !personal.automatic && !lease.expired &&
+       !net_dhcp_lease_service(&lease_probe,lease_idle(ctx,epoch))) {
+        ++profiles.lease_losses;
+        lease.expired=true;
+    }
+    /* Continue the device pump until any in-flight TX completion retires.
+     * The stack refuses packets once the address expires. */
     uint64_t received=lease_receive(ctx,budget,verbose);
     lease.dispatch=false;
     return received;
@@ -348,6 +386,7 @@ static void lease_client(struct net_bounded_probe *p) {
     lease.worker=lease.supervisor && net_bounded_connection_start_worker(p,lease_serviceable);
     if(!lease.worker)return;
     home_connected();
+    uint64_t health_at=0;
     uint64_t deadline=timer_monotonic_us()+125000000;
     while(home.connected && lease_serviceable() &&
           (air_bcm4360_interactive() || timer_monotonic_us()<deadline)) {
@@ -355,7 +394,15 @@ static void lease_client(struct net_bounded_probe *p) {
             home.disconnect=home.command.operation==SRV_WIFI_DISCONNECT;
             break;
         }
-        if(profile_link_missing(timer_monotonic_us()) && lease_idle(&secret.wire.data,epoch)) {
+        uint64_t now=timer_monotonic_us();
+        if(personal.enabled && !personal.automatic && now>=health_at) {
+            uint64_t last=link_result.last_peer_us;
+            unsigned state=last && now>=last && now-last<3000000?SRV_WIFI_LINK_RECENT:
+                link_result.peer_beacons>=3?SRV_WIFI_LINK_QUIET:0;
+            wifi_service_link(home.owner,&home,epoch+home.rejections,state);
+            health_at=now+500000;
+        }
+        if((lease.expired || profile_link_missing(now)) && lease_idle(&secret.wire.data,epoch)) {
             const struct srv_wifi_select r={.version=SRV_WIFI_VERSION,.size=sizeof r,
                 .owner=home.owner,.generation=epoch+home.rejections,.index=SRV_WIFI_NONE};
             if(!wifi_service_request(SRV_WIFI_DISCONNECT,&r) &&
@@ -375,7 +422,10 @@ static void lease_client(struct net_bounded_probe *p) {
     lease.stopped=net_bounded_connection_stop_worker(p);
     if(!lease.stopped) {
         lease.stopped=net_bounded_connection_lost(p);
-        link_result.data_fault=true;
+        /* The network stack pins failed socket identities until close.
+         * They cannot be reused for a new association. */
+        lease.reset_sockets=lease.stopped && personal.enabled && !personal.automatic && home.disconnect;
+        if(!lease.reset_sockets)link_result.data_fault=true;
     }
     if(!lease_idle(&secret.wire.data,epoch))link_result.data_fault=true;
     erase_private(&deferred,sizeof deferred);
@@ -452,7 +502,7 @@ static void lease_network(struct sta_data *a) {
             p->failed && !p->protocol_failed?net_bounded_connection_discard_failed(p):
             p->failed?net_bounded_connection_abort_bootstrap(p):net_bounded_probe_disconnect(p);
         lease.cleared=closed && net_status_info(&info)==0 && !info.dhcp_configured &&
-            !info.worker_started && !info.tcp_connection_count && !info.local_ip && !info.router_ip && !info.dns_ip;
+            !info.worker_started && (!info.tcp_connection_count || lease.reset_sockets) && !info.local_ip && !info.router_ip && !info.dns_ip;
         if(lease.worker && lease.cleared && info.rx_worker_polls>=polls && info.rx_worker_packets>=packets) {
             lease.turns=info.rx_worker_polls-polls;
             lease.packets=info.rx_worker_packets-packets;

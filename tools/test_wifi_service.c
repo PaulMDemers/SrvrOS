@@ -208,9 +208,11 @@ int main(void){
     struct provider *pending=find(personal);
     wifi_service_remove(personal);
     assert(!memcmp(&pending->join,&(struct srv_wifi_join){0},sizeof j));
+    personal_rows[0].scan_dbm=-64;personal_rows[1].scan_dbm=-48;
     personal=wifi_service_publish_personal(&passive,personal_rows,2);
     assert(wifi_service_profiles(personal,passive.context,3,4,3,1,false));
     assert(!wifi_service_snapshot(personal,&out) && (out.flags&SRV_WIFI_PROFILES));
+    assert(!out.row[0].scan_dbm && out.row[1].scan_dbm==-48 && !out.row[1].link);
     assert((out.row[0].flags&SRV_WIFI_ROW_OFFLINE) && !out.row[0].channel &&
            !(out.row[0].flags&SRV_WIFI_ROW_SELECTABLE) && (out.row[1].flags&SRV_WIFI_ROW_SAVED));
     q=request(personal,3);q.index=0;
@@ -228,6 +230,19 @@ int main(void){
     unsigned op,index;
     assert(wifi_service_take_management(personal,passive.context,&op,&index) && op==SRV_WIFI_FORGET && index==1);
     assert(!wifi_service_take_management(personal,passive.context,&op,&index));
+    wifi_service_remove(personal);
+    personal=wifi_service_publish_personal(&passive,personal_rows,2);
+    assert(wifi_service_profiles(personal,passive.context,3,4,3,1,false));
+    q=request(personal,3);q.index=1;
+    assert(!wifi_service_request(SRV_WIFI_CONNECT,&q));
+    assert(wifi_service_take_join(personal,passive.context,&command,&copy));
+    assert(wifi_service_finish(personal,passive.context,&command,true));
+    wifi_service_link(personal,passive.context,3,SRV_WIFI_LINK_RECENT);
+    wifi_service_link(personal,passive.context,2,SRV_WIFI_LINK_QUIET);
+    wifi_service_link(personal,NULL,3,SRV_WIFI_LINK_QUIET);
+    assert(!wifi_service_snapshot(personal,&out) && !out.row[0].link && out.row[1].link==SRV_WIFI_LINK_RECENT);
+    wifi_service_link(personal,passive.context,3,SRV_WIFI_LINK_QUIET);
+    assert(!wifi_service_snapshot(personal,&out) && out.row[1].link==SRV_WIFI_LINK_QUIET);
     wifi_service_remove(personal);
     personal=wifi_service_publish_personal(&passive,personal_rows,0);
     assert(wifi_service_profiles(personal,passive.context,1,0,0,0,false));

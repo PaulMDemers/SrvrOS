@@ -148,6 +148,7 @@ struct sta_bus {
     struct sta_scan *scan,*focused;
     const char *target;
     unsigned target_size,target_channel;
+    bool quick_confirm;
     bool personal; /* One wildcard survey or one selected peer recheck. */
     bool (*scan_turn)(void);
     bool (*connect_turn)(void);

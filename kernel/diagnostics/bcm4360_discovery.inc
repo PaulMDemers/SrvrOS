@@ -224,6 +224,7 @@ static void personal_catalog(void) {
             if(r->channel!=AIR_HOME_CHANNEL)continue;
         } else if(personal.ap[j].rssi>=a->rssi)continue;
         personal.row[j]=*r;personal.ap[j]=*a;
+        personal.row[j].scan_dbm=a->rssi>=-127 && a->rssi<0?a->rssi:0;
     }
 }
 static bool same_advertisement(const struct air_ap *a,const struct air_ap *b) {

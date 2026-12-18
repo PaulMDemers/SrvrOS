@@ -299,7 +299,8 @@ static bool install_proof(void) {
     if(!prove_mode || !l->verified || !l->m2_released || l->peer_exit || l->rx_conflict ||
        l->installed || hs->phase!=WPA2_HS_KEYS_READY)return false;
     struct wpa2_hs_keys keys={0};
-    l->installed=wpa2_hs_take_keys(hs,epoch,&keys) && wpa2_ccmp_install(&secret.ccmp,hs,&keys);
+    l->installed=wpa2_hs_take_keys(hs,epoch,&keys) && wpa2_ccmp_install(&secret.ccmp,hs,&keys) &&
+        (!personal.enabled || personal.automatic || wpa2_ccmp_enable_rotation(&secret.ccmp,hs));
     erase_private(&keys,sizeof keys);
     erase_private(w->reply,sizeof w->reply);
     w->reply_size=0;
@@ -424,6 +425,7 @@ static void attach(uint64_t root) {
             .connect_turn=client_mode && rejoin.surveyed && !rejoin.surveying?home_connect_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=(const char *)target_name(),.personal=personal.enabled,
+            .quick_confirm=personal.enabled && !personal.automatic && rejoin.surveyed && !rejoin.surveying,
             .target_size=target_size(),.target_channel=target_channel(),
             .beacon=receiving && !passive?observe_beacon:NULL
         };
@@ -924,6 +926,8 @@ void air_bcm4360_prepare(enum sta_mode mode) {
         console_printf("air-bcm4360: personal_rows=%u automatic=%u selected=%u verified=%u\n",
             (uint64_t)personal.count,(uint64_t)personal.automatic,(uint64_t)personal.index,
             (uint64_t)(binding.ready && rejoin.ended && passed && home.closed && home.removed));
+        if(!personal.automatic)console_printf("air-bcm4360: reliability=1 group_replies=%u pairwise_requests=%u lease_losses=%u\n",
+            (uint64_t)profiles.group_replies,(uint64_t)profiles.pairwise_requests,(uint64_t)profiles.lease_losses);
         if(!personal.automatic)console_printf("air-bcm4360: profiles=%u saves=%u forgets=%u scans=%u auto=%u losses=%u error=%u\n",
             (uint64_t)profiles.list.count,(uint64_t)profiles.commits,(uint64_t)profiles.forgets,
             (uint64_t)profiles.rescans,(uint64_t)profiles.autojoin,(uint64_t)profiles.losses,(uint64_t)profiles.error);

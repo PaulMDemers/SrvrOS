@@ -16,6 +16,7 @@ static struct {
     struct saved_list list,next;
     struct saved_peer candidate;
     uint8_t sealed[PROFILE_BYTES],output[PROFILE_BYTES];
+    unsigned group_replies,pairwise_requests,lease_losses;
     unsigned saved,offline,rescans,autojoin,losses,commits,forgets;
     bool loaded,present,error,remember,automatic,paused,lost,refreshing,parked;
     uint64_t retry_at;
