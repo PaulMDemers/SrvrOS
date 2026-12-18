@@ -184,6 +184,10 @@ void idt_init(void) {
     }
     idt_set_gate(8, irq0_legacy_stub, IDT_GATE_INTERRUPT);
     idt_set_gate(9, irq1_legacy_stub, IDT_GATE_INTERRUPT);
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    extern void joint_timer_irq(void);
+    idt_set_gate(240, joint_timer_irq, IDT_GATE_INTERRUPT);
+#endif
     idt_set_gate(0x80, isr128, IDT_GATE_USER_INTERRUPT);
 #if defined(SRVROS_USER_FRAME_COPY_GUEST_TEST) || defined(SRVROS_SIGNAL_CONTEXT_GUEST_TEST)
     /* Disposable test kernel only: admit the private CPL3 INT3 probe. */

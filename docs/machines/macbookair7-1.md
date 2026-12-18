@@ -4414,3 +4414,27 @@ workers may run. Include dedicated boot, installer, host fixture and
 collector checks. Keep the earlier timer experiment and Home unchanged.
 Baseline origin/main 63604478e. Matched revisions remain ports 538c1b9f3,
 apps 9515e4cdb and widgets 4c05fc09c.
+
+### Air7,1 extended timer diagnostic
+
+Use the isolated `--intel-gt-vcs1-c3-air71` image with AC connected,
+lid open and workspace 6ADA-85BB attached. It returns automatically.
+The firmware handoff and original disabled-engine gates still apply.
+Before the first timer store, require the exact four-thread topology,
+mailbox startup and exchanges, a calibrated private 10 ms LAPIC tick
+with proven delivery, two practice waits and a complete baseline.
+Only the private tick is serviced with the regular interrupt workers
+excluded. Restore the masked LAPIC configuration and retire all three
+peers before normal device startup. A masked periodic timer resumes
+with its original period, without preserving its phase.
+
+Each 64, 10 and restored 64 pair encloses ten coordinated C3 requests.
+Package C2, package C3 and core 0 C3 use the full enclosed TSC interval.
+Core 2 C3 uses the sum of the peer's ten TSC intervals. RC6 uses the
+slightly wider GPU sample bounds. Zero is a valid residency result.
+The CPU and GPU deltas show how much time accrued during the same
+window. They cannot prove simultaneous entry or quantify watts saved.
+Require 32 rounds, 33 timer deliveries including the proof, three
+retirements, six stable cold reads, three matched CPU windows and
+verified rollback. A refusal, early wake or missing log is inconclusive.
+No automatic retry or Home policy change.

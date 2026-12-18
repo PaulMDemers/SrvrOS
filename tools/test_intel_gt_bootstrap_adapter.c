@@ -3124,3 +3124,22 @@ int main(int argc,char **argv) {
  printf("native-bootstrap-phases:");for(unsigned i=0;i<=BDW_BOOT_FAULT;i++)printf(" %u=%u",i,phase_points[i]);puts("");
  return code;
 }
+
+#ifdef SRVROS_AIR71_JOINT_IDLE
+bool air_joint_start(const char *line) {
+    (void)line;
+    assert(!wake_ack && wake_irq && !model_idle_stores);
+    return strcmp(bootstrap_mode,"joint-start")!=0;
+}
+bool air_joint_window(unsigned phase,uint64_t *v) {
+    assert(!wake_ack && wake_irq && phase==model_idle_stores && phase<3);
+    v[0]=ticks;ticks+=100000;v[1]=ticks;
+    v[2]=160000000;v[3]=phase==1?40000000:0;v[4]=phase==1?80000000:0;
+    v[5]=155000000;v[6]=160000000;v[7]=152000000;
+    return phase!=1 || strcmp(bootstrap_mode,"joint-wait");
+}
+bool air_joint_stop(uint64_t *out) {
+    out[0]=32;out[1]=3;out[2]=33;out[3]=62500;
+    return strcmp(bootstrap_mode,"joint-stop")!=0;
+}
+#endif

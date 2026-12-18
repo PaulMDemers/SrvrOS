@@ -1,4 +1,5 @@
-/* Dedicated Air kernel only. No framebuffer console, AP, IRQ-driven
+/* Dedicated Air kernel only. The joint idle diagnostic permits only static
+ * AP mailboxes and its private LAPIC tick. No framebuffer console, IRQ-driven
  * worker, USB, storage or network driver may run during this interval.
  * The boot log stays in RAM until the original panel has been returned. */
 #include <srvros/display_access.h>

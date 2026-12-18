@@ -985,6 +985,8 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
     uint32_t grants=0;uint64_t begin=0,end=0;
 #ifdef SRVROS_INTEL_GT_RING_CHECK
     console_write("intel-ring-check: pause display audio, verify idle engines, disable only an empty enabled blitter, inspect GGTT. No reset or flip.\n");
+#elif defined(SRVROS_AIR71_JOINT_IDLE)
+    console_write("intel-wake-check: compare RC6 and package C2/C3 during 64/10/64 coordinated idle.\n");
 #elif defined(SRVROS_AIR71_VCS1)
     console_write("intel-wake-check: compare RC6 at VCS1 MAX_IDLE 64, 10 and restored 64. No reset or flip.\n");
 #elif defined(SRVROS_INTEL_GT_WAKE_ONLY)
@@ -1240,7 +1242,15 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
 #endif
                 if (checked && !a.uncertain)
 #ifdef SRVROS_AIR71_VCS1
+                {
                     closed = vcs1_run(&a,&owner,&completion,grants);
+#ifdef SRVROS_AIR71_JOINT_IDLE
+                    cpu_clean=air_joint_stop(stats);
+                    if(!cpu_clean) { closed=false; a.uncertain=true; }
+                    if(!cpu_clean || stats[0]!=32 || stats[1]!=3 || stats[2]!=33 || stats[4])
+                        vcs1.complete=false;
+#endif
+                }
 #else
                     closed = SKIP_IDLE_TRIAL ? intel_gt_access_close(&owner) : air_idle_trial(&a,&owner,grants);
 #endif

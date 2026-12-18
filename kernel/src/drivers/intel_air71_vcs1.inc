@@ -41,13 +41,35 @@ static bool vcs1_close(struct intel_gt_access *g)
     return true;
 }
 
+#ifdef SRVROS_AIR71_JOINT_IDLE
+extern bool air_joint_start(const char *);
+extern bool air_joint_window(unsigned,uint64_t *);
+extern bool air_joint_stop(uint64_t *);
+static uint64_t windows[3][8],stats[5];
+static bool cpu_clean;
+static bool vcs1_pair(struct wake_adapter *a,unsigned first)
+{
+    if(first==2) {
+#ifdef SRVROS_INTEL_DISPLAY_HOST_TEST
+        if(!air_joint_start(NULL))return false;
+#else
+        if(!air_joint_start(executable_cmdline_request.response->cmdline))return false;
+#endif
+    }
+    return air_rc6_sample(a,first,0,wake_guard) && air_joint_window(first/2-1,windows[first/2-1]) &&
+           air_rc6_sample(a,first+1,0,wake_guard);
+}
+#else
+#define vcs1_pair air_rc6_pair
+#endif
+
 static bool vcs1_run(struct wake_adapter *a,struct intel_gt_access *g,
                      const struct intel_completion_result *c,unsigned grants)
 {
     (void)air_idle_trial; /* The five-engine post-reset experiment stays disabled. */
     bool ready=grants==GT_ACCESS_REQUIRED && vcs1_profile(c);
     if (!vcs1_close(g)) goto retained;
-    if (!ready || !air_rc6_pair(a,2) || !intel_window_handoff_revalidate(joint.snapshot)) return true;
+    if (!ready || !vcs1_pair(a,2) || !intel_window_handoff_revalidate(joint.snapshot)) return true;
     if (!intel_gt_access_open_with_guarded_snapshot(g,&a->fw.gt.token,grants,g->io) ||
         !vcs1_owner(a,g)) goto retained;
     bool match=true;
@@ -69,7 +91,7 @@ static bool vcs1_run(struct wake_adapter *a,struct intel_gt_access *g,
     bool sampled=false;
     if (vcs1.applied==PARK_MAX_IDLE) {
         if (!vcs1_close(g)) goto retained;
-        sampled=air_rc6_pair(a,4);
+        sampled=vcs1_pair(a,4);
         /* A missed sample still requires a new guarded lease and rollback. */
         if (!intel_gt_access_open_with_guarded_snapshot(g,&a->fw.gt.token,grants,g->io)) goto retained;
     }
@@ -83,7 +105,7 @@ static bool vcs1_run(struct wake_adapter *a,struct intel_gt_access *g,
     vcs1.restored=air_idle_load(PARK_VCS1);
     if (vcs1.restored!=vcs1.original || !vcs1_close(g)) goto retained;
     vcs1.complete=sampled && vcs1.persisted==PARK_MAX_IDLE && vcs1.stores==2 &&
-        vcs1.leases==3 && vcs1.writes==9 && air_rc6_pair(a,6) &&
+        vcs1.leases==3 && vcs1.writes==9 && vcs1_pair(a,6) &&
         intel_window_handoff_revalidate(joint.snapshot);
 #ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
     if (bootstrap_smi_count(BOOT_SMI_START)!=air_boot.seed_smi) vcs1.complete=false;
@@ -106,4 +128,13 @@ static void vcs1_report(void)
             (uint64_t)(i-2),s->power.begin_us,s->power.end_us,(uint64_t)s->power.core_status,
             (uint64_t)s->power.residency,(uint64_t)s->plane,(uint64_t)s->programmed,(uint64_t)s->live);
     }
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    console_printf("air71-combined: rounds=%u retired=%u irqs=%u period=%u fault=%u clean=%u\n",
+        stats[0],stats[1],stats[2],stats[3],stats[4],(uint64_t)cpu_clean);
+    for(unsigned n=0;n<3;n++) {
+        uint64_t *v=windows[n];
+        console_printf("air71-package: n=%u begin=%u end=%u tsc=%u c2=%u c3=%u core0=%u peer_tsc=%u core2=%u\n",
+            (uint64_t)n,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7]);
+    }
+#endif
 }

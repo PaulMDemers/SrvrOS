@@ -207,7 +207,11 @@ static bool wait_value(struct slot *s,bool state,uint64_t value,uint64_t *maximu
 bool ap_probe_run(const char *cmdline) {
     if(used || !timer_reference_ready()) { console_write("ap-owner: v=1 admitted=0 reason=lifetime-clock\n");return false; }
     used=true;
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    bool requested=token(cmdline,"srvros.intel-ring=gt-bootstrap-wake-check-vcs1-c3-v1");
+#else
     bool requested=token(cmdline,"srvros.ap=c3-test");
+#endif
     package_requested=requested && token(cmdline,"srvros.ap-package=read-only");
     platform_requested=package_requested && token(cmdline,"srvros.ap-platform=read-only");
     unsigned a,b,c,d;cpuid(0,&a,&b,&c,&d);
@@ -235,9 +239,14 @@ bool ap_probe_run(const char *cmdline) {
 #else
     valid=valid && !package_requested;
 #endif
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    valid=valid && requested && !vm && token(cmdline,"srvros.capture=intel-display") &&
+          token(cmdline,"srvros.workspace-volume=6ada85bb");
+#else
     valid=valid && requested &&
           token(cmdline,"srvros.capture=cpu-load") && token(cmdline,"srvros.idle=mwait-c3-test") &&
           token(cmdline,"srvros.workspace-volume=6ada85bb") && token(cmdline,"srvros.power=read-only");
+#endif
 #else
     /* This image only owns APs for the short mailbox test. Reject any
      * coordinated run before publishing even the first goto_address. */
@@ -268,7 +277,11 @@ bool ap_probe_run(const char *cmdline) {
             cpuid(6,&a,&b,&c,&d);gated=gated && (a&(1u<<2));
             cpuid(0x80000000,&a,&b,&c,&d);gated=gated && a>=0x80000007;
             cpuid(0x80000007,&a,&b,&c,&d);gated=gated && (d&(1u<<8));
+#ifdef SRVROS_AIR71_JOINT_IDLE
+            gated=gated && read64(0x1b)==0xfee00900; /* Private timer proven before first wait. */
+#else
             gated=gated && timer_idle_wakeup_ready();
+#endif
             if(gated) {coord_config=read64(0xe2);gated=(coord_config&15)>=2 && (coord_config&15)<=8;}
         }
 #ifdef SRVROS_AIR71_C3
@@ -279,7 +292,9 @@ bool ap_probe_run(const char *cmdline) {
             console_write("ap-c3: v=1 admitted=0 reason=native-gates\n");return false;
         }
         coord_mode=simulation?2:1;
+#ifndef SRVROS_AIR71_JOINT_IDLE
         package_snapshot(0);
+#endif
     }
     unsigned inject=vm && token(cmdline,"srvros.ap-inject=missing")?1:vm && token(cmdline,"srvros.ap-inject=fault")?2:0;
     admission.vm=vm;admission.monitor=monitor;
@@ -323,7 +338,11 @@ bool ap_probe_run(const char *cmdline) {
         if(ok)return true;
     }
     if(coord_mode)ap_c3_cancel();
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    return false; /* Caller always drains published slots. */
+#else
     bool retired=ap_c3_stop();return ok && retired;
+#endif
 }
 
 static bool coord_fail(unsigned code) {
@@ -466,3 +485,7 @@ bool ap_c3_stop(void) {
     }
     owner_pending=false;final_pass=ok && audited;return final_pass;
 }
+
+#ifdef SRVROS_AIR71_JOINT_IDLE
+#include "air71_joint_idle.inc"
+#endif

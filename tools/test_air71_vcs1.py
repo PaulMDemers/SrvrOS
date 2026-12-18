@@ -5,7 +5,11 @@ import subprocess
 import sys
 
 trial = runpy.run_path(str(Path(__file__).with_name("trial")))
-parse = trial["air71_vcs1_result"]
+combined = "--combined" in sys.argv
+
+
+def parse(start, final, copies):
+    return trial["air71_vcs1_result"](start, final, copies, combined=combined)
 
 
 def run(mode):
@@ -45,3 +49,19 @@ for mode in ("timer-original", "timer-engine", "traffic-fault", "timer-apply", "
     if mode == "timer-restore":
         assert "restored=10 stores=2" in report and "restored=0 complete=0" in report
 print("PASS VCS1 baseline, temporary and restored intervals, counter wrap, flat counter, malformed logs and 15 fault paths")
+
+
+if combined:
+    assert parse(rows, rows, 2)["intervals"][1]["percent"]["c3"] == 50
+    for old, new in (("rounds=32", "rounds=31"), ("retired=3", "retired=2"), ("irqs=33", "irqs=32"),
+                     ("clean=1", "clean=0"), ("period=62500", "period=0"), ("c2=40000000", "c2=90000000"),
+                     ("core2=152000000", "core2=170000000"), ("air71-package: n=1", "air71-package: n=0"),
+                     ("peer_tsc=160000000", "peer_tsc=0"), ("air71-package: n=0 begin=", "air71-package: n=0 begin=1")):
+        assert old in log
+        damaged = log.replace(old, new).splitlines()
+        reject(damaged, damaged)
+    for mode in ("joint-start", "joint-wait", "joint-stop"):
+        report = run(mode)
+        assert "complete=0 reset=0 ggtt=0 flip=0" in report
+        assert ("stores=0 " if mode == "joint-start" else "restored=64 stores=2") in report
+    print("PASS matched CPU and GPU windows, counter bounds, early refusal, mid-test rollback and cleanup failure")

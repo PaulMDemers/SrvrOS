@@ -298,13 +298,14 @@ def observed_receipts(markers, data):
             for m in markers}
 
 
-def air71_vcs1_result(startup, final, copies):
+def air71_vcs1_result(startup, final, copies, *, combined=False):
     """Compare only the three pairs under the same audio and display exclusion."""
     def records(lines):
-        return [s for s in lines if s.startswith(("air71-vcs1:", "air71-cold:"))]
+        return [s for s in lines if s.startswith(("air71-vcs1:", "air71-cold:", "air71-combined:", "air71-package:"))]
 
     rows = records(startup)
-    require(copies in (1, 2) and len(rows) == copies * 7 and rows == rows[:7] * copies
+    width = 11 if combined else 7
+    require(copies in (1, 2) and len(rows) == copies * width and rows == rows[:width] * copies
             and records(final) == rows, "Incomplete or conflicting VCS1 reports")
     require(rows[0] == ("air71-vcs1: original=64 applied=10 persisted=10 restored=64 "
                         "stores=2 leases=3 wake_writes=9 complete=1"), "VCS1 timer or lease mismatch")
@@ -326,10 +327,32 @@ def air71_vcs1_result(startup, final, copies):
         lower = b["begin"] - a["end"]
         upper = b["end"] - a["begin"]
         ticks = (b["ticks"] - a["ticks"]) & 0xffffffff
-        require(2000 <= lower <= 12000 and ticks * 1280 <= upper * 1000 + 1280, "Implausible RC6 interval")
+        require((90000 <= lower <= 140000 if combined else 2000 <= lower <= 12000) and ticks * 1280 <= upper * 1000 + 1280, "Implausible RC6 interval")
         intervals.append(dict(phase=phase, max_idle=limit, min_us=lower, max_us=upper,
                               delta_ticks=ticks, nominal_ns=ticks * 1280))
-    return dict(intervals=intervals, samples=samples, restored=True)
+    result = dict(intervals=intervals, samples=samples, restored=True)
+    if combined:
+        match = re.fullmatch(r"air71-combined: rounds=32 retired=3 irqs=33 period=([1-9][0-9]{4}) fault=0 clean=1", rows[7])
+        require(match and 58000 <= int(match[1]) <= 67000, "CPU wake or retirement mismatch")
+        result["period"] = int(match[1])
+        keys = ("begin", "end", "tsc", "c2", "c3", "core0", "peer_tsc", "core2")
+        pattern = "".join(f" {key}=(0|[1-9][0-9]{{0,19}})" for key in keys)
+        for i, interval in enumerate(intervals):
+            match = re.fullmatch(f"air71-package: n={i}" + pattern, rows[8+i])
+            require(match, "Missing package interval")
+            cpu = dict(zip(keys, map(int, match.groups())))
+            dt = cpu["end"] - cpu["begin"]
+            tsc, peer = cpu["tsc"], cpu["peer_tsc"]
+            require(samples[2*i]["end"] <= cpu["begin"] and cpu["end"] <= samples[2*i+1]["begin"]
+                    and 90000 <= dt <= 130000 and interval["min_us"] - dt <= 10000,
+                    "Unmatched CPU and GPU windows")
+            require(1400*dt <= tsc <= 1800*dt and tsc*9 <= peer*10 <= tsc*11
+                    and cpu["c2"] + cpu["c3"] <= tsc and cpu["core0"] <= tsc and cpu["core2"] <= peer,
+                    "Invalid C-state counters")
+            interval["cpu"] = cpu
+            interval["percent"] = {k: round(100*cpu[k]/(peer if k == "core2" else tsc), 4)
+                                   for k in ("c2", "c3", "core0", "core2")}
+    return result
 
 
 def air71_traffic_result(startup, final, copies):
@@ -596,7 +619,7 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
             source = air71_wake_result(startup, final, len(rows), full=True, vcs1=vcs1)
             if vcs1:
                 traffic = idle = True
-                result["vcs1"] = air71_vcs1_result(startup, final, len(rows))
+                result["vcs1"] = air71_vcs1_result(startup, final, len(rows), combined=profile.startswith(boot.AIR_VCS1_C3))
             result["wake_census"] = source["summary"]
             if traffic:
                 require(idle and not ring, "Wrong GT traffic profile")
@@ -692,7 +715,7 @@ def collect(run_dir, archive):
         report["recovery"] = recovery_checks(run)
         logs = workspace / "Logs"
     efi = run["model"] == "MacBookAir7,1" and run.get("profile") in (
-        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_RING_CHECK))
+        prefix + f"laptop-probe-{volume}-auto-return" for prefix in (boot.AIR_OBSERVER, boot.AIR_WAKE_CHECK, boot.AIR_VCS1, boot.AIR_VCS1_C3, boot.AIR_RING_CHECK))
     efi = efi or (run["model"] == "MacBookAir7,1" and volume == "6ada85bb" and
                   run.get("profile") in (prefix + "laptop-probe-6ada85bb-auto-return"
                                          for prefix in (boot.AIR_PROGRESS, boot.AIR_DESKTOP_PACED)))

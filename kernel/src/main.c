@@ -2703,6 +2703,9 @@ void kmain(void) {
     vmm_init();
     timer_reference_init();
 #ifdef SRVROS_INTEL_GT_EARLY
+#ifdef SRVROS_AIR71_JOINT_IDLE
+    if (!lapic_init()) halt_forever();
+#endif
     if (!early_takeover()) {
         console_write("intel-early: halted before console or device drivers, no retry\n");
         halt_forever();
@@ -2738,7 +2741,9 @@ void kmain(void) {
 #endif
 #endif
     timer_wall_init();
+#ifndef SRVROS_AIR71_JOINT_IDLE
     lapic_init();
+#endif
     lapic_timer_init(32, 10000000);
     bool keyboard_ready = !ehci_keyboard_trial && !ehci_keyboard_monitor && !ehci_trackpad_trial && keyboard_init();
     bool mouse_ready = keyboard_ready ? mouse_init() : false;
