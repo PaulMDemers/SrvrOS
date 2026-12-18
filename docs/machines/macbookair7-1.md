@@ -4628,3 +4628,29 @@ narrower. A zero delta is valid. Do not infer exact simultaneity, watts
 or causality. Require both logs, three RTC edges, all 65 local timer
 interrupts, mapping removal, timer restoration and AP retirement.
 Q35 exercises refusal only. Native measurements remain pending.
+
+### Paired baseline result at VCS1 64
+
+Release `275bc595ec405939` from `937211662` returned one matching session,
+`session-000662df62300bad-00`. EFI import and graphics handback completed.
+Both powered VCS1 samples read 64. The diagnostic made no timer stores.
+All 64 cold RC6 samples read 1,463,208 across 32 brackets totaling
+321,821 µs. The CPU waits lasted 10,012–10,014 µs.
+
+| Counter | Residency ticks | Reference ticks | Residency |
+|---|---:|---:|---:|
+| Core C3, APIC 0 | 511379152 | 512577964 | 99.7661% |
+| Core C3, APIC 2 | 512215968 | 514139432 | 99.6259% |
+| Package C2 | 0 | 512577964 | 0% |
+| Package C3 | 0 | 512577964 | 0% |
+
+All 65 timer deliveries, three RTC edges, restoration and AP retirement
+passed. Both archives replayed identically. All 312 previous files were
+unchanged. The same USB hub ports 1 and 2 failed child enumeration as in
+the CPU-only run. The workspace saved correctly and offline checks passed
+for 417 files and 787 clusters. The service cleared the used request and
+verified Ubuntu default and recovery.
+
+These measurements alone cannot establish whether RC6 blocks package
+sleep. Next compare the same RTC-protected sequence with a temporary
+VCS1 value of 10, verifying restoration to 64 before USB startup.
