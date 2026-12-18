@@ -5186,3 +5186,32 @@ teardown. The synthetic collector rejected the Ubuntu D3 snapshot and
 accepted the previous native D0 fields. The VM checks exercise refusal
 and return paths only. Keep AC and workspace USB connected, lid open.
 Allow automatic return. Photograph a halt and restart into Ubuntu.
+
+### Native PCH audio bus-master comparison passed
+
+Release `014689d464c4baf0` from 97e3f4988 matched session
+`session-000662ed1ca87a73-00`. All 32 waits passed. Two command
+stores changed 00:1b.0 from 6 to 2 and back to 6. The inhibited interval
+was 83,053 µs. All 16 C7s command brackets matched the planned sequence.
+
+| Bus mastering | Rounds | Core 0 C7 | Core 2 C7 | Package C2 | Package C3 |
+| --- | --- | --- | --- | --- | --- |
+| Enabled | 9–12 | 99.494% | 99.655% | 99.306% | 0% |
+| Disabled | 13–20 | 99.495% | 99.652% | 99.303% | 0% |
+| Restored | 21–24 | 99.500% | 99.654% | 99.309% | 0% |
+
+Package C6 and C7 also recorded zero in all three windows. Disabling
+onboard audio bus mastering alone did not unlock package C3 in D0.
+Continuous GPU RC6 was 99.10%. Both post-return PCH samples were
+quiet, with eight stopped streams, DMA disabled and bus mastering
+enabled. The display lease returned. This validates temporary command
+control under the early-boot guards. D3hot and runtime ownership remain
+untested. Review codec state, wake handling and restore requirements
+before any power-state change.
+
+All 65 local interrupts and three RTC edges arrived. Timers, VCS1 and
+graphics mappings were restored or released and the APs retired.
+The two hub enumeration errors persisted. Exit verified and both
+archives replayed. All 332 prior files were unchanged. Offline checks
+passed for 437 files and 817 clusters. Cleared the used ticket and
+verified Ubuntu default and recovery.
