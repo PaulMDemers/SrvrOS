@@ -4996,3 +4996,11 @@ verified and both archives reproduced the incomplete result. The two
 hub enumeration errors persisted. All 324 prior files were unchanged.
 Offline checks passed for 429 files and 805 clusters. Cleared the used
 request and verified Ubuntu default and recovery.
+
+### Scope for premature wake evidence
+
+From 73b381965 on PR #640, reviewed main 725cb8c14. Retain ports
+538c1b9f3, apps 9515e4cdb and widgets 4c05fc09c. Instrument the isolated
+C7s AP mailbox and failure collector. Capture a follow-up device scan
+only after verified graphics, timer and processor handback. Preserve
+the existing boot recipe, rejection criteria and device policy.
