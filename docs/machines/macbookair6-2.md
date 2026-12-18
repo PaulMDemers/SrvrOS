@@ -996,4 +996,20 @@ matching feature masks, geometry and SHA-256 of UUID plus checksum seed.
 Do not compare mutable counters or the whole superblock across shutdown.
 A refusal is evidence to investigate, never permission to replay or repair.
 Acceptance also requires the six earlier hashes, exactly one superblock
-command, safe AHCI retirement and Ubuntu return. Physical trial pending.
+command, safe AHCI retirement and Ubuntu return.
+
+### 2026-12-17 — physical ext4 superblock trial passed
+
+Release `b377e4b03b2d1408` from `88c65db35` read the Ubuntu superblock
+in one two-sector DMA command at LBA 618498. The driver accepted its
+CRC32C and geometry. The identity and all feature masks matched the
+Ubuntu reference. Both runtime flags cleared on shutdown and the last
+orphan field was zero. All six raw and EFI sample hashes matched.
+SrvrOS reported no mounts, journal replay or ATA writes. AHCI retired
+with no active commands or SATA errors.
+
+Ubuntu returned with the one-shot cleared. The Ubuntu EFI files and both
+installed SrvrOS releases matched their archives. The archived receipt
+passed verification again. No offline USB filesystem check was performed
+after return. Acceptance covers the superblock only. Group descriptors,
+inodes, directory contents and file reads remain untested on this SSD.
