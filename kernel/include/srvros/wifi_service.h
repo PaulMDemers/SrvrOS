@@ -13,6 +13,23 @@ struct wifi_service_provider {
 };
 /* Register only after complete native cleanup/ownership proof. An owner ID is
  * never reused during this boot, including after remove/re-register. */
+/* A temporary, read-only owner advertises progress without network data.
+ * Remove before publishing a verified list under a fresh owner ID. */
+uint64_t wifi_service_publish_scanning(const struct wifi_service_provider *);
+/* A stopped native receiver can publish a copied, read-only list. The
+ * transport groups observations by AP and validates channel and frame
+ * integrity. No hardware identifiers or frame pointers enter this API. */
+enum { WIFI_OBSERVATION_MAX = 512 };
+struct wifi_observation {
+    uint8_t ssid[32],size,channel;
+    unsigned observations;
+    bool hidden,conflict,privacy,rsn,wpa;
+};
+uint64_t wifi_service_publish_observations(const struct wifi_service_provider *,
+    const struct wifi_observation *,unsigned count);
+/* An immutable list lasts for exactly one owner ID. Snapshot returns page
+ * zero. Kernel callers may request later pages by absolute row offset. */
+int wifi_service_observation_page(uint64_t owner,unsigned offset,struct srv_wifi_snapshot *);
 uint64_t wifi_service_publish(const struct wifi_service_provider *,
     const struct mt76_scan_batch *,const struct mt76_selection_io *);
 bool wifi_service_refresh(uint64_t,const struct mt76_scan_batch *,const struct mt76_selection_io *);

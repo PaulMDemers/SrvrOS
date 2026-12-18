@@ -30,6 +30,10 @@ bool wpa2_ccmp_activate(struct wpa2_ccmp *,const struct wpa2_handshake *);
  * refuse unchanged,other refusals clear output. No TX completion is inferred. */
 size_t wpa2_ccmp_seal(struct wpa2_ccmp *,uint64_t generation,const uint8_t header[24],
  const uint8_t *plain,size_t size,uint8_t *out,size_t capacity);
+/* Same TX ownership and PN space, with the exact 26-byte QoS ToDS
+ * header. Only a TID in 0..7 and zero remaining QoS bits are supported. */
+size_t wpa2_ccmp_seal_qos(struct wpa2_ccmp *,uint64_t generation,const uint8_t header[26],
+ const uint8_t *plain,size_t size,uint8_t *out,size_t capacity);
 /* Whole contiguous Protected FromDS MPDU (hardware padding already removed).
  * Non-QoS or QoS TID0..7/normal ACK/optional EOSP;Retry/PM/MoreData are masked
  * in AAD per CCMP. Exact TA and unicast RA or group-key multicast RA;valid

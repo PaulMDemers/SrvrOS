@@ -4,6 +4,7 @@
  * whole presentation session. Only a completed retirement changes front. */
 #include <srvros/display_present.h>
 #include <srvros/display_access.h>
+#include <srvros/service_window.h>
 #include <srvros/intel_bdw_primary_flip.h>
 #include <srvros/intel_bdw_private_frame.h>
 
@@ -40,7 +41,7 @@ static struct {
     uint64_t requests, exceptions, noops, arm_time, tiles_before, checkpoint_max;
     struct desk_gap trace[DESK_TRACE_LIMIT];
     bool events, previous_rotation;
-    unsigned fallback;
+    unsigned fallback,claim_yields;
     uint32_t *image[2];
     uint16_t dirty[2][DESK_ROWS];
     unsigned front,target;
@@ -62,6 +63,30 @@ static uint64_t desk_clock(void);
 static bool desk_wait(void);
 static void desk_flush(uint32_t *);
 static void desk_fence(void);
+
+/* An interrupted console presenter can still hold a shared reference
+ * after its last paint. Drop the I/O gate and restore interrupts before
+ * giving it CPU time. No token, pin or MMIO operation spans this wait.
+ * Exclusive owners and busy presentation sessions are never displaced. */
+static bool desk_claim_display(struct service_window *window,const bool *ready)
+{
+    uint64_t start=desk_clock();
+    desk.claim_yields=0;
+    while (*ready && display_present_handoff_idle()) {
+        if (display_access_acquire(0x4149524445534bull,&desk.token)) return true;
+        if (!display_access_allowed() || !window->held || !(window->flags&512) ||
+            desk.claim_yields>=64 || desk_clock()-start>=100000) return false;
+        service_window_end(*window);
+        if (scheduler_io_active()) {
+            *window=service_window_begin();
+            return false;
+        }
+        ++desk.claim_yields;
+        scheduler_yield();
+        *window=service_window_begin();
+    }
+    return false;
+}
 
 /* Broadwell PRM 2c pp. 354–355, 1255. Poll the sticky primary
  * completion event with CPU delivery disabled. Do not consume inherited

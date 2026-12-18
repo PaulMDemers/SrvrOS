@@ -1,3 +1,6 @@
+#ifdef SRVROS_AIR_BCM4360
+#include "../diagnostics/bcm4360_sta.h"
+#endif
 #include <srvros/filesystem.h>
 #include "drivers/bcm43602_probe.h"
 #include "drivers/pro121_display.h"
@@ -2484,6 +2487,12 @@ static void ehci_desktop_workspace_trial(const char *release, const char *volume
     ehci_desktop_return(saved && retired && network_retired && sdxc_retired && flash_retired, checkpoint_saved);
 }
 
+#ifdef SRVROS_AIR_BCM4360
+#include "air_bcm4360_prompt.inc"
+#include "air_bcm4360_input.inc"
+#include "air_bcm4360_home.inc"
+#endif
+
 void kmain(void) {
     serial_init();
     console_write("\n\nsrvros: entering kernel\n");
@@ -2794,6 +2803,23 @@ void kmain(void) {
     boot_set_framebuffer_quiet(!boot_verbose);
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
+#ifdef SRVROS_AIR_BCM4360
+    bcm_interactive=cmdline_has_token(cmdline,"srvros.bcm4360=home");
+    bool bcm_proof=bcm_interactive || cmdline_has_token(cmdline,"srvros.bcm4360=wpa-proof");
+    bool bcm_assoc=bcm_proof || cmdline_has_token(cmdline,"srvros.bcm4360=associate");
+    bool bcm_probe=bcm_assoc || cmdline_has_token(cmdline,"srvros.bcm4360=probe-once");
+    bool bcm_hold=bcm_probe || cmdline_has_token(cmdline,"srvros.bcm4360=tx-hold");
+    bool bcm_receive=bcm_hold || cmdline_has_token(cmdline,"srvros.bcm4360=receive");
+    bool bcm_prepare=bcm_receive || cmdline_has_token(cmdline,"srvros.bcm4360=prepare");
+    bool bcm_trial=bcm_prepare || cmdline_has_token(cmdline,"srvros.bcm4360=attach");
+    if(!bcm_trial)halt_forever();
+    bootlog_extend_capture_to(BOOTLOG_CAL5_CAPTURE_CAPACITY);
+    console_set_framebuffer_muted(false);
+    console_clear();
+    console_write("SrvrOS   |   Internal Wi-Fi test\n\nStarting the workspace for diagnostic logs.\n");
+    console_flush();
+    console_set_framebuffer_muted(true);
+#endif
 #elif defined(SRVROS_INTEL_GT_HANDOFF_ONLY) || defined(SRVROS_INTEL_GT_PRESENT)
     boot_set_framebuffer_quiet(false);
     intel_observation_report(early_stop);
@@ -3458,6 +3484,9 @@ void kmain(void) {
         bool started = bcm57765_wired_start(BCM57765_WIRED_LID);
         console_printf("bcm57765-lid: provider_started=%u\n", (uint64_t)started);
     }
+#ifdef SRVROS_AIR_BCM4360
+    else if(bcm_proof)console_write("BCM4360  Network selection deferred until WPA2 completes.\n");
+#endif
     else if(air_wifi)console_write("air-edimax: network selection deferred to Home\n");
     else if(bcm_wifi_desktop)console_write("bcm4331-desktop: network selection deferred to the Wi-Fi owner\n");
     else if(ehci_display)console_write("pro81-desktop: networking inactive\n");
@@ -3674,6 +3703,75 @@ void kmain(void) {
             if(window_irq&512)__asm__ volatile("sti":::"memory");
             boot_status("window-progress: safe outcome recorded; saving results and returning to Ubuntu\n");
         }
+    }
+#endif
+#ifdef SRVROS_AIR_BCM4360
+    /* Dedicated image. Save boot.log before any STA calls, then persist
+     * the complete attach before starting the radio. Start Home only inside the
+     * proof path. Keep periodic logging paused during both PCI owners. */
+    if(bcm_trial) {
+        workspace_boot(cmdline);
+        console_set_framebuffer_muted(false);
+        console_clear();
+        console_write("SrvrOS   |   Internal Wi-Fi test. Leave the workspace attached.\n");
+        if(bcm_interactive)console_write("BCM4360  Interactive Home. Checking the adapter before opening Settings.\n");
+        else if(bcm_proof)console_write("BCM4360  WPA2 trial. Checking the adapter before Wi-Fi setup.\n");
+        else if(bcm_assoc)console_write("BCM4360  Association trial. Checking the Home link and disconnecting without keys.\n");
+        else if(bcm_probe)console_write("BCM4360  Single probe trial. Checking for a reply from the Home access point.\n");
+        else if(bcm_hold)console_write("BCM4360  Held TX trial. Checking the first Home packet without releasing the transmit queue.\n");
+        else if(bcm_receive)console_write("BCM4360  Receive-only trial. Listening for networks on enabled channels for up to 15 seconds.\n");
+        console_write("BCM4360  0  Saving the startup log before checking the card.\n");
+        console_sync();
+        bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
+            workspace_log_quiesce(5000);
+        if(logging) {
+            __asm__ volatile("cli" ::: "memory");
+            bool clean=air_bcm4360_probe();
+            __asm__ volatile("sti" ::: "memory");
+            if(clean && bcm_prepare) {
+                console_write("BCM4360  20  Saving clean attach before radio startup.\n");
+                console_sync();
+                logging=workspace_log_pause();
+                if(logging && bcm_proof) {
+                    uint8_t pmk[32],nonce[32];
+                    enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);
+                    if(input==BCM_AUTOMATIC)
+                        console_write(bcm_interactive?"BCM4360  Automatic Wi-Fi input consumed. Opening interactive Home.\n":
+                            "BCM4360  Automatic Wi-Fi input consumed. Testing WPA2, DHCP, DNS and scheduled HTTP.\n");
+                    if(input==BCM_AUTOMATIC || (input==BCM_MANUAL && bcm_local_prompt(pmk,nonce))) {
+                        uint8_t next_nonce[32];
+                        if(wpa2_nonce_generate(next_nonce)) {
+                            console_printf("air-bcm4360: interactive=%u\n",(uint64_t)bcm_interactive);
+                            bcm_controller_run(pmk,nonce,next_nonce,true);
+                        } else {
+                            bcm_forget(pmk,sizeof pmk);
+                            bcm_forget(nonce,sizeof nonce);
+                            bcm_forget(next_nonce,sizeof next_nonce);
+                            console_write("BCM4360  Reconnect challenge unavailable. Returning to Ubuntu.\n");
+                        }
+                    } else if(input==BCM_BAD_INPUT)console_write("BCM4360  Automatic Wi-Fi input refused. Returning to Ubuntu.\n");
+                    else console_write("BCM4360  WPA2 check skipped. Returning to Ubuntu.\n");
+                } else if(logging) {
+                    __asm__ volatile("cli" ::: "memory");
+                    air_bcm4360_prepare(bcm_assoc?STA_ASSOCIATE:bcm_probe?STA_PROBE_ONCE:bcm_hold?STA_TX_HOLD:bcm_receive?STA_PASSIVE:STA_PREPARE);
+                    __asm__ volatile("sti" ::: "memory");
+                }
+            }
+            air_bcm4360_result();
+        }
+        bool safe=air_bcm4360_retired() && bcm_home_safe;
+        bool saved=logging && safe && workspace_log_stop();
+        bool unmounted=saved && workspace_unmount();
+        console_printf("air-bcm4360: saved=%u unmounted=%u\n",(uint64_t)saved,(uint64_t)unmounted);
+        if(unmounted) {
+            console_write("Returning to Ubuntu.\n");
+            console_sync();
+            arch_reboot_unattended();
+        }
+        console_write("Wi-Fi test stopped. Photograph this screen and restart manually.\n");
+        console_sync();
+        __asm__ volatile("cli"::: "memory");
+        halt_forever();
     }
 #endif
     /* The normal reaper keeps its own CR3 until reboot. This terminal

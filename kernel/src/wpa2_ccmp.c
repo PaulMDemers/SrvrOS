@@ -52,16 +52,32 @@ static void tag(const uint8_t rk[176],const uint8_t nn[13],const uint8_t *h,bool
  for(unsigned i=0;i<8;i++)out[i]=mac[i]^block[i];
  scrub(mac,sizeof mac);scrub(aad,sizeof aad);scrub(block,sizeof block);
 }
-size_t wpa2_ccmp_seal(struct wpa2_ccmp *s,uint64_t g,const uint8_t h[24],const uint8_t *plain,size_t n,uint8_t *out,size_t cap){
- if(!s || !g || g!=s->generation || !out || !cap || cap>4096 || overlap(s,sizeof *s,out,cap) || (h && (overlap(s,sizeof *s,h,24) || overlap(out,cap,h,24))) || (plain && (overlap(s,sizeof *s,plain,n) || overlap(out,cap,plain,n))))return 0;
+static size_t seal_packet(struct wpa2_ccmp *s,uint64_t g,const uint8_t *h,bool qos,
+ const uint8_t *plain,size_t n,uint8_t *out,size_t cap){
+ unsigned header=qos?26:24;
+ if(!s || !g || g!=s->generation || !out || !cap || cap>4096 || overlap(s,sizeof *s,out,cap) ||
+    (h && (overlap(s,sizeof *s,h,header) || overlap(out,cap,h,header))) ||
+    (plain && (overlap(s,sizeof *s,plain,n) || overlap(out,cap,plain,n))))return 0;
  scrub(out,cap);
- if(s->phase!=WPA2_CCMP_ACTIVE || !h || !plain || !n || n>WPA2_CCMP_DATA_MAX || cap<24+8+n+8 || le16(h)!=0x0108 || (le16(h+22)&15) ||
- !equal(h+4,s->peer.aa,6) || !equal(h+10,s->peer.spa,6) || zero(h+16,6) || s->tx_pn>=WPA2_CCMP_PN_MAX)return 0;
- uint64_t pn=++s->tx_pn;for(unsigned i=0;i<24;i++)out[i]=h[i];out[1]|=0x40;
- uint8_t *ccmp=out+24;ccmp[0]=(uint8_t)pn;ccmp[1]=(uint8_t)(pn>>8);ccmp[3]=0x20;for(unsigned i=2;i<6;i++)ccmp[2+i]=(uint8_t)(pn>>(8*i));
- uint8_t rk[176],nn[13],mic[8];wpa2_aes128_expand(s->tk,rk);nonce(nn,out,0,pn);tag(rk,nn,out,false,plain,n,mic);ctr(rk,nn,plain,n,out+32);
- for(unsigned i=0;i<8;i++)out[32+n+i]=mic[i];
- scrub(rk,sizeof rk);scrub(nn,sizeof nn);scrub(mic,sizeof mic);return 40+n;
+ if(s->phase!=WPA2_CCMP_ACTIVE || !h || !plain || !n || n>WPA2_CCMP_DATA_MAX || cap<header+16+n ||
+    le16(h)!=(qos?0x0188:0x0108) || (qos && le16(h+24)>7) || (le16(h+22)&15) ||
+    !equal(h+4,s->peer.aa,6) || !equal(h+10,s->peer.spa,6) || zero(h+16,6) || s->tx_pn>=WPA2_CCMP_PN_MAX)return 0;
+ uint64_t pn=++s->tx_pn;
+ for(unsigned i=0;i<header;i++)out[i]=h[i];
+ out[1]|=0x40;
+ uint8_t *ccmp=out+header;
+ ccmp[0]=(uint8_t)pn;ccmp[1]=(uint8_t)(pn>>8);ccmp[3]=0x20;
+ for(unsigned i=2;i<6;i++)ccmp[2+i]=(uint8_t)(pn>>(8*i));
+ uint8_t rk[176],nn[13],mic[8];wpa2_aes128_expand(s->tk,rk);
+ nonce(nn,out,qos?h[24]:0,pn);tag(rk,nn,out,qos,plain,n,mic);ctr(rk,nn,plain,n,ccmp+8);
+ for(unsigned i=0;i<8;i++)ccmp[8+n+i]=mic[i];
+ scrub(rk,sizeof rk);scrub(nn,sizeof nn);scrub(mic,sizeof mic);return header+16+n;
+}
+size_t wpa2_ccmp_seal(struct wpa2_ccmp *s,uint64_t g,const uint8_t h[24],const uint8_t *plain,size_t n,uint8_t *out,size_t cap){
+ return seal_packet(s,g,h,false,plain,n,out,cap);
+}
+size_t wpa2_ccmp_seal_qos(struct wpa2_ccmp *s,uint64_t g,const uint8_t h[26],const uint8_t *plain,size_t n,uint8_t *out,size_t cap){
+ return seal_packet(s,g,h,true,plain,n,out,cap);
 }
 static size_t open_packet(struct wpa2_ccmp *s,uint64_t g,const uint8_t *p,size_t size,uint8_t *out,size_t cap,bool publish){
  if(!s || !g || g!=s->generation || !cap || cap>WPA2_CCMP_DATA_MAX || (publish && (!out || overlap(s,sizeof *s,out,cap))) || (p && (overlap(s,sizeof *s,p,size) || (publish && overlap(out,cap,p,size)))))return 0;

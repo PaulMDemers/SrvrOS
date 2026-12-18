@@ -39,6 +39,7 @@ struct desktop_scene {
     uint64_t stack_serial;
     char notice[96],clock[64],battery[32];
     int automatic_test;
+    unsigned connection_frame;
     int wallpaper;
     const uint32_t *wallpaper_pixels;
     unsigned wallpaper_width,wallpaper_height,wallpaper_layout,wallpaper_output_scale;
@@ -71,6 +72,9 @@ struct desk_rect desktop_alert_rect(int width,const char *clock);
 struct desk_rect desktop_clock_rect(int width,const char *clock);
 struct desk_rect desktop_cursor_bounds(const struct desktop_scene *s);
 void desktop_cursor_draw(struct desk_canvas *c,int x,int y,unsigned icon,unsigned scale,unsigned resize_edges);
+static inline struct desk_rect desktop_connection_track(int width,int height) {
+    return (struct desk_rect){width-192,height-96,160,4};
+}
 void desktop_draw(struct desk_canvas *c,const struct desktop_scene *s);
 /* Borrow one desktop_stack() result for an immutable frame's damage clips.
  * Occlusion=0 retains the unculled pixel oracle; neither path allocates or

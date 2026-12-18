@@ -125,6 +125,53 @@ int main(void){
     q.generation=2;
     assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_OK);
     wifi_service_remove(station);
+    struct wifi_observation rows[2]={
+        {.ssid={'a',0,'b'},.size=3,.channel=161,.observations=4,.privacy=true,.rsn=true},
+        {.channel=161,.observations=2,.hidden=true,.conflict=true}};
+    const struct wifi_service_provider passive={&live[0],"Broadcom BCM4360",present};
+    assert(!wifi_service_publish_observations(&passive,rows,0));
+    assert(!wifi_service_publish_observations(&passive,rows,WIFI_OBSERVATION_MAX+1));
+    rows[1].size=1;
+    assert(!wifi_service_publish_observations(&passive,rows,2));
+    rows[1].size=0;
+    uint64_t survey=wifi_service_publish_observations(&passive,rows,2);
+    assert(survey && !wifi_service_publish_observations(&passive,rows,2));
+    memset(rows,0,sizeof rows);
+    assert(wifi_service_snapshot(survey,&out)==SRV_WIFI_OK && out.flags==SRV_WIFI_READY && out.count==2);
+    assert(out.row[0].channel==161 && out.row[0].observations==4 && !strcmp(out.row[0].name,"a\\x00b"));
+    assert(out.row[0].flags==(SRV_WIFI_ROW_PRIVACY|SRV_WIFI_ROW_RSN));
+    assert(out.row[1].flags==(SRV_WIFI_ROW_HIDDEN|SRV_WIFI_ROW_CONFLICT) && !out.row[1].name[0]);
+    q=request(survey,1);
+    assert(wifi_service_select(&q)==SRV_WIFI_UNAVAILABLE && !wifi_service_refresh(survey,&b,&io));
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&q)==SRV_WIFI_UNAVAILABLE && !wifi_service_take(survey,&live[0],&wifi));
+    live[0]=false;
+    assert(wifi_service_snapshot(survey,&out)==SRV_WIFI_STALE && !out.count);
+    live[0]=true;
+    static struct wifi_observation dense[WIFI_OBSERVATION_MAX];
+    for(unsigned i=0;i<WIFI_OBSERVATION_MAX;i++)
+        dense[i]=(struct wifi_observation){.ssid={'x'},.size=1,.channel=6,.observations=i+1};
+    dense[WIFI_OBSERVATION_MAX-1].channel=0;
+    assert(!wifi_service_publish_observations(&passive,dense,WIFI_OBSERVATION_MAX));
+    dense[WIFI_OBSERVATION_MAX-1].channel=149;
+    uint64_t list=wifi_service_publish_observations(&passive,dense,WIFI_OBSERVATION_MAX);
+    memset(dense,0,sizeof dense);
+    assert(list && list!=survey && wifi_service_snapshot(list,&out)==0 && out.count==SRV_WIFI_ROWS);
+    assert(wifi_service_observation_page(0,0,&out)==SRV_WIFI_INVALID && !out.owner);
+    assert(wifi_service_observation_page(list,1,&out)==SRV_WIFI_INVALID && !out.count);
+    unsigned offset=0;
+    while(offset<WIFI_OBSERVATION_MAX){
+        assert(wifi_service_observation_page(list,offset,&out)==0 && out.owner==list && out.generation==1);
+        assert(out.count && out.count<=SRV_WIFI_ROWS);
+        for(unsigned i=0;i<out.count;i++){
+            assert(out.row[i].index==offset+i && out.row[i].observations==offset+i+1);
+            assert(!strcmp(out.row[i].name,"x") && !out.row[i].flags);
+        }
+        offset+=out.count;
+    }
+    assert(offset==WIFI_OBSERVATION_MAX && out.row[out.count-1].channel==149);
+    assert(wifi_service_observation_page(list,SRV_WIFI_ROWS*100,&out)==SRV_WIFI_INVALID && !out.count);
+    wifi_service_remove(list);
+    assert(wifi_service_observation_page(list,SRV_WIFI_ROWS,&out)==SRV_WIFI_STALE && !out.owner);
     counts.selected=UINT64_MAX;increment(&counts.selected);assert(counts.selected==UINT64_MAX);
     serial=UINT64_MAX;assert(!publish(0,&b));
     puts("wifi-service: PASS four adapters,exact owner/generation selection,disconnected identity retirement,refresh proof failures,hidden/conflict/ABI refusals and owner exhaustion");

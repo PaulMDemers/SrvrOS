@@ -146,11 +146,12 @@ int64_t net_dhcp_request_discover_retry(const struct net_dhcp_retry_guard *guard
  * Keep the borrowed IO table/context alive and unchanged until finish. Both
  * callbacks are side-effect-free/nonblocking. current binds the original
  * selected provider and secured epoch;retry_ready independently proves exact
- * first-Discover TX completion with no pending/uncertain transmission.
+ * completion of the preceding DHCP TX with no pending/uncertain transmission.
  * Caller supplies the ORIGINAL absolute window deadline,at most15seconds away.
  * Last clocks and150000 aggregate polls persist across all calls and nested
- * ARP. Each transaction also has finite local time/poll caps. No guarded path
- * waits,yields or delays:only bounded provider polling and CPU relax.
+ * ARP. Each transaction also has finite local time/poll caps. Guarded
+ * polls never sleep. Only the opt-in paced and wireless DHCP policies
+ * may sleep between polls during bootstrap.
  * Failure is terminal for this object and never grants DMA retirement. */
 struct net_bounded_probe_io {
     void *context;
@@ -256,6 +257,10 @@ bool net_bounded_probe_disconnect(struct net_bounded_probe *probe);
  * failure. The caller must already have drained transport I/O. Hard faults
  * keep the connection fused. This closes only the original software scope. */
 bool net_bounded_connection_abort_bootstrap(struct net_bounded_probe *probe);
+/* Terminal software cleanup when transport validation already failed.
+ * Preserve the fault and forbid further admission. No hardware callbacks,
+ * disconnect receipt, worker handoff or authority to release DMA. */
+bool net_bounded_connection_discard_failed(struct net_bounded_probe *probe);
 /* Transfer a DHCP-configured scope to the normal kernel worker. The worker
  * outlives client tasks and parks on stop. Keep the original scope object and
  * device alive until stop succeeds. Stop refuses while TCP/UDP have borrowers;
@@ -273,6 +278,11 @@ bool net_bounded_probe_poll(struct net_bounded_probe *probe);
  * 1second/100ticks/10000polls,then terminal refusal. Success leaves only cache. */
 int64_t net_prepare_route_bounded(struct net_bounded_probe *probe,uint32_t remote_ip);
 int64_t net_dhcp_request_bounded(struct net_bounded_probe *probe);
+/* A schedulable supervisor may wait one tick between polls after 2 ms
+ * of work. Retry Discover and Request with backoff within ten seconds
+ * and the caller's original deadline. The provider's retry_ready must
+ * cover every preceding transmission. */
+int64_t net_dhcp_request_wireless(struct net_bounded_probe *probe);
 /* Desktop connection only. The nonblocking callback proves the original
  * Request and its transport buffers settled for this exact current epoch. */
 int64_t net_dhcp_request_connection(struct net_bounded_probe *probe,
@@ -284,9 +294,22 @@ int64_t net_dhcp_request_bounded_paced(struct net_bounded_probe *probe);
  * The guard must confirm every submitted TX, including the first Request. */
 int64_t net_dhcp_request_bounded_paced_retry_request(struct net_bounded_probe *probe);
 int64_t net_dns_resolve_bounded(struct net_bounded_probe *probe,const char *name,uint32_t *ip_out);
-/* Boot-only one-shot HTTP GET over the probe's existing provider. Returns
+#define NET_HTTP_PROBE_REQUEST "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
+/* Boot-only one-shot GET. A disconnectable provider must first finish
+ * DHCP and DNS, before any worker takes over the connection. Returns
  * the final response status and releases its private TCP slot on all paths. */
 int64_t net_http_status_bounded(struct net_bounded_probe *probe,uint32_t remote_ip);
+/* After route preparation and handoff to the normal connection worker.
+ * CPU0 supervisor, IRQs masked. Only the worker polls. Wait for each TX
+ * release across scheduled turns, including the final reset. The original
+ * connection must remain pinned until stop, even after request failure. */
+int64_t net_http_status_worker(struct net_bounded_probe *probe,uint32_t remote_ip,
+    const struct net_bounded_probe_io *io);
+/* Fixed three-request check on the same worker and destination. The
+ * supervisor may stop between requests. No retry after a failed request. */
+enum { NET_HTTP_SERIES_COUNT=3 };
+int64_t net_http_series_worker(struct net_bounded_probe *probe,uint32_t remote_ip,
+    const struct net_bounded_probe_io *io,bool (*between)(unsigned completed,int64_t status));
 int64_t net_ping_bounded(struct net_bounded_probe *probe,uint32_t remote_ip,
     uint16_t sequence,uint64_t *elapsed_ticks_out);
 /* Final owner/clock check,then clear callback/context/MAC references and close
