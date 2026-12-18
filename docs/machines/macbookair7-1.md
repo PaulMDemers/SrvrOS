@@ -4458,3 +4458,15 @@ under the release record. Do not repeat this image unchanged. First
 isolate early processor startup, private timer delivery and retirement
 with visible checkpoints, without deep waits or VCS1 writes. Prove a
 bounded wake separately before combining the experiments again.
+
+### Scope for the early AP and interrupt isolation trial
+
+Use a dedicated processor-only Air7,1 image with the ordinary Limine
+framebuffer console and workspace 6ADA-85BB. Check early AP startup,
+mailbox exchange, private LAPIC timer delivery by bounded polling and
+retirement before driver startup. Keep the controller in active polling,
+peers in the ownership protocol and all deep waits and GPU experiments
+disabled. Add visible checkpoints, a pinned installer profile and
+separate native receipt checks. The direct boot path omits AIRBOOT and
+cannot establish where the combined image stopped. Work stays on the
+device branch with origin/main 63604478e and unchanged matched pins.
