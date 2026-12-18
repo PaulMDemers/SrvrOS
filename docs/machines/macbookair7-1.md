@@ -5117,3 +5117,33 @@ for a comparison of driver-managed wake handling.
 mismatched BAR, cache, mapping and teardown cases. Replayed three
 archived display handbacks with synthetic PCH samples. Keep AC and USB
 connected with lid open. Automatic return, no audio interaction.
+
+### Native audio activity and ownership observations passed
+
+Release `d431ccb6fe1cfc6d` from dcd57f110 matched one session,
+`session-000662eccd5309a8-00`. The four display HDA phases were
+quiet with PCI command 6, 2, 2, 6 and verified lease release. At all
+four idle boundaries both audio functions were D0. Display bus mastering
+was inhibited and PCH bus mastering remained enabled. Neither had PME
+enabled. Display Transactions Pending was clear. That field is
+unavailable for PCH HDA.
+
+After handback, PCH had no SrvrOS PCM owner. Two reads 1,125 µs apart
+matched (GCAP 0x4401, GCTL 1). All eight streams were stopped, with
+no stream resets or interrupt enables. WAKEEN, INTCTL, CORBCTL, RIRBCTL
+and the position buffer low register were zero. The read-only mapping
+retired. These samples cannot establish continuous inactivity during the
+waits or exclusive control. Neither D3hot transition was attempted or
+qualified. Next isolate PCH requester ownership, verify quiescence on
+both sides of a reversible bus-master inhibit and test restoration in
+D0 before considering codec and controller power transitions.
+
+All 32 rounds passed. During C7s requests the cores recorded 99.50%
+and 99.65% C7-family residency, GPU RC6 99.19% and package C2 99.30%.
+Package C3/C6/C7 stayed zero throughout. No audio cause was established.
+All 65 timer interrupts and three RTC edges arrived. APs retired, both
+timers were restored and VCS1 returned to 64. Hub ports 1 and 2 again
+failed enumeration. Exit verified, both archives replayed and all 330
+prior files were unchanged. Offline checks passed for 435 files and
+814 clusters. Cleared the used request and verified Ubuntu default
+and recovery.
