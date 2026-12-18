@@ -4470,3 +4470,24 @@ disabled. Add visible checkpoints, a pinned installer profile and
 separate native receipt checks. The direct boot path omits AIRBOOT and
 cannot establish where the combined image stopped. Work stays on the
 device branch with origin/main 63604478e and unchanged matched pins.
+
+### Native early processor and private interrupt result
+
+Release `ee3854c550ec0b16` from `0ad2d7cdb`, session
+`session-000662dde2b18f14-00`, reached checkpoint 90 PASS.
+All four logical processors were present. APIC IDs 2, 1 and 3
+started in 3–4 µs, each completed 32 mailbox rounds with maximum
+latency 2 µs, and retired in 1–2 µs without a fault. The BSP polled
+while the peers used MONITOR/C1. The private LAPIC timer delivered
+33 of 33 interrupts at count 62498. Restoration passed, followed by
+normal 100 Hz calibration at 62499. No C3 request or GPU experiment
+was part of this test.
+
+The exit snapshot verified. Both archives replayed identically.
+All 304 prior files were unchanged. Offline inspection passed for
+409 files and 775 clusters. The used request was cleared, Ubuntu was
+verified as default and the recovery release was verified.
+
+The next isolation step is one independently bounded wake from MWAIT
+on this console path. Keep graphics changes disabled and distinguish
+a timer wake from an early return before retrying coordinated idle.
