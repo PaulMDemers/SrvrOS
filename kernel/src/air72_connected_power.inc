@@ -1,0 +1,98 @@
+/* Opt-in connected Home comparison. The controller alone advances the
+ * windows. The network worker reads only the published policy bit. No
+ * console traffic, provider callbacks or storage operations during a sample. */
+enum { CONNECTED_PHASES=4, CONNECTED_SAMPLES=25 };
+struct connected_point {
+    uint64_t us,polls,packets,beacons,aperf,mperf;
+    struct scheduler_stats cpu;
+};
+struct connected_window {
+    struct connected_point first,last;
+    uint64_t samples,uj,us,core,package2,package3,mhz;
+};
+static struct {
+    bool adaptive,invalid;
+    unsigned phase,settle;
+    uint64_t epoch,check_at,sample,sampled_us;
+    struct connected_window window[CONNECTED_PHASES];
+} comparison;
+
+static bool adaptive_phase(unsigned i) { return i==1 || i==2; }
+
+static void connected_reject(void) {
+    comparison.invalid=true;
+    __atomic_store_n(&comparison.adaptive,false,__ATOMIC_RELEASE);
+}
+
+static void connected_observe(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons) {
+    static struct power_snapshot power;
+    if(!epoch || (comparison.epoch && epoch!=comparison.epoch)) {
+        connected_reject();
+        return;
+    }
+    if(comparison.invalid || comparison.phase>=CONNECTED_PHASES)return;
+    uint64_t now=timer_monotonic_us();
+    if(now<comparison.check_at)return;
+    comparison.check_at=now+100000;
+    power_status(&power);
+    if(power.state!=POWER_ACTIVE || (power.flags&POWER_STALE)) {
+        connected_reject();
+        return;
+    }
+    if(!comparison.epoch) {
+        comparison.epoch=epoch;
+        comparison.settle=10;
+    } else if(power.samples==comparison.sample)return;
+    struct connected_point point={.us=now,.polls=polls,.packets=packets,.beacons=beacons};
+    point.aperf=power.raw.aperf;
+    point.mperf=power.raw.mperf;
+    scheduler_snapshot(&point.cpu);
+    struct connected_window *w=&comparison.window[comparison.phase];
+    if(comparison.settle) {
+        --comparison.settle;
+        w->first=w->last=point;
+    } else {
+        const struct power_idle_snapshot *i=&power.idle;
+        if(power.samples!=comparison.sample+1 || !(power.flags&POWER_ENERGY_VALID) ||
+           !(power.flags&POWER_FREQUENCY_VALID) || !power.nominal_mhz ||
+           point.aperf<w->last.aperf || point.mperf<=w->last.mperf ||
+           point.aperf-w->first.aperf>UINT64_MAX/power.nominal_mhz ||
+           power.interval_us<800000 || power.interval_us>1500000 ||
+           power.sampled_us!=comparison.sampled_us+power.interval_us ||
+           i->valid!=POWER_IDLE_BROADWELL_MASK || i->interval_us!=power.interval_us ||
+           !i->interval_tsc || point.us<=w->last.us || polls<=w->last.polls ||
+           packets<w->last.packets || beacons<w->last.beacons ||
+           point.cpu.switches<w->last.cpu.switches || point.cpu.sampled_ticks<=w->last.cpu.sampled_ticks ||
+           point.cpu.idle_ticks<w->last.cpu.idle_ticks) {
+            connected_reject();
+            return;
+        }
+        w->last=point;
+        w->uj+=power.package_uj;
+        w->us+=power.interval_us;
+        for(unsigned j=0;j<3;j++)w->core+=i->basis_points[j];
+        w->package2+=i->basis_points[3];
+        w->package3+=i->basis_points[4];
+        if(++w->samples==CONNECTED_SAMPLES) {
+            w->mhz=(point.aperf-w->first.aperf)*power.nominal_mhz/(point.mperf-w->first.mperf);
+            ++comparison.phase;
+            comparison.settle=3;
+            __atomic_store_n(&comparison.adaptive,adaptive_phase(comparison.phase),__ATOMIC_RELEASE);
+        }
+    }
+    comparison.sample=power.samples;
+    comparison.sampled_us=power.sampled_us;
+}
+
+static void connected_report(void) {
+    for(unsigned j=0;j<comparison.phase;j++) {
+        const struct connected_window *w=&comparison.window[j];
+        const struct connected_point *a=&w->first,*b=&w->last;
+        console_printf("air72-power: phase=%u adaptive=%u samples=%u us=%u energy_us=%u uj=%u polls=%u packets=%u beacons=%u ticks=%u idle=%u switches=%u active_mhz=%u core_c3plus_bp=%u pkg_c2_bp=%u pkg_c3_bp=%u\n",
+            (uint64_t)j,(uint64_t)adaptive_phase(j),w->samples,b->us-a->us,w->us,w->uj,
+            b->polls-a->polls,b->packets-a->packets,b->beacons-a->beacons,
+            b->cpu.sampled_ticks-a->cpu.sampled_ticks,b->cpu.idle_ticks-a->cpu.idle_ticks,
+            b->cpu.switches-a->cpu.switches,w->mhz,w->core/w->samples,w->package2/w->samples,w->package3/w->samples);
+    }
+    console_printf("air72-power: windows=%u invalid=%u\n",(uint64_t)comparison.phase,(uint64_t)comparison.invalid);
+}

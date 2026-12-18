@@ -222,7 +222,8 @@ static void run_service(int expected) {
     running_service=false;
 }
 static bool watching;
-static unsigned address_turns;
+static unsigned address_turns,idle_waits;
+static int64_t socket_handle;
 bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condition_fn fn,void *a,uint64_t end) {
     if(client_mode && lease.admitted && !lease.configured && !lease.worker) {
         assert(!servicing && !watching && !running_service && !lease.dispatch && end==timer_ticks()+1);
@@ -230,7 +231,11 @@ bool scheduler_wait_timeout(struct scheduler_wait_queue *q,scheduler_wait_condit
         ++address_turns;
         return true;
     }
-    assert(end==timer_ticks()+1 && net_service && lease.worker && !lease.stopped);
+    assert(net_service && lease.worker && !lease.stopped);
+    if(running_service && end==timer_ticks()+3) {
+        assert(lease_quiet() && !socket_handle && !lease.expired && !lease.dispatch);
+        ++idle_waits;
+    } else assert(end==timer_ticks()+1);
     if(running_service)longjmp(net_sleep,1);
     if(bad_sync() && link_result.data_fault) {
         assert(!eligible(NULL));
@@ -1013,6 +1018,13 @@ static void home_http_record(unsigned cycle,uint64_t status,uint64_t elapsed) {
 static struct home_wifi_check client;
 static bool model_exit;
 
+bool air_bcm4360_adaptive(void) { return true; }
+
+bool air_bcm4360_connected_turn(uint64_t token,uint64_t polls,uint64_t packets,uint64_t beacons) {
+    assert(token==epoch && polls==lease.polls && packets==lease.delivered && beacons==link_result.peer_beacons);
+    return air_bcm4360_home_turn();
+}
+
 bool air_bcm4360_interactive(void) {
     return PROOF("pairbarleaseclientlate") || PROOF("pairbarleaseclientmanual") || PROOF("pairbarleaseclientcrash");
 }
@@ -1135,6 +1147,14 @@ bool air_bcm4360_home_turn(void) {
                 if(epoch==1) {
                     assert(!profiles.losses);
                     if(endurance) {
+                        /* A silent lease must actually reach the adaptive deadline
+                         * and return to the fast path for the following client. */
+                        for(unsigned j=0;j<60;j++) {
+                            simulated_us+=idle_waits?30000:10000;
+                            net_timer_tick();
+                            run_service(1);
+                        }
+                        assert(idle_waits && !link_result.data_fault);
                         client.http_pid=101;
                         assert(simulated_http(1));
                         client.http_pid=0;
@@ -1209,7 +1229,6 @@ bool air_bcm4360_home_turn(void) {
     return step==0;
 }
 /* Bridge the actual init HTTP client to the production stack. */
-static int64_t socket_handle;
 static bool defer_read_ack;
 long srv_monotonic_us(void) { return timer_monotonic_us(); }
 long srv_sleep_ticks(uint64_t n) {

@@ -289,6 +289,7 @@ static struct {
     uint64_t epoch;
     uintptr_t scope_identity; /* Scalar comparison only; never dereferenced. */
     bool started,active,disconnecting,failed,resident,link_lost;
+    bool (*quiet)(void);
 } bounded_connection;
 static bool probe_worker_table_empty(void);
 static bool probe_worker_guard(void);
@@ -2680,10 +2681,14 @@ void net_handle_ethernet_frame(const uint8_t *frame, uint16_t length) {
     }
 }
 
-void net_notify_rx(void) {
-    rx_irq_wakeups++;
+void net_request_poll(void) {
     rx_signal_generation++;
     scheduler_wake_all(&rx_wait_queue);
+}
+
+void net_notify_rx(void) {
+    rx_irq_wakeups++;
+    net_request_poll();
 }
 
 void net_notify_rx_deferred(void *arg) {
@@ -2746,6 +2751,16 @@ static bool normal_worker_io_ready(void *arg) {
     return normal_worker_ready(arg) && normal_worker_io_safe && normal_worker_io_safe();
 }
 
+/* Three ticks at 100 Hz. Stay at full rate from just before T1 through
+ * renewal, rebinding and expiry. Publishing an expired address is separately
+ * prohibited even if the worker is descheduled. */
+static bool resident_quiet(void) {
+    const struct ipv4_lease *l=&ipv4_lease;
+    return bounded_connection.quiet && l->epoch && l->epoch==bounded_connection.epoch &&
+        !l->sent && !l->expired && l->renew>l->last && l->renew-l->last>50000 &&
+        bounded_connection.quiet() && probe_worker_table_empty();
+}
+
 static void net_worker(void *arg) {
     (void)arg;
 
@@ -2756,12 +2771,15 @@ static void net_worker(void *arg) {
         }
         uint64_t generation=rx_signal_generation;
         uint64_t received;
+        bool quiet=false;
         if(normal_worker_connection) {
             /* A resident connection can stop and park this task. Serialize a
              * whole bounded production poll with the shutdown transaction. */
             uint64_t flags=bounded_connection_lock();
             bool live=worker_started && bounded_connection.active && bounded_connection.resident;
-            received=live && (!normal_worker_io_safe || normal_worker_io_safe())?net_device_poll(32,false):0;
+            bool safe=live && (!normal_worker_io_safe || normal_worker_io_safe());
+            received=safe?net_device_poll(32,false):0;
+            quiet=safe && !received && resident_quiet();
             bounded_connection_unlock(flags);
             if(!live)continue;
         } else received=probe_worker_device_poll(32,false);
@@ -2773,12 +2791,13 @@ static void net_worker(void *arg) {
         rx_worker_empty_polls++;
         /* A live independent IRQ/USB service already signals receive work.
          * Keep the existing recovery bound for lost notifications; providers
-         * without that path still need each-tick polling. TCP timers and USB
+         * without that path default to each-tick polling unless a resident
+         * provider and the stack both permit a short idle wait. TCP timers and USB
          * transmit servicing remain independent of this empty receive wait.
          * Check the pre-poll generation under the scheduler lock to avoid a
          * notification lost between the empty poll and blocking. */
         uint64_t now=timer_ticks();
-        uint64_t interval=net_device_rx_wake_ready()?NET_RX_RECOVERY_TICKS:1;
+        uint64_t interval=net_device_rx_wake_ready()?NET_RX_RECOVERY_TICKS:quiet?3:1;
         uint64_t deadline=now>UINT64_MAX-interval?UINT64_MAX:now+interval;
         if(!scheduler_wait_timeout(&rx_wait_queue,rx_signaled,&generation,deadline)) scheduler_yield();
     }
@@ -3372,6 +3391,11 @@ static void bounded_connection_deconfigure(void) {
 }
 
 bool net_bounded_connection_start_worker(struct net_bounded_probe *p,bool (*io_safe)(void)) {
+    return net_bounded_connection_start_adaptive(p,io_safe,NULL);
+}
+
+bool net_bounded_connection_start_adaptive(struct net_bounded_probe *p,bool (*io_safe)(void),
+                                           bool (*quiet)(void)) {
     uint64_t flags=bounded_connection_lock();
     bool good=false;
     if(!p || p->identity!=(uintptr_t)p || !p->connection_scope || p->closed || p->failed ||
@@ -3380,6 +3404,7 @@ bool net_bounded_connection_start_worker(struct net_bounded_probe *p,bool (*io_s
        !dhcp_configured || !local_ip || worker_started || probe_worker.attempted ||
        !probe_worker_table_empty() || !bounded_connection_adapter() ||
        !net_bounded_probe_current(p) || !allocate_normal_worker(true,io_safe))goto done;
+    bounded_connection.quiet=quiet;
     bounded_connection.resident=true;
     if(!net_bounded_probe_finish(p)) {
         bounded_connection.resident=false;

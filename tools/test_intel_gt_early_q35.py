@@ -97,7 +97,7 @@ def verify_saved(root, expected, desktop, battery=False):
             assert b"Opening one receive window" not in final
             assert b"Listening for beacons and servicing" not in final
             assert b"mastered=1" not in final and b"air-bcm4360: rounds=" not in final
-            if b"srvros.bcm4360=desktop" in start or b"srvros.bcm4360=check" in start:
+            if b"srvros.bcm4360=power" in start or b"srvros.bcm4360=desktop" in start or b"srvros.bcm4360=check" in start:
                 assert b"Automatic Wi-Fi input" not in final and b"Input is hidden." not in final
                 assert b"proof_step=" not in final
             if b"srvros.bcm4360=home" in start:
@@ -248,7 +248,7 @@ def run_battery_model(root, recipe):
 def run(root, recipe, expected, helper=True, stage=None, usb_hotplug=False):
     battery = "srvros.battery=on" in recipe.split()
     home = expected == HOME
-    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
+    bcm = home and bool({"srvros.bcm4360=attach", "srvros.bcm4360=prepare", "srvros.bcm4360=receive", "srvros.bcm4360=tx-hold", "srvros.bcm4360=probe-once", "srvros.bcm4360=associate", "srvros.bcm4360=wpa-proof", "srvros.bcm4360=home", "srvros.bcm4360=power", "srvros.bcm4360=desktop", "srvros.bcm4360=check"}.intersection(recipe.split()))
     auto = bcm or home and bool({"srvros.usb-network=edimax5-auto", "srvros.usb-network=edimax5-replug", "srvros.usb-network=edimax5-surprise"}.intersection(recipe.split()))
     if auto:
         expected = BCM if bcm else AUTO

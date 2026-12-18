@@ -25,7 +25,7 @@ probe = recipe(boot.AIR_BCM4360_PROBE)
 proof = recipe(boot.AIR_BCM4360_PROOF)
 interactive = recipe(boot.AIR_BCM4360_HOME)
 assert interactive == proof.replace("srvros.bcm4360=wpa-proof", "srvros.bcm4360=home")
-for prefix in (boot.AIR_BCM4360_DESKTOP, boot.AIR_BCM4360_CHECK):
+for prefix in (boot.AIR_BCM4360_POWER, boot.AIR_BCM4360_DESKTOP, boot.AIR_BCM4360_CHECK):
     selected = recipe(prefix)
     check(normal, selected, False)
     check(trial, selected, True)

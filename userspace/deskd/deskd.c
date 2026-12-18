@@ -3153,7 +3153,10 @@ int main(int argc,char **argv) {
     int home_wifi=internal_home || home_check || (argc==2 && !strcmp(argv[1],"--home-wifi"));
     int wifi_radio_failed=argc==2 && !strcmp(argv[1],"--home-wifi-radio");
     int wifi_discovery_failed=argc==2 && !strcmp(argv[1],"--home-wifi-discovery");
-    bool home_notify=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready");
+    bool connected_power=argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-power");
+    unsigned power_countdown=0;
+    uint64_t power_exit=connected_power?(uint64_t)srv_monotonic_us()+180000000:0;
+    bool home_notify=connected_power || (argc==3 && !strcmp(argv[1],"--home-apps") && !strcmp(argv[2],"--wifi-ready"));
     int ordinary_home=home_notify || home_wifi || wifi_radio_failed || wifi_discovery_failed ||
         (argc==2 && !strcmp(argv[1],"--home-apps"));
     int home_apps=power_trial || navigation_trial || lifecycle_trial || audio_io || capacity_capture || battery_work || ordinary_home;
@@ -3338,7 +3341,8 @@ int main(int argc,char **argv) {
         "Waiting for Demers2.4 before the first lid close.");
     else if(regular_lid_trial)strcpy(s.scene.notice,"Sleep 1 of 2. Close the lid for 25 seconds, then reopen it.");
     else if(ehci_lid_trial)strcpy(s.scene.notice,"Close the lid when this checklist is visible. Reopen after 25 seconds.");
-    if(ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)s.scene.automatic_test=1;
+    if(connected_power || ehci_ethernet_trial || ehci_wifi_range || ehci_wifi_startup || regular_lid_trial || pro81_present)
+        s.scene.automatic_test=1;
     if(idle_capture) strcpy(s.scene.notice,"Automatic idle check: leave input alone. Logs and a screenshot will be saved before return.");
     /* Diagnostic: no app menus, preferences, Home or screenshot jobs.
      * The study client exercises independent IPC/surface publication. Generated
@@ -3510,6 +3514,20 @@ int main(int argc,char **argv) {
         }
         /* Ordinary Home can start discovery after its first completed
          * presentation. Settings may open or close independently. */
+        if(connected_power && loop_now<power_exit && !s.exiting) {
+            unsigned remaining=(unsigned)((power_exit-loop_now+4999999)/5000000)*5;
+            if(remaining!=power_countdown) {
+                power_countdown=remaining;
+                snprintf(s.scene.notice,sizeof s.scene.notice,
+                    "Power test    Leave Home idle    Returning to Ubuntu in about %u seconds",remaining);
+                desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-112,canvas.width,36});
+            }
+        }
+        if(connected_power && loop_now>=power_exit && !s.exiting) {
+            connected_power=false;
+            desk_log("air72-power-ui: timed_exit=1\n");
+            global_menu_action(&s,GLOBAL_EXIT);
+        }
         if(home_notify && frames && !s.exiting && srv_syscall0(SYS_PROC_READY)==0)home_notify=false;
         bool wifi_due=(home_check || (internal_home && !settings_ready)) && !s.exiting && loop_now>=home_next;
         bool visible=false;

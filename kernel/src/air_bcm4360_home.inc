@@ -2,7 +2,8 @@
  * after the diagnostic has checked the sole root and mapped both BARs.
  * No bus mastering or STA callback may overlap desktop startup/teardown. */
 static int64_t bcm_home_pid;
-static bool bcm_interactive,bcm_ordinary;
+static bool bcm_interactive,bcm_ordinary,bcm_power;
+#include "air72_connected_power.inc"
 
 bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
@@ -25,7 +26,8 @@ static bool bcm_desktop_start(void) {
             char args[128]="--home-wifi-check ";
             unsigned used=sizeof("--home-wifi-check ")-1;
             if(bcm_ordinary)
-                bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-apps --wifi-ready");
+                bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd",
+                    bcm_power?"--home-apps --wifi-power":"--home-apps --wifi-ready");
             else if(bcm_interactive)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi --internal");
             else if(dir && *dir) {
@@ -43,12 +45,14 @@ static bool bcm_home_due(void *arg) {
     return timer_ticks()>=*(const uint64_t *)arg;
 }
 
-static bool bcm_desktop_turn(void) {
+static bool bcm_desktop_wait(unsigned ticks) {
     static struct scheduler_wait_queue wait;
-    uint64_t tick=timer_ticks()+1;
+    uint64_t tick=timer_ticks()+ticks;
     if(!scheduler_wait_timeout(&wait,bcm_home_due,&tick,tick))scheduler_yield();
     return bcm_home_pid>0 && !process_exit_status(bcm_home_pid,NULL);
 }
+
+static bool bcm_desktop_turn(void) { return bcm_desktop_wait(1); }
 
 static bool bcm_desktop_stop(void) {
     uint64_t deadline=timer_monotonic_us()+40000000,status=UINT64_MAX;
@@ -67,6 +71,16 @@ static bool bcm_desktop_stop(void) {
 
 bool air_bcm4360_home_turn(void) {
     return bcm_is_owner() && bcm_state()==BCM_RUNNING && bcm_desktop_turn();
+}
+
+bool air_bcm4360_adaptive(void) {
+    return bcm_power && __atomic_load_n(&comparison.adaptive,__ATOMIC_ACQUIRE);
+}
+
+bool air_bcm4360_connected_turn(uint64_t epoch,uint64_t polls,uint64_t packets,uint64_t beacons) {
+    if(!bcm_is_owner() || bcm_state()!=BCM_RUNNING)return false;
+    if(bcm_power)connected_observe(epoch,polls,packets,beacons);
+    return bcm_desktop_wait(air_bcm4360_adaptive()?5:1);
 }
 
 /* A failed scheduling turn or a crashed desktop is not a clean exit. */

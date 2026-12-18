@@ -16,6 +16,17 @@ and desktop checks, boot staging tests, both Q35 handoffs and native
 comparison with a retained link, responsive input and clean exit. Report
 wake counts and energy separately. No battery-life claim from AC trials.
 
+The opt-in [connected power comparison](../power-telemetry.md#air72-connected-home-comparison)
+uses the pinned Apps `fd2ec07`, UI `4c05fc09c` and Ports `a38f4d527`.
+It adds a saved-network startup with a three-minute unattended exit.
+The controller and packet worker test shorter and longer waits in one
+session. Local sends wake the worker without counting a hardware IRQ.
+The Ubuntu inventory matches the Air7,1 internal Bluetooth hub on port 3
+(`0a5c:4500`, three downstream ports), with the Air7,2 keyboard and trackpad
+on port 5 (`05ac:0291`). The comparison holds USB polling fixed. The
+Air7,1 hub experiment reduced requests without demonstrating lower power.
+Its GPU, audio and multiprocessor experiments remain model-specific.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS

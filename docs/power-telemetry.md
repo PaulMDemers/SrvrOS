@@ -27,6 +27,38 @@ units `0xa0e03`, and a nominal 2,200 MHz reference. It was taken during developm
 load; its derived 6,010 mW / 1,424 MHz interval is a decoder fixture, not a SrvrOS
 idle result or an OS comparison.
 
+## Air7,2 connected Home comparison
+
+Use `make -j3 air72-home-wifi` with the local STA object and an existing
+opt-in saved network. The private image stays on the device. Only
+`tools/hardware_boot.py stage --desktop-volume <workspace-uuid> --air-bcm4360-power`
+selects this comparison. Follow the usual host checks and both exact-release
+Q35 handoffs before a one-shot trial. Ordinary launches retain the original
+poll interval. Neither the automatic credential input nor Settings is needed.
+
+Keep AC, brightness, lid, USB devices and access point unchanged. Leave Home
+idle until the countdown ends at three minutes. After automatic association
+the controller ignores ten initial readings, records four windows of 25
+consecutive intervals and leaves three settling readings between windows.
+The two outside windows use one tick for both packet and controller waits.
+The inside windows use up to three ticks for the worker after half a second
+of quiet and five ticks for the controller. The 100 Hz timer continues.
+Socket state, DNS, DHCP, pending frames, link events and local sends retain
+fast service. No device interrupt capability is inferred. The short polling
+interval still bounds unsolicited inbound traffic during quiet periods.
+
+Run `python3 -B tools/air72_power.py <session-log>` on the collected trace.
+The report computes milliwatts from total microjoules and measured energy
+time for each policy. Poll and switch rates use their own elapsed time.
+Each window includes active MHz from APERF/MPERF deltas and mean one-second
+residency in basis points for core C3 and deeper, package C2 and package C3.
+Reject gaps, stale telemetry, lost associations, data drops and incomplete
+teardown. Compare the two pairs individually and inspect packet and beacon
+counts for workload drift. Lower switch or poll counts alone do not establish
+an energy improvement. Repeat on hardware before changing ordinary defaults.
+Battery discharge, display power, storage and input under load require
+separate measurements.
+
 ## Meaning and validity
 
 `package_uj` is energy consumed during the interval; `package_mw` is average

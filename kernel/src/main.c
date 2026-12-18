@@ -2871,7 +2871,8 @@ void kmain(void) {
 #ifdef SRVROS_AIR_DESKTOP
     boot_status("srvros: starting devices\n");
 #ifdef SRVROS_AIR_BCM4360
-    bcm_ordinary=cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
+    bcm_power=cmdline_has_token(cmdline,"srvros.bcm4360=power");
+    bcm_ordinary=bcm_power || cmdline_has_token(cmdline,"srvros.bcm4360=desktop");
     bool bcm_check=cmdline_has_token(cmdline,"srvros.bcm4360=check");
     bcm_interactive=bcm_ordinary || cmdline_has_token(cmdline,"srvros.bcm4360=home");
     bool bcm_proof=bcm_check || bcm_interactive || cmdline_has_token(cmdline,"srvros.bcm4360=wpa-proof");
@@ -3846,7 +3847,9 @@ void kmain(void) {
                 console_sync();
                 logging=workspace_log_pause();
                 if(logging && bcm_ordinary) {
+                    if(bcm_power)power_init();
                     bcm_controller_run(NULL,NULL,NULL,true);
+                    if(bcm_power)connected_report();
                 } else if(logging && bcm_proof) {
                     uint8_t pmk[32],nonce[32];
                     enum bcm_input input=bcm_auto_input(cmdline,pmk,nonce);

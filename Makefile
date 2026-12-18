@@ -3984,9 +3984,18 @@ test-core: test-serial-records
 
 .PHONY: test-power
 test-core: test-power
+test-power: build/tests/air72-connected-power$(HOST_EXE)
+build/tests/air72-connected-power$(HOST_EXE): tools/test_air72_connected_power.c kernel/src/air72_connected_power.inc kernel/include/srvros/power.h kernel/include/srvros/scheduler.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $< -o $@
+test-power: test-air72-power-report
+.PHONY: test-air72-power-report
+test-air72-power-report:
+	$(PYTHON) -B -m unittest discover -s tools -p test_air72_power.py
 test-power: build/tests/power-host$(HOST_EXE) build/tests/power-service-host$(HOST_EXE) build/tests/power-platform-host$(HOST_EXE)
 	build/tests/power-host$(HOST_EXE)
 	build/tests/power-service-host$(HOST_EXE)
+	build/tests/air72-connected-power$(HOST_EXE)
 	build/tests/power-platform-host$(HOST_EXE)
 build/tests/power-host$(HOST_EXE): tools/test_power.c kernel/src/drivers/power_core.c kernel/include/srvros/power.h kernel/include/srvros/idle_audit.h
 	@mkdir -p $(@D)

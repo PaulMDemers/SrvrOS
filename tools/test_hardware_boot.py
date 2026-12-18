@@ -382,7 +382,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "check"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "check", "power"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -430,6 +430,11 @@ class InstallTests(unittest.TestCase):
             (self.root / "build/air72-bcm4360/home.enabled").touch()
             ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
             auto = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
+            power = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="power")
+        self.assertNotEqual(power, ordinary)
+        self.assertEqual(boot.verify(power)["config_version"], boot.AIR_BCM4360_POWER+"v22-desktop-37d8c5d0")
+        self.assertIn("srvros.bcm4360=power", (power / "limine.conf").read_text())
+        self.assertNotIn("srvros.bcm4360=power", (ordinary / "limine.conf").read_text())
         self.assertIn("srvros.bcm4360=desktop", (ordinary / "limine.conf").read_text())
         self.assertIn("srvros.bcm4360=check", (auto / "limine.conf").read_text())
         self.assertEqual((ordinary / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")

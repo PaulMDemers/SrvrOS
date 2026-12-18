@@ -48,9 +48,11 @@ AIR_BCM4360_PROBE = AIR_HOME + "bcm4360-probe-once-"
 AIR_BCM4360_HOLD = AIR_HOME + "bcm4360-tx-hold-"
 AIR_BCM4360_RECEIVE = AIR_HOME + "bcm4360-receive-"
 AIR_BCM4360_PREPARE = AIR_HOME + "bcm4360-prepare-"
+AIR_BCM4360_POWER = AIR_HOME + "bcm4360-power-"
 AIR_BCM4360_DESKTOP = AIR_HOME + "bcm4360-desktop-"
 AIR_BCM4360_CHECK = AIR_HOME + "bcm4360-check-"
 AIR_BCM4360_MODES = {
+    "power": (AIR_BCM4360_POWER, "Compare connected Home idle intervals using a saved network"),
     "desktop": (AIR_BCM4360_DESKTOP, "Start ordinary Air Home with Wi-Fi configured from Settings"),
     "check": (AIR_BCM4360_CHECK, "Check Air Home discovery, selection, traffic and reconnect"),
     "attach": (AIR_BCM4360, "Attach and detach without DMA or credentials"),
