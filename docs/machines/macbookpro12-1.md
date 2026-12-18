@@ -3601,3 +3601,27 @@ and repair. Fallback has no timing guarantee. Before any live scheduling,
 measure strip cost, dispatch spacing and completion visibility, and
 address frame changes during a multi-pass transaction. The RAM results
 confer no GPU, mapping or VT-d authorization.
+
+#### 2026-12-17 · Automatic band timing probe prepared
+
+Only the Pro automatic diagnostic desktop replaces the previous 24
+whole-batch samples. After Help appears, record two bursts separated by
+at least four seconds. Each burst samples eight no-copy control passes,
+nine 96-row window strips (17 uploads including overlaps) and sixteen
+104-row full-width strips (16 uploads). The last strips are 32 and 40
+rows. Recopy the current composed pixels after each ordinary desktop
+wait. Do not change wait policy, pace the copies or select a scanline.
+Buffer each burst before reporting. The existing kernel observer has
+room for 66 measured uploads and 14 incidental ones. Reject drops.
+
+Use `python3 tools/pro121_band_trace.py --release RELEASE SESSION_DIRECTORY`
+on the archived return. Check both bursts, the CPU copy and ordering
+times, timestamp overhead, ready and blocked time, dispatches, adjacent
+start intervals and spans. Match every rectangle against the existing
+pipe A stamps. No-copy controls still include trace and fence overhead.
+Intervals are measured under this diagnostic workload. The CPU fence
+does not establish panel visibility. Earlier archives remain readable
+with pro121_copy.py and pro121_upload.py.
+
+No USB timing, SSD, Wi-Fi, GPU retirement, mapping or VT-d changes.
+Native verification remains pending.

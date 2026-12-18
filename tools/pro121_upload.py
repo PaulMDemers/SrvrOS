@@ -35,7 +35,7 @@ def compare(a, b):
                 frame_changes=edges, nominal_consistent=consistent)
 
 
-def analyze(text, samples):
+def parse_pairs(text):
     lines = [s for s in text.splitlines() if s.startswith('pro121-blit:')]
     header = HEADER.fullmatch(lines[0]) if lines else None
     if not header or not 1 <= int(header[1]) == len(lines)-1 <= 80:
@@ -51,6 +51,11 @@ def analyze(text, samples):
                 a['end'] > b['begin'] or (pairs and pairs[-1]['post']['end'] > a['begin'])):
             raise ValueError('invalid upload extent or order')
         pairs.append(dict(index=n, rect=(x, y, w, h), pre=a, post=b, **compare(a, b)))
+    return pairs
+
+
+def analyze(text, samples):
+    pairs = parse_pairs(text)
     groups = []
     cases = list(workloads().items())
     for sample in samples:

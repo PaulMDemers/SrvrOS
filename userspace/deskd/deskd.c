@@ -4937,7 +4937,7 @@ int main(int argc,char **argv) {
         }
 #ifdef SRVROS_PRO121_AUTO
         if(gpu_cycle && !copy_trial_end(&measurement,&canvas,info.width,info.height,fenced_present)) {
-            desk_log("pro121-copy: failed n=%u\n",measurement.count);
+            desk_log("pro121-band: failed n=%u\n",measurement.count);
             failed=1;break;
         }
 #endif
