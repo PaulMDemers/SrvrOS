@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from pro121_startup import analyze
+from pro121_handoff import analyze as handoffs
 
 
 class StartupTest(unittest.TestCase):
@@ -13,6 +14,7 @@ class StartupTest(unittest.TestCase):
             binary = Path(tmp)/'startup'
             subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', Path(__file__).with_suffix('.c'),
                             '-o', binary], check=True)
+            cls.turns = subprocess.check_output([binary, 'handoff'], text=True)
             cls.busy = subprocess.check_output([binary, 'busy'], text=True)
             cls.trace = subprocess.check_output([binary], text=True)
 
@@ -23,6 +25,20 @@ class StartupTest(unittest.TestCase):
         self.assertEqual(result['return_to_release_us'], 3)
         self.assertEqual(result['release_to_desktop_selection_us'], 3)
         self.assertEqual(result['reacquisitions_before_selection'], 1)
+
+    def test_handoffs(self):
+        result = handoffs(self.turns, 1, 1100, 100)
+        self.assertEqual(result['wake']['pending_peers'], 2)
+        self.assertEqual(result['wake']['ready_peers'], 1)
+        self.assertEqual(result['first_clear_rotation_us'], 4.99)
+        self.assertEqual(result['actual_handoffs'], 2)
+        self.assertEqual(result['opportunities'], 3)
+        self.assertEqual(result['total_scan_us'], 5)
+        for old, new in [('1 5 0 0', '1 5 1 0'), ('1 300 100', '1 200 100'),
+                         ('1 1 1 0 3', '1 1 1 0 0')]:
+            self.assertIn(old, self.turns)
+            with self.assertRaises(ValueError):
+                handoffs(self.turns.replace(old, new), 1, 1100, 100)
 
     def test_busy(self):
         result = analyze(self.busy, {'mhz': 100})

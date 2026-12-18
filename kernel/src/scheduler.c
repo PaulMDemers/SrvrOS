@@ -119,13 +119,13 @@ static bool initialized;
 static bool switching;
 static bool io_services_enabled;
 static uint64_t io_owner, io_depth, io_service_at, io_scope_started;
-#ifdef SRVROS_PRO121_JITTER
-#include "arch/x86_64/pro121_startup.inc"
-#endif
 static void *io_private_image;
 static struct scheduler_wait_queue io_waiters;
 static uint64_t io_gate_pending;
 static uint64_t io_gate_cursor;
+#ifdef SRVROS_PRO121_JITTER
+#include "arch/x86_64/pro121_startup.inc"
+#endif
 #define IO_OBSERVE_ROWS 8
 #define IO_OBSERVE_MIN_US 100000
 struct io_owner_sample {
@@ -637,6 +637,9 @@ void scheduler_io_end(void) {
         capture_gate_owner_edge(false);
         io_observe_end();
         io_private_image=NULL;latency_owner_end(); scheduler_wake_all(&io_waiters);
+#ifdef SRVROS_PRO121_JITTER
+        startup_handoff(false);
+#endif
     }
 }
 
@@ -811,6 +814,9 @@ void scheduler_io_private_append_progress(void) {
 
 void scheduler_io_handoff(void) {
     uint64_t flags=irq_save();
+#ifdef SRVROS_PRO121_JITTER
+    struct handoff_row *observed=startup_handoff(true);
+#endif
     if(initialized && io_services_enabled && !switching && !io_depth && io_gate_pending &&
        thread_at(current_thread)->state==THREAD_RUNNING && thread_at(current_thread)->io_user_safe) {
         /* Includes awakened waiters, READY kernel entries excluded by the gate,
@@ -822,6 +828,9 @@ void scheduler_io_handoff(void) {
         for(uint64_t n=1;n<=thread_capacity;n++) {
             uint64_t i=(io_gate_cursor+n)%thread_capacity;
             if(thread_at(i)->io_gate_waiting && thread_at(i)->state==THREAD_READY) {
+#ifdef SRVROS_PRO121_JITTER
+                if(observed)observed->target=startup_role(thread_at(i)->identity);
+#endif
                 yield_to(i);break;
             }
         }

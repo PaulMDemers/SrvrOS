@@ -4129,3 +4129,26 @@ These are possible orderings, not frequencies or a bound on wait time.
 The original 1,010 us gap includes scheduling decisions with no registered
 desktop waiter. Measure actual handoff opportunities and pending contenders
 on the Pro before deciding whether to enable a startup wait.
+
+### Startup handoff observation (18 December 2026)
+
+In the automatic diagnostic kernel, take a snapshot after the first outer
+release wakes waiters. Record calls to `scheduler_io_handoff` up to the
+next selection of the first blit thread. This window can contain zero
+calls. Each row records the calling role, syscall, ownership depth, whether
+the caller could hand off if a request existed, pending and READY peers,
+READY peers ahead of the desktop in cursor order, desktop readiness and
+registration, and the target passed to `yield_to`. The initial snapshot
+is a baseline and does not count as a handoff call.
+
+Only read scheduler fields under the existing interrupt mask. In particular
+do not call `io_thread_allowed` while sampling because it can register
+requests. Record scan cycles, keep 64 rows in RAM and reject dropped rows,
+inconsistent counts and timestamps outside the release-to-selection window.
+The scan itself adds work. A clear rotation describes one instantaneous
+queue ordering, not a prediction of how an earlier park changes the queue.
+
+Replay verified exit logs with `pro121_handoff.replay(text)` from tools.
+Run `PYTHONPATH=tools python3 -m unittest test_pro121_startup` for the
+capture and replay fixtures. No desktop registration, native deferral,
+budget or device policy change. Physical evidence pending.
