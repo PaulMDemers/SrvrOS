@@ -11,19 +11,23 @@ struct combined_read {
 static struct {
     struct combined_frame frames[COMBINED_FRAMES];
     struct combined_read reads[COMBINED_READS];
-    uint64_t count,requests,invalid,scopes;
+    uint64_t count,requests,invalid,scopes,worker;
 } combined;
 
 static void combined_request(const char *path) {
     static const char marker[]="/work/srvros-work/.workspace";
-    for(unsigned i=0;i<sizeof(marker);i++)if(path[i]!=marker[i])return;
     struct thread *t=thread_at(current_thread);
+    if(!combined.worker) {
+        for(unsigned i=0;i<sizeof(marker);i++)if(path[i]!=marker[i])return;
+        combined.worker=t->identity;
+    }
+    if(t->identity!=combined.worker)return;
     if(combined.requests==COMBINED_READS || t->combined_request) {
         combined.invalid++;return;
     }
     struct combined_read *r=&combined.reads[combined.requests++];
     t->combined_request=combined.requests;
-    *r=(struct combined_read){t->combined_ready,t->combined_selected,t->order_open_at,
+    *r=(struct combined_read){t->open_ready,t->open_selected,t->order_open_at,
         t->combined_acquired,pro121_startup_stamp(),0,0,0,combined.scopes};
 }
 static void combined_return(unsigned success) {

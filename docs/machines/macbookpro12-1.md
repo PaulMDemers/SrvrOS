@@ -4242,3 +4242,34 @@ other runnable threads a turn without sleeping or holding a blit allocation.
 It cannot guarantee selection of the file worker. Require a storage span
 and foreign gate at blit entry before counting a contended sample. No such
 yield, deferral or budget change was enabled in this run.
+
+### Combined automatic trial (18 December 2026)
+
+Keep the automatic startup measurement separate. Yield once from the
+desktop before its first inherited-display presentation. After the existing
+48 timer samples, retain 16 full-size unchanged copies with the existing
+minimum spacing. The first four are controls. For the remaining twelve,
+submit a read to a separate deskfs process and yield zero, one, two or
+three times before the blit, cycling three times. Drain the checked reply
+before the next request. Require all replies and worker retirement.
+
+A VM pilot reading the same marker twelve times reached xHCI only once.
+Use the workspace marker, README.txt, welcome.sh and nine existing small
+trackpad trial artifacts instead. The worker only lists and reads. It
+does not execute file contents. VM fixtures use synthetic data. There is
+no cache invalidation, polling change, artificial sleep or forced ownership.
+
+The diagnostic records the worker's last wake and first selection following
+it, syscall and scope boundaries, and up to 96 initial xHCI transfers.
+Correlate by raw open timestamp and scope sequence. Count a USB overlap
+only when the same worker owns the gate and a transfer spans the copy.
+Report missing transfer coverage separately from observed cache behavior.
+Frame records track actual scheduler checkpoints, enclosing tick gaps,
+switches and idle events. Scanline intersection is a geometric risk
+indicator, not evidence of a visible tear. Idle counts do not measure watts.
+Use the existing offline budget replay for 125, 250, 500 and 1000 us.
+
+Run `python3 -m unittest discover -s tools -p 'test_pro121*.py'` and use
+`pro121_paired.replay(text, cost, uploads)` for the verified native exit
+log. The VM cannot qualify physical pipe observations. Production scheduler
+and device policies remain unchanged. Native results pending.

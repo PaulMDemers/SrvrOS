@@ -59,6 +59,7 @@ struct thread {
     uint64_t io_syscall;
 #ifdef SRVROS_PRO121_JITTER
     uint64_t order_open_at,combined_ready,combined_selected,combined_acquired;
+    uint64_t open_ready,open_selected;
     unsigned combined_request,combined_frame;
 #endif
     struct launch_gate_context launch_context;
@@ -664,8 +665,12 @@ void scheduler_io_syscall(uint64_t number) {
     if(initialized) {
         thread_at(current_thread)->io_syscall=number;
 #ifdef SRVROS_PRO121_JITTER
-        if(order.active && (number==SYS_OPEN_MODE || number==SYS_OPEN))
-            thread_at(current_thread)->order_open_at=pro121_startup_stamp();
+        if(order.active && (number==SYS_OPEN_MODE || number==SYS_OPEN)) {
+            struct thread *t=thread_at(current_thread);
+            t->order_open_at=pro121_startup_stamp();
+            t->open_ready=t->combined_ready;
+            t->open_selected=t->combined_selected;
+        }
 #endif
         if(launch_trace_configured)thread_at(current_thread)->launch_context=(struct launch_gate_context){0};
     }

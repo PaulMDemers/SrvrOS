@@ -21,7 +21,8 @@ def analyze(text, gate, anchors, rate):
     if len(head)!=1 or len(ready)!=1 or len(request)!=1:
         raise ValueError('missing or duplicate desktop order report')
     version, claim, count, total, found, invalid = head[0]
-    if (version!=1 or invalid or found>1 or count>12 or total>48 or
+    limit = {1:48, 2:96}.get(version, 0)
+    if (not limit or invalid or found>1 or count>12 or total>limit or
             len(paths)!=count+found or len(transfers)!=total):
         raise ValueError('incomplete order capture')
     _, left, origin, right = anchors[0]
@@ -76,5 +77,5 @@ def analyze(text, gate, anchors, rate):
     low, high = bounds(blit)
     return dict(claim_us=offset(claim), loop_us_range=[loop-high,loop+1-low],
                 literal_request=literal, first_workspace=workspace, opens=opens, transfers=bulk,
-                first_open_limit=count==12, transfer_limit=total==48,
+                first_open_limit=count==12, transfer_limit=total==limit,
                 covering_copy=[i for i,t in enumerate(bulk) if t['spans_copy']])

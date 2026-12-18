@@ -1,7 +1,7 @@
 /* CPU0 during the automatic desktop interval. Keep the first entries and
  * the first workspace open separately. Never retain a path or a buffer. */
 #include "pro121_order.h"
-enum { ORDER_OPENS=12, ORDER_BULKS=48 };
+enum { ORDER_OPENS=12, ORDER_BULKS=96 };
 struct order_open {
     uint64_t entry,resolved,identity,syscall,workspace,depth;
 };
@@ -103,7 +103,7 @@ static void order_report(void) {
     combined_report();
 #endif
     if(order.identity!=startup.desktop || !order.claim)order.invalid++;
-    console_printf("pro121-order: 1 %u %u %u %u %u\n",order.claim,order.opens,order.bulks,
+    console_printf("pro121-order: 2 %u %u %u %u %u\n",order.claim,order.opens,order.bulks,
         (uint64_t)(order.workspace.entry!=0),order.invalid);
     console_printf("pro121-request: %u %u %u %u %u\n",order.requested,order.copied,
         order.returned,order.requested?startup_role(order.caller):0,order.success);
