@@ -4773,3 +4773,40 @@ records retain their per-window checks.
 clocks, including the 7,858-tick round 15 case and failed full intervals.
 The evidence collector also checks all 256 burst reads and their order.
 The previously archived trial remains incomplete.
+
+### Native RC6 cadence and coordinated idle pass
+
+Release `32106fb9727f8b91` from `0086a140a` produced one session,
+`session-000662e0e542b84c-00`. All 32 four-thread waits completed in
+10,015–10,017 µs each. All 65 private timer interrupts and three RTC
+edges arrived. Both timers returned to their original configurations
+and the three secondary processors retired. VCS1 read 64, then 10 at
+application and readback, then 64 after restoration. The two short
+64 intervals showed no RC6 movement. Three wake leases closed.
+
+| Counter | Baseline at 64 | Temporary 10 |
+|---|---:|---:|
+| GPU RC6, continuous at 10 | 0% | 99.0157% |
+| Core C3, APIC 0 | 99.7661% | 99.7351% |
+| Core C3, APIC 2 | 99.6259% | 99.6710% |
+| Package C2 | 0% | 99.5901% |
+| Package C3 | 0% | 0% |
+
+The continuous delta was 249,077 ticks across 321,988 µs. Individual
+brackets contributed 248,832 ticks across 321,761 µs (98.9881%).
+None exceeded the local bound. Of 256 trailing reads, 250 repeated
+the prior count. Rounds 1, 4, 8, 20, 23 and 29 showed steps of 41, 40,
+41, 42, 40 and 41 ticks respectively within 2–6 µs of the bracket end.
+These 245 ticks account for the entire difference. Steps representing
+51.2–53.76 µs of nominal residency within such short bursts support
+batched counter updates as an explanation for the earlier local excess.
+The exact publication period and cause of that individual excess remain
+unknown. The enclosing temporary pair advanced 251,307 ticks. The
+baseline released audio before measurement, so avoid attributing all
+package changes to the timer alone. Next isolate package C3 constraints
+while keeping CPU policy unchanged. No change to Home.
+
+Both archives replayed identically and the exit snapshot verified. All
+316 prior files matched. USB hub child enumeration still failed on ports
+1 and 2. Offline checks passed for 421 files and 793 clusters. The used
+request was cleared and Ubuntu default and recovery were verified.
