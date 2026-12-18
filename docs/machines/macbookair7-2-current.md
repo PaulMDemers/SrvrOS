@@ -655,12 +655,35 @@ two frames after probe TX with zero probe responses. No authentication
 or DHCP followed. This run failed. The radio stopped with 491 mappings
 retired, three pool scrubs and the display released. Ubuntu recovered wl.
 
-Next finish the directed probe wait on a verified reply and allow one
-fresh attempt for a silent probe only after verified cancellation,
-detach, DMA retirement and pool scrub. Preserve the command and require
-fresh peer checks. Scope covers the private Air BCM4360 path, host tests
-and local return tools. Retain the active presentation check and pins.
-Keep baseline 4c6372139, reviewed through 63604478e.
+Release `d77c5f1c55dd863a` at `403e3a30d` passed all three unattended
+Home connections using the internal BCM4360. Each received an address
+on the first attempt. The probe finished in 8, 8 and 16 polls respectively.
+No silent probe occurred. Recovery from a lost reply remains host-tested.
+
+| Connect | Probe | Surveys | Total | Presented frames | Average fps | Longest interval |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First | 2.55 ms | 6.72 s | 7.15 s | 422 | 58.9 | 78.5 ms |
+| Idle lease | 2.55 ms | 6.77 s | 7.24 s | 429 | 59.1 | 73.4 ms |
+| Final | 4.55 ms | 8.47 s | 8.95 s | 529 | 59.0 | 78.6 ms |
+
+Each connection still had two intervals over 50 ms. The longest began
+45 to 60 ms after the request, overlapping the 56.6 ms guarded radio
+startup. The moving indicator exercises presentation during Connect.
+Trackpad response needs a separate interactive check.
+
+The Air received 1040 gateway replies in 1043 attempts. All eight HTTP
+transfers returned 200 and all eight 4096-byte files matched on remount.
+The three leases retired 22516, 1030 and 950 DMA mappings. Exiting Home
+while connected stopped the worker, cleared the address, removed the
+provider and released the display after 1504 frames. Four pool scrubs,
+input removal, recovery hashes and Ubuntu wl recovery were verified.
+
+Next check pointer motion during Settings Connect and reconnect, followed
+by Home exit while connected. Use the same kernel and userspace as the
+unattended run. Scope covers the Air launcher, verification and handoff
+only. Keep baseline 4c6372139 and the existing pins, reviewed through
+63604478e. This build still uses one configured peer and the private STA
+object.
 
 ## USB hot-plug and removable media
 

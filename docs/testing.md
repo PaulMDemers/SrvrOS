@@ -2777,9 +2777,12 @@ refuse the hardware profile before credential input, radio or Home startup.
   with the worker stopped, address cleared and provider retired. Check
   all earlier return conditions including four scrubs and display release.
 * `--air-bcm4360-home` runs interactive Home. Settings opens the Wi-Fi
-  page. Select Connect when the configured network appears. Use Home
-  normally. Exit Home while connected to check automatic shutdown.
-  Manual Disconnect and reconnect are also supported. Closing Settings
+  page. Select the configured row and click Connect. Move the pointer
+  in steady circles while Connecting. When Connected, click Disconnect
+  and wait for Disconnected. Reselect the row, reconnect and drag Settings
+  by its title bar while Connecting. Note any pauses during either action.
+  Once Connected, use **SrvrOS > Return to console** to check automatic
+  shutdown. Keep AC and the workspace attached. Closing Settings
   alone should leave the connection up. The desktop does not start HTTP
   clients or write test samples. Match the actual connection count to
   the address, worker and pool records. An exit without a connection
