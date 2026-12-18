@@ -3625,3 +3625,49 @@ with pro121_copy.py and pro121_upload.py.
 
 No USB timing, SSD, Wi-Fi, GPU retirement, mapping or VT-d changes.
 Native verification remains pending.
+
+#### 2026-12-17 · Band return and dedicated virtual presentation queue
+
+Release `6bfd42390cbe7382`, session `session-000662de0c59b718-00`,
+returned with 1999 accepted baseline samples, 66 matched and seven
+incidental uploads, no drops and verified cleanup and recovery.
+All 64 consecutive intervals were 9962–10038 µs. The ordinary Help loop
+took about 80 ms for nine window strips and 150 ms for sixteen full-width
+strips. CPU copy plus ordering summed to 1.944–1.965 ms and 4.731–4.732 ms.
+
+From SrvrOS run
+`python3 tools/pro121_presenter.py --release 6bfd42390cbe7382 SESSION_DIRECTORY`
+on the original three logs. The RAM presenter reserves absolute virtual
+callbacks independently of input and desktop waits. For each position it
+charges the larger of two measured ordered times plus 1 µs for rounding.
+All strips must fit one target frame before the first copy. Schedule each
+release after both the previous reservation and the previous scan of the
+strip, with two trailing lines. Allow an entire uncertain sample line,
+eight prefetch lines and 20 µs assumed visibility lag. Require the entire
+job, including initial delay, to finish within one turn. No real timer runs.
+
+The table counts admissible starts out of 1646 phases, including delayed
+first callbacks. Each callback has its own dispatch allowance. The 74 µs
+case uses the longest observed ready delay as a sensitivity input. It is
+not a measured timer bound.
+
+| Dispatch allowance | Window individual | Window shared | Full individual | Full shared |
+| --- | ---: | ---: | ---: | ---: |
+| 50 µs | 1646 | 1646 | 1624 | 1111 |
+| 74 µs | 1646 | 1646 | 1620 | 1071 |
+| 500 µs | 1646 | 1646 | 1496 | 0 |
+
+With independent completion and 74 µs dispatch allowance the two original
+starting phases yielded modeled reservations of 2.66 and 4.67 ms for
+window moves, 7.52 and 5.96 ms for full redraws. Shared completion requires
+the final CPU ordering point to precede every strip's deadline. It rejected
+the full redraw starting on line 1328. Neither visibility model has been
+verified on the panel.
+
+An independent backwards calculation checks all phases at 74 µs.
+Tests inject lateness, overrun and superseding content at all 25 positions.
+A stopped job retains damage for ordinary redraw, which can tear. No rollback
+is assumed. Before live use, qualify actual callback latency under load,
+buffer lifetime and scanout visibility. GPU retirement, mapping changes
+and VT-d remain blocked. USB timing, SSD operation and Wi-Fi fencing are
+unchanged.
