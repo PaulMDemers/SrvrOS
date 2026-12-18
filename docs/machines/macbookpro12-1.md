@@ -3519,3 +3519,42 @@ and completion bounds, scanout visibility and a fallback for missed
 deadlines. Native scheduling, GPU retirement, mapping changes and VT-d
 activation remain blocked. USB timing, SSD operation and Wi-Fi fencing
 are unchanged.
+
+#### 2026-12-17 · Deadline and fallback experiment in RAM
+
+Run `python3 tools/pro121_ram.py --release ac11de43f32f423e SESSION_DIRECTORY`
+on the same archived logs. The simulator uses 2560 × 1600 RAM surfaces
+with one generation byte per pixel. It replays measured upload offsets
+and the final CPU ordering event on a virtual clock. Initial sample age
+is zero. Separate regions share one target frame and the ordering point.
+There is no native display access, timer, page flip or production change.
+
+The first decision checks the entire admissible interval including the
+last integer nanosecond. The experiment assumes one existing pass 1 ms
+later, following the earlier RAM presenter's retry limit. Both possible
+predicted lines must admit a fresh sample aged up to 50 µs. A prediction
+only retains damage. The retry uses a new simulated sample, with the
+initial phase at mid-line. It cannot request a second retry.
+
+| Measured starting phases | Immediate | After retry | Ordinary redraw |
+| --- | ---: | ---: | ---: |
+| Cursor | 6 | 0 | 0 |
+| Long jump | 0 | 0 | 6 |
+| Window move | 2 | 1 | 3 |
+| Full screen | 0 | 0 | 6 |
+
+Both 50 and 500 µs jitter assumptions gave these counts. The long jumps
+missed the retry budget in the first case and had no common window in
+the second. Ordinary redraw copies all pending regions without a timing
+guarantee. It can tear. The simulator checks final pixels against the
+composed RAM surface, without assuming an atomic swap.
+
+Across both scenarios, all 18 admitted runs were repeated with a failed
+last upload and separately with ordering one nanosecond past budget.
+All 36 retained damage through a failed redraw and recovered on repair.
+Both injected stale retries fell back. A partial copy can leave mixed
+pixels until repair. The model checks copy starts and final completion,
+but cannot prevent an overrun inside an upload or establish panel
+visibility. The observed offsets are estimates, and there is no proof
+that a real pass occurs at 1 ms. No authorization for live scheduling,
+GPU retirement, mapping or VT-d follows from these results.
