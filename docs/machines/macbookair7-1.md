@@ -5044,3 +5044,34 @@ snapshot verified and both archives reproduced the refusal. All 326
 prior files were unchanged. Offline checks passed for 431 files and
 808 clusters. Cleared the used request and verified Ubuntu default
 and recovery.
+
+### Unchanged wake trace repeat completed all phases
+
+Release `0e89644351483cfa` from b6a9ca97a matched one session,
+`session-000662ec6cb47a7d-00`. The binaries matched 260f9f8a9912fdb8.
+All 32 rounds passed without a reported early wake. This leaves the
+intermittent failure unexplained and the failure-only scan unexercised
+on hardware.
+
+| Request | Rounds | Core 0 | Core 2 | Package C2 | Package C3 | GPU RC6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| C3 | 1–8 | 99.68% | 99.67% | 99.54% | 0% | 99.06% |
+| C7s | 9–24 | 99.50% | 99.66% | 99.31% | 0% | 99.12% |
+| C3 | 25–32 | 99.68% | 99.67% | 99.54% | 0% | 98.98% |
+
+Core columns show C3 or C7-family residency. Package C6/C7 also
+remained zero. The four scans took 256–257 µs each. All 17 devices
+reported D0 with identical sampled fields at every boundary. No
+Transactions Pending bit was set. Five enabled LTR pairs stayed at
+0x10031003 and C3 IRTL at 67,584 ns. Live requests remain unknown.
+The earlier Ubuntu comparison still differs for both audio functions,
+00:1c.0 and 06:03.0–06:06.0. Investigate audio controller activity
+and ownership before testing a D-state transition. The snapshots
+alone cannot establish which device limits package residency.
+
+All 65 timer interrupts and three RTC edges arrived. Both timers were
+restored, APs retired, VCS1 returned to 64 and all mappings retired.
+Both hub enumeration errors persisted. Exit verified, both archives
+replayed and all 328 prior files were unchanged. Offline checks passed
+for 433 files and 811 clusters. Cleared the used request and verified
+Ubuntu default and recovery.
