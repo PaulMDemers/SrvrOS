@@ -57,11 +57,14 @@ struct present_frame {
     struct loop_render_record *timing;
     uint32_t *fractional_band;
     uint64_t *first_upload;
+    int translate,reused;
 };
 static void compose_frame_rect(void *context,struct desk_rect rect) {
     struct present_frame *f=context;
     uint64_t begin=f->timing?(uint64_t)srv_monotonic_us():0;
-    desk_clip(f->canvas,rect);desktop_draw_ordered(f->canvas,f->scene,f->order,1);
+    desk_clip(f->canvas,rect);
+    if(f->translate && desktop_draw_translation(f->canvas,f->scene,f->order))f->reused=1;
+    else desktop_draw_ordered(f->canvas,f->scene,f->order,1);
     if(f->timing)render_record_rect(f->timing,0,begin,(uint64_t)srv_monotonic_us(),(uint64_t)rect.w*rect.h);
 }
 static int upload_frame_rect(void *context,struct desk_rect r) {
@@ -3491,7 +3494,7 @@ int main(int argc,char **argv) {
     bool home_ready=false,pair_ready=false;
     uint64_t heartbeat=home_begin,pair_since=0;
     static struct retina_drag_sample retina_drag[900];
-    unsigned retina_moves=0;
+    unsigned retina_moves=0,retina_reused=0;
     int pair_focus=-1;
     unsigned switches=0;
     while (!quit) {
@@ -4636,7 +4639,7 @@ int main(int argc,char **argv) {
         unsigned output_scale=session_output_scale(&s);
         s.scene.wallpaper_output_scale=output_scale;
         uint64_t upload=0;
-        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL};
+        struct present_frame frame={&canvas,&s.scene,frame_order,output_scale,info.width,info.height,render,s.display.fractional_band,paced && window_moved ? &upload : NULL,pro_apps && window_moved,0};
         const struct desktop_present_ops present_ops={compose_frame_rect,upload_frame_rect};
         if(render)render_record_mark(render,1,(uint64_t)srv_monotonic_us());
         uint64_t before_bytes=bytes;
@@ -4670,6 +4673,7 @@ int main(int argc,char **argv) {
             if(paced) {
                 uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
                 if(pro_apps && moved && s.damage.count && retina_moves<900) {
+                    retina_reused+=frame.reused;
                     retina_drag[retina_moves++]=(struct retina_drag_sample){
                         frames+1,(uint64_t)render_start-poll_time,upload-(uint64_t)render_start,
                         submit-upload,moved-submit,(bytes-before_bytes+1023)/1024};
@@ -5283,6 +5287,7 @@ int main(int argc,char **argv) {
             *p=0;
             desk_log("pipe112-u: %u %s\n",i+1,data);
         }
+        desk_log("reuse112-user: moves=%u reused=%u\n",retina_moves,retina_reused);
         desk_log("pro112-apps: frames=%llu moves=%u drops=%u switches=%u buttons=%u elapsed_us=%llu reaped=%u errors=%u clean=%u\n",
             (unsigned long long)frames,home_moves,home_drops,switches,(unsigned)buttons,
             (unsigned long long)apps_elapsed,s.child_reaped,s.child_errors,(unsigned)!failed);

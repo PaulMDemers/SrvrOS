@@ -1,4 +1,7 @@
 #include "pro112_limits.h"
+#ifdef SRVROS_PRO112_APPS
+#include "pro112_delta.h"
+#endif
 /* Shadow and scanout have identical X layout. Copy only accumulated
  * damage for this inactive slot. The initial pair is all zero. */
 bool pro112_live_copy(uint64_t base,uint64_t ticket,unsigned n,const void *pair,const uint32_t *dirty) {
@@ -13,6 +16,19 @@ bool pro112_live_copy(uint64_t base,uint64_t ticket,unsigned n,const void *pair,
             continue;
         }
         unsigned off=t*512;
+#ifdef SRVROS_PRO112_APPS
+        if (n>=2) {
+            uint64_t mask=delta112.lines[t];
+            if (!mask) return false;
+            for (uint64_t bits=mask;bits;bits&=bits-1) {
+                unsigned line=off+8*__builtin_ctzll(bits);
+                for (unsigned i=0;i<8;i++) dst[line+i]=src[line+i];
+            }
+            for (uint64_t bits=mask;bits;bits&=bits-1)
+                __asm__ volatile("clflush (%0)"::"r"(dst+off+8*__builtin_ctzll(bits)):"memory");
+            continue;
+        }
+#endif
         for (unsigned i=0;i<512;i++) dst[off+i]=src[off+i];
         for (unsigned i=0;i<512;i+=8)
             __asm__ volatile("clflush (%0)"::"r"(dst+off+i):"memory");

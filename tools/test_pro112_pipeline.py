@@ -44,3 +44,14 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(len(join(log, proof)), 2)
         with self.assertRaises(ValueError):
             join(self.client+'\n'+self.kernel, proof)
+
+    def test_delta_accounting(self):
+        base = (self.client+'\n'+self.kernel+'\nreuse112-user: moves=2 reused=2\n'
+                'reuse112-k: 1 '+encode(5175,5,3520)*2)
+        trace = base+encode(12,0,3)
+        rows = join(trace, self.proof, self.motion)
+        self.assertEqual((rows[-1]['candidates'],rows[-1]['lines']), (12,3))
+        for bad in [base,base+encode(0,0,1),base+encode(12,0,65),base+encode(12,0,0),
+                    trace.replace('reused=2','reused=0'),trace.replace('moves=2','moves=1')]:
+            with self.assertRaises(ValueError):
+                join(bad,self.proof,self.motion)

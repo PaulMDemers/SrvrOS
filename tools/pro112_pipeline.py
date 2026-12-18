@@ -56,6 +56,17 @@ def join(text, proof, motion=None):
         k['gap'] = k.pop('high')*65536 + k.pop('low')
         check(k['gap'] <= proof['elapsed_us'] and (i or not k['gap']), 'Bad broker gap')
         check((k['wait'] > 0) if motion else not any(k[key] for key in KERNEL[4:]), 'Unexpected scanout')
+    if 'reuse112-' in text:
+        user = [line for line in text.splitlines() if line.startswith('reuse112-user:')]
+        m = re.fullmatch(r'reuse112-user: moves=(\d+) reused=(\d+)', user[0]) if len(user)==1 else None
+        check(m and int(m[1])==len(client) and 0<int(m[2])<=len(client), 'Window reuse accounting')
+        counts = decode(text, 'reuse112-k:', ['candidates','high','low'], frames, 20)
+        for i,(k,c) in enumerate(zip(kernel,counts)):
+            lines = c['high']*65536+c['low']
+            check(k['tiles']<=c['candidates']<=5175 and c['low']<65536 and
+                  k['tiles']<=lines<=64*k['tiles'] and (i>=2 or lines==5175*64),
+                  'Invalid tile delta')
+            k.update(candidates=c['candidates'], lines=lines)
     last = 0
     moves = []
     for u in client:
@@ -80,6 +91,8 @@ def join(text, proof, motion=None):
 def summary(rows):
     keys = ('input','compose','upload','pack','service1','copy_flush','service2','coverage',
             'other_before_arm','to_arm','wait','finish','syscall_other','present','tiles','kib')
+    if rows and 'lines' in rows[0]:
+        keys += ('candidates','lines')
     return dict(count=len(rows), refreshes=dict(Counter(r['refreshes'] for r in rows)),
                 median={k:median(r[k] for r in rows) for k in keys} if rows else {})
 
@@ -91,7 +104,7 @@ def native(folder, held_exit):
     moves = trace = None
     for name in ('boot','window','ecam','exit'):
         text = (folder/(name+'.log')).read_text()
-        lines = [s for s in text.splitlines() if s.startswith(('pipe112-k:', 'pipe112-u:'))]
+        lines = [s for s in text.splitlines() if s.startswith(('pipe112-k:', 'pipe112-u:', 'reuse112-'))]
         if trace is None:
             trace = lines
             moves = join(text, proof, motion)

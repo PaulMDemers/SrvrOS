@@ -12,7 +12,7 @@ bool live112_client(void);
 #include "pro112_limits.h"
 struct pipeline112_frame {
     uint64_t entry,packed,checked,copied,guarded,armed,accepted,complete;
-    unsigned tiles;
+    unsigned tiles,candidates,writes;
 };
 extern struct pipeline112_frame pipeline112[PRO112_CLIENT_LIMIT];
 #endif

@@ -11334,8 +11334,12 @@ build/tests/air72-wifi-profiles$(HOST_EXE): $(AIR_PROFILE_TEST_SRC) tools/exfat_
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $(AIR_PROFILE_TEST_SRC) -Wl,--gc-sections -o $@
 build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
 .PHONY: test-pro112-apps
-test-pro112-apps: build/tests/pro112-apps$(HOST_EXE) test-pro112-live
+test-pro112-apps: build/tests/pro112-apps$(HOST_EXE) test-pro112-live build/tests/pro112-delta$(HOST_EXE)
 	$<
+	build/tests/pro112-delta$(HOST_EXE)
+build/tests/pro112-delta$(HOST_EXE): tools/test_pro112_delta.c kernel/diagnostics/pro112_delta.h kernel/diagnostics/pro112_broker_tiles.h kernel/diagnostics/pro112_live_copy.inc kernel/diagnostics/pro112_limits.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 build/tests/pro112-apps$(HOST_EXE) build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_limits.h tools/test_pro112_flip.inc kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
 .PHONY: test-pro112-live
 test-pro112-live: build/tests/pro112-live$(HOST_EXE) test-pro112-present

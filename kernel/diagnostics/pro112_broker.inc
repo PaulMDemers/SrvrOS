@@ -3,6 +3,10 @@
  * broker. Only the live build publishes through the pinned flip callback. */
 #include <srvros/display_access.h>
 #include "pro112_broker_tiles.h"
+#ifdef SRVROS_PRO112_APPS
+#include "pro112_delta.h"
+struct b112_delta delta112;
+#endif
 #include "pro112_wake_recipe.h"
 
 #ifdef SRVROS_PRO112_PRESENT
@@ -79,11 +83,20 @@ static bool b112_frame(const void *pixels,uint64_t pitch) {
     static uint32_t dirty[B112_ROWS];
     for (unsigned i=0;i<B112_ROWS;i++) dirty[i]=broker112.tiles.dirty[back][i];
 #endif
-    int copied=b112_pack(&broker112.tiles,back,(uint32_t *)broker112.fb.address+back*B112_WORDS,pixels,audit);
+    uint32_t *mirror=(uint32_t *)broker112.fb.address+back*B112_WORDS;
+    int copied;
+#ifdef SRVROS_PRO112_APPS
+    if (n>=2)
+        copied=b112_delta_pack(&broker112.tiles,back,mirror,pixels,audit,dirty,&delta112);
+    else
+#endif
+        copied=b112_pack(&broker112.tiles,back,mirror,pixels,audit);
     if (copied<0 || (n<2 && copied!=B112_PAGES) || !b112_context()) goto bad;
 #ifdef SRVROS_PRO112_APPS
     pipeline112[n].entry=entry;
     pipeline112[n].tiles=copied;
+    pipeline112[n].candidates=n<2 ? B112_PAGES : delta112.candidates;
+    pipeline112[n].writes=n<2 ? B112_PAGES*64 : delta112.writes;
     pipeline112[n].packed=timer_monotonic_us();
 #endif
 #ifndef SRVROS_PRO112_LIVE
