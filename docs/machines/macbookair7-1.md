@@ -5215,3 +5215,15 @@ The two hub enumeration errors persisted. Exit verified and both
 archives replayed. All 332 prior files were unchanged. Offline checks
 passed for 437 files and 817 clusters. Cleared the used ticket and
 verified Ubuntu default and recovery.
+
+### Air7,1 codec and wake preflight scope
+
+Use the existing v10 PCH comparison on the 4 GB Air7,1 only. After
+handback, extend the read-only D0 observer to sample wake and interrupt
+latches, immediate-command readiness, ring configuration and stopped
+stream programming twice. Cross-check against the local CS4208 Linux
+runtime and codec evidence. Require matching records in both logs for
+this trial. No new writes, codec commands, reset, wake acknowledgement,
+D3 transition, display endpoint changes or Home changes. Preserve all
+existing refusal paths. Record what a future resume would have to
+restore and which codec questions remain open.
