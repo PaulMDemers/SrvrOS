@@ -671,6 +671,11 @@ bool air_timer_early(const char *line,bool *passed) {
     }
 #ifdef SRVROS_AIR71_C7S
     wake_report();
+    extern bool air71_audio_audit(void);
+    if(!admission.vm && !air71_audio_audit()) {
+        console_write("ap-step: 85 HALTED uncertain PCH mapping. Restart into Ubuntu.\n");
+        return false;
+    }
 #endif
     return true;
 }

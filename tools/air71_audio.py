@@ -1,0 +1,72 @@
+"""Early C7s observer only. Quiet control bits do not grant D3 ownership."""
+import re
+from intel_joint import joint_capture, ENDPOINT
+
+
+def pch_samples(lines):
+    if len(lines) != 3 or lines[0] != "air71-audio: v=1 pch=216 command=6 pm=8 pcm=0 samples=2 retired=1 writes=0":
+        raise ValueError("PCH identity, ownership or mapping handback")
+    keys = "us cap ctrl wake irq corb rirb position streams run reset interrupts".split()
+    samples = []
+    for n, line in enumerate(lines[1:]):
+        match = re.fullmatch(f"air71-audio: n={n} " + " ".join(k + r"=([0-9]{1,20})" for k in keys), line)
+        if not match:
+            raise ValueError("PCH sample layout")
+        s = dict(zip(keys, map(int, match.groups())))
+        if not 0 < s["us"] < 2**64 or any(s[k] >= 2**width-1 for k, width in
+                zip(keys[1:], (16, 32, 16, 32, 8, 8, 32))):
+            raise ValueError("Invalid PCH register")
+        cap = s["cap"]
+        count = (cap >> 12) + ((cap >> 8) & 15) + ((cap >> 3) & 31)
+        if not 1 <= count <= 30 or cap & 6 == 6:
+            raise ValueError("Invalid stream capabilities")
+        if s["ctrl"] & 1:
+            if s["streams"] != count or max(s["run"], s["reset"], s["interrupts"]) >= 1 << count:
+                raise ValueError("Stream control coverage")
+            s["dma_enabled"] = bool(s["run"] or (s["corb"] | s["rirb"]) & 2 or s["position"] & 1)
+        else:
+            if any(s[k] for k in keys[3:]):
+                raise ValueError("Unexpected controls while in reset")
+            s["dma_enabled"] = None
+        samples.append(s)
+    a, b = samples
+    if not 1000 <= b["us"] - a["us"] <= 20000:
+        raise ValueError("PCH sampling interval")
+    return dict(samples=samples, stable=all(a[k] == b[k] for k in keys[1:]),
+                bus_master=True, pcm_owner=False, power_state="D0", d3_authorized=False)
+
+
+def audio_result(data):
+    def evidence(name):
+        return [line for line in data[name].decode(errors="replace").splitlines()
+                if line.startswith(("air71-audio:", "intel-ring-entry-hda:", "intel-ring-entry-owner:"))]
+    lines = evidence("boot.log")
+    if lines != evidence("exit.log"):
+        raise ValueError("Audio records disagree")
+    pch = [line for line in lines if line.startswith("air71-audio:")]
+    if len(pch) == 1 and re.fullmatch(r"air71-audio: v=1 refused=[1-4] writes=0", pch[0]):
+        return dict(complete=False, refusal=pch[0])
+    audio = pch_samples(pch)
+    joint = joint_capture("\n".join(lines).replace("intel-ring-entry-hda:", "intel-joint-hda:")
+                          .replace("intel-ring-entry-owner:", "intel-joint-summary:"), subsystem=0x011a106b)
+    if not joint:
+        raise ValueError("Missing display audio lease")
+    owner, phases = joint["summary"], joint["phases"]
+    expected = dict(entry=1, admission=0, state=4, reason=0, pinned=0, retained=0,
+                    hda_state=2, hda_reason=0, hda_complete=1, hda_phases=3, hda_checks=1,
+                    hda_attempts=2, hda_writes=2, hda_pins=0, hda_retained=0,
+                    root_maps=1, root_retired=1, borrows=4, returns=4, inspection=0)
+    if any(owner[k] != v for k, v in expected.items()) or len(phases) != 4:
+        raise ValueError("Incomplete display audio handback")
+    if not 0 < owner["begin"] <= owner["hda_begin"] < owner["hda_end"] <= owner["end"] <= audio["samples"][0]["us"]:
+        raise ValueError("Audio ownership timeline")
+    last = owner["hda_begin"]
+    for phase, command in zip(phases, (6, 2, 2, 6)):
+        summary, endpoint = phase["summary"], phase["endpoint"]
+        if (not phase["quiet"] or endpoint["command"] != command or
+                any(endpoint[k] != phases[0]["endpoint"][k] for k in ENDPOINT if k != "command") or
+                not last <= summary["begin"] < summary["end"] <= owner["hda_end"]):
+            raise ValueError("Display audio activity or endpoint changed")
+        last = summary["end"]
+    return dict(complete=True, pch=audio, display=dict(quiet=True, power_state="D0",
+                commands=[6, 2, 2, 6], lease_released=True, d3_authorized=False))

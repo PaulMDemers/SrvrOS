@@ -5085,3 +5085,35 @@ evidence. Check PCH HDA activity after verified handback and before
 ordinary drivers start. Include a software ownership check and collect
 both endpoints even on a clean enabled-blitter refusal. No new device
 writes, codec commands, D-state changes or Home policy changes.
+
+Ubuntu showed both 00:03.0 and 00:1b.0 suspended in D3hot under
+snd_hda_intel, with 16 KiB BARs at 0xc1610000 and 0xc1614000.
+On the last successful native trial the display HDA phases showed
+PCI commands 6, 2, 2, 6, a released temporary lease, three quiet
+streams and no DMA enables. Neither this lease nor the absence of
+an SrvrOS PCM client establishes permanent ownership.
+
+Require `air71-audio:` for this C7s image. After AP retirement, timer
+restoration and verified graphics return, validate the exact PCH
+identity, BAR, D0 controls, software audio state, root and cache type.
+Map one read-only NX page. Sample control fields twice at least 1 ms
+apart before driver startup. Include WAKEEN, interrupt enables, stream
+RUN/reset/interrupt masks, CORB/RIRB and position-buffer DMA enables.
+With reset asserted, activity is unknown. Retire the alias and halt on
+uncertain teardown. Require matching boot and exit records plus the
+four display lease phases. Keep the audio result separate from the
+idle result, including after a clean blitter refusal.
+
+D3hot remains unapproved for both endpoints. The graphics trial needs
+display HDA in D0 during exclusion. PCH bus mastering is enabled in the
+prior snapshot. Before attempting a transition, establish exclusive
+control, codec and wake handling, DMA quiescence and a tested restore
+path for each controller. Quiet samples alone cannot supply those
+guarantees. No codec commands or new controller writes in this trial.
+See the [Linux Intel HDA suspend implementation](https://linux.googlesource.com/linux/kernel/git/bpf/bpf-next/+/refs/heads/master/sound/hda/controllers/intel.c)
+for a comparison of driver-managed wake handling.
+
+489 focused tests passed, including simulated ownership, DMA, reset,
+mismatched BAR, cache, mapping and teardown cases. Replayed three
+archived display handbacks with synthetic PCH samples. Keep AC and USB
+connected with lid open. Automatic return, no audio interaction.

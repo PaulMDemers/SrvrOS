@@ -849,6 +849,14 @@ def collect(run_dir, archive):
     complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
     if "intel_display" in report:
         complete = complete and report["intel_display"]["observation_complete"]
+    if "air71-audio:" in run.get("expected_receipts", []):
+        from air71_audio import audio_result
+        try:
+            require(efi and run["profile"].startswith(boot.AIR_VCS1_C7S), "Wrong audio profile")
+            report["air71_audio"] = audio_result(data)
+        except ValueError as exc:
+            report["air71_audio"] = dict(complete=False, error=str(exc))
+        complete = complete and report["air71_audio"]["complete"]
     if (run["model"] == "MacBookAir7,1" and
             run.get("profile") == f"ram-usb-v1-air71-battery-laptop-probe-{volume}-auto-return"):
         report["air71_battery"] = desktop.air71_battery_diagnostic(data.get("exit.log", b"").decode("utf-8", "replace"))

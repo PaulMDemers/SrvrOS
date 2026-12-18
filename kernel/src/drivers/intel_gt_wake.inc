@@ -753,6 +753,9 @@ static void idle_config_read(struct wake_adapter *a, const struct intel_gt_acces
 #endif
 #ifdef SRVROS_AIR71_VCS1_RTC
 #ifdef SRVROS_AIR71_C7S
+#ifndef SRVROS_INTEL_DISPLAY_HOST_TEST
+#include "air71_audio.inc"
+#endif
 /* A failed wait may still have completed the entire rollback. */
 bool intel_vcs1_rolled_back(void) {
     return wake_census.restored && vcs1.original==64 && vcs1.applied==10 &&
