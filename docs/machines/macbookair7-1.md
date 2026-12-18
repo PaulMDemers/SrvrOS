@@ -5356,3 +5356,16 @@ Exit verified. Both archive replays preserved the refusal. The two hub
 enumeration failures persisted. All 338 prior files were unchanged.
 Offline checks passed for 443 files and 826 clusters. The service
 cleared the used ticket and verified Ubuntu default and recovery.
+
+#### Air7,1 startup blitter investigation scope
+
+On the v10 PCH image only, bracket the existing engine census with
+read-only BCS observations at the first checked forcewake lease before
+traffic sampling and immediately before VCS1 admission. Reuse only the
+existing guarded mappings and approved register group. Cross-check
+both logs even on refusal. Require consistent observations in addition
+to every existing guard. No new hardware writes, blitter disable,
+firmware MMIO, reset, submission, ownership transfer or Home changes.
+Compare archived firmware evidence across both entry states. Keep the
+matched main 981944a06 pins. Scope is the Air7,1 adapter, host model,
+collector, tests and unit record.
