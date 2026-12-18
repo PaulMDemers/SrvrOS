@@ -1499,6 +1499,27 @@ static void clear_sample(void) {
     for(unsigned i=0;i<sizeof saved_rx;i++)p[i]=0;
 }
 
+/* Only the Home controller may suspend between complete operations.
+ * While DMA is live every published TX must already be released. Check
+ * both the hardware and software view again before resuming. */
+static bool connect_ready(volatile uint32_t *d) {
+    if(starting || stopping || servicing || firing || result->refused)return false;
+    if(!d)return !result->mastered && (bus->read(4)&0x406)==0x402;
+    const struct sta_link *l=bus->link;
+    return result->mastered && result->published && !result->fenced &&
+        l && bus->hold && !l->sending && !l->blocked_stage &&
+        l->queued==l->published && l->finished==l->published && l->freed==l->published &&
+        bus->hold->maps==l->published && bus->hold->unmaps==l->published &&
+        live_queue(d);
+}
+
+static bool connect_turn(volatile uint32_t *d) {
+    if(!bus->connect_turn)return true;
+    if(connect_ready(d) && bus->connect_turn() && connect_ready(d))return true;
+    refuse(BAD_QUEUE,0x511);
+    return false;
+}
+
 #include "bcm4360_scan.inc"
 
 static void receive_batch(void *iface) {
@@ -1703,7 +1724,10 @@ static void prepare_radio(void *wl,void *core,void *iface) {
         }
     }
     step(7,"Starting the radio with PCI DMA disabled");
+    if(!connect_turn(NULL)) { controller=NULL;return; }
+    uint64_t up_start=bus->now();
     result->up_error=wl_up(wl);
+    result->up_us=bus->now()-up_start;
     if(!result->up_error) {
         result->up=true;
         step(10,"Checking radio power");
@@ -1715,7 +1739,7 @@ static void prepare_radio(void *wl,void *core,void *iface) {
         }
         step(11,"Verifying receive buffers");
         inspect_rings();
-        if(bus->master)receive_batch(iface);
+        if(bus->master && connect_turn(NULL))receive_batch(iface);
     }
     step(12,"Stopping the radio");
     wl_intrsoff(wl);

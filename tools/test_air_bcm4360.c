@@ -980,6 +980,11 @@ bool air_bcm4360_home_turn(void) {
     assert(bcm_is_owner() && bcm_state()==BCM_RUNNING);
     assert(!air_bcm4360_packet_owner(1,4) && !air_bcm4360_packet_owner(4,2));
     assert(!servicing && !watching && !running_service);
+    if(client_mode && rejoin.surveyed && home.connect && !home.connected && bus) {
+        assert(!starting && !stopping && !firing && !lease.dispatch);
+        if(!radio_result.mastered)assert(!(cfg[1]&MASTER));
+        else assert(proposal.maps==proposal.unmaps && link_result.queued==link_result.freed);
+    }
     if(rejoin.surveyed && epoch==1 && !home.connect) {
         assert(home.owner && !home.scanning && !bus && !lease.worker && !provider_live);
         assert(!(cfg[1]&MASTER) && calls==2 && detaches==2 && rejoin.scrubs==1);
@@ -2238,7 +2243,38 @@ static void tx_boundaries(void) {
     assert(!data_packet_number(pn,(1ull<<40)+256));
 }
 
+static unsigned turn_command,turn_count;
+static unsigned turn_read(unsigned offset) {
+    assert(offset==4);
+    return turn_command;
+}
+static bool turn_change_owner(void) {
+    ++turn_count;
+    turn_command|=MASTER;
+    return true;
+}
+static void connect_boundaries(void) {
+    struct sta_result r={0};
+    struct sta_hold h={0};
+    struct sta_link l={0};
+    const struct sta_bus ops={.read=turn_read,.connect_turn=turn_change_owner,.hold=&h,.link=&l};
+    bus=&ops;result=&r;turn_command=MEM|INTX_OFF;
+    assert(connect_ready(NULL));
+    starting=true;assert(!connect_ready(NULL));starting=false;
+    servicing=true;assert(!connect_ready(NULL));servicing=false;
+    assert(!connect_turn(NULL) && turn_count==1 && r.refused==BAD_QUEUE && r.detail==0x511);
+    r=(struct sta_result){.mastered=true,.published=true};
+    unsigned unused=0;
+    l.queued=1;
+    assert(!connect_turn(&unused) && turn_count==1 && r.refused==BAD_QUEUE);
+    r.refused=0;
+    h.maps=l.published=l.finished=l.freed=1;
+    assert(!connect_turn(&unused) && turn_count==1 && r.refused==BAD_QUEUE);
+    bus=NULL;result=NULL;
+}
+
 static void desktop_boundaries(void) {
+    connect_boundaries();
     tx_boundaries();
     uint8_t frame[NET_DEVICE_FRAME_MAX]={0};
     frame[12]=8;frame[14]=0x45;frame[16]=5;frame[17]=220;
@@ -2363,6 +2399,8 @@ int main(int argc,char **argv) {
             for(unsigned i=0;i<32;i++)assert(!rejoin.nonce[i] && !rejoin.pmk[i]);
             assert(rejoin.surveyed && home.removed);
             if(home.connected) {
+                assert(connection_clock.setup_turns==2 && connection_clock.link_turns);
+                assert(connection_clock.link_peak>=radio_result.probe_us && radio_result.probe_us>=25000);
                 assert(connection_clock.turns>=2 && connection_clock.peak>=2000 && connection_clock.peak<=2350);
                 assert(connection_clock.connected>=connection_clock.address_start+lease.address_us);
             }

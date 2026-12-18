@@ -137,6 +137,7 @@ struct sta_bus {
     const char *target;
     unsigned target_size,target_channel;
     bool (*scan_turn)(void);
+    bool (*connect_turn)(void);
     bool (*prepare_peer)(void);
     struct sta_hold *hold;
     struct sta_probe *probe;
@@ -151,6 +152,7 @@ struct sta_bus {
 struct sta_result {
     unsigned error, refused, detail, allocated, peak, reads, writes, timers, pending, reclaimed;
     unsigned irq_ticks,irq_offset,milestones,object_writes;
+    uint64_t up_us,probe_us;
     unsigned step,last_reg,last_delay,callbacks;
     bool timed_out;
     unsigned bands,channels,radio,init_calls,reset_calls,up_error,mpc_error,down_pending;

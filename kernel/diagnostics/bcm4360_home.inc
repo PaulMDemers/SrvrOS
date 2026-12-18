@@ -26,11 +26,33 @@ static bool home_scan_start(void) {
  * Separate initial reattach from gaps between cooperative scan turns. */
 static struct connection_clock {
     uint64_t start,resumed,attach,peak,survey_end,address_start,connected,turns;
+    uint64_t setup_peak,link_peak,setup_turns,link_turns;
 } connection_clock;
+
+static void home_connect_gap(uint64_t now) {
+    struct connection_clock *c=&connection_clock;
+    uint64_t *peak=c->survey_end?&c->link_peak:&c->setup_peak;
+    uint64_t gap=now-c->resumed;
+    if(gap>*peak)*peak=gap;
+}
+
+static bool home_connect_turn(void) {
+    struct connection_clock *c=&connection_clock;
+    if(!home.started || !home.owner || !home.connect || home.connected)return false;
+    home_connect_gap(timer_monotonic_us());
+    if(!air_bcm4360_home_turn())return false;
+    if(c->survey_end)++c->link_turns;
+    else ++c->setup_turns;
+    c->resumed=timer_monotonic_us();
+    return true;
+}
 
 static void home_scan_gap(uint64_t now) {
     uint64_t gap=now-connection_clock.resumed;
-    if(!connection_clock.turns)connection_clock.attach=gap;
+    if(!connection_clock.turns) {
+        home_connect_gap(now);
+        connection_clock.attach=now-connection_clock.start;
+    }
     else if(gap>connection_clock.peak)connection_clock.peak=gap;
 }
 
@@ -95,6 +117,7 @@ static bool home_prepare_peer(void) {
     if(rejoin.surveyed) {
         connection_clock.survey_end=timer_monotonic_us();
         home_scan_gap(connection_clock.survey_end);
+        connection_clock.resumed=connection_clock.survey_end;
     }
     if(!prepare_live_peer())return false;
     if(!home.attempted)return true;

@@ -3227,6 +3227,7 @@ int main(int argc,char **argv) {
         strcpy(s.scene.notice,"Offline. Edimax started but the network could not be opened. Check the 5 GHz network.");
     else if(home_wifi) {
         s.wifi_input_budget=32;
+        if(home_check)s.scene.automatic_test=1;
         if(internal_home)strcpy(s.scene.notice,"Choose Connect in Settings. Exit Home to return to Ubuntu.");
         spawn_app(&s,DESK_APP_SETTINGS,"--wifi");
     }
@@ -3369,8 +3370,8 @@ int main(int argc,char **argv) {
     unsigned lid_keyboard_wakes=0;
     uint64_t ehci_lid_next=0;
     struct connect_progress {
-        uint64_t previous,peak;
-        unsigned samples,late;
+        uint64_t previous,peak,start,presented,peak_gap,peak_at;
+        unsigned samples,late,flips,slow;
     } progress[3]={0};
     struct home_wifi_check wifi_check={.directory=home_check?argv[2]:NULL};
     uint64_t home_next=0,home_deadline=home_check?(uint64_t)srv_monotonic_us()+180000000:0;
@@ -3452,9 +3453,14 @@ int main(int argc,char **argv) {
         if(home_check && wifi_due) {
             int result=loop_now>=home_deadline || s.child_errors || (settings_ready && !visible)?
                 -1:settings_ready?home_wifi_check_step(&wifi_check,loop_now):0;
-            if(!result && wifi_check.phase==1 && wifi_check.cycles<3)
-                progress[wifi_check.cycles].previous=loop_now;
-            if(!result && !wifi_check.phase && wifi_check.owner) {
+            if(!result && wifi_check.phase==1 && wifi_check.cycles<3) {
+                struct connect_progress *c=&progress[wifi_check.cycles];
+                if(!c->start) {
+                    c->start=c->previous=c->presented=loop_now;
+                    snprintf(s.scene.notice,sizeof s.scene.notice,"Connecting to Wi-Fi    %u of 3",wifi_check.cycles+1);
+                    desk_damage_add(&s.damage,(struct desk_rect){0,canvas.height-112,canvas.width,36});
+                }
+            } else if(!result && !wifi_check.phase && wifi_check.owner) {
                 const char *notice="Wi-Fi ready. Connecting in a moment.";
                 if(strcmp(s.scene.notice,notice)) {
                     strcpy(s.scene.notice,notice);
@@ -4417,6 +4423,13 @@ int main(int argc,char **argv) {
                 desk_damage_add(&s.damage,(struct desk_rect){0,0,canvas.width,canvas.height});
             }
         }
+        /* Continuously present a small moving indicator during the
+         * unattended check. Idle GUI waits would hide actual frame cadence. */
+        bool connecting=home_check && wifi_check.phase==1 && wifi_check.cycles<3 && !s.exiting;
+        if(connecting || s.scene.connection_frame) {
+            s.scene.connection_frame=connecting?progress[wifi_check.cycles].flips+1:0;
+            desk_damage_add(&s.damage,desktop_connection_track(canvas.width,canvas.height));
+        }
         /* Clients and workers continue updating the private scene. The next
          * foreground turn paints it in full, without uploading while parked. */
         if(s.parked)s.damage.count=0;
@@ -4454,6 +4467,20 @@ int main(int argc,char **argv) {
         if(render)render_record_mark(render,3,(uint64_t)srv_monotonic_us());
         if(timed) {
             long end=s.damage.count?srv_monotonic_us():0;
+            if(connecting && !failed) {
+                struct connect_progress *c=&progress[wifi_check.cycles];
+                if(!fenced_present || end<=0 || (uint64_t)end<=c->presented)failed=1;
+                else {
+                    uint64_t gap=(uint64_t)end-c->presented;
+                    if(gap>c->peak_gap) {
+                        c->peak_gap=gap;
+                        c->peak_at=c->presented-c->start;
+                    }
+                    if(gap>50000)++c->slow;
+                    ++c->flips;
+                    c->presented=(uint64_t)end;
+                }
+            }
             if(paced) {
                 uint64_t moved=!failed && window_moved && end>0 ? (uint64_t)end : 0;
                 desktop_timing_drag(&timing,moved);
@@ -4958,6 +4985,13 @@ int main(int argc,char **argv) {
         for(unsigned i=0;i<3;i++)
             desk_log("air-home-wifi: connecting=%u samples=%u peak_us=%llu over_50ms=%u\n",
                 i+1,progress[i].samples,(unsigned long long)progress[i].peak,progress[i].late);
+        for(unsigned i=0;i<3;i++) {
+            const struct connect_progress *c=&progress[i];
+            if(c->flips<2)failed=1;
+            desk_log("air-home-wifi: motion=%u flips=%u span_us=%llu peak_us=%llu at_us=%llu over_50ms=%u\n",
+                i+1,c->flips,(unsigned long long)(c->presented-c->start),
+                (unsigned long long)c->peak_gap,(unsigned long long)c->peak_at,c->slow);
+        }
         desk_log("air-home-wifi: idle_lease_us=%llu\n",(unsigned long long)wifi_check.idle_us);
         desk_log("air-home-wifi: desktop_clients=%u\n",wifi_check.completed);
         if(wifi_check.completed!=2 || !settings_ready || wifi_check.phase!=5 || wifi_check.cycles!=3 || wifi_check.idle_us<2000000 || !s.exiting || !s.child_reaped || s.child_errors)failed=1;

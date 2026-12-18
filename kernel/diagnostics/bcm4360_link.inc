@@ -652,7 +652,7 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
     l->stage=1;
     l->queued=l->published=l->finished=l->probes=l->done[3]=1;
     step(24,"Checking Home association");
-    uint64_t start=bus->now(),joined=0;
+    uint64_t start=bus->now(),joined=0,resumed=start;
     for(;l->polls<20000 && bus->now()-start<2000000;l->polls++) {
         if(!link_service(d))return false;
         /* No timer-driven traffic after association. Give the AP at
@@ -684,6 +684,14 @@ static bool link_exchange(volatile uint32_t *d,void *iface) {
             } else if(l->read_error!=(unsigned)SCAN_NOTASSOCIATED)break;
         }
         if(l->auth_status || l->assoc_status)break;
+        /* Yield while awaiting management responses only after the last
+         * TX completion. Keep the association deadline and M1 window intact. */
+        if(bus->connect_turn && !l->associated && !l->assoc_reply &&
+           l->queued==l->published && l->freed==l->published &&
+           bus->now()-resumed>=2000) {
+            if(!connect_turn(d))return false;
+            resumed=bus->now();
+        }
         if(!bus->delay(100))return false;
     }
     if(l->associated && bus->proof && !link_proof(d,iface,start))return false;

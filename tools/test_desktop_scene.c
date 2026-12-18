@@ -200,7 +200,28 @@ static void scroll_feedback(void) {
     assert(strstr(scene.notice,"Both directions seen"));
 }
 
+static void connection_indicator(void) {
+    struct desktop_scene s={.focus=-1,.apps=1,.automatic_test=1,.notice="Connecting to Wi-Fi"};
+    struct desk_canvas a,b;
+    assert(!desk_canvas_init(&a,full,W,H,S) && !desk_canvas_init(&b,tiles,W,H,S));
+    desk_theme_configure_style(&s.theme,0,0,0,16);
+    desk_menu_init(&s.menu);
+    struct desk_rect r=desktop_connection_track(W,H);
+    desktop_draw(&b,&s);
+    const unsigned frames[]={1,65,66,128,129,0};
+    for(unsigned i=0;i<sizeof frames/sizeof *frames;i++) {
+        s.connection_frame=frames[i];
+        desk_clip(&a,(struct desk_rect){0,0,W,H});
+        desktop_draw(&a,&s);
+        assert(memcmp(full+r.y*S+r.x,tiles+r.y*S+r.x,r.w*sizeof *full));
+        desk_clip(&b,r);
+        desktop_draw(&b,&s);
+        assert(!memcmp(full,tiles,sizeof full));
+    }
+}
+
 int main(void) {
+    connection_indicator();
     scroll_feedback();
     for (unsigned i=0;i<310*260;i++) front[i]=i;
     struct desktop_scene s={.focus=1,.cursor_x=195,.cursor_y=180};

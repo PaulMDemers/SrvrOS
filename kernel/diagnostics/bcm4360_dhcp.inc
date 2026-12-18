@@ -400,7 +400,10 @@ static void lease_network(struct sta_data *a) {
     uint64_t polls=info.rx_worker_polls,packets=info.rx_worker_packets;
     lease.admitted=net_bounded_probe_init_connection(p,&io,&provider,epoch,timer_monotonic_us()+14000000);
     if(lease.admitted) {
-        if(client_mode)connection_clock.address_start=timer_monotonic_us();
+        if(client_mode) {
+            connection_clock.address_start=timer_monotonic_us();
+            home_connect_gap(connection_clock.address_start);
+        }
         int64_t ip=client_mode?net_dhcp_request_wireless(p):net_dhcp_request_bounded(p);
         const struct net_dhcp_observation *o=&p->dhcp_observation;
         lease.discover=o->discover_queued;lease.request=o->request_queued;
@@ -443,10 +446,13 @@ static void lease_address_report(void) {
     if(!client_mode || !lease.admitted || lease.address_reported)return;
     lease.address_reported=true;
     const struct connection_clock *c=&connection_clock;
-    if(rejoin.surveyed && c->connected)
+    if(rejoin.surveyed && c->connected) {
+        console_printf("air-bcm4360: work_epoch=%u setup_turns=%u setup_peak_us=%u up_us=%u link_turns=%u link_peak_us=%u probe_us=%u\n",
+            epoch,c->setup_turns,c->setup_peak,radio_result.up_us,c->link_turns,c->link_peak,radio_result.probe_us);
         console_printf("air-bcm4360: connect_epoch=%u turns=%u attach_us=%u survey_us=%u peak_us=%u link_us=%u total_us=%u\n",
             epoch,c->turns,c->attach,c->survey_end-c->start-c->attach,c->peak,
             c->address_start-c->survey_end,c->connected-c->start);
+    }
     console_printf("air-bcm4360: address_epoch=%u discover=%u offer=%u request=%u ack=%u delivered=%u end=%u elapsed_us=%u\n",
         epoch,(uint64_t)lease.discover,(uint64_t)lease.offer,(uint64_t)lease.request,(uint64_t)lease.ack,
         (uint64_t)lease.bootstrap_rx,(uint64_t)lease.end,lease.address_us);

@@ -415,6 +415,7 @@ static void attach(uint64_t root) {
             .probe=probe_once_mode && !rejoin.surveying?&probe_result:NULL,.match_rsn=match_peer_rsn,
             .hold=tx_hold && !rejoin.surveying?&proposal:NULL,.join=tx_hold && !rejoin.surveying?live_join.request:NULL,
             .scan_turn=lease.requested?home_scan_turn:NULL,
+            .connect_turn=client_mode && rejoin.surveyed?home_connect_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
             .focused=passive?&focused:NULL,.target=AIR_HOME_SSID,
             .target_size=AIR_HOME_SSID_SIZE,.target_channel=AIR_HOME_CHANNEL,

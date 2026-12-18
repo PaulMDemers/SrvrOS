@@ -2822,6 +2822,23 @@ Home ran from the Connect request until it observed Connected, including
 any time spent sleeping. Verify pointer response separately in interactive
 Home. Keep the existing traffic, file, disconnect and recovery checks.
 
+With `work_epoch`, compare each peak to its full phase. Setup yields twice
+with PCI bus mastering off, before and after guarded startup. Joining yields
+before submitting the request and can yield while awaiting management
+replies once all queued transmissions are complete, freed and unmapped.
+Recheck ownership after every wake. The guarded startup (`up_us`) and
+directed probe (`probe_us`) each run without a desktop handoff.
+
+The unattended check moves a small bar during each Connect. Verify a
+matching `air-home-wifi: motion` record for each connection. Count only
+successful synchronous presentations. The first interval starts with
+the request. `span_us` ends at the last presentation before Home observes
+Connected. `at_us` gives the start of the longest interval relative to the
+request. Compare `flips` with the native display frame count and keep the
+number over 50 ms separate from idle loop samples. Interactive Home keeps
+the normal Settings UI. Check the indicator's clipped redraw and removal
+with `build/tests/desktop-scene-host` after building that Make target.
+
 Run `make test-air72-bcm4360 test-net-bounded-probe`. The client model
 charges 350 us per receive poll and checks for handoffs within one poll
 of the 2 ms budget. Guarded calls can take longer on hardware. Delayed

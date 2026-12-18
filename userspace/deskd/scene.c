@@ -525,6 +525,14 @@ void desktop_draw_ordered(struct desk_canvas *c,const struct desktop_scene *s,
                 struct desk_rect banner={16,c->height-112,c->width-32,36};
                 desk_fill(c,banner,t->border);
                 desk_fill(c,desk_widget_inset(banner,1),t->surface);
+                if(s->connection_frame && c->width>=480) {
+                    struct desk_rect track=desktop_connection_track(c->width,c->height);
+                    unsigned phase=(s->connection_frame-1)%128;
+                    desk_fill(c,track,t->border);
+                    track.x+=2*(int)(phase<=64?phase:128-phase);
+                    track.w=32;
+                    desk_fill(c,track,t->accent);
+                }
             }
             desk_text(c,&desk_font_16,24,c->height-98,s->notice,0x2674b8);
         }

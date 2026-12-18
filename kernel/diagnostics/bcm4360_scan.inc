@@ -238,7 +238,11 @@ static bool hold_join(volatile uint32_t *d,void *iface) {
         h->waits++;
         if(!bus->delay(100))return false;
     }
-    if(bus->probe && !h->error && h->held)probe_once(d,iface);
+    if(bus->probe && !h->error && h->held) {
+        uint64_t probe_start=bus->now();
+        probe_once(d,iface);
+        r->probe_us=bus->now()-probe_start;
+    }
     if(bus->link && !link_exchange(d,iface))return false;
     h->phase=3;
     /* Cancel even when the driver accepted the command asynchronously.
@@ -284,7 +288,7 @@ static bool station_policy(volatile uint32_t *d,void *iface) {
         if(!station_identity(d,iface,2))return false;
         if(s->station_ready==3 && bus->prepare_peer)
             s->live_peer=bus->prepare_peer();
-        if(s->live_peer && bus->hold && !hold_join(d,iface))return false;
+        if(s->live_peer && bus->hold && (!connect_turn(d) || !hold_join(d,iface)))return false;
     }
     /* Restore both controls even if a failed write changed the device. */
     if(!policy_io(d,iface,true,false,s->prior_wsec,restore) ||
