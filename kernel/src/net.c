@@ -247,6 +247,13 @@ static bool dhcp_rx_refused(enum net_dhcp_reject reason) {
 static bool bounded_probe_check(struct net_bounded_probe *);
 static bool bounded_probe_fail(struct net_bounded_probe *);
 static uint32_t dhcp_xid = 0x73727672u;
+struct ipv4_lease {
+    uint64_t epoch,renew,rebind,expire,retry,last,request;
+    uint32_t mask,xid,source,relay;
+    bool sent,rebinding,expired;
+};
+static struct ipv4_lease ipv4_lease;
+static uint64_t dhcp_request_us;
 static uint32_t local_ip;
 static const uint8_t *local_mac;
 static bool initialized;
@@ -288,8 +295,15 @@ static bool probe_worker_guard(void);
 static uint64_t probe_worker_device_poll(uint64_t budget,bool verbose);
 static uint64_t bounded_connection_lock(void);
 static void bounded_connection_unlock(uint64_t);
+/* Check the clock at publication too. A timer or socket can run before
+ * the next worker poll that initiates reassociation. */
+static bool lease_unusable(void) {
+    if(!normal_worker_connection || !ipv4_lease.epoch)return false;
+    uint64_t now=timer_monotonic_us();
+    return ipv4_lease.expired || now<ipv4_lease.last || now>=ipv4_lease.expire;
+}
 static bool probe_worker_packet_allowed(void) {
-    return (!normal_worker_connection || bounded_connection.active) &&
+    return (!normal_worker_connection || (bounded_connection.active && !lease_unusable())) &&
         (!probe_worker.handoff_started || probe_worker_guard());
 }
 
@@ -815,6 +829,8 @@ static bool send_dhcp_message(uint8_t message_type, const uint8_t *requested_ip,
     packet[0] = 1;
     packet[1] = 1;
     packet[2] = 6;
+    if (dhcp_bounded && message_type==DHCP_REQUEST && !dhcp_request_sent)
+        dhcp_request_us=dhcp_bounded->owner->last_us;
     write_be32(packet + 4, dhcp_xid);
     write_be16(packet + 10, 0x8000);
     copy_bytes(packet + 28, local_mac, 6);
@@ -886,19 +902,39 @@ static bool dhcp_retry_unicast(uint32_t ip) {
     return ip && ip!=UINT32_MAX && (ip>>24)!=0 && (ip>>24)!=127 && (ip>>28)<14;
 }
 
+/* Keep the radio lease clock independent of synchronous socket waits.
+ * Calculate deadlines from the first REQUEST in the transaction, not
+ * receipt of its ACK. Defaults also work for short test leases. */
+static uint64_t dhcp_after(uint64_t now,uint64_t delay) {
+    return delay>UINT64_MAX-now?UINT64_MAX:now+delay;
+}
+static struct ipv4_lease dhcp_clock(uint64_t epoch,uint64_t start,uint32_t seconds,
+                                    uint32_t t1,uint32_t t2,uint32_t mask,uint32_t source,uint32_t relay) {
+    uint64_t duration=seconds*1000000ull,renew=t1*1000000ull,rebind=t2*1000000ull;
+    if(!rebind || rebind>=duration)rebind=duration*7/8;
+    if(!renew || renew>=rebind)renew=duration/2;
+    if(renew>=rebind)rebind=duration*7/8;
+    bool infinite=seconds==UINT32_MAX;
+    return (struct ipv4_lease){.epoch=epoch,.last=start,.mask=mask,.source=source,.relay=relay,
+        .renew=infinite?UINT64_MAX:dhcp_after(start,renew),
+        .rebind=infinite?UINT64_MAX:dhcp_after(start,rebind),
+        .expire=infinite?UINT64_MAX:dhcp_after(start,duration)};
+}
+
 /* Explicit probe admission is stricter than the historical ordinary parser.
  * Parse the complete bounded message before any address/Offer/Request mutation.
  * The secured transport authenticates the AP;this remains DHCP source binding,
  * not cryptographic authentication of a remote DHCP server or relay. */
-static bool dhcp_retry_packet(const uint8_t *p,uint16_t length,uint32_t source,unsigned *type) {
+static bool dhcp_retry_packet(const uint8_t *p,uint16_t length,uint32_t source,unsigned *type,bool extending) {
     struct net_dhcp_observation *o=bounded_dhcp_observation();
     if(o){o->last_message=0;o->last_options=0;}
     if (length<241 || p[0]!=2 || p[1]!=1 || p[2]!=6 || read_be32(p+236)!=0x63825363u)
         return dhcp_rx_refused(NET_DHCP_RX_BOOTP);
-    if (read_be32(p+4)!=dhcp_xid) return dhcp_rx_refused(NET_DHCP_RX_XID);
+    if (read_be32(p+4)!=(extending?ipv4_lease.xid:dhcp_xid)) return dhcp_rx_refused(NET_DHCP_RX_XID);
     if (!dhcp_retry_unicast(source)) return dhcp_rx_refused(NET_DHCP_RX_SOURCE);
     for (unsigned i=0;i<6;i++) if (p[28+i]!=local_mac[i]) return dhcp_rx_refused(NET_DHCP_RX_CLIENT);
     uint32_t address=read_be32(p+16),server=0,mask=0,router=0,dns=0;
+    uint32_t lifetime=0,t1=0,t2=0;
     unsigned seen=0,message=0;bool end=false;
     for (uint64_t at=240;at<length;) {
         unsigned code=p[at++];
@@ -911,20 +947,23 @@ static bool dhcp_retry_packet(const uint8_t *p,uint16_t length,uint32_t source,u
         if (at==length) return dhcp_rx_refused(NET_DHCP_RX_OPTION_BOUNDS);
         unsigned size=p[at++];
         if (size>length-at) return dhcp_rx_refused(NET_DHCP_RX_OPTION_BOUNDS);
-        unsigned bit=code==53?1:code==54?2:code==1?4:code==3?8:code==6?16:code==51?32:0;
+        unsigned bit=code==53?1:code==54?2:code==1?4:code==3?8:code==6?16:code==51?32:code==58?64:code==59?128:0;
         if ((seen&bit) || code==52) return dhcp_rx_refused(NET_DHCP_RX_OPTION_DUPLICATE);
-        seen|=bit;if(o)o->last_options=seen;
+        seen|=bit;if(o)o->last_options=seen&63;
         if (code==53) {
             if (size!=1) return dhcp_rx_refused(NET_DHCP_RX_OPTION_SHAPE);
             message=p[at];
             if(o){o->last_message=message;o->offers+=message==DHCP_OFFER;o->acks+=message==DHCP_ACK;o->naks+=message==6;}
         }
-        if (code==54 || code==1 || code==51) {
+        if (code==54 || code==1 || code==51 || code==58 || code==59) {
             if (size!=4) return dhcp_rx_refused(NET_DHCP_RX_OPTION_SHAPE);
             uint32_t value=read_be32(p+at);
             if (code==54) server=value;
             else if (code==1) mask=value;
-            else if (!value) return dhcp_rx_refused(NET_DHCP_RX_OPTION_SHAPE);
+            else if (code==58) t1=value;
+            else if (code==59) t2=value;
+            else if (value) lifetime=value;
+            else return dhcp_rx_refused(NET_DHCP_RX_OPTION_SHAPE);
         }
         if (code==3 || code==6) {
             if (!size || size%4) return dhcp_rx_refused(NET_DHCP_RX_OPTION_SHAPE);
@@ -934,6 +973,31 @@ static bool dhcp_retry_packet(const uint8_t *p,uint16_t length,uint32_t source,u
         at+=size;
     }
     if (!end || (seen&3)!=3) return dhcp_rx_refused(NET_DHCP_RX_OPTION_END);
+    if (extending) {
+        struct ipv4_lease *l=&ipv4_lease;
+        uint64_t now=timer_monotonic_us();
+        uint32_t relay=read_be32(p+24);
+        if(!l->sent || l->expired || now<l->last || now>=l->expire ||
+           !dhcp_retry_unicast(server) || (relay && !dhcp_retry_unicast(relay)) ||
+           (source!=server && source!=relay && !(source==l->source && relay==l->relay &&
+             server==read_be32(dhcp_server_ip_bytes))) ||
+           (!l->rebinding && server!=read_be32(dhcp_server_ip_bytes)))return false;
+        if(message==DHCP_NAK && !address) {
+            l->expired=true;
+            return true;
+        }
+        if(message!=DHCP_ACK || !lifetime || address!=local_ip || address==server ||
+           ((seen&4) && mask!=l->mask) || ((seen&8) && (router==address ||
+           (router&l->mask)!=(address&l->mask))))return false;
+        struct ipv4_lease next=dhcp_clock(l->epoch,l->request,lifetime,t1,t2,l->mask,source,relay);
+        if(next.expire<=now)return false;
+        next.last=now;
+        *l=next;
+        write_be32(dhcp_server_ip_bytes,server);
+        if(seen&8)write_be32(dhcp_router_ip_bytes,router);
+        if(seen&16)write_be32(dhcp_dns_ip_bytes,dns);
+        return true;
+    }
     if (message==DHCP_NAK && dhcp_bounded && dhcp_bounded->allow_nak) {
         if (!dhcp_have_offer || !dhcp_request_sent || dhcp_configured)
             return dhcp_rx_refused(NET_DHCP_RX_ACK_STATE);
@@ -957,14 +1021,22 @@ static bool dhcp_retry_packet(const uint8_t *p,uint16_t length,uint32_t source,u
         if (!dhcp_have_offer || !dhcp_request_sent || dhcp_configured) return dhcp_rx_refused(NET_DHCP_RX_ACK_STATE);
         if (address!=read_be32(dhcp_offered_ip_bytes) || server!=read_be32(dhcp_server_ip_bytes) ||
             source!=dhcp_retry_source_ip || read_be32(p+24)!=dhcp_retry_relay_ip) return dhcp_rx_refused(NET_DHCP_RX_ACK_BINDING);
-        if (seen!=63 || !mask || !inverse || (inverse&(inverse+1)) || !host || host==inverse ||
+        if ((seen&63)!=63 || !mask || !inverse || (inverse&(inverse+1)) || !host || host==inverse ||
             !router || !dns || router==address || (router&mask)!=(address&mask)) return dhcp_rx_refused(NET_DHCP_RX_ACK_CONFIG);
+        if(dhcp_bounded && dhcp_bounded->owner->connection_scope)
+            ipv4_lease=dhcp_clock(dhcp_bounded->owner->epoch,dhcp_request_us,lifetime,t1,t2,mask,source,read_be32(p+24));
     } else return dhcp_rx_refused(NET_DHCP_RX_MESSAGE);
     *type=message;
     return true;
 }
 
 static void handle_dhcp_packet(const uint8_t *payload, uint16_t length,uint32_t source_ip) {
+    if (ipv4_lease.sent && bounded_connection.resident && dhcp_configured &&
+        ipv4_lease.epoch==bounded_connection.epoch && !dhcp_in_progress) {
+        unsigned ignored=0;
+        (void)dhcp_retry_packet(payload,length,source_ip,&ignored,true);
+        return;
+    }
     if (!dhcp_in_progress || length < 240) {
         (void)dhcp_rx_refused(NET_DHCP_RX_BOOTP);return;
     }
@@ -986,7 +1058,7 @@ static void handle_dhcp_packet(const uint8_t *payload, uint16_t length,uint32_t 
             (void)dhcp_rx_refused(NET_DHCP_RX_OWNER);return;
         }
         unsigned type=0;
-        if (!dhcp_retry_packet(payload,length,source_ip,&type)) return;
+        if (!dhcp_retry_packet(payload,length,source_ip,&type,false)) return;
         if (type==DHCP_NAK) {
             dhcp_bounded->nak=true;
             struct net_dhcp_observation *o=bounded_dhcp_observation();
@@ -1239,7 +1311,7 @@ static void handle_udp(const uint8_t *ip, uint16_t ip_header_length, uint16_t ip
 
     if (src_port == DHCP_SERVER_PORT && dst_port == DHCP_CLIENT_PORT) {
         if(o)o->dhcp++;
-        if (dhcp_retry_active && (udp_length!=ip_payload_length || !ip[8])) {
+        if ((dhcp_retry_active || ipv4_lease.sent) && (udp_length!=ip_payload_length || !ip[8])) {
             (void)dhcp_rx_refused(udp_length!=ip_payload_length?NET_DHCP_RX_UDP_LENGTH:NET_DHCP_RX_UDP_TTL);return;
         }
         handle_dhcp_packet(udp + 8, udp_length - 8,read_be32(ip+12));
@@ -3184,6 +3256,8 @@ bool net_bounded_probe_finish(struct net_bounded_probe *p) {
 }
 
 static void deconfigure_ipv4(void) {
+    ipv4_lease=(struct ipv4_lease){0};
+    dhcp_request_us=0;
     clear_bytes(local_ip_bytes,sizeof local_ip_bytes);local_ip=0;
     clear_bytes(dhcp_server_ip_bytes,sizeof dhcp_server_ip_bytes);
     clear_bytes(dhcp_router_ip_bytes,sizeof dhcp_router_ip_bytes);
@@ -3227,6 +3301,60 @@ bool net_managed_worker_resume(const struct net_device_ops *provider) {
     if (ready) resume_normal_worker();
     bounded_connection_unlock(flags);
     return ready;
+}
+
+/* RFC 2131 section 4.4.5. The resident worker already serializes RX and
+ * shutdown. Never block for ARP here or poll the provider recursively. */
+static bool dhcp_maintain(uint64_t now,bool tx_idle) {
+    struct ipv4_lease *l=&ipv4_lease;
+    if(l->expired || now<l->last || now>=l->expire) {
+        l->expired=true;
+        return false;
+    }
+    l->last=now;
+    if(now<l->renew || !tx_idle)return true;
+    if(now>=l->rebind && !l->rebinding) {
+        l->rebinding=true;
+        l->retry=0;
+    }
+    if(now<l->retry)return true;
+    uint32_t dest=l->rebinding?UINT32_MAX:read_be32(dhcp_server_ip_bytes);
+    uint32_t hop=((dest^local_ip)&l->mask)?read_be32(dhcp_router_ip_bytes):dest;
+    uint8_t mac[6];
+    l->retry=dhcp_after(now,1000000);
+    if(l->rebinding)copy_bytes(mac,broadcast_mac,6);
+    else if(!arp_cache_lookup(hop,mac)) {
+        (void)send_arp_request(hop);
+        return true;
+    }
+    if(!l->sent) {
+        dhcp_xid+=0x1021u;
+        if(!dhcp_xid)dhcp_xid=0x73727672u;
+        l->xid=dhcp_xid;
+        l->request=now;
+    }
+    uint8_t p[300]={1,1,6};
+    write_be32(p+4,l->xid);
+    copy_bytes(p+12,local_ip_bytes,4);
+    copy_bytes(p+28,local_mac,6);
+    write_be32(p+236,0x63825363u);
+    p[240]=53;p[241]=1;p[242]=DHCP_REQUEST;
+    p[243]=61;p[244]=7;p[245]=1;
+    copy_bytes(p+246,local_mac,6);
+    p[252]=55;p[253]=6;p[254]=1;p[255]=3;p[256]=6;p[257]=51;p[258]=58;p[259]=59;p[260]=255;
+    if(send_udp_packet(mac,local_ip_bytes,dest,DHCP_CLIENT_PORT,DHCP_SERVER_PORT,p,sizeof p,0)) {
+        l->sent=true;
+        uint64_t delay=((l->rebinding?l->expire:l->rebind)-now)/2;
+        l->retry=dhcp_after(now,delay<60000000?60000000:delay);
+    }
+    return true;
+}
+bool net_dhcp_lease_service(const struct net_bounded_probe *p,bool tx_idle) {
+    return p && p->closed && p->identity==(uintptr_t)p && p->connection_scope &&
+        bounded_connection.active && bounded_connection.resident && !bounded_connection.failed &&
+        bounded_connection.scope_identity==(uintptr_t)p && bounded_connection.epoch==p->epoch &&
+        ipv4_lease.epoch==p->epoch && dhcp_configured && worker_started &&
+        dhcp_maintain(timer_monotonic_us(),tx_idle);
 }
 
 static void bounded_connection_deconfigure(void) {
@@ -3803,6 +3931,7 @@ static int64_t net_dhcp_request_bounded_mode(struct net_bounded_probe *p, enum d
     uint64_t last_send=us,backoff=DHCP_DISCOVER_RETRY_US,resumed=us;
     if (dhcp_in_progress || dhcp_retry_active) {o->end_reason=NET_DHCP_BUSY;goto done;}
     dhcp_retry_active=dhcp_in_progress=started=true;o->started=1;
+    ipv4_lease=(struct ipv4_lease){0};dhcp_request_us=us;
     dhcp_bounded=&wait;
     dhcp_identity_owner=p;
     dhcp_xid+=0x1021u;if (!dhcp_xid) dhcp_xid=0x73727672u;
@@ -4419,15 +4548,18 @@ int64_t net_status_info(struct srv_net_status_info *info) {
     }
     if (bounded_connection.started) info->link_flags |= SRV_NET_LINK_CLIENT_ONLY;
     info->worker_started = worker_started ? 1 : 0;
-    info->dhcp_configured = dhcp_configured ? 1 : 0;
+    bool expired=lease_unusable();
+    info->dhcp_configured = dhcp_configured && !expired ? 1 : 0;
     info->tcp_connection_capacity = TCP_MAX_CONNECTIONS;
     info->tcp_table_full_drops = tcp_table_full_drops;
     info->tcp_time_wait_reaped = tcp_time_wait_reaped;
     info->tcp_close_timeout_ticks = TCP_CLOSE_TIMEOUT_TICKS;
     info->tcp_time_wait_ticks = TCP_TIME_WAIT_TICKS;
-    info->local_ip = local_ip;
-    info->router_ip = read_be32(dhcp_router_ip_bytes);
-    info->dns_ip = read_be32(dhcp_dns_ip_bytes);
+    if(!expired) {
+        info->local_ip = local_ip;
+        info->router_ip = read_be32(dhcp_router_ip_bytes);
+        info->dns_ip = read_be32(dhcp_dns_ip_bytes);
+    }
     info->rx_frames = rx_frames;
     info->tx_frames = tx_frames;
     info->arp_packets = arp_packets;
