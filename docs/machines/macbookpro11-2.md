@@ -1991,6 +1991,15 @@ all 26 route controls matched. All 213 prior files were unchanged.
 The USB checked clean and Ubuntu remained first without a pending boot.
 This run covers the private timed apps profile only.
 
+### Pro11,2 one-minute audit trial scope
+
+Benchmark exact wide reads against the scalar RAM mirror check including
+every padding word. Keep the audit cadence, per-frame guards and full
+rollback comparisons. Extend the private Pro apps profile in deskd, the
+kernel, capture and verifier only. Keep earlier timing profiles and Air
+limits unchanged. Exercise corruption and retirement in RAM before native
+testing. No companion changes.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
