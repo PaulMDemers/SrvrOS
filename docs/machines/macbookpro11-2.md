@@ -1960,6 +1960,37 @@ with a larger trace buffer and broker frame cap. Keep the 26-second
 hardware deadline, isolation, audits and rollback. Touch deskd, the Pro
 trial kernel and replay tools only. No companion changes.
 
+### Pro11,2 extended desktop and frame timing · December 17
+
+Release `5871734689a724a2` from `7d5b2ce3b` passed both VM cases
+(retina-owwjresw, 24 scripted moves each). Native retina-u6ozffdq ran
+20.054 seconds with 571 submissions. The operator reported smooth motion.
+Both drops registered, all 399 moves reused the window surface and all
+704 trackpad reports were error-free. Wall rates were 59.74 and 57.85 fps.
+The gestures were manual and the median upload was smaller than on the
+previous run (6590 vs 7126 KiB).
+
+| Consecutive moves | Count | One refresh | Median packing |
+| --- | ---: | ---: | ---: |
+| Ordinary delta | 382 | 382 | 0.665 ms |
+| Delta with full mirror check | 13 | 8 | 6.241 ms |
+
+Sequences 420, 450, 480, 510 and 540 took two refreshes. All five
+occurred in the second drag. Time to arm was 16.894–18.297 ms, and
+each latched in one refresh once armed. The longest measured interval
+between the scheduler trace start after present and its end before
+render was 248 µs across all moves (8 µs resolution). Peak ready and
+blocked times were 56 and 16 µs. These overlap GUI and client work.
+The prior 38.78 ms outlier did not recur and remains unattributed.
+Target the volatile pixel comparison in `b112_pack` next. Retain full
+coverage including edge padding, fault rejection and the 30-frame cadence.
+
+All four snapshots agreed, both apps exited and the six-process tree
+retired. Both GGTT comparisons passed with 10,350 entries restored and
+all 26 route controls matched. All 213 prior files were unchanged.
+The USB checked clean and Ubuntu remained first without a pending boot.
+This run covers the private timed apps profile only.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
