@@ -1906,6 +1906,16 @@ tile copies. Compare identical scenes against full rendering and retain
 both buffers' damage histories, cursor, occlusion and rollback checks.
 No optimization or visual acceptance is claimed by this trace.
 
+### Pro11,2 drag reuse scope
+
+Use the current sealed surface for the opaque part of the focused
+window during translation. Redraw exposed regions and overlays, with
+the ordinary scene renderer as the pixel oracle. Compare dirty tiles
+against the inactive slot's own mirror and publish only changed cache
+lines after both initial full copies. Keep full audits, fences, coverage,
+automatic handback and final comparisons. Limit activation to the private
+timed apps trial. Compare with retina-7361z75k. No companion pin changes.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
