@@ -1079,7 +1079,7 @@ contents and a full ext4 mount remain untested on this SSD.
 ### Ubuntu ext4 regular file trial
 
 The 2026-12-17 v6 trial builds on the directory result at `c62362683`
-with main at `63604478e`. Physical acceptance is pending. This profile
+with main at `63604478e`. The retry passed on this machine. This profile
 checks the clean Ubuntu filesystem without mounting it, publishing VFS
 nodes, replaying its journal or permitting ATA writes.
 
@@ -1103,7 +1103,7 @@ placement, filefrag mappings and Ubuntu hashes before installing and
 recapture after installation and immediately before launch. Stop if
 any reference changes. Keep the recovery payload and Ubuntu default.
 
-Require a fresh `srvros-work/air62-ssd-files.log` matching the launch
+Require the fresh USB receipt named in the launch record, matching the launch
 reference, all earlier GPT and superblock proofs, 902 groups, four
 directory hashes, three matching file identities and digests, completed
 I/O counts, claim release, clean port retirement and zero writes.
@@ -1150,3 +1150,21 @@ the same three Ubuntu files. The retry writes a fresh USB receipt named
 the validated boot profile. Preserve the original failure log. Use the
 launch record's receipt path for collection. All four directory listings,
 three file digests and clean retirement remain required for acceptance.
+
+### 2026-12-17 — physical ext4 regular file retry passed
+
+Release `0588759caac29eed` from `4cfe7168b` validated all 902 groups
+and all four directory listings, including 251 entries in the indexed
+`/usr/share` directory and 17 in `common-licenses`. The three regular
+files BSD, Apache-2.0 and GPL-3 totalled 48,006 bytes. Their inode numbers,
+sizes, contiguous extents and SHA-256 digests matched Ubuntu before launch
+and after return. The ext4 phase used one superblock command, 608 metadata
+commands and 16 file commands. The probe released its claim without a
+mount, journal replay or ATA writes. Both AHCI engines stopped with no
+pending commands or SATA errors.
+
+Ubuntu booted with the one-shot cleared. Ubuntu EFI and both SrvrOS
+payloads matched the archives. The original failure log remained intact
+and the new receipt passed archived replay. No offline USB filesystem
+check was performed after return. Physical acceptance covers these bounded
+reads. Sparse and fragmented file reads remain host-tested only.
