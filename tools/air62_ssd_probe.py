@@ -259,7 +259,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     profile = ("air62-ssd: profile srvros.storage=ram srvros.capture=air62-ssd-read-only "
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
     if browse:
-        profile += " srvros.ssd-browse=1 srvros.ram-writable=on"
+        profile += " srvros.ssd-browse=1"
     elif partition:
         profile += " srvros.ssd-partition-read=1"
     if fat:
@@ -411,7 +411,7 @@ def main():
         command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
         command.add_argument("--walk", action="store_true", help="require the v5 directory walk")
         command.add_argument("--files", action="store_true", help="require the v6 regular file proof")
-        command.add_argument("--browse", action="store_true", help="require v8 interactive VFS reads")
+        command.add_argument("--browse", action="store_true", help="require v9 interactive VFS reads")
         command.add_argument("--ranges", action="store_true", help="require the v7 extent and hole proof")
     args = parser.parse_args()
     if args.browse and (not args.ext4 or args.walk):

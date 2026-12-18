@@ -734,10 +734,10 @@ static void partition_name(char *out, uint64_t out_size, const char *base, uint6
     out[pos] = '\0';
 }
 
-static void mount_exfat_volume(bool diagnostic_ram, bool live_ram) {
+static void mount_exfat_volume(bool diagnostic_ram, bool live_ram, bool boot_image_only) {
     bool copy_ram = diagnostic_ram || live_ram;
-    struct block_device *disk = copy_ram ? NULL : block_find("ahci0");
-    if (!disk && !copy_ram) disk=block_find("virtio0");
+    struct block_device *disk = (copy_ram || boot_image_only) ? NULL : block_find("ahci0");
+    if (!disk && !copy_ram && !boot_image_only) disk=block_find("virtio0");
     if (disk != NULL && fs_mount_block(fs_driver_named("exfat"), "/fat", disk, FS_NORMAL)) {
         return;
     }
@@ -1125,7 +1125,7 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         release[i] = *p++;
     }
     if (browse) return !partition && !fat && !ext4 && !walk && !files && !ranges &&
-        scratch_take(&p, " srvros.ssd-browse=1 srvros.ram-writable=on") && !*p;
+        scratch_take(&p, " srvros.ssd-browse=1") && !*p;
     if (partition && !scratch_take(&p, " srvros.ssd-partition-read=1")) return false;
     if (fat && (!partition || !scratch_take(&p, " srvros.ssd-efi-fat32=1"))) return false;
     if (ext4 && (!partition || fat || !scratch_take(&p, " srvros.ssd-ext4-super=1"))) return false;
@@ -3480,8 +3480,10 @@ void kmain(void) {
     }
     if (installed == INSTALLED_ROOT_LEGACY) {
         bool ram_boot = cmdline_has_token(cmdline,"srvros.storage=ram");
+        /* The USB metadata was saved without a writable system disk.
+         * Keep /fat in the reserved boot inode range during this trial. */
         mount_exfat_volume(ram_boot && cmdline_has_token(cmdline,"srvros.capture=posix"),
-            ram_boot && cmdline_has_token(cmdline,"srvros.ram-writable=on"));
+            ram_boot && !ssd_browse && cmdline_has_token(cmdline,"srvros.ram-writable=on"), ssd_browse);
     }
     persist_bootlog();
     console_write(vfs_namespace_system_activate()?

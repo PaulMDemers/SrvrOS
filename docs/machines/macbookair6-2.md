@@ -1227,7 +1227,7 @@ return. Physical acceptance is limited to the pinned read-only probe.
 
 Physical acceptance pending. Build the compact desktop with
 `make build/air62-ssd-image/initramfs.tar`. Text opens the SSD checklist
-when entering the desktop. Stage the attended v8 profile with
+when entering the desktop. Stage the attended v9 profile with
 `python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-browse`.
 Use `--partition --ext4 --browse` with the Air6,2 reference and check
 commands. Preserve earlier receipts. Verify both sets of captured paths,
@@ -1262,3 +1262,33 @@ The receipt covers startup verification and shutdown, excluding the
 interactive transcript. Require all six Ubuntu hashes, console and desktop
 reads, a normal desktop return, stopped engines and no outstanding commands.
 Confirm visible listings and displayed text separately with the operator.
+
+### 2026-12-18 — SSD console and desktop trial refused before AHCI
+
+Release `4d9104e0639a8b6c` from `a2bacf668` reached the monitor startup
+sequence. The photographed console shows the SanDisk mounted at `/work`
+with 13 files. Workspace marker validation succeeded, write admission
+failed and SrvrOS unmounted the volume. The SSD trial stopped before
+the AHCI probe. There is no session receipt. The launcher verified USB
+allocation, write eligibility and headroom before boot. After return,
+the USB file tree matched the archive, the boot ID changed, the one-shot
+cleared and the Ubuntu EFI files, test and recovery payloads matched.
+No offline USB check was run on return. Preserve the photograph and launch
+record in the release's `browse-return` archive.
+
+The v8 writable RAM copy used the ordinary inode allocator for `/fat`.
+The USB sidecar assigns inode 2 to `/work`, also the first ordinary inode
+after the VFS root. A conflict during metadata restore blocks writes.
+The original console message combined filesystem and USB enable failures,
+so the photograph alone cannot distinguish them.
+
+The v9 retry uses the read-only embedded desktop image with reserved boot
+inodes and skips disk fallback. The workspace keeps its original metadata
+and all write admission checks. USB enable and filesystem refusals now have
+separate messages. Physical acceptance of both interfaces remains pending.
+
+The disposable exFAT regression reproduced the blocked workspace alongside
+a clean writable RAM mount. With `FS_BOOT_IMAGE` the same workspace
+restored its saved identities and passed the writable check without
+changing the USB fixture. The collision guard still rejects an attempted
+restore over a live boot inode.

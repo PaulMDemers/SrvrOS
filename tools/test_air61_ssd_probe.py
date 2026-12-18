@@ -256,8 +256,11 @@ class Probe(unittest.TestCase):
                 check_ranges(bad)
 
         cfg8 = boot.limine_config(RELEASE, f"ram-usb-v8-air62-ssd-{VOLUME}")
-        profile = ext[0].split(" srvros.ssd-partition-read=")[0] + " srvros.ssd-browse=1 srvros.ram-writable=on"
-        self.assertIn(profile.split("profile ")[1], cfg8)
+        cfg9 = boot.limine_config(RELEASE, f"ram-usb-v9-air62-ssd-{VOLUME}")
+        profile = ext[0].split(" srvros.ssd-partition-read=")[0] + " srvros.ssd-browse=1"
+        self.assertIn(profile.split("profile ")[1], cfg9)
+        self.assertNotIn("ram-writable", cfg9)
+        self.assertEqual(cfg8, cfg9.replace("ssd-browse=1", "ssd-browse=1 srvros.ram-writable=on"))
         with self.assertRaises(ValueError):
             boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_browse=True, air62_ssd_partition_read=True)
         ref["licenses"] = air62.FILES
@@ -272,7 +275,8 @@ class Probe(unittest.TestCase):
             return air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True)
         text = "\n".join(trial)
         self.assertEqual(check_browse(text)["desktop_bytes"], 1499)
-        for bad in (text.replace("desktop_bytes=1499", "desktop_bytes=0"), text.replace("desktop_exit=yes", "desktop_exit=no"),
+        for bad in (text.replace(profile, profile + " srvros.ram-writable=on"),
+                    text.replace("desktop_bytes=1499", "desktop_bytes=0"), text.replace("desktop_exit=yes", "desktop_exit=no"),
                     text.replace("console_bytes=1499", "console_bytes=0"), text.replace("writable=no", "writable=yes"),
                     text.replace(air62.FILES[0]["sha256"], "0"*64), text.replace("commands=1300", "commands=1")):
             with self.assertRaises(ValueError):

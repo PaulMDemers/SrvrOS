@@ -539,7 +539,7 @@ EDP_CONFIGS = ("ram-usb-v1-intel-edp-baseline-", "ram-usb-v1-intel-edp-cycle-", 
 PEER_EDP_MODES = ("peer-dma", "peer-preflight", "peer-identity", "peer-scanout", "peer-gfx-drain", "peer-rc6", "peer-display-bars", "peer-bars-drain", "peer-io-decode", "peer-fresh-range", "peer-frame", "peer-color", "peer-order", "peer-mask", "peer-signals", "peer-trace", "peer-watch", "peer-owner", "peer-bar", "peer-plan", "peer-shadow", "peer-route", "peer-retire", "peer-isolate", "peer-split", "peer-mailbox", "peer-proxy", "peer-surface", "peer-fenced-drain", "peer-upper-drain")
 RELEASE_RE = re.compile(r"[0-9a-f]{16}")
 AUTOTEST_RE = re.compile(r"ram-usb-v[5689]-autotest-([0-9a-f]{8})-([0-9a-f]{16})")
-AIR62_SSD_RE = re.compile(r"ram-usb-v[12345678]-air62-ssd-([0-9a-f]{8})")
+AIR62_SSD_RE = re.compile(r"ram-usb-v[123456789]-air62-ssd-([0-9a-f]{8})")
 AIR61_SSD_RE = re.compile(r"ram-usb-v[1-5]-air61-ssd-([0-9a-f]{8})")
 AIR61_WORK_RE = re.compile(r"ram-usb-v1-air61-work-([0-9a-f]{8})-([0-9a-f]{128})")
 EMPTY_INITRAMFS = bytes(1024)
@@ -1061,7 +1061,10 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         cmdline = (f"srvros.storage=ram srvros.capture=air62-ssd-read-only "
                    f"srvros.workspace-volume={air62_ssd[1]} srvros.ssd-release={release}")
         revision = int(version.split("-")[2][1:])
-        if revision == 8:
+        if revision == 9:
+            cmdline += " srvros.ssd-browse=1"
+        elif revision == 8:
+            # Preserve verification of the retired writable RAM profile.
             cmdline += " srvros.ssd-browse=1 srvros.ram-writable=on"
         else:
             if revision >= 2:
@@ -1850,7 +1853,7 @@ def verify(directory, expected_release=None):
                 accepted += (EHCI_LID_REGULAR_V1_CHECKLIST, EHCI_LID_REGULAR_V2_CHECKLIST)
             if checklist is not None and image.extractfile(files[-1]).read() not in accepted:
                 raise ValueError("Missing EHCI desktop checklist")
-    if version.startswith("ram-usb-v8-air62-ssd-"):
+    if version.startswith(("ram-usb-v8-air62-ssd-", "ram-usb-v9-air62-ssd-")):
         verify_air62_browse_archive(directory / "initramfs.tar")
     elif AIR62_SSD_RE.fullmatch(version) or AIR61_SSD_RE.fullmatch(version) or AIR61_WORK_RE.fullmatch(version):
         archive = directory / "initramfs.tar"
@@ -2773,7 +2776,7 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
     if air62_ssd_partition_read and not air62_ssd_probe_volume:
         raise ValueError("Air6,2 partition reads require a probe volume")
     if air62_ssd_probe_volume is not None:
-        revision = (8 if air62_ssd_browse else 7 if air62_ssd_ext4_ranges else 6 if air62_ssd_ext4_files else
+        revision = (9 if air62_ssd_browse else 7 if air62_ssd_ext4_ranges else 6 if air62_ssd_ext4_files else
                     5 if air62_ssd_ext4_walk else 4 if air62_ssd_ext4_super else
                     3 if air62_ssd_efi_fat32 else 2 if air62_ssd_partition_read else 1)
         version62 = f"ram-usb-v{revision}-air62-ssd-{air62_ssd_probe_volume}"
