@@ -3694,3 +3694,49 @@ wake, scheduler selection and return only on unambiguous single-timeout
 samples. The two paths share the existing tick service. No latency bound,
 live scheduling, GPU retirement, VT-d or mapping grant follows. USB timing,
 SSD operation and Wi-Fi fencing remain unchanged. Native results pending.
+
+#### 2026-12-17 · Timer return and shared deadline simulation
+
+The timer worker returned 48 single-timeout observations in native
+session `session-000662deba4712ce-00`, release `1760ac0a1e8aad7f`.
+All active requests overlapped strip copies and no idle ones did. At
+100 Hz the absolute and direct tick paths missed the requested 1 ms
+deadline by about 19 and 9 ms respectively. Maximum observed ready
+delay was 260 µs. No hardware deadline was programmed.
+
+Run `python3 tools/pro121_deadline.py --release 6bfd42390cbe7382 SESSION_DIRECTORY`
+on the earlier band archive, session `session-000662de0c59b718-00`.
+The host model uses one virtual 2.7 GHz comparator, one outstanding
+presentation ticket and a stream of 100 Hz deadlines derived from a fixed
+epoch. Recompute the minimum after cancellation or dispatch. A stale
+interrupt checks current due times. A cancelled deferred ticket cannot
+claim replacement work. On ties the system tick wins, and RAM copies run
+outside the interrupt. Each tick provides one modeled network service,
+preemption opportunity and idle USB poll eligibility. Presentation alone
+provides none. No USB controller or actual scheduler runs in this model.
+
+A delayed interrupt spanning multiple ticks advances logical time once,
+records missed periods, coalesces service and abandons presentation.
+This records a failure to maintain cadence. It cannot recover missed
+polls. Restoring tick-only mode keeps the original phase, without testing
+any real LAPIC mode transition.
+
+Two measured starts per workload crossed with 12 simulated offsets in
+the system tick give 24 trials per cell. The reservation allows 74 µs
+per dispatch, with 20 µs assumed visibility lag. The table counts jobs
+completed on schedule. Costs below are modeled, not measured TSC-deadline
+interrupt overheads.
+
+| Dispatch / tick cost | Window individual | Window shared | Full individual | Full shared |
+| --- | ---: | ---: | ---: | ---: |
+| 0 / 0 µs | 24 | 24 | 24 | 12 |
+| 50 / 20 µs | 24 | 24 | 24 | 12 |
+| 50 / 50 µs | 17 | 13 | 8 | 3 |
+| 260 / 20 µs | 0 | 0 | 0 | 0 |
+
+All 384 trials checked four tick boundaries and returned to tick-only
+operation. Rejected, late or overrun jobs used ordinary RAM repair, which
+has no tear-free guarantee. The simulated tick can preempt a copy. The
+model does not bound interrupt masking, measure panel visibility or prove
+native USB latency. Test predictable collision avoidance before a live
+transition. No native timer, GPU retirement, VT-d, SSD, USB or Wi-Fi change.
