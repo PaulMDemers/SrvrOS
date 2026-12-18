@@ -27,6 +27,34 @@ on port 5 (`05ac:0291`). The comparison holds USB polling fixed. The
 Air7,1 hub experiment reduced requests without demonstrating lower power.
 Its GPU, audio and multiprocessor experiments remain model-specific.
 
+### First native comparison and secondary core scope
+
+Release `87ebea8737182536` from `0348eb8db` completed one automatic
+saved join, four windows and a timed exit. Session
+`session-000662eedc16402a-00` verified all six archived hashes, zero
+data drops or lease losses, 44 frames, clean retirement, the restored
+display, Ubuntu radio driver and recovery entry.
+
+| Policy | Polls/s | Switches/s | Delivered packets | Package mW |
+| --- | ---: | ---: | ---: | ---: |
+| Original, outside windows | 100.30 | 441.14 | 15 | 6438 |
+| Adaptive, inside windows | 51.91 | 312.80 | 4 | 6398 |
+
+The 40 mW difference is small against the traffic imbalance and drift.
+All four windows reported zero basis points for core C3 and deeper and
+package C2/C3. Leave the ordinary polling deadlines unchanged.
+
+Next on #667, isolate the secondary processors using the Limine MP
+diagnostic on the same base and pins. Ubuntu CPUID on all four logical
+CPUs returned signature `306d4`, APIC IDs 0, 2, 1, 3, leaf 5
+`40/40/3/11142120` and leaf B topology `1/2/100`, `4/4/201` in hex.
+Scope includes AP probe admission and entry, packaging, the VM harness,
+return checks and the local launcher. Require all three C1 mailbox checks
+before any deeper request, a bounded wake by an active boot processor,
+strict peer deltas, full retirement and automatic return. Test a
+four-CPU VM, refused topology and failed peers. No BSP deep waits, timer
+reprogramming, GPU changes or power-policy writes in this probe.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
