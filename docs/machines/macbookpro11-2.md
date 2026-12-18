@@ -1865,6 +1865,47 @@ presentation number. Buffer the trace and report after handback. Compare
 against retina-9glvi5tb. Preserve the session limit, rollback checks,
 normal boot behavior, Air builds and companion pins. No tuning in this run.
 
+### Pro11,2 native drag timing on December 17
+
+Release `7edc6f7b444250a0` (retina-7361z75k, VM receipt retina-vfaghcnh)
+produced 344 presentations, 170 moves, two drops and one focus change.
+Both VM cases supplied 24 matched drag samples. Run
+`python3 tools/pro112_pipeline.py SESSION` for the native breakdown.
+All four logs agreed. The trackpad button was up on exit. Both clients
+were reaped, the six-process tree drained, all 345 flips including
+handback latched in one refresh, and both table comparisons confirmed
+restoration of all 10,350 GGTT entries. The USB retained 197 prior files
+unchanged. Clean exFAT, Ubuntu first, no one-shot selections.
+
+The two drags delivered 32.1 and 29.2 updates/s (previously 34.1 and
+30.0). Excluding the initial move of each drag leaves 168 intervals.
+All 13 one-refresh intervals reached the pre-store timestamp within
+16.28 ms. All 155 others took at least 16.73 ms to reach that point.
+Observed refresh period was 16.67 ms. The measurement includes gaps
+between calls, and does not establish the exact hardware latch deadline.
+
+| Median | One refresh (13) | Two refreshes (153) |
+|---|---:|---:|
+| Composition including stack setup | 5.93 ms | 10.97 ms |
+| Upload | 1.52 ms | 2.18 ms |
+| Tile packing | 0.39 ms | 0.77 ms |
+| Copy and cache flush | 2.56 ms | 5.27 ms |
+| Coverage checks | 2.21 ms | 2.21 ms |
+| Tiles copied | 768 | 1,593 |
+| Previous latch acceptance to arm | 13.15 ms | 23.22 ms |
+| Arm to latch acceptance | 3.58 ms | 10.13 ms |
+
+Stage medians are independent. The two longer intervals (three and six
+refreshes) included 26.9 and 62.7 ms of unattributed pre-arm time.
+All six drag audits took two refreshes. Tile copy and flush together
+cost about 3.31 microseconds per tile in the two-refresh group.
+Even subtracting that entire stage arithmetically leaves 84 of the
+153 two-refresh intervals over budget. Prioritize measuring avoided
+redraw of unchanged content during translation, then reduce redundant
+tile copies. Compare identical scenes against full rendering and retain
+both buffers' damage histories, cursor, occlusion and rollback checks.
+No optimization or visual acceptance is claimed by this trace.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
