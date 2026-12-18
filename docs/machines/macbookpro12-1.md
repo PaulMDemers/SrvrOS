@@ -4220,3 +4220,25 @@ OPEN_MODE kernel copy with a literal /work prefix, its raw syscall entry and
 return status. This covers an attempt that fails during path resolution.
 A literal prefix can differ from the final namespace. Correlate each
 classification independently with transfer rows by raw syscall timestamp.
+
+Native release `0f0a1e0db46b2aa4`, session `session-000662ed645c257b-00`,
+passed recovery and receipt checks. The desktop claimed the console
+10.65 ms and entered its main loop about 4.72 ms before the first blit.
+The gate was free. All 5,509 expected checkpoints across 60 uploads were
+present. The 4,607.70 us first blit returned 88.67 us before the first
+workspace OPEN_MODE entered. Literal and resolved paths matched by syscall
+timestamp. The open succeeded.
+
+The first xHCI transfer began 17.10 us into the open. The 31-byte outbound,
+512-byte inbound and 13-byte inbound transfers all matched that open at
+depth six. At all three entries the desktop was neither running nor READY.
+The 512-byte read took 1,741.65 us including an 82.49 us storage yield
+starting 1,079.15 us into the read. The open itself began after the copy,
+so a late transfer yield alone does not explain the lack of overlap.
+
+A candidate controlled trial is one diagnostic-only userspace `srv_yield()`
+before the first `desktop_present` on the inherited display. This gives
+other runnable threads a turn without sleeping or holding a blit allocation.
+It cannot guarantee selection of the file worker. Require a storage span
+and foreign gate at blit entry before counting a contended sample. No such
+yield, deferral or budget change was enabled in this run.
