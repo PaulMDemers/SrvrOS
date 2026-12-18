@@ -4381,3 +4381,24 @@ workspace cleanly and reset. Physical probes refused Q35. Native acceptance
 still requires a real contended entry, evidence of the original owner and
 its release, the registered wake, clean admission, actual upload checkpoint
 coverage and normal return. A free first entry cannot establish contention.
+
+### Native first blit deferral verified (18 December 2026)
+
+Release `913724592602ab1e`, session `session-000662ef38f9073b-00`.
+The first workspace open held six levels of the I/O scope at blit entry.
+Its incoming 512-byte transfer completed 10.62 us after entry. The outer
+release followed at 27.58 us. The wake snapshot showed the registered
+desktop READY with one peer ahead. Relative to that release, OPEN_MODE
+handed off to the peer at 2.68 us and PROCESS_CREDENTIALS targeted the
+desktop at 6.81 us. Selection occurred at 7.32 us without reacquisition.
+Admission occurred 36.69 us after syscall entry.
+
+The 2560 by 1600 copy acquired its own scope and completed 267 of 267
+checkpoints in 4.60 ms. All 60 uploads met their expected counts. The
+12 later reads reached USB without spanning a repeat copy. The first
+upload intersected scanout geometrically. This run establishes deferral
+under real contention on one boot, without establishing tear-free output
+or a latency bound. The 250 us budget remains simulated only.
+
+The three receipts, EFI release, recovery and cleared one-shot entry
+verified. No changes to production scheduling, USB timing or device gates.
