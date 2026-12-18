@@ -98,6 +98,8 @@ def exercise_files(driver, image):
     assert "(ETB0)" in detail and "[u]" in detail, detail
     debug(f"symlink {path}/link sample")
     debug(f"mkdir {path}/subdir")
+    result = subprocess.check_output([driver, image, "selected"], text=True)
+    assert result.strip() == hashlib.sha256(data).hexdigest(), result
     assert files(driver, image, path, "sample", SECOND="sparse") == [
         expected("sample", data), expected("sparse", sparse)]
     assert files(driver, image, path, "empty") == [expected("empty", b"")]
@@ -147,6 +149,8 @@ def exercise_index_tail(driver, folder):
         image.flush()
         clean(disk)
         assert files(driver, disk, "/index", "entry") == [expected("entry", b"indexed")]
+        subprocess.run([driver, disk, "selected-index"], check=True)
+        subprocess.run([driver, disk, "selected-index"], check=True, env=dict(os.environ, SRVROS_REFUSE_MAP="1"))
         for pos in (40, 4088, 4092):
             image.seek(root+pos)
             original = image.read(1)

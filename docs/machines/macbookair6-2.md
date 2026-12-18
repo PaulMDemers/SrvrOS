@@ -1222,3 +1222,41 @@ or SATA errors. Ubuntu returned with the one-shot cleared. Ubuntu EFI and
 both SrvrOS payloads matched their archives. The new USB receipt passed
 archived replay. No offline USB filesystem check was performed after
 return. Physical acceptance is limited to the pinned read-only probe.
+
+### Ubuntu ext4 console and desktop trial
+
+Physical acceptance pending. Stage the attended v8 profile with
+`python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-browse`.
+Use `--partition --ext4 --browse` with the Air6,2 reference and check
+commands. Preserve earlier receipts. Verify both sets of captured paths,
+their placement and the six content hashes before launch.
+
+The system runs from RAM. The regular ext4 driver publishes a selected
+read-only tree at `/ssd` after checking the clean Ubuntu filesystem,
+group metadata, indexed directories, file identities and extent maps.
+Only the three public licenses from v6, the three fixtures from v7 and
+their ancestor directories are visible. Other paths and symlinks are
+excluded. No journal replay, SSD writes or SSD flushes are permitted.
+Once mounted, the controller admits only data reads within those six
+maps. Each live request has a fresh five-second deadline. The kernel reads
+and hashes all six through the VFS before opening the console.
+
+Keep AC and the test USB attached. The monitor shows the checklist and
+`ssd` repeats it.
+
+1. Run `df /ssd` and confirm ext4 in read-only mode.
+2. Run `ls /ssd/usr/share/common-licenses` and
+   `cat /ssd/usr/share/common-licenses/BSD`. Confirm readable text.
+3. Run `ssd desktop`. In Files choose System root, then browse through
+   `ssd`, `usr`, `share` and `common-licenses`. Open `BSD` in Text.
+4. Browse `/ssd/var/tmp/srvros-air62-ranges` and check the sizes of
+   `large.bin`, `fragmented.bin` and `sparse.bin`. Avoid printing the binaries.
+5. Return via the top menu's Console action. Confirm both read counts are
+   positive. Type `reboot` to release the mount, retire AHCI, write
+   `srvros-work/air62-ssd-browse-<release>.log` and unmount the USB.
+   Photograph any refusal or error.
+
+The receipt covers startup verification and shutdown, excluding the
+interactive transcript. Require all six Ubuntu hashes, console and desktop
+reads, a normal desktop return, stopped engines and no outstanding commands.
+Confirm visible listings and displayed text separately with the operator.

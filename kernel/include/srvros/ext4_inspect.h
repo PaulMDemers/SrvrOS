@@ -41,4 +41,16 @@ struct ext4_file_set {
 };
 bool ext4_inspect_files(struct block_device *, const char *, ext4_visit_fn, void *,
                         const struct ext4_file_set *);
+
+/* Publish only the named regular files and their ancestors, backed by
+ * live device reads. Paths are absolute within the volume. The approval
+ * callback must validate each map before any node is made visible. */
+struct ext4_selection {
+    const char *path;
+    bool (*accept)(const struct ext4_file_view *, void *);
+    void *context;
+};
+bool ext4_mount_selected(const char *mountpoint, struct block_device *device,
+                         const struct ext4_selection *items, unsigned count);
+uint64_t ext4_selected_bytes(const char *mountpoint);
 #endif

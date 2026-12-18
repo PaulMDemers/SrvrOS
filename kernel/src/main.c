@@ -1115,7 +1115,7 @@ static bool scratch_take(const char **cursor, const char *literal) {
 }
 
 static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
-                              bool files, bool ranges, char release[16]) {
+                              bool files, bool ranges, bool browse, char release[16]) {
     if (!scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
         return false;
     for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
@@ -1124,6 +1124,8 @@ static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4
         if (scratch_hex(*p) >= 16) return false;
         release[i] = *p++;
     }
+    if (browse) return !partition && !fat && !ext4 && !walk && !files && !ranges &&
+        scratch_take(&p, " srvros.ssd-browse=1 srvros.ram-writable=on") && !*p;
     if (partition && !scratch_take(&p, " srvros.ssd-partition-read=1")) return false;
     if (fat && (!partition || !scratch_take(&p, " srvros.ssd-efi-fat32=1"))) return false;
     if (ext4 && (!partition || fat || !scratch_take(&p, " srvros.ssd-ext4-super=1"))) return false;
@@ -1147,7 +1149,7 @@ static void air62_ssd_trial(const char *cmdline) {
     char receipt[] = "/work/srvros-work/air62-ssd-files-0000000000000000.log";
     char *release = receipt + sizeof(receipt) - sizeof("0000000000000000.log");
     if (!display_profile_is_air62_board() ||
-        !air62_ssd_profile(cmdline, partition, fat, ext4, walk, files, ranges, release)) {
+        !air62_ssd_profile(cmdline, partition, fat, ext4, walk, files, ranges, false, release)) {
         console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
         console_sync();
         halt_forever();
@@ -2885,7 +2887,16 @@ void kmain(void) {
     if (mouse_ready) {
         ioapic_route_isa_irq(12, 44);
     }
-    if (cmdline_has_token(cmdline, "srvros.capture=air62-ssd-read-only")) {
+    bool ssd_browse = cmdline_has_token(cmdline, "srvros.ssd-browse=1");
+    char ssd_release[16];
+    if (ssd_browse) {
+        if (!display_profile_is_air62_board() ||
+            !air62_ssd_profile(cmdline,false,false,false,false,false,false,true,ssd_release)) {
+            console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
+            console_sync();
+            halt_forever();
+        }
+    } else if (cmdline_has_token(cmdline, "srvros.capture=air62-ssd-read-only")) {
         bootlog_extend_capture();
         air62_ssd_trial(cmdline);
         halt_forever();
@@ -3405,7 +3416,7 @@ void kmain(void) {
     if (trial_flash) {
         console_write("storage: EHCI system disk trial; AHCI disabled\n");
     } else if (cmdline_has_token(cmdline, "srvros.storage=ram")) {
-        console_write("storage: RAM-only mode; AHCI disabled\n");
+        console_write(ssd_browse ? "storage: RAM system, SSD check deferred\n" : "storage: RAM-only mode; AHCI disabled\n");
     } else {
         ahci_init();
         if(virtio_baseline) {
@@ -4878,6 +4889,14 @@ void kmain(void) {
                 if (unmounted) console_write("When finished, type reboot to return to Ubuntu.\n");
                 else console_write("USB sync/unmount failed. Photograph this screen before restarting.\n");
             }
+        }
+    }
+    if (ssd_browse) {
+        boot_set_framebuffer_quiet(false);
+        if (!init_ready || !timer_running || !monitor_air62_ssd(cmdline, ssd_release)) {
+            console_write("SSD trial refused. Photograph screen and restart manually.\n");
+            console_sync();
+            halt_forever();
         }
     }
     monitor_run();

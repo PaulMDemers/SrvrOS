@@ -15,7 +15,9 @@ also validates group descriptors and looks up one path on demand. The
 [regular file trial](machines/macbookair6-2.md#ubuntu-ext4-regular-file-trial)
 compares three public license files against Ubuntu SHA-256 hashes. The
 [large and sparse file trial](machines/macbookair6-2.md#ubuntu-ext4-large-and-sparse-file-trial)
-streams three fixed files across discontiguous extents and holes. Keep each Ubuntu
+streams three fixed files across discontiguous extents and holes. The attended
+[console and desktop trial](machines/macbookair6-2.md#ubuntu-ext4-console-and-desktop-trial)
+publishes these six files under read-only `/ssd`. Keep each Ubuntu
 reference and USB receipt separate from the Air6,1 trials below.
 
 ## MacBookAir6,1 internal SSD probe

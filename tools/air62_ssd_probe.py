@@ -15,6 +15,7 @@ from air61_ssd_probe import AIR62_SAMPLES, clean_ubuntu_reference, read_port_tra
 
 RECEIPT = "srvros-work/air62-ssd-probe.log"
 FILES_RECEIPT = "srvros-work/air62-ssd-files.log"  # Original v6 release
+BROWSE_RECEIPT_TEMPLATE = "srvros-work/air62-ssd-browse-{release}.log"
 FILES_RECEIPT_TEMPLATE = "srvros-work/air62-ssd-files-{release}.log"
 FILE_PATHS = ("/", "/usr", "/usr/share", "/usr/share/common-licenses")
 FILE_INODES = (2, 3932161, 3932170, 4065166)
@@ -246,7 +247,8 @@ def files_reference(ranges=False):
 
 
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
-                    ranges=False):
+                    ranges=False, browse=False):
+    require(not browse or (ext4 and not walk), "Browsing requires ext4 without a terminal walk")
     require(not ranges or regular, "Range trial requires regular files")
     require(not regular or walk, "File inspection requires traversal")
     require(not walk or ext4, "Directory traversal requires ext4")
@@ -256,11 +258,13 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             "Invalid release or volume")
     profile = ("air62-ssd: profile srvros.storage=ram srvros.capture=air62-ssd-read-only "
                f"srvros.workspace-volume={volume} srvros.ssd-release={release}")
-    if partition:
+    if browse:
+        profile += " srvros.ssd-browse=1 srvros.ram-writable=on"
+    elif partition:
         profile += " srvros.ssd-partition-read=1"
     if fat:
         profile += " srvros.ssd-efi-fat32=1"
-    if ext4:
+    if ext4 and not browse:
         profile += " srvros.ssd-ext4-super=1"
     if walk:
         profile += " srvros.ssd-ext4-walk=1"
@@ -311,8 +315,24 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             "air62-ssd-features: compat={compat} incompat={incompat} ro_compat={ro_compat} state=1 last_orphan=0".format(**meta),
             "air62-ssd-ext4: superblock=compatible crc32c=valid mounted=no replay=no",
         ])
-        if not walk:
+        if not walk and not browse:
             expected.append("air62-ssd-super: lba=618498 sectors=2 commands=1")
+    if browse:
+        require(baseline.get("licenses") == FILES and baseline.get("regular_files") == RANGE_FILES,
+                "Missing selected files")
+        counts = re.findall(r"(?m)^air62-ssd-walk-io: super=1 metadata=([0-9]{1,4})$", receipt)
+        require(len(counts) == 1 and 121 <= int(counts[0]) <= 3000, "Invalid metadata count")
+        expected.append(f"air62-ssd-walk-io: super=1 metadata={int(counts[0])}")
+        for directory, targets in [(FILE_PATHS[-1], FILES), (RANGE_PATHS[-1], RANGE_FILES)]:
+            expected.extend((f"air62-ssd-vfs: path=/ssd{directory}/" +
+                             "{name} bytes={size} sha256={sha256}").format(**f) for f in targets)
+        expected.append("air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no")
+        sessions = re.findall(r"(?m)^air62-ssd-session: console_bytes=([1-9][0-9]{0,18}) "
+                              r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
+        require(len(sessions) == 1 and int(sessions[0][2]) >= 1270, "Missing interactive reads")
+        console, desktop, commands = map(int, sessions[0])
+        expected.append(f"air62-ssd-session: console_bytes={console} desktop_bytes={desktop} "
+                        f"desktop_exit=yes commands={commands}")
     if walk:
         dirs = baseline.get("directories", [])
         inodes = RANGE_INODES if ranges else FILE_INODES if regular else WALK_INODES
@@ -365,6 +385,9 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         result.update(efi_files=files, fat32_unmounted=True)
     if ext4:
         result.update(ext4=meta, superblock_compatible=True, mounted=False, replay=False)
+    if browse:
+        result.update(console_bytes=console, desktop_bytes=desktop, file_commands=commands,
+                      metadata_commands=int(counts[0]), files=FILES + RANGE_FILES)
     if walk:
         result.update(directories=dirs, groups=902, metadata_commands=int(counts[0]))
     if regular:
@@ -388,8 +411,11 @@ def main():
         command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
         command.add_argument("--walk", action="store_true", help="require the v5 directory walk")
         command.add_argument("--files", action="store_true", help="require the v6 regular file proof")
+        command.add_argument("--browse", action="store_true", help="require v8 interactive VFS reads")
         command.add_argument("--ranges", action="store_true", help="require the v7 extent and hole proof")
     args = parser.parse_args()
+    if args.browse and (not args.ext4 or args.walk):
+        parser.error("--browse requires --ext4 without --walk")
     if args.ranges and not args.files:
         parser.error("--ranges requires --files")
     if args.files and not args.walk:
@@ -406,14 +432,17 @@ def main():
             result["efi_files"] = efi_reference()
         if args.ext4:
             result["ext4"] = ext4_reference(args.disk)
-        if args.files:
+        if args.browse:
+            result.update(files_reference(True))
+            result["licenses"] = files_reference(False)["regular_files"]
+        elif args.files:
             result.update(files_reference(args.ranges))
         elif args.walk:
             result["directories"] = walk_reference()
     else:
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
-                                 ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges)
+                                 ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse)
     print(json.dumps(result, indent=2))
 
 

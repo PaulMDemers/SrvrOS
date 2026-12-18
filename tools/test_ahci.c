@@ -682,6 +682,27 @@ static void air62_raw_contract(void) {
         }
     }
     assert(ranges.file_index==3 && !ranges.file_run && !ranges.file_offset && ranges.file_commands==1257);
+    struct ahci_disk live={.air62_read_only=true,.air62_live=true,.air62_view=AIR62_EXT4_BROWSE};
+    for (unsigned set=0;set<2;set++) {
+        const struct air62_file *targets=set?air62_ranges:air62_files;
+        for (unsigned i=0;i<AIR62_FILE_COUNT;i++) {
+            const struct air62_file *f=&targets[i];
+            assert(!air62_browse_read(618496+f->inode_sector,1));
+            for (unsigned j=0;j<f->count;j++) {
+                const struct air62_extent *run=&f->runs[j];
+                uint64_t start=618496ull+8ull*run->physical;
+                unsigned n=(f->bytes+511)/512-8*run->logical;
+                if (n>8*run->blocks) n=8*run->blocks;
+                assert(air62_browse_read(start+n-1,1) && air62_browse_read(start,1));
+                assert(!air62_browse_read(start+n-1,2) && !air62_browse_read(start,9));
+                assert(!issue_command(&live,ATA_CMD_WRITE_DMA_EXT,start,1,true));
+            }
+        }
+    }
+    assert(!air62_browse_read(UINT64_MAX,1) && !air62_browse_read(618498,2));
+    assert(!issue_command(&live,ATA_CMD_FLUSH_CACHE_EXT,0,0,false));
+    assert(!issue_command(&live,ATA_CMD_READ_DMA_EXT,4096,1,false));
+    puts("air62-browse: PASS random reads, cross-run, metadata, write and flush refusal");
     puts("air62-ranges: PASS ordered extents, gaps, sparse holes, partial EOF and write refusal");
     puts("air62-files: PASS exact ordered sectors, EOF, adjacent data, repeat and write refusals");
     block_init();

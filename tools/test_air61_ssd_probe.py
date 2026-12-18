@@ -255,6 +255,29 @@ class Probe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_ranges(bad)
 
+        cfg8 = boot.limine_config(RELEASE, f"ram-usb-v8-air62-ssd-{VOLUME}")
+        profile = ext[0].split(" srvros.ssd-partition-read=")[0] + " srvros.ssd-browse=1 srvros.ram-writable=on"
+        self.assertIn(profile.split("profile ")[1], cfg8)
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_browse=True, air62_ssd_partition_read=True)
+        ref["licenses"] = air62.FILES
+        trial = [profile, *ext[1:14], "air62-ssd-walk-io: super=1 metadata=405"]
+        for directory, targets in [(air62.FILE_PATHS[-1], air62.FILES), (air62.RANGE_PATHS[-1], air62.RANGE_FILES)]:
+            for f in targets:
+                trial.append(f"air62-ssd-vfs: path=/ssd{directory}/{f['name']} bytes={f['size']} sha256={f['sha256']}")
+        trial.extend(["air62-ssd-mounted: path=/ssd type=ext4 files=6 writable=no replay=no",
+                      *ext[15:-1], "air62-ssd-session: console_bytes=1499 desktop_bytes=1499 desktop_exit=yes commands=1300",
+                      ext[-1]])
+        def check_browse(text):
+            return air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True, ext4=True, browse=True)
+        text = "\n".join(trial)
+        self.assertEqual(check_browse(text)["desktop_bytes"], 1499)
+        for bad in (text.replace("desktop_bytes=1499", "desktop_bytes=0"), text.replace("desktop_exit=yes", "desktop_exit=no"),
+                    text.replace("console_bytes=1499", "console_bytes=0"), text.replace("writable=no", "writable=yes"),
+                    text.replace(air62.FILES[0]["sha256"], "0"*64), text.replace("commands=1300", "commands=1")):
+            with self.assertRaises(ValueError):
+                check_browse(bad)
+
     def test_air62_range_inventory(self):
         sections = []
         layout = [(p, 4096, [[0, b, 1]]) for p, b in zip(air62.RANGE_PATHS, air62.RANGE_BLOCKS)]

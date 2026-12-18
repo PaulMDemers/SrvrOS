@@ -53,6 +53,8 @@ struct volume {
     bool ready,active,types,writable,failed,ext3;
     bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
     unsigned inspect_mode;
+    bool selected;
+    uint64_t selected_bytes;
     unsigned ext4_seed,orphan;
     unsigned orphan_head,orphan_count,trim_count,trim_slots;
     struct trim_page *trim;
@@ -515,6 +517,7 @@ static bool same_file(const struct entry *a,const struct entry *b) { return a->i
 static bool read_range(const struct entry *e,uint8_t *out,unsigned pos,unsigned count,
                        unsigned *index,unsigned *cluster) {
     (void)index;(void)cluster;
+    unsigned requested=count;
     struct volume *v=e->volume;
     while(count) {
         unsigned b=e->inode->map[pos/v->unit],within=pos%v->unit,n=v->unit-within;
@@ -523,6 +526,7 @@ static bool read_range(const struct entry *e,uint8_t *out,unsigned pos,unsigned 
         else if(!meta_read(v,(uint64_t)b*v->unit+within,out,n)) return false;
         out+=n;pos+=n;count-=n;
     }
+    if(v->selected) v->selected_bytes+=requested;
     return true;
 }
 static bool read_all(const struct vfs_node *node,const uint8_t **data,uint64_t *size) {
@@ -697,6 +701,95 @@ static bool publish(struct volume *v) {
     fs_bind_vfs();v->ready=true;
     return true;
 }
+/* Reuse the ordinary ext4 entry, lease and stream implementation, but
+ * walk only approved paths. Never resolve symlinks or publish siblings. */
+static bool select_entry(struct volume *v,const struct ext4_selection *item,
+                         uint8_t *buf,struct dir_scan *scan) {
+    if(!item->path || !item->accept || item->path[0]!='/' || length(item->path)>=SRV_PATH_MAX)
+        return false;
+    const char *name=item->path+1;
+    struct entry *parent=v->head;
+    for(unsigned depth=0;depth<16;depth++) {
+        unsigned n=0;
+        while(name[n] && name[n]!='/') n++;
+        if(!n || n>255) return false;
+        bool dir=name[n]=='/';
+        struct inode *f=parent->inode;
+        uint8_t *roles=f->indexed?ext4_index(v,f,buf):NULL;
+        scan->count=0;
+        bool ok=(!f->indexed || roles) && directory_entries(v,parent,buf,roles,scan);
+        kfree(roles);
+        if(!ok) return false;
+        const struct ext4_dirent *child=scan_find(scan,name,n);
+        if(!child || child->type!=(dir?2:1)) return false;
+        struct entry *next=NULL;
+        for(struct entry *e=v->head;e;e=e->next) {
+            if(e->inode->number!=child->inode) continue;
+            if(!dir || !e->inode->directory || e->parent!=f->number || e==v->head) return false;
+            const char *base=e->path+length(parent->path)+1;
+            if(length(base)!=n) return false;
+            for(unsigned i=0;i<n;i++) if(base[i]!=name[i]) return false;
+            next=e;
+            break;
+        }
+        if(!next) {
+            v->inspect_mode=dir?VFS_MODE_IFDIR:VFS_MODE_IFREG;
+            if(!add(v,parent,child->inode,child->type,child->name,n)) return false;
+            next=v->tail;
+        }
+        if(!dir) {
+            f=next->inode;
+            struct ext4_file_view view={.name=name,.inode=f->number,.size=f->size,
+                .unit=v->unit,.count=f->count,.map=f->map};
+            return item->accept(&view,item->context);
+        }
+        parent=next;
+        name+=n+1;
+    }
+    return false;
+}
+
+bool ext4_mount_selected(const char *path,struct block_device *d,
+                         const struct ext4_selection *items,unsigned count) {
+    if(!path || length(path)>=sizeof mounts[0].path || !d || d->write || d->flush ||
+       !items || !count || count>NODE_LIMIT) return false;
+    struct fs_scope scope;
+    if(!fs_scope_enter(&scope)) return false;
+    bool ok=false;
+    if(fs_mountpoint_free(path)) for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++) {
+        struct volume *v=mounts+i;
+        if(v->device) continue;
+        v->device=d;v->ext4=true;v->selected=true;copy(v->path,path);
+        v->claim=block_claim_mount(d);
+        uint8_t *buf=kmalloc(4096);
+        struct dir_scan scan={.entries=kcalloc(INSPECT_ENTRIES,sizeof(struct ext4_dirent))};
+        v->inspect_mode=VFS_MODE_IFDIR;
+        ok=v->claim && buf && scan.entries && ext4_geometry(d,v)==FS_MATCH &&
+           v->metadata_csum && add(v,NULL,2,2,NULL,0);
+        for(unsigned k=0;ok && k<count;k++) ok=select_entry(v,items+k,buf,&scan);
+        kfree(scan.entries);kfree(buf);
+        if(ok) ok=block_device_online(d) && publish(v);
+        if(!ok) discard(v);
+        break;
+    }
+    fs_scope_leave(&scope);
+    return ok;
+}
+
+uint64_t ext4_selected_bytes(const char *path) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++)
+        if(mounts[i].selected && mounts[i].ready && same(path,mounts[i].path))
+            return mounts[i].selected_bytes;
+    return 0;
+}
+
+static bool selected_access(const char *path) {
+    for(unsigned i=0;i<SRV_MOUNT_VOLUME_MAX;i++)
+        if(mounts[i].selected && mounts[i].ready && !mounts[i].failed &&
+           !mounts[i].writable && under(path,mounts[i].path)) return true;
+    return false;
+}
+
 static bool mount_classic(const char *path,struct block_device *d,enum fs_admission policy,unsigned kind) {
     bool ext3=kind==SRV_MOUNT_EXT3,ext4=kind==SRV_MOUNT_EXT4;
     if((policy!=FS_NORMAL && policy!=FS_REMOVABLE && policy!=FS_REQUIRE_WRITE) || length(path)>=sizeof mounts[0].path)
@@ -810,6 +903,7 @@ const struct fs_driver ext3_driver={
 
 const struct fs_driver ext4_driver={
     .name="ext4",.filesystem=SRV_MOUNT_EXT4,.slots=SRV_MOUNT_VOLUME_MAX,
+    .local_access=selected_access,
     .volume=describe_ext4,.probe=probe_ext4,.mount=mount_ext4,.unmount=unmount_classic,.statfs=stat_classic,.streams=&read_streams,.metadata_changed=ext_metadata_changed,
     .write=write_ext2,.mkdir=mkdir_ext2,.symlink=symlink_ext,.unlink=unlink_ext2,.rmdir=rmdir_ext2,.rename=rename_ext2,
     .replace=replace_ext2,.replace_empty_directory=true

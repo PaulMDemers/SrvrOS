@@ -6,4 +6,6 @@ enum ahci_probe_result air62_ext4_check(struct block_device *root);
 enum ahci_probe_result air62_ext4_walk(struct block_device *root);
 enum ahci_probe_result air62_ext4_files(struct block_device *root);
 enum ahci_probe_result air62_ext4_ranges(struct block_device *root);
+enum ahci_probe_result air62_ext4_mount(struct block_device *root);
+bool air62_ext4_verify_mount(void);
 #endif

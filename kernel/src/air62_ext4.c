@@ -1,4 +1,4 @@
-/* Air6,2 terminal superblock inspection. Never invoke mount or recovery.
+/* Air6,2 superblock inspection and selected read-only mount.
  * The partition and its parent share the cached 1 KiB read. */
 #include <srvros/air62_ext4.h>
 #include <srvros/block.h>
@@ -6,6 +6,7 @@
 #include <srvros/fs_driver.h>
 #include <srvros/ext4_inspect.h>
 #include <srvros/heap.h>
+#include <srvros/vfs.h>
 #include <srvros/sha256.h>
 #include "air62_files.h"
 
@@ -24,7 +25,7 @@ static void format_digest(const uint8_t digest[32], char hash[65]) {
     }
 }
 
-enum ahci_probe_result air62_ext4_check(struct block_device *root) {
+static enum ahci_probe_result check_root(struct block_device *root, bool browse) {
     uint8_t s[1024];
     if (!root || root->write || root->flush || !block_read(root, 1024, s, sizeof s))
         return AHCI_PROBE_FAILED;
@@ -36,6 +37,10 @@ enum ahci_probe_result air62_ext4_check(struct block_device *root) {
     sha256_digest(identity, sizeof identity, digest);
     char hash[65];
     format_digest(digest, hash);
+    if (browse) {
+        static const char expected[] = "4927818b365035c5c1d05c85ee78de5402cfb3db3032fdde58bdf5b3b1e2bd71";
+        for (unsigned i=0; i<64; i++) if (hash[i]!=expected[i]) return AHCI_PROBE_REFUSED;
+    }
     uint64_t shift = field(s+24, 4);
     console_printf("air62-ssd-ext4: identity=%s blocks=%u block_size=%u inodes=%u inode_size=%u\n",
         hash, field(s+4, 4), shift <= 2 ? UINT64_C(1024) << shift : 0, field(s, 4), field(s+88, 2));
@@ -52,6 +57,10 @@ enum ahci_probe_result air62_ext4_check(struct block_device *root) {
     }
     console_write("air62-ssd-ext4: superblock=compatible crc32c=valid mounted=no replay=no\n");
     return AHCI_PROBE_PASS;
+}
+
+enum ahci_probe_result air62_ext4_check(struct block_device *root) {
+    return check_root(root, false);
 }
 
 /* Stable, byte-sorted records: inode LE32, file type, length, name.
@@ -113,11 +122,10 @@ static bool file_directory(const struct ext4_listing *list, void *context) {
     return report_directory(list, &trial->depth);
 }
 
-static bool accept_file(const struct ext4_file_view *file, void *context) {
-    struct file_trial *trial = context;
-    if (trial->depth != 4 || trial->next >= AIR62_FILE_COUNT) return false;
-    const struct air62_file *expected = &trial->targets[trial->next];
-    if (file->name != expected->name || file->inode != expected->inode ||
+static bool approved_map(const struct ext4_file_view *file, const struct air62_file *expected) {
+    unsigned k = 0;
+    while (expected->name[k] && expected->name[k] == file->name[k]) k++;
+    if (file->name[k] || expected->name[k] || file->inode != expected->inode ||
         file->size != expected->bytes || file->unit != 4096 ||
         file->count != (expected->bytes + 4095) / 4096) return false;
     unsigned pos = 0;
@@ -130,6 +138,13 @@ static bool accept_file(const struct ext4_file_view *file, void *context) {
             if (file->map[pos++] != run->physical + j) return false;
     }
     while (pos < file->count) if (file->map[pos++]) return false;
+    return true;
+}
+
+static bool accept_file(const struct ext4_file_view *file, void *context) {
+    struct file_trial *trial = context;
+    if (trial->depth != 4 || trial->next >= AIR62_FILE_COUNT ||
+        !approved_map(file, &trial->targets[trial->next])) return false;
     sha256_start(&trial->hash);
     return true;
 }
@@ -180,4 +195,57 @@ enum ahci_probe_result air62_ext4_files(struct block_device *root) {
 
 enum ahci_probe_result air62_ext4_ranges(struct block_device *root) {
     return inspect_files(root, true);
+}
+
+static const char *const selected_paths[] = {
+    "/ssd/usr/share/common-licenses/BSD",
+    "/ssd/usr/share/common-licenses/Apache-2.0",
+    "/ssd/usr/share/common-licenses/GPL-3",
+    "/ssd" AIR62_RANGE_DIR "/large.bin",
+    "/ssd" AIR62_RANGE_DIR "/fragmented.bin",
+    "/ssd" AIR62_RANGE_DIR "/sparse.bin",
+};
+#define SELECTED_COUNT (sizeof(selected_paths)/sizeof(selected_paths[0]))
+_Static_assert(SELECTED_COUNT == 2 * AIR62_FILE_COUNT, "SSD selection count");
+
+static const struct air62_file *selected_target(unsigned i) {
+    return i < AIR62_FILE_COUNT ? &air62_files[i] : &air62_ranges[i-AIR62_FILE_COUNT];
+}
+
+static bool selected_map(const struct ext4_file_view *file, void *context) {
+    return approved_map(file, selected_target(*(unsigned *)context));
+}
+
+enum ahci_probe_result air62_ext4_mount(struct block_device *root) {
+    if (check_root(root, true) != AHCI_PROBE_PASS) return AHCI_PROBE_FAILED;
+    struct ext4_selection items[SELECTED_COUNT];
+    unsigned indices[SELECTED_COUNT];
+    for (unsigned i=0; i<SELECTED_COUNT; i++) {
+        indices[i]=i;
+        items[i]=(struct ext4_selection){selected_paths[i]+sizeof("/ssd")-1, selected_map, &indices[i]};
+    }
+    return ext4_mount_selected("/ssd", root, items, SELECTED_COUNT) ? AHCI_PROBE_PASS : AHCI_PROBE_FAILED;
+}
+
+/* Exercise normal VFS reads only after AHCI has dropped metadata access. */
+bool air62_ext4_verify_mount(void) {
+    struct fs_info info;
+    if (!fs_statfs("/ssd",&info) || fs_is_writable("/ssd") || info.blocks_available ||
+        info.files != SELECTED_COUNT || info.block_size != 4096) return false;
+    for (unsigned i=0; i<SELECTED_COUNT; i++) {
+        const struct air62_file *f=selected_target(i);
+        const struct vfs_node *node=vfs_lookup(selected_paths[i]);
+        const uint8_t *data;
+        uint64_t size;
+        if (!node || !node->immutable || node->size!=f->bytes || !vfs_read_all(node,&data,&size)) return false;
+        uint8_t digest[32];
+        char hash[65];
+        sha256_digest(data,size,digest);
+        vfs_release_data(node,data);
+        format_digest(digest,hash);
+        console_printf("air62-ssd-vfs: path=%s bytes=%u sha256=%s\n",selected_paths[i],size,hash);
+        if (size!=f->bytes) return false;
+        for (unsigned j=0;j<64;j++) if (hash[j]!=f->sha256[j]) return false;
+    }
+    return true;
 }

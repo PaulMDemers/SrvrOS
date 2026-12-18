@@ -8,6 +8,8 @@
 #include <srvros/air62_ext4.h>
 #include <srvros/ext4_inspect.h>
 #include <srvros/sha256.h>
+#include <srvros/fs_driver.h>
+#include <srvros/vfs_namespace.h>
 
 /* Decode the kernel formatter's 64-bit %u arguments for independent checks. */
 void console_printf(const char *fmt, ...) {
@@ -75,6 +77,70 @@ int main(int argc, char **argv) {
         .block_count=st.st_size/512, .read=block_read, .write=block_write, .flush=flush};
     assert(vfs_register_directory("/"));
     uint64_t baseline = live_bytes;
+    if (!strcmp(argv[2], "selected-index")) {
+        struct ext4_selection item={"/index/entry",accept,NULL};
+        d.write=NULL;
+        d.flush=NULL;
+        bool ok=ext4_mount_selected("/ssd",&d,&item,1);
+        assert(ok == !getenv("SRVROS_REFUSE_MAP"));
+        if (ok) {
+            const struct vfs_node *n=vfs_lookup("/ssd/index/entry");
+            const uint8_t *data;
+            uint64_t size;
+            assert(n && vfs_read_all(n,&data,&size) && size==7 && !memcmp(data,"indexed",7));
+            vfs_release_data(n,data);
+            assert(fs_unmount("/ssd"));
+        }
+        assert(vfs_count()==1 && !writes && !flushes && live_bytes==baseline && block_claim_available(&d,NULL));
+        close(fd);return 0;
+    }
+    if (!strcmp(argv[2], "selected")) {
+        struct ext4_selection items[]={{"/usr/local/bin/sample",accept,NULL},
+                                       {"/usr/local/bin/sparse",accept,NULL}};
+        const char *root="/ssd", *path="/ssd/usr/local/bin/sample";
+        assert(!ext4_mount_selected(root,&d,items,2));
+        d.write=NULL;
+        assert(!ext4_mount_selected(root,&d,items,2));
+        d.flush=NULL;
+        for (unsigned i=0;i<5;i++) {
+            items[1].path=(const char *[]) {"/usr/local/bin/link","/usr/local/bin/empty/more",
+                "/usr/local/bin/absent","/usr/local/bin/sample","/alias/local/bin/sparse"}[i];
+            assert(!ext4_mount_selected(root,&d,items,2));
+            assert(vfs_count()==1 && !vfs_lookup(root) && block_claim_available(&d,NULL));
+        }
+        items[1].path="/usr/local/bin/sparse";
+        assert(ext4_mount_selected(root,&d,items,2));
+        assert(!vfs_check_access(root,1000,1000,5) && !vfs_check_access(path,1000,1000,4));
+        assert(vfs_check_access(path,1000,1000,2)<0 && !ext4_selected_bytes(root));
+        assert(!ext4_mount_selected("/ssd/other",&d,items,2) && !block_claim_available(&d,NULL));
+        struct fs_info info;
+        assert(fs_statfs(path,&info) && !strcmp(info.filesystem,"ext4") && info.files==2 &&
+               !info.blocks_available && !fs_is_writable(root));
+        assert(vfs_lookup("/ssd/usr/local/bin") && !vfs_lookup("/ssd/usr/local/bin/empty"));
+        const struct vfs_node *n=vfs_lookup(path);
+        assert(n && n->immutable && !(n->metadata.mode&0222) && vfs_count()==7);
+        const uint8_t *data=NULL;
+        uint64_t size;
+        assert(vfs_read_all(n,&data,&size) && size>65536);
+        uint8_t hash[32];
+        sha256_digest(data,size,hash);
+        for (unsigned i=0;i<32;i++) printf("%02x",hash[i]);
+        putchar('\n');
+        vfs_release_data(n,data);
+        assert(!fs_write_file(path,hash,32) && !fs_create_directory("/ssd/new") &&
+               !fs_delete_file(path) && !fs_rename(path,"/ssd/other") && !vfs_update_file_size(path,0));
+        const struct fs_stream_ops *ops=fs_stream_for(path);
+        assert(ops);
+        int64_t token=ops->open_read("/ssd/usr/local/bin/sparse");
+        assert(token>0 && !fs_unmount(root));
+        uint8_t bytes[3];
+        assert(ops->pread(token,bytes,3,4095)==3 && bytes[0]=='A' && !bytes[1] && !bytes[2]);
+        assert(ext4_selected_bytes(root)==size+3);
+        assert(!ops->close(token) && fs_unmount(root) && !ext4_selected_bytes(root));
+        assert(!vfs_lookup(path) && !vfs_lookup(root) && !writes && !flushes && !io_depth &&
+               vfs_count()==1 && live_bytes==baseline && block_claim_available(&d,NULL));
+        close(fd);return 0;
+    }
     if (!strncmp(argv[2], "files-", 6)) {
         unsigned seen = 0;
         const char *names[] = {getenv("SRVROS_NAME"), getenv("SRVROS_SECOND")};
