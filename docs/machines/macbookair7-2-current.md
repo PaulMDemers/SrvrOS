@@ -700,13 +700,44 @@ in the unattended run above.
 
 ### Integration scope
 
-Bring `origin/main` at `63604478e` into the Air branch from baseline
-`4c6372139`. Reconcile build rules, display profiles, kernel startup,
-desktop dispatch, staging and Q35 checks. Retain SrvrApps `861e6ebfb`
-and SrvrUI `4c05fc09c` and consume SrvrPorts `a38f4d527` from main.
-Retest the matched tree. Hardware evidence above covers the previous
-builds. Internal Wi-Fi still requires one configured peer and the private
-STA object.
+The Air branch incorporated `main` at `63604478e` in `cb0d4b10f`.
+Staging rejects the Air7,1 and mixed radio options. The Air7,2 radio
+requires an exact board match from every supplied SMBIOS entry. The
+desktop suite also exposed a GCC warning in the shared getcwd syscall.
+Commit `14cf947d2` passes NULL for its unused input path.
+
+Tested `14cf947d2` with SrvrApps `861e6ebfb`, SrvrUI `4c05fc09c`
+and SrvrPorts `a38f4d527`. All 388 boot tests and 487 Broadcom cases
+passed, including sanitizer and Zig runs of the Broadcom cases. The
+desktop suite, process tests and both exact Q35 boot paths passed.
+
+Release `277e9ae843a6e778`, session `session-000662de965f7184-00`,
+passed the unattended Home test on the 2017 Air. All three connections
+received a probe reply in eight polls and a DHCP lease on the first
+attempt. Recovery from a silent probe still has host coverage only.
+
+| Connect | Surveys | Total | Presented frames | Average fps | Longest interval |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 6.75 s | 7.24 s | 432 | 59.1 | 73.6 ms |
+| Idle lease | 6.67 s | 7.12 s | 424 | 58.9 | 73.5 ms |
+| Final | 6.74 s | 7.24 s | 431 | 59.1 | 73.5 ms |
+
+Each connection had two frame intervals over 50 ms. The longest
+overlapped radio startup. These measurements cover the moving indicator.
+The manual smoothness report above belongs to the earlier build.
+
+The gateway answered 1040 of 1042 requests. Seven HTTP transfers before
+disconnect and one after reconnect returned 200. All eight 4096-byte
+files matched on USB remount. The middle connection stayed idle for
+2.01 s. The three leases retired 19224, 1028 and 918 DMA mappings.
+Home exited while connected, stopped the worker, cleared the address,
+retired the provider and restored the display after 1419 frames.
+The verifier confirmed four pool scrubs, removal of the automatic input,
+all 14 saved hashes and the recovery image. Ubuntu brought the internal
+wireless interface back up with wl.
+
+Acceptance covers the opt-in image and one configured WPA2 peer on
+this Air. The generic image does not include the private STA object.
 
 ## USB hot-plug and removable media
 
