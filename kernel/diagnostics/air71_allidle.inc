@@ -184,6 +184,8 @@ static bool allidle_round(unsigned seq,unsigned peer,unsigned *delivered) {
 #endif
 #ifdef SRVROS_AIR71_C7S
 #include "air71_latency.inc"
+static unsigned failed_round;
+static uint64_t release_tsc[AP_PROBE_ROUNDS];
 #endif
 static bool allidle_waits(unsigned peer,unsigned *delivered) {
     coord_config=admission.vm?0:read64(0xe2);
@@ -196,7 +198,12 @@ static bool allidle_waits(unsigned peer,unsigned *delivered) {
 #ifdef SRVROS_AIR71_C7S
         if(seq==1 && !latency_snapshot()){ok=false;break;}
 #endif
-        if(!rc6_round(seq,peer,delivered)) {ok=false;break;}
+        if(!rc6_round(seq,peer,delivered)) {
+#ifdef SRVROS_AIR71_C7S
+            failed_round=seq;
+#endif
+            ok=false;break;
+        }
 #ifdef SRVROS_AIR71_C7S
         if((seq==8 || seq==24 || seq==32) && !latency_snapshot()){ok=false;break;}
 #endif

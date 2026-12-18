@@ -325,11 +325,6 @@ def _rc6_cadence(rows, bursts):
 
 def air71_latency_result(lines, rows):
     """Four boundary samples, outside both MWAIT and trailing GPU reads."""
-    from hardware_platform import latency_decode
-    from hardware_package import irtl_decode
-    devices = (24, 216, 224, 225, 226, 228, 229, 512, 768, 1024, 1280,
-               1536, 1560, 1568, 1576, 1584, 1792)
-    limits = {512, 768, 1024, 1280, 1792}
     records = [line for line in lines if line.startswith("ap-latency:")]
     if (len(rows) != 32 or len(records) != 21 or
             records[0] != "ap-latency: v=1 points=4 fault=0"):
@@ -337,44 +332,140 @@ def air71_latency_result(lines, rows):
     points = []
     for index, n in enumerate((0, 8, 24, 32)):
         pos = 1 + index * 5
-        match = re.fullmatch(rf"ap-latency: after={n} us=([0-9]{{1,6}}),([0-9]{{1,6}}) irtl=([0-9]{{1,5}})", records[pos])
-        if not match:
+        point = _latency_point(records[pos:pos+5], n)
+        if not point:
             return None
-        start, end, irtl = map(int, match.groups())
-        if not (0 <= end-start <= 5000 and end < 800000 and irtl_decode(irtl)):
-            return None
+        start, end = point["us"]
         if n:
             prior = rows[n-1]["rc6"]
             if start < prior["us"][3] + prior["burst"][-1][0]:
                 return None
         if n < 32 and end > rows[n]["rc6"]["us"][0]:
             return None
-        samples = []
-        for j, line in enumerate(records[pos+1:pos+5]):
-            chunk = devices[j*5:j*5+5]
-            fields = line.split()
-            if len(fields) != len(chunk)+1 or fields[0] != "ap-latency:":
-                return None
-            for bdf, field in zip(chunk, fields[1:]):
-                match = re.fullmatch(rf"{bdf},([0-9]{{1,3}}),([0-9]{{1,10}})", field)
-                if not match:
-                    return None
-                flags, raw = map(int, match.groups())
-                link = bdf >= 224
-                if flags > (511 if link else 63 if bdf == 24 else 31) or raw >= 2**32:
-                    return None
-                sample = dict(bdf=bdf, power_state=flags & 3, bus_master=bool(flags & 4),
-                              pme_enabled=bool(flags & 8), pme_status=bool(flags & 16),
-                              pending=bool(flags & 32) if bdf != 216 else None,
-                              aspm=(flags >> 6) & 3 if link else None,
-                              ltr_enabled=bool(flags & 256) if link else None)
-                if bdf in limits:
-                    snoop, other = latency_decode(raw & 65535), latency_decode(raw >> 16)
-                    if None in (snoop, other):
-                        return None
-                    sample.update(max_snoop_ns=snoop, max_nosnoop_ns=other, raw=raw)
-                elif raw:
-                    return None
-                samples.append(sample)
-        points.append(dict(after=n, us=[start, end], irtl=irtl_decode(irtl), devices=samples))
+        points.append(point)
     return dict(points=points, outstanding_ltr="unknown")
+
+
+def _latency_point(records, n, prefix="ap-latency:"):
+    from hardware_platform import latency_decode
+    from hardware_package import irtl_decode
+    devices = (24, 216, 224, 225, 226, 228, 229, 512, 768, 1024, 1280,
+               1536, 1560, 1568, 1576, 1584, 1792)
+    limits = {512, 768, 1024, 1280, 1792}
+    if len(records) != 5:
+        return None
+    match = re.fullmatch(rf"{prefix} after={n} us=([0-9]{{1,10}}),([0-9]{{1,10}}) irtl=([0-9]{{1,5}})", records[0])
+    if not match:
+        return None
+    start, end, irtl = map(int, match.groups())
+    if not (0 <= end-start <= 5000 and (prefix == "ap-post:" or end < 800000) and irtl_decode(irtl)):
+        return None
+    samples = []
+    for j, line in enumerate(records[1:]):
+        chunk = devices[j*5:j*5+5]
+        fields = line.split()
+        if len(fields) != len(chunk)+1 or fields[0] != prefix:
+            return None
+        for bdf, field in zip(chunk, fields[1:]):
+            match = re.fullmatch(rf"{bdf},([0-9]{{1,3}}),([0-9]{{1,10}})", field)
+            if not match:
+                return None
+            flags, raw = map(int, match.groups())
+            link = bdf >= 224
+            if flags > (511 if link else 63 if bdf == 24 else 31) or raw >= 2**32:
+                return None
+            sample = dict(bdf=bdf, power_state=flags & 3, bus_master=bool(flags & 4),
+                          pme_enabled=bool(flags & 8), pme_status=bool(flags & 16),
+                          pending=bool(flags & 32) if bdf != 216 else None,
+                          aspm=(flags >> 6) & 3 if link else None,
+                          ltr_enabled=bool(flags & 256) if link else None)
+            if bdf in limits:
+                snoop, other = latency_decode(raw & 65535), latency_decode(raw >> 16)
+                if None in (snoop, other):
+                    return None
+                sample.update(max_snoop_ns=snoop, max_nosnoop_ns=other, raw=raw)
+            elif raw:
+                return None
+            samples.append(sample)
+    return dict(after=n, us=[start, end], irtl=irtl_decode(irtl), devices=samples)
+
+
+def air71_wake_trace(lines):
+    """Preserve refused-round evidence separately from acceptance."""
+    def tagged(prefix):
+        return [line for line in lines if line.startswith(prefix)]
+
+    heads = tagged("ap-wake:")
+    peers = tagged("ap-peer:")
+    post = tagged("ap-post:")
+    if len(heads) != 1:
+        return None
+    match = re.fullmatch(r"ap-wake: v=1 failed=([0-9]{1,2}) fault=([0-9]{1,2}) "
+                         r"release=([0-9]{1,20}) safe=([01]) scanned=([01]) device=([0-9]{1,5})", heads[0])
+    if not match:
+        return None
+    n, fault, release, safe, scanned, device = map(int, match.groups())
+    if n > 32 or fault > 10 or release >= 2**64:
+        return None
+    if not n:
+        return None if peers or post or safe or scanned or release or fault else dict(failed=0, device=device)
+    rtc = tagged("ap-rtc:")
+    idle = tagged("ap-idle:")
+    # An RC6 read can fail before opening the CPU bracket.
+    attempted = len(idle) == n
+    if (len(peers) != 3 or len(rtc) != 1 or not rtc[0].endswith(f" fault={fault}") or
+            " restored=1 " not in rtc[0] or len(idle) not in (n-1, n) or
+            (not attempted and (release or fault)) or
+            len(post) != 5*scanned or scanned and (not safe or device)):
+        return None
+    end_us = 0
+    if idle:
+        timing = re.match(rf"ap-idle: n={len(idle)} age=([0-9]{{1,6}}) us=([0-9]{{1,10}}) ", idle[-1])
+        if not timing:
+            return None
+        end_us = sum(map(int, timing.groups()))
+    result = dict(failed=n, attempted=attempted, fault=fault, release_tsc=release, peers=[], rollback_verified=bool(safe),
+                  scan_fault=device, post=None, outstanding_ltr="unknown")
+    ids = set()
+    for line in peers:
+        keys = "id armed done early ack cmd start end c3 c6 c7".split()
+        match = re.fullmatch("ap-peer: " + " ".join(key + r"=([0-9]{1,20})" for key in keys), line)
+        if not match:
+            return None
+        row = dict(zip(keys, map(int, match.groups())))
+        cpu, armed, done, early, ack, cmd, start, end, c3, c6, c7 = row.values()
+        if (max(row.values()) >= 2**64 or cpu not in (1, 2, 3) or cpu in ids or
+                not n-1 <= done <= armed <= len(idle) or early not in (0, n) or
+                ack not in (32 if n == 1 else 511+n, 512+n)):
+            return None
+        ids.add(cpu)
+        if done == n:
+            if (not 0 < start < end or c3+c6+c7 > end-start or
+                    cmd not in (256+n, 512+n, 2**64-1) or early and cmd != 256+n):
+                return None
+            row.update(ticks=end-start, saw_arm=cmd == 256+n)
+        elif early or cmd or start or end or c3 or c6 or c7 or ack == 512+n:
+            return None
+        result["peers"].append(row)
+    if safe:
+        rollback = "air71-vcs1: original=64 applied=10 persisted=10 restored=64 stores=2 leases=3 wake_writes=9 complete=0"
+        if (set(tagged("air71-vcs1:")) != {rollback} or
+                tagged("ap-owner: completed=") != ["ap-owner: completed=yes retired=yes memory=retained policy_writes=0"] or
+                len(tagged("ap-timer:")) != 1 or not tagged("ap-timer:")[0].endswith(" restored=1 pass=0")):
+            return None
+    before = tagged("ap-latency:")
+    boundaries = [i for i in (0, 8, 24) if i < n]
+    if (len(before) != 1+5*len(boundaries) or
+            before[0] != f"ap-latency: v=1 points={len(boundaries)} fault=0"):
+        return None
+    points = [_latency_point(before[1+i*5:6+i*5], b) for i, b in enumerate(boundaries)]
+    if not all(points):
+        return None
+    result["before"] = points
+    if scanned:
+        point = _latency_point(post, n, "ap-post:")
+        if not point or point["us"][0] < max(points[-1]["us"][1], end_us):
+            return None
+        result["post"] = point
+        result["changed_bdfs"] = [x["bdf"] for x, y in zip(points[-1]["devices"], point["devices"]) if x != y]
+    return result

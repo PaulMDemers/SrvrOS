@@ -71,31 +71,35 @@ static bool latency_device(struct latency_point *point,unsigned i) {
     return true;
 }
 
-static bool latency_snapshot(void) {
-    if(admission.vm || latency_count>=4 || pci_device_count()!=26)return false;
-    struct latency_point *p=&latency[latency_count];
+static bool latency_scan(struct latency_point *p,bool post) {
+    if(admission.vm || pci_device_count()!=26)return false;
     p->start=timer_monotonic_us()-backstop.last;
     p->irtl=read64(0x60a);
     for(unsigned i=0;i<LATENCY_COUNT;i++) {
         if(!latency_device(p,i)){latency_fault=targets[i].bdf;return false;}
     }
     p->end=timer_monotonic_us()-backstop.last;
-    if(p->end>=800000 || p->end-p->start>5000)return false;
+    return (post || p->end<800000) && p->end>=p->start && p->end-p->start<=5000;
+}
+
+static bool latency_snapshot(void) {
+    if(latency_count>=4 || !latency_scan(&latency[latency_count],false))return false;
     latency_count++;
     return true;
 }
 
+static void latency_print(const char *prefix,const struct latency_point *p,unsigned after) {
+    console_printf("%s after=%u us=%u,%u irtl=%u\n",prefix,(uint64_t)after,p->start,p->end,p->irtl);
+    for(unsigned i=0;i<LATENCY_COUNT;i++) {
+        if(i%5==0)console_write(prefix);
+        console_printf(" %u,%u,%u",(uint64_t)targets[i].bdf,
+                       (uint64_t)p->flags[i],(uint64_t)p->limits[i]);
+        if(i%5==4 || i+1==LATENCY_COUNT)console_write("\n");
+    }
+}
+
 static void latency_report(void) {
     console_printf("ap-latency: v=1 points=%u fault=%u\n",(uint64_t)latency_count,(uint64_t)latency_fault);
-    for(unsigned n=0;n<latency_count;n++) {
-        const struct latency_point *p=&latency[n];
-        console_printf("ap-latency: after=%u us=%u,%u irtl=%u\n",
-                       (uint64_t)(n==0?0:n==1?8:n==2?24:32),p->start,p->end,p->irtl);
-        for(unsigned i=0;i<LATENCY_COUNT;i++) {
-            if(i%5==0)console_write("ap-latency:");
-            console_printf(" %u,%u,%u",(uint64_t)targets[i].bdf,
-                           (uint64_t)p->flags[i],(uint64_t)p->limits[i]);
-            if(i%5==4 || i+1==LATENCY_COUNT)console_write("\n");
-        }
-    }
+    for(unsigned n=0;n<latency_count;n++)
+        latency_print("ap-latency:",&latency[n],n==0?0:n==1?8:n==2?24:32);
 }

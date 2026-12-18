@@ -552,7 +552,7 @@ def air71_motion_result(startup, final, copies, *, banner=False):
     return dict(positions=batches-1, checked=batches, max_line=line, max_us=elapsed, restored=True)
 
 
-def air71_efi_result(data, release, profile, trace, *, latency=False, cadence=False, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
+def air71_efi_result(data, release, profile, trace, *, wake_trace=False, latency=False, cadence=False, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
     """Join the original EFI trace to the two kernel handoff reports."""
     command = boot.limine_config(release, profile).split("cmdline: ")[1].splitlines()[0]
     startup = data["boot.log"].decode(errors="replace").splitlines()
@@ -614,6 +614,15 @@ def air71_efi_result(data, release, profile, trace, *, latency=False, cadence=Fa
         require(wake or writes == "0", "Unexpected observer wake")
         result = dict(stop=stop, imported=status, transport=via, display=display,
                       observation_complete=False, scanout_ownership=False, physical_tearfree=False)
+        if wake_trace or any(line.startswith("ap-wake:") for line in final):
+            from hardware_ap_owner import air71_wake_trace
+            require(profile.startswith(boot.AIR_VCS1_C7S), "Wrong wake trace profile")
+            def evidence(log):
+                return [line for line in log if line.startswith(("ap-", "air71-vcs1:"))]
+            require(evidence(startup) == evidence(final), "Conflicting wake traces")
+            result["wake_trace"] = air71_wake_trace(final)
+            require(result["wake_trace"] and not (result["wake_trace"]["failed"] and stop == "after-wake"),
+                    "Invalid wake trace or unexpected successful handoff")
         if stop != ("before-reset" if ring else "after-wake" if wake else "before-wake"):
             return result
         if wake:
@@ -787,6 +796,7 @@ def collect(run_dir, archive):
             require("efi_trace" in report, report.get("efi_trace_error", "Missing EFI trace"))
             report["intel_display"] = air71_efi_result(
                 data, release, run["profile"], report["efi_trace"],
+                wake_trace="ap-wake:" in run.get("expected_receipts", []),
                 latency="ap-latency:" in run.get("expected_receipts", []),
                 cadence="ap-cadence:" in run.get("expected_receipts", []),
                 traffic="air71-traffic:" in run.get("expected_receipts", []),

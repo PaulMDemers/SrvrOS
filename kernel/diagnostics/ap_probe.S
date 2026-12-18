@@ -207,6 +207,10 @@ ap_probe_entry:
 #endif
     xor %ecx, %ecx
     mwait
+#ifdef SRVROS_AIR71_C7S
+    /* r14 is free until the next command. Preserve both depth counters. */
+    mov 0(%r12), %r14
+#endif
 #ifdef SRVROS_AIR71_C3
     /* Observe the mailbox before counter reads. Keep the original later
      * check for the protocol decision. Neither read changes the command. */
@@ -234,6 +238,11 @@ ap_probe_entry:
     mov %r9, 248(%r12)
     mov %r8, 256(%r12)
     mov %rsi, 264(%r12)
+#endif
+#ifdef SRVROS_AIR71_C7S
+    mov %r14, 272(%r12)
+    mov %r9, 280(%r12)
+    mov %r8, 288(%r12)
 #endif
     sub %r9, %r8
     sub %r10, %r11
@@ -295,6 +304,10 @@ ap_probe_entry:
     movq $2, 80(%r12)
     jmp .fault_park
 .retire:
+#ifdef SRVROS_AIR71_C7S
+    mov 64(%r12), %rax
+    mov %rax, 296(%r12)
+#endif
     movq $-1, 64(%r12)
     movq $2, 72(%r12)
 .halt:

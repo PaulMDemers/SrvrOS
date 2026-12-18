@@ -5004,3 +5004,24 @@ From 73b381965 on PR #640, reviewed main 725cb8c14. Retain ports
 C7s AP mailbox and failure collector. Capture a follow-up device scan
 only after verified graphics, timer and processor handback. Preserve
 the existing boot recipe, rejection criteria and device policy.
+
+The C7s build samples each AP's command as the first instruction after
+MWAIT. The existing later comparison still decides early return. Save
+the AP's TSC bracket, the BSP timestamp preceding release stores and
+the last acknowledgement before STOP retirement. Compare the command
+with 256+n (arm), 512+n (resume) and the stop sentinel. Do not infer
+a hardware wake source from timing alone. Print counters only for a
+matching done sequence. Preserve armed and done even on cancellation.
+
+Require the new `ap-wake:` receipt for this run. For a failed RC6/CPU
+round, keep three `ap-peer:` rows and, after verified timer restoration,
+AP retirement, graphics handback and VCS1 rollback, an `ap-post:`
+snapshot. Compare the 17 devices with the last phase boundary. The
+post scan includes cleanup effects and cannot identify transient LTR
+requests. Never count a refusal as a complete comparison.
+
+485 focused tests passed. A host replay of the prior refusal with
+synthetic peer data and saved Ubuntu PCI configuration exercised
+post-scan decoding, withheld graphics return and missing rollback.
+The existing VCS1 adapter passed interrupted waits and cleanup tests.
+Native checks use the same AC, USB, open lid and automatic Ubuntu return.

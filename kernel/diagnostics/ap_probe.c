@@ -29,6 +29,7 @@ struct slot {
     uint64_t c6_delta, hint;
 #ifdef SRVROS_AIR71_C7S
     uint64_t c7_delta;
+    uint64_t wake_command,wait_start,wait_end,last_ack;
 #endif
 #endif
 #ifdef SRVROS_AIR71_C3
@@ -48,7 +49,9 @@ _Static_assert(sizeof(struct tss)==104,"x86 TSS layout");
 #ifdef SRVROS_AIR71_DEPTH
 _Static_assert(offsetof(struct slot,c6_delta)==248 && offsetof(struct slot,hint)==256,"depth assembly layout");
 #ifdef SRVROS_AIR71_C7S
-_Static_assert(offsetof(struct slot,c7_delta)==264,"C7 assembly layout");
+_Static_assert(offsetof(struct slot,c7_delta)==264 && offsetof(struct slot,wake_command)==272 &&
+               offsetof(struct slot,wait_start)==280 && offsetof(struct slot,wait_end)==288 &&
+               offsetof(struct slot,last_ack)==296,"C7 assembly layout");
 #endif
 static unsigned depth_hint(unsigned seq) {
     if(seq<9 || seq>24)return 0x10;
@@ -522,6 +525,9 @@ bool ap_c3_finish(uint64_t seq,uint64_t start,uint64_t tsc,uint64_t core,uint64_
 #ifdef SRVROS_AIR71_C3
     trace_release(true);
 #endif
+#ifdef SRVROS_AIR71_C7S
+    if(seq && seq<=AP_PROBE_ROUNDS)release_tsc[seq-1]=air_mwait_tsc();
+#endif
     for(unsigned i=0;i<count;i++)put(&slots[i].command,512+seq);
 #ifdef SRVROS_AIR71_C3
     trace_released();
@@ -628,6 +634,32 @@ bool ap_c3_stop(void) {
 #endif
 
 #ifdef SRVROS_AIR71_AP_TIMER
+#ifdef SRVROS_AIR71_C7S
+/* Called only after timer restoration and confirmed retirement. The post
+ * scan observes handback state, never the instant of the wake itself. */
+static void wake_report(void) {
+    extern bool intel_early_clients_ready(void);
+    extern bool intel_vcs1_rolled_back(void);
+    struct latency_point post={0};
+    bool safe=failed_round && !admission.vm && count==3 && latency_count &&
+              intel_early_clients_ready() && intel_vcs1_rolled_back();
+    bool scanned=safe && latency_scan(&post,true);
+    console_printf("ap-wake: v=1 failed=%u fault=%u release=%u safe=%u scanned=%u device=%u\n",
+        (uint64_t)failed_round,(uint64_t)coord_fault,failed_round?release_tsc[failed_round-1]:0,
+        (uint64_t)safe,(uint64_t)scanned,(uint64_t)latency_fault);
+    if(!failed_round)return;
+    for(unsigned i=0;i<count;i++) {
+        struct slot *s=&slots[i];
+        /* A canceled peer can still contain the previous round's data. */
+        bool valid=s->done==failed_round;
+        console_printf("ap-peer: id=%u armed=%u done=%u early=%u ack=%u cmd=%u start=%u end=%u c3=%u c6=%u c7=%u\n",
+            (uint64_t)info[i]->lapic_id,s->armed,s->done,s->early,s->last_ack,
+            valid?s->wake_command:0,valid?s->wait_start:0,valid?s->wait_end:0,
+            valid?s->c3_delta:0,valid?s->c6_delta:0,valid?s->c7_delta:0);
+    }
+    if(scanned)latency_print("ap-post:",&post,failed_round);
+}
+#endif
 bool air_timer_early(const char *line,bool *passed) {
     bool owned=ap_probe_run(line);
     *passed=owned && timer_pass;
@@ -637,6 +669,9 @@ bool air_timer_early(const char *line,bool *passed) {
         if(admission.vm && slots[i].inject)continue;
         if(get(&slots[i].state)!=2 || get(&slots[i].ack)!=AP_PROBE_STOP || get(&slots[i].fault))return false;
     }
+#ifdef SRVROS_AIR71_C7S
+    wake_report();
+#endif
     return true;
 }
 #endif
