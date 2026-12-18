@@ -818,7 +818,22 @@ void scheduler_io_handoff(void) {
     irq_restore(flags);
 }
 
+#ifdef SRVROS_PRO121_JITTER
+/* Relative return-site fingerprint only. The host checks all direct call
+ * instructions in the pinned ELF for collisions and unsupported jumps. */
+static unsigned io_site(void *return_pc) {
+    uint32_t x=(uint32_t)((uintptr_t)return_pc-(uintptr_t)scheduler_io_yield);
+    x^=x>>16;
+    return 1+((x*2654435761u)>>12);
+}
+static bool observed_io_yield(unsigned tag);
+__attribute__((noinline)) bool scheduler_io_yield(void) {
+    return observed_io_yield(io_site(__builtin_return_address(0)));
+}
+static bool observed_io_yield(unsigned tag) {
+#else
 bool scheduler_io_yield(void) {
+#endif
     if (io_depth == 0 || io_owner != current_thread ||
         vmm_current_address_space() != thread_address_space(thread_at(current_thread))) return false;
     io_service_at=timer_monotonic_us();
@@ -826,13 +841,13 @@ bool scheduler_io_yield(void) {
      * Service IRQs even when there is no other eligible runnable thread. */
 #ifndef SRVROS_SCHEDULER_HOST_TEST
 #ifdef SRVROS_PRO121_JITTER
-    unsigned graphics=window_yield();
+    unsigned graphics=window_yield(tag);
 #endif
     __asm__ volatile ("sti; nop" : : : "memory");
     scheduler_yield();
     __asm__ volatile ("cli" : : : "memory");
 #ifdef SRVROS_PRO121_JITTER
-    window_event(WIN_RESUME);
+    window_resume(tag);
     window_begin(graphics);
 #endif
 #endif
@@ -869,12 +884,19 @@ bool scheduler_io_wait_timeout(struct scheduler_wait_queue *queue,
 
 /* Per-owner budget spans commands: a sequence of individually fast transfers
  * must not avoid service windows by restarting a timer on every transfer. */
+#ifdef SRVROS_PRO121_JITTER
+__attribute__((noinline))
+#endif
 void scheduler_io_checkpoint(void) {
 #ifdef SRVROS_PRO121_JITTER
     window_checkpoint();
 #endif
     if(io_depth && io_owner==current_thread && timer_monotonic_us()-io_service_at>=4000)
+#ifdef SRVROS_PRO121_JITTER
+        (void)observed_io_yield(io_site(__builtin_return_address(0)));
+#else
         (void)scheduler_io_yield();
+#endif
 }
 
 static bool has_ready_thread_except(uint64_t skipped_index) {

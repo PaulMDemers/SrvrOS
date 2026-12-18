@@ -5,6 +5,7 @@ import unittest
 
 from pro121_tick_edges import correlate
 from pro121_windows import observe
+import pro121_callers as callers
 from pro121_tick import audit, decode
 from test_pro121_timer import example
 
@@ -65,6 +66,35 @@ class TickTest(unittest.TestCase):
                     row.rsplit(' ', 2)[0]+' 0 0', row.rsplit(' ', 1)[0]+' 1'):
             with self.assertRaises(ValueError):
                 observe(text.replace(row, bad))
+
+    def test_callers(self):
+        text = self.workload()
+        sites = {123: dict(function='test', route='scheduler_io_yield')}
+        report = callers.decode(text, sites)
+        self.assertEqual(report['longest'][0]['io_yield'], sites[123])
+        self.assertEqual(len(report['simulation']), 7)
+        self.assertTrue(callers.scenarios(report))
+        for bad in (text.replace('pro121-site: 123', 'pro121-site: 456'),
+                    text.replace('pro121-budget: v=1 valid=1', 'pro121-budget: v=1 valid=0'),
+                    text.replace('pro121-caller: 100 123', 'pro121-caller: 100 0'),
+                    text.replace('pro121-sim: 250 ', 'pro121-sim: 125 ')):
+            with self.assertRaises(ValueError):
+                callers.decode(bad, sites)
+
+    def test_tail_branch(self):
+        lines = ['100 <scheduler_io_yield>:', '110 <command>:',
+                 '110: e8 00 00 00 00 call 150 <timed_checkpoint>',
+                 '120: e8 00 00 00 00 call 100 <scheduler_io_yield>',
+                 '150 <timed_checkpoint>:',
+                 '157: 0f 84 00 00 00 00 je 180 <scheduler_io_checkpoint>',
+                 '161: e8 00 00 00 00 call 180 <scheduler_io_checkpoint>']
+        sites = callers.map_sites(lines)
+        self.assertEqual(sites[callers.fingerprint(0x115, 0x100)]['function'],
+                         'command via timed_checkpoint')
+        for bad in (lines+[lines[-1]], lines[:2]+lines[3:],
+                    lines+['170 <other>:', lines[5]]):
+            with self.assertRaises(ValueError):
+                callers.map_sites(bad)
 
     def test_report(self):
         text = self.workload()

@@ -3903,3 +3903,30 @@ sequence. Its return can occur later if the scheduler switches threads.
 These timestamps do not prove continuous masking, hardware wake latency or
 causation. Review coverage and discarded pieces before interpreting gaps.
 The physical follow-up is pending. No live scheduling or device grants change.
+
+The physical window run (78ba04c54ae9e4f7) observed a 1,806.85 us surface
+copy piece spanning the nominal tick. It ended 4.28 us before IRQ0 entry.
+Seven other entries followed the I/O yield marker by 0.34 to 0.48 us.
+The window log omitted caller identity and individual checkpoint times.
+
+### I/O yield attribution and graphics budget simulation
+
+Use `python3 tools/pro121_callers.py --scenarios --release 78ba04c54ae9e4f7 SESSION_DIRECTORY`
+to vary synthetic checkpoint spacing over previously observed overlaps.
+For the new automatic image, omit `--scenarios` and pass its release and
+collected session. Keep the verified staged ELF available for objdump.
+The parser checks relative return-site fingerprints, rejects collisions and
+unrecognized jumps, and resolves the USB storage checkpoint tail branch.
+Tags identify the compiled caller, not a particular disk, transfer or cause.
+The last yield and resume in an interval can belong to different calls.
+
+After capture the kernel replays up to 4,096 observed checkpoints across
+256 graphics pieces in RAM. Overflow, discarded pieces or incomplete caller
+counts invalidate the report. Each piece starts with a fresh simulated
+budget. Cuts occur at the first recorded checkpoint at or beyond the limit.
+The model retains existing piece boundaries, excludes yield and rescheduling
+cost, and holds the nominal tick fixed at previous entry plus 10 ms. This
+estimates uninterrupted work and time to the next opportunity. It does not
+predict actual dispatch latency. Real I/O budgets can span multiple commands.
+The 4 ms native checkpoint policy, USB timing and device permissions remain
+unchanged. Physical caller attribution awaits a new run.

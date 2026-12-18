@@ -12,5 +12,6 @@ void window_begin(unsigned kind);
 void window_end(void);
 void window_event(unsigned event);
 void window_checkpoint(void);
-unsigned window_yield(void);
+unsigned window_yield(unsigned tag);
+void window_resume(unsigned tag);
 #endif

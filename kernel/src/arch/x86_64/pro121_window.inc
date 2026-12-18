@@ -2,7 +2,7 @@
  * Event timestamps belong to the interval ending at the next IRQ0. */
 struct window_row {
     uint64_t last[WIN_EVENTS], end, width;
-    unsigned kind, pieces, checkpoints, switches, from_halt;
+    unsigned kind, pieces, checkpoints, switches, from_halt, caller, resume;
 };
 static struct {
     struct window_row pending, rows[TICK_CAP];
@@ -10,6 +10,7 @@ static struct {
     unsigned active;
     bool armed;
 } windows;
+#include "pro121_budget.inc"
 
 static void window_event_at(unsigned event,uint64_t now) {
     windows.totals[event]++;
@@ -28,6 +29,7 @@ static void window_dispatch(uint64_t vector) {
 void window_begin(unsigned kind) {
     if(!kind || !jitter_enabled() || !jitter_masked())return;
     if(windows.active) {windows.dropped++;windows.active=0;return;}
+    budget.first=budget.used;
     windows.active=kind;
     windows.epoch=jitter.epoch;
     windows.start=tick_stamp();
@@ -41,6 +43,7 @@ static unsigned window_finish_at(uint64_t now) {
         return kind;
     }
     struct window_row *p=&windows.pending;
+    budget_finish(kind,windows.start,now);
     windows.pieces++;
     p->pieces++;
     if(now-windows.start>p->width) {
@@ -55,12 +58,20 @@ void window_end(void) {
 }
 void window_checkpoint(void) {
     if(windows.active && jitter_enabled() && jitter_masked()) {
+        budget_point(tick_stamp());
         windows.pending.checkpoints++;
         windows.checkpoints++;
     }
 }
-unsigned window_yield(void) {
+void window_resume(unsigned tag) {
+    if(!jitter_enabled() || !jitter_masked())return;
+    windows.pending.resume=tag;
+    window_event_at(WIN_RESUME,tick_stamp());
+}
+unsigned window_yield(unsigned tag) {
     if(!jitter_enabled() || !jitter_masked())return 0;
+    record_caller(tag);
+    windows.pending.caller=tag;
     uint64_t now=tick_stamp();
     window_event_at(WIN_YIELD,now);
     return window_finish_at(now);
@@ -70,6 +81,7 @@ static void window_save(unsigned n) {
     windows.pending=(struct window_row){0};
 }
 static void window_summary(void) {
+    budget_report();
     const uint64_t *t=windows.totals;
     console_printf("pro121-windows: v=1 %u %u %u %u %u %u %u %u %u %u\n",
         windows.pieces,windows.dropped,windows.checkpoints,t[WIN_YIELD],t[WIN_RESUME],
@@ -78,6 +90,7 @@ static void window_summary(void) {
 static void window_report(unsigned i) {
     const struct window_row *p=&windows.rows[i];
     const uint64_t *v=p->last;
+    console_printf("pro121-caller: %u %u %u\n",(uint64_t)i,(uint64_t)p->caller,(uint64_t)p->resume);
     console_printf("pro121-window: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",
         (uint64_t)i,(uint64_t)p->kind,p->end,p->width,(uint64_t)p->pieces,
         (uint64_t)p->checkpoints,(uint64_t)p->switches,(uint64_t)p->from_halt,

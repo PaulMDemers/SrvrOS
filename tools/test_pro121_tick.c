@@ -35,6 +35,10 @@ int main(void) {
         if(n==100) {
             windows.active=WIN_COPY;
             windows.start=entry-30000;
+            budget_point(entry-10000);
+            windows.checkpoints=windows.pending.checkpoints=1;
+            record_caller(123);
+            windows.pending.caller=windows.pending.resume=123;
             assert(window_finish_at(entry-1000)==WIN_COPY);
             window_event_at(WIN_YIELD,entry-1000);
             window_event_at(WIN_RESUME,entry-500);
@@ -66,6 +70,18 @@ int main(void) {
     window_dispatch(33);
     window_dispatch(32);
     assert(!windows.pending.from_halt);
+    memset(&budget,0,sizeof budget);
+    for(unsigned j=1;j<=18;j++)budget_point(10001+j*100);
+    budget_finish(WIN_COPY,10001,11808);
+    budget.pieces[0].previous=52;
+    struct budget_result original=budget_simulate(4000,10000);
+    assert(!original.cuts && original.peak==1807 && original.delay==1756);
+    struct budget_result shorter=budget_simulate(250,10000);
+    assert(shorter.cuts==6 && shorter.copy_peak==300 && shorter.delay==249);
+    assert(!budget.invalid);
+    budget.used=BUDGET_POINTS;
+    budget_point(50000);
+    assert(budget.invalid);
     ticks+=2;
     tick_record(50000000000ULL,50000000001ULL);
     assert(tick_audit.invalid);
