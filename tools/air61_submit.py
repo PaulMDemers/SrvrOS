@@ -1,11 +1,11 @@
 """Join slow Home drag submissions and Haswell phases by fenced request number."""
+import argparse
 import json
 from pathlib import Path
 import re
-import sys
 
 
-def analyze(text):
+def analyze(text, *, allow_phase_prefix=False):
     def require(ok, why):
         if not ok:
             raise ValueError(why)
@@ -37,8 +37,9 @@ def analyze(text):
         count = app["requests"]
         require(one("hsw-desktop")["frames"] == count and
                 one("hsw-session")["latches"] == count + 1, "unmatched frame totals")
-        require(driver["v"] == 1 and not (app["dropped"] or driver["dropped"] or
-                driver["invalid"]), "incomplete or invalid trace")
+        dropped = driver["dropped"]
+        require(driver["v"] == 1 and not app["dropped"] and not driver["invalid"]
+                and (not dropped or allow_phase_prefix), "incomplete or invalid trace")
         ranges = [fields(line) for line in lines("desktop-drag-range")]
         require(len(ranges) == app["ranges"], "missing drag ranges")
         last = 0
@@ -48,7 +49,12 @@ def analyze(text):
             last = r["last"]
 
         phases = dict(records("hsw-phase", 7, count))
-        require(len(phases) == driver["over_20ms"], "missing phase records")
+        require(len(phases) + dropped == driver["over_20ms"] <= count,
+                "missing phase records")
+        # The driver retains the first N slow calls. Only that prefix can
+        # distinguish a short backend call from an unrecorded slow one.
+        through = max(phases, default=0) if dropped else count
+        require(dropped <= count - through, "impossible phase suffix")
         for start, *spans in phases.values():
             require(start and sum(spans) > 20000, "invalid backend timing")
         stalls = []
@@ -68,7 +74,8 @@ def analyze(text):
                           before_submit_us=submit-prev, submit_us=end-submit,
                           outside_trace_us=end-submit-elapsed, ready_us=ready,
                           blocked_us=blocked, dispatches=switches, exclusions=excluded,
-                          trace_less_wait_us=elapsed-wait, backend=None)
+                          trace_less_wait_us=elapsed-wait, backend=None,
+                          phase_covered=seq <= through)
             if seq in phases:
                 start, prepare, pre, flip, post, tail = phases[seq]
                 total = prepare + pre + flip + post + tail
@@ -81,10 +88,16 @@ def analyze(text):
             stalls.append(result)
         require(len(stalls) == app["stalls"], "missing submission records")
         return dict(requests=count, ranges=len(ranges), slow_backend=len(phases),
-                    stalls=stalls)
+                    phase_dropped=dropped, phase_through=through, stalls=stalls)
     except KeyError as exc:
         raise ValueError("missing field " + str(exc)) from exc
 
 
 if __name__ == "__main__":
-    print(json.dumps(analyze(Path(sys.argv[1]).read_text()), indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exit_log", type=Path)
+    parser.add_argument("--allow-phase-prefix", action="store_true",
+                        help="keep complete desktop records and mark missing backend coverage")
+    args = parser.parse_args()
+    print(json.dumps(analyze(args.exit_log.read_text(),
+                             allow_phase_prefix=args.allow_phase_prefix), indent=2))

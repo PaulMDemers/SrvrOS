@@ -27,6 +27,21 @@ class SubmitTests(unittest.TestCase):
         self.assertIsNone(b["backend"])
         self.assertEqual(b["before_submit_us"], 29000)
 
+    def test_phase_prefix_only(self):
+        partial = LOG.replace("over_20ms=2 dropped=0", "over_20ms=3 dropped=1")
+        with self.assertRaises(ValueError):
+            analyze(partial)
+        report = analyze(partial, allow_phase_prefix=True)
+        self.assertEqual((report["phase_dropped"], report["phase_through"]), (1, 4))
+        a, b = report["stalls"]
+        self.assertTrue(a["phase_covered"])
+        self.assertFalse(b["phase_covered"])
+        self.assertIsNone(b["backend"])
+        self.assertEqual(b["trace_less_wait_us"], 10800)
+        for bad in ("invalid=1", "dropped=2"):
+            with self.assertRaises(ValueError):
+                analyze(partial.replace(bad.split("=")[0]+"=0", bad), allow_phase_prefix=True)
+
     def test_refuse_incomplete_or_impossible_records(self):
         for old, new in [("stalls=2", "stalls=3"), ("dropped=0", "dropped=1"),
                          ("invalid=0", "invalid=1"), ("latches=9", "latches=8"),

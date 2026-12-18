@@ -1,5 +1,31 @@
 # MacBookAir6,1 — local bring-up
 
+## Native submission return and peer timing
+
+Release `8cc1d6dd688af880` on `3abc93598`, session
+`session-000662ddd2b52b77-00`, ran 184.185 s on AC. Both drags
+felt generally good with some slower frames near the end. All 3,121
+latches were on time. Neither drag overlapped a periodic workspace
+save. Four button transitions were recorded, with one tap suppressed
+during a physical click or blocked state. Input errors, malformed
+packets and overflows were zero. All 132 prior files verified.
+
+The strict report rejected overflow. Replay with
+`python3 tools/air61_submit.py --allow-phase-prefix EXIT_LOG`.
+All 217 movement gaps over 25 ms have scheduler records. Of 266 slow
+backend calls, only 256 were retained, covering through request 3109.
+Nine movement gaps lack backend coverage. The median READY wait was
+18.639 ms. In the last three seconds of each drag combined, 38 of
+44 slow frames had more than 10 ms of READY wait. On request 908,
+41.739 of 69.649 ms was READY wait, with at least 20.249 ms inside
+service checkpoints. No gate rejection occurred on these submissions.
+This measures software timing after polling, not physical input latency.
+
+Next measure the longest uninterrupted peer turn inside each slow
+Home backend call. Scope is CPU0 scheduler accounting, Air6,1
+diagnostics, report and tests. No eligibility or quantum changes.
+Use worker identities from the same session only.
+
 ## Submission timing investigation
 
 Base `3be4e1b77` with return record `4b89723c4`. On the scheduler draft,
