@@ -4563,3 +4563,14 @@ The exit snapshot verified and both evidence copies replayed identically.
 All 308 prior workspace files were unchanged. Offline inspection passed
 for 413 files and 781 clusters. The service cleared the used request
 and verified Ubuntu as default and the recovery release.
+
+### Scope for early four-thread idle with an independent RTC safeguard
+
+On the Air7,1 branch, replace the active APIC 2 store guard in a
+separate diagnostic with proven RTC update-ended interrupts. Use
+the early console, private LAPIC timer, a dedicated RTC vector and
+the existing coordinated mailboxes. Check both core C3 counters
+and package C2/C3 for 32 waits, retain failed-round evidence and
+verify timer, RTC and peer cleanup. No GPU or CPU policy changes.
+Use an exact returning image on 6ADA-85BB with host and VM checks.
+Base origin/main 63604478e and matched pins unchanged.
