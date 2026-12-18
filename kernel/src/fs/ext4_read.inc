@@ -359,9 +359,10 @@ static bool ext4_dx_header(struct volume *v,struct inode *f,const uint8_t *buf,u
     if(le16(buf+off)!=limit || !count || count>limit) return false;
     if(!v->metadata_csum) return true;
     unsigned crc=jbd_crc32c(f->seed,buf,off+8*count);
-    /* Include the reserved word and a zero checksum in the index tail. */
-    return !le32(buf+v->unit-8) &&
-        ext4_number_crc(ext4_number_crc(crc,0),0)==le32(buf+v->unit-4);
+    /* A converted directory can retain its old leaf marker in the
+     * reserved word of dx_tail. Hash it as stored, zeroing only the CRC. */
+    crc=jbd_crc32c(crc,buf+v->unit-8,4);
+    return ext4_number_crc(crc,0)==le32(buf+v->unit-4);
 }
 static bool ext4_dx(struct volume *v,struct inode *f,uint8_t *roles,unsigned b,
                     unsigned lower,unsigned upper,uint8_t *buf) {

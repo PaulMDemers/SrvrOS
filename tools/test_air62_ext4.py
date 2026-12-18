@@ -9,6 +9,7 @@ import tempfile
 
 from air62_ssd_probe import EXT4, ext4_metadata
 from test_ext3_data import crc32c
+from test_ext4 import clean, debugfs
 from test_ext4_links import indexed
 
 
@@ -110,6 +111,43 @@ def exercise_files(driver, image):
     print("Air6,2 files: PASS sparse, unwritten, external extents, exact lengths, refusal and I/O faults")
 
 
+def exercise_index_tail(driver, folder):
+    # Match the two-leaf /usr/share index seen on the physical SSD.
+    disk = folder / "share.img"
+    indexed(folder / "share", disk, 4096, names=24)
+    root = int(debugfs(disk, "bmap /index 0")) * 4096
+    with disk.open("r+b") as image:
+        image.seek(root)
+        buf = bytearray(image.read(4096))
+        assert buf[30] == 0 and struct.unpack_from("<HH", buf, 32) == (507, 2)
+        assert buf[-8:-4] == bytes(4)
+        checksum = int.from_bytes(buf[-4:], "little")
+        # Reusing a former leaf can leave its tail marker in dx_tail.
+        # CRC32C is linear. Apply just the change to the last eight bytes
+        # without depending on the inode seed or the driver's CRC helper.
+        marker = bytes.fromhex("0c0000de")
+        image.seek(root+4088)
+        image.write(marker)
+        image.flush()
+        files(driver, disk, "/index", "entry", False)
+        checksum ^= crc32c(marker + bytes(4), 0)
+        image.seek(root+4092)
+        image.write(struct.pack("<I", checksum))
+        image.flush()
+        clean(disk)
+        assert files(driver, disk, "/index", "entry") == [expected("entry", b"indexed")]
+        for pos in (40, 4088, 4092):
+            image.seek(root+pos)
+            original = image.read(1)
+            image.seek(root+pos)
+            image.write(bytes([original[0] ^ 1]))
+            image.flush()
+            files(driver, disk, "/index", "entry", False)
+            image.seek(root+pos)
+            image.write(original)
+    print("Air6,2 indexed lookup: PASS retained leaf marker and checksum corruption refusal")
+
+
 def exercise(driver):
     with tempfile.TemporaryDirectory() as folder:
         image = Path(folder) / "ubuntu.img"
@@ -153,6 +191,7 @@ def exercise(driver):
             f.write(clean)
         exercise_walk(driver, image)
         exercise_files(driver, image)
+        exercise_index_tail(driver, Path(folder))
         # Exercise the same inspection API
         # through an HTree, and reject both symlinks and regular files.
         tree = Path(folder) / "indexed.img"

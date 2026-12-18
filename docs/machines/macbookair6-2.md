@@ -1128,3 +1128,25 @@ with the one-shot cleared. Ubuntu EFI, the installed and recovery
 payloads, the four Ubuntu directory listings and the three Ubuntu file
 hashes still matched. The archived receipt reproduced the failure.
 No offline USB filesystem check was performed after return.
+
+### 2026-12-17 — indexed directory checksum retry
+
+The captured 4 KiB HTree root of inode 3932170 has two leaf pointers.
+Its index tail starts with `0xde00000c`, the marker used by an ext4
+directory leaf. The old reader rejected that word and assumed zero
+when computing the checksum. Zeroing both words gives `0xaff2a5d8`.
+Hashing the first word as stored and zeroing only the checksum gives
+`0x4f059737`, matching the disk and Ubuntu's debugfs.
+
+The shared ext4 reader now includes those four bytes in CRC32C. The
+writer still initializes new tails to zero. The captured block failed
+the old reader and passed the corrected reader. A disposable two-leaf
+fixture also passes e2fsck and regular file lookup, while changes to the
+index, marker or checksum without a matching CRC fail validation.
+
+Repeat the v6 file trial with the original SSD sector restrictions and
+the same three Ubuntu files. The retry writes a fresh USB receipt named
+`srvros-work/air62-ssd-files-<release>.log` using the 16 hex digits from
+the validated boot profile. Preserve the original failure log. Use the
+launch record's receipt path for collection. All four directory listings,
+three file digests and clean retirement remain required for acceptance.

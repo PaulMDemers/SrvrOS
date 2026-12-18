@@ -1114,12 +1114,16 @@ static bool scratch_take(const char **cursor, const char *literal) {
     return true;
 }
 
-static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk, bool files) {
+static bool air62_ssd_profile(const char *p, bool partition, bool fat, bool ext4, bool walk,
+                              bool files, char release[16]) {
     if (!scratch_take(&p, "srvros.storage=ram srvros.capture=air62-ssd-read-only srvros.workspace-volume="))
         return false;
     for (unsigned i = 0; i < 8; i++) if (scratch_hex(*p++) >= 16) return false;
     if (!scratch_take(&p, " srvros.ssd-release=")) return false;
-    for (unsigned i = 0; i < 16; i++) if (scratch_hex(*p++) >= 16) return false;
+    for (unsigned i = 0; i < 16; i++) {
+        if (scratch_hex(*p) >= 16) return false;
+        release[i] = *p++;
+    }
     if (partition && !scratch_take(&p, " srvros.ssd-partition-read=1")) return false;
     if (fat && (!partition || !scratch_take(&p, " srvros.ssd-efi-fat32=1"))) return false;
     if (ext4 && (!partition || fat || !scratch_take(&p, " srvros.ssd-ext4-super=1"))) return false;
@@ -1136,7 +1140,12 @@ static void air62_ssd_trial(const char *cmdline) {
     bool ext4 = cmdline_has_token(cmdline, "srvros.ssd-ext4-super=1");
     bool walk = cmdline_has_token(cmdline, "srvros.ssd-ext4-walk=1");
     bool files = cmdline_has_token(cmdline, "srvros.ssd-ext4-files=1");
-    if (!display_profile_is_air62_board() || !air62_ssd_profile(cmdline, partition, fat, ext4, walk, files)) {
+    /* Keep the previous trial's receipt. Only the validated release digits
+     * replace the placeholder, leaving the fixed suffix and NUL intact. */
+    char receipt[] = "/work/srvros-work/air62-ssd-files-0000000000000000.log";
+    char *release = receipt + sizeof(receipt) - sizeof("0000000000000000.log");
+    if (!display_profile_is_air62_board() ||
+        !air62_ssd_profile(cmdline, partition, fat, ext4, walk, files, release)) {
         console_write("air62-ssd: REFUSED platform or invalid profile; restart manually\n");
         console_sync();
         halt_forever();
@@ -1155,7 +1164,7 @@ static void air62_ssd_trial(const char *cmdline) {
     }
     console_printf("air62-ssd: result=%s internal_mounted=no ata_writes=0\n",
         result == AHCI_PROBE_PASS ? "PASS" : "FAIL");
-    ssd_save_receipt(cmdline, files ? "/work/srvros-work/air62-ssd-files.log" :
+    ssd_save_receipt(cmdline, files ? receipt :
         walk ? "/work/srvros-work/air62-ssd-walk.log" :
         ext4 ? "/work/srvros-work/air62-ssd-ext4.log" :
         fat ? "/work/srvros-work/air62-ssd-fat.log" :

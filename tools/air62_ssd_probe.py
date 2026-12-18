@@ -14,7 +14,8 @@ import uuid
 from air61_ssd_probe import AIR62_SAMPLES, clean_ubuntu_reference, read_port_trace_for_profile, require
 
 RECEIPT = "srvros-work/air62-ssd-probe.log"
-FILES_RECEIPT = "srvros-work/air62-ssd-files.log"
+FILES_RECEIPT = "srvros-work/air62-ssd-files.log"  # Original v6 release
+FILES_RECEIPT_TEMPLATE = "srvros-work/air62-ssd-files-{release}.log"
 FILE_PATHS = ("/", "/usr", "/usr/share", "/usr/share/common-licenses")
 FILE_INODES = (2, 3932161, 3932170, 4065166)
 FILE_MAPS = ((9264,), (15736864,), (15736873, 15912959, 15921823), (16261605,))
