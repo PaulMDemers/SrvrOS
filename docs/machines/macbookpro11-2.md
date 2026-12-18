@@ -2034,6 +2034,16 @@ The operator reported no issues. Ubuntu remained first with no pending
 boot selection and exFAT checked clean. Acceptance is limited to this
 private internal-panel trial. Ordinary desktop startup remains unchanged.
 
+### Pro11,2 opt-in interactive desktop scope
+
+Add a dedicated one-shot Retina build with normal deskd app launching
+and user-requested return. Keep the timed profiles intact. Replace
+per-frame logs in the new build with bounded state and renew the
+progress deadline only after a verified latch. Retain the internal-only
+display checks, tree drain, display handback and GGTT cleanup. Exercise
+the desktop in both VM cases and inject client and latch failures in
+the host harness. No companion changes or ordinary startup changes.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
