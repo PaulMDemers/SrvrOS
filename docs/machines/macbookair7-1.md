@@ -4839,3 +4839,31 @@ implicated under this device configuration. If both cores reach C6
 without it, C6 alone was insufficient. This test cannot identify a
 specific device veto. Guest paths check refusal only. Native results
 remain pending.
+
+### Native core depth comparison passed
+
+Release `f2d72cb6a9dec48b` from `0e00033be` returned one matching session,
+`session-000662e8ae524071-00`. Each of the four logical processors used
+the scheduled hint. Both physical cores recorded C6 in all 16 middle
+waits and none in either C3 phase. Package C2 advanced every round.
+Package C3, C6 and C7 stayed at zero throughout.
+
+| Requested core state | Waits | Core 0 in requested state | Core 2 in requested state | Package C2 | GPU RC6 |
+|---|---:|---:|---:|---:|---:|
+| C3 before | 8 | 99.7018% | 99.6780% | 99.5535% | 99.0060% |
+| C6 | 16 | 99.4750% | 99.6629% | 99.3248% | 99.0710% |
+| C3 after | 8 | 99.6973% | 99.6842% | 99.5545% | 98.9867% |
+
+Waits measured 10,018–10,019 µs in C3 and 10,037–10,039 µs in C6.
+RC6 had no local excesses. Core C6 alone was insufficient under this
+configuration. The run does not identify a device veto. Ubuntu previously
+recorded core C7 and package C3. Next isolate core C7s with the same
+controls before changing any device power state.
+
+All 65 private timer interrupts and three RTC edges arrived. Both
+timers were restored and all three secondary processors retired.
+VCS1 read 64, 10, 10 and 64. The exit snapshot verified and both
+archives replayed identically. Hub ports 1 and 2 again failed child
+enumeration. All 318 prior files matched. Offline checks passed for
+423 files and 796 clusters. The used request was cleared and the
+service verified Ubuntu default and recovery.
