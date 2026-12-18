@@ -4603,3 +4603,13 @@ The exit snapshot verified and both archives replayed identically.
 All 310 prior files were unchanged. Offline inspection passed for 415
 files and 784 clusters. The service cleared the used request and verified
 Ubuntu as default and the recovery image.
+
+### Planned paired RC6 baseline
+
+From 86d8320ab on PR #640 (main reviewed through 5e6c62d06, ports
+538c1b9f3, apps 9515e4cdb, widgets 4c05fc09c), scope the change to a
+dedicated Air7,1 EFI capture, its build, service allowlist, collector
+and tests. Require two inherited VCS1 MAX_IDLE readings of 64 and clean
+graphics handback before the RTC-backed four-thread diagnostic. Bracket
+each wait with read-only RC6 samples. No idle timer writes, reset,
+submission, desktop changes or new dependency pins.
