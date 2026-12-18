@@ -5075,3 +5075,13 @@ Both hub enumeration errors persisted. Exit verified, both archives
 replayed and all 328 prior files were unchanged. Offline checks passed
 for 433 files and 811 clusters. Cleared the used request and verified
 Ubuntu default and recovery.
+
+### Scope for audio activity and D3 eligibility
+
+From d2fd5cdd8 on PR #640, reviewed main 1975dca58 and the Wi-Fi
+and Broadwell branches. Retain ports 538c1b9f3, apps 9515e4cdb and
+widgets 4c05fc09c. Reuse the C7s diagnostic's display-audio lease
+evidence. Check PCH HDA activity after verified handback and before
+ordinary drivers start. Include a software ownership check and collect
+both endpoints even on a clean enabled-blitter refusal. No new device
+writes, codec commands, D-state changes or Home policy changes.
