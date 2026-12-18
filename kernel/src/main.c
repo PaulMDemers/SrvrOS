@@ -1273,7 +1273,7 @@ static void retina_desktop_trial(const char *cmdline) {
 #ifdef SRVROS_PRO112_ECAM
     } else if (!(display_profile_is_pro112_board() && !sound_trial ?
 #ifdef SRVROS_PRO112_APPS
-                 workspace_log_start_full_capture() : workspace_log_start())) {
+                 workspace_log_start_extended_capture() : workspace_log_start())) {
 #elif defined(SRVROS_PRO112_ALIAS)
                  workspace_log_start_large_capture() : workspace_log_start())) {
 #else
@@ -3089,7 +3089,7 @@ void kmain(void) {
         !cmdline_has_token(cmdline,"srvros.sound-trial=1");
     if(retina_ecam) {
 #ifdef SRVROS_PRO112_APPS
-        bootlog_extend_capture_to(BOOTLOG_FULL_CAPTURE_CAPACITY);
+        bootlog_extend_capture_to(BOOTLOG_EXTENDED_CAPTURE_CAPACITY);
 #elif defined(SRVROS_PRO112_ALIAS)
         bootlog_extend_capture_to(BOOTLOG_LARGE_CAPTURE_CAPACITY);
 #else
@@ -3208,7 +3208,7 @@ void kmain(void) {
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
 #ifdef SRVROS_PRO112_APPS
-        console_write("Text and Help for 20 seconds. Drag Text, release, then drag Help and release. No edits. Automatic return. Power off if halted.\n");
+        console_write("60 seconds. Drag Text and Help, release each. Scroll Help, switch focus and repeat. No edits. Automatic return. Power off if halted.\n");
 #elif defined(SRVROS_PRO112_FORCED)
         console_write("Pro11,2 automated cursor sweep, forced client exit and return. No input needed. Power off if halted.\n");
 #elif defined(SRVROS_PRO112_LIVE)

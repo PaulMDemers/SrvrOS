@@ -20,7 +20,25 @@ static unsigned pattern_compare(volatile uint64_t *data,bool clear) {
 }
 #include "../kernel/diagnostics/pro112_live_copy.inc"
 
+/* Include the last half-row without readable input padding. Check both
+ * halves of each wide read and every unused destination word. */
+static void audit_rows(void) {
+    uint32_t dst[129],src[129];
+    for (unsigned w=64;w<=128;w+=64) {
+        for (unsigned i=0;i<129;i++) src[i]=i*0x1020305u+1;
+        for (unsigned i=0;i<128;i++) dst[i+1]=i<w?src[129-w+i]:0;
+        assert(b112_audit_row(dst+1,src+129-w,w));
+        for (unsigned i=1;i<=128;i++) {
+            uint32_t bit=1u<<(i%32);
+            dst[i]^=bit;
+            assert(!b112_audit_row(dst+1,src+129-w,w));
+            dst[i]^=bit;
+        }
+    }
+}
+
 int main(void) {
+    audit_rows();
     struct b112_tiles t={0};
     uint32_t dirty[B112_ROWS];
     assert(b112_damage(&t,0,0,B112_W,B112_H));

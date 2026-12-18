@@ -20,6 +20,23 @@ static inline bool b112_damage(struct b112_tiles *t,unsigned x,unsigned y,unsign
     return true;
 }
 
+#ifdef SRVROS_PRO112_APPS
+/* RAM mirror only. Read back every pair even after writing the same tile.
+ * The external input can be just 32-bit aligned. No vector state or MMIO. */
+typedef uint64_t b112_pair __attribute__((__may_alias__,__aligned__(4)));
+static inline bool b112_audit_row(const uint32_t *dst,const uint32_t *src,unsigned width) {
+    const volatile b112_pair *mirror=(const volatile b112_pair *)dst;
+    const b112_pair *linear=(const b112_pair *)src;
+    for (unsigned i=0;i<width/2;i+=8) {
+        uint64_t diff=0;
+        for (unsigned j=0;j<8;j++) diff|=mirror[i+j]^linear[i+j];
+        if (diff) return false;
+    }
+    for (unsigned i=width/2;i<64;i++) if (mirror[i]) return false;
+    return true;
+}
+#endif
+
 /* The caller selects the inactive RAM image and checks its lease. */
 static inline int b112_pack(struct b112_tiles *t,unsigned back,uint32_t *out,const uint32_t *in,bool audit) {
     if (back>1 || !out || !in) return -1;
@@ -39,8 +56,12 @@ static inline int b112_pack(struct b112_tiles *t,unsigned back,uint32_t *out,con
                     for (unsigned x=0;x<w;x++) dst[x]=src[x];
                     for (unsigned x=w;x<128;x++) dst[x]=0;
                 }
+#ifdef SRVROS_PRO112_APPS
+                if (audit && !b112_audit_row(dst,src,w)) return -1;
+#else
                 if (audit) for (unsigned x=0;x<128;x++)
                     if (((volatile uint32_t *)dst)[x]!=(x<w ? src[x] : 0)) return -1;
+#endif
             }
             copied+=changed;
         }

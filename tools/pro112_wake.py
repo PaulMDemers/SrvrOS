@@ -183,6 +183,9 @@ def observation(boot, final, *, park=False, rehearse=False, flip=False, dual=Fal
         require(start <= scans[0]['store']['lo_us'] and scans[-1]['accepted']['hi_us'] <= end, 'scan deadline')
     if motion:
         budget = 26005000 if app_frames else 8005000
+        # Both broker transcripts must already pass the minute profile.
+        if app_frames and 'gap112-profile: seconds=60 limit=3700 unit_us=8' in boot.splitlines():
+            budget = 68005000
     elif flip:
         budget = 6005000 if display['version'] == 2 else 1505000
     require(0 < start < end <= start+budget and 1 <= on <= 4096 and 1 <= off <= 4096, 'deadline')

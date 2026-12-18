@@ -45,7 +45,7 @@
 #include <srvros/retina_trace.h>
 
 /* Wall times overlap scheduler times. Accumulate through unpainted loops. */
-enum { RETINA_LIMIT=1250 };
+enum { RETINA_LIMIT=3700 };
 struct retina_gap {
     uint64_t span,blocked,ready,gui,service,loops,dispatches;
 };
@@ -3513,8 +3513,8 @@ int main(int argc,char **argv) {
                 heartbeat=(uint64_t)srv_monotonic_us();
             }
             uint64_t age=(uint64_t)srv_monotonic_us()-home_begin;
-            if(frames>=(pro_apps?RETINA_LIMIT:900) || age>=(pro_apps?23000000u:17500000u)){failed=1;break;}
-            if(!s.exiting && (frames>=(pro_apps?RETINA_LIMIT-20:880) || age>=(pro_apps?20000000u:14500000u)))
+            if(frames>=(pro_apps?RETINA_LIMIT:900) || age>=(pro_apps?63000000u:17500000u)){failed=1;break;}
+            if(!s.exiting && (frames>=(pro_apps?RETINA_LIMIT-20:880) || age>=(pro_apps?60000000u:14500000u)))
                 global_menu_action(&s,GLOBAL_EXIT);
         }
         if(s.parked) {
@@ -5319,7 +5319,7 @@ int main(int argc,char **argv) {
             *p=0;
             desk_log("pipe112-u: %u %s\n",i+1,data);
         }
-        desk_log("gap112-profile: seconds=20 limit=1250 unit_us=8\n");
+        desk_log("gap112-profile: seconds=60 limit=3700 unit_us=8\n");
         for(unsigned i=0;i<retina_moves;i+=7) {
             char data[7*8*3+1],*p=data;
             for(unsigned j=i;j<i+7 && j<retina_moves;j++) {

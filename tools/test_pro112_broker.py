@@ -73,7 +73,11 @@ pro112-broker-end: exited=1 status=0 clean=1 stale_denied=1 staging_free=1 freed
         self.assertEqual(held(log)['buttons'], 1)
         extended = 'gap112-profile: seconds=20 limit=1250 unit_us=8\n'+log.replace('14563673','20012345')
         self.assertEqual(held(extended)['elapsed_us'], 20012345)
-        for bad in [extended.replace('20012345','19999999'), extended.replace('20012345','23000001'),
+        minute = extended.replace('20 limit=1250','60 limit=3700').replace('20012345','60012345')
+        self.assertEqual(held(minute)['elapsed_us'], 60012345)
+        for bad in [minute.replace('60012345','59999999'), minute.replace('60012345','63000001'),
+                    minute.replace('3700','1250'), minute.replace('seconds=60','seconds=20'),
+                    extended.replace('20012345','19999999'), extended.replace('20012345','23000001'),
                     extended.replace('1250','1251'), log.replace('14563673','20012345')]:
             with self.assertRaises(ValueError):
                 held(bad)
