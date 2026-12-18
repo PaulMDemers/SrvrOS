@@ -6,7 +6,7 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
-(base `1975dca58`) with SrvrApps `fd2ec07`, SrvrUI `4c05fc09c` and SrvrPorts
+`b761de932` with SrvrApps `fd2ec07`, SrvrUI `4c05fc09c` and SrvrPorts
 `a38f4d527`. USB adapter selection in #590 and accounts in #550 are separate.
 
 The desktop Wi-Fi status opens Settings. The table includes the latest
@@ -33,8 +33,18 @@ Host tests exercised seven HTTP connections, four renewals and a group
 key update in one simulated session spanning over two hours. Other runs
 covered rebinding, old replies, address expiry and beacon loss followed by
 recovery. These tests use synthetic traffic with accelerated idle time.
-Physical acceptance of this revision, survey timing and long-running
-hardware stability remain open. Use the [ordinary procedure](../testing.md#air-bcm4360-in-ordinary-home)
+
+Release `0fac5e8b6e53cb4f` passed [two ordinary Home boots](macbookair7-2.md#ordinary-home-network-reliability)
+on this Air. Save & join took 5.19 seconds. The same image then joined
+automatically in 5.98 seconds with no network commands or provisioned
+input. Each confirmation visited 38 channels and took 4.57 seconds.
+Neither needed a wildcard retry. Both sessions remained connected until
+exit and returned the display and adapter to Ubuntu.
+
+The physical checks cover association, DHCP, Settings status and teardown.
+Long-running traffic, renewal, forced loss and key changes have synthetic
+coverage for this revision. Keep the working full survey as the baseline
+for any further timing work. Use the [ordinary procedure](../testing.md#air-bcm4360-in-ordinary-home)
 and preserve the existing workspace and Ubuntu recovery.
 
 ## Saved networks and live discovery
