@@ -1469,7 +1469,7 @@ static void test_initial_blit_wait(void) {
  * continuations, each with one fully unwound handoff after its batch. */
 enum { STARTUP_SCOPES=18 };
 static unsigned startup_batches, startup_taken, startup_turns;
-static bool startup_single_syscall;
+static bool startup_single_syscall, startup_credentials;
 static void startup_competition(struct scheduler_context *old,struct scheduler_context *next) {
     unsigned slot=current_thread;
     assert(next==&threads[slot].context && old!=next && !fixture_irq_flags);
@@ -1502,6 +1502,13 @@ static void startup_competition(struct scheduler_context *old,struct scheduler_c
         if(startup_batches==4 && startup_turns==4)count=15;
         /* Stress case only: an uninterrupted batch without any user return. */
         if(startup_batches==1 && !startup_single_syscall)count=STARTUP_SCOPES;
+        /* Captured peer returned from PROCESS_CREDENTIALS before the
+         * first PATH_CONTEXT acquisition. Preserve its turn. */
+        if(startup_credentials) {
+            assert(slot==2 && startup_turns==1 && io_gate_pending==1);
+            threads[slot].io_syscall=SYS_PROCESS_CREDENTIALS;
+            count=0;
+        }
         while(count--) {
             assert(startup_taken<STARTUP_SCOPES);
             assert(scheduler_io_begin() && !io_thread_allowed(0));
@@ -1529,13 +1536,15 @@ static void startup_competition(struct scheduler_context *old,struct scheduler_c
 static void test_startup_competition(void) {
     /* Vary the number of ready peers and how much work they can do
      * before a handoff. The trace did not record the pending queue. */
-    const struct { unsigned peers; bool single_syscall; } cases[]={
-        {0,false},{1,true},{1,false},{4,false},{STARTUP_SCOPES,false}
+    const struct { unsigned peers; bool single_syscall, credentials; } cases[]={
+        {0,false,false},{1,true,false},{1,false,false},{4,false,false},
+        {STARTUP_SCOPES,false,false},{1,true,true}
     };
     initialized=io_services_enabled=reference=true;
     for(unsigned b=0;b<sizeof(cases)/sizeof(cases[0]);b++) {
         startup_batches=cases[b].peers;
         startup_single_syscall=cases[b].single_syscall;
+        startup_credentials=cases[b].credentials;
         for(unsigned ahead=0;ahead<=startup_batches;ahead++) {
             memset(threads,0,sizeof(threads));
             assert(!io_depth && !io_gate_pending && !io_waiters.waiters);
@@ -1554,7 +1563,7 @@ static void test_startup_competition(void) {
             scheduler_io_wait();
             extra_context_switch=NULL;
             assert(startup_turns==ahead && io_gate_pending==startup_batches-ahead);
-            unsigned expected=ahead;
+            unsigned expected=startup_credentials ? 0 : ahead;
             if(ahead && ahead==startup_batches && !startup_single_syscall)expected=STARTUP_SCOPES;
             assert(startup_taken==expected);
             assert(!fixture_irq_flags && !threads[0].blocked_queue);
@@ -1567,7 +1576,7 @@ static void test_startup_competition(void) {
         }
     }
     memset(threads,0,sizeof(threads));initialized=io_services_enabled=false;
-    puts("startup-competition: PASS 29 cursor/batch cases, six levels, 0 to 18 intervening acquisitions");
+    puts("startup-competition: PASS 31 cursor/batch cases including credentials return, six levels, 0 to 18 intervening acquisitions");
 }
 
 static void test_capture_gate_observation(void) {

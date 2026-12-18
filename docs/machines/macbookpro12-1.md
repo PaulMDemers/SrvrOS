@@ -4273,3 +4273,34 @@ Run `python3 -m unittest discover -s tools -p 'test_pro121*.py'` and use
 `pro121_paired.replay(text, cost, uploads)` for the verified native exit
 log. The VM cannot qualify physical pipe observations. Production scheduler
 and device policies remain unchanged. Native results pending.
+
+### Combined return and registered waiter replay (18 December 2026)
+
+Release `4848b315e2fc3d8e` reproduced the startup collision. The first
+512-byte workspace read covered a 4470.5 us upload at depth six with
+zero of 267 checkpoints. The remaining 58 uploads met their checkpoint
+counts. All twelve later worker reads reached USB but none overlapped
+a copy. Only the exit receipt contains the complete startup trace.
+
+Run `python3 tools/pro121_waiter.py /path/to/exit.log` and
+`make test-io-scheduler`. Hold the observed peer order fixed and model
+the desktop parking before blit setup and waking at the outer release.
+Times below are observed offsets from that release.
+
+| Offset (us) | Recorded event | With registered waiter |
+| ---: | --- | --- |
+| 1.17 | Wake snapshot, one ready peer ahead | No dispatch |
+| 2.45 | OPEN_MODE selects that peer | Same peer |
+| 6.05 | PROCESS_CREDENTIALS returns without a target | Desktop selected |
+
+Stop at that changed decision. The first recorded reacquisition at
+13.90 us, 18 total reacquisitions and desktop selection at 1009.53 us
+describe only the original run. Both host scheduler configurations
+admitted the desktop into a fresh scope after the peer returned without
+acquiring I/O. Reversing the order preserved the other pending request.
+
+The model cannot predict wall time or USB latency. Parking removes the
+original 4.47 ms copy from the owner's critical path and can change the
+queue before release. Before a native trial, exercise cancellation,
+request revalidation, cleanup and renewed contention at blit entry.
+No production policy changed.
