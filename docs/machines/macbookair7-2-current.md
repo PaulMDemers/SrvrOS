@@ -3,6 +3,19 @@
 Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Connected desktop power
+
+Batch 7 on `device/macbookair7-2/connected-power` starts at `981944a06`
+after #640 and #666. Measure scheduler activity and package energy in
+matched connected Home windows on the 13-inch Air. Bound idle BCM4360
+service without delaying active traffic or losing lease and link service.
+Keep Air7,1 diagnostic hardware gates separate. USB adapter selection
+in #590 is independent. Changes cover the network worker, Air owner,
+power sampling, desktop trial and checks. Require synthetic network
+and desktop checks, boot staging tests, both Q35 handoffs and native
+comparison with a retained link, responsive input and clean exit. Report
+wake counts and energy separately. No battery-life claim from AC trials.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
