@@ -4078,3 +4078,20 @@ Scope is the diagnostic scheduler, syscall entry and tick report only.
 No deferral, budget or device policy change. Run
 `PYTHONPATH=tools python3 -m unittest test_pro121_startup test_pro121_tick test_pro121_repeat`.
 Physical evidence pending.
+
+Native release `503544a281b369ad` (source `b50404183`), session
+`session-000662ebd55d1268-00`, passed return and receipt validation.
+The initial 2560×1600 blit ran inside an xHCI storage_bulk_transfer yield.
+A different thread held SYS_OPEN_MODE at depth six throughout the
+4,479.88 us syscall. It was selected 35.35 us after handler return and
+finished unwinding 53.03 us after return. The first new scope began
+12.48 us after release. Eighteen outer acquisitions intervened before
+desktop selection with a free gate 1,010.25 us after release. The observer
+retained three of those acquisitions in detail and counted fifteen more.
+
+The 59 uploads still account for 5,502 chunks and 5,235 framebuffer
+checkpoints. The first copy missed all 267, while all 16 repeated copies
+yielded. This confirms the ownership conflict on this boot. Neither the
+53 us tail nor the 1.01 ms selection interval predicts a parked wait.
+Test the sequence with a registered waiter and competing acquisitions
+before trying a one-shot startup wait. No native policy changed.
