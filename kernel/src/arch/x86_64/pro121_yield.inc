@@ -1,6 +1,6 @@
 /* Sample only the original I/O yield, from just before STI to just after
  * CLI. The mark lives on the yielding thread's stack across switches. */
-enum { YIELD_CAP=256 };
+enum { YIELD_CAP=512 };
 static struct {
     struct {
         uint64_t start,cycles,dispatches,switches,ticks;

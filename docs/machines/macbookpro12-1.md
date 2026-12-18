@@ -3958,3 +3958,26 @@ samples can be sparse. Multiplying a median or observed maximum by the cut
 count is not a bound or a prediction of future contention. The replay holds
 tick phase fixed and does not shift later deadlines. Normal scheduler and
 USB policy remain unchanged. Physical timing validation is pending.
+
+The first physical yield trial (2a764242ae924728) returned 80 paired
+observations. Only one was graphics work (24.28 us, four switches).
+The GPU completion census was unstable, so upload observation was refused.
+These are timing-only results. The new 128 KiB snapshots were cumulative.
+
+### Repeated native framebuffer copies
+
+The follow-up adds 16 unchanged 2560 by 1600 copies after the original
+timer thread joins. The first is eligible 2.5 seconds after Help is ready.
+Each subsequent copy needs an ordinary desktop wake at least 300 ms after
+the previous copy finished. No new timer, yield request or graphics budget
+is installed. Fixed capture storage now supports 8,192 checkpoints, 512
+graphics pieces and 512 yield pairs. The 15 second desktop dwell is unchanged.
+
+Use `python3 tools/pro121_repeat.py --release RELEASE SESSION_DIRECTORY`
+with the staged kernel. Verify the copy times against pipe samples. Count a
+framebuffer yield only if its calibrated interval fits fully inside a copy,
+including the PM clock and rate uncertainty. Report copies without yields
+and samples outside or ambiguous separately. Elapsed times can include
+other work. The test measures framebuffer transfers only and cannot establish
+a cost for GUI surface copies. A timing-only result without pipe observation
+does not qualify the display. Physical results are pending.

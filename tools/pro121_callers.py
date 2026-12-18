@@ -83,8 +83,8 @@ def decode(text, sites):
     if not h:
         raise ValueError('invalid or incomplete simulation')
     points, pieces, count = map(int, h.groups())
-    if (not 0 < points <= 4096 or points != totals['checkpoints'] or totals['dropped']
-            or pieces != totals['pieces'] or pieces > 256 or not 0 < count <= 24):
+    if (not 0 < points <= 8192 or points != totals['checkpoints'] or totals['dropped']
+            or pieces != totals['pieces'] or pieces > 512 or not 0 < count <= 24):
         raise ValueError('inconsistent coverage')
     calls = {}
     for tag, n in rows(text, 'pro121-site:', 2):

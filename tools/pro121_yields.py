@@ -28,7 +28,7 @@ def analyze(text, sites):
     mhz = tick['tsc']['mhz']
     headers = [s for s in text.splitlines() if s.startswith('pro121-cost:')]
     match = re.fullmatch(r'pro121-cost: v=1 valid=1 count=(\d+) budget_us=250', headers[0]) if len(headers)==1 else None
-    if not match or not 0 < int(match[1]) <= 256 or int(match[1]) != totals['io_yield'] or totals['io_yield'] != totals['io_resume']:
+    if not match or not 0 < int(match[1]) <= 512 or int(match[1]) != totals['io_yield'] or totals['io_yield'] != totals['io_resume']:
         raise ValueError('incomplete yield capture')
     anchors = list(rows(text, 'pro121-ref:', 4))
     previous = anchors[0][3]

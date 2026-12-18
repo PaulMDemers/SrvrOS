@@ -1,7 +1,7 @@
 /* Automatic Pro diagnostic only. The worker observes existing timer service.
  * It never touches the display, the GUI connection or the UI logger. */
 #include <time.h>
-enum { TIMER_SAMPLES=48, TIMER_LOAD_LIMIT=56 };
+enum { TIMER_SAMPLES=48, TIMER_LOAD_LIMIT=56, REPEAT_COPIES=16 };
 struct timer_row {
     uint64_t arm,fire;
     struct srv_sched_trace trace;
@@ -10,6 +10,8 @@ struct timer_trial {
     pthread_t thread;
     unsigned active,done,stop,loads;
     bool started,joined,valid;
+    unsigned repeats;
+    uint64_t begin[REPEAT_COPIES],end[REPEAT_COPIES];
     struct timer_row rows[TIMER_SAMPLES];
 };
 
@@ -49,7 +51,30 @@ out:
 
 static bool timer_probe_pass(struct timer_trial *t,const struct desk_canvas *c,
                              uint64_t width,uint64_t height,bool fenced,uint64_t ready) {
-    if(t->joined)return true;
+    /* Separate workload after the original worker. One unchanged frame per
+     * eligible desktop wake. Never change the wait or catch up missed passes. */
+    if(t->joined) {
+        unsigned i=t->repeats;
+        if(i==REPEAT_COPIES)return true;
+        long now=srv_monotonic_us();
+        uint64_t previous=i?t->end[i-1]:ready;
+        if(now<=0 || (uint64_t)now<previous)return false;
+        if((uint64_t)now-previous<(i?300000u:2500000u))return true;
+        if(fenced || width!=2560 || height!=1600 || !c->pixels || c->scale!=2 ||
+           c->width!=1280 || c->height!=800 || c->stride!=2560)return false;
+        t->begin[i]=(uint64_t)now;
+        if(blitrect(0,0,2560,1600,c->pixels,c->stride))return false;
+        long end=srv_monotonic_us();
+        if(end<=now)return false;
+        t->end[i]=(uint64_t)end;
+        if(++t->repeats==REPEAT_COPIES) {
+            for(unsigned j=0;j<REPEAT_COPIES;j++)
+                desk_log("pro121-repeat: %u %llu %llu\n",j,
+                         (unsigned long long)t->begin[j],(unsigned long long)t->end[j]);
+            desk_log("pro121-repeat-end: frames=%u policy=unchanged\n",t->repeats);
+        }
+        return true;
+    }
     if(!t->started) {
         long now=srv_monotonic_us();
         if(now<0 || (uint64_t)now<ready)return false;
