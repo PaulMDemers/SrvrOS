@@ -4708,3 +4708,31 @@ Build the v7 audio owner with the same flags as its observer and the Air
 endpoint check. The aggregate audio deadline is now 5 seconds. Individual
 hardware timeouts, CPU wake safeguards and rollback rules are unchanged.
 Verify the linked deadline and test refusal and rollback before retrying.
+
+### Corrected RTC VCS1 run stopped on the round 15 RC6 bound
+
+Release `b282a80972544f35` from `ad78bbe13` produced one session,
+`session-000662e0c2de7172-00`. Both logs show original 64, applied 10,
+persisted 10 and restored 64 with two stores and three closed wake
+leases. Audio returned, all 15 mappings retired, RTC and LAPIC were
+restored and all three APs retired. The exit snapshot verified, but the
+comparison was refused. Both archived copies replayed that refusal.
+
+The first 14 matching brackets totaled 140,762 µs and 108,809 RC6 ticks
+(98.9440% nominal). During those waits core C3 was 99.7337% and 99.6719%
+and package C2/C3 was 99.5887% / 0%. In v6 at 64, RC6 and both package
+counters were flat. The display-audio exclusion differed between runs.
+These partial observations support a connection between GPU idle and
+package C2. They do not establish causality, energy savings or a full pass.
+
+All 15 CPU rows passed with 48 timer deliveries including 33 proofs.
+The last GPU delta was 7,858 ticks, nominally 10,058.24 µs across
+10,055 µs. This exceeds the one-tick allowance by 1.96 µs. The diagnostic
+rolled back before the final RTC edge or restored RC6 pair. The cause
+of the timing discrepancy is unverified. Next measure counter update
+granularity and compare consecutive and cumulative bounds before changing
+acceptance. Keep the refusal on record.
+
+All 314 previous files matched. Hub ports 1 and 2 again failed child
+enumeration. Offline checks passed for 419 files and 790 clusters. The
+service cleared the used request and verified recovery and Ubuntu default.
