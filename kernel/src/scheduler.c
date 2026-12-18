@@ -119,6 +119,9 @@ static bool initialized;
 static bool switching;
 static bool io_services_enabled;
 static uint64_t io_owner, io_depth, io_service_at, io_scope_started;
+#ifdef SRVROS_PRO121_JITTER
+#include "arch/x86_64/pro121_startup.inc"
+#endif
 static void *io_private_image;
 static struct scheduler_wait_queue io_waiters;
 static uint64_t io_gate_pending;
@@ -605,6 +608,9 @@ bool scheduler_io_begin(void) {
         capture_gate_owner_edge(true);
         io_observe_begin();
     }
+#ifdef SRVROS_PRO121_JITTER
+    startup_edge(START_ACQUIRE,current_thread);
+#endif
     return true;
 }
 
@@ -622,7 +628,12 @@ bool scheduler_io_begin_process_image(void *image) {
 }
 
 void scheduler_io_end(void) {
-    if (io_depth != 0 && io_owner == current_thread && --io_depth == 0) {
+    if (!io_depth || io_owner != current_thread) return;
+    --io_depth;
+#ifdef SRVROS_PRO121_JITTER
+    startup_edge(START_RELEASE,current_thread);
+#endif
+    if (!io_depth) {
         capture_gate_owner_edge(false);
         io_observe_end();
         io_private_image=NULL;latency_owner_end(); scheduler_wake_all(&io_waiters);
@@ -1189,6 +1200,7 @@ static void yield_to(uint64_t preferred) {
     }
 
 #ifdef SRVROS_PRO121_JITTER
+    startup_edge(START_SELECT,next_index);
     window_event(WIN_SWITCH);
 #endif
     uint64_t account_now=timer_monotonic_us();

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+void pro121_startup_report(void) {}
 static uint64_t ticks;
 static bool ready;
 static uint64_t timer_ticks(void) { return ticks; }

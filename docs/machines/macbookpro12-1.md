@@ -4050,3 +4050,28 @@ owner identity and depth at raw entry, outermost release, reacquisitions and
 desktop dispatch timestamps across startups. Check the enclosing owner for
 desktop dependencies. Measure actual startup delay separately in a later
 opt-in trial. Keep the 250 us policy disabled during both steps.
+
+### Startup ownership observation (18 December 2026)
+
+The Pro automatic diagnostic records the first user SYS_GFX_BLIT_RECT
+entry and handler return, successful I/O depth changes and scheduler
+selections of the calling thread or the original owner. The existing
+tick audit provides the TSC calibration. No syscall arguments, pointers or
+thread IDs leave the kernel. The trace uses 64 fixed slots on CPU0 and
+closes after the return, four outer releases and a desktop selection after
+release. Report after capture. Reject overflow, incomplete transitions,
+unmasked samples and timestamps outside the calibration interval.
+
+Replay a verified cumulative exit log with `pro121_startup.replay(text)`
+from tools. A release at depth zero marks the decrement before wakeup.
+Selection precedes the context switch. Reacquisitions count new outer
+scopes between that first release and selection. With foreign ownership,
+the entry-to-release measurement includes any intervening synchronous
+copy work. It cannot predict the latency of a deferred copy. A free gate
+at entry gives no foreign release measurement. Confirm the first upload
+geometry separately against the existing upload trace.
+
+Scope is the diagnostic scheduler, syscall entry and tick report only.
+No deferral, budget or device policy change. Run
+`PYTHONPATH=tools python3 -m unittest test_pro121_startup test_pro121_tick test_pro121_repeat`.
+Physical evidence pending.

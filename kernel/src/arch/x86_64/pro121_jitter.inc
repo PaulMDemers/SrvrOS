@@ -20,6 +20,9 @@ static inline bool jitter_masked(void) {
     __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory");
     return !(flags&512);
 }
+uint64_t pro121_startup_stamp(void) {
+    return jitter_enabled() && jitter_masked()?tick_stamp():0;
+}
 #include "pro121_window.inc"
 
 void jitter_mask_begin(unsigned site) {

@@ -85,4 +85,5 @@ void pro121_tick_close(void) {
         i=end;
     }
     jitter_report(count);
+    pro121_startup_report();
 }

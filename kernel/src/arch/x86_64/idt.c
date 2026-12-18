@@ -202,6 +202,10 @@ void idt_init(void) {
 }
 
 static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
+#ifdef SRVROS_PRO121_JITTER
+    bool startup_blit=(frame->cs & 3)==3 && frame->rax==SYS_GFX_BLIT_RECT;
+    if(startup_blit)pro121_startup_blit(1);
+#endif
     scheduler_io_syscall(frame->rax);
     scheduler_io_set_user_safe(false);
     syscall_gate_trace(frame);
@@ -238,6 +242,9 @@ static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
     int64_t write_result=(int64_t)frame->rax;
 #ifndef SRVROS_SYSCALL_CANCEL_HOST_TEST
     __asm__ volatile ("cli" : : : "memory");
+#endif
+#ifdef SRVROS_PRO121_JITTER
+    if(startup_blit)pro121_startup_blit(0);
 #endif
     scheduler_io_set_user_safe(false);
     if(!reserved)process_capture_write_record(CAP_WRITE_HANDLER,handler_at);

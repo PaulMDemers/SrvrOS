@@ -17,4 +17,7 @@ void window_resume(unsigned tag);
 struct yield_mark { uint64_t start, epoch, switches, ticks; };
 struct yield_mark pro121_yield_begin(void);
 void pro121_yield_end(struct yield_mark mark,unsigned tag,unsigned kind);
+uint64_t pro121_startup_stamp(void);
+void pro121_startup_blit(unsigned entering);
+void pro121_startup_report(void);
 #endif
