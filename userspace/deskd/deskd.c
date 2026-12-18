@@ -1099,10 +1099,34 @@ static void global_menu_damage(struct session *s) {
         s->menu_visible.w+=3;s->menu_visible.h+=4;desk_damage_add(&s->damage,s->menu_visible);
     }
 }
+static const char *wifi_label(const struct srv_wifi_snapshot *v) {
+    if(!v->owner)return "";
+    if(v->flags&SRV_WIFI_SCANNING)return "Scanning…";
+    if(v->flags&SRV_WIFI_CONNECTING)return "Joining…";
+    if(v->flags&SRV_WIFI_DISCONNECTING)return "Leaving…";
+    if(v->flags&SRV_WIFI_CONNECTED) {
+        if(v->selected<v->count && v->count<=SRV_WIFI_ROWS &&
+           v->row[v->selected].link==SRV_WIFI_LINK_QUIET)return "Checking…";
+        return "Wi-Fi linked";
+    }
+    if(v->flags&SRV_WIFI_FAILED)return "Join failed";
+    return "Wi-Fi idle";
+}
+static void wifi_update(struct session *s) {
+    if(!s->scene.apps || s->damage.width<800)return;
+    struct srv_wifi_snapshot v;
+    const char *label=srv_wifi_snapshot(0,&v)==SRV_WIFI_OK?wifi_label(&v):"";
+    if(!strcmp(label,s->scene.wifi))return;
+    int layout=!s->scene.wifi[0]!=!label[0];
+    strcpy(s->scene.wifi,label);
+    if(layout && s->scene.menu.font)global_menu_rebuild(s);
+    desk_damage_add(&s->damage,(struct desk_rect){0,0,s->damage.width,44});
+}
 static void battery_update(struct session *s,int force) {
     uint64_t now=srv_ticks();
     if(!force && now-s->battery_tick<100)return;
     s->battery_tick=now;
+    wifi_update(s);
     struct srv_battery_status value={0};
     long result=srv_battery_status(&value);
     s->battery_status=value;s->battery_result=(int)result;
@@ -1137,6 +1161,10 @@ static int menu_bar_width(const struct session *s) {
         int edge=desktop_sound_rect(s->damage.width,s->scene.clock).x-10;
         if(edge<width)width=edge;
     }
+    if(s->scene.wifi[0]) {
+        int edge=desktop_wifi_rect(s->damage.width,s->scene.clock).x-10;
+        if(edge<width)width=edge;
+    }
     return width;
 }
 static void clock_update(struct session *s,int force) {
@@ -1152,8 +1180,8 @@ static void clock_update(struct session *s,int force) {
     if(strcmp(clock,s->scene.clock)) {
         strcpy(s->scene.clock,clock);
         int reserve=s->damage.width<1000?428:578;
-        if(s->scene.sound_visible) {
-            int sound_x=desktop_sound_rect(s->damage.width,clock).x;
+        if(s->scene.sound_visible || s->scene.wifi[0]) {
+            int sound_x=s->scene.wifi[0]?desktop_wifi_rect(s->damage.width,clock).x:desktop_sound_rect(s->damage.width,clock).x;
             if(s->scene.menu.font && menu_bar_width(s)!=s->scene.menu.bar.w)global_menu_rebuild(s);
             if(s->damage.width-sound_x>reserve)reserve=s->damage.width-sound_x;
         }
@@ -2777,6 +2805,9 @@ static int dock_activate(struct session *s,unsigned app) {
 }
 static int global_click(struct session *s,int x,int y) {
     if(!s->scene.apps) return 0;
+    if(s->scene.wifi[0] && desk_widget_contains(desktop_wifi_rect(s->damage.width,s->scene.clock),x,y)) {
+        spawn_app(s,DESK_APP_SETTINGS,"--wifi");return 1;
+    }
     if(s->scene.sound_visible && desk_widget_contains(desktop_sound_rect(s->damage.width,s->scene.clock),x,y)) {
         sound_open(s,0);return 1;
     }

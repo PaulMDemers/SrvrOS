@@ -5,14 +5,33 @@ The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Everyday network reliability
 
-Batch 6 starts on device/macbookair7-2/network-reliability at SrvrOS
-1975dca58 and SrvrApps badd9de (same tree as pin 681506a). Keep the
-SrvrUI and Ports pins. The work covers DHCP lease maintenance, BCM4360
-key rotation and recovery, survey latency, signal and desktop controls.
-Keep USB adapter selection in #590 and account migration in #550 independent.
-Use synthetic peers for renewal, outages and rotation, then compare the
-ordinary Air path with the two saved-network runs below. Preserve the
-workspace profile and Ubuntu recovery. Keep all private data off Git.
+Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
+(base `1975dca58`) with SrvrApps `fd2ec07`, SrvrUI `4c05fc09c` and SrvrPorts
+`a38f4d527`. USB adapter selection in #590 and accounts in #550 are separate.
+
+The desktop Wi-Fi status opens Settings. The table includes the latest
+passive scan strength in dBm. Recent peer traffic and a quiet link are
+reported separately. The initial survey and manual refresh still scan
+the full catalog. Ordinary joins request two passive channel dwells for
+confirmation and verify the pinned BSSID, channel and RSN information.
+A driver refusal for unsupported format or length permits a legacy scan.
+
+The connection worker owns the DHCP clock. It requests an extension at
+T1 and broadcasts at T2. Expiry or a valid negative reply blocks use of
+the address. The supervisor retires the connection before surveying again.
+Only saved profiles may reconnect automatically. The station handles
+protected WPA2 group-key changes with a single CCMP GTK element.
+It can acknowledge a repeated update without resetting packet counters.
+A fresh protected pairwise handshake request causes reassociation.
+In-place pairwise replacement and roaming remain out of scope.
+
+Host tests exercised seven HTTP connections, four renewals and a group
+key update in one simulated session spanning over two hours. Other runs
+covered rebinding, old replies, address expiry and beacon loss followed by
+recovery. These tests use synthetic traffic with accelerated idle time.
+Physical acceptance of this revision, survey timing and long-running
+hardware stability remain open. Use the [ordinary procedure](../testing.md#air-bcm4360-in-ordinary-home)
+and preserve the existing workspace and Ubuntu recovery.
 
 ## Saved networks and live discovery
 

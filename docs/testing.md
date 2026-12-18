@@ -2774,6 +2774,24 @@ or a clean build directory. Rebuild and stage again to change an installed
 image. Explicit USB and diagnostic profiles remain separate.
 
 Ordinary Home starts the desktop without requesting a network password.
+On the Air, click the top-bar Wi-Fi status to open Settings directly.
+**Wi-Fi linked** means that Home has a lease. It does not establish
+Internet access. The table shows channel and the last survey reading
+in dBm when available. A less negative reading is stronger. The link
+status reflects recent peer traffic. A quiet connection is flagged only
+after the driver has observed periodic beacons on that association.
+For a saved-profile check, leave the network controls alone, confirm a
+connected row, then exit Home while connected. Compare the survey and
+total times with the previous image under similar RF conditions.
+
+Run `make test-net-dhcp-retry test-wpa2-ccmp test-air72-bcm4360` for
+repeatable local coverage. The Air host cases use synthetic encrypted
+packets and a virtual clock. Run individual cases using
+`build/tests/air72-bcm4360 homeendurance`, `homeexpiry` or `homebeaconloss`.
+Advance idle time only between completed socket exchanges. Keep the
+physical AP online during normal trials. A clock jump does not measure
+two hours of device stability or radio throughput.
+
 In Settings, open Wi-Fi and select a compatible network. For automatic
 reconnection, click **Save & join** before typing. For a one-time join,
 click **Connect**. Enter the 8 to 63 printable ASCII characters of the

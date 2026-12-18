@@ -170,10 +170,11 @@ static void test_settings_scan(int width,int height) {
     wifi_service_remove(owner);
     struct wifi_observation rows[]={
         {.size=1,.ssid="A",.observations=1,.channel=6,.privacy=true,.rsn=true},
-        {.size=1,.ssid="B",.observations=1,.channel=36,.privacy=true,.rsn=true}};
+        {.size=1,.ssid="B",.observations=1,.channel=36,.scan_dbm=-57,.privacy=true,.rsn=true}};
     owner=wifi_service_publish_personal(&provider,rows,2);
     tool_wifi_refresh(&w);
     assert(owner && w.wifi_valid && w.wifi.count==2);
+    assert(!strcmp(w.wifi_rows[0].cells[1],"6") && !strcmp(w.wifi_rows[1].cells[1],"36 / -57"));
     desk_list_select(&w.wifi_table.body,1);
     tool_wifi_action(&w,(struct desk_action){SYSTEM_WIFI_TABLE,DESK_WIDGET_CHANGED});
     const struct desk_action connect={SYSTEM_WIFI_CONNECT,DESK_WIDGET_ACTIVATED};

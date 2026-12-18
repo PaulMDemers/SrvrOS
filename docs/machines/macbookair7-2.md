@@ -3,7 +3,18 @@
 For the concise active checkpoint, use [current status](macbookair7-2-current.md).
 This journal preserves dated exact-source acceptance and historical anchors.
 
-Updated 2026-12-17. **Active reference machine with partial device acceptance.**
+Updated 2026-12-18. **Active reference machine with partial device acceptance.**
+
+## Ordinary Home network reliability
+
+2026-12-18. The [current checkpoint](macbookair7-2-current.md#everyday-network-reliability)
+covers the coordinated network worker, Broadcom station, desktop and
+SrvrApps changes. The host simulation uses independent encrypted AP
+fixtures and a virtual lease clock. The previous automatic startup
+measured 6.03 seconds from join acceptance to DHCP completion, including
+4.57 seconds of survey time. Compare the next physical boot with that
+baseline. The simulated duration and packet counts apply only to the
+host test.
 
 ## Ordinary Home Wi-Fi on the BCM4360
 

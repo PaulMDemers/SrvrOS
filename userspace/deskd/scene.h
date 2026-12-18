@@ -37,7 +37,7 @@ struct desktop_scene {
     int calendar_open;
     char calendar_date[64],calendar_zone[32];
     uint64_t stack_serial;
-    char notice[96],clock[64],battery[32];
+    char notice[96],clock[64],battery[32],wifi[24];
     int automatic_test;
     unsigned connection_frame;
     int wallpaper;
@@ -66,6 +66,7 @@ int desktop_drag_restore(int width,int height,struct desk_rect placed,struct des
  * below the menu and above the dock; do not resize or allocate a surface. */
 int desktop_window_drag(int width,int height,struct desk_rect original,
     int64_t x,int64_t y,struct desk_rect *result);
+struct desk_rect desktop_wifi_rect(int width,const char *clock);
 struct desk_rect desktop_battery_rect(int width,const char *clock);
 struct desk_rect desktop_sound_rect(int width,const char *clock);
 struct desk_rect desktop_alert_rect(int width,const char *clock);
