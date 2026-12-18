@@ -4745,3 +4745,31 @@ transaction, IRQ safeguards and rollback. Limit changes to measurement
 and evidence validation. Record short-window discrepancies, measure
 successive RC6 updates between waits, and check the complete elapsed
 interval independently. Keep legacy receipts strict.
+
+In the partial run, 116,667 ticks across the first to last samples
+represent 149,333.76 µs in 150,823 µs. Only round 15 exceeded the local
+bound. A short-window excess can coexist with a valid continuous delta.
+Neither the PM timer's microsecond timestamps nor the nominal RC6 tick
+conversion alone establishes when the device publishes a new count.
+
+Keep the v7 EFI command and writes. The new `ap-rc6: v=3` record pairs
+each wait with a bracket TSC delta, an explicit one-tick excess flag and
+eight additional residency reads after releasing the peers. Each
+`ap-cadence:` pair contains the PM timestamp offset in µs from the end
+of that bracket and the raw 32-bit count. No extra wait or forcewake
+is requested. Repeated counts and jumps are observations, not proof
+of a specific hardware update period.
+
+Preserve short excesses as anomalies instead of ending the capture at
+the first one. Do not treat those rounds as individually accurate.
+Check total modular movement from the first read through the final burst,
+including gaps, against the continuous elapsed time plus one tick. Also
+require containment within the separate forcewake-released GPU pair.
+Keep invalid-read, time-order, RTC, processor, timer and rollback checks.
+Use the continuous percentage for this diagnostic. Earlier v1 and v2
+records retain their per-window checks.
+
+`make test-air71-cadence` exercises the kernel sampler with synthetic
+clocks, including the 7,858-tick round 15 case and failed full intervals.
+The evidence collector also checks all 256 burst reads and their order.
+The previously archived trial remains incomplete.

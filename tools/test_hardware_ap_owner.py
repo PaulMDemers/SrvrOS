@@ -112,6 +112,31 @@ class APTests(unittest.TestCase):
                      ("ticks=4,4","ticks=4,9000"), ("ticks=4,4","ticks=4,5"), ("n=31 us","n=32 us")):
             self.assertIsNone(air71_rc6_result(s.replace(a,b,1)), a)
 
+    def test_rc6_cadence(self):
+        from hardware_ap_owner import air71_rc6_result
+        s = self.allidle_fixture() + "ap-rc6: v=3 vcs1=10 borrowed=1 burst=8 rounds=32\n"
+        tick = 0xffffff00
+        for n in range(1,33):
+            a = n*11000
+            end = (tick + (7858 if n == 15 else 7750)) & 0xffffffff
+            s += f"ap-rc6: n={n} us={a-2},{a-1},{a+10051},{a+10053} status=0,0 ticks={tick},{end}\n"
+            s += f"ap-cadence: n={n} tsc=16089600 excess={int(n==15)}"
+            s += "".join(f" {j},{end+j//4}" for j in range(1,9)) + "\n"
+            tick = end+2
+        def parse(log):
+            return air71_rc6_result(log, temporary=True, cadence=True)
+        report = parse(s)
+        self.assertEqual(report["rc6"]["cadence"]["excess_rounds"], [15])
+        self.assertEqual(report["allidle"]["rows"][14]["rc6"]["excess_ns"], 3240)
+        self.assertEqual(report["rc6"]["cadence"]["continuous_ticks"], 7750*31+7858+64)
+        self.assertIsNone(air71_rc6_result(s, temporary=True))
+        for a,b in (("excess=1","excess=0"),("tsc=16089600","tsc=10000000"),
+                    ("ap-cadence: n=2 ","ap-cadence: n=1 "),(" 8,7496"," 101,7496"),
+                    (" 8,7496"," 8,4294967295"),(" 7,7495"," 7,7493"),
+                    (" 2,7494"," 0,7494"),(f" 8,{tick}\n",f" 8,{tick+50000}\n")):
+            self.assertIn(a,s)
+            self.assertIsNone(parse(s.replace(a,b,1)),a)
+
     def test_allidle_evidence(self):
         from hardware_ap_owner import air71_timer_result
         s = self.allidle_fixture()

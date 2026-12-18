@@ -552,7 +552,7 @@ def air71_motion_result(startup, final, copies, *, banner=False):
     return dict(positions=batches-1, checked=batches, max_line=line, max_us=elapsed, restored=True)
 
 
-def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
+def air71_efi_result(data, release, profile, trace, *, cadence=False, idle=False, traffic=False, panel=False, peers=False, frame=False, timing=False, motion=False, banner=False):
     """Join the original EFI trace to the two kernel handoff reports."""
     command = boot.limine_config(release, profile).split("cmdline: ")[1].splitlines()[0]
     startup = data["boot.log"].decode(errors="replace").splitlines()
@@ -639,7 +639,7 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
                         "VCS1 baseline mismatch")
                 records = lambda log: [s for s in log if s.startswith("ap-")]
                 require(records(startup) == records(final), "Conflicting CPU/GPU reports")
-                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc)
+                result["paired_idle"] = air71_rc6_result("\n".join(final), temporary=rtc, cadence=cadence)
                 require(result["paired_idle"], "Incomplete RTC-backed CPU/GPU evidence")
                 if rtc:
                     temporary_interval = result["vcs1"]["intervals"][1]
@@ -648,8 +648,12 @@ def air71_efi_result(data, release, profile, trace, *, idle=False, traffic=False
                     ticks = [points[2]["ticks"]]
                     for row in cpu:
                         ticks.extend(row["rc6"]["ticks"])
+                        ticks.extend(tick for _, tick in row["rc6"].get("burst", []))
+                    end_us = cpu[-1]["rc6"]["us"][3]
+                    if cadence:
+                        end_us += cpu[-1]["rc6"]["burst"][-1][0]
                     ticks.append(points[3]["ticks"])
-                    require(cpu[-1]["rc6"]["us"][3] - cpu[0]["rc6"]["us"][0] <= temporary_interval["min_us"] and
+                    require(end_us - cpu[0]["rc6"]["us"][0] <= temporary_interval["min_us"] and
                             sum((b-a) & 0xffffffff for a,b in zip(ticks, ticks[1:])) == temporary_interval["delta_ticks"],
                             "Waits outside temporary VCS1 bracket")
             if ring:
@@ -777,6 +781,7 @@ def collect(run_dir, archive):
             require("efi_trace" in report, report.get("efi_trace_error", "Missing EFI trace"))
             report["intel_display"] = air71_efi_result(
                 data, release, run["profile"], report["efi_trace"],
+                cadence="ap-cadence:" in run.get("expected_receipts", []),
                 traffic="air71-traffic:" in run.get("expected_receipts", []),
                 idle="air71-idle:" in run.get("expected_receipts", []),
                 panel="intel-panel-check:" in run.get("expected_receipts", []),

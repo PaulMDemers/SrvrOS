@@ -173,12 +173,19 @@ def _allidle(lines, vm):
                 totals=totals, percent=percent, rows=rows)
 
 
-def air71_rc6_result(text, *, temporary=False):
+def air71_rc6_result(text, *, temporary=False, cadence=False):
     """Pair cold GT brackets with the CPU timeline relative to RTC edge two."""
     timer = air71_timer_result(text, allidle=True)
     lines = [s for s in text.splitlines() if s.startswith("ap-rc6:")]
     expected = ("ap-rc6: v=2 vcs1=10 borrowed=1 rounds=32" if temporary else
                 "ap-rc6: v=1 vcs1=64 stores=0 bound=1 released=1 rounds=32")
+    bursts = [s for s in text.splitlines() if s.startswith("ap-cadence:")]
+    if cadence:
+        if not temporary or len(bursts) != 32:
+            return None
+        expected = "ap-rc6: v=3 vcs1=10 borrowed=1 burst=8 rounds=32"
+    elif bursts:
+        return None
     if not timer or len(lines) != 33 or lines[0] != expected:
         return None
     us = r"(0|[1-9][0-9]{0,5})"
@@ -196,17 +203,68 @@ def air71_rc6_result(text, *, temporary=False):
             return None
         # The residency counter wraps at 32 bits. Reject implausible resets,
         # including between adjacent rounds, without adding gaps to the total.
-        if previous:
+        if previous and not cadence:
             before, after, last = previous
             if a < after or ((start-last) & 0xffffffff)*1280 > (b-before)*1000+1280:
                 return None
         previous = c, d, end
         delta = (end-start) & 0xffffffff
-        if delta*1280 > (d-a)*1000+1280:
+        if not cadence and delta*1280 > (d-a)*1000+1280:
             return None
         cpu["rc6"] = dict(us=[a,b,c,d], status=[s,t], ticks=[start,end], delta_ticks=delta)
         total += delta
         span += d-a
     timer["rc6"] = dict(vcs1=10 if temporary else 64, stores=2 if temporary else 0, ticks=total, nominal_ns=total*1280,
                         outer_us=span, percent_of_outer=round(total * 128 / span, 4))
+    if cadence:
+        detail = _rc6_cadence(timer["allidle"]["rows"], bursts)
+        if not detail:
+            return None
+        timer["rc6"]["cadence"] = detail
     return timer
+
+
+def _rc6_cadence(rows, bursts):
+    """Validate a continuous counter timeline, including gaps and eight post-wait reads."""
+    first = rows[0]["rc6"]["us"][0]
+    last_us, last_tick = first, rows[0]["rc6"]["ticks"][0]
+    continuous = 0
+    steps = []
+    outliers = []
+    for cpu, line in zip(rows, bursts):
+        n = cpu["round"]
+        m = re.fullmatch(rf"ap-cadence: n={n} tsc=([1-9][0-9]{{6,7}}) excess=([01])" +
+                         r" (0|[1-9][0-9]{0,2}),(0|[1-9][0-9]{0,9})"*8, line)
+        if not m:
+            return None
+        tsc, flag, *points = map(int, m.groups())
+        rc = cpu["rc6"]
+        a, _, _, d = rc["us"]
+        start, end = rc["ticks"]
+        if a < last_us or not 1450*(d-a) <= tsc <= 1750*(d-a) or tsc < cpu["tsc"]:
+            return None
+        gap = (start-last_tick) & 0xffffffff
+        continuous += gap + rc["delta_ticks"]
+        excess = rc["delta_ticks"]*1280 - (d-a)*1000
+        if flag != int(excess > 1280):
+            return None
+        if flag:
+            outliers.append(n)
+        last_us, last_tick = d, end
+        burst = []
+        for offset, tick in zip(points[::2], points[1::2]):
+            if tick >= 0xffffffff or offset > 100 or not last_us <= d+offset < 900000:
+                return None
+            step = (tick-last_tick) & 0xffffffff
+            continuous += step
+            steps.append(step)
+            burst.append([offset, tick])
+            last_us, last_tick = d+offset, tick
+        rc.update(bracket_tsc=tsc, excess_ns=excess, gap_ticks=gap, burst=burst,
+                  cumulative_ticks=continuous, cumulative_us=last_us-first)
+    span = last_us-first
+    if continuous*1280 > span*1000+1280:
+        return None
+    return dict(continuous_ticks=continuous, continuous_us=span,
+                percent=round(continuous*128/span, 4), excess_rounds=outliers,
+                unchanged_reads=steps.count(0), largest_step_ticks=max(steps))

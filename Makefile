@@ -9986,6 +9986,12 @@ build/intel-gt-wake-check/srvros.elf: build/intel-hda-owner/owner.o $(filter-out
 build/intel-gt-handoff/srvros.elf: $(subst intel-gt-scanout/,intel-gt-handoff/,$(INTEL_GT_SCANOUT_DEPS))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 .PHONY: test-air71-vcs1
+build/tests/air71-cadence$(HOST_EXE): tools/test_air71_cadence.c kernel/diagnostics/air71_rc6_idle.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $< -o $@
+.PHONY: test-air71-cadence
+test-air71-cadence: build/tests/air71-cadence$(HOST_EXE)
+	@for mode in pass early invalid reset aggregate; do $< $$mode >/dev/null || exit 1; done
 .PHONY: test-air71-vcs1-rtc
 test-air71-vcs1-rtc: build/tests/intel-gt-wake-check-vcs1-rtc-adapter$(HOST_EXE)
 	$(PYTHON) tools/test_air71_vcs1.py $< --rtc
