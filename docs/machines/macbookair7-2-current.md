@@ -3,6 +3,17 @@
 Updated 2026-12-17 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Saved networks and live discovery
+
+Branch `device/macbookair7-2/wifi-profiles` starts at SrvrOS `725cb8c14`
+and SrvrApps `a8bfed7` after PRs #663 and SrvrApps #36. The app merge
+has the same tree as pin `24bec41`. Retain the SrvrUI and Ports pins.
+Scope includes the private BCM4360 image, a local encrypted profile
+store, Home radio ownership, the additive Wi-Fi API and Settings.
+Preserve the USB provider contract in #590 and keep this independent of
+the desktop login work in #550. Test new joins, rescans, loss, explicit
+disconnect and profile removal separately from the earlier baseline.
+
 ## Ordinary Home Wi-Fi integration
 
 Branch `device/macbookair7-2/home-wifi` starts at `5e6c62d06` after
