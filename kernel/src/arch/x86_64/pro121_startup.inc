@@ -8,6 +8,7 @@ struct startup_edge {
 static struct {
     struct startup_edge edges[START_CAP];
     uint64_t desktop, original, count, releases;
+    uint64_t later_acquires, later_releases;
     bool returned, selected, closed, invalid;
 } startup;
 
@@ -19,6 +20,13 @@ static uint64_t startup_role(uint64_t identity) {
 
 static void startup_edge(unsigned kind,uint64_t index) {
     if(startup.closed || (!startup.count && kind!=START_ENTRY))return;
+    /* Once the first four scopes are complete, retain counters and the
+     * next desktop selection only. File reads can nest dozens of times. */
+    if(startup.releases>=4 && startup.returned) {
+        if(kind==START_ACQUIRE && io_depth==1)startup.later_acquires++;
+        if(kind==START_RELEASE && !io_depth)startup.later_releases++;
+        if(kind!=START_SELECT || thread_at(index)->identity!=startup.desktop)return;
+    }
     uint64_t stamp=pro121_startup_stamp();
     if(!stamp) {
         startup.invalid=startup.closed=true;
@@ -57,8 +65,8 @@ void pro121_startup_blit(unsigned entering) {
 
 void pro121_startup_report(void) {
     startup.closed=true;
-    console_printf("pro121-startup: 1 %u %u %u\n",startup.count,
-        (uint64_t)startup.invalid,startup.releases);
+    console_printf("pro121-startup: 2 %u %u %u %u %u\n",startup.count,
+        (uint64_t)startup.invalid,startup.releases,startup.later_acquires,startup.later_releases);
     for(uint64_t i=0;i<startup.count;i++) {
         const struct startup_edge *e=&startup.edges[i];
         console_printf("pro121-gate: %u %u %u %u %u %u %u\n",

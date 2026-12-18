@@ -17,10 +17,13 @@ def replay(text):
 
 
 def analyze(text, rate):
-    headers = list(rows(text, 'pro121-startup:', 4))
+    headers = list(rows(text, 'pro121-startup:', 6))
     raw = list(rows(text, 'pro121-gate:', 7))
-    if len(headers) != 1 or not 1 <= len(raw) <= 64 or headers[0][:3] != [1, len(raw), 0]:
+    if len(headers) != 1 or not 1 <= len(raw) <= 64 or headers[0][:3] != [2, len(raw), 0]:
         raise ValueError('missing, invalid or truncated startup capture')
+    later, ended = headers[0][4:]
+    if not 0 <= later-ended <= 1 or later >= 2**64:
+        raise ValueError('inconsistent later scopes')
     origin = raw[0][1]
     previous = 0
     initial = raw[0][4]
@@ -32,6 +35,14 @@ def analyze(text, rate):
                 or after > 3 or bool(level) != bool(after) or (not after and syscall)
                 or (initial != 2 and 2 in (actor, after)) or level >= 2**64 or syscall >= 2**64):
             raise ValueError('invalid startup event')
+        if releases >= 4 and returned is not None:
+            if i != len(raw)-1 or kind != SELECT or actor != 1 or selected or depth:
+                raise ValueError('unexpected event after detailed capture')
+            if bool(level) != bool(later-ended) or after == 1:
+                raise ValueError('inconsistent ownership at selection')
+            owner, depth = after, level
+        elif selected is not None and releases >= 4:
+            raise ValueError('late event')
         if i == 0:
             if kind != ENTRY or actor != 1 or initial > 2:
                 raise ValueError('invalid first blit')
@@ -65,12 +76,14 @@ def analyze(text, rate):
         previous = stamp
     if releases != headers[0][3] or releases < 4 or returned is None or selected is None:
         raise ValueError('incomplete release or desktop selection evidence')
-    result = dict(initial_owner=ROLES[initial], blit_syscall_us=(returned-origin)/rate['mhz'],
+    if later and raw[-1][2:4] != [SELECT, 1]:
+        raise ValueError('unexpected later scopes')
+    result = dict(later_acquisitions=later, later_releases=ended, initial_owner=ROLES[initial], blit_syscall_us=(returned-origin)/rate['mhz'],
                   outer_releases=releases, edges=edges)
     if initial == 2:
         result.update(entry_to_release_us=(released-origin)/rate['mhz'],
                       return_to_release_us=(released-returned)/rate['mhz'],
                       release_to_desktop_selection_us=(selected-released)/rate['mhz'],
-                      reacquisitions_before_selection=sum(e['event']=='acquire' and e['depth']==1
+                      reacquisitions_before_selection=later+sum(e['event']=='acquire' and e['depth']==1
                                                           and released < e['tsc'] < selected for e in edges))
     return result

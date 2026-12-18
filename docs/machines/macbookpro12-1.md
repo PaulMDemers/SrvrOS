@@ -4059,7 +4059,10 @@ selections of the calling thread or the original owner. The existing
 tick audit provides the TSC calibration. No syscall arguments, pointers or
 thread IDs leave the kernel. The trace uses 64 fixed slots on CPU0 and
 closes after the return, four outer releases and a desktop selection after
-release. Report after capture. Reject overflow, incomplete transitions,
+release. The first VM run exhausted the buffer during nested reads before
+the desktop ran again. After four releases and handler return, retain only
+outer acquisition and release counters and the first subsequent desktop
+selection if still pending. Report after capture. Reject overflow, incomplete transitions,
 unmasked samples and timestamps outside the calibration interval.
 
 Replay a verified cumulative exit log with `pro121_startup.replay(text)`
