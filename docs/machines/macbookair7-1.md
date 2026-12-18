@@ -5309,3 +5309,29 @@ node and raw 12/8-bit fields only. A matching pair cannot prove the
 issuer, command-response association, age or live codec state. Preserve
 an incomplete result if unavailable or changing. Never clear a pending
 response to make this check pass.
+
+#### Retained response captured, coordinated idle refused
+
+Release `cae55211bf229659` from 981944a06 returned in
+`session-000662ee03bee71c-00`. Two D0 observations 1,228 µs apart
+matched across both logs. IC held 0x000f0002 (codec 0, root node 0,
+Get Parameter, revision ID). IR held 0x00100300, matching Ubuntu's
+CS4208 revision. This is consistent with earlier codec enumeration.
+The issuer, age and actual codec power remain unknown. ICIS stayed 2,
+STATESTS and RIRBSTS stayed 1, both ring sizes were 0x42, threshold
+zero and all three pointers 186. All streams and rings were stopped.
+No event was cleared. No D3hot transition was attempted.
+
+Both GPU samples showed BCS enabled (mask 16). The VCS1 guard
+refused before the coordinated interval. Zero idle rounds, zero VCS1
+stores and zero PCH command stores. No residency comparison is valid.
+The APs retired, timers were restored, graphics mappings retired and
+the display audio lease closed. Keep this refusal in the record.
+An unchanged repeat can check whether the retained response persists
+after a full interval. Keep the existing admission guard.
+
+Both archive replays reproduced the incomplete run and successful
+audio capture. Exit verified and all 336 prior files survived. The two
+hub enumeration failures persisted. Offline checks passed for 441 files
+and 823 clusters. The service verified Ubuntu default and recovery
+after clearing the used ticket. No request remains armed.
