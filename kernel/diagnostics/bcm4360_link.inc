@@ -336,7 +336,7 @@ static bool link_frame(unsigned seq) {
     bool end=slot+1==l->tx_slots[l->queue];
     unsigned base=s->tx_base[l->queue],room=(slot+(end?1:2))*16;
     l->check=1;
-    if(!holding() || l->blocked_stage || l->published>=STA_LINK_MAX || l->published!=l->finished ||
+    if(!holding() || l->blocked_stage || l->published>=sta_lifetime_limit(bus->personal,STA_LINK_MAX) || l->published!=l->finished ||
        seq<=l->published || seq>l->queued || l->queued!=l->published+1+pair ||
        l->queued!=bus->hold->maps || bus->hold->requests!=l->queued || result->refused ||
        !s->policy_verified || s->policy_restored || !s->live_peer || !bus->probe->matching ||
@@ -456,7 +456,7 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     l->check=0;
     bool second=awaiting_proof_data(l);
     if(width!=4 || off<0x204 || off>0x2c4 || (off-0x204)%64 ||
-       (!second && l->queued!=l->published) || l->queued>=STA_LINK_MAX)return false;
+       (!second && l->queued!=l->published) || l->queued>=sta_lifetime_limit(bus->personal,STA_LINK_MAX))return false;
     l->queue=(off-0x204)/64;
     if(l->data_mode && !l->sending && l->sync_seq==l->queued+1)l->sync_fifo=l->queue;
     if(l->data_mode && !l->sending && l->rxba_seq==l->queued+1)l->rxba_fifo=l->queue;
@@ -472,17 +472,30 @@ static bool link_queue(unsigned off,unsigned width,unsigned value) {
     return true;
 }
 
-/* STA 6.30 bcmwifi_channels.h encodes the 5 GHz center, bandwidth
- * and primary sideband. These are the three contiguous layouts for
- * the pinned Home primary. A center alone does not identify a peer. */
-unsigned sta_home_width(unsigned spec) {
-    switch(spec) {
-    case 0xd0a1: return 20; /* primary 161 */
-    case 0xd99f: return 40; /* upper half of center 159 */
-    case 0xe39b: return 80; /* uppermost quarter of center 155 */
-    default: return 0;
-    }
+/* Decode STA 6.30 control sidebands, including the band and center.
+ * A center frequency alone never proves the primary channel. */
+static unsigned air_center80(unsigned primary) {
+    if(primary>=36 && primary<=48)return 42;
+    if(primary>=149 && primary<=161)return 155;
+    return 0;
 }
+
+unsigned sta_channel_width(unsigned primary,unsigned spec) {
+    unsigned narrow=sta_primary_spec(primary);
+    if(!narrow || spec>0xffff)return 0;
+    if(spec==narrow)return 20;
+    unsigned center=spec&255,side=(spec>>8)&7;
+    if((spec&0xf800)==((narrow&0xc000)|0x1800) && side<2 &&
+       center+4*side==primary+2) {
+        if(primary<=11)return center>=3 && center<=9?40:0;
+        return center==38 || center==46 || center==151 || center==159?40:0;
+    }
+    if((spec&0xf800)==0xe000 && side<4 && center && center==air_center80(primary) &&
+       center+4*side==primary+6)return 80;
+    return 0;
+}
+
+unsigned sta_home_width(unsigned spec) { return sta_channel_width(161,spec); }
 
 enum channel_result { CHANNEL_FAULT, CHANNEL_MISMATCH, CHANNEL_MATCH };
 static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
@@ -491,23 +504,24 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
     if(!scan_command(d,iface,SCAN_GET_CHANNEL,first,sizeof first))return CHANNEL_FAULT;
     l->channel=first[0];l->scan_channel=first[2];
     l->check=6;
-    if(bus->target_channel!=161 || !bus->scan->allowed[161] || l->center_conflict)return CHANNEL_MISMATCH;
+    unsigned primary=bus->target_channel,narrow=sta_primary_spec(primary),center=air_center80(primary);
+    if(!narrow || !bus->scan->allowed[primary] || l->center_conflict)return CHANNEL_MISMATCH;
     /* Probe requests stay on the verified 20 MHz scan channel. */
     if(l->kind==0x40)
-        return first[0]==161 && (!first[2] || first[2]==161)?CHANNEL_MATCH:CHANNEL_MISMATCH;
+        return first[0]==primary && (!first[2] || first[2]==primary)?CHANNEL_MATCH:CHANNEL_MISMATCH;
     l->width=l->primary=l->live_spec=l->spec_error=0;
     if(first[2])return CHANNEL_MISMATCH;
-    if(first[0]==161) {
+    if(first[0]==primary) {
         if(l->sending || l->kind==0x84 || l->data_mode) {
             unsigned bytes=bus->hold->length-bus->hold->header;
-            if(l->header_flags || l->tx_spec!=0xd0a1 || l->probe_spec!=l->tx_spec ||
+            if(l->header_flags || l->tx_spec!=narrow || l->probe_spec!=l->tx_spec ||
                (l->probe_bytes!=bytes && l->probe_bytes!=bytes+4) ||
                l->tx_bytes!=l->length-l->header+(l->probe_bytes-bytes))return CHANNEL_MISMATCH;
         }
-        l->primary=161;l->width=20;
+        l->primary=primary;l->width=20;
         return CHANNEL_MATCH;
     }
-    if(first[0]!=155 && first[0]!=159)return CHANNEL_MISMATCH;
+    if(!sta_channel_width(primary,l->tx_spec) || (l->tx_spec&255)!=first[0])return CHANNEL_MISMATCH;
     /* The station iovar may still describe the pre-join channel. Bracket
      * it with stable radio samples and require the sideband in this
      * queue's actual long TX header. Cross-check the layout against the
@@ -517,21 +531,21 @@ static enum channel_result link_channel(volatile uint32_t *d,void *iface) {
     l->live_spec=(unsigned)spec;
     if(!scan_command(d,iface,SCAN_GET_CHANNEL,last,sizeof last))return CHANNEL_FAULT;
     if(first[0]!=last[0] || first[1]!=last[1] || last[2] || l->spec_error ||
-       l->header_flags || l->probe_spec!=0xd0a1 || (l->tx_spec&255)!=first[0])return CHANNEL_MISMATCH;
+       l->header_flags || l->probe_spec!=narrow || (l->tx_spec&255)!=first[0])return CHANNEL_MISMATCH;
     unsigned probe_bytes=bus->hold->length-bus->hold->header;
     if((l->probe_bytes!=probe_bytes && l->probe_bytes!=probe_bytes+4) ||
        l->tx_bytes!=l->length-l->header+(l->probe_bytes-probe_bytes))return CHANNEL_MISMATCH;
-    unsigned width=sta_home_width(l->tx_spec),advertised=sta_home_width(l->peer_spec);
-    if(!width || (l->peer_spec && !advertised) || (l->probe_center && l->probe_center!=155) ||
-       (advertised<width && l->probe_center!=155))return CHANNEL_MISMATCH;
+    unsigned width=sta_channel_width(primary,l->tx_spec),advertised=sta_channel_width(primary,l->peer_spec);
+    if(!width || (l->peer_spec && !advertised) || (l->probe_center && l->probe_center!=center) ||
+       (advertised<width && (!center || l->probe_center!=center)))return CHANNEL_MISMATCH;
     if(l->live_spec!=l->tx_spec) {
         /* Only the exact observed channel-1 startup setting can stay
          * parked. Both peer observations and the packet must agree. */
         if(l->startup_error || result->channel!=1 || l->startup_spec!=0x1001 ||
-           l->live_spec!=l->startup_spec || l->tx_spec!=0xe39b ||
-           l->peer_spec!=l->tx_spec || l->probe_center!=155)return CHANNEL_MISMATCH;
+           l->live_spec!=l->startup_spec || width!=80 || !center ||
+           l->peer_spec!=l->tx_spec || l->probe_center!=center)return CHANNEL_MISMATCH;
     }
-    l->width=width;l->primary=161;
+    l->width=width;l->primary=primary;
     return CHANNEL_MATCH;
 }
 
@@ -611,7 +625,7 @@ static bool link_service(volatile uint32_t *d) {
     l->mac=d[MAC_CTL];l->irq=d[MAC_IRQ];l->rx_irq=d[RX_IRQ];
     r->rx_after=d[0x230/4];r->rx_error|=d[0x234/4]&0xf0000000;
     if(r->rx_error || !reader_count(r->rx_after,&r->completed) ||
-       r->completed>MAX_CONSUMED || !live_queue(d))return false;
+       r->completed>sta_lifetime_limit(bus->personal,MAX_CONSUMED) || !live_queue(d))return false;
     bool rx=r->completed>r->refilled && (l->irq&0x8000) && (l->rx_irq&0x10000);
     if(rx || (l->irq&d[0x12c/4])) {
         if(!l->associated)l->stage=2;

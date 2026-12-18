@@ -119,6 +119,13 @@ struct sta_scan {
     uint8_t station[6];
     uint32_t data[16384];
 };
+/* Diagnostic recipes deliberately stop after a small number of packets.
+ * Ordinary Home recycles the rings for the lease lifetime. Reserve headroom
+ * for 32-bit aggregate map counts and descriptor byte offsets. Per-poll,
+ * outstanding descriptor, callback, replay and watchdog bounds still apply. */
+static inline unsigned sta_lifetime_limit(bool personal,unsigned diagnostic) {
+    return personal?(UINT32_MAX/16-4096):diagnostic;
+}
 struct sta_result;
 struct sta_bus {
     volatile uint8_t *regs, *ram;
@@ -136,6 +143,7 @@ struct sta_bus {
     struct sta_scan *scan,*focused;
     const char *target;
     unsigned target_size,target_channel;
+    bool personal; /* One wildcard survey or one selected peer recheck. */
     bool (*scan_turn)(void);
     bool (*connect_turn)(void);
     bool (*prepare_peer)(void);
@@ -187,6 +195,15 @@ bool bcm4360_watch_test(void);
 bool bcm4360_watch_run(int (*fn)(void *),void *,int *,struct sta_result *);
 void bcm4360_watch_stop(void);
 unsigned sta_home_width(unsigned spec);
+unsigned sta_channel_width(unsigned primary,unsigned spec);
+static inline unsigned sta_primary_spec(unsigned ch) {
+    /* Restrict to non-DFS channels in the local profile. The hardware
+     * channel list and both passive surveys are additional requirements. */
+    if(ch>=1 && ch<=11)return 0x1000|ch;
+    if((ch>=36 && ch<=48 && !(ch%4)) ||
+       (ch>=149 && ch<=165 && (ch-149)%4==0))return 0xd000|ch;
+    return 0;
+}
 bool sta_matches(uint16_t vendor,uint16_t device);
 bool sta_attach(const struct sta_bus *bus,struct sta_result *result);
 bool sta_prepare(const struct sta_bus *bus,struct sta_result *result);
@@ -195,6 +212,7 @@ bool air_bcm4360_home_start(void);
 bool air_bcm4360_home_turn(void);
 bool air_bcm4360_home_exited(void);
 bool air_bcm4360_interactive(void);
+void air_bcm4360_personal(bool automatic);
 bool air_bcm4360_home_stop(void);
 bool air_bcm4360_probe(void);
 void air_bcm4360_prepare(enum sta_mode mode);

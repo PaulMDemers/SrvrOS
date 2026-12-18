@@ -15,7 +15,7 @@ static bool data_template(const uint8_t *f,unsigned n) {
     unsigned h=l->m4_kind==0x88?26:24;
     l->data_kind=f[0];l->data_length=n;l->data_queue=l->queue;l->data_check=1;
     if(!l->active || !l->m4_released || l->peer_exit || l->repeat_m3 ||
-       bus->hold->phase!=2 || l->data_tx>=STA_LEASE_TX_MAX || l->data_released!=l->data_tx ||
+       bus->hold->phase!=2 || l->data_tx>=sta_lifetime_limit(bus->personal,STA_LEASE_TX_MAX) || l->data_released!=l->data_tx ||
        l->queue!=l->m4_queue || n!=a->tx_size || n>sizeof a->tx ||
        !sta_data_body(n-h) ||
        f[0]!=l->m4_kind || f[1]!=1 || (f[22]&15))return false;

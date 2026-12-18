@@ -128,7 +128,7 @@ static bool lease_send(void *ctx,const uint8_t *f,uint16_t n) {
     const struct sta_link *l=&link_result;
     bool normal=client_mode && lease.configured && lease.worker && !lease.stopped;
     if(!lease_current(ctx,epoch) || (!normal && !lease_idle(ctx,epoch)) || deferred.size ||
-       l->data_tx+!!a->tx_size>=STA_LEASE_TX_MAX || !f || n<(normal?34:42) || (client_mode && lease.configured && !normal) ||
+       l->data_tx+!!a->tx_size>=sta_lifetime_limit(personal.enabled,STA_LEASE_TX_MAX) || !f || n<(normal?34:42) || (client_mode && lease.configured && !normal) ||
        !bytes_equal(f+6,scan.station,6))return false;
     if(!lease.configured) {
         if(n!=STA_LEASE_PLAIN+6 || !bytes_equal(f,broadcast,6) || f[12]!=8 || f[13] ||

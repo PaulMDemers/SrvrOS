@@ -35,6 +35,7 @@ long srv_wifi_select(const struct srv_wifi_select *request){
     if(wifi_race){struct mt76_scan_batch b=wifi_batch();const struct mt76_selection_io io={&wifi_live[0],wifi_owned};assert(wifi_service_refresh(wifi_owner[0],&b,&io));wifi_race=false;}
     return wifi_service_select(request);
 }
+long srv_wifi_join(const struct srv_wifi_join *j){return wifi_service_join(j);}
 long srv_wifi_connect(const struct srv_wifi_select *request){
     return wifi_service_request(SRV_WIFI_CONNECT,request);
 }
@@ -163,6 +164,37 @@ static void test_settings_scan(int width,int height) {
     tool_wifi_tick(&w,1500000);
     assert(w.wifi_valid && w.wifi.owner==owner && w.wifi.count==1 && !w.buttons[7].enabled);
     assert(wifi_service_request(SRV_WIFI_CONNECT,&stale)==SRV_WIFI_STALE);
+    wifi_service_remove(owner);
+    struct wifi_observation rows[]={
+        {.size=1,.ssid="A",.observations=1,.channel=6,.privacy=true,.rsn=true},
+        {.size=1,.ssid="B",.observations=1,.channel=36,.privacy=true,.rsn=true}};
+    owner=wifi_service_publish_personal(&provider,rows,2);
+    tool_wifi_refresh(&w);
+    assert(owner && w.wifi_valid && w.wifi.count==2);
+    desk_list_select(&w.wifi_table.body,1);
+    tool_wifi_action(&w,(struct desk_action){SYSTEM_WIFI_TABLE,DESK_WIDGET_CHANGED});
+    const struct desk_action connect={SYSTEM_WIFI_CONNECT,DESK_WIDGET_ACTIVATED};
+    tool_wifi_action(&w,connect);
+    struct srv_key_event k={.flags=SRV_KEY_DOWN_EVENT,.codepoint='x'};
+    assert(tool_wifi_key(&w,&k) && w.wifi_join.length==1);
+    for(int i=1;i<=63;i++)assert(tool_wifi_key(&w,&k));
+    k.usage=SRV_KEY_ENTER;
+    assert(tool_wifi_key(&w,&k) && w.wifi_overflow && w.wifi_join.length==63);
+    k.usage=SRV_KEY_BACKSPACE;
+    assert(tool_wifi_key(&w,&k) && !w.wifi_overflow && w.wifi_join.length==63);
+    k.usage=0;
+    tool_wifi_cancel(&w);
+    assert(!memcmp(&w.wifi_join,&(struct srv_wifi_join){0},sizeof w.wifi_join));
+    tool_wifi_action(&w,connect);
+    for(int i=0;i<8;i++)assert(tool_wifi_key(&w,&k));
+    tool_wifi_draw(&w,&c);
+    tool_wifi_refresh(&w);
+    k.usage=SRV_KEY_ENTER;
+    assert(tool_wifi_key(&w,&k) && !w.wifi_join.length && (w.wifi.flags&SRV_WIFI_CONNECTING));
+    assert(!strcmp(w.wifi_rows[0].cells[3],"Available") && !strcmp(w.wifi_rows[1].cells[3],"Connecting"));
+    struct wifi_service_command cmd;
+    struct srv_wifi_join j;
+    assert(wifi_service_take_join(owner,&live,&cmd,&j) && j.select.index==1 && j.length==8);
     wifi_service_remove(owner);
 }
 static void test_settings_reconnect(int width,int height) {

@@ -223,6 +223,7 @@ bool intel_gt_boot_gt_bootstrap_recipe(const char *p) {
         if (equal(start,n,"srvros.bcm4360=attach") || equal(start,n,"srvros.bcm4360=prepare") ||
             equal(start,n,"srvros.bcm4360=receive") || equal(start,n,"srvros.bcm4360=tx-hold") ||
             equal(start,n,"srvros.bcm4360=probe-once") || equal(start,n,"srvros.bcm4360=associate") ||
+            equal(start,n,"srvros.bcm4360=desktop") || equal(start,n,"srvros.bcm4360=check") ||
             equal(start,n,"srvros.bcm4360=wpa-proof") || equal(start,n,"srvros.bcm4360=home")) bit=1u<<12;
 #endif
         if (equal(start,n,"srvros.usb-network=edimax5") || equal(start,n,"srvros.usb-network=edimax5-auto") ||

@@ -709,6 +709,9 @@ long srv_wifi_snapshot(uint64_t owner,struct srv_wifi_snapshot *info) {
 long srv_wifi_select(const struct srv_wifi_select *request) {
     return srv_syscall3(SYS_WIFI,SRV_WIFI_SELECT,0,(long)request);
 }
+long srv_wifi_join(const struct srv_wifi_join *request) {
+    return srv_syscall3(SYS_WIFI,SRV_WIFI_JOIN_PSK,0,(long)request);
+}
 long srv_wifi_connect(const struct srv_wifi_select *request) {
     return srv_syscall3(SYS_WIFI,SRV_WIFI_CONNECT,0,(long)request);
 }

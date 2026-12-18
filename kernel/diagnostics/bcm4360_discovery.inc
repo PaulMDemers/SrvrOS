@@ -182,6 +182,55 @@ static void erase_private(void *data,size_t length) {
 }
 
 static struct air_join live_join;
+
+/* The visible rows and their private identities outlive the STA arena.
+ * Never reconstruct a target from its escaped display name. */
+static struct {
+    bool enabled,automatic;
+    unsigned count,index;
+    struct wifi_observation row[SRV_WIFI_ROWS];
+    struct air_ap ap[SRV_WIFI_ROWS];
+} personal;
+
+static unsigned target_channel(void) {
+    return personal.enabled?personal.row[personal.index].channel:AIR_HOME_CHANNEL;
+}
+static unsigned target_size(void) {
+    return personal.enabled?personal.row[personal.index].size:AIR_HOME_SSID_SIZE;
+}
+static const uint8_t *target_name(void) {
+    return personal.enabled?personal.row[personal.index].ssid:(const uint8_t *)AIR_HOME_SSID;
+}
+
+/* Only offer a network when its security, primary and bandwidth can
+ * all be checked again on a fresh passive scan. Group equal raw SSIDs. */
+static void personal_catalog(void) {
+    personal.count=0;
+    for(unsigned i=0;i<networks.count;i++) {
+        const struct wifi_observation *r=&discovery.rows[i];
+        const struct air_ap *a=&discovery.ap[i];
+        if(!candidate(i) || !sta_channel_width(r->channel,a->chanspec) ||
+           a->bytes>sizeof live_join.peer.rsne)continue;
+        unsigned j=0;
+        while(j<personal.count && (personal.row[j].size!=r->size ||
+              !bytes_equal(personal.row[j].ssid,r->ssid,r->size)))j++;
+        bool fixture=personal.automatic && r->size==AIR_HOME_SSID_SIZE &&
+            bytes_equal(r->ssid,(const uint8_t *)AIR_HOME_SSID,r->size);
+        if(j==personal.count) {
+            if(j<SRV_WIFI_ROWS)personal.count++;
+            else if(fixture && r->channel==AIR_HOME_CHANNEL)j--;
+            else continue;
+        } else if(fixture && (r->channel==AIR_HOME_CHANNEL)!=(personal.row[j].channel==AIR_HOME_CHANNEL)) {
+            if(r->channel!=AIR_HOME_CHANNEL)continue;
+        } else if(personal.ap[j].rssi>=a->rssi)continue;
+        personal.row[j]=*r;personal.ap[j]=*a;
+    }
+}
+static bool same_advertisement(const struct air_ap *a,const struct air_ap *b) {
+    return a->chanspec==b->chanspec && a->bytes==b->bytes &&
+        bytes_equal(a->bssid,b->bssid,6) && bytes_equal(a->rsne,b->rsne,a->bytes);
+}
+
 static bool build_join(unsigned i,struct air_join *join,bool live) {
     if(scan.tx_empty_before!=15 || i>=networks.count || !candidate(i) ||
        !scan.policy_verified || scan.station_error)return false;
@@ -201,8 +250,9 @@ static bool build_join(unsigned i,struct air_join *join,bool live) {
     }
     const struct wifi_observation *r=&discovery.rows[i];
     const struct air_ap *ap=&discovery.ap[i];
-    if(r->channel!=AIR_HOME_CHANNEL || !scan.allowed[r->channel] ||
-       r->size!=AIR_HOME_SSID_SIZE || !bytes_equal(r->ssid,(const uint8_t *)AIR_HOME_SSID,r->size) ||
+    if(r->channel!=target_channel() || !scan.allowed[r->channel] || !sta_primary_spec(r->channel) ||
+       r->size!=target_size() || !bytes_equal(r->ssid,target_name(),r->size) ||
+       (personal.enabled && !same_advertisement(ap,&personal.ap[personal.index])) ||
        ap->bytes>sizeof join->peer.rsne)return false;
     *join=(struct air_join){.chanspec=ap->chanspec};
     for(unsigned k=0;k<6;k++) {
@@ -217,7 +267,7 @@ static bool build_join(unsigned i,struct air_join *join,bool live) {
     for(unsigned k=0;k<6;k++)join->request[36+k]=ap->bssid[k];
     join->request[44]=1;
     join->request[48]=r->channel;
-    join->request[49]=0xd0;
+    join->request[49]=sta_primary_spec(r->channel)>>8;
     return true;
 }
 
@@ -225,6 +275,19 @@ static bool build_join(unsigned i,struct air_join *join,bool live) {
  * observation of the same BSSID must agree. Never substitute an unrelated
  * AP, including a stronger AP with an incompatible security profile. */
 static bool bind_surveys(struct air_join *join,bool live) {
+    if(personal.enabled) {
+        binding.parsed=decode_scan(&scan);
+        if(!binding.parsed || personal.index>=personal.count)return false;
+        for(unsigned i=0;i<networks.count;i++) {
+            if(!bytes_equal(discovery.ap[i].bssid,personal.ap[personal.index].bssid,6))continue;
+            binding.matches++;
+            binding.ready=build_join(i,join,live);
+            binding.eligible=binding.ready;
+            binding.conflict=!binding.ready;
+            break;
+        }
+        return true;
+    }
     unsigned best=WIFI_OBSERVATION_MAX;
     if(focused.complete) {
         binding.parsed=focused.count?decode_scan(&focused):focused.bytes==12;
@@ -258,7 +321,7 @@ static bool bind_surveys(struct air_join *join,bool live) {
 /* Only copied STA results enter the CPU-only preparation path. No
  * provider, transmit operation or STA callback can escape this pass. */
 static bool prepare_live_peer(void) {
-    if(!focused.complete || scan.phase!=5 || scan.complete || scan.delta || scan.tx_paused ||
+    if((!personal.enabled && !focused.complete) || scan.phase!=5 || scan.complete || scan.delta || scan.tx_paused ||
        scan.scan_channel || scan.hw_channel!=radio_result.channel || !radio_result.published ||
        radio_result.tx_maps || radio_result.fenced)return false;
     bool ready=bind_surveys(&live_join,true) && binding.ready;

@@ -3535,6 +3535,18 @@ static int64_t syscall_net_list(uint64_t index, struct srv_net_info *info) {
 
 /* Cache and queued operations only. The native owner runs RF/USB and IP. */
 static int64_t syscall_wifi(uint64_t op,uint64_t owner,void *user) {
+    if(op==SRV_WIFI_JOIN_PSK) {
+        struct srv_wifi_join join;
+        int result=SRV_WIFI_INVALID;
+        if(!owner && copy_from_user(&join,user,sizeof join)) {
+            uint64_t flags=irq_save();
+            result=wifi_service_join(&join);
+            irq_restore(flags);
+        }
+        volatile uint8_t *bytes=(volatile uint8_t *)&join;
+        for(unsigned i=0;i<sizeof join;i++)bytes[i]=0;
+        return result;
+    }
     if(op==SRV_WIFI_SELECT || op==SRV_WIFI_CONNECT || op==SRV_WIFI_DISCONNECT) {
         struct srv_wifi_select request;
         if(owner || !copy_from_user(&request,user,sizeof request))return SRV_WIFI_INVALID;

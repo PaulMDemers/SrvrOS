@@ -16,6 +16,14 @@ Keep credentials, raw identifiers and STA bytes out of Git and evidence.
 The previous one-peer proof remains the regression baseline. New
 acceptance requires a matched image and its own Air return.
 
+The [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home)
+adds a private build selection, passive catalog and per-attempt password
+entry in Settings. Host fixtures cover selecting a second row, three
+leases, rejecting an incorrect key and accepting a fresh user command
+after retirement. The model uses a synthetic peer and recorded handshake.
+Both the live catalog check and ordinary Settings path await Air results.
+The one-peer outcomes below apply to the earlier branch.
+
 ## Internal Wi-Fi on the 2017 Air
 
 The opt-in Air kernel has passed a manual Settings connection and

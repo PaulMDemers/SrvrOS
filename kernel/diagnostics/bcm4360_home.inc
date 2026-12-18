@@ -3,7 +3,7 @@
 static struct {
     bool attempted,started,connect,connected,disconnect,closed,exited,removed,exit_connected;
     uint64_t owner,scanning,scan_start,scan_us;
-    unsigned turns;
+    unsigned turns,rejections;
     struct wifi_service_command command;
 } home;
 
@@ -89,6 +89,24 @@ static bool home_request(unsigned operation,unsigned timeout_us) {
 
 static bool home_publish_peer(void) {
     home_scan_end();
+    if(personal.enabled) {
+        rank_catalog();
+        personal_catalog();
+        if(!personal.count)return false;
+        home.owner=wifi_service_publish_personal(&home_provider,personal.row,personal.count);
+        if(home.owner && personal.automatic) {
+            for(unsigned i=0;i<personal.count;i++) {
+                const struct wifi_observation *row=&personal.row[i];
+                if(row->size==AIR_HOME_SSID_SIZE && row->channel==AIR_HOME_CHANNEL &&
+                   bytes_equal(row->ssid,(const uint8_t *)AIR_HOME_SSID,row->size)) {
+                    personal.index=i;
+                    return wifi_service_provision(home.owner,&home,i);
+                }
+            }
+            return false;
+        }
+        return home.owner!=0;
+    }
     home.owner=wifi_service_publish_fixed(&home_provider,1,AIR_HOME_CHANNEL,
         (const uint8_t *)AIR_HOME_SSID,AIR_HOME_SSID_SIZE,1);
     return home.owner!=0;
@@ -96,11 +114,23 @@ static bool home_publish_peer(void) {
 
 /* Only wait for user input with PCI bus mastering disabled. Exit after
  * at least one clean Disconnect completes the automated desktop run. */
+static bool personal_take(void) {
+    struct srv_wifi_join j;
+    if(!wifi_service_take_join(home.owner,&home,&home.command,&j))return false;
+    personal.index=j.select.index;
+    bool ready=personal.index<personal.count && wpa2_nonce_generate(rejoin.nonce) &&
+        wpa2_psk_pmk(j.pass,j.length,target_name(),target_size(),rejoin.pmk);
+    erase_private(&j,sizeof j);
+    if(!ready)home.command.operation=0;
+    return true;
+}
+
 static bool home_wait_connect(uint64_t serial) {
     uint64_t deadline=timer_monotonic_us()+180000000;
     while((air_bcm4360_interactive() || timer_monotonic_us()<deadline) &&
           pci_read_config16(card,4)==(MEM|INTX_OFF)) {
-        if(wifi_service_take(home.owner,&home,&home.command)) {
+        if(personal.enabled && !personal.automatic?personal_take():
+           wifi_service_take(home.owner,&home,&home.command)) {
             if(home.command.operation!=SRV_WIFI_CONNECT || home.command.serial!=serial)return false;
             uint64_t now=timer_monotonic_us();
             connection_clock=(struct connection_clock){.start=now,.resumed=now};
@@ -120,10 +150,11 @@ static bool home_prepare_peer(void) {
         home_scan_gap(connection_clock.survey_end);
         connection_clock.resumed=connection_clock.survey_end;
     }
+    if(personal.enabled && rejoin.surveying)return false;
     if(!prepare_live_peer())return false;
     if(connection_clock.retry_us && !same_join(&connection_clock.previous,&live_join))return false;
     if(!home.attempted)return true;
-    if(epoch>1 || rejoin.surveyed)return home.owner && home.connect && home.command.serial==2*epoch-1 &&
+    if(epoch>1 || rejoin.surveyed)return home.owner && home.connect && home.command.serial==2*epoch+home.rejections-1 &&
         bytes_equal(rejoin.station,scan.station,6);
     if(!home.scanning || !home.turns)return false;
     if(rejoin.surveying)return true;
@@ -145,12 +176,12 @@ static bool home_exit_disconnect(void) {
     if(!wifi_service_take(home.owner,&home,&home.command)) {
         const struct srv_wifi_select request={
             .version=SRV_WIFI_VERSION,.size=sizeof request,.owner=home.owner,
-            .generation=epoch,.index=SRV_WIFI_NONE};
+            .generation=epoch+home.rejections,.index=SRV_WIFI_NONE};
         if(wifi_service_request(SRV_WIFI_DISCONNECT,&request)!=SRV_WIFI_OK ||
            !wifi_service_take(home.owner,&home,&home.command))return false;
         home.exit_connected=true;
     }
-    return home.command.operation==SRV_WIFI_DISCONNECT && home.command.serial==2*epoch;
+    return home.command.operation==SRV_WIFI_DISCONNECT && home.command.serial==2*epoch+home.rejections;
 }
 
 static void home_finish(bool clean) {

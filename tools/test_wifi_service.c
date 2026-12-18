@@ -172,6 +172,42 @@ int main(void){
     assert(wifi_service_observation_page(list,SRV_WIFI_ROWS*100,&out)==SRV_WIFI_INVALID && !out.count);
     wifi_service_remove(list);
     assert(wifi_service_observation_page(list,SRV_WIFI_ROWS,&out)==SRV_WIFI_STALE && !out.owner);
+    struct wifi_observation personal_rows[2]={
+        {.ssid="test1",.size=5,.channel=1,.observations=2,.privacy=true,.rsn=true},
+        {.ssid="test2",.size=5,.channel=36,.observations=1,.privacy=true,.rsn=true}};
+    assert(!wifi_service_publish_personal(&passive,personal_rows,SRV_WIFI_ROWS+1));
+    personal_rows[1].wpa=true;
+    assert(!wifi_service_publish_personal(&passive,personal_rows,2));
+    personal_rows[1].wpa=false;
+    uint64_t personal=wifi_service_publish_personal(&passive,personal_rows,2);
+    assert(personal && !wifi_service_snapshot(personal,&out) && out.count==2 &&
+           (out.flags&SRV_WIFI_PERSONAL) && !strcmp(out.row[1].name,"test2"));
+    struct srv_wifi_join j={.select=request(personal,1),.length=8,.pass="12345678"},copy;
+    assert(wifi_service_request(SRV_WIFI_CONNECT,&j.select)==SRV_WIFI_INVALID);
+    j.select.index=2;
+    assert(wifi_service_join(&j)==SRV_WIFI_INVALID);
+    j.select.index=1;j.length=7;
+    assert(wifi_service_join(&j)==SRV_WIFI_INVALID);
+    j.length=8;j.pass[9]=1;
+    assert(wifi_service_join(&j)==SRV_WIFI_INVALID);
+    j.pass[9]=0;
+    assert(!wifi_service_join(&j) && wifi_service_join(&j)==SRV_WIFI_BUSY);
+    assert(!wifi_service_take(personal,passive.context,&command));
+    assert(!wifi_service_take_join(personal,NULL,&command,&copy));
+    assert(wifi_service_take_join(personal,passive.context,&command,&copy) && !memcmp(&j,&copy,sizeof j));
+    assert(!memcmp(&find(personal)->join,&(struct srv_wifi_join){0},sizeof j));
+    assert(!wifi_service_take_join(personal,passive.context,&command,&copy) && !copy.length);
+    assert(wifi_service_finish(personal,passive.context,&command,true));
+    assert(!wifi_service_snapshot(personal,&out) && out.selected==1 && (out.flags&SRV_WIFI_CONNECTED));
+    q=request(personal,1);q.index=SRV_WIFI_NONE;
+    assert(!wifi_service_request(SRV_WIFI_DISCONNECT,&q) && wifi_service_take(personal,passive.context,&command));
+    assert(wifi_service_rearm_connection(personal,passive.context,&command,2));
+    assert(wifi_service_join(&j)==SRV_WIFI_STALE);
+    j.select.generation=2;
+    assert(!wifi_service_join(&j));
+    struct provider *pending=find(personal);
+    wifi_service_remove(personal);
+    assert(!memcmp(&pending->join,&(struct srv_wifi_join){0},sizeof j));
     counts.selected=UINT64_MAX;increment(&counts.selected);assert(counts.selected==UINT64_MAX);
     serial=UINT64_MAX;assert(!publish(0,&b));
     puts("wifi-service: PASS four adapters,exact owner/generation selection,disconnected identity retirement,refresh proof failures,hidden/conflict/ABI refusals and owner exhaustion");

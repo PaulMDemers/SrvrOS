@@ -17,6 +17,9 @@ int wifi_service_select(const struct srv_wifi_select *r){select_calls++;return r
 int wifi_service_request(unsigned op,const struct srv_wifi_select *r){
     request_calls++;return (op==SRV_WIFI_CONNECT || op==SRV_WIFI_DISCONNECT) && r->owner==123?SRV_WIFI_OK:SRV_WIFI_INVALID;
 }
+int wifi_service_join(const struct srv_wifi_join *j){
+    return j->select.owner==123 && j->length==8 && j->pass[7]=='8'?SRV_WIFI_OK:SRV_WIFI_INVALID;
+}
 int main(void){
     _Static_assert(SYS_WIFI!=SYS_SOCKET_TRY_IO,"Wi-Fi and socket try-I/O syscalls must be distinct");
     _Static_assert(SYS_WIFI!=SYS_GFX_PRESENT_BEGIN && SYS_WIFI!=SYS_GFX_PRESENT && SYS_WIFI!=SYS_GFX_PRESENT_END,"Wi-Fi must not alias presentation operations");
@@ -36,5 +39,11 @@ int main(void){
     assert(syscall_wifi(SRV_WIFI_DISCONNECT,0,&r)==0 && request_calls==2);
     assert(syscall_wifi(SRV_WIFI_DISCONNECT,123,&r)==SRV_WIFI_INVALID && request_calls==2);
     capacity--;assert(syscall_wifi(1,0,&r)==SRV_WIFI_INVALID && select_calls==1);
+    struct srv_wifi_join j={.select=r,.length=8,.pass="12345678"};
+    allowed=&j;capacity=sizeof j;
+    assert(syscall_wifi(SRV_WIFI_JOIN_PSK,0,&j)==SRV_WIFI_OK);
+    assert(syscall_wifi(SRV_WIFI_JOIN_PSK,123,&j)==SRV_WIFI_INVALID);
+    capacity--;
+    assert(syscall_wifi(SRV_WIFI_JOIN_PSK,0,&j)==SRV_WIFI_INVALID);
     puts("wifi-syscall: PASS version/size/op/reserved-argument,user-copy boundaries,allocation failure and bounded copied output");
 }
