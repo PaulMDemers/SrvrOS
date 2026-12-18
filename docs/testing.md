@@ -2781,6 +2781,15 @@ Check an application while connected, Disconnect, then connect again.
 The password is needed on each attempt. It does not go into a saved profile.
 Leave the workspace attached through exit and the return to Ubuntu.
 
+Record whether Home exited while connected or after a second Disconnect.
+For the first path, require one Settings disconnect, `exit_connected=1`
+and `phase=home-complete`. For the second, require a successful Settings
+disconnect in each generation before its lease retires, `exit_connected=0`
+and `phase=rearm`. The latter means the driver was waiting for another
+request. Require both cleared leases, retired mappings, erased keys,
+successful display shutdown and adapter recovery for either outcome.
+Keep the two outcomes separate in the machine record.
+
 This first version lists up to 24 distinct visible WPA2-Personal CCMP
 networks from the initial scan. It checks the radio channel list and
 supports primaries 1–11, 36–48 and 149–165 on the US board. Connect scans

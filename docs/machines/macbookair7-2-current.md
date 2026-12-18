@@ -21,15 +21,26 @@ adds a private build selection, passive catalog and per-attempt password
 entry in Settings. Host fixtures cover selecting a second row, three
 leases, rejecting an incorrect key and accepting a fresh user command
 after retirement. The model uses a synthetic peer and recorded handshake.
-Both the live catalog check and ordinary Settings path await Air results.
-The one-peer outcomes below apply to the earlier branch.
+The [two physical returns](macbookair7-2.md#ordinary-home-wi-fi-on-the-bcm4360)
+passed on the 2017 Air at SrvrOS `ada2f698e` with SrvrApps `24bec41`.
+The automated run selected a network from 10 compatible rows, completed
+three leases, verified HTTP and USB file operations and exited connected.
+Ordinary Home listed 12 compatible networks. The operator connected and
+disconnected twice from Settings, then exited while disconnected.
+Both runs restored the display, retired the radio and returned to Ubuntu
+with the built-in adapter available.
+
+The catalog reflects the startup scan. Each Connect rechecks the chosen
+access point and requires the password again. These results cover the
+tested network, with no claim of roaming, saved profiles or automatic
+recovery after a lost link. The STA object stays local to the Air build.
 
 ## Internal Wi-Fi on the 2017 Air
 
-The opt-in Air kernel has passed a manual Settings connection and
+The earlier single-peer Air kernel passed a manual Settings connection and
 disconnect, plus a separate unattended run covering reconnect, idle,
 network traffic, USB file checks and exit while connected. The operator
-reported smooth interaction during Connect. The radio uses one configured
+reported smooth interaction during Connect. That image used one configured
 WPA2 peer and a locally supplied Broadcom STA object. The generic image
 does not include the object. See the [Home test instructions](../testing.md#air-bcm4360-interactive-home-and-connected-exit)
 and [integration scope](#integration-scope) for the revision boundaries.
