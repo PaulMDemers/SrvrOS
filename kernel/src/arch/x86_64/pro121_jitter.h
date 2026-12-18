@@ -21,6 +21,10 @@ uint64_t pro121_startup_stamp(void);
 void pro121_open_request(const char *path);
 void pro121_open_return(unsigned success);
 void pro121_startup_blit(unsigned entering);
+#ifdef SRVROS_PRO121_DEFER
+unsigned pro121_defer_first(void);
+void pro121_defer_admitted(void);
+#endif
 void pro121_startup_report(void);
 struct combined_counts { uint64_t halts,wakes,switches,irqs; };
 struct combined_counts pro121_counts(void);

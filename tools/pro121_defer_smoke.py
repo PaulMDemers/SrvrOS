@@ -1,0 +1,151 @@
+"""Unattended GPU trial on disposable disks. Q35 must refuse physical probes."""
+from pathlib import Path
+import sys,subprocess as sp,time,json,tempfile,re
+here=Path(__file__).resolve().parent
+root=here.parent
+sys.path.insert(0,str(root/'tools'))
+import hardware_boot as b
+from hardware_boot_smoke import make_disk,wait_for,default_ovmf_path,has_fatal_exception
+from trackpad_capture_smoke import workspace_disk
+from exfat_test_image import ExfatFixture,check_clean_image
+from pro121_cycle import verify_exit
+if not __debug__: raise RuntimeError('Assertions required')
+r=sys.argv[1]
+fixture=sys.argv[2:]==['--ram-owner']
+assert fixture or len(sys.argv)==2
+stage=b.STAGE/r
+manifest=b.verify(stage,r)
+assert manifest['config_version']=='ram-usb-v1-pro121-auto-desktop-8adf57e0'
+logs=root/'build/review'/('auto-121-'+str(time.time_ns()))
+logs.mkdir()
+print(logs,flush=True)
+with tempfile.TemporaryDirectory() as tmp:
+ t=Path(tmp); volume=t/'volume'; stick=t/'usb'; esp=t/'esp'; loader=t/'boot.efi'; cfg=t/'grub.cfg'
+ cfg.write_text(b.grub_config('5352-5652',r))
+ sp.run(['grub-script-check',str(cfg)],check=True)
+ sp.run(['grub-mkstandalone','-O','x86_64-efi','--locales=','--fonts=','--modules=part_gpt fat chain search search_fs_uuid normal serial terminal','-o',str(loader),f'boot/grub/grub.cfg={cfg}'],check=True)
+ # Keep the exact release untouched. Fixture evidence cannot authorize installation.
+ payload=stage
+ if fixture:
+  import shutil
+  payload=t/'fixture'
+  shutil.copytree(stage,payload)
+  shutil.copyfile(root/'build/pro121-vm/srvros.elf',payload/'srvros.elf')
+ elf=payload/'srvros.elf'
+ assert (b'vm-blit-owner' in elf.read_bytes())==fixture
+ assert b'vm-blit-owner' not in (stage/'srvros.elf').read_bytes()
+ make_disk(esp,loader,payload,r)
+ with volume.open('wb') as f: f.truncate(128*1024*1024)
+ sp.run(['mkfs.exfat','-c','128K',str(volume)],check=True,stdout=sp.DEVNULL)
+ sp.run(['tune.exfat','-I','0x8adf57e0',str(volume)],check=True,stdout=sp.DEVNULL)
+ ex=ExfatFixture(volume.read_bytes())
+ files={'.workspace':b'SRVROS-WORKSPACE-V1 8adf57e0\n','welcome.sh':b'X'*47,'README.txt':b'R'*417}
+ for i,size in enumerate((1174,1302,1608)):
+  for ext,count in [('req',25),('done',35),('txt',size)]:
+   files[f'trackpad-{i:016x}.{ext}']=bytes([65+i])*count
+ ex.add_directory_files('srvros-work',files)
+ workspace_disk(stick,bytes(ex.data),'gpt')
+ sessions=[]
+ for i in (1,):
+  serial=logs/f'boot{i}.log'; qmp=t/f'qmp{i}'
+  cmd=['qemu-system-x86_64','-accel','kvm','-cpu','host','-M','q35','-m','2G','-drive',f'if=pflash,format=raw,readonly=on,file={default_ovmf_path()}','-drive',f'format=raw,file={esp}','-serial',f'file:{serial}','-qmp',f'unix:{qmp},server=on,wait=off','-monitor','none','-display','none','-no-reboot','-device','qemu-xhci,id=xhci','-device','usb-kbd,bus=xhci.0','-drive',f'if=none,id=stick,format=raw,file={stick}','-device','usb-storage,drive=stick,bus=xhci.0','-vga','none','-device','VGA,vgamem_mb=64,xres=2560,yres=1600','-smbios','type=1,manufacturer=Apple Inc.,product=MacBookPro12,,1']
+  p=sp.Popen(cmd)
+  try:
+   def wait(key,seconds=60):
+    text=wait_for(serial,lambda s:key in s,p,seconds)
+    print(i,key,flush=True);return text
+   wait('deskhelp: page=laptop-trial',180)
+   assert p.wait(timeout=180)==0
+   text=serial.read_text(errors='replace')
+   assert 'pro121-cycle: USB clean, returning to Ubuntu' in text
+   assert 'reboot: ACPI reset' in text
+   assert 'desktop-trial: desktop returned=yes USB unmounted=yes' in text
+   assert 'srvros.sensors=cpu srvros.smc=read-only srvros.pro121-power=read-only srvros.pro121-brightness=trial srvros.audio=pro121' in text
+   assert 'pro121-backlight: provider=unavailable identity mismatch' in text
+   assert 'srvros.bcm43602=inventory srvros.bcm43602-dma=engines' in text
+   assert 'srvros.pro121-display=observe srvros.pro121-ggtt=read-only srvros.pro121-fences=read-only srvros.pro121-private=ram srvros.pro121-wake=cooperative-efi' in text
+   assert 'pro121-traffic:' not in text
+   assert "pro121-dsl:" not in text
+   assert "pro121-blit:" not in text
+   assert "pro121-upload-check:" not in text
+   assert 'pro121-time:' not in text
+   assert 'pro121-guard:' not in text
+   assert 'pro121-bcs:' not in text
+   assert 'pro121-init:' not in text
+   assert 'pro121-port:' not in text
+   assert 'pro121-retire:' not in text
+   assert 'pro121-route:' not in text and 'pro121-hdau:' not in text and 'pro121-peer:' not in text
+   assert 'pro121-wake:' not in text and 'pro121-queue:' not in text
+   assert 'pro121-ggtt:' not in text and 'pro121-fences:' not in text and 'pro121-psr:' not in text and 'pro121-cpu:' not in text and 'pro121-private:' not in text and 'pro121-page:' not in text and 'pro121-class:' not in text and 'pro121-shared:' not in text and 'pro121-gt:' not in text
+   assert 'pro121-display: refused prerequisites' in text
+   assert 'pro121-scan-end:' not in text and 'pro121-pair:' not in text and 'pro121-private:' not in text
+   assert 'intel-display-observe: v=1' not in text
+   assert 'bcm43602: refused identity' in text
+   assert 'WIFI DMA 01  Checking PCI requester and fencing card' in text
+   assert 'bcm43602-ssd:' not in text and 'bcm43602-pin:' not in text
+   assert 'bcm43602-engine' not in text and 'bcm43602-owners:' not in text and 'WIFI DMA 04' not in text
+   assert 'bcm43602-peer' not in text
+   assert 'WIFI DMA 02' not in text and 'bcm43602-dma:' not in text and 'bcm43602-fw=' not in text
+   assert 'bcm43602-fw:' not in text and 'bcm43602-copy:' not in text
+   assert 'WIFI 02  Checking PCI' not in text
+   assert 'bcm43602-cr4:' not in text
+   assert 'bcm43602-msg:' not in text and 'bcm43602-queue:' not in text and 'WIFI 11A' not in text
+   assert 'bcm43602-control:' not in text and 'WIFI 11B' not in text
+   assert 'bcm43602-layout:' not in text and 'bcm43602-bank:' not in text
+   assert 'bcm43602-rom:' not in text and 'bcm43602: captured=' not in text
+   assert 'pro121-audio: provider=unavailable firmware mismatch' in text
+   assert 'audio: state=1 ' in text and 'audio: controller=' not in text
+   assert 'pro121-power: quiesced=1' in text and 'pro121-power: generation=' not in text
+   assert 'workspace-devices: smc_state=1 flags=0x0000000000000000 fan_millirpm=0 sample_us=0 samples=0' in text
+   assert 'pro121-backlight: initial_duty=0 last_duty=0 writes=0 low=0 high=0 restored=0' in text
+   assert 'tests_started=0 tests_completed=0' in text and 'audio: controller=' not in text
+   assert 'diagnostics saved=yes' in text and not has_fatal_exception(text)
+   sessions.append(re.search('workspace-log: directory=/work/([^ ]+) ',text)[1])
+  finally:
+   if p.poll() is None: p.terminate();p.wait(timeout=10)
+  with stick.open('rb') as f:
+   f.seek(2048*512);volume.write_bytes(f.read(128*1024*1024))
+  print(check_clean_image(volume),flush=True)
+  saved=ExfatFixture(volume.read_bytes())
+  for session in sessions:
+   assert b'bcm43602: refused identity' in saved.read(session+'/boot.log')
+   assert r.encode() in saved.read(session+'/boot.log')
+   verify_exit(saved.read(session+'/exit.log').decode(errors='replace'))
+   from pro121_timer import measure
+   report=measure(saved.read(session+"/exit.log").decode())
+   assert report["wait_samples_with_dispatch"]
+   boot=saved.read(session+'/boot.log')
+   middle=saved.read(session+'/session-a.log')
+   end=saved.read(session+'/exit.log')
+   assert middle.startswith(boot) and end.startswith(middle) and 0<len(boot)<len(middle)<len(end)<=131072
+   assert end.count(b'tail_limit=131072')==3
+   from pro121_repeat import replay,image_sites
+   report["repeated"]=replay(saved.read(session+"/exit.log").decode(),image_sites(elf))
+   from pro121_paired import replay as paired_replay
+   paired=paired_replay(end.decode(),report["repeated"]["cost"])
+   print('Combined',paired['attempts'],paired['usb_overlap'],flush=True)
+   (logs/'paired.json').write_text(json.dumps(paired,indent=2))
+   from pro121_order import replay as order_replay
+   order=order_replay(end.decode())
+   print('Order',order['first_workspace'],len(order['transfers']),order['loop_us_range'],flush=True)
+   (logs/'order.json').write_text(json.dumps(order,indent=2))
+   from pro121_handoff import replay as handoff_replay
+   turns=handoff_replay(end.decode())
+   print('Handoff opportunities',turns['opportunities'],flush=True)
+   (logs/'handoff.json').write_text(json.dumps(turns,indent=2))
+   from pro121_startup import replay as startup_replay
+   startup=startup_replay(end.decode())
+   from pro121_defer import replay as defer_replay
+   admission=defer_replay(end.decode())
+   print('Admission', admission,flush=True)
+   assert admission['checkpoints']==267
+   if fixture:
+    assert admission['deferred'] and admission['depth']==6 and not startup['edges'][0]['owner_syscall']
+   (logs/'admission.json').write_text(json.dumps(admission,indent=2))
+   print("Startup observation", startup["initial_owner"],startup["outer_releases"],flush=True)
+   (logs/"startup.json").write_text(json.dumps(startup,indent=2))
+   (logs/"copy121.json").write_text(json.dumps(report,indent=2))
+ assert len(set(sessions))==1 and b.verify(stage,r)==manifest
+ proof=dict(status='FIXTURE_PASS' if fixture else 'PASS',fixture=fixture,kernel_sha256=b.digest(elf),admission=admission,startup=True,handoff=True,order=True,paired=True,release=r,desktop=True,workspace_table='gpt',manifest_sha256=b.digest(stage/'manifest.json'),sessions=sessions,scope='Input-free Help, timed exit, saved logs, clean unmount and guest reset. Q35 refused hardware probes.')
+ (logs/'result.json').write_text(json.dumps(proof,indent=2))
+ print(proof)

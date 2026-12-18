@@ -204,6 +204,9 @@ void idt_init(void) {
 static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
 #ifdef SRVROS_PRO121_JITTER
     bool startup_blit=(frame->cs & 3)==3 && frame->rax==SYS_GFX_BLIT_RECT;
+#ifdef SRVROS_PRO121_DEFER
+    bool defer_blit=startup_blit && pro121_defer_first();
+#endif
     if(startup_blit)pro121_startup_blit(1);
 #endif
     scheduler_io_syscall(frame->rax);
@@ -223,6 +226,11 @@ static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
      * backends never inherit it, and the copy dispatch revalidates the lease. */
     bool reserved=(frame->cs & 3)==3 && syscall_reserved_append_candidate(frame);
     bool safe=(frame->cs & 3)==3 && (reserved || syscall_io_safe(frame));
+#ifdef SRVROS_PRO121_DEFER
+    /* Take the ordinary gated syscall route, including cancellation checks,
+     * fresh user copy and post-handler handoff, only for a busy first blit. */
+    if(defer_blit)safe=false;
+#endif
     if (!safe) {
         uint64_t start=scheduler_io_active()?latency_clock():0;
         uint64_t gate_at=write_at?process_capture_write_clock():0;
@@ -234,6 +242,9 @@ static void dispatch_syscall_with_cancellation(struct isr_frame *frame) {
         scheduler_io_wait();
         process_exit(process_current_kill_status());
     }
+#ifdef SRVROS_PRO121_DEFER
+    if(defer_blit)pro121_defer_admitted();
+#endif
     scheduler_io_set_user_safe(safe);
     uint64_t handler_at=write_at?process_capture_write_clock():0;
     if(reserved) {

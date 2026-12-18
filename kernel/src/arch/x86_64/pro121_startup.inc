@@ -68,7 +68,35 @@ void pro121_startup_blit(unsigned entering) {
 #include "pro121_order.inc"
 #endif
 
+#ifdef SRVROS_PRO121_DEFER
+/* IDT entry, CPU0 with IRQs masked. One attempt, restricted to the
+ * original console claimant. No user pointer or copy buffer survives a wait. */
+static struct { uint64_t claimed,busy,admitted,invalid; } defer_blit;
+unsigned pro121_defer_first(void) {
+    if(!order.active || !order.claim || order.invalid || startup.count ||
+       order.slot!=current_thread || thread_at(current_thread)->identity!=order.identity ||
+       !initialized || !io_services_enabled || switching)return 0;
+#ifdef PRO121_VM_INJECT
+    PRO121_VM_INJECT();
+#endif
+    defer_blit.claimed++;
+    defer_blit.busy=scheduler_io_busy();
+    return defer_blit.busy;
+}
+void pro121_defer_admitted(void) {
+    defer_blit.admitted=pro121_startup_stamp();
+    struct thread *t=thread_at(current_thread);
+    if(io_depth || t->io_gate_waiting || t->blocked_queue || t->io_user_safe ||
+       t->identity!=order.identity || t->io_syscall!=SYS_GFX_BLIT_RECT)
+        defer_blit.invalid++;
+}
+#endif
+
 void pro121_startup_report(void) {
+#ifdef SRVROS_PRO121_DEFER
+    console_printf("pro121-defer: 1 %u %u %u %u\n",defer_blit.claimed,
+        defer_blit.busy,defer_blit.admitted,defer_blit.invalid);
+#endif
     startup.closed=true;
 #ifdef SRVROS_PRO121_JITTER
     startup_handoff_report();
