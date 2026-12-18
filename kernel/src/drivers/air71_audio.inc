@@ -73,6 +73,52 @@ static bool air_audio_sample(struct air_audio_point *s) {
     return air_audio_read(0,2)==s->cap && air_audio_read(8,4)==s->ctrl;
 }
 
+#ifdef SRVROS_AIR71_PCH
+/* Post-return only. STATESTS is sticky, including after link reset. Never
+ * acknowledge it or consume a codec response. Keep DMA addresses private. */
+struct air_link {
+    unsigned pmc,pmcsr,state,intsts,icis,corbsts,rirbsts,wp,rp,rwp,ssync;
+    unsigned bases,tags,formats,buffers,status;
+};
+
+static bool air_link_sample(const struct pci_device *d,const struct air_audio_point *a,
+                            struct air_link *s) {
+    if(a->cap!=0x4401 || !(a->ctrl&1) || a->streams!=8)return false;
+    s->pmc=pci_read_config16(d,0x52);
+    s->pmcsr=pci_read_config16(d,0x54);
+    if(s->pmc==65535 || s->pmcsr!=8)return false;
+    s->state=air_audio_read(0xe,2);
+    s->intsts=air_audio_read(0x24,4);
+    s->icis=air_audio_read(0x68,2);
+    s->corbsts=air_audio_read(0x4d,1);
+    s->rirbsts=air_audio_read(0x5d,1);
+    s->wp=air_audio_read(0x48,2);
+    s->rp=air_audio_read(0x4a,2);
+    s->rwp=air_audio_read(0x58,2);
+    s->ssync=air_audio_read(0x34,4);
+    const unsigned base[]={0x40,0x50,0x70};
+    for(unsigned i=0;i<3;i++)
+        if(air_audio_read(base[i],4) | air_audio_read(base[i]+4,4))s->bases|=1u<<i;
+    for(unsigned i=0;i<8;i++) {
+        unsigned off=0x80+32*i,bit=1u<<i;
+        if(air_audio_read(off+2,1)&0xf0)s->tags|=bit;
+        if(air_audio_read(off+18,2))s->formats|=bit;
+        if(air_audio_read(off+8,4) | air_audio_read(off+12,2) |
+           air_audio_read(off+24,4) | air_audio_read(off+28,4))s->buffers|=bit;
+        if(air_audio_read(off+3,1)&0x1c)s->status|=bit;
+    }
+    return air_audio_read(8,4)==a->ctrl && air_audio_read(0xc,2)==a->wake;
+}
+
+static void air_link_report(unsigned n,const struct air_link *s) {
+    console_printf("air71-link: n=%u pmc=%u pmcsr=%u state=%u intsts=%u icis=%u corbsts=%u rirbsts=%u wp=%u rp=%u rwp=%u ssync=%u bases=%u tags=%u formats=%u buffers=%u status=%u\n",
+        (uint64_t)n,(uint64_t)s->pmc,(uint64_t)s->pmcsr,(uint64_t)s->state,(uint64_t)s->intsts,
+        (uint64_t)s->icis,(uint64_t)s->corbsts,(uint64_t)s->rirbsts,(uint64_t)s->wp,
+        (uint64_t)s->rp,(uint64_t)s->rwp,(uint64_t)s->ssync,(uint64_t)s->bases,
+        (uint64_t)s->tags,(uint64_t)s->formats,(uint64_t)s->buffers,(uint64_t)s->status);
+}
+#endif
+
 bool air71_audio_audit(void) {
     extern bool intel_early_clients_ready(void);
     struct air_audio_point s[2]={0};
@@ -97,10 +143,19 @@ bool air71_audio_audit(void) {
         if(vmm_virt_to_phys(AIR_PCH_VA,&pa))return false;
         goto refused;
     }
+#ifdef SRVROS_AIR71_PCH
+    struct air_link link[2]={0};
+#endif
     stage=4;
     bool ok=air_audio_guard(d,root,true) && air_audio_sample(&s[0]) &&
+#ifdef SRVROS_AIR71_PCH
+            air_audio_guard(d,root,true) && air_link_sample(d,&s[0],&link[0]) &&
+#endif
             air_audio_guard(d,root,true) && timer_delay_us(1000) &&
             air_audio_guard(d,root,true) && air_audio_sample(&s[1]) &&
+#ifdef SRVROS_AIR71_PCH
+            air_audio_guard(d,root,true) && air_link_sample(d,&s[1],&link[1]) &&
+#endif
             air_audio_guard(d,root,true) && s[1].us-s[0].us>=1000 && s[1].us-s[0].us<=20000;
     if(vmm_current_address_space()!=root || !vmm_virt_to_phys(AIR_PCH_VA,&pa) ||
        pa!=AIR_PCH_PA || !vmm_unmap_page(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA ||
@@ -113,6 +168,9 @@ bool air71_audio_audit(void) {
             (uint64_t)i,v->us,(uint64_t)v->cap,(uint64_t)v->ctrl,(uint64_t)v->wake,
             (uint64_t)v->irq,(uint64_t)v->corb,(uint64_t)v->rirb,(uint64_t)v->position,
             (uint64_t)v->streams,(uint64_t)v->run,(uint64_t)v->reset,(uint64_t)v->interrupts);
+#ifdef SRVROS_AIR71_PCH
+        air_link_report(i,&link[i]);
+#endif
     }
     return true;
 refused:

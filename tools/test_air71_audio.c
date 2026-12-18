@@ -38,6 +38,7 @@ uint32_t pci_read_config32(const struct pci_device *d,uint8_t off){
     }
 }
 uint16_t pci_read_config16(const struct pci_device *d,uint8_t off){
+    if(off==0x52){assert(d==&mock_pch);return mode==12?65535:0x4003;}
     assert(d==&mock_pch && (off==4 || off==0x54));
     return off==4?command:mode==3?11:8;
 }
@@ -75,6 +76,17 @@ void console_printf(const char *fmt,...){
 #include "../kernel/src/drivers/air71_audio.inc"
 #ifdef TEST_PCH
 #include "test_air71_pch.inc"
+#elif defined(TEST_LINK)
+int main(void){
+    mock_mmio[0]=1;mock_mmio[1]=0x44;mock_mmio[8]=1;
+    mock_mmio[0xc]=1;mock_mmio[0xe]=3;mock_mmio[0x68]=2;
+    mock_mmio[0x40]=16;mock_mmio[0x82]=32;mock_mmio[0x83]=4;
+    mock_mmio[0x92]=1;mock_mmio[0x98]=64;
+    assert(air71_audio_audit() && !mapped);
+    assert(mock_mmio[0xe]==3 && mock_mmio[0x68]==2);
+    mode=12;assert(air71_audio_audit() && !mapped);
+    mode=0;mock_mmio[8]=0;assert(air71_audio_audit() && !mapped);
+}
 #else
 int main(void){
     mock_mmio[1]=0x44;

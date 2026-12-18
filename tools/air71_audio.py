@@ -115,3 +115,34 @@ def pch_comparison(lines, cpu, latency):
                    for k in ("c7_0", "c7_2", "p2", "p3", "p6", "p7")}
         phases[label] = dict(rounds=len(group), totals=sums, percent=percent)
     return dict(brackets=brackets, inhibited_us=restore-disable, phases=phases, restored=True)
+
+
+def link_result(data, audio):
+    """Report pending events intact. A stable latch can still be pending."""
+    def records(name):
+        return [line for line in data[name].decode(errors="replace").splitlines()
+                if line.startswith(("air71-audio:", "air71-link:"))]
+
+    rows = records("boot.log")
+    if len(rows) != 5 or rows != records("exit.log"):
+        raise ValueError("Missing or conflicting PCH link receipts")
+    fields = "pmc pmcsr state intsts icis corbsts rirbsts wp rp rwp ssync bases tags formats buffers status".split()
+    widths = (16, 16, 16, 32, 16, 8, 8, 16, 16, 16, 32, 3, 8, 8, 8, 8)
+    samples = []
+    for n, a in enumerate(audio["samples"]):
+        match = re.fullmatch(f"air71-link: n={n} " + " ".join(k + r"=([0-9]{1,10})" for k in fields),
+                             rows[2*n+2])
+        if not match or a["cap"] != 0x4401 or a["streams"] != 8 or not a["ctrl"] & 1:
+            raise ValueError("PCH link layout or reset")
+        s = dict(zip(fields, map(int, match.groups())))
+        if (any(s[k] >= 1 << w for k, w in zip(fields, widths)) or s["pmcsr"] != 8 or
+                not 1 <= s["pmc"] & 7 <= 3 or s["state"] & 0x8000 or s["intsts"] == 0xffffffff or
+                s["icis"] == 65535 or max(s["corbsts"], s["rirbsts"]) == 255):
+            raise ValueError("Invalid PCH link registers")
+        s.update(pme_d3hot=bool(s["pmc"] & 0x4000), pme_enabled=bool(s["pmcsr"] & 256),
+                 pme_pending=bool(s["pmcsr"] & 0x8000), enabled_events=a["wake"] & s["state"],
+                 unsolicited_enabled=bool(a["ctrl"] & 256), busy=bool(s["icis"] & 1),
+                 response_valid=bool(s["icis"] & 2))
+        samples.append(s)
+    return dict(samples=samples, stable=audio["stable"] and samples[0] == samples[1],
+                codec_power="unknown", d3_authorized=False)

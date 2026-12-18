@@ -5227,3 +5227,42 @@ this trial. No new writes, codec commands, reset, wake acknowledgement,
 D3 transition, display endpoint changes or Home changes. Preserve all
 existing refusal paths. Record what a future resume would have to
 restore and which codec questions remain open.
+
+#### Preflight evidence and restoration gates
+
+Ubuntu reported 00:1b.0 suspended in D3hot and hdaudioC0D0 suspended.
+Reading card0/codec#0 woke the controller to D0. Five seconds later it
+was suspended in D3hot again. Codec 0 is CS4208 1013:4208, subsystem
+106b:7d00. AFG 01 advertises D0, D3, D3cold, S3D3cold, CLKSTOP and
+EPSS. During the read the AFG and input 07 reported requested and
+actual D0, and 22 widgets reported D3. Pins 10 and 18 (hex) had
+unsolicited tags 1 and 2 enabled. The PCI wakeup policy said disabled
+throughout. These observations describe Linux with its driver loaded.
+The probe disturbed power and cannot establish the native AFG state.
+
+The [HDA specification, sections 3 and 7](https://www.intel.com.br/content/dam/www/public/us/en/documents/product-specifications/high-definition-audio-specification.pdf#page=34)
+distinguishes latched link events from codec power. STATESTS can reflect
+reset enumeration or wake. Writing ones clears events. The
+[Linux Intel driver](https://codebrowser.dev/linux/linux/sound/hda/controllers/intel.c.html#1109)
+arms WAKEEN around runtime shutdown and resume. System wake policy alone
+does not establish the link mask. SrvrOS hda_core_verb clears response
+valid before issuing a command. Calling it now could discard a response.
+
+Require two air71-link records after the existing bus-master rollback.
+Base mask bits 0/1/2 denote CORB, RIRB and position programming.
+Per-stream masks record nonzero tags, formats, buffer programming and
+latched completion/errors. A stable nonzero event still needs handling.
+The PMCSR guard continues to refuse anything except 0008. This capture
+inventories state and cannot serve as a restore image.
+
+Before D3hot, establish an idle command path and query identity, AFG
+and widget requested/actual power under a separate bounded lease.
+Resolve pending events and jack handling with the owner. Require a tested
+stop and restart path with full owned PCI, link, stream, DMA, codec
+route, pin and interrupt settings. On return verify D0 and BAR decode
+before MMIO, re-establish link and codec identity, validate rings and
+buffer ownership before enabling bus mastering, reconcile wake events
+before unmasking interrupts, and verify the original command and wake
+policy. Never replay status bits or stale DMA pointers. A timeout or
+uncertain handback must prevent further use. No D3 authorization follows
+from this preflight.

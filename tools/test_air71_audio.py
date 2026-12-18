@@ -49,3 +49,34 @@ class AudioTests(unittest.TestCase):
             audio_result({"boot.log": self.cases[0].encode(), "exit.log": b""})
         with self.assertRaises(ValueError):
             audio_result(dict.fromkeys(("boot.log", "exit.log"), self.cases[0].encode()))
+
+
+class LinkTests(unittest.TestCase):
+    def test_link(self):
+        from air71_audio import link_result
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "link"
+            subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            "-Ikernel/include", "-Ishared/include", "-DSRVROS_AIR71_PCH", "-DTEST_LINK",
+                            "tools/test_air71_audio.c", "-o", exe], cwd=root, check=True)
+            rows = subprocess.check_output([exe], text=True).splitlines()
+        self.assertEqual(rows[5:], ["air71-audio: v=1 refused=4 writes=0"] * 2)
+        audio = pch_samples([rows[0], rows[1], rows[3]])
+        raw = "\n".join(rows[:5]).encode()
+        data = dict.fromkeys(("boot.log", "exit.log"), raw)
+        result = link_result(data, audio)
+        self.assertTrue(result["stable"])
+        self.assertFalse(result["d3_authorized"])
+        for s in result["samples"]:
+            self.assertTrue(s["pme_d3hot"] and s["response_valid"])
+            for k in ("enabled_events", "bases", "status", "buffers", "tags", "formats"):
+                self.assertEqual(s[k], 1)
+        changed = raw.replace(b"state=3", b"state=2", 1)
+        self.assertFalse(link_result(dict.fromkeys(data, changed), audio)["stable"])
+        with self.assertRaises(ValueError):
+            link_result({**data, "exit.log": changed}, audio)
+        for old, new in [(b"pmcsr=8", b"pmcsr=11"), (b"tags=1", b"tags=256"),
+                         (b"link: n=0", b"link: n=1"), (b"state=3", b"state=65535")]:
+            with self.assertRaises(ValueError):
+                link_result(dict.fromkeys(data, raw.replace(old, new)), audio)

@@ -858,6 +858,10 @@ def collect(run_dir, archive):
         try:
             require(efi and run["profile"].startswith((boot.AIR_VCS1_C7S, boot.AIR_VCS1_PCH)), "Wrong audio profile")
             report["air71_audio"] = audio_result(data)
+            if "air71-link:" in run.get("expected_receipts", []) and report["air71_audio"]["complete"]:
+                from air71_audio import link_result
+                require(run["profile"].startswith(boot.AIR_VCS1_PCH), "Wrong link profile")
+                report["air71_audio"]["link"] = link_result(data, report["air71_audio"]["pch"])
         except ValueError as exc:
             report["air71_audio"] = dict(complete=False, error=str(exc))
         complete = complete and report["air71_audio"]["complete"]
