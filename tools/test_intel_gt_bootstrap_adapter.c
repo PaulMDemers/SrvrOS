@@ -1443,6 +1443,9 @@ static bool intel_display_test_bootstrap_expected(void) {
  traffic_fault=!strcmp(bootstrap_mode,"traffic-fault");
 #ifdef SRVROS_AIR71_VCS1
  if(strcmp(bootstrap_mode,"timer-engine")) ring_ctl=0;
+#ifdef SRVROS_AIR71_PCH
+ if(!strncmp(bootstrap_mode,"origin-",7))engine_mode=bootstrap_mode;
+#endif
 #endif
 #ifndef SRVROS_AIR71_VCS1
  if(traffic_fault)return true;

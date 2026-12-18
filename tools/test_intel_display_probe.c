@@ -212,6 +212,14 @@ static bool intel_display_test_engine_read(unsigned e,unsigned w,uint32_t *v) {
 #if defined(SRVROS_INTEL_RING_TRANSITION) || defined(SRVROS_INTEL_RING_RESET)
  if(e==4 && w==2)*v=(!ring_ctl || !strcmp(engine_mode,"ring-zero"))?0:0x3eef000;
  if(e==4 && w==3)*v=ring_ctl;
+#ifdef SRVROS_AIR71_PCH
+ if(e==4 && w==3) {
+  if(engine_calls==4 && !strcmp(engine_mode,"origin-first"))*v=0xf001;
+  if(engine_calls==70 && !strcmp(engine_mode,"origin-last"))*v=0xf001;
+  if(engine_calls==4 && !strcmp(engine_mode,"origin-float"))*v=UINT32_MAX;
+  if(engine_calls==70 && !strcmp(engine_mode,"origin-fail"))return false;
+ }
+#endif
 #endif
 #if defined(SRVROS_INTEL_JOINT_ADMIT) || defined(SRVROS_AIR71_RESET_READY) || defined(SRVROS_AIR71_BCS_RESET) || defined(SRVROS_AIR71_TAKEOVER) || defined(SRVROS_AIR71_REQUESTER) || defined(SRVROS_AIR71_PREPARE) || defined(SRVROS_AIR71_HELD) || defined(SRVROS_AIR71_HELD_RESET) || defined(SRVROS_AIR71_INTERVAL) || defined(SRVROS_AIR71_REHOLD) || defined(SRVROS_AIR71_JOINT)
  if(!strcmp(engine_mode,"entry-enabled") && e==4 && w==3)*v=0xf001;

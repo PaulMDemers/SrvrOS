@@ -749,6 +749,9 @@ static void idle_config_read(struct wake_adapter *a, const struct intel_gt_acces
 }
 #endif
 #ifdef SRVROS_AIR71_VCS1
+#ifdef SRVROS_AIR71_PCH
+#include "air71_bcs_origin.inc"
+#endif
 #include "intel_air71_vcs1.inc"
 #endif
 #ifdef SRVROS_AIR71_VCS1_RTC
@@ -784,6 +787,9 @@ static void wake_census_report(void)
 #undef IDLE_VALUE
         traffic_report();
 #ifdef SRVROS_AIR71_VCS1
+#ifdef SRVROS_AIR71_PCH
+        bcs_origin_report();
+#endif
         vcs1_report();
 #endif
     }
@@ -1167,8 +1173,12 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                 #ifdef SRVROS_INTEL_ENGINE_TRIAL
                 #ifdef SRVROS_INTEL_COMPLETION_TRIAL
 #ifdef AIR71_IDLE_CENSUS
-                if(checked && !a.uncertain && grants==GT_ACCESS_REQUIRED && f.recipe)
+                if(checked && !a.uncertain && grants==GT_ACCESS_REQUIRED && f.recipe) {
+#ifdef SRVROS_AIR71_PCH
+                    bcs_point(&a,&owner,0);
+#endif
                     traffic_read(&a,0);
+                }
 #endif
                 if(checked)(void)intel_completion_observe(&completion,&owner,(struct intel_completion_io){&a,engine_guard,completion_group,completion_context,now,COMPLETION_SAMPLE});
 #if defined(SRVROS_INTEL_RING_TRANSITION) || defined(SRVROS_INTEL_RING_RESET)
@@ -1270,6 +1280,9 @@ bool intel_gt_wake_probe_report(enum intel_gt_park_mode park_mode) {
                     grants==GT_ACCESS_REQUIRED && f.recipe) {
                     traffic_read(&a,1);
                     idle_config_read(&a,&owner);
+#ifdef SRVROS_AIR71_PCH
+                    bcs_point(&a,&owner,1);
+#endif
                 }
 #endif
                 if (checked && !a.uncertain)

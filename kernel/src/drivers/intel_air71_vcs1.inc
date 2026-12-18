@@ -79,6 +79,9 @@ static bool vcs1_run(struct wake_adapter *a,struct intel_gt_access *g,
 {
     (void)air_idle_trial; /* The five-engine post-reset experiment stays disabled. */
     bool ready=grants==GT_ACCESS_REQUIRED && vcs1_profile(c);
+#ifdef SRVROS_AIR71_PCH
+    ready=ready && bcs_matches(c);
+#endif
     if (!vcs1_close(g)) goto retained;
     if (!ready || !vcs1_pair(a,2) || !intel_window_handoff_revalidate(joint.snapshot)) return true;
     if (!intel_gt_access_open_with_guarded_snapshot(g,&a->fw.gt.token,grants,g->io) ||

@@ -412,6 +412,47 @@ def air71_idle_result(startup, final, copies):
                 target_rc6=raw["target"] == 0x40000, threshold_ns=raw["threshold"] * 1280)
 
 
+def air71_bcs_result(startup, final, copies):
+    """Compare the first guarded BCS read to both census passes and the last read."""
+    from intel_completion_audit import completion_result
+
+    def evidence(lines):
+        return [s for s in lines if s.startswith(("air71-bcs:", "air71-vcs1:",
+                                                  "intel-wake-check: grants=", "intel-wake-census-"))]
+
+    rows = evidence(startup)
+    block = rows[:17]
+    require(copies in (1, 2) and len(block) == 17 and rows == block * copies == evidence(final),
+            "Incomplete or conflicting BCS checks")
+    census = completion_result("\n".join(block[4:]).replace("intel-wake-census-", "intel-completion-"))
+    require(census and census["summary"]["complete"] and
+            all(r["v"] == 2 for r in census["rows"] + census["contexts"]), "Missing BCS census")
+    summary = census["summary"]
+    points = []
+    for n in range(2):
+        m = re.fullmatch(f"air71-bcs: n={n} " + r"us=(\d{1,20}) smi_delta=(\d{1,10}) d=(\d{1,10}(?:,\d{1,10}){7})", block[n])
+        require(m, "Malformed startup BCS point")
+        us, smi = map(int, m.groups()[:2])
+        words = list(map(int, m[3].split(",")))
+        require(0 < us < 2**64 and smi < 2**32 and max(words) < 0xffffffff and words[7] <= 1,
+                "Invalid startup BCS registers")
+        points.append(dict(us=us, smi_delta=smi, words=words, enabled=bool(words[3] & 1)))
+    require(points[0]["us"] <= summary["begin_us"] < summary["end_us"] <= points[1]["us"],
+            "BCS observations do not bracket the census")
+    middle = [[r[f"w{i}"] for i in range(8)] for r in census["rows"] if r["engine"] == 4]
+    require(len(middle) == 2 and middle[0] == middle[1], "Unstable BCS census")
+    stable = points[0]["words"] == middle[0] == points[1]["words"]
+    if not stable or summary["enabled"] or any(p["smi_delta"] for p in points):
+        require(block[2] == "air71-vcs1: original=0 applied=0 persisted=0 restored=0 stores=0 leases=1 wake_writes=3 complete=0"
+                and block[3] == "intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
+                "opened=1 checked=1 closed=1 writes=3 state=3 reason=0 restored=1 complete=0 reset=0 ggtt=0 flip=0",
+                "BCS refusal or handback missing")
+    else:
+        air71_wake_result(startup, final, copies, vcs1=True)
+    return dict(points=points, census=middle, stable=stable, enabled_mask=summary["enabled"],
+                pending_mask=summary["pending"], parser_idle=summary["parser_idle"])
+
+
 def air71_wake_result(startup, final, copies, *, full=False, vcs1=False):
     from intel_completion_audit import completion_result
     expected = ("intel-wake-check: grants=7 maps=15 retired=15 rc6=2 admission=0 hda=4 "
@@ -853,6 +894,15 @@ def collect(run_dir, archive):
     complete = report["exit_snapshot"].startswith("verified") and all(report["observed_receipts"].values())
     if "intel_display" in report:
         complete = complete and report["intel_display"]["observation_complete"]
+    if "air71-bcs:" in run.get("expected_receipts", []):
+        try:
+            require(efi and run["profile"].startswith(boot.AIR_VCS1_PCH), "Wrong BCS observer profile")
+            logs = [data[name].decode(errors="replace").splitlines() for name in ("boot.log", "exit.log")]
+            copies = sum(s.startswith("intel-handoff-check:") for s in logs[0])
+            report["air71_bcs"] = air71_bcs_result(*logs, copies)
+        except ValueError as exc:
+            report["air71_bcs"] = dict(error=str(exc))
+            complete = False
     if "air71-audio:" in run.get("expected_receipts", []) or (efi and run["profile"].startswith(boot.AIR_VCS1_PCH)):
         from air71_audio import audio_result
         try:

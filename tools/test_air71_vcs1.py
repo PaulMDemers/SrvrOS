@@ -73,3 +73,37 @@ if rtc:
         assert "complete=0 reset=0 ggtt=0 flip=0" in report
         assert ("stores=0 " if mode=="rtc-missing" else "restored=64 stores=2") in report
     print("PASS RTC prerequisite refusal and rollback after interrupted waits")
+
+if "air71-bcs:" in log:
+    origin = trial["air71_bcs_result"]
+
+    def reject_bcs(start, end):
+        try:
+            origin(start, end, 2)
+        except ValueError:
+            return
+        raise AssertionError("accepted inconsistent BCS history")
+
+    clean = origin(rows, rows, 2)
+    assert clean["stable"] and not clean["enabled_mask"]
+    for mode in ("timer-engine", "origin-first", "origin-last", "origin-fail", "origin-float"):
+        report = run(mode)
+        assert "stores=0 leases=1 wake_writes=3 complete=0" in report
+        history = report.splitlines() * 2
+        if mode in ("origin-fail", "origin-float"):
+            reject_bcs(history, history)
+            continue
+        result = origin(history, history, 2)
+        assert result["stable"] == (mode == "timer-engine")
+        assert result["enabled_mask"] == (16 if mode == "timer-engine" else 0)
+        assert [p["enabled"] for p in result["points"]] == [mode != "origin-last", mode != "origin-first"]
+        reject_bcs(rows, history)
+        damaged = report.replace("stores=0 leases=1", "stores=1 leases=1").splitlines() * 2
+        reject_bcs(damaged, damaged)
+    for old, new in (("air71-bcs: n=0", "air71-bcs: n=1"), ("smi_delta=0", "smi_delta=1"),
+                     ("d=0,0,0,0,1,0,0,0", "d=0,0,0,4294967295,1,0,0,0"),
+                     ("air71-bcs: n=1 us=", "air71-bcs: n=1 us=0 smi_delta=0 bad=")):
+        assert old in log
+        damaged = log.replace(old, new, 1).splitlines() * 2
+        reject_bcs(damaged, damaged)
+    print("PASS guarded BCS entry, stable enabled refusal, drift at either edge, missing reads and corrupt logs")

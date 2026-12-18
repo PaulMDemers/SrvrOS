@@ -5369,3 +5369,29 @@ firmware MMIO, reset, submission, ownership transfer or Home changes.
 Compare archived firmware evidence across both entry states. Keep the
 matched main 981944a06 pins. Scope is the Air7,1 adapter, host model,
 collector, tests and unit record.
+
+#### Startup comparison and next observation
+
+Compared both logs from latency through response-repeat (nine boots).
+The 20 intel-efi lines matched across all nine, as did the EFI trace
+apart from the release and nonce. Four first census passes had BCS
+start 0x03eef000 and control 0xf001. Five had both words zero.
+Head and tail were zero in both groups. This predates the retained
+response work and occurs with identical binaries. No recorded EFI route
+or marker separates the groups. These records cannot identify the writer.
+
+The first air71-bcs point follows checked GT acquisition before traffic
+sampling. The second follows both census passes and idle reads before
+the VCS1 decision. Each has eight BCS words and an SMI count delta
+from the boot seed. The collector compares both logs, duplicate reports
+and timestamps, including the clean enabled refusal. A missing point,
+drift or SMI delta blocks admission. The original enabled-engine veto
+still applies. Stable enable at all four observations would put the
+enable at or before first checked access. It cannot distinguish firmware
+from earlier startup or the effect of waking the GT. A changed count
+cannot identify the SMI handler or establish causation.
+
+The host adapter exercised enabled, disabled, changing and unreadable
+registers. Simulated observations around archived enabled and disabled
+censuses decoded, and conflicting reports failed. All 497 focused tests
+passed. Native verification pending.
