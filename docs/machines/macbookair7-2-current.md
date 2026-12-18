@@ -55,6 +55,26 @@ strict peer deltas, full retirement and automatic return. Test a
 four-CPU VM, refused topology and failed peers. No BSP deep waits, timer
 reprogramming, GPU changes or power-policy writes in this probe.
 
+### Native secondary core result and connected comparison
+
+Release `45ae6c8d7a524b71` from `c963ffc5a`, session
+`session-000662ef32ade3d5-00`, completed all 32 C1 exchanges and all
+32 secondary C3 requests per processor. The longest C3 round took
+3,031 us. Register E2 stayed at `0x408`, all three processors acknowledged
+terminal state 2 with no faults, and Ubuntu and recovery verified.
+APIC 2 recorded 99.35% core C3 residency during its short brackets.
+APIC 3 shares that core. The boot processor stayed active.
+
+Continue #667 on the same pinned dependencies with a separate Limine MP
+Home image, timed AP handoffs, desktop sampling, staging, VM and return
+checks. Compare monitored C1 and C3 only on the secondary processors
+while keeping the original Wi-Fi polling intervals. Require an automatic
+join, four matched energy windows, second-core counter deltas,
+unchanged configuration, bounded acknowledgements, clean desktop and
+radio teardown, and processor retirement. Ordinary Home and the Air7,1
+profiles remain independent. Check both Q35 loader paths and verify
+that simulated counters cannot be accepted as physical measurements.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
