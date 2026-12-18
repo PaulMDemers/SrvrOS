@@ -9918,7 +9918,9 @@ build/intel-gt-air71-scanout/ggtt.o: kernel/diagnostics/intel_ggtt_invalidate.c 
 INTEL_GT_AIR71_SCANOUT_DEPS := $(subst intel-gt-scanout/,intel-gt-air71-scanout/,$(INTEL_GT_SCANOUT_DEPS))
 # The live HDA guard runs on every bootstrap check, including VT-d polls.
 # Keep the standalone Air7,1 endpoint policy and the scanout clock origins.
-build/intel-gt-air71-scanout/hda-owner.o: kernel/src/drivers/intel_hda_owner.c $(ZIG) $(KERNEL_HEADERS)
+# Bind each Air owner to its image's timing policy. The standalone owner
+# has a 400 ms aggregate deadline, shorter than this RTC measurement plus rollback.
+build/intel-gt-wake-check-vcs1-rtc/hda-owner.o build/intel-gt-air71-scanout/hda-owner.o: kernel/src/drivers/intel_hda_owner.c $(ZIG) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(OBSERVATION_FLAGS) -DSRVROS_AIR71_HDA_OWNER -Wframe-larger-than=2048 -c $< -o $@
 # Specialize the single-register leaf walk only for this diagnostic.
@@ -9971,7 +9973,7 @@ build/intel-gt-wake-check-vcs1-rtc/proc.o: kernel/diagnostics/ap_probe.c kernel/
 build/intel-gt-wake-check-rc6-idle/proc.o: kernel/diagnostics/ap_probe.c kernel/diagnostics/air71_private_timer.inc kernel/diagnostics/air71_allidle.inc kernel/diagnostics/air71_mwait_caps.inc kernel/diagnostics/air71_rc6_idle.inc kernel/diagnostics/air71_gpu_ready.inc $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DSRVROS_AIR71_AP_OWNER -DSRVROS_AIR71_AP_TIMER -DSRVROS_AIR71_ALLIDLE -DSRVROS_AIR71_RC6_IDLE -mno-sse -mno-sse2 -c $< -o $@
-build/intel-gt-wake-check-vcs1-rtc/srvros.elf: build/intel-hda-owner/owner.o build/intel-gt-wake-check-vcs1-rtc/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/ap-probe/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-rtc/,$(INTEL_GT_SCANOUT_DEPS)))
+build/intel-gt-wake-check-vcs1-rtc/srvros.elf: build/intel-gt-wake-check-vcs1-rtc/hda-owner.o build/intel-gt-wake-check-vcs1-rtc/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/ap-probe/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-vcs1-rtc/,$(INTEL_GT_SCANOUT_DEPS)))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@
 build/intel-gt-wake-check-rc6-idle/srvros.elf: build/intel-hda-owner/owner.o build/intel-gt-wake-check-rc6-idle/proc.o build/ap-probe/platform.o $(JOINT_DIR)/requests.o build/air71-allidle/idt.o build/ap-probe/entry.o $(filter-out build/kernel/src/arch/x86_64/idt.c.o build/intel-gt-seconds/requests.o build/intel-gt-seconds/hda-owner.o,$(subst intel-gt-scanout/,intel-gt-wake-check-rc6-idle/,$(INTEL_GT_SCANOUT_DEPS)))
 	$(LD) $(LDFLAGS) $(filter %.o,$^) -o $@

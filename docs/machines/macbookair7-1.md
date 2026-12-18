@@ -4684,3 +4684,27 @@ the third RTC edge and full CPU retirement.
 Early steps stay in RAM until graphics handback. Expect a brief dark
 screen before the result and USB progress. A refusal or missing receipt
 is not a successful comparison. Q35 checks the refusal and return paths.
+
+### RTC VCS1 return and display-audio deadline mismatch
+
+Release `4a713e56e16396eb` from `f64fc0fde` stayed black until a manual
+restart. The request was consumed. The matched EFI trace differed from
+the successful v6 trace only by release and nonce. All 314 USB files and
+103 sessions were unchanged. There is no evidence of kernel progress,
+VCS1 application or restoration, or CPU/GPU residency. The two archived
+copies of the EFI receipts replayed identically. Offline checks passed
+for 417 files and 787 clusters. Ubuntu default and recovery were verified
+and the used request cleared. Do not repeat the installed release.
+
+The v7 image linked the standalone Air display-audio owner. Its
+`clock_ok` rejects elapsed times above 400,000 µs, whereas the host
+adapter and the joint GPU/audio code use the seconds profile. The earlier
+short timer run spent 121,056 µs from the first cold sample through the
+last, including a 2,000 µs middle gap. Substituting the v6 wait brackets
+alone (321,821 µs) estimates 440,877 µs within the lease. This can cause
+an ownership fault before logging. It does not establish the halt site.
+
+Build the v7 audio owner with the same flags as its observer and the Air
+endpoint check. The aggregate audio deadline is now 5 seconds. Individual
+hardware timeouts, CPU wake safeguards and rollback rules are unchanged.
+Verify the linked deadline and test refusal and rollback before retrying.
