@@ -4152,3 +4152,18 @@ Replay verified exit logs with `pro121_handoff.replay(text)` from tools.
 Run `PYTHONPATH=tools python3 -m unittest test_pro121_startup` for the
 capture and replay fixtures. No desktop registration, native deferral,
 budget or device policy change. Physical evidence pending.
+
+Native release `3cb25e8565dfe54b` (source `d001d7087`), session
+`session-000662ec9221e7d2-00`, passed return and receipt validation.
+The desktop found a free gate and owned its first 2560×1600 blit.
+The 4,660.34 us syscall included 267 checkpoints (230 then 37) and
+one 29.94 us yield with four switches. All 5,502 expected framebuffer
+checkpoints were present across 59 uploads.
+
+At the desktop's own release four peers were ready and three were ahead
+of its slot. The SYS_READ and SYS_PROCESS_CREDENTIALS handoffs at +16.80
+and +41.57 us targeted other threads, with three and one ready peers ahead
+respectively. The scheduler selected the unregistered desktop at +49.34 us.
+Three queue scans took 1.85 us in total. No rows dropped. This is an
+uncontended entry baseline. The earlier foreign SYS_OPEN_MODE release
+still needs a matching handoff trace before evaluating native deferral.
