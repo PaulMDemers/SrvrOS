@@ -187,6 +187,9 @@ void scheduler_context_switch(struct scheduler_context *old,struct scheduler_con
             assert(threads[5].io_user_safe && io_thread_allowed(5));
             foreign_timer_service_turns++;
             switching=false; /* Model execution after the service's switch returns. */
+            /* A service turn permits execution, not a second I/O owner. */
+            assert(initialized && io_services_enabled && scheduler_io_busy());
+            assert(!scheduler_io_begin() && io_depth==1 && io_owner==3);
             scheduler_yield(); /* Actual scheduler selects owner 3 while 4 is excluded. */
             assert(current_thread==4 && !io_depth && !threads[4].io_user_safe);
             return;

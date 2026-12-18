@@ -3981,3 +3981,33 @@ and samples outside or ambiguous separately. Elapsed times can include
 other work. The test measures framebuffer transfers only and cannot establish
 a cost for GUI surface copies. A timing-only result without pipe observation
 does not qualify the display. Physical results are pending.
+
+### First framebuffer copy and I/O ownership (18 December 2026)
+
+Release `aa8bdbd0a4d76587`, session `session-000662ea0b7afed6-00`,
+recorded one uninterrupted yield in each of 16 repeated copies (median
+0.830 us). The initial upload followed a different path. All 59 confirmed
+uploads account for 5,502 chunks at the syscall's 64 KiB staging limit.
+The scheduler recorded 5,235 framebuffer checkpoints. The difference is
+exactly the first frame's 267 chunks (six rows per chunk, four in the last).
+
+The raw TSC interval for yield 4 from xHCI storage_bulk_transfer encloses
+the initial SYS_GFX_BLIT_RECT dispatch, its one 4,428 us graphics piece
+with zero checkpoints, and the following IRQ0 entry. Both display stamps
+fit inside that piece even allowing for the PM calibration brackets.
+The trace recorded eight switches during the storage yield. Ownership is
+inferred from this ordering and the scheduler invariants. No owner ID was
+logged for the copy.
+
+The scheduler permits an eligible desktop service thread to run while the
+yielding thread retains I/O ownership. scheduler_io_begin refuses a different
+owner. The graphics service window then completes the copy synchronously
+and bypasses scheduler_io_checkpoint on every chunk. The host graphics test
+reproduces 267 copies with zero or 267 checkpoints under the two admission
+outcomes. The scheduler test verifies that service eligibility preserves
+the original owner. Run `make test-graphics-service test-gfx-blit test-io-scheduler`.
+
+Reducing the checkpoint threshold alone cannot bound the initial copy.
+Investigate deferring the first upload to a free ownership boundary before
+allocating staging memory. Do not yield a live private buffer under another
+thread's I/O scope. No native scheduler, display or device policy changed.

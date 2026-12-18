@@ -54,7 +54,25 @@ static void reset(void) {
     checkpoints=calls=0;
     foreign=fail_alloc=deny_after_first=fail_surface=revoke_display=false;
 }
+/* The 2560x1600 startup upload has six rows per 64 KiB staging buffer.
+ * A foreign owner suppresses scheduler admission, not the actual copies. */
+static void full_frame_service(void) {
+    enum { width=2560, height=1600 };
+    uint32_t *pixels=malloc(width*height*sizeof(*pixels));
+    assert(pixels);
+    for(unsigned i=0;i<width*height;i++)pixels[i]=0x12345678;
+    struct srv_gfx_blit_rect frame={.pixels=pixels,.width=width,.height=height,.stride=width};
+    for(unsigned i=0;i<2;i++) {
+        reset();
+        foreign=i==0;
+        assert(!syscall_gfx_blit_copy(frame,1));
+        assert(calls==267 && checkpoints==(foreign?0u:267u));
+        assert(!depth && !allocations && address_space==0x2000);
+    }
+    free(pixels);
+}
 int main(void) {
+    full_frame_service();
     uint32_t *pixels=malloc(512*128*4);assert(pixels);
     for(unsigned i=0;i<512*128;i++)pixels[i]=0x12345678;
     struct srv_gfx_blit_rect gfx={.pixels=pixels,.width=512,.height=128,.stride=512};
