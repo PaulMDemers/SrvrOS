@@ -5288,3 +5288,13 @@ Integrated origin/main 8e38c641f with ports a38f4d527, apps fd2ec0782
 and widgets 4c05fc09c. Kept the other machines' stationary, idle and
 wireless profiles alongside the Air7,1 diagnostics. All 497 focused
 tests passed. Native observations above apply to the pre-merge build.
+
+#### Retained HDA response scope
+
+Start from merged main 2928137d3 with its matched pins. In the Air7,1
+PCH v10 post-return D0 observer and collector only, sample the retained
+immediate command and response under stable idle status and inspect
+ring sizes and response threshold. Require two paired receipts. Keep the
+existing bus-master comparison, timer guards and rollback unchanged.
+No acknowledgement, command submission, ring memory access, controller
+reset or D3 transition. No change to other machines or normal startup.
