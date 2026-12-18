@@ -4176,3 +4176,18 @@ The two handoffs at +15.99 and +40.72 us after release again had three
 and one READY peers ahead. Both targeted peers. The desktop was selected
 at +47.79 us. The three scans consumed 1.64 us. Neither free-entry run
 qualifies a foreign-owner wait.
+
+Repeat C, session `session-000662ecf0121e7d-00`, passed receipt and
+recovery checks. The desktop owned the 4,665.92 us first blit. All 5,502
+expected framebuffer checkpoints were present. Both handoffs targeted
+peers at +17.05 and +43.11 us after release, with three and one READY
+peers ahead. Desktop selection followed at +49.90 us. The scans consumed
+1.72 us in total.
+
+Across all three boots of `3cb25e8565dfe54b`, the first recorded
+storage_bulk_transfer yield began 5.855, 5.862 and 5.863 ms after blit
+entry. In the contended boot of `503544a281b369ad` it began 4.515 ms
+before entry. Yield timestamps do not establish when the read began.
+To distinguish ordering from transfer duration, observe the first
+workspace open, bulk transfer entry and desktop readiness before the
+first blit. Keep native deferral disabled pending a contended trace.
