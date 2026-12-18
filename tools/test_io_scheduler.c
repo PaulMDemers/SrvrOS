@@ -1424,11 +1424,75 @@ static void blit_owner_turn(struct scheduler_context *old,struct scheduler_conte
     }
     scheduler_io_end();
     assert(!io_depth && !io_waiters.waiters && threads[0].state==THREAD_READY);
-    assert(scheduler_io_begin() && !io_thread_allowed(0));
+    for(unsigned i=0;i<18;i++) {
+        assert(scheduler_io_begin() && !io_thread_allowed(0));
+        assert(threads[0].io_gate_waiting && io_gate_pending==1);
+        scheduler_io_end();
+        assert(threads[0].state==THREAD_READY && !io_waiters.waiters);
+    }
     clock_us+=100;
-    scheduler_io_end();
     scheduler_yield();
     assert(current_thread==0 && threads[0].state==THREAD_RUNNING);
+}
+
+/* A forced exit discards the blocked syscall stack. Never return through
+ * scheduler_io_wait on that stack, even if the desktop already woke. */
+static jmp_buf blit_discarded;
+enum blit_phase { PARKED, AWAKENED, REACQUIRED };
+static enum blit_phase cancel_phase;
+static void cancel_blit_turn(struct scheduler_context *old,struct scheduler_context *next) {
+    assert(old==&threads[0].context && next==&threads[1].context && current_thread==1);
+    switching=false;
+    assert(!fixture_irq_flags && io_depth==6 && io_owner==1);
+    assert(io_waiters.waiters==1 && threads[0].blocked_queue==&io_waiters);
+    assert(threads[0].io_gate_waiting && io_gate_pending==1);
+    threads[2]=(struct thread){.identity=102,.state=THREAD_READY,.user_context=(void *)92};
+    assert(!io_thread_allowed(2) && io_gate_pending==2);
+    if(cancel_phase!=PARKED) {
+        for(unsigned i=0;i<6;i++)scheduler_io_end();
+        assert(!io_waiters.waiters && threads[0].state==THREAD_READY);
+        if(cancel_phase==REACQUIRED) {
+            for(unsigned i=0;i<18;i++) {
+                assert(scheduler_io_begin() && !io_thread_allowed(0));
+                assert(io_gate_pending==2 && !io_thread_allowed(2));
+                if(i!=17)scheduler_io_end();
+            }
+        }
+    }
+    uint64_t level=io_depth;
+    scheduler_kill_user_threads((void *)77,NULL);
+    assert(threads[0].state==THREAD_DEAD && !threads[0].blocked_queue);
+    assert(!threads[0].io_gate_waiting && !io_waiters.waiters);
+    assert(io_gate_pending==1 && threads[2].io_gate_waiting);
+    assert(io_depth==level && (!level || io_owner==1));
+    while(io_depth)scheduler_io_end();
+    assert(threads[0].state==THREAD_DEAD);
+    io_gate_leave(&threads[2]);
+    assert(!io_gate_pending);
+    longjmp(blit_discarded,1);
+}
+
+static void test_blit_cancellation(void) {
+    initialized=io_services_enabled=reference=true;
+    for(cancel_phase=PARKED;cancel_phase<=REACQUIRED;cancel_phase++) {
+        memset(threads,0,sizeof(threads));
+        current_thread=1;switching=false;fixture_irq_flags=0;
+        threads[1]=(struct thread){.identity=101,.state=THREAD_RUNNING,.io_syscall=SYS_OPEN_MODE};
+        for(unsigned i=0;i<6;i++)assert(scheduler_io_begin());
+        threads[1].state=THREAD_READY;
+        current_thread=0;
+        threads[0]=(struct thread){.identity=100,.state=THREAD_RUNNING,
+            .user_context=(void *)77,.user_thread_context=(void *)78,.io_syscall=SYS_GFX_BLIT_RECT};
+        extra_context_switch=cancel_blit_turn;
+        if(!setjmp(blit_discarded)) {
+            scheduler_io_wait();
+            assert(!"discarded desktop resumed");
+        }
+        extra_context_switch=NULL;
+        assert(current_thread==1 && !fixture_irq_flags && !io_depth && !switching);
+    }
+    memset(threads,0,sizeof(threads));initialized=io_services_enabled=false;
+    puts("blit-cancel: PASS parked, woken and reacquired, peer reservation and owner retained");
 }
 
 static void test_initial_blit_wait(void) {
@@ -1707,6 +1771,7 @@ static void test_launch_gate_trace(void) {
 
 int main(void) {
     test_initial_blit_wait();
+    test_blit_cancellation();
     test_startup_competition();
     test_capture_gate_observation();
     test_binding_contract();

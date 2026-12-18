@@ -4304,3 +4304,36 @@ original 4.47 ms copy from the owner's critical path and can change the
 queue before release. Before a native trial, exercise cancellation,
 request revalidation, cleanup and renewed contention at blit entry.
 No production policy changed.
+
+### Host checks before initial blit deferral (18 December 2026)
+
+Run `make test-io-scheduler test-syscall-cancel test-graphics-service test-gfx-blit`.
+These tests leave the native blit classification and USB timing unchanged.
+
+* Both scheduler fixtures retain the desktop reservation through 18
+  successive reacquisitions and admit a fresh scope after dispatch.
+  Forced thread removal while parked at depth six, after wake, and during
+  renewed ownership clears the desktop request and wait linkage. It
+  preserves the other pending peer and the live owner's nesting.
+* The IDT fixture models an ordinary gated first blit. A pending exit
+  before entry or during the wait prevents handler execution. Cancellation
+  during the handler or handoff exits only after the handler unwinds.
+  A fresh call succeeds after each case.
+* The graphics fixture runs 17 cases with zero and 18 simulated renewals.
+  No user read or staging allocation occurs while parked. On admission
+  the real rectangle handler reads the current request, including a
+  replacement source. Test malformed headers, stride, mappings, display
+  authority, allocation failure and first or second chunk failure.
+  Verify address-space restoration, free staging storage and close the
+  service window on error. The fixture passed ASan with leak detection
+  and UBSan. Earlier chunks can remain visible after a later failure.
+* These are separate fixtures with simulated context switches, a stubbed
+  IDT handler and modeled admission in the graphics test. A pending exit
+  during a copy allows cleanup before exit. Forced removal of a running
+  owner with a live allocation is outside these tests.
+
+Before a physical trial, exercise the combined diagnostic path in a VM.
+Keep admission ahead of any user request read and preserve the existing
+cancellation checks. Check that only the intended desktop startup call
+can wait, that the owner can make progress, and that a successful wake
+leads to a held service window. No native deferral or budget is enabled.
