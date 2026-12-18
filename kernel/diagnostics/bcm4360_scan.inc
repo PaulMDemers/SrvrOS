@@ -206,7 +206,8 @@ static bool hold_join(volatile uint32_t *d,void *iface) {
     if(request[0]!=bus->target_size || request[1] || request[2] || request[3] ||
        osl_memcmp(request+4,bus->target,bus->target_size) || (request[36]&1) ||
        request[44]!=1 || request[45] || request[46] || request[47] ||
-       request[48]!=bus->target_channel || request[49]!=0xd0)return false;
+       !sta_primary_spec(bus->target_channel) || request[48]!=bus->target_channel ||
+       request[49]!=(sta_primary_spec(bus->target_channel)>>8))return false;
     step(23,bus->probe?"Preparing one directed Home probe":"Submitting the Home join with transmit queues held");
     h->phase=1;h->active=true;
     /* Snapshot the station setting while the hardware is still on the
@@ -322,7 +323,7 @@ static bool station_queries(volatile uint32_t *d,void *iface) {
     s->probes++;
     if(!s->supp_error)s->readable|=4;
     if((s->readable&3)!=3)return true;
-    if(bus->focused && bus->focused->complete && !station_identity(d,iface,1))return false;
+    if((bus->personal || (bus->focused && bus->focused->complete)) && !station_identity(d,iface,1))return false;
     if(!station_policy(d,iface))return false;
     return s->station_error || !s->station_ready || station_identity(d,iface,4);
 }
@@ -350,9 +351,9 @@ static bool fetch_scan(volatile uint32_t *d,void *iface) {
     s->bytes=s->data[0];
     s->version=s->data[1];
     s->count=s->data[2];
-    if(s->bytes<12 || s->bytes>s->capacity || s->version!=109 || (!s->count && !filtering()) ||
+    if(s->bytes<12 || s->bytes>s->capacity || s->version!=109 || (!s->count && !filtering() && !bus->personal) ||
        s->count>(s->bytes-12)/128 || (s->partials && s->home_reads<2))return false;
-    if(filtering()) {
+    if(filtering() && !bus->personal) {
         /* Keep the two result buffers independent. Carry the DMA queue
          * ownership and MAC accounting across both scans. Re-prove all
          * scan progress under the original absolute receive deadline. */

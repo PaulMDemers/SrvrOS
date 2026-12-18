@@ -22,13 +22,24 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         return 0;
     }
     if(!c->scanning || view.owner==c->scanning)return -1;
-    if(!view.owner || !view.generation || view.adapter_count!=1 || view.count!=1 ||
-       strcmp(view.adapter,"Broadcom BCM4360") || view.row[0].channel!=161 ||
-       view.row[0].index || !(view.row[0].flags&SRV_WIFI_ROW_SELECTABLE) ||
+    bool personal=(view.flags&SRV_WIFI_PERSONAL)!=0;
+    unsigned index=0;
+    if(personal) {
+        if(!view.count || view.count>SRV_WIFI_ROWS)return -1;
+        unsigned found=0;
+        for(unsigned i=0;i<view.count;i++)if(view.row[i].flags&SRV_WIFI_ROW_PROVISIONED) {
+            index=i;
+            ++found;
+        }
+        if(found!=1)return -1;
+    } else if(view.count!=1)return -1;
+    if(!view.owner || !view.generation || view.adapter_count!=1 ||
+       strcmp(view.adapter,"Broadcom BCM4360") || view.row[index].channel!=161 ||
+       view.row[index].index!=index || !(view.row[index].flags&SRV_WIFI_ROW_SELECTABLE) ||
        (c->owner && view.owner!=c->owner))return -1;
-    const unsigned base=SRV_WIFI_READY|SRV_WIFI_CONTROL;
+    const unsigned base=SRV_WIFI_READY|SRV_WIFI_CONTROL|(personal?SRV_WIFI_PERSONAL:0);
     struct srv_wifi_select request={.version=SRV_WIFI_VERSION,.size=sizeof request,
-        .owner=view.owner,.generation=view.generation,.index=0};
+        .owner=view.owner,.generation=view.generation,.index=index};
     if(c->phase==3 && view.flags==(base|SRV_WIFI_DISCONNECTED)) {
         struct srv_net_status_info idle;
         if(view.generation!=c->generation+1 || view.selected!=SRV_WIFI_NONE ||
@@ -71,7 +82,7 @@ static int home_wifi_check_step(struct home_wifi_check *c,uint64_t now) {
         c->phase=4;
         return 1;
     }
-    if(view.flags!=(base|SRV_WIFI_CONNECTED) || view.selected!=0 ||
+    if(view.flags!=(base|SRV_WIFI_CONNECTED) || view.selected!=index ||
        !net.worker_started || !net.dhcp_configured || !net.local_ip ||
        !(net.link_flags&SRV_NET_LINK_UP))return -1;
     /* Exercise a complete lease without starting a client. Background

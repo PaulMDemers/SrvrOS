@@ -63,8 +63,11 @@ static void bcm_radio_main(void *arg) {
     __asm__ volatile("cli" ::: "memory");
 #endif
     bcm_job.owner=scheduler_current_thread_id();
-    if(arg==&bcm_job && bcm_state()==BCM_STARTING && bcm_is_owner())
-        air_bcm4360_prove(bcm_job.pmk,bcm_job.nonce,true,bcm_job.next,bcm_job.client);
+    if(arg==&bcm_job && bcm_state()==BCM_STARTING && bcm_is_owner()) {
+        if(!bcm_job.pmk && !bcm_job.nonce && !bcm_job.next && bcm_job.client)
+            air_bcm4360_personal(false);
+        else air_bcm4360_prove(bcm_job.pmk,bcm_job.nonce,true,bcm_job.next,bcm_job.client);
+    }
     bcm_job.pmk=bcm_job.nonce=bcm_job.next=NULL;
     bcm_notify(&bcm_job.foreground,BCM_DONE);
 }
@@ -97,7 +100,8 @@ static void bcm_controller_run(uint8_t pmk[32],uint8_t nonce[32],uint8_t *next,b
             bcm_wait_change(&bcm_job.foreground,BCM_CLOSED);
         }
     }
-    bcm_forget(pmk,32);bcm_forget(nonce,32);
+    if(pmk)bcm_forget(pmk,32);
+    if(nonce)bcm_forget(nonce,32);
     if(next)bcm_forget(next,32);
     console_printf("air-bcm4360: controller=%u distinct=%u started=%u closed=%u returned=%u\n",
         (uint64_t)spawned,(uint64_t)(spawned && bcm_job.owner && bcm_job.owner!=caller),

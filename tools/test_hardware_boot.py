@@ -242,7 +242,7 @@ class InstallTests(unittest.TestCase):
 
     def test_air_bcm4360_cli(self):
         stage = ["hardware_boot.py", "stage", "--desktop-volume", "37D8-C5D0"]
-        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home"):
+        for mode in ("attach", "prepare", "receive", "tx-hold", "probe-once", "associate", "wpa-proof", "home", "desktop", "check"):
             option = "--air-bcm4360" if mode == "attach" else "--air-bcm4360-" + mode
             with self.subTest(mode=mode), patch("sys.argv", stage + [option]), patch.object(boot, "stage") as run:
                 boot.main()
@@ -271,7 +271,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*11):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*13):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -287,6 +287,12 @@ class InstallTests(unittest.TestCase):
             receive = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="receive")
             prepare = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="prepare")
             home = self.stage / boot.stage(desktop_volume="37d8c5d0")
+            (self.root / "build/air72-bcm4360/home.enabled").touch()
+            ordinary = self.stage / boot.stage(desktop_volume="37d8c5d0")
+            auto = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="check")
+        self.assertIn("srvros.bcm4360=desktop", (ordinary / "limine.conf").read_text())
+        self.assertIn("srvros.bcm4360=check", (auto / "limine.conf").read_text())
+        self.assertEqual((ordinary / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")
         self.assertEqual(boot.verify(interactive)["config_version"], boot.AIR_BCM4360_HOME+"v22-desktop-37d8c5d0")
         self.assertIn("srvros.bcm4360=home", (interactive / "limine.conf").read_text())
         self.assertEqual((interactive / "srvros.elf").read_text(), "air72-bcm4360/srvros.elf")

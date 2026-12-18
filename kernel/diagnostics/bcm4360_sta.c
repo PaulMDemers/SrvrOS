@@ -416,7 +416,7 @@ static bool control_window(const struct sta_link *l) {
 }
 
 static bool rxba_window(const struct sta_link *l) {
-    return control_window(l) && l->rxba_sent<STA_RX_BA_MAX && l->rxba_released==l->rxba_sent;
+    return control_window(l) && l->rxba_sent<sta_lifetime_limit(bus && bus->personal,STA_RX_BA_MAX) && l->rxba_released==l->rxba_sent;
 }
 
 /* A TX status callback can request resynchronization of the established
@@ -425,7 +425,7 @@ static bool data_bar_window(const struct sta_link *l) {
     return control_window(l) && l->data_tx && l->m4_kind==0x88 &&
         l->ba_sent==1 && l->ba_tid==l->m2_tid && l->ba_reply==5 &&
         l->ba_accepted && l->ba_accepted<=l->ba_window && l->bar_sent==1 &&
-        l->bar_released && l->sync_sent<STA_DATA_BAR_MAX &&
+        l->bar_released && l->sync_sent<sta_lifetime_limit(bus && bus->personal,STA_DATA_BAR_MAX) &&
         (l->sync_sent==l->sync_released ||
          /* STA may offer one successor from the preceding BAR's TX
           * completion. Only the callback can hold it. Outside service
@@ -444,7 +444,7 @@ unsigned osl_dma_map(void *os,void *va,unsigned n,int dir,void *pkt,void *map) {
     bool follow=tx && bus->link && bus->link->stage && bus->link->published;
     if(tx && (bus->hold->phase>(follow?3u:2u) || result->refused || !bus->scan->live_peer ||
               !bus->scan->policy_verified || bus->scan->policy_restored ||
-              (follow?(result->tx_maps>=STA_LINK_MAX ||
+              (follow?(result->tx_maps>=sta_lifetime_limit(bus && bus->personal,STA_LINK_MAX) ||
                        (bus->link->queued!=bus->link->published &&
                         !(awaiting_proof_data(bus->link) && n==128+26+8+bus->proof->reply_size)) ||
                        result->tx_maps!=bus->link->queued || bus->scan->query):result->tx_maps!=0) ||
@@ -523,7 +523,7 @@ void osl_dma_unmap(void *os,unsigned pa,unsigned n,int dir) {
     } else if(servicing) {
         volatile uint32_t *d=(void *)bus->regs;
         unsigned done=0;
-        if(firing || !reader_count(d[0x230/4],&done) || result->consumed>=MAX_CONSUMED ||
+        if(firing || !reader_count(d[0x230/4],&done) || result->consumed>=sta_lifetime_limit(bus && bus->personal,MAX_CONSUMED) ||
            result->consumed>=done || dir!=2 || n!=2048 ||
            pa!=posted_rx[result->consumed%POSTED]) {
             refuse(BAD_QUEUE,pa);return;
@@ -854,7 +854,7 @@ static bool valid_span(unsigned low,unsigned tail,unsigned skipped) {
         unsigned length=count*16;
         if(tail!=length && tail!=low+length && tail!=((low+length)&0x1fff))return false;
     } else {
-        if(count!=POSTED || total>MAX_CONSUMED+POSTED || tail<low || (tail&15))return false;
+        if(count!=POSTED || total>sta_lifetime_limit(bus && bus->personal,MAX_CONSUMED)+POSTED || tail<low || (tail&15))return false;
         unsigned next=(tail-low)/16;
         if(!slots && next!=total) {
             if(next>=total)return false;
@@ -1351,7 +1351,7 @@ static bool service_timers(volatile uint32_t *d) {
         struct sta_timer *t=timers;
         while(t && (!t->armed || t->deadline>now))t=t->next;
         if(!t)return true;
-        if(!t->fn || result->timer_calls>=4096) {
+        if(!t->fn || result->timer_calls>=sta_lifetime_limit(bus->personal,4096)) {
             refuse(BAD_TIMER,5);return false;
         }
         if(!live_queue(d) || d[MAC_CTL]!=listening_control()) {
@@ -1402,7 +1402,7 @@ static bool replenish(volatile uint32_t *d) {
     unsigned previous=r->refill_requests,prior_target=r->refill_target;
     struct sta_link *l=holding()?bus->link:NULL;
     unsigned before=r->processed,dpcs=r->dpc_calls;
-    if(r->completed>MAX_CONSUMED || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
+    if(r->completed>sta_lifetime_limit(bus && bus->personal,MAX_CONSUMED) || !live_queue(d) || d[MAC_CTL]!=listening_control())return false;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     for(unsigned i=r->consumed;i<r->completed;i++) {
         const volatile uint16_t *length=(const void *)(bus->pool+(posted_rx[i%POSTED]-bus->physical));
@@ -1448,7 +1448,7 @@ static bool replenish(volatile uint32_t *d) {
         if(r->processed-before<r->consumed-r->refilled)return false;
         r->processed=before+(r->consumed-r->refilled);
     }
-    if(r->consumed<r->completed || r->consumed<=r->refilled || r->consumed>MAX_CONSUMED || r->active!=r->staged+held_count() ||
+    if(r->consumed<r->completed || r->consumed<=r->refilled || r->consumed>sta_lifetime_limit(bus && bus->personal,MAX_CONSUMED) || r->active!=r->staged+held_count() ||
        r->refill_requests==previous)return false;
     r->service_gate=3;
     if(!valid_span(r->initial_base,r->refill_target,r->consumed))return false;
@@ -1710,7 +1710,7 @@ static void prepare_radio(void *wl,void *core,void *iface) {
     /* Initialize the private STA instance before enabling DMA. Like the
      * platform adapter, request infrastructure mode explicitly. Open
      * system authentication here is the 802.11 step preceding WPA2. */
-    if(bus->scan && filtering() && !result->refused) {
+    if(bus->scan && (bus->personal || filtering()) && !result->refused) {
         struct scan_call setup={.command=STA_CONFIGURE};
         int rc=-1;
         began=bus->now();

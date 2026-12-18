@@ -2,14 +2,15 @@
  * after the diagnostic has checked the sole root and mapped both BARs.
  * No bus mastering or STA callback may overlap desktop startup/teardown. */
 static int64_t bcm_home_pid;
-static bool bcm_interactive;
+static bool bcm_interactive,bcm_ordinary;
 
 bool air_bcm4360_interactive(void) { return bcm_interactive; }
 static bool bcm_home_opened,bcm_home_ready,bcm_home_safe=true;
 
 static bool bcm_desktop_start(void) {
     bcm_home_safe=false;
-    if(bcm_interactive)console_write("Opening Home. Use Settings to connect. Exit Home to return to Ubuntu.\n");
+    if(bcm_ordinary)console_write("Starting Home. Choose a network in Settings.\n");
+    else if(bcm_interactive)console_write("Opening Home. Use Settings to connect. Exit Home to return to Ubuntu.\n");
     else console_write("BCM4360  Opening Home and Settings. Wi-Fi check runs automatically.\n");
     console_sync();
     if(boot_system_init_mode(home_options,true,true)) {
@@ -23,7 +24,9 @@ static bool bcm_desktop_start(void) {
             const char *dir=workspace_log_directory();
             char args[128]="--home-wifi-check ";
             unsigned used=sizeof("--home-wifi-check ")-1;
-            if(bcm_interactive)
+            if(bcm_ordinary)
+                bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-apps --wifi-ready");
+            else if(bcm_interactive)
                 bcm_home_pid=process_spawn_background_elf_args_quiet("/fat/bin/deskd","--home-wifi --internal");
             else if(dir && *dir) {
                 while(*dir && used<sizeof args-1)args[used++]=*dir++;

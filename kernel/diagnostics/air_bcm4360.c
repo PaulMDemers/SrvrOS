@@ -5,6 +5,7 @@
 #include <srvros/console.h>
 #include <srvros/wpa2_ccmp.h>
 #include <srvros/wpa2_nonce.h>
+#include <srvros/wpa2_crypto.h>
 #include <srvros/display_profile.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
@@ -421,8 +422,8 @@ static void attach(uint64_t root) {
             .scan_turn=lease.requested?home_scan_turn:NULL,
             .connect_turn=client_mode && rejoin.surveyed?home_connect_turn:NULL,
             .prepare_peer=passive?home_prepare_peer:NULL,
-            .focused=passive?&focused:NULL,.target=AIR_HOME_SSID,
-            .target_size=AIR_HOME_SSID_SIZE,.target_channel=AIR_HOME_CHANNEL,
+            .focused=passive?&focused:NULL,.target=(const char *)target_name(),.personal=personal.enabled,
+            .target_size=target_size(),.target_channel=target_channel(),
             .beacon=receiving && !passive?observe_beacon:NULL
         };
         if(preparing) {
@@ -553,7 +554,7 @@ static void validate_transfer(bool between) {
                 passed=passed && !l->blocked_stage && l->auth_format && l->auth_check==5 &&
                     l->associated && l->disconnected && l->stage==7 && l->auth_reply &&
                     l->assoc_reply && !l->auth_status && !l->assoc_status && !l->read_error &&
-                    l->primary==161 && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->sync_sent+l->rxba_sent &&
+                    l->primary==target_channel() && l->width && l->channel_checks==l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->sync_sent+l->rxba_sent &&
                     l->queued==total && l->published==total && l->finished==total && l->freed==total &&
                     (!l->leave || l->leave_released) &&
                     l->probes+l->auth+l->assoc+l->leave+l->ba_sent+l->bar_sent+l->m2+l->m4+l->data_tx+l->sync_sent+l->rxba_sent==total;
@@ -580,7 +581,7 @@ static void validate_transfer(bool between) {
                             !l->sync_parked && !l->sync_tail && l->sync_deferred<=l->sync_sent &&
                             (!l->sync_chained || l->sync_chained<l->sync_sent) &&
                             l->sync_sent==l->sync_mapped && l->sync_sent==l->sync_released &&
-                            (!l->sync_sent || (l->sync_check==6 && l->sync_sent<=STA_DATA_BAR_MAX)) &&
+                            (!l->sync_sent || (l->sync_check==6 && l->sync_sent<=sta_lifetime_limit(personal.enabled,STA_DATA_BAR_MAX))) &&
                             l->rxba_sent==l->rxba_mapped && l->rxba_sent==l->rxba_released &&
                             (!l->rxba_sent || (l->rxba_check==6 && l->rxba_sent<=l->rxba_valid)) &&
                             lease.offer && lease.ack && lease.worker && lease.stopped && lease.service && lease.service!=lease.supervisor &&
@@ -619,7 +620,7 @@ static bool finish_generation(uint64_t root) {
         !rejected && !config_refused && restore_windows() && identity(card) && drained() &&
         pci_read_config16(card,4)==(MEM|INTX_OFF) && cfg_read(cap_pcie)==cap_header &&
         cfg_read(WINDOW)==original[0] && rejoin.scrubs==epoch+rejoin.surveyed+rejoin.retries && pool_owned(root) &&
-        home.command.serial==2*epoch && lease.service && (!rejoin.first || lease.service==rejoin.worker) &&
+        home.command.serial==2*epoch+home.rejections && lease.service && (!rejoin.first || lease.service==rejoin.worker) &&
         decode_surveys();
     validate_transfer(true);
     if(!passed)return false;
@@ -696,7 +697,7 @@ static void attach_connection(uint64_t root) {
        proposal.unmaps!=1 || proposal.queue!=3 || proposal.kind!=0x40 ||
        link_result.stage || link_result.queued || link_result.associated || secret.hs.generation ||
        secret.ccmp.phase!=WPA2_CCMP_EMPTY || lease.admitted || lease.worker ||
-       !home.connect || home.connected || home.command.serial!=2*epoch-1 ||
+       !home.connect || home.connected || home.command.serial!=2*epoch+home.rejections-1 ||
        !exposed || rejected || config_refused || dma_owner.passes!=2 ||
        !r->received || !r->stopped || !r->fenced || !r->filter_restored || r->active ||
        r->tx_maps!=1 || r->rx_maps!=256+r->consumed || r->unmaps!=r->rx_maps+1 || !restore_windows() ||
@@ -717,6 +718,40 @@ static void attach_connection(uint64_t root) {
     if(!probe_result.matching)passed=false;
 }
 
+/* A failed personal association is not a lease. Retain the lease token
+ * but advance the UI generation and command serial. Retry only on a new
+ * user request after the old station, DMA and key material are gone. */
+static void connect_generation(uint64_t root) {
+    for(;;) {
+        attach_connection(root);
+        if(!personal.enabled || personal.automatic || !retired || home.connected ||
+           home.disconnect || !home.connect || !home.owner || lease.registered || lease.admitted ||
+           lease.worker || home.command.operation!=SRV_WIFI_CONNECT ||
+           home.command.serial!=2*epoch+home.rejections-1)return;
+        passed=false;
+        if(!exposed || rejected || config_refused || !scan.complete || !scan.policy_restored ||
+           !radio_result.stopped || !radio_result.fenced || !radio_result.filter_restored ||
+           radio_result.active || rejoin.scrubs!=epoch+1+rejoin.retries ||
+           rejoin.reuses+1!=rejoin.scrubs || rejoin.scrubs==UINT32_MAX ||
+           !restore_windows() || !identity(card) || !drained() ||
+           pci_read_config16(card,4)!=(MEM|INTX_OFF) || cfg_read(cap_pcie)!=cap_header ||
+           cfg_read(WINDOW)!=original[0] || !pool_owned(root) || !pool_blank())return;
+        clear_proof();
+        if(!proof_erased || !wifi_service_finish(home.owner,&home,&home.command,false) ||
+           !wifi_service_retry_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
+        ++home.rejections;
+        ++rejoin.retries;
+        home.connect=false;
+        phase="await-retry";
+        if(!home_wait_connect(2*epoch+home.rejections-1))return;
+        home.connect=true;
+        reset_generation();
+        arm_proof(rejoin.pmk,rejoin.nonce,true);
+        erase_private(rejoin.pmk,sizeof rejoin.pmk);
+        erase_private(rejoin.nonce,sizeof rejoin.nonce);
+    }
+}
+
 /* The initial survey has no TX callbacks. Publish its row only after
  * detach, fence, pool scrub and independent replay of both scans. */
 static void park_survey(uint64_t root) {
@@ -724,7 +759,11 @@ static void park_survey(uint64_t root) {
     phase="survey-retirement";
     if(rejected || config_refused || !exposed || !radio_result.received || dma_owner.passes!=2 ||
        rejoin.scrubs!=1 || rejoin.reuses || !restore_windows() || !pool_owned(root) ||
-       cfg_read(WINDOW)!=original[0] || !pool_blank() || !decode_surveys() || !binding.ready)return;
+       cfg_read(WINDOW)!=original[0] || !pool_blank())return;
+    if(personal.enabled) {
+        if(!scan.complete || !scan.policy_verified || !scan.policy_restored || scan.station_ready!=7 ||
+           scan.station_error || !decode_scan(&scan))return;
+    } else if(!decode_surveys() || !binding.ready)return;
     for(unsigned i=0;i<6;i++)rejoin.station[i]=scan.station[i];
     rejoin.surveying=false;
     rejoin.surveyed=true;
@@ -736,10 +775,15 @@ static void park_survey(uint64_t root) {
     console_printf("air-bcm4360: parked_scan=1 tx=%u consumed=%u unmaps=%u active=%u scrubbed=1 wait_us=%u\n",
         (uint64_t)radio_result.tx_maps,(uint64_t)radio_result.consumed,(uint64_t)radio_result.unmaps,
         (uint64_t)radio_result.active,timer_monotonic_us()-start);
-    /* No proof was exposed to STA. Keep the original first nonce. */
+    /* A manual credential is supplied only after the survey has retired. */
     reset_generation();
+    if(personal.enabled && !personal.automatic) {
+        arm_proof(rejoin.pmk,rejoin.nonce,true);
+        erase_private(rejoin.pmk,sizeof rejoin.pmk);
+        erase_private(rejoin.nonce,sizeof rejoin.nonce);
+    }
     lease.requested=true;
-    attach_connection(root);
+    connect_generation(root);
 }
 
 /* Home owns the number of connections. A completed Disconnect first
@@ -758,19 +802,20 @@ static void restart_radio(uint64_t root) {
             return;
         }
         phase="rearm";
-        if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+1))return;
-        if(!home_wait_connect(2*epoch+1)) {
+        if(epoch>=UINT32_MAX || !wifi_service_rearm_connection(home.owner,&home,&home.command,epoch+home.rejections+1))return;
+        if(!home_wait_connect(2*epoch+home.rejections+1)) {
             passed=rejoin.ended;
             return;
         }
         home.connected=home.disconnect=false;
         phase="fresh-nonce";
-        if(epoch>1 && !wpa2_nonce_generate(rejoin.nonce))return;
+        if((!personal.enabled || personal.automatic) && epoch>1 && !wpa2_nonce_generate(rejoin.nonce))return;
         ++epoch;
         reset_generation();
         arm_proof(rejoin.pmk,rejoin.nonce,true);
+        if(personal.enabled && !personal.automatic)erase_private(rejoin.pmk,sizeof rejoin.pmk);
         erase_private(rejoin.nonce,sizeof rejoin.nonce);
-        attach_connection(root);
+        connect_generation(root);
     }
 }
 
@@ -807,8 +852,14 @@ void air_bcm4360_prepare(enum sta_mode mode) {
     if(home.attempted && retired)
         home_finish(passed && radio_result.fenced && link_result.disconnected && link_result.leave_released &&
             lease.stopped && lease.cleared && lease.retired && proof_erased);
-    if(receiving)discovery_trial();
-    validate_transfer(false);
+    if(receiving && !personal.enabled)discovery_trial();
+    if(!personal.enabled)validate_transfer(false);
+    else {
+        console_printf("air-bcm4360: personal_rows=%u automatic=%u selected=%u verified=%u\n",
+            (uint64_t)personal.count,(uint64_t)personal.automatic,(uint64_t)personal.index,
+            (uint64_t)(binding.ready && rejoin.ended && passed && home.closed && home.removed));
+        erase_private(&personal,sizeof personal);
+    }
     if(rejoin.enabled) {
         rejoin.complete=rejoin.ended && passed && rejoin.first && lease.service==rejoin.worker &&
             rejoin.reuses+1==rejoin.scrubs && rejoin.scrubs==epoch+rejoin.surveyed+rejoin.retries;
@@ -822,6 +873,15 @@ void air_bcm4360_prepare(enum sta_mode mode) {
             (uint64_t)rejoin.first,epoch,(uint64_t)rejoin.complete,
             (uint64_t)(lease.service && lease.service==rejoin.worker));
     }
+}
+
+void air_bcm4360_personal(bool automatic) {
+    if(!probe_passed || preparing || prove_mode)return;
+    personal.enabled=true;
+    personal.automatic=automatic;
+    if(automatic)return;
+    client_mode=prove_mode=rejoin.enabled=lease.requested=true;
+    air_bcm4360_prepare(STA_ASSOCIATE);
 }
 
 void air_bcm4360_prove(uint8_t pmk[32],uint8_t nonce[32],bool dhcp,uint8_t next_nonce[32],bool client) {

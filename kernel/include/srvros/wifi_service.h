@@ -50,6 +50,14 @@ uint64_t wifi_service_publish_connection(const struct wifi_service_provider *,co
 /* Fixed-channel WPA2 network discovered and validated by a native owner. */
 uint64_t wifi_service_publish_fixed(const struct wifi_service_provider *,uint64_t generation,
     unsigned channel,const uint8_t *ssid,unsigned size,unsigned observations);
+/* A native provider retains the corresponding private BSS identities.
+ * The list is immutable until removal. Only that owner can drain a join. */
+uint64_t wifi_service_publish_personal(const struct wifi_service_provider *,
+    const struct wifi_observation *,unsigned count);
+/* One provisioned network, identified by its one immutable row. */
+bool wifi_service_provision(uint64_t,void *,unsigned index);
+int wifi_service_join(const struct srv_wifi_join *);
+bool wifi_service_take_join(uint64_t,void *,struct wifi_service_command *,struct srv_wifi_join *);
 int wifi_service_request(unsigned operation,const struct srv_wifi_select *);
 bool wifi_service_take(uint64_t,void *,struct wifi_service_command *);
 bool wifi_service_finish(uint64_t,void *,const struct wifi_service_command *,bool success);

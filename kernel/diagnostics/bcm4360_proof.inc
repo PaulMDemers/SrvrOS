@@ -7,7 +7,7 @@ static int proof_submit(void *iface) {
     bool data=l->data_mode;
     if(data) {
         if(!l->active || !l->m4_released || !bus->proof->data.tx_size ||
-           l->data_tx>=STA_LEASE_TX_MAX || l->data_tx!=l->data_released)return -1;
+           l->data_tx>=sta_lifetime_limit(bus->personal,STA_LEASE_TX_MAX) || l->data_tx!=l->data_released)return -1;
     } else if(l->proof_step==8) {
         if(!l->installed || !l->verified || !l->m2_released || l->m4 ||
            bus->proof->reply_size!=99)return -1;

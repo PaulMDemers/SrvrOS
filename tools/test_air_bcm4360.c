@@ -17,6 +17,7 @@
 static _Alignas(4096) uint8_t memory[ARENA*4096],bars[PAGES*4096];
 #define PA_BASE 0x1000000u
 static unsigned allocations;
+static bool manual_case;
 #define WIRE(name) (epoch>1?lease_again_##name:lease_##name)
 static struct pci_device dev={.bus=3,.vendor_id=0x14e4,.device_id=0x43a0,.revision=3,
     .class_code=2,.subclass=0x80,.bar={REG|4,0,RAM|4,0}};
@@ -878,6 +879,14 @@ static void test_home_results(uint32_t *data) {
     p[129]=n;memcpy(p+130,p+19,n);
     assert(mt76_rsn_station_ie(p+130+n,22)==22);
     if(proof_case())memcpy(p+130+n,hs_rsne,sizeof hs_rsne);
+    if(personal.enabled && rejoin.surveying) {
+        /* Place a stronger compatible network before the provisioned
+         * peer. The UI must choose the exact second row on every lease. */
+        memcpy(p+stride,p,stride);
+        data[0]+=stride;data[2]=2;
+        p[13]^=1;p[19]^=1;p[130]^=1;
+        p[78]=0xe0;p[79]=0xff;
+    }
 }
 static void test_scan_results(uint32_t *data) {
     if(focus_case() && (scans==1 || IS("rxscanfocusecho"))) { test_home_results(data);return; }
@@ -927,6 +936,12 @@ static int64_t srv_net_status_info(struct srv_net_status_info *v) {
     return net_status_info(v);
 }
 bool wpa2_nonce_generate(uint8_t out[32]) {
+    if(manual_case) {
+        assert(!(cfg[1]&MASTER) && !bus && pool_blank() && home.rejections<=1);
+        memcpy(out,hs_sn,32);
+        if(!home.rejections)out[0]^=1;
+        return true;
+    }
     assert(epoch==2 && client_mode && !(cfg[1]&MASTER) && !eligible(NULL));
     assert(rejoin.scrubs==3+rejoin.retries && pool_blank() && proof_erased);
     assert(lease.stopped && lease.cleared && lease.service==rejoin.worker &&
@@ -995,7 +1010,7 @@ bool air_bcm4360_home_turn(void) {
         assert(!rejoin.retries && probe_result.polls==250 && !probe_result.candidates);
         if(PROOF("pairbarleaseclientpool"))memory[0]=1;
     }
-    if(rejoin.surveyed && epoch==1 && !home.connect) {
+    if(rejoin.surveyed && epoch==1 && !home.connect && !home.rejections) {
         assert(home.owner && !home.scanning && !bus && !lease.worker && !provider_live);
         assert(!(cfg[1]&MASTER) && calls==2 && detaches==2 && rejoin.scrubs==1);
         assert(!radio_result.tx_maps && !radio_result.active && !rejoin.reuses);
@@ -1023,7 +1038,16 @@ bool air_bcm4360_home_turn(void) {
         static unsigned idle,online;
         if(home.scanning || (home.connect && !home.connected))return true;
         struct srv_wifi_snapshot v;
-        assert(srv_wifi_snapshot(0,&v)==SRV_WIFI_OK && v.owner==home.owner && v.generation==1);
+        assert(srv_wifi_snapshot(0,&v)==SRV_WIFI_OK && v.owner==home.owner && v.generation==1u+home.rejections);
+        if(!home.connect && manual_case) {
+            assert((v.flags&SRV_WIFI_PERSONAL) && v.count==2 && !(cfg[1]&MASTER));
+            assert(!(v.row[1].flags&SRV_WIFI_ROW_PROVISIONED));
+            if(home.rejections)assert(proof_erased && (v.flags&SRV_WIFI_DISCONNECTED) && pool_blank());
+            struct srv_wifi_join j={.select={.version=SRV_WIFI_VERSION,.size=sizeof j.select,
+                .owner=v.owner,.generation=v.generation,.index=1},.length=8,.pass="testpass"};
+            assert(wifi_service_join(&j)==SRV_WIFI_OK);
+            return true;
+        }
         if(!home.connect) {
             assert(v.selected==SRV_WIFI_NONE && v.flags==(SRV_WIFI_READY|SRV_WIFI_CONTROL));
             if(!idle++) { simulated_us+=190000000;return true; }
@@ -1402,7 +1426,7 @@ bool wlc_sendpkt(void *core,void *packet,void *iface) {
     } else if(ie_size!=22 || PROOF("pairbarrsne")) {
         assert(eth[14+98]==ie_size && eth[14+100]==ie_size-2 && !link_result.default_ie);
         if(ie_size>=22)assert(eth[14+119]==(PROOF("pairbarrsne")?12:0));
-    } else if(!PROOF("badkey"))assert(!memcmp(eth+14,client_mode && epoch==2?lease_idle_m2:epoch>1?lease_again_m2:hs_m2,sizeof hs_m2));
+    } else if(!PROOF("badkey") && (!manual_case || home.rejections))assert(!memcmp(eth+14,client_mode && epoch==2?lease_idle_m2:epoch>1?lease_again_m2:hs_m2,sizeof hs_m2));
     if(pair_case() && !fourth) {
         propose_addba(core);
         if(link_result.blocked_stage || PROOF("pairalone")) {
@@ -1532,8 +1556,16 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
         if(cmd==50) {
             assert(scan.passive==1 && n==36 && scans<1u+focus_case());
             scans++;
-            if(focus_case() && scans==1) {
+            if(focus_case() && scans==1 && !(personal.enabled && rejoin.surveying)) {
                 assert(v[0]==AIR_HOME_SSID_SIZE && !memcmp(v+1,AIR_HOME_SSID,AIR_HOME_SSID_SIZE));
+                if(manual_case) {
+                    uint8_t expected[32];
+                    assert(wpa2_psk_pmk((const uint8_t *)"testpass",8,target_name(),target_size(),expected));
+                    assert(!memcmp(expected,secret.pmk,32));
+                    /* The recorded M3 is for the synthetic fixture key. On the
+                     * first attempt let it reject the unrelated derived key. */
+                    if(home.rejections)memcpy(secret.pmk,hs_pmk,32);
+                }
                 for(unsigned i=4+v[0];i<36;i++)assert(!((uint8_t *)data)[i]);
             } else for(unsigned i=0;i<9;i++)assert(!v[i]);
             if(scans==2 && IS("rxscanfocusabort"))return -16;
@@ -1578,7 +1610,7 @@ int wlc_ioctl(void *core,int cmd,void *data,int n,void *iface) {
             return 0;
         }
         if(cmd==19 || cmd==21 || (cmd==262 && !strcmp(data,"cur_etheraddr"))) {
-            assert(focus_case() && scans==2 && scan.probes==3 && scan.phase==5 && scan.query);
+            assert(focus_case() && scans==(personal.enabled?1u:2u) && scan.probes==3 && scan.phase==5 && scan.query);
             if(IS("rxscanfocusunsupported"))return -23;
             if(cmd==19) { *v=1;return 0; }
             if(cmd==21) { *v=IS("rxscanfocusauth");return 0; }
@@ -2309,7 +2341,9 @@ static void desktop_boundaries(void) {
     assert(!sta_data_body(43) && sta_data_body(44) && sta_data_body(1524) && !sta_data_body(1525));
     struct sta_result r={.initial_index=0x8000,.ring_slots=1024,.staged=POSTED};
     result=&r;
-    for(unsigned i=0;i<MAX_CONSUMED;i++) {
+    assert(sta_lifetime_limit(false,MAX_CONSUMED)==MAX_CONSUMED);
+    assert(sta_lifetime_limit(true,MAX_CONSUMED)>2*MAX_CONSUMED);
+    for(unsigned i=0;i<2*MAX_CONSUMED;i++) {
         unsigned done;
         r.consumed=r.completed=r.refilled=i;
         assert(reader_count(0x20008000+16*((i+1)%1024),&done) && done==i+1);
@@ -2321,12 +2355,22 @@ static void desktop_boundaries(void) {
 
 int main(int argc,char **argv) {
     assert(argc==2);scenario=argv[1];
+    manual_case=IS("homepassword");
+    if(manual_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientmanual";
+    bool personal_case=IS("homecatalog");
+    if(personal_case)scenario="rxscanfocustxprobelinkvendorwideparkproofpairbarleaseclientwide";
     if(IS("homewidth")) {
         desktop_boundaries();
         sync_boundaries();
         for(unsigned v=0;v<65536;v++)
             assert(sta_home_width(v)==(v==0xd0a1?20u:v==0xd99f?40u:v==0xe39b?80u:0u));
         assert(!sta_home_width(0xffffe39b));
+        assert(sta_channel_width(1,0x1001)==20 && sta_channel_width(6,0x1808)==40);
+        assert(sta_channel_width(36,0xe02a)==80 && sta_channel_width(48,0xe32a)==80);
+        assert(sta_channel_width(149,0xe09b)==80 && sta_channel_width(153,0xd997)==40);
+        assert(!sta_channel_width(40,0xe02a) && !sta_channel_width(149,0xe39b));
+        assert(!sta_channel_width(52,0xd034) && !sta_channel_width(12,0x100c));
+        assert(!sta_channel_width(6,0xd006) && !sta_channel_width(165,0xe39b));
         puts("PASS BCM4360 homewidth");return 0;
     }
     if(IS("authwire")) {
@@ -2391,8 +2435,22 @@ int main(int argc,char **argv) {
         if(lease_case()) {
             bool early=PROOF("pairbarleaseownerspawn") || PROOF("pairbarleaseownerid") ||
                 PROOF("pairbarleaseowneropen");
-            bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
+            if(personal_case)air_bcm4360_personal(true);
+            if(manual_case)bcm_controller_run(NULL,NULL,NULL,true);
+            else bcm_controller_run(pmk,sn,(twice || early)?next:NULL,app);
             if(launched)assert(!pthread_join(controller_thread,NULL));
+            if(manual_case) {
+                assert(home.rejections==1 && home.closed && home.exited && home.removed && home.exit_connected);
+                assert(rejoin.complete && passed && retired && epoch==1 && proof_erased && !provider_live);
+                assert(rejoin.scrubs==3 && pool_blank() && !maps && !(cfg[1]&MASTER));
+                for(unsigned i=0;i<sizeof personal;i++)assert(!((uint8_t *)&personal)[i]);
+                puts("PASS BCM4360 homepassword");
+                return 0;
+            }
+            if(personal_case) {
+                assert(scans==1 && home.started && rejoin.complete && epoch==3);
+                for(unsigned i=0;i<sizeof personal;i++)assert(!((uint8_t *)&personal)[i]);
+            }
             assert(bcm_state()==BCM_DONE && !bcm_job.pmk && !bcm_job.nonce && !bcm_job.next);
             assert(!air_bcm4360_home_start() && !air_bcm4360_home_stop());
             assert(!air_bcm4360_packet_owner(1,2));

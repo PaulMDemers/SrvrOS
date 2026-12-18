@@ -27,9 +27,9 @@ static bool probe_request(void) {
     const struct sta_scan *s=bus->scan;
     if(!holding() || h->phase!=2 || !h->verified || h->requests!=1 || h->maps!=1 ||
        h->unmaps || !held_buffer || h->queue!=3 || h->offset!=16 || h->header!=128 ||
-       h->kind!=0x40 || h->control!=0xe0000000 || h->length!=269 || h->flags!=h->length ||
+       h->kind!=0x40 || h->control!=0xe0000000 || (bus->personal?(h->length<154 || h->length>512):h->length!=269) || h->flags!=h->length ||
        !s->live_peer || !s->policy_verified || s->policy_restored || s->tx_paused ||
-       !s->allowed[161] || bus->target_channel!=161 || !bus->match_rsn ||
+       !sta_primary_spec(bus->target_channel) || !s->allowed[bus->target_channel] || !bus->match_rsn ||
        s->station_ready!=3 || result->refused || result->tx_maps!=1)return false;
     p->check=2;
     unsigned base=s->tx_base[3],pa=held_buffer->mapping.pa;
@@ -85,7 +85,7 @@ static void probe_once(volatile uint32_t *d,void *iface) {
     p->gate=2;
     if(!scan_command(d,iface,SCAN_GET_CHANNEL,ch,sizeof ch))return;
     p->channel=ch[0];p->scan_channel=ch[2];
-    if(p->channel!=161 || (p->scan_channel && p->scan_channel!=161))return;
+    if(p->channel!=bus->target_channel || (p->scan_channel && p->scan_channel!=bus->target_channel))return;
     p->gate=3;
     if(!probe_request() || !live_queue(d) || d[MAC_CTL]!=listening_control() ||
        !valid_span(result->initial_base,result->refill_target,result->refilled) ||

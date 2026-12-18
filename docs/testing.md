@@ -2763,9 +2763,51 @@ separately. Verify the first bootstrap TX count and final connection's
 DHCP, Ethernet and worker totals. Keep all eight file, teardown and
 Ubuntu recovery checks. The records contain counts and durations only.
 
+#### Air BCM4360 in ordinary Home
+
+On the 2017 Air, prepare the private STA build as above. Run
+`make air72-home-wifi` to opt this checkout into built-in Wi-Fi for
+plain single-session Home staging. Then use the usual
+`python3 tools/hardware_boot.py stage --desktop-volume "$SRVROS_USB_UUID"`.
+The local selection survives subsequent builds until `make air72-home-offline`
+or a clean build directory. Rebuild and stage again to change an installed
+image. Explicit USB and diagnostic profiles remain separate.
+
+Ordinary Home starts the desktop without requesting a network password.
+In Settings, open Wi-Fi, select a compatible network and click Connect.
+Type the 8 to 63 printable ASCII characters of the WPA2-Personal password.
+Press Enter or click Connect again. Escape and focus loss cancel input.
+Check an application while connected, Disconnect, then connect again.
+The password is needed on each attempt. It does not go into a saved profile.
+Leave the workspace attached through exit and the return to Ubuntu.
+
+Record whether Home exited while connected or after a second Disconnect.
+For the first path, require one Settings disconnect, `exit_connected=1`
+and `phase=home-complete`. For the second, require a successful Settings
+disconnect in each generation before its lease retires, `exit_connected=0`
+and `phase=rearm`. The latter means the driver was waiting for another
+request. Require both cleared leases, retired mappings, erased keys,
+successful display shutdown and adapter recovery for either outcome.
+Keep the two outcomes separate in the machine record.
+
+This first version lists up to 24 distinct visible WPA2-Personal CCMP
+networks from the initial scan. It checks the radio channel list and
+supports primaries 1–11, 36–48 and 149–165 on the US board. Connect scans
+again and requires the same BSSID, network name, channel and security
+advertisement. Roaming, continuous discovery, saved credentials, enterprise
+authentication and WPA3 are outside this version. Record a missing network
+or failed reconnect as a separate outcome.
+
+For the automated check, stage with `--air-bcm4360-check` instead. Only
+this check can use the provisioned row in the live catalog. Require three
+leases, an idle interval, traffic, file verification, display restoration
+and adapter recovery in Ubuntu. Check both Q35 boot paths on each exact
+release. The VM validates refusal on other hardware. Physical acceptance
+requires the matching Air results and a separate manual Settings run.
+
 #### Air BCM4360 interactive Home and connected exit
 
-The private `air72-bcm4360` kernel supports two separate Home recipes.
+The previous one-peer workflow supports two separate Home recipes.
 Stage with the Air workspace and exactly one radio option. Run both Q35
 boot paths for the exact release before a physical trial. Q35 should
 refuse the hardware profile before credential input, radio or Home startup.

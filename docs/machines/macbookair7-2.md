@@ -3,7 +3,42 @@
 For the concise active checkpoint, use [current status](macbookair7-2-current.md).
 This journal preserves dated exact-source acceptance and historical anchors.
 
-Updated 2026-12-13. **Active reference machine with partial device acceptance.**
+Updated 2026-12-17. **Active reference machine with partial device acceptance.**
+
+## Ordinary Home Wi-Fi on the BCM4360
+
+2026-12-17. Both releases used SrvrOS
+`ada2f698ee517d722f1b71cfcd99532df424256c`, SrvrApps `24bec4153`,
+SrvrUI `4c05fc09c` and SrvrPorts `a38f4d527`. Both passed AIRBOOT and
+direct Limine in Q35, where the hardware profile was refused before DMA.
+The [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home)
+describes the private image and the two distinct test paths.
+
+Release `d04189324fee9476`, session `session-000662df3c8cf95c-00`,
+automatically selected the provisioned row from 10 compatible networks.
+All three connections obtained DHCP leases in 4.87–4.92 seconds including
+the fresh survey. Home presented 58.5–58.7 frames per second during the
+connections. The run recorded 1,040 gateway replies in 1,042 attempts,
+eight HTTP 200 responses, a transmit ring wrap and an idle interval
+between clients. The final exit began while connected. All eight 4 KiB
+file samples verified after remount. The local collector checked 14 hashes.
+
+Release `6a63dd08200a4a1e`, session `session-000662e0cb4e65ae-00`,
+started ordinary Home without provisioned input. Settings showed 12
+compatible networks. Both joins obtained addresses, taking 4.93 and
+5.99 seconds in total. The second DHCP exchange needed another Discover.
+The operator confirmed both Disconnect actions. The two leases retired
+474 and 437 DMA mappings respectively. Home exited after the second
+disconnect and restored the display. Ubuntu recovered the radio on both
+boots.
+
+The first manual collector expected an exit while connected. Its original
+review result was preserved. Replay verified six hashes and the alternate
+exit using two ordered Settings disconnects, both cleared leases, the
+controller waiting for another request, a stopped worker, balanced final
+DMA counts and a successful desktop exit. Only the unattended run tested
+exit while connected. The physical tests did not exercise a wrong password,
+switching between access points or a dropped link.
 
 ## Home drag after the service and preview fixes
 

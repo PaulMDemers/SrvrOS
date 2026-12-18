@@ -9,6 +9,7 @@
 #define SRV_WIFI_SELECT 1
 #define SRV_WIFI_CONNECT 2
 #define SRV_WIFI_DISCONNECT 3
+#define SRV_WIFI_JOIN_PSK 4
 #define SRV_WIFI_OK 0
 #define SRV_WIFI_INVALID 1
 #define SRV_WIFI_UNAVAILABLE 2
@@ -26,12 +27,14 @@
 #define SRV_WIFI_DISCONNECTED 128u
 /* Provider present, no generation or rows until discovery completes. */
 #define SRV_WIFI_SCANNING 256u
+#define SRV_WIFI_PERSONAL 512u
 #define SRV_WIFI_ROW_HIDDEN 1u
 #define SRV_WIFI_ROW_CONFLICT 2u
 #define SRV_WIFI_ROW_PRIVACY 4u
 #define SRV_WIFI_ROW_RSN 8u
 #define SRV_WIFI_ROW_WPA 16u
 #define SRV_WIFI_ROW_SELECTABLE 32u
+#define SRV_WIFI_ROW_PROVISIONED 64u
 /* Escaped display text only. No BSSID, credentials, raw IEs or DMA pointers.
  * Flags describe advertisements, not negotiated/authenticated security. */
 struct srv_wifi_row {
@@ -48,5 +51,11 @@ struct srv_wifi_snapshot {
 struct srv_wifi_select {
     uint64_t version,size,owner,generation;
     uint32_t index,reserved;
+};
+/* Write-only request. Never returned by snapshot or persisted by the service.
+ * select.size describes the nested selection. Tail bytes must be zero. */
+struct srv_wifi_join {
+    struct srv_wifi_select select;
+    uint8_t length,pass[63];
 };
 #endif

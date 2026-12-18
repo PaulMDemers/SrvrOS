@@ -41,7 +41,11 @@ AIR_BCM4360_PROBE = AIR_HOME + "bcm4360-probe-once-"
 AIR_BCM4360_HOLD = AIR_HOME + "bcm4360-tx-hold-"
 AIR_BCM4360_RECEIVE = AIR_HOME + "bcm4360-receive-"
 AIR_BCM4360_PREPARE = AIR_HOME + "bcm4360-prepare-"
+AIR_BCM4360_DESKTOP = AIR_HOME + "bcm4360-desktop-"
+AIR_BCM4360_CHECK = AIR_HOME + "bcm4360-check-"
 AIR_BCM4360_MODES = {
+    "desktop": (AIR_BCM4360_DESKTOP, "Start ordinary Air Home with Wi-Fi configured from Settings"),
+    "check": (AIR_BCM4360_CHECK, "Check Air Home discovery, selection, traffic and reconnect"),
     "attach": (AIR_BCM4360, "Attach and detach without DMA or credentials"),
     "prepare": (AIR_BCM4360_PREPARE, "Initialize the radio and check rings with bus mastering disabled"),
     "receive": (AIR_BCM4360_RECEIVE, "Check a single receive DMA batch"),
@@ -2843,6 +2847,11 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         sources["srvros.elf"] = ROOT / "build/air71-desktop/srvros.elf"
         sources[AIR_HANDOFF] = ROOT / "build/intel-gt-air71/AIRBOOT.EFI"
     elif home == AIR_HOME:
+        # Only an explicit local package selection opts ordinary Home into
+        # the private image. Never infer consent from a leftover test ELF.
+        if (not air_bcm4360 and not air_edimax_package and version.startswith("ram-usb-v22-desktop-")
+                and (ROOT / "build/air72-bcm4360/home.enabled").is_file()):
+            air_bcm4360 = "desktop"
         if air_bcm4360:
             prefix = AIR_BCM4360_MODES[air_bcm4360][0]
             sources["srvros.elf"] = ROOT / "build/air72-bcm4360/srvros.elf"
