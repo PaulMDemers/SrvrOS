@@ -4167,3 +4167,12 @@ respectively. The scheduler selected the unregistered desktop at +49.34 us.
 Three queue scans took 1.85 us in total. No rows dropped. This is an
 uncontended entry baseline. The earlier foreign SYS_OPEN_MODE release
 still needs a matching handoff trace before evaluating native deferral.
+
+Repeat B of the same image, session `session-000662ecccd7f714-00`,
+again found a free gate. All 5,502 expected framebuffer checkpoints
+were present. The first recorded storage_bulk_transfer yield came
+5,861.86 us after blit entry, after the 4,688.97 us syscall finished.
+The two handoffs at +15.99 and +40.72 us after release again had three
+and one READY peers ahead. Both targeted peers. The desktop was selected
+at +47.79 us. The three scans consumed 1.64 us. Neither free-entry run
+qualifies a foreign-owner wait.
