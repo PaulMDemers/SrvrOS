@@ -4736,3 +4736,12 @@ acceptance. Keep the refusal on record.
 All 314 previous files matched. Hub ports 1 and 2 again failed child
 enumeration. Offline checks passed for 419 files and 790 clusters. The
 service cleared the used request and verified recovery and Ubuntu default.
+
+### Scope for RC6 cadence measurement
+
+From 7836d52ad on PR #640, main 5e6c62d06, ports 538c1b9f3, apps
+9515e4cdb and widgets 4c05fc09c unchanged. Keep the v7 hardware
+transaction, IRQ safeguards and rollback. Limit changes to measurement
+and evidence validation. Record short-window discrepancies, measure
+successive RC6 updates between waits, and check the complete elapsed
+interval independently. Keep legacy receipts strict.
