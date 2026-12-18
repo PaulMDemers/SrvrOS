@@ -79,6 +79,7 @@ static bool air_audio_sample(struct air_audio_point *s) {
 struct air_link {
     unsigned pmc,pmcsr,state,intsts,icis,corbsts,rirbsts,wp,rp,rwp,ssync;
     unsigned bases,tags,formats,buffers,status;
+    unsigned corbsize,rirbsize,threshold,observed,command,response;
 };
 
 static bool air_link_sample(const struct pci_device *d,const struct air_audio_point *a,
@@ -107,6 +108,23 @@ static bool air_link_sample(const struct pci_device *d,const struct air_audio_po
            air_audio_read(off+24,4) | air_audio_read(off+28,4))s->buffers|=bit;
         if(air_audio_read(off+3,1)&0x1c)s->status|=bit;
     }
+    s->corbsize=air_audio_read(0x4e,1);
+    s->rirbsize=air_audio_read(0x5e,1);
+    s->threshold=air_audio_read(0x5a,2);
+    /* 9 Series PCH 17.1.2.31-33. IR is read-only. IRV is W1C.
+     * Do not issue a verb or follow firmware DMA pointers. */
+    if(s->icis==2 && a->ctrl==1 && !a->corb && !a->rirb && !a->run &&
+       !a->reset && !(a->position&1) && air_audio_read(0x68,2)==2) {
+        unsigned command=air_audio_read(0x60,4);
+        unsigned response=air_audio_read(0x64,4);
+        if(air_audio_read(0x68,2)==2 && air_audio_read(0x60,4)==command &&
+           air_audio_read(0x64,4)==response && air_audio_read(0x68,2)==2 &&
+           !air_audio_read(0x4c,1) && !air_audio_read(0x5c,1)) {
+            s->observed=1;
+            s->command=command;
+            s->response=response;
+        }
+    }
     return air_audio_read(8,4)==a->ctrl && air_audio_read(0xc,2)==a->wake;
 }
 
@@ -116,6 +134,9 @@ static void air_link_report(unsigned n,const struct air_link *s) {
         (uint64_t)s->icis,(uint64_t)s->corbsts,(uint64_t)s->rirbsts,(uint64_t)s->wp,
         (uint64_t)s->rp,(uint64_t)s->rwp,(uint64_t)s->ssync,(uint64_t)s->bases,
         (uint64_t)s->tags,(uint64_t)s->formats,(uint64_t)s->buffers,(uint64_t)s->status);
+    console_printf("air71-response: n=%u corbsize=%u rirbsize=%u threshold=%u observed=%u command=%u response=%u\n",
+        (uint64_t)n,(uint64_t)s->corbsize,(uint64_t)s->rirbsize,(uint64_t)s->threshold,
+        (uint64_t)s->observed,(uint64_t)s->command,(uint64_t)s->response);
 }
 #endif
 

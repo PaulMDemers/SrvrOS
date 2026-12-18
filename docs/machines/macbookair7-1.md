@@ -5298,3 +5298,14 @@ ring sizes and response threshold. Require two paired receipts. Keep the
 existing bus-master comparison, timer guards and rollback unchanged.
 No acknowledgement, command submission, ring memory access, controller
 reset or D3 transition. No change to other machines or normal startup.
+
+[9 Series PCH registers 17.1.2.30–33](https://www.intel.cn/content/dam/www/public/us/en/documents/datasheets/9-series-chipset-pch-datasheet.pdf#page=648)
+define the command latch, read-only response and write-one-to-clear
+valid bit. Only inspect the words at ICIS 2 with streams stopped, rings
+off, position DMA disabled and GCTL 1. Check status around duplicate
+reads. Sample the ring configuration without following either address.
+Compare both pairs and both logs. Decode the stored command's codec,
+node and raw 12/8-bit fields only. A matching pair cannot prove the
+issuer, command-response association, age or live codec state. Preserve
+an incomplete result if unavailable or changing. Never clear a pending
+response to make this check pass.

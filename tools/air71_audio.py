@@ -146,3 +146,38 @@ def link_result(data, audio):
         samples.append(s)
     return dict(samples=samples, stable=audio["stable"] and samples[0] == samples[1],
                 codec_power="unknown", d3_authorized=False)
+
+
+def response_result(data, pch, link):
+    """IC and IR can outlive their issuer. Never infer current codec power."""
+    def records(name):
+        return [line for line in data[name].decode(errors="replace").splitlines()
+                if line.startswith(("air71-link:", "air71-response:"))]
+
+    rows = records("boot.log")
+    if len(rows) != 4 or rows != records("exit.log"):
+        raise ValueError("Missing or conflicting retained response records")
+    fields = "corbsize rirbsize threshold observed command response".split()
+    samples = []
+    for n, (a, s) in enumerate(zip(pch["samples"], link["samples"])):
+        match = re.fullmatch(f"air71-response: n={n} " + " ".join(k + r"=([0-9]{1,10})" for k in fields),
+                             rows[2*n+1])
+        if not match or not rows[2*n].startswith(f"air71-link: n={n} "):
+            raise ValueError("Unpaired retained response")
+        r = dict(zip(fields, map(int, match.groups())))
+        if (r["corbsize"] != 0x42 or r["rirbsize"] != 0x42 or r["threshold"] > 255 or
+                r["observed"] > 1 or max(r["command"], r["response"]) >= 2**32):
+            raise ValueError("Unexpected PCH ring or response fields")
+        if r["observed"]:
+            if (s["icis"] != 2 or a["ctrl"] != 1 or a["corb"] or a["rirb"] or
+                    a["dma_enabled"] or a["reset"]):
+                raise ValueError("Response without idle valid status")
+            cmd = r["command"]
+            r.update(codec=cmd >> 28, node=(cmd >> 20) & 255,
+                     verb12=(cmd >> 8) & 4095, payload8=cmd & 255)
+        elif r["command"] or r["response"]:
+            raise ValueError("Unobserved command or response")
+        samples.append(r)
+    stable = link["stable"] and samples[0] == samples[1]
+    return dict(samples=samples, stable=stable, captured=bool(stable and samples[0]["observed"]),
+                attribution="unknown", codec_power="unknown", d3_authorized=False)
