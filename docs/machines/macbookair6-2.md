@@ -1057,4 +1057,21 @@ locations, entry counts and SHA-256 digests. Hash each listing in raw
 name order using the little-endian 32-bit inode, one-byte ext4 type,
 one-byte name length and name bytes. Exclude dot entries. Require claim
 release, no mounts, no replay, zero ATA writes, safe AHCI retirement and
-Ubuntu return. Physical trial pending.
+Ubuntu return.
+
+### 2026-12-17 — physical ext4 directory trial passed
+
+Release `c8e95f67223a862f` from `e2b696ab5` validated all 902 groups
+and traversed `/usr/local/bin` on demand. Root inode 2 was a 4 KiB
+directory with 19 links. The listings for `/`, `/usr`, `/usr/local`
+and `/usr/local/bin` contained 22, 10, 10 and 0 entries respectively.
+All four digests and inode attributes matched Ubuntu before launch and
+after return. All six earlier sample hashes and the superblock proof passed.
+
+The ext4 phase used one superblock command and 603 metadata commands.
+SrvrOS released the claim with no mount, journal replay or ATA writes.
+Both AHCI engines stopped without active commands or SATA errors.
+Ubuntu returned with the one-shot cleared. Ubuntu EFI and both SrvrOS
+payloads matched their archives. The archived receipt passed replay.
+No offline USB filesystem check was performed after return. Regular file
+contents and a full ext4 mount remain untested on this SSD.
