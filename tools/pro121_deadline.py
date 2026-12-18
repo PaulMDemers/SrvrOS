@@ -146,8 +146,10 @@ class VirtualCPU:
     """Dispatch and RAM copies are interruptible. Tick work has priority."""
     def __init__(self, tick_cost_ns):
         self.q = Queue()
-        self.cost = self.q.at(tick_cost_ns)
-        if self.cost >= self.q.next_tick:
+        # A sequence is indexed by logical tick, never by presentation IRQ.
+        self.costs = (tuple(self.q.at(v) for v in tick_cost_ns)
+                      if isinstance(tick_cost_ns, tuple) else (self.q.at(tick_cost_ns),))
+        if not self.costs or max(self.costs) >= self.q.next_tick:
             raise ValueError('tick overload')
 
     def advance(self, until, work=False):
@@ -157,10 +159,28 @@ class VirtualCPU:
             tick = at >= q.next_tick
             q.interrupt(at, user=work)
             if tick:
-                q.now += self.cost
+                cost = self.costs[(q.ticks-1) % len(self.costs)]
+                q.now += cost
                 if work:
-                    until += self.cost
+                    until += cost
         q.now = max(q.now, until)
+
+    def execute(self, origin_ns, slot, dispatch_ns, copy_ns):
+        """Service one virtual reservation, including tick preemption."""
+        q = self.q
+        start = q.at(origin_ns)
+        latest = origin_ns+slot.latest_start_ns
+        if q.now > q.epoch+latest*q.hz//NS:
+            return None
+        ticket = q.arm(origin_ns+slot.release_ns, latest)
+        self.advance(ticket.due)
+        self.spend(dispatch_ns)
+        if not q.take(ticket, q.now):
+            return None
+        offset = (q.now-start)*NS//q.hz
+        self.spend(copy_ns)
+        finish = ((q.now-start)*NS+q.hz-1)//q.hz
+        return offset, finish-offset
 
     def spend(self, ns):
         self.advance(self.q.now+self.q.at(ns), work=True)
@@ -181,20 +201,11 @@ def trial(name, strips, costs, line, phase_ns, dispatch_ns, tick_cost_ns, shared
         result = 'tick_conflict'
     if job.plan:
         for slot, cost in zip(job.plan.slots, costs, strict=True):
-            due = phase_ns+slot.release_ns
-            ticket = q.arm(due, phase_ns+slot.latest_start_ns)
-            cpu.advance(ticket.due)
-            cpu.spend(dispatch_ns)
-            if not q.take(ticket, q.now):
+            timing = cpu.execute(phase_ns, slot, dispatch_ns, cost)
+            if timing is None:
                 result = 'late'
                 break
-            begin = q.now
-            cpu.spend(cost)
-            # Round the virtual finish outwards, keeping the start no
-            # earlier than the slot release on this integer ns timeline.
-            offset = (begin-start)*NS//q.hz
-            finish = ((q.now-start)*NS+q.hz-1)//q.hz
-            result = job.dispatch(offset, finish-offset)
+            result = job.dispatch(*timing)
             if result != 'queued':
                 break
     if result != 'scheduled':
@@ -215,9 +226,9 @@ def trial(name, strips, costs, line, phase_ns, dispatch_ns, tick_cost_ns, shared
     return result, job.index
 
 
-def coverage(strips, phases, shared):
+def coverage(strips, phases, shared, *, dispatch_ns=74000, tick_ns=50000):
     """Admission tradeoffs over all initial scanlines, independent of actual costs."""
-    guards = Guards(jitter_ns=74000)
+    guards = Guards(jitter_ns=dispatch_ns)
     counts = Counter()
     max_added = 0
     for line in range(VTOTAL):
@@ -226,7 +237,7 @@ def coverage(strips, phases, shared):
             counts['no_window'] += len(phases)
             continue
         for phase in phases:
-            plan = schedule(strips, line, guards, shared, reserve=TickGuard(phase))
+            plan = schedule(strips, line, guards, shared, reserve=TickGuard(phase, tick_ns))
             if not plan:
                 counts['tick_conflict'] += 1
                 continue

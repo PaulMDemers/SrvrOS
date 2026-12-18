@@ -3784,3 +3784,54 @@ forward admission with a backward calculation, exercise exact boundaries
 and verify refusal when actual service exceeds the assumed allowance.
 Tick phase uncertainty, service duration and panel visibility still need
 qualification. No production or device settings changed.
+
+#### 2026-12-17 · Variable tick and dispatch margins in RAM
+
+Run `python3 tools/pro121_jitter.py BAND_SESSION TIMER_SESSION` with the
+original session directories for releases `6bfd42390cbe7382` and
+`1760ac0a1e8aad7f`. The verifier requires matching archived snapshots
+and qualified scanline and timer traces. The replay combines separate
+experiments. It does not measure a native TSC-deadline interrupt.
+
+Use wake-to-userspace time (ready plus resume) from each of 24 idle
+and 24 loaded observations as a dispatch proxy. Exclude the original
+tick sleep. Preserve burst order and rotate each series through every
+start. Independently rotate synthetic tick service of 20, 50, 100 and
+200 µs. Each admitted plan has 192 timing replays. The 96 proposed plans
+per margin pair cover two workloads, two observed starts, two completion
+models and 12 offsets including starts inside tick service. Offsets
+differ from the earlier fixed-cost experiment. Each executed replay
+checks five 100 Hz boundaries, network and USB eligibility and restoration.
+The large sweep uses timing events only. Host tests also replay failures
+against the RAM pixel presenter.
+
+| Dispatch / tick reserve (µs) | Plans admitted | Runs late / executed | Failed after copying began |
+| --- | ---: | ---: | ---: |
+| 74 / 50 | 84 | 11308 / 16128 | 6742 |
+| 260 / 200 | 72 | 3264 / 13824 | 2976 |
+| 263 / 200 | 72 | 608 / 13824 | 560 |
+| 264 / 200 | 72 | 0 / 13824 | 0 |
+| 300 / 100 | 72 | 282 / 13824 | 132 |
+| 300 / 150 | 72 | 47 / 13824 | 22 |
+| 300 / 200 | 72 | 0 / 13824 | 0 |
+| 300 / 250 | 72 | 0 / 13824 | 0 |
+| 500 / 250 | 72 | 0 / 13824 | 0 |
+
+At exactly the largest observed 263 µs, rounding releases up and cutoffs
+down to integer cycles can exhaust the budget. The 264/200 pair leaves
+only 1 µs dispatch slack and no tick headroom. Use 300/250 as a provisional
+comparison for a future observation-only trial. It leaves 37 µs above the
+largest dispatch proxy and 50 µs above the synthetic tick maximum. At
+these settings replacing the 200 µs tick with 350 µs caused 342 misses,
+132 after a write. Substituting one 500 µs loaded dispatch caused 3264
+misses, 2976 after a write. These are correlated scenarios, not independent
+samples or failure probabilities.
+
+At 300/250 all 19752 phase combinations for window moves fit in either
+completion model. Independent full redraws admitted 18503 of 19752.
+Shared final completion admitted zero full redraws. Keep full redraws
+on fallback unless independent visibility is established. Tick phase
+was exact, copy budgets were in-sample and the 20 µs visibility margin
+was assumed. No bound for timer entry, actual service or visibility is
+established. No hardware programming, USB timing, GPU retirement, VT-d,
+SSD or Wi-Fi change.
