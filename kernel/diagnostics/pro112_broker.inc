@@ -3,7 +3,7 @@
  * broker. Only the live build publishes through the pinned flip callback. */
 #include <srvros/display_access.h>
 #include "pro112_broker_tiles.h"
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
 #include "pro112_delta.h"
 struct b112_delta delta112;
 #endif
@@ -85,7 +85,7 @@ static bool b112_frame(const void *pixels,uint64_t pitch) {
 #endif
     uint32_t *mirror=(uint32_t *)broker112.fb.address+back*B112_WORDS;
     int copied;
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
     if (n>=2)
         copied=b112_delta_pack(&broker112.tiles,back,mirror,pixels,audit,dirty,&delta112);
     else
@@ -204,12 +204,17 @@ static void broker112_run(void) {
     broker112.status=255;
     if (broker112.excluded) {
         __asm__ volatile("sti":::"memory");
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
         uint64_t token=process_lifetime_create();
         bool drained=false;
         struct process_lifetime_status tree={0};
         broker112.exited=token && process_lifetime_run(token,"/fat/bin/deskd",
-            "--pro112-apps --scale=2",&broker112.status);
+#ifdef SRVROS_PRO112_INTERACTIVE
+            "--pro112-desktop --scale=2",
+#else
+            "--pro112-apps --scale=2",
+#endif
+            &broker112.status);
         if (token && process_lifetime_revoke(token)) {
             uint64_t start=timer_monotonic_us();
             do {
@@ -354,8 +359,10 @@ static void live112_run(void) {
     bool input=xhci_pro112_trial_input_ready();
     console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
     if (!input || !qualified112) return;
-#ifdef SRVROS_PRO112_APPS
-    console_write("Drag Help and Text. Automatic exit in about 15 seconds.\n");
+#ifdef SRVROS_PRO112_INTERACTIVE
+    console_write("RAM desktop. Try app launching, dragging and scrolling. Return to console to restore and reboot. Power off if halted.\n");
+#elif defined(SRVROS_PRO112_APPS)
+    console_write("Drag Help and Text. Automatic exit in about 60 seconds.\n");
 #elif defined(SRVROS_PRO112_FORCED)
     console_write("Automatic owner exit during cursor sweep. No input needed.\n");
 #else

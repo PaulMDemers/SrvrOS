@@ -20,7 +20,7 @@ static inline bool b112_damage(struct b112_tiles *t,unsigned x,unsigned y,unsign
     return true;
 }
 
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
 /* RAM mirror only. Read back every pair even after writing the same tile.
  * The external input can be just 32-bit aligned. No vector state or MMIO. */
 typedef uint64_t b112_pair __attribute__((__may_alias__,__aligned__(4)));
@@ -56,7 +56,7 @@ static inline int b112_pack(struct b112_tiles *t,unsigned back,uint32_t *out,con
                     for (unsigned x=0;x<w;x++) dst[x]=src[x];
                     for (unsigned x=w;x<128;x++) dst[x]=0;
                 }
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
                 if (audit && !b112_audit_row(dst,src,w)) return -1;
 #else
                 if (audit) for (unsigned x=0;x<128;x++)

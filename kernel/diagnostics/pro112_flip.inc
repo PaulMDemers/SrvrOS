@@ -21,13 +21,25 @@ enum { FP112_N=2 };
 enum { FP112_ORIGINAL=RH112_FLUSH+1 };
 _Static_assert(FP112_SPAN<=(unsigned)SLOT112_PAGES && FP112_SPAN<=6*1024 &&
                !(FP112_PRIVATE&0x3ffff) && COUNT(wake_pages112)==FP112_ORIGINAL+6,"Retina flip coverage");
+/* Keep the initial observation and the current/previous state. No trace
+ * allocation or formatted output while the interactive plane is live. */
+#ifdef SRVROS_PRO112_INTERACTIVE
+enum { FP112_RECORDS=3 };
+static inline unsigned fp112_idx(unsigned n) { return n ? 1+(n&1) : 0; }
+#else
+enum { FP112_RECORDS=FP112_N };
+static inline unsigned fp112_idx(unsigned n) { return n; }
+#endif
 static struct {
     unsigned arms,latches,spans,total;
 #if defined(SRVROS_PRO112_COMPOSITE) || defined(SRVROS_PRO112_PRESENT)
     unsigned produced;
     bool refused;
 #endif
-    uint32_t count[FP112_N+1],first[FP112_N],latch[FP112_N],last[FP112_N];
+    uint32_t count[FP112_RECORDS+1],first[FP112_RECORDS],latch[FP112_RECORDS],last[FP112_RECORDS];
+#ifdef SRVROS_PRO112_INTERACTIVE
+    unsigned waits[4];
+#endif
 } fp112;
 #ifdef PRO112_HOST
 static uint32_t fp112_original(unsigned);
@@ -47,7 +59,7 @@ static uint32_t fp112_surface(unsigned n) {
     if (!n || n==fp112.total) return 0;
     return FP112_PRIVATE+((n-1)&1)*SLOT112_PAGES*4096;
 }
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
 #include "pro112_startup.inc"
 #endif
 static bool fp112_page(void) {
@@ -58,13 +70,13 @@ static bool fp112_page(void) {
  * ordinary route guard also verifies both programmed and live addresses. */
 static bool fp112_return_valid(void) {
     return fp112.spans<=fp112.total || (fp112_page() && fp112.latches==fp112.total &&
-           load(FP112_COUNT)==fp112.count[fp112.total] && !load(FP112_SURF) && !load(FP112_LIVE));
+           load(FP112_COUNT)==fp112.count[fp112_idx(fp112.total)] && !load(FP112_SURF) && !load(FP112_LIVE));
 }
 static bool fp112_state(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
     return n<=fp112.total && fp112.arms==n && fp112.latches==n && fp112_page() &&
         wake_owner112->expected_surface==fp112_surface(n) &&
-        load(FP112_COUNT)==fp112.count[n] && rh112_guard(r,io) &&
-        pro112_pinned(rh112.base,rh112.ticket) && load(FP112_COUNT)==fp112.count[n] &&
+        load(FP112_COUNT)==fp112.count[fp112_idx(n)] && rh112_guard(r,io) &&
+        pro112_pinned(rh112.base,rh112.ticket) && load(FP112_COUNT)==fp112.count[fp112_idx(n)] &&
         hsw_wake_held(r,io);
 }
 static bool fp112_coverage(struct hsw_wake_result *r,const struct hsw_wake_io *io,unsigned n) {
@@ -114,7 +126,7 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
         if (to) hold=0;
     }
 #endif
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
 #ifndef SRVROS_PRO112_IMMEDIATE
     if (to && n<2) hold=36;
 #endif
@@ -125,26 +137,26 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
     if (to && n<PRO112_CLIENT_LIMIT) pipeline112[n].armed=timer_monotonic_us();
 #endif
     uint32_t first=load(FP112_FRAME),previous=first;
-    if ((n && first<fp112.last[n-1]) || first>=UINT32_MAX-hold-40) return false;
-    fp112.first[n]=first;
+    if ((n && first<fp112.last[fp112_idx(n-1)]) || first>=UINT32_MAX-hold-40) return false;
+    fp112.first[fp112_idx(n)]=first;
     fp112.arms++;
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
     if (trace) trace->before=start112_lo();
 #endif
     fp112_store(to);
     if (load(FP112_SURF)!=to) return false;
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
     if (trace) trace->after=start112_hi();
 #endif
     for (unsigned poll=0;poll<HSW_HELD_US/100;poll++) {
         if (!fp112_pause() || !hsw_wake_held(r,io) || !fp112_page()) return false;
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
         struct start112_poll sample={0};
         if (trace && fp112.latches==n) sample.lo=start112_lo();
 #endif
-        uint32_t live=load(FP112_LIVE),delta=load(FP112_COUNT)-fp112.count[n];
+        uint32_t live=load(FP112_LIVE),delta=load(FP112_COUNT)-fp112.count[fp112_idx(n)];
         uint32_t frame=load(FP112_FRAME);
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
         if (trace && fp112.latches==n) {
             sample.hi=start112_hi();
             sample.live=live;
@@ -165,20 +177,23 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
         if (fp112.latches==n) {
             if (frame-first>4) return false;
             if (live!=to || delta!=1 || frame==first) continue;
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
             if (trace) trace->accepted=sample;
 #endif
 #ifdef SRVROS_PRO112_APPS
             if (to && n<PRO112_CLIENT_LIMIT) pipeline112[n].accepted=timer_monotonic_us();
 #endif
-            fp112.latch[n]=frame;
+            fp112.latch[fp112_idx(n)]=frame;
+#ifdef SRVROS_PRO112_INTERACTIVE
+            fp112.waits[frame-first-1]++;
+#endif
             fp112.latches++;
             wake_owner112->expected_surface=to;
         }
         if (live!=to || delta!=1) return false;
-        if (frame-fp112.latch[n]>=hold) {
-            fp112.last[n]=frame;
-            fp112.count[n+1]=fp112.count[n]+1;
+        if (frame-fp112.latch[fp112_idx(n)]>=hold) {
+            fp112.last[fp112_idx(n)]=frame;
+            fp112.count[fp112_idx(n+1)]=fp112.count[fp112_idx(n)]+1;
             return fp112_state(r,io,n+1);
         }
     }
@@ -190,8 +205,8 @@ static bool fp112_one(struct hsw_wake_result *r,const struct hsw_wake_io *io,uns
 static bool fp112_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
     if (rh112.bound!=RAM112_PAGES || rh112.restored || rh112.flushes!=1 || fp112.arms || !fp112_page())
         return false;
-    fp112.count[0]=load(FP112_COUNT);
-    if (fp112.count[0]>=UINT32_MAX-FP112_N) return false;
+    fp112.count[fp112_idx(0)]=load(FP112_COUNT);
+    if (fp112.count[fp112_idx(0)]>=UINT32_MAX-FP112_N) return false;
     fp112.total=FP112_N;
 #ifdef SRVROS_PRO112_LIVE
     extern bool pro112_live_clear(uint64_t,uint64_t);
@@ -221,27 +236,33 @@ static void fp112_report(void) {
                    (uint64_t)fp112.produced,(uint64_t)fp112.refused);
 #endif
     console_printf("pro112-motion: v=1 arms=%u latches=%u spans=%u pages=5303 count0=%u count1=%u first=%u last=%u\n",
-        (uint64_t)fp112.arms,(uint64_t)end,(uint64_t)fp112.spans,(uint64_t)fp112.count[0],
-        (uint64_t)fp112.count[end],(uint64_t)fp112.first[0],(uint64_t)(end ? fp112.last[end-1] : 0));
+        (uint64_t)fp112.arms,(uint64_t)end,(uint64_t)fp112.spans,(uint64_t)fp112.count[fp112_idx(0)],
+        (uint64_t)fp112.count[fp112_idx(end)],(uint64_t)fp112.first[fp112_idx(0)],(uint64_t)(end ? fp112.last[fp112_idx(end-1)] : 0));
+#ifdef SRVROS_PRO112_INTERACTIVE
+    console_printf("pro112-latches: one=%u two=%u three=%u four=%u restored=%u\n",
+        (uint64_t)fp112.waits[0],(uint64_t)fp112.waits[1],(uint64_t)fp112.waits[2],(uint64_t)fp112.waits[3],
+        (uint64_t)(end ? fp112.last[fp112_idx(end-1)]-fp112.latch[fp112_idx(end-1)] : 0));
+#else
     /* Four 16-bit samples per line, low sample first. High byte is the
      * gap before arming, low byte the wait for the live address. */
     for (unsigned i=0;i<end;i+=4) {
         uint64_t word=0;
         for (unsigned j=i;j<i+4 && j<end;j++) {
-            unsigned gap=j ? fp112.first[j]-fp112.last[j-1] : 0;
-            unsigned delay=fp112.latch[j]-fp112.first[j];
+            unsigned gap=j ? fp112.first[fp112_idx(j)]-fp112.last[fp112_idx(j-1)] : 0;
+            unsigned delay=fp112.latch[fp112_idx(j)]-fp112.first[fp112_idx(j)];
             word|=(uint64_t)(((gap>255 ? 255 : gap)<<8)|delay)<<(16*(j-i));
         }
         console_printf("pro112-motion-frames: index=%u data=%x\n",(uint64_t)i,word);
     }
-#ifdef SRVROS_PRO112_STARTUP
+#if defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_INTERACTIVE)
     start112_report();
+#endif
 #endif
 #else
     console_printf("pro112-flip: v=2 arms=%u latches=%u spans=%u pages=5303 count0=%u count1=%u count2=%u first0=%u latch0=%u last0=%u first1=%u latch1=%u last1=%u\n",
         (uint64_t)fp112.arms,(uint64_t)fp112.latches,(uint64_t)fp112.spans,
-        (uint64_t)fp112.count[0],(uint64_t)fp112.count[1],(uint64_t)fp112.count[2],
-        (uint64_t)fp112.first[0],(uint64_t)fp112.latch[0],(uint64_t)fp112.last[0],
-        (uint64_t)fp112.first[1],(uint64_t)fp112.latch[1],(uint64_t)fp112.last[1]);
+        (uint64_t)fp112.count[fp112_idx(0)],(uint64_t)fp112.count[fp112_idx(1)],(uint64_t)fp112.count[fp112_idx(2)],
+        (uint64_t)fp112.first[fp112_idx(0)],(uint64_t)fp112.latch[fp112_idx(0)],(uint64_t)fp112.last[fp112_idx(0)],
+        (uint64_t)fp112.first[fp112_idx(1)],(uint64_t)fp112.latch[fp112_idx(1)],(uint64_t)fp112.last[fp112_idx(1)]);
 #endif
 }

@@ -1,5 +1,5 @@
 #include "pro112_limits.h"
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
 #include "pro112_delta.h"
 #endif
 /* Shadow and scanout have identical X layout. Copy only accumulated
@@ -16,7 +16,7 @@ bool pro112_live_copy(uint64_t base,uint64_t ticket,unsigned n,const void *pair,
             continue;
         }
         unsigned off=t*512;
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
         if (n>=2) {
             uint64_t mask=delta112.lines[t];
             if (!mask) return false;

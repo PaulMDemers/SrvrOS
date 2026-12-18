@@ -24,7 +24,7 @@ static bool live112_boundary(unsigned n) {
 }
 bool live112_frame(unsigned n,const void *pair,const uint32_t *dirty) {
     if (n>=FP112_N-1 || n!=live112.submitted || !live112_boundary(n) ||
-        live112.r->last-live112.r->start>=HSW_HELD_US-1200000) return false;
+        live112.r->last-hsw_progress_origin(live112.r)>=HSW_HELD_US-1200000) return false;
 #ifdef SRVROS_PRO112_APPS
     pipeline112[n].checked=timer_monotonic_us();
 #endif
@@ -41,6 +41,11 @@ bool live112_frame(unsigned n,const void *pair,const uint32_t *dirty) {
         live112.uncertain=true;
         return false;
     }
+#ifdef SRVROS_PRO112_INTERACTIVE
+    /* Only a guarded, accepted plane change renews the progress budget. */
+    if (live112.r->last-hsw_progress_origin(live112.r)<HSW_HELD_US-1200000)
+        live112.r->verified_frame=live112.r->last;
+#endif
     live112.submitted++;
     return true;
 }

@@ -88,7 +88,9 @@ static void wake_test112(void) {
     char cmd[]="srvros.storage=ram srvros.workspace-volume=0e535900 srvros.trackpad=gestures "
         "srvros.desktop=retina-trial srvros.desktop-release=50182200aeb47f6f "
 #ifdef SRVROS_PRO112_MOTION
-#ifdef SRVROS_PRO112_APPS
+#ifdef SRVROS_PRO112_INTERACTIVE
+        "srvros.vtd-window=pro112-read-only srvros.pro112-interactive=once";
+#elif defined(SRVROS_PRO112_APPS)
         "srvros.vtd-window=pro112-read-only srvros.pro112-apps=once";
 #elif defined(SRVROS_PRO112_LIVE)
         "srvros.vtd-window=pro112-read-only srvros.pro112-live=once";
@@ -188,7 +190,10 @@ static void wake_test112(void) {
 #ifdef SRVROS_PRO112_LIVE
             assert(live112.retired && live112.compared && live112.returned && live112.checkpoints==2*PRO112_CLIENT_LIMIT);
             assert(fp112.arms==FP112_N && fp112.latches==FP112_N && fp112.spans==FP112_N+1 && !test_live && !test_surf);
-#ifdef SRVROS_PRO112_APPS
+#ifdef SRVROS_PRO112_INTERACTIVE
+            assert(fp112.waits[0]==FP112_N && !fp112.waits[1] && !fp112.waits[2] && !fp112.waits[3]);
+            assert(fp112.count[fp112_idx(fp112.total)]==5+FP112_N && clock_us>HSW_HELD_US);
+#elif defined(SRVROS_PRO112_APPS)
             for (unsigned i=0;i<PRO112_CLIENT_LIMIT;i++) {
                 const struct pipeline112_frame *f=&pipeline112[i];
                 assert(f->checked && f->checked<f->copied && f->copied<f->guarded &&

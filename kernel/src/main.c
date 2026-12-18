@@ -1272,7 +1272,7 @@ static void retina_desktop_trial(const char *cmdline) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
 #ifdef SRVROS_PRO112_ECAM
     } else if (!(display_profile_is_pro112_board() && !sound_trial ?
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
                  workspace_log_start_extended_capture() : workspace_log_start())) {
 #elif defined(SRVROS_PRO112_ALIAS)
                  workspace_log_start_large_capture() : workspace_log_start())) {
@@ -3088,7 +3088,7 @@ void kmain(void) {
         cmdline_has_token(cmdline,"srvros.storage=ram") &&
         !cmdline_has_token(cmdline,"srvros.sound-trial=1");
     if(retina_ecam) {
-#ifdef SRVROS_PRO112_APPS
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
         bootlog_extend_capture_to(BOOTLOG_EXTENDED_CAPTURE_CAPACITY);
 #elif defined(SRVROS_PRO112_ALIAS)
         bootlog_extend_capture_to(BOOTLOG_LARGE_CAPTURE_CAPACITY);
@@ -3207,7 +3207,9 @@ void kmain(void) {
         boot_set_framebuffer_quiet(false);
 #ifdef SRVROS_PRO112_WAKE
         qualified=qualified && pro112_wake_recipe(cmdline);
-#ifdef SRVROS_PRO112_APPS
+#ifdef SRVROS_PRO112_INTERACTIVE
+        console_write("Interactive Retina desktop. Command-Space launches apps. Return to console ends the session.\n");
+#elif defined(SRVROS_PRO112_APPS)
         console_write("60 seconds. Drag Text and Help, release each. Scroll Help, switch focus and repeat. No edits. Automatic return. Power off if halted.\n");
 #elif defined(SRVROS_PRO112_FORCED)
         console_write("Pro11,2 automated cursor sweep, forced client exit and return. No input needed. Power off if halted.\n");

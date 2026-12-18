@@ -4,7 +4,9 @@
 static inline bool pro112_wake_recipe(const char *text) {
     static const char pattern[]="srvros.storage=ram srvros.workspace-volume=######## "
         "srvros.trackpad=gestures srvros.desktop=retina-trial srvros.desktop-release=################ "
-#ifdef SRVROS_PRO112_APPS
+#ifdef SRVROS_PRO112_INTERACTIVE
+        "srvros.vtd-window=pro112-read-only srvros.pro112-interactive=once";
+#elif defined(SRVROS_PRO112_APPS)
         "srvros.vtd-window=pro112-read-only srvros.pro112-apps=once";
 #elif defined(SRVROS_PRO112_FORCED)
         "srvros.vtd-window=pro112-read-only srvros.pro112-forced=once";

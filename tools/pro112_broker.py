@@ -34,7 +34,7 @@ def verify_forced(text, vm):
     return dict(vm=vm, pid=1, frames=90, tiles=int(m[3]), status=137, automatic=True, clean=True)
 
 
-def verify_apps(text, vm, held_exit=False):
+def verify_apps(text, vm, held_exit=False, interactive=False):
     lines = text.splitlines()
     def one(prefix, pattern):
         found = [s for s in lines if s.startswith(prefix)]
@@ -43,26 +43,35 @@ def verify_apps(text, vm, held_exit=False):
             raise ValueError('Missing or invalid '+prefix)
         return tuple(map(int, m.groups()))
 
-    help_pid, text_pid, _, _ = one('pro112-apps-ready:', r' help=(\d+) text=(\d+) x=(\d+) y=(\d+)')
-    frames, moves, drops, switches, buttons, elapsed, reaped = one('pro112-apps:',
-        r' frames=(\d+) moves=(\d+) drops=(\d+) switches=(\d+) buttons=([01]) elapsed_us=(\d+) reaped=(\d+) errors=0 clean=1')
-    # The timed desktop can stop reading events before the trackpad releases.
-    # Require the exact expected state. VM qualification always requires release.
-    if buttons != int(held_exit) or (vm and buttons):
-        raise ValueError('Unexpected application button state')
     peak, = one('pro112-tree:', r' peak=(\d+) remaining=0 retired=1')
-    limit, minimum, maximum = 900, 14500000, 18000000
-    if 'gap112-' in text:
-        profile = one('gap112-profile:', r' seconds=(\d+) limit=(\d+) unit_us=8')
-        if profile == (20,1250):
-            limit, minimum, maximum = 1250, 20000000, 23000000
-        elif profile == (60,3700):
-            limit, minimum, maximum = 3700, 60000000, 63000000
-        else:
-            raise ValueError('Unknown gap profile')
-    if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or reaped<2 or not 12<=frames<=limit
-            or not minimum<=elapsed<=maximum or (vm and not (moves and drops and switches))):
-        raise ValueError('Incomplete application session')
+    if interactive:
+        text_pid, _, _ = one('pro112-desktop-ready:', r' text=(\d+) x=(-?\d+) y=(-?\d+)')
+        frames, moves, reused, drops, switches, elapsed, reaped = one('pro112-desktop:',
+            r' frames=(\d+) moves=(\d+) reused=(\d+) drops=(\d+) switches=(\d+) elapsed_us=(\d+) reaped=(\d+) errors=0 exit=1 clean=1')
+        if (text_pid<2 or peak<2 or not reaped or not 2<=frames<=1000000000 or not elapsed
+                or not reused<=moves<=frames or switches>frames
+                or (vm and (not reused or not drops or not switches or reaped<2 or 'deskhelp: page=' not in text))):
+            raise ValueError('Incomplete interactive session')
+    else:
+        help_pid, text_pid, _, _ = one('pro112-apps-ready:', r' help=(\d+) text=(\d+) x=(\d+) y=(\d+)')
+        frames, moves, drops, switches, buttons, elapsed, reaped = one('pro112-apps:',
+            r' frames=(\d+) moves=(\d+) drops=(\d+) switches=(\d+) buttons=([01]) elapsed_us=(\d+) reaped=(\d+) errors=0 clean=1')
+        # The timed desktop can stop reading events before the trackpad releases.
+        # Require the exact expected state. VM qualification always requires release.
+        if buttons != int(held_exit) or (vm and buttons):
+            raise ValueError('Unexpected application button state')
+        limit, minimum, maximum = 900, 14500000, 18000000
+        if 'gap112-' in text:
+            profile = one('gap112-profile:', r' seconds=(\d+) limit=(\d+) unit_us=8')
+            if profile == (20,1250):
+                limit, minimum, maximum = 1250, 20000000, 23000000
+            elif profile == (60,3700):
+                limit, minimum, maximum = 3700, 60000000, 63000000
+            else:
+                raise ValueError('Unknown gap profile')
+        if (min(help_pid,text_pid)<2 or help_pid==text_pid or peak<3 or reaped<2 or not 12<=frames<=limit
+                or not minimum<=elapsed<=maximum or (vm and not (moves and drops and switches))):
+            raise ValueError('Incomplete application session')
     one('pro112-broker-end:', ' exited=1 status=0 clean=1 stale_denied=1 staging_free=1 freed=1 live='+str(int(not vm)))
     repeats, = one('pro112-repeat:', r' frames=(\d+)')
     damage, tiles = one('pro112-broker:', f' v=1 vm={int(vm)} prepared=1 excluded=1 pid=1 begins=1 '
@@ -74,17 +83,25 @@ def verify_apps(text, vm, held_exit=False):
         one('pro112-live:', f' submitted={frames} checkpoints={2*frames} returned=1 compared=1 retired=1 uncertain=0')
     markers = ['deskd: gfx-present begin','pro112-apps-ready:', 'pro112-apps:',
                'run: pid=1 exited status=0','pro112-tree:', 'pro112-broker:', 'pro112-broker-end:']
+    if interactive:
+        markers[1:3] = ['pro112-desktop-ready:', 'pro112-desktop:']
     positions = [text.index(marker) for marker in markers]
     if positions != sorted(positions):
         raise ValueError('Application teardown order')
     result = dict(vm=vm, frames=frames, pid=1, moves=moves, drops=drops, switches=switches,
                   elapsed_us=elapsed, peak=peak, reaped=reaped, tiles=tiles, clean=True)
-    if not vm:  # Preserve the exact saved VM qualification schema.
+    if interactive:
+        result.update(interactive=True, reused=reused)
+    elif not vm:  # Preserve the exact saved VM qualification schema.
         result['buttons'] = buttons
     return result
 
 
-def verify(text, *, vm=False, queued=False, live=False, forced=False, apps=False, held_exit=False):
+def verify(text, *, vm=False, queued=False, live=False, forced=False, apps=False, held_exit=False, interactive=False):
+    if interactive:
+        if apps or queued or live or forced or held_exit:
+            raise ValueError('Conflicting interactive profile')
+        return verify_apps(text, vm, interactive=True)
     if held_exit and not apps:
         raise ValueError('Held exit requires the applications profile')
     if apps:

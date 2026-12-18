@@ -31,6 +31,8 @@ struct hsw_wake_result {
 #ifdef SRVROS_AIR61_DESKTOP
  bool interactive;
  uint64_t client_us;
+#elif defined( SRVROS_PRO112_INTERACTIVE)
+ uint64_t verified_frame;
 #endif
 };
 static bool hsw_wake_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
@@ -74,7 +76,7 @@ extern bool air61_sustained;
 #else
 enum { HSW_HELD_US=8000000 };
 #endif
-#elif defined(SRVROS_PRO112_APPS)
+#elif defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
 enum { HSW_HELD_US=68000000 }; /* 60 s desktop plus setup and rollback. */
 #elif defined(SRVROS_PRO112_MOTION)
 enum { HSW_HELD_US=8000000 };
@@ -87,10 +89,16 @@ enum { HSW_HELD_US=200000 }; /* Up to 10,350 entries twice plus readback and gua
 enum { HSW_HELD_US=10000 };
 #endif
 #endif
+static inline uint64_t hsw_progress_origin(const struct hsw_wake_result *r) {
+#ifdef SRVROS_PRO112_INTERACTIVE
+ if(r->verified_frame)return r->verified_frame;
+#endif
+ return r->start;
+}
 /* Only the interactive client can outlive the transaction budget. Keep
  * entry, retirement, acknowledgement and individual latch bounds intact. */
 static bool hsw_wake_in_budget(const struct hsw_wake_result *r,uint64_t now,unsigned slack) {
- uint64_t elapsed=now-r->start;
+ uint64_t elapsed=now-hsw_progress_origin(r);
 #ifdef SRVROS_AIR61_DESKTOP
  if(r->interactive)return true;
  elapsed-=r->client_us;

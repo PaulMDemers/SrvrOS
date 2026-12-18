@@ -811,8 +811,9 @@ def main():
                     print(f"Air6,1 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
                     return
                 apps_trial = "-pro112-apps-" in manifest["config_version"]
-                if apps_trial or manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-"):
-                    marker = "pro112-apps-ready:" if apps_trial else "air61-drag-ready:"
+                interactive = "-pro112-interactive-" in manifest["config_version"]
+                if interactive or apps_trial or manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-"):
+                    marker = "pro112-desktop-ready:" if interactive else "pro112-apps-ready:" if apps_trial else "air61-drag-ready:"
                     startup = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
                         qmp.settimeout(5)
@@ -823,8 +824,8 @@ def main():
                             qmp_command(qmp, {"execute":"input-send-event", "arguments":{
                                 "events":[{"type":kind,"data":data}]}})
                             time.sleep(0.05)
-                        if apps_trial:
-                            rect = re.search(r"pro112-apps-ready: help=\d+ text=\d+ x=(\d+) y=(\d+)", startup)
+                        if apps_trial or interactive:
+                            rect = re.search(marker+r".* text=\d+ x=(\d+) y=(\d+)", startup)
                             assert rect
                             x, y = map(int, rect.groups())
                             for axis, distance in (("x", x+160-24), ("y", y+18-56)):
@@ -836,7 +837,18 @@ def main():
                         for delta in [9]*12 + [-9]*12:
                             drag_event("rel", axis="x", value=delta)
                         drag_event("btn", button="left", down=False)
-                        if apps_trial:
+                        if interactive:
+                            def desktop_key(key):
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                  "arguments":{"command-line":"sendkey "+key}})
+                                time.sleep(.3)
+                            desktop_key("meta_l-spc")
+                            for key in ("h","e","l","p","ret"):
+                                desktop_key(key)
+                            wait_for(serial, lambda s: "deskhelp: page=" in s, process, 20)
+                            for key in ("alt-tab","alt-tab","f10","end","ret"):
+                                desktop_key(key)
+                        elif apps_trial:
                             # Switch to Help and back without relying on window overlap.
                             for _ in range(2):
                                 qmp_command(qmp, {"execute":"human-monitor-command",
@@ -846,13 +858,15 @@ def main():
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "retina-trial: workspace unavailable; desktop skipped" in text
-                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-")):
+                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
                         # One off-screen deskd must finish before workspace discovery.
                         # The normal desktop must still be skipped without the USB.
                         from pro112_broker import verify
-                        verify(text, vm=True, apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
+                        verify(text, vm=True, interactive="-pro112-interactive-" in manifest["config_version"], apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
                         assert text.count("deskd: ready")==1 and text.count("run: entering pid=")>=1
-                        if apps_trial:
+                        if interactive:
+                            assert text.index("pro112-desktop:") < text.index("pro112-tree:") < text.index("init: started")
+                        elif apps_trial:
                             assert text.index("pro112-apps:") < text.index("pro112-tree:") < text.index("init: started")
                         elif "-pro112-forced-" in manifest["config_version"]:
                             assert (text.index("deskd: ready") < text.index("run: pid=1 exited status=137") <
