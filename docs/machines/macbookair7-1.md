@@ -4921,3 +4921,11 @@ enumeration. Both archived evidence replays matched and the workspace
 USB passed offline checks with 425 files and 799 clusters. The service
 verified current and recovery images, Ubuntu default and no pending
 request after clearing the used ticket.
+
+### Scope for coordinated device and latency observations
+
+From 31949cd46 on PR #640 against main 725cb8c14, retain ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c. Extend the isolated C7s observer
+and collector with read-only audio and PCIe snapshots at the boundaries
+of the three phases. Preserve the existing timers, graphics transaction,
+boot profile and recovery. No Home, service or device policy changes.
