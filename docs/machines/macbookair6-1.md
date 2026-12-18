@@ -1,5 +1,43 @@
 # MacBookAir6,1 — local bring-up
 
+## Home peer timing return
+
+Release `8fcf70559f508b7a` on `27f30506b`, session
+`session-000662de0ee8c1f0-00`, ran 184.869 s on AC. The operator
+reported generally good motion with possible slower frames around
+the 28-second mark. Both drags registered. Four button transitions,
+zero input errors, zero malformed packets and zero overflows. The
+collector stopped on two suppressed taps marked physical. No missed
+click was reported. All 136 previous workspace files and both boot
+payloads verified. All 3,019 latches were on time and neither drag
+overlapped a periodic save.
+
+The strict report retained all 227 backend calls over 20 ms. Of 170
+movement gaps over 25 ms, 157 matched slow backend calls. The longest
+competing turn belonged to `acpi-work` (identity 17) on 81 of 82 such
+calls in drag one and all 75 in drag two. One belonged to `xhci-hid`.
+The median longest ACPI turn was 11.264 ms. Across the 170 gaps the
+desktop spent 3.339 s READY during submission. The recorded ACPI turns
+accounted for 1.915 s of that time, including interrupts and switching.
+The adjacent-only metric was 160 of 2,132 intervals, maximum 59.898 ms.
+
+Grouping the ACPI matches separated by at most 300 ms gives four
+clusters per drag. The last clusters were 17.29–18.10 s and
+17.98–18.71 s after drag start. The intervening quiet periods were
+4.068–4.117 s. The first checkpoint after each drag reported a battery
+sample timestamp within the last cluster (93.629 and 154.308 s from
+boot). All 39 samples succeeded, with 38 extended intervals and no
+refresh events.
+
+The leading hypothesis is battery sampling on the ACPI worker. At
+the pinned SrvrPorts revision, `home_sample_interval` selects four
+seconds after a healthy sample, and `sample_work` uses `pace` during
+controller polling. Every sixteenth pending poll can wait for a timer
+tick with HLT while the thread stays current. The trace identifies the
+worker but cannot distinguish callbacks or HLT from execution. Next
+measure sample boundaries and tick waits before changing the wait
+strategy. Preserve query deadlines, cache freshness and power events.
+
 ## Native submission return and peer timing
 
 Release `8cc1d6dd688af880` on `3abc93598`, session
