@@ -5335,3 +5335,24 @@ audio capture. Exit verified and all 336 prior files survived. The two
 hub enumeration failures persisted. Offline checks passed for 441 files
 and 823 clusters. The service verified Ubuntu default and recovery
 after clearing the used ticket. No request remains armed.
+
+#### Unchanged response repeat
+
+Release `4e92a6fd28df592a` at 6b76c41b1 matched only
+`session-000662eee3712c08-00`. The kernel, ramdisk and EFI binaries
+matched the prior trial byte for byte. Both D0 samples, 1,228 µs
+apart, reproduced the same link status, pointers and retained revision
+query and response. Live codec power remains unknown.
+
+The blitter was again enabled in both GPU samples (mask 16, pending 0).
+The VCS1 guard refused before round one. No VCS1 or PCH command
+stores occurred. There is no coordinated residency measurement. APs
+retired, timers were restored, all 15 mappings retired and display
+audio returned. Compare inherited blitter state earlier in startup
+against the successful D0 preflight before changing the idle test.
+Keep the engine guard and leave D3 disabled.
+
+Exit verified. Both archive replays preserved the refusal. The two hub
+enumeration failures persisted. All 338 prior files were unchanged.
+Offline checks passed for 443 files and 826 clusters. The service
+cleared the used ticket and verified Ubuntu default and recovery.
