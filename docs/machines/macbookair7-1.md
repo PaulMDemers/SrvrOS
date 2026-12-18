@@ -4503,3 +4503,26 @@ experiment, coordinated deep idle, power policy or Home change.
 Use a distinct returning image for workspace 6ADA-85BB, host checks
 and VM polling rehearsal. Device branch, origin/main 63604478e and
 matched pins unchanged.
+
+### Single guarded BSP MWAIT passed on Air7,1
+
+Release `9ac6d8aa14a64ecf` from `3d63dd798`, session
+`session-000662de29ebe99c-00`, reached checkpoint 90 PASS.
+After 33 polled deliveries, the BSP issued one MWAIT with hint 0x10
+and interrupt break enabled. The measured interval was 10,001 µs.
+Vector 240 was pending on return and was serviced successfully.
+APIC 2's monitored store had not yet fired. Its dry run and live
+backstop each took 16,002 µs. The private timer delivered 34 of 34
+interrupts at count 62495 and restoration passed. All three peers
+completed 32 mailbox exchanges and retired without fault.
+
+The C3 hint applies only to the BSP. APIC 2 stayed active to supply
+the backstop. This establishes a timely wake on the direct console
+path. Actual C3 residency, package savings and the cause of the earlier
+combined black screen remain unverified. Next isolate repeated bounded
+waits with per-round timing and core residency before adding GPU work.
+
+The exit snapshot verified and both archives replayed identically.
+All 306 prior files were unchanged. Offline inspection passed for
+411 files and 778 clusters. The service cleared the used request and
+verified Ubuntu as default and the installed recovery image.
