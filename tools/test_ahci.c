@@ -622,14 +622,40 @@ static void air62_raw_contract(void) {
     for (unsigned i = 0; i < 902; i++) {
         unsigned start = i < 16 ? 1040 : i / 16 * 524288;
         unsigned bm = start + i % 16, im = bm + (i < 896 ? 16 : 6);
-        assert(air62_walk_read(618496 + bm * 8, 8) && air62_walk_read(618496 + im * 8, 8));
-        assert(!air62_walk_read(618496 + bm * 8 + 1, 8));
+        assert(air62_metadata_read(618496 + bm * 8, 8, false) && air62_metadata_read(618496 + im * 8, 8, false));
+        assert(!air62_metadata_read(618496 + bm * 8 + 1, 8, false));
     }
-    assert(!air62_walk_read(618496 + (29360128 + 12) * 8, 8));
-    assert(!air62_walk_read(UINT64_MAX, 8) && !air62_walk_read(4096, 8));
-    assert(air62_walk_read(618496 + 8576, 1) && !air62_walk_read(618496 + 8577, 1));
-    assert(air62_walk_read(618496 + 9264 * 8, 8) && !air62_walk_read(618496 + 9265 * 8, 8));
+    assert(!air62_metadata_read(618496 + (29360128 + 12) * 8, 8, false));
+    assert(!air62_metadata_read(UINT64_MAX, 8, false) && !air62_metadata_read(4096, 8, false));
+    assert(air62_metadata_read(618496 + 8576, 1, false) && !air62_metadata_read(618496 + 8577, 1, false));
+    assert(air62_metadata_read(618496 + 9264 * 8, 8, false) && !air62_metadata_read(618496 + 9265 * 8, 8, false));
     puts("air62-walk: PASS metadata-only bounds, phase order and write refusal");
+    struct ahci_disk files = {.air62_read_only=true,.air62_super_read=true,.air62_fs_active=true,
+                              .air62_view=AIR62_EXT4_FILES};
+    assert(!air62_metadata_read(618496 + 130024574, 1, true));
+    assert(!air62_metadata_read(618496 + 15736871 * 8, 8, true));
+    assert(air62_metadata_read(618496 + 15912959 * 8, 8, true));
+    assert(!issue_command(&files, ATA_CMD_FLUSH_CACHE_EXT, 0, 0, false));
+    for (unsigned i = 0; i < AIR62_FILE_COUNT; i++) {
+        const struct air62_file *f = &air62_files[i];
+        assert(air62_metadata_read(618496 + f->inode_sector, 1, true));
+        uint64_t start = 618496 + 8ull * f->first;
+        unsigned sectors = (f->bytes + 511) / 512;
+        assert(!air62_metadata_read(start, 8, true) && !air62_metadata_read(start, 8, false));
+        assert(!issue_command(&files, ATA_CMD_WRITE_DMA_EXT, start, 1, true));
+        assert(!air62_file_read(&files, start - 1, 1) && !air62_file_read(&files, start + 1, 1));
+        assert(!air62_file_read(&files, start, 0) && !air62_file_read(&files, start, 9));
+        while (sectors > 8) {
+            assert(air62_file_read(&files, start, 8));
+            start += 8;
+            sectors -= 8;
+        }
+        assert(!air62_file_read(&files, start, sectors + 1));
+        assert(air62_file_read(&files, start, sectors));
+        assert(!air62_file_read(&files, start, sectors));
+    }
+    assert(files.file_index == 3 && !files.file_offset && files.file_commands == 13);
+    puts("air62-files: PASS exact ordered sectors, EOF, adjacent data, repeat and write refusals");
     block_init();
     *disk = setup(18);
     disk->air62_read_only = disk->probe_partition = true;

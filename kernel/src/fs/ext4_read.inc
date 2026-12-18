@@ -294,7 +294,7 @@ static struct inode *ext4_inode(struct volume *v,unsigned ino,bool hidden,unsign
     if(!ext4_raw(v,ino,raw,&seed)) goto done;
     unsigned mode=le16(raw)&0170000,flags=le32(raw+32),size=le32(raw+4),links=le16(raw+26);
     bool dir=mode==VFS_MODE_IFDIR,link=mode==VFS_MODE_IFLNK;
-    if(v->inspect && !dir) goto done;
+    if(v->inspect_mode && mode!=v->inspect_mode) goto done;
     bool fast=link && !(flags&EXT4_EXTENTS);
     if(next) {
         if(mode!=VFS_MODE_IFREG || (flags&0x30)) goto done;

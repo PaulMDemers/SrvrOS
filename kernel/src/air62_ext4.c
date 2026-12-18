@@ -7,6 +7,7 @@
 #include <srvros/ext4_inspect.h>
 #include <srvros/heap.h>
 #include <srvros/sha256.h>
+#include "air62_files.h"
 
 static uint64_t field(const uint8_t *p, unsigned bytes) {
     uint64_t n = 0;
@@ -89,5 +90,54 @@ enum ahci_probe_result air62_ext4_walk(struct block_device *root) {
     if (!block_claim_available(root, NULL)) return AHCI_PROBE_UNSAFE;
     if (!ok || depth != 4) return AHCI_PROBE_FAILED;
     console_write("air62-ssd-walk: released=yes mounted=no replay=no\n");
+    return AHCI_PROBE_PASS;
+}
+
+struct file_trial {
+    unsigned depth, next;
+};
+
+static bool file_directory(const struct ext4_listing *list, void *context) {
+    struct file_trial *trial = context;
+    return report_directory(list, &trial->depth);
+}
+
+static bool accept_file(const struct ext4_file_view *file, void *context) {
+    struct file_trial *trial = context;
+    if (trial->depth != 4 || trial->next >= AIR62_FILE_COUNT) return false;
+    const struct air62_file *expected = &air62_files[trial->next];
+    if (file->name != expected->name || file->inode != expected->inode ||
+        file->size != expected->bytes || file->unit != 4096 ||
+        file->count != (expected->bytes + 4095) / 4096) return false;
+    for (unsigned i = 0; i < file->count; i++)
+        if (file->map[i] != expected->first + i) return false;
+    return true;
+}
+
+static bool verify_file(const struct ext4_file_view *file, const uint8_t *data, void *context) {
+    struct file_trial *trial = context;
+    uint8_t digest[32];
+    char hash[65];
+    sha256_digest(data, file->size, digest);
+    format_digest(digest, hash);
+    console_printf("air62-ssd-regular: name=%s inode=%u bytes=%u first=%u blocks=%u sha256=%s\n",
+        file->name, (uint64_t)file->inode, (uint64_t)file->size, (uint64_t)file->map[0],
+        (uint64_t)file->count, hash);
+    for (unsigned i = 0; i < 64; i++)
+        if (hash[i] != air62_files[trial->next].sha256[i]) return false;
+    trial->next++;
+    return true;
+}
+
+enum ahci_probe_result air62_ext4_files(struct block_device *root) {
+    if (air62_ext4_check(root) != AHCI_PROBE_PASS) return AHCI_PROBE_FAILED;
+    const char *names[AIR62_FILE_COUNT];
+    for (unsigned i = 0; i < AIR62_FILE_COUNT; i++) names[i] = air62_files[i].name;
+    const struct ext4_file_set files = {names, AIR62_FILE_COUNT, accept_file, verify_file};
+    struct file_trial trial = {0};
+    bool ok = ext4_inspect_files(root, "/usr/share/common-licenses", file_directory, &trial, &files);
+    if (!block_claim_available(root, NULL)) return AHCI_PROBE_UNSAFE;
+    if (!ok || trial.next != AIR62_FILE_COUNT) return AHCI_PROBE_FAILED;
+    console_write("air62-ssd-files: verified=3 released=yes mounted=no replay=no\n");
     return AHCI_PROBE_PASS;
 }

@@ -70,6 +70,46 @@ def exercise_walk(driver, image):
     print("Air6,2 ext4 walk: PASS all groups, verified path only, sorted listings and corruption refusal")
 
 
+def files(driver, image, path, name, passes=True, **options):
+    env = dict(os.environ, SRVROS_INSPECT_PATH=path, SRVROS_NAME=name)
+    env.update({"SRVROS_"+k: str(v) for k, v in options.items()})
+    return subprocess.check_output([driver, image, "files-pass" if passes else "files-fail"],
+                                   env=env, text=True).splitlines()
+
+
+def expected(name, data):
+    return f"{name} {len(data)} {hashlib.sha256(data).hexdigest()}"
+
+
+def exercise_files(driver, image):
+    path = "/usr/local/bin"
+    source = image.with_suffix(".data")
+    def debug(command):
+        return subprocess.check_output(["debugfs", "-w", "-R", command, image],
+                                       text=True, stderr=subprocess.DEVNULL)
+    data = (bytes(range(256))*188)[:48006]
+    sparse = (b"A"*4096 + bytes(4096))*10 + b"end"
+    for name, payload in (("sample", data), ("empty", b""), ("sparse", sparse)):
+        source.write_bytes(payload)
+        debug(f"write {source} {path}/{name}")
+    debug(f"fallocate {path}/sparse 1 1")
+    detail = debug(f"stat {path}/sparse")
+    assert "(ETB0)" in detail and "[u]" in detail, detail
+    debug(f"symlink {path}/link sample")
+    debug(f"mkdir {path}/subdir")
+    assert files(driver, image, path, "sample", SECOND="sparse") == [
+        expected("sample", data), expected("sparse", sparse)]
+    assert files(driver, image, path, "empty") == [expected("empty", b"")]
+    for name in ("", "Sample", "sample/", "subdir", "link", "..", "absent"):
+        files(driver, image, path, name, False)
+    offset = int(debug(f"blocks {path}/sample").split()[0])*4096
+    for options in (dict(REFUSE_MAP=1), dict(REFUSE_CONTENT=1), dict(FAIL_READ_OFFSET=offset),
+                    dict(SECOND="absent")):
+        files(driver, image, path, "sample", False, **options)
+    assert files(driver, image, path, "sparse", FAIL_READ_OFFSET=offset) == [expected("sparse", sparse)]
+    print("Air6,2 files: PASS sparse, unwritten, external extents, exact lengths, refusal and I/O faults")
+
+
 def exercise(driver):
     with tempfile.TemporaryDirectory() as folder:
         image = Path(folder) / "ubuntu.img"
@@ -112,10 +152,12 @@ def exercise(driver):
             f.seek(1024)
             f.write(clean)
         exercise_walk(driver, image)
-        # The physical path is linear. Exercise the same inspection API
+        exercise_files(driver, image)
+        # Exercise the same inspection API
         # through an HTree, and reject both symlinks and regular files.
         tree = Path(folder) / "indexed.img"
         indexed(Path(folder) / "tree", tree, 1024)
+        assert files(driver, tree, "/index", "entry") == [expected("entry", b"indexed")]
         for path, mode in (("/index", "pass"), ("/indir", "fail"), ("/index/up", "fail"),
                            ("/index/entry", "fail")):
             subprocess.run([driver, tree, "walk-"+mode], check=True,

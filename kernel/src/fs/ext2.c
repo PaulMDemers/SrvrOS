@@ -51,7 +51,8 @@ struct volume {
     struct block_device *device;
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
-    bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links,inspect;
+    bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
+    unsigned inspect_mode;
     unsigned ext4_seed,orphan;
     unsigned orphan_head,orphan_count,trim_count,trim_slots;
     struct trim_page *trim;
@@ -572,10 +573,39 @@ static void discard(struct volume *v) {
     if(v->claim) (void)block_claim_release(v->claim);
     *v=(struct volume){0};
 }
+static const struct ext4_dirent *scan_find(const struct dir_scan *scan,const char *name,unsigned len) {
+    for(unsigned i=0;i<scan->count;i++)
+        if(!compare_name(&scan->entries[i],(const uint8_t *)name,len)) return &scan->entries[i];
+    return NULL;
+}
+
+static bool inspect_regular(struct volume *v,const struct dir_scan *scan,
+                            const struct ext4_file_set *files,void *context) {
+    v->inspect_mode=VFS_MODE_IFREG;
+    for(unsigned i=0;i<files->count;i++) {
+        const char *name=files->names[i];
+        if(!name || !*name || length(name)>255) return false;
+        const struct ext4_dirent *entry=scan_find(scan,name,length(name));
+        if(!entry || entry->type!=1) return false;
+        struct inode *f=ext4_inode(v,entry->inode,false,NULL);
+        if(!f) return false;
+        struct ext4_file_view view={.name=name,.inode=f->number,.size=f->size,
+            .unit=v->unit,.count=f->count,.map=f->map};
+        struct entry e={.volume=v,.inode=f};
+        bool ok=f->size<=READ_LIMIT && files->accept(&view,context);
+        uint8_t *data=ok?kmalloc(f->size?f->size:1):NULL;
+        ok=data && read_range(&e,data,0,f->size,NULL,NULL) && files->consume(&view,data,context);
+        kfree(data);
+        kfree(f);
+        if(!ok) return false;
+    }
+    return true;
+}
+
 /* Only a directory inode is admitted at each step. The ext4 ownership
  * maps remain live for the walk to reject cross-links and cycles. */
 static bool inspect_dirs(struct volume *v,const char *path,ext4_visit_fn visit,void *context,
-                         uint8_t *buf,struct dir_scan *scan) {
+                         uint8_t *buf,struct dir_scan *scan,const struct ext4_file_set *files) {
     unsigned number=2,parent=2;
     for(unsigned depth=0;depth<16;depth++) {
         struct inode *f=ext4_inode(v,number,false,NULL);
@@ -589,36 +619,46 @@ static bool inspect_dirs(struct volume *v,const char *path,ext4_visit_fn visit,v
             .links=f->links,.size=f->size,.first_block=f->map[0],.count=scan->count,.entries=scan->entries};
         kfree(f);
         if(!ok || !visit(&list,context)) return false;
-        if(!*path) return true;
+        if(!*path) return !files || inspect_regular(v,scan,files,context);
         const char *name=path;
         while(*path && *path!='/') path++;
         unsigned len=path-name;
         if(!len || len>255 || (*path && !path[1])) return false;
         if(*path) path++;
-        unsigned i=0;
-        while(i<scan->count && compare_name(&scan->entries[i],(const uint8_t *)name,len)) i++;
-        if(i==scan->count || scan->entries[i].type!=2) return false;
+        const struct ext4_dirent *entry=scan_find(scan,name,len);
+        if(!entry || entry->type!=2) return false;
         parent=number;
-        number=scan->entries[i].inode;
+        number=entry->inode;
     }
     return false;
 }
 
-bool ext4_inspect_path(struct block_device *d,const char *path,ext4_visit_fn visit,void *context) {
+static bool inspect_path(struct block_device *d,const char *path,ext4_visit_fn visit,void *context,
+                         const struct ext4_file_set *files) {
     if(!d || d->write || d->flush || !path || *path!='/' || !visit || length(path)>=SRV_PATH_MAX)
         return false;
     struct fs_scope scope;
     if(!fs_scope_enter(&scope)) return false;
-    struct volume v={.device=d,.ext4=true,.inspect=true,.claim=block_claim_mount(d)};
+    struct volume v={.device=d,.ext4=true,.inspect_mode=VFS_MODE_IFDIR,.claim=block_claim_mount(d)};
     uint8_t *buf=kmalloc(4096);
     struct dir_scan scan={.entries=kcalloc(INSPECT_ENTRIES,sizeof(struct ext4_dirent))};
     bool ok=v.claim && buf && scan.entries && ext4_geometry(d,&v)==FS_MATCH && v.metadata_csum &&
-        inspect_dirs(&v,path+1,visit,context,buf,&scan);
+        inspect_dirs(&v,path+1,visit,context,buf,&scan,files);
     kfree(scan.entries);
     kfree(buf);
     discard(&v);
     fs_scope_leave(&scope);
     return ok;
+}
+
+bool ext4_inspect_path(struct block_device *d,const char *path,ext4_visit_fn visit,void *context) {
+    return inspect_path(d,path,visit,context,NULL);
+}
+
+bool ext4_inspect_files(struct block_device *d,const char *path,ext4_visit_fn visit,void *context,
+                        const struct ext4_file_set *files) {
+    return files && files->names && files->count && files->count<=INSPECT_ENTRIES &&
+        files->accept && files->consume && inspect_path(d,path,visit,context,files);
 }
 #include "ext4_fast_commit.inc"
 

@@ -1075,3 +1075,38 @@ Ubuntu returned with the one-shot cleared. Ubuntu EFI and both SrvrOS
 payloads matched their archives. The archived receipt passed replay.
 No offline USB filesystem check was performed after return. Regular file
 contents and a full ext4 mount remain untested on this SSD.
+
+### Ubuntu ext4 regular file trial
+
+The 2026-12-17 v6 trial builds on the directory result at `c62362683`
+with main at `63604478e`. Physical acceptance is pending. This profile
+checks the clean Ubuntu filesystem without mounting it, publishing VFS
+nodes, replaying its journal or permitting ATA writes.
+
+The inspector holds one read-only claim while walking from inode 2 to
+`/usr/share/common-licenses`. It matches exact basenames, checks both
+directory record type and inode mode, and resolves the extent tree using
+the ext4 driver. A caller must approve the block map before data reads.
+The inspector buffers one file at a time up to 64 MiB, reads holes and
+unwritten ranges as zeroes, and refuses symlinks. An error invalidates
+the batch. The physical profile accepts only the captured contiguous
+maps for BSD (1,499 bytes), Apache-2.0 (11,358) and GPL-3 (35,149).
+AHCI independently bounds and orders the 95 file sectors, with a combined
+limit of 3,000 metadata and file commands after the superblock. SHA-256
+covers exactly 48,006 bytes across the three independent digests.
+
+Stage with `tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0
+--air62-ssd-partition-read --air62-ssd-ext4-super --air62-ssd-ext4-walk
+--air62-ssd-ext4-files`. Use `--partition --ext4 --walk --files` with
+both `tools/air62_ssd_probe.py reference` and `check`. Confirm group
+placement, filefrag mappings and Ubuntu hashes before installing and
+recapture after installation and immediately before launch. Stop if
+any reference changes. Keep the recovery payload and Ubuntu default.
+
+Require a fresh `srvros-work/air62-ssd-files.log` matching the launch
+reference, all earlier GPT and superblock proofs, 902 groups, four
+directory hashes, three matching file identities and digests, completed
+I/O counts, claim release, clean port retirement and zero writes.
+The USB stores the receipt without file contents. Both VM rehearsals
+must refuse the foreign board before AHCI access. Only the physical
+return can establish native acceptance.

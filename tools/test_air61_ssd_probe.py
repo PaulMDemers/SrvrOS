@@ -196,6 +196,55 @@ class Probe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_walk(bad)
 
+        cfg6 = boot.limine_config(RELEASE, f"ram-usb-v6-air62-ssd-{VOLUME}")
+        self.assertEqual(cfg6, cfg5.replace("ext4-walk=1", "ext4-walk=1 srvros.ssd-ext4-files=1"))
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_partition_read=True,
+                       air62_ssd_ext4_super=True, air62_ssd_ext4_files=True)
+        proof = [walk[0]+" srvros.ssd-ext4-files=1", *walk[1:15]]
+        for i, item in enumerate(dirs):
+            item.update(inode=air62.FILE_INODES[i], block=air62.FILE_BLOCKS[i], size=air62.FILE_SIZES[i])
+            proof.append(("air62-ssd-directory: depth={depth} inode={inode} mode={mode} links={links} "
+                          "size={size} block={block} entries={entries} sha256={sha256}").format(depth=i, **item))
+        ref["regular_files"] = air62.FILES
+        for item in air62.FILES:
+            proof.append(("air62-ssd-regular: name={name} inode={inode} bytes={size} first={first} "
+                          "blocks={blocks} sha256={sha256}").format(**item))
+        proof.extend(["air62-ssd-files: verified=3 released=yes mounted=no replay=no",
+                      "air62-ssd-file-io: commands=16 completed=3", *walk[20:]])
+        def check_files(text):
+            return air62.compare_receipt(text, RELEASE, VOLUME, ref, partition=True,
+                                         ext4=True, walk=True, regular=True)
+        text = "\n".join(proof)
+        self.assertEqual(check_files(text)["file_commands"], 16)
+        for bad in (report, text.replace("name=BSD", "name=bsd"), text.replace("completed=3", "completed=2"),
+                    text.replace(air62.FILES[1]["sha256"], "a"*64), text.replace("bytes=1499", "bytes=1500"),
+                    text.replace("first=16842080", "first=16842081"), text.replace("commands=16", "commands=96"),
+                    text.replace("metadata=1234", "metadata=2999"), text.replace(proof[20], "")):
+            with self.assertRaises(ValueError):
+                check_files(bad)
+
+    def test_air62_extent_inventory(self):
+        sections = []
+        layout = list(zip(air62.FILE_PATHS, air62.FILE_SIZES, air62.FILE_MAPS))
+        for item in air62.FILES:
+            layout.append((air62.FILE_PATHS[-1]+"/"+item["name"], item["size"],
+                           range(item["first"], item["first"]+item["blocks"])))
+        for path, size, blocks in layout:
+            sections.append(f"File size of {path} is {size} ({len(blocks)} blocks of 4096 bytes)")
+            for i, block in enumerate(blocks):
+                flags = "last,eof" if i == len(blocks)-1 else ""
+                sections.append(f" {i}: {i}.. {i}: {block}.. {block}: 1: {flags}")
+        text = "\n".join(sections)
+        with patch.object(air62, "check_groups") as groups:
+            air62.check_file_layout("groups", text)
+            groups.assert_called_once_with("groups")
+            for bad in (text.replace("last,eof", "unwritten,last,eof"), text.replace("1499", "1500"),
+                        text.replace("15912959", "15912960"), text.replace("16842111", "16842112"),
+                        text.rsplit("\n", 1)[0]):
+                with self.assertRaises(ValueError):
+                    air62.check_file_layout("groups", bad)
+
     def test_air62_clean_reference_restores_masks_on_failure(self):
         disk, esp = Path("/dev/test"), Path("/dev/test1")
         mounted = (esp, frozenset(("rw", "dmask=0022", "fmask=0022")))

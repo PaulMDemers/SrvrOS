@@ -7,6 +7,7 @@
 #include <srvros/air62_efi.h>
 #include <srvros/air62_ext4.h>
 #include <srvros/ext4_inspect.h>
+#include <srvros/sha256.h>
 
 /* Decode the kernel formatter's 64-bit %u arguments for independent checks. */
 void console_printf(const char *fmt, ...) {
@@ -39,6 +40,22 @@ static bool visit(const struct ext4_listing *list, void *arg) {
     return true;
 }
 
+static bool accept(const struct ext4_file_view *file, void *context) {
+    (void)context;
+    assert(file->count == (file->size + file->unit - 1) / file->unit);
+    return !getenv("SRVROS_REFUSE_MAP");
+}
+
+static bool consume(const struct ext4_file_view *file, const uint8_t *data, void *context) {
+    (void)context;
+    uint8_t hash[32];
+    sha256_digest(data, file->size, hash);
+    printf("%s %u ", file->name, file->size);
+    for (unsigned i = 0; i < 32; i++) printf("%02x", hash[i]);
+    putchar('\n');
+    return !getenv("SRVROS_REFUSE_CONTENT");
+}
+
 int main(int argc, char **argv) {
     assert(argc == 3);
     fd = open(argv[1], O_RDONLY);
@@ -48,6 +65,23 @@ int main(int argc, char **argv) {
         .block_count=st.st_size/512, .read=block_read, .write=block_write, .flush=flush};
     assert(vfs_register_directory("/"));
     uint64_t baseline = live_bytes;
+    if (!strncmp(argv[2], "files-", 6)) {
+        unsigned seen = 0;
+        const char *names[] = {getenv("SRVROS_NAME"), getenv("SRVROS_SECOND")};
+        const struct ext4_file_set set = {names, names[1] ? 2u : 1u, accept, consume};
+        const char *path = getenv("SRVROS_INSPECT_PATH");
+        assert(path && names[0] && !ext4_inspect_files(&d, path, visit, &seen, &set));
+        d.write = NULL;
+        assert(!ext4_inspect_files(&d, path, visit, &seen, &set));
+        d.flush = NULL;
+        assert(!read_calls && !seen);
+        bool pass = !strcmp(argv[2], "files-pass");
+        assert(ext4_inspect_files(&d, path, visit, &seen, &set) == pass);
+        assert(!writes && !flushes && !io_depth && vfs_count() == 1 && live_bytes == baseline);
+        assert(block_claim_available(&d, NULL));
+        close(fd);
+        return 0;
+    }
     if (!strncmp(argv[2], "walk-", 5)) {
         unsigned seen = 0;
         assert(!ext4_inspect_path(&d, "/", visit, &seen));
