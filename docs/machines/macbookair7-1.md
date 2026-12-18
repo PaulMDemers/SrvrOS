@@ -4810,3 +4810,13 @@ Both archives replayed identically and the exit snapshot verified. All
 316 prior files matched. USB hub child enumeration still failed on ports
 1 and 2. Offline checks passed for 421 files and 793 clusters. The used
 request was cleared and Ubuntu default and recovery were verified.
+
+### Scope for package C3 isolation by core depth
+
+From a60d19163 on PR #640, reviewed main 725cb8c14, ports 538c1b9f3,
+apps 9515e4cdb and widgets 4c05fc09c unchanged. Isolate one variable on
+the existing RTC-backed RC6 trial. Compare the four logical CPUs requesting
+C3, then C6, then C3 again, with measured residency on both physical cores
+and package counters. Add an isolated EFI recipe, its build and service
+allowlist, CPU probe, collector and tests. No CPU policy register writes,
+device power changes or Home changes.
