@@ -4574,3 +4574,32 @@ and package C2/C3 for 32 waits, retain failed-round evidence and
 verify timer, RTC and peer cleanup. No GPU or CPU policy changes.
 Use an exact returning image on 6ADA-85BB with host and VM checks.
 Base origin/main 63604478e and matched pins unchanged.
+
+### Four-thread RTC-backed idle passed with zero package C2/C3
+
+Release `bb0e4114abd27a5b` from `99059f500`, session
+`session-000662deef830215-00`, reached checkpoint 90 PASS. All four
+logical processors participated in 32 coordinated waits of 10,012–10,014
+µs. All 65 local timer deliveries completed, including 33 preliminary
+checks. The RTC interrupts were 999,918 and 999,944 µs apart. No round
+needed a backup wake. RTC and local timer restoration passed and all
+three secondary processors retired without faults.
+
+| Counter | Residency ticks | Reference ticks | Residency |
+| --- | ---: | ---: | ---: |
+| Core C3, APIC 0 | 511407808 | 512580676 | 99.7712% |
+| Core C3, APIC 2 | 512215216 | 514119688 | 99.6296% |
+| Package C2 | 0 | 512580676 | 0% |
+| Package C3 | 0 | 512580676 | 0% |
+
+These are wait-window totals. Each physical core uses its own TSC
+bracket. Both package counters stayed flat in all 32 rounds even with
+the active backup processor removed. This run did not measure GPU RC6,
+other package states or watts. Next check RC6 alongside these counters
+on the firmware handoff path with visible progress and the RTC safeguard,
+first with the inherited VCS1 timer before trying reversible changes.
+
+The exit snapshot verified and both archives replayed identically.
+All 310 prior files were unchanged. Offline inspection passed for 415
+files and 784 clusters. The service cleared the used request and verified
+Ubuntu as default and the recovery image.
