@@ -5395,3 +5395,27 @@ The host adapter exercised enabled, disabled, changing and unreadable
 registers. Simulated observations around archived enabled and disabled
 censuses decoded, and conflicting reports failed. All 497 focused tests
 passed. Native verification pending.
+
+#### First guarded blitter history, disabled entry
+
+Release `1a2d06393f33ca29` at 2c31d6c55 matched only
+`session-000662ef0c087a50-00`. The first and last readings at
+2,194,801 and 2,227,332 µs and both intervening census samples were
+0,0,0,0,1,0,0,0. BCS was disabled at all four observations. Both
+SMI deltas were zero. All 20 EFI report lines, the normalized EFI
+trace and the retained codec revision result match both preceding
+enabled refusals. This establishes the disabled comparison only.
+Repeat the unchanged instrumented image to capture an enabled entry
+with the same guard. The earlier refusals lacked the outer readings.
+
+All 32 coordinated rounds completed with 65 timer interrupts, three
+RTC edges and clean AP retirement. Continuous RC6 was 99.121% with
+no excess rounds. VCS1 returned from 10 to 64. PCH bus mastering
+was inhibited for 83,050 µs and restored. Package C2 across enabled,
+inhibited and restored C7s windows was 99.3016%, 99.3035% and 99.3033%.
+Package C3/C6/C7 stayed zero. Live codec power remains unknown.
+
+The two hub enumeration failures persisted. Exit verified. Both
+archives replayed successfully. All 340 prior files were unchanged.
+Offline checks passed for 445 files and 829 clusters. The service
+cleared the used ticket and verified Ubuntu default and recovery.
