@@ -11,6 +11,7 @@ struct order_bulk {
 static struct {
     bool active;
     uint64_t claim,slot,identity,invalid,opens,bulks;
+    uint64_t requested,copied,caller,returned,success;
     struct order_open paths[ORDER_OPENS],workspace;
     struct order_bulk transfers[ORDER_BULKS];
 } order;
@@ -29,6 +30,24 @@ void pro121_order_claim(void) {
 static bool workspace_path(const char *p) {
     return p[0]=='/' && p[1]=='w' && p[2]=='o' && p[3]=='r' && p[4]=='k' &&
         (!p[5] || p[5]=='/');
+}
+
+/* The kernel copy can name /work even when a parent lookup fails.
+ * It is a literal prefix, never proof of the resolved namespace. */
+void pro121_open_request(const char *path) {
+    if(!order.active || order.requested || !workspace_path(path))return;
+    const struct thread *t=thread_at(current_thread);
+    order.requested=t->order_open_at;
+    order.caller=t->identity;
+    order.copied=pro121_startup_stamp();
+    if(!order.requested || order.requested>=order.copied)order.invalid++;
+}
+void pro121_open_return(unsigned success) {
+    if(!order.active || !order.requested || order.returned ||
+       thread_at(current_thread)->identity!=order.caller)return;
+    order.returned=pro121_startup_stamp();
+    order.success=success;
+    if(order.returned<=order.copied)order.invalid++;
 }
 
 void pro121_order_open(const char *storage) {
@@ -74,6 +93,8 @@ static void order_report(void) {
     if(order.identity!=startup.desktop || !order.claim)order.invalid++;
     console_printf("pro121-order: 1 %u %u %u %u %u\n",order.claim,order.opens,order.bulks,
         (uint64_t)(order.workspace.entry!=0),order.invalid);
+    console_printf("pro121-request: %u %u %u %u %u\n",order.requested,order.copied,
+        order.returned,order.requested?startup_role(order.caller):0,order.success);
     for(unsigned i=0;i<order.opens;i++)order_path_report(i,&order.paths[i]);
     if(order.workspace.entry)order_path_report(ORDER_OPENS,&order.workspace);
     for(unsigned i=0;i<order.bulks;i++) {

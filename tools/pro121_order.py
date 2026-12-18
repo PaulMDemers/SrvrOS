@@ -15,9 +15,10 @@ def replay(text):
 def analyze(text, gate, anchors, rate):
     head = list(rows(text, 'pro121-order:', 6))
     ready = list(rows(text, 'pro121-ready:', 1))
+    request = list(rows(text, 'pro121-request:', 5))
     paths = list(rows(text, 'pro121-path:', 7))
     transfers = list(rows(text, 'pro121-bulk:', 10))
-    if len(head)!=1 or len(ready)!=1:
+    if len(head)!=1 or len(ready)!=1 or len(request)!=1:
         raise ValueError('missing or duplicate desktop order report')
     version, claim, count, total, found, invalid = head[0]
     if (version!=1 or invalid or found>1 or count>12 or total>48 or
@@ -35,6 +36,13 @@ def analyze(text, gate, anchors, rate):
     loop = ready[0][0]
     if not right < claim < blit < end < stop or not bounds(claim)[0] < loop+1 or loop > bounds(blit)[1]:
         raise ValueError('desktop readiness outside startup')
+    literal = None
+    asked, copied, returned, caller, success = request[0]
+    if any(request[0]):
+        if not right < asked < copied < returned < stop or caller not in (1,2,3) or success>1:
+            raise ValueError('invalid workspace request')
+        literal = dict(entry_tsc=asked, entry_us=offset(asked), copied_us=offset(copied),
+                       return_us=offset(returned), actor=ROLES[caller], success=bool(success))
     previous = right
     opens = []
     for i, (index, entry, resolved, actor, syscall, workspace, depth) in enumerate(paths):
@@ -62,10 +70,11 @@ def analyze(text, gate, anchors, rate):
         bulk.append(dict(start_us=offset(start), end_us=offset(done), actor=ROLES[actor],
                          syscall=syscall, depth=depth, incoming=bool(incoming), bytes=size,
                          desktop=STATES[state], open_entry_tsc=entry,
+                         literal_request=bool(literal and entry==asked),
                          first_workspace=bool(workspace and entry==workspace['entry_tsc']),
                          spans_entry=start<blit<done, spans_copy=start<blit and end<done))
     low, high = bounds(blit)
     return dict(claim_us=offset(claim), loop_us_range=[loop-high,loop+1-low],
-                first_workspace=workspace, opens=opens, transfers=bulk,
+                literal_request=literal, first_workspace=workspace, opens=opens, transfers=bulk,
                 first_open_limit=count==12, transfer_limit=total==48,
                 covering_copy=[i for i,t in enumerate(bulk) if t['spans_copy']])

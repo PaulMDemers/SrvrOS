@@ -1344,7 +1344,14 @@ static int64_t syscall_open(const char *user_path) {
 static int64_t syscall_open_mode(const char *user_path, uint64_t flags) {
     char path[MAX_PATH_LENGTH];
     if (!copy_user_string(user_path,path,sizeof(path))) return SRV_ERR_FAULT;
-    return process_file_open_flags(process_current(),path,flags);
+#ifdef SRVROS_PRO121_JITTER
+    pro121_open_request(path);
+#endif
+    int64_t result=process_file_open_flags(process_current(),path,flags);
+#ifdef SRVROS_PRO121_JITTER
+    pro121_open_return(result>=0);
+#endif
+    return result;
 }
 
 static int64_t syscall_close(uint64_t fd) {

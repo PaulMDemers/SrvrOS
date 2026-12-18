@@ -32,12 +32,14 @@ int main(void) {
     pro121_order_claim();
     current_thread=1;io_depth=6;stamp=200;
     threads[0].state=THREAD_READY;
+    pro121_open_request("/work/private");
     unsigned token=pro121_order_bulk(1,512);
     pro121_order_done(token);
     pro121_order_open("/work/private");
     token=pro121_order_bulk(0,31);
     stamp+=300;
     pro121_order_done(token);
+    pro121_open_return(0);
     pro121_order_finish();
     assert(!pro121_order_bulk(0,31));
     order_report();
@@ -46,5 +48,5 @@ int main(void) {
         pro121_order_open("/work/next");
         pro121_order_done(pro121_order_bulk(1,13));
     }
-    assert(order.workspace.resolved==500 && order.opens==ORDER_OPENS && order.bulks==ORDER_BULKS);
+    assert(order.workspace.resolved==600 && order.opens==ORDER_OPENS && order.bulks==ORDER_BULKS);
 }

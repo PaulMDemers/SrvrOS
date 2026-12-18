@@ -4214,3 +4214,9 @@ polling or timeout change, ownership wait or scheduling policy change.
 
 Run `PYTHONPATH=tools python3 -m unittest test_pro121_order` and replay
 `pro121_order.replay(text)` on the verified exit receipt. Physical test pending.
+
+The first VM image saw no resolved workspace open. Also retain the first
+OPEN_MODE kernel copy with a literal /work prefix, its raw syscall entry and
+return status. This covers an attempt that fails during path resolution.
+A literal prefix can differ from the final namespace. Correlate each
+classification independently with transfer rows by raw syscall timestamp.
