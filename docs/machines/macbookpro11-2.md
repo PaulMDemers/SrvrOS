@@ -2000,6 +2000,40 @@ kernel, capture and verifier only. Keep earlier timing profiles and Air
 limits unchanged. Exercise corruption and retirement in RAM before native
 testing. No companion changes.
 
+### Pro11,2 one-minute desktop result · December 18
+
+Release `f837fef28232361c` from `38ece42d0` passed both VM cases
+(retina-1o_ohank, 24 automated moves each) and ran for 60.007 seconds
+on the internal panel (retina-0elt002a). Both drops registered and all
+694 moves reused the window surface. Wall rates across the two manual
+drags were 59.66 and 59.26 fps. The driver recorded 1,550 trackpad reports,
+zero errors and 444 scroll events.
+
+| Consecutive drag updates | 20 s scalar | 60 s paired reads |
+| --- | ---: | ---: |
+| Single-refresh intervals | 390/395 | 686/688 |
+| Single-refresh intervals with full check | 8/13 | 23/23 |
+| Median packing with full check | 6.241 ms | 3.159 ms |
+| Median packing without full check | 0.665 ms | 0.667 ms |
+| Longest time to arm with full check | 18.297 ms | 15.660 ms |
+
+Packing includes delta work. The same 30-frame cadence and edge padding
+checks ran in both trials. Sequences 796 and 876 took two refreshes with
+17.832 and 7.744 ms in GUI waits respectively. Neither ran a full check.
+Scheduler ready time was at most 80 µs. Sequence 876 was the last move
+before the second drop. These timings do not distinguish input cadence
+from event delivery delays. Four other gaps between moves each contained
+one intervening presentation, with both intervals lasting one refresh.
+
+All 1,269 plane writes including handback latched in one refresh. The
+broker completed 44 checks over 1,268 submissions. Both apps and the
+six-process tree retired. All 10,350 entries were restored, both GGTT
+comparisons passed and all 26 routing controls matched. Four snapshots
+agreed and all 217 prior workspace files were unchanged.
+The operator reported no issues. Ubuntu remained first with no pending
+boot selection and exFAT checked clean. Acceptance is limited to this
+private internal-panel trial. Ordinary desktop startup remains unchanged.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
