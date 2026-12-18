@@ -2921,7 +2921,13 @@ static int64_t syscall_gfx_blit_copy_impl(struct srv_gfx_blit_rect request, uint
 
 static int64_t syscall_gfx_blit_copy(struct srv_gfx_blit_rect request,uint64_t scale) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+    window_begin(WIN_FRAMEBUFFER);
+#endif
     int64_t result=syscall_gfx_blit_copy_impl(request,scale,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+#endif
     service_window_end(window);return result;
 }
 
@@ -2988,7 +2994,13 @@ static int64_t syscall_gui_surface_create_impl(struct srv_gui_surface_create *us
 
 static int64_t syscall_gui_surface_create(struct srv_gui_surface_create *user_request) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+    window_begin(WIN_CREATE);
+#endif
     int64_t result=syscall_gui_surface_create_impl(user_request,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+#endif
     service_window_end(window);return result;
 }
 
@@ -3062,7 +3074,13 @@ static int64_t syscall_gui_surface_blit_impl(const struct srv_gui_surface_rect *
 
 static int64_t syscall_gui_surface_blit(const struct srv_gui_surface_rect *user_request) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+    window_begin(WIN_BLIT);
+#endif
     int64_t result=syscall_gui_surface_blit_impl(user_request,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+#endif
     service_window_end(window);return result;
 }
 
@@ -3128,7 +3146,13 @@ static int64_t syscall_gui_surface_copy_impl(const struct srv_gui_surface_rect *
 
 static int64_t syscall_gui_surface_copy(const struct srv_gui_surface_rect *user_request) {
     struct service_window window=service_window_begin();
+#ifdef SRVROS_PRO121_JITTER
+    window_begin(WIN_COPY);
+#endif
     int64_t result=syscall_gui_surface_copy_impl(user_request,&window);
+#ifdef SRVROS_PRO121_JITTER
+    window_end();
+#endif
     service_window_end(window);return result;
 }
 
@@ -3796,6 +3820,9 @@ static int64_t syscall_sleep_ticks_measured(uint64_t ticks,struct signal_sleep_e
     if(ticks>UINT64_MAX-start)return -1;
     bool mono=elapsed && timer_reference_ready();uint64_t start_us=mono?timer_monotonic_us():0;
     struct sleep_wait wait={start,ticks};int64_t result=0;
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_SLEEP);
+#endif
 #ifndef SRVROS_SYSCALL_SLEEP_HOST_TEST
     __asm__ volatile ("sti" : : : "memory");
 #endif
@@ -3811,6 +3838,9 @@ static int64_t syscall_sleep_ticks_measured(uint64_t ticks,struct signal_sleep_e
             if(mono && end>=start_us)elapsed->us=end-start_us;
             else {elapsed->mono_valid=false;elapsed->us=0;}
         }
+#ifdef SRVROS_PRO121_JITTER
+        window_event(WIN_WAKE);
+#endif
         irq_restore(irq);return result;
     }
 }

@@ -33,6 +33,11 @@ int main(void) {
         ticks++;
         uint64_t entry=(1+ticks*10000)*2700+(n==100?2700:0);
         if(n==100) {
+            windows.active=WIN_COPY;
+            windows.start=entry-30000;
+            assert(window_finish_at(entry-1000)==WIN_COPY);
+            window_event_at(WIN_YIELD,entry-1000);
+            window_event_at(WIN_RESUME,entry-500);
             jitter.pending.calls=1;
             jitter.pending.last=jitter.pending.completed=257+109;
             jitter.pending.call_start=entry-30000;
@@ -40,10 +45,27 @@ int main(void) {
             jitter_span(0,entry-4000,entry-2000);
             jitter_span(JITTER_BLIT,entry-6000,entry-1500);
         }
+        if(n==101) {
+            window_event_at(WIN_SLEEP,entry-150000);
+            window_event_at(WIN_SWITCH,entry-120000);
+            window_event_at(WIN_HALT,entry-100000);
+            window_dispatch(32);
+        }
+        if(n==102) {
+            window_event_at(WIN_RETURN,entry-80000);
+            window_event_at(WIN_WAKE,entry-70000);
+        }
         tick_record(entry,entry+(n==100?54000:27000));
     }
     pro121_tick_close();
     assert(!tick_audit.active && !tick_audit.invalid);
+    windows.active=WIN_BLIT;
+    jitter.epoch++;
+    assert(window_finish_at(50000000000ULL)==WIN_BLIT && windows.dropped==1);
+    window_event_at(WIN_HALT,50000000000ULL);
+    window_dispatch(33);
+    window_dispatch(32);
+    assert(!windows.pending.from_halt);
     ticks+=2;
     tick_record(50000000000ULL,50000000001ULL);
     assert(tick_audit.invalid);

@@ -3877,3 +3877,29 @@ This is partial coverage. The hooks cannot exclude internal changes to IF,
 firmware pauses or measurement overhead. Nominal overlap uses the previous
 entry plus 10 ms, not the hardware expiration time. It cannot prove causation.
 The native follow-up is pending. Normal images omit the instrumentation.
+
+The native context run (94c4e9ece6629863) placed a 1.810 ms surface copy
+dispatch 2.5 us before the longest tick gap ended. The separately sampled
+inner sections did not explain the gap. Eight consecutive intervals around
+the second cluster had sleep as the last syscall and totaled 79.999 ms.
+
+### Graphics windows and scheduler transitions
+
+Replay the automatic diagnostic with
+`python3 tools/pro121_windows.py --release RELEASE SESSION_DIRECTORY`.
+For each selected interval the observer records the longest completed piece
+of framebuffer blit, surface create, surface blit or surface copy work inside
+the service window. An observed I/O yield ends a piece before enabling
+interrupts. Its continuation starts another after masking them. An intervening
+dispatch invalidates a piece. Checkpoints and yields are counted separately.
+The I/O checkpoint threshold and the periodic tick are unchanged.
+
+Event ages are measured backward from IRQ0 dispatch. They are the last
+observed occurrences within that interval across all threads. A yield can
+return without switching. A switch is recorded when a different runnable
+thread is selected. Sleep observations bracket the sleep loop. The idle marker
+identifies the first observed dispatch after entering the intact STI/HLT/CLI
+sequence. Its return can occur later if the scheduler switches threads.
+These timestamps do not prove continuous masking, hardware wake latency or
+causation. Review coverage and discarded pieces before interpreting gaps.
+The physical follow-up is pending. No live scheduling or device grants change.

@@ -20,6 +20,8 @@ static inline bool jitter_masked(void) {
     __asm__ volatile("pushfq; popq %0":"=r"(flags)::"memory");
     return !(flags&512);
 }
+#include "pro121_window.inc"
+
 void jitter_mask_begin(unsigned site) {
     if(!jitter_enabled() || !jitter_masked())return;
     if(!jitter.mask[site].depth++) {
@@ -51,6 +53,7 @@ void jitter_mask_end(unsigned site) {
 uint64_t jitter_enter(uint64_t vector,uint64_t number,unsigned user) {
     if(!jitter_enabled() || !jitter_masked())return 0;
     ++jitter.epoch;
+    window_dispatch(vector);
     if(vector==32) {jitter.pending.user=user;return 0;}
     if(vector==128) {
         jitter.pending.calls++;
@@ -74,6 +77,7 @@ void jitter_leave(uint64_t token) {
 
 static void jitter_save(unsigned n) {
     jitter.samples[n]=jitter.pending;
+    window_save(n);
     jitter.pending=(struct jitter_context){0};
 }
 
@@ -82,6 +86,7 @@ static uint64_t jitter_gap(unsigned n) {
 }
 /* Pick both tails after closing, without assuming the native TSC frequency. */
 static void jitter_report(unsigned count) {
+    window_summary();
     console_printf("pro121-jitter: v=1 ticks=%u spans=%u rejected=%u\n",
         (uint64_t)count,jitter.total,jitter.rejected);
     for(unsigned high=0;high<2;high++) {
@@ -97,6 +102,7 @@ static void jitter_report(unsigned count) {
         }
         for(unsigned j=0;j<8;j++) {
             unsigned i=best[j];
+            window_report(i);
             const struct jitter_context *c=&jitter.samples[i];
             console_printf("pro121-edge: %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u %u\n",
                 (uint64_t)high,(uint64_t)i,tick_audit.samples[i].entry,jitter_gap(i),

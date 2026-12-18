@@ -1,3 +1,6 @@
+#ifdef SRVROS_PRO121_JITTER
+#include "arch/x86_64/pro121_jitter.h"
+#endif
 #include <srvros/syscall_numbers.h>
 #include "capture_gate_timing_state.h"
 #include <srvros/ap_probe.h>
@@ -822,9 +825,16 @@ bool scheduler_io_yield(void) {
     /* The caller restored its scheduler-recorded address space before entry.
      * Service IRQs even when there is no other eligible runnable thread. */
 #ifndef SRVROS_SCHEDULER_HOST_TEST
+#ifdef SRVROS_PRO121_JITTER
+    unsigned graphics=window_yield();
+#endif
     __asm__ volatile ("sti; nop" : : : "memory");
     scheduler_yield();
     __asm__ volatile ("cli" : : : "memory");
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_RESUME);
+    window_begin(graphics);
+#endif
 #endif
     return true;
 }
@@ -860,6 +870,9 @@ bool scheduler_io_wait_timeout(struct scheduler_wait_queue *queue,
 /* Per-owner budget spans commands: a sequence of individually fast transfers
  * must not avoid service windows by restarting a timer on every transfer. */
 void scheduler_io_checkpoint(void) {
+#ifdef SRVROS_PRO121_JITTER
+    window_checkpoint();
+#endif
     if(io_depth && io_owner==current_thread && timer_monotonic_us()-io_service_at>=4000)
         (void)scheduler_io_yield();
 }
@@ -1151,6 +1164,9 @@ static void yield_to(uint64_t preferred) {
         return;
     }
 
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_SWITCH);
+#endif
     uint64_t account_now=timer_monotonic_us();
     account_current_at(account_now);
     switching = true;
@@ -1729,10 +1745,16 @@ static void idle_step(void) {
     }
     if(mwait_step()) { irq_restore(flags);return; }
     /* The default/fallback diagnostic does not change the readiness check or STI shadow.
-     * No clocks, I/O, allocation or printing in this IRQ-masked path. */
+     * Only the Pro timing trial brackets the intact sequence with TSC samples. */
     uint64_t epoch=idle_audit_enter();
 #ifndef SRVROS_SCHEDULER_HOST_TEST
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_HALT);
+#endif
     __asm__ volatile("sti; hlt; cli":::"memory");
+#ifdef SRVROS_PRO121_JITTER
+    window_event(WIN_RETURN);
+#endif
 #endif
     idle_audit_return(epoch);
     irq_restore(flags);

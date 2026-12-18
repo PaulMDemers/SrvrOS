@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from pro121_tick_edges import correlate
+from pro121_windows import observe
 from pro121_tick import audit, decode
 from test_pro121_timer import example
 
@@ -48,6 +49,23 @@ class TickTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 correlate(text.replace(edge, bad))
 
+    def test_windows(self):
+        text = self.workload()
+        report = observe(text)
+        late = report['longest'][0]['window']
+        self.assertEqual(late['graphics'], 'surface_copy')
+        self.assertTrue(late['covers_nominal'])
+        self.assertEqual(late['switches'], 0)
+        self.assertIn('io_yield', late['last_before_tick_us'])
+        early = report['shortest'][0]['window']
+        self.assertTrue(early['first_dispatch_after_halt'])
+        self.assertEqual(early['switches'], 1)
+        row = next(s for s in text.splitlines() if s.startswith('pro121-window: 101 '))
+        for bad in ('', row+'\n'+row, row.replace(' 101 ', ' 102 '),
+                    row.rsplit(' ', 2)[0]+' 0 0', row.rsplit(' ', 1)[0]+' 1'):
+            with self.assertRaises(ValueError):
+                observe(text.replace(row, bad))
+
     def test_report(self):
         text = self.workload()
         result = audit(text)
@@ -62,7 +80,7 @@ class TickTest(unittest.TestCase):
             audit(text.replace('acpi-pm', 'pit'))
 
     def test_reject(self):
-        lines = [s for s in self.trace.splitlines() if not s.startswith(('pro121-jitter:', 'pro121-edge:'))]
+        lines = [s for s in self.trace.splitlines() if s.startswith(('pro121-tick:', 'pro121-ref:', 'pro121-irq:'))]
         for bad in (lines[:-1], lines+[lines[-1]], lines[:4]+lines[5:],
                     [lines[0].replace('overflow=0', 'overflow=1')]+lines[1:],
                     lines[:2]+['pro121-ref: 1 100 1 200']+lines[3:],
