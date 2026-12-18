@@ -2774,11 +2774,14 @@ or a clean build directory. Rebuild and stage again to change an installed
 image. Explicit USB and diagnostic profiles remain separate.
 
 Ordinary Home starts the desktop without requesting a network password.
-In Settings, open Wi-Fi, select a compatible network and click Connect.
-Type the 8 to 63 printable ASCII characters of the WPA2-Personal password.
-Press Enter or click Connect again for a single connection. Escape and
-focus loss cancel input. To remember the network, click **Save & join**
-instead. Home saves only after authentication, DHCP and worker startup.
+In Settings, open Wi-Fi and select a compatible network. For automatic
+reconnection, click **Save & join** before typing. For a one-time join,
+click **Connect**. Enter the 8 to 63 printable ASCII characters of the
+WPA2-Personal password and press Enter to confirm the chosen action.
+You can also opt in by clicking Save & join after typing. Escape and
+focus loss clear the password and cancel the choice. If an attempt
+fails, select the network and choose the action again. Home saves only
+after authentication, DHCP and worker startup.
 Leave the workspace attached through exit and the return to Ubuntu.
 
 Home wraps up to eight network names and derived WPA2 keys in
@@ -2791,8 +2794,9 @@ build host. Losing that key makes an existing store unreadable to a
 fresh build. Home refuses to overwrite a foreign or damaged store.
 Never collect the store, build key, image, passwords or network names.
 
-1. On a workspace with no profiles, save one network. When Connected,
-   Disconnect and wait for the disconnected state. Click Rescan once.
+1. On a workspace with no profiles, save one network. Check for both
+   **Saved** and **Connected** on its row. Disconnect and wait for the
+   disconnected state. Click Rescan once.
    Select the Saved row and click Connect without typing a password.
    Exit while connected. Check one save, one scan, two retired leases,
    zero losses and zero automatic joins. Check the file size (544 bytes)

@@ -1,6 +1,6 @@
 # MacBookAir7,2 current status
 
-Updated 2026-12-17 (America/New_York). Reference A1466 with partial desktop/device acceptance.
+Updated 2026-12-18 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
 ## Saved networks and live discovery
@@ -15,15 +15,26 @@ the desktop login work in #550. Test new joins, rescans, loss, explicit
 disconnect and profile removal separately from the earlier baseline.
 
 Settings now offers Save & join, Forget and Rescan on the private Air
-image. Enter joins once. The radio controller ranks saved networks by
+image. Enter confirms the chosen action. Home ranks saved networks by
 save order, checks the visible peer again and starts a new lease for
 each connection. Manual Disconnect pauses automatic joining. A lost
 peer triggers a fresh survey after the old lease and DMA mappings retire.
 
 Host coverage includes simulated signal loss, rejoin, explicit disconnect,
 a full list with an absent favorite, stale requests, storage errors and
-Forget. The exFAT fixture checks a real remount. Physical acceptance is
-pending for this change. Follow the [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home)
+Forget. The exFAT fixture checks a real remount.
+
+On December 18, the Air ran SrvrOS 9d07c15b8 with SrvrApps 9413af8.
+The operator confirmed a mistyped password on the first attempt. Two
+subsequent one-time joins completed DHCP and two explicit Disconnect
+commands retired both leases. Rescan changed the list from nine rows
+to ten. The exit snapshot, display shutdown, radio teardown and Ubuntu
+driver recovery passed. The saved-profile check failed because both joins
+used Connect or Enter. No save was requested and no profile was stored.
+
+Settings now offers Save & join before password entry so Enter can confirm
+that choice. The revised flow, saved reconnect and automatic startup still
+need hardware verification. Follow the [ordinary Home procedure](../testing.md#air-bcm4360-in-ordinary-home)
 for key custody, the initial save and the separate automatic boot check.
 Keep the older hardware results below scoped to their tested builds.
 
