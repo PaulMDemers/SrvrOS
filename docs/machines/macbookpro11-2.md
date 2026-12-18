@@ -1950,6 +1950,16 @@ entries were restored and both table comparisons passed. Ubuntu remained
 first with no pending selection and exFAT checked clean. This evidence
 covers the private bounded trial only.
 
+### Pro11,2 frame spike investigation scope
+
+Of twelve slow consecutive moves, three included full audits. The other
+nine left 8.66–38.78 ms outside measured stages. Trace the deskd interval
+between present return and the next input poll with scheduler accounting
+and GUI wait timing. Extend only the private apps diagnostic to 20 seconds
+with a larger trace buffer and broker frame cap. Keep the 26-second
+hardware deadline, isolation, audits and rollback. Touch deskd, the Pro
+trial kernel and replay tools only. No companion changes.
+
 ### December 1 Wi-Fi handoff
 
 The [release checks](#usb-wi-fi-release-check) supersede the earlier
