@@ -1,4 +1,5 @@
 """Verify the native Air6,2 superblock probe on a disposable sparse filesystem."""
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -8,6 +9,65 @@ import tempfile
 
 from air62_ssd_probe import EXT4, ext4_metadata
 from test_ext3_data import crc32c
+from test_ext4_links import indexed
+
+
+def exercise_walk(driver, image):
+    commands = "mkdir /usr\nmkdir /usr/local\nmkdir /usr/local/bin\nmkdir /ignored\nsymlink /alias /usr\n"
+    subprocess.run(["debugfs", "-w", image], input=commands, check=True, capture_output=True, text=True)
+
+    def check(passes, path=None, fault=None):
+        env = dict(os.environ)
+        if path is not None:
+            env["SRVROS_INSPECT_PATH"] = path
+        if fault is not None:
+            env["SRVROS_FAIL_READ_OFFSET"] = str(fault)
+        return subprocess.check_output([driver, image, "walk-pass" if passes else "walk-fail"],
+                                       env=env, text=True).splitlines()
+
+    def block(path):
+        result = subprocess.check_output(["debugfs", "-R", f"blocks {path}", image], stderr=subprocess.DEVNULL)
+        return int(result.strip())
+
+    rows = check(True)
+    assert rows[3] == "air62-ssd-descriptors: groups=902 validated=yes"
+    for depth, path in enumerate(("/", "/usr", "/usr/local", "/usr/local/bin")):
+        listing = subprocess.check_output(["debugfs", "-R", f"ls -lp {path}", image],
+                                          stderr=subprocess.DEVNULL).splitlines()
+        records = {}
+        for line in listing:
+            if not line:
+                continue
+            _, ino, mode, _, _, name, *_ = line.split(b"/")
+            if name == b".":
+                number = int(ino)
+            elif name != b"..":
+                kind = 7 if mode.startswith(b"12") else 2
+                records[name] = struct.pack("<IBB", int(ino), kind, len(name)) + name
+        digest = hashlib.sha256(b"".join(records[n] for n in sorted(records))).hexdigest()
+        links = 2 + sum(rec[4] == 2 for rec in records.values())
+        assert rows[4+depth] == (f"air62-ssd-directory: depth={depth} inode={number} mode=16877 links={links} "
+                                 f"size=4096 block={block(path)} entries={len(records)} sha256={digest}")
+    check(True, fault=block("/ignored") * 4096)
+    check(False, "/ignored", block("/ignored") * 4096)
+    check(True, "/usr", block("/usr/local") * 4096)
+    for path in ("relative", "/alias", "/usr/../usr", "/usr//local", "/missing", "/usr/"):
+        check(False, path)
+    with image.open("r+b", buffering=0) as f:
+        f.seek(4096)
+        bitmap, inode_map, table = struct.unpack("<III", f.read(12))
+        for offset in (4096 + 901 * 64 + 30, bitmap * 4096, inode_map * 4096,
+                       table * 4096 + 256 + 124, block("/") * 4096 + 4095,
+                       block("/usr/local/bin") * 4096 + 4095):
+            f.seek(offset)
+            original = f.read(1)
+            f.seek(offset)
+            f.write(bytes([original[0] ^ 1]))
+            check(False)
+            f.seek(offset)
+            f.write(original)
+    check(True)
+    print("Air6,2 ext4 walk: PASS all groups, verified path only, sorted listings and corruption refusal")
 
 
 def exercise(driver):
@@ -48,6 +108,18 @@ def exercise(driver):
                 except ValueError:
                     continue
                 raise AssertionError(f"accepted damaged reference at {offset}")
+        with image.open("r+b") as f:
+            f.seek(1024)
+            f.write(clean)
+        exercise_walk(driver, image)
+        # The physical path is linear. Exercise the same inspection API
+        # through an HTree, and reject both symlinks and regular files.
+        tree = Path(folder) / "indexed.img"
+        indexed(Path(folder) / "tree", tree, 1024)
+        for path, mode in (("/index", "pass"), ("/indir", "fail"), ("/index/up", "fail"),
+                           ("/index/entry", "fail")):
+            subprocess.run([driver, tree, "walk-"+mode], check=True,
+                           env=dict(os.environ, SRVROS_INSPECT_PATH=path))
     print("Air6,2 ext4: PASS geometry, flags, checksum, read failure, no mounts or writes")
 
 

@@ -1013,3 +1013,48 @@ installed SrvrOS releases matched their archives. The archived receipt
 passed verification again. No offline USB filesystem check was performed
 after return. Acceptance covers the superblock only. Group descriptors,
 inodes, directory contents and file reads remain untested on this SSD.
+
+### Ubuntu ext4 directory trial
+
+2026-12-17. Continue on the SSD unit branch from `5eaa8d3be`, main
+`63604478e`, unchanged companion pins. The v5 standalone trial uses
+the v4 superblock checks, then the ext4 driver's group, inode, extent
+and directory validators. Desktop startup and ordinary mount policy
+remain unchanged.
+
+The read-only `ext4_inspect_path` API claims the partition for one
+absolute directory path. It validates the groups and allocation bitmaps
+once, then reads only the requested directory inodes and their extent
+and directory blocks. It checks dot entries, allocated child inode
+numbers, duplicate names and directory checksums. Each visitor receives
+one byte-sorted listing. No sibling inode is needed for enumeration.
+This diagnostic accepts checksummed volumes and limits each walk to
+16 directories including the root and 1,024 entries per directory.
+It rejects symlink traversal, regular file targets and dot components.
+It releases the claim without publishing VFS nodes or opening the journal.
+
+For this unit the controller permits the primary descriptor sectors,
+bitmap blocks for 902 groups in 57 flex groups, four inode sectors
+and the four directory blocks for `/`, `/usr`, `/usr/local` and
+`/usr/local/bin`. The 3,000-command metadata ceiling and existing
+five-second deadline apply. Compare the physical layout with
+`dumpe2fs -g` and `filefrag -v` before launch. If placement changes,
+stop and review the new inventory. Never expand the read ranges from
+unverified disk pointers.
+
+Rehearse the clean staged release through both GRUB paths. Capture the
+reference after installation and require an identical one at launch.
+
+```sh
+python3 tools/hardware_boot.py stage --air62-ssd-probe-volume 554B-27A0 --air62-ssd-partition-read --air62-ssd-ext4-super --air62-ssd-ext4-walk
+sudo python3 -B tools/air62_ssd_probe.py reference /dev/sda --partition --ext4 --walk > reference.json
+python3 tools/air62_ssd_probe.py check reference.json USB/srvros-work/air62-ssd-walk.log RELEASE 554b27a0 --partition --ext4 --walk
+```
+
+Require all prior sample and superblock checks, descriptor validation,
+and four matching inode numbers, modes, link counts, sizes, block
+locations, entry counts and SHA-256 digests. Hash each listing in raw
+name order using the little-endian 32-bit inode, one-byte ext4 type,
+one-byte name length and name bytes. Exclude dot entries. Require claim
+release, no mounts, no replay, zero ATA writes, safe AHCI retirement and
+Ubuntu return. Physical trial pending.

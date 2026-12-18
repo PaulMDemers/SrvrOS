@@ -4,12 +4,23 @@
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/fs_driver.h>
+#include <srvros/ext4_inspect.h>
+#include <srvros/heap.h>
 #include <srvros/sha256.h>
 
 static uint64_t field(const uint8_t *p, unsigned bytes) {
     uint64_t n = 0;
     while (bytes) n = (n << 8) | p[--bytes];
     return n;
+}
+
+static void format_digest(const uint8_t digest[32], char hash[65]) {
+    static const char hex[] = "0123456789abcdef";
+    hash[64] = 0;
+    for (unsigned i = 0; i < 32; i++) {
+        hash[2*i] = hex[digest[i] >> 4];
+        hash[2*i+1] = hex[digest[i] & 15];
+    }
 }
 
 enum ahci_probe_result air62_ext4_check(struct block_device *root) {
@@ -22,12 +33,8 @@ enum ahci_probe_result air62_ext4_check(struct block_device *root) {
     for (unsigned i = 0; i < 16; i++) identity[i] = s[104+i];
     for (unsigned i = 0; i < 4; i++) identity[16+i] = s[624+i];
     sha256_digest(identity, sizeof identity, digest);
-    static const char hex[] = "0123456789abcdef";
-    char hash[65] = {0};
-    for (unsigned i = 0; i < 32; i++) {
-        hash[2*i] = hex[digest[i] >> 4];
-        hash[2*i+1] = hex[digest[i] & 15];
-    }
+    char hash[65];
+    format_digest(digest, hash);
     uint64_t shift = field(s+24, 4);
     console_printf("air62-ssd-ext4: identity=%s blocks=%u block_size=%u inodes=%u inode_size=%u\n",
         hash, field(s+4, 4), shift <= 2 ? UINT64_C(1024) << shift : 0, field(s, 4), field(s+88, 2));
@@ -43,5 +50,44 @@ enum ahci_probe_result air62_ext4_check(struct block_device *root) {
         return AHCI_PROBE_FAILED;
     }
     console_write("air62-ssd-ext4: superblock=compatible crc32c=valid mounted=no replay=no\n");
+    return AHCI_PROBE_PASS;
+}
+
+/* Stable, byte-sorted records: inode LE32, file type, length, name.
+ * Only a digest leaves the system, never the names or any file contents. */
+static bool report_directory(const struct ext4_listing *list, void *context) {
+    unsigned *depth = context;
+    size_t size = 0;
+    for (unsigned i = 0; i < list->count; i++) size += 6 + list->entries[i].length;
+    uint8_t *data = kmalloc(size ? size : 1);
+    if (!data) return false;
+    uint8_t *p = data;
+    for (unsigned i = 0; i < list->count; i++) {
+        const struct ext4_dirent *e = &list->entries[i];
+        for (unsigned j = 0; j < 4; j++) *p++ = e->inode >> (8*j);
+        *p++ = e->type;
+        *p++ = e->length;
+        for (unsigned j = 0; j < e->length; j++) *p++ = e->name[j];
+    }
+    uint8_t digest[32];
+    char hash[65];
+    sha256_digest(data, size, digest);
+    kfree(data);
+    format_digest(digest, hash);
+    if (!*depth) console_printf("air62-ssd-descriptors: groups=%u validated=yes\n", (uint64_t)list->groups);
+    console_printf("air62-ssd-directory: depth=%u inode=%u mode=%u links=%u size=%u block=%u entries=%u sha256=%s\n",
+        (uint64_t)*depth, (uint64_t)list->inode, (uint64_t)list->mode, (uint64_t)list->links,
+        (uint64_t)list->size, (uint64_t)list->first_block, (uint64_t)list->count, hash);
+    (*depth)++;
+    return true;
+}
+
+enum ahci_probe_result air62_ext4_walk(struct block_device *root) {
+    if (air62_ext4_check(root) != AHCI_PROBE_PASS) return AHCI_PROBE_FAILED;
+    unsigned depth = 0;
+    bool ok = ext4_inspect_path(root, "/usr/local/bin", report_directory, &depth);
+    if (!block_claim_available(root, NULL)) return AHCI_PROBE_UNSAFE;
+    if (!ok || depth != 4) return AHCI_PROBE_FAILED;
+    console_write("air62-ssd-walk: released=yes mounted=no replay=no\n");
     return AHCI_PROBE_PASS;
 }

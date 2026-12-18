@@ -173,6 +173,29 @@ class Probe(unittest.TestCase):
             with self.assertRaises(ValueError):
                 air62.compare_receipt(bad, RELEASE, VOLUME, ref, partition=True, ext4=True)
 
+        cfg5 = boot.limine_config(RELEASE, f"ram-usb-v5-air62-ssd-{VOLUME}")
+        self.assertEqual(cfg5, cfg4.replace("ext4-super=1", "ext4-super=1 srvros.ssd-ext4-walk=1"))
+        with self.assertRaises(ValueError):
+            boot.stage(air62_ssd_probe_volume=VOLUME, air62_ssd_partition_read=True, air62_ssd_ext4_walk=True)
+        dirs = [dict(inode=ino, mode=16877, size=4096, block=b, links=2, entries=0, sha256="d"*64)
+                for ino, b in zip(air62.WALK_INODES, air62.WALK_BLOCKS)]
+        ref["directories"] = dirs
+        walk = [ext[0] + " srvros.ssd-ext4-walk=1", *ext[1:14], "air62-ssd-descriptors: groups=902 validated=yes"]
+        for i, item in enumerate(dirs):
+            walk.append(("air62-ssd-directory: depth={depth} inode={inode} mode={mode} links={links} "
+                         "size={size} block={block} entries={entries} sha256={sha256}").format(depth=i, **item))
+        walk.extend(["air62-ssd-walk: released=yes mounted=no replay=no",
+                     "air62-ssd-walk-io: super=1 metadata=1234", *ext[15:]])
+        report = "\n".join(walk)
+        def check_walk(report):
+            return air62.compare_receipt(report, RELEASE, VOLUME, ref, partition=True, ext4=True, walk=True)
+        self.assertEqual(check_walk(report)["metadata_commands"], 1234)
+        for bad in (text, report.replace("groups=902", "groups=901"), report.replace("released=yes", "released=no"),
+                    report.replace("depth=2", "depth=3"), report.replace("metadata=1234", "metadata=3001"),
+                    report.replace("d"*64, "e"*64), report.replace("inode=2 ", "inode=3 ")):
+            with self.assertRaises(ValueError):
+                check_walk(bad)
+
     def test_air62_clean_reference_restores_masks_on_failure(self):
         disk, esp = Path("/dev/test"), Path("/dev/test1")
         mounted = (esp, frozenset(("rw", "dmask=0022", "fmask=0022")))

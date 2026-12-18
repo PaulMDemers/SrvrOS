@@ -6,10 +6,12 @@
 #undef console_printf
 #include <srvros/air62_efi.h>
 #include <srvros/air62_ext4.h>
+#include <srvros/ext4_inspect.h>
 
 /* Decode the kernel formatter's 64-bit %u arguments for independent checks. */
 void console_printf(const char *fmt, ...) {
-    if (!strncmp(fmt, "air62-ssd-ext4:", 15) || !strncmp(fmt, "air62-ssd-groups:", 17) ||
+    if (!strncmp(fmt, "air62-ssd-directory:", 20) || !strncmp(fmt, "air62-ssd-descriptors:", 22) ||
+        !strncmp(fmt, "air62-ssd-ext4:", 15) || !strncmp(fmt, "air62-ssd-groups:", 17) ||
         !strncmp(fmt, "air62-ssd-features:", 19)) {
         va_list fields;
         va_start(fields, fmt);
@@ -31,6 +33,12 @@ void console_printf(const char *fmt, ...) {
     va_end(args);
 }
 
+static bool visit(const struct ext4_listing *list, void *arg) {
+    assert(list->inode && list->size && list->first_block);
+    (*(unsigned *)arg)++;
+    return true;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 3);
     fd = open(argv[1], O_RDONLY);
@@ -40,6 +48,26 @@ int main(int argc, char **argv) {
         .block_count=st.st_size/512, .read=block_read, .write=block_write, .flush=flush};
     assert(vfs_register_directory("/"));
     uint64_t baseline = live_bytes;
+    if (!strncmp(argv[2], "walk-", 5)) {
+        unsigned seen = 0;
+        assert(!ext4_inspect_path(&d, "/", visit, &seen));
+        d.write = NULL;
+        assert(!ext4_inspect_path(&d, "/", visit, &seen));
+        d.flush = NULL;
+        assert(!read_calls && !seen);
+        const char *path = getenv("SRVROS_INSPECT_PATH");
+        bool pass = !strcmp(argv[2], "walk-pass");
+        if (path) {
+            assert(ext4_inspect_path(&d, path, visit, &seen) == pass);
+            if (pass) assert(seen);
+        } else {
+            assert(air62_ext4_walk(&d) == (pass ? AHCI_PROBE_PASS : AHCI_PROBE_FAILED));
+        }
+        assert(!writes && !flushes && !io_depth && vfs_count() == 1 && live_bytes == baseline);
+        assert(block_claim_available(&d, NULL));
+        close(fd);
+        return 0;
+    }
     if (!strncmp(argv[2], "ext4-", 5)) {
         assert(air62_ext4_check(&d) == AHCI_PROBE_FAILED);
         d.write = NULL;

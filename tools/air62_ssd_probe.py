@@ -14,6 +14,10 @@ import uuid
 from air61_ssd_probe import AIR62_SAMPLES, clean_ubuntu_reference, read_port_trace_for_profile, require
 
 RECEIPT = "srvros-work/air62-ssd-probe.log"
+WALK_RECEIPT = "srvros-work/air62-ssd-walk.log"
+WALK_PATHS = ("/", "/usr", "/usr/local", "/usr/local/bin")
+WALK_INODES = (2, 3932161, 3932168, 4065022)
+WALK_BLOCKS = (9264, 15736864, 15736871, 16261546)
 EXT4_RECEIPT = "srvros-work/air62-ssd-ext4.log"
 # Captured Air6,2 layout, with the two Linux runtime flags cleared.
 EXT4 = dict(blocks=29544951, block_size=4096, inodes=7389184, inode_size=256,
@@ -87,7 +91,51 @@ def ext4_reference(disk):
     return result
 
 
-def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False):
+def check_walk_layout(groups, extents):
+    rows = [line.split(":") for line in groups.splitlines() if line[:1].isdigit()]
+    require(len(rows) == 902, "Unexpected group count")
+    for i, row in enumerate(rows):
+        first = (i // 16) * 524288 or 1040
+        count = 16 if i < 896 else 6
+        require(len(row) == 7 and int(row[0]) == i and int(row[1]) == 32768*i and
+                list(map(int, row[4:])) == [first+i%16, first+count+i%16, first+2*count+512*(i%16)],
+                "Group metadata moved outside the captured ranges")
+    sections = extents.split("File size of ")[1:]
+    require(len(sections) == len(WALK_PATHS), "Missing directory extents")
+    for path, block, section in zip(WALK_PATHS, WALK_BLOCKS, sections):
+        require(section.startswith(path + " is 4096 ") and
+                re.findall(r"(?m)^\s*0:\s*0\.\.\s*0:\s*(\d+)\.\.\s*(\d+):\s*1:\s*last,eof$", section)
+                == [(str(block), str(block))], "Directory layout changed")
+
+
+def directory_reference(path, block):
+    st = os.lstat(path)
+    require(stat.S_ISDIR(st.st_mode) and st.st_dev == os.stat("/").st_dev, "Unexpected directory")
+    kinds = {stat.S_IFREG: 1, stat.S_IFDIR: 2, stat.S_IFCHR: 3, stat.S_IFBLK: 4,
+             stat.S_IFIFO: 5, stat.S_IFSOCK: 6, stat.S_IFLNK: 7}
+    digest = hashlib.sha256()
+    # DirEntry.inode() uses the parent directory record, including mountpoints.
+    with os.scandir(os.fsencode(path)) as entries:
+        listing = sorted(entries, key=lambda entry: entry.name)
+        for entry in listing:
+            kind = kinds[stat.S_IFMT(entry.stat(follow_symlinks=False).st_mode)]
+            digest.update(entry.inode().to_bytes(4, "little") + bytes((kind, len(entry.name))) + entry.name)
+    return dict(inode=st.st_ino, mode=st.st_mode, links=st.st_nlink, size=st.st_size,
+                block=block, entries=len(listing), sha256=digest.hexdigest())
+
+
+def walk_reference():
+    def output(*args):
+        return subprocess.check_output(args, env=dict(os.environ, LC_ALL="C"), text=True, timeout=30)
+    root = output("findmnt", "-nro", "SOURCE", "-t", "ext4", "-M", "/").strip()
+    check_walk_layout(output("dumpe2fs", "-g", root), output("filefrag", "-v", *WALK_PATHS))
+    dirs = [directory_reference(path, block) for path, block in zip(WALK_PATHS, WALK_BLOCKS)]
+    require(tuple(d["inode"] for d in dirs) == WALK_INODES, "Directory inode changed")
+    return dirs
+
+
+def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False):
+    require(not walk or ext4, "Directory traversal requires ext4")
     require(not ext4 or (partition and not fat), "ext4 requires the partition proof without FAT32")
     require(not fat or partition, "FAT32 requires partition proof")
     require(re.fullmatch("[0-9a-f]{16}", release) and re.fullmatch("[0-9a-f]{8}", volume),
@@ -100,6 +148,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         profile += " srvros.ssd-efi-fat32=1"
     if ext4:
         profile += " srvros.ssd-ext4-super=1"
+    if walk:
+        profile += " srvros.ssd-ext4-walk=1"
     require(baseline["gpt"] == "PASS" and baseline["partitions"] == 2 and
             tuple((s["lba"], s["sectors"]) for s in baseline["samples"]) == AIR62_SAMPLES and
             all(re.fullmatch("[0-9a-f]{64}", s["sha256"]) for s in baseline["samples"]),
@@ -142,8 +192,25 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
             "air62-ssd-groups: blocks_per_group={blocks_per_group} inodes_per_group={inodes_per_group} descriptor={descriptor} journal={journal} orphan_file={orphan_file}".format(**meta),
             "air62-ssd-features: compat={compat} incompat={incompat} ro_compat={ro_compat} state=1 last_orphan=0".format(**meta),
             "air62-ssd-ext4: superblock=compatible crc32c=valid mounted=no replay=no",
-            "air62-ssd-super: lba=618498 sectors=2 commands=1",
         ])
+        if not walk:
+            expected.append("air62-ssd-super: lba=618498 sectors=2 commands=1")
+    if walk:
+        dirs = baseline.get("directories", [])
+        require(len(dirs) == 4 and tuple(d["inode"] for d in dirs) == WALK_INODES and
+                tuple(d["block"] for d in dirs) == WALK_BLOCKS and all(
+                    stat.S_ISDIR(d["mode"]) and d["size"] == 4096 and d["links"] >= 2 and
+                    0 <= d["entries"] <= 1024 and re.fullmatch("[0-9a-f]{64}", d["sha256"]) for d in dirs),
+                "Invalid directory reference")
+        expected.append("air62-ssd-descriptors: groups=902 validated=yes")
+        for depth, directory in enumerate(dirs):
+            expected.append(("air62-ssd-directory: depth={depth} inode={inode} mode={mode} links={links} "
+                             "size={size} block={block} entries={entries} sha256={sha256}").format(
+                                 depth=depth, **directory))
+        expected.append("air62-ssd-walk: released=yes mounted=no replay=no")
+        counts = re.findall(r"(?m)^air62-ssd-walk-io: super=1 metadata=([0-9]{1,4})$", receipt)
+        require(len(counts) == 1 and 121 <= int(counts[0]) <= 3000, "Unexpected metadata command count")
+        expected.append(f"air62-ssd-walk-io: super=1 metadata={int(counts[0])}")
     expected.append("air62-ssd: result=PASS internal_mounted=no ata_writes=0")
     require([line for line in rows if not line.startswith(
         ("air62-ssd-controller:", "air62-ssd-reset:", "air62-ssd-port:"))] == expected and
@@ -155,6 +222,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         result.update(efi_files=files, fat32_unmounted=True)
     if ext4:
         result.update(ext4=meta, superblock_compatible=True, mounted=False, replay=False)
+    if walk:
+        result.update(directories=dirs, groups=902, metadata_commands=int(counts[0]))
     return result
 
 
@@ -172,7 +241,10 @@ def main():
         command.add_argument("--partition", action="store_true", help="require the v2 GPT and EFI partition proof")
         command.add_argument("--fat32", action="store_true", help="require the v3 EFI directory and file proof")
         command.add_argument("--ext4", action="store_true", help="require the v4 Ubuntu superblock proof")
+        command.add_argument("--walk", action="store_true", help="require the v5 directory walk")
     args = parser.parse_args()
+    if args.walk and not args.ext4:
+        parser.error("--walk requires --ext4")
     if args.ext4 and (args.fat32 or not args.partition):
         parser.error("--ext4 requires --partition without --fat32")
     if args.fat32 and not args.partition:
@@ -183,9 +255,12 @@ def main():
             result["efi_files"] = efi_reference()
         if args.ext4:
             result["ext4"] = ext4_reference(args.disk)
+        if args.walk:
+            result["directories"] = walk_reference()
     else:
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
-                                 json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32, ext4=args.ext4)
+                                 json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
+                                 ext4=args.ext4, walk=args.walk)
     print(json.dumps(result, indent=2))
 
 

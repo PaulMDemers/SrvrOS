@@ -3,6 +3,7 @@
 #include <srvros/block.h>
 #include <srvros/console.h>
 #include <srvros/fs_driver.h>
+#include <srvros/ext4_inspect.h>
 #include <srvros/heap.h>
 #include <srvros/mount_snapshot.h>
 #include <srvros/process.h>
@@ -50,7 +51,7 @@ struct volume {
     struct block_device *device;
     uint64_t claim;
     bool ready,active,types,writable,failed,ext3;
-    bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links;
+    bool ext4,wide,metadata_csum,has_journal,resize,dir_index,has_links,inspect;
     unsigned ext4_seed,orphan;
     unsigned orphan_head,orphan_count,trim_count,trim_slots;
     struct trim_page *trim;
@@ -428,7 +429,37 @@ static bool add(struct volume *v,struct entry *parent,unsigned number,unsigned t
     return true;
 }
 
-static bool directory_entries(struct volume *v,struct entry *e,uint8_t *buf,const uint8_t *roles) {
+/* Inspection shares the normal parser but only materializes the requested
+ * directories. Never load an unrelated child just to enumerate its name. */
+#define INSPECT_ENTRIES 1024u
+struct dir_scan {
+    struct ext4_dirent *entries;
+    unsigned count;
+};
+static int compare_name(const struct ext4_dirent *e,const uint8_t *name,unsigned len) {
+    for(unsigned i=0;i<e->length && i<len;i++)
+        if(e->name[i]!=name[i]) return (int)e->name[i]-name[i];
+    return (int)e->length-(int)len;
+}
+static bool scan_entry(struct volume *v,struct dir_scan *scan,unsigned ino,unsigned type,
+                       const uint8_t *name,unsigned len) {
+    if(ino<11 || ino>v->inodes || ino==v->orphan || type>7 || scan->count>=INSPECT_ENTRIES ||
+       !bit(v->group[(ino-1)/v->ipg].inodes,(ino-1)%v->ipg)) return false;
+    unsigned pos=scan->count;
+    while(pos && compare_name(&scan->entries[pos-1],name,len)>0) {
+        scan->entries[pos]=scan->entries[pos-1];
+        pos--;
+    }
+    if(pos && !compare_name(&scan->entries[pos-1],name,len)) return false;
+    struct ext4_dirent *d=&scan->entries[pos];
+    d->inode=ino;d->type=type;d->length=len;
+    for(unsigned i=0;i<len;i++) d->name[i]=name[i];
+    scan->count++;
+    return true;
+}
+
+static bool directory_entries(struct volume *v,struct entry *e,uint8_t *buf,const uint8_t *roles,
+                              struct dir_scan *scan) {
     struct inode *f=e->inode;
     unsigned dots=0;
     for(unsigned b=0;b<f->count;b++) {
@@ -455,7 +486,8 @@ static bool directory_entries(struct volume *v,struct entry *e,uint8_t *buf,cons
                 if((type && type!=2) || (!dots?(!dot || ino!=f->number):(!up || ino!=e->parent)))
                     return false;
                 dots++;
-            } else if(dot || up || !add(v,e,ino,type,name,len)) return false;
+            } else if(dot || up || !(scan?scan_entry(v,scan,ino,type,name,len):
+                                         add(v,e,ino,type,name,len))) return false;
         }
     }
     return dots==2;
@@ -469,7 +501,7 @@ static bool walk(struct volume *v,uint8_t *buf) {
         if(!f->directory) continue;
         uint8_t *roles=NULL;
         if(f->indexed && !(roles=ext4_index(v,f,buf))) return false;
-        bool ok=directory_entries(v,e,buf,roles);
+        bool ok=directory_entries(v,e,buf,roles,NULL);
         kfree(roles);
         if(!ok) return false;
     }
@@ -539,6 +571,54 @@ static void discard(struct volume *v) {
     }
     if(v->claim) (void)block_claim_release(v->claim);
     *v=(struct volume){0};
+}
+/* Only a directory inode is admitted at each step. The ext4 ownership
+ * maps remain live for the walk to reject cross-links and cycles. */
+static bool inspect_dirs(struct volume *v,const char *path,ext4_visit_fn visit,void *context,
+                         uint8_t *buf,struct dir_scan *scan) {
+    unsigned number=2,parent=2;
+    for(unsigned depth=0;depth<16;depth++) {
+        struct inode *f=ext4_inode(v,number,false,NULL);
+        if(!f) return false;
+        struct entry dir={.inode=f,.parent=parent};
+        uint8_t *roles=f->indexed?ext4_index(v,f,buf):NULL;
+        scan->count=0;
+        bool ok=(!f->indexed || roles) && directory_entries(v,&dir,buf,roles,scan);
+        kfree(roles);
+        struct ext4_listing list={.groups=v->groups,.inode=number,.mode=f->metadata.mode,
+            .links=f->links,.size=f->size,.first_block=f->map[0],.count=scan->count,.entries=scan->entries};
+        kfree(f);
+        if(!ok || !visit(&list,context)) return false;
+        if(!*path) return true;
+        const char *name=path;
+        while(*path && *path!='/') path++;
+        unsigned len=path-name;
+        if(!len || len>255 || (*path && !path[1])) return false;
+        if(*path) path++;
+        unsigned i=0;
+        while(i<scan->count && compare_name(&scan->entries[i],(const uint8_t *)name,len)) i++;
+        if(i==scan->count || scan->entries[i].type!=2) return false;
+        parent=number;
+        number=scan->entries[i].inode;
+    }
+    return false;
+}
+
+bool ext4_inspect_path(struct block_device *d,const char *path,ext4_visit_fn visit,void *context) {
+    if(!d || d->write || d->flush || !path || *path!='/' || !visit || length(path)>=SRV_PATH_MAX)
+        return false;
+    struct fs_scope scope;
+    if(!fs_scope_enter(&scope)) return false;
+    struct volume v={.device=d,.ext4=true,.inspect=true,.claim=block_claim_mount(d)};
+    uint8_t *buf=kmalloc(4096);
+    struct dir_scan scan={.entries=kcalloc(INSPECT_ENTRIES,sizeof(struct ext4_dirent))};
+    bool ok=v.claim && buf && scan.entries && ext4_geometry(d,&v)==FS_MATCH && v.metadata_csum &&
+        inspect_dirs(&v,path+1,visit,context,buf,&scan);
+    kfree(scan.entries);
+    kfree(buf);
+    discard(&v);
+    fs_scope_leave(&scope);
+    return ok;
 }
 #include "ext4_fast_commit.inc"
 
