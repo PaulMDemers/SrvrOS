@@ -669,7 +669,6 @@ No silent probe occurred. Recovery from a lost reply remains host-tested.
 Each connection still had two intervals over 50 ms. The longest began
 45 to 60 ms after the request, overlapping the 56.6 ms guarded radio
 startup. The moving indicator exercises presentation during Connect.
-Trackpad response needs a separate interactive check.
 
 The Air received 1040 gateway replies in 1043 attempts. All eight HTTP
 transfers returned 200 and all eight 4096-byte files matched on remount.
@@ -678,12 +677,26 @@ while connected stopped the worker, cleared the address, removed the
 provider and released the display after 1504 frames. Four pool scrubs,
 input removal, recovery hashes and Ubuntu wl recovery were verified.
 
-Next check pointer motion during Settings Connect and reconnect, followed
-by Home exit while connected. Use the same kernel and userspace as the
-unattended run. Scope covers the Air launcher, verification and handoff
-only. Keep baseline 4c6372139 and the existing pins, reviewed through
-63604478e. This build still uses one configured peer and the private STA
-object.
+Interactive release `3e8e5e8c6dbb0150` at `3d8e41379` used the same
+kernel, initramfs and loader. In session `session-000662de2500ed52-00`
+the operator reported smooth desktop interaction while connecting in
+Settings and stopped after Disconnect. The single connection took 7.169 s,
+including 6.687 s for two surveys, 159 ms for the link and 204 ms for
+DHCP. The probe completed in eight polls without retry. Teardown retired
+928 mappings and scrubbed the pool twice. Home exited disconnected and
+restored the display after 887 frames. Input removal, recovery hashes
+and Ubuntu wl recovery passed. Reconnect and connected exit were tested
+in the unattended run above.
+
+### Integration scope
+
+Bring `origin/main` at `63604478e` into the Air branch from baseline
+`4c6372139`. Reconcile build rules, display profiles, kernel startup,
+desktop dispatch, staging and Q35 checks. Retain SrvrApps `861e6ebfb`
+and SrvrUI `4c05fc09c` and consume SrvrPorts `a38f4d527` from main.
+Retest the matched tree. Hardware evidence above covers the previous
+builds. Internal Wi-Fi still requires one configured peer and the private
+STA object.
 
 ## USB hot-plug and removable media
 
