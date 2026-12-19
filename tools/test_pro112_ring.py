@@ -26,6 +26,15 @@ class RingTest(unittest.TestCase):
         self.assertEqual(active['seen_to_accept_us']['median'], 75)
         self.assertEqual(active['held_us']['median'], 65)
 
+    def test_hub_pairs(self):
+        text = ("pro112-hubpair: v=1 mode=0 transfers=2 ep0=2 hub=1 quiet=1 pairs=0\n"
+                "pro112-hubpair: v=1 mode=1 transfers=3 ep0=3 hub=2 quiet=1 pairs=1\n" +
+                TRACE.replace("served=", "other=3 served="))
+        self.assertEqual(compare(text)['phases'][1]['ring']['pairs'], 1)
+        for change in ['pairs=2', 'pairs=4']:
+            with self.assertRaises(ValueError):
+                compare(text.replace('pairs=1', change))
+
     def test_reject(self):
         for source, new in [('120 1\n', '120 0\n'), ('160 155', '160 138'),
                             ('110 80 1 1 65537', '110 80 1 1 2162689'),

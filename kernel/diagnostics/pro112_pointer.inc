@@ -4,7 +4,7 @@ struct ptr112_row {
     uint64_t now,a,b,c;
     unsigned kind,flags;
 };
-static struct ptr112_row ptr112_rows[4096];
+static struct ptr112_row ptr112_rows[6144];
 static unsigned ptr112_used;
 static bool ptr112_active,ptr112_full;
 

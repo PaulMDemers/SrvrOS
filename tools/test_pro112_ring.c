@@ -57,5 +57,30 @@ int main(void) {
     assert(reports==1 && xhci.event_dequeue==1 && ptr112_polled==seen && !ptr112_seen[0]);
     assert(d->trackpad.pending && d->trackpad.trb==0x5000 && !xhci.poll_users);
     assert(ptr112_counts[1].served==1 && !ptr112_counts[0].served && !ptr112_servicing);
+    /* The worker would normally retire a hub Status TRB first. Test an
+     * exact pair across wrap, including refusal paths before either ack. */
+    uint8_t reply[4]={3,1,0,0};
+    struct xhci_device *hub=xhci.devices+1;
+    *hub=(struct xhci_device){.present=true,.addressed=true,.configured=true,
+        .port_id=8,.slot_id=2,.vendor_id=0x0a5c,.product_id=0x4500,.hub_ports=3,
+        .hub_poll_port=1,.hub_status_pending=true,.control_pending=true,
+        .control_td_count=3,.control_td={0x7000,0x7010,0x7020},.descriptor_buffer=reply};
+    *(uint32_t *)(registers+xhci.op_base+XHCI_OP_PORTS+7*16)=XHCI_PORTSC_CCS;
+    xhci.event_dequeue=63;xhci.event_cycle=true;
+    events[63]=(struct xhci_trb){.control=(2u<<24)|(1u<<16)|(32u<<10)|1,
+        .parameter_low=0x7010,.status=1u<<24};
+    events[0].parameter_high=0;events[0].parameter_low=0x5000;
+    ptr112_peek(120); /* Data, not Status */
+    events[63].parameter_low=0x7020;
+    reply[2]=1;ptr112_peek(120);reply[2]=0;
+    hub->control_short=true;ptr112_peek(120);hub->control_short=false;
+    hub->port_id=3;ptr112_peek(120);hub->port_id=8;
+    events[0].status=6u<<24;ptr112_peek(120);events[0].status=pad.status;
+    ptr112_peek(240);
+    assert(xhci.event_dequeue==63 && reports==1 && hub->hub_status_pending);
+    ptr112_peek(360);
+    assert(xhci.event_dequeue==1 && !xhci.event_cycle && reports==2);
+    assert(!hub->hub_status_pending && !hub->control_pending && hub->hub_poll_port==2);
+    assert(ptr112_counts[1].pairs==1 && ptr112_counts[1].served==2 && d->trackpad.pending);
     puts("Pro11,2 xHCI observation, exclusions, wrap, dispatch and rearm passed");
 }

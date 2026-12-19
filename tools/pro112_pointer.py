@@ -28,7 +28,7 @@ def analyze(text):
         raise ValueError('missing pointer header')
     body, end, _ = text[match.end():].partition('pro112-pointer: end')
     rows = [line.split()[1:] for line in body.splitlines() if line.startswith('p112 ')]
-    if not end or len(rows) != int(match[1]) or len(rows) > 4096:
+    if not end or len(rows) != int(match[1]) or len(rows) > 6144:
         raise ValueError('incomplete pointer trace')
     series = defaultdict(list)
     reports = scans = frames = observed = coalesced = lifts = 0

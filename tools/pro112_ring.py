@@ -17,6 +17,17 @@ def compare(text):
     counters = [dict((k, int(v)) for k, v in re.findall(r'(\w+)=(\d+)', line)) for line in lines]
     if len(counters) != 2 or [v['mode'] for v in counters] != [0, 1] or counters[0]['served']:
         raise ValueError('invalid observation/service receipts')
+    hub_lines = re.findall(r'^pro112-hubpair: v=1 (.+)$', text, re.M)
+    if hub_lines:
+        if len(hub_lines) != 2:
+            raise ValueError('incomplete hub counters')
+        for mode, line in enumerate(hub_lines):
+            hub = {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', line)}
+            if (hub['mode'] != mode or not 0 <= hub['pairs'] <= hub['quiet'] <= hub['hub']
+                    <= hub['ep0'] <= hub['transfers'] <= counters[mode]['other']
+                    or hub['pairs'] > counters[mode]['served']):
+                raise ValueError('inconsistent hub counters')
+            counters[mode].update(hub)
     rows = [list(map(int, line.split()[1:])) for line in text.splitlines() if line.startswith('p112 ')]
     frames = [(b, t, c, flags) for k, t, a, b, c, flags in rows if k == 3]
     arms = [f[0] for f in frames]
