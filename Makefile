@@ -11288,3 +11288,24 @@ $(P121_CYCLES)/vm.elf: $(P121_WAKE_BASE) $(P121_CPU)/vm.o $(P121_CYCLES)/fixture
 .PHONY: vm-pro121-cpu-cycles
 vm-pro121-cpu-cycles: $(P121_CYCLES)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
 	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-cycles
+
+P121_PAIR := build/pro121-cpu-pair
+P121_PAIR_BASE := $(filter-out build/air71-cycles/entry.o,$(P121_WAKE_BASE)) $(P121_PAIR)/entry.o
+$(P121_PAIR)/entry.o: kernel/diagnostics/ap_probe.S $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AIR71_SINGLE -DSRVROS_AIR71_CYCLES -DSRVROS_AIR72_PEER -c $< -o $@
+$(P121_PAIR)/fixture.o: private WAKE_FLAGS := -DPRO121_CPU_FIXTURE
+$(P121_PAIR)/fixture.o $(P121_PAIR)/cpu.o: kernel/diagnostics/pro121_cpu.c kernel/diagnostics/pro121_cpu_wake.inc kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_AP_PROBE -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR $(WAKE_FLAGS) -mno-sse -mno-sse2 -c $< -o $@
+$(P121_PAIR)/native.o: kernel/diagnostics/pro121_efi_native.c kernel/diagnostics/pro121_cpu.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DPRO121_CPU_PARK -DPRO121_CPU_WAKE -DPRO121_CPU_CYCLES -DPRO121_CPU_PAIR -Wframe-larger-than=2048 -c $< -o $@
+$(P121_PAIR)/native.elf: $(P121_PAIR_BASE) $(P121_PAIR)/native.o $(P121_PAIR)/cpu.o $(P121_EFI)/port.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_native_start $(filter %.o,$^) -o $@
+$(P121_PAIR)/vm.elf: $(P121_PAIR_BASE) $(P121_CPU)/vm.o $(P121_PAIR)/fixture.o kernel/linker.ld
+	$(LD) $(LDFLAGS) --entry=pro121_efi_vm_start $(filter %.o,$^) -o $@
+-include $(P121_PAIR)/native.d $(P121_PAIR)/cpu.d $(P121_PAIR)/fixture.d
+.PHONY: vm-pro121-cpu-pair
+vm-pro121-cpu-pair: $(P121_PAIR)/vm.elf $(LIMINE_DIR)/BOOTX64.EFI
+	ZIG="$(ZIG)" bash tools/pro121_efi_vm.sh --cpu-pair

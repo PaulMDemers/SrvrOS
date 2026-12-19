@@ -93,3 +93,33 @@ def _replay(session, logs, release, synthetic, profile, validate):
     if status != 'consistent':
         return dict(status=status)
     return dict(status=status, **validate(first, synthetic))
+
+
+def check_pair(rows, synthetic):
+    if len(rows) != 67 or rows[-2] != (
+            'pro121-cpu-wake-pair: id=1 armed=32 done=32 waits=32 early=0'):
+        raise ValueError('incomplete sibling handshakes')
+    result = check_cycles(rows[:33] + rows[-1:], synthetic)
+    ticks, core = [], []
+    for seq, line in enumerate(rows[33:65], 1):
+        match = re.fullmatch(rf'pro121-cpu-wake-peer: seq={seq} tsc=([0-9]+) c3=([0-9]+)', line)
+        if not match:
+            raise ValueError('wrong sibling sequence')
+        tsc, c3 = map(int, match.groups())
+        bsp = int(rows[seq].split(' tsc=')[1].split()[0])
+        if synthetic:
+            if tsc or c3:
+                raise ValueError('unexpected sibling VM counters')
+        elif not bsp <= tsc <= 54000000 or c3 > tsc:
+            raise ValueError('invalid sibling counter bracket')
+        ticks.append(tsc)
+        core.append(c3)
+    # These overlap the CPU0 readings. Never sum the two threads.
+    result.update(sibling_waits=32,
+                  sibling_c3_percent=None if synthetic else round(100*sum(core)/sum(ticks), 5),
+                  sibling_c3_nonzero=None if synthetic else sum(c > 0 for c in core))
+    return result
+
+
+def replay_pair(session, logs, release, *, synthetic=False):
+    return _replay(session, logs, release, synthetic, 'pair32', check_pair)

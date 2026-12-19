@@ -5589,3 +5589,33 @@ Compare with a720aa54a3290923 on the same branch and pins. Add a
 separate Pro diagnostic build and replay profile. APIC 1 requests C3
 alongside CPU0, APIC 2 retains the backup and APIC 3 stays halted.
 No changes to production scheduling, USB timing, GPU, VT-d, SSD or Wi-Fi.
+
+Use `make test-pro121-cpu-wake`, then
+`make build/pro121-cpu-pair/native.elf build/pro121-cpu/PROBOOT.EFI`
+and `make vm-pro121-cpu-pair`. Only the paired image accepts
+`srvros.pro121-cpu-wake=pair32` in place of the cycles32 option.
+It keeps the 16 ms dry proof, 9–11 ms private timer acceptance and
+14.5–18 ms backup completion bounds. Each round arms APIC 2 first,
+then APIC 1 on its own command line. CPU0 requests C3 after APIC 1
+reports armed. Release APIC 1 after observing the wake source, before
+draining the IRQ. Require its completion and resume acknowledgement
+before reusing the slot. Abort sends STOP even on pre-entry failure.
+
+Replay all three snapshots with `pro121_cpu_wake.replay_pair`. Compare
+CPU0's weighted core 0 C3 percentage against the previous zero result.
+APIC 1 brackets a longer interval including the mailbox exchange.
+Both threads sample the same core counter. Report both independently.
+A timer pass alone does not establish C3 residency. The VM polls with
+zero counter fields and the replay reports unavailable percentages.
+APIC 2 stays active during these waits, so package savings are untested.
+
+Eight host tests passed. The previous cycles32 session replayed and
+was rejected as paired evidence. Retained four VM refusals. Two
+stopped during setup after eight and zero paired waits respectively.
+The first guest was stopped during firmware return after log capture.
+Two observed late completions of 18,301 and 19,236 µs. All restored
+the timer. The same image passed Q35 polling in session
+`00066300c29c9491-00` with the desktop minimized, KVM threads 0–3
+pinned to 2,0,3,1 and the virtual ESP first in firmware boot order.
+All 32 paired waits, timer restoration, AP parking, USB replay, default
+return and missing EFI and USB controls passed. Native pending.

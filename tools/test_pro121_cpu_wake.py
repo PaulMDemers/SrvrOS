@@ -51,3 +51,25 @@ class Cycles(unittest.TestCase):
                          ('27000000', '0'), ('24300000', '27000001'), ('restored=1', 'restored=0')]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 check_cycles([r.replace(old, new) for r in rows], False)
+
+    def test_sibling(self):
+        from pro121_cpu_wake import check_pair
+        rows = ['pro121-cpu-wake-row: cmd=33 elapsed=0 pending=0 fired=0 finish=16000 irq=1 tsc=0 c3=0']
+        rows.extend(f'pro121-cpu-wake-row: cmd={i} elapsed=10000 pending=1 fired=0 '
+                    f'finish=16000 irq={i-32} tsc=27000000 c3=24300000' for i in range(34, 66))
+        rows.extend(f'pro121-cpu-wake-peer: seq={i} tsc=27100000 c3=24300000' for i in range(1, 33))
+        rows.extend(['pro121-cpu-wake-pair: id=1 armed=32 done=32 waits=32 early=0',
+                     'pro121-cpu-wake: synthetic=0 period=62500 restored=1 pass=1'])
+        result = check_pair(rows, False)
+        self.assertEqual(result['c3_percent'], 90)
+        self.assertAlmostEqual(result['sibling_c3_percent'], 100*243/271, places=5)
+        self.assertEqual(result['sibling_c3_nonzero'], 32)
+        for old, new in [('seq=32', 'seq=31'), ('27100000', '26999999'),
+                         ('27100000', '54000001'), ('24300000', '28000000'),
+                         ('id=1', 'id=2'), ('early=0', 'early=1'), ('waits=32', 'waits=31'),
+                         ('armed=32', 'armed=31'), ('done=32', 'done=31')]:
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                check_pair([r.replace(old, new) for r in rows], False)
+        for bad in [rows[:33]+rows[34:], rows[:33]+rows[-1:], rows+rows[-2:]]:
+            with self.assertRaises(ValueError):
+                check_pair(bad, False)

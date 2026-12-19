@@ -36,6 +36,41 @@ struct wake_sample {
 };
 static struct wake_sample samples[33];
 static unsigned recorded;
+#ifdef PRO121_CPU_PAIR
+static struct { uint64_t tsc,c3; } sibling[33];
+
+static bool sibling_arm(unsigned seq,uint64_t start) {
+    struct slot *p=&slots[1];
+    if(get(&p->apic)!=1 || get(&p->state)!=1 || get(&p->fault) || get(&p->early) ||
+       get(&p->ack)!=(seq==1?32:511+seq) || get(&p->done)!=seq-1 ||
+       get(&p->armed)!=seq-1 || get(&p->deep_count)!=seq-1 ||
+       (!admission.vm && get(&p->c3_cap)!=1))return false;
+    put(&p->command,256+seq);
+    return guarded_signal(p,seq,start,false) && get(&p->done)==seq-1;
+}
+
+static bool sibling_finish(unsigned seq,uint64_t start) {
+    struct slot *p=&slots[1];
+    if(!guarded_signal(p,seq,start,true))return false;
+    for(unsigned i=0;i<1000000;i++) {
+        if(timer_monotonic_us()-start>20000 || get(&p->fault) ||
+           get(&p->state)!=1 || get(&p->early))return false;
+        uint64_t ack=get(&p->ack);
+        if(ack==512+seq) {
+            uint64_t t=get(&p->tsc_delta),c=get(&p->c3_delta);
+            sibling[seq].tsc=t;
+            sibling[seq].c3=c;
+            return get(&p->deep_count)==seq && get(&p->armed)==seq &&
+                   (admission.vm ? (!t && !c) :
+                    (get(&p->config_before)==0x408 && get(&p->config_after)==0x408 &&
+                     t>=samples[seq].tsc && t<=54000000 && c<=t));
+        }
+        if(ack!=(seq==1?32:511+seq))return false;
+        __asm__ volatile("pause");
+    }
+    return false;
+}
+#endif
 #define LAST_WAKE 65
 #else
 #define LAST_WAKE 35
@@ -60,6 +95,10 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
     if(!guarded_signal(s,cmd,start,false) || get(&s->done)!=prior)return false;
     uint64_t elapsed=0,pending=0,fired=0;
     if(!dry) {
+#ifdef PRO121_CPU_PAIR
+        unsigned seq=cmd-33;
+        if(!sibling_arm(seq,start))return false;
+#endif
         uint64_t begin=timer_monotonic_us();
         if(!jt_arm() || timer_monotonic_us()-start>1500)return false;
 #ifdef PRO121_CPU_FIXTURE
@@ -85,12 +124,20 @@ static bool wake_round(struct slot *s,unsigned cmd,uint64_t cycles,uint64_t us) 
         row->tsc=air_mwait_tsc()-t;
 #endif
         elapsed=timer_monotonic_us()-begin;
+#ifdef PRO121_CPU_PAIR
+        /* Never wait for an IRQ drain or watchdog completion to release AP1. */
+        bool waiting=get(&slots[1].done)==seq-1;
+        put(&slots[1].command,512+seq);
+#endif
         if(store && fired && !pending) {
             /* The independent timer still has to arrive and drain. */
             for(unsigned i=0;i<1000000 && !(JR(0x270)&JT_MASK);i++)
                 if(timer_monotonic_us()-begin>12000)break;
         }
         if(!(JR(0x270)&JT_MASK) || !jt_drain())return false;
+#ifdef PRO121_CPU_PAIR
+        if(!waiting || !sibling_finish(seq,start))return false;
+#endif
     }
     if(!guarded_signal(s,cmd,start,true))return false;
     uint64_t guard=timer_monotonic_us()-start;
@@ -117,9 +164,12 @@ static bool wake_run(void) {
 #ifdef PRO121_CPU_FIXTURE
     admission.vm=true;
 #endif
-    /* Keep only the guard running. The caller repeats STOP and verifies
+    /* The caller repeats STOP and verifies
      * all terminal slots on every exit, including a partial retirement. */
     for(unsigned id=1;id<=3;id+=2) {
+#ifdef PRO121_CPU_PAIR
+        if(id==1)continue;
+#endif
         struct slot *peer=&slots[id];
         put(&peer->command,AP_PROBE_STOP);
         if(!wait_value(peer,true,2,&retire[id],NULL,false) ||
@@ -139,6 +189,10 @@ static bool wake_run(void) {
        (!admission.vm && (cycles<us*2600 || cycles>us*2800)))return false;
     bool ok=jt_prove() && joint_irqs==1;
     for(unsigned cmd=33;ok && cmd<=LAST_WAKE;cmd++)ok=wake_round(s,cmd,cycles,us);
+#ifdef PRO121_CPU_PAIR
+    /* Covers pre-entry refusal after MONITOR and incomplete handshakes. */
+    put(&slots[1].command,AP_PROBE_STOP);
+#endif
     timer_clean=jt_restore();
 #ifdef PRO121_CPU_CYCLES
     for(unsigned i=0;i<recorded;i++) {
@@ -147,6 +201,14 @@ static bool wake_run(void) {
             (uint64_t)i+33,r->elapsed,r->pending,r->fired,r->finish,r->irq,r->tsc,r->c3);
     }
     ok=ok && recorded==33 && joint_irqs==33;
+#ifdef PRO121_CPU_PAIR
+    for(unsigned seq=1;seq<recorded;seq++)
+        console_printf("pro121-cpu-wake-peer: seq=%u tsc=%u c3=%u\n",
+                       (uint64_t)seq,sibling[seq].tsc,sibling[seq].c3);
+    console_printf("pro121-cpu-wake-pair: id=%u armed=%u done=%u waits=%u early=%u\n",
+        get(&slots[1].apic),get(&slots[1].armed),get(&slots[1].done),
+        get(&slots[1].deep_count),get(&slots[1].early));
+#endif
 #endif
     if(!ok)console_printf("pro121-step: failed armed=%u done=%u early=%u delivered=%u pending=%u\n",
         get(&s->armed),get(&s->done),get(&s->early),joint_irqs,(uint64_t)JR(0x270));

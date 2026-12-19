@@ -90,6 +90,12 @@ void pro121_cpu_run(bool correlated) {
         prepare(&PRO_SLOT(i),false,0);
 #ifdef PRO121_PEER_C3
         PRO_SLOT(i).c3_mode=PEER_MODE;
+#elif defined(PRO121_CPU_PAIR)
+#ifdef PRO121_CPU_FIXTURE
+        if(i==1)slots[i].c3_mode=2;
+#else
+        if(i==1)slots[i].c3_mode=1;
+#endif
 #endif
         info[i]->extra_argument=(uintptr_t)&PRO_SLOT(i);
     }
