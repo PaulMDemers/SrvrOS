@@ -4507,3 +4507,32 @@ timings include VM effects. The threshold applies at a completed chunk.
 Compare native tick gaps, surface work and yield cost with the
 framebuffer-only release `5ef884921f07f82d` before drawing conclusions
 about interrupt jitter. No production or hardware policy changes.
+
+### Native surface service comparison (18 December 2026)
+
+Release `318317db796dab22`, session `session-000662f32ebadf95-00`,
+compared with `5ef884921f07f82d`. All three receipts verified, the
+one-shot entry cleared and the recovery image verified. The first
+frame again deferred behind a 512-byte USB read and completed all 267
+checkpoints. There were no dropped service windows.
+
+The Help surface readback used 108 checkpoints and seven yields. The
+longest interval between service boundaries was 262.15 us, down from
+1923.64 us uninterrupted. The trial took 1887.51 us including 58.13 us
+in yields. One yield spanning a tick and eight thread switches accounted
+for 55.40 us. The complete yield duration includes other threads' work.
+
+| Metric | Framebuffer only | Framebuffer and surface copy |
+| --- | ---: | ---: |
+| Maximum tick entry gap (us) | 11689.05 | 11010.75 |
+| Mean IRQ0 service (us) | 3.30 | 3.11 |
+| Median of 16 owned framebuffer copies (us) | 4556.59 | 4649.82 |
+| Framebuffer yield share | 0.177% | 0.175% |
+
+The tick gap ending at the surface-copy checkpoint was about 10228 us.
+The three longest gaps ended just after storage_bulk_transfer yielded.
+SYS_MOUSE_SCAN was the last completed syscall in those intervals. These
+observations do not identify the cause or measure interrupt delivery
+latency. Compare ownership and interrupt masking across those transfers
+read-only before considering any policy change. This is a single boot
+per configuration. No production scheduling or device changes.
