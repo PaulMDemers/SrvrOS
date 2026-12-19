@@ -160,6 +160,13 @@ class RoutesTest(unittest.TestCase):
         self.assertEqual(parse(good)["baseline"]["nodes"][4]["selected"], 23)
         for i in (32, 33, 34, 35, 37, 39):
             self.assertFalse(parse(logs[i-20])["restored"])
+        # Air7,1 firmware describes 0x11 as disconnected before OS pin overrides.
+        native = parse(logs[40-20])
+        self.assertEqual(native["baseline"]["nodes"][0x11-2]["config"], 0x400000f0)
+        self.assertEqual(native["baseline"]["nodes"][0x12-2]["config"], 0x90100110)
+        self.assertTrue(native["stable"])
+        self.assertEqual(native["sets"], 0)
+        self.assertFalse(native["restored"])
         for i in (36, 38):
             with self.assertRaises(ValueError):
                 parse(logs[i-20])

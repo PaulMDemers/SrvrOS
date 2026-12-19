@@ -17,7 +17,10 @@ static unsigned mock_route(unsigned n,unsigned op){
     case 0xf0200:return n==6?0x191715:n==7?0x1a1816:2;
     case 0xf0100:return 1;
     case 0xf000c:return 0x54;
-    case 0xf1c00:return 0x90170010;
+    case 0xf1c00:
+        if(mode==40 && n==17)return 0x400000f0;
+        if(mode==40 && n==18)return 0x90100110;
+        return 0x90170010;
     case 0xf0700:return (mode==32 && maps>=5) || (mode==33 && tag_writes==2)?64:0;
     case 0xf0800:return n==17?tag:0;
     case 0xf0900:return mode==34?0x80000000u:0;

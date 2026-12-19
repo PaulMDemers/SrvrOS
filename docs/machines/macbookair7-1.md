@@ -5709,3 +5709,28 @@ The model exercised successful readback, drift before and after,
 presence, active tag refusal, an ignored SET, unexpected SET reply,
 lost response and failed rollback. The collector rejected conflicting
 logs and incorrect counts. 504 focused tests passed. Native test pending.
+
+### Air7,1 route inventory return — native pin mismatch
+
+Release `3d2e75db08b2fde6`, session `session-000662f3f4618c37-00`.
+All 32 waits and 90 power GETs completed. All 35 widget records and
+the controller and GPIO wake rows matched across three passes and
+both logs. Ten route batches retired with 675 commands, zero SETs.
+Collector and archive replay correctly left restoration unverified.
+
+The v13 fixed-connection guard used the running Linux pin configuration.
+At native handoff 0x11 instead reports 0x400000f0 (disconnected),
+control 0, source 02, sense 0 and unsolicited control 0. The fixed
+speaker output is 0x12 (0x90100110), control 0x40, source 03. Its
+widget caps 0x400501 lack unsolicited support. Ubuntu hwC0D0
+init_pin_configs independently matches both firmware defaults.
+Do not redirect the tag test to the speaker. Model this exact inactive
+0x11 configuration separately before considering a new native test.
+
+All unsolicited controls, GPIO wake and unsolicited masks, WAKEEN,
+PME enable and INTCTL were off. STATESTS and RIRBSTS remained 1.
+No live event delivery, tag restoration or D3hot was established.
+PCH command and VCS1 restored, timers and APs returned, package C3
+remained zero. Exit verified, 352 prior files intact, USB clean,
+Ubuntu default and recovery verified, one-shot cleared. All 504
+focused tests passed including the native zero-SET regression.
