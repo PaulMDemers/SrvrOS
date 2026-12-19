@@ -6345,3 +6345,13 @@ and guarded restoration. No runtime audio or DMA restart is qualified.
 Exit verified and both archives replayed. All 331 prior workspace
 files unchanged, USB clean, Ubuntu default and recovery verified,
 one-time request cleared.
+
+### Air7,1 coordinated D3hot comparison scope
+
+Base 4fe688940, main inspected at 95159fd9b. Separate v18 diagnostic.
+Retain the first 32 waits, graphics rollback and timer handback.
+Keep the three peers in their dedicated command loops for three
+additional C7s requests under a separately proved LAPIC and RTC lease.
+Compare package C2/C3 within the D0, D3hot and restored D0 windows
+of one v17 controller cycle. Require peer retirement and timer and
+codec handback before starting devices. No Home changes.
