@@ -1853,3 +1853,26 @@ the installed payload and recovery verified. Only the new report and
 workspace metadata changed on USB. No offline USB check ran on return.
 The release's archived `browse-return/series.json` compares both passes.
 Boot 3 remains pending.
+
+### SSD shutdown reliability, boot 3 of 3 (2026-12-19)
+
+Release `dbd095fdc0e9f9e8` from `b8547371b` **failed** shutdown readiness.
+The series ended with two passes and one failure. The desktop exited
+after 61.47 seconds. A separate check of the recorded paths, sizes and
+SHA-256 values against the launch reference matched all eleven files
+(13,563,356 bytes). The internal mount was released with zero ATA writes.
+
+The first poll was `read-ready` with PxIS 0x400021, TFD 0x50 and SSTS
+0x630. The first sample after clearing ST, 33 microseconds later, showed
+PxIS 0x400000, TFD 0x80 and SSTS 0x133. All 63,906 post-ST polls
+saw busy through the 500 ms deadline. The final port snapshot still
+showed busy with both engines stopped, CI and SACT zero and SERR
+unchanged at 0x50000. The trace bounds the transition to the interval
+around clearing ST. Its cause remains unresolved. Preserve the deadline
+and rejection checks while investigating the link transition.
+
+The new Ubuntu boot ID, cleared one-shot, Ubuntu EFI, installed payload
+and recovery verified. Only workspace metadata and the new report changed
+on the SanDisk. No offline USB check ran on return. The release's
+`browse-return` archive contains the failed receipt, shutdown samples,
+verifier rejection and comparison of the two prior passes.
