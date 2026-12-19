@@ -6697,3 +6697,25 @@ quiesce this link and restore it with the well still powered.
 Separately verify recovery of affected display state. A quiet
 status snapshot alone cannot qualify power removal. Keep watching
 the marker through C and report any flicker or blanking.
+
+### Air7,1 powered display audio qualification return
+
+Release 4fc1467c9174892a at 0249497be. Sessions
+session-000663012b7c6c0d-00 and session-0006630136dee5ba-00.
+Ubuntu started between runs. The operator selected the repeat
+manually and confirmed marker visibility until C. The two sessions
+share the last available EFI trace. Each boot and exit log pair
+independently verified the control, transfer, restoration and all
+seven checkpoints. Both archived replays matched. All 349 previous
+files were intact, USB check clean, used ticket cleared, Ubuntu
+default and recovery verified.
+
+Both runs completed 32 waits, package C2 99.4237% and 99.4238%,
+package C3 zero. The well remained powered. Across 16 display audio
+passes, command 6, PM 0, GCTL 1, STATESTS 1 and ICIS 2 held steady.
+WAKEEN, GSTS, INTSTS, SSYNC, CORBSTS, RIRBSTS and all three stream
+status bytes were zero. No events acknowledged. Next identify the
+retained immediate command and response without clearing status,
+then qualify event handling and link recovery with power held.
+Physical shutdown, restoration after power loss and its effect on
+package residency remain untested.
