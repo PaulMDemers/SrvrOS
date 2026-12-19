@@ -12,6 +12,37 @@ class IsolationTests(unittest.TestCase):
         cls.proofs = v.obligations(cls.policies)
         cls.good = {phase: (7, i, 'ok') for i, phase in enumerate(v.PHASES, 1)}
 
+    def test_control_domain(self):
+        image = v.build_images('wifi-control')['wifi-control']
+        with self.assertRaises(ValueError):
+            v.walk(image)  # Ordinary fenced replay must reject this image.
+        with self.assertRaises(ValueError):
+            v.decode(self.image, wifi_control=True)
+        with self.assertRaises(ValueError):
+            v.decode(image, ssd_pages={0x3100000: 3}, wifi_control=True)
+        leaves, _ = v.decode(image, wifi_control=True)
+        peers, _ = v.decode(self.image)
+        self.assertEqual({k: a for k, a in leaves.items() if k[0] != 0x300}, peers)
+        self.assertEqual(len(leaves), len(peers)+4)
+        for i, access in enumerate((1, 2, 1, 2)):
+            address = 0x3200000+i*v.PAGE
+            self.assertEqual(leaves[0x300, address], access)
+            # Missing, wrong direction, bidirectional and adjacent page.
+            encoded = struct.pack('<Q', address | access)
+            self.assertEqual(image.count(encoded), 1)
+            for wrong in (0, address | (access^3), address | 3, (address+v.PAGE) | access):
+                bad = image.replace(encoded, struct.pack('<Q', wrong))
+                with self.assertRaises(ValueError):
+                    v.decode(bad, wifi_control=True)
+            for index in range(len(v.PageLease.sequence)):
+                lease = v.PageLease(leaves, 0x300, address, 7)
+                for event in lease.sequence[:index]:
+                    self.assertTrue(lease.advance(event, 0x300, address, 7, access))
+                event = lease.sequence[index]
+                self.assertFalse(lease.advance(event, 0x300, address, 8, access))
+                self.assertFalse(lease.advance(event, 0x300, address, 7, access))
+                self.assertTrue(lease.pinned)
+
     def test_inventory(self):
         p = self.policies
         self.assertEqual(len(p), 25)

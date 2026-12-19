@@ -91,7 +91,7 @@ def exercise_pages(image):
     return dict(leases=len(tables), rejected_early_reuse=len(tables)*(len(PageLease.sequence)-1))
 
 
-def decode(image, *, ssd_pages=None):
+def decode(image, *, ssd_pages=None, wifi_control=False):
     """Audit every reachable entry, including absent context slots and sparse holes."""
     require(0 < len(image) <= 64 * PAGE and len(image) % PAGE == 0, 'bad arena size')
     visited = set()
@@ -120,6 +120,11 @@ def decode(image, *, ssd_pages=None):
 
     domains = {rid: domain for rid, domain, _, _ in POOLS.values()}
     expected = dict(allocations())
+    if wifi_control:
+        require(ssd_pages is None, 'separate synthetic profiles only')
+        domains[0x300] = 3
+        for i, access in enumerate((1, 2, 1, 2)):
+            expected[0x300, 0x3200000+i*PAGE] = access
     if ssd_pages is not None:
         require(bool(ssd_pages), 'empty SSD context')
         domains[0x400] = 3

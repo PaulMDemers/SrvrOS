@@ -777,3 +777,27 @@ Host validation used the six existing Zig early seed tests, including
 dirty memory, duplicate transfer, sibling release, CPU and SMI changes
 and GGTT alias checks. These exercise the Air protocol only. No Pro
 callback, firmware image or boot path has been installed.
+
+### Control buffer confinement rehearsal · 2026-12-19
+
+The host-only `wifi-control` fixture exercises the shared peer table
+encoder with four invented, dedicated 4 KiB pages for requester 03:00.0.
+Submission and input permit device reads only. Completion and reply
+permit device writes only. The separate domain leaves the USB and
+audio mappings unchanged. There is no SSD context in this experiment.
+The normal decoder still rejects any Wi-Fi context. The candidate is
+never installed or used by a device.
+
+`PYTHONPATH=tools python3 -m unittest test_pro121_vtd` walks the whole
+image. It rejects omitted, widened, reversed and redirected leaves,
+mixed profiles and stale generations at every simulated lifetime step.
+A mapping covers the entire page. The two writable pages hold a 64 × 24
+byte completion queue and a four-byte reply. The remaining 6,652 bytes
+must stay private and guarded through withdrawal, invalidation and drain.
+A guard can detect corruption after the fact and cannot enforce byte
+bounds. These permissions are a proposed minimum, not firmware acceptance.
+
+Keep bus mastering disabled. This rehearsal cannot supply the missing
+continuous SSD handoff, validated prior transfer drain or an independent
+recovery path for the shared unit. The Air equivalent-root transition
+starts with translation already active. The Pro starts with it off.
