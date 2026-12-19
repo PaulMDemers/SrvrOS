@@ -11,6 +11,27 @@ class ConnectedPower(unittest.TestCase):
         self.assertTrue(verify_s3_inventory(log)["context"])
         row = ("s3-rehearsal: low=0x1000 private=0x2100000 kernel=0x800000 "
                "bytes=478 readback=1 retired=1 facs_same=1 sleep=0\n")
+        base = log.replace("0x0000000000000001", "0x0").replace("ec_enable=1", "ec_enable=0") + row
+        report = ("air72-events-start: route=1 pic=0xffff low=0x10000 high=0x0 control=0x0 fixed=0x0 "
+                  "gpe0=0x40 gpe1=0x0 ec=0x0\n"
+                  "air72-events-active: entered=1 control=0x1 fixed=0x100 gpe0=0x40 gpe1=0x0 read=1 "
+                  "open=1 ac=1 ewlo=0 toggle=1 stable=1 phase=0 error=0\n"
+                  "air72-events-final: exited=1 control=0x0 fixed=0x0 gpe0=0x40 gpe1=0x0 repair=1 "
+                  "route=1 facs_same=1 restored=1\n"
+                  "air72-events: tables=1 pass=1 sleep=0\n")
+        self.assertTrue(verify_s3_inventory(base + report, event_check=True)["events"]["fixed_repaired"])
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(base + report, rehearsal=True)
+        for bad in (base, base + report*2, report + base, log + row + report, base + report + "air72-aml: refused"):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, event_check=True)
+        for old, new in (("low=0x10000", "low=0x14000"), ("pic=0xffff", "pic=0xfdff"),
+                         ("control=0x1", "control=0x0"), ("fixed=0x100", "fixed=0x0"),
+                         ("gpe0=0x40", "gpe0=0x41"), ("ec=0x0", "ec=0x1"), ("open=1", "open=0"),
+                         ("toggle=1", "toggle=0"), ("stable=1", "stable=0"), ("error=0", "error=1"),
+                         ("restored=1", "restored=0"), ("pass=1", "pass=0"), ("sleep=0", "sleep=1")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(base + report.replace(old, new, 1), event_check=True)
         recorded = verify_s3_inventory(log + row, rehearsal=True)
         self.assertTrue(recorded["retired"])
         self.assertEqual(recorded["private_root"], 0x2100000)

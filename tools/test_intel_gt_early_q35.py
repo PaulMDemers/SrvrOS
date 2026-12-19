@@ -94,6 +94,7 @@ def verify_saved(root, expected, desktop, battery=False):
         if expected == AIR72_PREFLIGHT:
             assert b"Checking sleep resources" in start
             assert b"air72-s3:" not in start and final.count(b"air72-s3:") == 1
+            assert b"air72-events" not in final
             assert b"s3-rehearsal:" not in final and b"s3-private:" not in final
             assert b"air72-s3-memory:" not in final and b"air72-s3-events:" not in final
             assert b"air-bcm4360-result:" not in final and b"Attaching the driver" not in final

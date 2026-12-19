@@ -3877,20 +3877,23 @@ void kmain(void) {
         workspace_boot(cmdline);
         const struct initramfs_file *survey=initramfs_find("/Air72-S3.readonly");
         const struct initramfs_file *trial=initramfs_find("/Air72-S3.rehearse");
-        if((survey || trial) && bcm_ordinary && !bcm_power) {
+        const struct initramfs_file *events=initramfs_find("/Air72-S3.events");
+        if((survey || trial || events) && bcm_ordinary && !bcm_power) {
             console_set_framebuffer_muted(false);
             console_clear();
             console_write("SrvrOS   |   Checking sleep resources. Keep AC and USB attached.\n");
             console_sync();
             bool logging=timer_running && workspace_active() && workspace_log_start_cal5_capture() &&
                 workspace_log_quiesce(5000);
-            const struct initramfs_file *marker=survey ? survey : trial;
-            if(logging && !(survey && trial) && marker->size==1 && marker->data[0]=='1') {
-                console_write(trial ? "Testing a temporary wake page. No sleep request.\n" :
+            const struct initramfs_file *marker=survey ? survey : trial ? trial : events;
+            if(logging && (!!survey + !!trial + !!events)==1 && marker->size==1 && marker->data[0]=='1') {
+                console_write(events ? "Checking ACPI mode and lid wake routing. Keep lid open. No sleep request.\n" :
+                    trial ? "Testing a temporary wake page. No sleep request.\n" :
                     "Reading firmware tables and wake resources. No sleep request.\n");
                 console_sync();
                 __asm__ volatile("cli" ::: "memory");
-                s3_air72_preflight(memmap_request.response, trial!=NULL);
+                s3_air72_preflight(memmap_request.response,
+                    events ? AIR72_EVENTS : trial ? AIR72_REHEARSE : AIR72_INVENTORY);
                 __asm__ volatile("sti" ::: "memory");
                 console_write("Saving the report.\n");
                 console_sync();

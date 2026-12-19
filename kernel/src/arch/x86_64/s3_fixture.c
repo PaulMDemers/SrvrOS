@@ -13,6 +13,7 @@
 #include <srvros/smc.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
+#include "air72_events.h"
 #include "io.h"
 #include "ioapic.h"
 #include "lapic.h"
@@ -411,7 +412,7 @@ static const struct acpi_table_info *air72_single_table(uint32_t signature) {
 
 static bool s3_rehearse(uint64_t facs, uint64_t candidate);
 
-void s3_air72_preflight(const struct limine_memmap_response *map, bool rehearse) {
+void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
     if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
         console_write("air72-s3: refused=board sleep=0\n");
         return;
@@ -464,8 +465,19 @@ void s3_air72_preflight(const struct limine_memmap_response *map, bool rehearse)
         (uint64_t)pm1, (uint64_t)(lid_status & 1), (uint64_t)(lid_enable & 1), (uint64_t)((ec_enable >> 6) & 1));
     bool ready = clear && low && cpu && sole && root && root <= UINT32_MAX;
     console_printf("air72-s3: inventory=1 context=%u sleep=0\n", (uint64_t)ready);
-    if (rehearse && (!ready || (pm1 & (1u << 13)) || !s3_rehearse(facs, low)))
+    if (check == AIR72_INVENTORY) return;
+    if (!ready || (pm1 & (1u << 13)) || !s3_rehearse(facs, low)) {
         console_write("air72-s3: refused=rehearsal sleep=0\n");
+        return;
+    }
+    if (check == AIR72_EVENTS) {
+        if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
+            !s3_root_admitted(root, false) || !timer_reference_ready()) {
+            console_write("air72-events: refused=initial sleep=0\n");
+            return;
+        }
+        air72_event_check(data);
+    }
 }
 
 static uint64_t s3_read_pat(void) {
