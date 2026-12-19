@@ -5696,3 +5696,11 @@ The boot ID changed, next_entry cleared and recovery hashes matched.
 Both SSD engines remained running at both samples, translation was off,
 Wi-Fi was fenced and EFI issued no grants. A simultaneous all-core
 wait and package power measurements remain untested.
+
+### Simultaneous C3 trial scope
+
+On the CPU parking branch, combine the verified three-peer mailbox,
+private timer and IRQ8 helpers in a separate Pro image. Measure core
+C3 and package C2/C3/C6/C7 during four aligned waits. Rehearse loss
+of the primary timer only in Q35. Keep standard scheduling, USB timing,
+GPU and VT-d blocks, SSD operation, Wi-Fi fencing and pins unchanged.
