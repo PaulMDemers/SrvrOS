@@ -119,6 +119,15 @@ static void wake_test112(void) {
         "srvros.vtd-window=pro112-read-only srvros.pro112-rehearse=once";
 #endif
     assert(pro112_wake_recipe(cmd));
+#ifdef SRVROS_PRO112_INTERACTIVE
+    char *mode=strstr(cmd,"interactive=once");
+    assert(mode);
+    memcpy(mode+12,"home",4);
+    assert(pro112_wake_recipe(cmd));
+    mode[15]='x';
+    assert(!pro112_wake_recipe(cmd));
+    mode[15]='e';
+#endif
     *strstr(cmd,"read-only")='x';
     assert(!pro112_wake_recipe(cmd));
     struct limine_memmap_entry e={.base=OP_NVS112,.length=OP_SIZE112,.type=LIMINE_MEMMAP_ACPI_NVS};

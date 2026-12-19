@@ -4143,6 +4143,34 @@ void kmain(void) {
     const bool air61_preinit=false;
 #endif
 #ifdef SRVROS_PRO112_LIVE
+#ifdef SRVROS_PRO112_INTERACTIVE
+    /* The reaper owns another address space. Keep the Home client inside
+     * the existing pre-init lifetime and log only after display teardown. */
+    bool home112=pro112_wake_recipe(cmdline) &&
+        cmdline_has_token(cmdline,"srvros.pro112-interactive=home");
+    if (home112) {
+        if (timer_running && !workspace_active()) {
+            workspace_boot(cmdline);
+            if (workspace_active()) home112_hold=workspace_mount_hold_acquire();
+        }
+        if (!home112_hold) {
+            console_write("pro112-home: refused before display entry\n");
+        } else {
+            console_write("pro112-home: v=1 mounted=1 held=1\n");
+            live112_run();
+            if (!vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) ||
+                !display_present_handoff_idle() || !display_access_allowed() ||
+                !workspace_mount_hold_valid(home112_hold) || !workspace_sync() ||
+                !workspace_mount_hold_release(home112_hold)) {
+                console_write("Home retirement or USB sync failed. Photograph screen and power off.\n");
+                console_sync();
+                halt_forever();
+            }
+            home112_hold=0;
+            console_write("pro112-home-end: v=1 idle=1 synced=1 released=1\n");
+        }
+    } else
+#endif
     if (timer_running && pro112_wake_recipe(cmdline)) live112_run();
 #elif defined(SRVROS_PRO112_PRESENT)
     if (timer_running && pro112_wake_recipe(cmdline)) present112_run();
@@ -4259,7 +4287,10 @@ void kmain(void) {
         console_printf("sync-timing: enabled=%s capacity=8\n",sync_timing_enable()?"yes":"NO");
     }
     if(startup_journal_requested)startup_checkpoint(3,(init_ready?4u:0u)|(timer_running?8u:0u));
-    workspace_boot(cmdline);
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (!home112)
+#endif
+        workspace_boot(cmdline);
     if(timer_running && !automatic_probe && !automatic_wifi && !usb_radio_capture &&
        !automatic_storage_only && !automatic_storage_wait &&
        !cmdline_has_token(cmdline,"srvros.usb-hotplug=off"))xhci_hotplug_start();

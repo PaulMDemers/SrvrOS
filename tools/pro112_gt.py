@@ -49,7 +49,7 @@ def observations(boot, final, catalog):
 def verify(folder):
     boot, final = [(folder/name).read_text() for name in ('boot.log', 'exit.log')]
     cmd, = [line for line in boot.splitlines() if line.startswith('cmdline: ')]
-    dual = cmd.endswith((' srvros.pro112-dual=once', ' srvros.pro112-motion=once', ' srvros.pro112-startup=once', ' srvros.pro112-immediate=once', ' srvros.pro112-composite=once', ' srvros.pro112-present=once', ' srvros.pro112-live=once', ' srvros.pro112-forced=once', ' srvros.pro112-apps=once', ' srvros.pro112-interactive=once'))
+    dual = cmd.endswith((' srvros.pro112-dual=once', ' srvros.pro112-motion=once', ' srvros.pro112-startup=once', ' srvros.pro112-immediate=once', ' srvros.pro112-composite=once', ' srvros.pro112-present=once', ' srvros.pro112-live=once', ' srvros.pro112-forced=once', ' srvros.pro112-apps=once', ' srvros.pro112-interactive=once', ' srvros.pro112-interactive=home'))
     rehearsal = dual or cmd.endswith((' srvros.pro112-rehearse=once', ' srvros.pro112-flip=once'))
     pair = dual or cmd.endswith(' srvros.pro112-pair=once')
     sample = pro112_sample.verify(folder, qualification=not (rehearsal or pair), automatic_gt=True)

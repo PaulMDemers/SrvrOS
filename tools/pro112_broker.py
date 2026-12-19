@@ -5,6 +5,31 @@ from pathlib import Path
 import re
 
 
+def verify_home(text, *, missing=False, vm=True):
+    """The pre-init lease must live entirely inside one workspace hold."""
+    refused = "pro112-home: refused before display entry"
+    begin = "pro112-home: v=1 mounted=1 held=1"
+    launch = "pro112-home-apps: v=1 scale=2 workspace=1"
+    end = "pro112-home-end: v=1 idle=1 synced=1 released=1"
+    if missing:
+        if (not vm or text.splitlines().count(refused) != 1 or
+                "retina-trial: workspace unavailable; desktop skipped" not in text or
+                any(key in text for key in (begin, launch, end, "workspace: ready", "deskd: ready",
+                                             "deskd: gfx-present begin", "pro112-live-input:", "pro112-tree:"))):
+            raise ValueError("Missing Home must refuse before display entry")
+        return dict(vm=True, home=False, refused=True)
+    if refused in text or any(text.splitlines().count(key) != 1 for key in (begin, launch, end)):
+        raise ValueError("Missing or duplicate Home receipt")
+    markers = ["workspace: ready at /work/srvros-work", begin, launch, "deskd: gfx-present begin"]
+    if vm:
+        markers.append("file-result role=text op=2 status=0")
+    markers.extend(["pro112-desktop:", "pro112-tree:", "workspace: flushed", end, "init: started"])
+    positions = [text.index(marker) for marker in markers]
+    if positions != sorted(positions) or "workspace: unmounted" in text[:text.index(end)]:
+        raise ValueError("Home lifetime order")
+    return dict(verify(text, vm=vm, interactive=True), home=True, synced=True)
+
+
 def verify_forced(text, vm):
     """Require involuntary owner cleanup before init or any other desktop."""
     lines = text.splitlines()

@@ -3882,8 +3882,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
     def test_pro112_series_and_sample_are_separate(self):
-        for profile, token in (("interactive", "read-only"), ("apps", "read-only"), ("forced", "read-only"), ("live", "read-only"), ("present", "read-only"), ("broker", None), ("composite", "read-only"), ("immediate", "read-only"), ("startup", "read-only"), ("motion", "read-only"), ("dual", "read-only"), ("pair", "read-only"), ("flip", "read-only"), ("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
-            image = "pro112-" + profile + "/srvros.elf"
+        for profile, token in (("home", "read-only"), ("interactive", "read-only"), ("apps", "read-only"), ("forced", "read-only"), ("live", "read-only"), ("present", "read-only"), ("broker", None), ("composite", "read-only"), ("immediate", "read-only"), ("startup", "read-only"), ("motion", "read-only"), ("dual", "read-only"), ("pair", "read-only"), ("flip", "read-only"), ("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
+            image = "pro112-" + ("interactive" if profile=="home" else profile) + "/srvros.elf"
             for name in ("limine-binary/BOOTX64.EFI", image, "initramfs.tar"):
                 path = self.root / "build" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -3898,10 +3898,10 @@ class InstallTests(unittest.TestCase):
                 release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
             folder = self.stage / release
             self.assertEqual((folder / "srvros.elf").read_text(), image)
-            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{profile if profile in ('interactive', 'apps', 'forced', 'live', 'present', 'broker', 'composite', 'immediate', 'startup', 'motion', 'dual', 'pair', 'flip', 'rehearse', 'park', 'wake', 'sample') else 'series'}-desktop-0e535900")
+            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{'interactive-home' if profile=='home' else profile if profile in ('interactive', 'apps', 'forced', 'live', 'present', 'broker', 'composite', 'immediate', 'startup', 'motion', 'dual', 'pair', 'flip', 'rehearse', 'park', 'wake', 'sample') else 'series'}-desktop-0e535900")
             args = (folder / "limine.conf").read_text().split()
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-interactive=")],
-                             ["srvros.pro112-interactive=once"] if profile == "interactive" else [])
+                             ["srvros.pro112-interactive=home"] if profile=="home" else ["srvros.pro112-interactive=once"] if profile == "interactive" else [])
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-apps=")],
                              ["srvros.pro112-apps=once"] if profile == "apps" else [])
             self.assertEqual([a for a in args if a.startswith("srvros.pro112-forced=")],

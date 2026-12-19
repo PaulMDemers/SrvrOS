@@ -3086,11 +3086,15 @@ int main(int argc,char **argv) {
     /* A single-use, pinned broker is already supervising this RAM desktop.
      * A profile picker would consume the only presentation lease. */
     int interactive=(info.flags&GFX_FLAG_PRO112_DESKTOP)!=0;
+    int retina_home=interactive && argc==2 && !strcmp(argv[1],"--home-apps");
     if(interactive) {
-        if(!ordinary_desktop || argc!=2 || strcmp(argv[1],"--apps") || session_child ||
+        if((!retina_home && (!ordinary_desktop || argc!=2 || strcmp(argv[1],"--apps"))) || session_child ||
            account_home || profile_home || choose_profile || !(info.flags&GFX_FLAG_FENCED_PRESENT) ||
            info.width!=2880 || info.height!=1800 || scale!=2) return 1;
-        desk_log("pro112-ordinary: v=1 apps=1 scale=2 ram=1\n");
+        if(retina_home) {
+            if(access(DESK_WORKSPACE_HOME,W_OK))return 1;
+            desk_log("pro112-home-apps: v=1 scale=2 workspace=1\n");
+        } else desk_log("pro112-ordinary: v=1 apps=1 scale=2 ram=1\n");
     }
     if(ordinary_desktop && !interactive && !profile_home && !account_home) {
         struct desktop_profile_request request={.root="/fat/home",.remember_path="/fat/home/.desktop-profile",.scale=scale,.force=choose_profile,.create_stop=profile_transfer_stop};

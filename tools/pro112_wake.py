@@ -254,7 +254,8 @@ def verify(folder, *, held_exit=False):
     queued = cmd.endswith(" srvros.pro112-present=once")
     live = cmd.endswith(" srvros.pro112-live=once")
     forced = cmd.endswith(" srvros.pro112-forced=once")
-    interactive = cmd.endswith(" srvros.pro112-interactive=once")
+    home = cmd.endswith(" srvros.pro112-interactive=home")
+    interactive = home or cmd.endswith(" srvros.pro112-interactive=once")
     apps = cmd.endswith(" srvros.pro112-apps=once")
     require(not held_exit or apps, "held exit requires applications profile")
     immediate = interactive or apps or forced or live or queued or composite or cmd.endswith(" srvros.pro112-immediate=once")
@@ -270,6 +271,10 @@ def verify(folder, *, held_exit=False):
         if startup:
             option = 'pro112-interactive' if interactive else 'pro112-apps' if apps else 'pro112-forced' if forced else 'pro112-live' if live else 'pro112-present' if queued else 'pro112-composite' if composite else 'pro112-immediate' if immediate else 'pro112-startup'
         recipe = RECIPE.replace('pro112-no-read', 'pro112-read-only').replace('pro112-wake', option)
+    if home:
+        recipe = recipe.replace('pro112-interactive=once','pro112-interactive=home')
+        from pro112_broker import verify_home
+        require(verify_home(boot,vm=False)==verify_home(final,vm=False), 'Home snapshots differ')
     require(re.fullmatch(recipe, cmd) and final.splitlines().count('retina-trial: boot options='+cmd) == 1,
             'wake recipe')
     flags = dict(park=park, rehearse=rehearse, flip=flip, dual=dual)

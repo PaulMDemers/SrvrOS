@@ -812,7 +812,8 @@ def main():
                     return
                 apps_trial = "-pro112-apps-" in manifest["config_version"]
                 interactive = "-pro112-interactive-" in manifest["config_version"]
-                if interactive or apps_trial or manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-"):
+                pro112_home = "-pro112-interactive-home-" in manifest["config_version"]
+                if (interactive or apps_trial or manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-")) and not (pro112_home and args.retina_missing_workspace):
                     marker = "pro112-desktop-ready:" if interactive else "pro112-apps-ready:" if apps_trial else "air61-drag-ready:"
                     startup = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
@@ -842,11 +843,18 @@ def main():
                                 qmp_command(qmp, {"execute":"human-monitor-command",
                                                   "arguments":{"command-line":"sendkey "+key}})
                                 time.sleep(.3)
+                            if pro112_home:
+                                assert "pro112-home-apps: v=1" in startup
+                                for key in ("h","o","m","e","ctrl-s"):
+                                    desktop_key(key)
+                                wait_for(serial, lambda s: "picker ready mode=2" in s, process, 30)
+                                desktop_key("ret")
+                                wait_for(serial, lambda s: "file-result role=text op=2 status=0" in s, process, 30)
                             desktop_key("meta_l-spc")
                             for key in ("h","e","l","p","ret"):
                                 desktop_key(key)
                             wait_for(serial, lambda s: "deskhelp: page=" in s, process, 20)
-                            if "pro112-ordinary: v=1" in startup:
+                            if pro112_home or "pro112-ordinary: v=1" in startup:
                                 wait_for(serial, lambda s: "pro112-draw: app=help " in s, process, 20)
                                 desktop_key("pgdn")
                                 wait_for(serial, lambda s: "deskhelp: scroll=" in s, process, 20)
@@ -863,7 +871,10 @@ def main():
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "retina-trial: workspace unavailable; desktop skipped" in text
-                    if manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
+                    if pro112_home:
+                        from pro112_broker import verify_home
+                        verify_home(text,missing=True)
+                    elif manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
                         # One off-screen deskd must finish before workspace discovery.
                         # The normal desktop must still be skipped without the USB.
                         from pro112_broker import verify
@@ -2109,6 +2120,8 @@ def main():
                             stream.seek(2048*512);volume.write_bytes(stream.read(128*1024*1024))
                         check_clean_image(volume);stored=ExfatFixture(volume.read_bytes())
                         assert stored.read("srvros-work/" + filename)==payload.encode()
+                        if pro112_home:
+                            assert stored.read("srvros-work/Untitled.txt")==b"home"
                         if network_desktop: assert b"sent=4 received=4 lost=0" in stored.read("srvros-work/network-ping.txt")
                         if network_desktop:
                             assert stored.read('srvros-work/network-trial.txt')==b'started\ncompleted\n'

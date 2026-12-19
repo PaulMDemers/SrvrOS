@@ -16,6 +16,9 @@ static unsigned replay112,unique112;
 #endif
 #if defined(SRVROS_PRO112_PRESENT) || defined(SRVROS_PRO112_LIVE)
 static bool qualified112;
+#ifdef SRVROS_PRO112_INTERACTIVE
+static uint64_t home112_hold;
+#endif
 #endif
 #ifdef SRVROS_PRO112_LIVE
 #include "pro112_live.h"
@@ -213,7 +216,7 @@ static void broker112_run(void) {
         struct process_lifetime_status tree={0};
         broker112.exited=token && process_lifetime_run(token,"/fat/bin/deskd",
 #ifdef SRVROS_PRO112_INTERACTIVE
-            "--apps --scale=2",
+            home112_hold ? "--home-apps --scale=2" : "--apps --scale=2",
 #else
             "--pro112-apps --scale=2",
 #endif
@@ -366,7 +369,9 @@ static void live112_run(void) {
     console_printf("pro112-live-input: ready=%u\n",(uint64_t)input);
     if (!input || !qualified112) return;
 #ifdef SRVROS_PRO112_INTERACTIVE
-    console_write("RAM desktop. Drag Text. Open Help with Command-Space, scroll and resize. Return to console to restore and reboot. Power off if halted.\n");
+    if (home112_hold)
+        console_write("USB Home. Save a NEW note in Text, reopen it, then Return to console. Leave USB attached. Power off if halted.\n");
+    else console_write("RAM desktop. Drag Text. Open Help with Command-Space, scroll and resize. Return to console to restore and reboot. Power off if halted.\n");
 #elif defined(SRVROS_PRO112_APPS)
     console_write("Drag Help and Text. Automatic exit in about 60 seconds.\n");
 #elif defined(SRVROS_PRO112_FORCED)

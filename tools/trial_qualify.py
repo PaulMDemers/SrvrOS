@@ -35,6 +35,8 @@ def source_step(operation, source, stage, run, volume, qemu, release=None):
         manifest = boot.verify(stage / release, release)
         profile = next(("-pro112-"+name for name in ("series","sample","wake","park","rehearse","flip","pair","dual","motion","startup","immediate","composite","broker","present","live","forced","apps","interactive")
                         if os.environ.get("SRVROS_PRO112_"+name.upper()) == "1"), "")
+        if os.environ.get("SRVROS_PRO112_HOME") == "1":
+            profile = "-pro112-interactive-home"
         if any(os.environ.get("SRVROS_PRO112_"+key) == "1" for key in ("BIND", "GT", "OPREGION", "ROUTE")):
             profile = "-pro112-series"
         if manifest["config_version"] != f"ram-usb-v1-retina{profile}-desktop-{volume}":
@@ -114,7 +116,11 @@ def qualify(source, volume, parent, stage_parent, qemu):
                 if staged["manifest"].get("config_version","").startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
                     from pro112_broker import verify
                     serial = run / case / RESULT.with_name("hardware-grub-serial.log")
-                    result["broker"] = verify(serial.read_text(errors="replace"), vm=True, interactive="-pro112-interactive-" in staged["manifest"]["config_version"], apps="-pro112-apps-" in staged["manifest"]["config_version"], forced="-pro112-forced-" in staged["manifest"]["config_version"], live="-pro112-live-" in staged["manifest"]["config_version"], queued="-pro112-present-" in staged["manifest"]["config_version"])
+                    if "-pro112-interactive-home-" in staged["manifest"]["config_version"]:
+                        from pro112_broker import verify_home
+                        result["broker"] = verify_home(serial.read_text(errors="replace"), missing=case=="missing")
+                    else:
+                        result["broker"] = verify(serial.read_text(errors="replace"), vm=True, interactive="-pro112-interactive-" in staged["manifest"]["config_version"], apps="-pro112-apps-" in staged["manifest"]["config_version"], forced="-pro112-forced-" in staged["manifest"]["config_version"], live="-pro112-live-" in staged["manifest"]["config_version"], queued="-pro112-present-" in staged["manifest"]["config_version"])
                 receipt["cases"][case] = result
             except (OSError, ValueError, RuntimeError) as exc:
                 receipt["cases"][case] = {"status": "failed", "error": str(exc)}

@@ -39,6 +39,12 @@ static inline bool pro112_wake_recipe(const char *text) {
 #endif
     if (!text) return false;
     for (unsigned i=0;i<sizeof(pattern);i++) {
+#ifdef SRVROS_PRO112_INTERACTIVE
+        /* The alternate final value is exactly four bytes plus NUL.
+         * All preceding fields have already matched the private recipe. */
+        if (i==sizeof(pattern)-5 && text[i]=='h')
+            return text[i+1]=='o' && text[i+2]=='m' && text[i+3]=='e' && !text[i+4];
+#endif
         char c=text[i];
         if (pattern[i]=='#') {
             if (!(c>='0' && c<='9') && !(c>='a' && c<='f')) return false;
