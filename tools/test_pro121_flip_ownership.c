@@ -1,4 +1,4 @@
-/* Host-only negative admission test. No framebuffer, hardware callbacks or
+/* Host-only reservation and negative admission tests. No framebuffer, hardware callbacks or
  * writable mapping. These objects live in an isolated test process. */
 #include <assert.h>
 #include <stdio.h>
@@ -8,7 +8,7 @@
 
 #define ENDPOINT 0xc0000000ull,0xb0000000ull,0x10000000ull,8704ull*4096
 enum { FIRST=8704, RING=16111, SLOT=4160, IMAGE=4000, ALIGN=64 };
-static const uint64_t placeholder[SLOT]; /* Geometry only. No live PTEs. */
+static const uint64_t placeholder[SLOT+1]; /* Geometry only. No live PTEs. */
 
 static void admission(unsigned first,const struct display_access_token *display)
 {
@@ -18,31 +18,44 @@ static void admission(unsigned first,const struct display_access_token *display)
         .mmio=0xc0000000,.aperture=0xb0000000,.aperture_bytes=0x10000000,
         .fence_end=FIRST*4096,.source_epoch=1,.first=first,.original=placeholder
     };
-    /* A smaller input reaches the assurance check. It omits required
-     * translations, so never use it to open or split a Pro transfer. */
-    m.pages=SCANOUT_TRANSFER_PAGES;
-    assert(m.pages==4096 && m.pages<IMAGE+BDW_FETCH_TAIL);
+    _Static_assert(SCANOUT_TRANSFER_PAGES==SLOT,"one complete Pro slot");
+    m.pages=SLOT;
     assert(scanout_transfer_admission(&m)==TRANSFER_ASSURANCE);
     for(unsigned bit=1;bit<=HANDOFF_CACHE;bit<<=1) {
         m.assurances=HANDOFF_ALL ^ bit;
         assert(scanout_transfer_admission(&m)==TRANSFER_ASSURANCE);
     }
     m.assurances=HANDOFF_ALL;
-    m.obligations=1;
-    assert(scanout_transfer_admission(&m)==TRANSFER_ASSURANCE);
+    for(unsigned bit=0;bit<8;bit++) {
+        m.obligations=1u<<bit;
+        assert(scanout_transfer_admission(&m)==TRANSFER_ASSURANCE);
+    }
     m.obligations=0;
     assert(scanout_transfer_admission(&m)==TRANSFER_OK);
-    /* Even the strongest synthetic declaration cannot fit the Pro. */
-    static struct scanout_transfer transfer;
-    struct scanout_transfer_pool pool={0};
+    static struct scanout_transfer transfer,competitor;
+    static struct scanout_transfer_pool pool;
     struct scanout_transfer_token token={0};
-    const unsigned sizes[]={IMAGE+BDW_FETCH_TAIL,SLOT};
-    for(unsigned i=0;i<2;i++) {
-        m.pages=sizes[i];
-        assert(scanout_transfer_admission(&m)==TRANSFER_INPUT);
-        assert(!scanout_transfer_reserve(&transfer,&pool,display,&m,&token));
-        assert(!transfer.object && !transfer.pinned && !pool.epoch && !token.object);
+    m.pages=SLOT+1;
+    assert(scanout_transfer_admission(&m)==TRANSFER_INPUT);
+    assert(!scanout_transfer_reserve(&transfer,&pool,display,&m,&token));
+    assert(!token.object && !transfer.pinned);
+    m.pages=SLOT;
+    assert(scanout_transfer_reserve(&transfer,&pool,display,&m,&token));
+    struct scanout_interval other={0};
+    assert(!scanout_interval_claim(&other,ENDPOINT,(struct scanout_space_range){first+SLOT-1,1}));
+    /* Every aligned alternative overlaps this slot. Even with a valid
+     * display owner, no rival transfer may acquire any of them. */
+    struct scanout_transfer_token denied={0};
+    uint64_t epoch=pool.epoch;
+    for(unsigned i=FIRST;i+SLOT<=RING;i+=ALIGN) {
+        m.first=i;
+        assert(scanout_transfer_admission(&m)==TRANSFER_OK);
+        assert(!scanout_transfer_reserve(&competitor,&pool,display,&m,&denied));
+        assert(!denied.object && !competitor.pinned && pool.epoch==epoch);
     }
+    assert(scanout_interval_held(&transfer.interval,ENDPOINT,(struct scanout_space_range){first,SLOT}));
+    assert(scanout_transfer_close(&transfer,&token));
+    assert(!scanout_transfer_close(&transfer,&token) && !transfer.pinned);
 }
 
 int main(void)
@@ -94,6 +107,6 @@ int main(void)
     assert(!display_access_enter() && !display_access_acquire(3,&display));
     assert(scanout_interval_held(&ring,ENDPOINT,firmware));
     assert(intel_bdw_bcs_port_sealed());
-    printf("Pro single-flip ownership PASS slots=%u conflicts=%u capacity=%u required=%u reserved=%u hardware_grants=0\n",
+    printf("Pro single-flip ownership PASS slots=%u transfer_conflicts=%u capacity=%u required=%u reserved=%u hardware_grants=0\n",
            count,count*count,SCANOUT_TRANSFER_PAGES,IMAGE+BDW_FETCH_TAIL,SLOT);
 }

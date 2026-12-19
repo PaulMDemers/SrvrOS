@@ -5789,7 +5789,7 @@ build/tests/pro121-post-exit$(HOST_EXE): tools/test_pro121_post_exit.c kernel/di
 test-core: test-pro121-single-lease
 test-pro121-single-lease: build/tests/pro121-single-lease$(HOST_EXE)
 	$(PYTHON) tools/pro121_single_lease.py $<
-build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
+build/tests/pro121-single-lease$(HOST_EXE): tools/test_pro121_single_lease.c kernel/src/scanout_transfer.c kernel/src/display_access.c kernel/src/scanout_space.c kernel/diagnostics/intel_bdw_bcs_port.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -UNDEBUG -Wall -Wextra -Werror -Ikernel/include $(filter %.c,$^) -o $@
 

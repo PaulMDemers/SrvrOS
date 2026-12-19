@@ -102,6 +102,7 @@ bool display_access_acquire(uint64_t owner,struct display_access_token *t) {
  *t=(struct display_access_token){1,owner};model.held=true;return true;
 }
 bool display_access_held(const struct display_access_token *t) {return t && model.held && t->owner==stolen.exclusion.owner && t->epoch==stolen.exclusion.epoch && !fault(HELD);}
+bool display_access_pinned(const struct display_access_token *t) {return display_access_held(t) && model.pinned;}
 bool display_access_release(const struct display_access_token *t,bool clean) {assert(t==&stolen.exclusion && clean && !model.mapped && !model.pinned && !model.guard_live);if(fault(RELEASE))return false;model.held=false;return true;}
 bool display_access_pin(const struct display_access_token *t) {
  assert(t && t->epoch==stolen.exclusion.epoch && t->owner==stolen.exclusion.owner && model.held);

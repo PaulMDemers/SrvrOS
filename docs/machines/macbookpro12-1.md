@@ -5764,3 +5764,23 @@ probe limit, host transfer and Pro lease tests and documentation. Run
 the 4,160-page spare through one software transfer with synthetic
 provider checks. Preserve all native ownership, submission, mapping
 and DMA restrictions. No hardware trial.
+
+The transfer now captures 4,160 original entries in one 16.25 MiB slot.
+This adds 512 bytes of snapshot storage per transfer. The native
+stolen-memory observation remains limited to 4,096 pages. The host
+reservation test rejected 4,161 pages, each missing assurance and each
+open obligation. All 51 aligned starts fit individually. All 2,601
+overlapping transfer pairs refused the competing reservation, including
+when the requester already held the display token.
+
+The RAM lease used the shared transfer open, check and close operations.
+The clean run posted the spare and then the inherited surface, retired
+the spare reader and restored 4,000 pixel pages. All 160 non-image pages
+remained unchanged. The 47 failure cases retained exclusion, including
+a translation change at the last padding page during final validation.
+Separate runs revoked the provider generation at each of 400 checkpoints.
+Two deliberate transient writes escaped polling when the provider
+silently restored both bytes and rights. This proves software exclusion
+under the simulated provider contract only. The Pro still lacks a
+hardware provider that excludes firmware and DMA for the entire lease.
+No native flip, mapping change, GPU retirement or VT-d activation.
