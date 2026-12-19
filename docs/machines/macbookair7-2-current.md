@@ -75,6 +75,29 @@ radio teardown, and processor retirement. Ordinary Home and the Air7,1
 profiles remain independent. Check both Q35 loader paths and verify
 that simulated counters cannot be accepted as physical measurements.
 
+### Sustained secondary C3 and boot processor scope
+
+Release `5f0524bdfa0798aa` from `0ae9850b4`, session
+`session-000662f04a3c5ebd-00`, completed the four connected windows
+with one saved join, zero drops or lease losses, a timed Home exit,
+clean display and radio teardown, and verified Ubuntu recovery. All
+three secondary processors retired without faults. The slowest mailbox
+exchange took 20 us and E2 remained `0x408`. Second-core C3 reached
+99.98% in the middle windows. Boot-core C3 and deeper and package
+C2/C3 stayed at zero. With 100.34 and 100.12 polls/s respectively,
+mean package power was 6,181 mW in C1 and 6,114 mW in C3. The 67 mW
+difference is smaller than the variation within each pair. Packet counts
+were 17 and 6. This AC measurement does not establish battery savings.
+
+Continue #667 on `981944a06` with the same pins. Isolate the boot
+processor in a private Home image. Hold the peers in C3, prove timer
+wake with a secondary processor store as backup, then compare the
+existing HLT loop with interruptible C3 using the same Wi-Fi cadence.
+Scope covers the idle worker only, AP diagnostic, connected windows,
+staging, verification and host tests. Leave runnable selection, timer
+programming, ordinary Home and Air7,1 unchanged. Check failure fallback,
+both loader paths and native wake, residency and retirement receipts.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
