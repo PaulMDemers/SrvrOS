@@ -204,12 +204,35 @@ titles, shadows and overlays retain their normal composition. On Ubuntu
 the 1366×768 host fixture with three overlapping windows reduced median
 1× paint time from 13.4 ms to 2.8 ms and pixel writes from 57,620,730
 to 12,109,468 over 15 moves. Full-buffer comparison passed at both
-densities and with mixed densities. Native pacing remains to be measured.
+densities and with mixed densities.
 
-Keep release `3260e961cc1f17b4` as recovery. In the private v6 image,
-use one Settings window and the same motion before Connect, after
-Connect and after reconnect. Wait for scanning to finish first. Compare
-the range totals and retain all handback checks from the combined trial.
+Private v6 release `954a506cf566a6d1` at `e3ebc5d02` retains
+`3260e961cc1f17b4` as recovery. Session `session-000663034e39d4b9-00`
+passed teardown but failed the connected comparison. The second drag
+started while joining and the third was disconnected. Keep the physical
+click suppression warning. For a repeat, wait at least 15 seconds after
+each Connect and verify Connected before dragging.
+
+The repeat `session-0006630371ceeea8-00` passed with stable Wi-Fi
+flags throughout each sustained Settings drag. Exclude the separate
+250 ms movement (11 intervals) from the sustained comparison.
+These are movement intervals, including time without input.
+
+| Wi-Fi state | Movement Hz | Over 25 ms | Mean draw | Maximum interval |
+| --- | ---: | ---: | ---: | ---: |
+| Before Connect | 59.12 | 5/408 | 1.28 ms | 42.46 ms |
+| Connected | 58.35 | 11/458 | 1.35 ms | 68.21 ms |
+| Reconnected | 59.84 | 1/390 | 1.31 ms | 33.57 ms |
+
+All 19 slow intervals were retained across four ranges. At sequence
+1559 near the end of the first connected drag, five GUI waits with
+zero events accounted for 47.275 ms before polling. Drawing took
+1.076 ms and upload took 1.468 ms. The trace cannot establish continuous
+finger motion at that point. Both connections obtained addresses and
+retired cleanly. All 2,357 latches were on time, all 2,112 mappings
+were restored and input reported zero errors or overflows. No consistent
+connected penalty appeared in this sample. Sustained network traffic
+remains untested.
 
 ## Automated drag regression
 
