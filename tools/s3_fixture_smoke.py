@@ -196,6 +196,7 @@ def main():
         assert b"s3-fixture: rtc_pnot_sequence=1" in report
         assert b"s3-fixture: aml_reopened=1" in report
         assert b"q35-s3-usb: mounted=1" in report
+        assert b"q35-s3-usb: revoked=1 reopened=1" in report
         (logs / "q35-s3-final.txt").write_bytes(report)
         check_alarm_reset(args.qemu, work / "reset-qmp.sock")
     receipt = {"result": "PASS", "kernel_sha256": digest, "firmware": str(args.ovmf),

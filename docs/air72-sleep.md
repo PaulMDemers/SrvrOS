@@ -120,10 +120,54 @@ mutation cases. Check the native exit log with
 cannot establish rollback. The verifier requires both earlier checks
 and all three register snapshots in order.
 
+Release `e65f2ee69276e999` passed on the reference Air. The PIC mask was
+`0xffff` and the I/O APIC entry was `0x10000` with zero high word.
+GPE enable bytes 0 through 7 were clear. Bytes 8 through 15 packed
+little-endian were `0x0004004000000000`. The controller reported
+an open lid, AC present and EWLO clear. The power button enable
+survived ACPI exit and SrvrOS restored its original clear state.
+These observations constrain the next check.
+
+## Reversible lid arming while awake
+
+Stage with `--air72-s3-arm`. Keep the lid open, charger and workspace
+attached. The boot saves a durable startup report, stops periodic saves,
+flushes and unmounts the workspace and checks that USB writes are
+revoked. It retains the physical device and xHCI owner. There is no
+user input, radio startup, AML execution or sleep request.
+
+The Air repeats the earlier checks and requires the observed rollback
+profile. The captured LID0._PSW only changes bit 0 of EC byte `0x68`
+when ECOK is set. See the [device wake methods](https://uefi.org/specs/ACPI/6.6/07_Power_and_Performance_Mgmt.html)
+and [EC byte protocol](https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html).
+This isolated check exercises the underlying hardware with the EC
+transport. It leaves the S3 preparation methods for a later stage.
+
+Each cycle requires an open lid, AC power and the same clear EWLO
+baseline. The test sets only EWLO, checks the full byte, briefly
+enables GPE `0x70` and verifies both are set with SCI delivery masked.
+Cleanup restores the GPE and clears EWLO using a fresh read to preserve
+neighboring flags. A dropped clear permits one retry only on a matching
+armed value and fails the test even if recovered. A desynchronized
+transport stops issuing commands. Such a run cannot establish rollback.
+Never count an incomplete cycle as arming evidence.
+
+The same mount generation and USB device must remain parked throughout.
+Reopen discards cached block data, verifies a unique volume, parent and
+marker, and grants write access before saving the exit log. A replacement
+drive with a copied serial cannot resume this session. A failed reopen
+leaves the test stopped for a photograph. Check the exit log using
+`python3 tools/air72_power.py --s3-arm EXIT_LOG`. Require both cycles,
+unchanged event routing and the complete unmount and reopen sequence.
+Use `make test-workspace test-air72-events test-air72-power-report`.
+Both exact-stage Q35 boots must check the USB lifetime while refusing
+the Air hardware path. The separate S3 VM checks the same USB lifetime
+after guest wake.
+
 ## Remaining sleep work
 
-Before any real Air S3 request, verify the awake mode check on hardware,
-EC wake arming, bounded firmware preparation and wake handling, interrupt
-restoration, a clean USB workspace boundary and device quiescence and
-resume for xHCI, HDA, Broadwell and BCM4360. Keep this independent of the
+Before any real Air S3 request, verify lid arming and workspace reopening
+on hardware, bounded firmware preparation and wake handling, interrupt
+restoration, and device quiescence and resume for xHCI, HDA, Broadwell
+and BCM4360. Keep this independent of the
 Pro8,1 firmware implementation and of the ordinary connected idle path.
