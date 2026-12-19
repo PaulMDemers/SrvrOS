@@ -141,7 +141,8 @@ static void console_write(const char *s){
 #ifdef SRVROS_AIR71_TRANSFER
 #include <srvros/intel_hda_owner.h>
 static uint32_t hda_page[1024];
-#define HDA_VA ((uintptr_t)hda_page)
+static volatile uintptr_t hda_address=(uintptr_t)hda_page;
+#define HDA_VA hda_address
 static bool trial_mapping_fault,hda_live;
 static unsigned captures;
 struct hda_adapter {
@@ -160,6 +161,18 @@ static bool hda_guard(void *ctx){return ctx && held && !mapped && mode!=32;}
 static bool hda_basic(void *ctx){return hda_guard(ctx) && hda_live;}
 static bool hda_map(void *ctx){
     assert(!hda_live && hda_guard(ctx));captures++;
+    memset(hda_page,0,sizeof hda_page);
+    hda_page[0]=0x3001;
+    hda_page[2]=1;
+    hda_page[0x60/4]=0xf0002;
+    hda_page[0x64/4]=mode==39?UINT32_MAX:0x100000;
+    hda_page[0x68/4]=mode==37?3:mode==38?0:2;
+    if(mode==40)hda_page[0x4c/4]=2;
+    if(mode==41)hda_page[0x5c/4]=2;
+    if(mode==42)hda_page[0x70/4]=1;
+    for(unsigned i=0;i<3;i++)hda_page[32+i*8]=0x40000;
+    if(mode==43)hda_page[48]|=2;
+    if(mode==44 && captures==3)hda_page[0x60/4]=0xf0000;
     hda_page[3]=(mode==33 && captures==3)?1:0x10000;
     hda_page[9]=mode==34?UINT32_MAX:0;
     return ((struct hda_adapter *)ctx)->mapped=hda_live=true;
@@ -170,6 +183,8 @@ static bool hda_unmap(void *ctx){
 }
 static bool hda_read(void *ctx,unsigned off,unsigned width,uint32_t *out){
     assert(hda_basic(ctx) && intel_hda_read_allowed(off,width));
+    if(mode==45 && off==8)hda_page[0x64/4]^=1;
+    if(mode==46 && off==0xdc)hda_page[0x68/4]=0;
     if(mode==36 && off==8)hda_page[3]^=1;
     *out=!off?0x3001:off==8?1:off>=0x80 && off%32==2?4:0;
     return true;
@@ -216,7 +231,7 @@ int main(void){
     result.mmio_base=0xc0000000;
     for(unsigned i=0;i<4;i++)result.sample[1].well_after[i]=i?0x40000000:0xc0000000;
 #ifdef SRVROS_AIR71_TRANSFER
-    for(mode=0;mode<=36;mode=mode?mode+1:22){
+    for(mode=0;mode<=46;mode=mode?mode+1:22){
         bool pass=true;captures=maps=reports=grants=clears=marker_next=painted=0;
         bool safe=air71_display_power(&pass);
         if(mode==35){
@@ -227,9 +242,9 @@ int main(void){
         }
         assert(safe && !mapped && !held && !hda_live);
         assert(pass==(mode==0));
-        assert(grants==((!mode || mode==30)?2u:(mode==24 || mode==26 || mode==27 || mode==29 || mode==33)?1u:0u));
+        assert(grants==((!mode || mode==30)?2u:(mode==24 || mode==26 || mode==27 || mode==29 || mode==33 || mode==44)?1u:0u));
         if(pass){
-            assert(maps==48 && reports==20 && captures==4 && clears==1 && marker_next==6 && painted==6);
+            assert(maps==48 && reports==24 && captures==4 && clears==1 && marker_next==6 && painted==6);
             assert(air71_marker(6) && !air71_marker(6));
         }
     }

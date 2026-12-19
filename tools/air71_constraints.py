@@ -201,3 +201,39 @@ def gate_audio_result(data):
     sample["stream_status"] = list(samples[0][8:])
     return dict(status=sample, snapshots=4, passes=8, command=6, gctl=1, power_down_tested=False,
                 blockers=["bus mastering enabled", "link out of reset", "recovery unverified"])
+
+
+def display_reply_result(data):
+    """Inspect controller latches. Equality cannot prove who submitted a verb."""
+    gate = gate_audio_result(data)
+    if gate["status"] != dict({"global": 0}, wake=0, state=1, irq=0, sync=0, corb=0, rirb=0,
+                               icis=2, stream_status=[0, 0, 0]):
+        raise ValueError("Unexpected display link or immediate status")
+
+    def rows(name):
+        return [s for s in data[name].decode(errors="replace").splitlines()
+                if s.startswith(("air71-gate-hda:", "air71-display-reply:"))]
+
+    log = rows("boot.log")
+    if log != rows("exit.log") or len(log) != 8:
+        raise ValueError("Incomplete or conflicting display reply evidence")
+    samples = []
+    for n in range(4):
+        if not log[2*n].startswith(f"air71-gate-hda: n={n} "):
+            raise ValueError("Misplaced display reply")
+        values = numbers(rf"air71-display-reply: n={n} command=(\d+) response=(\d+) "
+                         r"sizes=(\d+),(\d+) threshold=(\d+) reads=4 ack=0 reset=0", log[2*n+1])
+        if max(values[2:4]) >= 255 or values[4] >= 65535:
+            raise ValueError("Invalid display link context")
+        samples.append(values)
+    if len(set(samples)) != 1:
+        raise ValueError("Display reply or ring configuration changed")
+    command, response, corb, rirb, threshold = samples[0]
+    # Compare only exact root queries against this unit's Ubuntu HDMI codec.
+    reference = {0x000f0000: ("vendor_id", 0x80862808), 0x000f0002: ("revision_id", 0x100000)}
+    query, expected = reference.get(command, (None, None))
+    return dict(command=command, response=response, codec=command >> 28, node=(command >> 20) & 255,
+                verb12=(command >> 8) & 4095, payload8=command & 255, root_query=query,
+                matches_reference=expected == response, attribution="unknown", pairs=16,
+                corb_size=corb, rirb_size=rirb, threshold=threshold, reset_tested=False,
+                recovery_verified=False, power_down_tested=False)

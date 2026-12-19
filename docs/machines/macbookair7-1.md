@@ -6719,3 +6719,34 @@ retained immediate command and response without clearing status,
 then qualify event handling and link recovery with power held.
 Physical shutdown, restoration after power loss and its effect on
 package residency remain untested.
+
+### Air7,1 retained display audio transaction and link recovery baseline
+
+Use the powered v19 comparison on this unit only. The Ubuntu codec
+listing identifies the HDMI endpoint at address 0 as 0x80862808,
+revision 0x100000. These are independent comparison values. The
+analog codec at 00:1b.0 has different IDs and a separate reset path.
+
+At each of the four display audio snapshots, inspect IC and IR
+twice per census pass after checking the three streams, disabled
+rings, position DMA, interrupts, WAKEEN 0, STATESTS 1 and ICIS 2.
+Revalidate the read-only mapping, idle status and immediate status
+around the pair. Record ring size selections and interrupt count
+for the restoration comparison. Require all 16 pairs to match in
+both logs. Preserve unknown transactions verbatim. A matching root
+GET_PARAMETER does not establish the identity of the caller.
+
+Keep the well on. Use the existing in-guest A/B/C checklist and
+32 coordinated waits. No display HDA acknowledgement, command,
+reset, PCI write or power change in this new reader. Do not infer
+link recovery from the powered request handback.
+
+For a subsequent reset, first establish an exclusive display audio
+lease with bus mastering inhibited and a reproducible response.
+Verify codec settings and SDIN0 event handling under that lease.
+Preserve pending events if ownership or provenance is uncertain.
+Require an isolated reset profile, the same powered display checks,
+bounded reset and discovery waits, restoration of codec settings,
+reply, ring context and interrupt state, and a fresh idle census
+before returning PCI command ownership. Retain exclusion on
+uncertain recovery. Physical well removal remains out of scope.

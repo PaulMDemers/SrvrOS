@@ -142,6 +142,26 @@ class ConstraintTests(unittest.TestCase):
         from air71_constraints import transfer_result, marker_result
         paired = dict.fromkeys(("boot.log", "exit.log"), transfer)
         from air71_constraints import gate_audio_result
+        from air71_constraints import display_reply_result
+        reply = display_reply_result(paired)
+        self.assertEqual((reply["root_query"], reply["pairs"]), ("revision_id", 16))
+        self.assertTrue(reply["matches_reference"])
+        self.assertFalse(reply["reset_tested"] or reply["recovery_verified"])
+        for before, after in [(b"command=983042", b"command=0"),
+                              (b"response=1048576", b"response=1")]:
+            other = transfer.replace(before, after)
+            self.assertFalse(display_reply_result(dict.fromkeys(paired, other))["matches_reference"])
+            with self.assertRaises(ValueError):
+                display_reply_result(dict.fromkeys(paired, transfer.replace(before, after, 1)))
+        for bad in (transfer.replace(b"icis=2", b"icis=3"), transfer.replace(b"reads=4", b"reads=2"),
+                    transfer.replace(b"ack=0 reset=0", b"ack=1 reset=0"),
+                    transfer.replace(b"display-reply: n=1", b"display-reply: n=0"),
+                    transfer.replace(b"sizes=0,0", b"sizes=0,255"),
+                    transfer.replace(b"response=1048576", b"response=4294967295")):
+            with self.assertRaises(ValueError):
+                display_reply_result(dict.fromkeys(paired, bad))
+            with self.assertRaises(ValueError):
+                display_reply_result(dict(paired, **{"exit.log": bad}))
         gate = gate_audio_result(paired)
         self.assertEqual(gate["status"]["state"], 1)
         self.assertFalse(gate["power_down_tested"])

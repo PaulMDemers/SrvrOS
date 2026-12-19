@@ -117,12 +117,16 @@ static bool well_dependencies(struct adapter *a,bool *clean) {
 
 struct gate_status {
     uint32_t wake,state,global,irq,sync,corb,rirb,icis,sd[3];
+    uint32_t command,response,corbsize,rirbsize,threshold;
 };
 static bool gate_same(const struct gate_status *a,const struct gate_status *b) {
     return a->wake==b->wake && a->state==b->state && a->global==b->global &&
            a->irq==b->irq && a->sync==b->sync && a->corb==b->corb &&
            a->rirb==b->rirb && a->icis==b->icis && a->sd[0]==b->sd[0] &&
-           a->sd[1]==b->sd[1] && a->sd[2]==b->sd[2];
+           a->sd[1]==b->sd[1] && a->sd[2]==b->sd[2] &&
+           a->command==b->command && a->response==b->response &&
+           a->corbsize==b->corbsize && a->rirbsize==b->rirbsize &&
+           a->threshold==b->threshold;
 }
 #include "air71_well_audio.inc"
 static void gate_report(unsigned n,const struct gate_status *s) {
@@ -130,6 +134,9 @@ static void gate_report(unsigned n,const struct gate_status *s) {
         (uint64_t)n,(uint64_t)s->wake,(uint64_t)s->state,(uint64_t)s->global,(uint64_t)s->irq,
         (uint64_t)s->sync,(uint64_t)s->corb,(uint64_t)s->rirb,(uint64_t)s->icis,
         (uint64_t)s->sd[0],(uint64_t)s->sd[1],(uint64_t)s->sd[2]);
+    console_printf("air71-display-reply: n=%u command=%u response=%u sizes=%u,%u threshold=%u reads=4 ack=0 reset=0\n",
+        (uint64_t)n,(uint64_t)s->command,(uint64_t)s->response,(uint64_t)s->corbsize,
+        (uint64_t)s->rirbsize,(uint64_t)s->threshold);
 }
 static bool well_exercise(struct adapter *a,bool *passed,bool control) {
     struct x86_cache_snapshot cache;

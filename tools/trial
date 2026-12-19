@@ -952,6 +952,10 @@ def collect(run_dir, archive):
                             b"air71-gate-hda:" in data[name] for name in ("boot.log", "exit.log")):
                         from air71_constraints import gate_audio_result
                         report["air71_gate_audio"] = gate_audio_result(data)
+                    if "air71-display-reply:" in run.get("expected_receipts", []) or any(
+                            b"air71-display-reply:" in data[name] for name in ("boot.log", "exit.log")):
+                        from air71_constraints import display_reply_result
+                        report["air71_display_reply"] = display_reply_result(data)
                 elif any(b"air71-transfer:" in data[name] for name in ("boot.log", "exit.log")):
                     raise ValueError("Unexpected transfer in observer profile")
         except ValueError as exc:
