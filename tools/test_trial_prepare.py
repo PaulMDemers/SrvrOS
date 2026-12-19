@@ -124,6 +124,14 @@ class PrepareReturnTests(unittest.TestCase):
             self.prepare()
         self.assertFalse(self.run_root.exists())
 
+    def test_help_preempts_launcher(self):
+        text = (b"desktop-launch: app=8 pideskhelp: page=retina-trial\r\n"
+                b"deskhelp: starting\r\nd=13 exec_us=15512 async=yes\r\n")
+        self.assertTrue(prep.retina_help_opened(text.splitlines()))
+        for bad in (b"app=8", b"retina-trial", b"starting", b"d=13", b"async=yes"):
+            self.assertFalse(prep.retina_help_opened(text.replace(bad, b"other").splitlines()))
+        self.assertFalse(prep.retina_help_opened(text.splitlines()[:-1]))
+
     def test_wrong_case_or_manifest(self):
         path = self.root / "missing" / prep.RESULT
         vm = json.loads(path.read_bytes())

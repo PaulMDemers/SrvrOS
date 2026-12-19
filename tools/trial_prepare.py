@@ -37,6 +37,20 @@ def require(value, message):
         raise ValueError(message)
 
 
+def retina_help_opened(lines):
+    """Help may preempt the launcher while it writes its own serial record."""
+    marker = b"deskhelp: page=retina-trial"
+    for i, line in enumerate(lines):
+        if line == marker:
+            return True
+        if (line.startswith(b"desktop-launch: ") and line.endswith(marker) and
+                i+2 < len(lines) and lines[i+1] == b"deskhelp: starting"):
+            launch = line[:-len(marker)] + lines[i+2]
+            if re.fullmatch(rb"desktop-launch: app=8 pid=[1-9][0-9]* exec_us=[0-9]+ async=yes", launch):
+                return True
+    return False
+
+
 def qualification(path):
     receipt = json.loads(path.read_bytes())
     require((receipt["format"], receipt["recipe"], receipt["status"]) ==
@@ -73,9 +87,8 @@ def qualification(path):
                 result["broker"] = verify(serial.read_text(errors="replace"), vm=True, interactive="-pro112-interactive-" in manifest["config_version"], apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
         require(result == receipt["cases"][case], f"Saved {case} VM result disagrees with qualification")
     serial = path.parent / "present/build/review/hardware-grub-serial.log"
-    with serial.open("rb") as stream:
-        require(any(line.rstrip(b"\r\n") == b"deskhelp: page=retina-trial" for line in stream),
-                "Workspace-present VM did not record the opening Retina Help topic")
+    require(retina_help_opened(serial.read_bytes().splitlines()),
+            "Workspace-present VM did not record the opening Retina Help topic")
     return receipt
 
 

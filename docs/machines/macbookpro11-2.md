@@ -30,6 +30,16 @@ previous attended firmware-display check remains available with explicit
 `--desktop-retina`. Keep its command separate from the Home selector.
 Do not substitute a sibling model's power, Wi-Fi or illumination profile.
 
+The promotion build at `60b33eb8c` pins Apps `eb854b480` (SrvrApps #40),
+UI `4c05fc09` and Ports `d1868d112`. Ordinary staging matched both exact-image
+VM cases for release `de680dc681e8e6a8`, including the missing-USB refusal.
+The kernel and loader match native release `ef36a46bd3d0d9e5` byte for byte.
+All 148 initramfs entries matched except for archive timestamps and header
+checksums. Both boot configurations differ only in the release ID. The
+new package has VM evidence. The hardware record belongs to the earlier
+release. The host verifier also checks complete interleaved launch records
+after a split serial line in the VM.
+
 ### December 15 native Retina boot
 
 After reinstalling Ubuntu, this unit booted clean main `a00f1e526` with
