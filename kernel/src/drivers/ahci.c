@@ -260,6 +260,16 @@ static uint32_t fis_status(const volatile uint32_t *fis, unsigned byte_offset) {
     return fis[byte_offset / sizeof(*fis)];
 }
 
+static void trace_owned_fis(struct ahci_port_state *s, const struct ahci_disk *disk) {
+    if (!disk || !disk->fis_phys || s->fb != disk->fis_phys) return;
+    const volatile uint32_t *fis = pmm_phys_to_virt(disk->fis_phys);
+    __asm__ volatile ("mfence" : : : "memory");
+    s->pio = fis_status(fis, 0x20);
+    s->d2h = fis_status(fis, 0x40);
+    s->sdb = fis_status(fis, 0x58);
+    s->fis_valid = true;
+}
+
 static void trace_port(struct ahci_port_trace *trace, enum ahci_trace_phase phase,
     volatile struct hba_port *port, uint8_t index, const struct ahci_disk *disk) {
     if (!trace) return;
@@ -271,13 +281,7 @@ static void trace_port(struct ahci_port_trace *trace, enum ahci_trace_phase phas
         .sact = port->sact, .clb = port->clb | ((uint64_t)port->clbu << 32),
         .fb = port->fb | ((uint64_t)port->fbu << 32),
     };
-    if (!disk || !disk->fis_phys || s->fb != disk->fis_phys) return;
-    const volatile uint32_t *fis = pmm_phys_to_virt(disk->fis_phys);
-    __asm__ volatile ("mfence" : : : "memory");
-    s->pio = fis_status(fis, 0x20);
-    s->d2h = fis_status(fis, 0x40);
-    s->sdb = fis_status(fis, 0x58);
-    s->fis_valid = true;
+    trace_owned_fis(s, disk);
 }
 
 static void enable_fis(struct ahci_disk *disk, struct ahci_port_trace *trace) {
@@ -1441,46 +1445,114 @@ static bool air62_idle_notification(const struct ahci_port_state *s) {
  * wake the link, issue a command or retry a failed transfer here. */
 #define AIR62_STOP_US 500000u
 #define AIR62_STOP_POLLS 250000u
-struct air62_shutdown {
-    uint64_t start, elapsed, polls;
-    uint32_t first_tfd, first_ssts, stopped_tfd, stopped_ssts;
+struct air62_sample {
+    struct ahci_port_state port;
+    uint64_t poll;
+    const char *phase, *decision;
+    uint32_t cap, global_is, pi, vs, ccc_ctl, ccc_pts, em_loc, em_ctl, cap2, bohc;
+    uint32_t ie, sntf, fbs;
 };
 
-static enum ahci_probe_result air62_wait_ready(volatile struct hba_port *p,
+struct air62_shutdown {
+    uint64_t start, elapsed, polls;
+    struct air62_sample before, stopped, rejection;
+    const char *reason;
+};
+
+/* Keep the predicate inputs, including CMD, CI and SACT, exactly as
+ * tested. Sample the remaining non-reserved registers separately.
+ * Never map an address supplied by the controller. */
+static void air62_capture(struct air62_sample *out, struct ahci_port_state s,
+    const struct ahci_disk *disk, uint64_t poll, bool stopped, const char *decision) {
+    volatile struct hba_port *p = disk->port;
+    s.valid = true;
+    s.port = disk->port_index;
+    s.ghc = hba->ghc;
+    s.sctl = p->sctl;
+    s.clb = p->clb | ((uint64_t)p->clbu << 32);
+    s.fb = p->fb | ((uint64_t)p->fbu << 32);
+    trace_owned_fis(&s, disk);
+    *out = (struct air62_sample){
+        .port = s, .poll = poll, .phase = stopped ? "after-st" : "before-st", .decision = decision,
+        .cap = hba->cap, .global_is = hba->is, .pi = hba->pi, .vs = hba->vs,
+        .ccc_ctl = hba->ccc_ctl, .ccc_pts = hba->ccc_pts, .em_loc = hba->em_loc,
+        .em_ctl = hba->em_ctl, .cap2 = hba->cap2, .bohc = hba->bohc,
+        .ie = p->ie, .sntf = p->sntf, .fbs = p->fbs
+    };
+}
+
+static void air62_print_sample(const struct air62_sample *a) {
+    const struct ahci_port_state *s = &a->port;
+    if (!s->valid) return;
+    console_printf("air62-ssd-snapshot: phase=%s poll=%u decision=%s us=%u port=%u "
+        "cmd=%x tfd=%x sig=%x ssts=%x sctl=%x serr=%x is=%x ci=%x sact=%x "
+        "clb=%x fb=%x ie=%x sntf=%x fbs=%x fis_valid=%u pio=%x d2h=%x sdb=%x ",
+        a->phase, a->poll, a->decision, s->us, (uint64_t)s->port,
+        (uint64_t)s->cmd, (uint64_t)s->tfd, (uint64_t)s->sig, (uint64_t)s->ssts,
+        (uint64_t)s->sctl, (uint64_t)s->serr, (uint64_t)s->is, (uint64_t)s->ci, (uint64_t)s->sact,
+        s->clb, s->fb, (uint64_t)a->ie, (uint64_t)a->sntf, (uint64_t)a->fbs,
+        (uint64_t)s->fis_valid, (uint64_t)s->pio, (uint64_t)s->d2h, (uint64_t)s->sdb);
+    console_printf("cap=%x ghc=%x global_is=%x pi=%x vs=%x ccc_ctl=%x ccc_pts=%x "
+        "em_loc=%x em_ctl=%x cap2=%x bohc=%x\n",
+        (uint64_t)a->cap, (uint64_t)s->ghc, (uint64_t)a->global_is, (uint64_t)a->pi,
+        (uint64_t)a->vs, (uint64_t)a->ccc_ctl, (uint64_t)a->ccc_pts, (uint64_t)a->em_loc,
+        (uint64_t)a->em_ctl, (uint64_t)a->cap2, (uint64_t)a->bohc);
+}
+
+static void air62_print_shutdown(const struct air62_shutdown *wait) {
+    air62_print_sample(&wait->before);
+    air62_print_sample(&wait->stopped);
+    air62_print_sample(&wait->rejection);
+    console_printf("air62-ssd-gate: reason=%s\n", wait->reason);
+}
+
+static enum ahci_probe_result air62_wait_ready(const struct ahci_disk *disk,
     struct air62_shutdown *wait, bool stopped) {
-    bool first = true;
+    volatile struct hba_port *p = disk->port;
+    struct air62_sample *first = stopped ? &wait->stopped : &wait->before;
     while (wait->polls < AIR62_STOP_POLLS) {
         struct ahci_port_state s = {
             .tfd = p->tfd, .ssts = p->ssts, .sig = p->sig, .serr = p->serr, .is = p->is
         };
         wait->polls++;
-        wait->elapsed = timer_monotonic_us() - wait->start;
-        if (first) {
-            if (stopped) {
-                wait->stopped_tfd = s.tfd;
-                wait->stopped_ssts = s.ssts;
-            } else {
-                wait->first_tfd = s.tfd;
-                wait->first_ssts = s.ssts;
-            }
-            first = false;
+        s.us = timer_monotonic_us();
+        wait->elapsed = s.us - wait->start;
+        s.cmd = p->cmd;
+        s.ci = p->ci;
+        s.sact = p->sact;
+        const char *reject = NULL;
+        if (s.ci) reject = "ci-active";
+        else if (s.sact) reject = "sact-active";
+        else if (stopped && (s.cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR))) reject = "engine-active";
+        bool unsafe = reject != NULL;
+        bool ready = false;
+        if (!unsafe) {
+            if (wait->elapsed >= AIR62_STOP_US) reject = "deadline";
+            else if (!(s.cmd & HBA_PORT_CMD_FRE)) reject = "fis-disabled";
+            else if (s.sig != SATA_SIG_ATA) reject = "signature";
+            else if (s.is & HBA_PORT_IS_TFES) reject = "task-file-error";
+            else if (air62_idle_notification(&s) ||
+                     (!s.serr && s.ssts == 0x133 && s.tfd == 0x50)) ready = true;
+            else if (s.tfd != 0x80 && s.tfd != 0x50) reject = "task-file-status";
+            else if (s.ssts != 0x133 && s.ssts != 0x630) reject = "link-status";
+            else if (s.serr && s.serr != 0x50000) reject = "sata-error";
+            else if (s.is & ~HBA_PORT_IS_PRCS) reject = "interrupt-status";
+            else if (wait->polls == AIR62_STOP_POLLS) reject = "poll-limit";
         }
-        uint32_t cmd = p->cmd;
-        if (p->ci || p->sact || (stopped && (cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR))))
-            return AHCI_PROBE_UNSAFE;
-        if (wait->elapsed >= AIR62_STOP_US || !(cmd & HBA_PORT_CMD_FRE) ||
-            s.sig != SATA_SIG_ATA || (s.is & HBA_PORT_IS_TFES)) return AHCI_PROBE_FAILED;
-        if (air62_idle_notification(&s) ||
-            (!s.serr && s.ssts == 0x133 && s.tfd == 0x50)) return AHCI_PROBE_PASS;
-
-        /* Only poll a transient busy or wake sample. Active with sticky
-         * PHY diagnostics is never itself a successful idle state. */
-        if ((s.tfd != 0x80 && s.tfd != 0x50) ||
-            (s.ssts != 0x133 && s.ssts != 0x630) ||
-            (s.serr && s.serr != 0x50000) || (s.is & ~HBA_PORT_IS_PRCS))
-            return AHCI_PROBE_FAILED;
+        if (!first->port.valid || reject)
+            air62_capture(first->port.valid ? &wait->rejection : first, s, disk, wait->polls,
+                          stopped, reject ? reject : ready ? "ready" : "wait");
+        if (reject) {
+            wait->reason = reject;
+            return unsafe ? AHCI_PROBE_UNSAFE : AHCI_PROBE_FAILED;
+        }
+        if (ready) {
+            wait->reason = "ready";
+            return AHCI_PROBE_PASS;
+        }
         __asm__ volatile ("pause");
     }
+    wait->reason = "poll-limit";
     return AHCI_PROBE_FAILED;
 }
 
@@ -1493,21 +1565,27 @@ enum ahci_probe_result ahci_air62_stop(void) {
      * with a failed read can still save a failure report to the USB. */
     volatile struct hba_port *p = disk->port;
     if (p->ci || p->sact) return AHCI_PROBE_UNSAFE;
-    struct air62_shutdown wait = {.start = timer_monotonic_us()};
+    struct air62_shutdown wait = {.start = timer_monotonic_us(), .reason = "prior-failure"};
     enum ahci_probe_result ready = disk->failed ? AHCI_PROBE_FAILED :
-        air62_wait_ready(p, &wait, false);
-    if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact || !stop_commands(p))
+        air62_wait_ready(disk, &wait, false);
+    if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact || !stop_commands(p)) {
+        air62_print_shutdown(&wait);
         return AHCI_PROBE_UNSAFE;
-    if (ready == AHCI_PROBE_PASS) ready = air62_wait_ready(p, &wait, true);
-    if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact) return AHCI_PROBE_UNSAFE;
+    }
+    if (ready == AHCI_PROBE_PASS) ready = air62_wait_ready(disk, &wait, true);
+    if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact) {
+        air62_print_shutdown(&wait);
+        return AHCI_PROBE_UNSAFE;
+    }
     bool stopped = stop_fis(p);
     if (disk->block) block_invalidate(disk->block);
     trace_port(&browse_trace, AHCI_TRACE_RETIRED, p, disk->port_index, disk);
     const struct ahci_port_state *s = &browse_trace.states[AHCI_TRACE_RETIRED];
+    air62_print_shutdown(&wait);
     console_printf("air62-ssd-ready: result=%s elapsed_us=%u polls=%u before_tfd=%u before_ssts=%u "
         "stopped_tfd=%u stopped_ssts=%u\n", ready == AHCI_PROBE_PASS ? "ready" : "failed",
-        wait.elapsed, wait.polls, (uint64_t)wait.first_tfd, (uint64_t)wait.first_ssts,
-        (uint64_t)wait.stopped_tfd, (uint64_t)wait.stopped_ssts);
+        wait.elapsed, wait.polls, (uint64_t)wait.before.port.tfd, (uint64_t)wait.before.port.ssts,
+        (uint64_t)wait.stopped.port.tfd, (uint64_t)wait.stopped.port.ssts);
     air6_print_trace(&browse_trace, "air62");
     if (!stopped || !s->valid || s->ci || s->sact ||
         (s->cmd & (HBA_PORT_CMD_ST | HBA_PORT_CMD_CR | HBA_PORT_CMD_FRE | HBA_PORT_CMD_FR)))

@@ -283,9 +283,45 @@ def desktop_reference():
     return dict(links=links, doc_entries=count)
 
 
+def shutdown_samples(receipt):
+    """Decode diagnostic evidence even when the trial itself must fail."""
+    fields = ("phase poll decision us port cmd tfd sig ssts sctl serr is ci sact clb fb ie sntf fbs "
+              "fis_valid pio d2h sdb cap ghc global_is pi vs ccc_ctl ccc_pts em_loc em_ctl cap2 bohc").split()
+    rows = []
+    gates = []
+    for line in receipt.splitlines():
+        if line.startswith("air62-ssd-gate:"):
+            gates.append(line.removeprefix("air62-ssd-gate: reason="))
+        if not line.startswith("air62-ssd-snapshot:"):
+            continue
+        pairs = [word.split("=", 1) for word in line.split()[1:]]
+        require([p[0] for p in pairs] == fields and all(len(p) == 2 for p in pairs),
+                "Incomplete or duplicate readiness fields")
+        row = dict(pairs)
+        for key, value in row.items():
+            if key in ("phase", "decision"):
+                continue
+            if key in ("poll", "us", "port", "fis_valid"):
+                require(re.fullmatch(r"[0-9]{1,20}", value), "Invalid snapshot counter")
+                row[key] = int(value)
+            else:
+                mask = r"0x[0-9a-f]{16}" if key in ("clb", "fb") else r"0x0{8}[0-9a-f]{8}"
+                require(re.fullmatch(mask, value), "Invalid readiness register")
+                row[key] = int(value, 16)
+        require(row["phase"] in ("before-st", "after-st") and row["port"] == 0 and
+                0 < row["poll"] <= 250000 and row["us"] < 2**64 and row["fis_valid"] in (0, 1) and
+                (row["fis_valid"] or not (row["pio"] | row["d2h"] | row["sdb"])), "Invalid readiness sample")
+        rows.append(row)
+    require(len(gates) == 1 and re.fullmatch("[a-z-]+", gates[0]) and len(rows) <= 3,
+            "Missing or invalid shutdown decision")
+    return dict(reason=gates[0], samples=rows)
+
+
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
-                    require_readiness=False):
+                    require_readiness=False, require_snapshot=False):
+    require(not require_snapshot or browse, "Shutdown snapshots require browsing")
+    require_readiness = require_readiness or require_snapshot
     require(not require_readiness or browse, "Readiness evidence requires a browsing session")
     require(not desktop_trial or general, "Regular desktop requires general browsing")
     require(not general or browse, "General reads require browsing")
@@ -324,6 +360,10 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     rows = [line for line in receipt.splitlines() if line.startswith("air62-ssd")]
     reset = any(line.startswith("air62-ssd-reset:") for line in rows)
     trace = read_port_trace_for_profile(receipt, profile, reset=reset, prefix="air62-ssd")
+    diagnostics = [line for line in rows if line.startswith(("air62-ssd-snapshot:", "air62-ssd-gate:"))]
+    evidence = shutdown_samples(receipt) if require_snapshot or diagnostics else None
+    if evidence:
+        require(evidence["reason"] == "ready", "SSD readiness rejected: " + evidence["reason"])
     retired = trace["snapshots"][-1]
     require((not reset or trace["reset"]["status"] == "ready") and retired["port"] == 0 and
             not retired["cmd"] & 0xc011 and not (retired["ci"] | retired["sact"]),
@@ -399,7 +439,7 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
         # Always validate a timing record if present, independently of that gate.
         readiness = None
         timing = [line for line in rows if line.startswith("air62-ssd-ready:")]
-        if require_readiness or timing:
+        if require_readiness or timing or evidence:
             require(len(timing) == 1, "Expected one shutdown readiness record")
             match = re.fullmatch(
                 r"air62-ssd-ready: result=ready elapsed_us=([0-9]{1,6}) polls=([0-9]{1,6}) "
@@ -411,6 +451,27 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                     "Invalid shutdown time or sample count")
             readiness = dict(elapsed_us=elapsed, polls=polls, before_tfd=before, before_ssts=link,
                              stopped_tfd=stopped, stopped_ssts=stopped_link)
+            if evidence:
+                samples = evidence["samples"]
+                require([x["phase"] for x in samples] == ["before-st", "after-st"] and
+                        samples[0]["poll"] == 1 < samples[1]["poll"] <= polls and
+                        samples[0]["us"] <= samples[1]["us"] <= retired["us"] and
+                        diagnostics[-1] == "air62-ssd-gate: reason=ready", "Missing or unordered shutdown samples")
+                for x, tfd, ssts in zip(samples, (before, stopped), (link, stopped_link)):
+                    require(x["tfd"] == tfd and x["ssts"] == ssts and x["cmd"] & 0x10 and
+                            (x["phase"] == "before-st" or not x["cmd"] & 0x8001) and
+                            not (x["ci"] | x["sact"]) and x["sig"] == 0x101 and not x["is"] & (1 << 30),
+                            "Inconsistent readiness snapshot")
+                    ready = tfd == 0x50 and ((ssts == 0x133 and not x["serr"]) or
+                            (ssts == 0x630 and x["serr"] == 0x50000 and x["is"] in (0, 1 << 22)))
+                    require(x["decision"] == ("ready" if ready else "wait") and
+                            (ready or (x["serr"] in (0, 0x50000) and x["is"] in (0, 1 << 22))),
+                            "Inconsistent readiness decision")
+                require(samples[1]["poll"] >= 2 + (samples[0]["decision"] == "wait") and
+                        polls >= samples[1]["poll"] + (samples[1]["decision"] == "wait"),
+                        "Missing readiness retry")
+                readiness.update(evidence)
+                expected.extend(diagnostics)
             expected.append(timing[0])
         sessions = re.findall(r"(?m)^air62-ssd-session: console_bytes=([1-9][0-9]{0,18}) "
                               r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
@@ -506,6 +567,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
+    check.add_argument("--require-snapshot", action="store_true", help="require shutdown register samples")
     check.add_argument("--require-readiness", action="store_true", help="require bounded shutdown evidence")
     check.add_argument("baseline", type=Path)
     check.add_argument("receipt", type=Path)
@@ -562,7 +624,8 @@ def main():
         result = compare_receipt(args.receipt.read_text(), args.release, args.volume,
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
-                                 desktop_trial=args.desktop, require_readiness=args.require_readiness)
+                                 desktop_trial=args.desktop, require_readiness=args.require_readiness,
+                                 require_snapshot=args.require_snapshot)
     print(json.dumps(result, indent=2))
 
 

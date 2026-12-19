@@ -1616,3 +1616,29 @@ read-only AHCI readiness gate and its report collector. Capture the
 values actually tested, the failing condition and the independent
 retired-port state. Keep the existing desktop pins, sample and time
 limits, readiness criteria and DMA ownership checks.
+
+### Shutdown register capture retry
+
+Repeat the v14 automated desktop trial without changing the controller
+policy or desktop pins. The new kernel retains the first poll before ST
+clears and the first poll after CR clears if reached. If a later poll
+rejects the device, the report also retains that poll. The decision
+uses the recorded TFD, SSTS, SIG, SERR, IS, CMD, CI and SACT values.
+The remaining standard controller and selected port registers are
+read consecutively for context. This is not an atomic hardware snapshot.
+Reserved and vendor fields are excluded. Only the driver's own FIS
+page may supply the three status words.
+
+Each `air62-ssd-snapshot` includes the phase, cumulative poll number,
+timestamp and decision. `air62-ssd-gate` identifies the first rejecting
+condition in evaluation order or readiness. A ready gate alone does
+not establish successful retirement. Keep the final stopped-port and
+receipt checks. Unproven DMA shutdown still requires a photograph
+and manual restart, with no USB report attempted.
+
+Use `--require-readiness --require-snapshot` on the return check.
+The local collector saves diagnostic rows separately even on rejection.
+The driver tests covered each register rejection, deadline, poll
+exhaustion, changed registers and foreign FIS refusal. The host
+collector decoded 20 simulated shutdown cases. Storage, ext4, Files
+and boot tool tests passed. Physical register capture is pending.

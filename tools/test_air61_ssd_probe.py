@@ -311,10 +311,10 @@ class Probe(unittest.TestCase):
             self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
                              cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
         links = [dict(path=p, size=n, sha256="b"*64) for p, _, n in air62.DESKTOP_LINKS]
-        def check_desktop(receipt, timing=False):
+        def check_desktop(receipt, timing=False, snapshot=False):
             return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples, links=links, doc_entries=1761),
                                          partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True,
-                                         require_readiness=timing)
+                                         require_readiness=timing, require_snapshot=snapshot)
         names = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links]
         desktop = general.replace("air62-ssd-general:", "\n".join([*names,"air62-ssd-general:"])).replace(
             "links=no", "links=confined").replace("browse=explore", "browse=files").replace(
@@ -325,6 +325,30 @@ class Probe(unittest.TestCase):
                   "before_ssts=307 stopped_tfd=80 stopped_ssts=1584")
         timed = desktop.replace("air62-ssd-auto:", timing + "\nair62-ssd-auto:")
         self.assertEqual(check_desktop(timed, True)["readiness"]["elapsed_us"], 499999)
+        def sample(phase, poll, decision, tfd, link):
+            regs = dict.fromkeys("cmd tfd sig ssts sctl serr is ci sact clb fb ie sntf fbs".split(), 0)
+            regs.update(cmd=0xc011 if poll == 1 else 0x4010, tfd=tfd, ssts=link, sig=0x101, serr=0x50000)
+            extra = dict.fromkeys("pio d2h sdb cap ghc global_is pi vs ccc_ctl ccc_pts em_loc em_ctl cap2 bohc".split(), 0)
+            def fmt(values):
+                return " ".join(f"{key}=0x{value:016x}" for key, value in values.items())
+            return (f"air62-ssd-snapshot: phase={phase} poll={poll} decision={decision} us={poll} port=0 "
+                    f"{fmt(regs)} fis_valid=1 {fmt(extra)}")
+        first = sample("before-st", 1, "wait", 128, 307)
+        second = sample("after-st", 3, "ready", 80, 1584)
+        gate = "air62-ssd-gate: reason=ready"
+        captured = timed.replace(timing, "\n".join((first, second, gate, timing)))
+        self.assertEqual(check_desktop(captured, snapshot=True)["readiness"]["samples"][0]["tfd"], 128)
+        failed = captured.replace(gate, "air62-ssd-gate: reason=interrupt-status").replace(
+            "decision=wait", "decision=interrupt-status").replace(second, "")
+        self.assertEqual(air62.shutdown_samples(failed)["reason"], "interrupt-status")
+        with self.assertRaisesRegex(ValueError, "interrupt-status"):
+            check_desktop(failed, snapshot=True)
+        for bad in (timed, captured.replace(first, ""), captured.replace(first, second),
+                    captured.replace("cap2=", "cap="), captured.replace("decision=wait", "decision=ready"),
+                    captured.replace(first, first.replace("ci=0x0000000000000000", "ci=0x0000000000000001")),
+                    captured.replace("poll=3", "poll=2"), captured.replace("before_tfd=128", "before_tfd=80")):
+            with self.assertRaises(ValueError):
+                check_desktop(bad, snapshot=True)
         # The failed physical retirement must still fail even with a
         # successful readiness record and a purported PASS footer.
         busy = prcs.replace("ssts=0x0000000000000630", "ssts=0x0000000000000133").replace(

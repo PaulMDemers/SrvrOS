@@ -62,7 +62,16 @@ bool scheduler_io_yield(void) {
     if (behavior==6 || (behavior==16 && yields==AHCI_SERVICE_LIMIT) || (behavior==17 && yields==3)) model.tfd=0;
     return true;
 }
+static const char *shutdown_reason;
+static unsigned shutdown_samples;
 void console_printf(const char *fmt, ...) {
+    if (strstr(fmt, "air62-ssd-gate:")) {
+        va_list args;
+        va_start(args, fmt);
+        shutdown_reason = va_arg(args, const char *);
+        va_end(args);
+    }
+    if (strstr(fmt, "air62-ssd-snapshot:")) shutdown_samples++;
     if (!strstr(fmt,"failed; disk offline phase=")) return;
     va_list args;va_start(args,fmt);
     (void)va_arg(args,uint64_t);(void)va_arg(args,uint64_t);
@@ -810,7 +819,14 @@ static void air62_shutdown_timing(void) {
         bool pass = shutdown_test == WAKE_BEFORE || shutdown_test == WAKE_AFTER ||
                     shutdown_test == JUST_IN_TIME;
         bool unsafe = shutdown_test == DMA_APPEARS;
+        shutdown_reason = NULL;
+        shutdown_samples = 0;
         enum ahci_probe_result result = ahci_air62_stop();
+        const char *reason = pass || shutdown_test == LATE_BUSY ? "ready" :
+            unsafe ? "sact-active" : shutdown_test == HARD_ERROR ? "task-file-error" :
+            shutdown_test == CLOCK_STALLED ? "poll-limit" : "deadline";
+        assert(shutdown_reason && !strcmp(shutdown_reason, reason));
+        assert(shutdown_samples == 2);
         assert(result == (unsafe ? AHCI_PROBE_UNSAFE : pass ? AHCI_PROBE_PASS : AHCI_PROBE_FAILED));
         assert(!commands_issued && model.serr == 0x50000 && (model.is & HBA_PORT_IS_PRCS));
         assert(ahci_air62_browsing() == unsafe);
@@ -825,6 +841,50 @@ static void air62_shutdown_timing(void) {
     disks[0] = (struct ahci_disk){0};
     hba = NULL;
     puts("air62-shutdown: PASS wake before/after ST, deadline, stalled clock, errors, DMA and late busy");
+}
+
+static void air62_snapshot_contract(void) {
+    static struct hba_memory controller;
+    hba = &controller;
+    const char *reasons[] = {"fis-disabled", "signature", "task-file-error", "task-file-status",
+        "link-status", "sata-error", "interrupt-status", "ci-active", "sact-active", "engine-active"};
+    for (unsigned i = 0; i < sizeof(reasons)/sizeof(*reasons); ++i) {
+        struct ahci_disk disk = setup(1);
+        struct air62_shutdown wait = {0};
+        model = (struct hba_port){.cmd=HBA_PORT_CMD_FRE, .sig=SATA_SIG_ATA, .tfd=0x80,
+            .ssts=0x133, .serr=0x50000, .is=HBA_PORT_IS_PRCS, .ie=7, .fb=0x1234, .clbu=5};
+        controller.ghc = 0x80000002;
+        controller.is = 1;
+        disk.fis_phys = 0x9000; /* Never dereference an unrelated FB. */
+        switch (i) {
+            case 0: model.cmd = 0; break;
+            case 1: model.sig = 0; break;
+            case 2: model.is |= HBA_PORT_IS_TFES; break;
+            case 3: model.tfd |= 1; break;
+            case 4: model.ssts = 0; break;
+            case 5: model.serr |= 1; break;
+            case 6: model.is |= 1; break;
+            case 7: model.ci = 1; break;
+            case 8: model.sact = 1; break;
+            case 9: model.cmd |= HBA_PORT_CMD_CR; break;
+        }
+        struct hba_port original = model;
+        assert(air62_wait_ready(&disk, &wait, i == 9) ==
+               (i >= 7 ? AHCI_PROBE_UNSAFE : AHCI_PROBE_FAILED));
+        assert(!memcmp(&model, &original, sizeof(model)) && !commands_issued);
+        model = (struct hba_port){0};
+        const struct air62_sample *a = i == 9 ? &wait.stopped : &wait.before;
+        const struct ahci_port_state *s = &a->port;
+        assert(wait.polls == 1 && a->poll == 1 && s->valid && !s->fis_valid);
+        assert(!strcmp(wait.reason, reasons[i]) && !strcmp(a->decision, reasons[i]));
+        assert(a->global_is == 1 && a->ie == 7 && s->ghc == 0x80000002);
+        assert(s->cmd == original.cmd && s->sig == original.sig && s->is == original.is &&
+               s->tfd == original.tfd && s->ssts == original.ssts && s->serr == original.serr &&
+               s->ci == original.ci && s->sact == original.sact && s->fb == 0x1234 &&
+               s->clb == (5ull << 32) && !wait.rejection.port.valid);
+    }
+    hba = NULL;
+    puts("air62-snapshot: PASS predicate inputs, first rejection, unchanged registers and foreign FIS refusal");
 }
 
 static void air62_stop_contract(void) {
@@ -1007,6 +1067,7 @@ int main(void) {
     air62_raw_contract();
     air62_stop_contract();
     air62_shutdown_timing();
+    air62_snapshot_contract();
     air61_port_trace_contract();
     air61_reset_contract();
     air61_normal_init_contract();
