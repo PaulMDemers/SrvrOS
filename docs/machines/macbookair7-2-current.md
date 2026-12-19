@@ -122,10 +122,15 @@ addressing. The drive entered U3. Both lid checks passed without retry.
 The controller restarted, U0 returned, sector zero matched and the same
 workspace reopened. The exit log and Ubuntu recovery were verified.
 
-The next opt-in test adds controller save and restore with the Air awake,
-all direct endpoints stopped and all four root links suspended. Scope is
-xHCI, Air preflight, staging and Q35 validation. Keep power applied,
-retain the previous link test and leave ordinary Home and Pro8,1 unchanged.
+Release `73a37021490bee03` stopped after controller restore and both
+awake lid checks. The workspace link returned to U0, but the internal
+SD reader on port 14 reported `0x202e0` (connection change, Polling).
+No sector comparison or reopen occurred. Only the startup log survived.
+
+The next awake controller test covers readdressing that unconfigured
+reader after a connection change. Scope is storage-only xHCI, its tests
+and Air evidence verification. Keep the SD slot empty. Leave workspace
+identity checks, Home, Pro8,1 and the previous link test unchanged.
 
 ## Unified Home on Air7,2
 

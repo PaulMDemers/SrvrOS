@@ -268,6 +268,21 @@ The procedure follows [xHCI sections 4.15 and 4.23.2](https://www.intel.com/cont
 The controller remains powered. No S3 request, PCI power transition or
 controller reset occurs on the Air.
 
+Release `73a37021490bee03` reached both lid checks, controller restart
+and U0 on the workspace. Port 14 reported `PORTSC=0x202e0` during
+resume (connection change, Polling). The test stopped before the
+physical read. Only the startup log and screen photo were available.
+
+Leave the SD slot empty. If that reader loses its connection on resume,
+retire its stopped slot and retain its old DMA pages. Wait up to 2,000
+samples for a new SuperSpeed link with at least 100 ms of stable U0.
+Drain events before allocating fresh contexts, even if the controller
+reuses the same slot number. Compare the full device and first configuration
+descriptors. Leave the reader unconfigured. A missing reader, changed
+descriptors or fault on another port blocks the workspace restart.
+`xhci-reader: port=14 readdressed=1` records this path. A normal resume
+reports `readdressed=0`.
+
 Run `python3 tools/air72_power.py --s3-state EXIT_LOG` for hardware
 evidence. Require four root links, six endpoint stops, save, restore,
 command ring restart and all previous link and lid checks in order.

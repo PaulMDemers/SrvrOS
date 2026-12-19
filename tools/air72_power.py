@@ -154,12 +154,15 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
     usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
     controller = [line for line in log.splitlines() if line.startswith("xhci-state")]
+    reader = [line for line in log.splitlines() if line.startswith("xhci-reader")]
     if state:
         xhci = True
         if controller != ["xhci-state: ports=4 stopped=6 saved=1",
                           "xhci-state: restored=1 command_ring=1 resumed=4"]:
             raise ValueError("Missing native controller state save or restore")
-    elif controller:
+        if reader not in (["xhci-reader: port=14 readdressed=0"], ["xhci-reader: port=14 readdressed=1"]):
+            raise ValueError("Missing or failed SD reader resume")
+    elif controller or reader:
         raise ValueError("Unexpected controller state operation")
     if xhci:
         if usb != ["xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1",
@@ -169,7 +172,7 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
                 log.index(rows[-2]) < log.index(usb[1]) < log.rfind("workspace: ready at /work/srvros-work")):
             raise ValueError("USB controller did not stay halted across wake arming")
         if state and not (log.index(rows[0]) < log.index(controller[0]) < log.index(usb[0]) and
-                          log.index(rows[-2]) < log.index(controller[1]) < log.index(usb[1])):
+                          log.index(rows[-2]) < log.index(reader[0]) < log.index(controller[1]) < log.index(usb[1])):
             raise ValueError("Out-of-order controller state operations")
         arm = True
     elif usb:
@@ -216,7 +219,8 @@ def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, x
     if xhci:
         result.update(xhci_restarted=True, endpoints_stopped=3, link_resumed=True, sector_match=True)
     if state:
-        result.update(controller_restored=True, root_links=4, endpoints_stopped=6)
+        result.update(controller_restored=True, root_links=4, endpoints_stopped=6,
+                      reader_readdressed=reader[0].endswith("=1"))
     return result
 
 

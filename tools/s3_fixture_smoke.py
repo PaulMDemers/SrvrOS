@@ -196,7 +196,7 @@ def main():
         assert b"s3-fixture: rtc_pnot_sequence=1" in report
         assert b"s3-fixture: aml_reopened=1" in report
         assert b"q35-s3-usb: mounted=1" in report
-        assert report.count(b"xhci-state:") == 2
+        assert report.count(b"xhci-state:") == 2 and b"xhci-reader:" not in report
         assert report.index(b"xhci-state: ports=1 stopped=3 saved=1") < report.index(
             b"xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1") < report.index(
             b"xhci-state: restored=0 command_ring=1 resumed=1") < report.index(

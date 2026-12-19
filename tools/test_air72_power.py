@@ -52,9 +52,17 @@ class ConnectedPower(unittest.TestCase):
         self.assertTrue(verify_s3_inventory(usb, xhci=True)["xhci_restarted"])
         save = "xhci-state: ports=4 stopped=6 saved=1\n"
         restore = "xhci-state: restored=1 command_ring=1 resumed=4\n"
-        state = usb.replace(halt, save + halt).replace(resume, restore + resume)
+        reader = "xhci-reader: port=14 readdressed=0\n"
+        state = usb.replace(halt, save + halt).replace(resume, reader + restore + resume)
+        self.assertFalse(verify_s3_inventory(state, state=True)["reader_readdressed"])
+        rejoined = state.replace("readdressed=0", "readdressed=1")
+        self.assertTrue(verify_s3_inventory(rejoined, state=True)["reader_readdressed"])
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(usb + reader, xhci=True)
         self.assertEqual(verify_s3_inventory(state, state=True)["endpoints_stopped"], 6)
-        for bad in (usb, state + save, state.replace("stopped=6", "stopped=5"),
+        for bad in (state + reader, state.replace(reader, ""), state.replace("port=14", "port=13"),
+                    state.replace("readdressed=0", "failed=disable"), state.replace(reader + restore, restore + reader),
+                    usb, state + save, state.replace("stopped=6", "stopped=5"),
                     state.replace("restored=1 command_ring", "restored=0 command_ring"),
                     state.replace("resumed=4", "resumed=1"), state.replace(save + halt, halt + save),
                     state.replace(restore + resume, resume + restore)):

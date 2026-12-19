@@ -97,7 +97,7 @@ def verify_saved(root, expected, desktop, battery=False, survey=None):
             assert b"air72-s3:" not in start and final.count(b"air72-s3:") == 1
             assert b"air72-events" not in final and b"air72-arm:" not in final
             if survey == "s3-state":
-                assert final.count(b"xhci-state:") == 2
+                assert final.count(b"xhci-state:") == 2 and b"xhci-reader:" not in final
                 assert final.index(b"air72-s3-usb: revoked=1") < final.index(
                     b"xhci-state: ports=1 stopped=3 saved=1") < final.index(b"xhci-sleep: idle=1")
                 assert final.index(expected.encode()) < final.index(
