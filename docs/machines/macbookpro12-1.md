@@ -5765,3 +5765,30 @@ compact app image, a writable USB workspace and the existing Pro providers.
 Preserve the inherited display, Wi-Fi fence, SSD reservations, USB timing,
 production scheduler and blocked GPU retirement and VT-d activation.
 Native acceptance is pending.
+
+### Offline Home rehearsal
+
+Source `5e44690dda4293c90960afa3a7904738e32fc96e` uses the integrated
+pins for apps `0f24b0aac`, widgets `4c05fc09c` and ports `d1868d112`.
+Build `build/kernel/srvros.elf` and `build/pro121-keys/initramfs.tar`.
+Stage with `python3 tools/hardware_boot.py stage --desktop-volume 8adf57e0 --pro121-home`.
+The ordinary Home session uses the existing event wait and scale hint. The
+Pro path checks the firmware, GPU and PCH identity, early Wi-Fi fence,
+inherited buffer audit and live fence before starting the desktop. No
+Air display provider or automatic diagnostic cycle is requested.
+
+Nine host tests passed across test_pro121_home, test_pro121_illumination
+and test_pro121_parked. The test-pro121-events target also passed.
+Exact release `b4654e0e4c669125` passed hardware_boot_smoke.py with
+`--desktop-check --workspace-table gpt --ubuntu-efi /boot/efi/EFI/ubuntu`
+under KVM. Q35 advertised the model for scaling and correctly refused the
+native providers. The VM remounted its disposable workspace, ran
+`desktop home` at 2560 × 1600 with a 1280 × 800 logical desktop, saved
+Text, exited and unmounted. The recovered bytes matched and exFAT checked
+clean. This verifies the monitor session only.
+
+On hardware check automatic Home startup, file save and reopen, input after
+idle, two-finger scrolling, panel and keyboard lighting, speaker volume,
+telemetry and a preference change. Exit with Ctrl+Alt+Esc, verify the panel
+and keyboard light cleanup, wait for USB unmount and type `reboot`.
+Verify persistence in a subsequent session. Keep Ubuntu as default.
