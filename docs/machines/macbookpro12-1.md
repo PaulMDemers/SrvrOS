@@ -5618,4 +5618,21 @@ the timer. The same image passed Q35 polling in session
 `00066300c29c9491-00` with the desktop minimized, KVM threads 0–3
 pinned to 2,0,3,1 and the virtual ESP first in firmware boot order.
 All 32 paired waits, timer restoration, AP parking, USB replay, default
-return and missing EFI and USB controls passed. Native pending.
+return and missing EFI and USB controls passed.
+
+Native release `3316d963355e67d0` (source `a901e6453`, session
+`00066300c79a6d72-00`) passed all 32 paired waits. CPU0 measured
+99.81034% core 0 C3 compared with 0% in the replayed HLT sibling
+baseline. APIC 1 measured 99.77039% over its slightly longer windows.
+The shared C3 counter deltas matched exactly in all 32 rounds.
+APIC 1 had zero early returns. Timer observations were 10,008–10,028 µs
+versus 10,001–10,002 µs in the baseline. APIC 2 completed at
+15,997–15,999 µs after the timer won every round. These short windows
+do not measure sustained package power.
+
+The timer restored and the 100 Hz tick calibrated. All APs parked
+without faults. All three USB snapshots replayed. Both SSD engines
+remained running at both checks, translation stayed off, Wi-Fi stayed
+fenced and EFI granted no ownership. Ubuntu boot ID changed, GRUB
+next_entry cleared and recovery hashes matched. Automatic return
+awaits operator confirmation.
