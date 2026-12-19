@@ -311,10 +311,10 @@ class Probe(unittest.TestCase):
             self.assertEqual(boot.limine_config(RELEASE, f"ram-usb-v{version}-air62-ssd-{VOLUME}"),
                              cfg9.replace("ssd-browse=1", "ssd-browse=" + token))
         links = [dict(path=p, size=n, sha256="b"*64) for p, _, n in air62.DESKTOP_LINKS]
-        def check_desktop(receipt, timing=False, snapshot=False):
+        def check_desktop(receipt, timing=False, snapshot=False, completion=False):
             return air62.compare_receipt(receipt, RELEASE, VOLUME, dict(ref, demand=samples, links=links, doc_entries=1761),
                                          partition=True, ext4=True, browse=True, automatic=True, general=True, desktop_trial=True,
-                                         require_readiness=timing, require_snapshot=snapshot)
+                                         require_readiness=timing, require_snapshot=snapshot, require_completion=completion)
         names = ["air62-ssd-demand: path=/ssd{path} bytes={size} sha256={sha256}".format(**f) for f in links]
         desktop = general.replace("air62-ssd-general:", "\n".join([*names,"air62-ssd-general:"])).replace(
             "links=no", "links=confined").replace("browse=explore", "browse=files").replace(
@@ -349,6 +349,35 @@ class Probe(unittest.TestCase):
                     captured.replace("poll=3", "poll=2"), captured.replace("before_tfd=128", "before_tfd=80")):
             with self.assertRaises(ValueError):
                 check_desktop(bad, snapshot=True)
+        def field(name, value):
+            return f"{name}=0x{value:016x}"
+
+        def from_read(row):
+            for name, value in (("clb", 4096), ("fb", 8192), ("d2h", 0x504034), ("is", 0x400021)):
+                row = row.replace(" " + field(name, 0), " " + field(name, value))
+            return row.replace("decision=", "decision=read-")
+
+        registers = {"before_is": 0, "is": 0x21, "tfd": 0x50, "serr": 0, "ci": 0, "sact": 0,
+                     "d2h": 0x504034, "clb": 4096, "fb": 8192}
+        proof = ("air62-ssd-read: complete=1 sequence=1300 command=2100 latest=2100 us=1 lba=618496 "
+                 "sectors=8 prdbc=4096 " + " ".join(field(k, v) for k, v in registers.items()))
+        correlated = captured.replace(first, proof + "\n" + from_read(first)).replace(
+            second, from_read(second)).replace(field("clb", 0), field("clb", 4096))
+        checked = check_desktop(correlated, completion=True)["readiness"]
+        self.assertEqual(checked["last_read"]["sequence"], 1300)
+        self.assertEqual(checked["samples"][0]["is"], 0x400021)
+        for old, new in (("sequence=1300", "sequence=1299"), ("latest=2100", "latest=2101"),
+                         ("lba=618496", "lba=618497"), ("prdbc=4096", "prdbc=4095"),
+                         ("complete=1", "complete=0"), (field("before_is", 0), field("before_is", 1)),
+                         (field("serr", 0), field("serr", 1)), (field("is", 33), field("is", 1)),
+                         (field("fb", 8192), field("fb", 4096)), (field("d2h", 0x504034), field("d2h", 0))):
+            with self.assertRaises(ValueError, msg=old):
+                check_desktop(correlated.replace(proof, proof.replace(old, new)), completion=True)
+        for bad in (captured, correlated.replace(proof, ""), correlated.replace(proof, proof + "\n" + proof),
+                    correlated.replace("read-wait", "wait"), correlated.replace("00400021", "00400023"),
+                    correlated.replace("00400000 ", "00400021 ")):
+            with self.assertRaises(ValueError):
+                check_desktop(bad, completion=True)
         # The failed physical retirement must still fail even with a
         # successful readiness record and a purported PASS footer.
         busy = prcs.replace("ssts=0x0000000000000630", "ssts=0x0000000000000133").replace(

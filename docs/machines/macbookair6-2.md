@@ -1672,3 +1672,38 @@ Limit completion handling to proven notifications while the controller
 still receives FISes. Preserve the independent stopped-port checks,
 command limits, DMA ownership rules and matched desktop pins.
 Work covers the AHCI reader, return verifier and host tests.
+
+### Last DMA read and shutdown correlation trial
+
+Repeat the automated v14 desktop profile. The previous run did not
+capture the last read, so it cannot establish where the two flags came
+from. The new `air62-ssd-read` row records the final live Ubuntu read's
+sequence, global command count, timestamp, sector range, transfer count,
+pre-issue interrupt status, completion registers, owned DMA addresses
+and device-to-host status. Only a fully copied, in-bounds READ DMA EXT
+can qualify. A subsequent command invalidates the previous evidence.
+
+Before FIS shutdown, the readiness check can classify bits 0 and 5
+together as completion notifications only when they were absent before
+issue, appeared as exactly 0x21 at successful completion and remained
+present in consecutive readiness samples. It checks the latest command,
+full byte count, status, idle queues, DMA ownership and unchanged status
+FIS. No new interrupt acknowledgement, device command or SSD write is
+issued. The raw samples retain both bits. A `read-wait` decision must
+still reach readiness within the original deadline and poll budget.
+A `read-ready` decision only passes that phase. Neither permits completion
+bits to remain in the raw retired-port sample.
+
+Keep the existing v14 reference and add `--require-completion` alongside
+`--require-readiness --require-snapshot` on return. The collector compares
+the final read with the session command count, both readiness samples
+and the separate retirement snapshot. A clean run without the pair
+during shutdown does not exercise the notification classification.
+Preserve failed receipts and their decoded `shutdown.json` separately.
+
+The host model exercised consecutive reads, short transfers, stale
+evidence, changed DMA buffers, late interrupts, busy status and faults.
+The Ubuntu verifier decoded driver output from simulated disappearance
+and persistence of the pair at retirement and rejected persistence.
+Storage, Files, ext4, boot tooling and receipt regressions passed with
+unchanged pins. Physical correlation is pending.

@@ -283,6 +283,42 @@ def desktop_reference():
     return dict(links=links, doc_entries=count)
 
 
+def read_completion(line):
+    counters = "complete sequence command latest us lba sectors prdbc".split()
+    registers = "before_is is tfd serr ci sact d2h clb fb".split()
+    pairs = [word.split("=", 1) for word in line.split()[1:]]
+    require([p[0] for p in pairs] == counters + registers and all(len(p) == 2 for p in pairs),
+            "Malformed last read evidence")
+    row = dict(pairs)
+    for key in counters:
+        require(re.fullmatch(r"[0-9]{1,20}", row[key]) and int(row[key]) < 2**64, "Invalid read counter")
+        row[key] = int(row[key])
+    for key in registers:
+        mask = r"0x[0-9a-f]{16}" if key in ("clb", "fb") else r"0x0{8}[0-9a-f]{8}"
+        require(re.fullmatch(mask, row[key]), "Invalid read register")
+        row[key] = int(row[key], 16)
+    return row
+
+
+def verify_completion(read, samples, retired):
+    lba, sectors = read["lba"], read["sectors"]
+    require(read["complete"] == 1 and 0 < read["sequence"] <= read["command"] == read["latest"] and
+            0 < read["us"] <= samples[0]["us"] and 618496 <= lba < 236978104 and
+            1 <= sectors <= 8 - lba % 8 and read["prdbc"] == sectors * 512 and
+            not (read["before_is"] | read["ci"] | read["sact"] | read["serr"]) and
+            read["is"] == 0x21 and read["tfd"] == 0x50 and read["d2h"] == 0x00504034 and
+            read["clb"] and read["fb"] and read["clb"] != read["fb"],
+            "Incomplete or faulted final DMA read")
+    present = True
+    for x in [*samples, retired]:
+        require(x["clb"] == read["clb"] and x["fb"] == read["fb"] and x["fis_valid"] and
+                x["d2h"] == read["d2h"], "Final read DMA or FIS changed")
+        extra = x["is"] & ~(1 << 22)
+        require(not extra or (present and extra == 0x21 and x is not retired),
+                "Unmatched or persistent completion interrupt")
+        present = bool(extra)
+
+
 def shutdown_samples(receipt):
     """Decode diagnostic evidence even when the trial itself must fail."""
     fields = ("phase poll decision us port cmd tfd sig ssts sctl serr is ci sact clb fb ie sntf fbs "
@@ -314,12 +350,19 @@ def shutdown_samples(receipt):
         rows.append(row)
     require(len(gates) == 1 and re.fullmatch("[a-z-]+", gates[0]) and len(rows) <= 3,
             "Missing or invalid shutdown decision")
-    return dict(reason=gates[0], samples=rows)
+    result = dict(reason=gates[0], samples=rows)
+    reads = [line for line in receipt.splitlines() if line.startswith("air62-ssd-read:")]
+    if reads:
+        require(len(reads) == 1, "Duplicate final read")
+        result["last_read"] = read_completion(reads[0])
+    return result
 
 
 def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=False, ext4=False, walk=False, regular=False,
                     ranges=False, browse=False, automatic=False, general=False, desktop_trial=False,
-                    require_readiness=False, require_snapshot=False):
+                    require_readiness=False, require_snapshot=False, require_completion=False):
+    require(not require_completion or general, "Completion proof requires general browsing")
+    require_snapshot = require_snapshot or require_completion
     require(not require_snapshot or browse, "Shutdown snapshots require browsing")
     require_readiness = require_readiness or require_snapshot
     require(not require_readiness or browse, "Readiness evidence requires a browsing session")
@@ -360,10 +403,12 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
     rows = [line for line in receipt.splitlines() if line.startswith("air62-ssd")]
     reset = any(line.startswith("air62-ssd-reset:") for line in rows)
     trace = read_port_trace_for_profile(receipt, profile, reset=reset, prefix="air62-ssd")
-    diagnostics = [line for line in rows if line.startswith(("air62-ssd-snapshot:", "air62-ssd-gate:"))]
+    diagnostics = [line for line in rows if line.startswith(("air62-ssd-read:", "air62-ssd-snapshot:", "air62-ssd-gate:"))]
     evidence = shutdown_samples(receipt) if require_snapshot or diagnostics else None
     if evidence:
         require(evidence["reason"] == "ready", "SSD readiness rejected: " + evidence["reason"])
+    completion = evidence.get("last_read") if evidence else None
+    require(not require_completion or completion, "Missing final read evidence")
     retired = trace["snapshots"][-1]
     require((not reset or trace["reset"]["status"] == "ready") and retired["port"] == 0 and
             not retired["cmd"] & 0xc011 and not (retired["ci"] | retired["sact"]),
@@ -457,18 +502,25 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                         samples[0]["poll"] == 1 < samples[1]["poll"] <= polls and
                         samples[0]["us"] <= samples[1]["us"] <= retired["us"] and
                         diagnostics[-1] == "air62-ssd-gate: reason=ready", "Missing or unordered shutdown samples")
+                if completion:
+                    require(general and diagnostics[0].startswith("air62-ssd-read:"), "Unexpected final read")
+                    verify_completion(completion, samples, retired)
                 for x, tfd, ssts in zip(samples, (before, stopped), (link, stopped_link)):
                     require(x["tfd"] == tfd and x["ssts"] == ssts and x["cmd"] & 0x10 and
                             (x["phase"] == "before-st" or not x["cmd"] & 0x8001) and
                             not (x["ci"] | x["sact"]) and x["sig"] == 0x101 and not x["is"] & (1 << 30),
                             "Inconsistent readiness snapshot")
+                    # Use a local copy for link classification. Never alter the raw trace.
+                    matched = bool(completion and x["is"] & 0x21)
+                    flags = x["is"] & ~0x21 if matched else x["is"]
                     ready = tfd == 0x50 and ((ssts == 0x133 and not x["serr"]) or
-                            (ssts == 0x630 and x["serr"] == 0x50000 and x["is"] in (0, 1 << 22)))
-                    require(x["decision"] == ("ready" if ready else "wait") and
-                            (ready or (x["serr"] in (0, 0x50000) and x["is"] in (0, 1 << 22))),
+                            (ssts == 0x630 and x["serr"] == 0x50000 and flags in (0, 1 << 22)))
+                    decision = ("read-" if matched else "") + ("ready" if ready else "wait")
+                    require(x["decision"] == decision and
+                            (ready or (x["serr"] in (0, 0x50000) and flags in (0, 1 << 22))),
                             "Inconsistent readiness decision")
-                require(samples[1]["poll"] >= 2 + (samples[0]["decision"] == "wait") and
-                        polls >= samples[1]["poll"] + (samples[1]["decision"] == "wait"),
+                require(samples[1]["poll"] >= 2 + samples[0]["decision"].endswith("wait") and
+                        polls >= samples[1]["poll"] + samples[1]["decision"].endswith("wait"),
                         "Missing readiness retry")
                 readiness.update(evidence)
                 expected.extend(diagnostics)
@@ -477,6 +529,8 @@ def compare_receipt(receipt, release, volume, baseline, *, partition=False, fat=
                               r"desktop_bytes=([1-9][0-9]{0,18}) desktop_exit=yes commands=([1-9][0-9]{0,18})$", receipt)
         require(len(sessions) == 1 and int(sessions[0][2]) >= 1270, "Missing interactive reads")
         console, desktop, commands = map(int, sessions[0])
+        if completion:
+            require(completion["sequence"] == commands, "Stale final read sequence")
         if automatic:
             listed = 18 if general else 6
             durations = re.findall(r"(?m)^air62-ssd-auto: listed=" + str(listed) + r" desktop_us=([1-9][0-9]{0,18})$", receipt)
@@ -567,6 +621,7 @@ def main():
     reference = commands.add_parser("reference", help="temporarily unmount and restore Ubuntu EFI")
     reference.add_argument("disk", type=Path)
     check = commands.add_parser("check")
+    check.add_argument("--require-completion", action="store_true", help="verify the last DMA read against shutdown")
     check.add_argument("--require-snapshot", action="store_true", help="require shutdown register samples")
     check.add_argument("--require-readiness", action="store_true", help="require bounded shutdown evidence")
     check.add_argument("baseline", type=Path)
@@ -625,7 +680,7 @@ def main():
                                  json.loads(args.baseline.read_text()), partition=args.partition, fat=args.fat32,
                                  ext4=args.ext4, walk=args.walk, regular=args.files, ranges=args.ranges, browse=args.browse, automatic=args.auto, general=args.general,
                                  desktop_trial=args.desktop, require_readiness=args.require_readiness,
-                                 require_snapshot=args.require_snapshot)
+                                 require_snapshot=args.require_snapshot, require_completion=args.require_completion)
     print(json.dumps(result, indent=2))
 
 

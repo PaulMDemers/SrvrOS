@@ -122,6 +122,15 @@ struct hba_command_table {
     struct hba_prdt_entry prdt[1];
 } __attribute__((packed));
 
+/* Slot zero, one IOC descriptor, READ DMA EXT only. Never reuse a
+ * preceding transfer's evidence for a new request or a short DMA. */
+#define AIR62_READ_IRQS ((1u << 5) | 1u) /* DPS and DHRS */
+struct air62_completion {
+    uint64_t command, lba, us, clb, fb;
+    uint32_t sequence, sectors, prdbc, before_is, is, tfd, serr, ci, sact, d2h;
+    bool complete;
+};
+
 struct ahci_disk {
     struct block_device *block;
     bool probe_partition;
@@ -133,6 +142,7 @@ struct ahci_disk {
     unsigned file_index, file_run, file_offset, file_commands;
     bool air62_super_read;
     bool air62_unsafe;
+    struct air62_completion last_read;
     ahci_view_check_fn check_view;
     const uint8_t *probe_primary;
     bool scratch_armed;
@@ -494,6 +504,7 @@ static bool air62_partition_read(uint64_t lba,uint16_t sectors) {
 
 static bool issue_command_locked(struct ahci_disk *disk, uint8_t command, uint64_t lba,
     uint16_t sectors, bool write, const struct ahci_request *request) {
+    if (disk->air62_partition_reads) disk->last_read = (struct air62_completion){0};
     if (disk->air62_read_only) {
         bool identify = command == ATA_CMD_IDENTIFY && !sectors && !lba;
         bool raw = sectors == 1 && (lba < 34 ||
@@ -623,6 +634,7 @@ ready_bound:
     /* Publish DMA descriptors before ringing the command doorbell. */
     __asm__ volatile ("mfence" : : : "memory");
     phase = "completion";
+    if (disk->air62_partition_reads) disk->last_read.before_is = port->is;
     port->ci = 1;
     commands_issued++;
     if (scratch_operation) {
@@ -657,6 +669,26 @@ completion_bound:
     }
     __asm__ volatile ("mfence" : : : "memory");
     if (port->is & HBA_PORT_IS_TFES) { reason = "task-file"; goto failed; }
+    if (disk->air62_partition_reads && disk->air62_live && disk->air62_read_only &&
+        command == ATA_CMD_READ_DMA_EXT && !write) {
+        struct air62_completion *r = &disk->last_read;
+        r->command = commands_issued;
+        r->sequence = disk->file_commands;
+        r->lba = lba;
+        r->sectors = sectors;
+        r->is = port->is;
+        r->tfd = port->tfd;
+        r->serr = port->serr;
+        r->ci = port->ci;
+        r->sact = port->sact;
+        r->prdbc = ((volatile struct hba_command_header *)header)->prdbc;
+        r->clb = port->clb | ((uint64_t)port->clbu << 32);
+        r->fb = port->fb | ((uint64_t)port->fbu << 32);
+        struct ahci_port_state fis = {.fb = r->fb};
+        trace_owned_fis(&fis, disk);
+        r->d2h = fis.d2h;
+        r->us = timer_monotonic_us();
+    }
     /* A chain of fast commands must also admit services. This bound spans
      * requests; the command-count fallback works without a reference clock. */
     if (request->services && (timer_monotonic_us() - last_service_us >= 1000 ||
@@ -707,6 +739,7 @@ static bool ahci_read(struct block_device *device, uint64_t offset, void *buffer
     if (!begin_request(disk, &request)) return false;
     /* Keep the admission deadline during the walk. Live requests get
      * their own deadline, independent of time spent in the desktop. */
+    if (disk->air62_partition_reads) disk->last_read.complete = false;
     if (disk->air62_live) disk->probe_start_us = timer_monotonic_us();
     bool success = false;
     uint64_t copied = 0;
@@ -741,6 +774,7 @@ static bool ahci_read(struct block_device *device, uint64_t offset, void *buffer
         copied += chunk;
     }
 
+    if (disk->air62_partition_reads && copied) disk->last_read.complete = true;
     success = true;
 out:
     end_request(disk, &request);
@@ -1440,6 +1474,38 @@ static bool air62_idle_notification(const struct ahci_port_state *s) {
            (s->is == 0 || s->is == HBA_PORT_IS_PRCS);
 }
 
+/* Only a continuous pair of completion bits from the last validated
+ * live read can accompany the normal link state. Never acknowledge PxIS
+ * here. Check the raw retired port independently after disabling FRE. */
+static bool air62_matches_read(const struct ahci_disk *disk, const struct ahci_port_state *s) {
+    const struct air62_completion *r = &disk->last_read;
+    if (!disk->air62_live || !disk->air62_read_only || !disk->air62_partition_reads ||
+        disk->air62_view != AIR62_EXT4_BROWSE || !disk->probe_partition || disk->failed ||
+        disk->busy || disk->port_index || !disk->command_list || !r->complete || !r->sequence ||
+        r->sequence != disk->file_commands || r->command != commands_issued ||
+        !r->us || r->us > s->us || !air62_partition_read(r->lba, r->sectors) ||
+        r->before_is || r->is != AIR62_READ_IRQS || r->ci || r->sact || r->serr ||
+        r->tfd != 0x50 || r->d2h != 0x00504034 || r->prdbc != r->sectors * AHCI_SECTOR_SIZE ||
+        !r->clb || r->clb != disk->command_list_phys || !r->fb || r->fb != disk->fis_phys)
+        return false;
+    volatile struct hba_port *p = disk->port;
+    struct ahci_port_state fis = {.fb = p->fb | ((uint64_t)p->fbu << 32)};
+    trace_owned_fis(&fis, disk);
+    return fis.fis_valid && fis.d2h == r->d2h && (p->clb | ((uint64_t)p->clbu << 32)) == r->clb &&
+        ((volatile struct hba_command_header *)disk->command_list)->prdbc == r->prdbc;
+}
+
+static void air62_print_read(const struct ahci_disk *disk) {
+    if (!disk->air62_partition_reads) return;
+    const struct air62_completion *r = &disk->last_read;
+    console_printf("air62-ssd-read: complete=%u sequence=%u command=%u latest=%u us=%u lba=%u sectors=%u "
+        "prdbc=%u before_is=%x is=%x tfd=%x serr=%x ci=%x sact=%x d2h=%x clb=%x fb=%x\n",
+        (uint64_t)r->complete, (uint64_t)r->sequence, r->command, commands_issued, r->us, r->lba,
+        (uint64_t)r->sectors, (uint64_t)r->prdbc, (uint64_t)r->before_is, (uint64_t)r->is,
+        (uint64_t)r->tfd, (uint64_t)r->serr, (uint64_t)r->ci, (uint64_t)r->sact,
+        (uint64_t)r->d2h, r->clb, r->fb);
+}
+
 /* One shared budget on both sides of clearing ST. Keep FIS reception
  * enabled until the last readiness sample. Never clear sticky errors,
  * wake the link, issue a command or retry a failed transfer here. */
@@ -1456,6 +1522,7 @@ struct air62_sample {
 struct air62_shutdown {
     uint64_t start, elapsed, polls;
     struct air62_sample before, stopped, rejection;
+    bool matching_read;
     const char *reason;
 };
 
@@ -1531,17 +1598,29 @@ static enum ahci_probe_result air62_wait_ready(const struct ahci_disk *disk,
             else if (!(s.cmd & HBA_PORT_CMD_FRE)) reject = "fis-disabled";
             else if (s.sig != SATA_SIG_ATA) reject = "signature";
             else if (s.is & HBA_PORT_IS_TFES) reject = "task-file-error";
-            else if (air62_idle_notification(&s) ||
-                     (!s.serr && s.ssts == 0x133 && s.tfd == 0x50)) ready = true;
-            else if (s.tfd != 0x80 && s.tfd != 0x50) reject = "task-file-status";
-            else if (s.ssts != 0x133 && s.ssts != 0x630) reject = "link-status";
-            else if (s.serr && s.serr != 0x50000) reject = "sata-error";
-            else if (s.is & ~HBA_PORT_IS_PRCS) reject = "interrupt-status";
-            else if (wait->polls == AIR62_STOP_POLLS) reject = "poll-limit";
+            else if (disk->air62_partition_reads && (s.is & ~HBA_PORT_IS_PRCS)) {
+                if ((s.is & ~HBA_PORT_IS_PRCS) != AIR62_READ_IRQS ||
+                    (wait->polls != 1 && !wait->matching_read) || !air62_matches_read(disk, &s))
+                    reject = "interrupt-status";
+                else wait->matching_read = true;
+            } else wait->matching_read = false;
+
+            if (!reject) {
+                struct ahci_port_state link = s;
+                if (wait->matching_read) link.is &= ~AIR62_READ_IRQS;
+                if (air62_idle_notification(&link) ||
+                    (!s.serr && s.ssts == 0x133 && s.tfd == 0x50)) ready = true;
+                else if (s.tfd != 0x80 && s.tfd != 0x50) reject = "task-file-status";
+                else if (s.ssts != 0x133 && s.ssts != 0x630) reject = "link-status";
+                else if (s.serr && s.serr != 0x50000) reject = "sata-error";
+                else if (link.is & ~HBA_PORT_IS_PRCS) reject = "interrupt-status";
+                else if (wait->polls == AIR62_STOP_POLLS) reject = "poll-limit";
+            }
         }
         if (!first->port.valid || reject)
             air62_capture(first->port.valid ? &wait->rejection : first, s, disk, wait->polls,
-                          stopped, reject ? reject : ready ? "ready" : "wait");
+                          stopped, reject ? reject : wait->matching_read ?
+                          (ready ? "read-ready" : "read-wait") : ready ? "ready" : "wait");
         if (reject) {
             wait->reason = reject;
             return unsafe ? AHCI_PROBE_UNSAFE : AHCI_PROBE_FAILED;
@@ -1569,11 +1648,13 @@ enum ahci_probe_result ahci_air62_stop(void) {
     enum ahci_probe_result ready = disk->failed ? AHCI_PROBE_FAILED :
         air62_wait_ready(disk, &wait, false);
     if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact || !stop_commands(p)) {
+        air62_print_read(disk);
         air62_print_shutdown(&wait);
         return AHCI_PROBE_UNSAFE;
     }
     if (ready == AHCI_PROBE_PASS) ready = air62_wait_ready(disk, &wait, true);
     if (ready == AHCI_PROBE_UNSAFE || p->ci || p->sact) {
+        air62_print_read(disk);
         air62_print_shutdown(&wait);
         return AHCI_PROBE_UNSAFE;
     }
@@ -1581,6 +1662,7 @@ enum ahci_probe_result ahci_air62_stop(void) {
     if (disk->block) block_invalidate(disk->block);
     trace_port(&browse_trace, AHCI_TRACE_RETIRED, p, disk->port_index, disk);
     const struct ahci_port_state *s = &browse_trace.states[AHCI_TRACE_RETIRED];
+    air62_print_read(disk);
     air62_print_shutdown(&wait);
     console_printf("air62-ssd-ready: result=%s elapsed_us=%u polls=%u before_tfd=%u before_ssts=%u "
         "stopped_tfd=%u stopped_ssts=%u\n", ready == AHCI_PROBE_PASS ? "ready" : "failed",
@@ -1592,6 +1674,7 @@ enum ahci_probe_result ahci_air62_stop(void) {
         return AHCI_PROBE_UNSAFE;
     disk->air62_live = false;
     if (ready != AHCI_PROBE_PASS || disk->failed || (s->tfd & 0xa9) || (s->is & HBA_PORT_IS_TFES) ||
+        (disk->air62_partition_reads && (s->is & ~HBA_PORT_IS_PRCS)) ||
         (s->serr && !air62_idle_notification(s))) return AHCI_PROBE_FAILED;
     return AHCI_PROBE_PASS;
 }
