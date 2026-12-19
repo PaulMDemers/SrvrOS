@@ -4,6 +4,7 @@
 #include <srvros/arch.h>
 #include <srvros/console.h>
 #include <srvros/display_profile.h>
+#include <srvros/laptop_probe.h>
 #include <srvros/pci.h>
 #include <srvros/pmm.h>
 #include <srvros/pro81_sleep_aml.h>
@@ -12,6 +13,7 @@
 #include <srvros/smc.h>
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
+#include "air72_events.h"
 #include "io.h"
 #include "ioapic.h"
 #include "lapic.h"
@@ -28,6 +30,8 @@ extern volatile uint8_t s3_resume_lid_status;
 extern volatile uint64_t s3_resume_firmware_pat;
 extern bool s3_fixture_enter(uint16_t port, uint16_t value, bool native, uint8_t rtc_base);
 extern void s3_fixture_resume(void);
+extern void s3_private_resume(void);
+extern volatile uint64_t s3_resume_wake_cr3;
 void gdt_resume_tss(void);
 
 static uint64_t load_le(const uint8_t *ptr, unsigned bytes) {
@@ -36,9 +40,15 @@ static uint64_t load_le(const uint8_t *ptr, unsigned bytes) {
     return value;
 }
 
-static void wake_patch(uint8_t *page, const uint8_t *field, uint64_t value, unsigned bytes) {
+static uintptr_t wake_size(void) {
+    return (uintptr_t)s3_wake_end - (uintptr_t)s3_wake_start;
+}
+
+static bool wake_patch(uint8_t *page, const uint8_t *field, uint64_t value, unsigned bytes) {
     uintptr_t offset = (uintptr_t)field - (uintptr_t)s3_wake_start;
+    if (bytes > 8 || offset > wake_size() || bytes > wake_size() - offset) return false;
     for (unsigned i = 0; i < bytes; i++) page[offset + i] = (uint8_t)(value >> (8 * i));
+    return true;
 }
 
 /* Borrow only one writable alarm byte while both wake enables are off.
@@ -387,10 +397,220 @@ static bool s3_cpu_has_pat(void) {
     return (edx & ((1u << 16) | (1u << 5))) == ((1u << 16) | (1u << 5));
 }
 
+/* This inventory never installs a wake vector, allocates a frame, executes
+ * AML, switches ACPI mode or changes an event mask. It runs before Home. */
+static const struct acpi_table_info *air72_single_table(uint32_t signature) {
+    const struct acpi_table_info *found = NULL;
+    for (uint64_t i = 0; i < acpi_table_count(); ++i) {
+        const struct acpi_table_info *t = acpi_table_at(i);
+        if (load_le((const uint8_t *)t->signature, 4) != signature) continue;
+        if (found) return NULL;
+        found = t;
+    }
+    return found;
+}
+
+static bool s3_rehearse(uint64_t facs, uint64_t candidate);
+
+void s3_air72_preflight(const struct limine_memmap_response *map, enum air72_s3_check check) {
+    if (!display_profile_is_air72_board() || !pch_is(0x9cc3)) {
+        console_write("air72-s3: refused=board sleep=0\n");
+        return;
+    }
+    const struct pci_device *gpu = NULL;
+    for (uint64_t i = 0; i < pci_device_count(); ++i) {
+        const struct pci_device *dev = pci_device_at(i);
+        if (!dev->bus && dev->device == 2 && !dev->function && dev->vendor_id == 0x8086)
+            gpu = dev;
+    }
+    const struct acpi_table_info *d = air72_single_table(0x54445344); /* DSDT */
+    const struct acpi_table_info *e = air72_single_table(0x54444345); /* ECDT */
+    const struct acpi_table_info *f = air72_single_table(0x50434146); /* FACP */
+    uint64_t facs = 0;
+    if (gpu && d && e && f && apple_s3_table() && hhdm_matches(f->physical_address)) {
+        const uint8_t *fa = pmm_phys_to_virt(f->physical_address);
+        if (f->length == 244 && load_le(fa + 40, 4) == d->physical_address)
+            facs = laptop_air72_sleep_resources(gpu->device_id, 0x9cc3, pci_read_config32(gpu, 0x2c),
+                pmm_phys_to_virt(d->physical_address), d->length,
+                pmm_phys_to_virt(e->physical_address), e->length, fa, f->length);
+    }
+    if (!facs) {
+        console_printf("air72-s3: refused=tables gpu=%u dsdt=%u ecdt=%u fadt=%u s3=%u sleep=0\n",
+            (uint64_t)!!gpu, (uint64_t)!!d, (uint64_t)!!e, (uint64_t)!!f, (uint64_t)apple_s3_table());
+        return;
+    }
+    bool nvs = contains_nvs(map, facs), mapped = nvs && hhdm_matches(facs);
+    const uint8_t *data = mapped ? pmm_phys_to_virt(facs) : NULL;
+    bool layout = data && load_le(data, 4) == 0x53434146 && load_le(data + 4, 4) == 64 && data[32] == 1;
+    bool clear = layout && !load_le(data + 12, 4) && !(load_le(data + 16, 4) & 3) &&
+        !load_le(data + 24, 8) && !load_le(data + 36, 4);
+    uint64_t root = vmm_kernel_address_space(), cr4, low = 0, alias;
+    __asm__ volatile ("mov %%cr4,%0" : "=r"(cr4));
+    for (uint64_t page = PMM_FRAME_SIZE; page < 0xa0000; page += PMM_FRAME_SIZE) {
+        if (pmm_frame_has_tag(page, PMM_FRAME_FREE) && hhdm_matches(page) && !vmm_virt_to_phys(page, &alias)) {
+            low = page;
+            break;
+        }
+    }
+    bool cpu = s3_cpu_has_pat() && !(cr4 & ((1u << 12) | (1u << 17)));
+    bool sole = s3_root_admitted(root, false);
+    /* LID0._PRW returns GPE 0x70 under both OS branches. GPE0 has
+     * 16 status and 16 enable bytes. EC query delivery uses 0x4e. */
+    uint16_t pm1 = inw(0x1804);
+    uint8_t lid_status = inb(0x188e), lid_enable = inb(0x189e), ec_enable = inb(0x1899);
+    console_printf("air72-s3-memory: facs=%x nvs=%u mapped=%u layout=%u clear=%u low=%x root=%x sole=%u cpu=%u\n",
+        facs, (uint64_t)nvs, (uint64_t)mapped, (uint64_t)layout, (uint64_t)clear, low, root,
+        (uint64_t)sole, (uint64_t)cpu);
+    console_printf("air72-s3-events: pm1=%x lid_status=%u lid_enable=%u ec_enable=%u\n",
+        (uint64_t)pm1, (uint64_t)(lid_status & 1), (uint64_t)(lid_enable & 1), (uint64_t)((ec_enable >> 6) & 1));
+    bool ready = clear && low && cpu && sole && root && root <= UINT32_MAX;
+    console_printf("air72-s3: inventory=1 context=%u sleep=0\n", (uint64_t)ready);
+    if (check == AIR72_INVENTORY) return;
+    if (!ready || (pm1 & (1u << 13)) || !s3_rehearse(facs, low)) {
+        console_write("air72-s3: refused=rehearsal sleep=0\n");
+        return;
+    }
+    if (check == AIR72_EVENTS || check == AIR72_ARM) {
+        if (facs != 0x8ad06000 || pm1 || (lid_status & 1) || (lid_enable & 1) || (ec_enable & 0x40) ||
+            !s3_root_admitted(root, false) || !timer_reference_ready()) {
+            console_write("air72-events: refused=initial sleep=0\n");
+            return;
+        }
+        air72_event_check(data, check == AIR72_ARM);
+    }
+}
+
 static uint64_t s3_read_pat(void) {
     uint32_t low, high;
     __asm__ volatile ("rdmsr" : "=a"(low), "=d"(high) : "c"(0x277u));
     return ((uint64_t)high << 32) | low;
+}
+
+static bool wake_image(uint8_t *page, uint64_t low, uint64_t root, uint64_t cr0, uint64_t pat,
+    uint8_t rtc_base, bool private_root) {
+    uintptr_t size = wake_size();
+    uintptr_t gdt = (uintptr_t)s3_wake_gdt - (uintptr_t)s3_wake_start;
+    uintptr_t pm32 = (uintptr_t)s3_wake_pm32_target - (uintptr_t)s3_wake_start;
+    uintptr_t entry = (uintptr_t)s3_wake_long - (uintptr_t)s3_wake_start;
+    if (!size || size > PMM_FRAME_SIZE || gdt >= size || pm32 >= size || entry >= size ||
+        !low || low >= 0xa0000 || !root || root > UINT32_MAX || ((root | low) & (PMM_FRAME_SIZE - 1)))
+        return false;
+    for (uintptr_t i = 0; i < size; i++) page[i] = s3_wake_start[i];
+    uint32_t efer, efer_hi;
+    __asm__ volatile ("rdmsr" : "=a"(efer), "=d"(efer_hi) : "c"(0xc0000080u));
+    return wake_patch(page, s3_wake_segment, low >> 4, 2) &&
+        wake_patch(page, s3_wake_cr3, root, 4) &&
+        wake_patch(page, s3_wake_cr0, cr0, 4) &&
+        wake_patch(page, s3_wake_pat, pat, 8) &&
+        wake_patch(page, s3_wake_efer, efer & 0x901, 4) && /* LMA is read-only. */
+        wake_patch(page, s3_wake_gdt_base, low + gdt, 4) &&
+        wake_patch(page, s3_wake_pm32, low + pm32, 4) &&
+        wake_patch(page, s3_wake_rtc_base, rtc_base, 1) &&
+        wake_patch(page, s3_wake_flat, low + entry, 4) &&
+        wake_patch(page, s3_wake_return, (uintptr_t)(private_root ? s3_private_resume : s3_fixture_resume), 8);
+}
+
+/* Single CPU, interrupts masked. Keep both copies off the boot stack.
+ * Only the temporary root can fetch instructions at the physical address. */
+struct wake_page {
+    uint64_t kernel, low, root, free_before, tables_before;
+    bool mapped, saved;
+};
+
+static volatile uint8_t wake_saved[PMM_FRAME_SIZE];
+static uint8_t wake_expected[PMM_FRAME_SIZE];
+
+static bool same_translation(uint64_t root, uintptr_t address) {
+    uint64_t kernel, temporary;
+    return vmm_virt_to_phys(address, &kernel) &&
+        vmm_virt_to_phys_in_space(root, address, &temporary) && temporary == kernel;
+}
+
+static bool image_matches(const volatile uint8_t *page) {
+    for (unsigned i = 0; i < PMM_FRAME_SIZE; ++i)
+        if (page[i] != wake_expected[i]) return false;
+    return true;
+}
+
+/* Always call release, including after partial construction. */
+static bool wake_page_prepare(struct wake_page *w, uint64_t candidate, uint64_t cr0,
+    uint64_t pat, uint8_t rtc_base) {
+    w->kernel = vmm_kernel_address_space();
+    w->free_before = pmm_free_frames();
+    w->tables_before = pmm_tagged_frames(PMM_FRAME_PAGE_TABLE);
+    uint64_t low = w->low = pmm_alloc_frames_above(1, PMM_FRAME_SIZE);
+    uint64_t pa, end = low + PMM_FRAME_SIZE - 1;
+    if (!low || low >= 0xa0000 || (candidate && low != candidate) ||
+        !pmm_frame_has_tag(low, PMM_FRAME_GENERAL) || !hhdm_matches(low) || vmm_virt_to_phys(low, &pa) ||
+        !vmm_create_address_space(&w->root) || w->root > UINT32_MAX ||
+        !vmm_map_page_in_space(w->root, low, low, 0)) return false;
+    w->mapped = true;
+    volatile uint8_t *page = pmm_phys_to_virt(low);
+    if (!vmm_virt_to_phys_in_space(w->root, low, &pa) || pa != low ||
+        !vmm_virt_to_phys_in_space(w->root, end, &pa) || pa != end || vmm_virt_to_phys(low, &pa) ||
+        !same_translation(w->root, (uintptr_t)page) || !same_translation(w->root, (uintptr_t)&pa) ||
+        !same_translation(w->root, (uintptr_t)s3_private_resume) ||
+        !same_translation(w->root, (uintptr_t)s3_fixture_resume) ||
+        !same_translation(w->root, (uintptr_t)&s3_resume_wake_cr3) ||
+        !wake_image(wake_expected, low, w->root, cr0, pat, rtc_base, true)) return false;
+    for (unsigned i = 0; i < PMM_FRAME_SIZE; ++i) wake_saved[i] = page[i];
+    w->saved = true;
+    for (unsigned i = 0; i < PMM_FRAME_SIZE; ++i) page[i] = wake_expected[i];
+    return image_matches(page);
+}
+
+static bool wake_page_release(const struct wake_page *w) {
+    uint64_t pa;
+    if (!vmm_kernel_root_current(w->kernel)) __builtin_trap();
+    bool ok = !w->mapped || (vmm_unmap_page_in_space(w->root, w->low, &pa) && pa == w->low &&
+        !vmm_virt_to_phys_in_space(w->root, w->low, &pa));
+    if (w->root) vmm_destroy_address_space(w->root);
+    if (w->saved) {
+        /* Check the original bytes while the frame is still ours. The PMM
+         * subsequently fills every released frame with its free pattern. */
+        volatile uint8_t *page = pmm_phys_to_virt(w->low);
+        for (unsigned i = 0; i < PMM_FRAME_SIZE; ++i) page[i] = wake_saved[i];
+        for (unsigned i = 0; i < PMM_FRAME_SIZE; ++i) {
+            if (page[i] != wake_saved[i]) ok = false;
+            wake_saved[i] = 0;
+        }
+    }
+    for (unsigned i = 0; i < PMM_FRAME_SIZE; ++i) wake_expected[i] = 0;
+    if (w->low) pmm_free_frame(w->low);
+    return ok && (!w->low || (pmm_frame_has_tag(w->low, PMM_FRAME_FREE) && !vmm_virt_to_phys(w->low, &pa))) &&
+        (!w->root || pmm_frame_has_tag(w->root, PMM_FRAME_FREE)) &&
+        pmm_free_frames() == w->free_before && pmm_tagged_frames(PMM_FRAME_PAGE_TABLE) == w->tables_before;
+}
+
+static bool wake_page_readback(const struct wake_page *w) {
+    vmm_switch_address_space(w->root);
+    bool matches = vmm_current_address_space() == w->root &&
+        image_matches((const volatile uint8_t *)w->low);
+    vmm_switch_address_space(w->kernel);
+    return matches;
+}
+
+static bool s3_rehearse(uint64_t facs, uint64_t candidate) {
+    uint64_t cr0, cr4, flags;
+    __asm__ volatile ("mov %%cr0,%0; mov %%cr4,%1; pushfq; popq %2" : "=r"(cr0), "=r"(cr4), "=r"(flags));
+    if (!s3_root_admitted(vmm_kernel_address_space(), false) || !s3_cpu_has_pat() ||
+        (cr4 & ((1u << 12) | (1u << 17))) || (flags & (1u << 9))) return false;
+    const volatile uint8_t *data = pmm_phys_to_virt(facs);
+    uint8_t before[64];
+    for (unsigned i = 0; i < sizeof before; ++i) before[i] = data[i];
+    if (load_le(before, 4) != 0x53434146 || load_le(before + 4, 4) != sizeof before ||
+        load_le(before + 12, 4) || (load_le(before + 16, 4) & 3) ||
+        load_le(before + 24, 8) || load_le(before + 36, 4)) return false;
+    struct wake_page w = {0};
+    bool readback = false;
+    if (wake_page_prepare(&w, candidate, cr0, s3_read_pat(), 0))
+        readback = wake_page_readback(&w);
+    bool retired = wake_page_release(&w) && s3_root_admitted(w.kernel, false);
+    bool same = true;
+    for (unsigned i = 0; i < sizeof before; ++i) if (before[i] != data[i]) same = false;
+    console_printf("s3-rehearsal: low=%x private=%x kernel=%x bytes=%u readback=%u retired=%u facs_same=%u sleep=0\n",
+        w.low, w.root, w.kernel, (uint64_t)wake_size(), (uint64_t)readback, (uint64_t)retired, (uint64_t)same);
+    return readback && retired && same;
 }
 
 static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t facs,
@@ -416,30 +636,30 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
         console_write("s3-fixture: refused FACS layout or ownership\n");
         return false;
     }
-    uint64_t low = pmm_alloc_frames_above(1, PMM_FRAME_SIZE);
-    uintptr_t size = (uintptr_t)s3_wake_end - (uintptr_t)s3_wake_start;
-    if (!low || low >= 0xa0000 || size > PMM_FRAME_SIZE ||
-        !hhdm_matches(low) ||
-        vmm_virt_to_phys(low, &mapped) || !vmm_map_page(low, low, 0)) {
-        if (low) pmm_free_frame(low);
-        console_write("s3-fixture: refused low-memory wake page\n");
-        return false;
+    struct wake_page w = {0};
+    uint64_t low, pat = s3_read_pat();
+    if (native) {
+        /* Preserve the existing Pro8,1 identity mapping and return path. */
+        low = pmm_alloc_frames_above(1, PMM_FRAME_SIZE);
+        if (!low || low >= 0xa0000 || !hhdm_matches(low) || vmm_virt_to_phys(low, &mapped) ||
+            !vmm_map_page(low, low, 0)) {
+            if (low) pmm_free_frame(low);
+            console_write("s3-fixture: refused low-memory wake page\n");
+            return false;
+        }
+        if (!wake_image(pmm_phys_to_virt(low), low, root, cr0, pat, rtc_base, false)) {
+            if (vmm_unmap_page(low, &mapped) && mapped == low) pmm_free_frame(low);
+            return false;
+        }
+    } else {
+        s3_resume_wake_cr3 = 0;
+        if (!wake_page_prepare(&w, 0, cr0, pat, rtc_base)) {
+            (void)wake_page_release(&w);
+            console_write("s3-fixture: refused private wake page\n");
+            return false;
+        }
+        low = w.low;
     }
-    uint8_t *page = pmm_phys_to_virt(low);
-    for (uintptr_t i = 0; i < size; i++) page[i] = s3_wake_start[i];
-    uint32_t efer, efer_hi;
-    __asm__ volatile ("rdmsr" : "=a"(efer), "=d"(efer_hi) : "c"(0xc0000080u));
-    uint64_t pat = s3_read_pat();
-    wake_patch(page, s3_wake_segment, low >> 4, 2);
-    wake_patch(page, s3_wake_cr3, root, 4);
-    wake_patch(page, s3_wake_cr0, cr0, 4);
-    wake_patch(page, s3_wake_pat, pat, 8);
-    wake_patch(page, s3_wake_efer, efer & 0x901, 4); /* LMA is read-only. */
-    wake_patch(page, s3_wake_gdt_base, low + ((uintptr_t)s3_wake_gdt - (uintptr_t)s3_wake_start), 4);
-    wake_patch(page, s3_wake_pm32, low + ((uintptr_t)s3_wake_pm32_target - (uintptr_t)s3_wake_start), 4);
-    wake_patch(page, s3_wake_rtc_base, rtc_base, 1);
-    wake_patch(page, s3_wake_flat, low + ((uintptr_t)s3_wake_long - (uintptr_t)s3_wake_start), 4);
-    wake_patch(page, s3_wake_return, (uintptr_t)s3_fixture_resume, 8);
 
     volatile uint32_t *vector = (volatile uint32_t *)(facs_data + 12);
     uint16_t control = inw(port);
@@ -447,7 +667,7 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
     if (control != UINT16_MAX && !(control & (1u << 13))) {
         *vector = (uint32_t)low;
         if (*vector == low) {
-            console_printf("s3-fixture: enter vector=%x root=%x\n", low, root);
+            console_printf("s3-fixture: enter vector=%x root=%x\n", low, native ? root : w.root);
             uint16_t sleep = (uint16_t)((control & ~(7u << 10)) | (type << 10));
             if (native) outw(port, sleep);
             returned = s3_fixture_enter(port, sleep | (1u << 13), native, rtc_base);
@@ -456,8 +676,16 @@ static bool s3_wake_context(const struct limine_memmap_response *map, uint64_t f
         }
         *vector = 0;
     }
-    bool retired = vmm_unmap_page(low, &mapped) && mapped == low;
-    if (retired) pmm_free_frame(low);
+    bool retired;
+    if (native) {
+        retired = vmm_unmap_page(low, &mapped) && mapped == low;
+        if (retired) pmm_free_frame(low);
+    } else {
+        retired = wake_page_release(&w);
+        console_printf("s3-private: expected=%x observed=%x retired=%u\n",
+            w.root, s3_resume_wake_cr3, (uint64_t)retired);
+        retired = retired && s3_resume_wake_cr3 == w.root;
+    }
     bool pat_restored = false;
     if (returned) {
         uint64_t resumed_pat = s3_read_pat();
@@ -512,6 +740,24 @@ bool s3_q35_fixture(void *rsdp, const struct limine_memmap_response *map) {
     uint32_t fadt_length = 0;
     const uint8_t *fadt = find_fadt(&fadt_length);
     uint64_t facs = fadt_facs(fadt, fadt_length, 0x205348434f42ull, 0x604); /* BOCHS */
+    if (!facs || (facs & 63) || !contains_nvs(map, facs) || !hhdm_matches(facs) || !s3_rehearse(facs, 0)) {
+        console_write("s3-fixture: refused wake rehearsal\n");
+        return false;
+    }
+    /* In the guest only, corrupt a byte of a second, unpublished image.
+     * A bad readback must be recoverable before the positive S3 test. */
+    struct wake_page probe = {0};
+    uint64_t cr0;
+    __asm__ volatile ("mov %%cr0,%0" : "=r"(cr0));
+    bool rejected = false;
+    if (wake_page_prepare(&probe, 0, cr0, s3_read_pat(), 0)) {
+        volatile uint8_t *page = pmm_phys_to_virt(probe.low);
+        page[0] ^= 1;
+        rejected = !wake_page_readback(&probe);
+    }
+    bool released = wake_page_release(&probe) && s3_root_admitted(probe.kernel, false);
+    console_printf("s3-private: damaged_rejected=%u retired=%u\n", (uint64_t)rejected, (uint64_t)released);
+    if (!rejected || !released) return false;
     struct s3_rtc_trace rtc = {0};
     if ((inw(0x602) & (1u << 10)) || !rtc_trace_plan(&rtc, 0) || !rtc_trace_begin(&rtc)) {
         (void)rtc_trace_restore(&rtc);

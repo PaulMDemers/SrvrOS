@@ -147,6 +147,12 @@ int main(void) {
     assert(desk_idle_dim(true) && desk_brightness(0)==100 && desk_pwm.pending);
     assert(desk_brightness(35)==35 && !desk_pwm.pending);
     assert(desk_idle_dim(false) && desk_brightness(0)==35);
+    uint32_t user=raw;
+    assert(desk_idle_dim(true) && desk_blank(true) && raw==(user&0xffff0000u));
+    assert(!desk_blank(true) && desk_brightness(50)<0 && !desk_idle_dim(true));
+    raw+=155;assert(!desk_blank(false) && (raw&65535)==155);
+    raw-=155;assert(desk_blank(false) && raw==user);
+    assert(desk_blank(true) && desk_blank(false) && raw==user);
     raw++;assert(desk_brightness(50)<0 && !desk_dim_end());raw--;
     assert(desk_idle_dim(true) && desk_dim_end() && raw==original && desk_pwm.returned);
     puts("air72-dim: PASS battery idle, activity, AC, stale data, exit, ownership, drift and exact duty restoration");

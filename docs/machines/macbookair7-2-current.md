@@ -3,6 +3,125 @@
 Updated 2026-12-19 (America/New_York). Reference A1466 with partial desktop/device acceptance.
 The [dated journal](macbookair7-2.md) preserves exact-source history.
 
+## Sleep and wake on Air7,2
+
+Batch 9 starts from `4eaaa7dbf` on `device/macbookair7-2/sleep-wake`
+with Apps `0f24b0a`, UI `4c05fc09c` and Ports `d1868d112`. Use the
+accepted connected Home session as the baseline. Start with physical
+lid evidence, then test reversible display and keyboard blanking,
+quiet device operation and session continuity. Distinguish awake
+display blanking, software idle and firmware S3 in every result.
+Check wake, Wi-Fi, input, audio and workspace integrity across repeated
+cycles. Scope includes the SMC owner, Broadwell presentation, desktop
+and driver lifecycle, boot tools and return checks. Preserve the Pro8,1
+sleep implementation and keep its board-specific firmware gates.
+Coordinate independently of USB Wi-Fi #590, login #550 and Pro graphics
+#616. No Apps, UI or Ports pin changes planned.
+
+**Two short connected idle cycles verified on the reference Air.**
+The attended release built from `1e46eec82` kept the same Home process
+and a connected Wi-Fi snapshot through two lid opens. The waits lasted
+3.750 and 6.650 seconds. Both restored the panel and keyboard level 16.
+The session recorded 1,361 frames, 83 drag frames, a completed test tone,
+55 battery samples without rejection and clean media, audio, graphics
+and radio handback. The first automatic report flagged event ordering.
+Replay verified all six saved hashes and the original logs after allowing
+the kernel to re-arm before the queued repaint message. One CPU0 HLT
+return can cross the end of the audit (375/374 and 665/665).
+
+On the reference board the one-byte `MSLD` key agreed with ACPI on
+open, closed, open, closed, open, with values 0, 1, 0, 1, 0. Ubuntu
+offers both s2idle and deep sleep. Its ACPI tables and sleep settings
+were left unchanged.
+
+The operator confirmed that the lights, trackpad and sound worked on
+both returns. That first image used a 30-second recovery limit.
+
+**Sustained connected idle verified in ordinary Wi-Fi Home.**
+On release `2521eee6347b15fd` from `fb5aa74f0` the same Home process
+resumed after 8.150 seconds on AC and 64.698 seconds on battery.
+Both lid opens restored the panel and keyboard level 96 without Escape.
+Wi-Fi remained connected at both wake checks. The desktop saw both
+power changes. The battery worker accepted 96 of 97 samples and reported
+no fault. The operator confirmed normal operation. A test tone completed,
+898 frames were presented, and the workspace, radio, audio and graphics
+shut down cleanly. Ubuntu returned with its original radio driver.
+The [battery reading](../power-telemetry.md#air72-connected-idle-with-the-lid-closed)
+remains near awake power. Do not rely on this for closed-bag use.
+
+The same lid policy runs with or without the optional
+`--air-bcm4360-desktop-sleep` checklist in RAM. The shared SMC service checks the key's
+type and samples between battery transactions. A stable open arms one
+stable close. With audio and namespace I/O quiet, the compositor holds
+the desktop in its syscall and the CPU0 scheduler excludes other user
+threads. The idle worker and kernel services stay runnable. The display
+owner saves its current PWM duty, blanks and verifies it, then restores
+the same duty. Keyboard light restoration requires a known F5 baseline.
+The compositor retries busy admission while the lid remains closed.
+A stable open ends the wait. Lost sensor data or a fresh Escape press
+also restores the display and releases clients. Only an open counts
+as a successful lid wake. Wake clears drag capture, queued pointer
+input and stale modifiers. No fixed timeout ends a healthy closure.
+
+The trial leaves the GPU, radio and USB powered. It neither enters
+firmware S3 nor measures deep sleep residency. Keep the Air on a desk.
+Default staging omits the guide. See the
+[testing guide](../testing.md) for checks and return evidence.
+
+### Firmware suspend inventory
+
+The observed Air tables differ from the Pro8,1 resource profile. This
+branch adds an opt-in, awake inventory with `--air72-s3-preflight`.
+It reuses the exact Wi-Fi Home image and exits before STA attachment,
+SMC startup or desktop launch. No native S3 transition is authorized
+by a successful inventory. See the [Air sleep audit](../air72-sleep.md).
+The test prints progress and returns automatically after saving the
+USB log. Preserve the existing Pro and Q35 gates.
+
+**Awake inventory verified on the reference Air.** Release
+`90633a32718113b3` from `89cf688af` saved one session. The five
+collected hashes matched. SrvrOS found the expected 64-byte FACS at
+`0x8ad06000` in ACPI NVS with both vectors clear, free low page
+`0x1000`, and sole kernel root `0x8af32000`. PM1 control, lid status,
+lid wake enable and EC query enable all read zero. Ubuntu returned
+with the recovery entry intact. Wake sources still need arming.
+
+**Private wake page verified while awake.** Release `19d72ac7eb6ee523`
+from `1d45680f9` used a private root at `0x205a000`, read back the
+398-byte image and padding at `0x1000` and returned to kernel root
+`0x8af32000`. All temporary frames retired, the 64-byte FACS was
+unchanged and all five collected hashes matched. Ubuntu and the
+recovery entry checked out. Only Q35 exercised the new S3 return stub.
+
+**ACPI entry and rollback verified while awake.** Release
+`e65f2ee69276e999` from `3f3c8b770` passed the checks above, read
+the open lid and AC supply twice, and temporarily enabled lid GPE
+`0x70` while SCI delivery stayed masked. The EC lid-open wake bit
+was clear. Both GPE enable banks remained unchanged after rollback.
+Firmware left PWRBTN_EN set on mode exit. SrvrOS restored the original
+zero halfword and verified the route and FACS. All five hashes and
+Ubuntu recovery verified. No sleep request was issued.
+
+Release `7f1c748014319447` passed two awake lid arming and disarming
+cycles on the reference Air with no retry. The USB workspace stayed
+unmounted with writes revoked. Reopening the same volume, saving the
+report and returning to Ubuntu passed. The controller kept running.
+
+Release `328d7a11eadf2ec8` failed to reopen the workspace. The screen
+showed both lid checks and a successful xHCI restart, then a bulk OUT
+transaction error (slot 1, DCI 4, CC 4). The device was quarantined
+with writes revoked. Only the startup snapshot survived.
+
+Release `d9783c31574e21c2` stopped with writes revoked before link
+suspend or either lid check. Port 13 showed `PORTSC=0x281203` with
+both reset completion flags set. Only the startup snapshot survived.
+
+The next awake test establishes a clean SuperSpeed port state before
+device addressing in the storage-only boot. Keep reset detection
+strict after binding. Repeat the USB halt, lid checks, link resume and
+physical sector comparison. Scope is xHCI and Q35 validation. Ordinary
+Home and Pro8,1 retain their existing startup. No S3 entry on the Air.
+
 ## Unified Home on Air7,2
 
 **Accepted for the built-in hardware on the reference 2017 Air.**

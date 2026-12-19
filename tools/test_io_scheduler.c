@@ -2030,6 +2030,19 @@ int main(void) {
     threads[1].state=THREAD_READY;threads[1].io_eligible=idle_eligible;
     threads[3].state=THREAD_RUNNING;threads[4].state=THREAD_READY;
     assert(next_ready_thread(3)==4); /* Idle cannot steal a normal turn. */
+    assert(!scheduler_desktop_freeze()); /* No user owner */
+    threads[3].user_context=&threads[3];threads[4].user_context=&threads[4];
+    assert(scheduler_io_begin() && !scheduler_desktop_freeze());
+    scheduler_io_end();
+    assert(scheduler_desktop_freeze() && !scheduler_desktop_freeze());
+    threads[3].state=THREAD_BLOCKED;
+    assert(next_ready_thread(3)==1 && threads[4].state==THREAD_READY);
+    threads[5].state=THREAD_READY;
+    assert(next_ready_thread(3)==5); /* Kernel services stay eligible */
+    current_thread=5;scheduler_desktop_thaw();assert(!io_thread_allowed(4));
+    current_thread=3;threads[3].state=THREAD_RUNNING;threads[5].state=THREAD_UNUSED;
+    scheduler_desktop_thaw();assert(next_ready_thread(3)==4);
+    threads[3].user_context=threads[4].user_context=NULL;
     threads[4].state=THREAD_BLOCKED;assert(next_ready_thread(3)==3);
     threads[3].state=THREAD_BLOCKED;assert(next_ready_thread(3)==1);
     assert(has_ready_thread_except(3)); /* Last ordinary worker may sleep. */

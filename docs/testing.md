@@ -2842,6 +2842,31 @@ Use `python3 tools/audio_settings_smoke.py --usb-io` to exercise playback
 during file writes in a guest and `python3 tools/usb_hotplug_smoke.py --desktop`
 for the Files path.
 
+The attended Air7,2 connected idle check uses
+`--air-bcm4360-desktop-sleep` with the same desktop volume. Keep the
+charger and workspace drive connected on a desk. Run `make test-smc
+test-io-scheduler test-display-present test-power`, then
+`python3 tools/desktop_apps_smoke.py --air72-sleep` and inspect
+`build/review/air72-sleep/checklist.ppm`. Verify the exact stage with
+`tools/test_intel_gt_early_q35.py` before physical use. The VM checks
+the checklist and board refusal. Only the physical Air can confirm wake.
+
+Follow Sleep-check.txt for ten seconds on AC, then a minute on battery.
+Keep the USB drive attached throughout. If the screen stays dark after
+opening, press Escape. Reconnect AC and verify the same window, lights,
+pointer, Wi-Fi and sound. Return to the console while connected. Run
+`python3 tools/air72_power.py --standby EXIT_LOG` and the usual connected
+Home return checks. The verifier checks charger transitions, a battery
+interval beyond 30 seconds, positive keyboard restoration targets and
+at least ten discharging samples. The milliwatt estimate averages
+fresh battery voltage times discharge current, once per generation,
+after five seconds of settling. It does not measure lifetime or savings.
+Use `--sleep` for earlier short-cycle logs. Review each duration,
+keyboard level and idle count.
+A nonpositive keyboard level gives no evidence of light restoration.
+The CPU halt counters show idle loop activity only. This test makes
+no firmware sleep transition and has no battery life acceptance target.
+
 Run `make test-net-dhcp-retry test-wpa2-ccmp test-air72-bcm4360` for
 repeatable local coverage. The Air host cases use synthetic encrypted
 packets and a virtual clock. Run individual cases using

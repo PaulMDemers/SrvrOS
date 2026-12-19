@@ -5,8 +5,9 @@
 /* ACPI 6.5 section 12 byte transactions. No port selection, ownership policy,
  * AML, Global Lock or SCI/query dispatch lives here. A caller must establish
  * exclusive controller ownership and serialize all poll/begin/reset calls.
- * poll never sleeps/spins; schedule it with interrupts enabled between calls.
- * This transport has no hardware binding yet. */
+ * poll never sleeps or spins. Runtime workers schedule it with interrupts
+ * enabled between calls. The isolated Air7,2 boot check uses a bounded
+ * PM clock while delivery is masked, before runtime attachment. */
 struct ec_io {
     void *context;
     uint8_t (*status)(void *);

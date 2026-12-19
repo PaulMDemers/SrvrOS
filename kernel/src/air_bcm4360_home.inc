@@ -18,7 +18,7 @@ static void home_services_start(void) {
     if(!bcm_ordinary || bcm_power || !display_profile_is_air72_board())return;
     home_services=true;
     thermal_init();
-    bcm_battery_started=smc_air72_home_init();
+    bcm_battery_started=smc_air72_home_init(true);
     gui_light_air72();
     audio_init_air72();
     home_hotplug=xhci_hotplug_start();
@@ -105,6 +105,8 @@ static bool bcm_desktop_start(void) {
 static bool bcm_home_due(void *arg) {
     return timer_ticks()>=*(const uint64_t *)arg;
 }
+
+#include "air72_lid.inc"
 
 static bool bcm_desktop_wait(unsigned ticks) {
     static struct scheduler_wait_queue wait;

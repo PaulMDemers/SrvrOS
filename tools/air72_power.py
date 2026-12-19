@@ -91,6 +91,182 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
+def verify_s3_events(rows, inventory, arm):
+    """Check the raw mode/enable snapshots independently of the kernel verdict."""
+    start = re.fullmatch(
+        r"air72-events-start: route=1 pic=(0x[0-9a-f]+) low=(0x[0-9a-f]+) high=(0x[0-9a-f]+) "
+        r"control=(0x[0-9a-f]+) fixed=(0x[0-9a-f]+) gpe0=(0x[0-9a-f]+) gpe1=(0x[0-9a-f]+) ec=(0x[0-9a-f]+)", rows[0])
+    active = re.fullmatch(
+        r"air72-events-active: entered=1 control=(0x[0-9a-f]+) fixed=(0x[0-9a-f]+) "
+        r"gpe0=(0x[0-9a-f]+) gpe1=(0x[0-9a-f]+) read=1 open=1 ac=1 ewlo=([01]) "
+        r"toggle=1 stable=1 phase=0 error=0", rows[1])
+    final = re.fullmatch(
+        r"air72-events-final: exited=1 control=(0x[0-9a-f]+) fixed=(0x[0-9a-f]+) "
+        r"gpe0=(0x[0-9a-f]+) gpe1=(0x[0-9a-f]+) repair=([01]) route=1 facs_same=1 restored=1", rows[2])
+    if not start or not active or not final or rows[3] != "air72-events: tables=1 pass=1 sleep=0":
+        raise ValueError("Incomplete Air ACPI event round trip")
+    pic, low, high, control, fixed, gpe0, gpe1, ec = (int(x, 0) for x in start.groups())
+    sci, enabled, active0, active1, ewlo = (int(x, 0) for x in active.groups())
+    legacy, restored, final0, final1, repair = (int(x, 0) for x in final.groups())
+    if (inventory["facs"] != 0x8ad06000 or inventory["pm1"] or inventory["lid_status"] or
+            inventory["lid_enable"] or inventory["ec_enable"] or control or legacy or sci != 1 or
+            pic > 0xffff or not pic & 0x200 or max(low, high) > 0xffffffff or low & 0x15000 != 0x10000 or
+            fixed not in (0, 0x100) or enabled not in (0, 0x100) or restored != fixed or
+            (repair and (fixed or enabled != 0x100)) or ec > 255 or ec & 0x53 or
+            max(gpe0, gpe1) >= 1 << 64 or gpe1 & ((1 << 48) | (1 << 14)) or
+            (gpe0, gpe1) != (active0, active1) or (gpe0, gpe1) != (final0, final1)):
+        raise ValueError("Inconsistent Air ACPI event snapshots")
+    if arm and (pic, low, high, fixed, enabled, gpe0, gpe1, ewlo) != (
+            0xffff, 0x10000, 0, 0, 0x100, 0, 0x0004004000000000, 0):
+        raise ValueError("Lid arming requires the measured Air rollback profile")
+    return dict(acpi_restored=True, fixed_repaired=bool(repair), lid_open=True, ac=True,
+                ewlo=ewlo, lid_gpe_restored=True, gpe0=gpe0, gpe1=gpe1)
+
+
+def verify_s3_arm(log, rows):
+    if len(rows) != 12:
+        raise ValueError("Missing or duplicate wake arming records")
+    start = re.fullmatch(r"air72-s3-usb: revoked=1 generation=([1-9][0-9]*)", rows[0])
+    if not start or int(start[1]) >= (1 << 64) - 1 or rows[-1] != (
+            f"air72-s3-usb: held=1 reopened=1 generation={start[1]}"):
+        raise ValueError("Workspace was not held through the arming window")
+    for cycle in (1, 2):
+        if rows[5+cycle] != (f"air72-arm: cycle={cycle} ready=1 wrote=1 checked=1 paired=1 "
+                             "cleared=1 retry=0 restored=1 poisoned=0 pass=1"):
+            raise ValueError("Failed or out-of-order lid arming cycle")
+    boundaries = [line for line in log.splitlines() if line.startswith((
+        "workspace: ready at ", "workspace: unmounted", "workspace-log: durable snapshot=boot.log",
+        "workspace-log: snapshot=exit.log", "air72-s3-usb:", "air72-arm:"))]
+    if len(boundaries) != 9 or boundaries[0] != "workspace: ready at /work/srvros-work" or not (
+            boundaries[1].startswith("workspace-log: durable snapshot=boot.log ") and
+            boundaries[2:8] == ["workspace: unmounted; USB writes disabled", rows[0], rows[6],
+                                rows[7], boundaries[0], rows[-1]] and
+            boundaries[8].startswith("workspace-log: snapshot=exit.log ")):
+        raise ValueError("Missing durable checkpoint or workspace reopening")
+    return dict(arm_cycles=2, workspace_generation=int(start[1]), reopened=True)
+
+
+def verify_s3_inventory(log, *, rehearsal=False, event_check=False, arm=False, xhci=False):
+    """Require an exact match to the staged inventory or awake rehearsal."""
+    if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
+                                      "air72-sleep:", "exception:", "s3-fixture:", "s3-private:", "air72-aml:")):
+        raise ValueError("Unexpected activity during sleep inventory")
+    rows = [line for line in log.splitlines() if line.startswith(("air72-s3", "s3-rehearsal", "air72-events", "air72-arm"))]
+    usb = [line for line in log.splitlines() if line.startswith("xhci-sleep")]
+    if xhci:
+        if usb != ["xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1",
+                   "xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1"] or len(rows) != 12:
+            raise ValueError("Missing or failed xHCI halt and restart")
+        if not (log.index(rows[0]) < log.index(usb[0]) < log.index(rows[1]) and
+                log.index(rows[-2]) < log.index(usb[1]) < log.rfind("workspace: ready at /work/srvros-work")):
+            raise ValueError("USB controller did not stay halted across wake arming")
+        arm = True
+    elif usb:
+        raise ValueError("Unexpected xHCI test")
+    if arm:
+        arming = verify_s3_arm(log, rows)
+        rows = rows[1:6] + rows[8:-1]
+        event_check = True
+    if len(rows) != (8 if event_check else 4 if rehearsal else 3):
+        raise ValueError("Missing, refused or repeated Air sleep inventory")
+    memory = re.fullmatch(
+        r"air72-s3-memory: facs=(0x[0-9a-f]+) nvs=([01]) mapped=([01]) layout=([01]) clear=([01]) "
+        r"low=(0x[0-9a-f]+) root=(0x[0-9a-f]+) sole=([01]) cpu=([01])", rows[0])
+    events = re.fullmatch(
+        r"air72-s3-events: pm1=(0x[0-9a-f]+) lid_status=([01]) lid_enable=([01]) ec_enable=([01])", rows[1])
+    verdict = re.fullmatch(r"air72-s3: inventory=1 context=([01]) sleep=0", rows[2])
+    if not memory or not events or not verdict:
+        raise ValueError("Invalid Air sleep inventory")
+    facs, nvs, mapped, layout, clear, low, root, sole, cpu = (int(x,0) for x in memory.groups())
+    pm1, lid_status, lid_enable, ec_enable = (int(x,0) for x in events.groups())
+    context = bool(clear and low and cpu and sole and 0 < root <= 0xffffffff)
+    if (not 0 < facs <= 0xffffffff or facs % 64 or not nvs >= mapped >= layout >= clear or
+            low % 4096 or low >= 0xa0000 or root % 4096 or root >= 1 << 64 or
+            pm1 > 0xffff or context != int(verdict[1])):
+        raise ValueError("Inconsistent Air sleep inventory")
+    result = dict(facs=facs, nvs=nvs, mapped=mapped, layout=layout, clear=clear, low=low, root=root,
+                sole=sole, cpu=cpu, context=context, pm1=pm1, lid_status=lid_status, lid_enable=lid_enable,
+                ec_enable=ec_enable, sleep=False)
+    if rehearsal or event_check:
+        trial = re.fullmatch(
+            r"s3-rehearsal: low=(0x[0-9a-f]+) private=(0x[0-9a-f]+) kernel=(0x[0-9a-f]+) "
+            r"bytes=([1-9][0-9]*) readback=1 retired=1 facs_same=1 sleep=0", rows[3])
+        if not trial or not context or pm1 & (1 << 13):
+            raise ValueError("Missing or failed wake page rehearsal")
+        page, temporary, kernel, size = (int(x, 0) for x in trial.groups())
+        if (page != low or kernel != root or temporary % 4096 or not 0 < temporary <= 0xffffffff
+                or len({low, root, temporary, facs & ~4095}) != 4 or size > 4096):
+            raise ValueError("Inconsistent wake page rehearsal")
+        result.update(private_root=temporary, image_bytes=size, readback=True, retired=True, facs_same=True)
+    if event_check:
+        result["events"] = verify_s3_events(rows[4:], result, arm)
+    if arm:
+        result.update(arming)
+    if xhci:
+        result.update(xhci_restarted=True, endpoints_stopped=3, link_resumed=True, sector_match=True)
+    return result
+
+
+def verify_sleep(log, *, sustained=False):
+    """Require two complete, ordered, sensor-driven returns in the same desktop."""
+    events = [s for s in log.splitlines() if s.startswith((
+        "air72-lid:", "air72-sleep:", "air72-wake:", "air72-standby:", "deskd: Home awake", "deskd: desktop resumed"))]
+    cycles = []
+    last_sample = 0
+    pid = None
+
+    def take(pattern):
+        if events:
+            match = re.fullmatch(pattern, events.pop(0))
+            if match:
+                return tuple(map(int, match.groups()))
+        raise ValueError("Missing or unexpected lid event")
+
+    measured = sustained or any(s.startswith("air72-standby:") for s in events)
+    opened = r"air72-lid: open=1 sample=(\d+)"
+    rearmed = None
+    while events or rearmed is not None:
+        baseline, = take(opened) if rearmed is None else (rearmed,)
+        rearmed = None
+        if baseline <= last_sample:
+            raise ValueError("Stale lid baseline")
+        if not events:
+            break
+        number, start, level = take(r"air72-sleep: cycle=(\d+) closed=1 sample=(\d+) blank=1 keyboard=(-?\d+)")
+        wake, end, us, hlt, returns = take(
+            r"air72-wake: cycle=(\d+) opened=1 sample=(\d+) elapsed_us=(\d+) lit=1 keys=1 hlt=(\d+) returns=(\d+)")
+        power = {}
+        if measured:
+            receipt, ac, battery, samples, mw = take(
+                r"air72-standby: cycle=(\d+) escape=0 ac=(\d+) battery=(\d+) discharging=(\d+) mean_mw=(\d+)")
+            if receipt != number or samples > battery or (mw > 0) != (samples > 0):
+                raise ValueError("Invalid standby gauge data")
+            power = dict(ac=ac, battery=battery, discharging=samples, mean_mw=mw)
+        ui, = take(r"deskd: Home awake cycle=(\d+) connected=1")
+        # A kernel poll can re-arm before the asynchronous redraw log.
+        # Keep the next open in sequence and require its sample to advance.
+        if events and re.fullmatch(opened, events[0]):
+            rearmed, = take(opened)
+        resumed, = take(r"deskd: desktop resumed pid=(\d+)")
+        # CPU0 may still be in the IRQ that ended the last HLT when
+        # the compositor stops the audit. Only one return can be pending.
+        if (not len(cycles)+1 == number == wake == ui or not baseline < start < end or
+                us < 1000000 or (not measured and us >= 30000000) or not returns or hlt - returns not in (0, 1) or
+                not resumed or pid not in (None, resumed) or not -2 <= level <= 255):
+            raise ValueError("Incomplete connected idle or desktop restore")
+        last_sample, pid = end, resumed
+        cycles.append(dict(elapsed_us=us, keyboard=level, hlt=hlt, returns=returns, **power))
+    if len(cycles) < 2:
+        raise ValueError("Need two complete lid cycles")
+    if sustained:
+        first, second = cycles[:2]
+        if (first["ac"] < 1 or first["battery"] or first["keyboard"] <= 0 or
+                second["elapsed_us"] <= 30000000 or second["ac"] or
+                second["discharging"] < 10 or second["keyboard"] != first["keyboard"]):
+            raise ValueError("Need a lit keyboard, an AC cycle, then sustained battery idle")
+    return dict(pid=pid, cycles=cycles)
+
+
 def verify_home(log, *, battery=False, dim=False, services=False):
     """Check a single interactive Air7,2 session with the regular scheduler."""
     verify_gpu_policy(log)
@@ -388,11 +564,23 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-xhci", action="store_true", help="verify USB halt and restart across lid arming")
+    mode.add_argument("--s3-arm", action="store_true", help="verify lid arming cycles and workspace reopening")
+    mode.add_argument("--s3-events", action="store_true", help="verify ACPI mode and lid event rollback")
+    mode.add_argument("--s3-rehearse", action="store_true", help="verify the awake Air wake page rehearsal")
+    mode.add_argument("--s3-inventory", action="store_true", help="verify the read-only Air sleep resource check")
+    mode.add_argument("--standby", action="store_true", help="require AC then sustained battery idle")
+    mode.add_argument("--sleep", action="store_true", help="verify attended Air7,2 connected idle and wake")
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.home or args.battery or args.dim or args.services:
+    if args.s3_inventory or args.s3_rehearse or args.s3_events or args.s3_arm or args.s3_xhci:
+        result = {"inventory": verify_s3_inventory(log, rehearsal=args.s3_rehearse, event_check=args.s3_events, arm=args.s3_arm, xhci=args.s3_xhci)}
+    elif args.sleep or args.standby:
+        result = {"home": verify_home(log,services=True,battery=args.standby),
+                  "sleep": verify_sleep(log,sustained=args.standby)}
+    elif args.home or args.battery or args.dim or args.services:
         result = {"home": verify_home(log, battery=args.battery, dim=args.dim, services=args.services)}
     else:
         result = compare(log, park=args.park, idle=args.idle, rc6=args.rc6, discharge=args.discharge, panel=args.panel)

@@ -46,6 +46,7 @@ static struct usb_counts *worker_pass;
 #include <srvros/timer.h>
 #include <srvros/vmm.h>
 #include <srvros/xhci.h>
+#include <srvros/block.h>
 #include <srvros/usb_storage.h>
 #include <srvros/apple_trackpad.h>
 #include <srvros/trackpad_pointer.h>
@@ -108,7 +109,14 @@ static struct usb_counts *worker_pass;
 #define XHCI_PORTSC_PP 0x00000200u
 #define XHCI_PORTSC_CHANGE_MASK 0x00fe0000u
 #define XHCI_PORTSC_CSC (1u << 17)
+#define XHCI_PORTSC_WRC (1u << 19)
 #define XHCI_PORTSC_PRC (1u << 21)
+#define XHCI_PORTSC_RESET_CHANGES (XHCI_PORTSC_WRC | XHCI_PORTSC_PRC)
+#define XHCI_PORTSC_PLC (1u << 22)
+#define XHCI_PORTSC_PLS (15u << 5)
+#define XHCI_PORTSC_LWS (1u << 16)
+#define XHCI_PORTSC_U3 (3u << 5)
+#define XHCI_STOP_SUSPEND (1u << 23)
 /* PORTSC neutral writes preserve RO/RWS fields, never PED (RW1C), reset
  * strobes, or change acknowledgements. PLS writes need LWS, which stays clear. */
 #define XHCI_PORTSC_RO ((1u << 0) | (1u << 3) | (0xfu << 10) | (1u << 30))
@@ -797,7 +805,7 @@ struct xhci_state {
 
 static struct xhci_state xhci;
 _Static_assert(XHCI_MAX_DEVICES<=MOUSE_USB_SOURCES,"stable USB pointer source capacity");
-static bool xhci_init_attempted;
+static bool xhci_init_attempted,workspace_only;
 static volatile bool xhci_input_probe_active;
 static bool xhci_poll_worker_started;
 static bool device_removed(struct xhci_device *device);
@@ -1296,6 +1304,35 @@ static bool wait_microframes(uint32_t count) {
 
 static uint32_t portsc_neutral(uint32_t state) {
     return state & (XHCI_PORTSC_RO | XHCI_PORTSC_RWS);
+}
+
+static bool sleep_port_valid(uint32_t port) {
+    uint32_t required=XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PP;
+    return (port&required)==required && port_speed(port)==4 &&
+        !(port&(XHCI_PORTSC_PR|(XHCI_PORTSC_CHANGE_MASK&~XHCI_PORTSC_PLC)|(1u<<3)|(1u<<31)));
+}
+
+/* A link already enabled by SuperSpeed training bypasses reset_port_mode.
+ * Its warm reset can leave both WRC and PRC latched. Only consume flags
+ * seen at discovery, before the first slot can own this port. */
+static bool workspace_port_prepare(uint64_t index) {
+    struct xhci_port_state *port=&xhci.ports[index];
+    uint32_t seen=port->portsc;
+    if(!workspace_only || port_speed(seen)!=4)return true;
+    uint64_t offset=port_offset(index);
+    uint32_t live=op_read32(offset),ack=seen&XHCI_PORTSC_RESET_CHANGES;
+    bool ready=sleep_port_valid(seen&~ack) && sleep_port_valid(live&~ack) &&
+        (live&XHCI_PORTSC_RESET_CHANGES)==ack && !(live&XHCI_PORTSC_PLS);
+    if(ready && ack) {
+        /* Keep PED, PR, WPR, LWS and all unrelated change strobes clear. */
+        op_write32(offset,portsc_neutral(live)|ack);
+        live=op_read32(offset);
+        ready=sleep_port_valid(live) && !(live&XHCI_PORTSC_PLS);
+    }
+    console_printf("xhci: workspace-port=%u discovered=%x checked=%x ready=%u\n",
+        index+1,(uint64_t)seen,(uint64_t)live,(uint64_t)ready);
+    port->portsc=ready?live:(live&~XHCI_PORTSC_PED);
+    return ready;
 }
 
 static bool reset_port_mode(uint64_t index,bool replacement) {
@@ -2866,7 +2903,8 @@ static bool device_removed(struct xhci_device *d) {
         if(!d->present)return xhci.stopping;
         if(!xhci.stopping && (!d->port_id || d->port_id>xhci.port_count))return false;
         uint32_t state=xhci.stopping?0:op_read32(XHCI_OP_PORTS+(d->port_id-1)*16);
-        if((state&XHCI_PORTSC_CCS) && !(state&XHCI_PORTSC_CSC))return false;
+        if((state&XHCI_PORTSC_CCS) && !(state&XHCI_PORTSC_CSC) &&
+           (!workspace_only || d->speed!=4 || sleep_port_valid(state)))return false;
     }
     d->removed=true;d->configured=false;d->interrupt_ready=false;
     d->stage="removed-quarantined";
@@ -4682,6 +4720,13 @@ static bool enumerate_device(struct xhci_device *device) {
     uint16_t total_length=0;
     device->hotplug_managed=true;
     if(!read_device_descriptors(device,&total_length))return false;
+    if(workspace_only) {
+        /* No asynchronous TDs, downstream hub discovery or built-in SD reader. */
+        if(!(device->vendor_id==0x05ac && device->product_id==0x8406) &&
+           parse_storage_config(device,total_length))return enumerate_storage(device);
+        device->stage="class-deferred";
+        return true;
+    }
     device->stage = "select-interface";
     if(!hotplug_enumerating && xhci_uvc_admit(device,total_length))return true;
     uint8_t configuration = 0;
@@ -4768,7 +4813,8 @@ static bool enumerate_port(uint64_t port_index) {
     for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
         if(xhci.devices[i].present && xhci.devices[i].port_id==port_index+1)return false;
     uint32_t portsc = xhci.ports[port_index].portsc;
-    if ((portsc & XHCI_PORTSC_CCS) == 0 || (portsc & XHCI_PORTSC_PED) == 0) {
+    if ((portsc & XHCI_PORTSC_CCS) == 0 || (portsc & XHCI_PORTSC_PED) == 0 ||
+        !workspace_port_prepare(port_index)) {
         return false;
     }
 
@@ -4950,6 +4996,7 @@ static void enumerate_connected_ports(void) {
     for (uint64_t i = 0; i < count; i++) {
         (void)enumerate_port(i);
     }
+    if(workspace_only)return;
     if (xhci.hid_keyboards != 0 || xhci.hid_mice != 0 || network_count || xhci.hubs_seen) {
         xhci_poll_worker_started=scheduler_spawn_io_service("xhci-hid", xhci_poll_worker, 0, xhci_io_service_ready);
         if (!xhci_poll_worker_started) {
@@ -4991,6 +5038,183 @@ static bool bringup_command_path(void) {
         return false;
     }
     return true;
+}
+
+/* xHCI 4.23. Only the boot storage path can establish idle endpoints
+ * by construction. All transfers are synchronous, including EP0, and
+ * there is no worker to refill a ring during the critical section. */
+static bool sleep_idle(struct block_device *parent) {
+    if(!workspace_only || !parent || !parent->used || parent->offline || parent->backing ||
+       parent->write || parent->flush || !xhci.present || !xhci.controller_owned || !xhci.pci ||
+       !xhci.mmio_virt || !xhci.command_ring || !xhci.event_ring || !xhci.erst || !xhci.dcbaa ||
+       xhci.port_count>XHCI_MAX_PORTS || xhci.stopping || xhci.stopped || xhci.reclaiming ||
+       xhci.reclaimed || xhci.bus_master_disabled || xhci_poll_worker_started || hotplug_enabled ||
+       hotplug_enumerating || xhci_input_probe_active || scheduler_io_active() || xhci.sync_users ||
+       xhci.poll_users || xhci.diagnostic_users || xhci.storage_sync_owner || storage_timing_device ||
+       strict_control.device || xhci.command_pending || xhci.command_failed || xhci.command_pointer_mismatches ||
+       !vmm_kernel_address_space() || vmm_current_address_space()!=vmm_kernel_address_space())return false;
+    const struct pci_device *p=xhci.pci;
+    if(!(p->vendor_id==0x8086 && p->device_id==0x9cb1 && !p->bus && p->device==20 && !p->function) &&
+       !(p->vendor_id==0x1b36 && p->device_id==0x000d))return false;
+    unsigned disks=0,slots=0;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++) {
+        struct xhci_device *d=&xhci.devices[i];
+        if(!d->present)continue;
+        if(!d->addressed || !d->slot_id || d->slot_id>xhci.max_slots || d->parent_slot_id ||
+           !d->port_id || d->port_id>xhci.port_count || !d->ep0_ring || !d->output_context ||
+           xhci.dcbaa[d->slot_id]!=d->output_context_phys || d->removed || d->retiring ||
+           d->slot_disabled || d->ep0_quarantined || d->control_pending || d->control_failed ||
+           d->hub_status_pending || d->bulk_pending || d->bulk_failed || d->interrupt_pending ||
+           d->trackpad.pending || d->network)return false;
+        uint32_t port=op_read32(port_offset(d->port_id-1));
+        if((port&(XHCI_PORTSC_CCS|XHCI_PORTSC_PED|XHCI_PORTSC_PR|XHCI_PORTSC_CSC))!=
+           (XHCI_PORTSC_CCS|XHCI_PORTSC_PED))return false;
+        slots++;
+        if(!d->configured && !d->storage.block)continue;
+        struct usb_storage *s=&d->storage;
+        if(!d->configured || s->block!=parent || s->busy || s->failed || s->retiring ||
+           s->retired || s->initializing || s->diagnostic_users)return false;
+        disks++;
+    }
+    return disks==1 && xhci.configured_devices==1 && slots==xhci.addressed_devices &&
+        slots==xhci.enable_slot_completions;
+}
+
+static bool sleep_registers(uint16_t pci,uint32_t command) {
+    if(pci_read_config16(xhci.pci,4)!=pci || op_read32(XHCI_OP_USBCMD)!=command)return false;
+    uint32_t status=op_read32(XHCI_OP_USBSTS);
+    /* HSE, save/restore in progress, save/restore error, CNR or HCE. */
+    if(status&0x1f04u || !!(status&XHCI_USBSTS_HCH)==!!(command&XHCI_USBCMD_RUN))return false;
+    uint64_t table=xhci.rt_base+XHCI_INTR0+XHCI_INTR_ERSTBA;
+    return (op_read32(XHCI_OP_CONFIG)&255)==xhci.max_slots &&
+        op_read32(XHCI_OP_DCBAAP)==(uint32_t)xhci.dcbaa_phys &&
+        op_read32(XHCI_OP_DCBAAP+4)==(uint32_t)(xhci.dcbaa_phys>>32) &&
+        mmio_read32(table)==(uint32_t)xhci.erst_phys && mmio_read32(table+4)==(uint32_t)(xhci.erst_phys>>32);
+}
+
+/* Selective suspend of a single direct SuperSpeed disk (xHCI 4.15).
+ * USB2 has different resume signaling. Never apply this sequence to it. */
+static bool sleep_port_at(uint64_t offset,uint32_t target) {
+    uint32_t port=op_read32(offset);
+    return sleep_port_valid(port) && (port&XHCI_PORTSC_PLS)==target;
+}
+
+static bool sleep_set_link(uint64_t offset,uint32_t target) {
+    uint32_t port=op_read32(offset),from=target?0:XHCI_PORTSC_U3;
+    if(!sleep_port_valid(port) || (port&XHCI_PORTSC_PLS)!=from)return false;
+    /* Acknowledge only an earlier link notification. Never clear a
+     * disconnect or reset while requesting a power state change. */
+    if(port&XHCI_PORTSC_PLC) {
+        op_write32(offset,portsc_neutral(port)|XHCI_PORTSC_PLC);
+        port=op_read32(offset);
+        if(!sleep_port_valid(port) || (port&(XHCI_PORTSC_PLS|XHCI_PORTSC_PLC))!=from)return false;
+    }
+    op_write32(offset,(portsc_neutral(port)&~XHCI_PORTSC_PLS)|XHCI_PORTSC_LWS|target);
+    for(unsigned ms=0;ms<100;ms++) {
+        port=op_read32(offset);
+        if(!sleep_port_valid(port))return false;
+        if((port&XHCI_PORTSC_PLS)==target && (target || (port&XHCI_PORTSC_PLC))) {
+            if(port&XHCI_PORTSC_PLC)op_write32(offset,portsc_neutral(port)|XHCI_PORTSC_PLC);
+            /* Let resume recovery finish before ringing any endpoint. */
+            return wait_microframes(target?9:81) && sleep_port_at(offset,target);
+        }
+        if(!wait_microframes(8))return false;
+    }
+    return false;
+}
+
+static bool sleep_stop_endpoint(struct xhci_device *d,uint8_t dci) {
+    uint64_t slot=UINT64_MAX;
+    uint32_t flags=((uint32_t)d->slot_id<<24)|((uint32_t)dci<<16)|XHCI_STOP_SUSPEND;
+    if(!submit_command(XHCI_TRB_TYPE_STOP_ENDPOINT,flags,&slot) || slot!=d->slot_id ||
+       (context_read32(d->output_context,dci,0)&7)!=3) {
+        console_printf("xhci-sleep: stop dci=%u slot=%u cc=%u state=%u\n",(uint64_t)dci,slot,
+            xhci.last_completion_code,(uint64_t)(context_read32(d->output_context,dci,0)&7));
+        return false;
+    }
+    return true;
+}
+
+bool xhci_sleep_rehearse(struct block_device *parent,void (*while_halted)(void)) {
+    uint64_t flags=event_irq_save();
+    bool ok=false;
+    const char *stage="idle";
+    struct xhci_device *disk=NULL;
+    uint64_t offset=0;
+    uint8_t before[512],after[512];
+    if(!xhci.operational || !sleep_idle(parent))goto done;
+    for(unsigned i=0;i<XHCI_MAX_DEVICES;i++)
+        if(xhci.devices[i].present && xhci.devices[i].storage.block==parent)disk=&xhci.devices[i];
+    stage="disk";
+    if(!disk || disk->speed!=4 || !parent->read || parent->block_size!=sizeof(before) ||
+       parent->private_data!=&disk->storage || !disk->bulk_ep[0].ring || !disk->bulk_ep[1].ring)goto done;
+    uint8_t out=disk->bulk_ep[0].dci,in=disk->bulk_ep[1].dci;
+    if(out<2 || out>30 || (out&1) || in<3 || in>31 || !(in&1))goto done;
+    offset=port_offset(disk->port_id-1);
+    if(!sleep_port_at(offset,0))goto done;
+    uint16_t pci=pci_read_config16(xhci.pci,4),paused=pci&~4u;
+    uint32_t run=op_read32(XHCI_OP_USBCMD),halt=run&~XHCI_USBCMD_RUN;
+    stage="running";
+    if(pci==UINT16_MAX || (pci&6)!=6 || run!=XHCI_USBCMD_RUN || !sleep_registers(pci,run))goto done;
+    /* Bypass the block cache on both sides of the halt. The command ring
+     * alone cannot establish that the device accepts bulk traffic. */
+    stage="baseline-read";
+    if(!parent->read(parent,0,before,sizeof(before)) || !sleep_idle(parent) || !sleep_port_at(offset,0))goto done;
+    stage="stop-endpoints";
+    if(!sleep_stop_endpoint(disk,out) || !sleep_stop_endpoint(disk,in) ||
+       !sleep_stop_endpoint(disk,1) || !sleep_idle(parent))goto done;
+    stage="enter-u3";
+    if(!sleep_set_link(offset,XHCI_PORTSC_U3))goto done;
+    stage="drain";
+    if(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL) || !sleep_idle(parent) ||
+       !sleep_port_at(offset,XHCI_PORTSC_U3))goto done;
+    /* Keep every DMA allocation pinned, including on ambiguous failure.
+     * No controller reset, CSS/CRS or attempt to recover after power loss. */
+    xhci.operational=false;
+    stage="halt";
+    if(!halt_controller() || !sleep_registers(pci,halt))goto done;
+    stage="master-off";
+    pci_write_config16(xhci.pci,4,paused);
+    if(!sleep_registers(paused,halt) || !sleep_idle(parent) || !sleep_port_at(offset,XHCI_PORTSC_U3))goto done;
+    console_write("xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1\n");
+    if(while_halted)while_halted();
+    stage="held";
+    if(!sleep_registers(paused,halt) || !sleep_idle(parent) || !sleep_port_at(offset,XHCI_PORTSC_U3))goto done;
+    stage="master-on";
+    pci_write_config16(xhci.pci,4,pci);
+    if(!sleep_registers(pci,halt))goto done;
+    stage="restart";
+    if(!start_controller() || !sleep_registers(pci,run))goto done;
+    stage="completion";
+    if(!submit_command(XHCI_TRB_TYPE_NOOP,0,NULL) || !sleep_registers(pci,run) || !sleep_idle(parent))goto done;
+    stage="exit-u3";
+    if(!sleep_set_link(offset,0) || !sleep_idle(parent))goto done;
+    db_write32(disk->slot_id,1);
+    db_write32(disk->slot_id,out);
+    db_write32(disk->slot_id,in);
+    xhci.operational=true;
+    stage="resume-read";
+    if(!parent->read(parent,0,after,sizeof(after)) || !sleep_idle(parent) ||
+       !sleep_port_at(offset,0) || !sleep_registers(pci,run))goto done;
+    stage="sector-changed";
+    for(unsigned i=0;i<sizeof(before);i++)if(before[i]!=after[i])goto done;
+    ok=true;
+    console_write("xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1\n");
+done:
+    if(!ok) {
+        if(workspace_only)xhci.operational=false;
+        console_printf("xhci-sleep: failed=%s port=%u portsc=%x\n",stage,
+            (uint64_t)(disk?disk->port_id:0),offset?(uint64_t)op_read32(offset):0);
+        if(disk && disk->bulk_failed)storage_bulk_diagnostics(disk);
+    }
+    event_irq_restore(flags);
+    return ok;
+}
+
+void xhci_init_workspace_only(void) {
+    if(xhci_init_attempted)return;
+    workspace_only=true;
+    xhci_init();
 }
 
 void xhci_init(void) {

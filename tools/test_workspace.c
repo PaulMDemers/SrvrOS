@@ -86,6 +86,7 @@ int64_t process_file_sync_all(void) { assert(depth);file_syncs++;return file_syn
 static void reset(void) {
     if(scratch.claim)block_claim_release(scratch.claim);
     active=NULL;parked=NULL;failed=image_busy=false;scratch=(__typeof__(scratch)){0};memset(disks,0,sizeof(disks));
+    sleep_park=(__typeof__(sleep_park)){0};
     mount_generation=hold_serial=0;mount_hold=(__typeof__(mount_hold)){0};
     count=1;enables=disables=flushes=depth=raw_writes=invalidations=file_syncs=0;
     scratch_file=mismatch=false;extent_ok=raw_write_ok=raw_read_ok=true;
@@ -95,7 +96,29 @@ static void reset(void) {
     dir=(struct vfs_node){.type=VFS_NODE_DIRECTORY};
     marker=(struct vfs_node){.type=VFS_NODE_FILE,.size=sizeof(marker_text)-1};
 }
+static void sleep_roundtrip(void) {
+    reset();
+    assert(!workspace_sleep_park() && !workspace_sleep_reopen(0));
+    assert(workspace_mount("37d8c5d0"));
+    busy_files=true;assert(!workspace_sleep_park() && mounted);busy_files=false;
+    uint64_t ticket=workspace_sleep_park();
+    assert(ticket && workspace_sleep_parked(ticket) && !mounted && !active);
+    assert(flushes==1 && file_syncs==1 && disables==1 && !disks[0].write && !disks[0].flush);
+    assert(!workspace_mount("37d8c5d0") && !workspace_sleep_reopen(ticket+1));
+    count=2;assert(!workspace_sleep_reopen(ticket) && enables==1);count=1;
+    bad_marker=true;assert(!workspace_sleep_reopen(ticket) && !mounted && enables==1);bad_marker=false;
+    assert(workspace_sleep_reopen(ticket) && invalidations==3 && enables==2);
+    assert(!workspace_sleep_reopen(ticket) && !workspace_sleep_parked(ticket));
+    uint64_t next=workspace_sleep_park();
+    assert(next>ticket && !workspace_sleep_reopen(ticket));
+    disks[0].offline=true;
+    assert(!workspace_sleep_parked(next) && !workspace_sleep_reopen(next) && enables==2);
+    reset();assert(workspace_mount("37d8c5d0"));flush_ok=false;
+    assert(!workspace_sleep_park() && !sleep_park.generation);
+}
+
 int main(void) {
+    sleep_roundtrip();
     reset();assert(!workspace_mount_hold_acquire()&&!workspace_mount_held());
     assert(workspace_suspend_ready());
     assert(!workspace_mount_hold_valid(0)&&!workspace_mount_hold_release(0));

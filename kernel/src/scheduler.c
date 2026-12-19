@@ -601,8 +601,30 @@ static struct fpu_state *thread_user_fpu(struct thread *thread) {
     return thread->user_fpu;
 }
 
+/* CPU0 connected idle. The compositor stays inside its lid syscall.
+ * Preserve every other process's wait/ready state, including timer wakes.
+ * Kernel services and the idle worker continue to run. Never park the
+ * owner of the namespace I/O gate behind a blocked user thread. */
+static uint64_t desktop_freezer=UINT64_MAX;
+bool scheduler_desktop_freeze(void) {
+    uint64_t flags=irq_save();
+    bool ok=initialized && !switching && !s3_parked && !io_depth &&
+        current_thread<thread_capacity && thread_at(current_thread)->user_context &&
+        thread_at(current_thread)->state==THREAD_RUNNING && desktop_freezer==UINT64_MAX &&
+        idle_thread<thread_capacity && thread_at(idle_thread)->state==THREAD_READY;
+    if(ok)desktop_freezer=current_thread;
+    irq_restore(flags);
+    return ok;
+}
+void scheduler_desktop_thaw(void) {
+    uint64_t flags=irq_save();
+    if(desktop_freezer==current_thread)desktop_freezer=UINT64_MAX;
+    irq_restore(flags);
+}
+
 static bool io_thread_allowed(uint64_t index) {
     struct thread *thread = thread_at(index);
+    if(desktop_freezer!=UINT64_MAX && index!=desktop_freezer && thread->user_context)return false;
     bool allowed=io_depth == 0 || index == io_owner ||
         (thread->user_context != NULL && thread->io_user_safe &&
          thread->user_context != (io_private_image?io_private_image:thread_at(io_owner)->user_context)) ||

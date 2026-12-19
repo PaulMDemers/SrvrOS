@@ -1,0 +1,240 @@
+# MacBookAir7,2 sleep and wake audit
+
+The reference 2017 Air runs firmware 489.0.0.0.0. The connected idle
+test in [Home](machines/macbookair7-2-current.md#sleep-and-wake-on-air72)
+preserves the running kernel. Firmware suspend needs a separate wake path.
+
+## Firmware evidence
+
+The December 19 capture contains FACP, FACS, DSDT, ECDT, eight static
+SSDTs and three dynamically loaded processor tables. All ten immutable
+DSDT, FACP and static SSDT hashes agree with the Ubuntu lid observation.
+Use `iasl -e SSDT[1-8] -d DSDT` on a private copy. Disassemble dynamic
+processor tables separately to avoid duplicate namespace definitions.
+The local capture stays outside the repository.
+
+| Observed on this Air | Consequence |
+| --- | --- |
+| SSDT3 Apple SsdtS3 declares types 5 and 5 | The sleep types match the Pro. The control ports differ. |
+| FACP legacy and extended FACS pointers both 0x8ad06000 | Resolve both again at boot. Require alignment, ACPI NVS, a mapped 64-byte FACS, clear wake vectors and a free global lock. |
+| PM1 events 0x1800, control 0x1804, SCI 9 | The native Pro assembly reads different wake ports. It cannot serve this Air unchanged. |
+| GPE0 at 0x1880, 16 status and 16 enable bytes | LID0._PRW returns GPE 0x70 in both OS branches. Its status and enable bits are bit 0 of 0x188e and 0x189e. |
+| EC query GPE 0x4e | EC query delivery uses bit 6 of 0x1899. _Q20 and _LID read ELSW. _PSW writes EWLO when ECOK is set. |
+
+The DSDT selects the Darwin path through OSYS 0x2710. _TTS records
+SLTP. _PTS touches P80D, P8XH, GN28, GN46 and ECSS. For S3 the
+non-Darwin branch also writes EWDK, polls camera DPST and calls CMPE.
+_WAK clears ECSS, reads lid and AC state, applies OS-specific GPIO and
+camera actions, then calls PNOT and DSPI. One CMPE link-state loop
+waits on PSTA with no local retry limit. The inventory never dispatches
+these methods. Preserve timeouts and cancellation when rehearsing them
+with modeled devices. See the ACPI specification for the
+[sleep sequence](https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html)
+and [firmware control structure](https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html).
+
+## Awake inventory
+
+Run `make test-laptop-resources test-air72-power-report air72-home-wifi`.
+With the captured files named DSDT.dat, ECDT.dat and FACP.dat run
+`build/tests/laptop-resources-host DIRECTORY air72-s3`. This checks
+the local capture and altered firmware fields. The separate
+`tools/s3_fixture_smoke.py` exercises actual S3 in a disposable Q35 VM.
+
+Stage with `tools/hardware_boot.py stage --air72-s3-preflight --desktop-volume "$SRVROS_USB_UUID"`.
+Check both exact-stage EFI paths with `tools/test_intel_gt_early_q35.py --release RELEASE`.
+Both Q35 boots must refuse the board, save the refusal and unmount.
+Use the [one-shot procedure](ubuntu-device-agent-setup.md#7-test-return-and-collect).
+Keep the lid open, AC and USB attached. No input is required in SrvrOS.
+Read the resulting log with `tools/air72_power.py --s3-inventory EXIT_LOG`
+using Python 3. A context value of zero is a recorded blocker. A one
+indicates only that the sampled CPU, root, FACS and low memory checks passed.
+The firmware vector and low page remain untouched.
+
+## Awake wake page rehearsal
+
+The read-only run from `89cf688af` found both firmware wake vectors
+clear, a free frame at `0x1000` and a usable kernel root. Lid wake and
+EC query delivery were disabled. Treat these as observations from that
+boot. Repeat the inventory and check the current allocations on every run.
+
+Use `--air72-s3-rehearse` in place of `--air72-s3-preflight` when staging
+and `--s3-rehearse` in place of `--s3-inventory` when verifying the exit
+log. The same exact-stage Q35 refusal checks and one-shot procedure apply.
+The markers are mutually exclusive. Ordinary Home contains no test marker.
+
+With interrupts masked, SrvrOS claims one free frame below 640 KiB and
+builds the real-mode wake image. A temporary address space shares the
+kernel half and has one supervisor-only, read-only identity mapping.
+The CPU switches to that root and reads all 4096 bytes through the
+mapping. It executes only higher-half kernel code. After switching back,
+SrvrOS drops the mapping and temporary tables, restores and checks the
+borrowed bytes, then returns the frame to the allocator for normal free
+pattern filling. Success requires the original free and page-table frame
+counts, sole kernel root and unchanged 64-byte FACS. The Air rehearsal
+leaves the vectors, ACPI registers and RTC alone.
+
+The separate Q35 fixture also rejects a damaged unpublished image and
+checks cleanup before requesting guest S3 with a fresh page. The
+higher-half return stub records the wake CR3 and reinstates the kernel
+CR3 before stack use. The smoke test compares the entered and observed
+roots and checks the retained user mapping, interrupts and USB report.
+
+On the reference Air, release `19d72ac7eb6ee523` passed this step.
+The 398-byte image occupied the start of page `0x1000`. Root
+`0x205a000` was retired and the kernel resumed on `0x8af32000`.
+The machine remained awake throughout.
+
+## Awake ACPI and lid routing check
+
+The separate `--air72-s3-events` image first repeats both earlier
+checks. Keep AC and the workspace attached and the lid open. Check
+both exact-stage Q35 paths for early board refusal. Only this Air
+marker can reach the following steps after the firmware and CPU gates.
+
+1. Match all eight static SSDTs from the local capture. No AML methods
+   run. Check the legacy PIC mask and the masked, idle I/O APIC route
+   for IRQ 9. Save the fixed enable, all 16 GPE enable bytes and FACS.
+   Reject pending enabled GPEs, an already armed lid or EC GPE, an
+   occupied controller or a changed baseline.
+2. Request ACPI mode via the captured FADT command and poll SCI_EN on
+   the PM clock. Keep CPU interrupts and SCI delivery masked. Check
+   the controller only while the event enables and routing agree with
+   the snapshot. See [ACPI mode entry](https://uefi.org/specs/ACPI/6.6/16_Waking_and_Sleeping.html).
+3. Use bounded [EC reads](https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html)
+   of bytes `0x60` and `0x68`. The captured namespace has no `_GLK`.
+   Require lid open and AC present. Record EWLO without changing it.
+   Set, read back and immediately restore bit 0 of GPE enable byte 14.
+   Verify stable EC readings. Never acknowledge a status bit, drain an
+   event, write EC RAM, install a wake vector or write PM1 control.
+4. Always request legacy mode after an entry attempt, including on
+   timeout. If firmware alone enabled the fixed power button and left
+   it enabled after exit, restore that exact enable halfword only when
+   the control, GPE enables and route already match. Compare the final
+   masks, control, route and FACS to their originals.
+
+Use `make test-air72-events test-air72-power-report` for the modeled
+controller and strict report checks. Run `build/tests/air72-events-host DIRECTORY`
+with the original SSDT1 through SSDT8 files to check table identity and
+mutation cases. Check the native exit log with
+`python3 tools/air72_power.py --s3-events EXIT_LOG`. The summary alone
+cannot establish rollback. The verifier requires both earlier checks
+and all three register snapshots in order.
+
+Release `e65f2ee69276e999` passed on the reference Air. The PIC mask was
+`0xffff` and the I/O APIC entry was `0x10000` with zero high word.
+GPE enable bytes 0 through 7 were clear. Bytes 8 through 15 packed
+little-endian were `0x0004004000000000`. The controller reported
+an open lid, AC present and EWLO clear. The power button enable
+survived ACPI exit and SrvrOS restored its original clear state.
+These observations constrain the next check.
+
+## Reversible lid arming while awake
+
+Stage with `--air72-s3-arm`. Keep the lid open, charger and workspace
+attached. The boot saves a durable startup report, stops periodic saves,
+flushes and unmounts the workspace and checks that USB writes are
+revoked. It retains the physical device and xHCI owner. There is no
+user input, radio startup, AML execution or sleep request.
+
+The Air repeats the earlier checks and requires the observed rollback
+profile. The captured LID0._PSW only changes bit 0 of EC byte `0x68`
+when ECOK is set. See the [device wake methods](https://uefi.org/specs/ACPI/6.6/07_Power_and_Performance_Mgmt.html)
+and [EC byte protocol](https://uefi.org/specs/ACPI/6.6/12_Embedded_Controller_Interface_Specification.html).
+This isolated check exercises the underlying hardware with the EC
+transport. It leaves the S3 preparation methods for a later stage.
+
+Each cycle requires an open lid, AC power and the same clear EWLO
+baseline. The test sets only EWLO, checks the full byte, briefly
+enables GPE `0x70` and verifies both are set with SCI delivery masked.
+Cleanup restores the GPE and clears EWLO using a fresh read to preserve
+neighboring flags. A dropped clear permits one retry only on a matching
+armed value and fails the test even if recovered. A desynchronized
+transport stops issuing commands. Such a run cannot establish rollback.
+Never count an incomplete cycle as arming evidence.
+
+The same mount generation and USB device must remain parked throughout.
+Reopen discards cached block data, verifies a unique volume, parent and
+marker, and grants write access before saving the exit log. A replacement
+drive with a copied serial cannot resume this session. A failed reopen
+leaves the test stopped for a photograph. Check the exit log using
+`python3 tools/air72_power.py --s3-arm EXIT_LOG`. Require both cycles,
+unchanged event routing and the complete unmount and reopen sequence.
+Use `make test-workspace test-air72-events test-air72-power-report`.
+Both exact-stage Q35 boots must check the USB lifetime while refusing
+the Air hardware path. The separate S3 VM checks the same USB lifetime
+after guest wake.
+
+Release `7f1c748014319447` passed on the reference Air. Both cycles
+restored the EC and event enables without retry. Workspace generation
+1 stayed parked. The same volume reopened and saved the exit log.
+Ubuntu returned with the recovery entry intact. USB kept running.
+
+## Awake USB halt and restart
+
+Build with `make air72-home-wifi` and stage using
+`tools/hardware_boot.py stage --air72-s3-xhci --desktop-volume "$SRVROS_USB_UUID"`.
+Leave the lid open, AC connected and only the direct workspace drive
+attached. USB input is unavailable in this automatic test. Photograph
+any stop message before restarting. Ubuntu stays the default.
+
+On release `328d7a11eadf2ec8`, the Air stopped after the controller
+reported a successful No Op. The screen showed both lid arming cycles
+passed, then a USB transaction error on slot 1, DCI 4 (bulk OUT). The
+driver quarantined the device and refused the remount. Only the startup
+snapshot survived. That release did not record the link state, so the
+cause of the transaction error remains unconfirmed.
+
+Release `d9783c31574e21c2` stopped before the baseline read and the
+controller halt. Port 13 reported `0x281203`. The port was powered,
+connected and enabled in U0 at SuperSpeed. Bits 19 and 21 indicated
+warm reset completion and port reset completion. The snapshot cannot
+establish when the reset happened.
+
+An already enabled SuperSpeed port can skip the driver's usual reset
+and leave those flags set. In the storage-only test, compare the flags
+observed at discovery with a fresh sample before addressing the device.
+Acknowledge only matching reset completions and verify readback.
+The `xhci: workspace-port=` line records both samples. A failed clear,
+a changed connection or a later reset prevents reuse of that device.
+The driver never clears these flags to admit a mounted or parked drive.
+See [xHCI sections 4.19.2 and 5.4.8](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
+
+The revised test configures only direct storage, defers the internal SD reader
+and other USB classes, and leaves hub discovery and polling off. This
+gives the boot owner a finite set of synchronous transfers to complete.
+After unmount and write revocation, it checks for one matching physical
+drive, idle endpoints and no competing users. It requires a direct
+SuperSpeed drive with 512-byte sectors, as observed on this Air.
+It reads sector zero through the physical block driver and stops bulk
+OUT, bulk IN and endpoint zero with the Suspend flag. Each command must
+complete for the correct slot and leave its endpoint stopped. The port
+must enter U3 before a fresh No Op and clearing Run/Stop. See the
+[Intel xHCI specification, sections 4.15, 4.23 and 5.4.1.1](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf).
+
+The driver verifies the halted state before clearing PCI bus mastering.
+It reads back the change and repeats both lid cycles with the controller
+halted. Before restoring the exact PCI command it rechecks the halt,
+slot table, event ring table and U3 state. Following a fresh controller
+command completion, the driver requests U0, waits for a new link change
+and allows at least 10 ms of recovery. It rings all three endpoint
+doorbells, repeats the physical read and compares all 512 bytes in RAM.
+The comparison supplements the existing physical parent, volume and
+workspace marker checks. No sector contents enter the log.
+A failed transfer or mismatch stops the trial with writes disabled.
+There is no retry, replacement drive selection or reset on error.
+
+Check the exit log with `python3 tools/air72_power.py --s3-xhci EXIT_LOG`.
+Require halt before inventory and restart after the wake checks, before
+remount. The two exact-stage Q35 boots exercise restart around Air board
+refusal. The separate Q35 suspend fixture initializes USB **after** wake
+and runs the halt and restart sequence there. Neither path removes power
+from a running USB controller.
+
+## Remaining sleep work
+
+The awake USB rehearsal still needs physical validation. Before Air S3,
+verify firmware preparation and wake handling, interrupt restoration,
+USB transfers in ordinary Home, recovery after controller power loss,
+and quiescence and resume for HDA, Broadwell and BCM4360. Keep this
+independent of the Pro8,1 firmware implementation and the ordinary
+connected idle path.

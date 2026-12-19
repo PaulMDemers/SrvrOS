@@ -13,6 +13,12 @@ bool workspace_flush_committed(void);
 bool workspace_unmount(void);
 bool workspace_active(void);
 bool workspace_suspend_ready(void);
+/* CPU0 exclusive sleep owner, after quiescing all clients. Nonzero
+ * generation identifies one unmounted, write-revoked USB lifetime.
+ * A replacement device cannot satisfy reopen, even with the same UUID. */
+uint64_t workspace_sleep_park(void);
+bool workspace_sleep_parked(uint64_t generation);
+bool workspace_sleep_reopen(uint64_t generation);
 /* CPU0 mounted-lifetime pin, not an I/O lock or permission to access raw blocks.
  * One owner; acquisition requires a healthy mount and no active I/O scope.
  * A nonzero token binds this volume/parent and mount generation. It prevents

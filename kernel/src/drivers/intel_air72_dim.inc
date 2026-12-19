@@ -5,7 +5,8 @@ _Static_assert(DESK_PWM_PCH+1==DESK_MAPS,"Air7,2 PWM layout");
 static struct {
     uint32_t saved,lower;
     unsigned dims,restores,refused,handback;
-    bool pending;
+    bool pending,blank_pending;
+    uint32_t lit;
     uint32_t initial,selected;
     unsigned changes,errors;
     bool returned;
@@ -23,12 +24,14 @@ static bool desk_pwm_sample(uint32_t *value)
         pci_read_config32(gpu,0x14) || *desk_reg(DESK_PWM_CPU,0x48250) ||
         *desk_reg(DESK_PWM_PCH,0xc8250)!=0xc0000000u) return false;
     *value=*desk_reg(DESK_PWM_PCH,0xc8254);
-    return (*value>>16)==2777 && (*value&65535)>=139 && (*value&65535)<=2777;
+    return (*value>>16)==2777 && (((*value&65535)>=139 && (*value&65535)<=2777) ||
+        (desk_pwm.blank_pending && !(*value&65535)));
 }
 
 static bool desk_pwm_change(bool dim)
 {
     uint32_t raw,confirm;
+    if (desk_pwm.blank_pending) return false;
     if (dim && !desk_dim_allowed()) return false;
     if (!dim && !desk_pwm.pending) return true;
     if (!desk_pwm_sample(&raw)) return false;
@@ -90,8 +93,30 @@ static bool desk_manual_store(uint32_t old,uint32_t next)
     return desk_pwm_sample(&raw) && posted==next && raw==next;
 }
 
+/* Blanking borrows the current user setting, even when it differs from
+ * the inherited duty. A zero is admissible only during this obligation. */
+static bool desk_blank(bool blank)
+{
+    uint32_t raw;
+    if (!blank && !desk_pwm.blank_pending) return true;
+    if (blank) {
+        if (desk_pwm.errors || desk_pwm.blank_pending || !desk_idle_dim(false) ||
+            !desk_pwm_sample(&raw) || (desk_pwm.selected && raw!=desk_pwm.selected)) return false;
+        desk_pwm.lit=raw;
+        desk_pwm.blank_pending=true;
+        if (desk_manual_store(raw,raw&0xffff0000u)) return true;
+        (void)desk_blank(false);
+        return false;
+    }
+    if (!desk_pwm_sample(&raw)) return false;
+    if (raw!=desk_pwm.lit && ((raw&65535) || !desk_manual_store(raw,desk_pwm.lit))) return false;
+    desk_pwm.blank_pending=false;
+    return true;
+}
+
 static int desk_brightness(unsigned percent)
 {
+    if (desk_pwm.blank_pending) return -1;
     uint32_t raw;
     if ((percent && (percent<5 || percent>100)) || desk_pwm.errors) return -1;
     if (percent && !desk_idle_dim(false)) return -1;
@@ -117,6 +142,7 @@ static int desk_brightness(unsigned percent)
 
 static bool desk_dim_end(void)
 {
+    if (!desk_blank(false)) return false;
     if (desk_pwm.pending) ++desk_pwm.handback;
     if (!desk_idle_dim(false)) return false;
     if (!desk_pwm.initial) return true;

@@ -1,9 +1,144 @@
 import unittest
 
-from air72_power import compare, verify_home
+from air72_power import compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
+    def test_air_sleep_inventory(self):
+        log = ("air72-s3-memory: facs=0x8ad06000 nvs=1 mapped=1 layout=1 clear=1 low=0x1000 root=0x800000 sole=1 cpu=1\n"
+               "air72-s3-events: pm1=0x0000000000000001 lid_status=0 lid_enable=0 ec_enable=1\n"
+               "air72-s3: inventory=1 context=1 sleep=0\n")
+        self.assertTrue(verify_s3_inventory(log)["context"])
+        row = ("s3-rehearsal: low=0x1000 private=0x2100000 kernel=0x800000 "
+               "bytes=478 readback=1 retired=1 facs_same=1 sleep=0\n")
+        base = log.replace("0x0000000000000001", "0x0").replace("ec_enable=1", "ec_enable=0") + row
+        report = ("air72-events-start: route=1 pic=0xffff low=0x10000 high=0x0 control=0x0 fixed=0x0 "
+                  "gpe0=0x40 gpe1=0x0 ec=0x0\n"
+                  "air72-events-active: entered=1 control=0x1 fixed=0x100 gpe0=0x40 gpe1=0x0 read=1 "
+                  "open=1 ac=1 ewlo=0 toggle=1 stable=1 phase=0 error=0\n"
+                  "air72-events-final: exited=1 control=0x0 fixed=0x0 gpe0=0x40 gpe1=0x0 repair=1 "
+                  "route=1 facs_same=1 restored=1\n"
+                  "air72-events: tables=1 pass=1 sleep=0\n")
+        self.assertTrue(verify_s3_inventory(base + report, event_check=True)["events"]["fixed_repaired"])
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(base + report, rehearsal=True)
+        for bad in (base, base + report*2, report + base, log + row + report, base + report + "air72-aml: refused"):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, event_check=True)
+        for old, new in (("low=0x10000", "low=0x14000"), ("pic=0xffff", "pic=0xfdff"),
+                         ("control=0x1", "control=0x0"), ("fixed=0x100", "fixed=0x0"),
+                         ("gpe0=0x40", "gpe0=0x41"), ("ec=0x0", "ec=0x1"), ("open=1", "open=0"),
+                         ("toggle=1", "toggle=0"), ("stable=1", "stable=0"), ("error=0", "error=1"),
+                         ("restored=1", "restored=0"), ("pass=1", "pass=0"), ("sleep=0", "sleep=1")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(base + report.replace(old, new, 1), event_check=True)
+        # The Air must have paired wake delivery with EC policy twice in the
+        # same unmounted interval. Every field is independently required.
+        cycles = "".join(
+            f"air72-arm: cycle={n} ready=1 wrote=1 checked=1 paired=1 cleared=1 retry=0 "
+            "restored=1 poisoned=0 pass=1\n" for n in (1, 2))
+        awake = report.replace("gpe0=0x40 gpe1=0x0", "gpe0=0x0 gpe1=0x4004000000000")
+        awake = awake.replace("air72-events-active:", cycles + "air72-events-active:")
+        mount = "workspace: ready at /work/srvros-work\n"
+        armed = (mount + "workspace-log: durable snapshot=boot.log monotonic_us=3\n"
+                 "workspace: unmounted; USB writes disabled\n"
+                 "air72-s3-usb: revoked=1 generation=1\n" + base + awake + mount +
+                 "air72-s3-usb: held=1 reopened=1 generation=1\n"
+                 "workspace-log: snapshot=exit.log monotonic_us=4\n")
+        self.assertEqual(verify_s3_inventory(armed, arm=True)["arm_cycles"], 2)
+        halt = "xhci-sleep: idle=1 halted=1 master_off=1 stopped=3 u3=1\n"
+        resume = "xhci-sleep: held=1 master_restored=1 running=1 noop=1 u0=1 sector_match=1\n"
+        usb = armed.replace(base + awake, halt + base + awake + resume)
+        self.assertTrue(verify_s3_inventory(usb, xhci=True)["xhci_restarted"])
+        for stale in (armed, usb + halt, usb.replace("noop=1", "noop=0"), usb.replace(halt, ""),
+                      usb.replace(" stopped=3 u3=1", "").replace(" u0=1 sector_match=1", ""),
+                      usb.replace("stopped=3", "stopped=2"), usb.replace("u3=1", "u3=0"),
+                      usb.replace("u0=1", "u0=0"), usb.replace("sector_match=1", "sector_match=0"),
+                      usb.replace(resume + mount, mount + resume), usb.replace(halt + base, base + halt),
+                      usb.replace(awake + resume, resume + awake)):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(stale, xhci=True)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(usb, arm=True)
+        for old, new in (("revoked=1", "revoked=0"), ("generation=1", "generation=2"),
+                         ("held=1", "held=0"), ("reopened=1", "reopened=0"), (mount, ""),
+                         ("durable snapshot", "snapshot"), ("cycle=1", "cycle=2"),
+                         ("wrote=1", "wrote=0"), ("paired=1", "paired=0"), ("retry=0", "retry=1"),
+                         ("poisoned=0", "poisoned=1"), ("ewlo=0", "ewlo=1"),
+                         ("cleared=1", "cleared=0"), (cycles, cycles*2), (cycles, "")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(armed.replace(old, new, 1), arm=True)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(armed, event_check=True)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(base + report, arm=True)
+        recorded = verify_s3_inventory(log + row, rehearsal=True)
+        self.assertTrue(recorded["retired"])
+        self.assertEqual(recorded["private_root"], 0x2100000)
+        with self.assertRaises(ValueError):
+            verify_s3_inventory(log + row)
+        for bad in (log, row + log, log + row * 2, log + row + "s3-private:"):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad, rehearsal=True)
+        for old, new in (("0x2100000", "0x800000"), ("0x2100000", "0x8ad06000"),
+                         ("0x2100000", "0x100000000"), ("0x2100000", "0x2100001"),
+                         ("kernel=0x800000", "kernel=0x700000"), ("low=0x1000", "low=0x2000"),
+                         ("bytes=478", "bytes=4097"), ("readback=1", "readback=0"),
+                         ("retired=1", "retired=0"), ("facs_same=1", "facs_same=0"), ("sleep=0","sleep=1")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(log + row.replace(old, new), rehearsal=True)
+        self.assertFalse(verify_s3_inventory(log.replace("clear=1", "clear=0").replace("context=1", "context=0"))["context"])
+        for old, new in (("sleep=0","sleep=1"),("low=0x1000","low=0xa0000"),("cpu=1","cpu=0"),
+                         ("mapped=1","mapped=0"),("nvs=1","nvs=0"),("0x8ad06000","0x8ad06001"),
+                         ("root=0x800000","root=0x100000000"), ("sole=1","sole=0")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(log.replace(old,new))
+        for bad in (log+log,log+"air-bcm4360-result:",log+"exception:", "air72-s3: refused=board sleep=0"):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad)
+
+    def test_lid_cycles(self):
+        log = "".join(
+            f"air72-lid: open=1 sample={n*100}\n"
+            f"air72-sleep: cycle={n} closed=1 sample={n*100+5} blank=1 keyboard=16\n"
+            f"air72-wake: cycle={n} opened=1 sample={n*100+50} elapsed_us=5000000 lit=1 keys=1 hlt=600 returns=600\n"
+            f"deskd: Home awake cycle={n} connected=1\ndeskd: desktop resumed pid=7\n" for n in (1,2))
+        self.assertEqual(len(verify_sleep(log)["cycles"]),2)
+        self.assertEqual(verify_sleep(log+"air72-lid: open=1 sample=300\n")["pid"],7)
+        early = log.replace("deskd: desktop resumed pid=7\nair72-lid: open=1 sample=200",
+                            "air72-lid: open=1 sample=200\ndeskd: desktop resumed pid=7")
+        pending = early.replace("returns=600", "returns=599", 1)
+        self.assertEqual(verify_sleep(pending)["cycles"][0]["returns"],599)
+        for invalid in (pending.replace("sample=200","sample=150"),
+                        early.replace("sample=200","sample=200\nair72-lid: open=1 sample=201"),
+                        early.replace("deskd: desktop resumed pid=7\n","",1),
+                        pending.replace("returns=599","returns=598"),
+                        pending.replace("returns=599","returns=601")):
+            with self.assertRaises(ValueError):
+                verify_sleep(invalid)
+        measured = pending.replace("deskd: Home awake cycle=1",
+            "air72-standby: cycle=1 escape=0 ac=3 battery=0 discharging=0 mean_mw=0\ndeskd: Home awake cycle=1")
+        measured = measured.replace("deskd: Home awake cycle=2",
+            "air72-standby: cycle=2 escape=0 ac=0 battery=34 discharging=30 mean_mw=5012\ndeskd: Home awake cycle=2")
+        measured = measured.replace("sample=250 elapsed_us=5000000", "sample=250 elapsed_us=60500000")
+        self.assertEqual(verify_sleep(measured,sustained=True)["cycles"][1]["mean_mw"],5012)
+        for before, after in (("escape=0","escape=1"), ("60500000","28000000"), ("ac=0","ac=1"),
+                              ("mean_mw=5012","mean_mw=0"), ("discharging=30","discharging=35"),
+                              ("discharging=30","discharging=9"), ("keyboard=16","keyboard=0")):
+            with self.assertRaises(ValueError):
+                verify_sleep(measured.replace(before,after,1),sustained=True)
+        with self.assertRaises(ValueError):
+            verify_sleep(log,sustained=True)
+        for old, new in (("opened=1","opened=0"), ("lit=1","lit=0"), ("keys=1","keys=0"), ("connected=1","connected=0"),
+                         ("5000000","30000000"), ("sample=150","sample=105"), ("pid=7","pid=8"),
+                         ("cycle=2","cycle=1"), ("returns=600","returns=0"), ("blank=1","blank=0")):
+            with self.assertRaises(ValueError):
+                verify_sleep(log.replace(old,new,1))
+        with self.assertRaises(ValueError):
+            verify_sleep(log.split("air72-lid: open=1 sample=200")[0])
+        with self.assertRaises(ValueError):
+            verify_sleep(log+"air72-lid: deferred=1\n")
+
     def setUp(self):
         self.rows = [
             f"air72-power: phase={i} adaptive={a} samples=25 us=25000000 energy_us=25000000 "

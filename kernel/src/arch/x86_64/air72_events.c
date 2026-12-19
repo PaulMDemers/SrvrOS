@@ -1,0 +1,297 @@
+#include <srvros/acpi.h>
+#include <srvros/console.h>
+#include <srvros/ec_transport.h>
+#include <srvros/timer.h>
+#include "air72_events.h"
+#include "ioapic.h"
+#include "irq.h"
+#ifndef SRVROS_AIR72_EVENTS_HOST_TEST
+#include <srvros/pmm.h>
+#include <srvros/vmm.h>
+#include "io.h"
+static bool masked(void) {
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0" : "=r"(flags));
+    return !(flags & (1u << 9));
+}
+#endif
+
+/* Exact resources from the Air FADT, ECDT and LID0._PRW. The EC and lid
+ * use distinct GPEs. Status bytes are never acknowledged by this check. */
+enum {
+    SMI_CMD = 0xb2, ENABLE = 0xf0, DISABLE = 0xf1,
+    PM_ENABLE = 0x1802, PM_CONTROL = 0x1804, POWER_BUTTON = 1u << 8,
+    GPE_STATUS = 0x1880, GPE_ENABLE = 0x1890, LID_BYTE = 14, EC_BYTE = 9,
+    EC_DATA = 0x62, EC_COMMAND_PORT = 0x66, EC_LID = 0x60, EC_WAKE = 0x68,
+    EC_BUSY = 0x53 /* SMI_EVT, BURST, IBF, OBF. Never consume SCI_EVT. */
+};
+
+/* Static AML set audited with the Air DSDT. It defines a private EC,
+ * no _GLK, ByteAcc NoLock Preserve, ELSW at 60.0 and EWLO at 68.0.
+ * No namespace initialization, dynamic table load or other EC owner. */
+static bool air_tables(void) {
+    static const struct { unsigned size; uint64_t digest; } expected[] = {
+        {267, 0x7b1010f6c77d5eb9ull}, {36, 0x3855ae741a19efe5ull},
+        {50, 0x9a34aad14986eaf5ull}, {11046, 0xf7634c379cd72fe5ull},
+        {184, 0xc010202e36fbc93dull}, {2732, 0xec2802855c9ba1f7ull},
+        {1527, 0x196a92da329719e3ull}, {3095, 0x2d3515d0b8520937ull}
+    };
+    unsigned seen = 0;
+    for (uint64_t i = 0; i < acpi_table_count(); ++i) {
+        const struct acpi_table_info *t = acpi_table_at(i);
+        if (t->signature[0]!='S' || t->signature[1]!='S' ||
+            t->signature[2]!='D' || t->signature[3]!='T') continue;
+        unsigned j = 0;
+        while (j < 8 && expected[j].size != t->length) ++j;
+        if (j == 8 || (seen & (1u << j))) {
+            console_printf("air72-aml: refused=shape length=%u seen=%x\n", (uint64_t)t->length, (uint64_t)seen);
+            return false;
+        }
+        const uint8_t *data = pmm_phys_to_virt(t->physical_address);
+        uint64_t hash = 14695981039346656037ull;
+        for (unsigned k = 0; k < t->length; ++k) {
+            if (!k || !((t->physical_address + k) & 4095)) {
+                uint64_t pa;
+                if (!vmm_virt_to_phys((uintptr_t)(data+k), &pa) || pa != t->physical_address+k) return false;
+            }
+            hash = (hash ^ data[k]) * 1099511628211ull;
+        }
+        if (hash != expected[j].digest) {
+            console_printf("air72-aml: refused=identity ssdt=%u length=%u\n", (uint64_t)j+1, (uint64_t)t->length);
+            return false;
+        }
+        seen |= 1u << j;
+    }
+    if (seen != 0xff) console_printf("air72-aml: refused=missing seen=%x\n", (uint64_t)seen);
+    return seen == 0xff;
+}
+
+struct snapshot {
+    uint16_t control, fixed, pic;
+    uint32_t low, high;
+    uint8_t gpe[16];
+};
+
+static bool snapshot(struct snapshot *s) {
+    s->control = inw(PM_CONTROL);
+    s->fixed = inw(PM_ENABLE);
+    s->pic = irq_legacy_pic_mask();
+    for (unsigned i = 0; i < 16; i++) s->gpe[i] = inb(GPE_ENABLE+i);
+    return masked() && (s->pic & (1u << 9)) && ioapic_read_gsi(9, &s->low, &s->high) &&
+        (s->low & (1u << 16)) && !(s->low & ((1u << 12) | (1u << 14)));
+}
+
+static bool same_routes(const struct snapshot *a, const struct snapshot *b) {
+    return a->pic == b->pic && a->low == b->low && a->high == b->high;
+}
+
+static bool same_enables(const struct snapshot *a, const struct snapshot *b) {
+    for (unsigned i = 0; i < 16; i++) if (a->gpe[i] != b->gpe[i]) return false;
+    return true;
+}
+
+static uint64_t pack(const uint8_t *bytes) {
+    uint64_t value = 0;
+    for (unsigned i = 0; i < 8; i++) value |= (uint64_t)bytes[i] << (8*i);
+    return value;
+}
+
+static bool mode(bool enable) {
+    outb(SMI_CMD, enable ? ENABLE : DISABLE);
+    for (unsigned i = 0; i < 1000; ++i) {
+        uint16_t control = inw(PM_CONTROL);
+        if (control == UINT16_MAX || (control & (1u << 13))) return false;
+        if ((control & 1) == (unsigned)enable) return true;
+        if (!timer_delay_us(100)) return false;
+    }
+    return false;
+}
+
+static uint8_t ec_status(void *ctx) { (void)ctx; return inb(EC_COMMAND_PORT); }
+static uint8_t ec_data(void *ctx) { (void)ctx; return inb(EC_DATA); }
+static void ec_command(void *ctx, uint8_t value) {
+    (void)ctx;
+    if (value == 0x80) outb(EC_COMMAND_PORT, value);
+}
+static void ec_address(void *ctx, uint8_t value) {
+    (void)ctx;
+    if (value == EC_LID || value == EC_WAKE) outb(EC_DATA, value);
+}
+
+/* Synchronous boot owner with SCI masked. Poll the live PM reference
+ * independently of IRQ ticks. Never issue a query or consume stale OBF. */
+static bool read_field(struct ec_transport *ec, uint8_t address, uint8_t *byte) {
+    if (inw(PM_CONTROL) != 1 || (inb(EC_COMMAND_PORT) & EC_BUSY) ||
+        !ec_transport_begin(ec, false, address, 0, timer_monotonic_us(), 20000)) return false;
+    for (;;) {
+        int rc = ec_transport_poll(ec, timer_monotonic_us());
+        if (rc > 0) {
+            *byte = ec->result;
+            return *byte != UINT8_MAX && !(inb(EC_COMMAND_PORT) & EC_BUSY);
+        }
+        if (rc < 0 || !timer_delay_us(10)) {
+            ec_transport_cancel(ec);
+            return false;
+        }
+    }
+}
+
+/* The EC transport has separate command, address and value phases. A
+ * scoped write binding admits only the EWLO byte. All other transactions
+ * retain the read-only callbacks, including the inventory and event trial. */
+static void wake_command(void *ctx, uint8_t value) {
+    struct ec_transport *ec = ctx;
+    if (ec->phase == EC_COMMAND && ec->write && ec->address == EC_WAKE && value == 0x81)
+        outb(EC_COMMAND_PORT, value);
+}
+
+static void wake_data(void *ctx, uint8_t value) {
+    struct ec_transport *ec = ctx;
+    if (ec->write && ec->address == EC_WAKE &&
+        ((ec->phase == EC_ADDRESS && value == EC_WAKE) || (ec->phase == EC_VALUE && value == ec->value)))
+        outb(EC_DATA, value);
+}
+
+static bool set_ewlo(struct ec_transport *ec, uint8_t live, bool enable) {
+    if ((live & 1) == (unsigned)enable || inw(PM_CONTROL) != 1 ||
+        (inb(EC_COMMAND_PORT) & EC_BUSY) || !masked()) return false;
+    if (!ec_transport_begin(ec, true, EC_WAKE, live ^ 1, timer_monotonic_us(), 20000)) return false;
+    struct ec_io saved = ec->io;
+    ec->io = (struct ec_io){ec, ec_status, ec_data, wake_command, wake_data};
+    int rc;
+    while (!(rc = ec_transport_poll(ec, timer_monotonic_us()))) {
+        if (!timer_delay_us(10)) {
+            ec_transport_cancel(ec);
+            break;
+        }
+    }
+    ec->io = saved;
+    return rc > 0 && !(inb(EC_COMMAND_PORT) & EC_BUSY);
+}
+
+static bool active_unchanged(const struct snapshot *active) {
+    struct snapshot now = {0};
+    return snapshot(&now) && now.control == 1 && now.fixed == active->fixed &&
+        same_routes(active, &now) && same_enables(active, &now) && !(inb(GPE_STATUS+LID_BYTE) & 1);
+}
+
+/* Preserve unrelated bits even on a failed readback. When arming, also
+ * require a matching EC read while both halves of the wake path are set. */
+static bool lid_roundtrip(const struct snapshot *active, struct ec_transport *ec, uint8_t expected) {
+    if (!active_unchanged(active)) return false;
+    uint8_t saved = active->gpe[LID_BYTE];
+    if ((saved & 1) || inb(GPE_ENABLE+LID_BYTE) != saved) return false;
+    outb(GPE_ENABLE+LID_BYTE, saved | 1);
+    uint8_t observed = inb(GPE_ENABLE+LID_BYTE), armed = 0;
+    bool confirmed = !ec || (observed == (saved | 1) &&
+        read_field(ec, EC_WAKE, &armed) && armed == expected);
+    uint8_t live = inb(GPE_ENABLE+LID_BYTE);
+    if (live & 1) outb(GPE_ENABLE+LID_BYTE, live & ~1u);
+    uint8_t restored = inb(GPE_ENABLE+LID_BYTE);
+    return confirmed && observed == (saved | 1) && live == observed && restored == saved && !(inb(GPE_STATUS+LID_BYTE) & 1);
+}
+
+/* LID0._PSW uses ByteAcc, Preserve on EWLO. Never clear an inherited
+ * enable, roll back using a fresh byte, and never reset a poisoned EC. */
+static bool arm_cycle(const struct snapshot *active, struct ec_transport *ec, uint8_t original, unsigned cycle) {
+    uint8_t lid = 0, before = 0, armed = 0, live = 0, final = 0;
+    bool ready = !(original & 1) && original != 0xfe &&
+        read_field(ec, EC_LID, &lid) && (lid & 3) == 3 && active_unchanged(active) &&
+        read_field(ec, EC_WAKE, &before) && before == original;
+    bool wrote = ready && set_ewlo(ec, before, true);
+    bool submitted = ready && ec->write && ec->phase == EC_DONE;
+    bool checked = wrote && read_field(ec, EC_WAKE, &armed) && armed == (original | 1);
+    bool paired = checked && lid_roundtrip(active, ec, armed);
+    /* Cleanup is independent of the GPE and readback verdicts. If the
+     * transport desynchronized, no further command can safely be issued. */
+    bool sampled = submitted && !ec->poisoned && read_field(ec, EC_WAKE, &live);
+    bool cleared = sampled && (live & 1) && set_ewlo(ec, live, false);
+    bool verified = sampled && read_field(ec, EC_WAKE, &final);
+    /* A clean read showing our unchanged armed value permits one more
+     * disarm attempt. Even recovered write loss fails this cycle. */
+    bool retry = cleared && verified && final == (original | 1);
+    if (retry) verified = set_ewlo(ec, final, false) && read_field(ec, EC_WAKE, &final);
+    bool restored = verified && final == original && active_unchanged(active) &&
+        read_field(ec, EC_LID, &lid) && (lid & 3) == 3;
+    bool ok = paired && live == armed && cleared && !retry && restored;
+    console_printf("air72-arm: cycle=%u ready=%u wrote=%u checked=%u paired=%u cleared=%u retry=%u restored=%u poisoned=%u pass=%u\n",
+        (uint64_t)cycle, (uint64_t)ready, (uint64_t)wrote, (uint64_t)checked, (uint64_t)paired,
+        (uint64_t)cleared, (uint64_t)retry, (uint64_t)restored, (uint64_t)ec->poisoned, (uint64_t)ok);
+    return ok;
+}
+
+static bool roundtrip(const volatile uint8_t *facs, bool arm) {
+    struct snapshot before = {0}, active = {0}, final = {0};
+    uint8_t original[64];
+    for (unsigned i = 0; i < sizeof original; ++i) original[i] = facs[i];
+    const struct acpi_interrupt_source_override *iso = acpi_irq_override(9);
+    bool route = (!iso || (!iso->bus && iso->source == 9 && iso->gsi == 9)) && snapshot(&before);
+    uint8_t status = inb(EC_COMMAND_PORT);
+    console_printf("air72-events-start: route=%u pic=%x low=%x high=%x control=%x fixed=%x gpe0=%x gpe1=%x ec=%x\n",
+        (uint64_t)route, (uint64_t)before.pic, (uint64_t)before.low, (uint64_t)before.high,
+        (uint64_t)before.control, (uint64_t)before.fixed, pack(before.gpe), pack(before.gpe+8), (uint64_t)status);
+    if (pack(original) != 0x0000004053434146ull || original[32] != 1 ||
+        original[36] || original[37] || original[38] || original[39] ||
+        !route || before.control || (before.fixed & ~POWER_BUTTON) || (before.gpe[LID_BYTE] & 1) ||
+        (before.gpe[EC_BYTE] & 0x40) || (inb(GPE_STATUS+LID_BYTE) & 1) || (status & EC_BUSY) ||
+        (original[16] & 3) || pack(original+24)) return false;
+    for (unsigned i = 12; i < 16; ++i) if (original[i]) return false;
+    for (unsigned i = 0; i < 16; ++i) {
+        uint8_t pending = inb(GPE_STATUS+i) & before.gpe[i];
+        if (pending) {
+            console_printf("air72-events: refused=pending byte=%u pending=%x sleep=0\n", (uint64_t)i, (uint64_t)pending);
+            return false;
+        }
+    }
+    struct snapshot confirm = {0};
+    if (!snapshot(&confirm) || !same_routes(&before, &confirm) || !same_enables(&before, &confirm) ||
+        confirm.control || confirm.fixed != before.fixed) return false;
+
+    /* Once requested, always send DISABLE, including on timeout. */
+    bool entered = mode(true);
+    bool admitted = snapshot(&active) && entered && active.control == 1 &&
+        !(active.fixed & ~POWER_BUTTON) && same_routes(&before, &active) &&
+        same_enables(&before, &active);
+    struct ec_transport ec;
+    ec_transport_init(&ec, (struct ec_io){0, ec_status, ec_data, ec_command, ec_address});
+    uint8_t lid = 0, wake = 0, lid2 = 0, wake2 = 0;
+    bool read = admitted && read_field(&ec, EC_LID, &lid) && read_field(&ec, EC_WAKE, &wake);
+    bool toggled = read && (lid & 3) == 3 && lid_roundtrip(&active, NULL, 0);
+    /* Admit writes only under the exact rollback profile from this Air. */
+    if (arm && toggled) {
+        toggled = !before.fixed && active.fixed == POWER_BUTTON && before.pic == 0xffff &&
+            before.low == 0x10000 && !before.high && !pack(before.gpe) &&
+            pack(before.gpe+8) == 0x0004004000000000ull &&
+            arm_cycle(&active, &ec, wake, 1) && arm_cycle(&active, &ec, wake, 2);
+    }
+    bool stable = toggled && read_field(&ec, EC_WAKE, &wake2) && read_field(&ec, EC_LID, &lid2) &&
+        wake == wake2 && (lid2 & 3) == 3;
+    bool exited = mode(false);
+    bool route_ok = snapshot(&final) && same_routes(&before, &final);
+    bool enables = same_enables(&before, &final);
+    /* Repair only an observed 0 -> PWRBTN_EN transition that survived
+     * DISABLE. Never touch PM1 status or replay unrelated enable bits. */
+    bool repair = entered && exited && route_ok && enables && !final.control && !before.fixed &&
+        active.fixed == POWER_BUTTON && final.fixed == POWER_BUTTON && inw(PM_ENABLE) == POWER_BUTTON;
+    if (repair) {
+        outw(PM_ENABLE, before.fixed);
+        final.fixed = inw(PM_ENABLE);
+    }
+    bool same = true;
+    for (unsigned i = 0; i < sizeof original; ++i) if (original[i] != facs[i]) same = false;
+    bool restored = exited && route_ok && enables && !final.control && final.fixed == before.fixed && same;
+    console_printf("air72-events-active: entered=%u control=%x fixed=%x gpe0=%x gpe1=%x read=%u open=%u ac=%u ewlo=%u toggle=%u stable=%u phase=%u error=%u\n",
+        (uint64_t)entered, (uint64_t)active.control, (uint64_t)active.fixed, pack(active.gpe), pack(active.gpe+8),
+        (uint64_t)read, (uint64_t)(lid & 1), (uint64_t)((lid >> 1) & 1), (uint64_t)(wake & 1),
+        (uint64_t)toggled, (uint64_t)stable, (uint64_t)ec.failed_phase, (uint64_t)ec.error);
+    console_printf("air72-events-final: exited=%u control=%x fixed=%x gpe0=%x gpe1=%x repair=%u route=%u facs_same=%u restored=%u\n",
+        (uint64_t)exited, (uint64_t)final.control, (uint64_t)final.fixed, pack(final.gpe), pack(final.gpe+8),
+        (uint64_t)repair, (uint64_t)route_ok, (uint64_t)same, (uint64_t)restored);
+    return stable && restored;
+}
+
+void air72_event_check(const volatile uint8_t *facs, bool arm) {
+    bool tables = air_tables();
+    bool pass = tables && roundtrip(facs, arm);
+    console_printf("air72-events: tables=%u pass=%u sleep=0\n", (uint64_t)tables, (uint64_t)pass);
+}

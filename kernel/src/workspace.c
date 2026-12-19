@@ -19,6 +19,10 @@ static bool failed;
 static bool comparison_poisoned;
 static uint64_t mount_generation, hold_serial;
 static struct {
+    uint64_t generation;
+    struct block_device *volume, *parent;
+} sleep_park;
+static struct {
     uint64_t token, generation;
     struct block_device *volume, *parent;
 } mount_hold;
@@ -174,20 +178,46 @@ void workspace_status(void) {
     else console_printf("workspace: UUID=%s path=/work/srvros-work state=%s\n",
         active_uuid, failed || !fs_is_writable("/work") ? "write-failed" : "ready");
 }
-bool workspace_mount(const char *uuid) {
+bool workspace_sleep_parked(uint64_t generation) {
+    return generation && generation == sleep_park.generation && generation == mount_generation &&
+        sleep_park.volume && workspace_parked_device() == sleep_park.volume &&
+        block_parent(sleep_park.volume) == sleep_park.parent && block_device_online(sleep_park.parent) &&
+        !scratch.open && !scratch.poisoned && !workspace_image_busy();
+}
+
+uint64_t workspace_sleep_park(void) {
+    if (!active || sleep_park.generation || mount_generation == UINT64_MAX ||
+        !workspace_suspend_ready()) return 0;
+    uint64_t generation = mount_generation;
+    struct block_device *volume = active, *parent = block_parent(volume);
+    if (!workspace_unmount()) return 0;
+    sleep_park.generation = generation;
+    sleep_park.volume = volume;
+    sleep_park.parent = parent;
+    return workspace_sleep_parked(generation) ? generation : 0;
+}
+
+static bool mount_checked(const char *uuid, uint64_t generation) {
     char compact[9]; uint32_t serial;
     if (!parse_uuid(uuid, compact, &serial)) { console_write("workspace: invalid UUID\n"); return false; }
     struct scope scope;
     if (!begin(&scope)) { end(&scope); return false; }
     bool ok = false;
     if (mount_hold.token || mount_generation==UINT64_MAX || workspace_image_busy() || scratch.open || scratch.poisoned || comparison_poisoned || active || vfs_lookup("/work")) { console_write("workspace: /work is busy\n"); goto out; }
+    if (generation != sleep_park.generation) goto out;
+    if (generation) {
+        if (!workspace_sleep_parked(generation)) goto out;
+        /* Bypass stale cached boot sectors and exFAT metadata on resume. */
+        block_forget(sleep_park.parent);
+    }
     struct block_device *device = find_volume(serial);
     struct block_device *parent = block_parent(device);
     if (!device || !parent || parent->write) {
         console_write("workspace: USB volume absent, ambiguous or already writable\n"); goto out;
     }
+    if (generation && (device != sleep_park.volume || parent != sleep_park.parent)) goto out;
     if (!fs_mount_block(fs_driver_named("exfat"), "/work", device, FS_NORMAL)) goto out;
-    if (!marker_valid(compact)) {
+    if (!marker_valid(compact) || (generation && !workspace_sleep_parked(generation))) {
         console_write("workspace: prepared marker missing or invalid\n");
         fs_unmount("/work"); goto out;
     }
@@ -196,6 +226,8 @@ bool workspace_mount(const char *uuid) {
         usb_storage_disable_volume_writes(device); fs_unmount("/work"); goto out;
     }
     active = device; parked = NULL; failed = false;
+    sleep_park.generation = 0;
+    sleep_park.volume = sleep_park.parent = NULL;
     mount_generation++;
     for (unsigned i = 0; i < 9; i++) active_uuid[i] = compact[i];
     console_write("workspace: ready at /work/srvros-work\n");
@@ -204,6 +236,14 @@ bool workspace_mount(const char *uuid) {
 out:
     end(&scope); return ok;
 }
+bool workspace_mount(const char *uuid) {
+    return mount_checked(uuid, 0);
+}
+
+bool workspace_sleep_reopen(uint64_t generation) {
+    return generation && mount_checked(active_uuid, generation);
+}
+
 static bool flush_locked(bool process_files) {
     if (!active || failed) return false;
     struct block_device *parent = block_parent(active);
