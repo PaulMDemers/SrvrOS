@@ -5526,6 +5526,14 @@ faults. The return path calibrated the standard 100 Hz tick.
 All three USB snapshots replayed. The EFI observation issued no grants,
 both SSD engines remained running in both samples, translation stayed
 off and Wi-Fi remained fenced. Ubuntu boot ID changed, next_entry was
-empty and recovery hashes matched. Automatic return awaits operator
-confirmation. Repeat guarded wakes with core residency counters before
+empty and recovery hashes matched. Operator confirmed automatic return.
+Repeat guarded wakes with core residency counters before
 drawing conclusions about sustained idle or power savings.
+
+### CPU0 repeated wake scope
+
+Extend only the Pro diagnostic build and EFI replay tools on the CPU
+parking branch. Use existing APIC 2 commands 33 (dry proof) and 34–65
+(32 timed wakes), with APIC 1 and 3 parked, and sample core 0 C3/TSC.
+Keep the single-wake build and companion pins unchanged. No production
+scheduling, USB, graphics, VT-d, SSD or Wi-Fi changes.
