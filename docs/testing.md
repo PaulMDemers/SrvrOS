@@ -148,6 +148,39 @@ With the locally unpacked Ubuntu tools, prefix these commands with
 suite below. The custom SPI model has a known hardware identity error; see
 [the project review](project-review-2026-10-16.md).
 
+## Air6,1 slow-frame tests
+
+`tools/host-env.sh make test-desktop-drag` runs a deterministic 1,200-frame
+desktop timing test at 60 Hz. Two frames cost an extra refresh, one during
+drawing and one during submission. The test checks their sequence numbers,
+phase durations and the strict 25 ms threshold. Python fixtures exercise
+record joining, incomplete captures and the comparison exit status.
+
+For a staged v5 Air6,1 Home release, run the unattended disposable VM:
+
+```sh
+tools/host-env.sh python3 tools/hardware_boot_smoke.py \
+  --release "$release" --probe-check --workspace-table gpt \
+  --air61-sustained-drag --output-dir "build/review/drag-$release"
+```
+
+Use a fresh output directory. QMP presses, moves, pauses for 500 ms after
+24 movements, resumes, holds through a save deadline, releases and exits.
+The check requires a pre-poll gap of at least 300 ms early in the retained
+records and writes `air61-slow-frames.json`. It verifies the bounded prefix
+and overflow accounting. QMP spaces movements by 50 ms, so these counts
+cannot measure native frame pacing.
+
+Compare two collected native v2 submission traces with
+`python3 tools/air61_frames.py BASELINE/exit.log CANDIDATE/exit.log`.
+Use the same AC workload with two 20-second drags. The tool selects
+18–22 s ranges and compares movements over 25 ms per movement interval,
+including gaps with intervening polls. Exit 0 means equal or lower rate,
+1 flags an increase for review and 2 means invalid or incomparable evidence.
+A single pair can vary with motion. Inspect the JSON per drag and use
+`tools/air61_submit.py` for individual timestamps. Keep using the native
+collector for release, workspace and recovery checks.
+
 ## Current native desktop
 
 `make test-desktop` now covers the shared widget models/controllers, client
