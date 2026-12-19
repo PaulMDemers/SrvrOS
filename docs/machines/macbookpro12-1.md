@@ -5357,3 +5357,17 @@ three cumulative USB snapshots, unmount, reset and default boot. Missing
 handoff produced a refusal with no AP publication. Missing USB blocked
 reset. Host controls covered EFI identity, snapshot and reset checks,
 corrupt CPU records and missing DMA evidence. Physical acceptance pending.
+
+Native release 12378d7f0013d63c (f14a491ad), session 000662f69148af12-00,
+passed the processor protocol. Bootstrap APIC 0 received 32 replies each
+from APIC 1/2/3, signature 0x306d4, terminal state 2 and zero faults.
+Ready times were 3/3/2 µs, worst round times 2/1/2 µs, and STOP observations
+0/0/1 µs. Zero is within timer resolution. All three cumulative snapshots
+verified. EFI correlation matched with 4,123 balanced mappings and zero
+grants. Both AHCI samples showed running engines, SSD pins installed,
+Wi-Fi fenced and translation off. USB checkpoint and guards passed.
+Ubuntu boot ID changed, next_entry cleared and recovery verified. The
+receipt ends before final unmount and reset. Operator confirmation of
+unattended return is pending. This establishes mailbox ownership and
+terminal park acknowledgments only. No physical C-state residency or
+power savings were measured.
