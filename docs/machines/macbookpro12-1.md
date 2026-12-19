@@ -5456,4 +5456,19 @@ adding serial retention, the same guest at normal priority passed all
 return and missing-record/USB controls. Simulation uses PAUSE without
 hardware counter reads. Host tests exercised missing, early, faulted,
 future, lost acknowledgment, late and frozen-clock cancellation. All
-sent STOP to every peer. Physical acceptance is pending.
+sent STOP to every peer.
+
+Native release `b090d1b333f02450` (source `dab5db624`, session
+`000662fee416ac6e-00`) passed all 32 rounds in 3,013–3,034 µs each.
+All three APs completed 32 waits each without early returns or faults
+and parked again. E2 stayed at 0x408. Core 1 recorded C3 in every
+round. Its overlapping APIC 2 and 3 observations measured 99.42210%
+and 99.43474% residency respectively. CPU0 stayed active to release
+the APs. Core 0 and package C3 remained zero. This establishes short
+secondary core C3 entry and mailbox wake only. Qualify independent
+CPU0 timer wake with a bounded peer release fallback before testing
+simultaneous idle. Package power savings remain unmeasured.
+
+All three snapshots replayed consistently. Ubuntu boot ID changed,
+GRUB next_entry cleared and installed and recovery hashes matched.
+Unattended reset awaits operator confirmation.
