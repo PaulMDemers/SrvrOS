@@ -1663,3 +1663,12 @@ were reported. Ubuntu EFI, the installed payload and recovery verified,
 and the GRUB one-shot cleared. Only the receipt and workspace metadata
 changed on USB. No offline USB filesystem check ran on return.
 The archived `browse-return/shutdown.json` preserves the first sample.
+
+### Final read correlation scope
+
+From `d54c9d1d1` against integration baseline `6c8d5ff62`, correlate
+the last Air6,2 live Ubuntu partition read with the raw shutdown samples.
+Limit completion handling to proven notifications while the controller
+still receives FISes. Preserve the independent stopped-port checks,
+command limits, DMA ownership rules and matched desktop pins.
+Work covers the AHCI reader, return verifier and host tests.
