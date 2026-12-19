@@ -2427,7 +2427,7 @@ old trial commands, USB Home, accelerated input and rollback. Keep the
 unmerged Wi-Fi work separate. Verify host and exact-image VM cases
 before attempting this hardware combination.
 
-#### Offline Unified Home candidate
+#### Offline Unified Home on the internal display
 
 Build `build/pro112-interactive/srvros.elf` and `build/initramfs.tar` from
 the matched checkout. Use `SRVROS_PRO112_UNIFIED=1 tools/trial qualify retina --uuid 0e535900`
@@ -2435,7 +2435,7 @@ for this unit. The private `srvros.pro112-interactive=full` recipe keeps
 the existing USB hold and 2x desktop, speed 3 with acceleration, and
 continuous in-flip input service. The earlier `once` and `home` recipes
 remain available without these providers. The VM covers Home access,
-client cleanup and missing-volume refusal. Hardware acceptance is pending.
+client cleanup and missing-volume refusal.
 
 On the internal panel, try F1/F2 and the Settings brightness slider.
 Only the pinned presenter may change the validated 1953-period PCH duty.
@@ -2446,6 +2446,34 @@ Sensors for CPU temperature and left/right fan speeds. Confirm service
 shutdown, display restoration, USB sync and unchanged existing documents
 after returning to Ubuntu. No EC/battery probing, fan writes, keyboard
 lighting, sleep or Wi-Fi work is part of this profile.
+
+**December 19 hardware result.** Source `9954b867f`, Apps `75d37497`,
+UI `4c05fc09`, Ports `d1868d112`, release `ef36a46bd3d0d9e5`, session
+`00066303f78392ef-00`. Both exact-image VM cases passed on rerun after
+a split serial line led the first Settings automation to time out.
+The operator reported everything worked well. This was a 33.86-second
+controls check with Text, System and Settings.
+
+- All 674 plane changes, including handback, latched in one refresh.
+  All 10,350 GGTT entries were restored. The client tree drained.
+  All 105 moves reused content and one drop registered. Of 1,877 trackpad
+  reports, 1,323 were serviced during flips. None departed from speed 3
+  with acceleration.
+- Six decreases and six increases changed panel duty. Hardware readback
+  verified restoration from 508 to the initial 505. Both PWM pages retired.
+  Fourteen speaker key requests succeeded, including mute and a return to
+  nonzero volume. One speaker test completed. Output was muted on teardown.
+- System reported fresh CPU and fan samples. Final package temperature
+  was 65 °C. The fans read 2,157 and 1,995 RPM with no SMC failures.
+- All four snapshots matched on replay. The original collector missed
+  the panel marker because it only recognized versioned or colon-terminated
+  labels. The corrected collector checked the exact readiness token without
+  changing the preboot record. All 258 prior files including the Home note
+  were unchanged. Text recorded no file opens and Help did not launch in
+  this run. The same two hub child enumeration failures as the previous
+  Home run appeared before the built-in keyboard and trackpad came up.
+- Ubuntu verified the exFAT filesystem clean, the pinned recovery image
+  intact and Ubuntu first with both one-shot selectors clear.
 
 ### December 1 Wi-Fi handoff
 
