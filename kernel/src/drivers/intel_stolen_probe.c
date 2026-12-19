@@ -16,6 +16,9 @@ bool intel_stolen_probe_retained(void) {return false;}
 #include <limine.h>
 extern volatile struct limine_memmap_request memmap_request;
 #include <srvros/scanout_transfer.h>
+/* Keep the qualified native observation bound independent of host capacity. */
+#define STOLEN_OBSERVATION_PAGES 4096u
+_Static_assert(STOLEN_OBSERVATION_PAGES<=SCANOUT_TRANSFER_PAGES,"observation vector");
 #include <srvros/scanout_memory.h>
 #include <srvros/intel_boot_claim.h>
 #include <srvros/x86_cache.h>
@@ -83,7 +86,7 @@ static struct {
  } private_range;
  struct {
   struct scanout_interval lease;
-  uint64_t original[SCANOUT_TRANSFER_PAGES];
+  uint64_t original[STOLEN_OBSERVATION_PAGES];
   unsigned first, pages, sampled, matched, occupied, present, same_first;
   bool reading, claimed, returned, conflict;
  } gpu_range;
@@ -744,7 +747,7 @@ static bool private_batch(unsigned first,unsigned count,uint64_t *values) {
 static bool observe_gpu_surface(unsigned pages) {
  const struct bdw_stolen_facts *f=&stolen.facts[1];
  unsigned first=f->aperture_bytes/4096;
- if(first!=SCANOUT_SPACE_PAGES || !pages || pages>SCANOUT_TRANSFER_PAGES ||
+ if(first!=SCANOUT_SPACE_PAGES || !pages || pages>STOLEN_OBSERVATION_PAGES ||
     first+pages>f->ggtt_bytes/8 || !private_display_clear() ||
     !intel_window_handoff_revalidate(&stolen.source))return refuse(32);
  stolen.gpu_range.first=first;
@@ -1214,7 +1217,7 @@ static bool observe_scanout_range(void) {
  uint32_t pages=image.pages+128;
  if(candidate->gpu!=(uint64_t)stolen.source.first*4096 ||
     candidate->gpu<stolen.source.fence_end || pages>candidate->pages ||
-    pages>SCANOUT_TRANSFER_PAGES || pages>stolen.count[0][1] || pages>stolen.count[1][1])return refuse(32);
+    pages>STOLEN_OBSERVATION_PAGES || pages>stolen.count[0][1] || pages>stolen.count[1][1])return refuse(32);
  /* This source does not implement firmware/engine/DMA/reader/cache transfer.
   * Keep the complete original vector private to the current observation. */
  const struct scanout_transfer_manifest interval={

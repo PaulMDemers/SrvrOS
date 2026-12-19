@@ -1,8 +1,8 @@
 # Complete scanout address-range transfers
 
 `scanout_transfer` is the expanded software transfer contract for an audited
-graphics owner. It captures up to4,096 exact original entries in owned storage,
-enough for two full padded Air buffers. The legacy16-entry `scanout_handoff`
+graphics owner. It captures up to 4,160 exact original entries in owned storage,
+enough for one padded Pro12,1 slot or two padded Air buffers. The legacy 16-entry `scanout_handoff`
 observation and its native profile remain unchanged. Opt-in native diagnostics exercise its missing-authority refusal path; no native
 provider supplies its required hardware assurances or imports an interval.
 
@@ -93,11 +93,27 @@ security boundary against arbitrary direct arena/PMM calls. Real hardware
 providers must implement the entire contract; a synthetic callback returning
 true cannot stand in for native firmware, cache, translation or DMA ownership.
 
+## MacBookPro12,1 simulation
+
+One transfer owns the entire 16.25 MiB slot. The first 4,000 pages hold
+pixels, 128 more cover display fetches and the last 32 provide alignment.
+The original-entry array grows by 512 bytes per transfer. The native
+stolen-memory probe retains its independent 4,096-page limit.
+
+Run `make test-pro121-flip-ownership test-pro121-single-lease` to check
+exclusive reservations and a complete simulated round trip. The synthetic
+provider checks a separate translation vector at admission, during the
+lease and at retirement. Restoration touches only the pixel pages.
+A failure at final validation retains the parent interval and display
+pin even when its child has already retired. Snapshots alone cannot
+detect a transient write that leaves the original bytes and provider
+generation unchanged. Native use still requires continuous exclusion.
+
 ## Validation and native boundary
 
 `make test-scanout-transfer` exercises the actual transfer, buffer, publication,
 range and CPU-exclusion cores together. Host models test full-vector admission,
-the4,096-entry capacity and final aperture page, copied/stale identities,
+the 4,160-entry capacity and final aperture page, copied/stale identities,
 mutable inputs, callback reentry, bounds/aliases, missing assurances and each
 open obligation, source/clock/preservation failures, and clean admission unwind.
 One-page and two concurrent1,356-page buffer transactions publish and restore
