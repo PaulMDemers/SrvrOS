@@ -112,24 +112,29 @@ class ConstraintTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "widgets"
             subprocess.run(["cc", "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                            "-DSRVROS_AIR71_HRESET", "-DSRVROS_AIR71_HWAKE", "-DSRVROS_AIR71_TRANSFER", "-DSRVROS_AIR71_HDA_OWNER", "-Ikernel/include",
+                            "-Ishared/include", "-DSRVROS_AIR71_HRESET", "-DSRVROS_AIR71_HWAKE", "-DSRVROS_AIR71_TRANSFER", "-DSRVROS_AIR71_HDA_OWNER", "-Ikernel/include",
                             "-DTEST_AIR71_VENDOR", "-DSRVROS_AIR71_VENDOR", "-DSRVROS_AIR71_WIDGET",
                             "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
                             "kernel/src/drivers/intel_hda_owner.c", "-o", exe], cwd=root, check=True)
-            logs = [subprocess.check_output([exe, str(n)]) for n in range(43)]
+            logs = [subprocess.check_output([exe, str(n)]) for n in range(46)]
         names = ("boot.log", "exit.log")
         for n, log in enumerate(logs):
             if n in (0, 20, 27):
-                result = hdmi_widgets_result(dict.fromkeys(names, log), hreset=True)
+                result = hdmi_widgets_result(dict.fromkeys(names, log), hreset=True, hmark=True)
                 self.assertTrue(result["reset_tested"] and result["presence_retained"])
                 self.assertEqual(len(result["passes"]), 4)
                 self.assertEqual(result["gets"], 115)
+                self.assertEqual(result["owner_checkpoints"], 13)
             else:
                 with self.assertRaises(ValueError):
-                    hdmi_widgets_result(dict.fromkeys(names, log), hreset=True)
+                    hdmi_widgets_result(dict.fromkeys(names, log), hreset=True, hmark=True)
         with self.assertRaises(ValueError):
             hdmi_widgets_result(dict.fromkeys(names, logs[0]), hwake=True)
-        for old, new in [(b"edges=2", b"edges=3"), (b"presence=1", b"presence=0"),
+        legacy = dict.fromkeys(names, logs[0].replace(b"air71-hmark: v=1 steps=13\n", b""))
+        self.assertTrue(hdmi_widgets_result(legacy, hreset=True)["reset_tested"])
+        with self.assertRaises(ValueError):
+            hdmi_widgets_result(legacy, hreset=True, hmark=True)
+        for old, new in [(b"steps=13", b"steps=12"), (b"edges=2", b"edges=3"), (b"presence=1", b"presence=0"),
                          (b"low=1103", b"low=1099"), (b"settle=2003", b"settle=10000"),
                          (b"first_cmd=0", b"first_cmd=1"), (b"icis_ack=116", b"icis_ack=117"),
                          (b"retired=6", b"retired=5"), (b"state=1 wake=0", b"state=0 wake=0"),
@@ -137,9 +142,9 @@ class ConstraintTests(unittest.TestCase):
             bad = logs[0].replace(old, new)
             self.assertNotEqual(bad, logs[0])
             with self.assertRaises(ValueError):
-                hdmi_widgets_result(dict.fromkeys(names, bad), hreset=True)
+                hdmi_widgets_result(dict.fromkeys(names, bad), hreset=True, hmark=True)
             with self.assertRaises(ValueError):
-                hdmi_widgets_result(dict(zip(names, (bad, logs[0]))), hreset=True)
+                hdmi_widgets_result(dict(zip(names, (bad, logs[0]))), hreset=True, hmark=True)
 
     def test_hdmi_wake(self):
         from pathlib import Path

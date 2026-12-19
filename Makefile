@@ -9948,7 +9948,7 @@ build/intel-gt-wake-check-vcs1-hwake/main.o: kernel/src/drivers/air71_marker.inc
 build/intel-gt-wake-check-vcs1-widget/main.o: kernel/src/drivers/air71_marker.inc
 build/intel-gt-wake-check-vcs1-vendor/main.o: kernel/src/drivers/air71_marker.inc
 build/intel-gt-wake-check-vcs1-transfer/main.o: kernel/src/drivers/air71_marker.inc
-build/intel-gt-wake-check-vcs1-hreset/probe.o: kernel/src/drivers/air71_display_power.inc kernel/src/drivers/air71_well_audio.inc kernel/src/drivers/air71_display_vendor.inc kernel/src/drivers/air71_hdmi_widgets.inc kernel/src/drivers/air71_hdmi_wake.inc kernel/src/drivers/air71_hdmi_reset.inc
+build/intel-gt-wake-check-vcs1-hreset/probe.o: kernel/src/drivers/air71_display_power.inc kernel/src/drivers/air71_well_audio.inc kernel/src/drivers/air71_display_vendor.inc kernel/src/drivers/air71_hdmi_widgets.inc kernel/src/drivers/air71_hdmi_wake.inc kernel/src/drivers/air71_hdmi_reset.inc kernel/src/drivers/air71_hdmi_marker.inc shared/include/srvros/font5x7.h
 build/intel-gt-wake-check-vcs1-hwake/probe.o: kernel/src/drivers/air71_display_power.inc kernel/src/drivers/air71_well_audio.inc kernel/src/drivers/air71_display_vendor.inc kernel/src/drivers/air71_hdmi_widgets.inc kernel/src/drivers/air71_hdmi_wake.inc
 build/intel-gt-wake-check-vcs1-widget/probe.o: kernel/src/drivers/air71_display_power.inc kernel/src/drivers/air71_well_audio.inc kernel/src/drivers/air71_display_vendor.inc kernel/src/drivers/air71_hdmi_widgets.inc
 build/intel-gt-wake-check-vcs1-vendor/probe.o: kernel/src/drivers/air71_display_power.inc kernel/src/drivers/air71_well_audio.inc kernel/src/drivers/air71_display_vendor.inc

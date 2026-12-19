@@ -171,7 +171,15 @@ static void pci_write_config16(const struct pci_device *dev,unsigned off,unsigne
 #ifdef SRVROS_AIR71_HWAKE
 static unsigned tag,sdin_writes,polls;
 #ifdef SRVROS_AIR71_HRESET
-static unsigned edge_count;
+static unsigned edge_count,marker_calls;
+static uint32_t strip[32*1408];
+static volatile uint32_t *mock_hdmi_pixels(void){
+    assert(held && muted && !mapped && edge_count!=1);
+    marker_calls++;
+    if((fault==43 && marker_calls==1) || (fault==44 && marker_calls==5) ||
+       (fault==45 && marker_calls==6))return NULL;
+    return strip;
+}
 static void mock_hdmi_edge(unsigned up){
     assert(up==edge_count && up<=1 && held && hda_write && hda_live && !mapped &&
            hda_pci==2 && hda_page[2]==1-up && !hda_page[3] && sdin_writes==1 &&
@@ -463,7 +471,40 @@ int main(void){
     bool safe=air71_display_power(&pass);
 #ifdef SRVROS_AIR71_HWAKE
 #ifdef SRVROS_AIR71_HRESET
+    /* Last fully painted entry survives terminal containment. */
+    if(hm_step){
+        assert(hm_previous[0]=='H' && hm_previous[1]=='0'+(int)hm_step/10 &&
+               hm_previous[2]=='0'+(int)hm_step%10);
+        for(unsigned y=0;y<HM_ROWS;y++)for(unsigned x=0;x<HM_STRIDE;x++){
+            unsigned color=0;
+            if(x<18*HM_COLS && y<24){
+                unsigned glyph=hm_previous[x/18]-SRV_FONT_FIRST;
+                bool ink=y<21 && (srv_font5x7[glyph][y/3] & (32u>>(x%18/3)));
+                color=ink?0xffffff:0x15325a;
+            }
+            assert(strip[y*HM_STRIDE+x]==color);
+        }
+    }
+    if(fault>=43){
+        assert(!pass && hm_step==(fault==43?0u:fault==44?4u:5u));
+        assert(pci_stores==(fault==43?0u:1u) && edge_count==(fault==45?2u:0u));
+        assert(safe==(fault==43) && held==!safe);
+        return 0;
+    }
     assert(pass==(!fault || fault==20 || fault==27));
+    if(pass)assert(hm_step==13 && marker_calls==13);
+    if(fault==25 || fault==26 || fault==28 || fault==30 || fault==33 || fault==41)
+        assert(hm_step==5);
+    if(fault==29 || fault==31 || fault==42)assert(hm_step==6);
+    if(fault==32 || fault==34 || fault==35)assert(hm_step==7);
+    if(fault==36 || fault==40)assert(hm_step==8);
+    if(fault==38 || fault==39){
+        assert(hm_step==(fault==38?9u:10u));
+        assert(!memcmp(hm_previous+22,fault==38?"0000004E":"00000069",8));
+        assert(!memcmp(hm_previous+32,"00000000",8));
+    }
+    if(fault==37)assert(hm_step==11);
+    if(fault==11)assert(hm_step==12);
     assert(safe==(pass || fault==1 || fault==12 || fault==13 ||
                   fault==18 || fault==19 || fault==21) && held==!safe);
     assert(sdin_writes==(!fault || fault==10 || fault==11 ||

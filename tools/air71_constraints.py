@@ -264,7 +264,7 @@ def display_vendor_result(data):
                 wake_acknowledged=False, link_reset=False, power_down_tested=False)
 
 
-def hdmi_widgets_result(data, *, hwake=False, hreset=False):
+def hdmi_widgets_result(data, *, hwake=False, hreset=False, hmark=False):
     """Reconstruct each pass from the advertised topology, independently of the kernel."""
     prior = display_reply_result(data)
     if (prior["command"], prior["response"], prior["corb_size"], prior["rirb_size"],
@@ -274,12 +274,17 @@ def hdmi_widgets_result(data, *, hwake=False, hreset=False):
     def rows(name):
         return [s for s in data[name].decode(errors="replace").splitlines()
                 if s.startswith(("air71-marker:", "air71-hdmi:", "air71-hget:",
-                                 "air71-htag:", "air71-sdin:", "air71-hreset:"))]
+                                 "air71-htag:", "air71-sdin:", "air71-hreset:", "air71-hmark:"))]
 
     log = rows("boot.log")
     if log != rows("exit.log") or not 10 <= len(log) <= 152:
         raise ValueError("Missing or conflicting HDMI capture")
     evidence = {}
+    if hmark:
+        if not hreset or len(log) != 125 or log[-5] != "air71-hmark: v=1 steps=13":
+            raise ValueError("Missing or incomplete HDMI owner checkpoints")
+        evidence["owner_checkpoints"] = 13
+        del log[-5]
     hwake = hwake or hreset
     if hwake:
         if len(log) != (124 if hreset else 67) or log[-6 if hreset else -5] != "air71-htag: commands=4 tag=62 restored=0 enable=0":

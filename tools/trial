@@ -938,6 +938,9 @@ def collect(run_dir, archive):
             hwake = hreset or run["profile"].startswith(boot.AIR_VCS1_HWAKE)
             widget = hwake or run["profile"].startswith(boot.AIR_VCS1_WIDGET)
             vendor = widget or run["profile"].startswith(boot.AIR_VCS1_VENDOR)
+            hmark = "air71-hmark:" in run.get("expected_receipts", [])
+            if not (hmark and hreset) and any(b"air71-hmark:" in data[name] for name in ("boot.log", "exit.log")):
+                raise ValueError("Unexpected HDMI owner checkpoints")
             if not hreset and any(b"air71-hreset:" in data[name] for name in ("boot.log", "exit.log")):
                 raise ValueError("HDMI reset outside v23")
             if not hwake and any(prefix in data[name] for prefix in (b"air71-htag:", b"air71-sdin:")
@@ -971,7 +974,8 @@ def collect(run_dir, archive):
                         report["air71_display_reply"] = display_reply_result(data)
                     if widget:
                         from air71_constraints import hdmi_widgets_result
-                        report["air71_hdmi_widgets"] = hdmi_widgets_result(data, hwake=hwake, hreset=hreset)
+                        report["air71_hdmi_widgets"] = hdmi_widgets_result(
+                            data, hwake=hwake, hreset=hreset, hmark=hmark)
                     elif vendor:
                         from air71_constraints import display_vendor_result
                         report["air71_display_vendor"] = display_vendor_result(data)

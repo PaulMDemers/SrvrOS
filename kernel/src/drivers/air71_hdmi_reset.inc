@@ -46,14 +46,16 @@ static bool hr_edge(struct vendor_lease *v,unsigned up) {
 static bool hr_pass(struct vendor_lease *v) {
     unsigned start=hdmi_capture.count;
     bool ok=widget_pass(v);
+    if(v->stage!=6 || !vendor_quiet(v,2,v->last))return false;
     for(unsigned i=start;i<hdmi_capture.count;i++){
         const struct hdmi_word *r=&hdmi_capture.words[i];
         hr.offset=i;
         hr.observed=r->reply;
         if(i-start>=sizeof hwake_image/sizeof hwake_image[0] ||
            r->command!=hwake_image[i-start].command ||
-           r->reply!=hwake_image[i-start].reply)return false;
+           r->reply!=hwake_image[i-start].reply){ok=false;break;}
     }
+    if(!air71_hdmi_marker(v,hr.phase==6?9:10,hr.offset,hr.observed))return false;
     return ok && hwake_match(start);
 }
 
@@ -64,6 +66,7 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     if(hr.phase || hwake.acks!=1 || hwake.commands!=4 || hwake.final ||
        hwake.reasserted || hwake.restored || v->state || v->reply ||
        !hdmi_capture.complete || hdmi_capture.count!=57 || v->last!=HDMI_GET)return false;
+    if(!air71_hdmi_marker(v,4,hwake.immediate,hwake.final))return false;
     hr.phase=1;
     /* Retire the writable audio mapping before the fresh well census. */
     if(!vendor_quiet(v,2,HDMI_GET) || !hda_unmap(&v->h) ||
@@ -74,7 +77,7 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     v->h.mapped=true;
     if(!vendor_quiet(v,2,HDMI_GET) || timer_monotonic_us()-v->start>=45000)return false;
     hr.phase=2;
-    if(!hr_edge(v,0))return false;
+    if(!air71_hdmi_marker(v,5,v->state,v->reply) || !hr_edge(v,0))return false;
     begin=timer_monotonic_us();
     hr.phase=3;
     if(!timer_delay_us(1100) || !hr_sample(v) || hr.control || hr.state)return false;
@@ -84,20 +87,24 @@ bool air71_hdmi_reset(struct vendor_lease *v) {
     hr.phase=4;
     if(!timer_delay_us(2000) || !hr_sample(v))return false;
     hr.settle=timer_monotonic_us()-begin;
-    if(hr.settle<2000 || hr.settle>=10000 || hr.control!=1 || hr.state!=1 ||
-       hr.status || hr.response || (hr.command && hr.command!=HDMI_GET))return false;
+    if(hr.control!=1 || !air71_hdmi_marker(v,6,(hr.state<<16)|hr.status,hr.ring))return false;
+    if(hr.settle<2000 || hr.settle>=10000 || hr.state!=1 || hr.status)return false;
+    if(!air71_hdmi_marker(v,7,hr.command,hr.response) ||
+       hr.response || (hr.command && hr.command!=HDMI_GET))return false;
     /* Preserve the fresh codec indication through both PCI readbacks. */
     v->state=1;
     v->last=hr.command;
     v->first_after_reset=true;
     hr.phase=5;
-    if(!vendor_quiet(v,0,v->last) || !widget_get(v,8,0xf8100,&x) || x)return false;
+    if(!vendor_quiet(v,0,v->last) || !widget_get(v,8,0xf8100,&x) ||
+       !air71_hdmi_marker(v,8,v->last,x) || x)return false;
     hr.phase=6;
     if(!hr_pass(v))return false;
     hr.phase=7;
     if(!timer_delay_us(1000) || !hr_pass(v))return false;
     hr.phase=8;
-    if(!widget_get(v,8,0xf8100,&x) || x || hdmi_capture.count!=113 ||
+    if(!widget_get(v,8,0xf8100,&x) || !air71_hdmi_marker(v,11,v->last,x) ||
+       x || hdmi_capture.count!=113 ||
        !vendor_quiet(v,2,HDMI_GET))return false;
     hr.phase=9;
     return true;
@@ -113,6 +120,7 @@ static void hreset_fault(void) {
 }
 static void hreset_report(void) {
     unsigned total=hdmi_capture.count+hwake.commands;
+    console_printf("air71-hmark: v=1 steps=%u\n",(uint64_t)hm_step);
     console_printf("air71-hreset: phase=%u edges=%u low=%u settle=%u presence=%u first_cmd=%u icis=%u\n",
         (uint64_t)hr.phase,(uint64_t)hr.edges,hr.low,hr.settle,(uint64_t)hr.state,
         (uint64_t)hr.command,(uint64_t)hr.status);

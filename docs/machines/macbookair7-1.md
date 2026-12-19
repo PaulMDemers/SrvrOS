@@ -7046,3 +7046,33 @@ trial until powered recovery is verified.
 
 All 318 prior files unchanged. USB inspection clean, used selection
 cleared, Ubuntu default and recovery verified. No next boot armed.
+
+### v23 repeat with visible HDMI checkpoints
+
+Repeat the powered reset with unchanged deadlines, event handling,
+ownership and recovery gates. Only the exclusive HDMI owner can
+paint the checkpoint strip at row 640 of the inherited 1366x768
+image. Revalidate the token, PCI and panel guards, backing and the
+writable supervisor alias. No new mapping, console unmute, display
+unlock, reset-pulse paint or fault-handler paint. Require all 13
+ordered updates in both saved logs for this repeat.
+
+A visible H code identifies the last painted checkpoint. It does
+not prove the next operation finished. The two words are hexadecimal.
+
+| Code | Observation |
+| --- | --- |
+| H01–H02 | Before disabling bus mastering, then before the original codec checks |
+| H03–H04 | Restored tag before acknowledgement, then immediate and final SDIN0 before the well recheck |
+| H05 | About to issue reset. Both edges and the initial settle wait share this code |
+| H06 | Link returned high. STATESTS and ICIS packed high/low, then RIRB and CORB size/status words |
+| H07–H08 | Retained command and response, then the first vendor GET and response |
+| H09–H10 | First and second snapshot. First differing transcript index and observed reply, or final pair if matched |
+| H11 | Closing vendor GET and response |
+| H12–H13 | Before PCI restoration, then final verified command and event state |
+
+Keep AC and USB connected. Watch the original bar through B and
+expect the planned C clear. If stuck for a minute, photograph the
+full screen including the H line and restart into Ubuntu. Losing
+ownership or mapping proof freezes the last safe output. A missing
+checkpoint or USB session remains incomplete evidence.

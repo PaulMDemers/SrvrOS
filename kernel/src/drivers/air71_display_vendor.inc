@@ -21,6 +21,9 @@ static bool vendor_owned(struct vendor_lease *v,unsigned command) {
            (!v->h.mapped || vmm_kernel_mmio_page_matches(v->panel->cr3,HDA_VA,
                                                         INTEL_HDA_BASE,v->bits,true));
 }
+#ifdef SRVROS_AIR71_HRESET
+#include "air71_hdmi_marker.inc"
+#endif
 static bool vendor_quiet(struct vendor_lease *v,unsigned status,uint32_t command) {
     if(!v->h.mapped || !vendor_owned(v,2))return false;
     volatile const uint8_t *b=(volatile const uint8_t *)HDA_VA;
@@ -124,6 +127,9 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
        !hda_endpoint(&v.h,&v.h.initial) || v.h.initial.flags!=1 || v.h.initial.pm ||
        !vendor_owned(&v,6))goto done;
     v.bits=cache.cpu.physical_bits;
+#ifdef SRVROS_AIR71_HRESET
+    if(!air71_hdmi_marker(&v,1,6,2))goto done;
+#endif
     v.stage=1;
     pci_write_config16(v.h.device,4,2);
     v.h.initial.command=2;
@@ -135,6 +141,9 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
           VMM_PAGE_NO_EXECUTE|VMM_PAGE_CACHE_DISABLE|VMM_PAGE_WRITABLE))goto halt;
     v.h.mapped=true;
     v.last=HDMI_PRIOR;
+#ifdef SRVROS_AIR71_HRESET
+    if(!air71_hdmi_marker(&v,2,v.last,v.state))goto halt;
+#endif
 #ifdef SRVROS_AIR71_WIDGET
     if(!air71_hdmi_widgets(&v) || v.last!=HDMI_GET)goto halt;
 #ifdef SRVROS_AIR71_HRESET
@@ -150,12 +159,18 @@ bool air71_display_vendor(struct adapter *a,bool *passed) {
     if(!hda_unmap(&v.h) || vmm_virt_to_phys_in_space(a->cr3,HDA_VA,&old) ||
        !gate_capture_state(a,&sample,&clean,2,v.state) || !gate_same(&expected,&sample) ||
        !well_dependencies(a,&clean) || !vendor_owned(&v,2))goto halt;
+#ifdef SRVROS_AIR71_HRESET
+    if(hdmi_capture.complete && !air71_hdmi_marker(&v,12,2,6))goto halt;
+#endif
     v.stage=7;
     pci_write_config16(v.h.device,4,6);
     v.h.initial.command=6;
     if(!vendor_owned(&v,6) || !gate_capture_state(a,&sample,&clean,6,v.state) ||
        !gate_same(&expected,&sample) || !well_dependencies(a,&clean) ||
        !vendor_owned(&v,6))goto halt;
+#ifdef SRVROS_AIR71_HRESET
+    if(hdmi_capture.complete && !air71_hdmi_marker(&v,13,v.last,v.state))goto halt;
+#endif
     v.stage=8;
 done:
     if(!clean || !display_access_release(&well_token,true))return false;

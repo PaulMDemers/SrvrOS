@@ -111,6 +111,9 @@ bool air71_hdmi_wake(struct vendor_lease *v) {
     hwake.restored=v->reply;
     if(hwake.restored || !widget_pass(v) || !hwake_match(29) ||
        !widget_get(v,8,0xf8100,&x) || x)return false;
+#ifdef SRVROS_AIR71_HRESET
+    if(!air71_hdmi_marker(v,3,hwake.tag,hwake.restored))return false;
+#endif
     if(!hwake_ack(v))return false;
     hdmi_capture.complete=!hwake.final && !hwake.reasserted;
     return true;
