@@ -171,6 +171,30 @@ The harness reports its evidence directory under `build/review/ahci-file-persist
 It accepts no target disk argument. Its result covers the emulated AHCI
 controller, regular host image, and clean reboot workflow.
 
+### Experimental verified writes in QEMU
+
+Use the separate test kernel only with the generated image. The ordinary
+kernel, install images and Air6,2 read-only profile do not include this path.
+
+```sh
+tools/host-env.sh make -j2 test-ahci-verify-vm ahci-verify-vm-kernel build/userspace/dd.elf build/userspace/posixutils.elf
+tools/host-env.sh python3 tools/ahci_file_persistence_smoke.py --verified-writes \
+  --ovmf /usr/share/OVMF/OVMF_CODE_4M.fd --ovmf-vars /usr/share/OVMF/OVMF_VARS_4M.fd
+```
+
+The test requires TCG, ICH9 AHCI port zero, the fixture model, serial,
+capacity, flush support and matching GPT copies. Only the generated exFAT
+partition (LBAs 559104 through 624639) accepts writes. The harness checks
+that a wrong serial and a conflicting backup GPT both leave the image unchanged.
+Each native DMA write covers at most eight sectors. Under the same request
+lock the driver flushes, rereads and compares every byte, including the
+untouched bytes of partial sectors. Uncertain completion or a mismatch takes
+the disk offline. Host tests exercise these failures and range checks.
+
+The guest cannot determine what backs a virtual disk. Keep the harness
+restricted to its own private regular files. Successful clean reboots do
+not establish power-loss durability or physical SSD write safety.
+
 ## Install with console sign-in
 
 For a new identity-bound installation that should start at the local console
