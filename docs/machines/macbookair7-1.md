@@ -5547,3 +5547,12 @@ returned from 10 to 64, both timers restored, three APs retired and
 remains incomplete as expected. Exit verified, 346 prior files intact,
 USB allocation clean, service verified Ubuntu default and recovery.
 One-shot cleared.
+
+### Active scope — v11 PCI preparation
+
+Use the existing wait between RTC edges one and two for PCI enumeration
+on the Air7,1 BCS profile. Bound and record the scan, keep every live
+device check after edge two and preserve the 400000 us guard, the
+independent interrupt, all rollback paths and the 32-round schedule.
+Touch only diagnostic startup, its checks and this record on unchanged
+pins. No normal Home, installer or device permission changes.
