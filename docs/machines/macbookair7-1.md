@@ -5881,3 +5881,12 @@ acknowledgement, restoration or automatic return. Keep D3 blocked.
 Next isolate the stop with visible checkpoints after verified graphics
 release and before and after reset. Preserve containment on uncertain
 ownership and retain the original EFI evidence.
+
+### Air7,1 v15 visible reset checkpoints objective
+
+On device/macbookair7-1/hda-verification at c79a16b67 (reviewed
+main 448791bf4), expose the existing terminal CRST diagnostic on the
+returned panel after verified graphics, timer and processor retirement.
+Keep reset and wake timing unchanged, show the last reached phase on
+containment, check progress evidence, and retain the black-screen
+attempt separately. No additional controller permissions.
