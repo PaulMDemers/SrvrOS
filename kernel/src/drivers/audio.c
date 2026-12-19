@@ -25,7 +25,8 @@ static struct srv_audio_status status={.version=SRV_AUDIO_VERSION,.volume=25};
 static struct scheduler_wait_queue wake;
 static bool initialized, worker_started;
 static uint64_t pcm_phys, bdl_phys, started_us, next_jack_tick;
-static bool air62_trial, air62_speakers, air72_home;
+static bool air62_trial, air62_speakers, air72_home, pro112_home;
+static bool speakers_only(void) { return air62_speakers || pro112_home; }
 static bool home_closing,home_stopped;
 static struct audio_trial_stats trial;
 static bool jack_known, jack_present;
@@ -65,17 +66,17 @@ static void relax(void *ctx) {
     else __asm__ volatile("pause":::"memory");
 }
 static bool automatic_route(void) {
-    return codec.apple && ((air72_home && codec.subsystem==0x106b7e00) || codec.subsystem==0x106b5e00 || codec.subsystem==0x106b7b00 || (air62_trial && codec.subsystem==0x106b7200));
+    return !speakers_only() && codec.apple && ((air72_home && codec.subsystem==0x106b7e00) || codec.subsystem==0x106b5e00 || codec.subsystem==0x106b7b00 || (air62_trial && codec.subsystem==0x106b7200));
 }
 static bool speakers_blocked(void) {
-    return air62_speakers && (!jack_known || jack_present);
+    return speakers_only() && (!jack_known || jack_present);
 }
 static void publish(void) {
     uint64_t f=lock();
     status.codec_vendor=codec.vendor;status.codec_subsystem=codec.subsystem;
     status.error=controller.error;status.commands=controller.commands;
     status.last_position=controller.last_position;status.output=codec.output;
-    status.capabilities=(codec.apple && !air62_speakers?SRV_AUDIO_CAP_HEADPHONES:0)|(jack_known?SRV_AUDIO_CAP_JACK_SENSE:0)|
+    status.capabilities=(codec.apple && !speakers_only()?SRV_AUDIO_CAP_HEADPHONES:0)|(jack_known?SRV_AUDIO_CAP_JACK_SENSE:0)|
         (codec.available && automatic_route()?SRV_AUDIO_CAP_AUTO_ROUTE:0);
     status.headphone_present=jack_present;
     status.pending=pending_op?pending_op:active_op;
@@ -139,10 +140,10 @@ static bool sample_jack(void) {
     }
     jack_known=true;jack_present=present;
     enum hda_output target=present?HDA_HEADPHONES:HDA_SPEAKERS;
-    /* Ordinary Air6,2 sessions only drive the confirmed speaker path.
+    /* Speaker-only sessions only drive the confirmed speaker path.
      * Insertion retires playback without enabling the headphone DAC.
      * Removal allows a fresh request, never automatic resume. */
-    if(air62_speakers) {
+    if(speakers_only()) {
         if(!changed || !present) return true;
         uint64_t flags=lock();
         if(pending_op==SRV_AUDIO_TEST) pending_op=0;
@@ -269,6 +270,11 @@ static void audio_init_profile(enum hda_profile requested) {
                d->revision!=4 || pci_read_config16(d,0x2c)!=0x8086 ||
                pci_read_config16(d,0x2e)!=0x7270) continue;
         }
+        if(pro112_home) {
+            if(d->device_id==0x8c20 && !d->bus && d->device==0x1b && !d->function && d->revision==5 &&
+               pci_read_config32(d,0x2c)==0x72708086) { device=d;break; }
+            continue;
+        }
         if(pro121 || air72_home) {
             if(d->device_id==0x9ca0 && !d->bus && d->device==0x1b && !d->function && d->revision==3 &&
                pci_read_config16(d,0x2c)==0x8086 && pci_read_config16(d,0x2e)==0x7270) { device=d;break; }
@@ -338,6 +344,12 @@ struct audio_trial_stats audio_trial_snapshot(struct srv_audio_status *out) {
     return result;
 }
 void audio_init(void) { audio_init_profile(HDA_GENERIC); }
+void audio_init_pro112_home(void) {
+    if(initialized)return;
+    pro112_home=true;
+    status.volume=10;
+    audio_init_profile(HDA_PRO11_2);
+}
 void audio_init_air72(void) {
     if(initialized)return;
     air72_home=true;
@@ -349,7 +361,7 @@ void audio_init_air72(void) {
  * current command and perform a final synchronous mute and stream stop. */
 bool audio_home_finish(void) {
     uint64_t f=lock();
-    if(!air72_home || !worker_started) {unlock(f);return !controller.playing;}
+    if((!air72_home && !pro112_home) || !worker_started) {unlock(f);return !controller.playing;}
     if(!home_closing) {
         home_closing=true;
         pending_op=SRV_AUDIO_STOP;
@@ -547,8 +559,8 @@ int audio_request(unsigned op,unsigned value) {
        (op==SRV_AUDIO_VOLUME&&value>(air62_trial?25u:100u))||(op==SRV_AUDIO_OUTPUT&&value>1)||
        ((op==SRV_AUDIO_TEST||op==SRV_AUDIO_STOP)&&value)) return -1;
     uint64_t f=lock();
-    if(air62_speakers && op==SRV_AUDIO_VOLUME && value>25) value=25;
-    if(home_closing || (air62_speakers && op==SRV_AUDIO_OUTPUT && value==HDA_HEADPHONES) ||
+    if(speakers_only() && op==SRV_AUDIO_VOLUME && value>25) value=25;
+    if(home_closing || (speakers_only() && op==SRV_AUDIO_OUTPUT && value==HDA_HEADPHONES) ||
        (op==SRV_AUDIO_TEST && speakers_blocked()) ||
        (stream_owner && op!=SRV_AUDIO_STOP) || !worker_started || !codec.available || !controller.ready ||
        (op==SRV_AUDIO_OUTPUT && value==1&&!codec.apple) || (pending_op&&op!=SRV_AUDIO_STOP)) { unlock(f);return -1; }

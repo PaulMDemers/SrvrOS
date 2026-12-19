@@ -585,7 +585,7 @@ WORKSPACE_RE = re.compile(r"ram-usb-v7-workspace-([0-9a-f]{8})")
 AIR72_PEER = "ram-usb-v1-ap-owner-air72-laptop-probe-0ef50236-auto-return"
 LAPTOP_PROBE_RE = re.compile(r"ram-usb-(?:wifi-fw-v(?:[1-9]|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37|38|39|40|41|42|43|44|45|46|47|48|49|50|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79|80|81|82|83|84|85|86|87|88|89|90|91|92|93|94|95|96|97|98|99|100|101|102|103|104|105|106|107|108|109|110|111|112|113|114|115|116|117|118|119|120|121|122|123|124|125|126|127|128|129|130|131|132|133|134|135|136|137|138|139|140|141|142|143|144|145|146|147|148|149|150|151|152|153|154|155|156)|wifi-cal-v1|rtl8188cu-v[123456]|rtl8822bu-v(?:[123456789]|10)|v(?:1-intel-stolen|2-intel-stolen|3-intel-stolen|4-intel-stolen|5-intel-stolen|6-intel-stolen|7-intel-stolen|8-intel-stolen|9-intel-stolen|10-intel-stolen|11-intel-stolen|12-intel-stolen|13-intel-stolen|14-intel-stolen|15-intel-stolen|16-intel-stolen|1-intel-memory-fixture|1-intel-memory|1-intel-paired-shutdown|1-intel-gt-bootstrap(?:-(?:seconds|practical|memory|arena|context|range|primary|aux|ring-check|entry-check|wake-check(?:-rc6-idle|-vcs1(?:-c3|-rtc|-depth|-pch|-c7s)?)?|handoff|progress(?:-desktop(?:-input(?:-paced)?)?)?|present|scanout|flush(?:-rc6-(?:ggtt|drain))?))?|1-intel-command-ownership|1-intel-command-memory|1-intel-ggtt-invalidate|2-intel-ggtt-invalidate|3-intel-ggtt-invalidate|1-intel-vtd-drain|1-intel-source-audit|1-intel-source-engines|1-intel-source-requester|1-intel-startup-transfer|1-intel-startup-buffers|1-intel-startup-source|1-intel-nonzero-source|1-intel-nonzero-reset|1-intel-entry-requester|1-intel-ring-reset|1-intel-ring-entry|1-intel-ring-transition|1-intel-joint-admit|1-intel-gpu-hold|1-intel-joint|1-intel-rehold|1-intel-held-interval|1-intel-held-reset|1-intel-held-requester|1-intel-requester|1-intel-engine-prepare|1-intel-takeover|1-intel-bcs-shutdown|1-intel-shutdown|1-intel-bcs-reset|1-intel-reset-ready|1-intel-completion|1-intel-readers|1-intel-hda-lease|1-intel-hda-owner|1-intel-hda|1-intel-blitter|1-intel-engines|1-intel-wake|1-intel-gt-firmware|1-intel-gt-preflight|1-intel-handoff|1-intel-window|1-intel-cache|1-intel-dma|1-intel-lifetime-fixture|2-intel-lifetime-fixture|1-intel-lifetime|1-intel-edp-baseline|1-intel-edp-cycle|1-intel-edp-flr-preflight|1-intel-edp-dark-well|1-intel-edp-pci-hold|1-intel-edp-dark-pwm|1-intel-edp-dark-pps|1-intel-edp-span-handoff(?:-drain|-flip|-peer-dma|-peer-preflight|-peer-identity|-peer-scanout|-peer-gfx-drain|-peer-rc6|-peer-display-bars|-peer-bars-drain|-peer-io-decode|-peer-fresh-range|-peer-frame|-peer-color|-peer-order|-peer-mask|-peer-signals|-peer-trace|-peer-watch|-peer-owner|-peer-bar|-peer-plan|-peer-shadow|-peer-route|-peer-retire|-peer-isolate|-peer-split|-peer-mailbox|-peer-proxy|-peer-surface|-peer-fenced-drain|-peer-upper-drain)?|1-intel-backing|1-intel-display|1-audio-listen|1-hfw|2-hfw|3-hfw|4-hfw|5-hfw|6-hfw|7-hfw|8-hfw|1-hsw|2-hsw|3-hsw|4-hsw|5-hsw|6-hsw|7-hsw|8-hsw|9-hsw|10-hsw|11-hsw|12-hsw|13-hsw|14-hsw|15-hsw|16-hsw|16-hsw-stationary|16-hsw-stationary-three|17-hsw|18-hsw|19-hsw|20-hsw|21-hsw|1-air71-battery|1-air71-smbus|1-air71-ac|1-air71-monitor|1-air71-home-ac|1-air71-power|1-ap-timer|1-ap-single|1-ap-cycles|1-ap-allidle|1-ap-owner|1-ap-owner-air72|1-ap-c3|1-ap-package|1-ap-platform|1-posix|1-storage-only|2-storage-only|3-storage-only|1-storage-wait|1-mwait|1-mwait-c3|19|23|24|25|26|27|28|31|32|33|34|35|36|38|39|40|41|42|43|44|45|46|47|48|49|51|52|60|61|62|63|64|65|66|67|68|69))-laptop-probe-([0-9a-f]{8})(-auto-return)?")
 
-DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-telemetry|1-pro121-power|1-pro121-brightness|1-pro121-audio|1-pro121-wifi-inventory|1-pro121-wifi-layout|1-pro121-wifi-halted|1-pro121-wifi-start|1-pro121-wifi-copy|1-pro121-wifi-rings|1-pro121-wifi-control|1-pro121-wifi-isolation|1-pro121-wifi-requesters|1-pro121-wifi-engines|1-pro121-display|1-pro121-ggtt|1-pro121-fences|1-pro121-events|1-pro121-keys|1-pro121-illumination|1-pro121-auto|1-pro121-wake|1-pro121-private|1-retina|1-retina-shot|1-sound|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
+DESKTOP_RE = re.compile(r"ram-usb-v(?:17|18|20|21|22|29|30|31|36|37|53|54|55|56|57|58|59|70|71|72|73|74|75|76|77|78|79|80|81|82|1-telemetry|1-pro121-power|1-pro121-brightness|1-pro121-audio|1-pro121-wifi-inventory|1-pro121-wifi-layout|1-pro121-wifi-halted|1-pro121-wifi-start|1-pro121-wifi-copy|1-pro121-wifi-rings|1-pro121-wifi-control|1-pro121-wifi-isolation|1-pro121-wifi-requesters|1-pro121-wifi-engines|1-pro121-display|1-pro121-ggtt|1-pro121-fences|1-pro121-events|1-pro121-keys|1-pro121-illumination|1-pro121-auto|1-pro121-wake|1-pro121-private|1-retina|1-retina-pro112-interactive(?:-home(?:-unified)?)?|1-retina-pro112-apps|1-retina-pro112-forced|1-retina-pro112-live|1-retina-pro112-present|1-retina-pro112-broker|1-retina-pro112-composite|1-retina-pro112-immediate|1-retina-pro112-startup|1-retina-pro112-motion|1-retina-pro112-dual|1-retina-pro112-pair|1-retina-pro112-flip|1-retina-pro112-rehearse|1-retina-pro112-park|1-retina-pro112-wake|1-retina-pro112-series|1-retina-pro112-sample|1-retina-shot|1-sound|1-capture-write-air61|1-capture-write-air72)-desktop-([0-9a-f]{8})")
 TRACKPAD_RE = re.compile(r"ram-usb-v(?:10|11|12|13|14|15|16|50|150|151|152|153|154|155|156)-trackpad-([0-9a-f]{8})-([0-9a-f]{16})")
 
 
@@ -607,6 +607,14 @@ def release_id(hashes, version=CONFIG_VERSION, *, source=None):
 
 
 AIR61_HOME_RE = re.compile(r"ram-usb-v[12345]-air61-home-([0-9a-f]{8})")
+
+
+def pro112_desktop_host(dmi=Path("/sys/class/dmi/id")):
+    try:
+        return ((dmi / "product_name").read_text().strip() == "MacBookPro11,2" and
+                (dmi / "board_name").read_text().strip() == "Mac-3CBD00234E554E41")
+    except OSError:
+        return False
 
 
 def air61_desktop_host():
@@ -1481,6 +1489,46 @@ def limine_config(release, version=CONFIG_VERSION, *, legacy_wifi_calibration=Fa
         if version.startswith(("ram-usb-v1-retina-", "ram-usb-v1-sound-")):
             cmdline = cmdline.replace("srvros.desktop=trial", "srvros.desktop=retina-trial")
             cmdline += f" srvros.desktop-release={release}"
+            if version.startswith("ram-usb-v1-retina-pro112-interactive-home-unified-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-interactive=full"
+            elif version.startswith("ram-usb-v1-retina-pro112-interactive-home-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-interactive=home"
+            elif version.startswith("ram-usb-v1-retina-pro112-interactive-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-interactive=once"
+            elif version.startswith("ram-usb-v1-retina-pro112-apps-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-apps=once"
+            if version.startswith("ram-usb-v1-retina-pro112-forced-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-forced=once"
+            if version.startswith("ram-usb-v1-retina-pro112-live-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-live=once"
+            if version.startswith("ram-usb-v1-retina-pro112-present-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-present=once"
+            if version.startswith("ram-usb-v1-retina-pro112-broker-"):
+                cmdline += " srvros.pro112-broker=ram"
+            if version.startswith("ram-usb-v1-retina-pro112-composite-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-composite=once"
+            if version.startswith("ram-usb-v1-retina-pro112-immediate-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-immediate=once"
+            if version.startswith("ram-usb-v1-retina-pro112-startup-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-startup=once"
+            if version.startswith("ram-usb-v1-retina-pro112-motion-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-motion=once"
+            if version.startswith("ram-usb-v1-retina-pro112-dual-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-dual=once"
+            if version.startswith("ram-usb-v1-retina-pro112-pair-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-pair=once"
+            if version.startswith("ram-usb-v1-retina-pro112-flip-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-flip=once"
+            if version.startswith("ram-usb-v1-retina-pro112-rehearse-"):
+                cmdline += " srvros.vtd-window=pro112-read-only srvros.pro112-rehearse=once"
+            if version.startswith("ram-usb-v1-retina-pro112-park-"):
+                cmdline += " srvros.vtd-window=pro112-no-read srvros.pro112-park=once"
+            if version.startswith("ram-usb-v1-retina-pro112-wake-"):
+                cmdline += " srvros.vtd-window=pro112-no-read srvros.pro112-wake=once"
+            if version.startswith("ram-usb-v1-retina-pro112-series-"):
+                cmdline += " srvros.vtd-window=pro112-no-read"
+            if version.startswith("ram-usb-v1-retina-pro112-sample-"):
+                cmdline += " srvros.vtd-window=pro112-read-only"
             if version.startswith("ram-usb-v1-retina-shot-"):
                 cmdline += " srvros.retina-screenshot=1"
             if version.startswith("ram-usb-v1-sound-"):
@@ -2944,7 +2992,22 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         "srvros.elf": ROOT / ("build/intel-edp-peer-dma/srvros.elf" if intel_edp_span_handoff in PEER_EDP_MODES else "build/intel-edp-alias-flip/srvros.elf" if intel_edp_span_handoff == "flip" else "build/intel-edp-span-drain/srvros.elf" if intel_edp_span_handoff == "drain" else "build/intel-edp-baseline/srvros.elf" if intel_edp_baseline or intel_edp_cycle or intel_edp_flr_preflight or intel_edp_dark_well or intel_edp_pci_hold or intel_edp_dark_pwm or intel_edp_dark_pps or intel_edp_span_handoff else "build/intel-stolen/srvros.elf" if intel_stolen_capture else "build/intel-bcs-context/srvros.elf" if intel_bcs_context else "build/intel-gt-arena/srvros.elf" if intel_gt_arena else "build/intel-gt-flush/srvros.elf" if intel_gt_flush else "build/intel-gt-aux/srvros.elf" if intel_gt_aux else "build/intel-gt-primary/srvros.elf" if intel_gt_primary else "build/intel-gt-range/srvros.elf" if intel_gt_range else "build/intel-gt-memory/srvros.elf" if intel_gt_memory else "build/intel-gt-practical/srvros.elf" if intel_gt_practical else "build/intel-gt-seconds/srvros.elf" if intel_gt_seconds else "build/intel-gt-bootstrap/srvros.elf" if intel_gt_bootstrap else "build/intel-command-ownership/srvros.elf" if intel_command_ownership else "build/intel-command-memory/srvros.elf" if intel_command_memory else "build/intel-ggtt-native/srvros.elf" if intel_ggtt_invalidate else "build/intel-vtd-drain/srvros.elf" if intel_vtd_drain else "build/intel-source-audit/srvros.elf" if intel_source_audit else "build/intel-source-engines/srvros.elf" if intel_source_engines else "build/intel-source-requester/srvros.elf" if intel_source_requester else "build/intel-startup-transfer/srvros.elf" if intel_startup_transfer else "build/intel-startup-buffers/srvros.elf" if intel_startup_buffers else "build/intel-startup-source/srvros.elf" if intel_startup_source else "build/intel-nonzero-source/srvros.elf" if intel_nonzero_source else "build/intel-nonzero-reset/srvros.elf" if intel_nonzero_reset else "build/intel-entry-requester/srvros.elf" if intel_entry_requester else "build/intel-ring-reset/srvros.elf" if intel_ring_reset else "build/intel-ring-entry/srvros.elf" if intel_ring_entry else "build/intel-ring-transition/srvros.elf" if intel_ring_transition else "build/intel-joint-admit/srvros.elf" if intel_joint_admit else "build/intel-hda-shutdown/srvros.elf" if intel_hda_shutdown else "build/intel-memory/srvros.elf" if (intel_memory_capture or intel_memory_fixture) else "build/intel-gpu-hold/srvros.elf" if intel_gpu_hold else "build/intel-joint/srvros.elf" if intel_joint else "build/intel-rehold/srvros.elf" if intel_rehold else "build/intel-held-interval/srvros.elf" if intel_held_interval else "build/intel-held-reset/srvros.elf" if intel_held_reset else "build/intel-held-requester/srvros.elf" if intel_held_requester else "build/intel-requester/srvros.elf" if intel_requester else "build/intel-engine-prepare/srvros.elf" if intel_engine_prepare else "build/intel-takeover/srvros.elf" if intel_takeover_preflight else "build/intel-bcs-shutdown/srvros.elf" if intel_bcs_shutdown_trial else "build/intel-shutdown/srvros.elf" if intel_shutdown_trial else "build/air61-register-sample/srvros.elf" if haswell_register_sample else "build/air61-read-window/srvros.elf" if haswell_read_qualification else "build/intel-bcs-reset/srvros.elf" if intel_bcs_reset_trial else "build/intel-reset-ready/srvros.elf" if intel_reset_ready_trial else "build/intel-completion/srvros.elf" if intel_completion_audit else "build/intel-readers/srvros.elf" if intel_reader_audit else "build/intel-hda-lease/srvros.elf" if intel_hda_lease_trial else "build/intel-hda-owner/srvros.elf" if intel_hda_owner_trial else "build/intel-hda/srvros.elf" if intel_hda_capture else "build/intel-blitter/srvros.elf" if intel_blitter_trial else "build/intel-engines/srvros.elf" if intel_engine_capture else "build/intel-wake/srvros.elf" if intel_wake_trial else "build/ap-probe/srvros.elf" if (haswell_firmware_capture or haswell_backing_capture or ap_ownership_test or ap_timer_test or ap_coordinated_c3) else "build/acpi-air71-battery/srvros.elf" if battery_capture in ("air71", "air71-smbus", "air71-ac", "air71-monitor", "air71-home-ac") else "build/acpi-air61-battery/srvros.elf" if battery_air61 else "build/acpi-battery/srvros.elf" if (desktop_battery or battery_capture or battery_transitions or battery_service or battery_usb_read or battery_usb_write or battery_filesystem or battery_desktop or battery_text or battery_load or battery_app_files or battery_controls or battery_query or battery_smbus or battery_smbus_files or battery_home or battery_home_session or battery_home_desktop or battery_home_transitions or battery_home_work) else "build/kernel/srvros.elf"),
         "initramfs.tar": ROOT / "build/initramfs.tar",
     }
-    if pro121_wake or pro121_auto:
+    profiles = [key for key in ("unified", "home", "interactive", "apps", "forced", "live", "present", "broker", "composite", "immediate", "startup", "motion", "dual", "pair", "flip", "rehearse", "park", "wake", "route", "opregion", "gt", "bind", "series", "sample", "window",
+                                "alias", "ecam", "display")
+                if os.environ.get("SRVROS_PRO112_" + key.upper()) == "1"]
+    if profiles:
+        if len(profiles) != 1:
+            raise ValueError("Choose one Pro11,2 diagnostic")
+        if not desktop_retina or version != f"ram-usb-v1-retina-desktop-{desktop_volume}":
+            raise ValueError("Pro11,2 display observation requires the dedicated Retina trial")
+        profile = "interactive" if profiles[0] in ("home","unified") else profiles[0]
+        if profile in ("interactive", "apps", "forced", "live", "present", "broker", "composite", "immediate", "startup", "motion", "dual", "pair", "flip", "rehearse", "park", "wake", "route", "opregion", "gt", "bind", "series", "sample"):
+            token = profile if profile in ("sample", "wake", "park", "rehearse", "flip", "pair", "dual", "motion", "startup", "immediate", "composite", "broker", "present", "live", "forced", "apps", "interactive") else "series"
+            if profiles[0]=="home": token="interactive-home"
+            if profiles[0]=="unified": token="interactive-home-unified"
+            version = f"ram-usb-v1-retina-pro112-{token}-desktop-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / "build" / ("pro112-" + profile) / "srvros.elf"
+    elif pro121_wake or pro121_auto:
         image = ROOT / ("build/pro121-auto" if pro121_auto else "build/pro121-wake")
         sources["srvros.elf"] = image / "srvros.elf"
         if pro121_auto:
@@ -3032,6 +3095,10 @@ def stage(diagnostic=False, autotest_volume=None, run_id=None, workspace_volume=
         version = f"ram-usb-v5-air61-home-{desktop_volume}"
         sources["srvros.elf"] = ROOT / "build/air61-services/srvros.elf"
         sources["initramfs.tar"] = ROOT / "build/air61-home/initramfs.tar"
+    elif desktop_volume and version == f"ram-usb-v22-desktop-{desktop_volume}" and pro112_desktop_host():
+        # Use the same kernel and command as the qualified offline Home trial.
+        version = f"ram-usb-v1-retina-pro112-interactive-home-unified-desktop-{desktop_volume}"
+        sources["srvros.elf"] = ROOT / "build/pro112-interactive/srvros.elf"
     elif home == AIR71_HOME:
         version = version.replace("ram-usb-", AIR71_HOME, 1)
         sources["srvros.elf"] = ROOT / "build/air71-desktop/srvros.elf"
@@ -3650,7 +3717,7 @@ def main():
                             help="Air6,1 Home battery comparison with drag-aware wake release")
     idle_group.add_argument("--air61-idle-trial", action="store_true",
                         help="Air6,1 isolated Home trial with bounded forcewake releases between frames")
-    parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air6,1 and Air7,2)")
+    parser.add_argument("--desktop-volume", type=compact_volume_uuid, help="stage the desktop on this compact USB UUID (automatic Home display on Air6,1, Air7,2 and Pro11,2)")
     parser.add_argument("--laptop-probe-volume", type=compact_volume_uuid, help="stage unattended laptop diagnostics on this prepared USB UUID")
     parser.add_argument("--desktop-power-test",action="store_true",help="automatic Air battery desktop idle/app/recovery power capture")
     parser.add_argument("--power-telemetry",action="store_true",help="opt-in read-only CPU energy/frequency diagnostics during --desktop-idle-capture; completion is not power acceptance")

@@ -2,13 +2,18 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Air6,1 only. Wake transitions are serialized with interrupts
+/* Haswell diagnostics. Wake transitions are serialized with interrupts
  * excluded on the boot CPU. No generic write callback. */
 enum { HSW_REQ=0xa188, HSW_ACK=0x130044, HSW_THREAD=0x13805c, HSW_ARB=0x4030,
        HSW_POLL_LIMIT=4096, HSW_WAIT_US=5000 };
 static const unsigned hsw_engines[4]={0x2000,0x12000,0x1a000,0x22000};
 /* ARB_MODE, then BCS MI_MODE, ACTHD, INSTPM, BBSTATE and BBADDR. */
-static const unsigned hsw_extra[]={HSW_ARB,0x2209c,0x22074,0x220c0,0x22110,0x22140};
+static const unsigned hsw_extra[]={HSW_ARB,0x2209c,0x22074,0x220c0,0x22110,0x22140,
+#ifdef SRVROS_PRO112_WAKE
+ /* GT FIFO debug/free, then Gen7 fault registers in RCS,VCS,VECS,BCS order. */
+ 0x120000,0x120008,0x4094,0x4194,0x4394,0x4294,
+#endif
+};
 enum { HSW_EXTRA=sizeof hsw_extra/sizeof hsw_extra[0], HSW_WORDS=16+HSW_EXTRA };
 struct hsw_wake_io {
  bool (*identity)(void);
@@ -26,6 +31,8 @@ struct hsw_wake_result {
 #ifdef SRVROS_AIR61_DESKTOP
  bool interactive;
  uint64_t client_us;
+#elif defined( SRVROS_PRO112_INTERACTIVE)
+ uint64_t verified_frame;
 #endif
 };
 static bool hsw_wake_pair(struct hsw_wake_result *r,const struct hsw_wake_io *io) {
@@ -69,15 +76,29 @@ extern bool air61_sustained;
 #else
 enum { HSW_HELD_US=8000000 };
 #endif
-#elif defined(SRVROS_AIR61_FLIP_ONCE)
-enum { HSW_HELD_US=1500000 }; /* Includes 60 private and 3 restored frames. */
+#elif defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
+enum { HSW_HELD_US=68000000 }; /* 60 s desktop plus setup and rollback. */
+#elif defined(SRVROS_PRO112_MOTION)
+enum { HSW_HELD_US=8000000 };
+#elif defined(SRVROS_AIR61_FLIP_ONCE) || defined(SRVROS_PRO112_FLIP)
+enum { HSW_HELD_US=6000000 }; /* Includes 300 private and 3 restored frames. */
+#else
+#ifdef SRVROS_PRO112_REHEARSE
+enum { HSW_HELD_US=200000 }; /* Up to 10,350 entries twice plus readback and guards. */
 #else
 enum { HSW_HELD_US=10000 };
 #endif
+#endif
+static inline uint64_t hsw_progress_origin(const struct hsw_wake_result *r) {
+#ifdef SRVROS_PRO112_INTERACTIVE
+ if(r->verified_frame)return r->verified_frame;
+#endif
+ return r->start;
+}
 /* Only the interactive client can outlive the transaction budget. Keep
  * entry, retirement, acknowledgement and individual latch bounds intact. */
 static bool hsw_wake_in_budget(const struct hsw_wake_result *r,uint64_t now,unsigned slack) {
- uint64_t elapsed=now-r->start;
+ uint64_t elapsed=now-hsw_progress_origin(r);
 #ifdef SRVROS_AIR61_DESKTOP
  if(r->interactive)return true;
  elapsed-=r->client_us;
@@ -92,7 +113,7 @@ static bool hsw_wake_held(struct hsw_wake_result *r,const struct hsw_wake_io *io
  r->thread=io->read(HSW_THREAD);
  return !(r->thread&7);
 }
-#ifdef SRVROS_AIR61_PARK_ONCE
+#if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_PRO112_PARK_ONCE)
 static bool hsw_park(struct hsw_wake_result *,const struct hsw_wake_io *);
 static unsigned park_attempts;
 #endif
@@ -118,7 +139,7 @@ static bool hsw_wake_run(struct hsw_wake_result *r,const struct hsw_wake_io *io)
   }
   r->stable=true;
   for(unsigned i=0;i<HSW_WORDS;i++)if(r->words[0][i]!=r->words[1][i])r->stable=false;
-#ifdef SRVROS_AIR61_PARK_ONCE
+#if defined(SRVROS_AIR61_PARK_ONCE) || defined(SRVROS_PRO112_PARK_ONCE)
   if(r->stable && !hsw_park(r,io)) {
    if(park_attempts)return false; /* Retain wake on uncertain disable. */
    r->stable=false;

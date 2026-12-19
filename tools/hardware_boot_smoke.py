@@ -200,6 +200,43 @@ def make_disk(path, loader, source, release, extra_files=None, *, ubuntu_grub=No
         stream.write(gpt_header(backup, 1, 34, backup - 33, backup - 32, 128, crc, guid))
 
 
+def retina_tabbed_settings(version, text):
+    # Unified Home ships four Settings tabs in the unnamed VM workspace.
+    # The Settings startup line can interleave with deskd's focus report.
+    # Only choose click coordinates here. Still require each scale receipt.
+    return (version.startswith("ram-usb-v1-retina-pro112-interactive-home-unified-desktop-")
+            or "desktools: settings pages=4" in text)
+
+
+def settings_refocused(text, pid):
+    """A Text close can interrupt the serial focus line during its write."""
+    marker = f"deskd: focused pid={pid} "
+    if marker in text:
+        return True
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        prefix, sep, detail = line.partition("app-timing: ")
+        if not sep or not prefix or not marker.startswith(prefix):
+            continue
+        if not re.fullmatch(r"pid=\d+ role=2 window=1 stage=close-ack edge=event at_us=\d+ elapsed_us=0 lane=0", detail):
+            continue
+        for j in range(i+1, min(len(lines), i+14)):
+            suffix = lines[j]
+            # The canvas worker can itself interrupt the UI's dispose timing.
+            # Skip a continuation only when both timing records reconstruct.
+            outer, nested, inner = lines[j-1].rpartition("app-timing: ")
+            if nested and outer.startswith("app-timing: "):
+                owner = re.escape(detail.split()[0])
+                if (re.fullmatch(owner + r" role=2 window=1 stage=canvas-unmap edge=(begin|end) at_us=\d+ elapsed_us=\d+ lane=1", inner)
+                        and re.fullmatch("app-timing: " + owner + r" role=2 window=1 stage=window-dispose edge=end at_us=\d+ elapsed_us=\d+ lane=0", outer+suffix)):
+                    continue
+            if re.fullmatch(re.escape(marker) + r"window=1 identity=[1-9]\d*", prefix + suffix):
+                return True
+            if not re.fullmatch(r"(?:(?:app-timing: |text-runtime: |app-phase-sched: ).{1,512}|[0-9 ]*(?:lane|ane|ne|e)?=0)", suffix) or "deskd:" in suffix:
+                break
+    return False
+
+
 def wait_for(log, predicate, process, seconds):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -782,11 +819,90 @@ def main():
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
                     print(f"Air6,1 SSD probe: PASS ({release}); foreign platform refused before AHCI or mounts")
                     return
+                apps_trial = "-pro112-apps-" in manifest["config_version"]
+                interactive = "-pro112-interactive-" in manifest["config_version"]
+                pro112_home = "-pro112-interactive-home-" in manifest["config_version"]
+                if (interactive or apps_trial or manifest["config_version"].startswith("ram-usb-v1-retina-pro112-live-")) and not (pro112_home and args.retina_missing_workspace):
+                    marker = "pro112-desktop-ready:" if interactive else "pro112-apps-ready:" if apps_trial else "air61-drag-ready:"
+                    startup = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+                        qmp.settimeout(5)
+                        qmp.connect(str(qmp_path))
+                        qmp.recv(4096)
+                        qmp_command(qmp, {"execute":"qmp_capabilities"})
+                        def drag_event(kind, **data):
+                            qmp_command(qmp, {"execute":"input-send-event", "arguments":{
+                                "events":[{"type":kind,"data":data}]}})
+                            time.sleep(0.05)
+                        if apps_trial or interactive:
+                            rect = re.search(marker+r".* text=\d+ x=(\d+) y=(\d+)", startup)
+                            assert rect
+                            x, y = map(int, rect.groups())
+                            for axis, distance in (("x", x+160-24), ("y", y+18-56)):
+                                while distance:
+                                    step = max(-64, min(64, distance))
+                                    drag_event("rel", axis=axis, value=step)
+                                    distance -= step
+                        drag_event("btn", button="left", down=True)
+                        for delta in [9]*12 + [-9]*12:
+                            drag_event("rel", axis="x", value=delta)
+                        drag_event("btn", button="left", down=False)
+                        if interactive:
+                            def desktop_key(key):
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                  "arguments":{"command-line":"sendkey "+key}})
+                                time.sleep(.3)
+                            if pro112_home:
+                                assert "pro112-home-apps: v=1" in startup
+                                for key in ("h","o","m","e","ctrl-s"):
+                                    desktop_key(key)
+                                wait_for(serial, lambda s: "picker ready mode=2" in s, process, 30)
+                                desktop_key("ret")
+                                wait_for(serial, lambda s: "file-result role=text op=2 status=0" in s, process, 30)
+                            desktop_key("meta_l-spc")
+                            for key in ("h","e","l","p","ret"):
+                                desktop_key(key)
+                            wait_for(serial, lambda s: "deskhelp: page=" in s, process, 20)
+                            if pro112_home or "pro112-ordinary: v=1" in startup:
+                                wait_for(serial, lambda s: "pro112-draw: app=help " in s, process, 20)
+                                desktop_key("pgdn")
+                                wait_for(serial, lambda s: "deskhelp: scroll=" in s, process, 20)
+                                desktop_key("home")
+                            for key in ("alt-tab","alt-tab","f10","end","ret"):
+                                desktop_key(key)
+                        elif apps_trial:
+                            # Switch to Help and back without relying on window overlap.
+                            for _ in range(2):
+                                qmp_command(qmp, {"execute":"human-monitor-command",
+                                                  "arguments":{"command-line":"sendkey alt-tab"}})
+                                time.sleep(.6)
                 if args.retina_missing_workspace:
                     marker = "retina-trial: saved=0 USB unmounted=yes; returning to Ubuntu"
                     text = wait_for(serial, lambda s: marker in s, process, args.boot_wait)
                     assert "retina-trial: workspace unavailable; desktop skipped" in text
-                    assert "deskd: ready" not in text and process.wait(timeout=30) == 0
+                    if pro112_home:
+                        from pro112_broker import verify_home
+                        verify_home(text,missing=True)
+                    elif manifest["config_version"].startswith(("ram-usb-v1-retina-pro112-broker-", "ram-usb-v1-retina-pro112-present-", "ram-usb-v1-retina-pro112-live-", "ram-usb-v1-retina-pro112-forced-", "ram-usb-v1-retina-pro112-apps-", "ram-usb-v1-retina-pro112-interactive-")):
+                        # One off-screen deskd must finish before workspace discovery.
+                        # The normal desktop must still be skipped without the USB.
+                        from pro112_broker import verify
+                        verify(text, vm=True, interactive="-pro112-interactive-" in manifest["config_version"], apps="-pro112-apps-" in manifest["config_version"], forced="-pro112-forced-" in manifest["config_version"], live="-pro112-live-" in manifest["config_version"], queued="-pro112-present-" in manifest["config_version"])
+                        assert text.count("deskd: ready")==1 and text.count("run: entering pid=")>=1
+                        if interactive:
+                            assert text.index("pro112-desktop:") < text.index("pro112-tree:") < text.index("init: started")
+                        elif apps_trial:
+                            assert text.index("pro112-apps:") < text.index("pro112-tree:") < text.index("init: started")
+                        elif "-pro112-forced-" in manifest["config_version"]:
+                            assert (text.index("deskd: ready") < text.index("run: pid=1 exited status=137") <
+                                    text.index("init: started") < text.index("retina-trial: workspace unavailable"))
+                        else:
+                            assert (text.index("deskd: ready") < text.index("pro112-drag:" if "-pro112-live-" in manifest["config_version"] else "pro112-client:") <
+                                    text.index("deskd: exited frames=180 ") < text.index("init: started") <
+                                    text.index("retina-trial: workspace unavailable"))
+                    else:
+                        assert "deskd: ready" not in text
+                    assert process.wait(timeout=30) == 0
                     result = dict(status="PASS", release=release, manifest_sha256=boot.digest(source/"manifest.json"),
                                   retina_missing_workspace=retina_desktop, sound_missing_workspace=sound_trial, returned=True)
                     (logs/"hardware-grub-result.json").write_text(json.dumps(result, indent=2)+"\n")
@@ -1973,7 +2089,7 @@ def main():
                             settings_pid = int(re.findall(r"deskd: geometry pid=(\d+)",text)[-1])
                             shortcut("meta_l-alt-down")
                             resized=wait_for(serial,lambda s:f"deskd: zoom pid={settings_pid} maximized=1" in s,process,20)
-                            tabbed_settings="desktools: settings pages=4" in resized
+                            tabbed_settings=retina_tabbed_settings(manifest["config_version"], resized)
                             if tabbed_settings:
                                 w=min(logical[0]-16,1442)
                                 click((logical[0]-w)//2+17+(w-34)*7//8,128)
@@ -1994,9 +2110,9 @@ def main():
                             shortcut("meta_l-w")
                             wait_for(serial,lambda s:"deskterm: exited failure=0" in s,process,30)
                         shortcut("meta_l-spc");type_text("Text new app");ui.key("ret")
-                        text = wait_for(serial,lambda s:"desktools: starting role=text" in s,process,30)
+                        text = wait_for(serial,lambda s:"desktools: starting role=text" in s.split("init: started")[-1],process,30)
                         if args.retina_fractional:
-                            opened_text = text.index("desktools: starting role=text")
+                            opened_text = text.rindex("desktools: starting role=text")
                             wait_for(serial,lambda s:"deskd: commit pid=" in s[opened_text:],process,30)
                         payload = "Retina fractional Aa09" if args.retina_fractional else "Retina 2x Aa09" if retina_desktop else "Pro scaled desktop USB test."
                         filename = "retina-fractional-proof.txt" if args.retina_fractional else "retina-scaling-proof.txt" if retina_desktop else "Untitled.txt"
@@ -2004,13 +2120,13 @@ def main():
                         if retina_desktop:
                             shortcut("ctrl-l");type_text("/work/srvros-work/" + filename)
                         shortcut("ctrl-s")
-                        wait_for(serial,lambda s:"picker ready mode=2" in s,process,30);ui.key("ret")
-                        wait_for(serial,lambda s:"file-result role=text op=2 status=0" in s,process,60)
+                        wait_for(serial,lambda s:"picker ready mode=2" in s.split("init: started")[-1],process,30);ui.key("ret")
+                        wait_for(serial,lambda s:"file-result role=text op=2 status=0" in s.split("init: started")[-1],process,60)
                         if retina_desktop:
                             shortcut("ctrl-o")
                             wait_for(serial,lambda s:"picker ready mode=1" in s,process,30)
                             shortcut("tab");type_text(filename);ui.key("ret")
-                            wait_for(serial,lambda s:"file-result role=text op=1 status=0" in s,process,30)
+                            wait_for(serial,lambda s:"file-result role=text op=1 status=0" in s.split("init: started")[-1],process,30)
                         shortcut("meta_l-shift-3")
                         text=wait_for(serial,lambda s:"deskd: screenshot saved status=0 path=/work/" in s,process,60)
                         shot=re.search(r"deskd: screenshot saved status=0 path=(/work/[^\s]+)",text)[1]
@@ -2018,7 +2134,7 @@ def main():
                             offset = len(text)
                             shortcut("ctrl-w")
                             wait_for(serial,lambda s:"exited role=text failure=0" in s[offset:],process,30)
-                            wait_for(serial,lambda s:f"deskd: focused pid={settings_pid} " in s[offset:],process,20)
+                            wait_for(serial,lambda s:settings_refocused(s[offset:], settings_pid),process,20)
                             try:
                                 select_scale(175,2,"keep")
                             except RuntimeError:
@@ -2035,6 +2151,8 @@ def main():
                             stream.seek(2048*512);volume.write_bytes(stream.read(128*1024*1024))
                         check_clean_image(volume);stored=ExfatFixture(volume.read_bytes())
                         assert stored.read("srvros-work/" + filename)==payload.encode()
+                        if pro112_home:
+                            assert stored.read("srvros-work/Untitled.txt")==b"home"
                         if network_desktop: assert b"sent=4 received=4 lost=0" in stored.read("srvros-work/network-ping.txt")
                         if network_desktop:
                             assert stored.read('srvros-work/network-trial.txt')==b'started\ncompleted\n'

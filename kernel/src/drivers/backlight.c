@@ -4,7 +4,7 @@ static struct backlight_io device;
 static bool available,air61;
 static struct display_access_token air61_owner;
 static uint32_t period;
-static bool cpu_pwm,pro121,air62_pwm;
+static bool cpu_pwm,pro112,pro121,air62_pwm;
 static bool (*session_owns_pwm)(void);
 static struct backlight_trial trial;
 static bool sample(uint32_t *raw) {
@@ -29,6 +29,7 @@ static bool write_verified(uint32_t value) {
     return false;
 }
 static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_profile profile) {
+    pro112=profile==BACKLIGHT_PRO11_2;
     available=false;air62_pwm=cpu_pwm=false;
     air61=profile==BACKLIGHT_AIR6_1;
     backlight_air61_close();
@@ -46,7 +47,7 @@ static bool backlight_bind_profile_inner(struct backlight_io io,enum backlight_p
     device=io;available=true;uint32_t raw;
     if(!sample(&raw)) return false;
     air62_pwm=profile==BACKLIGHT_AIR6_2;
-    if(cpu_pwm || pro121 || air62_pwm) trial.initial_duty=raw&65535;
+    if(cpu_pwm || pro121 || pro112 || air62_pwm) trial.initial_duty=raw&65535;
     if(air62_pwm && trial.initial_duty<139) {available=air62_pwm=false;return false;}
     return true;
 }
@@ -57,7 +58,7 @@ static int backlight_percent_inner(unsigned value) {
         uint32_t next=(raw&0xffff0000u)|((period*value+50)/100);
         if(next!=raw) {
             if(!write_verified(next)) return -1;
-            if(cpu_pwm || pro121 || air62_pwm) {
+            if(cpu_pwm || pro121 || pro112 || air62_pwm) {
                 trial.writes++;
                 if(value<=50) trial.low=true;
                 if(value>=60) trial.high=true;
@@ -98,6 +99,19 @@ static struct backlight_trial finish(void) {
 
 struct backlight_trial backlight_pro81_finish(void) {
     return cpu_pwm?finish():(struct backlight_trial){0};
+}
+
+int backlight_pro112_percent(const struct display_access_token *owner,unsigned value) {
+    if(!pro112 || !owner || owner->owner!=0x112 || !display_access_pinned(owner)) return -1;
+    return backlight_percent_inner(value);
+}
+
+struct backlight_trial backlight_pro112_finish(void) {
+    if(!pro112 || !display_access_enter()) return (struct backlight_trial){0};
+    struct backlight_trial result=finish();
+    pro112=false;
+    display_access_leave();
+    return result;
 }
 
 struct backlight_trial backlight_pro121_finish(void) {

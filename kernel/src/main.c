@@ -33,7 +33,7 @@
 #include <srvros/haswell_cache_context.h>
 #include <srvros/ecam_boot.h>
 #include <srvros/air61_window.h>
-#ifdef SRVROS_AIR61_READ_QUALIFICATION
+#if defined(SRVROS_AIR61_READ_QUALIFICATION) || defined(SRVROS_PRO112_SERIES)
 #include <srvros/air61_read_qualification.h>
 #endif
 #include <srvros/posix_capture.h>
@@ -92,6 +92,7 @@
 #include <srvros/virtio_block.h>
 #include <srvros/display_present.h>
 #include <srvros/display_profile.h>
+#include <srvros/pro112_surface.h>
 #include <srvros/pro81_s3_display.h>
 #include <srvros/pro81_display_probe.h>
 #include <srvros/s3_interrupts.h>
@@ -306,6 +307,25 @@ static bool trusted_local_signin(void) {
 }
 
 /* Exact new probe recipes reject duplicate tokens before capture admission. */
+#if defined(SRVROS_PRO112_WAKE) || defined(SRVROS_PRO112_PAIR)
+#include "../diagnostics/pro112_wake_recipe.h"
+#endif
+#ifdef SRVROS_PRO112_SERIES
+static bool pro112_window_option(const char *text,const char *expected) {
+    const char key[]="srvros.vtd-window=";
+    if(!cmdline_has_token(text,expected))return false;
+    unsigned count=0;
+    while(*text) {
+        while(*text && char_is_separator(*text))text++;
+        unsigned i=0;
+        while(key[i] && key[i]==text[i])i++;
+        if(!key[i])count++;
+        while(*text && !char_is_separator(*text))text++;
+    }
+    return count==1;
+}
+#endif
+
 static bool cmdline_tokens_unique(const char *text) {
     if (!text) return false;
     for (const char *a=text; *a;) {
@@ -1225,7 +1245,13 @@ static void startup_checkpoint(uint32_t phase,uint64_t flags) {
     console_sync();halt_forever();
 }
 
+#ifdef SRVROS_PRO112_BROKER
+#include "../diagnostics/pro112_broker.inc"
+#endif
 static void retina_desktop_trial(const char *cmdline) {
+#ifdef SRVROS_PRO112_BROKER
+    broker112_report();
+#endif
     bool saved = false;
     bool sound_trial = cmdline_has_token(cmdline,"srvros.sound-trial=1");
     console_printf("retina-trial: boot options=%s\n", cmdline);
@@ -1233,20 +1259,91 @@ static void retina_desktop_trial(const char *cmdline) {
     if (console_display_info(&display)) {
         console_printf("retina-trial: firmware scale=%u\n", (uint64_t)display_profile_scale(display.width, display.height));
     }
+    if (!sound_trial && display_profile_is_pro112_board()) {
+        const struct limine_framebuffer_response *r = framebuffer_request.response;
+        const struct limine_framebuffer *fb = r && r->framebuffer_count == 1 && r->framebuffers ?
+            r->framebuffers[0] : NULL;
+        const struct pci_device *gpu = pci_find_by_class(3, 0);
+        struct pro112_surface surface;
+        const char *status = pro112_surface_check(gpu, fb, vmm_virt_to_phys, &surface);
+        console_printf("pro112-surface: v=1 cpu_view=%s pages=%u offset=%x bar2=%x pitch=%u ownership=0\n",
+            status, (uint64_t)surface.pages, surface.offset, gpu ? (uint64_t)gpu->bar[2] : 0,
+            fb ? fb->pitch : 0);
+    }
+#ifdef SRVROS_PRO112_DISPLAY
+    extern void pro112_hold_check(bool);
+    extern bool pro112_hold_finish(bool);
+    extern void pro112_shadow_start(struct limine_framebuffer_response *);
+    extern bool pro112_shadow_stop(void);
+    bool hold_clean=true;
+#endif
     /* An untimed trial needs rolling snapshots after the boot log wraps. */
     if (!workspace_active()) {
         console_write("retina-trial: workspace unavailable; desktop skipped\n");
+#ifdef SRVROS_PRO112_ECAM
+    } else if (!(display_profile_is_pro112_board() && !sound_trial ?
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
+                 workspace_log_start_extended_capture() : workspace_log_start())) {
+#elif defined(SRVROS_PRO112_ALIAS)
+                 workspace_log_start_large_capture() : workspace_log_start())) {
+#else
+                 workspace_log_start_capture() : workspace_log_start())) {
+#endif
+#else
     } else if (!(sound_trial ? workspace_log_start_sound_trial() : workspace_log_start())) {
+#endif
         console_write("retina-trial: logging unavailable; desktop skipped\n");
     } else {
         const char *args = sound_trial ? "--sound-trial --scale=2" :
             cmdline_has_token(cmdline,"srvros.retina-screenshot=1") ? "--retina-screenshot" : "--retina-trial";
-        bool returned = process_run_elf_args("/fat/bin/deskd", args);
+        bool launch=true;
+#ifdef SRVROS_PRO112_BROKER
+        launch=broker112.vm;
+#endif
+#ifdef SRVROS_PRO112_SERIES
+        extern bool xhci_pro112_trial_input_ready(void);
+        if(display_profile_is_pro112_board() && !sound_trial) {
+#ifdef SRVROS_PRO112_GT
+            launch=false;
+            console_write("pro112-gt-auto: desktop=0 saving=1\n");
+#else
+            launch=xhci_pro112_trial_input_ready();
+            console_printf("pro112-input: topcase_ready=%u launch=%u\n",(uint64_t)launch,(uint64_t)launch);
+            if(!launch)console_write("retina-trial: built-in input unavailable; desktop skipped\n");
+#endif
+        }
+#endif
+#ifdef SRVROS_PRO112_DISPLAY
+        pro112_hold_check(false);
+        /* A skipped desktop cannot consume the presentation handoff. */
+        if(launch)pro112_shadow_start(framebuffer_request.response);
+#endif
+        bool returned = launch && process_run_elf_args("/fat/bin/deskd", args);
+#ifdef SRVROS_PRO112_DISPLAY
+        /* Drain the periodic reader before clearing or releasing its RAM. */
+        hold_clean=workspace_log_quiesce(10000) && pro112_shadow_stop() && pro112_hold_finish(returned);
+#ifdef SRVROS_PRO112_PRESENT
+        hold_clean=hold_clean && q112_release();
+#endif
+#endif
         if (sound_trial) audio_print_status();
         xhci_print_input_summary();
         console_printf("retina-trial: desktop returned=%u\n", (uint64_t)returned);
         saved = workspace_log_stop();
     }
+#ifdef SRVROS_PRO112_DISPLAY
+    /* Missing workspace or logging failure also ends the reservation. */
+#ifdef SRVROS_PRO112_PRESENT
+    hold_clean=hold_clean && pro112_hold_finish(false) && q112_release();
+#endif
+    if (!hold_clean || !pro112_hold_finish(false)) {
+        if (workspace_active()) workspace_unmount();
+        boot_set_framebuffer_quiet(false);
+        console_write("Pro11,2: reservation cleanup failed. Restart manually.\n");
+        console_sync();
+        halt_forever();
+    }
+#endif
     if (!workspace_active() || workspace_unmount()) {
         console_printf("retina-trial: saved=%u USB unmounted=yes; returning to Ubuntu\n", (uint64_t)saved);
         console_sync();
@@ -3028,7 +3125,37 @@ void kmain(void) {
 #elif defined(SRVROS_INTEL_GT_EARLY)
     bool intel_display_capture_requested=true;
 #else
+#ifdef SRVROS_PRO112_ECAM
+    bool retina_ecam=display_profile_is_pro112_board() &&
+        cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") &&
+        !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+    if(retina_ecam) {
+#if defined(SRVROS_PRO112_APPS) || defined(SRVROS_PRO112_INTERACTIVE)
+        bootlog_extend_capture_to(BOOTLOG_EXTENDED_CAPTURE_CAPACITY);
+#elif defined(SRVROS_PRO112_ALIAS)
+        bootlog_extend_capture_to(BOOTLOG_LARGE_CAPTURE_CAPACITY);
+#else
+        bootlog_extend_capture();
+#endif
+        boot_status("Pro11,2: checking large PCI configuration pages before enumeration");
+        bool prepared=haswell_ecam_boot_prepare();
+        if((prepared && !haswell_ecam_boot_handoff()) ||
+           vmm_ecam_boot_result()->state==ECAM_POISONED)
+            haswell_ecam_boot_fail_closed("Pro11,2 ECAM publication failed");
+    }
+#endif
     pci_init();
+#ifdef SRVROS_PRO112_ECAM
+    if(retina_ecam) {
+        const struct ecam_boot_result *r=vmm_ecam_boot_result();
+        if(r->state==ECAM_ACTIVE && r->adoptions!=1)
+            haswell_ecam_boot_fail_closed("Pro11,2 missing PCI adoption");
+        console_printf("pro112-ecam: state=%u adopted=%u invalidations=%u vt_d_reads=0 gpu_writes=0\n",
+            (uint64_t)r->state,(uint64_t)r->adoptions,(uint64_t)r->invalidations);
+        if(r->state!=ECAM_ACTIVE)haswell_ecam_boot_failure_report();
+    }
+#endif
     if(cmdline_has_token(cmdline,"srvros.bcm43602=inventory") && cmdline_has_token(cmdline,"srvros.desktop=trial")) {
         bool copy=cmdline_has_token(cmdline,"srvros.bcm43602-fw=copy");
         bool start=cmdline_has_token(cmdline,"srvros.bcm43602-fw=start");
@@ -3052,6 +3179,9 @@ void kmain(void) {
     unsigned intel_client=(pro121_panel || intel_display_capture_requested || ehci_display)?INTEL_BOOT_OBSERVER:
         (cmdline_has_token(cmdline,"srvros.capture=haswell-backing") ||
          cmdline_has_token(cmdline,"srvros.capture=haswell-firmware"))?INTEL_BOOT_BLOCKED:INTEL_BOOT_LEGACY;
+#if defined(SRVROS_PRO112_BROKER) && !defined(SRVROS_PRO112_PRESENT) && !defined(SRVROS_PRO112_LIVE)
+    intel_client=INTEL_BOOT_BLOCKED;
+#endif
 #ifdef SRVROS_PRO81_PRIVATE
     intel_client = INTEL_BOOT_PRO81;
 #elif defined(PRO81_REGULAR_DISPLAY)
@@ -3061,6 +3191,12 @@ void kmain(void) {
         cmdline_has_token(cmdline, "srvros.ehci=s3-regular"));
     bool regular_display = (regular_test && display_profile_is_pro81_board()) || pro81_profile.kind;
     if (regular_display) intel_client = INTEL_BOOT_PRO81;
+#endif
+#ifdef SRVROS_PRO112_DISPLAY
+    bool pro112_observe=display_profile_is_pro112_board() && intel_client==INTEL_BOOT_LEGACY &&
+        cmdline_has_token(cmdline,"srvros.desktop=retina-trial") &&
+        cmdline_has_token(cmdline,"srvros.storage=ram") && !cmdline_has_token(cmdline,"srvros.sound-trial=1");
+    if (pro112_observe) intel_client=INTEL_BOOT_OBSERVER;
 #endif
     if(!intel_boot_select(intel_client))console_write("intel-boot-claim: policy selection refused\n");
     if(pro121_panel && !intel_display_capture_requested && !ehci_display) {
@@ -3076,6 +3212,97 @@ void kmain(void) {
                 cmdline_has_token(cmdline,"srvros.pro121-private=ram"));
         } else console_write("pro121-display: refused prerequisites\n");
     }
+#ifdef SRVROS_PRO112_DISPLAY
+    if (pro112_observe) {
+        /* Independent measurement. A refusal still permits the CPU-only trial. */
+#ifdef SRVROS_PRO112_ALIAS
+        const struct ecam_boot_result *ecam=vmm_ecam_boot_result();
+        bool captured=retina_ecam && timer_reference_ready() && ecam->state==ECAM_ACTIVE &&
+            ecam->adoptions==1 && ecam->invalidations==39936 && haswell_alias_context_run();
+        console_printf("pro112-alias: v=1 phase=post-pci complete=%u vt_d_reads=0 gpu_writes=0\n",(uint64_t)captured);
+#else
+        bool captured=timer_reference_ready() && haswell_cache_context_run();
+#endif
+        console_printf("pro112-preflight: cache=%u dma=0 slots=0 gpu_writes=0\n",(uint64_t)captured);
+#ifdef SRVROS_PRO112_SAMPLE
+        bool selected=captured && cmdline_tokens_unique(cmdline) &&
+            pro112_window_option(cmdline,"srvros.vtd-window=pro112-read-only");
+#if defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_PAIR)
+        selected=selected && pro112_wake_recipe(cmdline);
+#endif
+        bool sampled=selected && haswell_air61_register_sample();
+#if defined(SRVROS_PRO112_REHEARSE) || defined(SRVROS_PRO112_PAIR)
+        bool qualified=sampled;
+#endif
+        console_printf("pro112-sample: attempted=%u complete=%u unit=0 target_writes=0\n",
+            (uint64_t)selected,(uint64_t)sampled);
+#elif defined(SRVROS_PRO112_SERIES)
+        bool selected=captured && cmdline_tokens_unique(cmdline) &&
+            pro112_window_option(cmdline,"srvros.vtd-window=pro112-no-read");
+        bool qualified=selected && haswell_air61_read_qualify();
+        console_printf("pro112-series: attempted=%u complete=%u target_reads=0 target_writes=0\n",
+            (uint64_t)selected,(uint64_t)qualified);
+#elif defined(SRVROS_PRO112_WINDOW)
+        /* Sole pre-display owner, before USB/user roots. The window gate
+         * repeats admission with IRQs masked and retires without a load. */
+        bool retired=captured && haswell_air61_window_run();
+        console_printf("pro112-window: attempted=%u retired=%u target_reads=0 target_writes=0\n",
+            (uint64_t)captured,(uint64_t)retired);
+#endif
+#ifdef SRVROS_PRO112_GT
+        boot_set_framebuffer_quiet(false);
+#ifdef SRVROS_PRO112_WAKE
+        qualified=qualified && pro112_wake_recipe(cmdline);
+#ifdef SRVROS_PRO112_INTERACTIVE
+        console_write("Interactive Retina desktop. Command-Space launches apps. Return to console ends the session.\n");
+#elif defined(SRVROS_PRO112_APPS)
+        console_write("60 seconds. Drag Text and Help, release each. Scroll Help, switch focus and repeat. No edits. Automatic return. Power off if halted.\n");
+#elif defined(SRVROS_PRO112_FORCED)
+        console_write("Pro11,2 automated cursor sweep, forced client exit and return. No input needed. Power off if halted.\n");
+#elif defined(SRVROS_PRO112_LIVE)
+        console_write("Pro11,2 live drag. Click and drag the title, then release on cue. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_PRESENT)
+        console_write("Pro11,2 queued desktop. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_COMPOSITE)
+        console_write("Pro11,2: automatic desktop drag, resize and scroll. Watch for trails or breaks. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_STARTUP) && !defined(SRVROS_PRO112_IMMEDIATE)
+        console_write("Pro11,2: bar stays still for 1.2 seconds, then moves. Watch for splits. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_MOTION)
+        console_write("Pro11,2 motion: watch the orange bar for breaks or trails. Automatic return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_FLIP)
+        console_write("Pro11,2 five-second SRVROS test card and return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_DUAL)
+        console_write("Pro11,2 idle blitter disable and two off-screen GGTT binds. Automatic USB save and return. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_REHEARSE)
+        console_write("Pro11,2 idle blitter disable and off-screen GGTT bind/restore. Power off if halted. No retry.\n");
+#elif defined(SRVROS_PRO112_PARK_ONCE)
+        console_write("Pro11,2 one idle blitter disable until reset. Power off if halted. No retry.\n");
+#else
+        console_write("Pro11,2 one temporary forcewake and engine inspection. Automatic USB save and return. No input needed.\n");
+#endif
+#elif defined(SRVROS_PRO112_PAIR)
+        console_write("Pro11,2 two-buffer RAM test. Saving to USB then returning to Ubuntu. No input needed.\n");
+#else
+        console_write("Pro11,2 automatic GT inspection. Saving to USB then returning to Ubuntu. No input needed.\n");
+#endif
+        console_sync();
+        bool display_allowed=qualified;
+#else
+        bool display_allowed=true;
+#endif
+#if defined(SRVROS_PRO112_PRESENT) || defined(SRVROS_PRO112_LIVE)
+        qualified112=display_allowed;
+#else
+        extern bool pro112_display_boot(const struct limine_framebuffer_response *,const struct limine_memmap_response *);
+        if (display_allowed && !pro112_display_boot(framebuffer_request.response,memmap_request.response)) {
+            boot_set_framebuffer_quiet(false);
+            console_write("Pro11,2: display trial cleanup failed. Halted before USB.\n");
+            console_sync();
+            halt_forever();
+        }
+#endif
+    }
+#endif
     if(intel_display_capture_requested) {
         struct limine_framebuffer_response *r=framebuffer_request.response;
         intel_display_probe_cmdline(r && r->framebuffer_count && r->framebuffers?r->framebuffers[0]:NULL,cmdline);
@@ -3972,6 +4199,70 @@ void kmain(void) {
 #else
     const bool air61_preinit=false;
 #endif
+#ifdef SRVROS_PRO112_LIVE
+#ifdef SRVROS_PRO112_INTERACTIVE
+    /* The reaper owns another address space. Keep the Home client inside
+     * the existing pre-init lifetime and log only after display teardown. */
+    extern bool xhci_pro112_trial_input_ready(void);
+    bool full112=cmdline_has_token(cmdline,"srvros.pro112-interactive=full");
+    bool home112=pro112_wake_recipe(cmdline) &&
+        (full112 || cmdline_has_token(cmdline,"srvros.pro112-interactive=home"));
+    if (home112) {
+        if (timer_running && !workspace_active()) {
+            workspace_boot(cmdline);
+            if (workspace_active()) home112_hold=workspace_mount_hold_acquire();
+        }
+        if (!home112_hold) {
+            console_write("pro112-home: refused before display entry\n");
+        } else {
+            console_write("pro112-home: v=1 mounted=1 held=1\n");
+            unified112=full112 && display_profile_is_pro112_board() && qualified112 &&
+                xhci_pro112_trial_input_ready() && workspace_mount_hold_valid(home112_hold);
+            if (unified112) {
+                thermal_init();
+                smc_init();
+                audio_init_pro112_home();
+                gui_light_pro112();
+            }
+            live112_run();
+            bool quiet112=true;
+            if (unified112) {
+                struct gui_light_stats keys=gui_light_stop();
+                bool muted=audio_home_finish();
+                bool stopped=smc_quiesce();
+                thermal_print_status();
+                smc_print_status();
+                audio_print_status();
+                console_printf("pro112-unified: v=1 lowered=%u raised=%u muted=%u stopped=%u\n",
+                    (uint64_t)keys.lowered,(uint64_t)keys.raised,(uint64_t)muted,(uint64_t)stopped);
+                quiet112=muted && stopped;
+                unified112=false;
+            }
+            /* Sole-root observation requires IRQ exclusion. Restore the
+             * caller's flags before entering the workspace I/O gate. */
+            uint64_t home_flags;
+            __asm__ volatile("pushfq; popq %0; cli":"=r"(home_flags)::"memory");
+            bool idle=vmm_diagnostic_sole_kernel_root(vmm_kernel_address_space()) &&
+                display_present_handoff_idle() && display_access_allowed();
+            __asm__ volatile("pushq %0; popfq"::"r"(home_flags):"memory","cc");
+            if (!idle || !workspace_mount_hold_valid(home112_hold) || !workspace_sync() ||
+                !workspace_mount_hold_release(home112_hold) || !quiet112) {
+                console_write("Home retirement or USB sync failed. Photograph screen and power off.\n");
+                console_sync();
+                halt_forever();
+            }
+            home112_hold=0;
+            console_write("pro112-home-end: v=1 idle=1 synced=1 released=1\n");
+        }
+    } else
+#endif
+    if (timer_running && pro112_wake_recipe(cmdline)) live112_run();
+#elif defined(SRVROS_PRO112_PRESENT)
+    if (timer_running && pro112_wake_recipe(cmdline)) present112_run();
+#elif defined(SRVROS_PRO112_BROKER)
+    if (timer_running && pro112_wake_recipe(cmdline))
+        broker112_run();
+#endif
     bool init_ready = !air61_preinit && boot_system_init_mode(cmdline, timer_running,
         http_child_trial || wifi_http5_trial || wifi_http_reconnect5_trial || wifi_desktop_owner_trial || netgear_auto);
     http_child_preflight_enable(http_child_trial && init_ready && timer_running);
@@ -4081,7 +4372,10 @@ void kmain(void) {
         console_printf("sync-timing: enabled=%s capacity=8\n",sync_timing_enable()?"yes":"NO");
     }
     if(startup_journal_requested)startup_checkpoint(3,(init_ready?4u:0u)|(timer_running?8u:0u));
-    workspace_boot(cmdline);
+#ifdef SRVROS_PRO112_INTERACTIVE
+    if (!home112)
+#endif
+        workspace_boot(cmdline);
     if(timer_running && !automatic_probe && !automatic_wifi && !usb_radio_capture &&
        !automatic_storage_only && !automatic_storage_wait &&
        !cmdline_has_token(cmdline,"srvros.usb-hotplug=off"))xhci_hotplug_start();

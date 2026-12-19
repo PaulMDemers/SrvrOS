@@ -6,6 +6,7 @@
 struct srv_audio_status;
 struct srv_pcm_status;
 void audio_init(void);
+void audio_init_pro112_home(void);
 void audio_init_air72(void);
 bool audio_home_finish(void);
 void audio_init_air62(bool listening_trial);

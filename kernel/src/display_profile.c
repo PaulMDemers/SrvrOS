@@ -5,7 +5,7 @@
 
 enum { SMBIOS2_ENTRY_SIZE = 31, SMBIOS3_ENTRY_SIZE = 24, SMBIOS_TABLE_LIMIT = 65536 };
 
-static bool retina_pro;
+static bool retina_pro, pro112_board;
 static bool air61, air61_board, air62, air62_board, air72_board;
 static bool pro81, pro81_board;
 
@@ -120,6 +120,9 @@ void display_profile_init(const struct limine_smbios_response *smbios,
             air72_model, sizeof air72_model - 1, air72_id, sizeof air72_id - 1)) &&
         (!smbios->entry_64 || probe_entry(smbios->entry_64, true, memmap, hhdm,
             air72_model, sizeof air72_model - 1, air72_id, sizeof air72_id - 1));
+    static const char pro112_id[] = "Mac-3CBD00234E554E41";
+    pro112_board = retina_pro && probe_model(smbios, memmap, hhdm, "MacBookPro11,2",
+        sizeof("MacBookPro11,2") - 1, pro112_id, sizeof(pro112_id) - 1);
     air61 = probe_model(smbios, memmap, hhdm, "MacBookAir6,1", sizeof("MacBookAir6,1") - 1, NULL, 0);
     air62 = probe_model(smbios, memmap, hhdm, "MacBookAir6,2", sizeof("MacBookAir6,2") - 1, NULL, 0);
     /* Conflicting SMBIOS 2/3 entries cannot grant either Air profile. */
@@ -135,6 +138,7 @@ void display_profile_init(const struct limine_smbios_response *smbios,
 }
 
 bool display_profile_is_air72_board(void) { return air72_board; }
+bool display_profile_is_pro112_board(void) { return pro112_board; }
 bool display_profile_is_air61_board(void) { return air61_board; }
 bool display_profile_is_air62(void) { return air62; }
 bool display_profile_is_air62_board(void) { return air62_board; }

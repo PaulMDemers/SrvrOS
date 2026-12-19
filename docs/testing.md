@@ -192,6 +192,7 @@ Build with `tools/host-env.sh make -j2 all` before running VM scripts.
 | Regression | Command after the build | Evidence directory under `build/review/` |
 | --- | --- | --- |
 | Arrangement and input/save across resizes | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --resolution 1440x900` | `desktop-arrange-1440x900` |
+| Text bottom-edge growth, click, type and save | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --resolution 1920x1080 --resize-stress` | `desktop-arrange-1920x1080-resize` |
 | Minimum supported display | `tools/host-env.sh python3 tools/desktop_arrange_smoke.py --small` | `desktop-arrange-small` |
 | Sixteen-window forced quota refusal and capacity recovery | `tools/host-env.sh python3 tools/desktop_capacity_smoke.py` | `desktop-capacity` |
 | Repeated app/desktop cleanup and memory plateau | `tools/host-env.sh python3 tools/desktop_lifecycle_soak.py --rounds 6` | `desktop-lifecycle` |
@@ -1526,7 +1527,11 @@ contract.
 
 `test-process-service` compares free virtual-range selection with an independent
 page-by-page oracle (3,072 occupancy/length/hint cases) and checks the off-stride
-fit through public mmap. `test-pmm` checks size-specific exhaustion hints, freed
+fit through public mmap. It also replaces a 2× canvas 601 times with
+the previous mapping still live, bounding the address span by three
+maximum canvases. The VM stress case above uses real page mappings and
+requires the final 720 × 845 client frame, input below the original
+canvas, and byte-exact saved documents. `test-pmm` checks size-specific exhaustion hints, freed
 bridging runs and exact first-fit addresses alongside its randomized oracle.
 `tools/bench_heap_startup.c` records the retained heap validation workload; its
 host replay timings are not an IRQ-latency deadline. See the

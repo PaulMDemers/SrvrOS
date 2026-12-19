@@ -17,6 +17,19 @@ import hardware_boot as boot
 
 
 class SmokeReleaseTests(unittest.TestCase):
+    def test_pro112_board_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dmi = Path(tmp)
+            self.assertFalse(boot.pro112_desktop_host(dmi))
+            (dmi/"product_name").write_text("MacBookPro11,2\n")
+            (dmi/"board_name").write_text("Mac-3CBD00234E554E41\n")
+            self.assertTrue(boot.pro112_desktop_host(dmi))
+            (dmi/"product_name").write_text("MacBookPro11,3")
+            self.assertFalse(boot.pro112_desktop_host(dmi))
+            (dmi/"product_name").write_text("MacBookPro11,2")
+            (dmi/"board_name").write_text("unknown")
+            self.assertFalse(boot.pro112_desktop_host(dmi))
+
     def test_release_selection_before_vm_start(self):
         import hardware_boot_smoke as smoke
 
@@ -556,6 +569,32 @@ class InstallTests(unittest.TestCase):
                 tar.addfile(tarfile.TarInfo(private.NAME))
             with self.assertRaisesRegex(ValueError, "private PMK forbidden"):
                 boot.stage(**opts)
+
+    def test_ordinary_pro112_home(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-interactive/srvros.elf",
+                     "kernel/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        volume = "37d8c5d0"
+        with patch.object(boot, "ROOT", self.root), patch.object(
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*5):
+            other = boot.stage(desktop_volume=volume)
+            self.pro112_host.return_value = True
+            ordinary = boot.stage(desktop_volume=volume)
+            basic = boot.stage(desktop_volume=volume, desktop_basic=True)
+            retina = boot.stage(desktop_volume=volume, desktop_retina=True)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_UNIFIED": "1"}):
+                explicit = boot.stage(desktop_volume=volume, desktop_retina=True)
+        self.assertEqual(ordinary, explicit)
+        self.assertEqual(len({ordinary, basic, retina, other}), 4)
+        for release in (ordinary, basic, retina, other):
+            folder = self.stage / release
+            boot.verify(folder)
+            self.assertEqual("srvros.pro112-interactive=full" in (folder/"limine.conf").read_text(),
+                             release == ordinary)
+            self.assertEqual((folder/"srvros.elf").read_text(),
+                             "pro112-interactive/srvros.elf" if release == ordinary else "kernel/srvros.elf")
 
     def test_ordinary_air61_home(self):
         for name in ("limine-binary/BOOTX64.EFI", "air61-services/srvros.elf",
@@ -2226,6 +2265,7 @@ class InstallTests(unittest.TestCase):
         self.fail_update = False
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
+        self.pro112_host = self.stack.enter_context(patch.object(boot, "pro112_desktop_host", return_value=False))
         self.air61_host = self.stack.enter_context(patch.object(boot, "air61_desktop_host", return_value=False))
         self.air_host = self.stack.enter_context(patch.object(boot, "air_desktop_host", return_value=False))
         for name, value in {"STAGE": self.stage, "ESP": self.esp, "BASE": self.base,
@@ -3956,6 +3996,129 @@ class InstallTests(unittest.TestCase):
         self.assertNotIn("srvros.aml",cfg)
         with self.assertRaises(ValueError): boot.stage(desktop_scale=2)
         with self.assertRaises(ValueError): boot.stage(desktop_scale=3,desktop_volume="37d8c5d0")
+
+    def test_pro112_display_private_kernel(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-display/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.dict(boot.os.environ, {"SRVROS_PRO112_DISPLAY": "1"}), patch.object(
+                boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                boot.stage(workspace_volume="0e535900")
+            release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+        self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-display/srvros.elf")
+        self.assertEqual(boot.verify(self.stage / release)["release"], release)
+
+    def test_pro112_series_and_sample_are_separate(self):
+        for profile, token in (("unified", "read-only"), ("home", "read-only"), ("interactive", "read-only"), ("apps", "read-only"), ("forced", "read-only"), ("live", "read-only"), ("present", "read-only"), ("broker", None), ("composite", "read-only"), ("immediate", "read-only"), ("startup", "read-only"), ("motion", "read-only"), ("dual", "read-only"), ("pair", "read-only"), ("flip", "read-only"), ("rehearse", "read-only"), ("park", "no-read"), ("wake", "no-read"), ("route", "no-read"), ("opregion", "no-read"), ("gt", "no-read"), ("bind", "no-read"), ("series", "no-read"), ("sample", "read-only")):
+            image = "pro112-" + ("interactive" if profile in ("home","unified") else profile) + "/srvros.elf"
+            for name in ("limine-binary/BOOTX64.EFI", image, "initramfs.tar"):
+                path = self.root / "build" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name)
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_"+profile.upper(): "1"}), patch.object(
+                    boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+                with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                    boot.stage(workspace_volume="0e535900")
+                with patch.dict(boot.os.environ, {"SRVROS_PRO112_WINDOW": "1"}):
+                    with self.assertRaisesRegex(ValueError, "Choose one"):
+                        boot.stage(desktop_retina=True, desktop_volume="0e535900")
+                release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            folder = self.stage / release
+            self.assertEqual((folder / "srvros.elf").read_text(), image)
+            self.assertEqual(boot.verify(folder)["config_version"], f"ram-usb-v1-retina-pro112-{'interactive-home-unified' if profile=='unified' else 'interactive-home' if profile=='home' else profile if profile in ('interactive', 'apps', 'forced', 'live', 'present', 'broker', 'composite', 'immediate', 'startup', 'motion', 'dual', 'pair', 'flip', 'rehearse', 'park', 'wake', 'sample') else 'series'}-desktop-0e535900")
+            args = (folder / "limine.conf").read_text().split()
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-interactive=")],
+                             ["srvros.pro112-interactive=full"] if profile=="unified" else ["srvros.pro112-interactive=home"] if profile=="home" else ["srvros.pro112-interactive=once"] if profile == "interactive" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-apps=")],
+                             ["srvros.pro112-apps=once"] if profile == "apps" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-forced=")],
+                             ["srvros.pro112-forced=once"] if profile == "forced" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-live=")],
+                             ["srvros.pro112-live=once"] if profile == "live" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-present=")],
+                             ["srvros.pro112-present=once"] if profile == "present" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-broker=")],
+                             ["srvros.pro112-broker=ram"] if profile == "broker" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-composite=")],
+                             ["srvros.pro112-composite=once"] if profile == "composite" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-immediate=")],
+                             ["srvros.pro112-immediate=once"] if profile == "immediate" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-startup=")],
+                             ["srvros.pro112-startup=once"] if profile == "startup" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-motion=")],
+                             ["srvros.pro112-motion=once"] if profile == "motion" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-dual=")],
+                             ["srvros.pro112-dual=once"] if profile == "dual" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-pair=")],
+                             ["srvros.pro112-pair=once"] if profile == "pair" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-flip=")],
+                             ["srvros.pro112-flip=once"] if profile == "flip" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-rehearse=")],
+                             ["srvros.pro112-rehearse=once"] if profile == "rehearse" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-park=")],
+                             ["srvros.pro112-park=once"] if profile == "park" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.pro112-wake=")],
+                             ["srvros.pro112-wake=once"] if profile == "wake" else [])
+            self.assertEqual([a for a in args if a.startswith("srvros.vtd-window=")], ["srvros.vtd-window=pro112-"+token] if token else [])
+
+    def test_pro112_window_private_kernel(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-window/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.dict(boot.os.environ, {"SRVROS_PRO112_WINDOW": "1"}), patch.object(
+                boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                boot.stage(workspace_volume="0e535900")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_DISPLAY": "1"}):
+                with self.assertRaisesRegex(ValueError, "Choose one"):
+                    boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_ECAM": "1"}):
+                with self.assertRaisesRegex(ValueError, "Choose one"):
+                    boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_ALIAS": "1"}):
+                with self.assertRaisesRegex(ValueError, "Choose one"):
+                    boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+        self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-window/srvros.elf")
+        self.assertEqual(boot.verify(self.stage / release)["release"], release)
+
+    def test_pro112_alias_private_kernel(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-alias/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.dict(boot.os.environ, {"SRVROS_PRO112_ALIAS": "1"}), patch.object(
+                boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                boot.stage(workspace_volume="0e535900")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_DISPLAY": "1"}):
+                with self.assertRaisesRegex(ValueError, "Choose one"):
+                    boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_ECAM": "1"}):
+                with self.assertRaisesRegex(ValueError, "Choose one"):
+                    boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+        self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-alias/srvros.elf")
+        self.assertEqual(boot.verify(self.stage / release)["release"], release)
+
+    def test_pro112_ecam_private_kernel(self):
+        for name in ("limine-binary/BOOTX64.EFI", "pro112-ecam/srvros.elf", "initramfs.tar"):
+            path = self.root / "build" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name)
+        with patch.dict(boot.os.environ, {"SRVROS_PRO112_ECAM": "1"}), patch.object(
+                boot, "ROOT", self.root), patch.object(boot.subprocess, "check_output", side_effect=["a"*40, ""]):
+            with self.assertRaisesRegex(ValueError, "dedicated Retina"):
+                boot.stage(workspace_volume="0e535900")
+            with patch.dict(boot.os.environ, {"SRVROS_PRO112_DISPLAY": "1"}):
+                with self.assertRaisesRegex(ValueError, "Choose one"):
+                    boot.stage(desktop_retina=True, desktop_volume="0e535900")
+            release = boot.stage(desktop_retina=True, desktop_volume="0e535900")
+        self.assertEqual((self.stage / release / "srvros.elf").read_text(), "pro112-ecam/srvros.elf")
+        self.assertEqual(boot.verify(self.stage / release)["release"], release)
 
     def test_retina_trial_uses_firmware_default(self):
         version = "ram-usb-v1-retina-desktop-0e535900"

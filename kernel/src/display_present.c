@@ -114,6 +114,9 @@ static bool backend_scope_live(void) {
 bool display_present_available(void) {
     return backend && !poisoned && backend_scope_live() && backend->available();
 }
+bool display_present_pro112_desktop(void) {
+    return display_present_available() && backend->pro112_desktop && owned_backend_held();
+}
 bool display_mode_switch_available(void) { return display_present_available() && backend->configure; }
 bool display_present_info_available(void) { return !busy && !poisoned; }
 bool display_present_active(void) { return owner && !busy && display_present_available() && backend->active(); }

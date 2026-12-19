@@ -1103,6 +1103,105 @@ build/air71-cpu-wake/%.c.o: kernel/src/%.c kernel/src/air71_cpu_wake.h $(ZIG) $(
 build/air71-cpu-wake/srvros.elf: $(filter-out $(addprefix build/kernel/src/,$(addsuffix .o,$(AIR71_WAKE_SRC))),$(KERNEL_OBJ)) $(AIR71_WAKE_OBJ) kernel/linker.ld
 	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
 
+.PHONY: test-pro112-broker
+test-pro112-broker: test-display-present build/tests/pro112-broker$(HOST_EXE)
+	build/tests/pro112-broker$(HOST_EXE)
+build/tests/pro112-broker$(HOST_EXE): tools/test_pro112_broker.c kernel/diagnostics/pro112_broker_tiles.h kernel/diagnostics/pro112_wake_recipe.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+
+# Pre-init userspace display lease with RAM surfaces only.
+build/pro112-broker/main.o: kernel/src/main.c kernel/diagnostics/pro112_broker.inc kernel/diagnostics/pro112_broker_tiles.h kernel/diagnostics/pro112_wake_recipe.h $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_BROKER -c $< -o $@
+-include build/pro112-broker/main.d
+build/pro112-broker/srvros.elf: build/pro112-broker/main.o $(filter-out build/kernel/src/main.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Private Pro11,2 kernel with read-only GPU observation. Ordinary images never link this probe.
+build/pro112-display/fw-core.o: kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-display/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-display/fw-adapter.o: CFLAGS += -DSRVROS_PRO112_CACHE
+build/pro112-display/fw-adapter.o: kernel/diagnostics/haswell_cache_context.inc
+build/pro112-display/cache-walk.o: kernel/diagnostics/haswell_cache_walk.c
+PRO112_OBJ := build/pro112-display/cache-walk.o build/pro112-display/fw-core.o build/pro112-display/fw-adapter.o build/pro112-display/shadow.o build/pro112-display/main.o build/pro112-display/display.o build/pro112-display/pmm.o build/pro112-display/workspace_log.o
+build/pro112-display/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-display/shadow.o: kernel/diagnostics/pro112_shadow.c
+build/pro112-display/pmm.o: kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc
+build/pro112-display/main.o: kernel/src/main.c
+build/pro112-display/display.o: kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc
+$(PRO112_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_DISPLAY -c $(filter %.c,$^) -o $@
+-include $(PRO112_OBJ:.o=.d)
+build/pro112-display/srvros.elf: $(PRO112_OBJ) $(filter-out build/kernel/src/main.c.o build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o,$(KERNEL_OBJ)) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Only this Retina ELF requests Limine MP information and the early ECAM mapper.
+PRO112_ECAM_OBJ := $(addprefix build/pro112-ecam/,main.o workspace_log.o requests.o pci.o vmm.o gate.o report.o)
+build/pro112-ecam/main.o: kernel/src/main.c
+build/pro112-ecam/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-ecam/requests.o: kernel/src/limine_requests.c
+build/pro112-ecam/pci.o: kernel/src/arch/x86_64/pci.c
+build/pro112-ecam/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc
+build/pro112-ecam/gate.o: kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-ecam/report.o: kernel/diagnostics/haswell_ecam_report.c
+$(PRO112_ECAM_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -c $(filter %.c,$^) -o $@
+-include $(PRO112_ECAM_OBJ:.o=.d)
+PRO112_ECAM_BASE := $(filter-out build/kernel/src/arch/x86_64/pci.c.o build/kernel/src/memory/vmm.c.o build/kernel/src/main.c.o build/kernel/src/limine_requests.c.o build/kernel/src/memory/pmm.c.o build/kernel/src/workspace_log.c.o,$(KERNEL_OBJ))
+build/pro112-ecam/srvros.elf: $(PRO112_ECAM_OBJ) $(filter-out build/pro112-display/main.o build/pro112-display/workspace_log.o,$(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+# Isolate the pre-display RAM census from both earlier Pro images.
+PRO112_ALIAS_OBJ := build/pro112-alias/main.o build/pro112-alias/fw-adapter.o build/pro112-alias/alias-core.o
+build/pro112-alias/main.o: kernel/src/main.c
+build/pro112-alias/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_observer_profile.h
+build/pro112-alias/alias-core.o: kernel/diagnostics/haswell_alias_core.c
+$(PRO112_ALIAS_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_ALIAS -c $(filter %.c,$^) -o $@
+-include $(PRO112_ALIAS_OBJ:.o=.d)
+build/pro112-alias/srvros.elf: $(PRO112_ALIAS_OBJ) $(filter-out build/pro112-ecam/main.o,$(PRO112_ECAM_OBJ)) $(filter-out build/pro112-display/main.o build/pro112-display/workspace_log.o build/pro112-display/fw-adapter.o,$(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-pro112-alias
+test-core: test-pro112-alias
+build/tests/pro112-alias-core$(HOST_EXE): tools/test_haswell_alias_core.c kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_ALIAS -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $(filter %.c,$^) -o $@
+test-pro112-alias: build/tests/pro112-alias$(HOST_EXE) build/tests/pro112-alias-core$(HOST_EXE)
+	build/tests/pro112-alias-core$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_alias.py
+build/tests/pro112-alias$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c kernel/diagnostics/haswell_cache_context.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_alias_core.c
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -DSRVROS_HAC_HOST_TEST -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ALIAS -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+
+# Private lifetime-only test. Never link the register sampler.
+PRO112_WINDOW_FLAGS := -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS -DSRVROS_PRO112_WINDOW
+PRO112_WINDOW_OBJ := $(addprefix build/pro112-window/,main.o workspace_log.o vmm.o window-gate.o window-report.o)
+build/pro112-window/main.o: kernel/src/main.c
+build/pro112-window/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-window/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_window.inc
+build/pro112-window/vmm.o: CFLAGS += -DSRVROS_AIR61_WINDOW
+build/pro112-window/window-gate.o: kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-window/window-report.o: kernel/diagnostics/air61_window_report.c
+$(PRO112_WINDOW_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_WINDOW_FLAGS) -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_WINDOW_OBJ:.o=.d)
+build/pro112-window/srvros.elf: $(PRO112_WINDOW_OBJ) $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+.PHONY: test-pro112-window
+test-core: test-pro112-window
+test-pro112-window: build/tests/pro112-window$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_window.py
+build/tests/pro112-window$(HOST_EXE): tools/test_air61_window_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_ecam_report.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) $(PRO112_WINDOW_FLAGS) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+
 # Keep one-shot admission and clients separate from the ordinary Pro backend.
 PRO81_BASE := $(filter-out build/kernel/src/main.c.o build/kernel/src/drivers/pro81_display_probe.c.o,$(KERNEL_OBJ))
 PRO81_DIRS := build/pro81-own build/pro81-flip build/pro81-wake build/pro81-ring build/pro81-present build/pro81-motion build/pro81-desktop
@@ -2121,9 +2220,17 @@ test-xhci: build/tests/xhci-host$(HOST_EXE)
 	$< tools/fixtures/apple-05ac-0291-config.bin tools/fixtures/apple-05ac-0262-config.bin tools/fixtures/apple-05ac-0290-config.bin
 	$< --uvc-adapter
 
-build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
+build/tests/pro112-gain$(HOST_EXE): tools/pro112_gain.c kernel/src/drivers/trackpad_pointer.c kernel/include/srvros/trackpad_pointer.h shared/include/srvros/pointer_config.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include $(filter %.c,$^) -o $@
+
+.PHONY: test-pro112-ring
+test-pro112-ring: build/tests/pro112-ring$(HOST_EXE)
+	$<
+build/tests/pro112-ring$(HOST_EXE): tools/test_pro112_ring.c kernel/diagnostics/pro112_ring.inc kernel/diagnostics/pro112_pointer.h
+build/tests/pro112-ring$(HOST_EXE) build/tests/xhci-host$(HOST_EXE): tools/test_xhci.c kernel/src/drivers/air61_delivery.h kernel/src/drivers/hid_mouse.inc kernel/src/drivers/xhci_hotplug.inc tools/test_xhci_uvc.inc tools/test_xhci_wifi_rx.inc tools/test_xhci_wifi_mac_cycle.inc tools/test_xhci_wifi_cal_probe.inc tools/test_xhci_wifi_poweron.inc tools/test_xhci_wifi_passive.inc tools/test_xhci_wifi_window.inc tools/test_xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_channel.inc kernel/src/drivers/xhci_wifi_window.inc kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/xhci_wifi_mac_cycle.inc kernel/src/drivers/xhci_wifi_cal_probe.inc kernel/src/drivers/xhci_wifi_poweron.inc kernel/src/drivers/xhci_wifi_passive.inc kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/xhci.c kernel/src/drivers/xhci_uvc.inc kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/xhci_network.inc kernel/src/drivers/xhci_wifi_firmware.inc kernel/src/drivers/xhci_wifi_mcu.inc kernel/src/drivers/xhci_wifi_cal5.inc kernel/src/drivers/xhci_wifi_early5.inc kernel/src/drivers/xhci_wifi_power5.inc kernel/src/drivers/xhci_wifi_handoff5.inc kernel/src/drivers/xhci_wifi_channel_vco5.inc kernel/src/drivers/xhci_wifi_vco5.inc kernel/src/drivers/xhci_wifi_dac5.inc kernel/src/drivers/xhci_wifi_rx.inc kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_radio.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/apple_trackpad.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready tools/test_xhci_wifi_tune.inc kernel/src/drivers/xhci_wifi_tune.inc kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/xhci_wifi_receive.inc tools/test_xhci_wifi_receive.inc kernel/src/drivers/xhci_wifi_scan.inc tools/test_xhci_wifi_scan.inc kernel/src/drivers/xhci_wifi_burst.inc tools/test_xhci_wifi_burst.inc kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/block.c kernel/src/block_claim.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/xhci_wifi_peer5.inc kernel/src/drivers/xhci_wifi_tx5.inc kernel/src/drivers/xhci_wifi_join5.inc kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c
 	mkdir -p build/tests
-	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
+	$(HOST_CC) -DSRVROS_UVC_CAPTURE_HOST_TEST -DSRVROS_MT76_NET5_HOST_TEST -DSRVROS_RTL8188CU_STATION_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(if $(findstring pro112-ring,$@),tools/test_pro112_ring.c,$<) kernel/src/drivers/apple_trackpad.c kernel/src/drivers/trackpad_pointer.c kernel/src/drivers/usb_ecm.c kernel/src/drivers/usb_uvc.c kernel/src/drivers/camera_export.c kernel/src/drivers/mt76_probe.c kernel/src/drivers/mt76_bringup.c kernel/src/drivers/mt76_firmware.c kernel/src/sha256.c kernel/src/drivers/mt76_mcu.c kernel/src/drivers/mt76_trim5.c kernel/src/drivers/mt76_cvco5.c kernel/src/drivers/mt76_channel_vco5.c kernel/src/drivers/mt76_vco5.c kernel/src/drivers/mt76_dac5.c kernel/src/drivers/mt76_mac_cycle.c kernel/src/drivers/mt76_calibration.c kernel/src/drivers/mt76_poweron_calibration.c kernel/src/drivers/mt76_rx.c kernel/src/drivers/mt76_channel_plan.c kernel/src/drivers/mt76_channel_tune.c kernel/src/drivers/mt76_scan.c kernel/src/drivers/mt76_scan_batch.c kernel/src/drivers/mt76_selection.c kernel/src/wifi_service.c kernel/src/drivers/mt76_discovery.c kernel/src/drivers/mt76_discovery5.c kernel/src/drivers/mt76_rsn.c kernel/src/drivers/mt76_power5.c kernel/src/drivers/mt76_power5_capture.c kernel/src/drivers/mt76_power5_cycle.c kernel/src/drivers/mt76_handoff5.c kernel/src/drivers/mt76_peer5.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_join5.c kernel/src/drivers/mt76_rx_window.c kernel/src/drivers/mt76_radio.c $(WIFI_PROVIDER5_SOURCE) $(filter-out kernel/src/sha256.c kernel/src/drivers/mt76_mgmt5.c kernel/src/drivers/mt76_eapol5.c kernel/src/drivers/mt76_rsn.c,$(WPA5_SOURCES)) kernel/src/wpa2_nonce.c kernel/src/drivers/mt76_stream5_probe.c kernel/src/initramfs.c kernel/src/drivers/rtl8188cu_station.c -Wl,--gc-sections -o $@
 
 # Same actual xHCI translation unit with an explicit modeled RF-parent fixture.
 .PHONY: test-xhci-cal5-mcu
@@ -2449,6 +2556,36 @@ test-pmm: build/tests/pmm-host$(HOST_EXE)
 build/tests/pmm-host$(HOST_EXE): tools/test_pmm.c kernel/src/memory/pmm.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	mkdir -p build/tests
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
+test-core: test-pro112-cache
+.PHONY: test-pro112-cache
+test-pro112-cache: build/tests/pro112-cache$(HOST_EXE)
+	$< > build/tests/pro112-cache-refusal.log
+	python3 tools/test_pro112_cache.py
+build/tests/pro112-cache$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c kernel/diagnostics/haswell_cache_context.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_DISPLAY -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+test-core: test-pro112-firmware
+.PHONY: test-pro112-firmware
+test-pro112-firmware: build/tests/pro112-firmware$(HOST_EXE)
+	$< > build/tests/pro112-firmware.log
+	python3 tools/test_pro112_binding.py
+build/tests/pro112-firmware$(HOST_EXE): tools/test_haswell_firmware_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_firmware_core.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_DISPLAY -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
+test-core: test-pro112-shadow
+.PHONY: test-pro112-shadow
+test-pro112-shadow: build/tests/pro112-shadow$(HOST_EXE)
+	$<
+build/tests/pro112-shadow$(HOST_EXE): tools/test_pro112_shadow.c kernel/diagnostics/pro112_shadow.c kernel/src/display_present.c kernel/src/display_access.c kernel/src/drivers/pro112_surface.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/src/display_access.c kernel/src/drivers/pro112_surface.c -o $@
+test-core: test-pro112-reserve
+.PHONY: test-pro112-reserve
+test-pro112-reserve: build/tests/pro112-reserve$(HOST_EXE)
+	$<
+build/tests/pro112-reserve$(HOST_EXE): tools/test_pmm.c tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
 test-core: test-pmm
 
 .PHONY: test-initramfs test-vmm-user-range
@@ -2654,6 +2791,103 @@ test-pro81-profile: build/tests/pro81-profile$(HOST_EXE)
 build/tests/pro81-profile$(HOST_EXE): tools/test_pro81_desktop.c kernel/include/srvros/pro81_desktop.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< -o $@
+.PHONY: test-pro112-display
+test-core: test-pro112-display
+test-pro112-display: build/tests/pro112-display$(HOST_EXE)
+	$<
+build/tests/pro112-display$(HOST_EXE): tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+.PHONY: test-pro112-park
+test-pro112-park: build/tests/pro112-park$(HOST_EXE)
+	$<
+build/tests/pro112-park$(HOST_EXE): tools/test_pro112_park.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+PRO112_TRACE_FLAGS = $(if $(findstring pro112-interactive,$@),-DSRVROS_PRO112_INTERACTIVE -DSRVROS_PRO112_LIVE -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-apps,$@),-DSRVROS_PRO112_APPS -DSRVROS_PRO112_LIVE -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-forced,$@),-DSRVROS_PRO112_FORCED -DSRVROS_PRO112_LIVE -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-live,$@),-DSRVROS_PRO112_LIVE -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-present,$@),-DSRVROS_PRO112_PRESENT -DSRVROS_PRO112_BROKER -DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-immediate,$@),-DSRVROS_PRO112_IMMEDIATE) $(if $(findstring pro112-composite,$@),-DSRVROS_PRO112_IMMEDIATE -DSRVROS_PRO112_COMPOSITE)
+.PHONY: test-pro112-composite
+test-pro112-composite: build/tests/pro112-composite$(HOST_EXE) build/tests/pro112-composite-pin$(HOST_EXE)
+	build/tests/pro112-composite-pin$(HOST_EXE)
+	$<
+.PHONY: test-pro112-immediate
+.PHONY: test-pro112-startup
+test-pro112-immediate: build/tests/pro112-immediate$(HOST_EXE) build/tests/pro112-immediate-pin$(HOST_EXE)
+	build/tests/pro112-immediate-pin$(HOST_EXE)
+	$<
+test-pro112-startup: build/tests/pro112-startup$(HOST_EXE) build/tests/pro112-startup-pin$(HOST_EXE)
+	build/tests/pro112-startup-pin$(HOST_EXE)
+	$<
+build/tests/pro112-interactive$(HOST_EXE) build/tests/pro112-apps$(HOST_EXE) build/tests/pro112-live$(HOST_EXE) build/tests/pro112-present$(HOST_EXE) build/tests/pro112-composite$(HOST_EXE) build/tests/pro112-immediate$(HOST_EXE) build/tests/pro112-startup$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_startup.inc kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_PRO112_STARTUP $(PRO112_TRACE_FLAGS) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+build/tests/pro112-composite-pin$(HOST_EXE) build/tests/pro112-immediate-pin$(HOST_EXE) build/tests/pro112-startup-pin$(HOST_EXE): tools/test_pmm.c tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_startup.inc kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_PRO112_STARTUP $(PRO112_TRACE_FLAGS) -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< $(if $(findstring pro112-composite,$@),$(PRO112_SCENE_HOST)) -o $@
+.PHONY: test-pro112-motion
+test-pro112-motion: build/tests/pro112-motion$(HOST_EXE) build/tests/pro112-motion-pin$(HOST_EXE)
+	build/tests/pro112-motion-pin$(HOST_EXE)
+	$<
+build/tests/pro112-motion$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+build/tests/pro112-motion-pin$(HOST_EXE): tools/test_pmm.c tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h kernel/diagnostics/pro112_motion.h kernel/diagnostics/pro112_motion.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_flip.inc
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+.PHONY: test-pro112-dual
+test-pro112-dual: build/tests/pro112-dual$(HOST_EXE) build/tests/pro112-dual-pin$(HOST_EXE)
+	build/tests/pro112-dual-pin$(HOST_EXE)
+	$<
+build/tests/pro112-dual$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+build/tests/pro112-dual-pin$(HOST_EXE): tools/test_pmm.c tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+.PHONY: test-pro112-rehearse
+test-pro112-rehearse: build/tests/pro112-rehearse$(HOST_EXE) build/tests/pro112-pin$(HOST_EXE)
+	build/tests/pro112-pin$(HOST_EXE)
+	$<
+build/tests/pro112-rehearse$(HOST_EXE): tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+build/tests/pro112-pin$(HOST_EXE): tools/test_pmm.c tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_REHEARSE -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+.PHONY: test-pro112-pair
+test-pro112-pair: build/tests/pro112-pair$(HOST_EXE) build/tests/pro112-pair-pmm$(HOST_EXE)
+	build/tests/pro112-pair-pmm$(HOST_EXE)
+	$<
+build/tests/pro112-pair$(HOST_EXE): tools/test_pro112_flip.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc kernel/diagnostics/pro112_layout.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PAIR -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+build/tests/pro112-pair-pmm$(HOST_EXE): tools/test_pmm.c kernel/diagnostics/pro112_card.h tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc kernel/diagnostics/pro112_layout.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_PAIR -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+.PHONY: test-pro112-flip
+test-pro112-flip: build/tests/pro112-flip$(HOST_EXE) build/tests/pro112-card$(HOST_EXE)
+	build/tests/pro112-card$(HOST_EXE)
+	$<
+build/tests/pro112-flip$(HOST_EXE): tools/test_pro112_flip.inc kernel/diagnostics/pro112_flip.inc tools/test_pro112_park.inc tools/test_pro112_rehearse.inc kernel/diagnostics/pro112_rehearse.inc kernel/diagnostics/pro112_park.inc tools/test_pro112_display.c tools/test_pro112_wake.inc kernel/diagnostics/pro112_wake.inc kernel/diagnostics/pro112_wake_recipe.h kernel/diagnostics/haswell_wake_core.h kernel/diagnostics/pro112_route_profile.h kernel/diagnostics/pro112_route.inc kernel/diagnostics/pro112_opregion.inc kernel/src/drivers/intel_gt_firmware.c kernel/diagnostics/pro112_gt.inc kernel/src/drivers/intel_gt_preflight.c kernel/src/drivers/pro112_surface.c kernel/src/intel_boot_claim.c kernel/diagnostics/package_audit_core.c kernel/diagnostics/pro112_display.c kernel/diagnostics/pro112_ggtt.inc kernel/diagnostics/pro112_bind.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_PARK_ONCE -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_FLIP -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I shared/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter-out kernel/diagnostics/pro112_display.c,$(filter %.c,$^)) -o $@
+
+build/tests/pro112-card$(HOST_EXE): tools/test_pmm.c kernel/diagnostics/pro112_card.h tools/test_pro112_reserve.inc kernel/src/memory/pmm.c kernel/diagnostics/pro112_reserve.inc kernel/diagnostics/pro112_pattern.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/pro112_layout.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_FLIP -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -o $@
+.PHONY: test-pro112-surface
+test-core: test-pro112-surface
+test-pro112-surface: build/tests/pro112-surface$(HOST_EXE)
+	$<
+build/tests/pro112-surface$(HOST_EXE): tools/test_pro112_surface.c kernel/src/drivers/pro112_surface.c kernel/include/srvros/pro112_surface.h kernel/include/srvros/pci.h $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $(filter %.c,$^) -o $@
 
 .PHONY: test-pro81-private
 test-desktop: test-pro81-private
@@ -6335,10 +6569,10 @@ test-wifi-cal5-log:
 	PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -m unittest discover -s tools -p test_wifi_cal5_log.py
 
 # Firmware-only capture lives only in the dedicated diagnostic ELF.
-build/ap-probe/haswell-firmware-core.o: kernel/diagnostics/haswell_firmware_core.c $(ZIG) $(KERNEL_HEADERS)
+build/ap-probe/haswell-firmware-core.o: kernel/diagnostics/haswell_firmware_core.c $(ZIG) $(KERNEL_HEADERS) kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
-build/ap-probe/haswell-firmware-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc $(ZIG) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/ap-probe/haswell-firmware-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc $(ZIG) $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -6351,10 +6585,10 @@ test-haswell-firmware: build/tests/hsw-firmware-core$(HOST_EXE) build/tests/hsw-
 	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_read_audit.py
 	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_read_lifetime_audit.py
 	$(PYTHON) -m unittest discover -s tools -p test_haswell_vtd_admission_audit.py
-build/tests/hsw-firmware-core$(HOST_EXE): tools/test_haswell_firmware.c kernel/diagnostics/haswell_firmware_core.c kernel/include/srvros/haswell_firmware.h
+build/tests/hsw-firmware-core$(HOST_EXE): tools/test_haswell_firmware.c kernel/diagnostics/haswell_firmware_core.c kernel/include/srvros/haswell_firmware.h kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_firmware_core.c -o $@
-build/tests/hsw-firmware-adapter$(HOST_EXE): tools/test_haswell_firmware_adapter.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/src/x86_cache.c kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_firmware_adapter.c kernel/include/srvros/haswell_firmware.h $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/hsw-firmware-adapter$(HOST_EXE): tools/test_haswell_firmware_adapter.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/src/x86_cache.c kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_firmware_adapter.c kernel/include/srvros/haswell_firmware.h $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/src/x86_cache.c kernel/diagnostics/haswell_alias_core.c -o $@
 
@@ -6618,7 +6852,7 @@ test-haswell-cache-context: build/tests/hsw-cache-walk$(HOST_EXE) build/tests/hs
 build/tests/hsw-cache-walk$(HOST_EXE): tools/test_haswell_cache_walk.c kernel/diagnostics/haswell_cache_walk.c kernel/include/srvros/haswell_cache_context.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_cache_walk.c -o $@
-build/tests/hsw-cache-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/hsw-cache-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -o $@
 
@@ -6656,7 +6890,7 @@ test-haswell-alias-context: build/tests/hsw-alias-core$(HOST_EXE) build/tests/hs
 build/tests/hsw-alias-core$(HOST_EXE): tools/test_haswell_alias_core.c kernel/diagnostics/haswell_alias_core.c $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include $< kernel/diagnostics/haswell_alias_core.c -o $@
-build/tests/hsw-alias-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/hsw-alias-adapter$(HOST_EXE): tools/test_haswell_cache_adapter.c kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_cache_context.inc kernel/diagnostics/haswell_alias_adapter.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_HCC_HOST_TEST -DSRVROS_HAC_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_adapter.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_cache_walk.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -o $@
 
@@ -6695,6 +6929,16 @@ test-haswell-alias-context: test-haswell-ecam-proposal
 test-haswell-ecam-proposal: test-haswell-alias-layout
 	$(PYTHON) -m unittest discover -s tools -p test_haswell_ecam_proposal.py
 
+test-core: test-pro112-ecam
+.PHONY: test-pro112-ecam
+test-pro112-ecam: build/tests/pro112-boot_gate$(HOST_EXE) build/tests/pro112-pci$(HOST_EXE) build/tests/pro112-profile$(HOST_EXE)
+	build/tests/pro112-boot_gate$(HOST_EXE)
+	build/tests/pro112-pci$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_ecam.py
+build/tests/pro112-boot_gate$(HOST_EXE) build/tests/pro112-pci$(HOST_EXE) build/tests/pro112-profile$(HOST_EXE): build/tests/pro112-%$(HOST_EXE): tools/test_ecam_%.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/arch/x86_64/pci.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
+
 .PHONY: test-ecam-boot
 test-core: test-ecam-boot
 test-ecam-boot: build/tests/ecam-boot$(HOST_EXE) build/tests/ecam-boot-gate$(HOST_EXE) build/tests/ecam-profile$(HOST_EXE) build/tests/ecam-pci$(HOST_EXE)
@@ -6702,16 +6946,16 @@ test-ecam-boot: build/tests/ecam-boot$(HOST_EXE) build/tests/ecam-boot-gate$(HOS
 	build/tests/ecam-boot-gate$(HOST_EXE)
 	build/tests/ecam-pci$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_hardware_haswell_ecam.py
-build/tests/ecam-profile$(HOST_EXE): tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/ecam-profile$(HOST_EXE): tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
 build/tests/ecam-boot$(HOST_EXE): tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< -Wl,--gc-sections -o $@
-build/tests/ecam-pci$(HOST_EXE): tools/test_ecam_pci.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/arch/x86_64/pci.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/ecam-pci$(HOST_EXE): tools/test_ecam_pci.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/arch/x86_64/pci.c kernel/diagnostics/haswell_ecam_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
-build/tests/ecam-boot-gate$(HOST_EXE): tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/ecam-boot-gate$(HOST_EXE): tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
 
@@ -6828,10 +7072,10 @@ build/ap-probe/window-report.o: kernel/diagnostics/air61_window_report.c $(KERNE
 test-core: test-air61-window-profile
 test-air61-window-profile: build/tests/air61-window-profile$(HOST_EXE) build/tests/air61-window-combined$(HOST_EXE)
 	$(PYTHON) -m unittest discover -s tools -p test_hardware_air61_window.py
-build/tests/air61-window-profile$(HOST_EXE): tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/air61_window.inc kernel/src/memory/vmm.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/air61-window-profile$(HOST_EXE): tools/test_air61_window_profile.c tools/test_air61_window.c kernel/src/memory/air61_window.inc kernel/src/memory/vmm.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
-build/tests/air61-window-combined$(HOST_EXE): tools/test_air61_window_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_ecam_report.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+build/tests/air61-window-combined$(HOST_EXE): tools/test_air61_window_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_ecam_boot.c kernel/src/memory/air61_window.inc kernel/diagnostics/haswell_ecam_report.c kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready kernel/diagnostics/haswell_observer_profile.h
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_ECAM_GATE_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include -I $(LIMINE_PROTOCOL_DIR)/include $< kernel/diagnostics/air61_window_gate.c kernel/diagnostics/air61_window_report.c kernel/diagnostics/haswell_alias_core.c kernel/diagnostics/haswell_firmware_core.c kernel/src/x86_cache.c -Wl,--gc-sections -o $@
 
@@ -7063,6 +7307,216 @@ build/air61-register-sample/gate%.o: kernel/diagnostics/air61_read_gate_instance
 build/tests/air61-sample-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_AIR61_REGISTER_SAMPLE -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+
+
+# Isolated Pro11,2 DRHD0 reader. No ordinary image selects these objects.
+PRO112_SERIES_FLAGS := -DSRVROS_PRO112_SERIES -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_ECAM -DSRVROS_PRO112_ALIAS
+PRO112_SAMPLE_FLAGS := $(PRO112_SERIES_FLAGS) -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE
+PRO112_SERIES_NAMES := main.o workspace_log.o vmm.o bridge.o report.o envelope.o gate0.o gate1.o
+PRO112_SAMPLE_OBJ := $(addprefix build/pro112-sample/,$(PRO112_SERIES_NAMES))
+PRO112_DRY_OBJ := $(addprefix build/pro112-series/,$(PRO112_SERIES_NAMES))
+$(PRO112_SAMPLE_OBJ): private SERIES_FLAGS := $(PRO112_SAMPLE_FLAGS)
+$(PRO112_DRY_OBJ): private SERIES_FLAGS := $(PRO112_SERIES_FLAGS)
+build/pro112-sample/main.o build/pro112-series/main.o: kernel/src/main.c
+build/pro112-sample/workspace_log.o build/pro112-series/workspace_log.o: kernel/src/workspace_log.c
+build/pro112-sample/vmm.o build/pro112-series/vmm.o: kernel/src/memory/vmm.c kernel/src/memory/ecam_boot.inc kernel/src/memory/air61_read_window.inc
+build/pro112-sample/vmm.o build/pro112-series/vmm.o: CFLAGS += -DSRVROS_AIR61_READ_WINDOW
+build/pro112-sample/bridge.o build/pro112-series/bridge.o: kernel/diagnostics/air61_read_gate.c
+build/pro112-sample/report.o build/pro112-series/report.o: kernel/diagnostics/air61_read_report.c
+build/pro112-sample/envelope.o build/pro112-series/envelope.o: kernel/diagnostics/air61_read_envelope.c
+build/pro112-sample/gate0.o build/pro112-series/gate0.o build/pro112-sample/gate1.o build/pro112-series/gate1.o: kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h
+build/pro112-sample/gate0.o build/pro112-series/gate0.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=0
+build/pro112-sample/gate1.o build/pro112-series/gate1.o: CFLAGS += -DAIR61_READ_GATE_INSTANCE=1
+$(PRO112_SAMPLE_OBJ) $(PRO112_DRY_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(SERIES_FLAGS) -DSRVROS_ECAM_BOOT -c $(firstword $(filter %.c,$^)) -o $@
+-include $(PRO112_SAMPLE_OBJ:.o=.d) $(PRO112_DRY_OBJ:.o=.d)
+build/pro112-sample/srvros.elf: $(PRO112_SAMPLE_OBJ)
+# Private RAM-only binding trial. Reuse the no-read series and input guard.
+PRO112_BIND_OBJ := build/pro112-bind/display.o build/pro112-bind/pmm.o
+build/pro112-bind/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-bind/pmm.o: kernel/src/memory/pmm.c
+$(PRO112_BIND_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -DSRVROS_PRO112_DISPLAY -DSRVROS_PRO112_BIND -c $(filter %.c,$^) -o $@
+-include $(PRO112_BIND_OBJ:.o=.d)
+PRO112_GT_OBJ := build/pro112-gt/display.o build/pro112-gt/main.o
+build/pro112-gt/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-gt/main.o: kernel/src/main.c
+$(PRO112_GT_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SERIES_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -c $(filter %.c,$^) -o $@
+-include $(PRO112_GT_OBJ:.o=.d)
+PRO112_OP_OBJ := build/pro112-opregion/display.o build/pro112-opregion/fw-adapter.o
+build/pro112-opregion/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-opregion/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+build/pro112-route/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-route/display.o: private CFLAGS += -DSRVROS_PRO112_ROUTE
+$(PRO112_OP_OBJ) build/pro112-route/display.o: $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SERIES_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -c $(filter %.c,$^) -o $@
+-include $(PRO112_OP_OBJ:.o=.d) build/pro112-route/display.d
+PRO112_OP_BASE := build/pro112-gt/main.o $(filter-out %/main.o,$(PRO112_DRY_OBJ)) build/pro112-bind/pmm.o $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-alias/fw-adapter.o build/pro112-display/fw-adapter.o build/pro112-display/display.o build/pro112-display/pmm.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+PRO112_WAKE_OBJ := build/pro112-wake/display.o build/pro112-wake/main.o build/pro112-wake/fw-adapter.o
+build/pro112-wake/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-wake/main.o: kernel/src/main.c
+build/pro112-wake/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_WAKE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SERIES_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -c $(filter %.c,$^) -o $@
+-include $(PRO112_WAKE_OBJ:.o=.d)
+build/pro112-wake/srvros.elf: $(PRO112_WAKE_OBJ) $(filter-out build/pro112-gt/main.o,$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_PARK_OBJ := build/pro112-park/display.o build/pro112-park/main.o build/pro112-park/fw-adapter.o
+build/pro112-park/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-park/main.o: kernel/src/main.c
+build/pro112-park/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_PARK_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SERIES_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_PARK_OBJ:.o=.d)
+build/pro112-park/srvros.elf: $(PRO112_PARK_OBJ) $(filter-out build/pro112-gt/main.o,$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_STARTUP_OBJ := build/pro112-startup/pmm.o build/pro112-startup/display.o build/pro112-startup/main.o build/pro112-startup/fw-adapter.o
+PRO112_COMPOSITE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-composite/%)
+PRO112_SCENE := kernel/diagnostics/pro112_composite.c userspace/deskd/scene.c $(DESKD_NOTICE_SRC) userspace/deskd/menus.c userspace/widgets/render/desk_render.c userspace/widgets/render/desk_font.c
+PRO112_SCENE_HOST = -DC112_HOST -Dsnprintf=c112_no_format -I $(DESK_WIDGETS_INCLUDE) -idirafter userspace/lib/include $(PRO112_SCENE) $(HOST_DESK_WIDGETS_A)
+build/tests/pro112-composite-pin$(HOST_EXE): $(PRO112_SCENE) kernel/diagnostics/pro112_composite.h $(HOST_DESK_WIDGETS_A) $(DESK_WIDGETS_HEADERS) userspace/deskd/scene.h
+PRO112_SCENE_OBJ := $(patsubst %.c,build/pro112-composite/render/%.o,$(PRO112_SCENE) $(DESK_WIDGETS_SRC) userspace/lib/src/posix_string.c)
+build/pro112-composite/render/%.o: %.c $(ZIG)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -I $(DESK_WIDGETS_INCLUDE) -I userspace/lib/include -Dsnprintf=c112_no_format -Dmemcmp=c112_memcmp -fstack-usage -c $< -o $@
+-include $(PRO112_SCENE_OBJ:.o=.d) $(PRO112_COMPOSITE_OBJ:.o=.d)
+build/pro112-interactive/xhci.o: kernel/src/drivers/xhci.c
+build/pro112-interactive/mouse.o: kernel/src/drivers/mouse_input.c
+PRO112_INTERACTIVE_OBJ := build/pro112-interactive/xhci.o build/pro112-interactive/mouse.o $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-interactive/%)
+PRO112_APPS_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-apps/%)
+PRO112_FORCED_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-forced/%)
+PRO112_LIVE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-live/%)
+PRO112_PRESENT_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-present/%)
+PRO112_IMMEDIATE_OBJ := $(PRO112_STARTUP_OBJ:build/pro112-startup/%=build/pro112-immediate/%)
+build/pro112-interactive/display.o build/pro112-apps/display.o build/pro112-forced/display.o build/pro112-live/display.o build/pro112-present/display.o build/pro112-composite/display.o build/pro112-immediate/display.o build/pro112-startup/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-interactive/pmm.o build/pro112-apps/pmm.o build/pro112-forced/pmm.o build/pro112-live/pmm.o build/pro112-present/pmm.o build/pro112-composite/pmm.o build/pro112-immediate/pmm.o build/pro112-startup/pmm.o: kernel/src/memory/pmm.c
+build/pro112-interactive/main.o: kernel/diagnostics/pro112_panel.inc
+build/pro112-interactive/main.o build/pro112-apps/main.o build/pro112-forced/main.o build/pro112-live/main.o build/pro112-present/main.o build/pro112-composite/main.o build/pro112-immediate/main.o build/pro112-startup/main.o: kernel/src/main.c
+build/pro112-interactive/fw-adapter.o build/pro112-apps/fw-adapter.o build/pro112-forced/fw-adapter.o build/pro112-live/fw-adapter.o build/pro112-present/fw-adapter.o build/pro112-composite/fw-adapter.o build/pro112-immediate/fw-adapter.o build/pro112-startup/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_INTERACTIVE_OBJ) $(PRO112_APPS_OBJ) $(PRO112_FORCED_OBJ) $(PRO112_LIVE_OBJ) $(PRO112_PRESENT_OBJ) $(PRO112_COMPOSITE_OBJ) $(PRO112_IMMEDIATE_OBJ) $(PRO112_STARTUP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_PRO112_STARTUP $(PRO112_TRACE_FLAGS) -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_STARTUP_OBJ:.o=.d) $(PRO112_IMMEDIATE_OBJ:.o=.d) $(PRO112_PRESENT_OBJ:.o=.d) $(PRO112_LIVE_OBJ:.o=.d) $(PRO112_FORCED_OBJ:.o=.d) $(PRO112_APPS_OBJ:.o=.d) $(PRO112_INTERACTIVE_OBJ:.o=.d)
+build/pro112-composite/srvros.elf: $(PRO112_COMPOSITE_OBJ) $(PRO112_SCENE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+$(PRO112_INTERACTIVE_OBJ): private CFLAGS += -DSRVROS_PRO112_POINTER
+.PHONY: pro112-home
+pro112-home: build/pro112-interactive/srvros.elf $(INITRAMFS) $(LIMINE_DIR)/BOOTX64.EFI
+
+build/pro112-interactive/srvros.elf: $(PRO112_INTERACTIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/kernel/src/drivers/xhci.c.o build/kernel/src/drivers/mouse_input.c.o build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-apps/srvros.elf: $(PRO112_APPS_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-forced/srvros.elf: $(PRO112_FORCED_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all --wrap=display_present_frame --wrap=console_release_framebuffer_mute_owner $(filter %.o,$^) -o $@
+build/pro112-live/srvros.elf: $(PRO112_LIVE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-present/srvros.elf: $(PRO112_PRESENT_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-immediate/srvros.elf: $(PRO112_IMMEDIATE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+build/pro112-startup/srvros.elf: $(PRO112_STARTUP_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_MOTION_OBJ := build/pro112-motion/pmm.o build/pro112-motion/display.o build/pro112-motion/main.o build/pro112-motion/fw-adapter.o
+build/pro112-motion/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-motion/pmm.o: kernel/src/memory/pmm.c
+build/pro112-motion/main.o: kernel/src/main.c
+build/pro112-motion/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_MOTION_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_PRO112_FLIP -DSRVROS_PRO112_MOTION -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_MOTION_OBJ:.o=.d)
+build/pro112-motion/srvros.elf: $(PRO112_MOTION_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_DUAL_OBJ := build/pro112-dual/pmm.o build/pro112-dual/display.o build/pro112-dual/main.o build/pro112-dual/fw-adapter.o
+build/pro112-dual/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-dual/pmm.o: kernel/src/memory/pmm.c
+build/pro112-dual/main.o: kernel/src/main.c
+build/pro112-dual/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_DUAL_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_DUAL -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_DUAL_OBJ:.o=.d)
+build/pro112-dual/srvros.elf: $(PRO112_DUAL_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_REHEARSE_OBJ := build/pro112-rehearse/pmm.o build/pro112-rehearse/display.o build/pro112-rehearse/main.o build/pro112-rehearse/fw-adapter.o
+build/pro112-rehearse/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-rehearse/pmm.o: kernel/src/memory/pmm.c
+build/pro112-rehearse/main.o: kernel/src/main.c
+build/pro112-rehearse/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_REHEARSE_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_REHEARSE_OBJ:.o=.d)
+build/pro112-rehearse/srvros.elf: $(PRO112_REHEARSE_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_PAIR_OBJ := build/pro112-pair/pmm.o build/pro112-pair/display.o build/pro112-pair/main.o build/pro112-pair/fw-adapter.o
+build/pro112-pair/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-pair/pmm.o: kernel/src/memory/pmm.c
+build/pro112-pair/main.o: kernel/src/main.c
+build/pro112-pair/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_PAIR_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_PAIR -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -c $(filter %.c,$^) -o $@
+-include $(PRO112_PAIR_OBJ:.o=.d)
+build/pro112-pair/srvros.elf: $(PRO112_PAIR_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_FLIP_OBJ := build/pro112-flip/pmm.o build/pro112-flip/display.o build/pro112-flip/main.o build/pro112-flip/fw-adapter.o
+build/pro112-flip/display.o: kernel/diagnostics/pro112_display.c
+build/pro112-flip/pmm.o: kernel/src/memory/pmm.c
+build/pro112-flip/main.o: kernel/src/main.c
+build/pro112-flip/fw-adapter.o: kernel/diagnostics/haswell_firmware_adapter.c
+$(PRO112_FLIP_OBJ): $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(PRO112_SAMPLE_FLAGS) -DSRVROS_PRO112_REHEARSE -DSRVROS_PRO112_FLIP -DSRVROS_ECAM_BOOT -DSRVROS_PRO112_CACHE -DSRVROS_PRO112_BIND -DSRVROS_PRO112_GT -DSRVROS_PRO112_OPREGION -DSRVROS_PRO112_ROUTE -DSRVROS_PRO112_WAKE -DSRVROS_PRO112_PARK_ONCE -c $(filter %.c,$^) -o $@
+-include $(PRO112_FLIP_OBJ:.o=.d)
+build/pro112-flip/srvros.elf: $(PRO112_FLIP_OBJ) $(filter-out %/main.o,$(PRO112_SAMPLE_OBJ)) $(filter-out build/pro112-gt/main.o build/pro112-bind/pmm.o $(PRO112_DRY_OBJ),$(PRO112_OP_BASE))
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro112-route/srvros.elf: build/pro112-route/display.o build/pro112-opregion/fw-adapter.o $(PRO112_OP_BASE)
+build/pro112-opregion/srvros.elf: $(PRO112_OP_OBJ) $(PRO112_OP_BASE)
+build/pro112-opregion/srvros.elf build/pro112-route/srvros.elf:
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro112-gt/srvros.elf: $(PRO112_GT_OBJ) $(filter-out %/main.o,$(PRO112_DRY_OBJ)) build/pro112-bind/pmm.o $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o build/pro112-display/display.o build/pro112-display/pmm.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro112-bind/srvros.elf: $(PRO112_DRY_OBJ) $(PRO112_BIND_OBJ) $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o build/pro112-display/display.o build/pro112-display/pmm.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+build/pro112-series/srvros.elf: $(PRO112_DRY_OBJ)
+build/pro112-sample/srvros.elf build/pro112-series/srvros.elf: $(filter-out %/main.o %/workspace_log.o %/vmm.o build/pro112-display/fw-adapter.o,$(PRO112_ALIAS_OBJ) $(PRO112_ECAM_OBJ) $(PRO112_OBJ)) $(PRO112_ECAM_BASE) kernel/linker.ld
+	$(LD) $(LDFLAGS) --wrap=uacpi_notify_all $(filter %.o,$^) -o $@
+
+PRO112_SAMPLE_HOST_FLAGS = $(PRO112_SAMPLE_FLAGS) -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Ishared/include -Ikernel/include -I$(LIMINE_PROTOCOL_DIR)/include
+build/tests/pro112-sample-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(PRO112_SAMPLE_HOST_FLAGS) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-sample$(HOST_EXE): tools/test_air61_register_sample.c tools/test_air61_sample_priming.inc tools/test_air61_read_combined.c tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-sample-gate0.o build/tests/pro112-sample-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) $(PRO112_SAMPLE_HOST_FLAGS) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+build/tests/pro112-series-gate%.o: tools/test_air61_read_gate.c kernel/diagnostics/air61_read_gate_instance.c kernel/diagnostics/haswell_ecam_boot.c kernel/diagnostics/haswell_observer_profile.h $(KERNEL_HEADERS) $(LIMINE_PROTOCOL_DIR)/.ready
+	@mkdir -p $(@D)
+	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DAIR61_READ_GATE_PASS=$* -c $< -o $@
+build/tests/pro112-series$(HOST_EXE): tools/test_air61_read_combined.c tools/test_air61_sample_priming.inc tools/test_ecam_profile.c tools/test_ecam_boot_gate.c tools/test_ecam_boot.c kernel/src/memory/vmm.c kernel/src/memory/air61_read_window.inc $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c kernel/diagnostics/haswell_ecam_report.c build/tests/pro112-series-gate0.o build/tests/pro112-series-gate1.o $(AIR61_READ_TEST_UNITS) $(KERNEL_HEADERS)
+	$(HOST_CC) $(filter-out -DSRVROS_PRO112_SAMPLE -DSRVROS_AIR61_REGISTER_SAMPLE,$(PRO112_SAMPLE_HOST_FLAGS)) -DSRVROS_ECAM_GATE_HOST_TEST $< $(filter %.o,$^) $(AIR61_READ_BRIDGE_UNITS) kernel/diagnostics/air61_read_envelope.c $(AIR61_READ_TEST_UNITS) -Wl,--gc-sections -o $@
+.PHONY: test-pro112-sample
+test-core: test-pro112-sample
+test-pro112-sample: build/tests/pro112-sample$(HOST_EXE) build/tests/pro112-series$(HOST_EXE)
+	$(PYTHON) -m unittest discover -s tools -p test_pro112_sample.py
 
 .PHONY: test-haswell-vtd-capabilities
 test-core: test-haswell-vtd-capabilities
@@ -11164,6 +11618,34 @@ AIR_PROFILE_TEST_SRC := tools/test_air_bcm4360_profiles.c kernel/src/fs/exfat.c 
 build/tests/air72-wifi-profiles$(HOST_EXE): $(AIR_PROFILE_TEST_SRC) tools/exfat_host_driver.c kernel/diagnostics/bcm4360_profiles.inc kernel/diagnostics/bcm4360_sta.h $(FS_HEADERS) $(KERNEL_HEADERS)
 	@mkdir -p $(@D)
 	$(HOST_CC) -DSRVROS_EXFAT_HOST_TEST -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I shared/include -I kernel/include $(AIR_PROFILE_TEST_SRC) -Wl,--gc-sections -o $@
+build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
+.PHONY: test-pro112-interactive
+test-pro112-interactive: build/tests/pro112-interactive$(HOST_EXE) test-pro112-apps
+	$<
+.PHONY: test-pro112-apps
+test-pro112-apps: build/tests/pro112-apps$(HOST_EXE) test-pro112-live build/tests/pro112-delta$(HOST_EXE)
+	$<
+	build/tests/pro112-delta$(HOST_EXE)
+build/tests/pro112-delta$(HOST_EXE): tools/test_pro112_delta.c kernel/diagnostics/pro112_delta.h kernel/diagnostics/pro112_broker_tiles.h kernel/diagnostics/pro112_live_copy.inc kernel/diagnostics/pro112_limits.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
+build/tests/pro112-interactive$(HOST_EXE) build/tests/pro112-apps$(HOST_EXE) build/tests/pro112-live$(HOST_EXE): kernel/diagnostics/pro112_limits.h tools/test_pro112_flip.inc kernel/diagnostics/pro112_live.inc kernel/diagnostics/pro112_live.h
+.PHONY: test-pro112-live
+test-pro112-live: build/tests/pro112-live$(HOST_EXE) test-pro112-present
+	$<
+
+.PHONY: test-pro112-present
+test-pro112-present: build/tests/pro112-present$(HOST_EXE) test-pro112-broker test-pro112-immediate test-pro112-composite
+	$<
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror tools/test_pro112_queue.c -o build/tests/pro112-queue$(HOST_EXE)
+	build/tests/pro112-queue$(HOST_EXE)
+
+.PHONY: test-pro112-daily
+test-pro112-daily: build/tests/pro112-daily$(HOST_EXE)
+	$<
+build/tests/pro112-daily$(HOST_EXE): tools/test_pro112_daily.c kernel/diagnostics/pro112_pointer.inc kernel/diagnostics/pro112_pointer.h
+	@mkdir -p $(@D)
+	$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $< -o $@
 
 # Pro12,1 isolated four-CPU VM. Never linked into a hardware stage.
 build/pro121-park/probe.o: kernel/diagnostics/pro121_park_vm.c kernel/diagnostics/ap_probe.c $(ZIG) $(LIMINE_PROTOCOL_DIR)/.ready $(KERNEL_HEADERS)

@@ -60,6 +60,19 @@ int main(void) {
     assert(display_profile_scale(1920, 1200) == 1);
     assert(display_profile_scale(2880, 1599) == 1);
 
+    assert(!display_profile_is_pro112_board());
+    size_t pro112 = write_table("Apple Inc.", "MacBookPro11,2");
+    static const char board112[] = {2, 6, 0, 0, 1, 2};
+    static const char fields112[] = "Apple Inc.\0Mac-3CBD00234E554E41\0";
+    memcpy(firmware + TABLE + pro112, board112, sizeof board112);
+    memcpy(firmware + TABLE + pro112 + sizeof board112, fields112, sizeof fields112);
+    entry32(pro112 + sizeof board112 + sizeof fields112);
+    display_profile_init(&smbios, &map, hhdm);
+    assert(display_profile_is_pro112_board() && !display_profile_is_pro81_board());
+    firmware[TABLE + pro112 + sizeof board112 + sizeof fields112 - 3] ^= 1;
+    display_profile_init(&smbios, &map, hhdm);
+    assert(!display_profile_is_pro112_board() && display_profile_scale(2880, 1800) == 2);
+
     /* The physical Pro keeps the SMBIOS entry and table in ACPI NVS. */
     region.type = LIMINE_MEMMAP_ACPI_NVS;
     display_profile_init(&smbios, &map, hhdm);

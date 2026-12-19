@@ -149,7 +149,11 @@ static void test_pinned_staging(struct limine_framebuffer *fb) {
     assert(!display_present_prepare_owned(fb,&fixed_backend,&foreign));
     assert(!display_present_prepare_owned(fb,&virtio_backend,&token));
     assert(!display_present_prepare(fb,&fixed_backend));
-    assert(display_present_prepare_owned(fb,&fixed_backend,&token));
+    struct display_present_backend retina=fixed_backend;
+    retina.pro112_desktop=true;
+    assert(!display_present_pro112_desktop());
+    assert(display_present_prepare_owned(fb,&retina,&token));
+    assert(display_present_pro112_desktop());
     assert(display_present_available() && !display_present_handoff_idle());
     assert(!display_present_can_write(7) && display_present_can_mute(7));
     assert(!display_present_idle_dim(7,true));
@@ -171,12 +175,14 @@ static void test_pinned_staging(struct limine_framebuffer *fb) {
     assert(display_present_end(7) && !display_present_owned_staging(7));
     assert(!display_present_unprepare_owned(&foreign));
     assert(display_present_unprepare_owned(&token));
+    assert(!display_present_pro112_desktop());
     assert(!display_access_allowed() && display_access_release(&token,true));
 
     struct display_access_token next;
     assert(display_access_acquire(42,&next) && display_access_pin(&next));
     assert(!display_present_prepare_owned(fb,&fixed_backend,&token));
     assert(display_present_prepare_owned(fb,&fixed_backend,&next));
+    assert(!display_present_pro112_desktop());
     assert(display_present_begin(7));
     private = display_present_owned_staging(7);
     assert(private);

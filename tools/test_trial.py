@@ -276,6 +276,12 @@ class TrialTest(unittest.TestCase):
         (self.logs.parent / trace.GRUB).write_bytes(trace.seed(RELEASE)[trace.GRUB])
         self.assertFalse(self.report()[2])
 
+    def test_pro112_panel_receipt(self):
+        marker = "pro112-panel: ready=1"
+        for line, expected in ((marker + " initial=505", True), (marker + "0", False),
+                               ("pro112-panel: ready=0", False), ("echo " + marker, False)):
+            self.assertEqual(trial.observed_receipts([marker], {"exit.log": line.encode()})[marker], expected)
+
     def test_versioned_receipt(self):
         marker = "intel-display-observe: v=1"
         for line, expected in (("intel-display-observe: v=1 status=observed", True),
