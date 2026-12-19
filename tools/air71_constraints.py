@@ -60,8 +60,23 @@ def pair(ports, ends):
                              and a["active"] is not False))
 
 
-def constraints_result(data, latency, require_wm=False):
-    tags = ("air71-pcie:", "air71-pipe:", "air71-panel-power:", "air71-wm:", "ap-latency:")
+def well_snapshot(rows, n):
+    vga, audio, *ddi = numbers(
+        rf"air71-well: n={n} vga=(\d+) audio=(\d+) ddi=(\d+),(\d+),(\d+),(\d+),(\d+) writes=0", rows[0])
+    match = re.fullmatch(rf"air71-well-irq: n={n} b=(\d+),(\d+),(\d+),(\d+) c=(\d+),(\d+),(\d+),(\d+)", rows[1])
+    if not match:
+        raise ValueError("Missing display well IRQ state")
+    raw = list(map(int, match.groups()))
+    if any(v > 0xffffffff or (v == 0xffffffff and i not in (1, 5)) for i, v in enumerate(raw)):
+        raise ValueError("Invalid display well IRQ state")
+    irq = {pipe: dict(zip(("isr", "imr", "iir", "ier"), raw[i:i+4])) for pipe, i in (("B", 0), ("C", 4))}
+    return dict(vga=vga, audio=audio, ddi=ddi, irq=irq, vga_disabled=bool(vga >> 31),
+                audio_output_bits=audio & 0x444, enabled_ports=[p for p, v in zip("ABCDE", ddi) if v >> 31],
+                irq_quiet=all(raw[i:i+4] == [0, 0xffffffff, 0, 0] for i in (0, 4)), writes=0)
+
+
+def constraints_result(data, latency, require_wm=False, require_well=False):
+    tags = ("air71-pcie:", "air71-pipe:", "air71-panel-power:", "air71-wm:", "air71-well", "ap-latency:")
     def capture(name):
         return [s for s in data[name].decode(errors="replace").splitlines() if s.startswith(tags)]
     rows = capture("boot.log")
@@ -69,7 +84,9 @@ def constraints_result(data, latency, require_wm=False):
         raise ValueError("Conflicting Air7,1 constraint evidence")
     rows = [s for s in rows if not s.startswith("ap-latency:")]
     wm = require_wm or any(s.startswith("air71-wm:") for s in rows)
-    if len(rows) != (68 if wm else 66) or not latency or len(latency["points"]) != 4:
+    well = require_well or any(s.startswith("air71-well") for s in rows)
+    stride = 4 if well else 2 if wm else 1
+    if (well and not wm) or len(rows) != 64+2*stride or not latency or len(latency["points"]) != 4:
         raise ValueError("Incomplete Air7,1 constraint samples")
     points = []
     for i, sample in enumerate(latency["points"]):
@@ -84,9 +101,9 @@ def constraints_result(data, latency, require_wm=False):
         points.append(dict(after=sample["after"], us=sample["us"], frame=frame, frame_delta=delta,
                            ports=list(ports.values()), links=links))
     panel = []
-    for n, line in enumerate(rows[64::2 if wm else 1]):
+    for n, line in enumerate(rows[64::stride]):
         values = numbers(rf"air71-panel-power: n={n} us=(\d{{1,5}}) wells=" +
-                         r"(\d+),(\d+),(\d+),(\d+) lp=(\d+),(\d+),(\d+) psr=(\d+),(\d+) retired=3", line)
+                         r"(\d+),(\d+),(\d+),(\d+) lp=(\d+),(\d+),(\d+) psr=(\d+),(\d+) retired=" + ("6" if well else "3"), line)
         us, wells, lp, ctl, status = values[0], values[1:5], values[5:8], values[8], values[9]
         if us >= 50000 or (n and us < panel[0]["us"] + 20000) or not all(w & 1 << 30 for w in wells):
             raise ValueError("Invalid display power or sampling time")
@@ -96,12 +113,18 @@ def constraints_result(data, latency, require_wm=False):
                           psr_state=status >> 29))
         if wm:
             values = numbers(rf"air71-wm: n={n} wm0=(\d+),(\d+),(\d+) sprite=(\d+),(\d+),(\d+) misc=(\d+)",
-                             rows[65+2*n])
+                             rows[65+stride*n])
             panel[-1]["watermark_config"] = dict(
                 wm0=[dict(primary=v >> 16, sprite=(v >> 8) & 255, cursor=v & 255) for v in values[:3]],
                 lp_sprite=[v & 2047 for v in values[3:6]], misc=values[6],
                 partition_5_6=bool(values[6] & 1), raw=values,
                 well_requests=dict(zip(("bios", "driver", "kvmr", "debug"), panel[-1]["requests"])))
+        if well:
+            panel[-1]["dependencies"] = well_snapshot(rows[66+stride*n:68+stride*n], n)
     if wm and panel[0]["watermark_config"] != panel[1]["watermark_config"]:
         raise ValueError("Unstable Air7,1 watermark configuration")
-    return dict(boundaries=points, post_handback=panel, live_ltr="unknown", link_residency="unknown")
+    result = dict(boundaries=points, post_handback=panel, live_ltr="unknown", link_residency="unknown")
+    if well:
+        result["dependencies_stable"] = panel[0]["dependencies"] == panel[1]["dependencies"]
+        result["well_release_tested"] = False
+    return result

@@ -48,7 +48,7 @@ static bool package_graphics_bar(unsigned lo,unsigned hi,unsigned cmd,uint64_t *
 }
 static bool backing_range_reserved(uint64_t pa,unsigned size){return pa>=0xc0000000 && size==4096;}
 static bool intel_cache_probe_edp_uc_page(uint64_t pa,unsigned off,uint64_t base){
-    return mode!=8 && pa==base+off && (off==0x45000 || off==0x64000);
+    return mode!=8 && pa==base+off && (off==0x45000 || off==0x64000 || off==0x44000 || off==0x41000 || off==0x65000);
 }
 static bool intel_cache_probe_context(struct x86_cache_snapshot *s){s->cpu.physical_bits=39;return true;}
 static bool vmm_virt_to_phys(uint64_t va,uint64_t *p){assert(va==CAPTURE_VA && p);return mapped;}
@@ -56,10 +56,19 @@ static bool map_page(struct adapter *a,unsigned i,uint64_t pa){
     assert(a->gpu==&gpu && !i && !mapped);mapped=true;maps++;
     memset(mock_page,0,sizeof mock_page);
     if(mode==9)return false;
-    if(maps%3==2){
+    if(maps%6==2){
+        mock_page[0]=1u<<31;
         assert(pa==0xc0064000);
         mock_page[0x800/4]=mode==10?UINT32_MAX:0;
         mock_page[0x840/4]=0x20000000;
+    }else if(maps%6==3){
+        assert(pa==0xc0041000);mock_page[0]=mode==18?UINT32_MAX:1u<<31;
+    }else if(maps%6==4){
+        assert(pa==0xc0065000);mock_page[0xc0/4]=mode==19?UINT32_MAX:0;
+    }else if(maps%6==5){
+        assert(pa==0xc0044000);
+        mock_page[0x414/4]=mock_page[0x424/4]=UINT32_MAX;
+        if(mode==20)mock_page[0x428/4]=UINT32_MAX;
     }else{
         assert(pa==0xc0045000);
         for(unsigned n=0;n<4;n++)mock_page[256+n]=result.sample[1].well_after[n];
@@ -69,9 +78,9 @@ static bool map_page(struct adapter *a,unsigned i,uint64_t pa){
         mock_page[0x120/4]=12;
         mock_page[0x124/4]=13;
         mock_page[0x128/4]=14;
-        mock_page[0x260/4]=mode==17 && maps==3?0:1;
+        mock_page[0x260/4]=mode==17 && maps==6?0:1;
         if(mode==11)mock_page[256]=0;
-        mock_page[0x108/4]=mode==12 && maps==3?0:0x80000000;
+        mock_page[0x108/4]=mode==12 && maps==6?0:0x80000000;
     }
     return true;
 }
@@ -79,7 +88,7 @@ static bool vmm_kernel_mmio_page_matches(uint64_t root,uint64_t va,uint64_t pa,u
     assert(root==1 && va==CAPTURE_VA && pa && bits==39 && !write);return mode!=13;
 }
 static bool unmap_page(struct adapter *a,unsigned i){
-    assert(a && !i && mapped);if(mode==14)return false;
+    assert(a && !i && mapped);if(mode==14 || (mode==21 && maps==11))return false;
     mapped=false;return true;
 }
 static unsigned pci_device_count(void){return 26;}
@@ -98,14 +107,14 @@ int main(void){
     wake.mapped[10]=true;pipe_page[0x180/4]=air_boot.plane;
     result.mmio_base=0xc0000000;
     for(unsigned i=0;i<4;i++)result.sample[1].well_after[i]=i?0x40000000:0xc0000000;
-    for(mode=0;mode<=17;mode++){
+    for(mode=0;mode<=21;mode++){
         bool pass=true;mapped=false;maps=reports=0;
         uint32_t f,p;
         assert(air71_pipe_sample(&f,&p)==(mode!=1 && mode!=2));
         bool safe=air71_display_power(&pass);
-        assert(safe==(mode!=9 && mode!=14) && safe==!mapped);
+        assert(safe==(mode!=9 && mode!=14 && mode!=21) && safe==!mapped);
         assert(pass==(mode<3));
-        if(pass)assert(maps==6 && reports==4);
+        if(pass)assert(maps==12 && reports==8);
         if(mode>=3 && mode<=8 && mode!=6)assert(!maps);
     }
 }

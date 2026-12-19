@@ -132,13 +132,25 @@ class ConstraintTests(unittest.TestCase):
         self.assertEqual(cfg["wm0"][2]["primary"], 2)
         self.assertTrue(cfg["partition_5_6"] and cfg["well_requests"]["bios"])
         self.assertEqual(cfg["lp_sprite"], [12, 13, 14])
-        legacy = b"\n".join(s for s in log.splitlines() if not s.startswith(b"air71-wm:"))
+        deps = result["post_handback"][0]["dependencies"]
+        self.assertTrue(result["dependencies_stable"] and deps["irq_quiet"] and deps["vga_disabled"])
+        self.assertEqual(deps["enabled_ports"], ["A"])
+        busy = log.replace(b"n=1 b=0,4294967295,0,0", b"n=1 b=0,4294967295,1,0")
+        self.assertFalse(check(busy, busy)["dependencies_stable"])
+        self.assertFalse(check(busy, busy)["post_handback"][1]["dependencies"]["irq_quiet"])
+        prior = b"\n".join(s for s in log.splitlines() if not s.startswith(b"air71-well")).replace(b"retired=6", b"retired=3")
+        self.assertNotIn("dependencies", check(prior, prior)["post_handback"][0])
+        with self.assertRaises(ValueError):
+            constraints_result(dict.fromkeys(["boot.log", "exit.log"], prior), dict(points=points), True, True)
+        legacy = b"\n".join(s for s in prior.splitlines() if not s.startswith(b"air71-wm:"))
         self.assertNotIn("watermark_config", check(legacy, legacy)["post_handback"][0])
         with self.assertRaises(ValueError):
             constraints_result(dict.fromkeys(["boot.log", "exit.log"], legacy), dict(points=points), True)
         for old, new in [(b"wm: n=1", b"wm: n=0"), (b"wm: n=1 wm0=1180420", b"wm: n=1 wm0=0"),
                          (b"misc=1", b"misc=4294967295"), (b"after=24", b"after=8"), (b"bdf=512", b"bdf=768"),
-                         (b"buses=131584", b"buses=65792"), (b"retired=3", b"retired=2"),
+                         (b"buses=131584", b"buses=65792"), (b"retired=6", b"retired=2"),
+                         (b"writes=0", b"writes=1"), (b"4294967295", b"4294967296"),
+                         (b"b=0,", b"b=4294967295,"), (b"irq: n=1", b"irq: n=0"),
                          (b"cap=36846610", b"cap=4294967295"), (b"us=20002", b"us=19999")]:
             bad = log.replace(old, new)
             with self.assertRaises(ValueError):

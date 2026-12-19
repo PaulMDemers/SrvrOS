@@ -936,7 +936,8 @@ def collect(run_dir, archive):
                 from air71_constraints import constraints_result
                 require(run["profile"].startswith(boot.AIR_VCS1_BCS), "Wrong constraint profile")
                 report["air71_constraints"] = constraints_result(
-                    data, report["intel_display"].get("latency"), "air71-wm:" in run.get("expected_receipts", []))
+                    data, report["intel_display"].get("latency"), "air71-wm:" in run.get("expected_receipts", []),
+                    "air71-well:" in run.get("expected_receipts", []))
         except ValueError as exc:
             report["intel_display"] = {"observation_complete": False, "error": str(exc)}
     if run["model"] == "MacBookAir7,1" and kind:

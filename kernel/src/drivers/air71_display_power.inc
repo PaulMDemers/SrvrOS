@@ -11,8 +11,8 @@ bool air71_pipe_sample(uint32_t *frame,uint32_t *plane) {
 }
 
 /* After verified AP, GPU, PCH and timer retirement. The EFI panel is
- * still running. No AUX access, IRQ status, PSR counter or forcewake.
- * Only the two already cache-qualified Broadwell display pages. */
+ * still running. Read-only UC aliases, one at a time. No AUX access,
+ * interrupt acknowledgement, PSR counter or forcewake. */
 static bool panel_owner(const struct adapter *a) {
     extern bool intel_early_clients_ready(void);
     struct package_pci_snapshot s;
@@ -31,13 +31,23 @@ static bool panel_owner(const struct adapter *a) {
                                 s.command,&base) && base==0xc0000000 && base==result.mmio_base;
 }
 
-static bool panel_page(struct adapter *a,bool psr,uint32_t *out,bool *clean) {
-    /* HSW_SRD_CTL, HSW_SRD_STATUS or PWR_WELL_CTL1..4, WM1..3_LP,
-     * WM0 A/B/C, WM1S..3S and WM_MISC. No latency mailbox.
-     * Linux i915 intel_psr_regs.h and i9xx_wm_regs.h. */
-    static const unsigned offsets[]={0x400,0x404,0x408,0x40c,0x108,0x10c,0x110,
-                                     0x100,0x104,0x200,0x120,0x124,0x128,0x260};
-    unsigned page=psr?0x64000:0x45000;
+/* The display well covers VGA, the other DDI buffers, audio and B/C
+ * interrupt logic. IMR may legitimately contain all ones. Read IIR
+ * without acknowledging it. Never infer authority to switch off. */
+enum panel_group { PANEL_POWER, PANEL_EDP, PANEL_VGA, PANEL_AUDIO, PANEL_IRQ };
+static const struct {
+    unsigned page,count,offset[14];
+} panel_words[]={
+    [PANEL_POWER]={0x45000,14,{0x400,0x404,0x408,0x40c,0x108,0x10c,0x110,
+                               0x100,0x104,0x200,0x120,0x124,0x128,0x260}},
+    [PANEL_EDP]={0x64000,7,{0x800,0x840,0,0x100,0x200,0x300,0x400}},
+    [PANEL_VGA]={0x41000,1,{0}},
+    [PANEL_AUDIO]={0x65000,1,{0xc0}},
+    [PANEL_IRQ]={0x44000,8,{0x410,0x414,0x418,0x41c,0x420,0x424,0x428,0x42c}},
+};
+
+static bool panel_page(struct adapter *a,enum panel_group group,uint32_t *out,bool *clean) {
+    unsigned page=panel_words[group].page;
     uint64_t pa=result.mmio_base+page,old;
     struct x86_cache_snapshot cache;
     if(!panel_owner(a) || !backing_range_reserved(pa,4096) ||
@@ -49,11 +59,11 @@ static bool panel_page(struct adapter *a,bool psr,uint32_t *out,bool *clean) {
     }
     bool ok=panel_owner(a) && vmm_kernel_mmio_page_matches(a->cr3,CAPTURE_VA,pa,
                                                           cache.cpu.physical_bits,false);
-    for(unsigned i=0;ok && i<(psr?2u:sizeof offsets/sizeof offsets[0]);i++){
-        unsigned offset=psr?0x800+i*64:offsets[i];
+    for(unsigned i=0;ok && i<panel_words[group].count;i++){
+        unsigned offset=panel_words[group].offset[i];
         out[i]=*(volatile const uint32_t *)(CAPTURE_VA+offset);
-        ok=out[i]!=UINT32_MAX;
-        if(!psr && i<4)ok=ok && out[i]==result.sample[1].well_after[i] && (out[i]&(1u<<30));
+        ok=out[i]!=UINT32_MAX || (group==PANEL_IRQ && (i==1 || i==5));
+        if(group==PANEL_POWER && i<4)ok=ok && out[i]==result.sample[1].well_after[i] && (out[i]&(1u<<30));
     }
     *clean=unmap_page(a,0) && !vmm_virt_to_phys(CAPTURE_VA,&old);
     return *clean && ok && panel_owner(a);
@@ -72,21 +82,29 @@ bool air71_display_power(bool *passed) {
     bool clean=true;
     uint64_t start=timer_monotonic_us();
     for(unsigned n=0;n<2;n++){
-        uint32_t pre[14],post[14],psr[2];
-        if((n && !timer_delay_us(20000)) || !panel_page(&a,false,pre,&clean) ||
-           !panel_page(&a,true,psr,&clean) || !panel_page(&a,false,post,&clean)){
+        uint32_t pre[14],post[14],psr[7],vga,audio,irq[8];
+        if((n && !timer_delay_us(20000)) || !panel_page(&a,PANEL_POWER,pre,&clean) ||
+           !panel_page(&a,PANEL_EDP,psr,&clean) || !panel_page(&a,PANEL_VGA,&vga,&clean) ||
+           !panel_page(&a,PANEL_AUDIO,&audio,&clean) || !panel_page(&a,PANEL_IRQ,irq,&clean) ||
+           !panel_page(&a,PANEL_POWER,post,&clean)){
             *passed=false;
             return clean;
         }
         for(unsigned i=0;i<14;i++)if(pre[i]!=post[i]){*passed=false;return true;}
         uint64_t us=timer_monotonic_us()-start;
         if(us>=50000){*passed=false;return true;}
-        console_printf("air71-panel-power: n=%u us=%u wells=%u,%u,%u,%u lp=%u,%u,%u psr=%u,%u retired=3\n",
+        console_printf("air71-panel-power: n=%u us=%u wells=%u,%u,%u,%u lp=%u,%u,%u psr=%u,%u retired=6\n",
             (uint64_t)n,us,(uint64_t)pre[0],(uint64_t)pre[1],(uint64_t)pre[2],(uint64_t)pre[3],
             (uint64_t)pre[4],(uint64_t)pre[5],(uint64_t)pre[6],(uint64_t)psr[0],(uint64_t)psr[1]);
         console_printf("air71-wm: n=%u wm0=%u,%u,%u sprite=%u,%u,%u misc=%u\n",
             (uint64_t)n,(uint64_t)pre[7],(uint64_t)pre[8],(uint64_t)pre[9],(uint64_t)pre[10],
             (uint64_t)pre[11],(uint64_t)pre[12],(uint64_t)pre[13]);
+        console_printf("air71-well: n=%u vga=%u audio=%u ddi=%u,%u,%u,%u,%u writes=0\n",
+            (uint64_t)n,(uint64_t)vga,(uint64_t)audio,(uint64_t)psr[2],(uint64_t)psr[3],
+            (uint64_t)psr[4],(uint64_t)psr[5],(uint64_t)psr[6]);
+        console_printf("air71-well-irq: n=%u b=%u,%u,%u,%u c=%u,%u,%u,%u\n",
+            (uint64_t)n,(uint64_t)irq[0],(uint64_t)irq[1],(uint64_t)irq[2],(uint64_t)irq[3],
+            (uint64_t)irq[4],(uint64_t)irq[5],(uint64_t)irq[6],(uint64_t)irq[7]);
     }
     return true;
 }

@@ -6503,3 +6503,31 @@ All 32 waits passed, RC6 advanced throughout and package C2 was
 Timers and VCS1 restored, peers retired. Verified exit and both
 archive replays, 337 prior files unchanged, USB clean, used request
 cleared, recovery and Ubuntu default verified.
+
+### Air7,1 display well release prerequisites
+
+Keep the BIOS request asserted for the v11 comparison. No well,
+watermark, Thunderbolt or interrupt register writes in the added
+observer. Collect baseline package residency across 32 waits. After
+handoff, bracket VGA, DDI A-E, display audio pin and B/C ISR, IMR,
+IIR and IER observations with the existing well and watermark reads.
+Require six retired read-only aliases per sample. Preserve changes
+and pending interrupts in the evidence. No interrupt acknowledgement.
+
+[The Broadwell domain map](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_map.c)
+leaves pipe A and eDP outside the switchable well but includes
+display audio and pipes B/C. Display audio was quiet in D0, with
+bus mastering restored on handback. Its earlier lease does not
+cover a power cycle. [Interrupt handling](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_irq.c)
+also requires an account of B/C mask, enable and pending state.
+Stable post-handback readings cannot guarantee exclusive ownership
+during the waits.
+
+Before testing physical gating, verify a reversible request transfer
+while continuously powered. The [i915 transfer](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/i915/display/intel_display_power_well.c)
+asserts the driver request before clearing BIOS. Separately prove
+that firmware request reassertion works before dropping driver cover.
+A future off interval needs exclusive display/audio access, suppression
+of accesses to powered-down blocks, bounded transition checks, and
+verification of interrupt, audio and display state after repower.
+No live transfer, off interval or restoration is qualified by this run.
