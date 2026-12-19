@@ -6646,3 +6646,19 @@ handback evidence. The marker is never deliberately cleared between
 A and B. Console paint counts cannot establish physical continuity.
 Report early blanking, A, B, C or uncertain separately. No physical
 gating, watermark or Thunderbolt changes.
+
+### Air7,1 marked comparison return
+
+Release c51ca2f388889670 at f03bfd903, session-00066300df7d50aa-00.
+Both logs recorded all seven timed checkpoints. A held BIOS only,
+zero writes. B recorded 1,3,2,3,1 with four writes, restoration and
+dependency verification. Gaps between the end of Before and the
+start of After were 22.488 ms for A and 22.546 ms for B. The
+interval between the end of the warning and the post-clear marker
+was 9.395 ms. These are software timings, not blackout durations.
+
+All 32 prior waits passed. Package C2 99.42%, C3/C6/C7 zero and
+RC6 advanced in every round. Watermarks and PCIe link configurations
+matched the prior run. No physical gating attempted. Exit and both
+archive replays verified, all 345 prior files unchanged, USB clean,
+used request cleared, Ubuntu default and recovery verified.
