@@ -681,6 +681,9 @@ class InstallTests(unittest.TestCase):
                 boot.main()
                 run.assert_called_once()
                 self.assertEqual(run.call_args.kwargs["air_bcm4360"], mode)
+        with patch("sys.argv", stage + ["--air72-s3-preflight"]), patch.object(boot, "stage") as run:
+            boot.main()
+            self.assertEqual(run.call_args.kwargs["air_bcm4360"], "s3-preflight")
         for args in (stage[:2], stage + ["--air-bcm4360-wpa-proof"], stage + ["--diagnostic"]):
             with patch("sys.argv", args + ["--air-bcm4360-home"]), patch.object(boot, "stage") as run, \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
@@ -1244,7 +1247,7 @@ class InstallTests(unittest.TestCase):
         with tarfile.open(self.root / "build/initramfs.tar", "w", format=tarfile.USTAR_FORMAT):
             pass
         with patch.object(boot, "ROOT", self.root), patch.object(boot.subprocess, "run"), patch.object(
-                boot.subprocess, "check_output", side_effect=["a"*40, ""]*18):
+                boot.subprocess, "check_output", side_effect=["a"*40, ""]*19):
             with self.assertRaisesRegex(ValueError, "MacBookAir7,2"):
                 boot.stage(**opts)
             self.air_host.return_value = boot.AIR71_HOME
@@ -1278,6 +1281,16 @@ class InstallTests(unittest.TestCase):
                 self.assertNotIn("Home-check.txt",image.getnames())
             with self.assertRaises(ValueError):
                 boot.add_air72_home_guide(sleep/"initramfs.tar")
+            survey = self.stage / boot.stage(desktop_volume="37d8c5d0", air_bcm4360="s3-preflight")
+            self.assertEqual(boot.verify(survey)["config_version"], boot.verify(ordinary)["config_version"])
+            self.assertTrue(boot.has_air72_preflight(survey/"initramfs.tar"))
+            self.assertFalse(boot.has_air72_preflight(ordinary/"initramfs.tar"))
+            with self.assertRaises(ValueError):
+                boot.add_air72_home_guide(survey/"initramfs.tar")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(guided/"initramfs.tar")
+            with self.assertRaises(ValueError):
+                boot.add_air72_preflight(survey/"initramfs.tar")
             with tarfile.open(ordinary/"initramfs.tar") as image:
                 self.assertNotIn("Home-check.txt", image.getnames())
                 self.assertNotIn("Sleep-check.txt", image.getnames())

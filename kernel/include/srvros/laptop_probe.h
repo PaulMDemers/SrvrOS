@@ -6,6 +6,9 @@
 struct laptop_resources { uint16_t status,data,pm1_control,gpe_enable;uint8_t gpe_mask; };
 struct laptop_backlight { uint32_t duty,period;unsigned mode; }; /* 0 unsupported, 1 CPU, 2 PCH */
 bool laptop_resources_parse(struct laptop_resources *out,const uint8_t *ecdt,size_t ec_size,const uint8_t *fadt,size_t fa_size);
+/* Exact reference Air, read-only S3 inventory. Returns zero on mismatch. */
+uint64_t laptop_air72_sleep_resources(uint16_t gpu,uint16_t pch,uint32_t subsystem,
+    const uint8_t *d,size_t dn,const uint8_t *e,size_t en,const uint8_t *f,size_t fn);
 bool laptop_firmware_match(const uint8_t *dsdt,size_t size);
 bool laptop_pro_display_match(uint16_t gpu,uint16_t pch,const uint8_t *dsdt,size_t size);
 bool laptop_pro121_firmware_match(uint16_t gpu,uint16_t pch,const uint8_t *dsdt,size_t size);

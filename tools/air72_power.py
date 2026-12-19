@@ -91,6 +91,34 @@ def verify_battery_transition(log):
                 desktop_reads=reads, source_changes=changes)
 
 
+def verify_s3_inventory(log):
+    """Check the read-only inventory, including an honest negative context verdict."""
+    if any(token in log for token in ("air-bcm4360-result:", "Attaching the driver", "deskd: opening",
+                                      "air72-sleep:", "exception:", "s3-fixture:")):
+        raise ValueError("Unexpected activity during sleep inventory")
+    rows = [line for line in log.splitlines() if line.startswith("air72-s3")]
+    if len(rows) != 3:
+        raise ValueError("Missing, refused or repeated Air sleep inventory")
+    memory = re.fullmatch(
+        r"air72-s3-memory: facs=(0x[0-9a-f]+) nvs=([01]) mapped=([01]) layout=([01]) clear=([01]) "
+        r"low=(0x[0-9a-f]+) root=(0x[0-9a-f]+) sole=([01]) cpu=([01])", rows[0])
+    events = re.fullmatch(
+        r"air72-s3-events: pm1=(0x[0-9a-f]+) lid_status=([01]) lid_enable=([01]) ec_enable=([01])", rows[1])
+    verdict = re.fullmatch(r"air72-s3: inventory=1 context=([01]) sleep=0", rows[2])
+    if not memory or not events or not verdict:
+        raise ValueError("Invalid Air sleep inventory")
+    facs, nvs, mapped, layout, clear, low, root, sole, cpu = (int(x,0) for x in memory.groups())
+    pm1, lid_status, lid_enable, ec_enable = (int(x,0) for x in events.groups())
+    context = bool(clear and low and cpu and sole and 0 < root <= 0xffffffff)
+    if (not 0 < facs <= 0xffffffff or facs % 64 or not nvs >= mapped >= layout >= clear or
+            low % 4096 or low >= 0xa0000 or root % 4096 or root >= 1 << 64 or
+            pm1 > 0xffff or context != int(verdict[1])):
+        raise ValueError("Inconsistent Air sleep inventory")
+    return dict(facs=facs, nvs=nvs, mapped=mapped, layout=layout, clear=clear, low=low, root=root,
+                sole=sole, cpu=cpu, context=context, pm1=pm1, lid_status=lid_status, lid_enable=lid_enable,
+                ec_enable=ec_enable, sleep=False)
+
+
 def verify_sleep(log, *, sustained=False):
     """Require two complete, ordered, sensor-driven returns in the same desktop."""
     events = [s for s in log.splitlines() if s.startswith((
@@ -448,13 +476,16 @@ if __name__ == "__main__":
     mode.add_argument("--panel", action="store_true", help="require a paired backlight discharge run")
     mode.add_argument("--home", action="store_true", help="verify interactive desktop graphics and handback")
     mode.add_argument("--battery", action="store_true", help="verify ordinary Home AC to battery to AC")
+    mode.add_argument("--s3-inventory", action="store_true", help="verify the read-only Air sleep resource check")
     mode.add_argument("--standby", action="store_true", help="require AC then sustained battery idle")
     mode.add_argument("--sleep", action="store_true", help="verify attended Air7,2 connected idle and wake")
     mode.add_argument("--services", action="store_true", help="verify ordinary Home device lifecycle")
     mode.add_argument("--dim", action="store_true", help="verify battery idle dim and live restore")
     args = parser.parse_args()
     log = args.log.read_text(errors="replace")
-    if args.sleep or args.standby:
+    if args.s3_inventory:
+        result = {"inventory": verify_s3_inventory(log)}
+    elif args.sleep or args.standby:
         result = {"home": verify_home(log,services=True,battery=args.standby),
                   "sleep": verify_sleep(log,sustained=args.standby)}
     elif args.home or args.battery or args.dim or args.services:

@@ -1,9 +1,24 @@
 import unittest
 
-from air72_power import compare, verify_home, verify_sleep
+from air72_power import compare, verify_home, verify_sleep, verify_s3_inventory
 
 
 class ConnectedPower(unittest.TestCase):
+    def test_air_sleep_inventory(self):
+        log = ("air72-s3-memory: facs=0x8ad06000 nvs=1 mapped=1 layout=1 clear=1 low=0x1000 root=0x800000 sole=1 cpu=1\n"
+               "air72-s3-events: pm1=0x0000000000000001 lid_status=0 lid_enable=0 ec_enable=1\n"
+               "air72-s3: inventory=1 context=1 sleep=0\n")
+        self.assertTrue(verify_s3_inventory(log)["context"])
+        self.assertFalse(verify_s3_inventory(log.replace("clear=1", "clear=0").replace("context=1", "context=0"))["context"])
+        for old, new in (("sleep=0","sleep=1"),("low=0x1000","low=0xa0000"),("cpu=1","cpu=0"),
+                         ("mapped=1","mapped=0"),("nvs=1","nvs=0"),("0x8ad06000","0x8ad06001"),
+                         ("root=0x800000","root=0x100000000"), ("sole=1","sole=0")):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(log.replace(old,new))
+        for bad in (log+log,log+"air-bcm4360-result:",log+"exception:", "air72-s3: refused=board sleep=0"):
+            with self.assertRaises(ValueError):
+                verify_s3_inventory(bad)
+
     def test_lid_cycles(self):
         log = "".join(
             f"air72-lid: open=1 sample={n*100}\n"
