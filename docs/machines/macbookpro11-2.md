@@ -2427,6 +2427,12 @@ old trial commands, USB Home, accelerated input and rollback. Keep the
 unmerged Wi-Fi work separate. Verify host and exact-image VM cases
 before attempting this hardware combination.
 
+Promotion scope on #616. Rebase against main and publish the matched
+SrvrApps draw timing change before pinning it. Route ordinary desktop staging
+to the tested offline recipe only on this model and board. Check default
+and explicit profiles in hardware_boot tests, then compare a fresh stage
+to the accepted VM and native payload before integration.
+
 #### Offline Unified Home on the internal display
 
 Build `build/pro112-interactive/srvros.elf` and `build/initramfs.tar` from
