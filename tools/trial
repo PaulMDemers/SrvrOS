@@ -1036,17 +1036,20 @@ def collect(run_dir, archive):
                 report["air71_restart"] = restart_result(data)
                 if run["profile"].startswith((boot.AIR_VCS1_PREACK, boot.AIR_VCS1_CRST)):
                     from air71_audio import crst_result
+                    bounded = run.get("ack_wait", False)
                     timed = run.get("widget_timing", False)
+                    if bounded:
+                        require(timed and run.get("reset_stage2"), "Missing bounded recovery requirements")
                     if timed:
                         require(run["profile"].startswith(boot.AIR_VCS1_PREACK), "Wrong widget timing profile")
                     report["air71_crst"] = crst_result(data, timed=timed)
                     if run["profile"].startswith(boot.AIR_VCS1_PREACK):
                         from air71_audio import preack_result, audio_progress
-                        report["air71_preack"] = preack_result(data, report["air71_crst"]["low_us"])
+                        report["air71_preack"] = preack_result(data, report["air71_crst"]["low_us"], bounded=bounded)
                         report["audio_progress"] = audio_progress(data)
                     if run.get("reset_stage2"):
                         from air71_audio import reset_stage2
-                        report["reset_stage2"] = reset_stage2(data, report["air71_crst"]["low_us"])
+                        report["reset_stage2"] = reset_stage2(data, report["air71_crst"]["low_us"], bounded=bounded)
                     if run.get("audio_progress"):
                         from air71_audio import audio_progress
                         report["audio_progress"] = audio_progress(data)

@@ -29,7 +29,26 @@ static bool mock_delay(uint64_t delay){
     if(edges==2 && delay==1000 && mode==87)clock_us+=100000;
     if(!edges && acks){
         assert(command==2 && acks==1 && mock_mmio[8]==1);
-        if(mode==64 || mode==225){
+        if(mode>=89 && mode<=99){
+            sample_delays++;
+            if(sample_delays==1){
+                mock_mmio[14]=0;
+                if(mode==89)clock_us+=60;
+                if(mode==91)clock_us+=401;
+            }
+            if(sample_delays==3){
+                if(mode==90)mock_mmio[14]=1;
+                if(mode==92)mock_mmio[14]=2;
+                if(mode==93)air_boot.seed_smi=1;
+                if(mode==94)mock_pch.device=26;
+                if(mode==95)mock_mmio[12]=1;
+                if(mode==96)return false;
+            }
+            if(mode==90 && sample_delays==4)mock_mmio[14]=0;
+            if(mode==97 && sample_delays==6)clock_us+=1001;
+            if(mode==98 && sample_delays==7)mock_mmio[14]=1;
+            if(mode==99 && sample_delays==7)mock_mmio[0x80]=2;
+        }else if(mode==64 || mode==225){
             sample_delays++;
             if(mode==225 && sample_delays==2)mock_mmio[14]=0;
         }else{
@@ -119,6 +138,9 @@ static void mock_ack(void){
     assert(!acks && edges==1 && !mock_mmio[8] && mock_mmio[14]==1 && command==2);
 #endif
     acks++;
+#ifdef SRVROS_AIR71_PREACK
+    if(mode>=89 && mode<=99)return;
+#endif
     if(mode!=64 && mode<225)mock_mmio[14]=mode==208?3:0;
 }
 #endif
@@ -228,7 +250,7 @@ int main(void){
         if(mode>20 && mode<62)continue;
 #ifdef SRVROS_AIR71_PREACK
         memset(power_reads,0,sizeof power_reads);
-        if(mode>88 && mode!=208 && mode!=218 && mode!=225)continue;
+        if(mode>99 && mode!=208 && mode!=218 && mode!=225)continue;
 #else
         if((mode>77 && mode<201) || mode==212)continue;
 #endif
@@ -269,6 +291,19 @@ int main(void){
         if(mode==76 || mode==77){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
 #ifdef SRVROS_AIR71_PREACK
         assert(writes==5 && command==2 && !tag && acks==1 && crst.pre==1);
+        if(mode>=89 && mode<=99){
+            assert(crst.post==1 && crst.ack && acks==1 && !crst.sets);
+            if(mode==89){
+                assert(ok && !mapped && edges==2 && crst.stage==8 && crst.settled);
+                assert(crst.samples==6 && crst.sample[0].last==160 && sample_delays==7);
+                assert(air71_audio_step("Audio 89  Diagnostic returned. Preparing USB logs.\n"));
+            }else{
+                assert(!ok && mapped && !edges && crst.stage==1 && !crst.commands && !muted);
+                assert(crst.failure==(mode==98?105u:mode==99?106u:208u));
+                assert(crst.settled==(mode>=98));
+            }
+            continue;
+        }
         if(mode==64 || mode==208 || mode==225 || (mode>=78 && mode<=82)){
             assert(!ok && mapped && !edges && crst.stage==1 && !crst.commands && !muted);
             assert(crst.failure==(mode==78?105u:mode==79 || mode==80?106u:

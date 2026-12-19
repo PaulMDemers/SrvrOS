@@ -153,8 +153,19 @@ class RoutesTest(unittest.TestCase):
 
         def check(log, other=None):
             pair = {"boot.log": log, "exit.log": log if other is None else other}
-            return preack_result(pair, crst_result(pair, timed=True)["low_us"])
+            return preack_result(pair, crst_result(pair, timed=True)["low_us"], bounded=True)
 
+        settled = logs[28]
+        self.assertEqual(check(settled)["clear_intervals_us"][0], [160, 160])
+        self.assertEqual(check(logs[0])["clear_intervals_us"], [])
+        for old, new in [(b"160..160", b"160..501"), (b"250..250", b"250..510"),
+                         (b"4000..4000", b"4000..5001"), (b"us  STATESTS=0", b"us  STATESTS=1"),
+                         (b"samples=6", b"samples=5"), (b"after=1 release", b"after=0 release")]:
+            damaged = settled.replace(old, new)
+            with self.assertRaises(ValueError):
+                check(damaged)
+            with self.assertRaises(ValueError):
+                check(settled, damaged)
         delayed = logs[22]
         timing = crst_result({"boot.log": delayed, "exit.log": delayed}, timed=True)["widget_timing"]
         self.assertEqual(timing["confirmed_us"], 7180)
@@ -167,7 +178,7 @@ class RoutesTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(delayed, damaged)
         for i, log in enumerate(logs):
-            if i in (0, 7, 22):
+            if i in (0, 7, 22, 28):
                 self.assertEqual(check(log)["during_reset"], 0)
             else:
                 with self.assertRaises(ValueError):

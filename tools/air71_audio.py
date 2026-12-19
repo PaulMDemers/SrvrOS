@@ -403,20 +403,48 @@ def audio_progress(data):
     return steps
 
 
-def reset_stage2(data, low_us):
+def ack_wait_samples(data):
+    def capture(name):
+        return [s for s in data[name].splitlines()
+                if s.startswith((b"air71-ackwait", b"SDIN0 samples", b"  +"))]
+    rows = capture("boot.log")
+    if rows != capture("exit.log"):
+        raise ValueError("Conflicting acknowledgement timing")
+    if rows == [b"air71-ackwait: v=1 samples=0 settled=0"]:
+        return []
+    if len(rows) != 8 or rows[:2] != [b"air71-ackwait: v=1 samples=6 settled=1",
+                                      b"SDIN0 samples after readback: complete"]:
+        raise ValueError("Incomplete acknowledgement timing")
+    samples = []
+    for row, target in zip(rows[2:], (100, 250, 500, 1000, 2000, 4000)):
+        match = re.fullmatch(rb"  \+(\d{1,4})\.\.(\d{1,4}) us  STATESTS=0", row)
+        if not match:
+            raise ValueError("Unexpected SDIN0 status during settling")
+        start, end = map(int, match.groups())
+        if not target <= start <= end <= 5000 or (not samples and end > 500) or (
+                samples and start <= samples[-1][1]):
+            raise ValueError("Invalid SDIN0 observation window")
+        samples.append([start, end])
+    return samples
+
+
+def reset_stage2(data, low_us, *, bounded=False):
     """Require the actual latch samples in both copies of a completed run."""
+    samples = ack_wait_samples(data) if bounded else []
+    immediate = int(bool(samples))
     expected = [f"air71-s2: check=0 observed=0 low_us={low_us}".encode(),
-                b"STATESTS before=1 ack=1 after=0 release=0"]
+                b"STATESTS before=1 ack=1 after=%d release=0" % immediate]
     for name in ("boot.log", "exit.log"):
         rows = [s for s in data[name].splitlines() if s.startswith((b"air71-s2:", b"STATESTS "))]
         if rows != expected or not 1100 <= low_us < 10000:
             raise ValueError("Incomplete or conflicting stage 2 checks")
-    return dict(before=1, acknowledged=True, after=0, before_release=0, low_us=low_us)
+    return dict(before=1, acknowledged=True, after=immediate, before_release=0, low_us=low_us,
+                **({"clear_intervals_us": samples} if bounded else {}))
 
 
-def preack_result(data, low_us):
+def preack_result(data, low_us, *, bounded=False):
     """v16 must prove the cleared latch on both sides of reset assertion."""
-    result = reset_stage2(data, low_us)
+    result = reset_stage2(data, low_us, bounded=bounded)
     for name in ("boot.log", "exit.log"):
         rows = [s for s in data[name].splitlines() if s.startswith(b"air71-preack")]
         if rows != [b"air71-preack: high=0 held=0"]:

@@ -6195,3 +6195,30 @@ guarded read-only samples. Test whether an initial 1 clears by the
 first delayed sample and stays clear across all six observations.
 Keep ownership, deadline, DMA, wake and full inventory checks, with
 no retry writes or D3hot. Require paired timing evidence.
+
+### Air7,1 v16 bounded SDIN0 acknowledgement rehearsal
+
+The v16 pre-reset profile still writes only the captured SDIN0 bit
+once with mastering inhibited. Immediate zero follows the original
+path. Only an immediate 1 before reset can enter delayed admission.
+Require the first delayed read to finish by 500 us and all six
+reads to be zero. Targets are 100, 250, 500, 1000, 2000 and 4000 us
+after immediate readback, with a 5000 us final limit. These bounds
+are trial choices based on the previous photo. The samples cannot
+rule out a transition between reads.
+
+Require both guards around every sample and the final ownership
+check. Preserve the 10 ms transaction guard, subsequent 100 us check,
+quiet controller and firmware DMA address comparison, zero at reset
+assertion and during reset, fresh presence after release, and all
+widget timing and inventory checks. A nonzero delayed sample remains
+terminal even if it clears later. No additional acknowledgement or
+power writes. D3hot remains blocked.
+
+Records marked ack_wait require paired immediate or delayed evidence
+including every time bound and value. Earlier records remain strict.
+510 focused tests passed. The model covered a first zero at 160 us,
+late clearance, reassertion, other bits, SMI, lost ownership, timing
+failures and DMA drift. Both modeled success paths replayed. The
+compiled pre-reset path contains a single 16-bit status write.
+Native outcome pending. Photograph any halt including all sample rows.

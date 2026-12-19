@@ -14,7 +14,7 @@ static struct {
     uint64_t released;
     unsigned rounds,stable;
     struct {unsigned begin[3],end[3],raw[3];} timing[32];
-    bool read_high,read_held;
+    bool read_high,read_held,wait_complete,settled;
 #endif
     bool read_pre,ack,read_post,read_release;
     uint64_t observed;
@@ -41,7 +41,7 @@ static bool link_owner_at(unsigned base) {
 
 static bool link_owner(void) {return link_owner_at(0);}
 
-/* Check 208 is already terminal. Only follow the known SDIN0-only
+/* Only the pre-reset profile can admit a delayed clear. Follow SDIN0-only
  * readback. Time zero is immediately after the original readback, so
  * nothing is inserted between the W1C store and that read. */
 static bool s2_sample_guard(uint64_t begin) {
@@ -73,6 +73,9 @@ static const char *s2_samples(uint64_t begin) {
         if(status&~1u)return "other-bits";
         if(!s2_sample_guard(begin))return "guard";
     }
+#ifdef SRVROS_AIR71_PREACK
+    crst.wait_complete=true; /* includes the guard after the final read */
+#endif
     return "complete";
 }
 
@@ -92,6 +95,8 @@ static void s2_report(void) {
     s2_value(crst.read_release,crst.release_state);
     console_write("\n");
 #ifdef SRVROS_AIR71_PREACK
+    console_printf("air71-ackwait: v=1 samples=%u settled=%u\n",
+        (uint64_t)crst.samples,(uint64_t)crst.settled);
     console_write("air71-preack: high=");
     s2_value(crst.read_high,crst.high);
     console_write(" held=");
@@ -260,6 +265,21 @@ static bool link_recover(void) {
     return true;
 }
 
+#ifdef SRVROS_AIR71_PREACK
+/* This Air sometimes returns the captured bit on the immediate read.
+ * Never accept any nonzero delayed sample, even if it later clears.
+ * Keep the original high-state recheck and full snapshot after this. */
+static bool ack_wait_clear(void) {
+    if(crst.stage!=1 || !crst.wait_complete || crst.samples!=6 ||
+       crst.sample[0].last>500 || crst.sample[5].last>5000 ||
+       !restart_owner(2))return false;
+    for(unsigned i=0;i<crst.samples;i++)
+        if(crst.sample[i].status)return false;
+    crst.settled=true;
+    return true;
+}
+#endif
+
 static bool ack_sdin0(uint64_t begin) {
     if(crst.ack)return false;
     crst.pre=air_audio_read(14,2);
@@ -274,9 +294,13 @@ static bool ack_sdin0(uint64_t begin) {
     crst.post=air_audio_read(14,2);
     crst.read_post=true;
     if(crst.post){
-        s2_fail(208,crst.post);
-        if(crst.post==1)crst.sample_stop=s2_samples(begin);
-        return false; /* No retry, release or recovery even if SDIN0 clears. */
+        if(crst.post==1){
+            crst.sample_stop=s2_samples(begin);
+#ifdef SRVROS_AIR71_PREACK
+            if(ack_wait_clear())return true;
+#endif
+        }
+        return s2_fail(208,crst.post);
     }
     return true;
 }
