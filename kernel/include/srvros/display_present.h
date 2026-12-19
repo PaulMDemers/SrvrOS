@@ -26,6 +26,7 @@ struct display_present_backend {
     void (*damage)(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
     void (*set_checkpoint)(void (*checkpoint)(void *), void *arg);
     void (*report_end)(bool restored);
+    bool (*blank)(bool blank);
     bool (*idle_dim)(bool dim);
     int (*brightness)(unsigned percent); /* Zero queries the undimmed setting. */
 };
@@ -57,6 +58,7 @@ bool display_mode_set(uint64_t pid, uint64_t index);
 bool display_present_can_write(uint64_t pid);
 bool display_present_begin(uint64_t pid);
 bool display_present_frame(uint64_t pid);
+bool display_present_blank(uint64_t pid, bool blank);
 bool display_present_idle_dim(uint64_t pid, bool dim);
 int display_present_brightness(uint64_t pid, unsigned percent);
 bool display_present_end(uint64_t pid);
