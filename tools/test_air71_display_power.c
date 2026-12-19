@@ -171,7 +171,7 @@ static void pci_write_config16(const struct pci_device *dev,unsigned off,unsigne
 #ifdef SRVROS_AIR71_WIDGET
 static unsigned widget_reply(unsigned cmd){
     unsigned node=cmd>>20, op=cmd&0xfffff;
-    assert(node<=8 && (op&0x80000));
+    assert((node<=3 || node==8) && (op&0x80000));
     if(node==0){
         if(op==0xf0000)return fault==12?0x10134208:0x80862808;
         if(op==0xf0002)return 0x100000;
@@ -179,21 +179,32 @@ static unsigned widget_reply(unsigned cmd){
     }
     if(node==8){assert(op==0xf8100);return fault==13?1:0;}
     if(op==0xf0005)return 1;
-    if(op==0xf0004)return 0x20007;
+    if(op==0xf0004)return fault==19?0x20007:0x20002;
+    unsigned pin=fault==14?2:3;
     if(op==0xf0009){
-        if(fault==14 && node!=2 && node!=5)return 0xf00000;
-        return node<5?0x6611:0x40778d;
+        assert(node==2 || node==3);
+        if(fault==20)return 0x6611;
+        if(fault==21 && node==3)return 0x40758d;
+        if(fault==22 && node==3 && gets>30)return 0x40770d;
+        if(fault==23)return node==pin?0x400200:0x200;
+        if(fault==24 && node==3)return 0xf00000;
+        return node==pin?0x40778d:0x6611;
     }
-    assert(fault!=14 || node==1 || node==2 || node==5);
+    if(node>1){
+        if(op==0xf0600 || op==0xa0000 || op==0xf0d00)assert(node!=pin);
+        else if(op!=0xf0500 && op!=0xf000f)assert(node==pin);
+        if(fault==23)assert(op==0xf0600 || op==0xa0000 || op==0xf0d00 ||
+                            op==0xf000c || op==0xf1c00 || op==0xf0700);
+    }
     switch(op){
     case 0xf2000:return 0x80860101;
     case 0xf000f:return 9;
-    case 0xf0500:return fault==15 && gets>66?0x33:0;
-    case 0xf000c:return 0xb000094;
+    case 0xf0500:return fault==15 && gets>28?0x33:0;
+    case 0xf000c:return fault==23?0x10:0xb000094;
     case 0xf1c00:return 0x18560010;
-    case 0xf0800:return node==5?0x83:0;
-    case 0xf000e:return 3;
-    case 0xf0200:return 0x040302;
+    case 0xf0800:return node==pin?0x83:0;
+    case 0xf000e:return 1;
+    case 0xf0200:return 5-pin;
     case 0xf0100:case 0xf0700:case 0xf0900:case 0xf0600:case 0xf0d00:
     case 0xa0000:case 0xba000:case 0xb8000:return 0;
     default:assert(false);return 0;
@@ -345,9 +356,12 @@ int main(void){
     bool pass=true;
     bool safe=air71_display_power(&pass);
 #ifdef SRVROS_AIR71_WIDGET
-    assert(pass==(!fault || fault==14 || fault==15));
-    assert(safe==(fault<=1 || fault==18 || (fault>=12 && fault<=15)) && held==!safe);
+    assert(pass==(!fault || fault==14 || fault==15 || fault==23));
+    assert(safe==(fault<=1 || fault>=18 || (fault>=12 && fault<=15)) && held==!safe);
     assert(pci_stores==(fault==1?0u:((safe || fault==11)?2u:1u)));
+    if(fault==19)assert(gets==7);
+    if(fault==20 || fault==21 || fault==24)assert(gets==9);
+    if(fault==22)assert(gets==36);
     if(fault==18)assert(gets==11 && hda_pci==6);
     if(fault==16)assert(gets==20);
     if(fault==17)assert(gets==10);

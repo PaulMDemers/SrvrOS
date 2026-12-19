@@ -5,6 +5,7 @@ struct hdmi_word { uint32_t command,reply; };
 static struct {
     struct hdmi_word words[144];
     unsigned count;
+    uint32_t caps[2];
     uint64_t longest;
     bool complete;
 } hdmi_capture;
@@ -15,12 +16,17 @@ static bool widget_get(struct vendor_lease *v,unsigned node,unsigned op,uint32_t
     if(hdmi_capture.count>=144 || node>8)return false;
     if(node!=8 && (hdmi_capture.count>=143 || timer_monotonic_us()-v->start>=75000))
         return false;
+    /* Only the two advertised slots have widget commands. Never use
+     * the expanded layout's node numbers to infer a converter or pin. */
+    bool slot=node==2 || node==3;
+    uint32_t cap=slot?hdmi_capture.caps[node-2]:0;
+    unsigned kind=(cap>>20)&15;
     bool allowed=(node==0 && (op==0xf0000 || op==0xf0002 || op==0xf0004)) ||
         (node==1 && (op==0xf0005 || op==0xf0004 || op==0xf2000)) ||
-        (node>=1 && node<=7 && (op==0xf000f || op==0xf0500 || op==0xf0800)) ||
-        (node>=2 && node<=7 && op==0xf0009) ||
-        (node>=2 && node<=4 && (op==0xf0600 || op==0xf0d00 || op==0xa0000)) ||
-        (node>=5 && node<=7 && (op==0xf000c || op==0xf1c00 || op==0xf0700 ||
+        (node>=1 && node<=3 && (op==0xf000f || op==0xf0500 || op==0xf0800)) ||
+        (slot && op==0xf0009) ||
+        (slot && (cap&0x200) && kind==0 && (op==0xf0600 || op==0xf0d00 || op==0xa0000)) ||
+        (slot && (cap&0x200) && kind==4 && (op==0xf000c || op==0xf1c00 || op==0xf0700 ||
          op==0xf0900 || op==0xf0100 || op==0xf000e || op==0xf0200 ||
          op==0xba000 || op==0xb8000)) || (node==8 && op==0xf8100);
     if(!allowed || !vendor_read(v,(node<<20)|op))return false;
@@ -36,20 +42,25 @@ static bool widget_pass(struct vendor_lease *v) {
        !widget_get(v,0,0xf0002,&x) || x!=0x100000 ||
        !widget_get(v,0,0xf0004,&x) || x!=0x10001 ||
        !widget_get(v,1,0xf0005,&func) || (func&127)!=1 ||
-       !widget_get(v,1,0xf0004,&range) || (range>>16)!=2 ||
-       (range&0xffff)<4 || (range&0xffff)>7 ||
-       !widget_get(v,1,0xf2000,&x) ||
+       !widget_get(v,1,0xf0004,&range) || range!=0x20002)return false;
+    uint32_t pair[2];
+    if(!widget_get(v,2,0xf0009,&pair[0]) || !widget_get(v,3,0xf0009,&pair[1]))return false;
+    unsigned first=(pair[0]>>20)&15,second=(pair[1]>>20)&15;
+    if(!(pair[0]&pair[1]&0x200) || !((first==0 && second==4) || (first==4 && second==0)))
+        return false;
+    for(unsigned i=0;i<2;i++){
+        if(hdmi_capture.caps[i] && hdmi_capture.caps[i]!=pair[i])return false;
+        hdmi_capture.caps[i]=pair[i];
+    }
+    if(!widget_get(v,1,0xf2000,&x) ||
        !widget_get(v,1,0xf000f,&x) || !widget_get(v,1,0xf0500,&x))return false;
     if((func&128) && !widget_get(v,1,0xf0800,&x))return false;
-    for(unsigned n=2;n<=7 && n<2+(range&255);n++){
-        uint32_t cap,pin,connections;
-        if(!widget_get(v,n,0xf0009,&cap))return false;
-        if(!cap || ((cap>>20)&15)==15)continue;
-        if(((cap>>20)&15)!=(n<5?0u:4u) || !(cap&0x200))return false;
+    for(unsigned n=2;n<=3;n++){
+        uint32_t cap=pair[n-2],pin,connections;
         if((cap&0x400) && (!widget_get(v,n,0xf000f,&x) ||
                           !widget_get(v,n,0xf0500,&x)))return false;
         if((cap&128) && !widget_get(v,n,0xf0800,&x))return false;
-        if(n<5){
+        if(((cap>>20)&15)==0){
             if(!widget_get(v,n,0xf0600,&x) || !widget_get(v,n,0xa0000,&x) ||
                !widget_get(v,n,0xf0d00,&x))return false;
             continue;
@@ -57,7 +68,8 @@ static bool widget_pass(struct vendor_lease *v) {
         if(!widget_get(v,n,0xf000c,&pin) || !widget_get(v,n,0xf1c00,&x) ||
            !widget_get(v,n,0xf0700,&x))return false;
         if((pin&4) && !widget_get(v,n,0xf0900,&x))return false;
-        if((cap&4) && (!widget_get(v,n,0xba000,&x) || !widget_get(v,n,0xb8000,&x)))return false;
+        if((cap&4) && (!widget_get(v,n,0xba000,&x) ||
+                        ((cap&1) && !widget_get(v,n,0xb8000,&x))))return false;
         if(cap&0x100){
             if(!widget_get(v,n,0xf000e,&connections))return false;
             if((connections&127) && (!widget_get(v,n,0xf0200,&x) ||

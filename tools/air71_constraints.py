@@ -297,22 +297,21 @@ def hdmi_widgets_result(data):
         vendor, rev, root = read(0, 0xf0000), read(0, 0xf0002), read(0, 0xf0004)
         func, span = read(1, 0xf0005), read(1, 0xf0004)
         if ((vendor, rev, root) != (0x80862808, 0x100000, 0x10001) or func & 127 != 1
-                or not 0x20004 <= span <= 0x20007):
+                or span != 0x20002):
             raise ValueError("Wrong HDMI codec or node range")
+        caps = {n: read(n, 0xf0009) for n in (2, 3)}
+        if ({(v >> 20) & 15 for v in caps.values()} != {0, 4}
+                or not all(v & 0x200 for v in caps.values())):
+            raise ValueError("Expected one digital output and one digital pin")
         group = dict(function=func, nodes=span, subsystem=read(1, 0xf2000))
         widgets = {1: group}
-        for n in range(1, min(8, 2+(span & 255))):
+        for n in (1, 2, 3):
             if n == 1:
                 item, cap = group, 0x400 | (func & 128)
             else:
-                cap = read(n, 0xf0009)
-                widgets[n] = item = dict(caps=cap)
+                cap = caps[n]
                 kind = (cap >> 20) & 15
-                if not cap or kind == 15:
-                    item["skipped"] = True
-                    continue
-                if kind != (0 if n < 5 else 4) or not cap & 0x200:
-                    raise ValueError("Unexpected HDMI widget type")
+                widgets[n] = item = dict(caps=cap, role="converter" if kind == 0 else "pin")
             if cap & 0x400:
                 item["supported_power"] = read(n, 0xf000f)
                 power = read(n, 0xf0500)
@@ -323,7 +322,7 @@ def hdmi_widgets_result(data):
                 item.update(unsolicited=events, enabled=bool(events & 128), tag=events & 63)
             if n == 1:
                 continue
-            if n < 5:
+            if kind == 0:
                 item.update(stream_channel=read(n, 0xf0600), fmt=read(n, 0xa0000), digital=read(n, 0xf0d00))
                 continue
             pin = read(n, 0xf000c)
@@ -331,7 +330,9 @@ def hdmi_widgets_result(data):
             if pin & 4:
                 item["sense"] = read(n, 0xf0900)
             if cap & 4:
-                item["amp"] = [read(n, 0xba000), read(n, 0xb8000)]
+                item["amp"] = [read(n, 0xba000)]
+                if cap & 1:
+                    item["amp"].append(read(n, 0xb8000))
             if cap & 0x100:
                 item["connections"] = read(n, 0xf000e)
                 if item["connections"] & 127:
@@ -341,6 +342,8 @@ def hdmi_widgets_result(data):
     if read(8, 0xf8100):
         raise ValueError("Unexpected HDMI vendor configuration")
     first, second = scan(), scan()
+    if any(first["widgets"][n]["caps"] != second["widgets"][n]["caps"] for n in (2, 3)):
+        raise ValueError("HDMI capabilities changed between passes")
     if read(8, 0xf8100) or index != count:
         raise ValueError("Invalid final HDMI vendor query")
     return dict(passes=[first, second], stable=first == second, gets=count, longest_us=longest,

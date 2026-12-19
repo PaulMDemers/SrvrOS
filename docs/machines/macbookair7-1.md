@@ -6894,3 +6894,28 @@ cleared, Ubuntu default and recovery verified.
 Next qualify the exact two-node range with capability reads
 for nodes 2 and 3 before dispatching type-specific queries.
 Keep the vendor value zero and leave hidden outputs disabled.
+
+### Air7,1 two-node HDMI capture
+
+The adapted v21 diagnostic requires the measured AFG range
+0x00020002. At the start of each pass read both widget capability
+words at nodes 2 and 3. Require one digital converter and one
+digital pin in either order before issuing type-specific GETs.
+Require identical capability words on the second pass. Preserve
+both readings of dynamic settings for comparison. Skip unsupported
+power, event, sense, amplifier and connection controls. No widget
+queries to nodes 4–7. Node 8 remains limited to the vendor GET
+bracketing the survey. Never enable additional outputs.
+
+Use the same powered v21 exclusion, timeout and handback checks.
+Keep AC and workspace USB attached and watch the marker through
+the HDMI notice after B. Expect the planned clear at C and an
+automatic return. Photograph a stall after a minute and restart
+into Ubuntu. Verify both transcripts, including the discovered
+roles, pin configuration and unsolicited events, power state,
+zero vendor parameter and PCI restoration. An incomplete pass
+does not qualify link reset.
+
+Simulated checks covered both orders, missing optional controls,
+invalid spans and roles, capability drift and changing power
+readings. Native roles and settings remain to be measured.

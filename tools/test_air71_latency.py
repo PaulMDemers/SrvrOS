@@ -116,23 +116,34 @@ class ConstraintTests(unittest.TestCase):
                             "-DTEST_AIR71_VENDOR", "-DSRVROS_AIR71_VENDOR", "-DSRVROS_AIR71_WIDGET",
                             "tools/test_air71_display_power.c", "kernel/src/drivers/intel_display_hda.c",
                             "kernel/src/drivers/intel_hda_owner.c", "-o", exe], cwd=root, check=True)
-            logs = [subprocess.check_output([exe, str(n)]) for n in range(19)]
+            logs = [subprocess.check_output([exe, str(n)]) for n in range(25)]
         names = ("boot.log", "exit.log")
         result = hdmi_widgets_result(dict.fromkeys(names, logs[0]))
         self.assertTrue(result["stable"])
-        self.assertEqual(result["gets"], 132)
-        pin = result["passes"][0]["widgets"][5]
-        self.assertTrue(pin["enabled"])
-        self.assertEqual((pin["tag"], pin["control"], pin["actual"]), (3, 0, 0))
-        reduced = hdmi_widgets_result(dict.fromkeys(names, logs[14]))
-        self.assertEqual([n for n, v in reduced["passes"][0]["widgets"].items()
-                          if v.get("skipped")], [3, 4, 6, 7])
+        self.assertEqual(result["gets"], 56)
+        for case, pin_id in ((0, 3), (14, 2)):
+            captured = hdmi_widgets_result(dict.fromkeys(names, logs[case]))
+            for scan in captured["passes"]:
+                nodes = scan["widgets"]
+                self.assertEqual(set(nodes), {1, 2, 3})
+                pin = nodes[pin_id]
+                self.assertEqual(pin["role"], "pin")
+                self.assertTrue(pin["enabled"])
+                self.assertEqual((pin["tag"], pin["control"], pin["actual"]), (3, 0, 0))
+                self.assertEqual(pin["first_list"], 5-pin_id)
+                self.assertEqual(nodes[5-pin_id]["role"], "converter")
+                self.assertNotIn("control", nodes[5-pin_id])
+        minimal = hdmi_widgets_result(dict.fromkeys(names, logs[23]))
+        self.assertEqual(minimal["gets"], 34)
+        for field in ("power", "enabled", "amp", "sense", "connections"):
+            self.assertNotIn(field, minimal["passes"][0]["widgets"][3])
         self.assertFalse(hdmi_widgets_result(dict.fromkeys(names, logs[15]))["stable"])
         for i, log in enumerate(logs):
-            if i not in (0, 14, 15):
+            if i not in (0, 14, 15, 23):
                 with self.assertRaises(ValueError):
                     hdmi_widgets_result(dict.fromkeys(names, log))
-        for a, b in [(b"cmd=983040", b"cmd=8880384"), (b"ack=132", b"ack=131"),
+        for a, b in [(b"cmd=983040", b"cmd=8880384"), (b"ack=56", b"ack=55"),
+                     (b"value=131074", b"value=131079"), (b"cmd=3080201", b"cmd=5177353"),
                      (b"max_us=1 ", b"max_us=5000 "), (b"i=5 ", b"i=4 "),
                      (b"value=2156275720", b"value=0"), (b"set=0 restored", b"set=1 restored")]:
             self.assertIn(a, logs[0])
