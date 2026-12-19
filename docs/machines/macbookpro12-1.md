@@ -5754,3 +5754,13 @@ running in both samples, translation stayed off, Wi-Fi was fenced and
 EFI issued no grants. All three USB snapshots replayed. Ubuntu boot ID
 changed, next_entry cleared and installed and recovery hashes matched.
 Operator confirmed automatic return to Ubuntu.
+
+### 2026-12-19 · Full Pro transfer simulation
+
+Branch `device/macbookpro12-1/scanout-transfer` starts from main
+`2b3ce19bacb8d4f4b01c71b0bb1fe43b8b719952`, independent of Home PR #671.
+Scope covers the shared scanout transfer vector, the existing native
+probe limit, host transfer and Pro lease tests and documentation. Run
+the 4,160-page spare through one software transfer with synthetic
+provider checks. Preserve all native ownership, submission, mapping
+and DMA restrictions. No hardware trial.
