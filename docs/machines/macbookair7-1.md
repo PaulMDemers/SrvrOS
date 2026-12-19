@@ -5782,3 +5782,13 @@ All 32 waits passed, with admission at 380327 us and deeper-phase
 package C2 at 99.30%, C3/C6/C7 zero. VCS1, PCH command and timers
 restored, APs retired. Exit verified, 354 prior files intact, USB
 clean, service verified Ubuntu default and recovery, ticket cleared.
+
+### Air7,1 controlled controller pause and restart objective
+
+On device/macbookair7-1/hda-verification at f41b8d511 (reviewed
+origin/main 448791bf4), isolate a D0 PCI stop and restart for the
+already stopped PCH audio engines. Preserve latched events, check
+ownership and DMA state before resuming, carry the verified inactive
+pin tag through the pause and restore it with full route comparisons.
+No link reset, stream start, wake acknowledgement, D3 or Home changes.
+Scope includes the dedicated image, installer, collector and fault tests.
