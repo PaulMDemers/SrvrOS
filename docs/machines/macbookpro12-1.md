@@ -5404,3 +5404,19 @@ The four-CPU VM completed 3,600 ticks in 36.039377 seconds. Replay
 recovered synthetic 3 W, 50% core C7 and 25% package C3. The three USB
 snapshots, default return and refusal controls passed. Scheduler and
 xHCI object hashes matched the prior build. Physical results pending.
+
+Native release d531d97144284cad (042e4e399), session 000662f81ca47e7a-00,
+passed all 96 mailbox exchanges. APIC 1/2/3 each acknowledged terminal
+state 2 without faults. Ten guarded samples covered 35.999425 s, 3,600
+ticks, 3,600 CPU0 HLT entries, 3,599 returns (one outstanding at the
+boundary) and 1,800 ready bypasses. Energy was 207.663 J or 5.7685 W
+(range 5.76401–5.77741 W across nine intervals). No measured core 0
+C3/C6/C7 or package C2/C3/C6/C7 residency. E2 remained 0x408. Core 1
+residency was not sampled. Explicit parking with ordinary HLT did not
+produce deep residency under these conditions. The 0.1505 W difference
+from the previous desktop run cannot be attributed to parking alone.
+
+EFI matched with zero grants. Both AHCI samples were running and idle,
+SSD pins installed, translation off and Wi-Fi fenced. USB receipts and
+recovery verified. Ubuntu boot ID changed and next_entry cleared. The
+operator has not yet confirmed whether the return was unattended.
