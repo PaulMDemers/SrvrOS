@@ -6384,3 +6384,31 @@ reset. It cannot establish a normal Home power policy.
 with 12 failure cases, power transaction and mismatched log tests.
 Both blitter states and immediate and delayed SDIN0 replays passed.
 Physical validation pending.
+
+#### v18 native coordinated D0 / D3hot / D0 result
+
+Release bcf59c6c11f225a1 at a52e9bd50, session
+session-000662f7fd18226c-00. Both logs agree. All 32 preceding
+waits passed, followed by three 10038 us C7s waits with all peers,
+local timer wake and no backup wake. Both physical cores recorded
+over 99% core C7 residency in each interval.
+
+| Sequence | Controller | Package C2 ticks / TSC | Package C2 | Package C3 |
+| --- | --- | --- | --- | --- |
+| 33 | D0 | 15944976 / 16058048 | 99.296% | 0 |
+| 34 | D3hot | 15948176 / 16058308 | 99.314% | 0 |
+| 35 | D0 restored | 15947648 / 16058864 | 99.307% | 0 |
+
+Package C6 and C7 also stayed at zero. Changing 00:1b.0 alone
+with the link already held in reset did not enable package C3
+in this comparison. One interval per state cannot resolve a small
+effect or exclude another simultaneous constraint.
+
+Both PM waits took 12000 us, total reset hold 56392 us. D0 and
+decode restored with DMA inhibited. SDIN0 cleared immediately.
+All three widgets confirmed D0 by 15049 us, no recovery SETs,
+power and routes matched. Second timer delivered 36 of 36, RTC
+gaps 999970 and 999982 us, clean handback and all APs retired.
+Verified exit and both archive replays. All 333 prior workspace
+files unchanged, USB clean, Ubuntu default and recovery verified,
+one-time request cleared.
