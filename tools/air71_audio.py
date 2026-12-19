@@ -366,3 +366,14 @@ def audio_progress(data):
         if not row.startswith(b"Audio %d  " % step) or len(row) > 63:
             raise ValueError("Invalid or unordered audio progress")
     return steps
+
+
+def reset_stage2(data, low_us):
+    """Require the actual latch samples in both copies of a completed run."""
+    expected = [f"air71-s2: check=0 observed=0 low_us={low_us}".encode(),
+                b"STATESTS before=1 ack=1 after=0 release=0"]
+    for name in ("boot.log", "exit.log"):
+        rows = [s for s in data[name].splitlines() if s.startswith((b"air71-s2:", b"STATESTS "))]
+        if rows != expected or not 1100 <= low_us < 10000:
+            raise ValueError("Incomplete or conflicting stage 2 checks")
+    return dict(before=1, acknowledged=True, after=0, before_release=0, low_us=low_us)

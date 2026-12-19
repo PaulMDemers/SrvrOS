@@ -70,8 +70,18 @@ bool vmm_unmap_page(uint64_t va,uint64_t *pa){
     assert(mapped && va==(uintptr_t)mock_mmio);if(mode==8)return false;
     mapped=false;*pa=0xc1614000;return true;
 }
+#ifdef SRVROS_AIR71_CRST
+static unsigned edges,acks,format;
+static bool mock_delay(uint64_t delay);
+uint64_t timer_monotonic_us(void){
+    if(edges==2 && mode==220)clock_us+=10000;
+    return clock_us;
+}
+bool timer_delay_us(uint64_t delay){return mock_delay(delay);}
+#else
 uint64_t timer_monotonic_us(void){return clock_us;}
 bool timer_delay_us(uint64_t delay){clock_us+=delay;return true;}
+#endif
 void console_write(const char *s){fputs(s,stdout);}
 void console_printf(const char *fmt,...){
     va_list ap;va_start(ap,fmt);

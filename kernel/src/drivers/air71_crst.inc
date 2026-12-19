@@ -8,12 +8,44 @@ static struct {
     unsigned commands,last,reply,stage,sets,power[25],final[25];
     struct cs71_image image[2];
     bool uncertain;
+    unsigned failure,pre,post,release_state;
+    bool read_pre,ack,read_post,read_release;
+    uint64_t observed;
 } crst;
 
-static bool link_owner(void) {
-    return air_audio_command_guard_mode(pch.dev,pch.root,true,2,true) &&
-           bootstrap_smi_count(BOOT_SMI_START)==air_boot.seed_smi &&
-           timer_monotonic_us()-crst.start<500000;
+/* Remember the failing comparison only. Never poll or paint from the
+ * reporter. A skipped register read must be distinguishable from zero. */
+static bool s2_fail(unsigned check,uint64_t value) {
+    if(check){crst.failure=check;crst.observed=value;}
+    return false;
+}
+
+static bool link_owner_at(unsigned base) {
+    if(!air_audio_command_guard_mode(pch.dev,pch.root,true,2,true))return s2_fail(base,0);
+    uint64_t smi=bootstrap_smi_count(BOOT_SMI_START);
+    if(smi!=air_boot.seed_smi)return s2_fail(base?base+1:0,smi);
+    uint64_t age=timer_monotonic_us()-crst.start;
+    if(age>=500000)return s2_fail(base?base+2:0,age);
+    return true;
+}
+
+static bool link_owner(void) {return link_owner_at(0);}
+
+static void s2_value(bool valid,unsigned value) {
+    if(valid)console_printf("%u",(uint64_t)value);
+    else console_write("unread");
+}
+
+static void s2_report(void) {
+    console_printf("air71-s2: check=%u observed=%u low_us=%u\n",
+        (uint64_t)crst.failure,crst.observed,crst.low);
+    console_write("STATESTS before=");
+    s2_value(crst.read_pre,crst.pre);
+    console_printf(" ack=%u after=",(uint64_t)crst.ack);
+    s2_value(crst.read_post,crst.post);
+    console_write(" release=");
+    s2_value(crst.read_release,crst.release_state);
+    console_write("\n");
 }
 
 static bool link_quiet(void) {
@@ -121,8 +153,14 @@ static bool link_recover(void) {
 }
 
 static bool link_edge(unsigned value) {
-    if(!link_owner() || air_audio_read(8,4)!=(value^1u) ||
-       air_audio_read(12,2) || air_audio_read(14,2)!=(value^1u))return false;
+    if(!link_owner_at(value?213:0))return false;
+    unsigned v=air_audio_read(8,4);
+    if(v!=(value^1u))return s2_fail(value?216:0,v);
+    v=air_audio_read(12,2);
+    if(v)return s2_fail(value?217:0,v);
+    v=air_audio_read(14,2);
+    if(value){crst.release_state=v;crst.read_release=true;}
+    if(v!=(value^1u))return s2_fail(value?218:0,v);
 #ifdef TEST_CODEC
     mock_edge(value);
 #else
@@ -131,11 +169,13 @@ static bool link_edge(unsigned value) {
     uint64_t begin=timer_monotonic_us();
     for(unsigned i=0;i<100000;i++){
         unsigned read=air_audio_read(8,4);
-        if(read>1 || timer_monotonic_us()-begin>=10000)return false;
-        if(read==value)return link_owner();
+        if(read>1)return s2_fail(value?219:0,read);
+        uint64_t elapsed=timer_monotonic_us()-begin;
+        if(elapsed>=10000)return s2_fail(value?220:0,elapsed);
+        if(read==value)return link_owner_at(value?222:0);
         __asm__ volatile("pause");
     }
-    return false;
+    return s2_fail(value?221:0,100000);
 }
 
 static bool link_baseline(void) {
@@ -165,16 +205,29 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
        !timer_delay_us(1000) || !restart_snapshot(2) || !link_edge(0))return false;
     uint64_t begin=timer_monotonic_us();
     crst.stage=2;
-    if(!timer_delay_us(1000) || !link_owner() || air_audio_read(8,4) ||
-       air_audio_read(12,2) || air_audio_read(14,2)!=1)return false;
+    if(!timer_delay_us(1000))return s2_fail(201,0);
+    if(!link_owner_at(202))return false;
+    unsigned control=air_audio_read(8,4);
+    if(control)return s2_fail(205,control);
+    unsigned wake=air_audio_read(12,2);
+    if(wake)return s2_fail(206,wake);
+    crst.pre=air_audio_read(14,2);
+    crst.read_pre=true;
+    if(crst.pre!=1)return s2_fail(207,crst.pre);
 #ifdef TEST_CODEC
     mock_ack();
 #else
     *(volatile uint16_t *)(AIR_PCH_VA+14)=1;
 #endif
-    if(air_audio_read(14,2) || !timer_delay_us(100))return false;
+    crst.ack=true;
+    crst.post=air_audio_read(14,2);
+    crst.read_post=true;
+    if(crst.post)return s2_fail(208,crst.post);
+    if(!timer_delay_us(100))return s2_fail(209,0);
     crst.low=timer_monotonic_us()-begin;
-    if(crst.low<1100 || crst.low>=10000 || !link_edge(1))return false;
+    if(crst.low<1100)return s2_fail(210,crst.low);
+    if(crst.low>=10000)return s2_fail(211,crst.low);
+    if(!link_edge(1))return false;
     crst.stage=3;
     begin=timer_monotonic_us();
     if(!timer_delay_us(2000) || !link_owner())return false;
@@ -188,6 +241,7 @@ __attribute__((noinline)) static bool air71_link_reset(void) {
     if(crst.uncertain || !link_quiet() || !vmm_virt_to_phys(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA ||
        !vmm_unmap_page(AIR_PCH_VA,&pa) || pa!=AIR_PCH_PA || vmm_virt_to_phys(AIR_PCH_VA,&pa) ||
        !air_audio_command_guard_mode(pch.dev,pch.root,false,2,false))return false;
+    s2_report();
     if(!completed){
         air71_audio_halt();
         console_printf("Audio 87  Incomplete stage=%u last=%u reply=%u\n",

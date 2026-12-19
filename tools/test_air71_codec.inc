@@ -6,7 +6,12 @@ static struct {
 static struct {unsigned seed_smi;} air_boot;
 #define BOOT_SMI_START 0
 static bool bootstrap_smi_supported(void){return true;}
-static unsigned bootstrap_smi_count(int n){return n+(mode==22);}
+static unsigned bootstrap_smi_count(int n){
+#ifdef SRVROS_AIR71_CRST
+    if(mode==215 && edges==1 && acks)clock_us+=500000;
+#endif
+    return n+(mode==22);
+}
 static bool intel_vcs1_rtc_complete(void){return mode!=23;}
 #ifdef SRVROS_AIR71_ROUTES
 #include "test_air71_routes.inc"
@@ -14,7 +19,30 @@ static bool intel_vcs1_rtc_complete(void){return mode!=23;}
 static unsigned issued;
 static void word(unsigned off,unsigned v){memcpy(mock_mmio+off,&v,4);}
 #ifdef SRVROS_AIR71_CRST
-static unsigned edges,acks,format;
+static bool mock_delay(uint64_t delay){
+    clock_us+=delay;
+    if(edges!=1)return true;
+    if(delay==1000){
+        if(mode==201)return false;
+        if(mode==202)mock_pch.device=26;
+        if(mode==203)air_boot.seed_smi=1;
+        if(mode==204)clock_us+=500000;
+        if(mode==205)word(8,1);
+        if(mode==206)mock_mmio[12]=1;
+        if(mode==207)mock_mmio[14]=0;
+    }else{
+        assert(delay==100 && acks==1);
+        if(mode==209)return false;
+        if(mode==210)clock_us--;
+        if(mode==211)clock_us+=8900;
+        if(mode==213)mock_pch.device=26;
+        if(mode==214)air_boot.seed_smi=1;
+        if(mode==216)word(8,1);
+        if(mode==217)mock_mmio[12]=1;
+        if(mode==218)mock_mmio[14]=3;
+    }
+    return true;
+}
 #include "test_air71_panel.inc"
 static void mock_edge(unsigned value){
     assert(command==2 && value==edges && mock_mmio[14]==1-value);
@@ -25,7 +53,11 @@ static void mock_edge(unsigned value){
         mock_mmio[14]=mode==63?3:1;
         if(mode!=68)format=0;
     }else{
-        if(mode==65)return;
+        if(mode==65 || mode==221)return;
+        if(mode==219){word(8,3);return;}
+        if(mode==222)mock_pch.device=26;
+        if(mode==223)air_boot.seed_smi=1;
+        if(mode==224)clock_us+=500000;
         word(8,1);
         mock_mmio[14]=mode==66?0:mode==67?3:1;
         if(mode==69)mock_mmio[0x80]=2;
@@ -36,7 +68,7 @@ static void mock_edge(unsigned value){
 static void mock_ack(void){
     assert(!acks && edges==1 && !mock_mmio[8] && mock_mmio[14]==1 && command==2);
     acks++;
-    if(mode!=64)mock_mmio[14]=0;
+    if(mode!=64)mock_mmio[14]=mode==208?3:0;
 }
 #endif
 static void mock_status(unsigned v){
@@ -126,8 +158,10 @@ int main(void){
 #ifdef SRVROS_AIR71_ROUTES
 #ifdef SRVROS_AIR71_RESTART
 #ifdef SRVROS_AIR71_CRST
-    for(mode=20;mode<=77;mode++){
+    for(mode=20;mode<=224;mode++){
         if(mode>20 && mode<62)continue;
+        if((mode>77 && mode<201) || mode==212)continue;
+        mock_pch.device=27;air_boot.seed_smi=0;
         memset(&crst,0,sizeof crst);
         edges=acks=0;format=mode==76?0:0x4011;link_live=false;
 #else
@@ -163,6 +197,17 @@ int main(void){
 #ifdef SRVROS_AIR71_CRST
         if(mode==76 || mode==77){assert(ok && writes==4 && !edges && !mapped && command==6);continue;}
         assert(writes==5 && command==2 && !tag && edges);
+        if(mode>=201){
+            assert(!ok && mapped && crst.stage==2 && crst.failure==mode);
+            assert(!crst.commands && !crst.sets && !muted);
+            assert(acks==(mode>=208) && crst.ack==(mode>=208));
+            assert(crst.read_pre==(mode>=207) && crst.read_post==crst.ack);
+            assert(crst.read_release==(mode>=218) && edges==1u+(mode>=219));
+            continue;
+        }
+        if(mode==63)assert(crst.failure==207 && crst.pre==3 && !crst.read_post);
+        if(mode==64)assert(crst.failure==208 && crst.post==1 && crst.ack);
+        if(mode==65)assert(crst.failure==221 && crst.read_release);
         assert(acks==(mode==62 || mode==63?0u:1u));
         assert(crst.sets==(mode==20 || mode==72?1u:0u));
         if(mode==20 || mode==68 || mode==74){

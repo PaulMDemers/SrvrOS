@@ -1037,6 +1037,9 @@ def collect(run_dir, archive):
                 if run["profile"].startswith(boot.AIR_VCS1_CRST):
                     from air71_audio import crst_result
                     report["air71_crst"] = crst_result(data)
+                    if run.get("reset_stage2"):
+                        from air71_audio import reset_stage2
+                        report["reset_stage2"] = reset_stage2(data, report["air71_crst"]["low_us"])
                     if run.get("audio_progress"):
                         from air71_audio import audio_progress
                         report["audio_progress"] = audio_progress(data)

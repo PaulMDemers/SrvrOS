@@ -155,7 +155,17 @@ class RoutesTest(unittest.TestCase):
             return crst_result({"boot.log": log, "exit.log": log if other is None else other})
 
         good = logs[0]
-        from air71_audio import audio_progress
+        from air71_audio import audio_progress, reset_stage2
+        pair = {"boot.log": good, "exit.log": good}
+        self.assertTrue(reset_stage2(pair, check(good)["low_us"])["acknowledged"])
+        for old, new in [(b"check=0", b"check=208"), (b"before=1 ack", b"before=0 ack"),
+                         (b"ack=1 after", b"ack=0 after"), (b"after=0 release", b"after=1 release"),
+                         (b"release=0", b"release=unread"), (b"low_us=1100", b"low_us=1101")]:
+            bad = good.replace(old, new)
+            with self.assertRaises(ValueError):
+                reset_stage2({"boot.log": good, "exit.log": bad}, 1100)
+        self.assertIn(b"STATESTS before=3 ack=0 after=unread release=unread", logs[2])
+        self.assertIn(b"STATESTS before=1 ack=1 after=1 release=unread", logs[3])
         self.assertEqual(audio_progress({"boot.log": good, "exit.log": good}), [*range(80, 88), 89])
         for broken in (good.replace(b"Audio 82", b"Audio 83"), good.replace(b"Audio 85", b"")):
             with self.assertRaises(ValueError):

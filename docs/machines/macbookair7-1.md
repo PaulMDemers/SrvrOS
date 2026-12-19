@@ -5940,3 +5940,36 @@ including the two STATESTS reads bracketing the single SDIN0
 acknowledgement. Preserve the order, deadlines, ownership, event
 and DMA guards. Defer rendering until outside the timed sequence.
 Add fault tests and paired receipt checks. No new hardware permissions.
+
+### Air7,1 stage 2 trace key
+
+The v15 terminal profile saves the first failed comparison in RAM.
+On containment photograph both air71-s2 and STATESTS. No additional
+register reads, retries, display writes or log output occur inside
+the reset pulse. An unread sample is distinct from zero. The ack
+flag means the single write was issued. Check after for its effect.
+Release is the last STATESTS read before attempting to raise CRST,
+not the new codec presence event. The latter is checked in stage 3.
+
+| Check | Meaning |
+| --- | --- |
+| 0 | Stage 2 completed. Later stages may still fail. |
+| 201 | Initial 1000 us delay failed |
+| 202 / 203 / 204 | Ownership, SMI count or total deadline before wake checks |
+| 205 / 206 | GCTL or WAKEEN nonzero |
+| 207 | STATESTS before acknowledgement differs from 1 |
+| 208 | STATESTS after acknowledgement nonzero |
+| 209 | Following 100 us delay failed |
+| 210 / 211 | Measured low interval below 1100 us or at least 10000 us |
+| 213 / 214 / 215 | Ownership, SMI count or total deadline before release |
+| 216 / 217 / 218 | GCTL, WAKEEN or STATESTS nonzero before release |
+| 219 / 220 / 221 | Unexpected GCTL, release timeout or polling limit |
+| 222 / 223 / 224 | Ownership, SMI count or total deadline after release |
+
+Observed is the failed value, count or elapsed microseconds, with zero
+for a failed Boolean. Low duration stays zero until the second delay
+finishes. Successful paired logs must agree on the duration and show
+before=1 ack=1 after=0 release=0. Earlier archives use the original
+collector path. The host model injected all 23 failures, checked
+containment and acknowledgement counts, and passed 508 focused tests.
+Native outcome pending. Keep DMA inhibited through reboot and D3 blocked.
