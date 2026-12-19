@@ -6531,3 +6531,25 @@ A future off interval needs exclusive display/audio access, suppression
 of accesses to powered-down blocks, bounded transition checks, and
 verification of interrupt, audio and display state after repower.
 No live transfer, off interval or restoration is qualified by this run.
+
+### Air7,1 display well dependency return
+
+Release e0faa571e0610ab8 at 8adb18fee, session-000662ffba88350b-00.
+Both post-handback snapshots (672 and 21353 us) agreed. Only DDI A
+enabled, VGA disabled, audio output bits zero. B/C ISR, IIR and IER
+zero, both IMRs all ones. Display audio quiet in D0, command 6/2/2/6
+and lease returned. BIOS alone requested the well throughout the
+snapshots. Six aliases retired per sample. Watermarks and all four
+PCIe link comparisons matched fbfc8dd97c8d43db.
+
+All 32 waits passed without backup. Package C2 99.42%, C3/C6/C7
+zero, RC6 advanced in every wait, frame deltas 5/10/5. Guarded idle
+blitter disable completed once. VCS1, timer and RTC restored and
+peers retired. Both archives replayed, exit verified, all 339 prior
+files unchanged, USB clean, ticket cleared, recovery and Ubuntu
+default verified.
+
+No request transfer or physical power cycle occurred. Next isolate
+a continuously powered transfer with overlapping requests and
+verified BIOS handback. Recheck dependencies under exclusive access
+before any transfer. Keep physical gating separate.
