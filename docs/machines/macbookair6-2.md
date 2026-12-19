@@ -1912,3 +1912,20 @@ word, task file and active link. Even a response leaves the original
 deadline and FAIL intact. A clean pass without a timeout leaves reset
 recovery unexercised. Preserve both outcomes separately from the earlier
 three-boot series. Photograph a refusal or an unproved stop.
+
+### Terminal link recovery build, first return (2026-12-19)
+
+Release `f9cd14f2926d81b2` from `029aa7411` passed the ordinary
+shutdown path. Readiness took 40 microseconds over two polls, with
+zero busy samples. SSTS stayed at 0x630 and TFD at 0x50 while PxIS
+went from 0x400021 to 0x400000. Both engines stopped with CI and SACT
+clear. No terminal reset ran. The recovery sequence remains unverified
+on hardware and the earlier timeout remains a failure.
+
+The automated desktop exited, all eleven hashes matched over 13,563,356
+bytes, and the internal mount was released with no journal replay or
+ATA writes. Ubuntu returned with a new boot ID and the one-shot cleared.
+Ubuntu EFI, recovery and the installed release verified. Only the new
+report and workspace metadata changed on USB. No offline USB check ran
+on return. The release's archived `browse-return` includes the trace
+and a comparison with both prior successful workloads.
