@@ -141,6 +141,24 @@ Cover recipe isolation, rollback, telemetry and both staged Q35 paths.
 Check saved Wi-Fi and interactive display under the ordinary scheduler
 on the Air before declaring this integration verified.
 
+Release `4ee6892f51531f30` from `a437e60f4` passed ordinary connected
+Home in `session-000662f3b0494517-00`. All five engine limits verified.
+The original CPU scheduler presented 1,178 frames with 659 drag frames,
+no fallback or display fault and a clean handback. The tester confirmed
+smooth movement without visible issues. The saved join, zero drops,
+zero lease losses, shutdown and Ubuntu recovery all verified.
+
+Continue #667 at the same main and dependency pins with a separate
+Air7,2 discharge profile. Measure battery voltage and signed current
+from the existing read-only SMC worker alongside package counters.
+Require the exact board, GPU, chipset, DSDT and key metadata. Keep
+ordinary Home, the older comparison profiles and the ACPI runtime
+independent. Scope covers the SMC service, connected controller,
+desktop countdown, staging, reporting, host fixtures and both Q35
+handoffs. No overlap with #652 scheduler or #627 surface work.
+Validate disconnected power, continuous Wi-Fi and a clean return
+before drawing conclusions about whole-machine idle power.
+
 ## Everyday network reliability
 
 Batch 6 on `device/macbookair7-2/network-reliability` pairs SrvrOS
