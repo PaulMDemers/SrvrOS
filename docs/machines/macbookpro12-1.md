@@ -5792,3 +5792,19 @@ idle, two-finger scrolling, panel and keyboard lighting, speaker volume,
 telemetry and a preference change. Exit with Ctrl+Alt+Esc, verify the panel
 and keyboard light cleanup, wait for USB unmount and type `reboot`.
 Verify persistence in a subsequent session. Keep Ubuntu as default.
+
+### Native Unified Home return and keyboard follow-up
+
+The operator reported generally good results on b4654e0e4c669125 and
+requested hotkeys and tear-free output. Session 000663030d46f916-00
+recorded 2560 × 1600, the SSD reservation held, Pro Home startup,
+F5/F6 responses, successful desktop return and the exit snapshot.
+Ubuntu boot ID changed. No pending GRUB entry was reported. Both EFI
+payloads matched recovery copies. ProHome1.txt persisted. No prior files
+disappeared. desktop.conf was unchanged. Post-snapshot cleanup and a
+second-boot preference check remain unverified.
+
+On the same Home branch, scope the shortcut follow-up to deskd and host
+tests. Reuse the admitted panel percentage interface and CS4208 speaker
+controls. Keep modified shortcuts and legacy trials. Recheck the existing
+display backend and ownership replay before any presentation changes.
